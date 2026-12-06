@@ -480,8 +480,9 @@ Every path, given or printed, is relative to the project root with `/` between f
   A mount with `editable: false` shows it; any other `editable` but `true` is a `documentation.invalid_mount` warning and the mount is read-only.
   A mount that lists nothing, or a landing page that is not a document, is a warning.
 - `doc show <path|id>` (`DocShow`): a path, or a record ID (`decision-1`), which finds the one document with that `id` in any mount.
-  `project`, `document` (the summary's fields, `frontmatter`, null when there is none, `body` and `diagnostics`) and `linked_issues`: the project's issues whose `documents` name it, by readable number, each `{ "uid", "id", "title", "status", "file" }`.
-  They come from the search index where it still matches the issue files and from the files where it doesn't, so they are always current; `doc show` never writes the index.
+  `project`, `document` (the summary's fields, `frontmatter`, null when there is none, `body` and `diagnostics`), `linked_documents`: the project's other documents whose body links to it with a relative Markdown link, by path, each `{ "path", "mount", "title" }` (ADR 0027), and `linked_issues`: the project's issues whose `documents` name it or whose body links to it, by readable number, each `{ "uid", "id", "title", "status", "file" }`.
+  They come from the search index where it still matches the files and from the files where it doesn't, so they are always current; `doc show` never writes the index.
+  The human output lists them as `Linked from` (documents) and `Linked issues`.
 - `issue create --add-doc <path>` (repeat for more; `documents` in `--input` and the API) links documents at creation, with the same rules as `issue edit --add-doc`: a path that is not a document is `not_found.document` (exit 3) with `details.reason`, and no issue is created.
   Each path once; the file gets the listed spellings as a block list (`documents:`, then one `  - path` line each).
 - `issue edit --add-doc <path>` links a document (repeat for more), `--remove-doc <path>` removes a link (even one that no longer resolves), `--clear documents` writes null.

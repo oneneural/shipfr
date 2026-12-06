@@ -124,7 +124,10 @@ export interface DocList {
 	readonly skipped: readonly SkippedFile[];
 }
 
-/** An issue whose `documents` list names a document (ADR 0010): the reverse side of a link, derived, never stored. */
+/**
+ * An issue that links a document, through its `documents` list (ADR 0010) or a link in its body (ADR 0027): the reverse
+ * side of a link, derived, never stored.
+ */
 export interface LinkedIssue {
 	readonly uid: string | null;
 	readonly id: string | null;
@@ -134,10 +137,27 @@ export interface LinkedIssue {
 	readonly file: string;
 }
 
+/**
+ * A document whose body links another with a relative Markdown link (ADR 0027): the reverse side of the link, derived
+ * from the files, never stored.
+ */
+export interface DocumentBacklink {
+	/** The linking document's path, relative to the project root, as `doc list` lists it. */
+	readonly path: string;
+	/** The key of the mount it is listed under. */
+	readonly mount: string;
+	readonly title: string;
+}
+
 export interface DocShow {
 	readonly project: ProjectRef;
 	readonly document: DocumentDetail;
-	/** The project's issues that link to it, by readable number. */
+	/** The project's other documents that link to it, by path (ADR 0027). */
+	readonly linked_documents: readonly DocumentBacklink[];
+	/**
+	 * The project's issues that link to it, through their `documents` list or a link in their body (ADR 0027), by
+	 * readable number.
+	 */
 	readonly linked_issues: readonly LinkedIssue[];
 }
 

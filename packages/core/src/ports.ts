@@ -1254,6 +1254,11 @@ export interface IndexEntry {
 	readonly searchable: boolean;
 	/** An issue's `documents`, in NFC (ADR 0010): the reverse links `doc show` reads; empty for a document. */
 	readonly links: readonly string[];
+	/**
+	 * The document paths an issue's or a document's body links to (ADR 0027, `bodyDocumentLinks`): each once, with the
+	 * first line naming it; empty for a comment. Derived from the body alone, so true until the file changes.
+	 */
+	readonly bodyLinks: readonly IndexBodyLink[];
 	/** An issue's `blocked_by` as its file holds it, for the lookup by UID (SHIP-300.3); empty for a document. */
 	readonly blockedBy: readonly string[];
 	/**
@@ -1287,6 +1292,14 @@ export interface IndexEntry {
 	readonly place: string | null;
 	/** Fields the issue's file breaks (all of them when it can't be parsed): a filter on one keeps the issue. */
 	readonly unread: readonly IndexFilterField[];
+}
+
+/** A body's link to a document path, as the index keeps it (ADR 0027). */
+export interface IndexBodyLink {
+	/** Relative to the project root, NFC; not checked against the project's documents. */
+	readonly path: string;
+	/** The first line of the body that links it, from 1. */
+	readonly line: number;
 }
 
 /** The issue fields a search filter compares; a file that breaks one is kept by that filter, so a problem never hides. */
@@ -1487,8 +1500,20 @@ export interface IndexedIssue {
 	readonly status: string | null;
 	/** Its `documents`, in NFC. */
 	readonly links: readonly string[];
+	/** The document paths its body links to (ADR 0027), in NFC. */
+	readonly bodyLinks: readonly string[];
 	readonly blockedBy: readonly string[];
 	readonly parentUid: string | null;
+}
+
+/** A document as the index holds it, for the documents that link to another (ADR 0027). */
+export interface IndexedDocument {
+	/** The stamp the document had when it was indexed. */
+	readonly stamp: string;
+	/** Null for a document that was remembered but not read (too large, not text). */
+	readonly title: string | null;
+	/** The document paths its body links to, in NFC. */
+	readonly bodyLinks: readonly string[];
 }
 
 /** What `inspect` finds: the file's state and, when it can be read, each project's stamps and time. */
@@ -1523,6 +1548,11 @@ export interface SearchIndex {
 	 * there is no usable index file (missing, damaged, older, newer, foreign, busy).
 	 */
 	issueLinks(projectUid: string): Promise<ReadonlyMap<string, IndexedIssue> | null>;
+	/**
+	 * A project's indexed documents by path, each with the document paths its body links to, read like `issueLinks`:
+	 * nothing is created, changed or repaired. Null when there is no usable index file.
+	 */
+	documentLinks(projectUid: string): Promise<ReadonlyMap<string, IndexedDocument> | null>;
 }
 
 export interface Clock {

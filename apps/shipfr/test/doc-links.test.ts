@@ -261,3 +261,73 @@ describe("every client", () => {
 		expect(docService).toStrictEqual(docInProcess);
 	});
 });
+
+// SHIP-330.1, ADR 0027: a document also lists the documents and the issue bodies that link to it with a relative
+// Markdown link, the same in-process, through the service and over MCP, current after an outside edit and without an
+// index.
+describe("documents and issue bodies that link a document", () => {
+	it("are listed by every client, current after an outside edit, and without an index", async () => {
+		const m = machine();
+		const atlas = await atlasWithDocs(m);
+		writeFileSync(
+			join(atlas, "docs", "index.md"),
+			"# Atlas docs\n\nStart with [the spec](spec.md#scope), then [why](adr/0001-sessions.md).\n",
+		);
+		writeFileSync(join(atlas, "docs", "drafts", "linking.md"), "[spec](../spec.md)\n");
+		const bodyFile = join(m.home, "body.md");
+		writeFileSync(bodyFile, "Built from [the spec](docs/spec.md); not `[this](docs/index.md)`.\n");
+		expect((await m.run(["issue", "edit", "ATL-43", "--body-file", bodyFile], atlas)).code).toBe(0);
+		await m.run(["issue", "edit", "ATL-42", "--add-doc", "docs/spec.md"], atlas);
+		await m.run(["search", "spec"], atlas);
+		const show = async (path: string): Promise<DocShow> =>
+			data<DocShow>(await m.run(["doc", "show", path, "--json"], atlas));
+
+		const spec = await show("docs/spec.md");
+		expect(spec.linked_documents).toStrictEqual([
+			{ path: "docs/index.md", mount: "docs", title: "Atlas docs" },
+		]);
+		expect(spec.linked_issues.map((issue) => issue.id)).toStrictEqual(["ATL-42", "ATL-43"]);
+		expect((await show("docs/index.md")).linked_documents).toStrictEqual([]);
+
+		// Edited outside ShipFR after the index was built: shown at once, with no rebuild.
+		writeFileSync(
+			join(atlas, "docs", "adr", "0001-sessions.md"),
+			"---\ntitle: Sessions\n---\nWhy, after [the spec](../spec.md).\n",
+		);
+		expect((await show("docs/spec.md")).linked_documents.map((d) => d.path)).toStrictEqual([
+			"docs/adr/0001-sessions.md",
+			"docs/index.md",
+		]);
+		const human = await m.run(["doc", "show", "docs/spec.md"], atlas);
+		expect(human.stdout).toContain(
+			"Linked from    docs/adr/0001-sessions.md  Sessions\n               docs/index.md  Atlas docs\n",
+		);
+
+		// No index: the same answer from the files, and the read makes no index.
+		const index = join(m.data, "index.sqlite");
+		rmSync(index);
+		const without = await show("docs/spec.md");
+		expect(existsSync(index)).toBe(false);
+		expect((await m.run(["index", "rebuild"], atlas)).code).toBe(0);
+		expect(await show("docs/spec.md")).toStrictEqual(without);
+
+		await startService(m);
+		const viaService = JSON.parse(
+			shipfr(["doc", "show", "docs/spec.md", "--json"], atlas, m).stdout,
+		) as Envelope<DocShow>;
+		expect(viaService).toMatchObject({
+			ok: true,
+			data: { linked_documents: without.linked_documents },
+		});
+		const viaMcp = (await mcpCall(m, atlas, "doc_show", { path: "docs/spec.md" })) as {
+			structuredContent: Envelope<DocShow>;
+		};
+		expect(viaMcp.structuredContent).toMatchObject({
+			ok: true,
+			data: {
+				linked_documents: without.linked_documents,
+				linked_issues: without.linked_issues,
+			},
+		});
+	});
+});

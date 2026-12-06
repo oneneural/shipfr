@@ -58,6 +58,7 @@ import type {
 	IndexBatch,
 	IndexCount,
 	IndexEntry,
+	IndexedDocument,
 	IndexedIssue,
 	IndexFilterField,
 	IndexInspection,
@@ -1819,9 +1820,27 @@ export class MemoryIndex implements SearchIndex {
 						title: e.title,
 						status: e.status,
 						links: e.links,
+						bodyLinks: e.bodyLinks.map((link) => link.path),
 						blockedBy: e.blockedBy,
 						parentUid: e.parentUid,
 					},
+				]),
+		);
+	}
+
+	/** Every `documentLinks` call. */
+	documentLinkReads = 0;
+
+	async documentLinks(uid: string): Promise<ReadonlyMap<string, IndexedDocument> | null> {
+		this.documentLinkReads += 1;
+		const entries = this.entries.get(uid);
+		if (entries === undefined) return null;
+		return new Map(
+			[...entries.values()]
+				.filter((e) => e.kind === "document")
+				.map((e) => [
+					e.path,
+					{ stamp: e.stamp, title: e.title, bodyLinks: e.bodyLinks.map((link) => link.path) },
 				]),
 		);
 	}

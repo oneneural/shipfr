@@ -131,6 +131,7 @@ export {
 	type DocMount,
 	type DocMountResult,
 	type DocShow,
+	type DocumentBacklink,
 	type DocumentDetail,
 	type DocumentRefusal,
 	type DocumentSummary,

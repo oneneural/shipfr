@@ -1,6 +1,7 @@
 import type {
 	DocList,
 	DocShow,
+	DocumentBacklink,
 	DocumentRefusal,
 	LinkedIssue,
 	MountView,
@@ -1006,10 +1007,10 @@ function BodySkeleton(): ReactElement {
 }
 
 /**
- * The document's rail (wireframe 04): the issues that link to it, the table of contents, then its frontmatter and file
- * as properties. Beside the text it holds them all; in a narrow area (SHIP-299.6) the linked issues and the table of
- * contents sit above the text, the first few of each with a button for the rest, and the properties below it, so the
- * text itself stays in view.
+ * The document's rail (wireframe 04): what links to it (documents, then issues: SHIP-330.1), the table of contents,
+ * then its frontmatter and file as properties. Beside the text it holds them all; in a narrow area (SHIP-299.6) the
+ * links and the table of contents sit above the text, the first few of each with a button for the rest, and the
+ * properties below it, so the text itself stays in view.
  */
 function Rail({
 	shown,
@@ -1020,16 +1021,19 @@ function Rail({
 	shown: DocShow;
 	projectRef: string;
 	part: "beside" | "links" | "properties";
-	/** The table of contents, after the linked issues, beside the text and above it (SHIP-305.2). */
+	/** The table of contents, after what links here, beside the text and above it (SHIP-305.2). */
 	contents?: ReactNode;
 }): ReactElement {
 	const { document } = shown;
 	const wide = part === "beside";
 	const entries = frontmatterEntries(document.frontmatter);
 	const [allLinks, setAllLinks] = useState(false);
-	const links =
-		wide || allLinks ? shown.linked_issues : shown.linked_issues.slice(0, STACKED_LINKS);
-	const more = shown.linked_issues.length - links.length;
+	const total = shown.linked_documents.length + shown.linked_issues.length;
+	// Stacked, the first few links in their order (documents first), with a button for the rest.
+	const room = wide || allLinks ? total : STACKED_LINKS;
+	const documents = shown.linked_documents.slice(0, room);
+	const issues = shown.linked_issues.slice(0, Math.max(0, room - documents.length));
+	const more = total - documents.length - issues.length;
 	return (
 		<aside
 			aria-label={part === "properties" ? "Document properties" : "Document details"}
@@ -1041,16 +1045,30 @@ function Rail({
 			)}
 		>
 			{part === "properties" ? null : (
-				<section aria-label="Linked issues">
-					<h2 className="pb-2 font-semibold text-sm">Linked issues</h2>
-					{shown.linked_issues.length === 0 ? (
-						<p className="text-muted-foreground text-sm">No issue links here.</p>
-					) : (
-						<ul className="flex flex-col">
-							{links.map((issue) => (
-								<LinkedIssueRow key={issue.file} issue={issue} projectRef={ref} />
-							))}
-						</ul>
+				<section aria-label="Linked from" data-linked-from="">
+					<h2 className="pb-2 font-semibold text-sm">Linked from</h2>
+					{total === 0 ? (
+						<p className="text-muted-foreground text-sm">No document or issue links here.</p>
+					) : null}
+					{documents.length === 0 ? null : (
+						<section aria-label="Linked documents" className="pb-2">
+							<h3 className="pb-1 text-muted-foreground text-xs">Documents</h3>
+							<ul className="flex flex-col">
+								{documents.map((linking) => (
+									<LinkingDocumentRow key={linking.path} linking={linking} projectRef={ref} />
+								))}
+							</ul>
+						</section>
+					)}
+					{issues.length === 0 ? null : (
+						<section aria-label="Linked issues">
+							<h3 className="pb-1 text-muted-foreground text-xs">Issues</h3>
+							<ul className="flex flex-col">
+								{issues.map((issue) => (
+									<LinkedIssueRow key={issue.file} issue={issue} projectRef={ref} />
+								))}
+							</ul>
+						</section>
 					)}
 					{more === 0 ? null : (
 						<button
@@ -1059,7 +1077,7 @@ function Rail({
 							onClick={() => setAllLinks(true)}
 							className="mt-1 rounded-sm text-muted-foreground text-sm underline underline-offset-4 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
 						>
-							Show all {shown.linked_issues.length} linked issues
+							Show all {total} links
 						</button>
 					)}
 				</section>
@@ -1103,6 +1121,36 @@ function Rail({
 				</section>
 			)}
 		</aside>
+	);
+}
+
+/** A document whose body links here: its title, and its path beneath, opening it (SHIP-330.1). */
+function LinkingDocumentRow({
+	linking,
+	projectRef: ref,
+}: {
+	linking: DocumentBacklink;
+	projectRef: string;
+}): ReactElement {
+	return (
+		<li className="border-t first:border-t-0">
+			<Link
+				to="/projects/$ref/docs/$"
+				params={{ ref, _splat: linking.path }}
+				data-linked-from-doc={linking.path}
+				className="-mx-2 flex flex-col gap-0.5 rounded-sm px-2 py-2 transition-colors duration-100 ease-out hover:bg-muted/70"
+			>
+				<span className="flex items-center gap-1.5 font-medium text-sm">
+					<FileText
+						className="size-3.5 shrink-0 text-muted-foreground"
+						strokeWidth={1.5}
+						aria-hidden="true"
+					/>
+					<span className="min-w-0 break-words">{linking.title}</span>
+				</span>
+				<span className="break-all font-mono text-muted-foreground text-xs">{linking.path}</span>
+			</Link>
+		</li>
 	);
 }
 

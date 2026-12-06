@@ -1,6 +1,6 @@
 import type { EditIssueInput, Outcome, ShipfrError } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { createShipfr } from "../src/index.ts";
+import { createShipfr, PortFailure } from "../src/index.ts";
 import {
 	ATLAS_UID,
 	descriptorText,
@@ -406,5 +406,127 @@ describe("doc show lists the issues that link to it", () => {
 		expect(rebuilt).toStrictEqual(before);
 		const stored = ports.index.entries.get(ATLAS_UID)?.get("issue:ATL-2-login.md");
 		expect(stored?.links).toStrictEqual(["docs/spec.md"]);
+	});
+});
+
+// SHIP-330.1, ADR 0027: a document also shows the documents whose body links it with a relative Markdown link, and
+// the issues whose body does (resolved against the project root), derived the same way: never stale, never written.
+describe("doc show lists the documents and issue bodies that link to it", () => {
+	function linked() {
+		const content = new MemoryContent()
+			.descriptor(ROOT, descriptorText(ATLAS_UID, "ATL", "Atlas", MOUNTS))
+			.issue(
+				ROOT,
+				"ATL-1-recover.md",
+				issueText(1, { title: '"Recover imports"' }).replace(
+					"Body of 1.",
+					"See [the spec](docs/spec.md#scope) and `[not](docs/guide.md)`.",
+				),
+			)
+			.issue(ROOT, "ATL-2-login.md", issueText(2, { title: '"Login page"' }))
+			.document(ROOT, "docs/spec.md", "# The spec\n\nSee [itself](spec.md) and [top](#scope).\n")
+			.document(ROOT, "docs/guide.md", "# Guide\n\nRead [the spec](./spec.md) first.\n")
+			.document(
+				ROOT,
+				"docs/how/deep.md",
+				"---\ntitle: Deep dive\n---\n\n[spec][s] and [web](https://example.com/spec.md).\n\n[s]: ../spec.md\n",
+			)
+			.document(
+				ROOT,
+				"docs/how/other.md",
+				"# Other\n\n[not this one](spec.md) and `[code](../spec.md)`.\n",
+			)
+			.document(ROOT, "docs/drafts/wip.md", "# WIP\n\n[spec](../spec.md)\n");
+		const ports = memoryPorts(
+			content,
+			new MemoryRegistry().with({ uid: ATLAS_UID, path: ROOT, added_at: "2026-11-01T09:00:00Z" }),
+		);
+		return { ports, content, api: createShipfr(ports) };
+	}
+
+	it("by path, from the files when there is no index, leaving out the document itself and excluded ones", async () => {
+		const { api, ports } = linked();
+		const shown = value(await api.showDoc({ scope, path: "docs/spec.md" }));
+		expect(shown.linked_documents).toStrictEqual([
+			{ path: "docs/guide.md", mount: "docs", title: "Guide" },
+			{ path: "docs/how/deep.md", mount: "docs", title: "Deep dive" },
+		]);
+		expect(shown.linked_issues.map((issue) => issue.id)).toStrictEqual(["ATL-1"]);
+		expect(ports.index.opens).toStrictEqual([]);
+		expect(ports.index.commits).toStrictEqual([]);
+		expect(ports.content.documentWrites).toStrictEqual([]);
+	});
+
+	it("lists an issue once when both its documents list and its body link the document", async () => {
+		const { api, content } = linked();
+		content.issue(
+			ROOT,
+			"ATL-2-login.md",
+			issueText(2, { title: '"Login page"' }, ["documents: [docs/guide.md]"]).replace(
+				"Body of 2.",
+				"[guide](docs/guide.md)",
+			),
+		);
+		const shown = value(await api.showDoc({ scope, path: "docs/guide.md" }));
+		expect(shown.linked_issues.map((issue) => issue.id)).toStrictEqual(["ATL-2"]);
+		expect(shown.linked_documents).toStrictEqual([]);
+	});
+
+	it("reads no document when the index is current, and only a changed one after an outside edit", async () => {
+		const { api, content, ports } = linked();
+		value(await api.search({ scope, query: "spec" }));
+		const reads = (): string[] =>
+			content.documentCalls.filter((call) => call.startsWith("readDocument"));
+		content.documentCalls.length = 0;
+		const warm = value(await api.showDoc({ scope, path: "docs/spec.md" }));
+		expect(warm.linked_documents.map((d) => d.path)).toStrictEqual([
+			"docs/guide.md",
+			"docs/how/deep.md",
+		]);
+		expect(reads()).toStrictEqual(["readDocument docs/spec.md"]);
+		expect(ports.index.documentLinkReads).toBe(1);
+
+		// Edited outside ShipFR, after the index was built: only that file is read, and the answer is current.
+		content.document(ROOT, "docs/how/other.md", "# Other, now linking\n\n[the spec](../spec.md)\n");
+		content.documentCalls.length = 0;
+		const after = value(await api.showDoc({ scope, path: "docs/spec.md" }));
+		expect(after.linked_documents).toStrictEqual([
+			{ path: "docs/guide.md", mount: "docs", title: "Guide" },
+			{ path: "docs/how/deep.md", mount: "docs", title: "Deep dive" },
+			{ path: "docs/how/other.md", mount: "docs", title: "Other, now linking" },
+		]);
+		expect(reads()).toStrictEqual(["readDocument docs/spec.md", "readDocument docs/how/other.md"]);
+	});
+
+	it("gives the same answer without an index, from a stale one and after a rebuild", async () => {
+		const { api, ports } = linked();
+		const without = value(await api.showDoc({ scope, path: "docs/spec.md" }));
+		value(await api.rebuildIndex({ scope }));
+		const rebuilt = value(await api.showDoc({ scope, path: "docs/spec.md" }));
+		expect(rebuilt).toStrictEqual(without);
+		const stored = ports.index.entries.get(ATLAS_UID);
+		expect(stored?.get("document:docs/how/deep.md")?.bodyLinks).toStrictEqual([
+			{ path: "docs/spec.md", line: 4 },
+		]);
+		expect(stored?.get("issue:ATL-1-recover.md")?.bodyLinks).toStrictEqual([
+			{ path: "docs/spec.md", line: 2 },
+		]);
+	});
+
+	it("reads the files when the index can't be read", async () => {
+		const { api, ports } = linked();
+		value(await api.search({ scope, query: "spec" }));
+		ports.index.documentLinks = async () => {
+			throw new PortFailure({
+				code: "store.index_unavailable",
+				message: "no index",
+				details: {},
+			} as ShipfrError);
+		};
+		const shown = value(await api.showDoc({ scope, path: "docs/spec.md" }));
+		expect(shown.linked_documents.map((d) => d.path)).toStrictEqual([
+			"docs/guide.md",
+			"docs/how/deep.md",
+		]);
 	});
 });

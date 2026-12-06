@@ -77,8 +77,11 @@ Nothing is mounted. Mount a folder or a Markdown file with \`shipfr doc mount <p
 	return `${lines.join("\n")}\n`;
 }
 
-/** `doc show`: the title, where it is, the issues that link to it, then the body as written. */
-export function docShow({ project, document, linked_issues }: DocShow, ctx: HumanContext): string {
+/** `doc show`: the title, where it is, the documents and issues that link to it, then the body as written. */
+export function docShow(
+	{ project, document, linked_documents, linked_issues }: DocShow,
+	ctx: HumanContext,
+): string {
 	const { style } = ctx;
 	const fields: [string, string][] = [
 		["Path", `${document.path}  ${shortRevision(document.revision)}`],
@@ -87,6 +90,12 @@ export function docShow({ project, document, linked_issues }: DocShow, ctx: Huma
 		["Mount", document.mount],
 		["Project", projectLine(project, ctx)],
 		["Modified", document.modified_at],
+		...(linked_documents.length === 0
+			? [["Linked from", style.dim("(none)")] as [string, string]]
+			: linked_documents.map((linking, i): [string, string] => [
+					i === 0 ? "Linked from" : "",
+					`${linking.path}  ${linking.title}`,
+				])),
 		...(linked_issues.length === 0
 			? [["Linked issues", style.dim("(none)")] as [string, string]]
 			: linked_issues.map((issue, i): [string, string] => [

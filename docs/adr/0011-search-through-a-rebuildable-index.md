@@ -107,3 +107,7 @@ A search narrows by kind, issue type, status, label, assignee and claim holder, 
 - **Kinds.** Type, status, label, assignee and claim holder are issue fields: with any of them documents and comments are left out, and the result says so.
 - **No words.** With filters alone, the answer is what they keep: issues in their project's manual order, then documents and comments by path.
 - **Speed.** A filtered search of 2,500 issues, with its counts, takes less than twice the CPU time of the same search unfiltered (`packages/store/test/index-store.test.ts`).
+
+## 2026-12-06: Link rows have a kind (SHIP-330.1)
+
+Schema 8 (`user_version` 8) gives each row of `links` a `kind`: `documents` for an issue's `documents` entry, `body` for a document path an issue's or a document's body links to ([ADR 0027](0027-connected-documents.md)), with that body link's first `line`. A body link's path is derived from the file alone, so it is kept with the file's stamp like every other value. `doc show` reads the document rows read-only (`documentLinks`) as it reads the issue rows, trusting a row only while its stamp holds. Ranking counts body links among an item's links. An older file is emptied and built again by the next search, as for every schema change.

@@ -173,6 +173,23 @@ describe.skipIf(browser === null)("docs in a browser (SHIP-13.5)", () => {
 				`[...document.querySelectorAll("[data-linked-issue]")].map((a) => a.dataset.linkedIssue)`,
 			),
 		).toStrictEqual(["ATL-42"]);
+		// SHIP-330.1: the documents whose body links here come first under Linked from, each opening its page.
+		expect(
+			await js(
+				page,
+				`[...document.querySelectorAll("[data-linked-from-doc]")].map((a) => a.dataset.linkedFromDoc + "=" + a.textContent)`,
+			),
+		).toStrictEqual([
+			"docs/README.md=Docsdocs/README.md",
+			"docs/guides/recovery notes.md=Recovery notesdocs/guides/recovery notes.md",
+		]);
+		await page.click('[data-linked-from-doc="docs/README.md"]');
+		await shows(page, `location.pathname === "/projects/ATL/docs/docs/README.md"`);
+		await page.goBack();
+		await shows(
+			page,
+			`document.querySelector("[data-doc-page]")?.dataset.docPage === "docs/guides/recovery.md"`,
+		);
 
 		// AC2: GFM tables, task lists, strikethrough and autolinks; fenced code highlighted, with classes only.
 		const body = `document.querySelector("[data-doc-body]")`;
@@ -233,6 +250,14 @@ describe.skipIf(browser === null)("docs in a browser (SHIP-13.5)", () => {
 				`[...document.querySelectorAll("[data-linked-issue]")].map((a) => a.dataset.linkedIssue)`,
 			),
 		).toStrictEqual(["ATL-9", "ATL-42"]);
+
+		// Live: a document updated through ShipFR to link here shows under Linked from without a reload.
+		const bodyFile = join(m.home, "format-body.md");
+		writeFileSync(bodyFile, "# Import format\n\nSee [recovery](guides/recovery.md).\n");
+		expect(
+			shipfr(["doc", "update", "docs/format.md", "--body-file", bodyFile], atlas, m).code,
+		).toBe(0);
+		await shows(page, `document.querySelector('[data-linked-from-doc="docs/format.md"]') !== null`);
 	});
 
 	it("moves through the tree with the keyboard, with a visible focus ring", async () => {

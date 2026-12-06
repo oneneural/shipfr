@@ -14,7 +14,7 @@ import {
 	type SkippedFile,
 } from "@shipfr/contracts";
 import { documentRevision, parseDocument } from "@shipfr/markdown";
-import { type BacklinkPorts, linkedIssues } from "./backlinks.ts";
+import { type BacklinkPorts, linkedDocuments, linkedIssues } from "./backlinks.ts";
 import { checkPathForm, isMarkdownName, isWithin, joinPath, relativeTo } from "./doc-paths.ts";
 import { type Exclusions, exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
 import { refOf } from "./issues.ts";
@@ -151,7 +151,8 @@ export async function listDocs(
 }
 
 /**
- * Shows one document by its path relative to the project root, with the issues that link to it (`backlinks.ts`). The
+ * Shows one document by its path relative to the project root, with the documents and issues that link to it
+ * (`backlinks.ts`). The
  * path's form is checked before anything is read; then the mount that holds it, its exclusions, and the file on disk.
  * Any refusal is `not_found.document` with the reason, and the file's bytes are never read for one. A path the volume
  * finds under another case or normalization is answered in its listed spelling.
@@ -166,10 +167,14 @@ export async function showDoc(
 	const found = await findDocumentOrRecord(ports.content, project, asked);
 	if (found.kind === "refused") return refusedDocument(project, asked, found);
 	const document = await withRecordWarnings(ports.content, project, found.document);
-	const linked = await linkedIssues(ports, project, document.path);
+	const [linked, documents] = await Promise.all([
+		linkedIssues(ports, project, document.path),
+		linkedDocuments(ports, project, document.path),
+	]);
 	return success({
 		project: refOf(project),
 		document,
+		linked_documents: documents,
 		linked_issues: linked.issues,
 	});
 }

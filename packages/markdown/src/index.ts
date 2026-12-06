@@ -72,6 +72,7 @@ export {
 	type NestedMapping,
 	type NestedValue,
 } from "./format-new-file.ts";
+export { type BodyLink, readLinks } from "./links.ts";
 export { documentRevision, type ParsedDocument, parseDocument } from "./parse-document.ts";
 export { type ParseIssueResult, parseIssue, parseSource } from "./parse-issue.ts";
 export { type ParsedYamlFile, parseYamlFile } from "./parse-yaml-file.ts";

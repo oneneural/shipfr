@@ -3428,7 +3428,11 @@ describe("shipfr doc", () => {
 			...fakeApi({ ok: true, value: written, warnings: [] }),
 			showDoc: async (input) => {
 				calls.push(["showDoc", input]);
-				return { ok: true, value: { project, document, linked_issues: [] }, warnings: [] } as never;
+				return {
+					ok: true,
+					value: { project, document, linked_documents: [], linked_issues: [] },
+					warnings: [],
+				} as never;
 			},
 			createDoc: async (input) => {
 				calls.push(["createDoc", input]);
@@ -3538,6 +3542,7 @@ describe("shipfr doc", () => {
 						body: "Read me.\n",
 						diagnostics: [],
 					},
+					linked_documents: [],
 					linked_issues: [],
 				},
 				warnings: [],
@@ -3546,8 +3551,31 @@ describe("shipfr doc", () => {
 		expect(shown.code).toBe(0);
 		expect(shown.stdout).toMatch(/^The guide\n/);
 		expect(shown.stdout).toContain("docs/guide.md  sha256:aaaaaaaaaaaa\n");
+		expect(shown.stdout).toContain("Linked from    (none)\n");
 		expect(shown.stdout).toContain("Linked issues  (none)\n");
 		expect(shown.stdout).toContain("  Read me.\n");
+	});
+
+	it("shows the documents that link to a document (SHIP-330.1)", async () => {
+		const shown = await run(
+			["doc", "show", "docs/guide.md"],
+			fakeApi({
+				ok: true,
+				value: {
+					project: ATLAS,
+					document: { ...LIST.documents[1], frontmatter: null, body: "", diagnostics: [] },
+					linked_documents: [
+						{ path: "docs/index.md", mount: "docs", title: "Atlas docs" },
+						{ path: "docs/setup/install.md", mount: "docs", title: "Install" },
+					],
+					linked_issues: [],
+				},
+				warnings: [],
+			}),
+		);
+		expect(shown.stdout).toContain(
+			"Linked from    docs/index.md  Atlas docs\n               docs/setup/install.md  Install\n",
+		);
 	});
 
 	it("shows the issues that link to a document, and an issue's documents with the ones that don't resolve (SHIP-13.4)", async () => {
@@ -3563,6 +3591,7 @@ describe("shipfr doc", () => {
 						body: "",
 						diagnostics: [],
 					},
+					linked_documents: [],
 					linked_issues: [
 						{
 							uid: null,
