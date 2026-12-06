@@ -49,7 +49,11 @@ const SHARED: readonly number[] = sharedPorts();
 // Vitest numbers its workers 1 to maxWorkers across every project of the run, and a worker runs one test file at a
 // time, so each worker's block is its own. More workers than cores, or than ports, wrap onto a block in use, and the
 // retry below copes with that.
-const workers = Math.max(1, Math.min(availableParallelism(), SHARED.length));
+const capped = Number(process.env.SHIPFR_TEST_WORKERS);
+const workers = Math.max(
+	1,
+	Math.min(Number.isInteger(capped) && capped > 0 ? capped : availableParallelism(), SHARED.length),
+);
 const size = Math.max(1, Math.floor(SHARED.length / workers));
 const first = ((Number(process.env.VITEST_POOL_ID ?? "1") - 1) % workers) * size;
 

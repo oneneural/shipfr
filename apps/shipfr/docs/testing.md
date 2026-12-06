@@ -151,4 +151,5 @@ Every test listener takes its port from the repo's `test/ports.ts` (4300 to 4399
 - the service binds the port itself, and the test moves to the next port when it is taken (`startService`, and `serveOnTestPort` for a service in the test's process, which know the service's `port_in_use` refusal), so a second suite on the machine can run beside it, even on the same ports;
 - `--port` tests have their own ports, 4391 to 4398, and 4399 is never bound.
 
+`SHIPFR_TEST_WORKERS` caps the run's Vitest workers (`8`, `40%`) on a machine others share ([releasing](../../../docs/releasing.md#run-the-release-checks-on-a-busy-machine)).
 `ports.test.ts` holds a port as another run would and shows both kinds of service move to the next one.

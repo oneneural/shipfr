@@ -44,8 +44,15 @@ const fileEvents = {
 // allowance; the packages keep Vitest's defaults and mark their own process tests (test/timeouts.ts).
 const processes = { testTimeout: PROCESS_TIMEOUT, hookTimeout: PROCESS_TIMEOUT };
 
+// On a machine others share, SHIPFR_TEST_WORKERS caps the run's workers, as a number or a share of the cores (`8`,
+// `40%`), so two checkouts' runs fit in its memory side by side (docs/releasing.md). Unset, Vitest picks.
+const workers = process.env.SHIPFR_TEST_WORKERS?.trim() ?? "";
+const maxWorkers =
+	workers === "" ? {} : { maxWorkers: /^\d+$/.test(workers) ? Number(workers) : workers };
+
 export default defineConfig({
 	test: {
+		...maxWorkers,
 		// At the end of the run: fails it, naming the test, if a ShipFR service it started still runs (SHIP-280), or if a
 		// test reached the real ShipFR home, which the setup file refuses in every worker (SHIP-282.3).
 		globalSetup: [here("test/services.ts"), here("test/real-home.ts")],

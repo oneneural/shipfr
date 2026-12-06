@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
 import { createServiceFiles, type ServiceFiles } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
+import { sharedPorts } from "../../../test/ports.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { type RunServiceResult, runService } from "../src/index.ts";
 import { onTestPort } from "./listen.ts";
@@ -65,7 +66,9 @@ describe("running the service", () => {
 		const service = await start(f, 60_000, log);
 		const { record, lock } = await f.read();
 		expect(record?.address).toBe(service.status.address);
-		expect(record?.address).toMatch(/^http:\/\/127\.0\.0\.1:43\d\d$/);
+		// On a test port: 4300 to 4389, or the block SHIPFR_TEST_PORTS names (test/ports.ts).
+		expect(record?.address).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+		expect(sharedPorts()).toContain(Number(new URL(record?.address ?? "").port));
 		expect(lock?.session).toBe(record?.session);
 		expect(statSync(f.recordPath).mode & 0o777).toBe(0o600);
 		expect(statSync(f.lockPath).mode & 0o777).toBe(0o600);
@@ -76,7 +79,7 @@ describe("running the service", () => {
 		);
 		expect(await response.json()).toStrictEqual({ ok: true, value: "workspace", warnings: [] });
 		expect(log[0]).toMatch(
-			/ started at http:\/\/127\.0\.0\.1:43\d\d \(pid \d+, shipfr 0\.2\.0-pre\.1\)$/,
+			/ started at http:\/\/127\.0\.0\.1:\d+ \(pid \d+, shipfr 0\.2\.0-pre\.1\)$/,
 		);
 		expect(log.join("\n")).not.toContain(record?.token ?? "?");
 	});

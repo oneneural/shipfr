@@ -163,6 +163,7 @@ To keep it that way:
   ```
 
   Two runs on the same ports still pass: every listener binds its port itself and moves to the next one it finds taken. Their own blocks only spare them the retries.
+- **Cap the workers when memory is short.** By default the run takes a worker per core, many of them with a Chrome; `SHIPFR_TEST_WORKERS` caps them, as a number or a share of the cores (`SHIPFR_TEST_WORKERS=8 pnpm check`), so two runs fit in the machine's memory side by side. Check `free -m` first, and wait while the available memory is low.
 - **One heavy run per checkout:** `pnpm check`, the full test run and `release:smoke` one after another, never two at once in one checkout.
 - **Look at the load first.** Run `uptime` and wait while the 1-minute load is above about 1.5 per core. A run started in that state is slower but still passes: the wall-clock speed budgets of the end-to-end tests stretch with the load per core, up to three times, and every other wait is an arrival check with time to spare ([how the app is tested](../apps/shipfr/docs/testing.md#speed-budgets-and-waits)).
 - **Record the load** (`uptime`) at the start and end of each run with its results.
