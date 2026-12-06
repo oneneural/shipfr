@@ -1,0 +1,118 @@
+# ADR 0027: Connected documents
+
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on SHIP-330's plan and its five calls (1-A, 2-A, 3-A, 4-A, 5-A, 2026-12-06)
+- **Date:** 2026-12-06
+- **Task:** SHIP-330 (M4 slice 2, connected docs), built in its subtasks SHIP-330.1 to SHIP-330.7; SHIP-330.1 builds the links and backlinks below
+- **Deciders:** the maintainers
+
+## Summary
+
+Documents link each other, and a document shows what links to it. A person or an agent sees which documents and issues point to a page, finds broken or ambiguous links, gives a document an optional lifecycle, renames it with a plan that updates the links to it, archives it, and appends under a heading. Documents stay plain Markdown, and everything a document doesn't write stays as it is today.
+
+- **Links:** an ordinary relative Markdown link (`[the guide](../guide.md#install)`), and a wiki link (`[[decision-34]]`, `[[docs/guide.md]]`, `[[guide]]`). An issue still links through its `documents` list, and its body's links count too.
+- **Backlinks are derived** from the files, through the search index where it still matches them, and never stored in a document.
+- **Optional lifecycle keys** in a document's frontmatter: `type`, `status`, `owner`, `reviewed_at`, `reviewed_revision`, `superseded_by` (now a record ID or a path) and `archived_at`.
+- **ShipFR may add a frontmatter block** when a person explicitly sets one of those keys on a document without one, keeping every existing byte.
+- **Archive is a key,** `archived_at`: the file stays where it is.
+- File format v1 holds: `schema_version` stays 1, and the search index, a projection, goes to schema 8.
+
+## Context
+
+The roadmap's M4 asks that "docs have backlinks, broken-link reports and review state" (doc-1). The catalog items are SHIP-160 (wiki links and backlinks), SHIP-161 (broken references), SHIP-162 (lifecycle and review state), SHIP-163 (rename with link updates), SHIP-164 (archive) and SHIP-179 (heading-level edits); the product brief covers them in sections 8.5, 8.6, 10.6, 10.7, 11.1, 11.3, 11.4, 11.6 and 16.4.
+
+What was built: issues link documents through `documents` ([ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-path.md)), and `doc show` derives the linking issues from the index ([ADR 0011](0011-search-through-a-rebuildable-index.md)). Documents link each other with relative Markdown links, which only the web app resolved, so there were no document backlinks. Record keys (`id`, `title`, `date`, `status`, `superseded_by`) exist, and setting a key on a document without frontmatter was refused ([ADR 0017](0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)).
+
+A new link syntax and new frontmatter keys are lasting formats, so the plan waited for the coordinator's go (decision-34), which picked every recommended option.
+
+## Decision
+
+### Link forms
+
+Recognized in document bodies and issue bodies, never in code spans, fenced or indented code, HTML or images:
+
+| Form | Example | Resolves to |
+| --- | --- | --- |
+| Relative Markdown link, inline or reference definition | `[Releasing](../releasing.md#tags)`, `[r]: releasing.md` | The path relative to the linking document's folder, or to the project root in an issue body (as its images, ADR 0010's amendment of 2026-12-05). `?` is dropped and `#` names the section; each segment is percent-decoded once |
+| Wiki link | `[[decision-34]]`, `[[docs/releasing.md]]`, `[[releasing]]`, `[[releasing#tags\|how to tag]]` | In order: a record ID; a path from the project root; a file name without its extension (case and Unicode form ignored) among the project's documents |
+| An issue's `documents` entry | `documents: [docs/releasing.md]` | As in ADR 0010 |
+| `superseded_by` | `superseded_by: decision-40`, `superseded_by: docs/old-guide.md` | A record ID, as in ADR 0017, or a document path from the project root |
+
+A Markdown link is a document link when its address, before any `?` or `#`, ends in `.md` or `.markdown` (any case) and resolves inside the project root: a scheme, `/` or `\` first, a backslash, a bad `%` escape or a climb above the root is no document link. Links to source files, images, `http(s)` and `mailto` are left alone. A wiki link shows as literal `[[...]]` outside ShipFR: that is its cost, and the reason record ID links (which survive a rename) are worth it.
+
+### Backlinks
+
+- **Read from the body alone:** `readLinks` (markdown) gives every inline link and reference definition with its address and position; core keeps the ones that name a document path (`bodyDocumentLinks`), each once with the first line naming it. They depend only on the file's own bytes.
+- **Kept in the index** with the file's stamp: each link row has a `kind` (`documents` for an issue's list, `body` for a body's link) and a body link's `line`. Index schema 8; an older index is emptied and built again, as always. Ranking counts body links among an item's links.
+- **Resolved when read,** against the documents listed now, never stored resolved: adding, removing or renaming a document changes what a name link means, while the raw rows stay true.
+- **`doc show`** gives `linked_documents` (the other documents whose body links it, by path, each with its mount and title) and `linked_issues` (through `documents` or the body, each once). An index row is trusted only while its file's stamp is the one indexed; every other file is read; with no usable index all are read. Nothing is written by the read.
+
+### Broken and ambiguous
+
+- **Broken:** the target is not a listed document. The reason is `missing`, `outside_mount`, `excluded`, `not_markdown`, `too_large`, `case_mismatch` (with the listed path) or `no_record`.
+- **Ambiguous:** more than one candidate, a wiki name two documents' file names share or a record ID two documents have; every candidate is named.
+- A relative `.md` link that leaves every mount but names an existing file inside the project root is not a document link, and is reported only when that file is missing.
+- They are warnings (`link.document_unresolved`, `link.document_ambiguous`) with their line, never errors: documents never become invalid (ADR 0010).
+
+### Lifecycle keys
+
+All optional. A document without them is read, listed, searched and written as before.
+
+```yaml
+---
+title: Release process
+type: runbook            # a slug; suggested: spec, adr, guide, research, runbook, note
+status: accepted         # decision series: proposed, accepted, rejected, superseded; others: any single line
+owner: dana              # a person or an agent, one line
+reviewed_at: 2026-12-06  # a date or an RFC 3339 timestamp
+reviewed_revision: sha256:3f9a2c...   # the body's revision when reviewed: SHA-256 of the body only
+superseded_by: decision-40            # a record ID or a document path
+archived_at: 2026-12-06               # set by doc archive
+---
+```
+
+- **Status** outside the decision series takes any single line; draft, proposed, accepted, deprecated and superseded are suggested by the help and the web app, so no existing file gets a new warning.
+- **`reviewed_revision` names the body,** not the file: a file's revision can't be written inside the file, and a frontmatter edit is no content change. A body that no longer matches shows "changed since review", a hint, never an error.
+- **Values of the wrong form** are `document.bad_value` warnings and are ignored, as ADR 0017's record keys are.
+
+### Adding frontmatter on an explicit set
+
+Setting a lifecycle key, or archiving, a document without frontmatter inserts a new block with just that key at the start of the file (after a byte order mark), in the file's newline style; every existing byte follows unchanged. This amends ADR 0017's refusal, which kept ShipFR from adding frontmatter on its own: here a person asked for the key. A document whose frontmatter can't be read is still refused.
+
+### Archive
+
+`doc archive` sets `archived_at` to today, and `doc unarchive` clears it. The file stays where it is, so no link breaks and no rename runs. Archived documents stay readable and writable; lists hide them unless asked, and search marks them and ranks them after active hits of the same band. A search hit's `archived` keeps meaning an archived project (ADR 0013).
+
+### Rename
+
+A rename shows a plan of every file it touches, with each file's revision and each changed line: the document moved (and its own relative links rewritten when its folder changes), every relative and wiki path link to it, wiki name links when the name changes (written as a path when the new name would be ambiguous), `documents` entries and `superseded_by` paths. Record ID links need nothing. It applies only with the plan's digest, re-planned under the project lock, refusing the whole rename when any file changed; journaled as one write that creates the new file first, splices each linking file, and deletes the old file last, so an interrupted rename leaves every link resolving. Links in read-only mounts are listed as breaking and need an explicit allowance.
+
+### Append under a heading
+
+Text is appended at the end of a named heading's section (to the next heading of the same or a higher level), with the expected revision, keeping every other byte. Headings match trimmed, without closing `#`s, as plain text, ignoring case; `## Install` also fixes the level. Two or more matches are refused with the candidates (line, level, text and the headings above), and the caller repeats with the heading's line, which the expected revision pins. No date or name is added.
+
+### Where the code goes
+
+| Package | What |
+| --- | --- |
+| `contracts` | `DocumentBacklink`, `DocShow.linked_documents`, and later the lifecycle fields, codes and commands |
+| `markdown` | `readLinks`; later the wiki link reader, the frontmatter insertion and the heading splice |
+| `core` | `resolveAddress` (shared with images), `bodyDocumentLinks`, `linkedDocuments`, the index entries' `bodyLinks`; later resolution, reports, lifecycle, rename and append |
+| `store` | Index schema 8: the link rows' `kind` and `line`, and `documentLinks` |
+| `cli`, `mcp`, `service`, `apps/web` | `doc show` shows what links to a document; later the reports and the new commands |
+
+## Alternatives considered
+
+- **No new link syntax** (Markdown links and `documents` only). Every link would render on GitHub, but "ambiguous" would only mean a duplicate record ID, and no link would survive a rename without being rewritten.
+- **Store backlinks in the document,** or the resolved targets in the index. Either goes stale when another file changes; raw rows resolved at read time stay true.
+- **Refuse lifecycle keys on a document without frontmatter,** as ADR 0017 did. Such documents could then never be archived or reviewed through ShipFR.
+- **Archive by moving the file** into an archive folder. A rename for every archive, with paths and issue links changing, for what one key says.
+- **A fixed status list for every document.** Existing documents with their own words would gain warnings for no gain.
+- **Index the target as written and resolve every Markdown link at read time.** A relative link's path depends only on the linking file, so it is resolved once, when indexed, and the index can rank by it.
+
+## Consequences
+
+- A document shows what links to it in every client from SHIP-330.1, and the index rebuilds once to schema 8.
+- Search ranking now counts body links, so a document many pages link moves up among equal matches.
+- Links in an issue body resolve against the project root, which differs from how GitHub resolves them for a file in `.shipfr/issues/`; images already do the same.
+- Comments' links are not counted yet.
+- The later subtasks add the wiki link reader, reports, lifecycle keys, archive, rename and heading append to this record's rules; each amends this record only where its build differs.

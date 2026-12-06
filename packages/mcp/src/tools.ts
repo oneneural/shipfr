@@ -317,7 +317,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "doc_show",
 		title: "Show a document",
 		description:
-			"One document by its path from doc_list, or by its record ID (decision-42): its frontmatter, Markdown body, title, revision and the issues that link to it (linked_issues; as `shipfr doc show --json`). A path outside the project's mounts, excluded, too large or not Markdown is not_found.document with details.reason; ShipFR never reads such a file. A record ID no document has is details.reason no_record; one that several have is duplicate, with details.paths.",
+			"One document by its path from doc_list, or by its record ID (decision-42): its frontmatter, Markdown body, title, revision, the other documents whose body links to it (linked_documents) and the issues that link to it through their documents list or their body (linked_issues), both derived from the files and always current (as `shipfr doc show --json`). A path outside the project's mounts, excluded, too large or not Markdown is not_found.document with details.reason; ShipFR never reads such a file. A record ID no document has is details.reason no_record; one that several have is duplicate, with details.paths.",
 		schema: docShowSchema,
 		command: "doc.show",
 		readOnly: true,

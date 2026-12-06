@@ -264,7 +264,7 @@ Every screen works from a 640 px window (half a laptop screen, a window beside t
 - **Columns go before the title truncates,** in a fixed order. The issue list drops Labels below 800 px of list width, then Assignee below 640 px; status, ID, title, priority and the updated time always show. The projects table drops Updated below 740 px, then Location below 630 px.
 - **Controls never shrink into each other.** A view header's controls keep their size; below 640 px of header their key chips go, and the row wraps as a last resort.
 - **The list's shortcut bar stays on one line.** Each hint is one unbreakable unit. When room runs short the hints worth least go first (Reorder, Change status, New issue, Filter, Move); Open issue, Close and Shortcuts stay, and keys show without labels only when even those don't fit. Below 768 px the bar is hidden.
-- **A rail beside the content stacks above it when the content would get too narrow:** the issue page's properties under 840 px of main view, a document's rail under 720 px of its area. A stacked document rail lists three linked issues and the first five entries of the table of contents, each with a button for the rest, and its properties go below the text, so the text stays in view.
+- **A rail beside the content stacks above it when the content would get too narrow:** the issue page's properties under 840 px of main view, a document's rail under 720 px of its area. A stacked document rail lists the first three of what links to it and the first five entries of the table of contents, each with a button for the rest, and its properties go below the text, so the text stays in view.
 - **Only the board scrolls sideways,** inside its own columns.
 
 What each surface shows without a click:
@@ -274,7 +274,7 @@ What each surface shows without a click:
 | Issue row | Status icon, ID, title, priority icon, up to two labels then `+n`, assignee or claiming agent with a live dot, linked-doc indicator, updated time (`now`, `18 m`, `3 h`, `2 d`, then a date; the full time on hover) |
 | Issue page | Title; objective and acceptance criteria as a checklist near the top; the properties rail (status, criteria progress, the plan's revision, priority, assignee, claim owner and last heartbeat, milestone, labels, dependencies and blockers, linked docs, branch); then activity |
 | Board card | ID, title, priority, claim owner, blocked flag (the column is the status) |
-| Document page | The file's path, revision, Edit (or Read-only and why), linked issues; while editing, the save state and a conflict banner when needed |
+| Document page | The file's path, revision, Edit (or Read-only and why), what links to it (Linked from: documents, then issues); while editing, the save state and a conflict banner when needed |
 | Agents view | Each agent with a live claim: what it works on, its last heartbeat as `12 s ago`, Waiting for you with the question, its phase and latest word, the claim's end; then recent handoffs and submits |
 
 Secondary detail (raw history, settings) lives one level down. Never turn an issue into a long form.

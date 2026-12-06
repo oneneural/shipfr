@@ -2152,8 +2152,8 @@ try {
 			? ""
 			: await (await fetch(`${address}/assets/${docsChunk}`, { headers: fresh })).text();
 	check(
-		docsScript.includes("Mounted files") && docsScript.includes("Linked issues"),
-		"the installed web app has the docs view (the mounted-files tree and linked issues), in a chunk its script names",
+		docsScript.includes("Mounted files") && docsScript.includes("Linked from"),
+		"the installed web app has the docs view (the mounted-files tree and what links to a document), in a chunk its script names",
 	);
 	const docWeb = (await fromApp("/v1/showDoc", { scope, path: "docs/guide.md" })) as {
 		ok: boolean;

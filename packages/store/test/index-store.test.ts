@@ -37,6 +37,7 @@ function entry(path: string, body: string, extra: Partial<IndexEntry> = {}): Ind
 		title: extra.title ?? path,
 		searchable: true,
 		links: [],
+		bodyLinks: [],
 		blockedBy: [],
 		parentUid: null,
 		headings: [],
@@ -464,6 +465,7 @@ describe("links (SHIP-13.4)", () => {
 			title: "ATL1-one.md",
 			status: "todo",
 			links: ["docs/a.md", "docs/café.md"],
+			bodyLinks: [],
 			blockedBy: [],
 			parentUid: null,
 		});
@@ -522,13 +524,117 @@ describe("links (SHIP-13.4)", () => {
 			"CREATE TABLE projects (uid TEXT PRIMARY KEY, indexed_at TEXT NOT NULL); CREATE TABLE entries (id INTEGER PRIMARY KEY); PRAGMA application_id = 1397248073; PRAGMA user_version = 1;",
 		);
 		v1.close();
-		expect(INDEX_SCHEMA_VERSION).toBe(7);
+		expect(INDEX_SCHEMA_VERSION).toBe(8);
 		expect(await createFileSearchIndex(folder).issueLinks(P)).toBeNull();
 		const index = createFileSearchIndex(folder);
 		const session = await index.open();
 		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
 		await put(session, entry("ATL1-one.md", "x", { links: ["docs/a.md"] }));
 		expect((await index.issueLinks(P))?.get("ATL1-one.md")?.links).toStrictEqual(["docs/a.md"]);
+		index.close();
+		expect(header(path).version).toBe(INDEX_SCHEMA_VERSION);
+	});
+});
+
+describe("body links (SHIP-330.1, ADR 0027)", () => {
+	it("keeps each body's links apart from an issue's documents, with their lines, replaced with the entry", async () => {
+		const folder = tempFolder();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		await put(
+			session,
+			entry("ATL1-one.md", "x", {
+				links: ["docs/a.md"],
+				bodyLinks: [
+					{ path: "docs/a.md", line: 3 },
+					{ path: "docs/cafe\u0301.md", line: 5 },
+				],
+			}),
+			entry("docs/a.md", "z", { title: "A", bodyLinks: [{ path: "docs/b.md", line: 1 }] }),
+			entry("docs/b.md", "zz", { title: "B" }),
+		);
+		const issues = await index.issueLinks(P);
+		expect(issues?.get("ATL1-one.md")).toMatchObject({
+			links: ["docs/a.md"],
+			bodyLinks: ["docs/a.md", "docs/café.md"],
+		});
+		expect(await index.documentLinks(P)).toStrictEqual(
+			new Map([
+				["docs/a.md", { stamp: "s-1", title: "A", bodyLinks: ["docs/b.md"] }],
+				["docs/b.md", { stamp: "s-2", title: "B", bodyLinks: [] }],
+			]),
+		);
+		const db = new DatabaseSync(join(folder, INDEX_FILE), { readOnly: true });
+		expect(
+			db
+				.prepare("SELECT kind, path, line FROM links ORDER BY rowid")
+				.all()
+				.map((row) => ({ ...row })),
+		).toStrictEqual([
+			{ kind: "documents", path: "docs/a.md", line: null },
+			{ kind: "body", path: "docs/a.md", line: 3 },
+			{ kind: "body", path: "docs/café.md", line: 5 },
+			{ kind: "body", path: "docs/b.md", line: 1 },
+		]);
+		db.close();
+
+		await session.commit({
+			updates: [
+				{
+					projectUid: P,
+					indexedAt: "2026-12-06T00:00:00.000Z",
+					put: [{ entry: entry("docs/a.md", "zzz", { title: "A" }), expected: "s-1" }],
+					drop: [{ key: "document:docs/b.md", expected: "s-2" }],
+				},
+			],
+		});
+		expect(await index.documentLinks(P)).toStrictEqual(
+			new Map([["docs/a.md", { stamp: "s-3", title: "A", bodyLinks: [] }]]),
+		);
+		index.close();
+	});
+
+	it("reads document links without creating, changing or repairing anything; null with no usable file", async () => {
+		const folder = tempFolder();
+		expect(await createFileSearchIndex(folder).documentLinks(P)).toBeNull();
+		expect(readdirSync(folder)).toStrictEqual([]);
+		const index = createFileSearchIndex(folder);
+		await put(
+			await index.open(),
+			entry("docs/a.md", "z", { bodyLinks: [{ path: "docs/b.md", line: 2 }] }),
+		);
+		index.close();
+		const before = snapshot(folder);
+		expect(
+			(await createFileSearchIndex(folder).documentLinks(P))?.get("docs/a.md")?.bodyLinks,
+		).toStrictEqual(["docs/b.md"]);
+		expect(await createFileSearchIndex(folder).documentLinks(Q)).toStrictEqual(new Map());
+		expect(snapshot(folder)).toStrictEqual(before);
+		writeFileSync(join(folder, INDEX_FILE), "garbage".repeat(200));
+		expect(await createFileSearchIndex(folder).documentLinks(P)).toBeNull();
+	});
+
+	it("takes a version 7 index (links without a kind) for an older one: unusable for reads, emptied and built again", async () => {
+		const folder = tempFolder();
+		const path = join(folder, INDEX_FILE);
+		const first = createFileSearchIndex(folder);
+		await put(await first.open(), entry("ATL1-one.md", "x", { links: ["docs/a.md"] }));
+		first.close();
+		const v7 = new DatabaseSync(path);
+		v7.exec(
+			"DROP TABLE links; CREATE TABLE links (entry_id INTEGER NOT NULL, path TEXT NOT NULL, UNIQUE (entry_id, path)); PRAGMA user_version = 7;",
+		);
+		v7.close();
+		expect(await createFileSearchIndex(folder).issueLinks(P)).toBeNull();
+		expect(await createFileSearchIndex(folder).documentLinks(P)).toBeNull();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
+		expect(await session.stamps(P)).toStrictEqual(new Map());
+		await put(session, entry("docs/a.md", "z", { bodyLinks: [{ path: "docs/b.md", line: 1 }] }));
+		expect((await index.documentLinks(P))?.get("docs/a.md")?.bodyLinks).toStrictEqual([
+			"docs/b.md",
+		]);
 		index.close();
 		expect(header(path).version).toBe(INDEX_SCHEMA_VERSION);
 	});
@@ -1043,7 +1149,7 @@ describe("filters (SHIP-311.2)", () => {
 			new Set(["ATL2-issue.md", "ATL3-issue.md", "ATL5-issue.md"]),
 		);
 		index.close();
-		expect(header(path).version).toBe(7);
+		expect(header(path).version).toBe(INDEX_SCHEMA_VERSION);
 	});
 
 	it("filters 2,500 issues within five times the CPU time of the same search unfiltered", async () => {

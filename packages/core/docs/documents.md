@@ -3,7 +3,7 @@
 How core mounts a project's documentation where it is,
 reads it and writes it ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md); writes and record IDs [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)).
 Code: `src/doc-paths.ts` (path form), `src/exclusions.ts`, `src/mounts.ts` (the `documentation` value), `src/docs.ts` (`listDocs`, `showDoc`, `findDocument`, `findDocumentOrRecord`), `src/record-ids.ts` (record IDs and their keys), `src/write-docs.ts` (`createDoc`, `updateDoc`),
-`src/mount-docs.ts` (`mountDocs`, `unmountDocs`), and for links `src/links.ts` (`resolveLinks`) and `src/backlinks.ts` (`linkedIssues`).
+`src/mount-docs.ts` (`mountDocs`, `unmountDocs`), and for links `src/links.ts` (`resolveLinks`), `src/doc-links.ts` (`bodyDocumentLinks`), `src/relative-address.ts` (`resolveAddress`) and `src/backlinks.ts` (`linkedIssues`, `linkedDocuments`).
 
 ## Mounts
 
@@ -118,10 +118,23 @@ An issue links documents through its `documents` list: paths relative to the pro
 - **Resolving** (`issue show`): each entry resolves only when `findDocument` finds it and its listed path equals the entry in NFC, case included, so a link that works on a Mac works on Linux.
   Every other entry gets `resolved: false` with a reason and one `link.document_unresolved` warning on the issue; the issue stays valid and writable.
   `issue list` doesn't resolve links, so it never walks a mount.
-- **The reverse side** (`doc show`'s `linked_issues`): the search index keeps each issue's links (ADR 0011).
+- **The reverse side** (`doc show`'s `linked_issues`): the search index keeps each issue's links (ADR 0011): its `documents` and its body's links to documents (below).
   `linkedIssues` reads them through `SearchIndex.issueLinks`, which opens the file read-only, trusts them only for an issue file whose stamp is still the one indexed, and reads every other issue file itself (changed, new, or all of them when there is no usable index).
   So it is always current, works without the index, and writes nothing, not even the index.
-  Issues are sorted by readable number.
+  An issue that links a document both ways is listed once. Issues are sorted by readable number.
+
+## Links between documents
+
+A body links a document with an ordinary relative Markdown link ([ADR 0027](../../../docs/adr/0027-connected-documents.md)): `[the guide](../guide.md#install)` in a document, `[the spec](docs/spec.md)` in an issue body.
+
+- **What counts** (`bodyDocumentLinks`): inline links and reference definitions (`readLinks` in markdown; code spans, fenced and indented code, HTML and images never), whose address, before any `?` or `#`, ends in `.md` or `.markdown` (any case).
+  The address is resolved by `resolveAddress`, the rule images follow and the web app's `resolveDocLink` mirrors: against the document's folder, or the project root for an issue body; a scheme, `/` or `\` first, a backslash, a bad `%` escape or a climb above the root is no link; each segment is decoded once; the result is NFC.
+  Each path counts once per body, with the first line (in the body) that names it. A link to a section of the same page (`#install`) is none.
+- **Derived from the body alone:** the path is not looked up, so the result holds until that file changes, and the index keeps it with the file's stamp (`IndexEntry.bodyLinks`, schema 8, [search](search.md)).
+  Whether the path is a document is decided when it is read.
+- **`doc show`'s `linked_documents`** (`linkedDocuments`): every other document `doc list` lists (the same walk, no file opened), whose body links the shown document's listed path exactly, by path, each with its mount and title.
+  As `linkedIssues`, it reads `SearchIndex.documentLinks` read-only, trusts a row only while the document's stamp is the one indexed, and reads every other document itself, so an edit made outside ShipFR shows at once, without the index or a rebuild. Nothing is written.
+  A document's link to itself is left out.
 
 ## Images
 

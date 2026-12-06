@@ -15,6 +15,7 @@ import {
 	type IndexBatch,
 	type IndexCount,
 	type IndexEntry,
+	type IndexedDocument,
 	type IndexedIssue,
 	type IndexFilter,
 	type IndexFilterField,
@@ -41,9 +42,10 @@ import { errorCode } from "./io-failure.ts";
  * (SHIP-300.3): each issue's `blocked_by` and `parent_uid`, for finding issues by UID without reading every file. 5
  * (SHIP-300.4, ADR 0021): comment files, each with its issue's UID (in `parent_uid`), its `actor` and `created_at`. 6
  * (SHIP-311.1): bodies as plain text with their headings (a column of their own and their places), and each issue's
- * `blocked_by` as rows, for ranking by links.
+ * `blocked_by` as rows, for ranking by links. 8 (SHIP-330.1, ADR 0027): each link row has its `kind`, an issue's
+ * `documents` entry or a link written in an issue's or a document's body, and that body link's `line`.
  */
-export const INDEX_SCHEMA_VERSION = 7;
+export const INDEX_SCHEMA_VERSION = 8;
 
 /** `PRAGMA application_id`, "SHPI": tells the index from the runtime store ("SHPR") and any other database. */
 const APPLICATION_ID = 0x53485049;
@@ -389,6 +391,32 @@ export function createFileSearchIndex(
 		return memory;
 	};
 
+	/**
+	 * One read of the file as `inspect` reads it, nothing created, changed or repaired: null when there is no usable
+	 * index file (missing, damaged, older, newer, foreign, busy), so the caller reads the project's files instead.
+	 */
+	const readOnly = async <T>(read: (db: DatabaseSync) => T): Promise<T | null> => {
+		const { DatabaseSync: Database } = await load();
+		try {
+			if (!lstatSync(path).isFile()) return null;
+		} catch {
+			return null;
+		}
+		const found = classify(Database, true);
+		if (found.state !== "ok") {
+			if ("db" in found) found.db.close();
+			return null;
+		}
+		try {
+			return snapshot(found.db, () => read(found.db));
+		} catch {
+			// Damaged or busy: the caller reads the files instead.
+			return null;
+		} finally {
+			found.db.close();
+		}
+	};
+
 	return {
 		async open(openOptions = {}) {
 			const { DatabaseSync: Database } = await load();
@@ -446,25 +474,11 @@ export function createFileSearchIndex(
 		},
 
 		async issueLinks(projectUid) {
-			const { DatabaseSync: Database } = await load();
-			try {
-				if (!lstatSync(path).isFile()) return null;
-			} catch {
-				return null;
-			}
-			const found = classify(Database, true);
-			if (found.state !== "ok") {
-				if ("db" in found) found.db.close();
-				return null;
-			}
-			try {
-				return snapshot(found.db, () => readIssueLinks(found.db, projectUid));
-			} catch {
-				// Damaged or busy: the caller reads the issue files instead.
-				return null;
-			} finally {
-				found.db.close();
-			}
+			return readOnly((db) => readIssueLinks(db, projectUid));
+		},
+
+		async documentLinks(projectUid) {
+			return readOnly((db) => readDocumentLinks(db, projectUid));
 		},
 
 		close() {
@@ -548,7 +562,9 @@ function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
 		},
 	};
 	const insert: Inserts = {
-		link: db.prepare("INSERT OR IGNORE INTO links (entry_id, path) VALUES (?, ?)"),
+		link: db.prepare(
+			"INSERT OR IGNORE INTO links (entry_id, kind, path, line) VALUES (?, ?, ?, ?)",
+		),
 		dep: db.prepare("INSERT OR IGNORE INTO deps (entry_id, uid) VALUES (?, ?)"),
 		entry: db.prepare(
 			`INSERT INTO entries (project_uid, key, kind, path, stamp, ref_id, id_key, uid, status, mount, title, blocked_by,
@@ -626,7 +642,10 @@ function put(insert: Inserts, projectUid: string, key: IndexKey, entry: IndexEnt
 		entry.place,
 		entry.unread.length === 0 ? "" : `,${entry.unread.join(",")},`,
 	) as { id: number };
-	for (const link of entry.links) insert.link.run(id, link.normalize("NFC"));
+	for (const link of entry.links) insert.link.run(id, "documents", link.normalize("NFC"), null);
+	for (const link of entry.bodyLinks) {
+		insert.link.run(id, "body", link.path.normalize("NFC"), link.line);
+	}
 	for (const uid of entry.blockedBy) insert.dep.run(id, uid);
 	if (!entry.searchable) return;
 	insert.text.run(
@@ -670,8 +689,9 @@ const COLUMNS = `e.id, e.project_uid, e.kind, e.path, e.ref_id, e.uid, e.status,
 	${COMMENT_ISSUE("title")} AS issue_title`;
 
 /**
- * How linked an entry is (SHIP-311.1), for ranking between equals: an issue's linked documents, its `blocked_by` and
- * the issues of its project it blocks; the issues of its project that link a document; nothing for a comment.
+ * How linked an entry is (SHIP-311.1), for ranking between equals: the documents an issue links (its `documents` and,
+ * since schema 8, its body's links), its `blocked_by` and the issues of its project it blocks; the issues and documents
+ * of its project that link a document; nothing for a comment.
  * `CROSS JOIN` keeps SQLite from starting at `entries` by project, which walked every entry of the project for each
  * match: from the link's indexed `uid` or `path` it is a few lookups (SHIP-148: 400 ms to 6 ms for a workspace search).
  */
@@ -1079,13 +1099,14 @@ function readIssueLinks(db: DatabaseSync, projectUid: string): Map<string, Index
 		blocked_by: string;
 		parent_uid: string | null;
 	}[];
-	const byId = new Map<number, string[]>();
+	const byId = new Map<number, Record<string, string[]>>();
 	for (const row of rows) {
 		const blockedBy = listOf(row.blocked_by);
 		// A row whose list can't be read stands in for nothing: the caller reads that file.
 		if (blockedBy === null) continue;
 		const links: string[] = [];
-		byId.set(row.id, links);
+		const bodyLinks: string[] = [];
+		byId.set(row.id, { documents: links, body: bodyLinks });
 		issues.set(row.path, {
 			stamp: row.stamp,
 			id: row.ref_id,
@@ -1093,18 +1114,49 @@ function readIssueLinks(db: DatabaseSync, projectUid: string): Map<string, Index
 			title: row.title,
 			status: row.status,
 			links,
+			bodyLinks,
 			blockedBy,
 			parentUid: row.parent_uid,
 		});
 	}
-	const links = db
-		.prepare(
-			`SELECT l.entry_id, l.path FROM links l JOIN entries e ON e.id = l.entry_id
-			WHERE e.project_uid = ? ORDER BY l.rowid`,
-		)
-		.all(projectUid) as { entry_id: number; path: string }[];
-	for (const link of links) byId.get(link.entry_id)?.push(link.path);
+	for (const link of linkRows(db, projectUid, "issue")) {
+		byId.get(link.entry_id)?.[link.kind]?.push(link.path);
+	}
 	return issues;
+}
+
+/** A project's indexed documents by path, each with the document paths its body links to (ADR 0027). */
+function readDocumentLinks(db: DatabaseSync, projectUid: string): Map<string, IndexedDocument> {
+	const documents = new Map<string, IndexedDocument>();
+	const rows = db
+		.prepare(
+			"SELECT id, path, stamp, title FROM entries WHERE project_uid = ? AND kind = 'document'",
+		)
+		.all(projectUid) as { id: number; path: string; stamp: string; title: string | null }[];
+	const byId = new Map<number, string[]>();
+	for (const row of rows) {
+		const bodyLinks: string[] = [];
+		byId.set(row.id, bodyLinks);
+		documents.set(row.path, { stamp: row.stamp, title: row.title, bodyLinks });
+	}
+	for (const link of linkRows(db, projectUid, "document")) {
+		if (link.kind === "body") byId.get(link.entry_id)?.push(link.path);
+	}
+	return documents;
+}
+
+/** The link rows of a project's entries of one kind, in the order they were written. */
+function linkRows(
+	db: DatabaseSync,
+	projectUid: string,
+	kind: "issue" | "document",
+): { entry_id: number; kind: string; path: string }[] {
+	return db
+		.prepare(
+			`SELECT l.entry_id, l.kind, l.path FROM links l JOIN entries e ON e.id = l.entry_id
+			WHERE e.project_uid = ? AND e.kind = ? ORDER BY l.rowid`,
+		)
+		.all(projectUid, kind) as { entry_id: number; kind: string; path: string }[];
 }
 
 /** A JSON list of strings as `put` writes it; null for anything else. */
@@ -1182,7 +1234,8 @@ function createSchema(db: DatabaseSync): void {
 		CREATE INDEX entries_id_key ON entries (id_key);
 		CREATE INDEX entries_uid ON entries (uid);
 		CREATE INDEX entries_path_fold ON entries (path_fold);
-		CREATE TABLE links (entry_id INTEGER NOT NULL, path TEXT NOT NULL, UNIQUE (entry_id, path));
+		CREATE TABLE links (entry_id INTEGER NOT NULL, kind TEXT NOT NULL, path TEXT NOT NULL, line INTEGER,
+			UNIQUE (entry_id, kind, path));
 		CREATE INDEX links_path ON links (path);
 		CREATE TABLE deps (entry_id INTEGER NOT NULL, uid TEXT NOT NULL, UNIQUE (entry_id, uid));
 		CREATE INDEX deps_uid ON deps (uid);

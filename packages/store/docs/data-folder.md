@@ -165,10 +165,10 @@ It is never backed up or trusted over the files, and nothing in it touches `runt
 
 - **Written by `search` and `index rebuild`** (`createFileSearchIndex`), and by `issue show` and the context pack only to bring a project's issue rows up to date with files they had to read (new, changed or renamed since the last write), dropping rows of files no longer listed.
   That write never makes the data folder, and is skipped when the index is busy, can't be used or would be in memory.
-  `index status`, `doc show` (for its linked issues) and those two reads (for the rows, `issueLinks`) open it read-only, or not at all when it is missing.
+  `index status`, `doc show` (for its linked documents and issues, `documentLinks` and `issueLinks`) and those two reads (for the rows, `issueLinks`) open it read-only, or not at all when it is missing.
   Other issue and document commands never open it.
 - **Format:** SQLite through `node:sqlite` with an FTS5 table (`unicode61 remove_diacritics 2`), `PRAGMA application_id` `0x53485049` ("SHPI"),
-  `PRAGMA user_version` 7 (2 added `links`; 3 fixed earlier builds, which indexed a dotted ID as none; 4 added `blocked_by` and `parent_uid`; 5 added comment entries with their `actor` and `created_at`; 6 indexes bodies as plain text with their headings, and `deps`; 7 adds the issue values search filters compare; an older file is emptied and built again, and reads it as no index until then),
+  `PRAGMA user_version` 8 (2 added `links`; 3 fixed earlier builds, which indexed a dotted ID as none; 4 added `blocked_by` and `parent_uid`; 5 added comment entries with their `actor` and `created_at`; 6 indexes bodies as plain text with their headings, and `deps`; 7 adds the issue values search filters compare; 8 gives each link its kind, an issue's `documents` entry or a body's link to a document, and the body link's line; an older file is emptied and built again, and reads it as no index until then),
   a rollback journal (`journal_mode DELETE`, so there is never a `-wal` or `-shm` file) and `synchronous NORMAL`.
   A new version raises `user_version` and empties an older file in place; there are no migrations.
 - **Tables:** `projects` (each project's UID and when it was last brought up to date), `entries` (one row per issue file, comment file or document: its project, kind, path, stamp, ID, UID, status, mount, title, an issue's `blocked_by` as a JSON list and its `parent_uid` (a comment's issue UID,
