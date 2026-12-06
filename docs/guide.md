@@ -244,7 +244,7 @@ There is no sign-in: the board opens at `http://127.0.0.1:<port>/` in any browse
 - **Backlog, Blocked, Milestones, Docs, Overview and Projects** views, and search across issues, documents and comments (`/`).
 - **Agents:** each agent holding a claim, what it works on, when it was last heard from (`12 s ago`), whether it waits for you and its question, its phase and latest progress report; then recent handoffs and submits, each with its full record. An issue shows its agent's work the same way. Every project's agents, or one project's (G then A).
 - **Keyboard first:** ⌘K (Ctrl+K) opens the command palette; `?` lists every shortcut; `C` creates an issue; G then a letter goes to a view.
-- **The status bar** says whether your edits saved, which conflicts wait, whether the page is live, the index's state and how many agents hold claims (a link to the agents view, where Reset claims… is).
+- **The status bar** says whether your edits saved, which conflicts wait, whether the page is live, the index's state and how many agents hold claims in the project (outside one, how many agent profiles you have), a link to the agents view, where Reset claims… is.
 
 It follows your system's light or dark theme, or the one you pick, and updates live. How it works: [ADR 0007](adr/0007-the-web-app-packaging-and-sign-in.md), [ADR 0023](adr/0023-the-board-opens-without-signing-in.md) and [apps/web](../apps/web/README.md).
 

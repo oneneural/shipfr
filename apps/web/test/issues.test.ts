@@ -20,6 +20,7 @@ import {
 	moveSelection,
 	NO_FILTER,
 	panelLayout,
+	profilesLabel,
 	progressText,
 	relativeTime,
 	toggleState,
@@ -508,6 +509,14 @@ describe("heldIssues and agentsLabel", () => {
 		expect(agentsLabel(held)).toBe("2 agents active");
 		expect(agentsLabel(held.slice(0, 2))).toBe("1 agent active");
 		expect(agentsLabel([])).toBe("No agents active");
+	});
+});
+
+describe("profilesLabel", () => {
+	it("counts the workspace's agent profiles in words, without saying they are active", () => {
+		expect(profilesLabel(0)).toBe("No agent profiles");
+		expect(profilesLabel(1)).toBe("1 agent profile");
+		expect(profilesLabel(3)).toBe("3 agent profiles");
 	});
 });
 

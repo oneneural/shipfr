@@ -159,7 +159,8 @@ describe.skipIf(browser === null)("agents in the browser (SHIP-314.1)", () => {
 		expect(
 			await js<string>(page, `document.querySelector("[data-agents-count]").textContent`),
 		).toBe("2 agents active");
-		await shows(page, `${agents} === "2 agents active"`);
+		// The status bar counts the workspace's agent profiles outside a project, and none was added.
+		await shows(page, `${agents} === "No agent profiles"`);
 		expect(await js<string>(page, `${row("ATL-43")}.dataset.agentState`)).toBe("waiting");
 		expect(
 			await js<boolean>(page, `${row("ATL-43")}.querySelector("[data-waiting-badge]") !== null`),
@@ -209,7 +210,10 @@ describe.skipIf(browser === null)("agents in the browser (SHIP-314.1)", () => {
 		);
 		run(["issue", "claim", "ATL-9"], "agent-e");
 		await shows(page, `${row("ATL-9")}?.dataset.agentState === "claimed"`);
-		await shows(page, `${agents} === "3 agents active"`);
+		await shows(
+			page,
+			`document.querySelector("[data-agents-count]").textContent === "3 agents active"`,
+		);
 		run(["issue", "release", "ATL-9"], "agent-e");
 		await shows(page, `${row("ATL-9")} === null`);
 

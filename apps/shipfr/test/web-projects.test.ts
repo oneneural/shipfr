@@ -218,14 +218,35 @@ describe.skipIf(browser === null)("the projects page (SHIP-299.3)", () => {
 		expect(path(page)).toBe("/projects/ATL");
 	});
 
-	it("reads a row's issues only once it comes near the view", async () => {
+	it("reads a row's issues only once it comes near the view, with the status bar showing", async () => {
 		const w = await workspace({ more: 14 });
 		const page = await w.openAt("/projects", { width: 1440, height: 420 });
+		const listed = JSON.parse(
+			w.run(w.m.home, "project", "list", "--json"),
+		) as Envelope<ProjectList>;
+		if (!listed.ok) throw new Error("no list");
+		const p13 = listed.data.projects.find((project) => project.key === "P13")?.uid;
+		expect(p13).toBeTypeOf("string");
+		// Every project whose issues the page asks for, from its load on.
+		const read: string[] = [];
+		page.on("request", (request) => {
+			if (new URL(request.url()).pathname !== "/v1/listIssues") return;
+			read.push((request.postDataJSON() as { scope: { project?: string } }).scope.project ?? "");
+		});
+		await page.reload();
+		await page.waitForSelector("[data-view-title]");
 		await shows(page, `${cell("ATL", "open")} === "4"`);
+		// The status bar has read what its agents count shows: before, that read every project's issues, P13's too.
+		await shows(
+			page,
+			`!["", "Agents…"].includes(document.querySelector("footer [data-agents]")?.textContent ?? "")`,
+		);
 		// Far below the view: not read yet.
 		expect(await js(page, cell("P13", "open"))).toBe("…Loading");
+		expect(read).not.toContain(p13);
 		await page.evaluate(`document.querySelector("[data-projects]").scrollTo(0, 1e6)`);
 		await shows(page, `${cell("P13", "open")} === "0"`);
+		expect(read).toContain(p13);
 	});
 });
 
