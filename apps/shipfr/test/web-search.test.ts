@@ -143,6 +143,8 @@ describe.skipIf(browser === null)("search in a browser (SHIP-13.6)", () => {
 
 		// The sidebar's Search opens it too, in the project in view.
 		await page.click('nav[aria-label="Workspace"] a[href^="/projects/STU"]');
+		// The page first, then its list, so a failure says which didn't come.
+		await shows(page, `location.pathname === "/projects/STU"`);
 		await page.waitForSelector('[data-issue="STU-1"]');
 		await page.click('nav[aria-label="Workspace"] a[aria-keyshortcuts="/"]');
 		await shows(page, `location.search === "?project=STU"`);
