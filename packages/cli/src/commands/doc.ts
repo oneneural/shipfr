@@ -31,6 +31,7 @@ export function registerDoc(cli: Runner, program: Command): void {
 		.option("--mount <key>", "only this mount's documents")
 		.option("--series <series>", "only records of this series, such as decision or doc")
 		.option("--status <status>", "only records with this status, such as proposed")
+		.option("--archived", "list archived documents too")
 		.option("--limit <n>", `show at most this many documents (1 to ${LIST_PAGE_MAX}); default all`)
 		.option("--cursor <c>", "go on from an earlier page: its next cursor, with the same mount")
 		.action(async (_options: unknown, command: Command) => {
@@ -40,12 +41,14 @@ export function registerDoc(cli: Runner, program: Command): void {
 				mount,
 				series,
 				status,
+				archived,
 				...paging
 			} = command.optsWithGlobals<{
 				project?: string;
 				mount?: string;
 				series?: string;
 				status?: string;
+				archived?: boolean;
 				limit?: string;
 				cursor?: string;
 			}>();
@@ -56,6 +59,7 @@ export function registerDoc(cli: Runner, program: Command): void {
 				...(mount === undefined ? {} : { mount }),
 				...(series === undefined ? {} : { series }),
 				...(status === undefined ? {} : { status }),
+				...(archived === true ? { archived: true } : {}),
 				...page,
 			});
 			cli.report("doc.list", outcome, (value, here) => human.docList(value, here));
@@ -289,45 +293,62 @@ export function registerDoc(cli: Runner, program: Command): void {
 			);
 		});
 
-	doc
-		.command("review <path>")
-		.description(
-			"record that you reviewed a document as it is: today's date and its body's revision, in one write",
-		)
-		.option(
-			"--expected-revision <revision>",
-			"write only if the document still has this revision (default: the one ShipFR reads first)",
-		)
-		.option(
-			"--idempotency-key <key>",
-			"run it again safely with the same key: it is applied at most once",
-		)
-		.option(
-			"--actor <name>",
-			"who the activity log names as saving it (default: SHIPFR_ACTOR, else your user name)",
-		)
-		.action(async (path: string, _options: unknown, command: Command) => {
-			cli.ran = "doc.review";
-			const options = command.optsWithGlobals<ReviewOptions>();
-			const scope = scopeOf(cli.io.cwd, options.project);
-			let expected = options.expectedRevision;
-			if (expected === undefined) {
-				const shown = await cli.io.api.showDoc({ scope, path });
-				if (!shown.ok) return cli.report("doc.review", shown, () => "");
-				expected = shown.value.document.revision;
-			}
-			const outcome = await cli.io.api.updateDoc({
-				scope,
-				path,
-				expected_revision: expected,
-				review: true,
-				...keyOf(options),
-				...byActor(cli, options),
+	// `doc review`, `doc archive` and `doc unarchive` are `doc update` with one lifecycle change (ADR 0027).
+	const lifecycleCommand = (
+		name: "review" | "archive" | "unarchive",
+		description: string,
+		change: Pick<UpdateDocInput, "review" | "archived">,
+	): void => {
+		const ran = `doc.${name}` as const;
+		doc
+			.command(`${name} <path>`)
+			.description(description)
+			.option(
+				"--expected-revision <revision>",
+				"write only if the document still has this revision (default: the one ShipFR reads first)",
+			)
+			.option(
+				"--idempotency-key <key>",
+				"run it again safely with the same key: it is applied at most once",
+			)
+			.option(
+				"--actor <name>",
+				"who the activity log names as saving it (default: SHIPFR_ACTOR, else your user name)",
+			)
+			.action(async (path: string, _options: unknown, command: Command) => {
+				cli.ran = ran;
+				const options = command.optsWithGlobals<ReviewOptions>();
+				const scope = scopeOf(cli.io.cwd, options.project);
+				let expected = options.expectedRevision;
+				if (expected === undefined) {
+					const shown = await cli.io.api.showDoc({ scope, path });
+					if (!shown.ok) return cli.report(ran, shown, () => "");
+					expected = shown.value.document.revision;
+				}
+				const outcome = await cli.io.api.updateDoc({
+					scope,
+					path,
+					expected_revision: expected,
+					...change,
+					...keyOf(options),
+					...byActor(cli, options),
+				});
+				cli.report(ran, keyedHint(outcome, options), (value, here) => human.docWrite(value, here));
 			});
-			cli.report("doc.review", keyedHint(outcome, options), (value, here) =>
-				human.docWrite(value, here),
-			);
-		});
+	};
+	lifecycleCommand(
+		"review",
+		"record that you reviewed a document as it is: today's date and its body's revision, in one write",
+		{ review: true },
+	);
+	lifecycleCommand(
+		"archive",
+		"archive a document: today's date in archived_at, the file staying where it is; doc list then hides it",
+		{ archived: true },
+	);
+	lifecycleCommand("unarchive", "unarchive a document: clear its archived_at", {
+		archived: false,
+	});
 
 	doc
 		.command("mount <path>")

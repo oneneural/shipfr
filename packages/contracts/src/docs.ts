@@ -103,6 +103,11 @@ export interface DocumentSummary {
 	readonly review_state: ReviewState | null;
 	/** The document that replaces it: a record ID (`decision-40`) or a document path from the project root. */
 	readonly superseded_by: string | null;
+	/**
+	 * When it was archived (ADR 0027): a date or an RFC 3339 timestamp. An archived document stays where it is, readable
+	 * and writable; `doc list` leaves it out unless asked, and search ranks it after active hits.
+	 */
+	readonly archived_at: string | null;
 }
 
 /** Whether a document's body is still the one its review recorded (ADR 0027). */
@@ -157,6 +162,8 @@ export interface DocList {
 	readonly documents: readonly DocumentSummary[];
 	/** Every document the list holds (the mount filter applied), before paging. */
 	readonly total: number;
+	/** How many archived documents the filters matched but the list left out (ADR 0027); `archived` lists them. 0 when asked. */
+	readonly archived_left_out: number;
 	/** The cursor for the next page, or null on the last. */
 	readonly next_cursor: string | null;
 	readonly skipped: readonly SkippedFile[];
@@ -217,6 +224,8 @@ export interface ListDocsInput {
 	readonly series?: string;
 	/** Only records with this frontmatter `status`. */
 	readonly status?: string;
+	/** Also list archived documents (ADR 0027), which are left out unless asked. */
+	readonly archived?: boolean;
 	/** How many documents to return, 1 to `LIST_PAGE_MAX`; every document from the cursor on when left out. */
 	readonly limit?: number;
 	/** `next_cursor` from the previous page of the same list (same project and mount); the start when left out. */
@@ -291,6 +300,10 @@ export interface UpdateDocInput {
 	 * write; `false` clears both.
 	 */
 	readonly review?: boolean;
+	/**
+	 * `true` archives it (ADR 0027): `archived_at` today (UTC), the file staying where it is; `false` clears it.
+	 */
+	readonly archived?: boolean;
 	readonly idempotency_key?: string;
 	/** Who saves it, for the activity log (ADR 0024); a browser's is the local user. Not part of the request a key compares. */
 	readonly actor?: string;

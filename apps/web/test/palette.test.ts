@@ -141,6 +141,7 @@ const docHit = (p: ProjectSummary, path: string, title: string): SearchHit => ({
 	archived: false,
 	path,
 	mount: "docs",
+	archived_at: null,
 });
 
 const ids = (context: CommandContext): string[] => commandsFor(context).map((c) => c.id);

@@ -94,6 +94,8 @@ export interface RecordKeys {
 	readonly reviewedAt: string | null;
 	/** `sha256:` and the hex digest of the body that was reviewed. */
 	readonly reviewedRevision: string | null;
+	/** When it was archived (ADR 0027): a date or an RFC 3339 timestamp. */
+	readonly archivedAt: string | null;
 	readonly diagnostics: readonly Diagnostic[];
 }
 
@@ -106,10 +108,11 @@ const NO_KEYS = {
 	owner: null,
 	reviewedAt: null,
 	reviewedRevision: null,
+	archivedAt: null,
 } as const;
 
 /**
- * Reads `id`, `date`, `status`, `superseded_by`, `type`, `owner`, `reviewed_at` and `reviewed_revision`. A value of the
+ * Reads `id`, `date`, `status`, `superseded_by`, `type`, `owner`, `reviewed_at`, `reviewed_revision` and `archived_at`. A value of the
  * wrong form is `document.bad_value` and is ignored; the document stays valid (ADR 0010). Any document may have a
  * `status` (ADR 0027): one of four for a decision record, any single line otherwise.
  */
@@ -170,7 +173,23 @@ export function readRecordKeys(frontmatter: Readonly<Record<string, unknown>> | 
 		(value) => BODY_REVISION.test(value),
 		"is not `sha256:` and 64 hex digits",
 	);
-	return { id, status, date, supersededBy, type, owner, reviewedAt, reviewedRevision, diagnostics };
+	const archivedAt = line(
+		"archived_at",
+		isRecordDate,
+		"is neither a date (2026-12-03) nor a timestamp",
+	);
+	return {
+		id,
+		status,
+		date,
+		supersededBy,
+		type,
+		owner,
+		reviewedAt,
+		reviewedRevision,
+		archivedAt,
+		diagnostics,
+	};
 }
 
 /**

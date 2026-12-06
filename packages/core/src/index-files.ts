@@ -73,13 +73,14 @@ export async function currentFiles(
 				const read = await readDocumentFile(content, project, mount.mount, file);
 				if (read.kind === "skipped")
 					return unsearchable("document", path, file.stamp, mount.mount.key);
-				const { title, body } = read.document;
+				const { title, body, archived_at: archivedAt } = read.document;
 				// Each link's line counts the file's lines, frontmatter included (ADR 0027).
 				const offset = bodyOffset(read.document.frontmatter_source);
 				return {
 					kind: "document",
 					path,
 					stamp: file.stamp,
+					archivedAt,
 					id: null,
 					idKey: null,
 					uid: null,

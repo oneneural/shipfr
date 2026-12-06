@@ -40,8 +40,8 @@ export interface ResolvedMount {
  * Lists the documents of a project's mounts (ADR 0010), reading every file only to title it; never writes
  * (SHIP-45). A mount whose path is missing or leaves the project root lists nothing, with a warning; a document
  * under two mounts is listed once, under the first. Markdown-named files that are not documents (too large, not
- * UTF-8 text, a link leaving the mount) are listed as skipped, so a person sees why; excluded files are not. Paged
- * by path when asked (SHIP-273.2).
+ * UTF-8 text, a link leaving the mount) are listed as skipped, so a person sees why; excluded files are not.
+ * Archived documents are left out unless asked, and counted (ADR 0027). Paged by path when asked (SHIP-273.2).
  */
 export async function listDocs(
 	content: ContentReader,
@@ -58,6 +58,15 @@ export async function listDocs(
 			hint: "A series is a lowercase letter, then lowercase letters and digits, such as `decision` or `doc`.",
 			details: { field: "series", series: ask.series },
 		});
+	}
+	if (ask.archived !== undefined && typeof ask.archived !== "boolean") {
+		return failure(
+			"invalid_input",
+			"`archived` is true, to list archived documents too, or false.",
+			{
+				details: { field: "archived" },
+			},
+		);
 	}
 	if (ask.status !== undefined && ask.status.trim() === "") {
 		return failure("invalid_input", "The status to filter by is empty.", {
@@ -140,10 +149,20 @@ export async function listDocs(
 			state: held === "folder" || held === "file" ? "ok" : held,
 			document_count: counts.get(mount.key) ?? 0,
 		}));
+	// Archived documents are left out unless asked (ADR 0027), after the warnings, which see every document.
+	const listed =
+		ask.archived === true ? documents : documents.filter((d) => d.archived_at === null);
 	// Paged by path; the cursor is bound to the project and the filters.
 	const page = pageOf(
-		documents,
-		JSON.stringify(["docs", project.uid, only ?? null, ask.series ?? null, ask.status ?? null]),
+		listed,
+		JSON.stringify([
+			"docs",
+			project.uid,
+			only ?? null,
+			ask.series ?? null,
+			ask.status ?? null,
+			ask.archived === true,
+		]),
 		ask,
 	);
 	if (!page.ok) return page;
@@ -152,7 +171,8 @@ export async function listDocs(
 			project: refOf(project),
 			mounts,
 			documents: page.value.rows,
-			total: documents.length,
+			total: listed.length,
+			archived_left_out: documents.length - listed.length,
 			next_cursor: page.value.next_cursor,
 			skipped: kept,
 		},
@@ -545,6 +565,7 @@ export async function readDocumentFile(
 			reviewed_at: record.reviewedAt,
 			review_state: reviewStateOf(record.reviewedRevision, parsed.body),
 			superseded_by: record.supersededBy,
+			archived_at: record.archivedAt,
 			frontmatter: parsed.frontmatter,
 			body: parsed.body,
 			frontmatter_source: parsed.frontmatterSource,

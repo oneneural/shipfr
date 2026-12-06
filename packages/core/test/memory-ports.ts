@@ -2293,13 +2293,18 @@ export class MemoryIndex implements SearchIndex {
 			entry.kind === "issue" ? 0 : entry.kind === "document" ? 1 : 2;
 		const by = (a: string | null, b: string | null): number =>
 			a === b ? 0 : a === null ? 1 : b === null ? -1 : a < b ? -1 : 1;
+		// An archived document after the active hits of its band (ADR 0027), as the store orders them.
+		const archived = (entry: IndexEntry): number => ((entry.archivedAt ?? null) === null ? 0 : 1);
 		matches.sort((a, b) =>
 			listing
 				? kindOrder(a.entry) - kindOrder(b.entry) ||
 					by(a.uid, b.uid) ||
+					archived(a.entry) - archived(b.entry) ||
 					by(a.entry.place, b.entry.place) ||
 					by(a.entry.path, b.entry.path)
-				: inTitle(a.entry) - inTitle(b.entry) || (a.entry.path < b.entry.path ? -1 : 1),
+				: inTitle(a.entry) - inTitle(b.entry) ||
+					archived(a.entry) - archived(b.entry) ||
+					(a.entry.path < b.entry.path ? -1 : 1),
 		);
 		const issueOf = (uid: string, issueUid: string | null): IndexEntry | undefined =>
 			issueUid === null
@@ -2333,6 +2338,7 @@ export class MemoryIndex implements SearchIndex {
 				status: entry.status,
 				mount: entry.mount,
 				title: entry.title,
+				archivedAt: entry.archivedAt ?? null,
 				// A comment's issue as indexed now (ADR 0021), as the store's answer joins it.
 				...(entry.kind === "comment"
 					? {

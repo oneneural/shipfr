@@ -443,6 +443,12 @@ export const docListSchema = exact<DocListArgs>()(
 		status: text
 			.describe("Keep only records with this frontmatter status, such as proposed or accepted.")
 			.exactOptional(),
+		archived: z
+			.boolean()
+			.describe(
+				"true lists archived documents too (those with archived_at); left out, they are hidden and counted in archived_left_out.",
+			)
+			.exactOptional(),
 		limit,
 		cursor,
 	}),
@@ -542,6 +548,12 @@ export const docUpdateSchema = exact<DocUpdateArgs>()(
 			.boolean()
 			.describe(
 				"true records a review: reviewed_at today (UTC) and reviewed_revision, the SHA-256 of the body as it is now, in one write. Not with body: save the body first. false clears both.",
+			)
+			.exactOptional(),
+		archived: z
+			.boolean()
+			.describe(
+				"true archives the document: archived_at today (UTC), the file staying where it is; an archived document keeps its day. false unarchives it. It stays readable and writable; doc_list hides it unless asked, and search ranks it after active hits.",
 			)
 			.exactOptional(),
 		idempotency_key: idempotencyKey,
