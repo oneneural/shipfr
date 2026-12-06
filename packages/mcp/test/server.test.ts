@@ -654,14 +654,22 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				landing: "README.md",
 				expected_revision: "sha256:abc",
 				idempotency_key: "k-m",
+				// Who mounts it, for the activity log (SHIP-314.4): the session's actor, never an argument.
+				actor: "ship-cl",
 			},
 		],
-		["doc_mount", { path: "." }, "mountDocs", { scope: { cwd: CWD }, path: "." }],
+		["doc_mount", { path: "." }, "mountDocs", { scope: { cwd: CWD }, path: ".", actor: "ship-cl" }],
 		[
 			"doc_unmount",
 			{ key: "docs", expected_revision: "sha256:abc", idempotency_key: "k-u" },
 			"unmountDocs",
-			{ scope: { cwd: CWD }, key: "docs", expected_revision: "sha256:abc", idempotency_key: "k-u" },
+			{
+				scope: { cwd: CWD },
+				key: "docs",
+				expected_revision: "sha256:abc",
+				idempotency_key: "k-u",
+				actor: "ship-cl",
+			},
 		],
 		[
 			"issue_create",
@@ -722,6 +730,7 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				title: "Launch",
 				due: "2026-12-20",
 				idempotency_key: "k-m",
+				actor: "ship-cl",
 			},
 		],
 		[
@@ -734,6 +743,7 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				status: "done",
 				due: null,
 				expected_revision: "sha256:abcdefabcdef",
+				actor: "ship-cl",
 			},
 		],
 		[

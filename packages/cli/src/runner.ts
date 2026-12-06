@@ -258,3 +258,15 @@ export function scopeOf(
 ): { cwd: string; project?: string } {
 	return project === undefined ? { cwd } : { cwd, project };
 }
+
+/**
+ * Who a write names, for its change event and the activity log (ADR 0024): `--actor`, SHIPFR_ACTOR, else the user;
+ * none when none is known.
+ */
+export function byActor(
+	cli: Runner,
+	options: { readonly actor?: string } = {},
+): { actor?: string } {
+	const actor = cli.actorOf(options);
+	return actor === null ? {} : { actor };
+}

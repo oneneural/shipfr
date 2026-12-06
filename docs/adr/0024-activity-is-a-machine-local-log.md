@@ -1,6 +1,6 @@
 # ADR 0024: Activity is a machine-local log
 
-- **Status:** Accepted, 2026-12-06, with the coordinator's go on option C (2026-12-06). Settles [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)'s call 11 ("a durable activity log is M3's") in a different place than it expected.
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on option C (2026-12-06). Settles [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)'s call 11 ("a durable activity log is M3's") in a different place than it expected. Amended 2026-12-06 by SHIP-314.4 ([statuses by name, and who changed a project](#2026-12-06-statuses-by-name-and-who-changed-a-project-ship-3144)).
 - **Date:** 2026-12-06
 - **Task:** SHIP-314.3, in M3
 - **Deciders:** the maintainers
@@ -70,3 +70,10 @@ Each is tested in the store's tests.
 - Entries name what changed, not the old and new values; the issue's file and Git have those.
 - Deleting `activity.sqlite` (with ShipFR stopped) clears the history and loses nothing else; the next change starts it again.
 - A newer ShipFR that changes the schema raises `user_version`; this one then leaves the file alone and says activity is unavailable.
+
+## 2026-12-06: Statuses by name, and who changed a project (SHIP-314.4)
+
+Two changes keep this record's decision, its log and its schema: no entry changes, and an older ShipFR reads the log the same.
+
+- **A move names its statuses as the workflow does.** `ActivityList` carries `workflow_states`: the workflow states of each project its entries name, by project UID, read when the log is read (empty for a project whose workflow is invalid or can't be read). `shipfr activity` says "moved ATL-43 from To Do to In Progress" with them, through the CLI's one status lookup (the project's states, then the presets', then the slug), as the web feed does; entries still hold the slugs.
+- **Project writes name who made them.** `addProject`, `relocateProject`, `bindRepository`, `unbindRepository`, `mountDocs`, `unmountDocs`, `createMilestone`, `editMilestone` and the Backlog.md import's `apply` take `actor`, as `createProject` and the archive calls already did. Core checks it as a claim's actor and names it on each change the write publishes, never in a file and never in an idempotency key's comparison; `workflow use` names its holder or actor on its descriptor change and on each issue it moves. The CLI sends its actor (`SHIPFR_ACTOR`, else the user) on `project add`, `create`, `relocate`, `archive`, `unarchive`, `unregister`, `bind` and `unbind`, `doc mount` and `unmount`, `milestone create` and `edit`, `workflow use` and `import backlog-md --apply`; MCP's `doc_mount`, `doc_unmount`, `milestone_create` and `milestone_edit` send the session's actor. So the entry says who added, edited or archived a project instead of "someone". A bundle or file import publishes no change, so it names no one; none of these is a browser write ([ADR 0020](0020-browser-writes.md)).

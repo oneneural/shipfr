@@ -52,6 +52,8 @@ export interface BindRepositoryInput {
 	readonly remote?: string;
 	/** Record no remote, even when the repository has an `origin`. */
 	readonly no_remote?: boolean;
+	/** Who binds it, named in its change event and the activity log, never written to a file (ADR 0024). */
+	readonly actor?: string;
 }
 
 /** Removes a binding, by key: the descriptor's item and this machine's half, or with `local` only this machine's. */
@@ -60,6 +62,8 @@ export interface UnbindRepositoryInput {
 	readonly project?: string;
 	readonly key: string;
 	readonly local?: boolean;
+	/** Who unbinds it, named in its change event and the activity log, never written to a file (ADR 0024). */
+	readonly actor?: string;
 }
 
 /**

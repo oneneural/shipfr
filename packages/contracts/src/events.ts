@@ -123,8 +123,10 @@ export interface RecordChange {
 	 * edit's `actor` (for a signed-in browser, the local user the service runs as); who made an `issue.created`, when
 	 * the create named an `actor` (a signed-in browser's is the local user, ADR 0020); who made a `project.added` that
 	 * `createProject` named an `actor` for (a signed-in browser's is the local user, SHIP-299.3); who archived,
-	 * unarchived or unregistered a project, when the call named an `actor` (a browser's is the local user, SHIP-301); and who made a claim
-	 * change (the holder, or the person who revoked it). Absent otherwise.
+	 * unarchived or unregistered a project, when the call named an `actor` (a browser's is the local user, SHIP-301); who
+	 * added, relocated, bound, unbound or mounted, made a `workflow use`, a milestone write or a Backlog.md import, when
+	 * the call named an `actor` (SHIP-314.4); and who made a claim change (the holder, or the person who revoked it).
+	 * Absent otherwise.
 	 */
 	readonly actor?: string;
 	/**

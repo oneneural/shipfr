@@ -37,5 +37,5 @@ ShipFR's lasting product and architecture choices, one record each: the context,
 | [0021: Comments are one Markdown file each](0021-comments-are-one-markdown-file-each.md) | Proposed, 2026-12-05; amended 2026-12-05 ([the browser's view, live](0021-comments-are-one-markdown-file-each.md#2026-12-05-the-browsers-view-live-ship-3005), SHIP-300.5) |
 | [0022: The service can listen on the local network](0022-the-service-can-listen-on-the-local-network.md) | Accepted, 2026-12-05; sign-in superseded 2026-12-05 by [0023](0023-the-board-opens-without-signing-in.md) |
 | [0023: The board opens without signing in](0023-the-board-opens-without-signing-in.md) | Accepted, 2026-12-05 |
-| [0024: Activity is a machine-local log](0024-activity-is-a-machine-local-log.md) | Accepted, 2026-12-06 |
+| [0024: Activity is a machine-local log](0024-activity-is-a-machine-local-log.md) | Accepted, 2026-12-06; amended 2026-12-06 ([statuses by name, and who changed a project](0024-activity-is-a-machine-local-log.md#2026-12-06-statuses-by-name-and-who-changed-a-project-ship-3144), SHIP-314.4) |
 | [0025: A project exports as a zip of its files with a manifest](0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md) | Accepted, 2026-12-06 |

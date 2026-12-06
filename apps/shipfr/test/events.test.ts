@@ -125,6 +125,8 @@ describe("the service's event stream", () => {
 				issue: null,
 				revision: revisionOf(added, ["project", "descriptor", "revision"]),
 				fields: null,
+				// The CLI names who adds it, for the activity log (SHIP-314.4).
+				actor: userInfo().username,
 			},
 			{
 				type: "change",
@@ -168,6 +170,7 @@ describe("the service's event stream", () => {
 				issue: null,
 				revision: revisionOf(initialized, ["project", "descriptor", "revision"]),
 				fields: null,
+				actor: userInfo().username,
 			},
 			{
 				type: "change",
@@ -191,6 +194,7 @@ describe("the service's event stream", () => {
 				issue: null,
 				revision: null,
 				fields: null,
+				actor: userInfo().username,
 			},
 		]);
 		const cursors = watcher.changes().map((e) => Number(e.cursor.split(".")[1]));

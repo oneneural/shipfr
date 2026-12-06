@@ -12,6 +12,7 @@ import {
 	type ListActivityInput,
 	type Outcome,
 	type ProjectDetail,
+	type WorkflowState,
 } from "@shipfr/contracts";
 import { lookupIssues } from "./issue-lookup.ts";
 import { refOf } from "./issues.ts";
@@ -25,7 +26,7 @@ import type {
 	EventSink,
 	SearchIndex,
 } from "./ports.ts";
-import type { ProjectWorkflow } from "./workflow.ts";
+import { type ProjectWorkflow, readWorkflow, statesOf } from "./workflow.ts";
 
 /** The longest actor filter accepted, as for an actor (ADR 0009). */
 const ACTOR_FILTER_MAX = 200;
@@ -256,7 +257,10 @@ export async function listActivity(
 			});
 		}
 	}
-	const titles = await titlesOf(ports, projects, records);
+	const [titles, workflowStates] = await Promise.all([
+		titlesOf(ports, projects, records),
+		workflowStatesOf(ports, projects, records),
+	]);
 	const entries: ActivityEntry[] = records.map((record) => entryOf(record, titles));
 	const last = records.at(-1);
 	return success(
@@ -265,6 +269,7 @@ export async function listActivity(
 			project: scope.kind === "project" ? refOf(scope.project) : null,
 			projects: scope.kind === "workspace" ? scope.projects.map(refOf) : [],
 			entries,
+			workflow_states: workflowStates,
 			next_cursor: more && last !== undefined ? String(last.seq) : null,
 			retention: { days: ACTIVITY_RETENTION_DAYS, entries: ACTIVITY_MAX_ENTRIES },
 		},
@@ -302,7 +307,7 @@ function entryOf(
 	};
 }
 
-/** No workflow: the titles need none, and statuses are not shown from here. */
+/** No workflow: the titles need none (`workflowStatesOf` reads each project's for its statuses). */
 const NO_WORKFLOW: ProjectWorkflow = {
 	setting: null,
 	source: null,
@@ -313,6 +318,31 @@ const NO_WORKFLOW: ProjectWorkflow = {
 	diagnostics: [],
 	body: null,
 };
+
+/**
+ * The workflow states of each project the page names, by UID, so a move shows its statuses by label. A project that
+ * can't be read, or whose workflow is invalid, gives none.
+ */
+async function workflowStatesOf(
+	ports: Pick<ActivityReadPorts, "content">,
+	projects: readonly ProjectDetail[],
+	records: readonly ActivityRecord[],
+): Promise<Readonly<Record<string, readonly WorkflowState[]>>> {
+	const named = new Set(records.map((record) => record.project.uid));
+	const read = await Promise.all(
+		projects
+			.filter((project) => named.has(project.uid))
+			.map(async (project): Promise<[string, readonly WorkflowState[]]> => {
+				if (project.state === "missing") return [project.uid, []];
+				try {
+					return [project.uid, statesOf(await readWorkflow(ports.content, project))];
+				} catch {
+					return [project.uid, []];
+				}
+			}),
+	);
+	return Object.fromEntries(read);
+}
 
 /**
  * Each project's issue titles by UID, for the projects the page names: from the index's rows where they stand in for

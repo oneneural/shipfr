@@ -25,6 +25,8 @@ export interface ImportBacklogInput {
 	 * empty (SHIP-293.3).
 	 */
 	readonly plan_revision?: string;
+	/** Who imports, for `apply`, named in its change event and the activity log, never written to a file (ADR 0024). */
+	readonly actor?: string;
 }
 
 /** `dry_run` plans and writes nothing; `apply` writes the plan; `verify` checks a finished import against the source. */

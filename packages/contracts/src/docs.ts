@@ -252,6 +252,11 @@ export interface MountDocsInput {
 	readonly expected_revision?: string;
 	/** As for `issue edit`: a repeat with the same key and input applies once and answers the first result. */
 	readonly idempotency_key?: string;
+	/**
+	 * Who mounts it, named in its change event and the activity log (ADR 0024). Never written to a file, and not
+	 * part of the idempotency comparison.
+	 */
+	readonly actor?: string;
 }
 
 /** Removes a mount, by key, from the descriptor's `documentation` list. */
@@ -260,4 +265,6 @@ export interface UnmountDocsInput {
 	readonly key: string;
 	readonly expected_revision?: string;
 	readonly idempotency_key?: string;
+	/** Who unmounts it, named in its change event and the activity log, never written to a file (ADR 0024). */
+	readonly actor?: string;
 }

@@ -8,9 +8,9 @@ import type {
 	WorkflowUse,
 	WorkflowView,
 } from "@shipfr/contracts";
-import { fenceCheck, parseActor, parseHolder } from "./claims.ts";
+import { attributionOf, fenceCheck, parseActor, parseHolder } from "./claims.ts";
 import { parseExpectedRevision, short } from "./edit-issue.ts";
-import { publish } from "./events.ts";
+import { attributed, publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { fileNameId } from "./issue-ids.ts";
 import type { IssueFile } from "./issue-view.ts";
@@ -105,7 +105,7 @@ export async function validateWorkflow(
  * fenced as `issue edit` is (one claimed by someone else refuses the whole command before anything is written).
  */
 export async function useWorkflow(
-	ports: UsePorts,
+	given: UsePorts,
 	project: ProjectDetail,
 	input: Omit<UseWorkflowInput, "scope">,
 ): Promise<Outcome<WorkflowUse>> {
@@ -130,6 +130,8 @@ export async function useWorkflow(
 		actor = parsed.value;
 	}
 	const { holder: _holder, actor: _actor, idempotency_key: _key, ...submitted } = input;
+	// Every change it publishes (the descriptor's and each issue moved) names who switched (ADR 0024).
+	const ports = attributed(given, attributionOf(holder, actor));
 	const keyed =
 		key.value === null
 			? null

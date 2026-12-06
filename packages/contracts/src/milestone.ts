@@ -145,6 +145,11 @@ export interface CreateMilestoneInput {
 	readonly body?: string;
 	/** As for `CreateIssueInput.idempotency_key`. */
 	readonly idempotency_key?: string;
+	/**
+	 * Who creates it, named in its change event and the activity log (ADR 0024). Never written to a file, and not
+	 * part of the idempotency comparison.
+	 */
+	readonly actor?: string;
 }
 
 /**
@@ -167,4 +172,9 @@ export interface EditMilestoneInput {
 	readonly expected_revision?: string;
 	/** As for `EditIssueInput.idempotency_key`. */
 	readonly idempotency_key?: string;
+	/**
+	 * Who edits it, named in its change event and the activity log (ADR 0024). Never written to a file, and not
+	 * part of the idempotency comparison.
+	 */
+	readonly actor?: string;
 }

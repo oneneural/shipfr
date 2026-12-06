@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import * as human from "../human.ts";
-import type { Runner } from "../runner.ts";
+import { byActor, type Runner } from "../runner.ts";
 
 // The ShipFR home (ADR 0016): `home`, `home set` and `project create`.
 export function registerHome(cli: Runner, program: Command): void {
@@ -60,6 +60,7 @@ export function registerCreate(cli: Runner, project: Command): void {
 				...(options.name === undefined ? {} : { name: options.name }),
 				...(options.folder === undefined ? {} : { folder: options.folder }),
 				...(options.description === undefined ? {} : { description: options.description }),
+				...byActor(cli),
 			});
 			cli.report("project.create", outcome, (value, here) => human.createResult(value, here));
 		});

@@ -13,3 +13,29 @@ export function publish(sink: EventSink | undefined, change: Change): void {
 		// Nothing to do: the write stands, and a client that missed the event resyncs or reads again.
 	}
 }
+
+/** Who made a write, as a change event names them (ADR 0014). */
+export interface Attribution {
+	readonly actor?: string;
+	readonly agent?: string;
+	readonly session?: string;
+}
+
+/**
+ * A write's ports whose sink names `by` on each change it publishes that names no one, so the event and its activity
+ * entry say who made it (ADR 0024). A change that names someone already keeps them.
+ */
+export function attributed<P extends { readonly events?: EventSink | undefined }>(
+	ports: P,
+	by: Attribution,
+): P {
+	const { events } = ports;
+	if (events === undefined || by.actor === undefined) return ports;
+	return {
+		...ports,
+		events: {
+			publish: (change: Change): void =>
+				events.publish(change.actor === undefined ? { ...change, ...by } : change),
+		},
+	};
+}

@@ -9,7 +9,7 @@ import {
 import type { Command } from "commander";
 import { wantsJson } from "../argv.ts";
 import * as human from "../human.ts";
-import { type Runner, scopeOf } from "../runner.ts";
+import { byActor, type Runner, scopeOf } from "../runner.ts";
 
 // `import backlog-md` (alias `backlog`): the Backlog.md import (ADR 0017), on ADR 0019's pipeline. The dry run and the
 // check read the source and the project and write nothing; the import writes the dry run's plan into an empty project,
@@ -81,6 +81,7 @@ export function registerImport(cli: Runner, program: Command): void {
 					? {}
 					: { source_revision: options.sourceRevision }),
 				...(options.planRevision === undefined ? {} : { plan_revision: options.planRevision }),
+				...(mode === "apply" ? byActor(cli) : {}),
 			});
 			// A refused plan or a failed check still prints the whole report, then the error; --json carries it in
 			// details.report.

@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import * as human from "../human.ts";
-import { keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
+import { byActor, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
 import { readBody } from "./issue-input.ts";
 
 // `milestone` (ADR 0017, SHIP-282.6): create, list, show and edit a project's milestones, files in
@@ -69,6 +69,7 @@ export function registerMilestone(cli: Runner, program: Command): void {
 				...(options.due === undefined ? {} : { due: options.due }),
 				...(body === undefined ? {} : { body }),
 				...keyOf(options),
+				...byActor(cli),
 			});
 			cli.report("milestone.create", keyedHint(outcome, options), (value, here) =>
 				human.milestoneCreate(value, here),
@@ -134,6 +135,7 @@ export function registerMilestone(cli: Runner, program: Command): void {
 					? {}
 					: { expected_revision: options.expectedRevision }),
 				...keyOf(options),
+				...byActor(cli),
 			});
 			cli.report("milestone.edit", keyedHint(outcome, options), (value, here) =>
 				human.milestoneEdit(value, here),

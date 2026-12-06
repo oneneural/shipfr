@@ -5,6 +5,7 @@ import type {
 	Outcome,
 	ServiceControl,
 	ShipfrApi,
+	WorkflowState,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { runCli } from "../src/index.ts";
@@ -44,6 +45,15 @@ function entry(cursor: string, overrides: Partial<ActivityEntry>): ActivityEntry
 	};
 }
 
+/** The project's own workflow, whose labels differ from the presets'. */
+function state(slug: string, label: string, order: number): WorkflowState {
+	return { slug, label, category: "unstarted", order, next: "any", requires: [] };
+}
+const STATES: readonly WorkflowState[] = [
+	state("todo", "Up Next", 1),
+	state("in_progress", "Doing", 2),
+];
+
 const LIST: ActivityList = {
 	scope: "project",
 	project: PROJECT,
@@ -70,6 +80,7 @@ const LIST: ActivityList = {
 			execution: { id: "ATL-1-e1", outcome: "submitted" },
 		}),
 	],
+	workflow_states: { [PROJECT.uid]: STATES },
 	next_cursor: "3",
 	retention: { days: 90, entries: 100_000 },
 };
@@ -148,7 +159,7 @@ describe("shipfr activity", () => {
 				"ATL  Atlas  ~/dev/atlas",
 				"",
 				"WHEN              WHO                 WHAT",
-				"2026-12-06 10:15  ship-cl (claude-1)  moved ATL-1 from todo to in_progress  Plan the trip",
+				"2026-12-06 10:15  ship-cl (claude-1)  moved ATL-1 from Up Next to Doing  Plan the trip",
 				"2026-12-06 10:15  dana                edited ATL-1 (title)  Plan the trip",
 				"2026-12-06 10:15  dana                saved docs/a.md",
 				"2026-12-06 10:15  outside ShipFR      changed ATL-1  Plan the trip",
@@ -173,11 +184,34 @@ describe("shipfr activity", () => {
 			"Activity in every project",
 			"",
 			"WHEN              PROJECT  WHO                 WHAT",
-			"2026-12-06 10:15  ATL      ship-cl (claude-1)  moved ATL-1 from todo to in_progress  Plan the trip",
+			"2026-12-06 10:15  ATL      ship-cl (claude-1)  moved ATL-1 from Up Next to Doing  Plan the trip",
 		]);
 		const json = await run(["activity", "--all", "--json"], api);
 		const envelope = JSON.parse(json.stdout) as { ok: boolean; command: string; data: unknown };
 		expect(envelope).toMatchObject({ ok: true, command: "activity", data: workspace });
+	});
+
+	it("names a move's statuses by the presets when the project's workflow gives none, else by slug (SHIP-314.4)", async () => {
+		const moves: ActivityList = {
+			...LIST,
+			entries: [
+				entry("3", {
+					kind: "issue.moved",
+					fields: ["status", "assignee", "labels"],
+					move: { from: "todo", to: "in_progress" },
+				}),
+				entry("2", { kind: "issue.moved", fields: ["status"], move: { from: null, to: "parked" } }),
+			],
+			// An invalid or unreadable workflow lists no states.
+			workflow_states: { [PROJECT.uid]: [] },
+			next_cursor: null,
+		};
+		const { api } = recording({ ok: true, value: moves, warnings: [] });
+		const done = await run(["activity"], api);
+		expect(done.stdout.split("\n").slice(3, 5)).toStrictEqual([
+			"2026-12-06 10:15  dana  moved ATL-1 from To Do to In Progress (and assignee, labels)  Plan the trip",
+			"2026-12-06 10:15  dana  moved ATL-1 from no status to parked  Plan the trip",
+		]);
 	});
 
 	it("says when nothing matches, and how long activity is kept", async () => {
