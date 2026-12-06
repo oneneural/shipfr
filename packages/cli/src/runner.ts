@@ -21,6 +21,8 @@ import { createStyle } from "./style.ts";
  */
 export interface Runner {
 	readonly io: CliIo;
+	/** Whether the run prints envelopes (`--json`). */
+	readonly json: boolean;
 	readonly ctx: human.HumanContext;
 	/** The command the run is for, as its envelope names it; a usage error is reported under it. */
 	ran: CommandName;
@@ -71,6 +73,7 @@ export function createRunner(io: CliIo, json: boolean): Runner {
 	};
 	const cli: Runner = {
 		io,
+		json,
 		ctx,
 		ran: "shipfr",
 		exitCode: EXIT_OK,

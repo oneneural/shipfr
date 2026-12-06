@@ -46,6 +46,7 @@ import {
 } from "./format.ts";
 import { issueGitLinkLines } from "./git-link.ts";
 import { milestoneText } from "./milestone.ts";
+import { issueReviewLines, planStateText } from "./review.ts";
 
 // Human output of reading and creating issues: the list, the ready work and one issue.
 
@@ -202,6 +203,7 @@ export function issueShow(
 		milestone = null,
 		comments,
 		git_links: gitLinks,
+		reviews,
 	}: IssueShow,
 	ctx: HumanContext,
 ): string {
@@ -251,6 +253,13 @@ export function issueShow(
 			"Plan",
 			issue.plan === undefined || issue.body === null ? null : planText(issue.plan, ctx),
 		),
+		// The plan's review state (ADR 0026), from the verified reviews; absent from a service older than v0.12.
+		...optional(
+			"Review",
+			reviews === undefined || reviews.state === "no_plan"
+				? null
+				: planStateText(reviews.state, ctx),
+		),
 		...optional("Created", issue.created_at),
 		...optional("UID", issue.uid),
 		["Project", projectLine(project, ctx)],
@@ -284,6 +293,10 @@ export function issueShow(
 	// The Git links after the body (ADR 0028): the current one of each target.
 	if (gitLinks !== undefined && gitLinks.records > 0) {
 		lines.push("", ...issueGitLinkLines(gitLinks, issue.id ?? issue.uid ?? issue.file, ctx));
+	}
+	// The plan's reviews (ADR 0026), each verified, unverified or stale.
+	if (reviews !== undefined && reviews.reviews.length > 0) {
+		lines.push("", ...issueReviewLines(reviews, issue.id ?? issue.uid ?? issue.file, ctx));
 	}
 	// The comments last (ADR 0021): the latest, oldest first.
 	if (comments !== undefined && comments.total > 0) {

@@ -2,7 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { parseSource, planTextRevision, readPlan } from "../src/index.ts";
+import { parseSource, planTextRevision, readPlan, reviewSealMessage } from "../src/index.ts";
 import { fixture } from "./cases.ts";
 
 // The examples of plan revisions, reviews, evidence and the completion gates
@@ -217,6 +217,18 @@ describe("reviews", () => {
 		const [r1, r2] = reviews;
 		expect(seal({ ...(r2?.data ?? {}), seal: r1?.data.seal }, r2?.body ?? "", TEST_KEY)).not.toBe(
 			r1?.data.seal,
+		);
+	});
+
+	it("give reviewSealMessage's text the same seals as this independent reading (SHIP-329.2)", () => {
+		const hmac = (message: string): string =>
+			`hmac-sha256:${createHmac("sha256", TEST_KEY).update(message, "utf8").digest("hex")}`;
+		for (const { data, body } of reviews) {
+			expect(hmac(reviewSealMessage(data, body))).toBe(data.seal);
+			expect(hmac(reviewSealMessage({ ...data, reason: "Another." }, body))).not.toBe(data.seal);
+		}
+		expect(reviewSealMessage({}, "")).toBe(
+			"shipfr-review-seal-v1\nschema_version=null\nuid=null\nid=null\nproject_uid=null\nissue_uid=null\ndecision=null\nplan_revision=null\nreason=null\nmove=null\nrefused=null\nactor=null\nagent=null\nvia=null\nsession=null\ncreated_at=null\nbody=null\n",
 		);
 	});
 });

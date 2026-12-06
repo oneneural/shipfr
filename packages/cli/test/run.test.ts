@@ -25,6 +25,10 @@ import {
 	type Outcome,
 	type ProjectDetail,
 	type ReadyList,
+	type ReviewAdd,
+	type ReviewList,
+	type ReviewPlanInput,
+	type ReviewView,
 	type ServiceControl,
 	type ServiceStatus,
 	type ShipfrApi,
@@ -65,6 +69,8 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		archiveProject: answer,
 		unarchiveProject: answer,
 		unregisterProject: answer,
+		reviewPlan: answer,
+		listReviews: answer,
 		createProject: answer,
 		home: answer,
 		setHome: answer,
@@ -142,6 +148,7 @@ async function run(
 		columns,
 		stdin = new Uint8Array(),
 		stdinTTY = false,
+		readLine,
 		files = {},
 		service = fakeService(),
 		mcp = unusedMcp,
@@ -166,6 +173,7 @@ async function run(
 		columns?: number;
 		stdin?: Uint8Array;
 		stdinTTY?: boolean;
+		readLine?: () => Promise<string | null>;
 		files?: Record<string, Uint8Array>;
 		service?: ServiceControl;
 		mcp?: McpControl;
@@ -183,7 +191,11 @@ async function run(
 		cwd: "/home/dana/dev/atlas",
 		// Lease ends read in local time (SHIP-261): one zone for every machine the tests run on.
 		env: { HOME: "/home/dana", TZ: "UTC", ...env },
-		stdin: { isTTY: stdinTTY, readAll: async () => stdin },
+		stdin: {
+			isTTY: stdinTTY,
+			readAll: async () => stdin,
+			...(readLine === undefined ? {} : { readLine }),
+		},
 		writeFile: async (path: string, bytes: Uint8Array) => {
 			if (path.startsWith("nope/"))
 				throw new Error(`ENOENT: no such file or directory, open '${path}'`);
@@ -4503,5 +4515,195 @@ describe("export archive (SHIP-315.2)", () => {
 		});
 		expect(changed.code).toBe(4);
 		expect(changed.stderr).toContain("A file changed while exporting.");
+	});
+});
+
+describe("issue approve, request-changes, plan and reviews (ADR 0026, SHIP-329.2)", () => {
+	const project = {
+		uid: detail.uid,
+		key: "ATL",
+		name: "Atlas",
+		path: detail.path,
+		state: "ok",
+	} as const;
+	const issue = { uid: "019b3fa1-2ce8-7000-8000-000000000041", id: "ATL-1" };
+	const PLAN = `sha256:${"a".repeat(64)}`;
+	const OLD = `sha256:${"b".repeat(64)}`;
+	const review = (n: number, more: Partial<ReviewView> = {}): ReviewView => ({
+		id: `ATL-1-r${n}`,
+		uid: `019b3fa1-2ce8-7000-8000-0000000b000${n}`,
+		file: `.shipfr/reviews/ATL-1-r${n}.md`,
+		decision: "approved",
+		plan_revision: PLAN,
+		reason: null,
+		move: null,
+		actor: "dana",
+		agent: null,
+		via: "terminal",
+		session: null,
+		created_at: `2026-12-05T03:0${n}:00Z`,
+		standing: "verified",
+		unverified: null,
+		body: "1. Do it.",
+		revision: `sha256:${"c".repeat(64)}`,
+		diagnostics: [],
+		...more,
+	});
+	const list: ReviewList = {
+		project,
+		issue,
+		plan: { revision: PLAN, section: "Plan", line: 9 },
+		plan_text: "1. Do it.\n2. Test it.",
+		state: "stale",
+		reviews: [
+			review(1, { plan_revision: OLD, standing: "stale", body: "1. Do it." }),
+			review(2, {
+				decision: "changes_requested",
+				reason: "Say how.",
+				standing: "unverified",
+				unverified: "no_seal",
+			}),
+		],
+		diff: {
+			review: "ATL-1-r1",
+			from_revision: OLD,
+			to_revision: PLAN,
+			lines: [
+				{ op: " ", text: "1. Do it." },
+				{ op: "+", text: "2. Test it." },
+			],
+		},
+	};
+	const added: ReviewAdd = { project, issue, review: review(3), state: "approved" };
+
+	function recordingReviews(answer: ReviewList = list) {
+		const inputs: ReviewPlanInput[] = [];
+		const api = fakeApi({ ok: true, value: answer, warnings: [] });
+		api.reviewPlan = async (input) => {
+			inputs.push(input);
+			return { ok: true, value: added, warnings: [] };
+		};
+		return { api, inputs };
+	}
+	const terminal = (answer: string | null) => ({
+		tty: true,
+		stdinTTY: true,
+		readLine: async () => answer,
+		env: { SHIPFR_ACTOR: "dana" },
+	});
+
+	it("is refused with review.person_required without a terminal or with --json, and nothing is sent", async () => {
+		const { api, inputs } = recordingReviews();
+		const piped = await run(["issue", "approve", "ATL-1"], api, {
+			env: { SHIPFR_ACTOR: "dana" },
+			readLine: async () => "yes",
+		});
+		expect(piped.code).toBe(5);
+		expect(piped.stderr).toContain("needs a terminal");
+		const json = await run(["issue", "approve", "ATL-1", "--json"], api, terminal("yes"));
+		expect(json.code).toBe(5);
+		expect(JSON.parse(json.stdout)).toMatchObject({
+			ok: false,
+			command: "issue.approve",
+			error: { code: "review.person_required", details: { reason: "json" } },
+		});
+		const half = await run(["issue", "request-changes", "ATL-1", "--reason", "No."], api, {
+			...terminal("yes"),
+			stdinTTY: false,
+		});
+		expect(half.stderr).toContain("review.person_required");
+		expect(inputs).toStrictEqual([]);
+	});
+
+	it("shows the plan, its revision and the change since approval, and sends that revision once yes is typed", async () => {
+		const { api, inputs } = recordingReviews();
+		const approved = await run(["issue", "approve", "ATL-1"], api, terminal("yes"));
+		expect(approved.code).toBe(0);
+		expect(approved.stdout).toContain("Plan of ATL-1");
+		expect(approved.stdout).toContain(PLAN);
+		expect(approved.stdout).toContain("2. Test it.");
+		expect(approved.stdout).toContain("+ 2. Test it.");
+		expect(approved.stdout).toContain("Type yes to confirm");
+		expect(approved.stdout).toContain("Approved the plan of ATL-1");
+		const asked = await run(
+			["issue", "request-changes", "ATL-1", "--reason", " Say how. ", "--idempotency-key", "k-1"],
+			api,
+			terminal("y"),
+		);
+		expect(asked.code).toBe(0);
+		expect(inputs).toStrictEqual([
+			{
+				scope: { cwd: "/home/dana/dev/atlas" },
+				ref: "ATL-1",
+				decision: "approved",
+				plan_revision: PLAN,
+				author: { actor: "dana", via: "terminal" },
+			},
+			{
+				scope: { cwd: "/home/dana/dev/atlas" },
+				ref: "ATL-1",
+				decision: "changes_requested",
+				plan_revision: PLAN,
+				reason: "Say how.",
+				author: { actor: "dana", via: "terminal" },
+				idempotency_key: "k-1",
+			},
+		]);
+	});
+
+	it("writes nothing when the person doesn't type yes, or there is no plan", async () => {
+		const { api, inputs } = recordingReviews();
+		for (const answer of ["no", "", null]) {
+			const declined = await run(["issue", "approve", "ATL-1"], api, terminal(answer));
+			expect(declined.code).toBe(2);
+			expect(declined.stderr).toContain("Not confirmed, so nothing was written.");
+		}
+		const none = recordingReviews({ ...list, plan: null, plan_text: null, state: "no_plan" });
+		const empty = await run(["issue", "approve", "ATL-1"], none.api, terminal("yes"));
+		expect(empty.code).toBe(2);
+		expect(empty.stderr).toContain("ATL-1 has no plan to review.");
+		expect([...inputs, ...none.inputs]).toStrictEqual([]);
+	});
+
+	it("passes a stale plan's refusal on as a conflict", async () => {
+		const { api } = recordingReviews();
+		api.reviewPlan = async () => ({
+			ok: false,
+			error: {
+				code: "conflict.stale_revision",
+				message: "The plan of ATL-1 changed since it was shown. Nothing was written.",
+				details: { field: "plan", current_revision: OLD },
+			},
+		});
+		const stale = await run(["issue", "approve", "ATL-1"], api, terminal("yes"));
+		expect(stale.code).toBe(4);
+		expect(stale.stderr).toContain("changed since it was shown");
+	});
+
+	it("prints the plan, the diff since approval, and each review with its standing", async () => {
+		const { api } = recordingReviews();
+		const plan = await run(["issue", "plan", "ATL-1"], api);
+		expect(plan.code).toBe(0);
+		expect(plan.stdout).toContain(PLAN);
+		expect(plan.stdout).toContain("Stale: the plan changed since it was reviewed");
+		expect(plan.stdout).toContain("1. Do it.\n2. Test it.");
+		const diff = await run(["issue", "plan", "ATL-1", "--diff"], api);
+		expect(diff.stdout).toContain(
+			"Since ATL-1-r1 approved sha256:bbbbbbbbbbbb, now sha256:aaaaaaaaaaaa:",
+		);
+		expect(diff.stdout).toContain("+ 2. Test it.");
+		expect(diff.stdout).not.toContain("\n1. Do it.\n2. Test it.");
+		const reviews = await run(["issue", "reviews", "ATL-1"], api);
+		expect(reviews.stdout).toContain("ATL-1-r1  approved  stale  dana (terminal)");
+		expect(reviews.stdout).toContain(
+			"ATL-1-r2  changes requested  unverified (no seal: not written by ShipFR)",
+		);
+		expect(reviews.stdout).toContain("Reason  Say how.");
+		const json = await run(["issue", "reviews", "ATL-1", "--json"], api);
+		expect(JSON.parse(json.stdout)).toMatchObject({
+			ok: true,
+			command: "issue.reviews",
+			data: { state: "stale" },
+		});
 	});
 });

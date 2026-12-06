@@ -77,7 +77,8 @@ export { documentRevision, type ParsedDocument, parseDocument } from "./parse-do
 export { type ParseIssueResult, parseIssue, parseSource } from "./parse-issue.ts";
 export { type ParsedYamlFile, parseYamlFile } from "./parse-yaml-file.ts";
 export { type PlainHeading, type PlainText, plainText } from "./plain-text.ts";
-export { type PlanSection, planTextRevision, readPlan } from "./plan-revision.ts";
+export { type PlanSection, planText, planTextRevision, readPlan } from "./plan-revision.ts";
+export { reviewSealMessage } from "./review-seal.ts";
 export { revisionOf } from "./revision.ts";
 export {
 	type BodySection,

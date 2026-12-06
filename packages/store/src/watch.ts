@@ -1,7 +1,7 @@
 import { type FSWatcher, lstatSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
 import { platform } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
-import { COMMENTS_SCOPE, type WatchMount } from "@shipfr/core";
+import { COMMENTS_SCOPE, REVIEWS_SCOPE, type WatchMount } from "@shipfr/core";
 import { scanMount } from "./documents.ts";
 import { errorCode } from "./io-failure.ts";
 
@@ -17,7 +17,8 @@ export const MOUNT_FOLDER_CAP = 256;
  * - `names`: these entries of `.shipfr/issues/` may have changed; none: only the project's own files,
  *   `.shipfr/project.md`, a workflow file in `.shipfr/workflows/` (SHIP-272) or a milestone file in
  *   `.shipfr/milestones/` (SHIP-282.11). A comment file in `.shipfr/comments/` is named `comments/<name>`, which no
- *   issue file can be, and `comments/` alone says to look at every comment file (ADR 0021, SHIP-300.5).
+ *   issue file can be, and `comments/` alone says to look at every comment file (ADR 0021, SHIP-300.5). A review file
+ *   in `.shipfr/reviews/` is named `reviews/<name>`, and `reviews/` says to look at every one (ADR 0026).
  * - `all`: look at every file: the system gave no name, or `.shipfr/issues/` appeared, went or was replaced.
  * - `failed`: a watcher reported an error; both are closed, and nothing more is reported.
  */
@@ -51,7 +52,8 @@ export type DocumentsHint =
 export interface FolderWatch {
 	/**
 	 * Whether the folders are still the ones being watched: the same `.shipfr/`, `.shipfr/issues/`,
-	 * `.shipfr/workflows/`, `.shipfr/milestones/` and `.shipfr/comments/` (device, inode and birth time), each watched
+	 * `.shipfr/workflows/`, `.shipfr/milestones/`, `.shipfr/comments/` and `.shipfr/reviews/` (device, inode and birth
+	 * time), each watched
 	 * if it exists. False after a folder was moved,
 	 * deleted or replaced, when a watcher may have gone quiet without an error (macOS does that after a move), so the
 	 * caller should watch again.
@@ -61,7 +63,7 @@ export interface FolderWatch {
 	 * Compares the watched files' stats (inode, size, modification and change time) with the last check, or with the
 	 * moment the watch started, and keeps the new ones: the names that differ (none: only `.shipfr/project.md`, a
 	 * workflow file or a milestone file; `comments/<name>` for a comment file, `comments/` when `.shipfr/comments/`
-	 * appeared, went or was replaced), `all` when `.shipfr/issues/` appeared, went or was replaced, or null when nothing differs. It
+	 * appeared, went or was replaced; the same for `reviews/`), `all` when `.shipfr/issues/` appeared, went or was replaced, or null when nothing differs. It
 	 * finds a change whose file event the system dropped (macOS, a busy fseventsd). It reads no file's content and writes nothing. After
 	 * `close()` it gives null. A hint from a check carries `changedAt`, the newest change time (ms since the epoch) of
 	 * what differs, when a file or folder that is there now tells it: a change that recent may still have its file
@@ -106,7 +108,8 @@ export interface WatchOptions {
  * `.md` are not reported, as `listIssueFiles` doesn't list them; a workflow file is reported as the project's own files
  * changing (`names: []`, SHIP-272), since which workflow counts is the descriptor's to say, and so is a milestone file
  * (SHIP-282.11), which no issue's file holds. A comment file in `.shipfr/comments/` is reported as `comments/<name>`,
- * and an unnamed event there, or the folder coming or going, as `comments/` (ADR 0021, SHIP-300.5). A folder that
+ * and an unnamed event there, or the folder coming or going, as `comments/` (ADR 0021, SHIP-300.5); a review file in
+ * `.shipfr/reviews/` likewise, as `reviews/<name>` and `reviews/` (ADR 0026). A folder that
  * doesn't exist yet isn't watched: the four are picked up when `.shipfr/` reports them, and `current()` turns false
  * when any appears.
  *
@@ -132,17 +135,20 @@ export function watchProjectFolders(
 	const workflows = join(shipfr, "workflows");
 	const milestones = join(shipfr, "milestones");
 	const comments = join(shipfr, "comments");
+	const reviews = join(shipfr, "reviews");
 	let closed = false;
 	let top: FSWatcher | null = null;
 	let inner: FSWatcher | null = null;
 	let flows: FSWatcher | null = null;
 	let marks: FSWatcher | null = null;
 	let notes: FSWatcher | null = null;
+	let verdicts: FSWatcher | null = null;
 	let topId = identity(shipfr);
 	let innerId = identity(issues);
 	let flowsId = identity(workflows);
 	let marksId = identity(milestones);
 	let notesId = identity(comments);
+	let verdictsId = identity(reviews);
 
 	let mountSet: readonly WatchMount[] = mounts;
 	/** The watched mount folders, by real path. */
@@ -156,11 +162,13 @@ export function watchProjectFolders(
 		flows?.close();
 		marks?.close();
 		notes?.close();
+		verdicts?.close();
 		top = null;
 		inner = null;
 		flows = null;
 		marks = null;
 		notes = null;
+		verdicts = null;
 		for (const { watcher } of mountWatchers.values()) watcher?.close();
 		mountWatchers.clear();
 	};
@@ -231,6 +239,16 @@ export function watchProjectFolders(
 		});
 	};
 
+	const armReviews = (): void => {
+		verdicts?.close();
+		verdicts = open(reviews, (name) => {
+			if (name === null) onHint({ kind: "names", names: [REVIEWS_SCOPE] });
+			else if (!name.startsWith(".") && name.endsWith(".md")) {
+				onHint({ kind: "names", names: [`${REVIEWS_SCOPE}${name}`] });
+			}
+		});
+	};
+
 	top = open(shipfr, (name) => {
 		if (name === null) {
 			onHint({ kind: "all", reason: "unnamed" });
@@ -251,6 +269,10 @@ export function watchProjectFolders(
 			notesId = identity(comments);
 			armComments();
 			onHint({ kind: "names", names: [COMMENTS_SCOPE] });
+		} else if (name === "reviews") {
+			verdictsId = identity(reviews);
+			armReviews();
+			onHint({ kind: "names", names: [REVIEWS_SCOPE] });
 		} else if (name === "project.md") {
 			onHint({ kind: "names", names: [] });
 		}
@@ -264,6 +286,8 @@ export function watchProjectFolders(
 	if (marks === null) marksId = null;
 	armComments();
 	if (notes === null) notesId = null;
+	armReviews();
+	if (verdicts === null) verdictsId = null;
 
 	/** A watched mount folder reported `name`: a document to look at, or a folder that came or went. */
 	const onMountEvent = (folder: MountFolder, name: string | null): void => {
@@ -332,7 +356,7 @@ export function watchProjectFolders(
 
 	follow(scanMounts(root, mountSet, cap, recursive));
 	// Taken after every watcher started: a change made from here on gives an event or is found by a check.
-	let snapshot = statFiles(shipfr, issues, workflows, milestones, comments);
+	let snapshot = statFiles(shipfr, issues, workflows, milestones, comments, reviews);
 	let documents = mountScan.files;
 
 	return {
@@ -343,14 +367,16 @@ export function watchProjectFolders(
 			identity(workflows) === flowsId &&
 			identity(milestones) === marksId &&
 			identity(comments) === notesId &&
+			identity(reviews) === verdictsId &&
 			(topId === null) === (top === null) &&
 			(innerId === null) === (inner === null) &&
 			(flowsId === null) === (flows === null) &&
 			(marksId === null) === (marks === null) &&
-			(notesId === null) === (notes === null),
+			(notesId === null) === (notes === null) &&
+			(verdictsId === null) === (verdicts === null),
 		check: () => {
 			if (closed) return null;
-			const now = statFiles(shipfr, issues, workflows, milestones, comments);
+			const now = statFiles(shipfr, issues, workflows, milestones, comments, reviews);
 			const before = snapshot;
 			snapshot = now;
 			if (now.folder !== before.folder) {
@@ -365,6 +391,7 @@ export function watchProjectFolders(
 			}
 			for (const name of before.files.keys()) if (!now.files.has(name)) names.push(name);
 			if (now.comments !== before.comments) names.push(COMMENTS_SCOPE);
+			if (now.reviews !== before.reviews) names.push(REVIEWS_SCOPE);
 			if (names.length > 0) return { kind: "names", names, ...changed(keys) };
 			if (now.descriptor === before.descriptor) return null;
 			const was = new Set(before.descriptor.split("\n"));
@@ -595,19 +622,20 @@ function realOrNull(path: string): string | null {
 
 /**
  * What `check()` compares: the project's own files' stats (the descriptor's, the workflow files' and the milestone
- * files', as one string), each issue file's and each comment file's (`comments/<name>`), and the issues and comments
- * folders' identities.
+ * files', as one string), each issue file's, each comment file's (`comments/<name>`) and each review file's
+ * (`reviews/<name>`), and the issues, comments and reviews folders' identities.
  */
 interface FileStats {
 	readonly descriptor: string;
 	readonly folder: string | null;
 	readonly comments: string | null;
+	readonly reviews: string | null;
 	readonly files: ReadonlyMap<string, string>;
 }
 
 /**
  * The stats of `.shipfr/project.md`, of each `.shipfr/workflows/`, `.shipfr/milestones/`, `.shipfr/issues/` and
- * `.shipfr/comments/` entry the watcher would report
+ * `.shipfr/comments/` and `.shipfr/reviews/` entry the watcher would report
  * (not a dot-file, ending in `.md`), with `lstat`, so nothing is opened or followed. The change time is in the key because no tool
  * can set it: an edit that keeps the size and the modification time is still seen. About 10 µs a file on a laptop
  * when run every few seconds.
@@ -618,6 +646,7 @@ function statFiles(
 	workflows: string,
 	milestones: string,
 	comments: string,
+	reviews: string,
 ): FileStats {
 	const folder = identity(issues);
 	const files = folder === null ? new Map<string, string>() : statFolder(issues);
@@ -625,10 +654,14 @@ function statFiles(
 	if (notes !== null) {
 		for (const [name, key] of statFolder(comments)) files.set(`${COMMENTS_SCOPE}${name}`, key);
 	}
+	const verdicts = identity(reviews);
+	if (verdicts !== null) {
+		for (const [name, key] of statFolder(reviews)) files.set(`${REVIEWS_SCOPE}${name}`, key);
+	}
 	const own = [`project.md=${statKey(join(shipfr, "project.md")) ?? "-"}`];
 	for (const [name, key] of statFolder(workflows)) own.push(`workflows/${name}=${key}`);
 	for (const [name, key] of statFolder(milestones)) own.push(`milestones/${name}=${key}`);
-	return { descriptor: own.join("\n"), folder, comments: notes, files };
+	return { descriptor: own.join("\n"), folder, comments: notes, reviews: verdicts, files };
 }
 
 /**

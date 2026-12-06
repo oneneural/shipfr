@@ -4,6 +4,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import {
 	AlertTriangle,
 	ArrowRight,
+	ClipboardCheck,
 	FileText,
 	Folder,
 	GitBranch,
@@ -321,6 +322,7 @@ const ICONS: Readonly<Record<ActivityGroup, LucideIcon>> = {
 	claims: Hand,
 	comments: MessageSquare,
 	git: GitBranch,
+	reviews: ClipboardCheck,
 	documents: FileText,
 	executions: Play,
 	projects: Folder,

@@ -150,6 +150,9 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 - `shipfr issue link <ref> (--branch NAME | --commit SHA | --pr URL) [--repo KEY] [--remote URL] [--path P]... [--note TEXT | --body-file PATH|-] [--idempotency-key K] [--actor NAME]`: records a Git link as told, its own file `.shipfr/git-links/<ID>-g<n>.md`: no claim, no revision, no Git or network.
   A branch is never proof of a merge ([Git links](docs/output.md#git-links)).
 - `shipfr issue links <ref> [--history]`: the issue's current Git links, or every record; `issue show` lists the current ones.
+- `shipfr issue approve <ref>` and `shipfr issue request-changes <ref> --reason TEXT` (`[--idempotency-key K] [--actor NAME]`): a person's review of the plan as it stands, after seeing it and typing yes, as its own sealed file `.shipfr/reviews/<ID>-r<n>.md`.
+  Only with a terminal on standard input and output and without `--json`; otherwise `review.person_required` ([plan reviews](docs/output.md#plan-reviews)).
+- `shipfr issue plan <ref> [--diff]`: the plan, its revision and review state; `--diff` shows what changed since the last approval. `shipfr issue reviews <ref>`: every review, each verified, unverified (with why), stale or invalid.
 - `shipfr issue claim <ref> [--start] [--for 30m|2h] [--actor NAME]`: with `--start`, also opens an execution under the claim, as `execution start` does.
   Claims the issue for the actor (`--actor`, else `SHIPFR_ACTOR`, else the OS user) with a lease (default 60 minutes, 1 minute to 24 hours); claiming one you hold renews it.
   Someone else's live claim exits 4 naming them and when it ends.
@@ -278,6 +281,7 @@ Global options: `--json`, `--project <ref>` (a key, a UID or a path), `--version
 | `issue note` | `issue-note.ts` | `edit.ts` |
 | `issue comment`, `issue comments` | `issue-comment.ts` | `comment.ts` |
 | `issue link`, `issue links` | `issue-link.ts` | `git-link.ts` |
+| `issue approve`, `request-changes`, `plan`, `reviews` | `issue-review.ts` | `review.ts` |
 | `issue claim`, `renew`, `release`, `revoke`, `next`, `project reset-claims` | `claim.ts` (`reset-claims` is in `project.ts`) | `claim.ts` |
 | `doc` | `doc.ts` | `doc.ts` |
 | `workflow` | `workflow.ts` | `workflow.ts` |

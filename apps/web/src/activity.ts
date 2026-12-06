@@ -14,6 +14,7 @@ export type ActivityGroup =
 	| "claims"
 	| "comments"
 	| "git"
+	| "reviews"
 	| "documents"
 	| "executions"
 	| "projects";
@@ -33,6 +34,7 @@ export const ACTIVITY_GROUPS: readonly {
 	},
 	{ group: "comments", label: "Comments", kinds: ["comment.added", "comment.changed"] },
 	{ group: "git", label: "Git links", kinds: ["git_link.added"] },
+	{ group: "reviews", label: "Plan reviews", kinds: ["review.added", "review.changed"] },
 	{ group: "documents", label: "Documents", kinds: ["document.saved"] },
 	{ group: "executions", label: "Executions", kinds: ["execution.started", "execution.ended"] },
 	{
@@ -126,6 +128,18 @@ export function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] | 
 			return { verb: "changed a comment on", after: null };
 		case "git_link.added":
 			return { verb: `linked ${entry.git_link?.target ?? "Git"} to`, after: null };
+		case "review.added":
+			return {
+				verb:
+					entry.review?.decision === "approved"
+						? "approved the plan of"
+						: entry.review?.decision === "changes_requested"
+							? "requested changes to the plan of"
+							: "reviewed",
+				after: entry.review?.id ?? null,
+			};
+		case "review.changed":
+			return { verb: "changed a review on", after: entry.review?.id ?? null };
 		case "document.saved":
 			return { verb: "saved", after: null };
 		case "execution.started":

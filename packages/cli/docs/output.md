@@ -357,6 +357,29 @@ Nothing asks Git or the network: it works offline and in a project without Git.
 - **`issue show`** carries `git_links`: `current`, `records` and `invalid` (records with errors, each also a `git_links.invalid` warning). The text prints the current links after the body, under `Git links  <n>  (a branch is not proof of merge)`.
   A folder that can't be listed gives none and the warning `git_links.unreadable`.
 
+### Plan reviews
+
+`issue approve <ref>` and `issue request-changes <ref> --reason <text>` record a person's review of the plan as it stands, and `issue plan <ref> [--diff]` and `issue reviews <ref>` read them ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#reviews), [the rules](../../core/docs/reviews.md)).
+A review is its own file, `.shipfr/reviews/<issue ID>-r<n>.md`, sealed with the key in ShipFR's data folder; the issue file never changes.
+
+- **Only a person, in a terminal.** `approve` and `request-changes` need a terminal on standard input and standard output, and refuse `--json`: otherwise `review.person_required` (exit 5, `details.reason` `no_terminal` or `json`), and nothing is written.
+  They print the plan as `issue plan` does (and what changed since the last approval, when anything did), then ask `Approve ATL-42's plan, revision sha256:..., as shown above? Type yes to confirm:`.
+  Anything but `yes` or `y` is `invalid_input` (exit 2, `details.field: "confirmation"`) and nothing is written; an issue with no plan is `invalid_input` (`details.field: "plan"`).
+  The review names the revision shown: a plan changed since is `conflict.stale_revision` (exit 4, `details.field: "plan"`, `details.current_revision`), and nothing is written.
+  The reason is one line of at most 4096 bytes. The author is `--actor`, else `SHIPFR_ACTOR`, else your user name, with `via: terminal`. `--idempotency-key` makes a repeat return the first review.
+  `issue approve --help` says what this can't promise: anything that runs as you can fake a terminal or read the key.
+- **`issue approve`, `issue request-changes`** (`issue.approve`, `issue.request-changes`, `ReviewAdd`): `project`, `issue`, `review` (`ReviewView`) and the plan's `state` after it.
+  Text: `Approved the plan of ATL-42  ATL-42-r1`, then the plan revision, the reason, the state, who, the file with its revision, and the project.
+- **`ReviewView`:** `id`, `uid`, `file`, `decision`, `plan_revision`, `reason`, `move`, `actor`, `agent`, `via`, `session`, `created_at`, `standing` (`verified`, `unverified`, `stale` or `invalid`), `unverified` (`no_seal`, `bad_seal` or `no_key`, else null), `body` (the plan text reviewed), `revision` and `diagnostics`.
+  An unverified or invalid review never counts, so a review written or edited by hand never approves a plan; nor does an `approved_by` key.
+- **`issue plan`** (`issue.plan`, `ReviewList`): `project`, `issue`, `plan` (`IssuePlan`), `plan_text`, `state` (`no_plan`, `unreviewed`, `approved`, `changes_requested` or `stale`), `reviews` (oldest first) and `diff`.
+  Text: `Plan of ATL-42`, its revision, state and section, then the text. With `--diff`, what changed since the newest verified (or stale) approval instead: `Since ATL-42-r1 approved sha256:3c9a0d41b2e7, now sha256:9f1e...:`, then each line prefixed `  `, `- ` or `+ `; `No approved revision to compare with.` when there is none.
+  `diff` is `{ review, from_revision, to_revision, lines: [{ op: " " | "-" | "+", text }] }`, or null.
+- **`issue reviews`** (`issue.reviews`, `ReviewList`): the issue, the plan's state and revision, then each review: `ATL-42-r1  approved  verified  dana (terminal)  2026-12-06T10:00:00Z`, its plan revision, reason and problems, then the plan text it reviewed, indented.
+  A review that doesn't count says why: `unverified (no seal: not written by ShipFR)`, `unverified (the seal doesn't match: edited or forged)`, `unverified (no key here to check it)`, `stale` or `invalid`.
+- **`issue show`** carries `reviews` (`state` and `reviews`): the text adds `Review  Approved` (or the state) after `Plan`, and a `Reviews  <n>` part with one line per review.
+  A reviews folder that can't be listed gives none and the warning `reviews.unreadable`.
+
 ## Milestones
 
 Milestones group a project's issues (ADR 0017): files in `.shipfr/milestones/`, which an issue names with `milestone_uid` ([rules](../../core/docs/milestones.md)).
@@ -1228,6 +1251,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
 - `workflow.transition_refused` (`validation_failed`): `issue move`, `issue edit --status`, `issue create --status` or `issue submit`: the move isn't a transition of the workflow, a gate of the state entered doesn't hold, or (submit) no review state can be reached (`review_state`);
   `details.reasons` lists every reason ([moving](#moving-an-issue)).
   Nothing was written.
+- `review.person_required` (`validation_failed`): `issue approve` or `issue request-changes` without a terminal on standard input and output, or with `--json` (`details.reason`); through the service, a token call without the CLI's terminal mark. Nothing was written ([plan reviews](#plan-reviews)).
 - `workflow.invalid` (`validation_failed`): `workflow validate` of an invalid workflow, `workflow use` of one, or any issue write while the project's workflow is invalid; `details` has `workflow`, `file` and `diagnostics`.
   Nothing was written.
   Fix the file or `shipfr workflow use simple`.

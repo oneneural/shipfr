@@ -23,6 +23,7 @@ import {
 	createGitReader,
 	createHolderTokens,
 	createHomeFolders,
+	createReviewSeals,
 } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
@@ -196,6 +197,7 @@ describe("two writers to one execution (AC3)", () => {
 			closers.push(() => runtime.close());
 			const ports: Ports = {
 				content: createFileContentStore(),
+				seals: createReviewSeals(m.data),
 				registry: createFileRegistry(m.data),
 				agents: createFileAgents(m.data),
 				git: createGitReader({ env: {} }),

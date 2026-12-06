@@ -636,3 +636,71 @@ describe("the reconciler and comment files (SHIP-300.5)", () => {
 		expect(external()).toStrictEqual([]);
 	});
 });
+
+// SHIP-329.2: review files (ADR 0026) changed outside ShipFR are reported live, as `review.changed`; ShipFR's own
+// `review.added` is never reported a second time.
+
+/** A review file as a person writes it: no seal, so it shows as unverified wherever it is shown. */
+function reviewText(n: number, decision = "approved"): string {
+	return `---\nschema_version: 1\nuid: "${uid(950 + n)}"\nid: "ATL-1-r${n}"\nproject_uid: "${ATLAS_UID}"\nissue_uid: "${uid(1)}"\ndecision: ${decision}\nplan_revision: "sha256:${"a".repeat(64)}"\nactor: "asha"\nvia: "web"\ncreated_at: "2026-11-30T10:00:00Z"\n---\n1. Do it.\n`;
+}
+
+const reviewChange = (n: number, revision: string | null): Change => ({
+	kind: "review.changed",
+	origin: "external",
+	project,
+	issue: { uid: uid(1), id: "ATL-1", file: "ATL-1-one.md", previous_file: null },
+	revision,
+	fields: null,
+	review: {
+		uid: uid(950 + n),
+		id: `ATL-1-r${n}`,
+		file: `.shipfr/reviews/ATL-1-r${n}.md`,
+		decision: null,
+	},
+});
+
+describe("the reconciler and review files (SHIP-329.2)", () => {
+	it("reports a review file created, edited and removed outside ShipFR, once each", async () => {
+		const { content, reconciler, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		content.review(ROOT, "ATL-1-r1.md", reviewText(1));
+		await reconciler.reconcile(ENTRY, ["reviews/ATL-1-r1.md"]);
+		const edited = reviewText(1, "changes_requested");
+		content.review(ROOT, "ATL-1-r1.md", edited);
+		await reconciler.reconcile(ENTRY, ["reviews/"]);
+		content.reviews.get(ROOT)?.delete("ATL-1-r1.md");
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([
+			reviewChange(1, rev(reviewText(1))),
+			reviewChange(1, rev(edited)),
+			reviewChange(1, null),
+		]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toHaveLength(3);
+	});
+
+	it("never reports ShipFR's own review again, and still reports the next outside edit of it", async () => {
+		const { api, content, reconciler, changes, external } = setup({
+			"ATL-1-one.md": issueText(1).replace("Body of 1.\n", "## Plan\n\n1. Do it.\n"),
+		});
+		await reconciler.reconcile(ENTRY, "all");
+		const listed = await api.listReviews({ scope: { cwd: ROOT }, ref: "ATL-1" });
+		if (!listed.ok || listed.value.plan === null) throw new Error("no plan");
+		const added = await api.reviewPlan({
+			scope: { cwd: ROOT },
+			ref: "ATL-1",
+			decision: "approved",
+			plan_revision: listed.value.plan.revision,
+			author: { actor: "dana", via: "terminal" },
+		});
+		expect(added.ok).toBe(true);
+		await reconciler.reconcile(ENTRY, ["reviews/", "reviews/ATL-1-r1.md"]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([]);
+		expect(changes.map((c) => [c.kind, c.origin])).toStrictEqual([["review.added", "shipfr"]]);
+		content.review(ROOT, "ATL-1-r1.md", `${content.reviewText(ROOT, "ATL-1-r1.md")}Edited.\n`);
+		await reconciler.reconcile(ENTRY, ["reviews/ATL-1-r1.md"]);
+		expect(external().map((c) => c.kind)).toStrictEqual(["review.changed"]);
+	});
+});

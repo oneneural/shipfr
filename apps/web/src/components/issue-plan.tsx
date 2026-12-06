@@ -1,0 +1,357 @@
+import { answerLost } from "@shipfr/client";
+import type {
+	IssuePlan,
+	IssueReviews,
+	PlanDecision,
+	PlanState,
+	ReviewPlanInput,
+	ReviewView,
+} from "@shipfr/contracts";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle } from "lucide-react";
+import { type ReactElement, useId, useState } from "react";
+import { issueQuery, NO_FOLDER, reviewsQuery, service } from "../api.ts";
+import { newKey } from "../edits.ts";
+import { fullTime, shortTime } from "../issues.ts";
+import { cn } from "../lib/cn.ts";
+import { Button } from "./ui/button.tsx";
+
+/** The plan's state as the page says it (ADR 0026). */
+export const PLAN_STATE_LABEL: Readonly<Record<PlanState, string>> = {
+	no_plan: "No plan",
+	unreviewed: "Unreviewed",
+	approved: "Approved",
+	changes_requested: "Changes requested",
+	stale: "Stale",
+};
+
+const STATE_CLASS: Readonly<Record<PlanState, string>> = {
+	no_plan: "text-muted-foreground",
+	unreviewed: "text-muted-foreground",
+	approved: "text-status-done",
+	changes_requested: "text-status-progress",
+	stale: "text-status-progress",
+};
+
+const UNVERIFIED_LABEL = {
+	no_seal: "no seal: not written by ShipFR",
+	bad_seal: "its seal doesn't match: edited or forged",
+	no_key: "no key on this machine to check it",
+} as const;
+
+/** The first 12 hex digits of a revision, as the page shows revisions. */
+const short = (revision: string): string => revision.replace(/^sha256:/, "").slice(0, 12);
+
+/**
+ * The plan's review on the issue page (ADR 0026): its state, Approve and Request changes for the revision shown, what
+ * changed since the last approval, and every review, each verified, unverified (with why) or stale. A review names the
+ * exact revision on the page: one that changed meanwhile is refused, and the page says so. Live through the issue's
+ * read, which any change in the project reads again.
+ */
+export function IssuePlanReview({
+	projectUid,
+	issueRef,
+	plan,
+	reviews,
+	unreadable,
+	writable,
+}: {
+	projectUid: string;
+	/** The issue as the URL names it: the key its reads are cached under. */
+	issueRef: string;
+	plan: IssuePlan | null;
+	reviews: IssueReviews;
+	/** Why `.shipfr/reviews/` can't be read, when it can't. */
+	unreadable: string | undefined;
+	/** Whether the page may write (a project that is paused or archived may not). */
+	writable: boolean;
+}): ReactElement {
+	const queryClient = useQueryClient();
+	const [asking, setAsking] = useState<PlanDecision | null>(null);
+	const [reason, setReason] = useState("");
+	const [sending, setSending] = useState(false);
+	const [problem, setProblem] = useState<string | null>(null);
+	const [showDiff, setShowDiff] = useState(false);
+	const reasonId = useId();
+	const hasApproval = reviews.reviews.some(
+		(review) =>
+			review.decision === "approved" &&
+			review.standing !== "unverified" &&
+			review.standing !== "invalid",
+	);
+	const diff = useQuery({ ...reviewsQuery(projectUid, issueRef), enabled: showDiff });
+
+	const send = async (decision: PlanDecision): Promise<void> => {
+		if (plan === null) return;
+		setSending(true);
+		setProblem(null);
+		const input: ReviewPlanInput = {
+			scope: { cwd: NO_FOLDER, project: projectUid },
+			ref: issueRef,
+			decision,
+			plan_revision: plan.revision,
+			...(decision === "changes_requested" ? { reason: reason.trim() } : {}),
+			idempotency_key: newKey(),
+		};
+		let outcome = await service.reviewPlan(input);
+		// The answer was lost, so it may have landed: the same key and input are safe to send once more.
+		if (answerLost(outcome)) outcome = await service.reviewPlan(input);
+		setSending(false);
+		if (!outcome.ok) {
+			setProblem(
+				outcome.error.code === "conflict.stale_revision"
+					? "The plan changed since this page showed it, so nothing was written. Read the plan as it is now, then review it."
+					: outcome.error.message,
+			);
+			void queryClient.invalidateQueries({ queryKey: issueQuery(projectUid, issueRef).queryKey });
+			return;
+		}
+		setAsking(null);
+		setReason("");
+		void queryClient.invalidateQueries({ queryKey: issueQuery(projectUid, issueRef).queryKey });
+	};
+
+	return (
+		<section
+			aria-labelledby="plan-review"
+			data-plan-review=""
+			data-plan-state={reviews.state}
+			className="mt-4 flex flex-col gap-2"
+		>
+			<h2 id="plan-review" className="flex h-8 items-center gap-2 border-b font-medium text-sm">
+				Plan review
+				<span data-plan-state-label="" className={cn("font-normal", STATE_CLASS[reviews.state])}>
+					{PLAN_STATE_LABEL[reviews.state]}
+				</span>
+				{plan === null ? null : (
+					<span
+						className="font-mono font-normal text-[12px] text-muted-foreground"
+						title={plan.revision}
+					>
+						{short(plan.revision)}
+					</span>
+				)}
+			</h2>
+			{unreadable === undefined ? null : <Notice>The reviews can't be read: {unreadable}</Notice>}
+			{reviews.state === "stale" ? (
+				<p className="text-sm text-status-progress">
+					The plan changed since it was last reviewed: a review counts only for the revision it
+					names.
+				</p>
+			) : null}
+			{plan === null ? (
+				<p className="py-1 text-muted-foreground text-sm">
+					No plan to review. Write one in the issue's Plan section.
+				</p>
+			) : writable ? (
+				<div className="flex flex-col gap-2">
+					{asking === null ? (
+						<div className="flex flex-wrap items-center gap-2">
+							<Button size="sm" data-plan-approve="" onClick={() => setAsking("approved")}>
+								Approve
+							</Button>
+							<Button
+								size="sm"
+								variant="outline"
+								data-plan-request-changes=""
+								onClick={() => setAsking("changes_requested")}
+							>
+								Request changes
+							</Button>
+							{hasApproval ? (
+								<Button
+									size="sm"
+									variant="ghost"
+									data-plan-diff-toggle=""
+									aria-expanded={showDiff}
+									onClick={() => setShowDiff((shown) => !shown)}
+								>
+									{showDiff ? "Hide changes since approval" : "Changes since approval"}
+								</Button>
+							) : null}
+						</div>
+					) : (
+						<form
+							data-plan-confirm={asking}
+							className="flex flex-col gap-2 rounded-sm border p-3 text-sm"
+							onSubmit={(event) => {
+								event.preventDefault();
+								void send(asking);
+							}}
+						>
+							<p>
+								{asking === "approved" ? "Approve" : "Request changes to"} the plan as shown above,
+								revision{" "}
+								<span className="font-mono text-[12px]" title={plan.revision}>
+									{short(plan.revision)}
+								</span>
+								?
+							</p>
+							{asking === "changes_requested" ? (
+								<label htmlFor={reasonId} className="flex flex-col gap-1">
+									<span className="text-muted-foreground">What to change</span>
+									<input
+										id={reasonId}
+										data-plan-reason=""
+										required
+										value={reason}
+										onChange={(event) => setReason(event.target.value.replace(/[\r\n]+/g, " "))}
+										className="h-8 rounded-sm border border-input bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid"
+									/>
+								</label>
+							) : null}
+							<div className="flex gap-2">
+								<Button
+									size="sm"
+									type="submit"
+									data-plan-confirm-send=""
+									disabled={sending || (asking === "changes_requested" && reason.trim() === "")}
+								>
+									{asking === "approved" ? "Approve this revision" : "Request changes"}
+								</Button>
+								<Button
+									size="sm"
+									variant="ghost"
+									type="button"
+									onClick={() => {
+										setAsking(null);
+										setProblem(null);
+									}}
+								>
+									Cancel
+								</Button>
+							</div>
+						</form>
+					)}
+				</div>
+			) : null}
+			{problem === null ? null : <Notice data="problem">{problem}</Notice>}
+			{showDiff && diff.data?.diff != null ? (
+				<div data-plan-diff="" className="flex flex-col gap-1 text-sm">
+					<p className="text-muted-foreground">
+						Since {diff.data.diff.review} approved {short(diff.data.diff.from_revision)}
+						{diff.data.diff.to_revision === null
+							? ""
+							: `, now ${short(diff.data.diff.to_revision)}`}
+						:
+					</p>
+					{diff.data.diff.lines.every((line) => line.op === " ") ? (
+						<p className="text-muted-foreground">No change.</p>
+					) : (
+						<pre className="overflow-x-auto rounded-sm border font-mono text-[12px] leading-5">
+							{diff.data.diff.lines.map((line, index) => (
+								<span
+									// biome-ignore lint/suspicious/noArrayIndexKey: lines are positional and never reordered.
+									key={index}
+									data-diff-op={line.op === "+" ? "added" : line.op === "-" ? "removed" : "kept"}
+									className={cn(
+										"block px-2",
+										line.op === "+" && "bg-diff-mine",
+										line.op === "-" && "bg-diff-theirs",
+									)}
+								>
+									<span aria-hidden="true">{line.op === " " ? "  " : `${line.op} `}</span>
+									<span className="sr-only">
+										{line.op === "+" ? "Added: " : line.op === "-" ? "Removed: " : ""}
+									</span>
+									{line.text}
+								</span>
+							))}
+						</pre>
+					)}
+				</div>
+			) : null}
+			{reviews.reviews.length === 0 ? null : (
+				<ol data-reviews="" className="flex flex-col">
+					{reviews.reviews.map((review) => (
+						<ReviewRow key={review.file} review={review} />
+					))}
+				</ol>
+			)}
+		</section>
+	);
+}
+
+/** One review: its ID, decision, standing, who, how and when, and its reason. */
+function ReviewRow({ review }: { review: ReviewView }): ReactElement {
+	return (
+		<li
+			data-review={review.id}
+			data-review-standing={review.standing}
+			className="flex flex-col gap-0.5 border-b py-2 text-sm last:border-b-0"
+		>
+			<span className="flex flex-wrap items-baseline gap-x-2">
+				<span className="font-medium">{decisionText(review)}</span>
+				<Standing review={review} />
+				<span className="text-muted-foreground">
+					{review.actor ?? "unknown"}
+					{review.via === null ? "" : ` (${review.via})`}
+				</span>
+				{review.created_at === null ? null : (
+					<time
+						dateTime={review.created_at}
+						title={fullTime(review.created_at)}
+						className="text-muted-foreground"
+					>
+						{shortTime(review.created_at)}
+					</time>
+				)}
+				<span className="font-mono text-[12px] text-muted-foreground">{review.id}</span>
+			</span>
+			{review.reason === null ? null : <span className="break-words">{review.reason}</span>}
+		</li>
+	);
+}
+
+function Standing({ review }: { review: ReviewView }): ReactElement {
+	switch (review.standing) {
+		case "verified":
+			return <span className="text-status-done">Verified</span>;
+		case "stale":
+			return (
+				<span className="text-status-progress" title={review.plan_revision ?? undefined}>
+					Stale: of an earlier plan
+				</span>
+			);
+		case "invalid":
+			return <span className="text-destructive">Invalid: never counts</span>;
+		default:
+			return (
+				<span className="text-status-progress">
+					Unverified: {UNVERIFIED_LABEL[review.unverified ?? "no_seal"]}
+				</span>
+			);
+	}
+}
+
+function decisionText(review: ReviewView): string {
+	switch (review.decision) {
+		case "approved":
+			return "Approved";
+		case "changes_requested":
+			return "Changes requested";
+		case "override":
+			return "Override";
+		case "reopened":
+			return "Reopened";
+		default:
+			return "Review";
+	}
+}
+
+function Notice({ children, data }: { children: React.ReactNode; data?: string }): ReactElement {
+	return (
+		<div
+			role="status"
+			data-plan-notice={data ?? ""}
+			className="flex items-start gap-2 rounded-sm border px-3 py-2 text-sm"
+		>
+			<AlertTriangle
+				className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+				strokeWidth={1.5}
+				aria-hidden="true"
+			/>
+			<span className="min-w-0 flex-1">{children}</span>
+		</div>
+	);
+}

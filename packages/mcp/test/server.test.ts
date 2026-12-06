@@ -60,6 +60,8 @@ function fakeApi(
 		addProject: answer("addProject"),
 		relocateProject: answer("relocateProject"),
 		archiveProject: answer("archiveProject"),
+		reviewPlan: answer("reviewPlan"),
+		listReviews: answer("listReviews"),
 		unarchiveProject: answer("unarchiveProject"),
 		unregisterProject: answer("unregisterProject"),
 		createProject: answer("createProject"),

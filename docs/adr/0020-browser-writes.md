@@ -1,6 +1,6 @@
 # ADR 0020: Browser writes
 
-- **Status:** Proposed, 2026-12-04 (answers 1-A, 2-A, 3-A). Its cookie superseded 2026-12-05 by [ADR 0023](0023-the-board-opens-without-signing-in.md): the browser's list and checks below hold for a request without the token, with no sign-in. Amended 2026-12-05 by SHIP-305.5 ([the browser edits a document's source](#2026-12-05-the-browser-edits-a-documents-source-ship-3055)) and SHIP-301 ([the browser archives and unarchives a project](#2026-12-05-the-browser-archives-and-unarchives-a-project-ship-301))
+- **Status:** Proposed, 2026-12-04 (answers 1-A, 2-A, 3-A). Its cookie superseded 2026-12-05 by [ADR 0023](0023-the-board-opens-without-signing-in.md): the browser's list and checks below hold for a request without the token, with no sign-in. Amended 2026-12-05 by SHIP-305.5 ([the browser edits a document's source](#2026-12-05-the-browser-edits-a-documents-source-ship-3055)) and SHIP-301 ([the browser archives and unarchives a project](#2026-12-05-the-browser-archives-and-unarchives-a-project-ship-301)), and 2026-12-06 by SHIP-329.2 ([the browser reviews a plan](#2026-12-06-the-browser-reviews-a-plan-ship-3292))
 - **Date:** 2026-12-04
 - **Task:** SHIP-289.2, M3 slice 1 (SHIP-289)
 - **Deciders:** the maintainers
@@ -209,3 +209,12 @@ While the view is sorted by anything but the manual order, the web offers no mov
 `listActivity` joins the browser's list as a read, for the workspace and project Activity pages ([ADR 0024](0024-activity-is-a-machine-local-log.md)). No write is added. The pages send no write; the service's tests pin the list.
 
 - **Who saves a document:** `UpdateDocInput` (and `CreateDocInput`) gain an optional `actor`, checked as a claim's actor is, named in the `document.changed` event and written to no file. For a browser's `updateDoc` the service sets it to the user it runs as, replacing any the page sent, as it does for creates, resets and archives. This amends "Who saves" in the SHIP-305.5 section above. A service that can't name its user saves with no actor, as before.
+
+## 2026-12-06: the browser reviews a plan (SHIP-329.2)
+
+`reviewPlan` joins the browser's list, the ninth write, and `listReviews` as a read: the issue page approves the plan or asks for changes to it, and shows what changed since the last approval ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#only-a-person-approves-calls-b-and-c)). Nothing else is added. This amends "What the web still never does" above: one new review file in `.shipfr/reviews/` is the one review write a page may make.
+
+- **The checks are the other writes':** the Host check, a refused foreign `Origin`, `Sec-Fetch-Site` `same-origin` when sent, the service's own `Origin` and `Content-Type: application/json` on the POST, no CORS.
+- **Who reviews:** the local user. For a browser request the service sets `author` to `{ actor: <the user it runs as>, via: "web" }`, replacing any the page sent. A service that can't name its user refuses it (`invalid_input`, its hint naming `shipfr issue approve`), as it refuses a reset or an archive.
+- **A token caller needs the terminal mark:** `author.via: "terminal"`, which the CLI sends only with a terminal on standard input and output and without `--json`. Without it the service answers `review.person_required` (422) before reading the rest of the body, and nothing is written. MCP has no tool for it.
+- **The revision, then a confirmation:** the page shows the plan's revision, asks to confirm in place, and sends that revision; a plan changed meanwhile is `conflict.stale_revision`, which the page shows as such, with nothing written. Each call carries an idempotency key, so a lost answer is sent once more safely.

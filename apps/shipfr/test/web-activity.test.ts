@@ -74,6 +74,7 @@ async function openWorkspace(): Promise<Opened> {
 			document: null,
 			comment: { id: `c${n}` },
 			git_link: null,
+			review: null,
 			execution: null,
 			fields: null,
 			move: null,

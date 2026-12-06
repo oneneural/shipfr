@@ -47,6 +47,7 @@ const SHIPFR_ROLES: Readonly<Record<string, ExportFileRole>> = {
 	milestones: "milestone",
 	workflows: "workflow",
 	comments: "comment",
+	reviews: "review",
 	executions: "execution",
 	imports: "import",
 };

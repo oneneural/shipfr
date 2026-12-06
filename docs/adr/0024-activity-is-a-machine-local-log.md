@@ -1,6 +1,6 @@
 # ADR 0024: Activity is a machine-local log
 
-- **Status:** Accepted, 2026-12-06, with the coordinator's go on option C (2026-12-06). Settles [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)'s call 11 ("a durable activity log is M3's") in a different place than it expected. Amended 2026-12-06 by SHIP-314.4 ([statuses by name, and who changed a project](#2026-12-06-statuses-by-name-and-who-changed-a-project-ship-3144)).
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on option C (2026-12-06). Settles [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)'s call 11 ("a durable activity log is M3's") in a different place than it expected. Amended 2026-12-06 by SHIP-314.4 ([statuses by name, and who changed a project](#2026-12-06-statuses-by-name-and-who-changed-a-project-ship-3144)) and SHIP-329.2 ([plan reviews, and schema 3](#2026-12-06-plan-reviews-and-schema-3-ship-3292)).
 - **Date:** 2026-12-06
 - **Task:** SHIP-314.3, in M3
 - **Deciders:** the maintainers
@@ -81,3 +81,10 @@ Two changes keep this record's decision, its log and its schema: no entry change
 ## 2026-12-06: Git links, and schema 2 (SHIP-331.1)
 
 A Git link recorded ([ADR 0028](0028-git-links-are-one-markdown-file-each.md)) is an entry of the new kind `git_link.added`, which names its link: `git_link` on the entry, its ID, kind and target as shown (`PR #812`, `branch atl-44`). It is kept in a new column, `git_link` (JSON), so `activity.sqlite` moves to `user_version` 2: this ShipFR adds the column to a schema 1 log in place, keeping every entry. An older ShipFR finds schema 2 newer than it knows and shows activity as unavailable, leaving the file as it is, as this record says for any newer schema. The CLI says "linked PR #812 to ATL-44"; the web groups the kind as "Git links".
+
+## 2026-12-06: Plan reviews, and schema 3 (SHIP-329.2)
+
+A plan review ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#reviews)) is one entry: `review.added` for ShipFR's own, with the review's ID and decision ("approved the plan of ATL-42", "requested changes to the plan of ATL-42"), and `review.changed` for a review file created, edited or removed outside ShipFR, with its ID and no decision. `ActivityEntry` gains `review: { id, decision } | null`.
+
+- **Schema 3:** the table gains the columns `review_id` and `review_decision`, and `user_version` becomes 3. The first write by this ShipFR migrates a log of schema 1 or 2 in one transaction; a read never does, and reads an older log with `review: null` on every entry.
+- **An older ShipFR** then finds a newer schema and, as this record says, leaves the file alone and shows activity as unavailable. Upgrade every copy that shares the data folder.

@@ -22,6 +22,7 @@ import {
 	type ProjectList,
 	type ProjectSummary,
 	type ReadyList,
+	type ReviewList,
 	type SearchInput,
 	type SearchResult,
 } from "@shipfr/contracts";
@@ -64,18 +65,36 @@ export const issueQuery = (projectUid: string, ref: string) =>
 				ref,
 			});
 			if (!result.ok) throw new ApiError(result.error);
-			// A comments folder that can't be read is a warning, not a failed read (ADR 0021): the page says so.
+			// A comments or reviews folder that can't be read is a warning, not a failed read (ADR 0021, ADR 0026): the page
+			// says so.
 			const unreadable = result.warnings.find((w) => w.code === "comments.unreadable");
-			return unreadable === undefined
-				? result.value
-				: { ...result.value, comments_unreadable: unreadable.message };
+			const reviews = result.warnings.find((w) => w.code === "reviews.unreadable");
+			return {
+				...result.value,
+				...(unreadable === undefined ? {} : { comments_unreadable: unreadable.message }),
+				...(reviews === undefined ? {} : { reviews_unreadable: reviews.message }),
+			};
 		},
 		// An issue that is gone stays gone: say so at once rather than after retries.
 		retry: false,
 	});
 
-/** An issue as the app reads it: `showIssue`'s value, and why its comments can't be read, when they can't. */
-export type IssueRead = IssueShow & { readonly comments_unreadable?: string };
+/** An issue as the app reads it: `showIssue`'s value, and why its comments or reviews can't be read, when they can't. */
+export type IssueRead = IssueShow & {
+	readonly comments_unreadable?: string;
+	readonly reviews_unreadable?: string;
+};
+
+/**
+ * An issue's plan, its reviews and what changed since the last approval (ADR 0026). Under the issue's key, so a change
+ * in the project (a review added, a review file edited outside ShipFR) reads it again.
+ */
+export const reviewsQuery = (projectUid: string, ref: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "issue", ref, "reviews"],
+		queryFn: (): Promise<ReviewList> =>
+			unwrap(service.listReviews({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
+	});
 
 /**
  * Every comment of an issue, oldest first (ADR 0021): read page by page when the reader asks for the ones before the

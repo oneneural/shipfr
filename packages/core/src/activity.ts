@@ -48,6 +48,7 @@ export function activityOf(change: Change, at: Date): ActivityRecord | null {
 		document: null,
 		comment: null,
 		git_link: null,
+		review: null,
 		execution: null,
 		fields: null,
 		move: null,
@@ -80,6 +81,10 @@ export function activityOf(change: Change, at: Date): ActivityRecord | null {
 			change.git_link === undefined
 				? null
 				: { id: change.git_link.id, kind: change.git_link.kind, target: change.git_link.target },
+		review:
+			change.review === undefined
+				? null
+				: { id: change.review.id, decision: change.review.decision },
 		execution:
 			change.execution === undefined
 				? null
@@ -307,6 +312,7 @@ function entryOf(
 		document: record.document,
 		comment: record.comment,
 		git_link: record.git_link,
+		review: record.review,
 		execution: record.execution,
 		fields: record.fields,
 		move: record.move,

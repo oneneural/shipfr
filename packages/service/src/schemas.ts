@@ -28,6 +28,7 @@ import {
 	type ListGitLinksInput,
 	type ListIssuesInput,
 	type ListMilestonesInput,
+	type ListReviewsInput,
 	type MountDocsInput,
 	type NextIssueInput,
 	type PostHandoffInput,
@@ -40,6 +41,7 @@ import {
 	type RemoveAgentInput,
 	type ResetClaimsInput,
 	type ResumeExecutionInput,
+	type ReviewPlanInput,
 	type RevokeClaimInput,
 	type Scope,
 	type SearchInput,
@@ -303,6 +305,27 @@ const addComment = exact<AddCommentInput>()(
 			.readonly(),
 		idempotency_key: text.exactOptional(),
 	}),
+);
+
+// A review's author and surface (ADR 0026): a page's is set by the service, and a token call's `via` must be the CLI's
+// terminal mark, which the dispatch checks before core sees it.
+const reviewPlan = exact<ReviewPlanInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		decision: z.enum(["approved", "changes_requested"]),
+		plan_revision: text,
+		reason: text.exactOptional(),
+		author: z
+			.strictObject({ actor: text, via: z.enum(["web", "terminal"]) })
+			.readonly()
+			.exactOptional(),
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
+const listReviews = exact<ListReviewsInput>()(
+	z.strictObject({ scope: scope.readonly(), ref: text }),
 );
 
 const listComments = exact<ListCommentsInput>()(
@@ -711,6 +734,8 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	listComments,
 	addGitLink,
 	listGitLinks,
+	reviewPlan,
+	listReviews,
 	listMilestones,
 	showMilestone,
 	createMilestone,

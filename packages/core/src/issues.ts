@@ -41,8 +41,9 @@ import {
 import { failure, success } from "./outcome.ts";
 import { checkPage, pageOf } from "./page.ts";
 import { childrenOf, childrenProgress, parentOf, resolveParent } from "./parents.ts";
-import type { ClaimReader, Clock, ContentReader, SourceRead } from "./ports.ts";
+import type { ClaimReader, Clock, ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
 import { numberKey } from "./rank.ts";
+import { loadReviewsOf } from "./reviews.ts";
 import { type ProjectWorkflow, parseState, readWorkflow, statesOf } from "./workflow.ts";
 import { unavailableError } from "./writable.ts";
 
@@ -228,7 +229,7 @@ function blockedUnknown(detail: IssueDetail): boolean {
  * file gives. The index's rows for files read here are then brought up to date.
  */
 export async function showIssue(
-	ports: LookupPorts,
+	ports: LookupPorts & { readonly seals: ReviewSeals },
 	claims: { readonly reader: ClaimReader; readonly clock: Clock },
 	project: ProjectDetail,
 	ref: string,
@@ -251,7 +252,7 @@ export async function showIssue(
 }
 
 async function showFound(
-	{ content }: LookupPorts,
+	{ content, seals }: LookupPorts & { readonly seals: ReviewSeals },
 	claims: { readonly reader: ClaimReader; readonly clock: Clock },
 	project: ProjectDetail,
 	wanted: IssueRef,
@@ -314,6 +315,22 @@ async function showFound(
 					message: gitLinks.error.message,
 				},
 			];
+	// Only the issue's review files (ADR 0026), each seal checked; a folder that can't be read is a warning too.
+	const reviews = await loadReviewsOf(
+		{ content, seals },
+		project,
+		match.detail,
+		match.detail.plan?.revision ?? null,
+	);
+	const reviewWarnings = reviews.ok
+		? []
+		: [
+				{
+					code: "reviews.unreadable" as const,
+					severity: "warning" as const,
+					message: reviews.error.message,
+				},
+			];
 	return success(
 		{
 			project: refOf(project),
@@ -329,9 +346,10 @@ async function showFound(
 			execution,
 			comments: comments.ok ? comments.value : { total: 0, latest: [] },
 			git_links: gitLinks.ok ? gitLinks.value : { current: [], records: 0, invalid: [] },
+			...(reviews.ok ? { reviews: reviews.value } : {}),
 			states: statesOf(workflow),
 		},
-		[...shown.warnings, ...commentWarnings, ...gitLinkWarnings],
+		[...shown.warnings, ...commentWarnings, ...gitLinkWarnings, ...reviewWarnings],
 	);
 }
 

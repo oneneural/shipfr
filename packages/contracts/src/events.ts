@@ -1,5 +1,6 @@
 import type { GitLinkKind } from "./git-link.ts";
 import type { EditableField, MoveOverride } from "./issue.ts";
+import type { ReviewDecision } from "./review.ts";
 
 /**
  * What changed. The service's own writes give one per successful write that wrote something (none for a failed or
@@ -13,7 +14,9 @@ import type { EditableField, MoveOverride } from "./issue.ts";
  * and ending it give `execution.started`, `execution.updated` and `execution.ended` (ADR 0014), naming the execution
  * and its issue. Adding a comment gives `comment.added` (ADR 0021), naming the comment and its issue, and a comment file
  * created, edited or removed outside ShipFR gives `comment.changed` (origin `external`, SHIP-300.5). Recording a Git
- * link gives `git_link.added` (ADR 0028), naming the link and its issue. A client meeting
+ * link gives `git_link.added` (ADR 0028), naming the link and its issue. A review gives `review.added` (ADR 0026),
+ * naming the review, its decision and its issue, and a review file created, edited or removed outside ShipFR gives
+ * `review.changed` (origin `external`). A client meeting
  * a kind it doesn't know reads the project again.
  */
 export type ChangeKind =
@@ -38,6 +41,8 @@ export type ChangeKind =
 	| "comment.added"
 	| "comment.changed"
 	| "git_link.added"
+	| "review.added"
+	| "review.changed"
 	| "document.changed";
 
 /** Who made a change: the service itself (through the CLI, MCP or the API), or something else (an editor, git). */
@@ -82,14 +87,15 @@ export interface RecordChange {
 		readonly path: string;
 	};
 	/**
-	 * The issue the change is about; null for a project change, and for a `comment.changed` whose file names no issue of
-	 * the project that ShipFR has seen.
+	 * The issue the change is about; null for a project change, and for a `comment.changed` or `review.changed` whose
+	 * file names no issue of the project that ShipFR has seen.
 	 */
 	readonly issue: ChangedIssue | null;
 	/**
 	 * The revision of the file now: the issue file's, or the descriptor's for `project.added` and `project.edited`, or
 	 * the comment file's for `comment.added` and `comment.changed` (null once it is removed), the Git link file's for
-	 * `git_link.added`, or the execution file's
+	 * `git_link.added`, the review file's for `review.added` and `review.changed` (null once it is removed), or the
+	 * execution file's
 	 * for an `execution.*` change.
 	 * Null for `project.relocated`, which writes only the registry, for a claim change, which writes no file, for
 	 * `issue.deleted`, for an issue file that can't be read, and for a `project.edited` whose descriptor is gone (the
@@ -163,6 +169,17 @@ export interface RecordChange {
 		readonly kind: GitLinkKind;
 		/** What it names, as shown: the branch, the commit or the pull request (`PR #812`, else its URL). */
 		readonly target: string;
+	};
+	/** The review a `review.added` or `review.changed` is about (ADR 0026); absent otherwise. */
+	readonly review?: {
+		/** Null only for a `review.changed` whose file has no valid `uid` (or had none when last read). */
+		readonly uid: string | null;
+		/** `<issue ID>-r<n>`, from the file name when the frontmatter has no valid one. */
+		readonly id: string;
+		/** Relative to the project root. */
+		readonly file: string;
+		/** What the review decides; null for a `review.changed` (read the review again). */
+		readonly decision: ReviewDecision | null;
 	};
 	/** The execution an `execution.*` change is about; absent otherwise. */
 	readonly execution?: {

@@ -153,6 +153,8 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	listComments: "/v1/listComments",
 	addGitLink: "/v1/addGitLink",
 	listGitLinks: "/v1/listGitLinks",
+	reviewPlan: "/v1/reviewPlan",
+	listReviews: "/v1/listReviews",
 	listMilestones: "/v1/listMilestones",
 	showMilestone: "/v1/showMilestone",
 	createMilestone: "/v1/createMilestone",

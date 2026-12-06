@@ -38,6 +38,7 @@ import {
 	createGitReader,
 	createHolderTokens,
 	createHomeFolders,
+	createReviewSeals,
 	createServiceFiles,
 	createServiceSettings,
 	createShipfrFilesReader,
@@ -130,6 +131,7 @@ function realPorts(
 			activity.close();
 		},
 		content: createFileContentStore(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
+		seals: createReviewSeals(dataFolder),
 		registry: createFileRegistry(dataFolder),
 		agents: createFileAgents(dataFolder),
 		backlog: createBacklogReader(),
@@ -334,6 +336,16 @@ function inputOf(stream: AppIo["stdin"]): InputStream {
 				chunks.push(typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk);
 			}
 			return Buffer.concat(chunks);
+		},
+		// One typed line (ADR 0026's confirmation): a terminal hands over a line at a time, so this reads up to its end.
+		readLine: async () => {
+			let text = "";
+			for await (const chunk of stream ?? []) {
+				text += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+				const end = text.indexOf("\n");
+				if (end >= 0) return text.slice(0, end).replace(/\r$/, "");
+			}
+			return text === "" ? null : text;
 		},
 	};
 }

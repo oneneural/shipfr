@@ -103,6 +103,7 @@ import type {
 	RelocateProjectResult,
 	WorkspaceInfo,
 } from "./records.ts";
+import type { ListReviewsInput, ReviewAdd, ReviewList, ReviewPlanInput } from "./review.ts";
 import type {
 	IndexRebuild,
 	IndexStatus,
@@ -526,6 +527,14 @@ export interface ShipfrApi {
 	addGitLink(input: AddGitLinkInput): Promise<Outcome<GitLinkAdd>>;
 	/** An issue's Git links: the current ones and every record; reads only. */
 	listGitLinks(input: ListGitLinksInput): Promise<Outcome<GitLinkList>>;
+	/**
+	 * A person approves, or asks for changes to, the plan revision they were shown (ADR 0026): one new sealed file in
+	 * `.shipfr/reviews/`, numbered `<issue ID>-r<n>` under the project lock. Only from the web page or the CLI in a
+	 * terminal (`review.person_required` otherwise); a plan changed since is `conflict.stale_revision`.
+	 */
+	reviewPlan(input: ReviewPlanInput): Promise<Outcome<ReviewAdd>>;
+	/** An issue's plan, its state, every review and what changed since the last approval; reads only. */
+	listReviews(input: ListReviewsInput): Promise<Outcome<ReviewList>>;
 	/** The project's milestones (ADR 0017), each with its progress derived from its issues; reads only. */
 	listMilestones(input: ListMilestonesInput): Promise<Outcome<MilestoneList>>;
 	/** One milestone by ID or UID, with its issues by state; reads only. */

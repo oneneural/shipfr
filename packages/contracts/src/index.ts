@@ -480,6 +480,24 @@ export type {
 	WorkspaceInfo,
 } from "./records.ts";
 export {
+	type IssueReviews,
+	type ListReviewsInput,
+	type PlanDecision,
+	type PlanDiff,
+	type PlanDiffLine,
+	type PlanState,
+	REVIEW_REASON_MAX,
+	REVIEWS_FOLDER,
+	type ReviewAdd,
+	type ReviewDecision,
+	type ReviewList,
+	type ReviewPlanInput,
+	type ReviewStanding,
+	type ReviewVia,
+	type ReviewView,
+	type UnverifiedReason,
+} from "./review.ts";
+export {
 	type CommentHit,
 	type DocumentHit,
 	type IndexFileState,

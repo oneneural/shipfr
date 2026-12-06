@@ -6,6 +6,7 @@ import type { ExecutionView } from "./execution.ts";
 import type { IssueGitLinks } from "./git-link.ts";
 import type { MilestoneLink } from "./milestone.ts";
 import type { ProjectSummary } from "./records.ts";
+import type { IssueReviews } from "./review.ts";
 import type { WorkflowState } from "./workflow.ts";
 
 /**
@@ -473,6 +474,12 @@ export interface IssueShow {
 	 * whose files have errors. Absent only from a service older than v0.12.
 	 */
 	readonly git_links?: IssueGitLinks;
+	/**
+	 * The plan's state and every review of the issue (ADR 0026), oldest first, each verified, unverified or stale. Absent
+	 * only from a service older than v0.12, and when `.shipfr/reviews/` can't be read (with a `reviews.unreadable`
+	 * warning).
+	 */
+	readonly reviews?: IssueReviews;
 	/** The project's workflow states, in workflow order, to show each status by its label; empty while invalid. */
 	readonly states: readonly WorkflowState[];
 }

@@ -269,7 +269,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_show",
 		title: "Show an issue",
 		description:
-			"One issue by readable ID or UID (dotted for a child, ATL-42.1): every field, the body, blockers (what it waits on) and blocks (what waits on it), its parent and children (with children_progress, done of those not canceled), each with ID, title and status, linked documents (each with its title, or why it doesn't resolve), its comments (the total and the latest 20, oldest first; issue_comments lists them all), its current Git links (git_links; issue_links lists every record), its plan (the Plan section's revision, which changes with any edit of the plan, its heading and line; null with no plan), problems and the revision to pass to issue_edit (as `shipfr issue show --json`).",
+			"One issue by readable ID or UID (dotted for a child, ATL-42.1): every field, the body, blockers (what it waits on) and blocks (what waits on it), its parent and children (with children_progress, done of those not canceled), each with ID, title and status, linked documents (each with its title, or why it doesn't resolve), its comments (the total and the latest 20, oldest first; issue_comments lists them all), its current Git links (git_links; issue_links lists every record), its plan (the Plan section's revision, which changes with any edit of the plan, its heading and line; null with no plan), reviews (the plan's state: no_plan, unreviewed, approved, changes_requested or stale, and each review with its decision, plan_revision and standing: verified, unverified with why, stale or invalid; only a person approves a plan, from the web app or the CLI in a terminal, so there is no MCP tool for it), problems and the revision to pass to issue_edit (as `shipfr issue show --json`).",
 		schema: issueShowSchema,
 		command: "issue.show",
 		readOnly: true,
@@ -740,7 +740,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "activity_list",
 		title: "List activity",
 		description:
-			"What changed and who changed it, newest first (as `shipfr activity --json`, ADR 0024): each entry's kind (issue.created, issue.edited with its fields, issue.moved with from and to, issue.claimed, issue.released, issue.revoked, comment.added, document.saved, execution.started, execution.ended, project.archived and others), actor and agent profile (null for a file changed outside ShipFR, origin external), the issue (ID, UID, title), document, comment or execution, and when. One project's, or with all every project's. Filter by actor and kind. Paged: pass next_cursor back as cursor. The log is this machine's, kept 90 days and at most 100,000 entries. Reads only.",
+			"What changed and who changed it, newest first (as `shipfr activity --json`, ADR 0024): each entry's kind (issue.created, issue.edited with its fields, issue.moved with from and to, issue.claimed, issue.released, issue.revoked, comment.added, review.added (with its decision), document.saved, execution.started, execution.ended, project.archived and others), actor and agent profile (null for a file changed outside ShipFR, origin external), the issue (ID, UID, title), document, comment, review or execution, and when. One project's, or with all every project's. Filter by actor and kind. Paged: pass next_cursor back as cursor. The log is this machine's, kept 90 days and at most 100,000 entries. Reads only.",
 		schema: activityListSchema,
 		command: "activity",
 		readOnly: true,

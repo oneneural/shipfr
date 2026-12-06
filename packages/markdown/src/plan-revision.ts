@@ -11,6 +11,8 @@ export interface PlanSection {
 	readonly heading: number;
 	/** `sha256:` and the 64 hex digits of the plan's text (`planTextRevision`). */
 	readonly revision: string;
+	/** The plan's text as its revision reads it (`planText`). */
+	readonly text: string;
 }
 
 /**
@@ -19,14 +21,21 @@ export interface PlanSection {
  * the same plan; any other change is a new one. Null when nothing but blank lines is left: no plan.
  */
 export function planTextRevision(text: string): string | null {
+	const kept = planText(text);
+	return kept === null ? null : `sha256:${createHash("sha256").update(kept, "utf8").digest("hex")}`;
+}
+
+/**
+ * A plan's text as its revision reads it (ADR 0026): CRLF as LF, blank lines at both ends dropped, joined by LF with no
+ * final line break. Null when nothing but blank lines is left.
+ */
+export function planText(text: string): string | null {
 	const lines = text.split(/\r?\n/);
 	let first = 0;
 	let last = lines.length - 1;
 	while (first <= last && (lines[first] ?? "").trim() === "") first += 1;
 	while (last >= first && (lines[last] ?? "").trim() === "") last -= 1;
-	if (first > last) return null;
-	const kept = lines.slice(first, last + 1).join("\n");
-	return `sha256:${createHash("sha256").update(kept, "utf8").digest("hex")}`;
+	return first > last ? null : lines.slice(first, last + 1).join("\n");
 }
 
 /**
@@ -44,8 +53,10 @@ export function readPlan(body: string): PlanSection | null {
 			.slice(found.heading + 1, found.end)
 			.map((line) => body.slice(line.start, line.end))
 			.join("\n");
-		const revision = planTextRevision(text);
-		return revision === null ? null : { title: found.title, heading: found.heading, revision };
+		const kept = planText(text);
+		if (kept === null) return null;
+		const revision = `sha256:${createHash("sha256").update(kept, "utf8").digest("hex")}`;
+		return { title: found.title, heading: found.heading, revision, text: kept };
 	}
 	return null;
 }

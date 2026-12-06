@@ -7,6 +7,7 @@ import {
 	type MilestoneEdit,
 	type Outcome,
 	type ProjectDetail,
+	REVIEWS_FOLDER,
 } from "@shipfr/contracts";
 import { claimsReset } from "./claims.ts";
 import { findDocument } from "./docs.ts";
@@ -348,6 +349,7 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		const workflow = entry.operation === "workflow.create";
 		const comment = isCommentWrite(entry);
 		const gitLink = isGitLinkWrite(entry);
+		const review = isReviewWrite(entry);
 		const importConfig = isImportConfigWrite(entry);
 		const read = descriptor
 			? await content.readDescriptor(project.path)
@@ -357,13 +359,15 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 					? await content.readCommentFile(project.path, entry.file)
 					: gitLink
 						? await content.readGitLinkFile(project.path, entry.file)
-						: execution
-							? await content.readExecutionFile(project.path, entry.file)
-							: milestone
-								? await content.readMilestoneFile(project.path, entry.file)
-								: workflow
-									? await content.readWorkflowFile(project.path, entry.file)
-									: await content.readIssueFile(project.path, entry.file);
+						: review
+							? await content.readReviewFile(project.path, entry.file)
+							: execution
+								? await content.readExecutionFile(project.path, entry.file)
+								: milestone
+									? await content.readMilestoneFile(project.path, entry.file)
+									: workflow
+										? await content.readWorkflowFile(project.path, entry.file)
+										: await content.readIssueFile(project.path, entry.file);
 		// Only temporary files remain to settle for a descriptor write: it replaces the file by one rename.
 		const settle = (direction: "back" | "forward"): Promise<void> =>
 			descriptor
@@ -374,13 +378,15 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 						? content.settleCommentWrite(project.path, entry, direction)
 						: gitLink
 							? content.settleGitLinkWrite(project.path, entry, direction)
-							: execution
-								? content.settleExecutionWrite(project.path, entry, direction)
-								: milestone
-									? content.settleMilestoneWrite(project.path, entry, direction)
-									: workflow
-										? content.settleWorkflowWrite(project.path, entry, direction)
-										: content.settleWrite(project.path, entry, direction);
+							: review
+								? content.settleReviewWrite(project.path, entry, direction)
+								: execution
+									? content.settleExecutionWrite(project.path, entry, direction)
+									: milestone
+										? content.settleMilestoneWrite(project.path, entry, direction)
+										: workflow
+											? content.settleWorkflowWrite(project.path, entry, direction)
+											: content.settleWrite(project.path, entry, direction);
 		const now =
 			read.kind === "read" ? read.source.revision : read.kind === "missing" ? null : undefined;
 		const before =
@@ -392,14 +398,15 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 			// a keyed entry's append, planned in full: its key gets that answer, so a resend never appends twice. A
 			// submit's status is its first step of three: its key is freed, so the same submit runs again and finishes. A
 			// move in the manual order frees its key too, so the same move runs again from the order as it is then. A
-			// comment was planned in full (ADR 0021): its key gets that answer, so a resend never adds it twice.
+			// comment was planned in full (ADR 0021): its key gets that answer, so a resend never adds it twice; a review
+			// too (ADR 0026).
 			const receipt =
 				entry.key === null ||
-				((execution || comment || gitLink) && entry.planned === null) ||
+				((execution || comment || gitLink || review) && entry.planned === null) ||
 				entry.operation === "issue.submit" ||
 				entry.operation === "issue.rank"
 					? null
-					: execution || comment || gitLink
+					: execution || comment || gitLink || review
 						? success(entry.planned)
 						: await receiptOf(ports, project, entry, read.kind === "read" ? read.modifiedAt : null);
 			await runtime.endWrite(entry.id, { key: entry.key, receipt }, clock.now());
@@ -496,30 +503,32 @@ export function interrupted<T>(
 			? "commenting on"
 			: entry.operation === "git_link.add"
 				? "linking Git to"
-				: entry.operation === "issue.create" ||
-						entry.operation === "doc.create" ||
-						entry.operation === "milestone.create" ||
-						entry.operation === "workflow.create"
-					? "creating"
-					: entry.operation === "import.backlog"
-						? "importing Backlog.md into"
-						: isImportConfigWrite(entry)
-							? "writing the import config of"
-							: entry.operation === "doc.mount"
-								? "mounting documents in"
-								: entry.operation === "doc.unmount"
-									? "unmounting documents from"
-									: entry.operation === "workflow.use"
-										? "choosing the workflow of"
-										: entry.operation === "project.bind"
-											? "binding a repository to"
-											: entry.operation === "project.unbind"
-												? "unbinding a repository from"
-												: isExecutionWrite(entry)
-													? "writing the execution of"
-													: entry.operation === "issue.submit"
-														? "submitting"
-														: "editing";
+				: entry.operation === "review.add"
+					? "reviewing the plan of"
+					: entry.operation === "issue.create" ||
+							entry.operation === "doc.create" ||
+							entry.operation === "milestone.create" ||
+							entry.operation === "workflow.create"
+						? "creating"
+						: entry.operation === "import.backlog"
+							? "importing Backlog.md into"
+							: isImportConfigWrite(entry)
+								? "writing the import config of"
+								: entry.operation === "doc.mount"
+									? "mounting documents in"
+									: entry.operation === "doc.unmount"
+										? "unmounting documents from"
+										: entry.operation === "workflow.use"
+											? "choosing the workflow of"
+											: entry.operation === "project.bind"
+												? "binding a repository to"
+												: entry.operation === "project.unbind"
+													? "unbinding a repository from"
+													: isExecutionWrite(entry)
+														? "writing the execution of"
+														: entry.operation === "issue.submit"
+															? "submitting"
+															: "editing";
 	const revisions =
 		entry.expectedRevision === null
 			? `it now holds other bytes than ShipFR was writing (${short(entry.newRevision)})`
@@ -595,6 +604,11 @@ function isGitLinkWrite(entry: Pick<WriteEntry, "operation">): boolean {
 	return entry.operation === "git_link.add";
 }
 
+/** True for an entry of a write to a review file in `.shipfr/reviews/` (ADR 0026). */
+function isReviewWrite(entry: Pick<WriteEntry, "operation">): boolean {
+	return entry.operation === "review.add";
+}
+
 /** True for an entry of a write to a milestone file in `.shipfr/milestones/` (ADR 0017). */
 export function isMilestoneWrite(entry: Pick<WriteEntry, "operation">): boolean {
 	return entry.operation === "milestone.create" || entry.operation === "milestone.edit";
@@ -613,15 +627,17 @@ function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
 		? COMMENTS_FOLDER
 		: isGitLinkWrite(entry)
 			? GIT_LINKS_FOLDER
-			: isExecutionWrite(entry)
-				? EXECUTIONS_FOLDER
-				: isMilestoneWrite(entry)
-					? MILESTONES_FOLDER
-					: entry.operation === "workflow.create"
-						? WORKFLOWS_FOLDER
-						: isImportConfigWrite(entry)
-							? IMPORTS_FOLDER
-							: ISSUES_FOLDER;
+			: isReviewWrite(entry)
+				? REVIEWS_FOLDER
+				: isExecutionWrite(entry)
+					? EXECUTIONS_FOLDER
+					: isMilestoneWrite(entry)
+						? MILESTONES_FOLDER
+						: entry.operation === "workflow.create"
+							? WORKFLOWS_FOLDER
+							: isImportConfigWrite(entry)
+								? IMPORTS_FOLDER
+								: ISSUES_FOLDER;
 	return `${folder}/${entry.file}`;
 }
 

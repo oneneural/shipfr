@@ -62,6 +62,9 @@ export interface MountFilter {
  */
 export const COMMENTS_SCOPE = "comments/";
 
+/** As `COMMENTS_SCOPE`, for a review file in `.shipfr/reviews/` (ADR 0026): `reviews/<name>`, or `reviews/` for all. */
+export const REVIEWS_SCOPE = "reviews/";
+
 /** A mount as the service's watching of its folders is given it: its path relative to the root, and its walk's filter. */
 export interface WatchMount {
 	readonly path: string;
@@ -200,6 +203,12 @@ export interface ContentReader {
 	listGitLinkFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/git-links/`, by name; symbolic links are not followed. */
 	readGitLinkFile(root: string, name: string): Promise<SourceRead>;
+	/** The names of the `*.md` entries directly in `.shipfr/reviews/`, except names starting with `.` (ADR 0026). */
+	listReviewFiles(root: string): Promise<IssueFolderRead>;
+	/** One entry of `.shipfr/reviews/`, by name; symbolic links are not followed. */
+	readReviewFile(root: string, name: string): Promise<SourceRead>;
+	/** The same entries as `listReviewFiles`, each with its stamp; nothing is opened (for the watcher's reconcile). */
+	stampReviewFiles(root: string): Promise<IssueStampsRead>;
 	/** The names of the `*.md` entries directly in `.shipfr/milestones/`, except names starting with `.` (ADR 0017). */
 	listMilestoneFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/milestones/`, by name; symbolic links are not followed. */
@@ -532,8 +541,24 @@ export interface ContentWriter {
 		file: NewIssueFile,
 		journal?: WriteJournal,
 	): Promise<IssueCreateWrite>;
+	/**
+	 * Writes a new entry of `.shipfr/reviews/` (creating the folder when missing) as `createCommentFile` writes a
+	 * comment: atomically, never over an existing file (ADR 0026).
+	 */
+	createReviewFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite>;
 	/** `settleWrite` for a write to `.shipfr/git-links/`. */
 	settleGitLinkWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
+	/** `settleWrite` for a write to `.shipfr/reviews/`. */
+	settleReviewWrite(
 		root: string,
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
@@ -911,6 +936,8 @@ export type KeyedOperation =
 	| "comment.add"
 	/** A Git link file made (ADR 0028): its key, and the journal entry of the new file. */
 	| "git_link.add"
+	/** A review file made (ADR 0026): its key, and the journal entry of the new file. */
+	| "review.add"
 	/** A milestone file made or edited (ADR 0017): its key, and the journal entry of the file. */
 	| "milestone.create"
 	| "milestone.edit"
@@ -1687,6 +1714,7 @@ export interface ActivityRecord {
 	readonly document: ActivityEntry["document"];
 	readonly comment: ActivityEntry["comment"];
 	readonly git_link: ActivityEntry["git_link"];
+	readonly review: ActivityEntry["review"];
 	readonly execution: ActivityEntry["execution"];
 	readonly fields: readonly string[] | null;
 	readonly move: ActivityEntry["move"];
@@ -1730,8 +1758,27 @@ export interface ActivityStore {
 	read(query: ActivityQuery): Promise<ActivityRead>;
 }
 
+/** How a seal checks against this data folder's review key (ADR 0026). */
+export type SealCheck = "verified" | "bad_seal" | "no_key";
+
+/**
+ * Sealing reviews with the data folder's review key (ADR 0026): 32 random bytes in `review.key`, mode 0600, made with
+ * the first review this data folder seals. The key never leaves the adapter: it is never returned, printed or logged.
+ */
+export interface ReviewSeals {
+	/**
+	 * `hmac-sha256:` and the hex HMAC-SHA256 of the message under the key, made first when there is none. Throws a
+	 * `PortFailure` when the key can't be read or made; a key file that isn't 32 bytes is never replaced.
+	 */
+	seal(message: string): Promise<string>;
+	/** Whether `seal` is the message's seal under the key here. Never makes a key; a key it can't read is `no_key`. */
+	check(message: string, seal: string): Promise<SealCheck>;
+}
+
 export interface Ports {
 	readonly content: ContentStore;
+	/** The review key's seals (ADR 0026), for writing a review and for showing whether one is verified. */
+	readonly seals: ReviewSeals;
 	readonly registry: Registry;
 	/** The user's agent profiles (ADR 0014). */
 	readonly agents: AgentStore;

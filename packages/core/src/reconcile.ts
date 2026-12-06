@@ -5,6 +5,7 @@ import {
 	COMMENTS_FOLDER,
 	type DocumentChange,
 	type ProjectDetail,
+	REVIEWS_FOLDER,
 	type RecordChange,
 } from "@shipfr/contracts";
 import { commentViewOf, viewComment } from "./comments.ts";
@@ -21,7 +22,7 @@ import type {
 	RegistryReader,
 	WatchMount,
 } from "./ports.ts";
-import { COMMENTS_SCOPE, PortFailure } from "./ports.ts";
+import { COMMENTS_SCOPE, PortFailure, REVIEWS_SCOPE } from "./ports.ts";
 import { viewProject } from "./project-view.ts";
 import { readWorkflow } from "./workflow.ts";
 
@@ -34,12 +35,13 @@ const CLAIM_KINDS: ReadonlySet<ChangeKind> = new Set<ChangeKind>([
 ]);
 
 /**
- * The changes that write a file other than their issue's (a comment's, a Git link's, an execution's): their `revision` is that
- * file's, so it says nothing about the issue file.
+ * The changes that write a file other than their issue's (a comment's, a Git link's, a review's, an execution's): their
+ * `revision` is that file's, so it says nothing about the issue file.
  */
 const OTHER_FILE_KINDS: ReadonlySet<ChangeKind> = new Set<ChangeKind>([
 	"comment.added",
 	"git_link.added",
+	"review.added",
 	"execution.started",
 	"execution.updated",
 	"execution.ended",
@@ -71,7 +73,8 @@ export interface ReconcilerOptions {
 
 /**
  * Which files a reconcile looks at: every file, or these names (and any name that is new or gone). A name is an issue
- * file's, or `comments/<name>` for a comment file, or `comments/` for every comment file (`COMMENTS_SCOPE`).
+ * file's, or `comments/<name>` for a comment file, or `comments/` for every comment file (`COMMENTS_SCOPE`); a review
+ * file is `reviews/<name>`, and `reviews/` every one (`REVIEWS_SCOPE`, ADR 0026).
  */
 export type ReconcileScope = "all" | readonly string[];
 
@@ -183,12 +186,54 @@ interface Seen {
 	ownDocuments: Map<string, string>;
 	/** The comment files by name in `.shipfr/comments/` (SHIP-300.5); null until first stamped. */
 	comments: Map<string, SeenComment> | null;
+	/** The review files by name in `.shipfr/reviews/` (ADR 0026), seen as comment files are. */
+	reviews: Map<string, SeenComment> | null;
 }
+
+/**
+ * A folder of records ShipFR creates one file each and the watcher reports by name, `<scope><name>`: comments (ADR 0021)
+ * and reviews (ADR 0026). Both are seen, compared and reported alike.
+ */
+interface RecordFolder {
+	readonly state: "comments" | "reviews";
+	readonly scope: string;
+	readonly folder: string;
+	/** The number at the end of a record's ID, to find its issue by the ID its name starts with. */
+	readonly suffix: RegExp;
+	readonly added: "comment.added" | "review.added";
+	readonly changed: "comment.changed" | "review.changed";
+}
+
+const COMMENT_RECORDS: RecordFolder = {
+	state: "comments",
+	scope: COMMENTS_SCOPE,
+	folder: COMMENTS_FOLDER,
+	suffix: /-c[0-9]+$/i,
+	added: "comment.added",
+	changed: "comment.changed",
+};
+
+const REVIEW_RECORDS: RecordFolder = {
+	state: "reviews",
+	scope: REVIEWS_SCOPE,
+	folder: REVIEWS_FOLDER,
+	suffix: /-r[0-9]+$/i,
+	added: "review.added",
+	changed: "review.changed",
+};
+
+const RECORD_FOLDERS: readonly RecordFolder[] = [COMMENT_RECORDS, REVIEW_RECORDS];
+
+/** The record files of each folder that may differ from what was seen, with their stamps when taken. */
+type RecordCandidates = ReadonlyMap<
+	RecordFolder,
+	{ readonly names: ReadonlySet<string>; readonly stamps: ReadonlyMap<string, string> | null }
+>;
 
 /** A file read during a reconcile: what it is now, or gone. */
 type Read = SeenFile | "gone";
 
-/** A comment file as read (ADR 0021): its revision and who it is, as far as its frontmatter says. */
+/** A comment or review file as read (ADR 0021, ADR 0026): its revision and who it is, as far as its frontmatter says. */
 interface CommentRead {
 	readonly revision: string | null;
 	readonly uid: string | null;
@@ -223,48 +268,78 @@ export function createReconciler(
 		return { revision: detail.revision, uid: detail.uid, id: detail.id };
 	};
 
-	const readComment = async (entry: RegistryEntry, name: string): Promise<CommentRead | "gone"> => {
-		const read = await content.readCommentFile(entry.path, name);
+	const readRecord = async (
+		kind: RecordFolder,
+		entry: RegistryEntry,
+		name: string,
+	): Promise<CommentRead | "gone"> => {
+		if (kind === COMMENT_RECORDS) {
+			const read = await content.readCommentFile(entry.path, name);
+			if (read.kind === "missing") return "gone";
+			const file = viewComment(name, read, entry.uid);
+			const view = commentViewOf(file, []);
+			return { revision: file.revision, uid: file.uid, id: view.id, issueUid: file.issueUid };
+		}
+		// A review is only told apart here, never judged: its seal is checked where it is shown.
+		const read = await content.readReviewFile(entry.path, name);
 		if (read.kind === "missing") return "gone";
-		const file = viewComment(name, read, entry.uid);
-		const view = commentViewOf(file, []);
-		return { revision: file.revision, uid: file.uid, id: view.id, issueUid: file.issueUid };
+		if (read.kind === "unreadable") {
+			return { revision: null, uid: null, id: name.replace(/\.md$/, ""), issueUid: null };
+		}
+		const data = read.source.ok ? read.source.data : {};
+		const text = (key: string): string | null =>
+			typeof data[key] === "string" ? (data[key] as string) : null;
+		return {
+			revision: read.source.revision,
+			uid: text("uid"),
+			id: text("id") ?? name.replace(/\.md$/, ""),
+			issueUid: text("issue_uid"),
+		};
 	};
 
-	/** Each comment file's stamp, by name; null when the folder can't be listed (a missing one lists nothing). */
-	const commentStamps = async (root: string): Promise<Map<string, string> | null> => {
-		const stamps = await content.stampCommentFiles(root);
+	/** Each record file's stamp, by name; null when the folder can't be listed (a missing one lists nothing). */
+	const recordStamps = async (
+		kind: RecordFolder,
+		root: string,
+	): Promise<Map<string, string> | null> => {
+		const stamps =
+			kind === COMMENT_RECORDS
+				? await content.stampCommentFiles(root)
+				: await content.stampReviewFiles(root);
 		if (stamps.kind !== "read") return null;
 		return new Map(stamps.files.map((file) => [file.name, file.stamp]));
 	};
 
 	/**
-	 * The comment files that may differ from what was seen (SHIP-300.5): the names `scope` gives, and with every
-	 * comment asked for (`all`, `comments/`, or a project that is back), each one whose stamp differs, is new or is gone.
-	 * The first look only stamps them, as seen. Reads files, never `state`'s values, except to take that first look.
+	 * The record files of a folder that may differ from what was seen (SHIP-300.5): the names `scope` gives, and with
+	 * every one asked for (`all`, `comments/` or `reviews/`, or a project that is back), each one whose stamp differs,
+	 * is new or is gone. The first look only stamps them, as seen. Reads files, never `state`'s values, except to take
+	 * that first look.
 	 */
-	const changedComments = async (
+	const changedRecords = async (
+		kind: RecordFolder,
 		entry: RegistryEntry,
 		state: Seen,
 		scope: ReconcileScope,
 	): Promise<{ names: Set<string>; stamps: Map<string, string> | null }> => {
-		const every = scope === "all" || !state.present || scope.includes(COMMENTS_SCOPE);
+		const every = scope === "all" || !state.present || scope.includes(kind.scope);
 		const named =
 			scope === "all"
 				? []
 				: scope
-						.filter((name) => name.startsWith(COMMENTS_SCOPE) && name !== COMMENTS_SCOPE)
-						.map((name) => name.slice(COMMENTS_SCOPE.length));
-		if (state.comments === null) {
-			const stamps = await commentStamps(entry.path);
-			if (stamps !== null) state.comments = seenStamps(stamps);
+						.filter((name) => name.startsWith(kind.scope) && name !== kind.scope)
+						.map((name) => name.slice(kind.scope.length));
+		const had = state[kind.state];
+		if (had === null) {
+			const stamps = await recordStamps(kind, entry.path);
+			if (stamps !== null) state[kind.state] = seenStamps(stamps);
 			return { names: new Set(), stamps: null };
 		}
-		const seenComments = state.comments;
+		const seenComments = had;
 		const maybe = new Set(named);
 		let stamps: Map<string, string> | null = null;
 		if (every) {
-			stamps = await commentStamps(entry.path);
+			stamps = await recordStamps(kind, entry.path);
 			if (stamps !== null) {
 				for (const [name, stamp] of stamps) {
 					if (seenComments.get(name)?.stamp !== stamp) maybe.add(name);
@@ -274,12 +349,12 @@ export function createReconciler(
 		}
 		// A file seen only by its stamp is judged by it: an event for one that kept its stamp is no change.
 		if (stamps === null && [...maybe].some((name) => seenComments.get(name)?.read === null)) {
-			stamps = await commentStamps(entry.path);
+			stamps = await recordStamps(kind, entry.path);
 		}
 		const names = new Set<string>();
 		await Promise.all(
 			[...maybe].map(async (name) => {
-				const now = await readComment(entry, name);
+				const now = await readRecord(kind, entry, name);
 				if (commentDiffers(seenComments.get(name), now, stamps?.get(name))) names.add(name);
 			}),
 		);
@@ -348,6 +423,7 @@ export function createReconciler(
 			milestonesStale: false,
 			ownDocuments: new Map(),
 			comments: null,
+			reviews: null,
 		};
 		seen.set(entry.uid, state);
 		try {
@@ -361,9 +437,11 @@ export function createReconciler(
 			state.key = project.key;
 			state.workflow = await workflowStamp(entry);
 			state.milestones = await milestonesStamp(entry.path);
-			// Only stamped: a start opens no comment file (SHIP-300.5).
-			const stamps = await commentStamps(entry.path);
-			if (stamps !== null) state.comments = seenStamps(stamps, state.comments);
+			// Only stamped: a start opens no comment or review file (SHIP-300.5).
+			for (const kind of RECORD_FOLDERS) {
+				const stamps = await recordStamps(kind, entry.path);
+				if (stamps !== null) state[kind.state] = seenStamps(stamps, state[kind.state]);
+			}
 			const listing = await content.listIssueFiles(entry.path);
 			if (listing.kind === "read") {
 				for (const [name, read] of await readAll(entry.path, listing.names)) {
@@ -528,8 +606,7 @@ export function createReconciler(
 		entry: RegistryEntry,
 		state: Seen,
 		candidates: ReadonlySet<string>,
-		comments: ReadonlySet<string> = new Set(),
-		stamps: ReadonlyMap<string, string> | null = null,
+		records: RecordCandidates = new Map(),
 	) =>
 		locks.withProjectLock(entry.uid, async (): Promise<number> => {
 			await options.hold?.();
@@ -566,7 +643,14 @@ export function createReconciler(
 			const listing = await content.listIssueFiles(entry.path);
 			if (listing.kind !== "read") return send(changes);
 			const listed = new Set(listing.names);
-			const commentChanges = await compareComments(entry, state, comments, stamps);
+			const commentChanges: Change[] = [];
+			for (const kind of RECORD_FOLDERS) {
+				const found = records.get(kind);
+				if (found === undefined) continue;
+				commentChanges.push(
+					...(await compareRecords(kind, entry, state, found.names, found.stamps)),
+				);
+			}
 
 			if (state.files === null) {
 				// Never seen before it went missing: what is there now is the baseline.
@@ -642,22 +726,24 @@ export function createReconciler(
 		});
 
 	/**
-	 * Under the project lock: reads the comment candidates again, compares them with what was seen (which the sink keeps
-	 * up to date with ShipFR's own comments), records them, and gives one `comment.changed` per difference, by name.
+	 * Under the project lock: reads a folder's candidates again, compares them with what was seen (which the sink keeps
+	 * up to date with ShipFR's own records), records them, and gives one `comment.changed` or `review.changed` per
+	 * difference, by name.
 	 */
-	const compareComments = async (
+	const compareRecords = async (
+		kind: RecordFolder,
 		entry: RegistryEntry,
 		state: Seen,
 		names: ReadonlySet<string>,
 		stamps: ReadonlyMap<string, string> | null,
 	): Promise<Change[]> => {
-		const seenComments = state.comments;
+		const seenComments = state[kind.state];
 		if (seenComments === null || names.size === 0) return [];
 		const where = { uid: entry.uid, key: state.key, path: entry.path };
 		const changes: Change[] = [];
 		for (const name of [...names].sort()) {
 			const before = seenComments.get(name);
-			const now = await readComment(entry, name);
+			const now = await readRecord(kind, entry, name);
 			if (!commentDiffers(before, now, stamps?.get(name))) continue;
 			const shown = now === "gone" ? before?.read : now;
 			if (now === "gone") seenComments.delete(name);
@@ -665,7 +751,7 @@ export function createReconciler(
 			const id = shown?.id ?? name.replace(/\.md$/, "");
 			// Its issue by `issue_uid`, else by the ID its name starts with, as an issue's reads pick its comments.
 			const issueUid = shown?.issueUid ?? null;
-			const issueId = issueUid === null ? id.replace(/-c[0-9]+$/i, "").toLowerCase() : null;
+			const issueId = issueUid === null ? id.replace(kind.suffix, "").toLowerCase() : null;
 			let issue: ChangedIssue | null = null;
 			for (const [file, at] of state.files ?? []) {
 				if (issueUid === null ? at.id?.toLowerCase() === issueId : at.uid === issueUid) {
@@ -673,18 +759,17 @@ export function createReconciler(
 					break;
 				}
 			}
+			const record = { uid: shown?.uid ?? null, id, file: `${kind.folder}/${name}` };
 			changes.push({
-				kind: "comment.changed",
+				kind: kind.changed,
 				origin: "external",
 				project: where,
 				issue,
 				revision: now === "gone" ? null : now.revision,
 				fields: null,
-				comment: {
-					uid: shown?.uid ?? null,
-					id,
-					file: `${COMMENTS_FOLDER}/${name}`,
-				},
+				...(kind === COMMENT_RECORDS
+					? { comment: record }
+					: { review: { ...record, decision: null } }),
 			});
 		}
 		return changes;
@@ -750,7 +835,13 @@ export function createReconciler(
 				(await workflowStamp(entry)) !== state.workflow ||
 				(await milestonesStamp(entry.path)) !== state.milestones;
 			const listing = await content.listIssueFiles(entry.path);
-			const comments = await changedComments(entry, state, scope);
+			const records = new Map<
+				RecordFolder,
+				{ names: Set<string>; stamps: Map<string, string> | null }
+			>();
+			for (const kind of RECORD_FOLDERS) {
+				records.set(kind, await changedRecords(kind, entry, state, scope));
+			}
 			if (listing.kind !== "read") {
 				if (!descriptorChanged) return { kind: "failed", message: listing.message };
 				return { kind: "reconciled", published: await commit(entry, state, new Set()) };
@@ -773,7 +864,7 @@ export function createReconciler(
 			// No baseline of the issue files (an import's change reset it): the commit takes one.
 			if (
 				candidates.size === 0 &&
-				comments.names.size === 0 &&
+				[...records.values()].every((found) => found.names.size === 0) &&
 				!descriptorChanged &&
 				state.files !== null
 			) {
@@ -781,7 +872,7 @@ export function createReconciler(
 			}
 			return {
 				kind: "reconciled",
-				published: await commit(entry, state, candidates, comments.names, comments.stamps),
+				published: await commit(entry, state, candidates, records),
 			};
 		} catch (error) {
 			return failed(error);
@@ -798,19 +889,23 @@ export function createReconciler(
 					change.issue !== null &&
 					!CLAIM_KINDS.has(change.kind) &&
 					!OTHER_FILE_KINDS.has(change.kind);
-				// ShipFR's own comment (ADR 0021): seen with its revision, so the watcher doesn't report it again.
-				if (
-					state?.comments != null &&
-					change.kind === "comment.added" &&
-					change.comment !== undefined
-				) {
-					const name = change.comment.file.slice(COMMENTS_FOLDER.length + 1);
-					state.comments.set(name, {
+				// ShipFR's own comment (ADR 0021) or review (ADR 0026): seen with its revision, so the watcher doesn't
+				// report it again.
+				const own =
+					change.kind === "comment.added"
+						? { kind: COMMENT_RECORDS, record: change.comment }
+						: change.kind === "review.added"
+							? { kind: REVIEW_RECORDS, record: change.review }
+							: null;
+				const ownSeen = own === null ? null : state?.[own.kind.state];
+				if (own !== null && own.record !== undefined && ownSeen != null) {
+					const name = own.record.file.slice(own.kind.folder.length + 1);
+					ownSeen.set(name, {
 						stamp: null,
 						read: {
 							revision: change.revision,
-							uid: change.comment.uid,
-							id: change.comment.id,
+							uid: own.record.uid,
+							id: own.record.id,
 							issueUid: change.issue?.uid ?? null,
 						},
 					});
@@ -832,6 +927,7 @@ export function createReconciler(
 				) {
 					state.files = null;
 					state.comments = null;
+					state.reviews = null;
 					state.workflowStale = true;
 					state.milestonesStale = true;
 					state.mountsStale = true;

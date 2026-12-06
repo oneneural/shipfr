@@ -159,6 +159,13 @@ export type DiagnosticCode =
 	| "git_links.unreadable"
 	/** A Git link file has errors, so it takes no part in the issue's current links (ADR 0028). */
 	| "git_links.invalid"
+	/** `.shipfr/reviews/` can't be read: an issue is shown without its reviews, its plan's state unknown (ADR 0026). */
+	| "reviews.unreadable"
+	/**
+	 * A review ShipFR can't vouch for (ADR 0026): no seal, a seal that doesn't match, or no key on this machine to check
+	 * it. The review's `unverified` says which: `no_seal`, `bad_seal` or `no_key`. It never counts.
+	 */
+	| "review.unverified"
 	/** `activity.sqlite` can't be read (ADR 0024): the activity answer is empty; `message` says why. */
 	| "activity.unavailable";
 
