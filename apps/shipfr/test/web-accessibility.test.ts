@@ -173,6 +173,11 @@ describe.skipIf(browser === null)("accessibility in a browser (SHIP-149)", () =>
 			await page.click("[data-new-project-open]");
 			await page.waitForSelector("[data-new-project-dialog] input[name=key]");
 			await accessible(page, "new project");
+			await page.keyboard.press("Escape");
+
+			await page.goto(`${origin}/activity`);
+			await page.waitForSelector("[data-activity-entry]");
+			await accessible(page, "activity page");
 			expect(errors).toStrictEqual([]);
 		},
 	);

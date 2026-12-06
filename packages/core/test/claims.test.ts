@@ -378,7 +378,7 @@ describe("attribution (ADR 0014)", () => {
 		value(await t.release(PROFILED));
 		expect(
 			t.ports.events.changes.map((c) =>
-				"actor" in c
+				c.kind !== "document.changed" && "actor" in c
 					? { kind: c.kind, actor: c.actor, agent: c.agent, session: c.session }
 					: { kind: c.kind },
 			),

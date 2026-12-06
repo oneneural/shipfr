@@ -12,6 +12,7 @@ import type {
 	Scope,
 	ShipfrApi,
 } from "@shipfr/contracts";
+import { type ActivityScope, checkActivityInput, listActivity } from "./activity.ts";
 import { addProject } from "./add-project.ts";
 import { addAgent, listAgents, removeAgent, showAgent } from "./agents.ts";
 import {
@@ -530,6 +531,48 @@ export function createShipfr(ports: Ports): Shipfr {
 					showExecution({ content: reader.content, claims }, project, ask),
 				),
 			),
+		// The activity log (ADR 0024), and the issue files and index rows for titles; writes nothing.
+		listActivity: (input) =>
+			guard(async () => {
+				const checked = checkActivityInput(input);
+				if (!checked.ok) return checked;
+				const { scope: given, all: _all, ...ask } = input;
+				const projects = await loadProjects(reader);
+				let scope: ActivityScope = { kind: "workspace", projects };
+				let worktree: string | undefined;
+				let binding: BindingRoute | undefined;
+				if (input.all !== true) {
+					const resolved = await resolveProject(
+						given,
+						projects,
+						reader.content,
+						onceEach(reader.git),
+					);
+					if (resolved.ok) {
+						scope = { kind: "project", project: resolved.value };
+						worktree = resolved.worktree;
+						binding = resolved.binding;
+					} else if (!(resolved.error.code === "scope.no_project" && given.project === undefined)) {
+						// A folder in no project shows every project's activity, as a search does.
+						return resolved;
+					}
+				}
+				return decorate(
+					await listActivity(
+						{
+							...(ports.activity === undefined ? {} : { activity: ports.activity }),
+							content: reader.content,
+							index: ports.index,
+							clock: ports.clock,
+						},
+						scope,
+						ask,
+					),
+					[],
+					worktree,
+					binding,
+				);
+			}),
 		// Takes over a live execution and its claim at the next generation, under the project lock (ADR 0014).
 		resumeExecution: ({ scope, ...input }) =>
 			guard(() =>

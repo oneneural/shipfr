@@ -301,7 +301,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, listComments, readyIssues, listExecutions and showExecution among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, archiveProject and unarchiveProject (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301)", async () => {
+	it("calls only ADR 0020's list: the app's reads, listComments, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, archiveProject and unarchiveProject (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3)", async () => {
 		const { fromPage, calls } = setup("dana");
 		const allowed = [
 			"listProjects",
@@ -321,6 +321,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"readyIssues",
 			"listExecutions",
 			"showExecution",
+			"listActivity",
 			"createIssue",
 			"editIssue",
 			"rankIssue",
@@ -522,7 +523,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		idempotency_key: "web-1",
 	};
 
-	it("saves a document's source from the page as sent: updateDoc has no actor to replace (SHIP-305.5)", async () => {
+	it("saves a document's source from the page as sent, named as the local user (SHIP-305.5, SHIP-314.3)", async () => {
 		const { request, inputs } = setup("dana");
 		const page = await request(API_ROUTES.updateDoc, {
 			method: "POST",
@@ -534,7 +535,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			body: JSON.stringify(save),
 		});
 		expect(page.status).toBe(200);
-		expect(inputs).toStrictEqual([save]);
+		expect(inputs).toStrictEqual([{ ...save, actor: "dana" }]);
 	});
 
 	it.each([
@@ -641,6 +642,35 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			},
 		});
 		expect(calls).toEqual([]);
+	});
+
+	it("saves a document as the local user, whatever actor the page sent, for the activity log (SHIP-314.3)", async () => {
+		const { request, inputs } = setup("dana");
+		const save = {
+			scope: { cwd: "/", project: "ATL" },
+			path: "docs/a.md",
+			expected_revision: "sha256:0123456789ab",
+			body: "B\n",
+		};
+		const page = await request(API_ROUTES.updateDoc, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				origin: BASE,
+				"sec-fetch-site": "same-origin",
+			},
+			body: JSON.stringify({ ...save, actor: "mallory" }),
+		});
+		expect(page.status).toBe(200);
+		await request(API_ROUTES.updateDoc, {
+			method: "POST",
+			headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+			body: JSON.stringify({ ...save, actor: "ship-cl" }),
+		});
+		expect(inputs).toStrictEqual([
+			{ ...save, actor: "dana" },
+			{ ...save, actor: "ship-cl" },
+		]);
 	});
 
 	it.each(["archiveProject", "unarchiveProject"] as const)(

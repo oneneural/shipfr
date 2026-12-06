@@ -409,6 +409,7 @@ describe("invalidationsFor", () => {
 				["project", "p-1"],
 				["search"],
 				["index"],
+				["activity"],
 			]);
 		}
 	});
@@ -418,7 +419,7 @@ describe("invalidationsFor", () => {
 			...change("document.changed", false),
 			document: { path: "docs/guide.md", mount: "docs", previous_path: null },
 		} as ServiceEvent;
-		const refreshed = [["project", "p-1"], ["search"], ["index"]];
+		const refreshed = [["project", "p-1"], ["search"], ["index"], ["activity"]];
 		expect(invalidationsFor(documentChange)).toStrictEqual(refreshed);
 		expect(invalidationsFor(change("something.newer", false))).toStrictEqual(refreshed);
 	});
@@ -430,17 +431,24 @@ describe("invalidationsFor", () => {
 				["project", "p-1"],
 				["search"],
 				["index"],
+				["activity"],
 			]);
 		}
 	});
 
 	it("refreshes the project's issues on a claim change, so the list shows who holds each (SHIP-260)", () => {
-		for (const kind of [
-			"issue.claimed",
-			"issue.claim_renewed",
-			"issue.claim_released",
-			"issue.claim_revoked",
-		]) {
+		for (const kind of ["issue.claimed", "issue.claim_released", "issue.claim_revoked"]) {
+			expect(invalidationsFor(change(kind))).toStrictEqual([
+				["project", "p-1"],
+				["search"],
+				["index"],
+				["activity"],
+			]);
+		}
+	});
+
+	it("leaves the activity pages alone for a renewal and execution progress, which the log doesn't keep (SHIP-314.3)", () => {
+		for (const kind of ["issue.claim_renewed", "execution.updated"]) {
 			expect(invalidationsFor(change(kind))).toStrictEqual([
 				["project", "p-1"],
 				["search"],

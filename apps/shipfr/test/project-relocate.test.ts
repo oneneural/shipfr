@@ -250,17 +250,28 @@ describe("relocating is refused with nothing written", () => {
 		exit: number,
 		watched: readonly string[] = [],
 	) {
-		const registry = snapshot(m.data)["./config.json"];
+		const before = snapshot(m.data);
+		const registry = before["./config.json"];
 		const folders = watched.map((folder) => snapshot(folder));
 		const run = await m.run(["project", "relocate", "--json"], cwd);
 		expect(run.code).toBe(exit);
 		const { error } = failed(run);
 		expect(error.code).toBe(code);
-		// Only the registry and the project lock a relocation takes (released, so `locks/` is empty).
+		// Only the registry and the project lock a relocation takes (released, so `locks/` is empty); the activity log
+		// the earlier `project add` started is left as it was (ADR 0024).
 		const after = snapshot(m.data);
 		expect(after["./config.json"]).toBe(registry);
+		const activity = (files: Record<string, string>) =>
+			Object.entries(files).filter(([p]) => p.startsWith("./activity.sqlite"));
+		expect(activity(after)).toStrictEqual(activity(before));
 		expect(
-			Object.keys(after).filter((p) => p !== "." && p !== "./config.json" && p !== "./locks"),
+			Object.keys(after).filter(
+				(p) =>
+					p !== "." &&
+					p !== "./config.json" &&
+					p !== "./locks" &&
+					!p.startsWith("./activity.sqlite"),
+			),
 		).toStrictEqual([]);
 		expect(watched.map((folder) => snapshot(folder))).toStrictEqual(folders);
 		return error;
@@ -333,7 +344,11 @@ describe("relocating is refused with nothing written", () => {
 		} finally {
 			chmodSync(m.data, 0o700);
 		}
-		expect(Object.keys(snapshot(m.data)).sort()).toStrictEqual([".", "./config.json"]);
+		expect(Object.keys(snapshot(m.data)).sort()).toStrictEqual([
+			".",
+			"./activity.sqlite",
+			"./config.json",
+		]);
 	});
 });
 

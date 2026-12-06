@@ -405,6 +405,7 @@ async function moveStatus(
 					issue: { uid: detail.uid, id: detail.id, file: name, previous_file: null },
 					revision: write.revision,
 					fields: ["status"],
+					move: { from: from === "" ? null : from, to },
 				});
 				return success({
 					uid: detail.uid,

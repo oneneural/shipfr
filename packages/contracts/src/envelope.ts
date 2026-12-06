@@ -81,6 +81,7 @@ export type CommandName =
 	| "execution.handoff"
 	| "issue.submit"
 	| "search"
+	| "activity"
 	| "index.status"
 	| "index.rebuild"
 	| "service.start"

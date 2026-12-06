@@ -139,6 +139,8 @@ describe("the service's event stream", () => {
 				},
 				revision: revisionOf(created, ["issue", "revision"]),
 				fields: null,
+				// The CLI names who creates it, for the activity log (ADR 0024).
+				actor: userInfo().username,
 			},
 			{
 				type: "change",
@@ -153,8 +155,10 @@ describe("the service's event stream", () => {
 				},
 				revision: revisionOf(edited, ["revision"]),
 				fields: ["status", "assignee"],
-				// A status change carries the CLI's holder: its actor, the OS user here (SHIP-271.8).
+				// A status change carries the CLI's holder: its actor, the OS user here (SHIP-271.8), and the move
+				// (ADR 0024).
 				actor: userInfo().username,
+				move: { from: "todo", to: "review" },
 			},
 			{
 				type: "change",

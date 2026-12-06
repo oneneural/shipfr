@@ -189,7 +189,7 @@ describe("no outbound requests (SHIP-13.7)", () => {
 				return envelope.data;
 			};
 			const tools = (await client.listTools()).tools.map((tool) => tool.name).sort();
-			expect(tools).toHaveLength(41);
+			expect(tools).toHaveLength(42);
 			await call("project_list");
 			await call("project_show");
 			await call("issue_list");

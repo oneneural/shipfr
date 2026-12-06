@@ -395,7 +395,8 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
  * The methods a browser may call without the token (ADR 0020, ADR 0023): the reads the web app uses (an issue's comments among them,
  * SHIP-300.5; adding one needs the token; a project's ready work and its executions for Home, SHIP-299.4; the images
  * documents and issue bodies show, SHIP-305.3, with `GET /v1/image`; one execution and its entries for the agents
- * view, the issue's agent work and the execution page, SHIP-314.1), creating
+ * view, the issue's agent work and the execution page, SHIP-314.1; the activity log for the Activity pages,
+ * SHIP-314.3), creating
  * an issue, editing one,
  * moving one in the manual order (SHIP-289.3), ending a project's claims after a confirmation (SHIP-289.9),
  * creating a project in the home (SHIP-299.3), saving a document in a writable mount (SHIP-305.5) and archiving or
@@ -421,6 +422,7 @@ const BROWSER_METHODS: readonly Method[] = [
 	"readyIssues",
 	"listExecutions",
 	"showExecution",
+	"listActivity",
 	"createIssue",
 	"editIssue",
 	"rankIssue",
@@ -477,6 +479,11 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 		method === "archiveProject" ||
 		method === "unarchiveProject"
 	) {
+		const { actor: _actor, ...rest } = input as { readonly actor?: string };
+		return user === undefined ? rest : { ...rest, actor: user };
+	}
+	if (method === "updateDoc") {
+		// Who saved a document, for the activity log (ADR 0024): the local user, never a name the page sent.
 		const { actor: _actor, ...rest } = input as { readonly actor?: string };
 		return user === undefined ? rest : { ...rest, actor: user };
 	}

@@ -172,6 +172,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		removeAgent: call("removeAgent"),
 		startExecution: call("startExecution"),
 		listExecutions: call("listExecutions"),
+		listActivity: call("listActivity"),
 		showExecution: call("showExecution"),
 		resumeExecution: call("resumeExecution"),
 		postProgress: call("postProgress"),

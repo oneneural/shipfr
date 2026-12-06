@@ -27,6 +27,7 @@ const MAP: Readonly<Record<string, readonly string[]>> = {
 		"go.milestones",
 		"go.docs",
 		"go.agents",
+		"go.activity",
 	],
 	issue: ["create.issue", "issue.status", "issue.priority", "issue.assignee"],
 	list: [

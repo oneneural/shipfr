@@ -54,7 +54,8 @@ describe("shipfr issue ready", () => {
 		expect(text.stdout).toContain("ATL-43  To Do");
 		expect(text.stdout).toContain("1 ready. Left out: 3 not in a ready state, 1 blocked\n");
 		expect(snapshot(m.home)).toStrictEqual(before);
-		expect(readdirSync(m.data)).toStrictEqual(["config.json"]);
+		// The registry and the activity log `project add` started (ADR 0024), both as they were.
+		expect(readdirSync(m.data)).toStrictEqual(["activity.sqlite", "config.json"]);
 	});
 
 	it("leaves out a claimed issue, and works the same after a switch to the software workflow", async () => {

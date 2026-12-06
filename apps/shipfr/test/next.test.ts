@@ -191,7 +191,8 @@ describe("shipfr issue next (AC1)", () => {
 		expect(alias.data).toStrictEqual(next.data);
 		// Nothing written, not even runtime.sqlite.
 		expect(snapshot(m.home)).toStrictEqual(before);
-		expect(readdirSync(m.data)).toStrictEqual(["config.json"]);
+		// The registry and the activity log `project add` started (ADR 0024), both as they were.
+		expect(readdirSync(m.data)).toStrictEqual(["activity.sqlite", "config.json"]);
 	});
 });
 

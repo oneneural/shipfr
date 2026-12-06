@@ -37,6 +37,9 @@ The filesystem adapters core runs on: the user data folder, the project registry
   `inspect()` writes nothing.
   `close()` closes it ([data folder](docs/data-folder.md#the-search-index-indexsqlite)).
   `createFileContentStore` also stamps issue files (`stampIssueFiles`: `lstat` inode, size and times, no file opened) and gives each listed document its stamp.
+- `createFileActivityStore(dataFolder, { retentionMs?, maxEntries?, busyTimeoutMs? })`: core's `ActivityStore` over `activity.sqlite` (`ACTIVITY_FILE`, `ACTIVITY_SCHEMA_VERSION`, [ADR 0024](../../docs/adr/0024-activity-is-a-machine-local-log.md)): records one entry per change and prunes to 90 days and 100,000 entries;
+  a file it can't use (another program's, newer, damaged, a link, unreadable) is left byte for byte and the entry skipped, and reads open it read-only, answering `missing` or `unavailable`.
+  `close()` closes it ([data folder](docs/data-folder.md#the-activity-log-activitysqlite)).
 - `createServiceFiles(dataFolder, { fileOps? })`: the local service's lock, record and log in `service/`: `read` (never creates anything), `claim`, `writeRecord`, `removeRecord` and `releaseLock` (only the owner's session), `removeStale`, `openLog` and `readLogTail`.
   `staleFiles(state, { unreachable })` says which files a stopped service left.
 - `watchProjectFolders(root, onHint, mounts?, options?)`: `node:fs.watch` on `<root>/.shipfr/`, `<root>/.shipfr/issues/`, `<root>/.shipfr/workflows/`, `<root>/.shipfr/milestones/` and `<root>/.shipfr/comments/`, not recursively, while the service runs.
@@ -81,4 +84,5 @@ The claim tests check that only the token's hash is stored, that reading a claim
 The journal tests check the plan is recorded before anything is written, and that settling never touches a name that isn't the writer's own temporary file.
 The search index tests make each state of `index.sqlite` (missing, empty, older, newer, damaged, another program's, a link, a folder, busy, deleted while open) and check what is rebuilt and what is left byte for byte, that FTS5 is there,
 that hostile query terms are plain text and that a change applies only over the stamp it expected.
+The activity log tests record and read pages with each filter, prune by age and count, make unusable files (not a database, another program's, newer, a link, moved aside, emptied, an unwritable folder) and check they are left as they were, and write from two processes at once and find every entry once.
 The crash tests that kill a real process are in `apps/shipfr` (`test/crash.test.ts`).

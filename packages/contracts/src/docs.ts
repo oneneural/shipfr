@@ -193,6 +193,8 @@ export interface CreateDocInput {
 	readonly body?: string;
 	/** As for `issue create`: a repeat with the same key and input creates once and answers the first result. */
 	readonly idempotency_key?: string;
+	/** Who creates it, for the activity log (ADR 0024); not part of the request a key compares. */
+	readonly actor?: string;
 }
 
 /**
@@ -222,6 +224,8 @@ export interface UpdateDocInput {
 	/** A record ID. */
 	readonly superseded_by?: string | null;
 	readonly idempotency_key?: string;
+	/** Who saves it, for the activity log (ADR 0024); a browser's is the local user. Not part of the request a key compares. */
+	readonly actor?: string;
 }
 
 /** What `doc create` or `doc update` did. */

@@ -11,6 +11,7 @@ import {
 	FileText,
 	Flag,
 	Folder,
+	History,
 	House,
 	Info,
 	Keyboard,
@@ -40,6 +41,7 @@ import {
 } from "react";
 import { agentsQuery, issuesQuery, searchQuery } from "../api.ts";
 import {
+	ACTIVITY_HREF,
 	AGENTS_HREF,
 	type ChoiceList,
 	COMMANDS,
@@ -110,6 +112,7 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	milestones: Flag,
 	docs: FileText,
 	agents: Bot,
+	activity: History,
 };
 
 const mac = (): boolean => /Mac|iPhone|iPad/.test(navigator.platform);
@@ -303,7 +306,9 @@ export function CommandPalette({
 						? "my-work"
 						: pathname === AGENTS_HREF
 							? "agents"
-							: null,
+							: pathname === ACTIVITY_HREF
+								? "activity"
+								: null,
 			issue,
 			theme,
 			issueView,

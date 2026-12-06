@@ -161,6 +161,8 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   Writes nothing.
 - `shipfr execution show <ref> [--limit N] [--cursor C]`: one execution by ID (`ATL-44-e1`, any case) or UID, or an issue's live one (else its latest): its state, last handoff and entries, newest first, 10 a page.
   Writes nothing.
+- `shipfr activity [--all] [--actor NAME] [--kind KIND]... [--limit N] [--cursor C]`: who changed what, newest first, from this machine's activity log ([ADR 0024](../../docs/adr/0024-activity-is-a-machine-local-log.md)): when, who (and their agent profile), what and which item. This project's, or every project's with `--all`; 50 a page by default; kept 90 days.
+  Writes nothing ([activity](docs/output.md#activity)).
 - `shipfr context <ref> [--budget BYTES] [--format markdown|json] [--actor NAME]` (also `shipfr issue context`): the context pack (ADR 0015):
   the issue's facts and body, the project's `AGENTS.md` (labelled project configuration; reported as absent when there is none), its criteria, its completion policy, its last handoff, its prerequisites and its linked documents in one bounded read, each part with its source path or UID and revision.
   `--budget` is 1,024 to 1,048,576 bytes (default 49,152); what doesn't fit is listed with its reason and how to read it.
@@ -192,12 +194,12 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 - `shipfr doc show <path|id>`: one document by its path from the project root, or by its record ID (`decision-1`, `doc-1`): title, frontmatter, body and the issues that link to it, read in place.
   A path outside a mount, excluded, not Markdown or over 1 MiB, an ID no document has, or one two documents share (both paths in `details.paths`), is `not_found.document` with its reason (exit 3).
   Writes nothing.
-- `shipfr doc create <path> [--body-file PATH|-] [--series S --title T [--status S]] [--idempotency-key K]`: writes a new Markdown document inside a writable mount ([ADR 0017](../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)),
+- `shipfr doc create <path> [--body-file PATH|-] [--series S --title T [--status S]] [--actor NAME] [--idempotency-key K]`: writes a new Markdown document inside a writable mount ([ADR 0017](../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)),
   making its missing folders, the mount's own included, and never over an existing file (`conflict.document_exists`, exit 4).
   With `--series`, `<path>` is a folder: ShipFR takes the next number in the project (`decision-2`), names the file `<id>-<slug>.md` and writes `id`, `title`, `date` and `status` (a decision starts `proposed`).
   An unsafe path, a path outside every mount or in an `editable: false` one is `invalid_input` with its reason (exit 2).
 - `shipfr doc update <path|id> [--body-file PATH|-] [--title T] [--status S] [--date D] [--superseded-by ID]
-  [--clear KEY]... [--expected-revision R] [--idempotency-key K]` (also `doc edit`):
+  [--clear KEY]... [--expected-revision R] [--actor NAME] [--idempotency-key K]` (also `doc edit`):
   replaces a document's body, keeping its frontmatter, and sets or clears its record keys by splicing those lines.
   Without `--expected-revision` it reads the document first and uses that revision.
   A document changed since that read is `conflict.stale_revision` (exit 4), nothing written.

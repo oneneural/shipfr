@@ -1,3 +1,4 @@
+import type { ActivityList, ListActivityInput } from "./activity.ts";
 import type {
 	AddAgentInput,
 	AgentChange,
@@ -582,6 +583,11 @@ export interface ShipfrApi {
 	listExecutions(input: ListExecutionsInput): Promise<Outcome<ExecutionList>>;
 	/** One execution, its last handoff and its entries, newest first; reads only. */
 	showExecution(input: ShowExecutionInput): Promise<Outcome<ExecutionShow>>;
+	/**
+	 * Attributed changes, newest first (ADR 0024): one project's, or with `all` every registered project's, from the
+	 * activity log in the data folder. Reads only; never creates the log.
+	 */
+	listActivity(input: ListActivityInput): Promise<Outcome<ActivityList>>;
 	/**
 	 * Resumes an execution by its handle (its ID or UID) after a restart (ADR 0014): the caller takes its live claim at
 	 * the next generation, under the execution's own profile (or, without one, its actor), and its file gets a

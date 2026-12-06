@@ -95,7 +95,11 @@ shipfr execution list                 # each execution's state, newest first; ex
 shipfr issue submit MYP-2 --summary "Shared trips open by link" --revision 4f2a9c1 --actor dana   # to review; releases the claim
 shipfr issue release MYP-1 --actor dana
 shipfr project reset-claims --actor dana   # ends every live claim in the project
+shipfr activity                       # who changed what in this project, newest first; --all for every project
+shipfr activity --actor claude-1 --kind issue.moved   # one person or agent, one kind of change
 ```
+
+Every change is kept in this machine's activity log for 90 days (at most 100,000 entries), whether it was made in the terminal, by an agent over MCP, in the web app or, while the service runs, in an editor. It is never written to your project ([ADR 0024](adr/0024-activity-is-a-machine-local-log.md)).
 
 ### Documents, decisions and search
 
@@ -249,6 +253,7 @@ There is no sign-in: the board opens at `http://127.0.0.1:<port>/` in any browse
 - **Edit in place:** title, status, priority, assignee and labels. A field someone else changed since you opened it shows both values; nothing is overwritten silently ([ADR 0020](adr/0020-browser-writes.md)).
 - **Backlog, Blocked, Milestones, Docs, Overview and Projects** views, and search across issues, documents and comments (`/`). The Projects view creates a project, and archives or unarchives one from its row's actions menu.
 - **Agents:** each agent holding a claim, what it works on, when it was last heard from (`12 s ago`), whether it waits for you and its question, its phase and latest progress report; then recent handoffs and submits, each with its full record. An issue shows its agent's work the same way. Every project's agents, or one project's (G then A).
+- **Activity:** who changed what and when, newest first, each change linked to its issue or document, live as changes happen, filtered by project, person or agent and kind. Every project's, or one project's (G then V).
 - **Keyboard first:** ⌘K (Ctrl+K) opens the command palette; `?` lists every shortcut; `C` creates an issue; G then a letter goes to a view.
 - **The status bar** says whether your edits saved, which conflicts wait, whether the page is live, the index's state and how many agents hold claims (a link to the agents view, where Reset claims… is).
 

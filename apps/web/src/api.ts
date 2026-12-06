@@ -1,8 +1,11 @@
 import { createServiceClient, type ServiceClient } from "@shipfr/client";
 import {
+	type ActivityKind,
+	type ActivityList,
 	type AgentList,
 	COMMENTS_LIMIT_MAX,
 	type CommentView,
+	type Diagnostic,
 	type DocList,
 	type DocShow,
 	EXECUTION_ENTRIES_MAX,
@@ -323,3 +326,38 @@ export const indexStatusQuery = queryOptions({
 	queryKey: ["index"],
 	queryFn: (): Promise<IndexStatus> => unwrap(service.indexStatus({ scope: { cwd: NO_FOLDER } })),
 });
+
+/** How many entries an Activity page reads at a time. */
+const ACTIVITY_PAGE = 50;
+
+/**
+ * Attributed changes, newest first, a page at a time (SHIP-314.3, ADR 0024): one project's, or every project's when
+ * `projectUid` is null, by who made them and their kinds. Under its own key, which every recorded change refreshes
+ * (`invalidationsFor`), so the pages already read are read again and new entries appear at the top.
+ */
+export const activityQuery = (
+	projectUid: string | null,
+	who: string | undefined,
+	kinds: readonly ActivityKind[] | undefined,
+) =>
+	infiniteQueryOptions({
+		queryKey: ["activity", projectUid ?? "all", who ?? "", kinds?.join(",") ?? ""],
+		// The warnings stay with the page: a log that can't be read says so (`activity.unavailable`).
+		queryFn: async ({
+			pageParam,
+		}): Promise<ActivityList & { readonly warnings: readonly Diagnostic[] }> => {
+			const outcome = await service.listActivity({
+				scope: projectUid === null ? { cwd: NO_FOLDER } : { cwd: NO_FOLDER, project: projectUid },
+				...(projectUid === null ? { all: true } : {}),
+				...(who === undefined ? {} : { actor: who }),
+				...(kinds === undefined ? {} : { kind: kinds }),
+				limit: ACTIVITY_PAGE,
+				...(pageParam === null ? {} : { cursor: pageParam }),
+			});
+			if (!outcome.ok) throw new ApiError(outcome.error);
+			return { ...outcome.value, warnings: outcome.warnings };
+		},
+		initialPageParam: null as string | null,
+		getNextPageParam: (page) => page.next_cursor,
+		placeholderData: keepPreviousData,
+	});

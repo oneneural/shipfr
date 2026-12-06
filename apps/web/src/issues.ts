@@ -424,13 +424,21 @@ export type QueryPrefix = readonly string[];
 
 /**
  * What an event makes stale: any change in a project, its issue list and open issues (all under `["project", uid]`),
- * every search and the index state; a project change, the project list as well; a `resync`, everything.
+ * every search, the index state and the Activity pages; a project change, the project list as well; a `resync`,
+ * everything.
  */
 export function invalidationsFor(event: ServiceEvent): readonly QueryPrefix[] | "all" {
 	if (event.type === "resync") return "all";
 	if (event.type !== "change") return [];
 	const project = ["project", event.project.uid];
-	const derived = [["search"], ["index"]];
+	// A renewal or a progress report makes no activity entry (ADR 0024): the Activity pages aren't read again for it.
+	const derived = [
+		["search"],
+		["index"],
+		...(event.kind === "issue.claim_renewed" || event.kind === "execution.updated"
+			? []
+			: [["activity"]]),
+	];
 	return event.kind.startsWith("project.")
 		? [["projects"], project, ...derived]
 		: [project, ...derived];

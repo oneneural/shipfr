@@ -105,6 +105,7 @@ function fakeApi(
 		removeAgent: answer("removeAgent"),
 		startExecution: answer("startExecution"),
 		listExecutions: answer("listExecutions"),
+		listActivity: answer("listActivity"),
 		showExecution: answer("showExecution"),
 		resumeExecution: answer("resumeExecution"),
 		postProgress: answer("postProgress"),
@@ -161,7 +162,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the forty-one tools with titles, annotations and object input schemas", async () => {
+	it("lists the forty-two tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -192,6 +193,7 @@ describe("tools/list", () => {
 			"issue_renew",
 			"issue_release",
 			"execution_list",
+			"activity_list",
 			"execution_show",
 			"execution_resume",
 			"execution_progress",
@@ -628,6 +630,8 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				series: "decision",
 				title: "T",
 				body: "B\n",
+				// Who saves it, for the activity log (ADR 0024): the session's actor, never an argument.
+				actor: "ship-cl",
 			},
 		],
 		[
@@ -663,7 +667,12 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 			"issue_create",
 			{ title: "T", documents: ["docs/spec.md", "README.md"] },
 			"createIssue",
-			{ scope: { cwd: CWD }, title: "T", documents: ["docs/spec.md", "README.md"] },
+			{
+				scope: { cwd: CWD },
+				title: "T",
+				documents: ["docs/spec.md", "README.md"],
+				actor: "ship-cl",
+			},
 		],
 		[
 			"doc_update",
@@ -675,6 +684,20 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				expected_revision: "sha256:abc",
 				status: "accepted",
 				date: null,
+				actor: "ship-cl",
+			},
+		],
+		[
+			"activity_list",
+			{ all: true, actor: "dana", kind: ["issue.moved"], limit: 5, cursor: "9" },
+			"listActivity",
+			{
+				scope: { cwd: CWD },
+				all: true,
+				actor: "dana",
+				kind: ["issue.moved"],
+				limit: 5,
+				cursor: "9",
 			},
 		],
 		[
@@ -883,6 +906,7 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				estimate: { value: 2, unit: "days" },
 				due: "2026-12-15",
 				body: "Hi\n",
+				actor: "ship-cl",
 			},
 		],
 		[
@@ -1978,7 +2002,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(41);
+		expect(data.tools.count).toBe(42);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

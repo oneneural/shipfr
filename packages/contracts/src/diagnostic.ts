@@ -154,7 +154,9 @@ export type DiagnosticCode =
 	| "scope.unresolved"
 	| "context.omitted"
 	/** `.shipfr/comments/` can't be read: an issue is shown without its comments (ADR 0021). */
-	| "comments.unreadable";
+	| "comments.unreadable"
+	/** `activity.sqlite` can't be read (ADR 0024): the activity answer is empty; `message` says why. */
+	| "activity.unavailable";
 
 /** Errors make a file invalid; warnings and notes are shown and block nothing (ADR 0001). */
 export type Severity = "error" | "warning" | "note";

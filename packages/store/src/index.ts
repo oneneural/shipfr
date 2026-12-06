@@ -1,3 +1,11 @@
+export {
+	ACTIVITY_FILE,
+	ACTIVITY_RETENTION_MS,
+	ACTIVITY_SCHEMA_VERSION,
+	type ActivityStoreOptions,
+	createFileActivityStore,
+	type FileActivityStore,
+} from "./activity-store.ts";
 export { type AgentsFileOptions, createFileAgents } from "./agents.ts";
 export { createBacklogReader } from "./backlog-folder.ts";
 export { createBundleReader } from "./bundle-file.ts";

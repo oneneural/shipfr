@@ -501,6 +501,7 @@ export async function editIssue(
 							},
 							revision: edited.revision,
 							fields: edited.changes.map((change) => change.field),
+							...moveOf(edited.changes),
 							...(edited.move?.override == null ? {} : { override: edited.move.override }),
 							...by,
 						});
@@ -846,4 +847,13 @@ function linksOf(changes: readonly FieldChange[], files: readonly IssueFile[]): 
 		}
 	}
 	return uids.map((uid) => blockerOf(files, uid));
+}
+
+/** The status an edit moved the issue from and to, for its change event (ADR 0024); nothing when it kept its status. */
+function moveOf(changes: readonly FieldChange[]): {
+	move?: { from: string | null; to: string | null };
+} {
+	const status = changes.find((change) => change.field === "status");
+	if (status === undefined || status.field !== "status") return {};
+	return { move: { from: status.previous, to: status.value } };
 }

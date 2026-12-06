@@ -203,3 +203,9 @@ While the view is sorted by anything but the manual order, the web offers no mov
 - **No revision, no key:** the registry entry has no revision, and each call names the state it wants (`archived_at` set or not), so a page that read an old state can't undo another change: asking for the state the project already has answers `changed: false`, and the page says it already was. A repeat is harmless for the same reason; a lost answer reads the projects and says it may not have been made only when the change doesn't show.
 - **No confirmation:** each undoes the other and neither touches a project file. A refusal shows under the project's row, in the service's words with its hint.
 - **Live updates:** the change publishes `project.archived` or `project.unarchived`; the web reads the projects again on it, as on every project event, so every open page's projects list, sidebar and palette follow, and a change made in the terminal shows the same way.
+
+## 2026-12-06: the browser reads activity, and names the user on a document save (SHIP-314.3)
+
+`listActivity` joins the browser's list as a read, for the workspace and project Activity pages ([ADR 0024](0024-activity-is-a-machine-local-log.md)). No write is added. The pages send no write; the service's tests pin the list.
+
+- **Who saves a document:** `UpdateDocInput` (and `CreateDocInput`) gain an optional `actor`, checked as a claim's actor is, named in the `document.changed` event and written to no file. For a browser's `updateDoc` the service sets it to the user it runs as, replacing any the page sent, as it does for creates, resets and archives. This amends "Who saves" in the SHIP-305.5 section above. A service that can't name its user saves with no actor, as before.

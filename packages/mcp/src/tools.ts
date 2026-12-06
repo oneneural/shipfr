@@ -15,6 +15,8 @@ import {
 import type { z } from "zod";
 import { decode, encode, pageOf } from "./page.ts";
 import {
+	type ActivityListArgs,
+	activityListSchema,
 	type DocCreateArgs,
 	type DocListArgs,
 	type DocMountArgs,
@@ -387,7 +389,13 @@ export const TOOLS: readonly Tool[] = [
 		schema: issueCreateSchema,
 		command: "issue.create",
 		readOnly: false,
-		call: (api, args, cwd) => api.createIssue({ scope: scopeOf(cwd, args.project), ...rest(args) }),
+		// The session's actor names the create in its event and the activity log (ADR 0024).
+		call: (api, args, cwd, session) =>
+			api.createIssue({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				actor: session.holder().actor,
+			}),
 	}),
 	tool<IssueCommentArgs>({
 		name: "issue_comment",
@@ -699,6 +707,22 @@ export const TOOLS: readonly Tool[] = [
 				...(args.cursor === undefined ? {} : { cursor: args.cursor }),
 			}),
 	}),
+	tool<ActivityListArgs>({
+		name: "activity_list",
+		title: "List activity",
+		description:
+			"What changed and who changed it, newest first (as `shipfr activity --json`, ADR 0024): each entry's kind (issue.created, issue.edited with its fields, issue.moved with from and to, issue.claimed, issue.released, issue.revoked, comment.added, document.saved, execution.started, execution.ended, project.archived and others), actor and agent profile (null for a file changed outside ShipFR, origin external), the issue (ID, UID, title), document, comment or execution, and when. One project's, or with all every project's. Filter by actor and kind. Paged: pass next_cursor back as cursor. The log is this machine's, kept 90 days and at most 100,000 entries. Reads only.",
+		schema: activityListSchema,
+		command: "activity",
+		readOnly: true,
+		call: (api, args, cwd) =>
+			api.listActivity({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				...(args.limit === undefined ? {} : { limit: args.limit }),
+				...(args.cursor === undefined ? {} : { cursor: args.cursor }),
+			}),
+	}),
 	tool<ExecutionShowArgs>({
 		name: "execution_show",
 		title: "Show an execution",
@@ -797,7 +821,12 @@ export const TOOLS: readonly Tool[] = [
 		schema: docCreateSchema,
 		command: "doc.create",
 		readOnly: false,
-		call: (api, args, cwd) => api.createDoc({ scope: scopeOf(cwd, args.project), ...rest(args) }),
+		call: (api, args, cwd, session) =>
+			api.createDoc({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				actor: session.holder().actor,
+			}),
 	}),
 	tool<DocUpdateArgs>({
 		name: "doc_update",
@@ -807,7 +836,12 @@ export const TOOLS: readonly Tool[] = [
 		schema: docUpdateSchema,
 		command: "doc.update",
 		readOnly: false,
-		call: (api, args, cwd) => api.updateDoc({ scope: scopeOf(cwd, args.project), ...rest(args) }),
+		call: (api, args, cwd, session) =>
+			api.updateDoc({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				actor: session.holder().actor,
+			}),
 	}),
 	tool<DocMountArgs>({
 		name: "doc_mount",

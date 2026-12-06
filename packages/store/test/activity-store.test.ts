@@ -1,0 +1,315 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+	chmodSync,
+	existsSync,
+	readFileSync,
+	renameSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import type { ActivityRecord } from "@shipfr/core";
+import { afterEach, describe, expect, it } from "vitest";
+import { spawns } from "../../../test/timeouts.ts";
+import { ACTIVITY_FILE, createFileActivityStore, type FileActivityStore } from "../src/index.ts";
+import { tempFolder } from "./temp.ts";
+
+// SHIP-314.3, ADR 0024: the activity log, `activity.sqlite` in the data folder. Recording never fails a write, and a
+// file that isn't ShipFR's current log is left exactly as it was.
+
+const P1 = "019b3fa1-2ce8-7000-8000-000000000001";
+const P2 = "019b3fa1-2ce8-7000-8000-000000000002";
+
+const opened: FileActivityStore[] = [];
+afterEach(() => {
+	for (const store of opened.splice(0)) store.close();
+});
+
+function open(data: string, options: Parameters<typeof createFileActivityStore>[1] = {}) {
+	const store = createFileActivityStore(data, options);
+	opened.push(store);
+	return store;
+}
+
+function entry(n: number, overrides: Partial<ActivityRecord> = {}): ActivityRecord {
+	return {
+		at: new Date(Date.UTC(2026, 11, 6, 10, 0, n)).toISOString().replace(/\.\d{3}Z$/, "Z"),
+		kind: "issue.edited",
+		origin: "shipfr",
+		project: { uid: P1, key: "ATL" },
+		actor: "dana",
+		agent: null,
+		issue: { uid: `u${n}`, id: `ATL-${n}`, file: `ATL-${n}-x.md` },
+		document: null,
+		comment: null,
+		execution: null,
+		fields: ["title"],
+		move: null,
+		...overrides,
+	};
+}
+
+const all = { projects: [P1, P2], limit: 200 };
+
+describe("recording and reading", () => {
+	it("keeps each entry as recorded and gives them newest first, made 0600 on the first entry", async () => {
+		const data = join(tempFolder(), "data");
+		const store = open(data);
+		expect(await store.read(all)).toStrictEqual({ kind: "missing" });
+		expect(existsSync(data)).toBe(false);
+		const moved = entry(2, {
+			kind: "issue.moved",
+			agent: "ship-cl",
+			fields: ["status"],
+			move: { from: "todo", to: "done" },
+		});
+		const doc = entry(3, {
+			kind: "document.saved",
+			issue: null,
+			fields: null,
+			document: { path: "docs/a.md", mount: "docs", previous_path: null },
+		});
+		const ended = entry(4, {
+			kind: "execution.ended",
+			execution: { id: "ATL-4-e1", outcome: "submitted" },
+			comment: { id: "ATL-4-c1" },
+			actor: null,
+			origin: "external",
+		});
+		for (const record of [entry(1), moved, doc, ended]) {
+			expect(store.record(record)).toStrictEqual({ kind: "recorded" });
+		}
+		expect(statSync(join(data, ACTIVITY_FILE)).mode & 0o777).toBe(0o600);
+		expect(statSync(data).mode & 0o777).toBe(0o700);
+		const read = await store.read(all);
+		expect(read).toStrictEqual({
+			kind: "read",
+			more: false,
+			records: [
+				{ ...ended, seq: 4 },
+				{ ...doc, seq: 3 },
+				{ ...moved, seq: 2 },
+				{ ...entry(1), seq: 1 },
+			],
+		});
+	});
+
+	it("pages before a sequence number and filters by project, actor or agent (any case) and kind", async () => {
+		const data = tempFolder();
+		const store = open(data);
+		store.record(entry(1));
+		store.record(entry(2, { project: { uid: P2, key: "RES" } }));
+		store.record(entry(3, { actor: "ship-cl", agent: "Claude-1" }));
+		store.record(entry(4, { kind: "issue.claimed", fields: null }));
+		const seqs = async (query: Parameters<typeof store.read>[0]) => {
+			const read = await store.read(query);
+			return read.kind === "read" ? [read.records.map((r) => r.seq), read.more] : read;
+		};
+		expect(await seqs({ ...all, limit: 2 })).toStrictEqual([[4, 3], true]);
+		expect(await seqs({ ...all, limit: 2, before: 3 })).toStrictEqual([[2, 1], false]);
+		expect(await seqs({ projects: [P2], limit: 10 })).toStrictEqual([[2], false]);
+		expect(await seqs({ ...all, actor: "SHIP-CL" })).toStrictEqual([[3], false]);
+		expect(await seqs({ ...all, actor: "claude-1" })).toStrictEqual([[3], false]);
+		expect(await seqs({ ...all, kinds: ["issue.claimed"] })).toStrictEqual([[4], false]);
+		expect(await seqs({ projects: [], limit: 10 })).toStrictEqual([[], false]);
+		// A second store, as another process would open it, reads the same entries read-only.
+		const read = await open(data).read({ ...all, limit: 1 });
+		expect(read.kind === "read" && read.records[0]?.seq).toBe(4);
+	});
+
+	it("leaves out a row of a kind this ShipFR doesn't know, never failing the page", async () => {
+		const data = tempFolder();
+		const store = open(data);
+		store.record(entry(1));
+		store.record(entry(2));
+		store.close();
+		const db = new DatabaseSync(join(data, ACTIVITY_FILE));
+		db.exec("UPDATE activity SET kind = 'issue.teleported' WHERE seq = 2");
+		db.close();
+		const read = await open(data).read(all);
+		expect(read.kind === "read" && read.records.map((r) => r.seq)).toStrictEqual([1]);
+	});
+});
+
+describe("retention", () => {
+	it("deletes entries older than the retention and the oldest past the most kept", async () => {
+		const data = tempFolder();
+		const day = 24 * 60 * 60 * 1000;
+		const store = open(data, { retentionMs: 90 * day, maxEntries: 3, pruneEveryMs: 0 });
+		store.record(entry(1, { at: "2026-08-01T00:00:00Z" }));
+		store.record(entry(2, { at: "2026-12-01T00:00:00Z" }));
+		// 2026-08-01 is more than 90 days before this one: it goes.
+		store.record(entry(3, { at: "2026-12-06T00:00:00Z" }));
+		let read = await store.read(all);
+		expect(read.kind === "read" && read.records.map((r) => r.seq)).toStrictEqual([3, 2]);
+		store.record(entry(4, { at: "2026-12-06T00:00:01Z" }));
+		store.record(entry(5, { at: "2026-12-06T00:00:02Z" }));
+		read = await store.read(all);
+		expect(read.kind === "read" && read.records.map((r) => r.seq)).toStrictEqual([5, 4, 3]);
+		// A sequence number is never used again, so a cursor never points at another entry.
+		store.record(entry(6, { at: "2026-12-06T00:00:03Z" }));
+		read = await store.read(all);
+		expect(read.kind === "read" && read.records.map((r) => r.seq)).toStrictEqual([6, 5, 4]);
+	});
+
+	it("prunes at most once an hour by default, by the entries' own times", async () => {
+		const data = tempFolder();
+		const store = open(data, { maxEntries: 1 });
+		store.record(entry(1, { at: "2026-12-06T00:00:00Z" }));
+		store.record(entry(2, { at: "2026-12-06T00:30:00Z" }));
+		let read = await store.read(all);
+		expect(read.kind === "read" && read.records).toHaveLength(2);
+		store.record(entry(3, { at: "2026-12-06T01:00:01Z" }));
+		read = await store.read(all);
+		expect(read.kind === "read" && read.records.map((r) => r.seq)).toStrictEqual([3]);
+	});
+});
+
+describe("a log ShipFR can't use", () => {
+	const unusable: readonly [string, (path: string) => void, string][] = [
+		[
+			"not a database",
+			(path) => writeFileSync(path, "this is not SQLite\n".repeat(400)),
+			"not_a_database",
+		],
+		[
+			"another program's database",
+			(path) => {
+				const db = new DatabaseSync(path);
+				db.exec("CREATE TABLE notes (x TEXT); INSERT INTO notes VALUES ('mine');");
+				db.close();
+			},
+			"foreign",
+		],
+		[
+			"from a newer ShipFR",
+			(path) => {
+				const db = new DatabaseSync(path);
+				db.exec("PRAGMA application_id = 1397248065; PRAGMA user_version = 99;");
+				db.exec("CREATE TABLE activity (seq INTEGER PRIMARY KEY)");
+				db.close();
+			},
+			"newer_schema",
+		],
+	];
+
+	it.each(unusable)(
+		"skips the entry for one %s, leaves the file as it was, and warns on reads",
+		async (_name, make, reason) => {
+			const data = tempFolder();
+			const path = join(data, ACTIVITY_FILE);
+			make(path);
+			const before = readFileSync(path);
+			const store = open(data);
+			const recorded = store.record(entry(1));
+			expect(recorded.kind === "skipped" && recorded.reason).toBe(reason);
+			expect(store.record(entry(2)).kind).toBe("skipped");
+			expect(readFileSync(path).equals(before)).toBe(true);
+			const read = await store.read(all);
+			expect(read.kind).toBe("unavailable");
+		},
+	);
+
+	it("skips a log that is a symbolic link, and never follows it", async () => {
+		const data = tempFolder();
+		const target = join(data, "elsewhere.sqlite");
+		writeFileSync(target, "");
+		symlinkSync(target, join(data, ACTIVITY_FILE));
+		const store = open(data);
+		const recorded = store.record(entry(1));
+		expect(recorded.kind === "skipped" && recorded.reason).toBe("not_a_file");
+		expect(readFileSync(target, "utf8")).toBe("");
+		expect((await store.read(all)).kind).toBe("unavailable");
+	});
+
+	it("records again once the file is moved aside, without a restart", async () => {
+		const data = tempFolder();
+		const path = join(data, ACTIVITY_FILE);
+		writeFileSync(path, "garbage ".repeat(1000));
+		const store = open(data);
+		expect(store.record(entry(1)).kind).toBe("skipped");
+		renameSync(path, `${path}.bad`);
+		expect(store.record(entry(2))).toStrictEqual({ kind: "recorded" });
+		const read = await store.read(all);
+		expect(read.kind === "read" && read.records.map((r) => r.issue?.id)).toStrictEqual(["ATL-2"]);
+	});
+
+	it("skips the entry when the data folder can't be written, and the caller goes on", () => {
+		const parent = tempFolder();
+		chmodSync(parent, 0o500);
+		try {
+			const recorded = open(join(parent, "data")).record(entry(1));
+			expect(recorded.kind).toBe("skipped");
+		} finally {
+			chmodSync(parent, 0o700);
+		}
+	});
+
+	it("gives a damaged file's reads a warning, and a file made empty reads as no log yet", async () => {
+		const data = tempFolder();
+		const path = join(data, ACTIVITY_FILE);
+		const store = open(data);
+		store.record(entry(1));
+		store.close();
+		writeFileSync(path, "");
+		expect(await open(data).read(all)).toStrictEqual({ kind: "missing" });
+	});
+});
+
+describe("processes recording at once", spawns, () => {
+	it("keeps every entry of two processes writing a new log at the same moment, 5 of 5", async () => {
+		const module = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+		for (let round = 0; round < 5; round += 1) {
+			const data = tempFolder();
+			const start = Date.now() + 400;
+			const writer = (actor: string): Promise<string> => {
+				const script = `
+					const { createFileActivityStore } = await import(${JSON.stringify(module)});
+					const store = createFileActivityStore(${JSON.stringify(data)});
+					while (Date.now() < ${start}) {}
+					const results = [];
+					for (let n = 0; n < 50; n += 1) {
+						results.push(store.record({
+							at: "2026-12-06T10:00:00Z", kind: "issue.edited", origin: "shipfr",
+							project: { uid: ${JSON.stringify(P1)}, key: "ATL" }, actor: ${JSON.stringify(actor)},
+							agent: null, issue: null, document: null, comment: null, execution: null,
+							fields: null, move: null,
+						}).kind);
+					}
+					store.close();
+					process.stdout.write(JSON.stringify(results));
+				`;
+				const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+					stdio: ["ignore", "pipe", "inherit"],
+				});
+				let output = "";
+				child.stdout.on("data", (chunk: Buffer) => {
+					output += chunk.toString("utf8");
+				});
+				return once(child, "exit").then(() => output);
+			};
+			const [a, b] = await Promise.all([writer("a"), writer("b")]);
+			const results = [
+				...(JSON.parse(a || "[]") as string[]),
+				...(JSON.parse(b || "[]") as string[]),
+			];
+			const read = await open(data).read({ projects: [P1], limit: 200 });
+			const seqs = read.kind === "read" ? read.records.map((r) => r.seq) : [];
+			if (
+				results.length !== 100 ||
+				results.some((kind) => kind !== "recorded") ||
+				new Set(seqs).size !== 100
+			) {
+				expect({ round, results, seqs: seqs.length }).toStrictEqual({
+					round,
+					results: [],
+					seqs: 100,
+				});
+			}
+		}
+	});
+});

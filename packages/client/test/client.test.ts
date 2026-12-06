@@ -92,6 +92,7 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	removeAgent: [{ name: "ship-cl" }],
 	startExecution: [{ scope: { cwd: "/a" }, ref: "ATL-1", holder: HOLDER }],
 	listExecutions: [{ scope: { cwd: "/a" }, live: true }],
+	listActivity: [{ scope: { cwd: "/a" }, all: true, kind: ["issue.moved"] }],
 	showExecution: [{ scope: { cwd: "/a" }, ref: "ATL-1-e1" }],
 	resumeExecution: [{ scope: { cwd: "/a" }, ref: "ATL-1-e1", holder: HOLDER }],
 	postProgress: [{ scope: { cwd: "/a" }, ref: "ATL-1", holder: HOLDER, summary: "S" }],

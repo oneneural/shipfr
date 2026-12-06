@@ -1,6 +1,9 @@
 import type {
+	ActivityEntry,
+	ActivityKind,
 	AgentProfile,
 	Change,
+	ChangeOrigin,
 	Diagnostic,
 	EditableField,
 	ExecutionOutcome,
@@ -1607,6 +1610,67 @@ export interface EventSink {
 	publish(change: Change): void;
 }
 
+/**
+ * One activity entry as the log keeps it (ADR 0024): an `ActivityEntry` without its cursor, and with the issue's file
+ * name instead of its title, which a read looks up then.
+ */
+export interface ActivityRecord {
+	readonly at: string;
+	readonly kind: ActivityKind;
+	readonly origin: ChangeOrigin;
+	readonly project: { readonly uid: string; readonly key: string | null };
+	readonly actor: string | null;
+	readonly agent: string | null;
+	readonly issue: {
+		readonly uid: string | null;
+		readonly id: string | null;
+		readonly file: string;
+	} | null;
+	readonly document: ActivityEntry["document"];
+	readonly comment: ActivityEntry["comment"];
+	readonly execution: ActivityEntry["execution"];
+	readonly fields: readonly string[] | null;
+	readonly move: ActivityEntry["move"];
+}
+
+/** What a page of the log asks for: newest first, before `before` when given. */
+export interface ActivityQuery {
+	/** Only these projects' entries. */
+	readonly projects: readonly string[];
+	/** Only entries whose actor or agent profile is this, ignoring case. */
+	readonly actor?: string;
+	readonly kinds?: readonly ActivityKind[];
+	/** Only entries with a smaller sequence number. */
+	readonly before?: number;
+	readonly limit: number;
+}
+
+/** A page of the log, or why there is none: `missing` (no file yet) reads as empty; `unavailable` is warned about. */
+export type ActivityRead =
+	| {
+			readonly kind: "read";
+			readonly records: readonly (ActivityRecord & { readonly seq: number })[];
+			/** Whether older entries match too. */
+			readonly more: boolean;
+	  }
+	| { readonly kind: "missing" }
+	| { readonly kind: "unavailable"; readonly message: string };
+
+/** Whether an entry was kept; a skipped one says why, for the service log. Recording never fails a write. */
+export type ActivityRecorded =
+	| { readonly kind: "recorded" }
+	| { readonly kind: "skipped"; readonly reason: string; readonly message: string };
+
+/**
+ * The activity log, `activity.sqlite` in the data folder (ADR 0024): attributed changes, kept 90 days and at most
+ * 100,000 entries. Machine-local, never committed. `record` is synchronous, so it runs inside the write's project
+ * lock, and never throws; a read never creates the file.
+ */
+export interface ActivityStore {
+	record(record: ActivityRecord): ActivityRecorded;
+	read(query: ActivityQuery): Promise<ActivityRead>;
+}
+
 export interface Ports {
 	readonly content: ContentStore;
 	readonly registry: Registry;
@@ -1627,8 +1691,13 @@ export interface Ports {
 	readonly backlog: BacklogReader;
 	/** Reads import bundles for `import check` (ADR 0019). */
 	readonly bundle: BundleReader;
-	/** None: no one to tell (the CLI in-process). */
+	/**
+	 * Who is told of each change: the service's event log, and the activity log (ADR 0024). The CLI in-process gets
+	 * only the activity log's recorder.
+	 */
 	readonly events?: EventSink;
+	/** The activity log, read by `listActivity`; none reads as an empty log (tests). */
+	readonly activity?: ActivityStore;
 }
 
 /** An expected failure inside a port, such as an unreadable registry or a held lock. */

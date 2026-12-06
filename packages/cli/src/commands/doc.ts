@@ -84,6 +84,10 @@ export function registerDoc(cli: Runner, program: Command): void {
 			"--idempotency-key <key>",
 			"run it again safely with the same key: it is applied at most once",
 		)
+		.option(
+			"--actor <name>",
+			"who the activity log names as saving it (default: SHIPFR_ACTOR, else your user name)",
+		)
 		.action(async (path: string, _options: unknown, command: Command) => {
 			cli.ran = "doc.create";
 			const options = command.optsWithGlobals<CreateOptions>();
@@ -101,6 +105,7 @@ export function registerDoc(cli: Runner, program: Command): void {
 				...(options.status === undefined ? {} : { status: options.status }),
 				...(body === undefined ? {} : { body }),
 				...keyOf(options),
+				...actorOf(cli, options),
 			});
 			cli.report("doc.create", keyedHint(outcome, options), (value, here) =>
 				human.docWrite(value, here),
@@ -131,6 +136,10 @@ export function registerDoc(cli: Runner, program: Command): void {
 		.option(
 			"--idempotency-key <key>",
 			"run it again safely with the same key: it is applied at most once",
+		)
+		.option(
+			"--actor <name>",
+			"who the activity log names as saving it (default: SHIPFR_ACTOR, else your user name)",
 		)
 		.action(async (path: string, _options: unknown, command: Command) => {
 			cli.ran = "doc.update";
@@ -181,6 +190,7 @@ export function registerDoc(cli: Runner, program: Command): void {
 				...fields,
 				...(body === undefined ? {} : { body }),
 				...keyOf(options),
+				...actorOf(cli, options),
 			});
 			cli.report("doc.update", keyedHint(outcome, options), (value, here) =>
 				human.docWrite(value, here),
@@ -262,6 +272,7 @@ interface CreateOptions {
 	readonly status?: string;
 	readonly bodyFile?: string;
 	readonly idempotencyKey?: string;
+	readonly actor?: string;
 }
 
 interface UpdateOptions {
@@ -274,6 +285,7 @@ interface UpdateOptions {
 	readonly clear: string[];
 	readonly expectedRevision?: string;
 	readonly idempotencyKey?: string;
+	readonly actor?: string;
 }
 
 interface MountOptions {
@@ -283,4 +295,11 @@ interface MountOptions {
 	readonly landing?: string;
 	readonly expectedRevision?: string;
 	readonly idempotencyKey?: string;
+	readonly actor?: string;
+}
+
+/** Who saved a document, for the activity log (ADR 0024): `--actor`, SHIPFR_ACTOR, else the user; none if unknown. */
+function actorOf(cli: Runner, options: { readonly actor?: string }): { actor?: string } {
+	const actor = cli.actorOf(options);
+	return actor === null ? {} : { actor };
 }

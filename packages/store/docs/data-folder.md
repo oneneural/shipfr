@@ -184,6 +184,22 @@ It is never backed up or trusted over the files, and nothing in it touches `runt
 - **Busy:** a transaction waits up to 5 s for another process, then the search answers from memory with a warning; `index rebuild` fails with `store.locked`.
 - **No FTS5** in Node's SQLite: search and the index commands fail with `store.index_unavailable` (`no_fts5`). Official Node.js builds from 24.16.0 have it on macOS and Linux.
 
+## The activity log, `activity.sqlite`
+
+Who changed what and when, one row per attributed change, for `shipfr activity`, MCP's `activity_list` and the web app's Activity pages ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md)).
+It is this machine's only: it is never in a project, never committed, and nothing else depends on it, so deleting it (with ShipFR stopped) clears the history and loses nothing else.
+
+- **Written by** core's event sink (`createActivitySink`) through `createFileActivityStore`: the service for every change it makes or its reconciler sees (outside changes included), and the in-process CLI for its own writes.
+  The first entry creates the data folder (0700) and the file (0600, opened exclusively) before SQLite opens it. Reads never create or migrate it.
+- **Format:** SQLite through `node:sqlite`, `PRAGMA application_id` `0x53485041` ("SHPA"), `PRAGMA user_version` 1, WAL (`-wal` and `-shm` beside it) and `synchronous NORMAL`.
+  One table, `activity`: `seq` (`INTEGER PRIMARY KEY AUTOINCREMENT`, the order and the paging cursor), the entry's time (as text and milliseconds), project UID and key, kind, origin, actor and agent (each also folded to lower case for the filter), issue UID, ID and file, document path, mount and previous path, comment ID, execution ID and outcome, the changed fields as JSON, and a move's from and to.
+  Indexes on project, folded actor, folded agent (each with `seq`) and time. No titles or bodies: titles are read from the index or the files when the log is read.
+- **Retention:** 90 days and 100,000 entries. Recording prunes at most once an hour per process, by the new entry's time: rows older than 90 days, then the oldest beyond 100,000.
+- **Recording never fails a write.** It runs inside the write's project lock with a 5 s busy timeout. A file ShipFR can't use (`unreadable`, `not_a_file` (a link or folder), `not_a_database`, `foreign` (another program's `application_id`), `newer_schema`, `damaged` (fails `quick_check`)) is left exactly as it was and the entry skipped; it is checked again only when the file's `lstat` changes. A busy file skips that entry. The service logs the first skip of each reason.
+- **Reading:** opened read-only. No file, or an empty one, reads as no activity (an empty page); one that can't be used answers an empty page with the warning `activity.unavailable`.
+  A page is one query: the projects in scope, the actor (actor or agent, any case), the kinds, `seq` below the cursor, newest first, one row more than the limit to tell whether there are older ones. A row of a kind this build doesn't know is skipped.
+- **Two writers** (the service and a CLI, or two CLIs) share it through SQLite's locking; the store's tests write from two processes at once and find every entry once.
+
 ## The write journal
 
 Every write to an issue file, keyed or not, is recorded in `runtime.sqlite` before the file is touched and until the write has finished (steps 4 and 6 of [the write path](../../../ARCHITECTURE.md#the-write-path)),
