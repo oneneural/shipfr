@@ -47,7 +47,7 @@ const api = Object.fromEntries(
 
 describe("the test ports", () => {
 	it("are 4300 to 4389 unless SHIPFR_TEST_PORTS names a block of its own", () => {
-		expect(sharedPorts(undefined)).toStrictEqual(sharedPorts("4300-4389"));
+		expect(sharedPorts("")).toStrictEqual(sharedPorts("4300-4389"));
 		expect(sharedPorts(" ")).toHaveLength(90);
 		expect(sharedPorts("4520-4539")).toStrictEqual(Array.from({ length: 20 }, (_, i) => 4520 + i));
 		expect(sharedPorts("4600-4600")).toStrictEqual([4600]);

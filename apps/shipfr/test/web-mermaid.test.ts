@@ -201,7 +201,9 @@ describe.skipIf(browser === null)("Mermaid diagrams in a browser (SHIP-305.4)", 
 		expect(await js(page, `${failed}.querySelector("pre code").textContent`)).toBe(
 			`${BROKEN.join("\n")}\n`,
 		);
-		// Mermaid's scratch element and error drawing never stay on the page.
+		// Mermaid's scratch element and error drawing never stay on the page, once the page's other two diagrams, which
+		// may still be drawing in theirs on a busy machine, are drawn too.
+		await shows(page, `${blocks("drawn")}.length === 2`, DRAWN);
 		expect(
 			await js(page, `document.querySelectorAll("body > div[id^='dmd-diagram']").length`),
 		).toBe(0);
