@@ -26,6 +26,7 @@ const issue = (over: Partial<IssueSummary> = {}): IssueSummary => ({
 	blocked_owner: null,
 	blocked_next_action: null,
 	assignee: null,
+	delegate: null,
 	labels: [],
 	criteria_progress: null,
 	file: ".shipfr/issues/ATL-1-show-dates.md",

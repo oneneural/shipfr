@@ -876,6 +876,7 @@ function changesOf(
 	text("blocked_next_action");
 	text("priority");
 	text("assignee");
+	text("delegate");
 	if (asked.labels !== undefined) {
 		const value = nextLabels(detail.labels, asked.labels);
 		if (!sameList(value, detail.labels)) {
@@ -923,6 +924,8 @@ function textValue(detail: IssueDetail, field: TextField): string | null {
 			return detail.priority;
 		case "assignee":
 			return detail.assignee;
+		case "delegate":
+			return detail.delegate;
 		case "due":
 			return detail.due;
 	}
@@ -999,6 +1002,9 @@ function applied(summary: IssueSummary, changes: readonly FieldChange[]): IssueS
 				break;
 			case "assignee":
 				next = { ...next, assignee: change.value };
+				break;
+			case "delegate":
+				next = { ...next, delegate: change.value };
 				break;
 			case "labels":
 				next = { ...next, labels: change.value };

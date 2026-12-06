@@ -230,6 +230,8 @@ export interface ListIssuesInput {
 	readonly label?: readonly string[];
 	/** Assignees to keep: an issue assigned to any of them, compared ignoring case; comma-separated as for `label`. */
 	readonly assignee?: readonly string[];
+	/** Delegates to keep (ADR 0029): an issue delegated to any of these agent profiles, any case; comma-separated as for `label`. */
+	readonly delegate?: readonly string[];
 	/** Types to keep (ADR 0017): an issue of any of these type slugs, any case; comma-separated as for `label`. */
 	readonly type?: readonly string[];
 	/** How many issues to return, 1 to `LIST_PAGE_MAX`; every issue from the cursor on when left out. */
@@ -294,6 +296,8 @@ export interface EditIssueInput {
 	readonly priority?: string | null;
 	/** One person or agent: a non-empty single line, as for the title; null clears it. */
 	readonly assignee?: string | null;
+	/** The agent profile the work is delegated to (ADR 0029): an ADR 0014 profile name; null clears it. */
+	readonly delegate?: string | null;
 	/** A real calendar date, `YYYY-MM-DD`; null clears it. */
 	readonly due?: string | null;
 	/**
@@ -444,6 +448,8 @@ export interface CreateIssueInput {
 	readonly priority?: string;
 	/** One person or agent, as for the title. */
 	readonly assignee?: string;
+	/** The agent profile the work is delegated to (ADR 0029): an ADR 0014 profile name. */
+	readonly delegate?: string;
 	/** Each a non-empty single line as for the title, each once; `[]` is the same as none. */
 	readonly labels?: readonly string[];
 	/** A positive, finite number and `points`, `hours` or `days`, any case, singular or plural. */

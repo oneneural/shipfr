@@ -6,6 +6,7 @@ import {
 	type IssueComments as Comments,
 	CRITERIA_SECTION_LABEL,
 	CRITERIA_SECTIONS,
+	claimedPastDelegate,
 	type IssueDetail as Detail,
 	type IssueGitLinks as GitLinks,
 	type IssueEvidence,
@@ -175,6 +176,7 @@ export function IssueStates({
 /** Editing the shown issue in place (ADR 0020), with what its pickers suggest; null while it can't be edited. */
 export interface Editing extends IssueEdits {
 	readonly assignees: readonly string[];
+	readonly delegates: readonly string[];
 	readonly labels: readonly string[];
 }
 
@@ -206,6 +208,16 @@ export function useEditing(
 			),
 		[issues, agents],
 	);
+	const delegates = useMemo(
+		() =>
+			suggestions(
+				issues ?? [],
+				"delegate",
+				(agents ?? []).map((agent) => agent.name),
+				[],
+			),
+		[issues, agents],
+	);
 	const labels = useMemo(
 		() => suggestions(issues ?? [], "labels", [], issue?.labels ?? []),
 		[issues, issue?.labels],
@@ -217,7 +229,7 @@ export function useEditing(
 		issue.revision !== null &&
 		(issue.id ?? issue.uid) !== null &&
 		archived !== true;
-	return editable ? { ...edits, assignees, labels } : null;
+	return editable ? { ...edits, assignees, delegates, labels } : null;
 }
 
 /** Under an edited field: why its last edit didn't land, or its conflict to settle. */
@@ -713,7 +725,22 @@ export function Properties({
 				)}
 				<FieldExtras editing={editing} field="assignee" issue={issue} />
 			</Property>
-			{shown.kind === "full" && shown.claim !== null ? <ClaimedBy claim={shown.claim} /> : null}
+			<Property label="Delegate">
+				{editing === null ? (
+					(issue.delegate ?? <span className="text-muted-foreground">No delegate</span>)
+				) : (
+					<AssigneePicker
+						field="delegate"
+						assignee={issue.delegate}
+						suggestions={editing.delegates}
+						onPick={(delegate, seen) => editing.edit("delegate", delegate, seen)}
+					/>
+				)}
+				<FieldExtras editing={editing} field="delegate" issue={issue} />
+			</Property>
+			{shown.kind === "full" && shown.claim !== null ? (
+				<ClaimedBy claim={shown.claim} delegate={issue.delegate} />
+			) : null}
 			{shown.kind === "full" && shown.milestone !== null ? (
 				<Property label="Milestone">
 					<MilestoneRow milestone={shown.milestone} project={project} />
@@ -951,17 +978,32 @@ function LinkedDocRow({
 
 /**
  * Who holds the issue's claim and until when (SHIP-37), display only. It disappears once the lease ends, judged by
- * this browser's clock between the service's updates.
+ * this browser's clock between the service's updates. With a delegate it says whether the delegate holds it (ADR 0029).
  */
-function ClaimedBy({ claim }: { claim: ClaimView }): ReactElement | null {
+function ClaimedBy({
+	claim,
+	delegate,
+}: {
+	claim: ClaimView;
+	delegate: string | null;
+}): ReactElement | null {
 	const now = useNow(15_000);
 	if (Date.parse(claim.expires_at) <= now) return null;
+	const past = claimedPastDelegate(claim, delegate);
 	return (
 		<Property label="Claimed by">
 			<span title={`${holderVia(claim)}, claimed ${fullTime(claim.claimed_at)}`}>
 				{claim.actor}{" "}
 				<span className="text-muted-foreground">until {shortTime(claim.expires_at)}</span>
 			</span>
+			{delegate === null ? null : (
+				<span
+					data-claim-delegate={past ? "other" : "delegate"}
+					className="text-muted-foreground text-xs"
+				>
+					{past ? `Not the delegate (${delegate})` : "The delegate is working on it"}
+				</span>
+			)}
 		</Property>
 	);
 }

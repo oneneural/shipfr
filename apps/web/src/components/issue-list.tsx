@@ -21,6 +21,7 @@ import {
 import { cn } from "../lib/cn.ts";
 import { dropIndex } from "../order.ts";
 import { type IssueScope, listKey, SCOPE_ISSUE } from "../view.ts";
+import { AssigneeDelegate } from "./assignee-delegate.tsx";
 import { BlockedBadge } from "./blocked-badge.tsx";
 import { ClaimBadge } from "./claim-badge.tsx";
 import { PriorityIcon } from "./priority-icon.tsx";
@@ -309,16 +310,11 @@ function IssueRow({
 					</span>
 				) : null}
 			</span>
-			<span
-				className={cn(
-					"truncate",
-					issue.assignee === null && "text-muted-foreground",
-					ASSIGNEE_CELL,
-				)}
-				title={issue.assignee ?? undefined}
-			>
-				{issue.assignee ?? "Unassigned"}
-			</span>
+			<AssigneeDelegate
+				assignee={issue.assignee}
+				delegate={issue.delegate}
+				className={ASSIGNEE_CELL}
+			/>
 			<time
 				dateTime={issue.updated_at ?? undefined}
 				title={fullTime(issue.updated_at)}

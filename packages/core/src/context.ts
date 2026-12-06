@@ -217,6 +217,7 @@ async function packIssue(
 		category: state?.category ?? null,
 		priority: detail.priority,
 		assignee: detail.assignee,
+		delegate: detail.delegate,
 		labels: detail.labels,
 		estimate: detail.estimate,
 		due: detail.due,

@@ -220,7 +220,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_list",
 		title: "List issues",
 		description:
-			"A project's issues in its manual order (issue_rank; an issue never ranked sorts at its readable number), each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, labels, who holds its live claim and until when (claim: actor, via, expires_at; null when no one does), problems and revision (as `shipfr issue list --json`). Filter by status, by blocked, by parent (its children only), by milestone (its issues only), and by label, assignee and type (any of the values given, any case); filters combine. Paged: pass next_cursor back as cursor; total counts every issue file.",
+			"A project's issues in its manual order (issue_rank; an issue never ranked sorts at its readable number), each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, delegate (the agent profile its work is handed to, or null), labels, who holds its live claim and until when (claim: actor, via, expires_at; null when no one does), problems and revision (as `shipfr issue list --json`). Filter by status, by blocked, by parent (its children only), by milestone (its issues only), and by label, assignee, delegate and type (any of the values given, any case); filters combine. Paged: pass next_cursor back as cursor; total counts every issue file.",
 		schema: issueListSchema,
 		command: "issue.list",
 		readOnly: true,
@@ -251,17 +251,20 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_next",
 		title: "Take the next ready issue",
 		description:
-			"The first issue of issue_ready, the one to start next (as `shipfr issue next --json`). With claim: true it is picked and claimed for this session in one step, so two agents asking at once never get the same issue: one gets the next one, or ready.none. With claim and start: true, an execution is opened under the claim too (as issue_claim with start). The answer has the issue's row (ID, title, status, revision and the rest of an issue_ready row), and the claim with its expires_at; the status is not changed, so move it yourself with issue_move. Nothing ready is the error ready.none, with details.excluded counting what was left out and why (invalid, state, blocked, waiting, sub_issues, claimed): stop, or ask again later. lease_minutes sets the lease (default 60). Pass a new idempotency_key (a UUID) with claim so the call can be sent again safely if its answer is lost. Renew with issue_renew, release with issue_release; this session's claims are released when it ends.",
+			"The first issue of issue_ready, the one to start next (as `shipfr issue next --json`). With claim: true it is picked and claimed for this session in one step, so two agents asking at once never get the same issue: one gets the next one, or ready.none. With claim and start: true, an execution is opened under the claim too (as issue_claim with start). The answer has the issue's row (ID, title, status, revision and the rest of an issue_ready row), and the claim with its expires_at; the status is not changed, so move it yourself with issue_move. Nothing ready is the error ready.none, with details.excluded counting what was left out and why (invalid, state, blocked, waiting, sub_issues, claimed) and details.delegated counting the issues delegated to another agent profile, which a session started with --agent skips: stop, or ask again later. lease_minutes sets the lease (default 60). Pass a new idempotency_key (a UUID) with claim so the call can be sent again safely if its answer is lost. Renew with issue_renew, release with issue_release; this session's claims are released when it ends.",
 		schema: issueNextSchema,
 		command: "issue.next",
 		readOnly: false,
 		async call(api, args, cwd, session) {
 			// The arguments go as given (core refuses a lease or key without claim); the holder only with claim.
 			const { project: _project, ...ask } = args;
+			const agent = session.holder().agent;
 			const outcome = await api.nextIssue({
 				scope: scopeOf(cwd, args.project),
 				...ask,
 				...(args.claim === true ? { holder: session.holder() } : {}),
+				// A session with a profile skips issues delegated to another (ADR 0029).
+				...(agent === undefined ? {} : { agent }),
 			});
 			// A claim taken here is this session's, released with the others when it ends.
 			if (outcome.ok && outcome.value.claim) {
@@ -525,7 +528,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_edit",
 		title: "Edit an issue",
 		description:
-			"Changes one issue's fields in one write, rewriting only those values in the file (as `shipfr issue edit --json`). expected_revision is required: the revision from issue_show or issue_list. A field left out is not touched; null clears type, parent, milestone, priority, assignee, labels, documents, estimate or due. milestone files it under a milestone by ID (m-1) or UID. parent moves the issue under another of the project (only parent_uid changes; the ID stays); one that is the issue or below it is invalid_input with details.reason cycle. add_documents links documents by their doc_list path (a path that is not a document is not_found.document with details.reason). A stale revision is conflict.stale_revision with details.current_revision: show the issue again before retrying. A status change is a move along the workflow, checked as issue_move checks it (workflow.transition_refused with details.reasons). Changing status on a claimed issue needs this session's live claim: conflict.claim_held names the owner, and conflict.claim_lost says your claim ended (details.reason); nothing is written, details.submitted has your values, so claim it again with issue_claim or pick other work. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+			"Changes one issue's fields in one write, rewriting only those values in the file (as `shipfr issue edit --json`). expected_revision is required: the revision from issue_show or issue_list. A field left out is not touched; null clears type, parent, milestone, priority, assignee, delegate, labels, documents, estimate or due. milestone files it under a milestone by ID (m-1) or UID. parent moves the issue under another of the project (only parent_uid changes; the ID stays); one that is the issue or below it is invalid_input with details.reason cycle. add_documents links documents by their doc_list path (a path that is not a document is not_found.document with details.reason). A stale revision is conflict.stale_revision with details.current_revision: show the issue again before retrying. A status change is a move along the workflow, checked as issue_move checks it (workflow.transition_refused with details.reasons). Changing status on a claimed issue needs this session's live claim: conflict.claim_held names the owner, and conflict.claim_lost says your claim ended (details.reason); nothing is written, details.submitted has your values, so claim it again with issue_claim or pick other work. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
 		schema: issueEditSchema,
 		command: "issue.edit",
 		readOnly: false,

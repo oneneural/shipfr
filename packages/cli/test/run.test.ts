@@ -368,6 +368,7 @@ describe("issue commands", () => {
 		blocked_owner: null,
 		blocked_next_action: null,
 		assignee: null,
+		delegate: null,
 		labels: [],
 		criteria_progress: null,
 		file: ".shipfr/issues/ATL-42-add-email-sign-in.md",
@@ -709,7 +710,7 @@ describe("issue commands", () => {
 			error: {
 				code: "invalid_input",
 				message:
-					"issue edit needs a change: --title, --milestone, --no-milestone, --status, --priority, --assignee, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file, --clear or --input, such as --status in_progress; or only --expected-revision to check it.",
+					"issue edit needs a change: --title, --milestone, --no-milestone, --status, --priority, --assignee, --delegate, --no-delegate, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file, --clear or --input, such as --status in_progress; or only --expected-revision to check it.",
 			},
 		});
 		const unknown = await run(
@@ -1204,7 +1205,7 @@ describe("issue commands", () => {
 		],
 		[
 			["--clear", "blocked"],
-			'"blocked" can\'t be cleared: use priority, assignee, labels, documents, estimate, due.',
+			'"blocked" can\'t be cleared: use priority, assignee, delegate, labels, documents, estimate, due.',
 		],
 		[["--clear", "due", "--due", "2026-12-15"], "Set --due or clear it, not both."],
 		[["--clear", "estimate", "--estimate", "3 points"], "Set --estimate or clear it, not both."],
@@ -1913,6 +1914,7 @@ describe("issue create", () => {
 			blocked_owner: null,
 			blocked_next_action: null,
 			assignee: "dana",
+			delegate: null,
 			labels: ["backend", "ux"],
 			criteria_progress: null,
 			file: ".shipfr/issues/ATL-43-add-email-sign-in.md",

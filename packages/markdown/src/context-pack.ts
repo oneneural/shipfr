@@ -15,6 +15,7 @@ import {
 	type ContextPrerequisite,
 	type ContextRepository,
 	type ContextSource,
+	claimedPastDelegate,
 	type MoveReason,
 } from "@shipfr/contracts";
 import { revisionOf } from "./revision.ts";
@@ -721,6 +722,7 @@ function issueFacts(issue: ContextIssueSection): string {
 	if (state !== null) lines.push(`- Status: ${state}`);
 	if (issue.priority !== null) lines.push(`- Priority: ${issue.priority}`);
 	if (issue.assignee !== null) lines.push(`- Assignee: ${issue.assignee}`);
+	if (issue.delegate !== null) lines.push(`- Delegate: ${issue.delegate}`);
 	if (issue.labels.length > 0) lines.push(`- Labels: ${issue.labels.join(", ")}`);
 	if (issue.estimate !== null)
 		lines.push(`- Estimate: ${issue.estimate.value} ${issue.estimate.unit}`);
@@ -749,7 +751,11 @@ function claimText(issue: ContextIssueSection): string {
 	const { claim } = issue;
 	if (claim === null) return "none";
 	const holder = who(claim.agent, claim.actor, claim.via);
-	return `${claim.yours ? `yours, as ${holder}` : holder}, generation ${claim.generation}, until ${claim.expires_at}`;
+	// A claim by someone other than the delegate says so (ADR 0029).
+	const past = claimedPastDelegate(claim, issue.delegate)
+		? `, not the delegate (${issue.delegate})`
+		: "";
+	return `${claim.yours ? `yours, as ${holder}` : holder}${past}, generation ${claim.generation}, until ${claim.expires_at}`;
 }
 
 function criteriaPart(criteria: ContextCriteriaSection): string {

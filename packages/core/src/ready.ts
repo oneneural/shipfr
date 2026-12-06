@@ -91,9 +91,11 @@ export async function readyIssues(
 }
 
 /** One ready issue as core keeps it: where it sorts, its row, and its file's name in `.shipfr/issues/`. */
-interface ReadyEntry {
+export interface ReadyEntry {
 	readonly key: SortKey;
 	readonly row: ReadyIssue;
+	/** The agent profile the issue is delegated to (ADR 0029), for `issue next`'s skip; null when none. */
+	readonly delegate: string | null;
 	readonly name: string;
 	/** Relative to the project root. */
 	readonly file: string;
@@ -138,8 +140,15 @@ export async function readyWork(
 	const ready: ReadyEntry[] = [];
 	for (const { name, detail } of files) {
 		const judged = judge(detail, states, issues, parents, live.claims);
-		if (judged.ok) ready.push({ key: judged.key, row: judged.row, name, file: detail.file });
-		else excluded[judged.reason] += 1;
+		if (judged.ok) {
+			ready.push({
+				key: judged.key,
+				row: judged.row,
+				name,
+				file: detail.file,
+				delegate: detail.delegate,
+			});
+		} else excluded[judged.reason] += 1;
 	}
 	ready.sort((a, b) => compareKeys(a.key, b.key));
 	return success({ ready, excluded, states }, live.warnings.map(readyWarning));

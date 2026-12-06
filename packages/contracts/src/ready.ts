@@ -92,6 +92,11 @@ export interface NextIssueInput {
 	readonly idempotency_key?: string;
 	/** With `claim`, also open an execution under the claim (ADR 0014), as `execution start` does. */
 	readonly start?: boolean;
+	/**
+	 * The asking session's agent profile (ADR 0029, call 8): an issue delegated to another profile is skipped, as
+	 * `delegated`. Without one nothing is skipped for its delegate. With `claim`, `holder.agent` is used when this is absent.
+	 */
+	readonly agent?: string;
 }
 
 /** The next ready issue: its row as `issue ready` gives it, and the claim taken on it (null without `claim`). */

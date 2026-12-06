@@ -41,6 +41,7 @@ function issue(n: number, fields: Partial<IssueListItem> = {}): IssueListItem {
 		blocked_owner: null,
 		blocked_next_action: null,
 		assignee: null,
+		delegate: null,
 		labels: [],
 		criteria_progress: null,
 		file: `.shipfr/issues/ATL-${n}.md`,

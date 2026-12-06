@@ -87,6 +87,7 @@ const row = (id: string, title: string, over: Partial<IssueListItem> = {}): Issu
 	blocked_owner: null,
 	blocked_next_action: null,
 	assignee: null,
+	delegate: null,
 	labels: [],
 	criteria_progress: null,
 	file: `.shipfr/issues/${id}.md`,

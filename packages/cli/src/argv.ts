@@ -30,6 +30,7 @@ export function commandOf(argv: readonly string[]): CommandName {
 		"--status",
 		"--priority",
 		"--assignee",
+		"--delegate",
 		"--due",
 		"--add-label",
 		"--remove-label",

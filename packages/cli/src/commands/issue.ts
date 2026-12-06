@@ -73,6 +73,12 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			[] as string[],
 		)
 		.option(
+			"--delegate <profile>",
+			"keep issues delegated to any of these agent profiles, any case; repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
+		.option(
 			"--type <type>",
 			"keep issues of any of these types (feature, bug); repeat or separate with commas",
 			collect,
@@ -90,6 +96,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				milestone,
 				label,
 				assignee,
+				delegate,
 				type,
 				...paging
 			} = command.optsWithGlobals<{
@@ -100,6 +107,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				milestone?: string;
 				label: string[];
 				assignee: string[];
+				delegate: string[];
 				type: string[];
 				limit?: string;
 				cursor?: string;
@@ -114,6 +122,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				...(milestone === undefined ? {} : { milestone }),
 				...(label.length === 0 ? {} : { label }),
 				...(assignee.length === 0 ? {} : { assignee }),
+				...(delegate.length === 0 ? {} : { delegate }),
 				...(type.length === 0 ? {} : { type }),
 				...page,
 			});
@@ -172,6 +181,10 @@ export function registerIssue(cli: Runner, program: Command): Command {
 		)
 		.option("--priority <priority>", "urgent, high, medium or low")
 		.option("--assignee <name>", "the person or agent the issue is assigned to")
+		.option(
+			"--delegate <profile>",
+			"hand the work to this agent profile (shipfr agent list); the assignee stays accountable",
+		)
 		.option("--labels <labels>", "labels, separated with commas")
 		.option(
 			"--estimate <estimate>",
@@ -256,6 +269,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				...(options.status === undefined ? {} : { status: options.status }),
 				...(options.priority === undefined ? {} : { priority: options.priority }),
 				...(options.assignee === undefined ? {} : { assignee: options.assignee }),
+				...(options.delegate === undefined ? {} : { delegate: options.delegate }),
 				...(labels === undefined ? {} : { labels }),
 				...(estimate === undefined ? {} : { estimate }),
 				...(options.due === undefined ? {} : { due: options.due }),
@@ -293,6 +307,11 @@ export function registerIssue(cli: Runner, program: Command): Command {
 		.option("--priority <priority>", "the new priority: urgent, high, medium or low")
 		.option("--assignee <name>", "the person or agent the issue is assigned to")
 		.option(
+			"--delegate <profile>",
+			"hand the work to this agent profile (shipfr agent list); the assignee stays accountable",
+		)
+		.option("--no-delegate", "take the work back from the agent profile")
+		.option(
 			"--add-label <labels>",
 			"add labels at the end; repeat or separate with commas",
 			collect,
@@ -328,7 +347,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 		)
 		.option(
 			"--clear <fields>",
-			"clear priority, assignee, labels, documents, estimate or due (the file gets null); repeat or separate with commas",
+			"clear priority, assignee, delegate, labels, documents, estimate or due (the file gets null); repeat or separate with commas",
 			collect,
 			[] as string[],
 		)
@@ -403,7 +422,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			if (none && options.expectedRevision === undefined) {
 				return cli.usage(
 					options.input === undefined
-						? "issue edit needs a change: --title, --milestone, --no-milestone, --status, --priority, --assignee, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file, --clear or --input, such as --status in_progress; or only --expected-revision to check it."
+						? "issue edit needs a change: --title, --milestone, --no-milestone, --status, --priority, --assignee, --delegate, --no-delegate, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file, --clear or --input, such as --status in_progress; or only --expected-revision to check it."
 						: 'The input has no change: give at least one key, such as {"status": "in_progress"}; or only --expected-revision to check it.',
 				);
 			}
@@ -565,6 +584,7 @@ function createFlagged(options: CreateOptions): string[] {
 		["status", options.status !== undefined],
 		["priority", options.priority !== undefined],
 		["assignee", options.assignee !== undefined],
+		["delegate", options.delegate !== undefined],
 		["labels", options.labels !== undefined],
 		["estimate", options.estimate !== undefined],
 		["due", options.due !== undefined],

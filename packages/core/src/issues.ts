@@ -77,6 +77,8 @@ export async function listIssues(
 	if (!labels.ok) return labels;
 	const assignees = parseValueFilter("assignee", ask.assignee);
 	if (!assignees.ok) return assignees;
+	const delegates = parseValueFilter("delegate", ask.delegate);
+	if (!delegates.ok) return delegates;
 	const types = parseValueFilter("type", ask.type);
 	if (!types.ok) return types;
 	const read = await loadProjectIssues(content, project);
@@ -119,6 +121,11 @@ export async function listIssues(
 					detail.assignee === null ? [] : [detail.assignee],
 					unreadable(detail, "assignee"),
 				) &&
+				matches(
+					delegates.value,
+					detail.delegate === null ? [] : [detail.delegate],
+					unreadable(detail, "delegate"),
+				) &&
 				matches(types.value, detail.type == null ? [] : [detail.type], unreadable(detail, "type")),
 		);
 	// The cursor is bound to the project and the filters as resolved.
@@ -134,6 +141,7 @@ export async function listIssues(
 			...(labels.value === null && assignees.value === null && types.value === null
 				? []
 				: [{ label: labels.value, assignee: assignees.value, type: types.value }]),
+			...(delegates.value === null ? [] : [{ delegate: delegates.value }]),
 		]),
 		ask,
 	);
@@ -152,6 +160,7 @@ export async function listIssues(
 			...(milestone === null ? {} : { milestone_filter: milestone }),
 			...(labels.value === null ? {} : { label_filter: labels.value }),
 			...(assignees.value === null ? {} : { assignee_filter: assignees.value }),
+			...(delegates.value === null ? {} : { delegate_filter: delegates.value }),
 			...(types.value === null
 				? {}
 				: { type_filter: types.value.map((type) => type.toLowerCase()) }),
@@ -175,7 +184,7 @@ export async function listIssues(
  * in the order given. Null when not asked; an entry with no value is `invalid_input`.
  */
 function parseValueFilter(
-	field: "label" | "assignee" | "type",
+	field: "label" | "assignee" | "delegate" | "type",
 	given: readonly string[] | undefined,
 ): Outcome<readonly string[] | null> {
 	if (given === undefined) return success(null);

@@ -89,6 +89,7 @@ const TEXT_FIELDS: readonly Exclude<TextField, "parent_uid" | "milestone_uid">[]
 	"blocked_next_action",
 	"priority",
 	"assignee",
+	"delegate",
 	"due",
 ];
 /** The blocked keys besides `blocked`, which mean something only while it is true (ADR 0012). */
@@ -342,6 +343,8 @@ export interface NewIssueValues {
 	readonly status?: IssueStatus;
 	readonly priority?: Priority;
 	readonly assignee?: string;
+	/** An agent profile name (ADR 0029). */
+	readonly delegate?: string;
 	/** At least one label, each once; left out when none was given. */
 	readonly labels?: readonly string[];
 	readonly estimate?: Estimate;
@@ -381,6 +384,8 @@ export function parseNewIssueValues(
 	if (priority !== undefined && !priority.ok) return priority;
 	const assignee = input.assignee === undefined ? undefined : text("assignee", input.assignee);
 	if (assignee !== undefined && !assignee.ok) return assignee;
+	const delegate = input.delegate === undefined ? undefined : parseDelegate(input.delegate);
+	if (delegate !== undefined && !delegate.ok) return delegate;
 	const labels = parseLabels(input.labels === undefined ? {} : { labels: input.labels });
 	if (!labels.ok) return labels;
 	const estimate = input.estimate === undefined ? undefined : parseEstimate(input.estimate);
@@ -423,6 +428,7 @@ export function parseNewIssueValues(
 		...(status === undefined ? {} : { status: status.value }),
 		...(priority === undefined ? {} : { priority: priority.value }),
 		...(assignee === undefined ? {} : { assignee: assignee.value }),
+		...(delegate === undefined ? {} : { delegate: delegate.value }),
 		...(list.length === 0 ? {} : { labels: list }),
 		...(estimate === undefined || estimate.value === null ? {} : { estimate: estimate.value }),
 		...(due === undefined ? {} : { due: due.value }),
@@ -470,6 +476,8 @@ function parseField(
 			return success(given);
 		case "priority":
 			return given === null ? success(null) : parsePriority(given);
+		case "delegate":
+			return given === null ? success(null) : parseDelegate(given);
 		case "assignee":
 		case "blocked_reason":
 		case "blocked_owner":
@@ -641,6 +649,24 @@ export function parseBody(body: string): Outcome<string> {
 		);
 	}
 	return success(body);
+}
+
+/**
+ * An issue's delegate (ADR 0029): an ADR 0014 agent profile name, written as given. Anything else is `invalid_input`
+ * on `delegate`.
+ */
+function parseDelegate(given: unknown): Outcome<string> {
+	if (typeof given !== "string" || !isIssueType(given)) {
+		return failure(
+			"invalid_input",
+			`${JSON.stringify(given)} is not an agent profile name: a lowercase letter, then up to 31 lowercase letters, digits and hyphens, such as ship-cl.`,
+			{
+				hint: "Name the agent profile the work is delegated to (`shipfr agent list`), or clear it with --no-delegate.",
+				details: { field: "delegate" },
+			},
+		);
+	}
+	return success(given);
 }
 
 /** How a message names a field: `blocked_next_action` as "next action". */

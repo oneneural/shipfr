@@ -85,6 +85,14 @@ export const issueType: ValueCheck = (value) => {
 	return isIssueType(value) ? null : badValue(expected);
 };
 
+/** An issue's `delegate` (ADR 0029): an ADR 0014 agent profile name, a lowercase letter, then up to 31 lowercase letters, digits and hyphens. */
+export const agentProfile: ValueCheck = (value) => {
+	const expected =
+		"an agent profile name: a lowercase letter, then up to 31 lowercase letters, digits and hyphens (ship-cl)";
+	if (typeof value !== "string") return wrongType(expected);
+	return isIssueType(value) ? null : badValue(expected);
+};
+
 export function isIssueType(value: string): boolean {
 	return /^[a-z][a-z0-9-]{0,31}$/.test(value);
 }
