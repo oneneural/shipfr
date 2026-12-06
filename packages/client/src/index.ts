@@ -1,5 +1,6 @@
 export {
 	answerLost,
+	closedUnanswered,
 	createServiceClient,
 	neverSent,
 	type ServiceClient,

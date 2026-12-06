@@ -19,13 +19,15 @@ The typed client for the local ShipFR service: `ShipfrApi` over `fetch`, so a ca
   A new service has a new address and token: the caller finds it and passes its old cursor, which gets `resync`.
 - `neverSent(outcome)`: true when nothing was listening at the address (connection refused), so nothing happened and the caller may run the call another way. `apps/shipfr` falls back to in-process only then.
 - `answerLost(outcome)`: true when the request was sent and its answer lost (`service.unavailable` with `details.sent: true`), so it may have been applied. MCP resends only a write that carries an idempotency key, or a claim, renew or release (a repeat by one holder changes nothing more), once.
+- `closedUnanswered(outcome)`: true when the request was sent and the connection closed before any answer (`details.closed: true`; `answerLost` is true too). Only a caller that can tell the service stopped cleanly, which never cuts a call it ran, may run it another way: `apps/shipfr` checks the service's files ([HTTP API](../service/docs/http-api.md#lifecycle)).
 
 Transport failures are outcomes, never throws:
 
 | Failure | Outcome |
 | --- | --- |
 | Connection refused | `service.unavailable`, `details.sent: false` |
-| A reset, a timeout, or an answer that is not an `Outcome` | `service.unavailable`, `details.sent: true`; the request may have been applied, so the client never sends it again; `answerLost(outcome)` says so, and the caller may resend a write that carries an idempotency key (MCP does once) |
+| A reset, a timeout, or an answer that is not an `Outcome` | `service.unavailable`, `details.sent: true`; the request may have been applied, so the client never sends it again; `answerLost(outcome)` says so, and the caller may resend a write that carries an idempotency key (MCP does once). A reset or close before any answer also has `details.closed: true` |
+| A stopping service's refusal | its own `service.unavailable` outcome, `details: { sent: false, reason: "stopping" }`: nothing ran, so `neverSent(outcome)` is true |
 | 401 or 403 | the service's own `service.refused` outcome |
 
 ## Owns, and never

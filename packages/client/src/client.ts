@@ -64,6 +64,15 @@ export function answerLost(outcome: Outcome<unknown>): boolean {
 	);
 }
 
+/**
+ * True when the request was sent but the connection closed before any answer came (a reset, the other side closing),
+ * as when a service stops just as the request reaches it. It may have been applied, so it counts as `answerLost` too;
+ * only a caller that can tell the service stopped cleanly, which never cuts a call it ran, may run it another way.
+ */
+export function closedUnanswered(outcome: Outcome<unknown>): boolean {
+	return answerLost(outcome) && !outcome.ok && outcome.error.details?.closed === true;
+}
+
 const DEFAULT_TIMEOUT_MS = 30_000;
 
 /**
@@ -210,17 +219,24 @@ function transportFailure(address: string, error: unknown, timeoutMs: number): O
 		return unavailable(`Nothing is listening at ${address}.`, false);
 	}
 	const reason = code ?? (error instanceof Error ? error.message : String(error));
-	return unavailable(`The connection to the service at ${address} failed (${reason}).`, true);
+	// `fetch` rejects only before the answer's headers, so the connection closed with no answer at all.
+	return unavailable(`The connection to the service at ${address} failed (${reason}).`, true, {
+		closed: true,
+	});
 }
 
-function unavailable(message: string, sent: boolean): Outcome<never> {
+function unavailable(
+	message: string,
+	sent: boolean,
+	more: Readonly<Record<string, unknown>> = {},
+): Outcome<never> {
 	const error: ShipfrError = {
 		code: "service.unavailable",
 		message: sent ? `${message} The request may have been applied.` : message,
 		hint: sent
 			? "Check the result (for example with `shipfr issue show`) before trying again; `shipfr service status` shows the service."
 			: "Run `shipfr service status`, or `shipfr service start`.",
-		details: { sent },
+		details: { sent, ...more },
 	};
 	return { ok: false, error };
 }

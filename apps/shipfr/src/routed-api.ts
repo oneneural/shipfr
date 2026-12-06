@@ -1,27 +1,30 @@
-import { createServiceClient, neverSent } from "@shipfr/client";
+import { closedUnanswered, createServiceClient, neverSent } from "@shipfr/client";
 import type { Diagnostic, Outcome, ShipfrApi } from "@shipfr/contracts";
-import type { ServiceFiles } from "@shipfr/store";
+import { type ServiceFiles, stoppedCleanly } from "@shipfr/store";
 
-/** Where one command's calls go: the running service, or ShipFR in this process. */
+/** Where one command's calls go: the running service (of `session`), or ShipFR in this process. */
 type Route =
-	| { readonly kind: "service"; readonly api: ShipfrApi }
+	| { readonly kind: "service"; readonly api: ShipfrApi; readonly session: string }
 	| { readonly kind: "in-process"; readonly warning?: Diagnostic };
 
 /**
  * `ShipfrApi` that goes through the running service when there is one, and runs in-process otherwise. The service
- * is found by reading its record (nothing is created or cleaned here: reads never write). A call that never reached
- * the service (nothing listening at the record's address) runs in-process instead; one that was sent is never
- * repeated in-process, since it may have been applied. Both paths take the same lock files.
+ * is found by reading its record (nothing is created or cleaned here: reads never write). A call that never ran
+ * there runs in-process instead: nothing listened at the record's address, the service refused it because it was
+ * stopping, or the connection closed with no answer and the service's files show it stopped cleanly (a clean stop
+ * never cuts a call it ran, SHIP-326). Any other call that was sent is never repeated in-process, since it may have
+ * been applied. Both paths take the same lock files.
  */
 export function routedApi(
 	inProcess: ShipfrApi,
 	files: ServiceFiles,
 	version: string,
-	timeoutMs?: number,
+	/** Tests only: how long the service may take to answer, and how requests reach it. */
+	transport: { readonly timeoutMs?: number; readonly fetch?: typeof fetch } = {},
 ): ShipfrApi {
 	let route: Promise<Route> | undefined;
 	const choose = (): Promise<Route> => {
-		route ??= discover(files, version, timeoutMs);
+		route ??= discover(files, version, transport);
 		return route;
 	};
 
@@ -34,8 +37,8 @@ export function routedApi(
 			const chosen = await choose();
 			if (chosen.kind === "service") {
 				const outcome = await run(chosen.api);
-				if (!neverSent(outcome as Outcome<unknown>)) return outcome;
-				// The service went away since its record was written: nothing was sent, so run it here.
+				if (!(await neverRan(outcome as Outcome<unknown>, files, chosen.session))) return outcome;
+				// The service went away since its record was written, or is stopping: the call never ran, so run it here.
 				route = Promise.resolve({ kind: "in-process" });
 			}
 			const outcome = await run(inProcess);
@@ -111,7 +114,11 @@ export function routedApi(
 	};
 }
 
-async function discover(files: ServiceFiles, version: string, timeoutMs?: number): Promise<Route> {
+async function discover(
+	files: ServiceFiles,
+	version: string,
+	transport: { readonly timeoutMs?: number; readonly fetch?: typeof fetch },
+): Promise<Route> {
 	const { record, lock, lockDead } = await files.read();
 	if (record === null || lock === null || lockDead || lock.session !== record.session) {
 		return { kind: "in-process" };
@@ -128,12 +135,27 @@ async function discover(files: ServiceFiles, version: string, timeoutMs?: number
 	}
 	return {
 		kind: "service",
+		session: record.session,
 		api: createServiceClient({
 			address: record.address,
 			token: record.token,
-			...(timeoutMs === undefined ? {} : { timeoutMs }),
+			...(transport.timeoutMs === undefined ? {} : { timeoutMs: transport.timeoutMs }),
+			...(transport.fetch === undefined ? {} : { fetch: transport.fetch }),
 		}),
 	};
+}
+
+/**
+ * True when a call sent to the service of `session` never ran there: nothing listened, the service refused it unrun,
+ * or the connection closed with no answer and the files show that service stopped cleanly.
+ */
+export async function neverRan(
+	outcome: Outcome<unknown>,
+	files: ServiceFiles,
+	session: string,
+): Promise<boolean> {
+	if (neverSent(outcome)) return true;
+	return closedUnanswered(outcome) && stoppedCleanly(await files.read(), session);
 }
 
 function withWarning<T>(outcome: Outcome<T>, warning: Diagnostic): Outcome<T> {

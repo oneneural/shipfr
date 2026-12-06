@@ -68,6 +68,7 @@ export {
 	type StaleFiles,
 	serviceLockFor,
 	staleFiles,
+	stoppedCleanly,
 } from "./service-files.ts";
 export {
 	type DocumentsHint,

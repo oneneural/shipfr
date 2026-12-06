@@ -6,6 +6,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 - ShipFR is open source under AGPL-3.0-or-later.
 - ShipFR installs and runs on Node 24.16.0 or later, not only on Node 26.
+- A command or MCP call sent just as the service stops for being idle runs (in-process, or on a new service) instead of failing with `UND_ERR_SOCKET`, and still runs once.
 - `shipfr service set` saves the port or network setting while a service from 0.11.0-pre.5 or earlier still runs, and says it needs a restart, instead of failing with an internal error.
 - The board opens without signing in, at `http://127.0.0.1:<port>/` and, with network listening on, from another machine on your network. Anyone who can reach the service can read and edit its projects ([ADR 0023](docs/adr/0023-the-board-opens-without-signing-in.md)).
 - The web app is easier to use by keyboard and screen reader: Enter on a focused button presses it instead of opening the selected issue, focus comes back after editing a title or closing the create row, status colours are readable in the light theme, controls are named by what they show, and reduced motion turns animations off.

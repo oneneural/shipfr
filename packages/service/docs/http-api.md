@@ -220,9 +220,13 @@ Everything else (the token, the browser's routes, the headers, the body limit) i
 - **Start:** take `service/service.lock` (O_EXCL), listen, settle the writes a killed process left open in any project ([the write journal](../../store/docs/data-folder.md#the-write-journal)), start watching every registered project (and read each one's files once, as the baseline),
   then write the record.
   So a record always has a listener behind it until the stop begins, and a running service is already watching.
-- **Stop** (on `POST /v1/service/stop`, SIGTERM, SIGINT or the idle timer): stop watching, remove the record, send `stopped` to every event stream and end it, stop taking connections, finish requests in flight, close, release the lock.
-  The log gets one line, `stopped: <why>`.
+- **Stop** (on `POST /v1/service/stop`, SIGTERM, SIGINT or the idle timer): remove the record, stop watching, send `stopped` to every event stream and end it, wait for the calls in flight to answer (up to 60 s), stop taking connections, close, release the lock.
+  The log gets one line, `stopped: <why>`, and one before it, `stopping: waiting for <n> call(s) in flight`, when the stop has calls to wait for.
   `shipfr service stop` answers once the process has exited.
+- **No call runs once a stop begins:** a ShipFR method's route answers 503 `service.unavailable`, `details: { sent: false, reason: "stopping" }`, without running it. The status, stop, event, image and page routes answer as before.
+  Together with the wait for calls in flight, a clean stop never cuts a call it ran. So a client whose connection a stop closed with no answer (the stop sweeps a connection it accepted before reading its request, or a reset at the moment it stops listening) knows the call never ran, once the files show that stop: the record of that run gone, and its lock held by a live process or released (`stoppedCleanly` in `@shipfr/store`).
+  The CLI then runs the call in-process, and MCP starts the service again and sends it once more.
+  The 60 s cap is longer than a client's 30 s answer timeout, so a client never takes a call cut at the cap for one that never ran.
 - **Idle:** the timer starts when the service starts and again when each request ends or the last event stream closes; it doesn't run while a request is in flight or a stream is open. `SHIPFR_SERVICE_IDLE_MS` sets it (default 30 minutes). With the network setting on there is no idle timer.
 - **Port:** `--port`, else `SHIPFR_SERVICE_PORT`, else the `port` setting in `config.json`, else one the OS picks. A port that is taken fails the start with `service.start_failed`, `details.reason: "port_in_use"`; the service never moves to another.
 - **The log** (`service/service.log`, 0600, replaced each start) holds the start line, a line with the network addresses when the network setting is on, the stop line, errors, a line for each project whose interrupted writes were settled or left at the start, and a line for each watcher that failed, never a request body, a file's content or the token.

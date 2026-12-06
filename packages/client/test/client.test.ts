@@ -1,7 +1,8 @@
+import { createServer, type Server } from "node:net";
 import { API_ROUTES, type Outcome, type ShipfrApi } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { DEAD_PORT } from "../../../test/ports.ts";
-import { createServiceClient, neverSent } from "../src/index.ts";
+import { bindTestPort, DEAD_PORT } from "../../../test/ports.ts";
+import { answerLost, closedUnanswered, createServiceClient, neverSent } from "../src/index.ts";
 
 const ADDRESS = "http://127.0.0.1:4321";
 
@@ -204,10 +205,12 @@ describe("the service client", () => {
 			error: {
 				code: "service.unavailable",
 				message: `The connection to the service at ${ADDRESS} failed (ECONNRESET). The request may have been applied.`,
-				details: { sent: true },
+				details: { sent: true, closed: true },
 			},
 		});
 		expect(neverSent(outcome)).toBe(false);
+		expect(answerLost(outcome)).toBe(true);
+		expect(closedUnanswered(outcome)).toBe(true);
 	});
 
 	it("gives up after the timeout, as possibly applied", async () => {
@@ -227,6 +230,8 @@ describe("the service client", () => {
 			error: { code: "service.unavailable", details: { sent: true } },
 		});
 		expect(neverSent(outcome)).toBe(false);
+		// The service may still be running the call: no answer yet isn't a closed connection.
+		expect(closedUnanswered(outcome)).toBe(false);
 	});
 
 	it.each([
@@ -240,6 +245,7 @@ describe("the service client", () => {
 			ok: false,
 			error: { code: "service.unavailable", details: { sent: true } },
 		});
+		expect(closedUnanswered(outcome)).toBe(false);
 	});
 
 	it("returns the service's refusal as it is", async () => {
@@ -261,6 +267,35 @@ describe("the service client over a real socket", () => {
 			token: "x",
 		}).workspace();
 		expect(neverSent(outcome)).toBe(true);
+	});
+
+	// SHIP-326: what a client meets when a stopping service closes a connection it accepted before reading the request.
+	it("reports a connection closed after it was accepted, with no answer, as closed and possibly applied", async () => {
+		const server = await bindTestPort(
+			(port) =>
+				new Promise<Server | undefined>((resolve, reject) => {
+					const listener = createServer((socket) => socket.destroy());
+					listener.once("error", (error: NodeJS.ErrnoException) =>
+						error.code === "EADDRINUSE" ? resolve(undefined) : reject(error),
+					);
+					listener.listen(port, "127.0.0.1", () => resolve(listener));
+				}),
+		);
+		try {
+			const { port } = server.address() as { port: number };
+			const outcome = await createServiceClient({
+				address: `http://127.0.0.1:${port}`,
+				token: "x",
+			}).editIssue({ scope: { cwd: "/a" }, ref: "A-1", title: "x" });
+			expect(outcome).toMatchObject({
+				ok: false,
+				error: { code: "service.unavailable", details: { sent: true, closed: true } },
+			});
+			expect(neverSent(outcome)).toBe(false);
+			expect(closedUnanswered(outcome)).toBe(true);
+		} finally {
+			await new Promise((resolve) => server.close(resolve));
+		}
 	});
 });
 

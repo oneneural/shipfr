@@ -42,7 +42,7 @@ The filesystem adapters core runs on: the user data folder, the project registry
   a file it can't use (another program's, newer, damaged, a link, unreadable) is left byte for byte and the entry skipped, and reads open it read-only, answering `missing` or `unavailable`.
   `close()` closes it ([data folder](docs/data-folder.md#the-activity-log-activitysqlite)).
 - `createServiceFiles(dataFolder, { fileOps? })`: the local service's lock, record and log in `service/`: `read` (never creates anything), `claim`, `writeRecord`, `removeRecord` and `releaseLock` (only the owner's session), `removeStale`, `openLog` and `readLogTail`.
-  `staleFiles(state, { unreachable })` says which files a stopped service left.
+  `staleFiles(state, { unreachable })` says which files a stopped service left, and `stoppedCleanly(state, session)` whether that run stopped cleanly or is stopping (its record gone, its lock held by a live process or released), so a client it cut off may run the call another way.
 - `watchProjectFolders(root, onHint, mounts?, options?)`: `node:fs.watch` on `<root>/.shipfr/`, `<root>/.shipfr/issues/`, `<root>/.shipfr/workflows/`, `<root>/.shipfr/milestones/` and `<root>/.shipfr/comments/`, not recursively, while the service runs.
   It hints the names that may have changed (never dot-files or names not ending in `.md`; no names for `project.md`, a workflow file or a milestone file; a comment file as `comments/<name>` and an unnamed event in `comments/` or the folder coming or going as `comments/`, core's `COMMENTS_SCOPE`),
   `all` when the system gives no name or `issues/` appears, goes or is replaced, and `failed` on a watcher error.

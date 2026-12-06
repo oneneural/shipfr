@@ -28,6 +28,12 @@ export const DEFAULT_IDLE_MS = 30 * 60 * 1000;
 /** How long a stop waits for event streams to send `stopped` and end, and then for connections to close. */
 const STOP_GRACE_MS = 2000;
 
+/**
+ * How long a stop waits for the calls in flight to answer before it closes their connections. Longer than a client's
+ * 30 s answer timeout, so a client never takes a call cut here for one that never ran (SHIP-326).
+ */
+const CALLS_GRACE_MS = 60_000;
+
 /** What the log and the `stopped` event say for each way of stopping. */
 const STOP_REASON: Readonly<Record<StoppedReason, string>> = {
 	asked: "asked to stop",
@@ -98,7 +104,8 @@ export type RunServiceResult =
  * Runs the service: takes the lock, listens on 127.0.0.1 (or with `network`, on every IPv4 interface), settles
  * interrupted writes, starts watching, then writes the record clients find it by. It stops on request, on a signal,
  * or (with `network` off) after `idleMs` with no request: it removes its record first (so a record with nothing
- * listening is always stale), finishes requests in flight, closes, and releases its lock.
+ * listening is always stale), refuses every call from then on unrun, waits for the calls in flight to answer, closes,
+ * and releases its lock. So a call cut off by a clean stop never ran.
  */
 export async function runService(options: RunServiceOptions): Promise<RunServiceResult> {
 	const { files, version, pid } = options;
@@ -114,6 +121,9 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 
 	let port = 0;
 	let inFlight = 0;
+	// ShipFR methods running now (not event streams), and who waits for them to answer during a stop.
+	let calling = 0;
+	let callsDone = (): void => undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let stopping = false;
 	let markStopped = (): void => undefined;
@@ -170,6 +180,19 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 				armIdle();
 			},
 		},
+		// Once a stop begins no call runs, and the stop waits for those already running, so a clean stop never cuts a
+		// call it ran: a client that gets no answer from it may run the call another way (SHIP-326).
+		calls: {
+			begin: () => {
+				if (stopping) return false;
+				calling += 1;
+				return true;
+			},
+			end: () => {
+				calling -= 1;
+				if (calling === 0) callsDone();
+			},
+		},
 	});
 	const server = createAdaptorServer({ fetch: app.fetch });
 
@@ -178,15 +201,27 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		stopping = true;
 		if (timer !== undefined) clearTimeout(timer);
 		void (async () => {
+			// The record goes first, so a client that is refused for the stop finds no service when it looks again and
+			// runs its call another way. The lock stays until the end: no other service starts before this one is gone.
+			await files.removeRecord(session).catch(() => undefined);
 			// After the stop request is answered (its answer is written within this turn): on macOS closing a file
 			// watcher blocks the event loop while the process's FSEvents stream is rebuilt, up to seconds each when
 			// fseventsd is busy (ADR 0006), and the answer mustn't wait for that.
 			await new Promise<void>((resolve) => setImmediate(resolve));
 			await watching?.close().catch(() => undefined);
-			await files.removeRecord(session).catch(() => undefined);
 			// Every open event stream gets `stopped` and ends; a client that doesn't read it is cut off after the grace.
 			events.stop(reason);
 			await withGrace(events.drained());
+			// No connection closes while a call runs on it, so every call that ran gets its answer.
+			if (calling > 0) {
+				log(`${now().toISOString()} stopping: waiting for ${calling} call(s) in flight`);
+				await withGrace(
+					new Promise<void>((resolve) => {
+						callsDone = resolve;
+					}),
+					CALLS_GRACE_MS,
+				);
+			}
 			await new Promise<void>((resolve) => {
 				server.close(() => resolve());
 				// A stream that just ended still finishes its response; its connection is closed once it is idle.
@@ -337,13 +372,13 @@ function followProjects(api: ShipfrApi, watching: ProjectWatching): ShipfrApi {
 	};
 }
 
-/** Waits for `done`, or for the stop grace, whichever comes first. */
-async function withGrace(done: Promise<void>): Promise<void> {
+/** Waits for `done`, or for the grace (the stop grace by default), whichever comes first. */
+async function withGrace(done: Promise<void>, graceMs = STOP_GRACE_MS): Promise<void> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	await Promise.race([
 		done,
 		new Promise<void>((resolve) => {
-			timer = setTimeout(resolve, STOP_GRACE_MS);
+			timer = setTimeout(resolve, graceMs);
 		}),
 	]);
 	if (timer !== undefined) clearTimeout(timer);
