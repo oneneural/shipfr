@@ -6,14 +6,23 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { witness } from "../../../test/file-events.ts";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, mcpCall, PANE_COOKIE, showsFileChange, showsLive } from "./web-harness.ts";
+import {
+	browser,
+	js,
+	mcpCall,
+	PANE_COOKIE,
+	shows,
+	showsFileChange,
+	showsLive,
+} from "./web-harness.ts";
 
 // SHIP-300.5: an issue's comments (ADR 0021) in a real browser (web-harness.ts), against the built binary and web
 // build: read-only, in order with author, via and time, the Markdown rendered as the body is, safely; following
 // comments added from the CLI and MCP (`comment.added`) and comment files edited or removed by hand (the service
 // watches `.shipfr/comments/` and says `comment.changed`). Its live tests wait for file events, so the file runs after
 // the rest of the suite, one file at a time (vitest.config.ts, project shipfr-watch). A ShipFR write is the 2 s budget;
-// an editor's change may take the documented 5 s when the system was late with it (web-harness `showsFileChange`).
+// an editor's change may take the documented 5 s when the system was late with it (web-harness `showsFileChange`). A
+// wait after the page's own click or load is an arrival check (`shows`).
 
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 const ATL_42_UID = "019b3fa1-2ce8-7000-8000-000000000042";
@@ -82,7 +91,7 @@ describe.skipIf(browser === null)("an issue's comments in the browser (SHIP-300.
 
 		const page = await opened(m, atlas);
 		await page.goto(new URL("/projects/ATL/issues/ATL-42", page.url()).href);
-		await showsLive(page, `${ids$} === "ATL-42-c1 ATL-42-c2 ATL-42-c3"`);
+		await shows(page, `${ids$} === "ATL-42-c1 ATL-42-c2 ATL-42-c3"`);
 		await page.evaluate("window.__sameDocument = true");
 		expect(
 			await js<string>(page, `document.querySelector("[data-comments-count]").textContent`),
@@ -175,7 +184,7 @@ describe.skipIf(browser === null)("an issue's comments in the browser (SHIP-300.
 		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
 		const page = await opened(m, atlas, true);
 		await page.click('[data-issue="ATL-42"]');
-		await showsLive(page, `document.querySelector("[data-open-issue] [data-comments-empty]")`);
+		await shows(page, `document.querySelector("[data-open-issue] [data-comments-empty]")`);
 		expect(
 			await js<string>(page, `document.querySelector("[data-comments-empty]").textContent`),
 		).toBe('No comments yet. Add one with shipfr issue comment ATL-42 "…"');
@@ -201,22 +210,19 @@ describe.skipIf(browser === null)("an issue's comments in the browser (SHIP-300.
 		}
 		const page = await opened(m, atlas);
 		await page.goto(new URL("/projects/ATL/issues/ATL-42", page.url()).href);
-		await showsLive(page, `document.querySelectorAll("[data-comment]").length === 20`);
+		await shows(page, `document.querySelectorAll("[data-comment]").length === 20`);
 		expect(await js<string>(page, `${ids$}.split(" ")[0]`)).toBe("ATL-42-c3");
 		await page.click("[data-comments-earlier]");
-		await showsLive(page, `document.querySelectorAll("[data-comment]").length === 22`);
+		await shows(page, `document.querySelectorAll("[data-comment]").length === 22`);
 		expect(await js<string>(page, `${ids$}.split(" ").slice(0, 2).join(" ")`)).toBe(
 			"ATL-42-c1 ATL-42-c2",
 		);
 
 		// Search finds the comment and opens its issue at it, reading the earlier ones to show it.
 		await page.goto(new URL("/search?q=zeppelins", page.url()).href);
-		await showsLive(
-			page,
-			`document.querySelector('[data-group="comment"] [data-hit="ATL-42-c1"]')`,
-		);
+		await shows(page, `document.querySelector('[data-group="comment"] [data-hit="ATL-42-c1"]')`);
 		await page.click('[data-hit="ATL-42-c1"]');
-		await showsLive(page, `${comment$("ATL-42-c1")}?.textContent.includes("zeppelins")`);
+		await shows(page, `${comment$("ATL-42-c1")}?.textContent.includes("zeppelins")`);
 		expect(new URL(page.url()).hash).toBe("#comment-ATL-42-c1");
 		// Scrolled to it.
 		expect(

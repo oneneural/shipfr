@@ -3,13 +3,14 @@ import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, mcpCall, showsLive } from "./web-harness.ts";
+import { browser, js, mcpCall, shows, showsLive } from "./web-harness.ts";
 
 // SHIP-271.7: a project on the software preset (ADR 0012) in a real browser (web-harness.ts), against the built binary
 // and web build. The list shows the workflow's labels in its order, a blocked badge with its type and criteria
 // progress, and filters by state and blocked; the issue page shows each criterion with its box, ID and removed state,
 // the block's note, owner and next action, and what the issue waits on and blocks. Changes from the CLI and MCP go
 // through the service, which streams them, so every live wait is the 2 s budget (`showsLive`) and no file event is needed.
+// A wait after the page's own click or load is an arrival check (`shows`).
 
 /** Atlas on the software preset: its To Do issues mapped to Ready. ATL-42 is blocked (no type) and waits on ATL-31. */
 async function softwareAtlas(): Promise<{ m: Machine; atlas: string; page: Page }> {
@@ -125,22 +126,22 @@ describe.skipIf(browser === null)("workflows, blocks and criteria in the web (SH
 			"canceled Canceled0",
 		]);
 		await page.click('[data-filter-state="review"]');
-		await showsLive(page, `JSON.stringify(${rows}) === '["ATL-9"]'`);
+		await shows(page, `JSON.stringify(${rows}) === '["ATL-9"]'`);
 		// A second state adds to it.
 		await page.click('[data-filter-state="ready"]');
-		await showsLive(page, `JSON.stringify(${rows}) === '["ATL-42","ATL-43","ATL-9"]'`);
+		await shows(page, `JSON.stringify(${rows}) === '["ATL-42","ATL-43","ATL-9"]'`);
 		await page.hover('[data-filter-field="blocked"]');
 		await page.click('[data-filter-blocked="blocked"]');
-		await showsLive(page, `JSON.stringify(${rows}) === '["ATL-42"]'`);
+		await shows(page, `JSON.stringify(${rows}) === '["ATL-42"]'`);
 		await page.keyboard.press("Escape");
 		expect(await js<string>(page, "document.querySelector('h1').textContent")).toContain(
 			"1 of 5 issues",
 		);
 		// Each chip takes its part away; Clear takes all.
 		await page.click('[aria-label="Remove the filter Blocked"]');
-		await showsLive(page, `JSON.stringify(${rows}) === '["ATL-42","ATL-43","ATL-9"]'`);
+		await shows(page, `JSON.stringify(${rows}) === '["ATL-42","ATL-43","ATL-9"]'`);
 		await page.click("text=Clear");
-		await showsLive(page, `${rows}.length === 5`);
+		await shows(page, `${rows}.length === 5`);
 	});
 
 	it("shows an issue's criteria with checked and removed state, its block, and what it waits on and blocks", async () => {
@@ -171,7 +172,7 @@ describe.skipIf(browser === null)("workflows, blocks and criteria in the web (SH
 		).toBe(0);
 
 		await page.click('[data-issue="ATL-42"]');
-		await showsLive(page, `${criterion("AC-2")} !== null`);
+		await shows(page, `${criterion("AC-2")} !== null`);
 		expect(
 			await js<string[]>(
 				page,
@@ -236,7 +237,7 @@ describe.skipIf(browser === null)("workflows, blocks and criteria in the web (SH
 
 		// ATL-31 blocks ATL-42.
 		await page.click('[data-issue-links="blocked-by"] a');
-		await showsLive(
+		await shows(
 			page,
 			`${plain(`${page$}?.querySelector('[data-issue-links="blocks"]')`)} === "ATL-42Ready"`,
 		);

@@ -21,7 +21,8 @@ import {
 // `shipfr_issue_view` cookie switches on (SHIP-11.8); the full page is web-issue-page.test.ts.
 // Its live test waits for file events, so the file runs after the rest of the suite, one file at a time
 // (vitest.config.ts, project shipfr-watch). Every live wait is the 2 s speed budget (SHIP-11); an editor's change may
-// take the documented 5 s when the system was late with it (web-harness `showsFileChange`).
+// take the documented 5 s when the system was late with it (web-harness `showsFileChange`). A wait after the page's
+// own click, key or load is an arrival check (`shows`).
 
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 
@@ -195,7 +196,7 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 		await page.waitForURL(`${address}/projects/ATL/issues/ATL-9`);
 		await page.keyboard.press("ArrowUp");
 		await page.waitForURL(`${address}/projects/ATL/issues/ATL-31`);
-		await showsLive(
+		await shows(
 			page,
 			`document.querySelector("aside h2")?.textContent === "Design the session flow"`,
 		);
