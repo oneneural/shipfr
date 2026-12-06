@@ -237,7 +237,7 @@ Every issue list, create, edit, move and milestone list reads and parses every i
 
 ### Consequences
 
-- At the service, on the 19.7 fixture, list, create, edit, move and the milestone list take about a quarter of the time they did ([performance](../performance.md#issue-reads)).
+- At the service, on the 19.7 fixture, list, create, edit, move and the milestone list take about a fifth of the time they did ([performance](../performance.md#issue-reads)).
 - An edit outside ShipFR is always read, parsed and checked, whatever its size, times or inode; the store's, core's and apps/shipfr's tests cover a same-size write with the times set back, a replace by rename, a delete and re-create, a rename, a file made invalid or malformed and then fixed, and a change in another file that a kept view's checks across files must see.
 - Reading a project's issue files no longer yields to other requests between files: 1,000 of them block the service for about 5 ms.
-- The service keeps up to 16 MiB of issue files' parses: a parse of the fixture's 1.2 KB issue files holds about 6 KB of heap, so its 10,000 issues take about 60 MB once every project was read. The benchmark's service memory stayed below its earlier numbers (290 MB idle, 350 MB at its peak).
+- The service keeps up to 16 MiB of issue files' parses: a parse of the fixture's 1.2 KB issue files holds about 6 KB of heap, so its 10,000 issues take about 60 MB once every project was read, and their kept views about 1 KB each more. In the benchmark the service's memory was 290 to 300 MB idle (402 MB before), and its peak during the operations 350 to 470 MB from run to run (402 MB before).
