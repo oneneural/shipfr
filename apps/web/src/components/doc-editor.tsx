@@ -352,7 +352,7 @@ export function DocEditor({
 					className="gap-2"
 				>
 					{draft.phase.kind === "saving" ? "Saving…" : "Save"}
-					<Kbd className="border-primary-foreground/30 bg-transparent text-primary-foreground/80">
+					<Kbd className="border-primary-foreground/30 bg-transparent text-primary-foreground">
 						{mac() ? "⌘S" : "Ctrl S"}
 					</Kbd>
 				</Button>

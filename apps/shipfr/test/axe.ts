@@ -26,6 +26,11 @@ export interface Violation {
  */
 export async function axeViolations(page: Page): Promise<Violation[]> {
 	if ((await page.evaluate("typeof window.axe")) !== "object") await page.evaluate(source);
+	// Two frames first: a popup that just opened starts its fade a frame later (Base UI's starting style). Until then it
+	// is at opacity 0, and axe would miss its colours and the open dialog that its focus guards belong to (SHIP-149.3).
+	await page.evaluate(
+		"new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+	);
 	await page.evaluate(
 		"Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined)))",
 	);

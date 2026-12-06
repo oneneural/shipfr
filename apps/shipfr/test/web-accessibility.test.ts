@@ -1,16 +1,21 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import process from "node:process";
+import { createServiceClient } from "@shipfr/client";
 import type { Envelope, IssueDetail, WebOpen } from "@shipfr/contracts";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "./axe.ts";
 import { machine } from "./harness.ts";
-import { type Machine, shipfr, startService, until } from "./service-harness.ts";
+import { type Machine, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
 // SHIP-149: accessibility in a real browser (web-harness.ts). axe's WCAG 2.2 AA rules over every main screen in light
 // and dark, color contrast included (axe.ts); the core actions by keyboard alone with the focus ring in view; motion off
 // under reduced motion; and the roles, names, focus return and live announcements a screen reader relies on.
+// SHIP-149.3: the same scans over the states that come and go (product brief 19.8): a refusal, a conflict, the
+// reconnecting bar and the paused and archived notices.
 
 interface Opened {
 	readonly m: Machine;
@@ -415,4 +420,203 @@ describe.skipIf(browser === null)("accessibility in a browser (SHIP-149)", () =>
 		expect(await named(".doc-source .cm-content")).toBe("textbox: Source of docs/README.md");
 		expect(errors).toStrictEqual([]);
 	});
+});
+
+function git(m: Machine, cwd: string, ...args: string[]): void {
+	const run = spawnSync(
+		"git",
+		[
+			"-c",
+			"user.name=t",
+			"-c",
+			"user.email=t@example.invalid",
+			"-c",
+			"commit.gpgsign=false",
+			...args,
+		],
+		{
+			cwd,
+			env: { PATH: process.env.PATH, HOME: m.home, GIT_CONFIG_NOSYSTEM: "1" },
+			encoding: "utf8",
+		},
+	);
+	if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr}`);
+}
+
+/**
+ * How long the paused notice may take to follow a branch switch: no event comes for one, so the page reads the project
+ * again every 2 s (web-paused.test.ts), plus that read.
+ */
+const PAUSE_MS = 5_000;
+
+/** Opens a field's picker on the issue page and clicks one of its options (portalled to the body). */
+async function pick(page: Page, field: string, option: string): Promise<void> {
+	await page.click(`[data-issue-page] [data-edit="${field}"]`);
+	await page.waitForSelector(option);
+	await page.click(option);
+}
+
+describe.skipIf(browser === null)("accessibility of the passing states (SHIP-149.3)", () => {
+	// Each state is reached as its own browser test reaches it (web-views, web-board, web-status, web-doc-edit-live,
+	// web-paused, web-archive), on one machine per theme. Changes come through the service, or are read on a timer, so
+	// no file event is waited for.
+	it.each(["light", "dark"] as const)(
+		"has no serious or critical axe violations in refusals, conflicts, the reconnecting bar and the notices, in %s",
+		async (colorScheme) => {
+			const m = machine();
+			const atlas = m.project("atlas");
+			mkdirSync(join(atlas, "docs"), { recursive: true });
+			writeFileSync(join(atlas, "docs", "guide.md"), "# Guide\n\nOne.\n");
+			git(m, atlas, "init", "-q", "-b", "main");
+			git(m, atlas, "add", "-A");
+			git(m, atlas, "commit", "-q", "-m", "atlas");
+			const run = (...args: string[]): void => {
+				const out = shipfr(args, atlas, m);
+				if (out.code !== 0) throw new Error(`${args.join(" ")}: ${out.stdout}${out.stderr}`);
+			};
+			run("project", "add");
+			run("doc", "mount", "docs");
+			run(
+				"issue",
+				"block",
+				"ATL-42",
+				"--type",
+				"decision",
+				"--reason",
+				"Which sign-in provider?",
+				"--next",
+				"Dana picks one",
+				"--owner",
+				"dana",
+			);
+			await startService(m);
+			const launched = JSON.parse(
+				shipfr(["open", "--no-browser", "--json"], atlas, m).stdout,
+			) as Envelope<WebOpen>;
+			if (!launched.ok) throw new Error(JSON.stringify(launched.error));
+			const errors: string[] = [];
+			/** A signed-in page; one that follows no events (`live: false`) isn't connected and keeps what it read. */
+			const open = async (live = true): Promise<Page> => {
+				const context = await (browser as Browser).newContext({
+					viewport: { width: 1440, height: 900 },
+					colorScheme,
+				});
+				onTestFinished(() => context.close());
+				const page = await context.newPage();
+				page.on("pageerror", (error) => errors.push(error.message));
+				if (!live) await page.route("**/v1/events", (route) => route.abort());
+				await page.goto(launched.data.url);
+				await page.waitForSelector('[data-issue="ATL-42"]');
+				await shows(
+					page,
+					`document.documentElement.classList.contains("dark") === ${colorScheme === "dark"}`,
+				);
+				return page;
+			};
+			const page = await open();
+			const origin = new URL(page.url()).origin;
+
+			// The Blocked view's rows: the badge, reason, next action and who is next.
+			await page.goto(`${origin}/projects/ATL/blocked`);
+			await page.waitForSelector('[data-issue="ATL-42"] [data-block-owner]');
+			await accessible(page, "blocked view");
+
+			// A board move refused by another agent's claim: the card stays, and its notice says why.
+			expect(shipfr(["issue", "claim", "ATL-43"], atlas, m, { SHIPFR_ACTOR: "agent-a" }).code).toBe(
+				0,
+			);
+			await page.goto(`${origin}/projects/ATL`);
+			await page.click('[data-layout="board"]');
+			await page.waitForSelector('[data-issue-board] [data-issue="ATL-43"]');
+			await page.focus('[data-issue-board] [data-issue="ATL-43"]');
+			await page.keyboard.press("Alt+ArrowRight");
+			await shows(
+				page,
+				`document.querySelector('[data-move-notice="ATL-43"]')?.textContent.includes("holds ATL-43's claim") === true`,
+			);
+			await accessible(page, "refused board move");
+			await page.click('[data-layout="list"]');
+
+			// A page that isn't connected: the status bar reconnects. There a field changed since it read the issue is a
+			// conflict, on the page and in the bar's list.
+			const offline = await open(false);
+			await offline.goto(`${origin}/projects/ATL/issues/ATL-41`);
+			await offline.waitForSelector('[data-issue-page] [data-edit="priority"]');
+			await shows(
+				offline,
+				`document.querySelector("footer")?.textContent.includes("Reconnecting…") === true`,
+			);
+			await accessible(offline, "reconnecting status bar");
+			run("issue", "edit", "ATL-41", "--priority", "urgent");
+			await pick(offline, "priority", '[data-priority-option="low"]');
+			await shows(
+				offline,
+				`document.querySelector("[data-issue-page] [data-conflict]")?.dataset.conflict === "priority"`,
+			);
+			await accessible(offline, "issue field conflict");
+			await offline.click("footer [data-conflicts]");
+			await offline.waitForSelector("[data-conflict-list] [data-conflict-item='ATL-41']");
+			await accessible(offline, "conflict list");
+			await offline.context().close();
+
+			// A document changed by another client while it is edited: the banner, the comparison, and the refused save.
+			await page.goto(`${origin}/projects/ATL/docs/docs/guide.md`);
+			await page.waitForSelector("[data-doc-body] h1");
+			await page.click("[data-doc-edit]");
+			await page.waitForSelector("[data-doc-editor]");
+			await shows(page, `document.activeElement?.matches("[data-doc-editor]")`);
+			await page.keyboard.press("ControlOrMeta+End");
+			await page.keyboard.type("Mine.");
+			await shows(page, `document.querySelector("[data-doc-unsaved]") !== null`);
+			const record = serviceFiles(m).read();
+			if (record === null) throw new Error("no service running");
+			const client = createServiceClient({ address: record.address, token: record.token });
+			const scope = { cwd: atlas };
+			const shown = await client.showDoc({ scope, path: "docs/guide.md" });
+			if (!shown.ok) throw new Error(JSON.stringify(shown.error));
+			const theirs = await client.updateDoc({
+				scope,
+				path: "docs/guide.md",
+				expected_revision: shown.value.document.revision,
+				source: "# Guide\n\nOne.\n\nTheirs.\n",
+			});
+			if (!theirs.ok) throw new Error(JSON.stringify(theirs.error));
+			await page.waitForSelector("[data-doc-changed-on-disk]");
+			await accessible(page, "document changed on disk");
+			await page.click('[data-doc-changed-on-disk] button:has-text("Compare")');
+			await page.waitForSelector('[data-doc-compare="changed"]');
+			await accessible(page, "document comparison");
+			await page.focus("[data-doc-editor]");
+			await page.keyboard.press("ControlOrMeta+s");
+			await page.waitForSelector('[data-doc-compare="conflict"]');
+			await accessible(page, "refused document save");
+			await page.click("[data-doc-compare] [data-doc-take-theirs]");
+			await shows(page, `document.querySelector("[data-doc-unsaved]") === null`);
+			await page.keyboard.press("Escape");
+			await page.waitForSelector("[data-doc-body] h1");
+
+			// The checkout on another branch: the project is paused, and the browser's edit is refused with why.
+			git(m, atlas, "switch", "-q", "-c", "feature");
+			await page.goto(`${origin}/projects/ATL/issues/ATL-9`);
+			await page.waitForSelector('[data-issue-page] [data-edit="priority"]');
+			await shows(page, `document.querySelector("[data-paused]") !== null`, PAUSE_MS);
+			await accessible(page, "paused notice");
+			await pick(page, "priority", '[data-priority-option="low"]');
+			await shows(page, `document.querySelector('[data-edit-notice="failed"]') !== null`);
+			await accessible(page, "refused edit, paused");
+			git(m, atlas, "switch", "-q", "main");
+			await shows(page, `document.querySelector("[data-paused]") === null`, PAUSE_MS);
+
+			// Archived: the notice over its screens. A project with a live claim isn't archived, so agent-a lets go first.
+			expect(
+				shipfr(["issue", "release", "ATL-43"], atlas, m, { SHIPFR_ACTOR: "agent-a" }).code,
+			).toBe(0);
+			run("project", "archive", "ATL");
+			await page.goto(`${origin}/projects/ATL`);
+			await page.waitForSelector("[data-archived-notice]");
+			await page.waitForSelector('[data-issue="ATL-42"]');
+			await accessible(page, "archived notice");
+			expect(errors).toStrictEqual([]);
+		},
+	);
 });
