@@ -1,7 +1,7 @@
 import type { Diagnostic, TitleSource } from "@shipfr/contracts";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { toString as plainText } from "mdast-util-to-string";
-import { decodeUtf8 } from "./decode.ts";
+import { decodeUtf8, isUtf8Text } from "./decode.ts";
 import { readIssueSource } from "./issue-source.ts";
 import { bodyOf } from "./plan-body.ts";
 import { revisionOf } from "./revision.ts";
@@ -103,6 +103,14 @@ export function parseDocument(bytes: Uint8Array, fileName: string): ParsedDocume
 		titleFrom: "file_name",
 		diagnostics,
 	};
+}
+
+/**
+ * The revision `parseDocument` gives the bytes, or null when they are not a document (not UTF-8 text), without parsing
+ * them: for comparing a document with what was seen of it, which needs no title (SHIP-148.2).
+ */
+export function documentRevision(bytes: Uint8Array): string | null {
+	return isUtf8Text(bytes) ? revisionOf(bytes) : null;
 }
 
 function frontmatterTitle(data: Readonly<Record<string, unknown>> | null): string | null {

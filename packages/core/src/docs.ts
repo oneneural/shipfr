@@ -13,7 +13,7 @@ import {
 	type ProjectDetail,
 	type SkippedFile,
 } from "@shipfr/contracts";
-import { parseDocument } from "@shipfr/markdown";
+import { documentRevision, parseDocument } from "@shipfr/markdown";
 import { type BacklinkPorts, linkedIssues } from "./backlinks.ts";
 import { checkPathForm, isMarkdownName, isWithin, joinPath, relativeTo } from "./doc-paths.ts";
 import { type Exclusions, exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
@@ -490,6 +490,27 @@ export async function readDocumentFile(
 			diagnostics: [...parsed.diagnostics, ...record.diagnostics],
 		},
 	};
+}
+
+/**
+ * One listed document's revision, read as `readDocumentFile` reads it but not parsed (SHIP-148.2): the same revision,
+ * and the same files skipped. For comparing it with what was seen, which needs nothing else.
+ */
+export async function readDocumentRevision(
+	content: ContentReader,
+	project: ProjectDetail,
+	mount: DocMount,
+	file: DocumentFile,
+): Promise<
+	{ readonly kind: "read"; readonly revision: string } | Extract<ReadOne, { kind: "skipped" }>
+> {
+	if (file.size > MAX_DOCUMENT_BYTES) return { kind: "skipped", reason: "too_large" };
+	const read = await content.readDocument(project.path, mount.path, file, MAX_DOCUMENT_BYTES);
+	if (read.kind === "refused") return { kind: "skipped", reason: read.reason };
+	const revision = documentRevision(read.bytes);
+	return revision === null
+		? { kind: "skipped", reason: "not_markdown" }
+		: { kind: "read", revision };
 }
 
 /**

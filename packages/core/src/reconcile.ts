@@ -9,7 +9,7 @@ import {
 } from "@shipfr/contracts";
 import { commentViewOf, viewComment } from "./comments.ts";
 import { isWithin, relativeTo } from "./doc-paths.ts";
-import { collectDocuments, readDocumentFile, resolveMounts, watchMountOf } from "./docs.ts";
+import { collectDocuments, readDocumentRevision, resolveMounts, watchMountOf } from "./docs.ts";
 import { publish } from "./events.ts";
 import { exclusionsOf } from "./exclusions.ts";
 import { viewIssue } from "./issue-view.ts";
@@ -51,7 +51,17 @@ export interface ReconcilerPorts {
 	readonly locks: ProjectLocks;
 	/** Where every change goes: the service's own (through `sink`) and those found on disk. */
 	readonly events: EventSink;
+	/**
+	 * Gives the event loop a turn (SHIP-148.2): awaited before every `READS_PER_TURN` issue files or documents a
+	 * reconcile reads, so a look at a large project never holds requests back for long. The service's resolves on a
+	 * later turn of its loop; none never waits. Every read is already awaited as if it took a while, so what lands
+	 * between two reads (a write through the service, an edit outside it) is handled as it always was.
+	 */
+	readonly pause?: () => Promise<void>;
 }
+
+/** How many issue files or documents a reconcile reads between two pauses: a few ms of work on a laptop. */
+export const READS_PER_TURN = 100;
 
 export interface ReconcilerOptions {
 	/** Tests only: runs inside the project lock, before the changed files are read again. */
@@ -200,6 +210,7 @@ export function createReconciler(
 	options: ReconcilerOptions = {},
 ): Reconciler {
 	const { content, registry, locks, events } = ports;
+	const pause = ports.pause ?? (() => Promise.resolve());
 	const seen = new Map<string, Seen>();
 	const listeners: (() => void)[] = [];
 	const mountListeners: ((projectUid: string) => void)[] = [];
@@ -308,10 +319,17 @@ export function createReconciler(
 		return reads.sort().join("\n");
 	};
 
+	/** Reads the files, `READS_PER_TURN` at a time, with a pause before each batch. */
 	const readAll = async (root: string, names: Iterable<string>): Promise<Map<string, Read>> => {
 		const list = [...names];
-		const reads = await Promise.all(list.map((name) => readFile(root, name)));
-		return new Map(list.map((name, i) => [name, reads[i] ?? "gone"]));
+		const found = new Map<string, Read>();
+		for (let start = 0; start < list.length; start += READS_PER_TURN) {
+			await pause();
+			const batch = list.slice(start, start + READS_PER_TURN);
+			const reads = await Promise.all(batch.map((name) => readFile(root, name)));
+			for (const [i, name] of batch.entries()) found.set(name, reads[i] ?? "gone");
+		}
+		return found;
 	};
 
 	const baseline = async (entry: RegistryEntry, documents: boolean): Promise<ReconcileResult> => {
@@ -395,6 +413,7 @@ export function createReconciler(
 		const created = new Map<string, SeenDocument>();
 		const edited = new Map<string, SeenDocument>();
 		const deleted = new Map<string, SeenDocument>();
+		let reads = 0;
 		for (const [path, { mount, file }] of owner) {
 			const was = before?.documents.get(path);
 			if (was !== undefined && was.stamp === file.stamp) {
@@ -404,13 +423,16 @@ export function createReconciler(
 				);
 				continue;
 			}
-			const read = await readDocumentFile(content, project, mount.mount, file);
+			if (reads % READS_PER_TURN === 0) await pause();
+			reads += 1;
+			// Only the revision: what was seen of a document is its revision, so its title isn't worked out.
+			const read = await readDocumentRevision(content, project, mount.mount, file);
 			// Gone between the walk and the read: as if not listed.
 			if (read.kind === "skipped" && read.reason === "missing") continue;
 			const now: SeenDocument = {
 				mount: mount.mount.key,
 				stamp: file.stamp,
-				revision: read.kind === "read" ? read.document.revision : null,
+				revision: read.kind === "read" ? read.revision : null,
 			};
 			documents.set(path, now);
 			const own = state.ownDocuments.get(path);

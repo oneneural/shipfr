@@ -83,7 +83,7 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
   Prerequisites are judged by `resolvePrerequisite` (`prerequisites.ts`), the In progress gate's rule too; claims by one read-only `liveClaims`.
   The rules: [docs/ready.md](docs/ready.md).
 
-- **Changes made outside ShipFR** ([ADR 0006](../../docs/adr/0006-watching-project-files.md)): `createReconciler({ content, registry, locks, events })` remembers what it last saw of each project (the descriptor's revision; each issue file's revision, uid and id).
+- **Changes made outside ShipFR** ([ADR 0006](../../docs/adr/0006-watching-project-files.md)): `createReconciler({ content, registry, locks, events, pause? })` remembers what it last saw of each project (the descriptor's revision; each issue file's revision, uid and id).
   Its `sink` goes to core's write commands in the service: each change the service makes is recorded as seen, then passed on, so it is never reported again.
   `reconcile(entry, "all" | names)` reads the listing and the named, new or gone files without the lock; when something differs it takes the project lock, reads those files again, and publishes one change with `origin: "external"` per difference: `issue.created`, `issue.edited` (`fields` null),
   `issue.renamed` (a gone name and a new name with the same uid, on one file each), `issue.deleted` (the last-seen uid, id and file, revision null) and `project.edited` (the descriptor's revision, or null once it is gone,
@@ -92,6 +92,7 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
   ShipFR's own comments and execution writes are never reported, nor taken for an edit of their issue's file ([comments](docs/comments.md#changes-made-outside-shipfr)).
   The descriptor change comes first, then the issues by file name.
   The first reconcile of a project is its baseline and publishes nothing; a write the service makes while it is read is kept.
+  A reconcile awaits `pause` before every `READS_PER_TURN` (100) issue files or documents it reads, so the service can give its requests a turn between them; what lands in a pause is handled as with any slow read.
   A held lock is `locked`, never thrown.
   `projects()` lists the registry; `onProjectsChanged` is called after a project add or relocate through the sink.
   `reconcile(entry, scope, { documents })` also compares the mounted documents (by default with `all`) and publishes `document.changed`;

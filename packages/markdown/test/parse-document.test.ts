@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseDocument, revisionOf } from "../src/index.ts";
+import { documentRevision, parseDocument, revisionOf } from "../src/index.ts";
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 
@@ -137,5 +137,33 @@ describe("a document's frontmatter and body", () => {
 			ok: false,
 			reason: "not_markdown",
 		});
+	});
+});
+
+// SHIP-148.2: the reconciler compares documents by revision only, without the parse.
+describe("a document's revision without the parse", () => {
+	it("is the revision parseDocument gives, and null exactly when it gives no document", () => {
+		const samples: Uint8Array[] = [
+			bytes(""),
+			bytes("# Title\n\nText.\n"),
+			bytes("---\ntitle: Import recovery\n---\n# Other\n"),
+			bytes("---\n: broken: [\n---\nBody\n"),
+			bytes("\uFEFF# With a byte order mark\n"),
+			bytes("Emoji 🚢 and accents é\n"),
+			new Uint8Array([0x23, 0x20, 0x00]),
+			new Uint8Array([0x23, 0x20, 0xff]),
+			new Uint8Array([0xe0, 0x80, 0x80]),
+			new Uint8Array([0xed, 0xa0, 0x80]),
+			new Uint8Array([0xf4, 0x90, 0x80, 0x80]),
+			new Uint8Array([0xc3]),
+		];
+		const wrong: number[] = [];
+		samples.forEach((sample, i) => {
+			const parsed = parseDocument(sample, "a.md");
+			const expected = parsed.ok ? parsed.revision : null;
+			if (documentRevision(sample) !== expected) wrong.push(i);
+		});
+		expect(wrong).toStrictEqual([]);
+		expect(documentRevision(bytes("# A\n"))).toBe(revisionOf(bytes("# A\n")));
 	});
 });

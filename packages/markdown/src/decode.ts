@@ -31,6 +31,11 @@ export function decodeUtf8(bytes: Uint8Array): DecodeResult {
 	return { ok: true, text, bomLength: text.startsWith(BOM) ? 1 : 0 };
 }
 
+/** Whether `decodeUtf8` would take the bytes as text (no NUL byte, valid UTF-8), without decoding them. */
+export function isUtf8Text(bytes: Uint8Array): boolean {
+	return bytes.indexOf(0) === -1 && firstInvalidUtf8(bytes) === -1;
+}
+
 function failure(
 	code: MalformedCode,
 	what: string,

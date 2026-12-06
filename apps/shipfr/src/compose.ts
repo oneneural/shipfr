@@ -20,6 +20,7 @@ import {
 } from "@shipfr/core";
 import {
 	createProjectWatching,
+	createTurns,
 	createWebApp,
 	type ProjectWatching,
 	type WatchFolders,
@@ -168,8 +169,9 @@ export function createServing(
 			logged.add(skipped.reason);
 			stamp(`activity not recorded: ${skipped.message}`);
 		});
+		// The watching's reads take turns with the requests (SHIP-148.2).
 		const reconciler = createReconciler(
-			{ ...ports, events: fanOut(recorder, events) },
+			{ ...ports, events: fanOut(recorder, events), pause: createTurns() },
 			io.watch?.hold === undefined ? {} : { hold: io.watch.hold },
 		);
 		const shipfr = createShipfr({ ...ports, events: reconciler.sink });

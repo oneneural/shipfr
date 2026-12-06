@@ -562,13 +562,14 @@ describe("watching mounted documents", () => {
 		expect(live("/dev/a")?.mounts).toStrictEqual([[MOUNT]]);
 	});
 
-	it("starts without waiting for any project's documents, then compares them", async () => {
+	// SHIP-148.2: a start waits for the documents too, so one edited once it answered is reported.
+	it("takes every project's documents before the start resolves, then compares them again at the full look", async () => {
 		const { reconciler, watching } = setup({ armGraceMs: 30 });
 		reconciler.entries = [A, B];
 		await watching.start();
-		expect(reconciler.documentRuns).toStrictEqual([]);
-		await until(() => reconciler.documentRuns.length === 2);
 		expect([...reconciler.documentRuns].sort()).toStrictEqual(["/dev/a", "/dev/b"]);
+		await until(() => reconciler.documentRuns.length === 4);
+		expect([...reconciler.documentRuns.slice(2)].sort()).toStrictEqual(["/dev/a", "/dev/b"]);
 	});
 
 	it("reconciles documents for a document hint, merged with issue hints into one reconcile", async () => {
@@ -667,10 +668,12 @@ describe("watching mounted documents", () => {
 		await watching.start();
 		const a = live("/dev/a");
 		if (a === undefined) throw new Error("not watched");
+		// The start compared them once.
+		expect(reconciler.documentRuns).toStrictEqual(["/dev/a"]);
 		reconciler.results.push({ kind: "reconciled", published: 0, mounts: [MOUNT] });
 		for (const listener of reconciler.mountListeners) listener("a");
 		await watching.settled();
-		expect(reconciler.documentRuns).toStrictEqual(["/dev/a"]);
+		expect(reconciler.documentRuns).toStrictEqual(["/dev/a", "/dev/a"]);
 		expect(a.mounts.at(-1)).toStrictEqual([MOUNT]);
 	});
 
@@ -678,8 +681,8 @@ describe("watching mounted documents", () => {
 		const { reconciler, watching } = setup({ armGraceMs: 30 });
 		reconciler.entries = [A, B];
 		await watching.start();
-		// The documents compared once each, at the full look after each watcher starts.
-		await until(() => reconciler.documentRuns.length === 2);
+		// The documents compared twice each: at the start, and at the full look after each watcher starts.
+		await until(() => reconciler.documentRuns.length === 4);
 		const runs = reconciler.documentRuns.length;
 		for (const listener of reconciler.mountListeners) listener("b");
 		await until(() => reconciler.documentRuns.length === runs + 1);

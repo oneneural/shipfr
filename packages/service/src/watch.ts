@@ -514,9 +514,10 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 				};
 				watched.set(entry.uid, fresh);
 				arm(fresh);
-				// Only the issues, which a start or a project add waits for. The documents (a first look reads every one, and
-				// they can be many) are taken by the full look `arm` schedules just after, which nothing waits for.
-				add(fresh, "all", false);
+				// The issues and the documents, which a start or a project add waits for, so a document edited once it
+				// answered is reported (SHIP-148.2). The documents' first look hashes each one without parsing it: on the 19.7
+				// fixture about 6 ms per 100 documents.
+				add(fresh, "all");
 				now.push(flush(fresh));
 			} else if (w.entry.path !== entry.path) {
 				// Relocated: the old folder is no longer watched, and the new one is compared with what was seen.

@@ -121,7 +121,7 @@ Mounted documents ([ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-
 - **Faster checks after a watcher starts.** A new folder watcher can miss its first moments on macOS (the first edit after a mount took about 2 s in the tests, found only by the 5 s check). So for 10 s after any watcher starts or stops the checks run every second, then go back to 5 s; what they find then is not a miss.
 - **The sweep** (60 s) compares documents by stamp, not by content: every write sets the change time.
 - **The service answers a stop before closing its watchers** (on the next turn of the event loop), so `service stop` gets its answer however long the closes block; the CLI then waits for the process to exit. This covers the issue watchers too, which had the same block (2 per project).
-- **A start doesn't wait for the documents.** The service writes its record once every project's issues are baselined; each project's documents are taken as seen by the full look 300 ms after its watcher starts, which nothing waits for (reading 1,000 documents took about as long as a `doc list`, and once pushed a start under load past its 10 s limit).
+- **A start doesn't wait for the documents.** The service writes its record once every project's issues are baselined; each project's documents are taken as seen by the full look 300 ms after its watcher starts, which nothing waits for (reading 1,000 documents took about as long as a `doc list`, and once pushed a start under load past its 10 s limit). Reversed 2026-12-06 by [SHIP-148.2](#2026-12-06-the-looks-take-turns-with-requests-and-a-start-takes-the-documents-ship-1482), once the documents were read by revision only.
 
 ### Bounds and cost
 
@@ -241,3 +241,24 @@ Every issue list, create, edit, move and milestone list reads and parses every i
 - An edit outside ShipFR is always read, parsed and checked, whatever its size, times or inode; the store's, core's and apps/shipfr's tests cover a same-size write with the times set back, a replace by rename, a delete and re-create, a rename, a file made invalid or malformed and then fixed, and a change in another file that a kept view's checks across files must see.
 - Reading a project's issue files no longer yields to other requests between files: 1,000 of them block the service for about 5 ms.
 - The service keeps up to 16 MiB of issue files' parses: a parse of the fixture's 1.2 KB issue files holds about 6 KB of heap, so its 10,000 issues take about 60 MB once every project was read, and their kept views about 1 KB each more. In the benchmark the service's memory was 290 to 300 MB idle (402 MB before), and its peak during the operations 350 to 470 MB from run to run (402 MB before).
+
+## 2026-12-06: The looks take turns with requests, and a start takes the documents (SHIP-148.2)
+
+### Context
+
+On the 19.7 fixture (10 projects, 10,000 issue files, 1,000 documents) a request sent in the first half second after the service wrote its record waited up to 0.8 s.
+The stores' reads resolve at once since SHIP-279 and SHIP-148.1, so nothing gave the loop a turn inside a reconcile, and the ten projects' full looks 300 ms after their watchers started ran back to back: every issue file read again (parses reused, about 140 ms), then every document read with the full `parseDocument` to keep its revision (about 400 ms, 80% of it finding a title the reconciler never uses).
+Writing the test for an edit just after a start also showed a gap: the start's baseline left the documents to that full look, so a document edited between the record and the look was taken as seen, with no event (the SHIP-13.12 section above chose that for the start's cost).
+
+### Decision
+
+- **A reconcile pauses.** Core's reconciler takes an optional `pause` port and awaits it before every 100 issue files or documents it reads (`READS_PER_TURN`). Core has no timer: the service gives it `createTurns()`, which resumes one waiting caller per turn of the event loop, oldest first, so every project's look takes turns with the requests and with the other projects'. Every read was already awaited as if it took time (the `touched` set, the second read under the project lock), so what lands in a pause is handled as before: an outside edit is reported by this look or by the next one its file event asks for, and ShipFR's own write is never reported back.
+- **Documents are compared by revision only.** The reconciler reads a document's bytes with the same size, refusal and UTF-8 rules as `doc show` and hashes them (`readDocumentRevision`, markdown's `documentRevision`), never parsing them: the same revision, so the same changes are found.
+- **A start, a project add and a relocate take the documents as seen before they answer,** as a mount already did. That reverses the SHIP-13.12 choice: reading them by revision costs about 6 ms per 100 documents on the fixture, and an edit made the moment a start answers is reported.
+
+### Consequences
+
+- On the 19.7 fixture, the worst wait of a request sent every 5 ms for 3 s from the record went from 467 ms to 35 ms in `pnpm bench`, which now measures it on every run, and `shipfr open` just after a start from about 500 ms to 120 ms ([performance](../performance.md#just-after-a-start)).
+- A large project's look holds a request back for about one batch of 100 reads (a few ms), not for the whole project; the minute's sweep takes turns the same way.
+- The start reads the documents before it writes its record: 50 to 100 ms more on the fixture's 1,000. A mount of 10,000 documents adds about 0.6 s to a start.
+- A reconcile of a large project takes a little longer from end to end, as its batches wait for their turns.
