@@ -1,5 +1,6 @@
 import type { Scope } from "./api.ts";
 import type { ClaimHolder } from "./claim.ts";
+import type { EvidenceOutcome, EvidenceProvenance, EvidenceStaleReason } from "./evidence.ts";
 import type { Estimate, MoveReason, Priority } from "./issue.ts";
 
 /** The context pack's byte budget when the call gives none (ADR 0015, call 3): 48 KiB, about 12,000 tokens. */
@@ -139,6 +140,27 @@ export interface ContextCriterion {
 	readonly text: string;
 	readonly checked: boolean;
 	readonly removed: boolean;
+	/**
+	 * An acceptance criterion's evidence (ADR 0026): the record that stands for it, and the stale ones with why. Absent
+	 * from a Definition of Done item, an item without an ID, a service older than v0.12, and when the evidence can't be
+	 * read.
+	 */
+	readonly evidence?: ContextCriterionEvidence;
+}
+
+/** What the context pack says of one criterion's evidence (ADR 0026). */
+export interface ContextCriterionEvidence {
+	readonly current: {
+		readonly id: string;
+		readonly outcome: EvidenceOutcome | null;
+		readonly provenance: EvidenceProvenance | null;
+		readonly source: string | null;
+		readonly actor: string | null;
+	} | null;
+	readonly stale: readonly {
+		readonly id: string;
+		readonly reasons: readonly EvidenceStaleReason[];
+	}[];
 }
 
 export interface ContextCriteriaList {

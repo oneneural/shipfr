@@ -270,3 +270,11 @@ Plan reviews are one Markdown file each in `.shipfr/reviews/` ([ADR 0026](0026-c
 - **The hints:** an event for a `.md` name there is `reviews/<name>`; an unnamed event, or the folder coming or going, is `reviews/`, every review file. The stat check compares the review files' stats too.
 - **The event:** a review file created, edited or removed outside ShipFR gives one `review.changed` with `origin: "external"`, naming the review (`decision` null: it is told apart here, never judged) and its issue. ShipFR's own `review.added` is recorded as seen and not reported again. Whether a review counts is decided where it is shown, from its seal.
 - **Cost:** one more watcher per project that has a reviews folder, as for comments.
+
+## 2026-12-06: Evidence files (SHIP-329.3)
+
+Evidence records are one Markdown file each in `.shipfr/evidence/` ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#evidence)), and the browser shows them live, so the folder is watched as `reviews/` is ([review files](#2026-12-06-review-files-ship-3292)).
+
+- **The hints:** an event for a `.md` name there is `evidence/<name>`; an unnamed event, or the folder coming or going, is `evidence/`, every evidence file. The stat check compares the evidence files' stats too.
+- **The event:** an evidence file created, edited or removed outside ShipFR gives one `evidence.changed` with `origin: "external"`, naming the record (`outcome` and `provenance` null, `criteria` empty: it is told apart here, never judged) and its issue. ShipFR's own `evidence.added` is recorded as seen and not reported again. Whether a record counts, and for which criteria, is decided where it is shown.
+- **Cost:** one more watcher per project that has an evidence folder.

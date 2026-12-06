@@ -170,6 +170,8 @@ export type DiagnosticCode =
 	| "git_link.dirty"
 	/** A checkout capture found no base to compare with, so it records no changed paths (ADR 0028). */
 	| "git_link.no_base"
+	/** `.shipfr/evidence/` can't be read: an issue is shown without its evidence (ADR 0026). */
+	| "evidence.unreadable"
 	/** `activity.sqlite` can't be read (ADR 0024): the activity answer is empty; `message` says why. */
 	| "activity.unavailable";
 

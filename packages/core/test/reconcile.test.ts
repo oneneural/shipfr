@@ -704,3 +704,78 @@ describe("the reconciler and review files (SHIP-329.2)", () => {
 		expect(external().map((c) => c.kind)).toStrictEqual(["review.changed"]);
 	});
 });
+
+// SHIP-329.3: evidence files (ADR 0026) changed outside ShipFR are reported live, as `evidence.changed`; ShipFR's own
+// `evidence.added` is never reported a second time.
+
+function evidenceText(n: number, outcome = "passed"): string {
+	return `---\nschema_version: 1\nuid: "${uid(960 + n)}"\nid: "ATL-1-ev${n}"\nproject_uid: "${ATLAS_UID}"\nissue_uid: "${uid(1)}"\ncriteria:\n  - id: "AC-1"\n    text_sha256: "sha256:${"b".repeat(64)}"\nplan_revision: null\noutcome: ${outcome}\nprovenance: observed\nsource: "ci"\nactor: "ci"\nvia: cli\ncreated_at: "2026-11-30T10:00:00Z"\n---\n`;
+}
+
+const evidenceChange = (n: number, revision: string | null): Change => ({
+	kind: "evidence.changed",
+	origin: "external",
+	project,
+	issue: { uid: uid(1), id: "ATL-1", file: "ATL-1-one.md", previous_file: null },
+	revision,
+	fields: null,
+	evidence: {
+		uid: uid(960 + n),
+		id: `ATL-1-ev${n}`,
+		file: `.shipfr/evidence/ATL-1-ev${n}.md`,
+		outcome: null,
+		provenance: null,
+		criteria: [],
+	},
+});
+
+describe("the reconciler and evidence files (SHIP-329.3)", () => {
+	it("reports an evidence file created, edited and removed outside ShipFR, once each", async () => {
+		const { content, reconciler, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		content.evidenceFile(ROOT, "ATL-1-ev1.md", evidenceText(1));
+		await reconciler.reconcile(ENTRY, ["evidence/ATL-1-ev1.md"]);
+		const edited = evidenceText(1, "failed");
+		content.evidenceFile(ROOT, "ATL-1-ev1.md", edited);
+		await reconciler.reconcile(ENTRY, ["evidence/"]);
+		content.evidence.get(ROOT)?.delete("ATL-1-ev1.md");
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([
+			evidenceChange(1, rev(evidenceText(1))),
+			evidenceChange(1, rev(edited)),
+			evidenceChange(1, null),
+		]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toHaveLength(3);
+	});
+
+	it("never reports ShipFR's own evidence again, and still reports the next outside edit of it", async () => {
+		const { api, content, reconciler, changes, external } = setup({
+			"ATL-1-one.md": issueText(1).replace(
+				"Body of 1.\n",
+				"## Acceptance criteria\n\n- [ ] AC-1 It works\n",
+			),
+		});
+		await reconciler.reconcile(ENTRY, "all");
+		const added = await api.addEvidence({
+			scope: { cwd: ROOT },
+			ref: "ATL-1",
+			criteria: ["AC-1"],
+			outcome: "passed",
+			source: "ci",
+			author: { actor: "ci", via: "cli" },
+		});
+		expect(added.ok).toBe(true);
+		await reconciler.reconcile(ENTRY, ["evidence/", "evidence/ATL-1-ev1.md"]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([]);
+		expect(changes.map((c) => [c.kind, c.origin])).toStrictEqual([["evidence.added", "shipfr"]]);
+		content.evidenceFile(
+			ROOT,
+			"ATL-1-ev1.md",
+			`${content.evidenceText(ROOT, "ATL-1-ev1.md")}Edited.\n`,
+		);
+		await reconciler.reconcile(ENTRY, ["evidence/ATL-1-ev1.md"]);
+		expect(external().map((c) => c.kind)).toStrictEqual(["evidence.changed"]);
+	});
+});

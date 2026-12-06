@@ -157,6 +157,8 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		listGitLinks: call("listGitLinks"),
 		reviewPlan: call("reviewPlan"),
 		listReviews: call("listReviews"),
+		addEvidence: call("addEvidence"),
+		listEvidence: call("listEvidence"),
 		listMilestones: call("listMilestones"),
 		showMilestone: call("showMilestone"),
 		createMilestone: call("createMilestone"),

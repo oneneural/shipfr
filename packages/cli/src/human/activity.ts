@@ -97,6 +97,20 @@ function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] = []): st
 		}
 		case "review.changed":
 			return `changed ${entry.review === null ? "a review" : `review ${entry.review.id}`} on ${issue}`;
+		case "evidence.added": {
+			const evidence = entry.evidence;
+			if (evidence === null) return `recorded evidence on ${issue}${title}`;
+			const how = [
+				evidence.outcome,
+				evidence.provenance === "self_reported" ? "self-reported" : evidence.provenance,
+			]
+				.filter((part) => part !== null)
+				.join(", ");
+			const covered = evidence.criteria.length === 0 ? "" : ` ${evidence.criteria.join(", ")}`;
+			return `recorded evidence on ${issue}${covered} (${evidence.id}${how === "" ? "" : `, ${how}`})${title}`;
+		}
+		case "evidence.changed":
+			return `changed ${entry.evidence === null ? "evidence" : `evidence ${entry.evidence.id}`} on ${issue}`;
 		case "document.saved":
 			return `saved ${entry.document?.path ?? "a document"}`;
 		case "execution.started":

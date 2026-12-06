@@ -1,0 +1,375 @@
+import { answerLost } from "@shipfr/client";
+import type {
+	AddEvidenceInput,
+	CriterionEvidence,
+	EvidenceOutcome,
+	EvidenceStaleReason,
+	EvidenceSummary,
+	IssueEvidence,
+} from "@shipfr/contracts";
+import { useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle } from "lucide-react";
+import { type ReactElement, useId, useState } from "react";
+import { issueQuery, NO_FOLDER, service } from "../api.ts";
+import { newKey } from "../edits.ts";
+import { fullTime, shortTime } from "../issues.ts";
+import { cn } from "../lib/cn.ts";
+import { Button } from "./ui/button.tsx";
+
+/** Why a record went stale, as the page says it (ADR 0026). */
+const REASON_LABEL: Readonly<Record<EvidenceStaleReason, string>> = {
+	plan_changed: "the plan changed",
+	criterion_changed: "the criterion changed",
+	reopened: "the issue was reopened",
+};
+
+const FIELD =
+	"rounded-sm border border-input bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid";
+
+/**
+ * Each acceptance criterion's evidence on the issue page (ADR 0026): the record that stands for it (passed or failed,
+ * self-reported or observed, and its source), the stale ones with why, and the older ones as history. The box stays a
+ * separate, self-reported fact. A person records their own observation here: the service makes it theirs, from the web,
+ * and ShipFR derives its provenance. Live through the issue's read, which any change in the project reads again.
+ */
+export function IssueEvidencePanel({
+	projectUid,
+	issueRef,
+	evidence,
+	unreadable,
+	writable,
+}: {
+	projectUid: string;
+	/** The issue as the URL names it: the key its reads are cached under. */
+	issueRef: string;
+	evidence: IssueEvidence;
+	/** Why `.shipfr/evidence/` can't be read, when it can't. */
+	unreadable: string | undefined;
+	/** Whether the page may write (a project that is paused or archived may not). */
+	writable: boolean;
+}): ReactElement {
+	const criteria = evidence.criteria;
+	const live = criteria.filter((criterion) => !criterion.removed && criterion.text !== null);
+	const passed = live.filter((criterion) => criterion.current?.outcome === "passed").length;
+	const [observing, setObserving] = useState(false);
+	return (
+		<section aria-labelledby="evidence" data-evidence="" className="mt-4 flex flex-col gap-2">
+			<h2 id="evidence" className="flex h-8 items-center gap-2 border-b font-medium text-sm">
+				Evidence
+				{live.length === 0 ? null : (
+					<span data-evidence-summary="" className="font-normal text-muted-foreground">
+						{passed} of {live.length} passed
+					</span>
+				)}
+			</h2>
+			{unreadable === undefined ? null : <Notice>The evidence can't be read: {unreadable}</Notice>}
+			{criteria.length === 0 ? (
+				<p className="py-1 text-muted-foreground text-sm">
+					No acceptance criteria to show evidence for.
+				</p>
+			) : (
+				<ol data-evidence-criteria="" className="flex flex-col">
+					{criteria.map((criterion) => (
+						<CriterionRow key={criterion.id} criterion={criterion} />
+					))}
+				</ol>
+			)}
+			{criteria.length > 0 ? (
+				<p className="text-muted-foreground text-xs">
+					A checked box is self-reported. Evidence says who or what produced it.
+				</p>
+			) : null}
+			{writable && live.length > 0 ? (
+				observing ? (
+					<ObservationForm
+						projectUid={projectUid}
+						issueRef={issueRef}
+						criteria={live}
+						onDone={() => setObserving(false)}
+					/>
+				) : (
+					<div>
+						<Button
+							size="sm"
+							variant="outline"
+							data-evidence-observe=""
+							onClick={() => setObserving(true)}
+						>
+							Record an observation
+						</Button>
+					</div>
+				)
+			) : null}
+		</section>
+	);
+}
+
+/** One criterion: its ID and text, its box, the evidence that stands for it, then the stale records and the older ones. */
+function CriterionRow({ criterion }: { criterion: CriterionEvidence }): ReactElement {
+	const { current } = criterion;
+	return (
+		<li
+			data-evidence-criterion={criterion.id}
+			data-evidence-current={current?.id ?? ""}
+			className="flex flex-col gap-1 border-b py-2 text-sm last:border-b-0"
+		>
+			<span className="flex flex-wrap items-baseline gap-x-2">
+				<span className="font-mono text-[12px] text-muted-foreground">{criterion.id}</span>
+				{criterion.text === null ? (
+					<span className="text-muted-foreground italic">Gone from the issue</span>
+				) : (
+					<span
+						className={cn(
+							"min-w-0 break-words",
+							criterion.removed && "text-muted-foreground line-through",
+						)}
+					>
+						{criterion.text}
+					</span>
+				)}
+				{criterion.text === null ? null : (
+					<span className="text-muted-foreground text-xs">
+						{criterion.checked ? "Checked" : "Not checked"}
+					</span>
+				)}
+			</span>
+			{current === null ? (
+				<span className="text-muted-foreground">No current evidence</span>
+			) : (
+				<RecordLine record={current} />
+			)}
+			{criterion.stale.map((stale) => (
+				<span
+					key={stale.id}
+					data-evidence-stale={stale.id}
+					className="flex flex-wrap items-baseline gap-x-2 text-muted-foreground"
+				>
+					<span className="text-status-progress">Stale</span>
+					<span>
+						{stale.id}, {outcomeWord(stale.outcome)}, {provenanceWord(stale).toLowerCase()}:{" "}
+						{reasonsText(stale.reasons)}
+					</span>
+				</span>
+			))}
+			{criterion.history.length === 0 ? null : (
+				<span data-evidence-history="" className="text-muted-foreground text-xs">
+					Earlier:{" "}
+					{criterion.history
+						.map((older) => `${older.id} (${outcomeWord(older.outcome)})`)
+						.join(", ")}
+				</span>
+			)}
+		</li>
+	);
+}
+
+/** The record that stands for a criterion: what it showed, who produced it and how, its source and when. */
+function RecordLine({ record }: { record: EvidenceSummary }): ReactElement {
+	return (
+		<span
+			data-evidence-record={record.id}
+			data-evidence-outcome={record.outcome ?? ""}
+			data-evidence-provenance={record.provenance ?? ""}
+			className="flex flex-wrap items-baseline gap-x-2"
+		>
+			<span
+				className={cn(
+					"font-medium",
+					record.outcome === "passed" && "text-status-done",
+					record.outcome === "failed" && "text-destructive",
+				)}
+			>
+				{record.outcome === "passed"
+					? "Passed"
+					: record.outcome === "failed"
+						? "Failed"
+						: "Unknown"}
+			</span>
+			<span>{provenanceWord(record)}</span>
+			<span className="text-muted-foreground">{record.actor ?? "unknown"}</span>
+			{record.source === null ? null : <span className="min-w-0 break-words">{record.source}</span>}
+			{record.created_at === null ? null : (
+				<time
+					dateTime={record.created_at}
+					title={fullTime(record.created_at)}
+					className="text-muted-foreground"
+				>
+					{shortTime(record.created_at)}
+				</time>
+			)}
+			<span className="font-mono text-[12px] text-muted-foreground">{record.id}</span>
+		</span>
+	);
+}
+
+/**
+ * A person's own observation (ADR 0026): which criteria, whether it passed, and what they looked at. The service
+ * records it as the local user, from the web; ShipFR derives whether it is observed or self-reported.
+ */
+function ObservationForm({
+	projectUid,
+	issueRef,
+	criteria,
+	onDone,
+}: {
+	projectUid: string;
+	issueRef: string;
+	criteria: readonly CriterionEvidence[];
+	onDone: () => void;
+}): ReactElement {
+	const queryClient = useQueryClient();
+	const [chosen, setChosen] = useState<readonly string[]>([]);
+	const [outcome, setOutcome] = useState<EvidenceOutcome>("passed");
+	const [source, setSource] = useState("");
+	const [notes, setNotes] = useState("");
+	const [sending, setSending] = useState(false);
+	const [problem, setProblem] = useState<string | null>(null);
+	const id = useId();
+
+	const send = async (): Promise<void> => {
+		setSending(true);
+		setProblem(null);
+		const input: AddEvidenceInput = {
+			scope: { cwd: NO_FOLDER, project: projectUid },
+			ref: issueRef,
+			criteria: chosen,
+			outcome,
+			source: source.trim(),
+			...(notes.trim() === "" ? {} : { body: notes }),
+			idempotency_key: newKey(),
+		};
+		let answer = await service.addEvidence(input);
+		// The answer was lost, so it may have landed: the same key and input are safe to send once more.
+		if (answerLost(answer)) answer = await service.addEvidence(input);
+		setSending(false);
+		void queryClient.invalidateQueries({ queryKey: issueQuery(projectUid, issueRef).queryKey });
+		if (!answer.ok) {
+			setProblem(
+				answer.error.code === "not_found.criterion"
+					? `${answer.error.message} Read the issue as it is now, then record it again.`
+					: answer.error.message,
+			);
+			return;
+		}
+		onDone();
+	};
+
+	return (
+		<form
+			data-evidence-form=""
+			className="flex flex-col gap-3 rounded-sm border p-3 text-sm"
+			onSubmit={(event) => {
+				event.preventDefault();
+				void send();
+			}}
+		>
+			<fieldset className="flex flex-col gap-1">
+				<legend className="mb-1 text-muted-foreground">Criteria you checked</legend>
+				{criteria.map((criterion) => (
+					<label key={criterion.id} className="flex items-baseline gap-2">
+						<input
+							type="checkbox"
+							data-evidence-pick={criterion.id}
+							checked={chosen.includes(criterion.id)}
+							onChange={(event) => {
+								const on = event.currentTarget.checked;
+								setChosen((now) =>
+									on ? [...now, criterion.id] : now.filter((one) => one !== criterion.id),
+								);
+							}}
+							className="translate-y-0.5 accent-status-done"
+						/>
+						<span className="font-mono text-[12px] text-muted-foreground">{criterion.id}</span>
+						<span className="min-w-0 break-words">{criterion.text}</span>
+					</label>
+				))}
+			</fieldset>
+			<fieldset className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+				<legend className="mb-1 text-muted-foreground">What you saw</legend>
+				{(["passed", "failed"] as const).map((value) => (
+					<label key={value} className="flex items-baseline gap-2">
+						<input
+							type="radio"
+							name={`${id}-outcome`}
+							data-evidence-outcome-pick={value}
+							checked={outcome === value}
+							onChange={() => setOutcome(value)}
+							className="translate-y-0.5 accent-status-done"
+						/>
+						{value === "passed" ? "It works: passed" : "It doesn't: failed"}
+					</label>
+				))}
+			</fieldset>
+			<label htmlFor={`${id}-source`} className="flex flex-col gap-1">
+				<span className="text-muted-foreground">What you looked at</span>
+				<input
+					id={`${id}-source`}
+					data-evidence-source=""
+					required
+					value={source}
+					placeholder="Opened the share link signed out on staging"
+					onChange={(event) => setSource(event.target.value.replace(/[\r\n]+/g, " "))}
+					className={cn("h-8", FIELD)}
+				/>
+			</label>
+			<label htmlFor={`${id}-notes`} className="flex flex-col gap-1">
+				<span className="text-muted-foreground">Notes (optional)</span>
+				<textarea
+					id={`${id}-notes`}
+					data-evidence-notes=""
+					rows={3}
+					value={notes}
+					onChange={(event) => setNotes(event.target.value)}
+					className={cn("py-1", FIELD)}
+				/>
+			</label>
+			{problem === null ? null : <Notice data="problem">{problem}</Notice>}
+			<div className="flex gap-2">
+				<Button
+					size="sm"
+					type="submit"
+					data-evidence-send=""
+					disabled={sending || chosen.length === 0 || source.trim() === ""}
+				>
+					Record observation
+				</Button>
+				<Button size="sm" variant="ghost" type="button" onClick={onDone}>
+					Cancel
+				</Button>
+			</div>
+		</form>
+	);
+}
+
+function outcomeWord(outcome: EvidenceOutcome | null): string {
+	return outcome ?? "unknown";
+}
+
+function provenanceWord(record: Pick<EvidenceSummary, "provenance">): string {
+	return record.provenance === "observed"
+		? "Observed"
+		: record.provenance === "self_reported"
+			? "Self-reported"
+			: "Unknown provenance";
+}
+
+function reasonsText(reasons: readonly EvidenceStaleReason[]): string {
+	return reasons.map((reason) => REASON_LABEL[reason]).join(", ");
+}
+
+function Notice({ children, data }: { children: React.ReactNode; data?: string }): ReactElement {
+	return (
+		<div
+			role="status"
+			data-evidence-notice={data ?? ""}
+			className="flex items-start gap-2 rounded-sm border px-3 py-2 text-sm"
+		>
+			<AlertTriangle
+				className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+				strokeWidth={1.5}
+				aria-hidden="true"
+			/>
+			<span className="min-w-0 flex-1">{children}</span>
+		</div>
+	);
+}

@@ -293,6 +293,34 @@ describe("watchProjectFolders", waitsForFileEvents, () => {
 		expect(w.watch.check()).toMatchObject({ kind: "names", names: ["comments/"] });
 	});
 
+	it("hints an evidence file as evidence/<name>, in an evidence folder made after it started (ADR 0026)", async () => {
+		const { root } = project();
+		const evidence = join(root, ".shipfr", "evidence");
+		const w = watching(root);
+		await settled(w, root);
+		await untilMade(
+			() => mkdirSync(evidence, { recursive: true }),
+			() => w.names().includes("evidence/"),
+		);
+		expect(w.watch.current()).toBe(true);
+		await settled(w, root);
+		w.hints.length = 0;
+		await untilMade(
+			() => writeFileSync(join(evidence, "ATL-1-ev1.md"), `---\nid: ${Date.now()}\n---\n`),
+			() => w.names().includes("evidence/ATL-1-ev1.md"),
+		);
+		expect(w.names().filter((name) => !name.startsWith("evidence/"))).toStrictEqual([]);
+		w.watch.check();
+		writeFileSync(join(evidence, "ATL-1-ev1.md"), `---\nid: changed ${Date.now()}\n---\n`);
+		expect(w.watch.check()).toMatchObject({ kind: "names", names: ["evidence/ATL-1-ev1.md"] });
+		// The folder going, with its file: that file, and every record again.
+		rmSync(evidence, { recursive: true, force: true });
+		expect(w.watch.check()).toMatchObject({
+			kind: "names",
+			names: ["evidence/ATL-1-ev1.md", "evidence/"],
+		});
+	});
+
 	it("picks up an issues folder made after it started, and the writes in it", async () => {
 		const { root, issues } = project(false);
 		const w = watching(root);

@@ -75,6 +75,8 @@ export function routedApi(
 		listGitLinks: through("listGitLinks"),
 		reviewPlan: through("reviewPlan"),
 		listReviews: through("listReviews"),
+		addEvidence: through("addEvidence"),
+		listEvidence: through("listEvidence"),
 		listMilestones: through("listMilestones"),
 		showMilestone: through("showMilestone"),
 		createMilestone: through("createMilestone"),

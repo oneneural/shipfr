@@ -5,7 +5,6 @@ import {
 	type PlanDiff,
 	type PlanDiffLine,
 	type PlanState,
-	type ProjectDetail,
 	REVIEWS_FOLDER,
 	type ReviewDecision,
 	type ReviewStanding,
@@ -485,17 +484,6 @@ export function issueReviewsOf(files: readonly ReviewFile[], current: string | n
 		state: planStateOf(files, current),
 		reviews: files.map((file) => reviewViewOf(file, current)),
 	};
-}
-
-/** What `issue show` carries of an issue's reviews (ADR 0026). */
-export async function loadReviewsOf(
-	ports: { readonly content: ContentReader; readonly seals: ReviewSeals },
-	project: ProjectDetail,
-	issue: { readonly uid: string | null; readonly id: string | null },
-	current: string | null,
-): Promise<Outcome<IssueReviews>> {
-	const loaded = await loadIssueReviews(ports, project.path, project.uid, issue);
-	return loaded.ok ? success(issueReviewsOf(loaded.value, current)) : loaded;
 }
 
 /**

@@ -49,6 +49,7 @@ export function activityOf(change: Change, at: Date): ActivityRecord | null {
 		comment: null,
 		git_link: null,
 		review: null,
+		evidence: null,
 		execution: null,
 		fields: null,
 		move: null,
@@ -91,6 +92,7 @@ export function activityOf(change: Change, at: Date): ActivityRecord | null {
 			change.review === undefined
 				? null
 				: { id: change.review.id, decision: change.review.decision },
+		evidence: evidenceOf(change),
 		execution:
 			change.execution === undefined
 				? null
@@ -101,6 +103,15 @@ export function activityOf(change: Change, at: Date): ActivityRecord | null {
 				? { from: change.move?.from ?? null, to: change.move?.to ?? null }
 				: null,
 	};
+}
+
+/** What an `evidence.*` entry records of its evidence (ADR 0026). */
+function evidenceOf(
+	change: Exclude<Change, { kind: "document.changed" }>,
+): ActivityRecord["evidence"] {
+	if (change.evidence === undefined) return null;
+	const { id, outcome, provenance, criteria } = change.evidence;
+	return { id, outcome, provenance, criteria: [...criteria] };
 }
 
 function kindOf(change: Exclude<Change, { kind: "document.changed" }>): ActivityKind | null {
@@ -319,6 +330,7 @@ function entryOf(
 		comment: record.comment,
 		git_link: record.git_link,
 		review: record.review,
+		evidence: record.evidence,
 		execution: record.execution,
 		fields: record.fields,
 		move: record.move,

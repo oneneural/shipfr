@@ -156,6 +156,8 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 - `shipfr issue approve <ref>` and `shipfr issue request-changes <ref> --reason TEXT` (`[--idempotency-key K] [--actor NAME]`): a person's review of the plan as it stands, after seeing it and typing yes, as its own sealed file `.shipfr/reviews/<ID>-r<n>.md`.
   Only with a terminal on standard input and output and without `--json`; otherwise `review.person_required` ([plan reviews](docs/output.md#plan-reviews)).
 - `shipfr issue plan <ref> [--diff]`: the plan, its revision and review state; `--diff` shows what changed since the last approval. `shipfr issue reviews <ref>`: every review, each verified, unverified (with why), stale or invalid.
+- `shipfr issue evidence <ref> --ac AC-1,AC-4 (--passed | --failed) --source TEXT [--observed] [--artifact PATH|URL] [--commit SHA] [--body-file PATH|-] [--idempotency-key K] [--actor NAME]`: records evidence on acceptance criteria, its own file `.shipfr/evidence/<ID>-ev<n>.md`, with provenance ShipFR derives: `self_reported` when you hold the issue's claim, `observed` otherwise; `--observed` as the claim holder is refused.
+  `shipfr issue evidence <ref>` (no `--ac`): each criterion's current evidence, the stale records with why, and every record ([evidence](docs/output.md#evidence)).
 - `shipfr issue claim <ref> [--start] [--for 30m|2h] [--actor NAME]`: with `--start`, also opens an execution under the claim, as `execution start` does.
   Claims the issue for the actor (`--actor`, else `SHIPFR_ACTOR`, else the OS user) with a lease (default 60 minutes, 1 minute to 24 hours); claiming one you hold renews it.
   Someone else's live claim exits 4 naming them and when it ends.
@@ -289,6 +291,7 @@ Global options: `--json`, `--project <ref>` (a key, a UID or a path), `--version
 | `issue comment`, `issue comments` | `issue-comment.ts` | `comment.ts` |
 | `issue link`, `issue unlink`, `issue links` | `issue-link.ts` | `git-link.ts` |
 | `issue approve`, `request-changes`, `plan`, `reviews` | `issue-review.ts` | `review.ts` |
+| `issue evidence` | `issue-evidence.ts` | `evidence.ts` |
 | `issue claim`, `renew`, `release`, `revoke`, `next`, `project reset-claims` | `claim.ts` (`reset-claims` is in `project.ts`) | `claim.ts` |
 | `doc` | `doc.ts` | `doc.ts` |
 | `workflow` | `workflow.ts` | `workflow.ts` |

@@ -13,6 +13,7 @@ import { registerIssue } from "./commands/issue.ts";
 import { registerBlock } from "./commands/issue-block.ts";
 import { registerComment } from "./commands/issue-comment.ts";
 import { registerCriteria } from "./commands/issue-criteria.ts";
+import { registerEvidence } from "./commands/issue-evidence.ts";
 import { registerLink } from "./commands/issue-link.ts";
 import { registerNote } from "./commands/issue-note.ts";
 import { registerReview } from "./commands/issue-review.ts";
@@ -58,6 +59,7 @@ export async function runCli(io: CliIo): Promise<number> {
 	registerComment(cli, issue);
 	registerLink(cli, issue);
 	registerReview(cli, issue);
+	registerEvidence(cli, issue);
 	registerDoc(cli, program);
 	registerWorkflow(cli, program);
 	registerMilestone(cli, program);

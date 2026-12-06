@@ -50,6 +50,7 @@ import {
 	type IssueCriteriaArgs,
 	type IssueDepArgs,
 	type IssueEditArgs,
+	type IssueEvidenceArgs,
 	type IssueLinkArgs,
 	type IssueLinksArgs,
 	type IssueListArgs,
@@ -73,6 +74,7 @@ import {
 	issueDepAddSchema,
 	issueDepRemoveSchema,
 	issueEditSchema,
+	issueEvidenceSchema,
 	issueLinkSchema,
 	issueLinksSchema,
 	issueListSchema,
@@ -271,7 +273,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_show",
 		title: "Show an issue",
 		description:
-			"One issue by readable ID or UID (dotted for a child, ATL-42.1): every field, the body, blockers (what it waits on) and blocks (what waits on it), its parent and children (with children_progress, done of those not canceled), each with ID, title and status, linked documents (each with its title, or why it doesn't resolve), its comments (the total and the latest 20, oldest first; issue_comments lists them all), its current Git links (git_links, each worded in proof: a pull request is merged only as told, naming who told it, a branch never is, and local Git says where the newest 20 commits are; derived lists the links its executions name; issue_links lists every record), its plan (the Plan section's revision, which changes with any edit of the plan, its heading and line; null with no plan), reviews (the plan's state: no_plan, unreviewed, approved, changes_requested or stale, and each review with its decision, plan_revision and standing: verified, unverified with why, stale or invalid; only a person approves a plan, from the web app or the CLI in a terminal, so there is no MCP tool for it), problems and the revision to pass to issue_edit (as `shipfr issue show --json`).",
+			"One issue by readable ID or UID (dotted for a child, ATL-42.1): every field, the body, blockers (what it waits on) and blocks (what waits on it), its parent and children (with children_progress, done of those not canceled), each with ID, title and status, linked documents (each with its title, or why it doesn't resolve), its comments (the total and the latest 20, oldest first; issue_comments lists them all), its current Git links (git_links, each worded in proof: a pull request is merged only as told, naming who told it, a branch never is, and local Git says where the newest 20 commits are; derived lists the links its executions name; issue_links lists every record), its plan (the Plan section's revision, which changes with any edit of the plan, its heading and line; null with no plan), reviews (the plan's state: no_plan, unreviewed, approved, changes_requested or stale, and each review with its decision, plan_revision and standing: verified, unverified with why, stale or invalid; only a person approves a plan, from the web app or the CLI in a terminal, so there is no MCP tool for it), evidence (each acceptance criterion's current record with its outcome and provenance, self_reported or observed, the stale ones with why: plan_changed, criterion_changed or reopened, and older ones as history, then every record; a checked box is only self-reported), problems and the revision to pass to issue_edit (as `shipfr issue show --json`).",
 		schema: issueShowSchema,
 		command: "issue.show",
 		readOnly: true,
@@ -488,6 +490,20 @@ export const TOOLS: readonly Tool[] = [
 		readOnly: true,
 		call: (api, args, cwd) =>
 			api.listGitLinks({ scope: scopeOf(cwd, args.project), ref: args.ref }),
+	}),
+	tool<IssueEvidenceArgs>({
+		name: "issue_evidence",
+		title: "Record evidence on acceptance criteria",
+		description:
+			"Records evidence on one or more acceptance criteria (as `shipfr issue evidence --ac ... --json`): one new Markdown file in .shipfr/evidence/, named <issue ID>-ev<n>, naming the criteria, each criterion's text digest and the plan's revision now, attributed to this session's actor, agent profile, client and session. Provenance is derived, never given: this session records self_reported when it holds the issue's claim or runs its execution (asking for observed is then refused, details.reason self_reported), and observed otherwise. The record goes stale when the plan or a criterion changes, or the issue is reopened; issue_show lists each criterion's current evidence, the stale records with why and the older ones. A checked box stays separate. ShipFR never runs what source names. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+		schema: issueEvidenceSchema,
+		command: "issue.evidence",
+		readOnly: false,
+		call: (api, args, cwd, session) => {
+			const { token: _token, ...author } = session.holder();
+			const { project, ...evidence } = args;
+			return api.addEvidence({ scope: scopeOf(cwd, project), ...evidence, author });
+		},
 	}),
 	tool<IssueEditArgs>({
 		name: "issue_edit",

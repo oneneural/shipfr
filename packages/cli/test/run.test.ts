@@ -1,4 +1,5 @@
 import {
+	type AddEvidenceInput,
 	type ArchiveExport,
 	type BundleExport,
 	type CommentAdd,
@@ -7,6 +8,9 @@ import {
 	type DocList,
 	ERROR_CATEGORY,
 	type ErrorCode,
+	type EvidenceAdd,
+	type EvidenceList,
+	type EvidenceView,
 	type ExportArchiveInput,
 	type GitLinkAdd,
 	type GitLinkList,
@@ -71,6 +75,8 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		unregisterProject: answer,
 		reviewPlan: answer,
 		listReviews: answer,
+		addEvidence: answer,
+		listEvidence: answer,
 		createProject: answer,
 		home: answer,
 		setHome: answer,
@@ -5057,6 +5063,198 @@ describe("issue approve, request-changes, plan and reviews (ADR 0026, SHIP-329.2
 			ok: true,
 			command: "issue.reviews",
 			data: { state: "stale" },
+		});
+	});
+});
+
+describe("issue evidence (ADR 0026, SHIP-329.3)", () => {
+	const project = {
+		uid: detail.uid,
+		key: "ATL",
+		name: "Atlas",
+		path: detail.path,
+		state: "ok",
+	} as const;
+	const issue = { uid: "019b3fa1-2ce8-7000-8000-000000000041", id: "ATL-1" };
+	const record = (n: number, more: Partial<EvidenceView> = {}): EvidenceView => ({
+		id: `ATL-1-ev${n}`,
+		uid: `019b3fa1-2ce8-7000-8000-00000000080${n}`,
+		file: `.shipfr/evidence/ATL-1-ev${n}.md`,
+		criteria: [{ id: "AC-1", text_sha256: `sha256:${"d".repeat(64)}`, stale: [] }],
+		plan_revision: null,
+		outcome: "passed",
+		provenance: "observed",
+		source: "ci: run 812",
+		artifact: null,
+		artifact_sha256: null,
+		execution: null,
+		commit: null,
+		actor: "ci",
+		agent: null,
+		via: "cli",
+		session: null,
+		created_at: `2026-12-06T10:0${n}:00Z`,
+		body: "",
+		revision: `sha256:${"e".repeat(64)}`,
+		diagnostics: [],
+		valid: true,
+		...more,
+	});
+	const summary = (view: EvidenceView) => ({
+		id: view.id,
+		outcome: view.outcome,
+		provenance: view.provenance,
+		source: view.source,
+		actor: view.actor,
+		created_at: view.created_at,
+	});
+	const older = record(1, {
+		outcome: "failed",
+		provenance: "self_reported",
+		actor: "dana",
+		criteria: [{ id: "AC-2", text_sha256: `sha256:${"d".repeat(64)}`, stale: ["plan_changed"] }],
+	});
+	const newer = record(2);
+	const list: EvidenceList = {
+		project,
+		issue,
+		plan: null,
+		criteria: [
+			{
+				id: "AC-1",
+				text: "Opens signed out",
+				removed: false,
+				checked: true,
+				current: summary(newer),
+				stale: [],
+				history: [],
+			},
+			{
+				id: "AC-2",
+				text: "Revokes",
+				removed: false,
+				checked: false,
+				current: null,
+				stale: [{ ...summary(older), reasons: ["plan_changed"] }],
+				history: [],
+			},
+		],
+		records: [older, newer],
+	};
+	const added: EvidenceAdd = {
+		project,
+		issue,
+		evidence: newer,
+		criteria: [list.criteria[0] as never],
+	};
+
+	function recording() {
+		const inputs: AddEvidenceInput[] = [];
+		const api = fakeApi({ ok: true, value: list, warnings: [] });
+		api.addEvidence = async (input) => {
+			inputs.push(input);
+			return { ok: true, value: added, warnings: [] };
+		};
+		return { api, inputs };
+	}
+
+	it("records evidence with the criteria, outcome, source and author, and never a provenance", async () => {
+		const { api, inputs } = recording();
+		const out = await run(
+			[
+				"issue",
+				"evidence",
+				"ATL-1",
+				"--ac",
+				"AC-1, 4",
+				"--passed",
+				"--source",
+				"pnpm test",
+				"--observed",
+				"--artifact",
+				"https://ci.example.com/runs/812",
+				"--commit",
+				"4f1e2ab",
+				"--body-file",
+				"out.md",
+				"--idempotency-key",
+				"k-1",
+			],
+			api,
+			{
+				env: { SHIPFR_ACTOR: "ci" },
+				files: { "out.md": new TextEncoder().encode("14 passed.\n") },
+			},
+		);
+		expect(out.code).toBe(0);
+		expect(out.stdout).toContain("Recorded evidence on ATL-1");
+		expect(out.stdout).toContain("passed, observed");
+		expect(inputs).toStrictEqual([
+			{
+				scope: { cwd: "/home/dana/dev/atlas" },
+				ref: "ATL-1",
+				criteria: ["AC-1", "4"],
+				outcome: "passed",
+				source: "pnpm test",
+				observed: true,
+				artifact: "https://ci.example.com/runs/812",
+				commit: "4f1e2ab",
+				body: "14 passed.\n",
+				author: { actor: "ci", via: "cli" },
+				idempotency_key: "k-1",
+			},
+		]);
+		const json = await run(
+			["issue", "evidence", "ATL-1", "--ac", "1", "--failed", "--source", "x", "--json"],
+			api,
+			{ env: { SHIPFR_ACTOR: "ci" } },
+		);
+		expect(JSON.parse(json.stdout)).toMatchObject({ ok: true, command: "issue.evidence" });
+	});
+
+	it("refuses a recording without an outcome, with both, without a source, or without --ac", async () => {
+		const { api, inputs } = recording();
+		const env = { env: { SHIPFR_ACTOR: "ci" } };
+		const none = await run(["issue", "evidence", "ATL-1", "--ac", "1", "--source", "x"], api, env);
+		expect(none.code).toBe(2);
+		expect(none.stderr).toContain("--passed or --failed");
+		const both = await run(
+			["issue", "evidence", "ATL-1", "--ac", "1", "--passed", "--failed", "--source", "x"],
+			api,
+			env,
+		);
+		expect(both.stderr).toContain("not both");
+		const quiet = await run(["issue", "evidence", "ATL-1", "--ac", "1", "--passed"], api, env);
+		expect(quiet.stderr).toContain("--source");
+		const json = await run(
+			["issue", "evidence", "ATL-1", "--passed", "--source", "x", "--json"],
+			api,
+			env,
+		);
+		expect(JSON.parse(json.stdout)).toMatchObject({
+			ok: false,
+			command: "issue.evidence-list",
+			error: { code: "invalid_input" },
+		});
+		expect(inputs).toStrictEqual([]);
+	});
+
+	it("lists each criterion's current evidence, the stale ones with why, and every record", async () => {
+		const { api } = recording();
+		const out = await run(["issue", "evidence", "ATL-1"], api);
+		expect(out.code).toBe(0);
+		expect(out.stdout).toContain("Evidence of ATL-1");
+		expect(out.stdout).toContain("1 of 2 criteria have current evidence that passed");
+		expect(out.stdout).toContain("[x] AC-1  Opens signed out");
+		expect(out.stdout).toContain("passed, observed  ATL-1-ev2  ci: ci: run 812");
+		expect(out.stdout).toContain("stale  ATL-1-ev1  failed, self-reported: the plan changed");
+		expect(out.stdout).toContain("Records  2");
+		expect(out.stdout).toContain("A checked box is self-reported");
+		const json = await run(["issue", "evidence", "ATL-1", "--json"], api);
+		expect(JSON.parse(json.stdout)).toMatchObject({
+			ok: true,
+			command: "issue.evidence-list",
+			data: { criteria: [{ id: "AC-1" }, { id: "AC-2" }] },
 		});
 	});
 });

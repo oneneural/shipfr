@@ -7,6 +7,7 @@ import {
 	CRITERIA_SECTION_LABEL,
 	CRITERIA_SECTIONS,
 	type IssueDetail as Detail,
+	type IssueEvidence,
 	type IssueSummary,
 	type LinkedDocument,
 	type MilestoneLink,
@@ -30,6 +31,7 @@ import {
 	StatusPicker,
 } from "../components/edit-fields.tsx";
 import { IssueComments } from "../components/issue-comments.tsx";
+import { IssueEvidencePanel } from "../components/issue-evidence.tsx";
 import { IssuePlanReview, PLAN_STATE_LABEL } from "../components/issue-plan.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PriorityIcon, priorityText } from "../components/priority-icon.tsx";
@@ -77,6 +79,10 @@ export type Shown =
 			readonly reviews: Reviews | null;
 			/** Why its reviews can't be read, when they can't. */
 			readonly reviewsUnreadable: string | undefined;
+			/** Each acceptance criterion's evidence (ADR 0026); null from a service older than v0.12, or when it can't be read. */
+			readonly evidence: IssueEvidence | null;
+			/** Why its evidence can't be read, when it can't. */
+			readonly evidenceUnreadable: string | undefined;
 	  }
 	| { readonly kind: "summary"; readonly issue: IssueSummary };
 
@@ -131,6 +137,8 @@ export function useShownIssue(
 					commentsUnreadable: query.data.comments_unreadable,
 					reviews: query.data.reviews ?? null,
 					reviewsUnreadable: query.data.reviews_unreadable,
+					evidence: query.data.evidence ?? null,
+					evidenceUnreadable: query.data.evidence_unreadable,
 				}
 			: row === undefined
 				? null
@@ -472,6 +480,19 @@ export function IssueBody({
 					plan={full.plan}
 					reviews={shown.reviews ?? { state: "no_plan", reviews: [] }}
 					unreadable={shown.reviewsUnreadable}
+					writable={writable}
+				/>
+			) : null}
+			{/* Evidence (ADR 0026) when the issue has acceptance criteria or records, or they can't be read. */}
+			{shown.kind === "full" &&
+			((shown.evidence !== null &&
+				(shown.evidence.criteria.length > 0 || shown.evidence.records.length > 0)) ||
+				shown.evidenceUnreadable !== undefined) ? (
+				<IssueEvidencePanel
+					projectUid={projectUid}
+					issueRef={issueRef}
+					evidence={shown.evidence ?? { criteria: [], records: [] }}
+					unreadable={shown.evidenceUnreadable}
 					writable={writable}
 				/>
 			) : null}

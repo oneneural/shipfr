@@ -3,6 +3,7 @@ import {
 	type ActivityKind,
 	type AddAgentInput,
 	type AddCommentInput,
+	type AddEvidenceInput,
 	type AddGitLinkInput,
 	type AddProjectInput,
 	type AppendDocInput,
@@ -25,6 +26,7 @@ import {
 	type ListActivityInput,
 	type ListCommentsInput,
 	type ListDocsInput,
+	type ListEvidenceInput,
 	type ListExecutionsInput,
 	type ListGitLinksInput,
 	type ListIssuesInput,
@@ -326,6 +328,36 @@ const reviewPlan = exact<ReviewPlanInput>()(
 );
 
 const listReviews = exact<ListReviewsInput>()(
+	z.strictObject({ scope: scope.readonly(), ref: text }),
+);
+
+// Evidence (ADR 0026): a token call names who records it; a page's author is set by the service. Provenance is never
+// taken: core derives it.
+const addEvidence = exact<AddEvidenceInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		criteria: z.array(text).readonly(),
+		outcome: z.enum(["passed", "failed"]),
+		source: text,
+		observed: z.boolean().exactOptional(),
+		artifact: text.exactOptional(),
+		commit: text.exactOptional(),
+		body: text.exactOptional(),
+		author: z
+			.strictObject({
+				actor: text,
+				via: text,
+				agent: text.exactOptional(),
+				session: text.exactOptional(),
+			})
+			.readonly()
+			.exactOptional(),
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
+const listEvidence = exact<ListEvidenceInput>()(
 	z.strictObject({ scope: scope.readonly(), ref: text }),
 );
 
@@ -757,6 +789,8 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	listGitLinks,
 	reviewPlan,
 	listReviews,
+	addEvidence,
+	listEvidence,
 	listMilestones,
 	showMilestone,
 	createMilestone,

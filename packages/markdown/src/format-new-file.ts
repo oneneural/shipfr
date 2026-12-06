@@ -78,7 +78,7 @@ function renderEntry(key: string, value: FileValue, quote: boolean): string[] {
 		const items = value as readonly (string | Readonly<Record<string, string>>)[];
 		if (items.length === 0) throw new Error(`formatNewFile: the list "${key}" is empty`);
 		if (items.some((item) => typeof item !== "string")) {
-			return [`${key}:`, ...items.flatMap((item) => renderItem(key, item))];
+			return [`${key}:`, ...items.flatMap((item) => renderItem(key, item, quote))];
 		}
 		return [`${key}:`, ...renderList(key, items as readonly string[], quote, 1)];
 	}
@@ -128,14 +128,22 @@ function renderMapping(key: string, value: NestedMapping, quote: boolean, depth:
 	});
 }
 
-/** One mapping of a list as block lines, the layout `doc mount` appends: `  - key: docs`, then `    path: docs`. */
-function renderItem(key: string, item: string | Readonly<Record<string, string>>): string[] {
+/**
+ * One mapping of a list as block lines, the layout `doc mount` appends: `  - key: docs`, then `    path: docs`. With
+ * `quote`, every value is double-quoted (an evidence record's criteria).
+ */
+function renderItem(
+	key: string,
+	item: string | Readonly<Record<string, string>>,
+	quote: boolean,
+): string[] {
 	if (typeof item === "string" || Object.keys(item).length === 0) {
 		throw new Error(`formatNewFile: an item of "${key}" is empty or not a mapping`);
 	}
 	return Object.entries(item).map(([inner, value], i) => {
 		checkKey(inner);
-		return `${i === 0 ? `${INDENT}- ` : `${INDENT}${INDENT}`}${inner}: ${renderScalar(value, undefined, "map")}`;
+		const shown = quote ? JSON.stringify(value) : renderScalar(value, undefined, "map");
+		return `${i === 0 ? `${INDENT}- ` : `${INDENT}${INDENT}`}${inner}: ${shown}`;
 	});
 }
 

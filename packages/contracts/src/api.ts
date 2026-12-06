@@ -41,6 +41,7 @@ import type {
 	UpdateDocInput,
 } from "./docs.ts";
 import type { ShipfrError } from "./errors.ts";
+import type { AddEvidenceInput, EvidenceAdd, EvidenceList, ListEvidenceInput } from "./evidence.ts";
 import type {
 	ExecutionList,
 	ExecutionPost,
@@ -537,6 +538,15 @@ export interface ShipfrApi {
 	reviewPlan(input: ReviewPlanInput): Promise<Outcome<ReviewAdd>>;
 	/** An issue's plan, its state, every review and what changed since the last approval; reads only. */
 	listReviews(input: ListReviewsInput): Promise<Outcome<ReviewList>>;
+	/**
+	 * Records evidence on acceptance criteria (ADR 0026): one new file in `.shipfr/evidence/`, numbered
+	 * `<issue ID>-ev<n>` under the project lock, its provenance derived from the issue's live claim and execution. A
+	 * criterion the issue lacks or removed is `not_found.criterion`; the issue's own worker asking for `observed` is
+	 * refused. The issue file doesn't change.
+	 */
+	addEvidence(input: AddEvidenceInput): Promise<Outcome<EvidenceAdd>>;
+	/** An issue's evidence by criterion (current, stale with why, history) and every record; reads only. */
+	listEvidence(input: ListEvidenceInput): Promise<Outcome<EvidenceList>>;
 	/** The project's milestones (ADR 0017), each with its progress derived from its issues; reads only. */
 	listMilestones(input: ListMilestonesInput): Promise<Outcome<MilestoneList>>;
 	/** One milestone by ID or UID, with its issues by state; reads only. */

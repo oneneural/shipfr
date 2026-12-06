@@ -970,6 +970,92 @@ export class MemoryContent implements ContentStore {
 		this.settled.push({ root, file: write.file, temps: write.temps, direction });
 	}
 
+	/** Evidence files by project root, then file name (ADR 0026). */
+	readonly evidence = new Map<string, Map<string, Uint8Array | string>>();
+	/** Every evidence record created, in order, with whether the project lock was held. */
+	readonly evidenceWrites: { name: string; locked: boolean }[] = [];
+	/** Runs between an evidence create's journal entry and its write, as another writer without the lock would. */
+	duringEvidenceCreate: ((root: string, name: string) => Promise<void> | void) | undefined;
+	/** An evidence folder that can't be listed, by root, and why. */
+	readonly unlistableEvidence = new Map<string, string>();
+
+	/** Puts an evidence file in place, as a person would; a string that isn't bytes is an unreadable entry's reason. */
+	evidenceFile(root: string, name: string, text: string | Uint8Array, unreadable = false): this {
+		let files = this.evidence.get(root);
+		if (files === undefined) {
+			files = new Map();
+			this.evidence.set(root, files);
+		}
+		files.set(
+			name,
+			unreadable ? (text as string) : typeof text === "string" ? encoder.encode(text) : text,
+		);
+		return this;
+	}
+
+	/** The bytes of an evidence file, as written now. */
+	evidenceText(root: string, name: string): string {
+		const bytes = this.evidence.get(root)?.get(name);
+		if (bytes === undefined || typeof bytes === "string")
+			throw new Error(`no evidence file ${name}`);
+		return new TextDecoder().decode(bytes);
+	}
+
+	async listEvidenceFiles(root: string): Promise<IssueFolderRead> {
+		const reason = this.unlistableEvidence.get(root);
+		if (reason !== undefined) return { kind: "unreadable", message: reason };
+		return { kind: "read", names: [...(this.evidence.get(root)?.keys() ?? [])].sort() };
+	}
+
+	async readEvidenceFile(root: string, name: string): Promise<SourceRead> {
+		const entry = this.evidence.get(root)?.get(name);
+		if (entry === undefined) return { kind: "missing" };
+		if (typeof entry === "string") return { kind: "unreadable", message: entry };
+		return { kind: "read", source: parseSource(entry), modifiedAt: MEMORY_MTIME };
+	}
+
+	async stampEvidenceFiles(root: string): Promise<IssueStampsRead> {
+		const reason = this.unlistableEvidence.get(root);
+		if (reason !== undefined) return { kind: "unreadable", message: reason };
+		const files = [...(this.evidence.get(root) ?? new Map<string, Uint8Array | string>())]
+			.sort(([a], [b]) => (a < b ? -1 : 1))
+			.map(([name, entry]) => ({
+				name,
+				stamp: typeof entry === "string" ? `unreadable:${entry}` : stampOf(entry),
+			}));
+		return { kind: "read", files };
+	}
+
+	async createEvidenceFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite> {
+		const bytes = bytesOf(file);
+		await this.begin(journal, {
+			file: name,
+			newRevision: revisionOf(bytes),
+			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
+			edited: keysOf(file),
+			body: null,
+		});
+		await this.duringEvidenceCreate?.(root, name);
+		this.beforeCreate?.(`.shipfr/evidence/${name}`);
+		if (this.evidence.get(root)?.has(name) === true) return { kind: "exists" };
+		this.evidenceWrites.push({ name, locked: (this.locks?.held.size ?? 0) > 0 });
+		this.evidenceFile(root, name, bytes);
+		return { kind: "created", revision: revisionOf(bytes) };
+	}
+
+	async settleEvidenceWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void> {
+		this.settled.push({ root, file: write.file, temps: write.temps, direction });
+	}
+
 	/** Git link files by project root, then file name (ADR 0028). */
 	readonly gitLinks = new Map<string, Map<string, Uint8Array | string>>();
 	/** Every Git link created, in order, with whether the project lock was held. */

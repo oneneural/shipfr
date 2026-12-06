@@ -188,6 +188,8 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 					},
 				}),
 			listReviews: through("listReviews"),
+			addEvidence: through("addEvidence"),
+			listEvidence: through("listEvidence"),
 			listMilestones: through("listMilestones"),
 			showMilestone: through("showMilestone"),
 			createMilestone: through("createMilestone"),

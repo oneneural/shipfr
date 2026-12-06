@@ -7,6 +7,8 @@ import {
 	ACTIVITY_RETENTION_DAYS,
 	type ActivityKind,
 	type ChangeOrigin,
+	type EvidenceOutcome,
+	type EvidenceProvenance,
 	type ReviewDecision,
 } from "@shipfr/contracts";
 import type {
@@ -60,6 +62,8 @@ const MIGRATIONS: readonly string[] = [
 	// 3: a review's entry (ADR 0026): its ID, and its decision for `review.added`.
 	`ALTER TABLE activity ADD COLUMN review_id TEXT;
 	ALTER TABLE activity ADD COLUMN review_decision TEXT;`,
+	// 4: the evidence an `evidence.*` entry is about (ADR 0026), as JSON: its ID, outcome, provenance and criteria.
+	"ALTER TABLE activity ADD COLUMN evidence TEXT;",
 ];
 
 export const ACTIVITY_SCHEMA_VERSION = MIGRATIONS.length;
@@ -124,6 +128,8 @@ interface Row {
 	/** Absent from a log of schema version 1 or 2, read before a write migrates it. */
 	readonly review_id?: string | null;
 	readonly review_decision?: string | null;
+	/** Absent from a log of schema version 1 to 3, read before a write migrates it. */
+	readonly evidence?: string | null;
 	readonly execution_id: string | null;
 	readonly execution_outcome: string | null;
 	readonly fields: string | null;
@@ -187,8 +193,9 @@ export function createFileActivityStore(
 				db.prepare(
 					`INSERT INTO activity (at, at_ms, project_uid, project_key, kind, origin, actor, actor_folded, agent,
 						agent_folded, issue_uid, issue_id, issue_file, document_path, document_mount, document_previous,
-						comment_id, execution_id, execution_outcome, fields, move_from, move_to, git_link, review_id, review_decision)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+						comment_id, execution_id, execution_outcome, fields, move_from, move_to, git_link, review_id, review_decision,
+						evidence)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				).run(
 					record.at,
 					Number.isFinite(atMs) ? atMs : 0,
@@ -215,6 +222,7 @@ export function createFileActivityStore(
 					record.git_link === null ? null : JSON.stringify(record.git_link),
 					record.review?.id ?? null,
 					record.review?.decision ?? null,
+					record.evidence === null ? null : JSON.stringify(record.evidence),
 				);
 				if (Number.isFinite(atMs)) {
 					try {
@@ -335,6 +343,33 @@ function gitLinkOf(text: string | null): ActivityRecord["git_link"] {
 	}
 }
 
+const OUTCOMES: ReadonlySet<string> = new Set<EvidenceOutcome>(["passed", "failed"]);
+const PROVENANCES: ReadonlySet<string> = new Set<EvidenceProvenance>(["self_reported", "observed"]);
+
+function evidenceOf(text: string | null): ActivityRecord["evidence"] {
+	if (text === null) return null;
+	try {
+		const value: unknown = JSON.parse(text);
+		if (value === null || typeof value !== "object") return null;
+		const { id, outcome, provenance, criteria } = value as Record<string, unknown>;
+		if (typeof id !== "string") return null;
+		return {
+			id,
+			outcome:
+				typeof outcome === "string" && OUTCOMES.has(outcome) ? (outcome as EvidenceOutcome) : null,
+			provenance:
+				typeof provenance === "string" && PROVENANCES.has(provenance)
+					? (provenance as EvidenceProvenance)
+					: null,
+			criteria: Array.isArray(criteria)
+				? criteria.filter((one): one is string => typeof one === "string")
+				: [],
+		};
+	} catch {
+		return null;
+	}
+}
+
 function recordOf(row: Row): (ActivityRecord & { readonly seq: number }) | null {
 	if (!KINDS.has(row.kind) || !ORIGINS.has(row.origin)) return null;
 	const kind = row.kind as ActivityKind;
@@ -364,6 +399,7 @@ function recordOf(row: Row): (ActivityRecord & { readonly seq: number }) | null 
 			row.review_id === null || row.review_id === undefined
 				? null
 				: { id: row.review_id, decision: decisionOf(row.review_decision ?? null) },
+		evidence: evidenceOf(row.evidence ?? null),
 		execution:
 			row.execution_id === null ? null : { id: row.execution_id, outcome: row.execution_outcome },
 		fields: fieldsOf(row.fields),

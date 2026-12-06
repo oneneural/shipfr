@@ -1,6 +1,6 @@
 # ADR 0024: Activity is a machine-local log
 
-- **Status:** Accepted, 2026-12-06, with the coordinator's go on option C (2026-12-06). Settles [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)'s call 11 ("a durable activity log is M3's") in a different place than it expected. Amended 2026-12-06 by SHIP-314.4 ([statuses by name, and who changed a project](#2026-12-06-statuses-by-name-and-who-changed-a-project-ship-3144)) and SHIP-329.2 ([plan reviews, and schema 3](#2026-12-06-plan-reviews-and-schema-3-ship-3292)).
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on option C (2026-12-06). Settles [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)'s call 11 ("a durable activity log is M3's") in a different place than it expected. Amended 2026-12-06 by SHIP-314.4 ([statuses by name, and who changed a project](#2026-12-06-statuses-by-name-and-who-changed-a-project-ship-3144)) and SHIP-329.2 ([plan reviews, and schema 3](#2026-12-06-plan-reviews-and-schema-3-ship-3292)) and SHIP-329.3 ([evidence, and schema 4](#2026-12-06-evidence-and-schema-4-ship-3293)).
 - **Date:** 2026-12-06
 - **Task:** SHIP-314.3, in M3
 - **Deciders:** the maintainers
@@ -88,3 +88,10 @@ A plan review ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-e
 
 - **Schema 3:** the table gains the columns `review_id` and `review_decision`, and `user_version` becomes 3. The first write by this ShipFR migrates a log of schema 1 or 2 in one transaction; a read never does, and reads an older log with `review: null` on every entry.
 - **An older ShipFR** then finds a newer schema and, as this record says, leaves the file alone and shows activity as unavailable. Upgrade every copy that shares the data folder.
+
+## 2026-12-06: Evidence, and schema 4 (SHIP-329.3)
+
+Evidence on acceptance criteria ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#evidence)) is one entry: `evidence.added` for ShipFR's own, with the record's ID, outcome, provenance and criteria ("recorded evidence on ATL-44 AC-1, AC-2 (ATL-44-ev1, passed, observed)"), and `evidence.changed` for an evidence file created, edited or removed outside ShipFR, with its ID only. `ActivityEntry` gains `evidence: { id, outcome, provenance, criteria } | null`.
+
+- **Schema 4:** the table gains the column `evidence`, the record as JSON, and `user_version` becomes 4. The first write by this ShipFR migrates a log of schema 1 to 3 in one transaction; a read never does, and reads an older log with `evidence: null` on every entry.
+- **An older ShipFR** then finds a newer schema and leaves the file alone, as for schema 3. Upgrade every copy that shares the data folder.

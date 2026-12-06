@@ -83,6 +83,17 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 		},
 	],
 	listReviews: [{ scope: { cwd: "/a" }, ref: "ATL-1" }],
+	addEvidence: [
+		{
+			scope: { cwd: "/a" },
+			ref: "ATL-1",
+			criteria: ["AC-1"],
+			outcome: "passed",
+			source: "pnpm test",
+			author: { actor: "ci", via: "cli" },
+		},
+	],
+	listEvidence: [{ scope: { cwd: "/a" }, ref: "ATL-1" }],
 	listMilestones: [{ scope: { cwd: "/a" } }],
 	showMilestone: [{ scope: { cwd: "/a" }, ref: "m-1" }],
 	createMilestone: [{ scope: { cwd: "/a" }, title: "Launch", due: "2026-12-20" }],

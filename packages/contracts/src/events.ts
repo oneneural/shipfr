@@ -1,3 +1,4 @@
+import type { EvidenceOutcome, EvidenceProvenance } from "./evidence.ts";
 import type { GitLinkKind, PullRequestState } from "./git-link.ts";
 import type { EditableField, MoveOverride } from "./issue.ts";
 import type { ReviewDecision } from "./review.ts";
@@ -16,7 +17,8 @@ import type { ReviewDecision } from "./review.ts";
  * created, edited or removed outside ShipFR gives `comment.changed` (origin `external`, SHIP-300.5). Recording a Git
  * link gives `git_link.added` (ADR 0028), naming the link and its issue. A review gives `review.added` (ADR 0026),
  * naming the review, its decision and its issue, and a review file created, edited or removed outside ShipFR gives
- * `review.changed` (origin `external`). A client meeting
+ * `review.changed` (origin `external`). Evidence gives `evidence.added` (ADR 0026), naming the record, its outcome and
+ * its issue, and an evidence file created, edited or removed outside ShipFR gives `evidence.changed`. A client meeting
  * a kind it doesn't know reads the project again.
  */
 export type ChangeKind =
@@ -43,6 +45,8 @@ export type ChangeKind =
 	| "git_link.added"
 	| "review.added"
 	| "review.changed"
+	| "evidence.added"
+	| "evidence.changed"
 	| "document.changed";
 
 /** Who made a change: the service itself (through the CLI, MCP or the API), or something else (an editor, git). */
@@ -87,14 +91,15 @@ export interface RecordChange {
 		readonly path: string;
 	};
 	/**
-	 * The issue the change is about; null for a project change, and for a `comment.changed` or `review.changed` whose
-	 * file names no issue of the project that ShipFR has seen.
+	 * The issue the change is about; null for a project change, and for a `comment.changed`, `review.changed` or `evidence.changed`
+	 * whose file names no issue of the project that ShipFR has seen.
 	 */
 	readonly issue: ChangedIssue | null;
 	/**
 	 * The revision of the file now: the issue file's, or the descriptor's for `project.added` and `project.edited`, or
 	 * the comment file's for `comment.added` and `comment.changed` (null once it is removed), the Git link file's for
-	 * `git_link.added`, the review file's for `review.added` and `review.changed` (null once it is removed), or the
+	 * `git_link.added`, the review file's for `review.added` and `review.changed` and the evidence file's for `evidence.added` and
+	 * `evidence.changed` (null once it is removed), or the
 	 * execution file's
 	 * for an `execution.*` change.
 	 * Null for `project.relocated`, which writes only the registry, for a claim change, which writes no file, for
@@ -184,6 +189,21 @@ export interface RecordChange {
 		readonly file: string;
 		/** What the review decides; null for a `review.changed` (read the review again). */
 		readonly decision: ReviewDecision | null;
+	};
+	/** The evidence an `evidence.added` or `evidence.changed` is about (ADR 0026); absent otherwise. */
+	readonly evidence?: {
+		/** Null only for an `evidence.changed` whose file has no valid `uid` (or had none when last read). */
+		readonly uid: string | null;
+		/** `<issue ID>-ev<n>`, from the file name when the frontmatter has no valid one. */
+		readonly id: string;
+		/** Relative to the project root. */
+		readonly file: string;
+		/** What it showed; null for an `evidence.changed` (read the evidence again). */
+		readonly outcome: EvidenceOutcome | null;
+		/** Who produced it, as derived; null for an `evidence.changed`. */
+		readonly provenance: EvidenceProvenance | null;
+		/** The criteria it covers, `AC-<n>`; empty for an `evidence.changed`. */
+		readonly criteria: readonly string[];
 	};
 	/** The execution an `execution.*` change is about; absent otherwise. */
 	readonly execution?: {

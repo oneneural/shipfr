@@ -115,7 +115,7 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
   The lock file works like `config.lock`: O_EXCL, the owner's pid, host and token, a dead holder on this host broken, a live one waited for about 2 seconds, then `store.locked` (retryable, exit 6).
 - The lock keeps ShipFR processes that share a data folder from interleaving. It can't stop an editor or another program; the revision checks below cover them.
 - While the service runs, its reconcile of outside changes (ADR 0006) takes the same lock, only when it found a file that differs, while it reads those files again; a write waits for it.
-  Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder, and its `check()` only lists `issues/`, `workflows/`, `milestones/`, `comments/` and `reviews/` and takes each file's `lstat`, opening none,
+  Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder, and its `check()` only lists `issues/`, `workflows/`, `milestones/`, `comments/`, `reviews/` and `evidence/` and takes each file's `lstat`, opening none,
   as `checkDocuments()` only walks the mounts (as `doc list` does, `lstat` and `realpath`) and opens no document; so a project paused by a branch switch ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)) is watched and checked like any other.
 
 ## The runtime store, `runtime.sqlite`
@@ -192,9 +192,9 @@ It is this machine's only: it is never in a project, never committed, and nothin
 
 - **Written by** core's event sink (`createActivitySink`) through `createFileActivityStore`: the service for every change it makes or its reconciler sees (outside changes included), and the in-process CLI for its own writes.
   The first entry creates the data folder (0700) and the file (0600, opened exclusively) before SQLite opens it. Reads never create or migrate it.
-- **Format:** SQLite through `node:sqlite`, `PRAGMA application_id` `0x53485041` ("SHPA"), `PRAGMA user_version` 3 (2 added the `git_link` column, ADR 0028; 3 added the review columns, ADR 0026), WAL (`-wal` and `-shm` beside it) and `synchronous NORMAL`.
-  One table, `activity`: `seq` (`INTEGER PRIMARY KEY AUTOINCREMENT`, the order and the paging cursor), the entry's time (as text and milliseconds), project UID and key, kind, origin, actor and agent (each also folded to lower case for the filter), issue UID, ID and file, document path, mount and previous path, comment ID, execution ID and outcome, the changed fields as JSON, a move's from and to, a Git link (JSON), and a review's ID and decision.
-  The first write migrates an older log in place in one transaction, keeping its entries; a read never does, and reads its rows without what the later columns hold. An older ShipFR then finds a newer schema and shows activity as unavailable ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md#2026-12-06-plan-reviews-and-schema-3-ship-3292)).
+- **Format:** SQLite through `node:sqlite`, `PRAGMA application_id` `0x53485041` ("SHPA"), `PRAGMA user_version` 4 (2 added the `git_link` column, ADR 0028; 3 added the review columns and 4 the `evidence` column, ADR 0026), WAL (`-wal` and `-shm` beside it) and `synchronous NORMAL`.
+  One table, `activity`: `seq` (`INTEGER PRIMARY KEY AUTOINCREMENT`, the order and the paging cursor), the entry's time (as text and milliseconds), project UID and key, kind, origin, actor and agent (each also folded to lower case for the filter), issue UID, ID and file, document path, mount and previous path, comment ID, execution ID and outcome, the changed fields as JSON, a move's from and to, a Git link (JSON), a review's ID and decision, and an evidence record (JSON: its ID, outcome, provenance and criteria).
+  The first write migrates an older log in place in one transaction, keeping its entries; a read never does, and reads its rows without what the later columns hold. An older ShipFR then finds a newer schema and shows activity as unavailable ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md#2026-12-06-evidence-and-schema-4-ship-3293)).
   Indexes on project, folded actor, folded agent (each with `seq`) and time. No titles or bodies: titles are read from the index or the files when the log is read.
 - **Retention:** 90 days and 100,000 entries. Recording prunes at most once an hour per process, by the new entry's time: rows older than 90 days, then the oldest beyond 100,000.
 - **Recording never fails a write.** It runs inside the write's project lock with a 5 s busy timeout. A file ShipFR can't use (`unreadable`, `not_a_file` (a link or folder), `not_a_database`, `foreign` (another program's `application_id`), `newer_schema`, `damaged` (fails `quick_check`)) is left exactly as it was and the entry skipped; it is checked again only when the file's `lstat` changes. A busy file skips that entry. The service logs the first skip of each reason.
@@ -411,6 +411,11 @@ There is no function to change or remove a review. Core decides every value and 
 - **Read on every call,** never kept in memory, never printed, logged, sent or put in a project or an answer. A check never makes it.
 - **Never used or replaced** when `review.key` isn't a regular file of 32 bytes (a link, a folder, the wrong length): a seal is refused (`io.failure`, nothing written) and a check answers `no_key`. A looser mode is set back to 0600.
 - **Deleting it** makes every review this machine sealed unverified (`no_key`, then `bad_seal` once a new key is made with the next review). Copying it to another machine makes that machine trust these reviews.
+
+## Evidence files
+
+`listEvidenceFiles`, `readEvidenceFile`, `stampEvidenceFiles`, `createEvidenceFile` and `settleEvidenceWrite` do for `.shipfr/evidence/<issue ID>-ev<n>.md` what the comment functions do for `.shipfr/comments/` ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#evidence)).
+There is no function to change or remove a record, and no key: evidence isn't sealed. Core decides every value, its provenance and whether it is stale ([evidence](../../core/docs/evidence.md)).
 
 ## The Backlog.md import's writes
 

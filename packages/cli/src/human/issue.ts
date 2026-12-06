@@ -20,6 +20,7 @@ import {
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { issueCommentLines } from "./comment.ts";
+import { issueEvidenceLines } from "./evidence.ts";
 import { liveExecutionLine } from "./execution.ts";
 import {
 	blockedTypeText,
@@ -204,6 +205,7 @@ export function issueShow(
 		comments,
 		git_links: gitLinks,
 		reviews,
+		evidence,
 	}: IssueShow,
 	ctx: HumanContext,
 ): string {
@@ -297,6 +299,10 @@ export function issueShow(
 	// The plan's reviews (ADR 0026), each verified, unverified or stale.
 	if (reviews !== undefined && reviews.reviews.length > 0) {
 		lines.push("", ...issueReviewLines(reviews, issue.id ?? issue.uid ?? issue.file, ctx));
+	}
+	// Each acceptance criterion's evidence (ADR 0026), when the issue has any record.
+	if (evidence !== undefined && evidence.records.length > 0) {
+		lines.push("", ...issueEvidenceLines(evidence, issue.id ?? issue.uid ?? issue.file, ctx));
 	}
 	// The comments last (ADR 0021): the latest, oldest first.
 	if (comments !== undefined && comments.total > 0) {
