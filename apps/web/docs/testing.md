@@ -50,11 +50,11 @@ How each browser suite works and what it checks in detail: [apps/shipfr/docs/tes
 
 The app keeps to WCAG 2.2 AA in light and dark (DESIGN.md, [Accessibility](../../../DESIGN.md#accessibility)). It is checked three ways:
 
-- **axe in the browser tests.** `web-accessibility` runs axe-core's WCAG 2.0, 2.1 and 2.2 A and AA rules, color contrast included, on each main screen and its dialogs and menus, in both themes. Any serious or critical violation fails the run with the rule and the elements. A new screen, dialog or menu gets a scan there.
+- **axe in the browser tests.** `web-accessibility` runs axe-core's WCAG 2.0, 2.1 and 2.2 A and AA rules, color contrast included, on each main screen and its dialogs and menus, in both themes. It scans the states that come and go too: the Blocked view's rows, a board move refused with its reason, a field conflict and the status bar's list of conflicts, the bar reconnecting, a document changed on disk with its comparison and refused save, and a paused project (with a refused edit) and an archived one. Any serious or critical violation fails the run with the rule and the elements. A new screen, dialog, menu or notice gets a scan there.
 - **The keyboard and the screen reader's view.** The same suite walks the core actions by keyboard alone and checks the focus ring at each step, reduced motion, and the roles, names, focus return and live announcements.
 - **By hand,** in each UI change: Tab through what changed in both themes, check the ring and that Esc gives focus back, and check a new colour pair with a contrast tool.
 
-axe can't see a state the scans don't reach (a warning only some data shows), so a colour token's contrast is also checked when it is chosen.
+axe can't see a state the scans don't reach (a warning only some data shows), so a colour token's contrast is also checked when it is chosen. It skips disabled controls, so a control that is enabled only in some state (Save, once there is unsaved text) is checked in that state.
 
 ## By hand
 
