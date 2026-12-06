@@ -105,6 +105,22 @@ async function holdEdits(
 	};
 }
 
+/** Holds every `showIssue` the page sends until `release`, as `holdEdits` does for its writes. */
+async function holdReads(page: Page): Promise<{ release: () => Promise<void> }> {
+	const waiting: Route[] = [];
+	let open = true;
+	await page.route("**/v1/showIssue", async (route) => {
+		if (open) waiting.push(route);
+		else await route.continue();
+	});
+	return {
+		release: async () => {
+			open = false;
+			for (const route of waiting.splice(0)) await route.continue();
+		},
+	};
+}
+
 /** Opens a field's picker on the issue page and clicks one of its options (portalled to the body). */
 async function pick(page: Page, field: string, option: string): Promise<void> {
 	await page.click(`[data-issue-page] [data-edit="${field}"]`);
@@ -132,13 +148,18 @@ describe.skipIf(browser === null)("the status bar (SHIP-289.7)", () => {
 		expect(edits.held()).toBe(1);
 		expect(show("ATL-43").priority).toBeNull();
 
+		// An issue read brings the index's rows up to date (SHIP-300.3), so the page's own read of the issue after the
+		// save's event waits here until the status bar has shown the index a file behind; otherwise it could catch up
+		// first on a busy machine (SHIP-325).
+		const reads = await holdReads(page);
 		await edits.release();
 		await shows(page, `${saveState} === "saved"`);
 		expect(await js<string>(page, saveText)).toBe("Saved");
-		expect(show("ATL-43").priority).toBe("high");
-		// The index catches up on its own: the save is done whatever it is doing.
 		await shows(page, `${bar("[data-index-state]")}?.textContent === "Index 1 file behind"`);
-		expect(await js<string>(page, saveState)).toBe("saved");
+		// Still saved, or rested as All saved once its 2 s passed (a busy machine can take that long to get here).
+		expect(["saved", "idle"]).toContain(await js<string>(page, saveState));
+		await reads.release();
+		expect(show("ATL-43").priority).toBe("high");
 		// The check rests as All saved.
 		await shows(page, `${saveState} === "idle"`, 4_000);
 		expect(await js<string>(page, saveText)).toBe("All saved");
