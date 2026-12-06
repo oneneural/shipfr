@@ -87,7 +87,7 @@ The body of every answer is an `Outcome`; clients read it and not the status.
   It passes only for [ADR 0020](../../../docs/adr/0020-browser-writes.md)'s methods:
   the reads the web app uses (`listProjects`, `showProject`, `listIssues`, `showIssue`, `listComments`, `listMilestones`, `showMilestone`, `listDocs`, `showDoc`, `showImage`, `search`, `indexStatus`, `showWorkflow`, `listAgents`, `showExecution` and `listActivity`, and `readyIssues` and `listExecutions` for Home) and the writes `createIssue`,
   `editIssue`, `rankIssue`, `resetClaims`, `createProject` (a new folder in the home only: `addProject` and `setHome` still need the token), `updateDoc` (a document in a writable mount: `createDoc` and the mount writes still need the token), and `archiveProject` and `unarchiveProject` (`unregisterProject` still needs the token); plus `GET /v1/image`, `GET /v1/events` and `GET /v1/service`.
-  Every other method (`addComment` among them: the browser reads comments, never writes one; `nextIssue` and the execution writes too: it reads ready work and executions, never takes or works one), `rebuildIndex` and stop need the token (401, `reason: "token"`).
+  Every other method (`addComment` and `addGitLink` among them: the browser reads comments, never writes one; `nextIssue` and the execution writes too: it reads ready work and executions, never takes or works one), `rebuildIndex` and stop need the token (401, `reason: "token"`).
   `Sec-Fetch-Site`, if sent, must be `same-origin`, and every POST must carry `Origin` (the service's own) and `Content-Type: application/json`, so no form another page could send without a preflight is read (403, `reason: "origin"`).
   The browser acts as the local user, so a `createIssue`, `editIssue`, `rankIssue`, `resetClaims`, `createProject`, `archiveProject` or `unarchiveProject` it sends is made as the user the service runs as:
   the service sets its `actor` to that name, replacing any the page sent (ADR 0020), and drops any `holder` (and an edit's `override`), since a page holds no claim and has no override (ADR 0020).
@@ -153,7 +153,8 @@ It sends no CORS headers, and the answer is `cache-control: no-store`.
   `.shipfr/executions/` is not watched, so a change made there outside ShipFR sends nothing.
   A comment added ([ADR 0021](../../../docs/adr/0021-comments-are-one-markdown-file-each.md)) is `comment.added`, with `issue` (its `uid`, `id` and `file`), `comment` (`uid`, `id`, `file`), the comment file's `revision` and the author's `actor`, `agent` and `session`;
   a comment file changed outside ShipFR is `comment.changed` ([below](#changes-made-outside-shipfr)).
-  An execution or comment write never stands for a change of its issue's file, so the issue is never then reported as edited outside ShipFR.
+  A Git link recorded ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md)) is `git_link.added`, with `issue`, `git_link` (`uid`, `id`, `file`, `kind`, `target`), the link file's `revision` and the author's `actor`, `agent` and `session`.
+  An execution, comment or Git link write never stands for a change of its issue's file, so the issue is never then reported as edited outside ShipFR.
   A claim change never stands for a file change, so a claimed issue is never then reported as edited outside ShipFR.
   A lease that runs out sends nothing; clients judge it by `expires_at`.
   Writes made in-process while no service ran send nothing; the next start takes the files as they are. The activity log keeps them all the same: the CLI records its own writes ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md)).

@@ -13,6 +13,7 @@ export type ActivityGroup =
 	| "moved"
 	| "claims"
 	| "comments"
+	| "git"
 	| "documents"
 	| "executions"
 	| "projects";
@@ -31,6 +32,7 @@ export const ACTIVITY_GROUPS: readonly {
 		kinds: ["issue.claimed", "issue.released", "issue.revoked", "project.claims_reset"],
 	},
 	{ group: "comments", label: "Comments", kinds: ["comment.added", "comment.changed"] },
+	{ group: "git", label: "Git links", kinds: ["git_link.added"] },
 	{ group: "documents", label: "Documents", kinds: ["document.saved"] },
 	{ group: "executions", label: "Executions", kinds: ["execution.started", "execution.ended"] },
 	{
@@ -122,6 +124,8 @@ export function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] | 
 			return { verb: "commented on", after: null };
 		case "comment.changed":
 			return { verb: "changed a comment on", after: null };
+		case "git_link.added":
+			return { verb: `linked ${entry.git_link?.target ?? "Git"} to`, after: null };
 		case "document.saved":
 			return { verb: "saved", after: null };
 		case "execution.started":

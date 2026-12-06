@@ -44,6 +44,7 @@ import {
 	shown,
 	statusLabel,
 } from "./format.ts";
+import { issueGitLinkLines } from "./git-link.ts";
 import { milestoneText } from "./milestone.ts";
 
 // Human output of reading and creating issues: the list, the ready work and one issue.
@@ -200,6 +201,7 @@ export function issueShow(
 		children_progress: progress,
 		milestone = null,
 		comments,
+		git_links: gitLinks,
 	}: IssueShow,
 	ctx: HumanContext,
 ): string {
@@ -279,6 +281,10 @@ export function issueShow(
 	}
 	const body = issue.body?.trim() ?? "";
 	if (body !== "") lines.push("", indent(body));
+	// The Git links after the body (ADR 0028): the current one of each target.
+	if (gitLinks !== undefined && gitLinks.records > 0) {
+		lines.push("", ...issueGitLinkLines(gitLinks, issue.id ?? issue.uid ?? issue.file, ctx));
+	}
 	// The comments last (ADR 0021): the latest, oldest first.
 	if (comments !== undefined && comments.total > 0) {
 		lines.push("", ...issueCommentLines(comments, issue.id ?? issue.uid ?? issue.file, ctx));

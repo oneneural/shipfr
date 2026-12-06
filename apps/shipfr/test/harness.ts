@@ -113,6 +113,14 @@ export function machine() {
 			return runIn(env, args, cwd);
 		},
 
+		/**
+		 * `run` on the real clock, for a test that compares what it writes with a service's, which runs on the real
+		 * clock: a receipt from the fixed clock is older than a service keeps one.
+		 */
+		runNow(args: readonly string[], cwd = home): Promise<Run> {
+			return runIn({}, args, cwd, undefined, undefined, () => new Date());
+		},
+
 		registry(): unknown {
 			return existsSync(join(data, "config.json"))
 				? JSON.parse(readFileSync(join(data, "config.json"), "utf8"))
@@ -126,6 +134,7 @@ export function machine() {
 		cwd: string,
 		fileOps?: FileOps,
 		stdin?: string | Uint8Array,
+		now: () => Date = () => NOW,
 	): Promise<Run> {
 		let stdout = "";
 		let stderr = "";
@@ -143,7 +152,7 @@ export function machine() {
 			},
 			stdout: { write: (text: string) => (stdout += text), isTTY: false },
 			stderr: { write: (text: string) => (stderr += text), isTTY: false },
-			clock: { now: () => NOW },
+			clock: { now },
 			...(fileOps === undefined ? {} : { fileOps }),
 			ids: {
 				uuid: () => {

@@ -45,7 +45,8 @@ describe("shipfr issue create --idempotency-key", () => {
 	it("gives the same receipt in-process and through the service, whichever ran first", async () => {
 		const { m, atlas } = await registered();
 		const args = ["issue", "create", "--title", "Book the bus", "--idempotency-key", KEY, "--json"];
-		const inProcess = success<IssueCreate>(await m.run(args, atlas));
+		// The real clock: the service keeps a receipt 7 days from its own clock, not from the harness's fixed one.
+		const inProcess = success<IssueCreate>(await m.runNow(args, atlas));
 		await startService(m);
 		const throughService = success<IssueCreate>(await m.run(args, atlas));
 		expect(throughService.data).toStrictEqual(inProcess.data);

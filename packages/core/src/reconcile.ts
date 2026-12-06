@@ -34,11 +34,12 @@ const CLAIM_KINDS: ReadonlySet<ChangeKind> = new Set<ChangeKind>([
 ]);
 
 /**
- * The changes that write a file other than their issue's (a comment's, an execution's): their `revision` is that
+ * The changes that write a file other than their issue's (a comment's, a Git link's, an execution's): their `revision` is that
  * file's, so it says nothing about the issue file.
  */
 const OTHER_FILE_KINDS: ReadonlySet<ChangeKind> = new Set<ChangeKind>([
 	"comment.added",
+	"git_link.added",
 	"execution.started",
 	"execution.updated",
 	"execution.ended",

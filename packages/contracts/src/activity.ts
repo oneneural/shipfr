@@ -20,6 +20,7 @@ export type ActivityKind =
 	| "issue.revoked"
 	| "comment.added"
 	| "comment.changed"
+	| "git_link.added"
 	| "document.saved"
 	| "execution.started"
 	| "execution.ended"
@@ -40,6 +41,7 @@ export const ACTIVITY_KINDS: readonly ActivityKind[] = [
 	"issue.revoked",
 	"comment.added",
 	"comment.changed",
+	"git_link.added",
 	"document.saved",
 	"execution.started",
 	"execution.ended",
@@ -90,6 +92,8 @@ export interface ActivityEntry {
 	} | null;
 	/** The comment a `comment.*` entry is about. */
 	readonly comment: { readonly id: string } | null;
+	/** The Git link a `git_link.added` entry is about: its ID, kind and what it names, as shown (ADR 0028). */
+	readonly git_link: { readonly id: string; readonly kind: string; readonly target: string } | null;
 	/** The execution an `execution.*` entry is about; `outcome` for `execution.ended`. */
 	readonly execution: { readonly id: string; readonly outcome: string | null } | null;
 	/** The fields an edit changed, in `EDITABLE_FIELDS` order (a project edit's area); null when not known. */

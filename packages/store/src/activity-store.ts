@@ -54,6 +54,8 @@ const MIGRATIONS: readonly string[] = [
 	CREATE INDEX activity_actor ON activity (actor_folded, seq);
 	CREATE INDEX activity_agent ON activity (agent_folded, seq);
 	CREATE INDEX activity_at ON activity (at_ms);`,
+	// 2: the Git link a `git_link.added` entry is about (ADR 0028), as JSON: its ID, kind and target.
+	"ALTER TABLE activity ADD COLUMN git_link TEXT;",
 ];
 
 export const ACTIVITY_SCHEMA_VERSION = MIGRATIONS.length;
@@ -113,6 +115,7 @@ interface Row {
 	readonly document_mount: string | null;
 	readonly document_previous: string | null;
 	readonly comment_id: string | null;
+	readonly git_link: string | null;
 	readonly execution_id: string | null;
 	readonly execution_outcome: string | null;
 	readonly fields: string | null;
@@ -176,8 +179,8 @@ export function createFileActivityStore(
 				db.prepare(
 					`INSERT INTO activity (at, at_ms, project_uid, project_key, kind, origin, actor, actor_folded, agent,
 						agent_folded, issue_uid, issue_id, issue_file, document_path, document_mount, document_previous,
-						comment_id, execution_id, execution_outcome, fields, move_from, move_to)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+						comment_id, execution_id, execution_outcome, fields, move_from, move_to, git_link)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				).run(
 					record.at,
 					Number.isFinite(atMs) ? atMs : 0,
@@ -201,6 +204,7 @@ export function createFileActivityStore(
 					record.fields === null ? null : JSON.stringify(record.fields),
 					record.move?.from ?? null,
 					record.move?.to ?? null,
+					record.git_link === null ? null : JSON.stringify(record.git_link),
 				);
 				if (Number.isFinite(atMs)) {
 					try {
@@ -299,6 +303,21 @@ function readPage(db: DatabaseSync, query: ActivityQuery): ActivityRead {
 const KINDS: ReadonlySet<string> = new Set(ACTIVITY_KINDS);
 const ORIGINS: ReadonlySet<string> = new Set<ChangeOrigin>(["shipfr", "external"]);
 
+/** A `git_link` column's JSON as an entry's link; null when absent or not what ShipFR writes. */
+function gitLinkOf(text: string | null): ActivityRecord["git_link"] {
+	if (text === null) return null;
+	try {
+		const value: unknown = JSON.parse(text);
+		if (value === null || typeof value !== "object") return null;
+		const { id, kind, target } = value as Record<string, unknown>;
+		return typeof id === "string" && typeof kind === "string" && typeof target === "string"
+			? { id, kind, target }
+			: null;
+	} catch {
+		return null;
+	}
+}
+
 function recordOf(row: Row): (ActivityRecord & { readonly seq: number }) | null {
 	if (!KINDS.has(row.kind) || !ORIGINS.has(row.origin)) return null;
 	const kind = row.kind as ActivityKind;
@@ -323,6 +342,7 @@ function recordOf(row: Row): (ActivityRecord & { readonly seq: number }) | null 
 						previous_path: row.document_previous,
 					},
 		comment: row.comment_id === null ? null : { id: row.comment_id },
+		git_link: gitLinkOf(row.git_link),
 		execution:
 			row.execution_id === null ? null : { id: row.execution_id, outcome: row.execution_outcome },
 		fields: fieldsOf(row.fields),

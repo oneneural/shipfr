@@ -13,6 +13,7 @@ import { type LiveClaims, liveClaims, shownClaim } from "./claims.ts";
 import { issueCommentsOf } from "./comments.ts";
 import { blockerOf, blocksOf } from "./dependencies.ts";
 import { liveExecutionOf } from "./execution-reads.ts";
+import { issueGitLinksOf } from "./git-links.ts";
 import {
 	compareIssueIds,
 	compareNumbers,
@@ -298,6 +299,21 @@ async function showFound(
 					message: comments.error.message,
 				},
 			];
+	// Only the issue's Git link files (ADR 0028): unreadable is a warning, and so is each record with errors.
+	const gitLinks = await issueGitLinksOf(content, project, match.detail);
+	const gitLinkWarnings = gitLinks.ok
+		? gitLinks.value.invalid.map((link) => ({
+				code: "git_links.invalid" as const,
+				severity: "warning" as const,
+				message: `${link.file} has errors, so it is not one of the issue's Git links: ${link.diagnostics[0]?.message ?? "it can't be read"}`,
+			}))
+		: [
+				{
+					code: "git_links.unreadable" as const,
+					severity: "warning" as const,
+					message: gitLinks.error.message,
+				},
+			];
 	return success(
 		{
 			project: refOf(project),
@@ -312,9 +328,10 @@ async function showFound(
 			claim: shown.claim,
 			execution,
 			comments: comments.ok ? comments.value : { total: 0, latest: [] },
+			git_links: gitLinks.ok ? gitLinks.value : { current: [], records: 0, invalid: [] },
 			states: statesOf(workflow),
 		},
-		[...shown.warnings, ...commentWarnings],
+		[...shown.warnings, ...commentWarnings, ...gitLinkWarnings],
 	);
 }
 

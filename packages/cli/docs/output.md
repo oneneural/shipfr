@@ -340,6 +340,23 @@ A comment is its own file, `.shipfr/comments/<issue ID>-c<n>.md`, so it needs no
   The text prints them last, under `Comments  <n>`, with `<n> earlier comments: shipfr issue comments <ref>` when some are left out.
   A comments folder that can't be listed gives none and the warning `comments.unreadable`.
 
+### Git links
+
+`issue link <ref>` records a Git branch, commit or pull request on an issue, as told, and `issue links <ref>` lists them ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md)).
+A link is its own file, `.shipfr/git-links/<issue ID>-g<n>.md`, so it needs no claim and no `--expected-revision`, never changes the issue file, and two writers at once both keep theirs.
+Nothing asks Git or the network: it works offline and in a project without Git.
+
+- **One target:** `--branch <name>`, `--commit <sha>` (7 to 64 hex digits) or `--pr <url>` (`https`, no user or password); none or two is a usage error (exit 2).
+  `--repo <key>` names one of the project's repositories (`project show`), `--remote <url>` a remote in any form Git takes (stored normalized), `--path` a changed path (repeat it, at most 500), `--note` or `--body-file` a note (not both).
+  A bad branch name, commit, URL, path, repository or remote is `invalid_input` with `details.field`, and nothing is written; the message never repeats a password the URL carried.
+  The author is `--actor`, else `SHIPFR_ACTOR`, else your user name, with `via: cli`. `--idempotency-key` makes a repeat return the first link.
+- **`issue link`** (`issue.link`, `GitLinkAdd`): `project`, `issue` (`uid`, `id`) and `link` (`GitLinkView`: `id`, `uid`, `file`, `kind`, `repository`, `remote`, `branch`, `head`, `base`, `commit`, `subject`, `url`, `number`, `state`, `merge_commit`, `paths`, `paths_truncated`, `removed`, `source`, `actor`, `agent`, `via`, `session`, `created_at`, `note`, `revision`, `diagnostics`).
+  Text: `Linked PR #812 https://github.com/acme/atlas/pull/812 to ATL-42  ATL-42-g1`, then the repository, who, when, the file with its revision, and the project.
+- **`issue links`** (`issue.links`, `GitLinkList`): `project`, `issue`, `current` (the newest record of each target that isn't a removal) and `records` (every record, oldest first).
+  Text: the issue, the count and `(a branch is not proof of merge)`, then each link (ID, target, repository, a pull request's state as told or `state not told`, who recorded it, its paths and note); `--history` prints every record with its time; `ATL-42 has no Git links.` when there are none.
+- **`issue show`** carries `git_links`: `current`, `records` and `invalid` (records with errors, each also a `git_links.invalid` warning). The text prints the current links after the body, under `Git links  <n>  (a branch is not proof of merge)`.
+  A folder that can't be listed gives none and the warning `git_links.unreadable`.
+
 ## Milestones
 
 Milestones group a project's issues (ADR 0017): files in `.shipfr/milestones/`, which an issue names with `milestone_uid` ([rules](../../core/docs/milestones.md)).
@@ -1259,6 +1276,10 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB.
 
 ## Changes by version
+
+**New after v0.11.0-pre.8:** Git links ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md), [above](#git-links)): `issue link` and `issue links` (`issue.link`, `issue.links`; `addGitLink` and `listGitLinks` on `ShipfrApi`, `POST /v1/addGitLink` and `POST /v1/listGitLinks`; MCP's `issue_link` and `issue_links`),
+`AddGitLinkInput`, `GitLinkAdd`, `GitLinkAuthor`, `GitLinkView`, `GitLinkList`, `IssueGitLinks`, `GitLinkKind`, `GitLinkSource`, `PullRequestState` and their constants; `git_links` on `IssueShow`; the warnings `git_links.unreadable` and `git_links.invalid`;
+the event `git_link.added` with `git_link` on the change, and the activity kind `git_link.added` with `git_link` on the entry (`activity.sqlite` schema 2).
 
 **New after v0.11.0-pre.7, the archive:** `export archive` (`export.archive`; `exportArchive` on `ArchiveExporter`, in the CLI's process only, [ADR 0025](../../../docs/adr/0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md)), `ExportArchiveInput`, `ArchiveExport`, the manifest `ExportManifest` and its constants,
 and the errors `export.exists`, `export.changed` (retryable) and `export.too_large`.

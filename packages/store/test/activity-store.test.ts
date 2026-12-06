@@ -46,6 +46,7 @@ function entry(n: number, overrides: Partial<ActivityRecord> = {}): ActivityReco
 		issue: { uid: `u${n}`, id: `ATL-${n}`, file: `ATL-${n}-x.md` },
 		document: null,
 		comment: null,
+		git_link: null,
 		execution: null,
 		fields: ["title"],
 		move: null,
@@ -96,6 +97,35 @@ describe("recording and reading", () => {
 				{ ...entry(1), seq: 1 },
 			],
 		});
+	});
+
+	it("keeps a Git link entry's link (ADR 0028), and moves a schema 1 log to schema 2 keeping its entries", async () => {
+		const data = tempFolder();
+		const first = open(data);
+		expect(first.record(entry(1))).toStrictEqual({ kind: "recorded" });
+		first.close();
+		// The log as v0.11 left it: no git_link column, user_version 1.
+		const db = new DatabaseSync(join(data, ACTIVITY_FILE));
+		db.exec("ALTER TABLE activity DROP COLUMN git_link; PRAGMA user_version = 1;");
+		db.close();
+		const store = open(data);
+		const linked = entry(2, {
+			kind: "git_link.added",
+			fields: null,
+			git_link: { id: "ATL-1-g1", kind: "pull_request", target: "PR #812" },
+		});
+		expect(store.record(linked)).toStrictEqual({ kind: "recorded" });
+		expect(await store.read(all)).toStrictEqual({
+			kind: "read",
+			more: false,
+			records: [
+				{ ...linked, seq: 2 },
+				{ ...entry(1), seq: 1 },
+			],
+		});
+		const check = new DatabaseSync(join(data, ACTIVITY_FILE));
+		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(2);
+		check.close();
 	});
 
 	it("pages before a sequence number and filters by project, actor or agent (any case) and kind", async () => {

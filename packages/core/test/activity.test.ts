@@ -118,6 +118,7 @@ describe("activityOf", () => {
 			document: null,
 			comment: null,
 			execution: null,
+			git_link: null,
 			fields: ["title", "labels"],
 			move: null,
 			kind: "issue.edited",

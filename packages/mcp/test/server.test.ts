@@ -77,6 +77,8 @@ function fakeApi(
 		createIssue: answer("createIssue"),
 		addComment: answer("addComment"),
 		listComments: answer("listComments"),
+		addGitLink: answer("addGitLink"),
+		listGitLinks: answer("listGitLinks"),
 		listMilestones: answer("listMilestones"),
 		showMilestone: answer("showMilestone"),
 		createMilestone: answer("createMilestone"),
@@ -162,7 +164,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the forty-two tools with titles, annotations and object input schemas", async () => {
+	it("lists the forty-four tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -180,6 +182,8 @@ describe("tools/list", () => {
 			"issue_create",
 			"issue_comment",
 			"issue_comments",
+			"issue_link",
+			"issue_links",
 			"issue_edit",
 			"issue_move",
 			"issue_rank",
@@ -963,6 +967,30 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				idempotency_key: "k-c",
 			},
 		],
+		[
+			"issue_link",
+			{
+				ref: "ATL-1",
+				kind: "pull_request",
+				url: "https://github.com/acme/atlas/pull/812",
+				branch: "atl-1",
+				paths: ["src/a.ts"],
+				idempotency_key: "k-g",
+			},
+			"addGitLink",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-1",
+				kind: "pull_request",
+				url: "https://github.com/acme/atlas/pull/812",
+				branch: "atl-1",
+				paths: ["src/a.ts"],
+				idempotency_key: "k-g",
+				// The session's attribution without its token (ADR 0028): never an argument.
+				author: { actor: "ship-cl", via: "mcp test" },
+			},
+		],
+		["issue_links", { ref: "ATL-1" }, "listGitLinks", { scope: { cwd: CWD }, ref: "ATL-1" }],
 	])("%s %j", async (name, args, method, input) => {
 		const calls: Calls = [];
 		const lists = {
@@ -2012,7 +2040,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(42);
+		expect(data.tools.count).toBe(44);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});
@@ -2128,6 +2156,19 @@ describe("issue_comments (SHIP-300.4, ADR 0021)", () => {
 		expect(other.envelope).toMatchObject({
 			error: { code: "invalid_input", details: { field: "cursor" } },
 		});
+	});
+
+	it("refuses issue_link without a kind or target, or with an author argument", async () => {
+		const client = await connect(fakeApi());
+		for (const args of [
+			{ ref: "ATL-1", branch: "x" },
+			{ ref: "ATL-1", kind: "tag", branch: "x" },
+			{ ref: "ATL-1", kind: "branch", branch: "x", author: { actor: "someone" } },
+		]) {
+			const { envelope, isError } = await call(client, "issue_link", args);
+			expect(isError).toBe(true);
+			expect(envelope).toMatchObject({ command: "issue.link", error: { code: "invalid_input" } });
+		}
 	});
 
 	it("refuses issue_comment without a body or with an author argument", async () => {

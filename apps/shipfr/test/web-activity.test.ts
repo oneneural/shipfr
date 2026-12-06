@@ -73,6 +73,7 @@ async function openWorkspace(): Promise<Opened> {
 			issue: { ...ATL_42, file: ".shipfr/issues/ATL-42-add-email-sign-in.md" },
 			document: null,
 			comment: { id: `c${n}` },
+			git_link: null,
 			execution: null,
 			fields: null,
 			move: null,

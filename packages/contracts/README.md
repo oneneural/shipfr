@@ -35,6 +35,9 @@ The types and constants every ShipFR package shares, so the CLI, the MCP server 
 - **Comments** (`comment.ts`, [ADR 0021](../../docs/adr/0021-comments-are-one-markdown-file-each.md)):
   `CommentAuthor`, `CommentView`, `IssueComments` (`comments` on `IssueShow`), `AddCommentInput`, `CommentAdd`, `ListCommentsInput`, `CommentList` (`CommentPage` for MCP), `COMMENTS_FOLDER`, `COMMENT_BODY_MAX`, `COMMENTS_SHOWN`, `COMMENTS_LIMIT_DEFAULT` and `COMMENTS_LIMIT_MAX`;
   the context pack's `ContextComment` and `CONTEXT_COMMENT_LIMIT`; the warning `comments.unreadable` and the event kind `comment.added`.
+- **Git links** (`git-link.ts`, [ADR 0028](../../docs/adr/0028-git-links-are-one-markdown-file-each.md)):
+  `GitLinkView`, `IssueGitLinks` (`git_links` on `IssueShow`), `AddGitLinkInput`, `GitLinkAdd`, `ListGitLinksInput`, `GitLinkList`, `GitLinkKind`, `GitLinkSource`, `PullRequestState`, `GIT_LINKS_FOLDER`, `GIT_LINK_NOTE_MAX` and `GIT_LINK_PATHS_MAX`;
+  the warnings `git_links.unreadable` and `git_links.invalid`, the event kind `git_link.added` and the activity kind of the same name.
 - **Executions** (`execution.ts`, ADR 0014): `ExecutionSummary`, `ExecutionView`, `ExecutionEntry`, `ExecutionChange`, `ExecutionState`, `ExecutionOutcome`, the inputs and answers of `startExecution`, `listExecutions`, `showExecution`, `resumeExecution` (`ExecutionResume`),
   `postProgress` and `postHandoff` (`PostProgressInput`, `PostHandoffInput`, `ExecutionPost`), `submitIssue` (`SubmitIssueInput`, `IssueSubmit`), `EXECUTIONS_FOLDER`,
   the page bounds (`EXECUTION_LIST_DEFAULT` and `_MAX`, `EXECUTION_ENTRIES_DEFAULT` and `_MAX`) and the bounds of an entry an agent posts (`EXECUTION_FACT_MAX`, `EXECUTION_ITEM_MAX`, `EXECUTION_ITEMS_MAX`, `EXECUTION_ENTRY_MAX_BYTES`).

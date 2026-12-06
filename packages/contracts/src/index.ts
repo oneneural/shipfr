@@ -228,6 +228,23 @@ export {
 	type ExportSkipped,
 	type ExportSkipReason,
 } from "./export-archive.ts";
+export {
+	type AddGitLinkInput,
+	GIT_LINK_KINDS,
+	GIT_LINK_NOTE_MAX,
+	GIT_LINK_PATHS_MAX,
+	GIT_LINKS_FOLDER,
+	type GitLinkAdd,
+	type GitLinkAuthor,
+	type GitLinkKind,
+	type GitLinkList,
+	type GitLinkSource,
+	type GitLinkView,
+	type IssueGitLinks,
+	type ListGitLinksInput,
+	PULL_REQUEST_STATES,
+	type PullRequestState,
+} from "./git-link.ts";
 export type {
 	CreateProjectInput,
 	CreateProjectResult,

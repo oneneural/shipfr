@@ -355,6 +355,30 @@ export function createFileContentStore({
 			return { kind: "read", files: stamped.filter((file) => file !== null) };
 		},
 
+		listGitLinkFiles(root): Promise<IssueFolderRead> {
+			return listMarkdown(gitLinksPath(root));
+		},
+
+		readGitLinkFile(root, name): Promise<SourceRead> {
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
+				return Promise.resolve({ kind: "unreadable", message: "it is not a Git link file name" });
+			}
+			return readRegular(join(gitLinksPath(root), name));
+		},
+
+		createGitLinkFile(
+			root,
+			name,
+			file: NewIssueFile,
+			journal?: WriteJournal,
+		): Promise<IssueCreateWrite> {
+			return createIn(gitLinksPath(root), name, "a Git link", file, journal);
+		},
+
+		settleGitLinkWrite(root, write, direction): Promise<void> {
+			return settleIn(gitLinksPath(root), write, direction);
+		},
+
 		createCommentFile(
 			root,
 			name,
@@ -1175,6 +1199,10 @@ function executionsPath(root: string): string {
 
 function commentsPath(root: string): string {
 	return join(root, ".shipfr", "comments");
+}
+
+function gitLinksPath(root: string): string {
+	return join(root, ".shipfr", "git-links");
 }
 
 function milestonesPath(root: string): string {

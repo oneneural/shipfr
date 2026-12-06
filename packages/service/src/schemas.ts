@@ -3,6 +3,7 @@ import {
 	type ActivityKind,
 	type AddAgentInput,
 	type AddCommentInput,
+	type AddGitLinkInput,
 	type AddProjectInput,
 	type ArchiveProjectInput,
 	type BindRepositoryInput,
@@ -24,6 +25,7 @@ import {
 	type ListCommentsInput,
 	type ListDocsInput,
 	type ListExecutionsInput,
+	type ListGitLinksInput,
 	type ListIssuesInput,
 	type ListMilestonesInput,
 	type MountDocsInput,
@@ -310,6 +312,35 @@ const listComments = exact<ListCommentsInput>()(
 		limit: z.number().exactOptional(),
 		offset: z.number().exactOptional(),
 	}),
+);
+
+// A Git link's author is a label too (ADR 0028); every value is checked again in core.
+const addGitLink = exact<AddGitLinkInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		kind: z.enum(["branch", "commit", "pull_request"]),
+		branch: text.exactOptional(),
+		commit: text.exactOptional(),
+		url: text.exactOptional(),
+		repository: text.exactOptional(),
+		remote: text.exactOptional(),
+		paths: list.exactOptional(),
+		note: text.exactOptional(),
+		author: z
+			.strictObject({
+				actor: text,
+				via: text,
+				agent: text.exactOptional(),
+				session: text.exactOptional(),
+			})
+			.readonly(),
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
+const listGitLinks = exact<ListGitLinksInput>()(
+	z.strictObject({ scope: scope.readonly(), ref: text }),
 );
 
 const listMilestones = exact<ListMilestonesInput>()(z.strictObject({ scope: scope.readonly() }));
@@ -678,6 +709,8 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	createIssue,
 	addComment,
 	listComments,
+	addGitLink,
+	listGitLinks,
 	listMilestones,
 	showMilestone,
 	createMilestone,
