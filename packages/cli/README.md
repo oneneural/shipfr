@@ -210,11 +210,14 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   making its missing folders, the mount's own included, and never over an existing file (`conflict.document_exists`, exit 4).
   With `--series`, `<path>` is a folder: ShipFR takes the next number in the project (`decision-2`), names the file `<id>-<slug>.md` and writes `id`, `title`, `date` and `status` (a decision starts `proposed`).
   An unsafe path, a path outside every mount or in an `editable: false` one is `invalid_input` with its reason (exit 2).
-- `shipfr doc update <path|id> [--body-file PATH|-] [--title T] [--status S] [--date D] [--superseded-by ID]
+- `shipfr doc update <path|id> [--body-file PATH|-] [--title T] [--type T] [--status S] [--owner NAME] [--date D] [--superseded-by ID|PATH]
   [--clear KEY]... [--expected-revision R] [--actor NAME] [--idempotency-key K]` (also `doc edit`):
-  replaces a document's body, keeping its frontmatter, and sets or clears its record keys by splicing those lines.
+  replaces a document's body, keeping its frontmatter, and sets or clears its record and lifecycle keys by splicing those lines ([ADR 0027](../../docs/adr/0027-connected-documents.md#2026-12-06-lifecycle-as-built-ship-3304)).
+  A document without frontmatter gets a new block, every other byte kept, only for lifecycle keys (`--type`, `--status`, `--owner`, `--superseded-by`).
   Without `--expected-revision` it reads the document first and uses that revision.
   A document changed since that read is `conflict.stale_revision` (exit 4), nothing written.
+- `shipfr doc review <path|id> [--expected-revision R] [--actor NAME] [--idempotency-key K]`: records a review, `reviewed_at` (today) and the body's revision, in one write;
+  `doc show` and `doc list` then say "changed since review" after the body changes. `doc update --clear review` removes it.
 - `shipfr doc append <path|id> --heading TEXT [--heading-line N] --body-file PATH|- [--expected-revision R] [--actor NAME] [--idempotency-key K]`:
   appends text at the end of a heading's section, after its last non-blank line, keeping every other byte ([ADR 0027](../../docs/adr/0027-connected-documents.md#append-under-a-heading)).
   Several headings with that text is `invalid_input` listing them with their lines (exit 2): repeat with `--heading-line`; none is `not_found.heading` listing the document's headings (exit 3).

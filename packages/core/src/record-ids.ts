@@ -13,6 +13,13 @@ const SERIES = /^[a-z][a-z0-9]*$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 const LINE_BREAK = /[\r\n\u2028\u2029]/;
+/** A document `type` (ADR 0027): a lowercase slug such as `spec` or `runbook`. */
+const TYPE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const MAX_TYPE = 40;
+/** `reviewed_revision`: `sha256:` and the hex digest of the body reviewed. */
+const BODY_REVISION = /^sha256:[0-9a-f]{64}$/;
+/** A document path as `superseded_by` gives it: from the project root, `/`-separated, ending `.md` or `.markdown`. */
+const DOCUMENT_PATH = /\.(?:md|markdown)$/i;
 
 /** The record ID a string names, or null when it is not of the form `<series>-<n>`. */
 export function parseRecordId(value: string): RecordId | null {
@@ -38,21 +45,73 @@ export function isRecordDate(value: string): boolean {
 /** Whether `status` is one a record of `series` may have: one of four for a decision, any single line otherwise. */
 export function isRecordStatus(series: string, status: string): boolean {
 	if (series === "decision") return (DECISION_STATUSES as readonly string[]).includes(status);
-	return status.trim() !== "" && !LINE_BREAK.test(status);
+	return isSingleLine(status);
 }
 
-/** What a document's frontmatter says about it as a record (ADR 0017), with a warning for each key of the wrong form. */
+/** Whether `value` is a single line with something on it: an `owner`, or a `status` outside the decision series. */
+function isSingleLine(value: string): boolean {
+	return value.trim() !== "" && !LINE_BREAK.test(value);
+}
+
+/** Whether `value` is a document `type` (ADR 0027): a lowercase slug of at most 40 characters. */
+export function isDocumentType(value: string): boolean {
+	return value.length <= MAX_TYPE && TYPE.test(value);
+}
+
+/**
+ * Whether `value` is a document path a `superseded_by` may name (ADR 0027): relative to the project root, `/`-separated,
+ * no empty, `.` or `..` segment, ending `.md` or `.markdown`. Whether a document is there is checked apart.
+ */
+function isDocumentPathForm(value: string): boolean {
+	if (
+		!isSingleLine(value) ||
+		value.startsWith("/") ||
+		value.includes("\\") ||
+		!DOCUMENT_PATH.test(value)
+	) {
+		return false;
+	}
+	return value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+}
+
+/** Whether `value` is what a `superseded_by` takes: a record ID or a document path. */
+export function isSupersededBy(value: string): boolean {
+	return parseRecordId(value) !== null || isDocumentPathForm(value);
+}
+
+/**
+ * What a document's frontmatter says about it as a record (ADR 0017) and about its lifecycle (ADR 0027), with a warning
+ * for each key of the wrong form.
+ */
 export interface RecordKeys {
 	readonly id: RecordId | null;
 	readonly status: string | null;
 	readonly date: string | null;
+	/** A record ID or a document path. */
 	readonly supersededBy: string | null;
+	readonly type: string | null;
+	readonly owner: string | null;
+	readonly reviewedAt: string | null;
+	/** `sha256:` and the hex digest of the body that was reviewed. */
+	readonly reviewedRevision: string | null;
 	readonly diagnostics: readonly Diagnostic[];
 }
 
+const NO_KEYS = {
+	id: null,
+	status: null,
+	date: null,
+	supersededBy: null,
+	type: null,
+	owner: null,
+	reviewedAt: null,
+	reviewedRevision: null,
+} as const;
+
 /**
- * Reads `id`, `date`, `status` and `superseded_by`. A value of the wrong form is `document.bad_value` and is ignored;
- * the document stays valid (ADR 0010). A `status` is a record's only when the document has a valid `id`.
+ * Reads `id`, `date`, `status`, `superseded_by`, `type`, `owner`, `reviewed_at` and `reviewed_revision`. A value of the
+ * wrong form is `document.bad_value` and is ignored; the document stays valid (ADR 0010). Any document may have a
+ * `status` (ADR 0027): one of four for a decision record, any single line otherwise.
  */
 export function readRecordKeys(frontmatter: Readonly<Record<string, unknown>> | null): RecordKeys {
 	const diagnostics: Diagnostic[] = [];
@@ -64,9 +123,14 @@ export function readRecordKeys(frontmatter: Readonly<Record<string, unknown>> | 
 			key,
 		});
 	};
-	if (frontmatter === null) {
-		return { id: null, status: null, date: null, supersededBy: null, diagnostics };
-	}
+	if (frontmatter === null) return { ...NO_KEYS, diagnostics };
+	const line = (key: string, test: (value: string) => boolean, why: string): string | null => {
+		const raw = frontmatter[key];
+		if (raw === undefined || raw === null) return null;
+		if (typeof raw === "string" && test(raw)) return raw;
+		bad(key, why);
+		return null;
+	};
 	let id: RecordId | null = null;
 	const rawId = frontmatter.id;
 	if (rawId !== undefined && rawId !== null) {
@@ -81,22 +145,32 @@ export function readRecordKeys(frontmatter: Readonly<Record<string, unknown>> | 
 		if (typeof rawDate === "string" && isRecordDate(rawDate)) date = rawDate;
 		else bad("date", "is neither a date (2026-12-03) nor a timestamp");
 	}
-	let status: string | null = null;
-	const rawStatus = frontmatter.status;
-	if (id !== null && rawStatus !== undefined && rawStatus !== null) {
-		if (typeof rawStatus === "string" && isRecordStatus(id.series, rawStatus)) status = rawStatus;
-		else if (id.series === "decision") {
-			bad("status", `is not a decision status (${DECISION_STATUSES.join(", ")})`);
-		} else bad("status", "is not a single line");
-	}
-	let supersededBy: string | null = null;
-	const rawSuperseded = frontmatter.superseded_by;
-	if (rawSuperseded !== undefined && rawSuperseded !== null) {
-		if (typeof rawSuperseded === "string" && parseRecordId(rawSuperseded) !== null) {
-			supersededBy = rawSuperseded;
-		} else bad("superseded_by", "is not a record ID");
-	}
-	return { id, status, date, supersededBy, diagnostics };
+	const series = id?.series ?? "";
+	const status = line(
+		"status",
+		(value) => isRecordStatus(series, value),
+		series === "decision"
+			? `is not a decision status (${DECISION_STATUSES.join(", ")})`
+			: "is not a single line",
+	);
+	const supersededBy = line(
+		"superseded_by",
+		isSupersededBy,
+		"is neither a record ID nor a document path from the project root",
+	);
+	const type = line("type", isDocumentType, "is not a lowercase slug such as spec or runbook");
+	const owner = line("owner", isSingleLine, "is not a single line");
+	const reviewedAt = line(
+		"reviewed_at",
+		isRecordDate,
+		"is neither a date (2026-12-03) nor a timestamp",
+	);
+	const reviewedRevision = line(
+		"reviewed_revision",
+		(value) => BODY_REVISION.test(value),
+		"is not `sha256:` and 64 hex digits",
+	);
+	return { id, status, date, supersededBy, type, owner, reviewedAt, reviewedRevision, diagnostics };
 }
 
 /**

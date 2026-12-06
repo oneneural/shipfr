@@ -3413,6 +3413,11 @@ describe("shipfr doc", () => {
 				modified_at: "2026-12-01T00:00:00.000Z",
 				id: null,
 				status: null,
+				type: null,
+				owner: null,
+				reviewed_at: null,
+				review_state: null,
+				superseded_by: null,
 			},
 			{
 				path: "docs/guide.md",
@@ -3424,6 +3429,11 @@ describe("shipfr doc", () => {
 				modified_at: "2026-12-01T00:00:00.000Z",
 				id: null,
 				status: null,
+				type: null,
+				owner: null,
+				reviewed_at: null,
+				review_state: null,
+				superseded_by: null,
 			},
 		],
 		total: 2,
@@ -3597,6 +3607,11 @@ describe("shipfr doc", () => {
 			modified_at: "2026-12-06T10:00:00.000Z",
 			id: null,
 			status: null,
+			type: null,
+			owner: null,
+			reviewed_at: null,
+			review_state: null,
+			superseded_by: null,
 			frontmatter: null,
 			frontmatter_source: null,
 			body: "# Guide\n",
@@ -3758,6 +3773,141 @@ describe("shipfr doc", () => {
 		expect(bad.code).toBe(2);
 		const noHeading = await run(["doc", "append", "docs/guide.md", "--body-file", "-"], api);
 		expect(noHeading.code).toBe(2);
+	});
+
+	it("sets and clears a lifecycle, records a review, and shows it in doc list and doc show (ADR 0027)", async () => {
+		const calls: [string, unknown][] = [];
+		const document = {
+			path: "docs/spec.md",
+			mount: "docs",
+			title: "Search spec",
+			title_from: "frontmatter",
+			revision: `sha256:${"b".repeat(64)}`,
+			size: 10,
+			modified_at: "2026-12-03T10:00:00.000Z",
+			id: null,
+			status: "draft",
+			type: "spec",
+			owner: "ada",
+			reviewed_at: "2026-12-05",
+			review_state: "changed",
+			superseded_by: "docs/spec-v2.md",
+			frontmatter: { type: "spec", status: "draft", owner: "ada" },
+			frontmatter_source: null,
+			body: "Text.\n",
+			diagnostics: [],
+		};
+		const project = { uid: "u", key: "ATL", name: "Atlas", path: "/home/dana/dev/atlas" };
+		const written = { project, change: "updated", document, previous_revision: document.revision };
+		const shown = { project, document, linked_documents: [], linked_issues: [] };
+		const api: ShipfrApi = {
+			...fakeApi({ ok: true, value: written, warnings: [] }),
+			showDoc: async (input) => {
+				calls.push(["showDoc", input]);
+				return { ok: true, value: shown, warnings: [] } as never;
+			},
+			updateDoc: async (input) => {
+				calls.push(["updateDoc", input]);
+				return { ok: true, value: written, warnings: [] } as never;
+			},
+		};
+		const set = await run(
+			[
+				"doc",
+				"update",
+				"docs/spec.md",
+				"--type",
+				"spec",
+				"--owner",
+				"ada",
+				"--superseded-by",
+				"docs/spec-v2.md",
+				"--clear",
+				"review",
+				"--expected-revision",
+				"sha256:abc",
+			],
+			api,
+		);
+		expect(set.code).toBe(0);
+		expect(set.stdout).toMatch(/Type\s+spec/);
+		expect(set.stdout).toMatch(/Owner\s+ada/);
+		const cleared = await run(
+			[
+				"doc",
+				"update",
+				"docs/spec.md",
+				"--clear",
+				"type",
+				"--clear",
+				"owner",
+				"--expected-revision",
+				"sha256:abc",
+			],
+			api,
+		);
+		expect(cleared.code).toBe(0);
+		const reviewed = await run(["doc", "review", "docs/spec.md", "--idempotency-key", "k-r"], api);
+		expect(reviewed.code).toBe(0);
+		const json = await run(
+			["doc", "review", "docs/spec.md", "--expected-revision", "sha256:abc", "--json"],
+			api,
+		);
+		expect(JSON.parse(json.stdout).command).toBe("doc.review");
+		const scope = { cwd: "/home/dana/dev/atlas" };
+		expect(calls).toStrictEqual([
+			[
+				"updateDoc",
+				{
+					scope,
+					path: "docs/spec.md",
+					expected_revision: "sha256:abc",
+					type: "spec",
+					owner: "ada",
+					superseded_by: "docs/spec-v2.md",
+					review: false,
+				},
+			],
+			[
+				"updateDoc",
+				{ scope, path: "docs/spec.md", expected_revision: "sha256:abc", type: null, owner: null },
+			],
+			["showDoc", { scope, path: "docs/spec.md" }],
+			[
+				"updateDoc",
+				{
+					scope,
+					path: "docs/spec.md",
+					expected_revision: document.revision,
+					review: true,
+					idempotency_key: "k-r",
+				},
+			],
+			["updateDoc", { scope, path: "docs/spec.md", expected_revision: "sha256:abc", review: true }],
+		]);
+		const show = await run(["doc", "show", "docs/spec.md"], api);
+		expect(show.stdout).toMatch(/Type\s+spec\n/);
+		expect(show.stdout).toMatch(/Status\s+draft\n/);
+		expect(show.stdout).toMatch(/Owner\s+ada\n/);
+		expect(show.stdout).toMatch(/Reviewed\s+2026-12-05, changed since review\n/);
+		expect(show.stdout).toMatch(/Superseded by\s+docs\/spec-v2\.md\n/);
+		const listed = await run(
+			["doc", "list"],
+			fakeApi({
+				ok: true,
+				value: {
+					...LIST,
+					documents: [LIST.documents[0], { ...LIST.documents[1], ...document, mount: "docs" }],
+				},
+				warnings: [],
+			}),
+		);
+		expect(listed.stdout).toMatch(/PATH\s+TYPE\s+STATUS\s+OWNER\s+REVIEWED\s+TITLE/);
+		expect(listed.stdout).toMatch(
+			/docs\/spec\.md\s+spec\s+draft\s+ada\s+2026-12-05, changed since review\s+Search spec/,
+		);
+		const bad = await run(["doc", "update", "docs/a.md", "--owner", "x", "--clear", "owner"], api);
+		expect(bad.code).toBe(2);
 	});
 
 	it("lists mounts, documents by path and skipped files", async () => {

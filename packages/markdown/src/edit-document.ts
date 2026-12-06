@@ -1,5 +1,6 @@
 import { decodeUtf8 } from "./decode.ts";
 import { type EditSourceResult, editSource, type FieldValue } from "./edit-source.ts";
+import { type FileEntry, formatNewFile } from "./format-new-file.ts";
 import { readIssueSource } from "./issue-source.ts";
 import { revisionOf } from "./revision.ts";
 
@@ -15,6 +16,11 @@ export interface EditDocumentInput {
 	readonly source?: string;
 	/** The revision the caller read. */
 	readonly expectedRevision: string;
+	/**
+	 * A document with no frontmatter at all gets a new block holding the keys `fields` sets (ADR 0027): a person asked for
+	 * them. Without it, setting a key there is refused. A frontmatter that can't be read is refused either way.
+	 */
+	readonly insertFrontmatter?: boolean;
 }
 
 export type EditDocumentResult = EditSourceResult;
@@ -26,7 +32,8 @@ const encoder = new TextEncoder();
  * frontmatter is edited as an issue file is (`editSource`): the keys are spliced, and a new body replaces the text
  * after the closing `---`, so the frontmatter stays byte for byte. A document without readable frontmatter has its
  * whole text as its body (as `parseDocument` reads it): a new body replaces that text, keeping a byte order mark and
- * written with the file's newline, while setting a key is refused, since ShipFR never adds or fixes frontmatter.
+ * written with the file's newline, while setting a key is refused, since ShipFR never adds or fixes frontmatter on its
+ * own; with `insertFrontmatter`, a document with no frontmatter at all gets a new block of the keys set (`withNewBlock`).
  */
 export function editDocument(bytes: Uint8Array, input: EditDocumentInput): EditDocumentResult {
 	const { fields, body, expectedRevision } = input;
@@ -49,14 +56,21 @@ export function editDocument(bytes: Uint8Array, input: EditDocumentInput): EditD
 	if (currentRevision !== expectedRevision) {
 		return fail({ code: "conflict.stale_revision", expectedRevision, currentRevision });
 	}
-	// No frontmatter, or one that can't be read: a key has nowhere to go that ShipFR may write.
-	if (fields.length > 0) return fail({ code: "refused", diagnostics: read.diagnostics });
+	const absent = read.diagnostics.every((d) => d.code === "refused.no_frontmatter");
+	// No frontmatter, or one that can't be read: a key has nowhere to go that ShipFR may write, unless the person asked
+	// for a key on a document that has none (ADR 0027).
+	if (fields.length > 0 && !(input.insertFrontmatter === true && absent)) {
+		return fail({ code: "refused", diagnostics: read.diagnostics });
+	}
 	const decoded = decodeUtf8(bytes);
 	if (!decoded.ok) return fail({ code: "malformed", diagnostics: [decoded.diagnostic] });
 	const bom = decoded.text.slice(0, decoded.bomLength);
 	const text = decoded.text.slice(decoded.bomLength);
 	const newline = text.match(/\r?\n/)?.[0] ?? "\n";
-	const next = (body ?? text).replace(/\r?\n/g, newline);
+	// Only a new body is written in the file's newline: without one, the text stays byte for byte, mixed endings and all.
+	const next = body === undefined ? text : body.replace(/\r?\n/g, newline);
+	const set = fields.filter((field) => field.value !== null);
+	if (set.length > 0) return withNewBlock(bom, next, newline, set, currentRevision);
 	if (next === text) {
 		return {
 			ok: true,
@@ -77,6 +91,53 @@ export function editDocument(bytes: Uint8Array, input: EditDocumentInput): EditD
 		change: "edited",
 		edited: [],
 		body: next,
+	};
+}
+
+/**
+ * A document with no frontmatter given a new block (ADR 0027): `---`, the keys set, as `formatNewFile` writes them,
+ * and `---`, in the file's newline, after any byte order mark, then the body: the text, every byte of it as it was, or
+ * the new body as written. Checked by reading it back: the block must hold exactly those keys and values.
+ */
+function withNewBlock(
+	bom: string,
+	body: string,
+	newline: string,
+	set: readonly FieldValue[],
+	previousRevision: string,
+): EditDocumentResult {
+	const entries: FileEntry[] = [];
+	for (const { key, value, quote } of set) {
+		if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
+			return fail({
+				code: "invalid_input",
+				message: `\`${key}\` can't start a new frontmatter block.`,
+			});
+		}
+		entries.push({ key, value, ...(quote === true ? { quote } : {}) });
+	}
+	let block: string;
+	try {
+		block = new TextDecoder().decode(formatNewFile(entries)).replace(/\n/g, newline);
+	} catch (error) {
+		return fail({ code: "invalid_input", message: (error as Error).message });
+	}
+	const written = encoder.encode(`${bom}${block}${body}`);
+	const read = readIssueSource(written);
+	const keys = read.ok ? Object.keys(read.source.data) : [];
+	const same =
+		read.ok &&
+		keys.length === entries.length &&
+		entries.every((entry) => read.source.data[entry.key] === entry.value);
+	if (!same) return fail({ code: "refused", diagnostics: read.ok ? [] : read.diagnostics });
+	return {
+		ok: true,
+		bytes: written,
+		revision: revisionOf(written),
+		previousRevision,
+		change: "edited",
+		edited: set.map((field) => ({ key: field.key, how: "inserted" as const })),
+		body,
 	};
 }
 

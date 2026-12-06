@@ -11,7 +11,12 @@ const CLEARABLE: Readonly<Record<string, keyof UpdateDocInput>> = {
 	date: "date",
 	"superseded-by": "superseded_by",
 	superseded_by: "superseded_by",
+	type: "type",
+	owner: "owner",
+	review: "review",
 };
+
+const CLEARABLE_NAMES = "title, status, date, superseded-by, type, owner or review";
 
 // `doc`. Documentation (SHIP-13.2, ADR 0010): mounts in the descriptor; documents stay where they are. ShipFR creates
 // and updates documents inside writable mounts, and numbers records such as decisions (ADR 0017).
@@ -116,16 +121,21 @@ export function registerDoc(cli: Runner, program: Command): void {
 		.command("update <path>")
 		.alias("edit")
 		.description(
-			"replace a document's body (its frontmatter is kept) or set its record keys, by path or record ID",
+			"replace a document's body (its frontmatter is kept) or set its record and lifecycle keys, by path or record ID",
 		)
 		.option("--body-file <path>", "the new body, from a file, or - for standard input")
 		.option("--title <title>", "set the frontmatter title")
-		.option("--status <status>", "set the frontmatter status, such as accepted")
+		.option("--type <type>", "set the document's type, such as spec, guide or runbook")
+		.option("--status <status>", "set the frontmatter status, such as draft or accepted")
+		.option("--owner <name>", "set who looks after the document")
 		.option("--date <date>", "set the frontmatter date (2026-12-03 or a timestamp)")
-		.option("--superseded-by <id>", "set superseded_by to a record ID")
+		.option(
+			"--superseded-by <id-or-path>",
+			"set superseded_by to a record ID or a document path from the project root",
+		)
 		.option(
 			"--clear <key>",
-			"clear a frontmatter key: title, status, date or superseded-by; repeat for more",
+			`clear a frontmatter key: ${CLEARABLE_NAMES}; repeat for more`,
 			collect,
 			[] as string[],
 		)
@@ -149,20 +159,24 @@ export function registerDoc(cli: Runner, program: Command): void {
 				status?: string | null;
 				date?: string | null;
 				superseded_by?: string | null;
+				type?: string | null;
+				owner?: string | null;
+				review?: false;
 			} = {};
 			if (options.title !== undefined) fields.title = options.title;
+			if (options.type !== undefined) fields.type = options.type;
+			if (options.owner !== undefined) fields.owner = options.owner;
 			if (options.status !== undefined) fields.status = options.status;
 			if (options.date !== undefined) fields.date = options.date;
 			if (options.supersededBy !== undefined) fields.superseded_by = options.supersededBy;
 			for (const key of options.clear) {
 				const field = CLEARABLE[key];
 				if (field === undefined) {
-					return cli.usage(
-						`--clear takes title, status, date or superseded-by, not ${JSON.stringify(key)}.`,
-					);
+					return cli.usage(`--clear takes ${CLEARABLE_NAMES}, not ${JSON.stringify(key)}.`);
 				}
 				if (field in fields) return cli.usage(`--clear ${key} can't go with a value for it.`);
-				(fields as Record<string, null>)[field] = null;
+				// A review is cleared with false: both its keys go (ADR 0027).
+				(fields as Record<string, null | false>)[field] = field === "review" ? false : null;
 			}
 			let body: string | undefined;
 			if (options.bodyFile !== undefined) {
@@ -172,7 +186,7 @@ export function registerDoc(cli: Runner, program: Command): void {
 			}
 			if (Object.keys(fields).length === 0 && body === undefined) {
 				return cli.usage(
-					"doc update needs a change: --body-file, --title, --status, --date, --superseded-by or --clear.",
+					"doc update needs a change: --body-file, --title, --type, --status, --owner, --date, --superseded-by or --clear.",
 				);
 			}
 			const scope = scopeOf(cli.io.cwd, options.project);
@@ -253,6 +267,46 @@ export function registerDoc(cli: Runner, program: Command): void {
 			});
 			cli.report("doc.append", keyedHint(outcome, options), (value, here) =>
 				human.docAppend(value, here),
+			);
+		});
+
+	doc
+		.command("review <path>")
+		.description(
+			"record that you reviewed a document as it is: today's date and its body's revision, in one write",
+		)
+		.option(
+			"--expected-revision <revision>",
+			"write only if the document still has this revision (default: the one ShipFR reads first)",
+		)
+		.option(
+			"--idempotency-key <key>",
+			"run it again safely with the same key: it is applied at most once",
+		)
+		.option(
+			"--actor <name>",
+			"who the activity log names as saving it (default: SHIPFR_ACTOR, else your user name)",
+		)
+		.action(async (path: string, _options: unknown, command: Command) => {
+			cli.ran = "doc.review";
+			const options = command.optsWithGlobals<ReviewOptions>();
+			const scope = scopeOf(cli.io.cwd, options.project);
+			let expected = options.expectedRevision;
+			if (expected === undefined) {
+				const shown = await cli.io.api.showDoc({ scope, path });
+				if (!shown.ok) return cli.report("doc.review", shown, () => "");
+				expected = shown.value.document.revision;
+			}
+			const outcome = await cli.io.api.updateDoc({
+				scope,
+				path,
+				expected_revision: expected,
+				review: true,
+				...keyOf(options),
+				...byActor(cli, options),
+			});
+			cli.report("doc.review", keyedHint(outcome, options), (value, here) =>
+				human.docWrite(value, here),
 			);
 		});
 
@@ -343,6 +397,8 @@ interface UpdateOptions {
 	readonly status?: string;
 	readonly date?: string;
 	readonly supersededBy?: string;
+	readonly type?: string;
+	readonly owner?: string;
 	readonly clear: string[];
 	readonly expectedRevision?: string;
 	readonly idempotencyKey?: string;
@@ -354,6 +410,13 @@ interface AppendOptions {
 	readonly heading: string;
 	readonly headingLine?: string;
 	readonly bodyFile: string;
+	readonly expectedRevision?: string;
+	readonly idempotencyKey?: string;
+	readonly actor?: string;
+}
+
+interface ReviewOptions {
+	readonly project?: string;
 	readonly expectedRevision?: string;
 	readonly idempotencyKey?: string;
 	readonly actor?: string;

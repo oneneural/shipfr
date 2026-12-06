@@ -109,6 +109,11 @@ describe("listDocs", () => {
 			modified_at: MEMORY_MTIME,
 			id: null,
 			status: null,
+			type: null,
+			owner: null,
+			reviewed_at: null,
+			review_state: null,
+			superseded_by: null,
 		});
 		expect(list.skipped).toStrictEqual([]);
 		expect(content.descriptorWrites).toStrictEqual([]);
@@ -209,6 +214,11 @@ describe("showDoc", () => {
 			modified_at: MEMORY_MTIME,
 			id: null,
 			status: null,
+			type: null,
+			owner: null,
+			reviewed_at: null,
+			review_state: null,
+			superseded_by: null,
 			frontmatter: { title: "The guide" },
 			frontmatter_source: "---\ntitle: The guide\n---\n",
 			body: "Body.\n",

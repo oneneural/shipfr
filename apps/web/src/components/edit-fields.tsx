@@ -254,7 +254,8 @@ function PickerPopover({
 	onQuery,
 	onOpenChange,
 }: {
-	field: "assignee" | "labels";
+	/** What it edits, as `data-edit` and `data-picker` name it. */
+	field: string;
 	trigger: ReactNode;
 	/** The trigger's accessible name: the field and the value it shows, so the visible text is part of it. */
 	name: string;
@@ -530,6 +531,116 @@ export function LabelsPicker({
 								<Plus className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
 								New label “{typed}”
 							</span>
+						</Choice>
+					)}
+				</>
+			)}
+		</PickerPopover>
+	);
+}
+
+/**
+ * A one-line value to type or pick (a document's type, status, owner or successor, ADR 0027): the value set now, the
+ * choices that match what is typed, with a hint beside each, and "None" to clear it. Enter takes the matching choice or
+ * what was typed, unless only the choices are allowed (`fixed`, a decision's four statuses).
+ */
+export function TextPicker({
+	field,
+	label,
+	value,
+	choices,
+	fixed = false,
+	placeholder,
+	onPick,
+}: {
+	field: string;
+	/** The property's name, for the trigger's and the field's accessible names. */
+	label: string;
+	value: string | null;
+	choices: readonly { readonly value: string; readonly hint: string | null }[];
+	fixed?: boolean;
+	placeholder: string;
+	/** The value picked (null clears it), and the one the person saw when the picker opened. */
+	onPick: (value: string | null, seen: string | null) => void;
+}): ReactElement {
+	const [query, setQuery] = useState("");
+	const opened = useSeenAtOpen(value);
+	const typed = query.replace(/\s+/g, " ").trim();
+	const shown = choices.filter(
+		(choice) =>
+			choice.value !== value && (matches(choice.value, query) || matches(choice.hint ?? "", query)),
+	);
+	const exact = choices.find((choice) => choice.value.toLowerCase() === typed.toLowerCase());
+	const pick = (next: string | null): void => {
+		setQuery("");
+		if (next !== opened.seen()) onPick(next, opened.seen());
+	};
+	return (
+		<PickerPopover
+			field={field}
+			onOpenChange={opened.onOpenChange}
+			name={`${label}: ${value ?? "None"}`}
+			label={`Change the ${label.toLowerCase()}`}
+			placeholder={placeholder}
+			query={query}
+			onQuery={setQuery}
+			onEnter={() => {
+				if (typed === "") return false;
+				if (exact !== undefined) pick(exact.value);
+				else if (fixed) return false;
+				else pick(typed);
+				return true;
+			}}
+			trigger={
+				value === null ? (
+					<span className="text-muted-foreground">None</span>
+				) : (
+					<span className="min-w-0 truncate">{value}</span>
+				)
+			}
+		>
+			{(close) => (
+				<>
+					{value === null ? null : (
+						<Choice
+							onClick={() => {
+								close();
+								pick(null);
+							}}
+							data-option=""
+						>
+							<span className="text-muted-foreground">None</span>
+						</Choice>
+					)}
+					{value !== null && matches(value, query) ? (
+						<Choice onClick={close} checked data-option={value}>
+							{value}
+						</Choice>
+					) : null}
+					{shown.map((choice) => (
+						<Choice
+							key={choice.value}
+							onClick={() => {
+								close();
+								pick(choice.value);
+							}}
+							data-option={choice.value}
+						>
+							{choice.value}
+							{choice.hint === null || choice.hint === choice.value ? null : (
+								<span className="ml-2 text-muted-foreground">{choice.hint}</span>
+							)}
+						</Choice>
+					))}
+					{fixed || typed === "" || exact !== undefined || typed === value ? null : (
+						<Choice
+							onClick={() => {
+								close();
+								pick(typed);
+							}}
+							data-option={typed}
+						>
+							Set to “{typed}”
 						</Choice>
 					)}
 				</>

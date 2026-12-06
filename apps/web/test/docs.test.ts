@@ -8,9 +8,13 @@ import {
 	foldersOf,
 	frontmatterEntries,
 	isMissingDocument,
+	LIFECYCLE_KEYS,
+	lifecycleChoices,
 	resolveDocLink,
+	reviewText,
 	sectionIds,
 	sectionOfId,
+	successorOf,
 	type TocEntry,
 	tableOfContents,
 	tocFirst,
@@ -29,6 +33,11 @@ function doc(path: string, title = path): DocumentSummary {
 		modified_at: "2026-12-03T00:00:00Z",
 		id: null,
 		status: null,
+		type: null,
+		owner: null,
+		reviewed_at: null,
+		review_state: null,
+		superseded_by: null,
 	};
 }
 
@@ -393,5 +402,57 @@ describe("isMissingDocument", () => {
 		expect(isMissingDocument(error("not_found.document"))).toBe(true);
 		expect(isMissingDocument(error("not_found.project"))).toBe(false);
 		expect(isMissingDocument(new Error("x"))).toBe(false);
+	});
+});
+
+describe("a document's lifecycle (ADR 0027)", () => {
+	const listed: DocumentSummary[] = [
+		{ ...doc("docs/spec.md", "Spec"), type: "spec", status: "in review", owner: "ada" },
+		{ ...doc("docs/runbook.md", "Runbook"), type: "playbook", owner: "grace" },
+		{ ...doc("decisions/decision-3-x.md", "X"), id: "decision-3", status: "accepted" },
+	];
+
+	it("offers the usual values and the project's own, a decision only its four statuses", () => {
+		const choices = lifecycleChoices(listed[0] as DocumentSummary, listed);
+		expect(choices.types.map((c) => c.value)).toStrictEqual([
+			"spec",
+			"adr",
+			"guide",
+			"research",
+			"runbook",
+			"note",
+			"playbook",
+		]);
+		expect(choices.statuses.map((c) => c.value)).toContain("in review");
+		expect(choices.statuses.map((c) => c.value)).not.toContain("accepted ");
+		expect(choices.statusFixed).toBe(false);
+		expect(choices.owners.map((c) => c.value)).toStrictEqual(["ada", "grace"]);
+		expect(choices.successors).toStrictEqual([
+			{ value: "docs/runbook.md", hint: "Runbook" },
+			{ value: "decision-3", hint: "X" },
+		]);
+		const decision = lifecycleChoices(listed[2] as DocumentSummary, listed);
+		expect(decision.statusFixed).toBe(true);
+		expect(decision.statuses.map((c) => c.value)).toStrictEqual([
+			"proposed",
+			"accepted",
+			"rejected",
+			"superseded",
+		]);
+	});
+
+	it("finds the successor by record ID or path, and says a review in words", () => {
+		expect(successorOf("decision-3", listed)?.title).toBe("X");
+		expect(successorOf("docs/runbook.md", listed)?.title).toBe("Runbook");
+		expect(successorOf("docs/nowhere.md", listed)).toBeNull();
+		expect(successorOf(null, listed)).toBeNull();
+		expect(reviewText({ reviewed_at: null, review_state: null })).toBe("Not reviewed");
+		expect(reviewText({ reviewed_at: "2026-12-05", review_state: "current" })).toBe(
+			"Reviewed 2026-12-05",
+		);
+		expect(reviewText({ reviewed_at: "2026-12-05", review_state: "changed" })).toBe(
+			"Reviewed 2026-12-05, changed since",
+		);
+		expect([...LIFECYCLE_KEYS]).toContain("reviewed_revision");
 	});
 });

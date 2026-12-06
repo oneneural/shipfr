@@ -404,6 +404,8 @@ export interface DocumentEdit {
 	/** The whole new text, without a byte order mark, in place of `fields` and `body` (SHIP-305.5). */
 	readonly source?: string;
 	readonly expectedRevision: string;
+	/** A document with no frontmatter at all gets a new block of the keys set (ADR 0027), rather than a refusal. */
+	readonly insertFrontmatter?: boolean;
 }
 
 /** What happened to a document the writer was asked to edit. Nothing is written unless it is `written`. */

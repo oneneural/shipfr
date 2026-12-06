@@ -22,7 +22,7 @@ Every problem is a warning, never an error, and `schema_version` stays 1:
 | `document.duplicate_id` | Two or more documents of the project have the same record ID; the message names every path (doc list, doc show) |
 
 `documentation.invalid_mount` is also given for a mount inside or around an earlier one, which is kept: a document under both is listed once, under the first.
-| `document.bad_value` | A record key of the wrong form: an `id` that isn't one line, a `date` that is neither a date nor an RFC 3339 timestamp, a decision `status` outside `proposed`, `accepted`, `rejected`, `superseded`, or a `superseded_by` that isn't a record ID (doc list, doc show) |
+| `document.bad_value` | A record or lifecycle key of the wrong form: an `id` that isn't one line, a `date` or `reviewed_at` that is neither a date nor an RFC 3339 timestamp, a decision `status` outside `proposed`, `accepted`, `rejected`, `superseded` (another document's must be one line), a `superseded_by` that is neither a record ID nor a document path, a `type` that isn't a lowercase slug, an `owner` that isn't one line, or a `reviewed_revision` that isn't `sha256:` and 64 hex digits (doc list, doc show) |
 
 Unknown keys inside a mount are kept and noted (`metadata.unknown_key`). The checks on disk run only in those three reads, so listing projects never walks a mount.
 
@@ -57,14 +57,23 @@ A mount that lists nothing has `state` `missing` or `outside_root` and a warning
 
 ## Record IDs
 
-A document whose frontmatter `id` is `<series>-<n>` (a lowercase letter, then lowercase letters and digits, a hyphen and a number from 1: `decision-1`, `doc-1`) is a record (`readRecordKeys`). Its summary carries `id` and `status`; every other document has both null.
+A document whose frontmatter `id` is `<series>-<n>` (a lowercase letter, then lowercase letters and digits, a hyphen and a number from 1: `decision-1`, `doc-1`) is a record (`readRecordKeys`). Its summary carries `id`; every other document has it null. `status` is any document's ([lifecycle](#lifecycle)).
 
 - **By ID:** `doc show` and `doc update` take a record ID where a path goes (`findDocumentOrRecord`).
   `readRecords` reads every document of every mount, so an ID is found, and a duplicate seen, across the project.
   No document with it is `not_found.document` with `reason: "no_record"`, two or more is `duplicate` with `details.paths` sorted.
   A string of a record ID's form is looked up as an ID (it can't be a document path, which ends in `.md` or `.markdown`); anything else as a path.
 - **Filtering:** `doc list --series decision --status proposed` keeps the records of that series with that status. Both are checked for form, and the page cursor is bound to them.
-- **`superseded_by`** naming an ID no document has is `link.document_unresolved` on that document.
+- **`superseded_by`** naming an ID no document has, or a path no mount lists, is `link.document_unresolved` on that document.
+
+## Lifecycle
+
+Any document may carry an optional lifecycle in its frontmatter ([ADR 0027](../../../docs/adr/0027-connected-documents.md#2026-12-06-lifecycle-as-built-ship-3304)), read by `readRecordKeys` with the record keys: `type` (a lowercase slug), `status` (any one line, a decision's one of its four), `owner` (one line), `reviewed_at` and `reviewed_revision`, and `superseded_by` (a record ID or a document path).
+The summary carries `type`, `status`, `owner`, `reviewed_at`, `superseded_by` and `review_state`; each is null when unset or of the wrong form, so a document without them reads as before.
+
+- **Review state:** `reviewed_revision` is `bodyRevision(body)`, `sha256:` of the body's UTF-8 bytes. `review_state` is `current` while it matches, `changed` after the body changed (a hint, never a diagnostic), null without one. A frontmatter edit keeps a review current.
+- **Writing:** `updateDoc` sets or clears `type`, `owner`, `status` and `superseded_by`, one splice each; `review: true` writes `reviewed_at` (today in UTC) and `reviewed_revision` of the body as it is, in the same write, and `review: false` clears both. A review with a new `body` is refused (`review`).
+- **A new block:** on a document with no frontmatter at all, setting only lifecycle keys passes `insertFrontmatter` to `editDocument`, which writes a new block of those keys at the start, after any byte order mark, in the file's newline, and keeps every other byte. `title` or `date` there, or any key on a frontmatter that can't be read, is still `edit.refused`.
 
 ## Writing documents
 
@@ -81,8 +90,8 @@ the form checked before the lock, then under the project lock the branch gate (A
   then the body after a blank line.
   A decision starts `proposed`.
 - **Update** needs the revision the caller read (`expected_revision`; the CLI reads it when not given).
-  It replaces the body and keeps the frontmatter byte for byte (`editDocument` in markdown), and sets or clears `title`, `status`, `date` and `superseded_by`, one splice each.
-  A file without frontmatter can change only its body.
+  It replaces the body and keeps the frontmatter byte for byte (`editDocument` in markdown), and sets or clears `title`, `status`, `date`, `superseded_by`, `type`, `owner` and a review, one splice each.
+  A file without frontmatter can change its body, and gets a new frontmatter block only for lifecycle keys ([lifecycle](#lifecycle)).
   Or it replaces the whole text with `source` (the browser's editor, [ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-05-the-browser-edits-a-documents-source-ship-3055)): alone, without a body or a key (`source_with_others`), without a NUL, within the size limit, and in a writable mount as any update.
   It is written as given, frontmatter included (`editDocument` with `source`): the file's BOM stays, the lines the edit left alone keep their own line endings, new lines take the file's newline, and a source that differs only in line endings is `unchanged`.
   The read gives `frontmatter_source`, the frontmatter as it is in the file, so `frontmatter_source` and `body` are the whole text the editor opens.

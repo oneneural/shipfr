@@ -85,9 +85,47 @@ export interface DocumentSummary {
 	readonly modified_at: string;
 	/** Its record ID (`decision-42`, ADR 0017) when its frontmatter has a valid `id`; null otherwise. */
 	readonly id: string | null;
-	/** Its frontmatter `status` when the document has a record ID and a valid status; null otherwise. */
+	/**
+	 * Its frontmatter `status` (ADR 0027): one of the four decision statuses for a decision record, any single line for
+	 * any other document; null without one, or with one of the wrong form.
+	 */
 	readonly status: string | null;
+	/** What kind of document it is (ADR 0027), null when unset or of the wrong form, as each lifecycle key: a slug, such as `spec`, `adr`, `guide`, `research`, `runbook` or `note`. */
+	readonly type: string | null;
+	/** Who looks after it: a person or an agent, one line. */
+	readonly owner: string | null;
+	/** When it was last reviewed: a date or an RFC 3339 timestamp. */
+	readonly reviewed_at: string | null;
+	/**
+	 * Whether its body is the one reviewed: `current` while the body's SHA-256 is its `reviewed_revision`, `changed`
+	 * after the body changed ("changed since review", a hint, never an error); null when it records no review.
+	 */
+	readonly review_state: ReviewState | null;
+	/** The document that replaces it: a record ID (`decision-40`) or a document path from the project root. */
+	readonly superseded_by: string | null;
 }
+
+/** Whether a document's body is still the one its review recorded (ADR 0027). */
+export type ReviewState = "current" | "changed";
+
+/** The document types the help and the web app suggest (ADR 0027); any slug is accepted. */
+export const SUGGESTED_DOCUMENT_TYPES = [
+	"spec",
+	"adr",
+	"guide",
+	"research",
+	"runbook",
+	"note",
+] as const;
+
+/** The statuses suggested for a document outside the decision series (ADR 0027); any single line is accepted. */
+export const SUGGESTED_DOCUMENT_STATUSES = [
+	"draft",
+	"proposed",
+	"accepted",
+	"deprecated",
+	"superseded",
+] as const;
 
 export interface DocumentDetail extends DocumentSummary {
 	/** The frontmatter as data; null when the file has none, or has one that can't be read. */
@@ -238,11 +276,21 @@ export interface UpdateDocInput {
 	readonly source?: string;
 	/** A single line; null clears the key. */
 	readonly title?: string | null;
+	/** Four values for a decision record; any single line for another document (ADR 0027). */
 	readonly status?: string | null;
 	/** A date (`2026-12-03`) or an RFC 3339 timestamp. */
 	readonly date?: string | null;
-	/** A record ID. */
+	/** A record ID, or a document path from the project root (ADR 0027). */
 	readonly superseded_by?: string | null;
+	/** A slug (ADR 0027), such as `runbook`. */
+	readonly type?: string | null;
+	/** One line: a person or an agent. */
+	readonly owner?: string | null;
+	/**
+	 * `true` records a review (ADR 0027): `reviewed_at` today (UTC) and `reviewed_revision` the body's SHA-256, in the same
+	 * write; `false` clears both.
+	 */
+	readonly review?: boolean;
 	readonly idempotency_key?: string;
 	/** Who saves it, for the activity log (ADR 0024); a browser's is the local user. Not part of the request a key compares. */
 	readonly actor?: string;

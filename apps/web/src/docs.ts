@@ -1,4 +1,11 @@
-import type { DocList, DocumentRefusal, DocumentSummary } from "@shipfr/contracts";
+import {
+	DECISION_STATUSES,
+	type DocList,
+	type DocumentRefusal,
+	type DocumentSummary,
+	SUGGESTED_DOCUMENT_STATUSES,
+	SUGGESTED_DOCUMENT_TYPES,
+} from "@shipfr/contracts";
 import { ApiError } from "./state.ts";
 
 /**
@@ -332,4 +339,84 @@ export function recordStatusTone(status: string): "done" | "progress" | "rejecte
 		default:
 			return "muted";
 	}
+}
+
+/** The frontmatter keys of a document's lifecycle (ADR 0027): the rail shows them in their own group, not twice. */
+export const LIFECYCLE_KEYS: ReadonlySet<string> = new Set([
+	"type",
+	"status",
+	"owner",
+	"superseded_by",
+	"reviewed_at",
+	"reviewed_revision",
+]);
+
+/** A value a lifecycle picker offers: what is written, and a hint beside it (a document's title). */
+interface LifecycleChoice {
+	readonly value: string;
+	readonly hint: string | null;
+}
+
+/** What the lifecycle pickers offer for a document, from the usual values and those the project's documents use. */
+export interface LifecycleChoices {
+	readonly types: readonly LifecycleChoice[];
+	readonly statuses: readonly LifecycleChoice[];
+	/** Whether a status must be one of `statuses`: a decision record takes only its four. */
+	readonly statusFixed: boolean;
+	readonly owners: readonly LifecycleChoice[];
+	/** The documents that could replace it: each other document, by record ID when it has one, else by path. */
+	readonly successors: readonly LifecycleChoice[];
+}
+
+const plain = (values: Iterable<string>): LifecycleChoice[] =>
+	[...new Set(values)].map((value) => ({ value, hint: null }));
+
+const sorted = (values: Iterable<string | null>): string[] =>
+	[...values]
+		.filter((value): value is string => value !== null)
+		.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+export function lifecycleChoices(
+	document: Pick<DocumentSummary, "path" | "id">,
+	documents: readonly DocumentSummary[],
+): LifecycleChoices {
+	const decision = /^decision-[1-9][0-9]*$/.test(document.id ?? "");
+	return {
+		types: plain([...SUGGESTED_DOCUMENT_TYPES, ...sorted(documents.map((d) => d.type))]),
+		statuses: plain(
+			decision
+				? DECISION_STATUSES
+				: [
+						...SUGGESTED_DOCUMENT_STATUSES,
+						...sorted(documents.map((d) => (d.id === null ? d.status : null))),
+					],
+		),
+		statusFixed: decision,
+		owners: plain(sorted(documents.map((d) => d.owner))),
+		successors: documents
+			.filter((d) => d.path !== document.path)
+			.map((d) => ({ value: d.id ?? d.path, hint: d.title })),
+	};
+}
+
+/** The document a `superseded_by` names, among those listed: by record ID, else by path; null when none is. */
+export function successorOf(
+	supersededBy: string | null,
+	documents: readonly DocumentSummary[],
+): DocumentSummary | null {
+	if (supersededBy === null) return null;
+	return (
+		documents.find((d) => d.id === supersededBy) ??
+		documents.find((d) => d.path === supersededBy) ??
+		null
+	);
+}
+
+/** A review as the rail says it: not reviewed, the date, or the date and that the body changed since. */
+export function reviewText(
+	document: Pick<DocumentSummary, "reviewed_at" | "review_state">,
+): string {
+	if (document.review_state === null) return "Not reviewed";
+	const when = document.reviewed_at === null ? "Reviewed" : `Reviewed ${document.reviewed_at}`;
+	return document.review_state === "changed" ? `${when}, changed since` : when;
 }
