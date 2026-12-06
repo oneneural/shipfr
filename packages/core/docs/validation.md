@@ -5,6 +5,8 @@ Reads report every problem and never refuse or change a file; writes refuse inva
 
 The shared checks (`schema_version`, required keys, value rules, unknown keys) are in `src/frontmatter-rules.ts`; the key tables in `src/validate-descriptor.ts` and `src/validate-issue.ts`; the value checks in `src/values.ts`; the cross-file rules in `src/issue-set.ts`.
 
+An issue file's own checks are made once per revision: when the content reader gives back the same frozen parse (the store does while the file's bytes are the same), `viewIssue` gives back the view it made for that parse, file name and workflow, with the modification time of this read. Views are frozen and kept only as long as their parse. The checks across files run on every read.
+
 ## Every file
 
 - **`schema_version`** is required: the integer 1. Missing or null is `validation.missing_key`, not an integer `validation.wrong_type`, below 1 `validation.bad_value`.

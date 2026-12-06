@@ -1,4 +1,4 @@
-import { constants, lstatSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import {
 	access,
 	lstat,
@@ -12,6 +12,7 @@ import {
 	stat,
 } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import type { ParsedSource } from "@shipfr/contracts";
 import {
 	type ContentStore,
 	type DescriptorField,
@@ -55,6 +56,7 @@ import { createFile, replaceFile, syncFolder, tempPath } from "./atomic.ts";
 import { createDocumentReader, type OpenForRead, stampOf } from "./documents.ts";
 import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
+import { createParseCache } from "./parse-cache.ts";
 
 /** A file larger than this is not read: it is not a hand-written project file. */
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -66,13 +68,18 @@ export interface ContentStoreOptions {
 	readonly fileOps?: FileOps;
 	/** How a document is opened for reading; tests pass a recording one. */
 	readonly openDocument?: OpenForRead;
+	/** The most bytes of issue files whose parses are kept for reuse (16 MiB by default); tests pass a small one. */
+	readonly parseCacheBytes?: number;
 }
 
 /** Project files on disk. Reading never writes, creates or touches anything (SHIP-45). */
 export function createFileContentStore({
 	fileOps = nodeFileOps,
 	openDocument,
+	parseCacheBytes,
 }: ContentStoreOptions = {}): ContentStore {
+	// Each read of an issue file reads its bytes; their parse is reused while they are the same (SHIP-148.1).
+	const issueParses = createParseCache(parseCacheBytes);
 	/** Creates a new file in one of `.shipfr/`'s folders without ever replacing one (an issue or an execution). */
 	/**
 	 * Replaces a whole file (the descriptor, an import config file) with the bytes given in one atomic write, only if it
@@ -318,7 +325,8 @@ export function createFileContentStore({
 			if (basename(name) !== name || name.startsWith(".")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not an issue file name" });
 			}
-			return readRegular(join(issuesPath(root), name));
+			const path = join(issuesPath(root), name);
+			return readRegular(path, (bytes) => issueParses.parse(path, bytes));
 		},
 
 		listCommentFiles(root): Promise<IssueFolderRead> {
@@ -905,11 +913,26 @@ export function createFileContentStore({
 const NO_FOLLOW = constants.O_NOFOLLOW ?? 0;
 const NON_BLOCK = constants.O_NONBLOCK ?? 0;
 
-/** Reads and parses one regular file of at most `MAX_FILE_BYTES`, never writing or creating anything. */
-async function readSource(path: string, flags: number): Promise<SourceRead> {
-	let handle: Awaited<ReturnType<typeof open>>;
+/** Turns a file's bytes into its parse: `parseSource`, or a cache's reuse of it. */
+type Parse = (bytes: Uint8Array) => ParsedSource;
+
+/**
+ * Reads and parses one regular file of at most `MAX_FILE_BYTES`, never writing or creating anything, and never waiting
+ * on a pipe. The calls are synchronous, as a document's are: a project's issue files are read on every list, and five
+ * promise calls a file cost about three times the time of the reads themselves (ADR 0006).
+ */
+async function readSource(
+	path: string,
+	flags: number,
+	parse: Parse = parseSource,
+): Promise<SourceRead> {
+	return readSourceNow(path, flags, parse);
+}
+
+function readSourceNow(path: string, flags: number, parse: Parse): SourceRead {
+	let fd: number;
 	try {
-		handle = await open(path, flags);
+		fd = openSync(path, flags | NON_BLOCK);
 	} catch (error) {
 		const code = errorCode(error);
 		if (NOT_THERE.has(code ?? "")) return { kind: "missing" };
@@ -922,20 +945,20 @@ async function readSource(path: string, flags: number): Promise<SourceRead> {
 		return { kind: "unreadable", message: reason(error) };
 	}
 	try {
-		const info = await handle.stat();
+		const info = fstatSync(fd);
 		if (!info.isFile()) return { kind: "unreadable", message: "it is not a regular file" };
 		if (info.size > MAX_FILE_BYTES) {
 			return { kind: "unreadable", message: `it is larger than ${MAX_FILE_BYTES} bytes` };
 		}
 		return {
 			kind: "read",
-			source: parseSource(new Uint8Array(await handle.readFile())),
+			source: parse(new Uint8Array(readFileSync(fd))),
 			modifiedAt: info.mtime.toISOString(),
 		};
 	} catch (error) {
 		return { kind: "unreadable", message: reason(error) };
 	} finally {
-		await handle.close();
+		closeSync(fd);
 	}
 }
 
@@ -958,9 +981,9 @@ async function listMarkdown(folder: string): Promise<IssueFolderRead> {
 }
 
 /** Reads a regular file that is not a symbolic link, never following one or blocking on a pipe. */
-async function readRegular(path: string): Promise<SourceRead> {
+async function readRegular(path: string, parse: Parse = parseSource): Promise<SourceRead> {
 	try {
-		const info = await lstat(path);
+		const info = lstatSync(path);
 		if (info.isSymbolicLink()) {
 			return {
 				kind: "unreadable",
@@ -972,8 +995,8 @@ async function readRegular(path: string): Promise<SourceRead> {
 		if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
 		return { kind: "unreadable", message: reason(error) };
 	}
-	// No following a link that appeared since the check, and no blocking on a pipe.
-	return readSource(path, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
+	// No following a link that appeared since the check.
+	return readSourceNow(path, constants.O_RDONLY | NO_FOLLOW, parse);
 }
 
 /** A file's modification time now, ISO 8601 in UTC; null when it can't be stat'ed (it changed again meanwhile). */
