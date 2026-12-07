@@ -16,7 +16,7 @@ import {
 } from "@shipfr/contracts";
 import { documentRevision, parseDocument, revisionOf } from "@shipfr/markdown";
 import { type BacklinkPorts, linkedDocuments, linkedIssues, wikiMatcher } from "./backlinks.ts";
-import { bodyOffset, folderOf } from "./doc-links.ts";
+import { bodyDocumentLinks, bodyOffset, bodyWikiTargets, folderOf } from "./doc-links.ts";
 import { checkPathForm, isMarkdownName, isWithin, joinPath, relativeTo } from "./doc-paths.ts";
 import { type Exclusions, exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
 import { refOf } from "./issues.ts";
@@ -195,7 +195,8 @@ export async function showDoc(
 	const readable = checkProjectReadable(project);
 	if (!readable.ok) return readable;
 	// One walk for the whole call: the mounts walked, and the record IDs read, at most once (ADR 0027).
-	const walk = documentWalk(ports.content, project);
+	// It notes each read document's links too, so the backlinks never open one the record IDs read.
+	const walk = documentWalk(ports.content, project, { withLinks: true });
 	const found = await findDocumentOrRecord(ports.content, project, asked, walk);
 	if (found.kind === "refused") return refusedDocument(project, asked, found);
 	walk.note(found.document);
@@ -275,7 +276,8 @@ export interface Records {
  * asked for. One call shares one walk, so `doc show` and the link report walk the mounts, and read the record IDs, at
  * most once however many of their parts ask. A document the call reads through the walk is noted (its record keys, or
  * why it isn't one; never its text), so reading the record IDs opens only the documents the call hasn't, and a file
- * found not to be a document isn't opened again.
+ * found not to be a document isn't opened again. A walk made `withLinks` also notes each read document's title and
+ * link targets (paths and wiki targets, not the text), so the backlinks don't open a document the record IDs read.
  */
 export interface DocumentWalk {
 	mounts(): Promise<readonly ResolvedMount[]>;
@@ -289,12 +291,33 @@ export interface DocumentWalk {
 	noted(path: string): NotedRead | undefined;
 }
 
-/** What a walk keeps of a document it read: the record keys, or why the file isn't a document. */
+/**
+ * What a walk keeps of a document it read: the record keys (and, `withLinks`, its title and the targets of its body's
+ * relative and wiki links), or why the file isn't a document.
+ */
 type NotedRead =
-	| { readonly kind: "read"; readonly id: string | null; readonly supersededBy: string | null }
+	| {
+			readonly kind: "read";
+			readonly id: string | null;
+			readonly supersededBy: string | null;
+			readonly links: NotedLinks | null;
+	  }
 	| Extract<ReadOne, { kind: "skipped" }>;
 
-export function documentWalk(content: ContentReader, project: ProjectDetail): DocumentWalk {
+/** A read document's title and link targets, as the backlinks match them (`linkedDocuments`). */
+interface NotedLinks {
+	readonly title: string;
+	/** The documents its relative links lead to, from the project root. */
+	readonly paths: readonly string[];
+	/** Its wiki links' targets, as written. */
+	readonly wiki: readonly string[];
+}
+
+export function documentWalk(
+	content: ContentReader,
+	project: ProjectDetail,
+	options: { readonly withLinks?: boolean } = {},
+): DocumentWalk {
 	let mounts: Promise<readonly ResolvedMount[]> | null = null;
 	let documents: Promise<CollectedDocuments> | null = null;
 	let records: Promise<Records> | null = null;
@@ -308,6 +331,16 @@ export function documentWalk(content: ContentReader, project: ProjectDetail): Do
 						kind: "read",
 						id: read.document.id,
 						supersededBy: readRecordKeys(read.document.frontmatter).supersededBy,
+						links:
+							options.withLinks === true
+								? {
+										title: read.document.title,
+										paths: bodyDocumentLinks(read.document.body, folderOf(path)).map(
+											(link) => link.path,
+										),
+										wiki: bodyWikiTargets(read.document.body).map((link) => link.target),
+									}
+								: null,
 					},
 		);
 	};

@@ -130,23 +130,21 @@ async function linkCatalog(
 
 	const checked = new Map<string, Promise<LinkCheck>>();
 	const checkNow = async (form: "relative" | "wiki", target: string): Promise<LinkCheck> => {
-		{
-			if (form === "relative") {
-				if (owner.has(target)) return listedOrWhy(target);
-				return classify(target, false);
-			}
-			const record = isRecordTarget(target);
-			const found = resolveWikiTarget(target, record ? { ...base, ids: await recordIds() } : base);
-			if (found.kind === "document") return listedOrWhy(found.path);
-			if (found.kind === "ambiguous") return { state: "ambiguous", candidates: found.paths };
-			if (record) return { state: "unresolved", reason: "no_record", listed_path: null };
-			if (!target.includes("/")) {
-				return { state: "unresolved", reason: "missing", listed_path: null };
-			}
-			const form_ = checkPathForm(target);
-			if (!form_.ok) return { state: "unresolved", reason: "missing", listed_path: null };
-			return classify(form_.path, true);
+		if (form === "relative") {
+			if (owner.has(target)) return listedOrWhy(target);
+			return classify(target, false);
 		}
+		const record = isRecordTarget(target);
+		const found = resolveWikiTarget(target, record ? { ...base, ids: await recordIds() } : base);
+		if (found.kind === "document") return listedOrWhy(found.path);
+		if (found.kind === "ambiguous") return { state: "ambiguous", candidates: found.paths };
+		if (record) return { state: "unresolved", reason: "no_record", listed_path: null };
+		if (!target.includes("/")) {
+			return { state: "unresolved", reason: "missing", listed_path: null };
+		}
+		const form_ = checkPathForm(target);
+		if (!form_.ok) return { state: "unresolved", reason: "missing", listed_path: null };
+		return classify(form_.path, true);
 	};
 	return {
 		check(form, target) {

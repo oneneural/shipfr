@@ -300,6 +300,28 @@ describe("link reports stay fast on large projects (SHIP-330.8)", () => {
 		expect(counted(content.documentCalls).reads.size).toBeGreaterThan(5);
 	});
 
+	it("doc show reads each document at most once with no current index too: the backlinks use what the record IDs read", async () => {
+		const { api, content } = atlas();
+		// No rebuildIndex: no index row is current, so the backlinks look at every document's links.
+		const stale = new Map<string, unknown>();
+		for (const path of ["docs/x.md", "docs/a.md", "decision-99", "docs/guide.md"]) {
+			content.documentCalls.length = 0;
+			const shown = await api.showDoc({ scope, path });
+			const { walks, most, reads } = counted(content.documentCalls);
+			expect(walks, `${path} walks`).toBe(1);
+			expect(most, `${path} reads ${JSON.stringify([...reads].filter(([, n]) => n > 1))}`).toBe(1);
+			if (path === "docs/x.md") expect(reads.size).toBeGreaterThan(5);
+			stale.set(path, shown.ok ? shown.value.linked_documents : shown.error);
+		}
+		// The backlinks are the ones a current index gives.
+		value(await api.rebuildIndex({ scope }));
+		for (const [path, linked] of stale) {
+			const shown = await api.showDoc({ scope, path });
+			expect(shown.ok ? shown.value.linked_documents : shown.error, path).toStrictEqual(linked);
+		}
+		expect(stale.get("docs/guide.md")).toMatchObject([{ path: "docs/a.md" }]);
+	});
+
 	it("the report walks the mounts once and reads the record IDs once", async () => {
 		const { api, content } = atlas();
 		value(await api.rebuildIndex({ scope }));

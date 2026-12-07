@@ -146,7 +146,15 @@ export async function linkedDocuments(
 					: null;
 			}
 			// A file the call found is no document (not text, too large) has no links to follow.
-			if (walk.noted(from)?.kind === "skipped") return null;
+			const noted = walk.noted(from);
+			if (noted?.kind === "skipped") return null;
+			// One the call read already (for the record IDs, say): its links as noted, not a second read.
+			if (noted?.links != null) {
+				const { title, paths, wiki: targets } = noted.links;
+				return paths.includes(path) || (await wiki(targets))
+					? { path: from, mount: mount.mount.key, title }
+					: null;
+			}
 			const read = await walk.read(from, mount.mount, file);
 			if (read.kind === "skipped") return null;
 			const { body } = read.document;
