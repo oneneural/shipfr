@@ -155,7 +155,13 @@ export function evidenceReasons(
 		(item) => item.section === "acceptance_criteria" && !item.removed,
 	);
 	if (live.length === 0) return [];
-	const basis: EvidenceBasis = evidenceBasis(body, readPlan(body)?.revision ?? null, files.reviews);
+	// No Git links: a record's commit beside the newest link is informational only and never decides a gate (ADR 0028).
+	const basis: EvidenceBasis = evidenceBasis(
+		body,
+		readPlan(body)?.revision ?? null,
+		files.reviews,
+		[],
+	);
 	const views = files.evidence.map((file) => evidenceViewOf(file, basis));
 	const byId = (list: readonly CriterionEvidence[]): Map<string, CriterionEvidence> =>
 		new Map(list.map((entry) => [entry.id, entry]));
