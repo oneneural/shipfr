@@ -109,6 +109,10 @@ function fakeApi(
 		showEpic: answer("showEpic"),
 		createEpic: answer("createEpic"),
 		editEpic: answer("editEpic"),
+		listReleases: answer("listReleases"),
+		showRelease: answer("showRelease"),
+		createRelease: answer("createRelease"),
+		editRelease: answer("editRelease"),
 		claimIssue: answer("claimIssue"),
 		renewClaim: answer("renewClaim"),
 		releaseClaim: answer("releaseClaim"),
@@ -194,7 +198,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the sixty-one tools with titles, annotations and object input schemas", async () => {
+	it("lists the sixty-five tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -258,6 +262,10 @@ describe("tools/list", () => {
 			"epic_show",
 			"epic_create",
 			"epic_edit",
+			"release_list",
+			"release_show",
+			"release_create",
+			"release_edit",
 			"server_info",
 		]);
 		for (const t of tools) {
@@ -328,6 +336,7 @@ describe("tools/list", () => {
 			"parent",
 			"milestone",
 			"epic",
+			"release",
 			"status",
 			"priority",
 			"assignee",
@@ -907,6 +916,24 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				ref: "epic-1",
 				status: "canceled",
 				due: null,
+				expected_revision: "sha256:abcdefabcdef",
+				actor: "ship-cl",
+			},
+		],
+		[
+			"release_edit",
+			{
+				ref: "0.12.0",
+				status: "released",
+				leave_out: true,
+				expected_revision: "sha256:abcdefabcdef",
+			},
+			"editRelease",
+			{
+				scope: { cwd: CWD },
+				ref: "0.12.0",
+				status: "released",
+				leave_out: true,
 				expected_revision: "sha256:abcdefabcdef",
 				actor: "ship-cl",
 			},
@@ -2562,7 +2589,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(61);
+		expect(data.tools.count).toBe(65);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

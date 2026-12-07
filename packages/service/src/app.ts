@@ -490,7 +490,8 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
  * needs the CLI's terminal mark for that), a person's observation recorded as evidence, with an issue's evidence
  * (ADR 0026), an issue's Git links with their history, adding one as told (ADR 0028), the requests to people
  * with a person's answer or withdrawal from the inbox and the issue page (ADR 0029; asking one needs the token), and
- * the live claims across the projects for the status bar, the epics, created and edited as the local user (ADR 0031),
+ * the live claims across the projects for the status bar, the epics and releases, created, edited, shipped and rolled
+ * back as the local user (ADR 0031),
  * and a person's cancel, retry or withdrawal of a control on an agent's attempt (ADR 0030's amendment; a page never
  * answers one as its runner).
  * Everything else, adding an existing folder, unregistering a project, the home,
@@ -522,6 +523,11 @@ const BROWSER_METHODS: readonly Method[] = [
 	"showEpic",
 	"createEpic",
 	"editEpic",
+	// ADR 0031's amendment to ADR 0020: the browser plans releases, ships and rolls them back (SHIP-337.7).
+	"listReleases",
+	"showRelease",
+	"createRelease",
+	"editRelease",
 	"readyIssues",
 	"listExecutions",
 	"showExecution",
@@ -566,6 +572,11 @@ const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly comman
 	withdrawRequest: { who: "who withdrew it", command: "shipfr request withdraw" },
 	createEpic: { who: "who created the epic", command: "shipfr epic create" },
 	editEpic: { who: "who edited the epic", command: "shipfr epic edit" },
+	createRelease: { who: "who created the release", command: "shipfr release create" },
+	editRelease: {
+		who: "who edited, shipped or rolled back the release",
+		command: "shipfr release edit",
+	},
 	cancelExecution: { who: "who asked to cancel", command: "shipfr execution cancel" },
 	retryExecution: { who: "who asked to retry", command: "shipfr execution retry" },
 	ackControl: { who: "who withdrew it", command: "shipfr control ack --withdraw" },
@@ -650,7 +661,9 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 		method === "archiveProject" ||
 		method === "unarchiveProject" ||
 		method === "createEpic" ||
-		method === "editEpic"
+		method === "editEpic" ||
+		method === "createRelease" ||
+		method === "editRelease"
 	) {
 		const { actor: _actor, ...rest } = input as { readonly actor?: string };
 		return user === undefined ? rest : { ...rest, actor: user };

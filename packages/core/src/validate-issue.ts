@@ -30,7 +30,8 @@ import {
 
 /**
  * The issue keys of file format v1 (ADR 0001), in the order the ADR lists them, with the blocked keys ADR 0012 adds
- * beside `blocked` and `blocked_reason`, `type`, `parent_uid` and `milestone_uid`, which ADR 0017 gives a meaning, and `epic_uid` (ADR 0031).
+ * beside `blocked` and `blocked_reason`, `type`, `parent_uid` and `milestone_uid`, which ADR 0017 gives a meaning, and
+ * `epic_uid` and `release_uid` (ADR 0031).
  */
 const issueRules = (status: ValueCheck): FileRules => ({
 	noun: "The issue",
@@ -49,6 +50,9 @@ const issueRules = (status: ValueCheck): FileRules => ({
 		milestone_uid: { required: false, check: uid },
 		// ADR 0031: the epic's UID; one that matches no epic is a warning where the epics are read.
 		epic_uid: { required: false, check: uid },
+		// ADR 0031: the planned release's UID, reserved by ADR 0001; one that matches no release is a warning where the
+		// releases are read.
+		release_uid: { required: false, check: uid },
 		blocked: { required: false, check: boolean },
 		blocked_type: { required: false, check: blockedType },
 		blocked_reason: { required: false, check: string },
@@ -71,7 +75,7 @@ const issueRules = (status: ValueCheck): FileRules => ({
 		extensions: { required: false, check: extensions },
 	},
 	// `rank` (ADR 0018) is known but checked where the issue is viewed: a bad one is a warning, not an error.
-	reserved: new Set(["cycle_uid", "release_uid", "updated_at", "aliases", "rank"]),
+	reserved: new Set(["cycle_uid", "updated_at", "aliases", "rank"]),
 });
 
 const FORM_RULES = issueRules(statusForm);

@@ -2031,6 +2031,10 @@ try {
 				"milestone_show",
 				"project_list",
 				"project_show",
+				"release_create",
+				"release_edit",
+				"release_list",
+				"release_show",
 				"request_answer",
 				"request_list",
 				"request_show",
@@ -2039,7 +2043,7 @@ try {
 				"server_info",
 				"workflow_show",
 			]),
-		`tools/list gives the sixty-one tools (${toolNames.join(", ")})`,
+		`tools/list gives the sixty-five tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

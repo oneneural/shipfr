@@ -57,6 +57,10 @@ export type LinkCode =
 	| "link.milestone_unresolved"
 	/** `epic_uid` matches no epic of the project (ADR 0031). */
 	| "link.epic_unresolved"
+	/** `release_uid` matches no release of the project (ADR 0031). */
+	| "link.release_unresolved"
+	/** Two release files have one `version`, made by hand: the version names neither (ADR 0031). */
+	| "release.duplicate_version"
 	/** A `related` entry that names no issue it can show, with its disclosure (ADR 0031). */
 	| "link.related_unresolved"
 	/** `duplicate_of` names no issue it can show, with its disclosure (ADR 0031). */
@@ -232,6 +236,8 @@ export type DiagnosticCode =
 	| "requests.unreadable"
 	/** `.shipfr/epics/` can't be read: a context pack names the issue's epic by UID only (ADR 0031). */
 	| "epics.unreadable"
+	/** `.shipfr/releases/` can't be read: an issue's release and where it shipped are left out or unresolved (ADR 0031). */
+	| "releases.unreadable"
 	/** `activity.sqlite` can't be read (ADR 0024): the activity answer is empty; `message` says why. */
 	| "activity.unavailable";
 

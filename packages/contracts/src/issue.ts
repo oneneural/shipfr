@@ -8,6 +8,7 @@ import type { ExecutionView } from "./execution.ts";
 import type { IssueGitLinks } from "./git-link.ts";
 import type { MilestoneLink } from "./milestone.ts";
 import type { ProjectSummary } from "./records.ts";
+import type { ReleaseLink, ShippedIn } from "./release.ts";
 import type { RequestView } from "./request.ts";
 import type { IssueReviews, PlanState, UnverifiedReason } from "./review.ts";
 import type { WorkflowState } from "./workflow.ts";
@@ -147,6 +148,11 @@ export interface IssueDetail extends IssueSummary {
 	 * reads as before.
 	 */
 	readonly epic_uid?: string | null;
+	/**
+	 * The UID of the release the issue is planned for (ADR 0031), as stored. Absent when it has none, so a project
+	 * without releases reads as before.
+	 */
+	readonly release_uid?: string | null;
 	readonly estimate: Estimate | null;
 	/** A `YYYY-MM-DD` date. */
 	readonly due: string | null;
@@ -377,6 +383,8 @@ export interface IssueListItem extends IssueSummary {
 	readonly milestone_uid?: string | null;
 	/** The UID of the epic the issue is in, as stored. Absent when it has none (ADR 0031). */
 	readonly epic_uid?: string | null;
+	/** The UID of the release the issue is planned for, as stored. Absent when it has none (ADR 0031). */
+	readonly release_uid?: string | null;
 	/** When the issue was created, as stored (ISO 8601); null when the file has none. Absent as for `type`. */
 	readonly created_at?: string | null;
 	/**
@@ -401,6 +409,11 @@ export interface IssueList {
 	 * are. Absent when not asked.
 	 */
 	readonly epic_filter?: { readonly uid: string; readonly id: string } | "none";
+	/**
+	 * The release asked for (`release`), with its UID and ID: only the issues planned for it are listed; `none` when
+	 * only issues in no release are. Absent when not asked.
+	 */
+	readonly release_filter?: { readonly uid: string; readonly id: string } | "none";
 	/** The labels asked for (`label`), trimmed, each once, in the order given. Absent when not asked. */
 	readonly label_filter?: readonly string[];
 	/** The assignees asked for (`assignee`), as for `label_filter`. Absent when not asked. */
@@ -578,6 +591,16 @@ export interface IssueShow {
 	 */
 	readonly epic?: EpicLink;
 	/**
+	 * The release its `release_uid` names (ADR 0031), with its ID, version, title and status; `resolved` false when it
+	 * names no release. Absent when the issue has none.
+	 */
+	readonly release?: ReleaseLink;
+	/**
+	 * Each release whose frozen `shipped` list holds the issue (ADR 0031), by the number in its ID: it shipped there,
+	 * whatever its status is now (a reopened issue shows both). Absent when none does.
+	 */
+	readonly shipped_in?: readonly ShippedIn[];
+	/**
 	 * The issue's live claim, from the runtime store; null when no one holds it, its lease has ended, or the runtime
 	 * store can't be read (then with a `claims.unavailable` warning).
 	 */
@@ -625,6 +648,7 @@ export type EditableField =
 	| "parent_uid"
 	| "milestone_uid"
 	| "epic_uid"
+	| "release_uid"
 	| "status"
 	| "blocked"
 	| "blocked_type"
@@ -649,6 +673,7 @@ export const EDITABLE_FIELDS: readonly EditableField[] = [
 	"parent_uid",
 	"milestone_uid",
 	"epic_uid",
+	"release_uid",
 	"status",
 	"blocked",
 	"blocked_type",
@@ -675,6 +700,7 @@ export type TextField =
 	| "parent_uid"
 	| "milestone_uid"
 	| "epic_uid"
+	| "release_uid"
 	| "status"
 	| "blocked_type"
 	| "blocked_reason"

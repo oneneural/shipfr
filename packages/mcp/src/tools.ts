@@ -13,6 +13,7 @@ import {
 	type ProjectPage,
 	REQUEST_WAIT_POLL_MS,
 	REQUEST_WAIT_SECONDS_MAX,
+	type ReleasePage,
 	type RequestShow,
 	type Scope,
 	type SearchPage,
@@ -129,10 +130,18 @@ import {
 	type ProjectShowArgs,
 	projectListSchema,
 	projectShowSchema,
+	type ReleaseCreateArgs,
+	type ReleaseEditArgs,
+	type ReleaseListArgs,
+	type ReleaseShowArgs,
 	type RequestAnswerArgs,
 	type RequestListArgs,
 	type RequestShowArgs,
 	type RequestWithdrawArgs,
+	releaseCreateSchema,
+	releaseEditSchema,
+	releaseListSchema,
+	releaseShowSchema,
 	requestAnswerSchema,
 	requestListSchema,
 	requestShowSchema,
@@ -1357,6 +1366,67 @@ export const TOOLS: readonly Tool[] = [
 		readOnly: false,
 		call: (api, args, cwd, session) =>
 			api.editEpic({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				actor: session.holder().actor,
+			}),
+	}),
+	tool<ReleaseListArgs>({
+		name: "release_list",
+		title: "List releases",
+		description:
+			"The project's releases by ID (release-1), each with its version, status (planned, released or rolled_back), due date, released_at, shipped_count, revision and the progress of the issues planned for it (as `shipfr release list --json`). Paged: pass next_cursor back as cursor.",
+		schema: releaseListSchema,
+		command: "release.list",
+		readOnly: true,
+		async call(api, args, cwd) {
+			const listed = await api.listReleases({ scope: scopeOf(cwd, args.project) });
+			if (!listed.ok) return listed;
+			const page = pageOf(listed.value.releases, "release_list", args.limit, args.cursor);
+			if (!page.ok) return page;
+			const value: ReleasePage = {
+				...listed.value,
+				releases: page.value.rows,
+				next_cursor: page.value.next_cursor,
+			};
+			return { ...listed, value };
+		},
+	}),
+	tool<ReleaseShowArgs>({
+		name: "release_show",
+		title: "Show a release",
+		description:
+			"One release by ID, UID or version (as `shipfr release show --json`): its values, notes (body), source, the issues planned for it by state, and shipped, the issues it froze at ship, each as it is now. A version two releases have is identity.ambiguous_id: name it by ID.",
+		schema: releaseShowSchema,
+		command: "release.show",
+		readOnly: true,
+		call: (api, args, cwd) => api.showRelease({ scope: scopeOf(cwd, args.project), ref: args.ref }),
+	}),
+	tool<ReleaseCreateArgs>({
+		name: "release_create",
+		title: "Create a release",
+		description:
+			"Creates a planned release in .shipfr/releases/ with the next ID (as `shipfr release create --json`); a version another release has is release.version_taken. Plan issues for it with issue_edit's release. Pass a new idempotency_key (a UUID).",
+		schema: releaseCreateSchema,
+		command: "release.create",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.createRelease({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				actor: session.holder().actor,
+			}),
+	}),
+	tool<ReleaseEditArgs>({
+		name: "release_edit",
+		title: "Edit, ship or roll back a release",
+		description:
+			"Changes a release in one write (as `shipfr release edit`, `ship` and `rollback --json`). status released ships it: writes released_at, source and shipped (its done issues); open issues refuse it with release.open_issues (details.issues) unless leave_out or move_open_to, and canceled ones are named in data.ship. status rolled_back with reason rolls a released one back, touching no issue. Another status move is release.wrong_status. Ship and roll back are a person's decision: do them only when asked. expected_revision is required. Pass a new idempotency_key (a UUID).",
+		schema: releaseEditSchema,
+		command: "release.edit",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.editRelease({
 				scope: scopeOf(cwd, args.project),
 				...rest(args),
 				actor: session.holder().actor,

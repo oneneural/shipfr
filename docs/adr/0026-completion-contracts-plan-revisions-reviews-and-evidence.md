@@ -223,7 +223,7 @@ A **reopen** is a move from a `done`-category state to a state in neither the `d
 | Approvals | Kept, and still count while the plan is unchanged: they approved the plan, not the result. Editing the plan stales them as always |
 | Evidence | Every record from before the reopen is stale (`reopened`) and stays in its file as history: Done needs new evidence |
 | Overrides and earlier reviews | Kept as history |
-| Release links | None exist yet; M4's releases (slice 6) add what a reopen does to them |
+| Release links | The issue stays in every release's frozen `shipped` list and keeps its `release_uid`; the consequences name each release ([release links](#2026-12-07-release-links-adr-0031)) |
 
 Nothing is edited or deleted. A status changed out of Done by hand writes no `reopened` review, so its evidence stays current: the local-mode limit, documented with the rest.
 

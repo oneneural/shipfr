@@ -96,6 +96,8 @@ import type {
 import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
 import { rankIssue } from "./rank-issue.ts";
 import { readyIssues } from "./ready.ts";
+import { listReleases, showRelease } from "./release-views.ts";
+import { createRelease, editRelease } from "./release-writes.ts";
 import { relocateProject } from "./relocate-project.ts";
 import { renameDoc } from "./rename-doc.ts";
 import { staleWarning } from "./repositories.ts";
@@ -728,6 +730,25 @@ export function createShipfr(ports: Ports): Shipfr {
 		editEpic: ({ scope, actor, ...input }) =>
 			guard(() =>
 				inProject(scope, "write", (project) => as(actor, (by) => editEpic(by, project, input))),
+			),
+		// Release files (ADR 0031), read and written as epic files are; a ship's issue edits carry the actor.
+		listReleases: ({ scope }) =>
+			guard(() => inProject(scope, "read", (project) => listReleases(reader.content, project))),
+		showRelease: ({ scope, ref }) =>
+			guard(() => inProject(scope, "read", (project) => showRelease(reader.content, project, ref))),
+		createRelease: ({ scope, actor, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) =>
+					as(actor, (by) => createRelease(by, project, input)),
+				),
+			),
+		editRelease: ({ scope, actor, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) =>
+					as(actor, (by) =>
+						editRelease(by, project, { ...input, ...(actor === undefined ? {} : { actor }) }),
+					),
+				),
 			),
 		// Claims change only the runtime store, in one transaction each; reads of them never write (SHIP-37).
 		claimIssue: claim("claim"),

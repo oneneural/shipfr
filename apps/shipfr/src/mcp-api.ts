@@ -208,6 +208,10 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			showEpic: through("showEpic"),
 			createEpic: through("createEpic"),
 			editEpic: through("editEpic"),
+			listReleases: through("listReleases"),
+			showRelease: through("showRelease"),
+			createRelease: through("createRelease"),
+			editRelease: through("editRelease"),
 			claimIssue: through("claimIssue"),
 			renewClaim: through("renewClaim"),
 			releaseClaim: through("releaseClaim"),
@@ -273,6 +277,8 @@ function isKeyedWrite(method: keyof ShipfrApi, input: unknown): boolean {
 			method === "editMilestone" ||
 			method === "createEpic" ||
 			method === "editEpic" ||
+			method === "createRelease" ||
+			method === "editRelease" ||
 			method === "nextIssue" ||
 			method === "createDoc" ||
 			method === "updateDoc" ||
