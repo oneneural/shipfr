@@ -595,7 +595,7 @@ Every path, given or printed, is relative to the project root with `/` between f
   The human output lists them as `Linked from` (documents) and `Linked issues`.
   Each body link that names no document is a `link.document_unresolved` warning in `document.diagnostics`, and one that names several is `link.document_ambiguous`, each with its `line` (the file's, frontmatter counted) and `details`: `target`, `form` (`relative` or `wiki`), `reason`, `listed_path` and `candidates` ([broken links](#broken-and-ambiguous-links)).
   `issue show` carries the same warnings for the issue's body, resolved from the project root.
-- `doc links [--problems]` (`doc.links`; `DocLinks`): every relative and wiki link to a document in the project's document and issue bodies, checked now ([broken links](#broken-and-ambiguous-links)).
+- `doc links [--problems]` (`doc.links`; `DocLinks`; [paged](#paging-a-list)): every relative and wiki link to a document in the project's document and issue bodies, checked now ([broken links](#broken-and-ambiguous-links)).
 - `issue create --add-doc <path>` (repeat for more; `documents` in `--input` and the API) links documents at creation, with the same rules as `issue edit --add-doc`: a path that is not a document is `not_found.document` (exit 3) with `details.reason`, and no issue is created.
   Each path once; the file gets the listed spellings as a block list (`documents:`, then one `  - path` line each).
 - `issue edit --add-doc <path>` links a document (repeat for more), `--remove-doc <path>` removes a link (even one that no longer resolves), `--clear documents` writes null.
@@ -640,21 +640,21 @@ Each target counts once per file, at the first line naming it; lines are the fil
 - **Unresolved** (`link.document_unresolved`), with `details.reason`: `missing`; `outside_mount` (a link out of its mount, or a wiki path in no mount); `excluded`; `not_markdown`; `too_large` (over 1 MiB); `case_mismatch`, with `details.listed_path`, the listed path that differs only in case; `no_record`, a wiki target of a record ID's form (`[[decision-1]]`) that no document has.
 - **Ambiguous** (`link.document_ambiguous`): a wiki name or record ID several documents share, with every candidate in `details.candidates`.
 - A relative link out of every mount to a file that exists in the project (`[readme](../README.md)`) is no document link, and is never reported.
-- `doc links` (`DocLinks`): `project`; `links`, sorted by file then line, each with `file` (relative to the project root; `.shipfr/issues/<name>` for an issue), `source` (`document` or `issue`), `issue` (its ID, or null), `line`, `form`, `target` (a relative link's path from the project root, a wiki link's target as written), `state` (`resolved`, `unresolved`, `ambiguous`), `path` (when resolved), `reason`, `listed_path` and `candidates`; and `checked`: `documents`, `issues`, `links`, `unresolved`, `ambiguous`.
-  `--problems` keeps only the unresolved and ambiguous links; `checked` still counts every one.
+- `doc links` (`DocLinks`): `project`; `links`, sorted by file then line, each with `file` (relative to the project root; `.shipfr/issues/<name>` for an issue), `source` (`document` or `issue`), `issue` (its ID, or null), `line`, `form`, `target` (a relative link's path from the project root, a wiki link's target as written), `state` (`resolved`, `unresolved`, `ambiguous`), `path` (when resolved), `reason`, `listed_path` and `candidates`; `checked`: `documents`, `issues`, `links`, `unresolved`, `ambiguous`; `total`, the links the report holds before paging; and `next_cursor`.
+  `--problems` keeps only the unresolved and ambiguous links; `checked` still counts every one, and every page.
   The human output is a table of `FILE` (with `:line`), `LINK`, `RESULT` (the document a link names, the reason, or `ambiguous:` and the candidates) and `ISSUE`, then a summary line.
 - Always current: a file's links come from the search index while its stamp holds and from the file otherwise; with no index every file is read, and nothing is written. The exit code is 0 whatever the links' state.
 
 ## Paging a list
 
-`issue list` and `doc list` take `--limit <n>` (1 to 200) and `--cursor <c>`.
+`issue list`, `doc list` and `doc links` take `--limit <n>` (1 to 200) and `--cursor <c>`.
 Without them a list is whole and `next_cursor` is null, as before.
-With `--limit`, the list holds at most that many rows, in the order of the whole list (readable number, or path), and `next_cursor` is the text to pass as `--cursor` for the next page, null on the last.
+With `--limit`, the list holds at most that many rows, in the order of the whole list (readable number, path, or file then line), and `next_cursor` is the text to pass as `--cursor` for the next page, null on the last.
 `--cursor` without `--limit` gives every row from there on.
 Text output ends a page that isn't the last with `<n> shown. For the next page, run the same command with --cursor <c>`.
 
 A cursor is opaque.
-It holds where the next page starts and the list it came from (the project, and `--status` and `--blocked` as resolved, or `--mount`), so the next command must ask for the same list:
+It holds where the next page starts and the list it came from (the project, and `--status` and `--blocked` as resolved, `--mount`, or `--problems`), so the next command must ask for the same list:
 a cursor from another list, a broken one, or one past the end is `invalid_input` with `details.field: "cursor"`, and a `--limit` out of range is `invalid_input` with `details.field: "limit"` (exit 2).
 The same cursors work over MCP and HTTP, whose pages are the same.
 The list is read whole on each call, so an issue created between pages shows up on a later page (it has the highest number), and one deleted can shift the rest by one.
