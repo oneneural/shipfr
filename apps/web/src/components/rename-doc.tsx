@@ -3,7 +3,7 @@ import type { DocRenamePlan, DocRenameResult, Outcome, RenameDocInput } from "@s
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type ReactElement, useId, useRef, useState } from "react";
-import { docQuery, NO_FOLDER, service } from "../api.ts";
+import { docLinksQuery, docQuery, NO_FOLDER, service } from "../api.ts";
 import { docHref } from "../docs.ts";
 import { beginProjectSave } from "../saves.ts";
 import {
@@ -91,6 +91,8 @@ export function RenameDocDialog({
 			await navigate({ href: docHref(projectRef, shown.to) });
 			queryClient.removeQueries({ queryKey: docQuery(projectUid, shown.from).queryKey });
 			void queryClient.invalidateQueries({ queryKey: ["project", projectUid] });
+			// The link report has its own key: the rename moved links, so it reads afresh too.
+			void queryClient.invalidateQueries({ queryKey: docLinksQuery(projectUid).queryKey });
 			return;
 		}
 		const message = messageOf(outcome);

@@ -425,10 +425,18 @@ describe("invalidationsFor", () => {
 			return stale === "all" ? stale : stale.map((key) => key.join(" "));
 		};
 		// An issue's status, assignee or rank never moves a link; its body or documents may.
-		for (const fields of [["status"], ["assignee", "labels"], ["rank"]]) {
+		// A status or title edit keeps every line of the file where it was.
+		for (const fields of [["status"], ["title"], ["status", "title"]]) {
 			expect(keys(edited(fields))).not.toContain("doc-links p-1");
 		}
-		for (const fields of [["body"], ["status", "documents"]]) {
+		// The body, or a key that can be added, removed or grow, which moves the body's links to other lines.
+		for (const fields of [
+			["body"],
+			["status", "documents"],
+			["assignee", "labels"],
+			["rank"],
+			["blocked"],
+		]) {
 			expect(keys(edited(fields))).toContain("doc-links p-1");
 		}
 		for (const kind of [
