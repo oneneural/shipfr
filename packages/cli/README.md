@@ -63,7 +63,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   `--label`, `--assignee`, `--delegate` and `--type` keep issues with any of their values, ignoring case, repeated or comma-separated, and every filter combines; `--limit` and `--cursor` page it ([paging](docs/output.md#paging-a-list)).
 - `shipfr issue next [--claim [--start]] [--for 30m|2h] [--actor NAME] [--idempotency-key K]`, or `shipfr next`: the issue to start: the first of `issue ready`.
   With `--claim`, picks and claims it for the actor in one step, so two agents never get the same one; the status is unchanged.
-  `--start` also opens an execution under the claim.
+  `--start` also opens an execution under the claim, with the runner and place flags of `execution start`.
   Nothing ready exits 3 with `ready.none` and what was left out ([next](docs/output.md#next)).
   It skips nothing for an agent's delegate: MCP's `issue_next` from a session started with `--agent` skips issues delegated to another profile.
 - `shipfr issue ready [--limit N] [--cursor C]`: what can be started now (ADR 0013): the project's valid, unblocked, unclaimed issues in an unstarted state whose prerequisites are done, by priority then number; then how many are ready and how many were left out by reason. 20 a page by default.
@@ -166,19 +166,25 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 - `shipfr request show <id> [--wait SECONDS]`, `shipfr request list [--issue REF] [--state pending|answered|withdrawn|all]`: a request with its answer, and the project's requests, newest first (pending by default).
 - `shipfr request answer <id> [--option KEY] [--text TEXT | --body-file PATH|-] [--actor NAME]` and `shipfr request withdraw <id> [--reason TEXT] [--actor NAME]` (`[--idempotency-key K]`): the request's one answer or withdrawal, sealed; the first wins.
   A request a person must answer takes it only in a terminal, after showing it and a typed yes (`via: terminal`); elsewhere `request.person_required`. The asker can't answer its own, and can withdraw it from anywhere.
-- `shipfr issue claim <ref> [--start] [--for 30m|2h] [--actor NAME]`: with `--start`, also opens an execution under the claim, as `execution start` does.
+- `shipfr issue claim <ref> [--start] [--for 30m|2h] [--actor NAME]`: with `--start`, also opens an execution under the claim, as `execution start` does, with its runner and place flags.
   Claims the issue for the actor (`--actor`, else `SHIPFR_ACTOR`, else the OS user) with a lease (default 60 minutes, 1 minute to 24 hours); claiming one you hold renews it.
   Someone else's live claim exits 4 naming them and when it ends.
   CLI commands by one actor share its claims, so give each agent its own actor ([claims](docs/output.md#claiming-an-issue)).
 - `shipfr issue renew <ref> [--for 30m|2h] [--actor NAME]`: extends the actor's live claim from now (default: its own length); a lease that already ended exits 4 with `conflict.claim_lost`.
 - `shipfr issue release <ref> [--actor NAME]`: ends the actor's claim, and the execution under it as `released`; nothing to release is exit 0.
 - `shipfr issue revoke <ref> [--actor NAME]`: takes back an issue someone else holds, recording who did; its execution ends as `revoked`.
-- `shipfr execution start <issue> [--for 30m|2h] [--actor NAME] [--idempotency-key K]`: claims the issue (or renews the actor's claim) and opens an execution under it ([ADR 0014](../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md)):
-  `.shipfr/executions/<issue>-e<n>.md`, its frontmatter and no entries.
+- `shipfr execution start <issue> [--for 30m|2h] [--actor NAME] [--runner NAME [--runner-instance ID] [--controls cancel,retry|none]]
+  [--folder PATH] [--isolation KIND] [--worktree-name NAME] [--repository KEY] [--branch B] [--path P]... [--idempotency-key K]`:
+  claims the issue (or renews the actor's claim) and opens an execution under it ([ADR 0014](../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md)):
+  `.shipfr/executions/<issue>-e<n>.md`, its frontmatter, and a `Workspace 1` entry when the folder is a Git work tree.
   The actor's live one is returned as it is; someone else's claim exits 4 ([executions](docs/output.md#executions)).
-- `shipfr execution list [--issue REF] [--agent NAME] [--live|--ended] [--limit N] [--cursor C]`: the project's executions, newest first: ID, state (`running`, `waiting`, `submitted`, `released`, `revoked`, `expired`, `reset`, `orphaned`), who, start, last update, entry count. 20 a page by default.
+  What runs it and where it works ([ADR 0030](../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)):
+  `--runner`, `--runner-instance` and `--controls` name the runner (else `SHIPFR_RUNNER`, `SHIPFR_RUNNER_INSTANCE` and `SHIPFR_RUNNER_CONTROLS`, else none), written in the frontmatter. A bad environment value is a usage error naming the variable, as at `shipfr mcp start`.
+  The place is read from local Git in the current folder, or `--folder` (absolute): repository, branch, head, the worktree's name (never its path), isolation (`shared` in the registered checkout, `worktree`, `clone`) and changed paths; outside a work tree nothing is recorded.
+  `--isolation` (`container`, `vm`, `remote`, or a read one), `--worktree-name`, `--repository`, `--branch` and `--path` tell it instead, for a sandbox ShipFR can't read.
+- `shipfr execution list [--issue REF] [--agent NAME] [--live|--ended] [--limit N] [--cursor C]`: the project's executions, newest first: ID, state (`running`, `waiting`, `submitted`, `released`, `revoked`, `expired`, `reset`, `orphaned`), who, where (only when one recorded it), start, last update, entry count. 20 a page by default.
   Writes nothing.
-- `shipfr execution show <ref> [--limit N] [--cursor C]`: one execution by ID (`ATL-44-e1`, any case) or UID, or an issue's live one (else its latest): its state, last handoff and entries, newest first, 10 a page.
+- `shipfr execution show <ref> [--limit N] [--cursor C]`: one execution by ID (`ATL-44-e1`, any case) or UID, or an issue's live one (else its latest): its state, runner, where it works, last handoff and entries, newest first, 10 a page.
   Writes nothing.
 - `shipfr activity [--all] [--actor NAME] [--kind KIND]... [--limit N] [--cursor C]`: who changed what, newest first, from this machine's activity log ([ADR 0024](../../docs/adr/0024-activity-is-a-machine-local-log.md)): when, who (and their agent profile), what and which item. This project's, or every project's with `--all`; 50 a page by default; kept 90 days.
   Writes nothing ([activity](docs/output.md#activity)).
@@ -188,16 +194,19 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   Prints the Markdown pack; with `--json`, `--format json` gives the structured sections instead.
   Writes nothing ([the context pack](docs/output.md#the-context-pack)).
 - `shipfr execution progress <ref> [--phase P] [--summary TEXT | --body-file PATH|-] [--link L]...
-  [--blocker TEXT] [--actor NAME] [--idempotency-key K]`:
+  [--blocker TEXT] [--checkout] [--folder PATH] [--isolation KIND] [--worktree-name NAME] [--repository KEY] [--branch B] [--path P]...
+  [--actor NAME] [--idempotency-key K]`:
   appends a progress report to the actor's live execution (its ID, or the issue), under the live claim, which it renews; opens an execution when none is live.
+  `--checkout` first records where the work is now, read from Git as `execution start` does, in a `Workspace` entry of the same write (outside a work tree it warns `execution.no_checkout`); the place flags tell it instead.
   Without the live claim exits 4 with the claim's reason, writing nothing ([executions](docs/output.md#executions)).
-- `shipfr execution handoff <ref> --body-file PATH|- [--branch B] [--revision R] [--actor NAME]
-  [--idempotency-key K]`:
+- `shipfr execution handoff <ref> --body-file PATH|- [--branch B] [--revision R] [--checkout] [--folder PATH] [--isolation KIND]
+  [--worktree-name NAME] [--repository KEY] [--path P]... [--actor NAME] [--idempotency-key K]`:
   appends a handoff for the next session from a Markdown body: the summary, then `### Done`, `### Remaining`, `### Next step` and the optional sections.
-  Same claim rules as progress; `execution show` prints it as the last handoff.
+  Same claim rules and place flags as progress; `--branch` is the handoff's own, and joins a told place only beside another place flag. `execution show` prints it as the last handoff.
 - `shipfr issue submit <ref> (--summary TEXT | --body-file PATH|-) [--revision R] [--branch B] [--to STATE]
-  [--keep-claim] [--check] [--expected-revision REV] [--actor NAME] [--idempotency-key K]`:
+  [--keep-claim] [--check] [--expected-revision REV] [--folder PATH] [--actor NAME] [--idempotency-key K]`:
   submits the issue for review under the actor's live claim: moves it to a review state by the workflow's rules, records the summary and source revision on its execution as `## Submitted`, ends the execution as `submitted` and releases the claim (`--keep-claim` keeps it).
+  When the folder (or `--folder`) is a Git work tree, a `Workspace` entry goes just before `Submitted`.
   A refusal lists every reason, including `review_state`, and writes nothing (exit 5) ([ADR 0014](../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#submit-for-review)).
 - `shipfr execution resume <handle> [--actor NAME]`: takes over a live execution and its claim by its ID (`ATL-44-e1`) or UID after a restart: the claim moves to you at the next generation and the file gets a `Resumed` entry.
   Needs the execution's profile, or, without one, its actor ([output](docs/output.md#executions)).

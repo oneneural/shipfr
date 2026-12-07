@@ -497,7 +497,7 @@ It only reads: no lock, no index refresh, no hook.
 3. On a branch with a commit, the base: `rev-parse --verify -q --end-of-options <base>^{commit}` for the one given (failing: `no_such_base`), else `symbolic-ref -q --short refs/remotes/origin/HEAD` (`origin/main`, or none).
 4. With a base, `diff --name-only -z --no-renames <base>...HEAD`: the paths since the merge base.
 
-A detached HEAD or an unborn branch stops after step 2. No `git` binary, a timeout or a failed `status` or `diff` is `unavailable`.
+A detached HEAD or an unborn branch stops after step 2. No `git` binary, a timeout or a failed `status` is `unavailable`, and so is a `diff` that times out. A `diff` that fails otherwise (a stale `origin/HEAD`, no merge base in a shallow clone) gives the checkout without base and paths, with `diffFailed` set to Git's first line ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)).
 
 `commit(folder, id)` reads a commit: `rev-parse --verify -q --end-of-options <id>^{commit}` for its full ID, `cat-file commit <id>` for its subject, and `diff-tree -r --no-commit-id --name-only -z --no-renames --root --diff-merges=first-parent <id>` for its paths (a merge's against its first parent); any failure is `none`.
 

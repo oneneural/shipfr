@@ -15,7 +15,7 @@ import type {
 	ParsedSource,
 	ShipfrError,
 } from "@shipfr/contracts";
-import type { BodyLineEdit, NewExecutionEntry } from "@shipfr/markdown";
+import type { BodyLineEdit, NestedMapping, NewExecutionEntry } from "@shipfr/markdown";
 
 /**
  * The interfaces core needs from the outside world. Adapters implement them (the store for files, the app for the
@@ -312,8 +312,8 @@ export type IssueWrite =
 export interface NewIssueField {
 	readonly key: string;
 	/**
-	 * A scalar, null, the labels (at least one), the estimate as its value and unit, or a list of mappings of plain keys
-	 * to strings (an evidence record's criteria).
+	 * A scalar, null, the labels (at least one), the estimate as its value and unit, a nested mapping, or a list of
+	 * mappings of plain keys to strings (an evidence record's criteria).
 	 */
 	readonly value:
 		| string
@@ -322,6 +322,8 @@ export interface NewIssueField {
 		| null
 		| readonly string[]
 		| Readonly<Record<string, string | number>>
+		/** A mapping that may hold lists, such as an execution's `runner` (ADR 0030). */
+		| NestedMapping
 		| readonly Readonly<Record<string, string>>[];
 	/** Double-quote a string value (UIDs, IDs, text, timestamps and dates, as in ADR 0001's example). */
 	readonly quote?: boolean;
@@ -364,6 +366,8 @@ export interface ModifiedTime {
 /** One entry appended to an execution file (ADR 0014), and the revision the file must still have. */
 export interface ExecutionAppend {
 	readonly entry: NewExecutionEntry;
+	/** Entries written just before `entry`, in the same write (ADR 0030: a Workspace entry). */
+	readonly before?: readonly NewExecutionEntry[];
 	/** Set once, with the last entry: `ended_at` and `outcome`, inserted before the closing `---`. */
 	readonly end?: { readonly ended_at: string; readonly outcome: ExecutionOutcome };
 	readonly expectedRevision: string;
@@ -998,6 +1002,8 @@ export type CheckoutRead =
 	| {
 			readonly kind: "checkout";
 			readonly commonDir: string;
+			/** The work tree's own Git directory: the common one for the main work tree, `<common>/worktrees/<name>` for a linked one. */
+			readonly gitDir: string;
 			readonly root: string;
 			/** The branch's short name; null on a detached HEAD. */
 			readonly branch: string | null;
@@ -1014,6 +1020,11 @@ export type CheckoutRead =
 			readonly paths: readonly string[] | null;
 			/** Whether the work tree has uncommitted changes, untracked files included. */
 			readonly dirty: boolean;
+			/**
+			 * Set when the diff with the base failed without timing out (a stale `origin/HEAD`, no merge base in a shallow
+			 * clone): `base` and `paths` are then null, and the rest was read (ADR 0030).
+			 */
+			readonly diffFailed?: string;
 	  };
 
 /** A commit as the repository holding a folder has it; none outside a work tree, without Git, or without the commit. */

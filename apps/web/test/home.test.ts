@@ -103,6 +103,8 @@ function execution(
 		phase: null,
 		latest: null,
 		blocker: null,
+		runner: null,
+		workspace: null,
 		revision: "sha256:00",
 		diagnostics: [],
 		...fields,

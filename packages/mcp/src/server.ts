@@ -5,7 +5,14 @@ import {
 	type Transport,
 } from "@modelcontextprotocol/server";
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
-import type { Attribution, ClaimHolder, Outcome, ShipfrApi, ShipfrError } from "@shipfr/contracts";
+import type {
+	Attribution,
+	ClaimHolder,
+	ExecutionRunnerInput,
+	Outcome,
+	ShipfrApi,
+	ShipfrError,
+} from "@shipfr/contracts";
 import type { z } from "zod";
 import { type ToolResult, toolResult } from "./envelope.ts";
 import { type McpSession, TOOLS, type Tool } from "./tools.ts";
@@ -22,6 +29,8 @@ export interface McpServerOptions {
 	 * actor they are shown as, and the agent profile and session ID (ADR 0014) that every write is attributed to.
 	 */
 	readonly holder: Pick<ClaimHolder, "token" | "actor" | "agent" | "session">;
+	/** The runner the environment names (`SHIPFR_RUNNER`, ADR 0030), recorded on attempts this session starts. */
+	readonly runner?: ExecutionRunnerInput;
 	/** The version of the service calls go through, for `server_info`; null when none answers. */
 	readonly serviceVersion?: () => Promise<string | null>;
 	/** One line for stderr, such as the claims kept when the connection closed. */
@@ -83,21 +92,24 @@ export function createMcpServer(
 	return server;
 }
 
-/** What a connection keeps between calls: the issues it holds. */
+/** What a connection keeps between calls: the issues it holds, and the folders its starts named. */
 interface SessionState {
 	readonly held: McpSession["held"];
+	readonly folders: McpSession["folders"];
 }
 
 function newSession(): SessionState {
-	return { held: new Map() };
+	return { held: new Map(), folders: new Map() };
 }
 
 /** The session as tools see it, its `via` naming the client from its `initialize`. */
 function mcpSession(options: McpServerOptions, state: SessionState, server: McpServer): McpSession {
 	return {
 		held: state.held,
+		folders: state.folders,
 		version: options.version,
 		serviceVersion: options.serviceVersion ?? (async () => null),
+		runner: options.runner ?? null,
 		connection: () => {
 			const client = server.server.getClientVersion();
 			return {

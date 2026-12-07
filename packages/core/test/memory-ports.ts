@@ -829,6 +829,7 @@ export class MemoryContent implements ContentStore {
 		}
 		const result = appendExecutionEntry(current, {
 			entry: append.entry,
+			...(append.before === undefined ? {} : { before: append.before }),
 			...(append.end === undefined ? {} : { end: append.end }),
 		});
 		if (!result.ok) return { kind: "refused", message: result.message };
@@ -1731,6 +1732,8 @@ export class MemoryGit implements GitReader {
 		return {
 			kind: "checkout",
 			commonDir: read.commonDir,
+			// The main work tree, unless a test sets a read of a linked one.
+			gitDir: read.commonDir,
 			root: read.root,
 			branch: read.branch?.replace(/^refs\/heads\//, "") ?? null,
 			head: read.head ?? "4f2c9e1d0a7b3e5f60c1d2e3f4a5b6c7d8e9f001",

@@ -7,7 +7,7 @@ import type {
 } from "@shipfr/contracts";
 import { AGENT_NAME } from "./agents.ts";
 import { type Asked, parseRequest } from "./claims.ts";
-import { claimAndRecord, type ExecutionPorts } from "./execution-writes.ts";
+import { claimAndRecord, type ExecutionPorts, type Opening } from "./execution-writes.ts";
 import { parseIdempotencyKey, takeKey } from "./idempotency.ts";
 import { refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
@@ -50,7 +50,9 @@ export async function peekNext(
 export async function claimNext(
 	ports: ExecutionPorts,
 	project: ProjectDetail,
-	ask: NextAsk,
+	ask: Omit<NextAsk, "runner" | "workspace" | "folder">,
+	/** What a started execution's file begins with (ADR 0030). */
+	opening: Opening | null = null,
 ): Promise<Outcome<NextIssue>> {
 	const asked = checkClaim(ask);
 	if (!asked.ok) return asked;
@@ -67,7 +69,7 @@ export async function claimNext(
 	}
 	let outcome: Outcome<NextIssue>;
 	try {
-		outcome = await pickAndClaim(ports, project, claim, start, asked.value.agent);
+		outcome = await pickAndClaim(ports, project, claim, start, asked.value.agent, opening);
 	} catch (error) {
 		if (key !== null) await ports.runtime.releaseKey(key).catch(() => undefined);
 		throw error;
@@ -86,6 +88,7 @@ async function pickAndClaim(
 	asked: Asked,
 	start: boolean,
 	agent: string | undefined,
+	opening: Opening | null,
 ): Promise<Outcome<NextIssue>> {
 	const work = await readyWork(
 		ports.content,
@@ -102,7 +105,7 @@ async function pickAndClaim(
 			"claim",
 			asked,
 			{ uid: row.uid, id: row.id, title: row.title, file: entry.file, name: entry.name },
-			{ start, files: true },
+			{ start, files: true, ...(start && opening !== null ? { opening } : {}) },
 		);
 		if (claimed.ok) {
 			const { claim, execution } = claimed.value;

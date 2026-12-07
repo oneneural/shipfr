@@ -78,7 +78,13 @@ export type ExecutionCode =
 	| "execution.entry_order"
 	| "execution.end_mismatch"
 	/** A submit for review without the changed source revision (ADR 0014): a warning in its result. */
-	| "execution.no_revision";
+	| "execution.no_revision"
+	/** ADR 0030: an explicit checkout found no work tree to read, so no Workspace entry was written. */
+	| "execution.no_checkout"
+	/** ADR 0030: a `runner` mapping that breaks its rule; the attempt is read as having no runner (a warning). */
+	| "execution.runner_ignored"
+	/** ADR 0030: a control this build doesn't know in a runner's `controls`, ignored; the known ones are kept (a note). */
+	| "execution.unknown_control";
 
 /** Why an import refuses a record (ADR 0017), and what `import check` finds in a bundle (ADR 0019). */
 export type ImportCode =

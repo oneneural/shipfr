@@ -2,7 +2,10 @@ import {
 	type ClaimHolder,
 	type CommandName,
 	type CommentPage,
+	EXECUTION_RUNNER_NAME_MAX,
+	type ExecutionRunnerInput,
 	type IssueClaim,
+	type IssueSubmit,
 	LIST_PAGE_DEFAULT,
 	type MilestonePage,
 	type Outcome,
@@ -127,6 +130,27 @@ import {
 import { MCP_PROTOCOL_VERSIONS } from "./versions.ts";
 
 /**
+ * The runner of an attempt this session starts (ADR 0030): the one given, else the one the server's environment
+ * names (`SHIPFR_RUNNER`, set by a harness), else the session itself, named after its client, which acts on cancel:
+ * it hears of one on its next call.
+ */
+function runnerOf(
+	given: ExecutionRunnerInput | undefined,
+	session: McpSession,
+): ExecutionRunnerInput {
+	if (given !== undefined) return given;
+	if (session.runner !== null) return session.runner;
+	const client = session.connection().client?.name ?? "";
+	const name = client
+		.toLowerCase()
+		.replace(/[^a-z0-9-]+/g, "-")
+		.replace(/^[^a-z]+/, "")
+		.slice(0, EXECUTION_RUNNER_NAME_MAX)
+		.replace(/-+$/, "");
+	return { name: name === "" ? "mcp" : name, controls: ["cancel"] };
+}
+
+/**
  * One MCP connection's claims (SHIP-49): the holder it claims as, with a token the agent never sees, and the issues
  * it holds, released when the connection ends.
  */
@@ -135,6 +159,11 @@ export interface McpSession {
 	holder(): ClaimHolder;
 	/** The issues this session holds, by UID: the scope and reference to release each with. */
 	readonly held: Map<string, { readonly project: string; readonly ref: string }>;
+	/**
+	 * The folder a start named for an issue's attempt (ADR 0030), by the issue's UID and its ID: a submit that names
+	 * none reads that folder, not the server's, so the place it records is the attempt's.
+	 */
+	readonly folders: Map<string, string>;
 	/** The connection as `server_info` reports it: what the client said in its `initialize`, and what was agreed. */
 	connection(): {
 		readonly protocol_version: string | null;
@@ -142,6 +171,8 @@ export interface McpSession {
 	};
 	/** This ShipFR's version. */
 	readonly version: string;
+	/** The runner the server's environment names (ADR 0030); null when none does. */
+	readonly runner: ExecutionRunnerInput | null;
 	/** The version of the service the session's calls go through; null when none answers. */
 	serviceVersion(): Promise<string | null>;
 }
@@ -330,11 +361,15 @@ export const TOOLS: readonly Tool[] = [
 				...(args.claim === true ? { holder: session.holder() } : {}),
 				// A session with a profile skips issues delegated to another (ADR 0029).
 				...(agent === undefined ? {} : { agent }),
+				...(args.claim === true && args.start === true
+					? { runner: runnerOf(args.runner, session) }
+					: {}),
 			});
 			// A claim taken here is this session's, released with the others when it ends.
 			if (outcome.ok && outcome.value.claim) {
 				const { project, issue } = outcome.value;
 				session.held.set(issue.uid, { project: project.uid, ref: issue.uid });
+				if (args.start === true) startedIn(session, issue, args.folder);
 			}
 			return outcome;
 		},
@@ -842,8 +877,8 @@ export const TOOLS: readonly Tool[] = [
 		schema: issueClaimSchema,
 		command: "issue.claim",
 		readOnly: false,
-		call: (api, args, cwd, session) =>
-			tracked(
+		async call(api, args, cwd, session) {
+			const outcome = await tracked(
 				session,
 				args,
 				api.claimIssue({
@@ -852,8 +887,14 @@ export const TOOLS: readonly Tool[] = [
 					holder: session.holder(),
 					...(args.lease_minutes === undefined ? {} : { lease_minutes: args.lease_minutes }),
 					...(args.start === undefined ? {} : { start: args.start }),
+					...(args.start === true ? { runner: runnerOf(args.runner, session) } : {}),
+					...(args.workspace === undefined ? {} : { workspace: args.workspace }),
+					...(args.folder === undefined ? {} : { folder: args.folder }),
 				}),
-			),
+			);
+			if (outcome.ok && args.start === true) startedIn(session, outcome.value.issue, args.folder);
+			return outcome;
+		},
 	}),
 	tool<IssueRenewArgs>({
 		name: "issue_renew",
@@ -1004,14 +1045,23 @@ export const TOOLS: readonly Tool[] = [
 		command: "issue.submit",
 		readOnly: false,
 		async call(api, args, cwd, session) {
+			// Without a folder, the one this session's start named (ADR 0030), so the place recorded is the attempt's.
+			const folder = args.folder ?? session.folders.get(args.ref);
 			const outcome = await api.submitIssue({
 				scope: scopeOf(cwd, args.project),
 				...rest(args),
+				...(folder === undefined ? {} : { folder }),
 				holder: session.holder(),
 			});
 			// A released claim is no longer this session's to release when it ends.
 			if (outcome.ok && !outcome.value.check && outcome.value.claim === null) {
 				session.held.delete(outcome.value.issue.uid);
+			}
+			// The attempt ended: work after it (keep_claim) is a new attempt, which names its own folder.
+			if (outcome.ok && !outcome.value.check) {
+				session.folders.delete(args.ref);
+				const issue = outcome.value.issue as IssueSubmit["issue"] | undefined;
+				if (issue !== undefined) forgetFolder(session, issue);
 			}
 			return outcome;
 		},
@@ -1182,6 +1232,31 @@ export const TOOLS: readonly Tool[] = [
 ];
 
 /** Keeps the session's list of held issues up to date with a claim call's outcome. */
+/**
+ * Remembers the folder a start named for the issue's attempt (by its UID and ID), or forgets an earlier one when this
+ * start named none: the attempt then works in the server's folder.
+ */
+function startedIn(
+	session: McpSession,
+	issue: { readonly uid: string; readonly id: string | null },
+	folder: string | undefined,
+): void {
+	if (folder === undefined) {
+		forgetFolder(session, issue);
+		return;
+	}
+	session.folders.set(issue.uid, folder);
+	if (issue.id !== null) session.folders.set(issue.id, folder);
+}
+
+function forgetFolder(
+	session: McpSession,
+	issue: { readonly uid: string; readonly id: string | null },
+): void {
+	session.folders.delete(issue.uid);
+	if (issue.id !== null) session.folders.delete(issue.id);
+}
+
 async function tracked(
 	session: McpSession,
 	args: { readonly project?: string; readonly ref: string },

@@ -18,6 +18,8 @@ import {
 	type ContextSource,
 	claimedPastDelegate,
 	type MoveReason,
+	runnerText,
+	workspaceText,
 } from "@shipfr/contracts";
 import { revisionOf } from "./revision.ts";
 
@@ -1023,6 +1025,8 @@ function handoffHead(section: ContextHandoffSection): string {
 	lines.push(
 		`- Execution: ${section.execution}, ${section.state}, ${who(section.agent, section.actor, section.via)}`,
 	);
+	if (section.runner !== null) lines.push(`- Runner: ${runnerText(section.runner)}`);
+	if (section.workspace !== null) lines.push(`- Workspace: ${workspaceText(section.workspace)}`);
 	return `${lines.join("\n")}\n\n`;
 }
 

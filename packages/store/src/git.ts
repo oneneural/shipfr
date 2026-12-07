@@ -126,10 +126,12 @@ export function createGitReader({
 		inspect,
 		origin,
 		/**
-		 * A checkout capture (ADR 0028): where the folder is and its branch (`inspect`), HEAD's commit on a branch
+		 * A checkout capture (ADR 0028): where the folder is and its branch (`inspect`), its own Git directory (ADR 0030),
+		 * HEAD's commit on a branch
 		 * (`rev-parse --verify`), `origin`'s URL, whether the work tree is dirty (`status --porcelain`), the base
 		 * (`rev-parse --verify` of the one given, else `symbolic-ref` of `refs/remotes/origin/HEAD`) and the paths
-		 * changed since the merge base (`diff --name-only <base>...HEAD`). No `log`, no `fetch`.
+		 * changed since the merge base (`diff --name-only <base>...HEAD`). No `log`, no `fetch`. A diff that fails without
+		 * timing out gives the checkout without base and paths, with `diffFailed`.
 		 */
 		async checkout(folder: string, base: string | null): Promise<CheckoutRead> {
 			const here = await inspect(folder);
@@ -142,13 +144,22 @@ export function createGitReader({
 				if (!ran.ok && ran.timedOut) return failed(ran);
 				head = ran.ok ? ran.stdout.trim() : null;
 			}
+			// The work tree's own Git directory, which names a linked worktree (ADR 0030).
+			const dir = await run(folder, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+			if (!dir.ok) return failed(dir);
+			const gitDir = await real(dir.stdout.trim());
 			const url = await origin(folder);
 			const status = await run(folder, ["status", "--porcelain", "-z", "--untracked-files=normal"]);
 			if (!status.ok) return failed(status);
 			const dirty = status.stdout !== "";
-			const answer = (compared: string | null, paths: readonly string[] | null): CheckoutRead => ({
+			const answer = (
+				compared: string | null,
+				paths: readonly string[] | null,
+				diffFailed?: string,
+			): CheckoutRead => ({
 				kind: "checkout",
 				commonDir: here.commonDir,
+				gitDir,
 				root: here.root,
 				branch,
 				head,
@@ -156,6 +167,7 @@ export function createGitReader({
 				base: compared,
 				paths,
 				dirty,
+				...(diffFailed === undefined ? {} : { diffFailed }),
 			});
 			// A detached HEAD is recorded as its commit, and an unborn branch has nothing to compare.
 			if (branch === null || head === null) return answer(null, null);
@@ -188,7 +200,12 @@ export function createGitReader({
 				"--no-renames",
 				`${compared}...HEAD`,
 			]);
-			if (!diff.ok) return failed(diff);
+			// A diff that fails without timing out (a stale origin/HEAD, no merge base) leaves the rest of the read.
+			if (!diff.ok) {
+				return diff.timedOut || diff.missing
+					? failed(diff)
+					: answer(null, null, firstLine(diff.stderr) || diff.message);
+			}
 			return answer(compared, names(diff.stdout));
 		},
 		/**

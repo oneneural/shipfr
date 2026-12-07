@@ -19,6 +19,10 @@ import {
 	type CreateProjectInput,
 	type EditIssueInput,
 	type EditMilestoneInput,
+	EXECUTION_CONTROLS,
+	EXECUTION_ISOLATIONS,
+	type ExecutionControl,
+	type ExecutionIsolation,
 	type ExportBundleInput,
 	type ImportBacklogInput,
 	type ImportBundleInput,
@@ -524,6 +528,26 @@ const editMilestone = exact<EditMilestoneInput>()(
 	}),
 );
 
+// ADR 0030: what runs an attempt, and a workspace as told; core checks every value.
+const runner = z.strictObject({
+	name: text,
+	instance: text.exactOptional(),
+	controls: z
+		.array(z.enum(EXECUTION_CONTROLS as [ExecutionControl, ...ExecutionControl[]]))
+		.readonly()
+		.exactOptional(),
+});
+
+const workspace = z.strictObject({
+	repository: text.exactOptional(),
+	branch: text.exactOptional(),
+	worktree: text.exactOptional(),
+	isolation: z
+		.enum(EXECUTION_ISOLATIONS as [ExecutionIsolation, ...ExecutionIsolation[]])
+		.exactOptional(),
+	paths: list.exactOptional(),
+});
+
 const claimIssue = exact<ClaimIssueInput>()(
 	z.strictObject({
 		scope: scope.readonly(),
@@ -531,6 +555,9 @@ const claimIssue = exact<ClaimIssueInput>()(
 		holder,
 		lease_minutes: z.number().exactOptional(),
 		start: z.boolean().exactOptional(),
+		runner: runner.exactOptional(),
+		workspace: workspace.exactOptional(),
+		folder: text.exactOptional(),
 	}),
 );
 
@@ -541,6 +568,9 @@ const nextIssue = exact<NextIssueInput>()(
 		holder: holder.exactOptional(),
 		lease_minutes: z.number().exactOptional(),
 		start: z.boolean().exactOptional(),
+		runner: runner.exactOptional(),
+		workspace: workspace.exactOptional(),
+		folder: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
 		agent: text.exactOptional(),
 	}),
@@ -726,6 +756,9 @@ const startExecution = exact<StartExecutionInput>()(
 		ref: text,
 		holder,
 		lease_minutes: z.number().exactOptional(),
+		runner: runner.exactOptional(),
+		workspace: workspace.exactOptional(),
+		folder: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
 	}),
 );
@@ -778,6 +811,9 @@ const postProgress = exact<PostProgressInput>()(
 		links: list.exactOptional(),
 		blocker: text.exactOptional(),
 		body: text.exactOptional(),
+		checkout: z.boolean().exactOptional(),
+		workspace: workspace.exactOptional(),
+		folder: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
 	}),
 );
@@ -799,6 +835,9 @@ const postHandoff = exact<PostHandoffInput>()(
 		next_step: text.exactOptional(),
 		open_input: text.exactOptional(),
 		body: text.exactOptional(),
+		checkout: z.boolean().exactOptional(),
+		workspace: workspace.exactOptional(),
+		folder: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
 	}),
 );
@@ -816,6 +855,7 @@ const submitIssue = exact<SubmitIssueInput>()(
 		keep_claim: z.boolean().exactOptional(),
 		check: z.boolean().exactOptional(),
 		expected_revision: text.exactOptional(),
+		folder: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
 	}),
 );

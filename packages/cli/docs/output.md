@@ -134,7 +134,8 @@ Text output lists them under `Documents`.
 
 `claim` is the issue's live [claim](#claiming-an-issue) (`ClaimView`), or null when nobody holds one. Text output adds a `Claimed by` line (`claude-1 (cli) until 2026-12-02T11:40:00.000Z`).
 
-`execution` is the live [execution](#executions) under that claim (`ExecutionView`: `uid`, `id`, `state` `running` or `waiting`, `agent`, `actor`, `session`, `last_update`), or null when there is none.
+`execution` is the live [execution](#executions) under that claim (`ExecutionView`: `uid`, `id`, `state` `running` or `waiting`, `agent`, `actor`, `session`, `last_update`, `runner`, `workspace`), or null when there is none.
+Text output says where it works in its Execution line: `ATL-44-e1  running, on atl-44-share in worktree wt17 of atlas (worktree), last update ...`.
 Reading it costs one read-only runtime query, already made for the claim, and one execution file.
 Text output adds `Execution  ATL-42-e1  running, last update 2026-12-03T10:05:00Z`.
 
@@ -1041,6 +1042,11 @@ Whether it is still live is the claim's, kept in `runtime.sqlite`, never in the 
   `change` is `started`, or `unchanged` with the actor's live one (its file made again if it went missing).
   Someone else's live claim is `conflict.claim_held` (exit 4) and nothing is opened.
   `--idempotency-key` makes a resend return the first call's claim and execution.
+  The runner and the place ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)): `--runner`, `--runner-instance` and `--controls` (else `SHIPFR_RUNNER`, `SHIPFR_RUNNER_INSTANCE`, `SHIPFR_RUNNER_CONTROLS`) are written as the frontmatter's `runner` mapping;
+  when the folder (`--folder`, absolute, else the current one) is a Git work tree, the file starts with `## Workspace 1` (see below), and the told place flags write it as told.
+  A bad runner or place is `invalid_input` (exit 2, `details.field` such as `runner.name` or `workspace.repository`) and nothing is written; runner or place flags without `--start` on `issue claim` and `issue next` are a usage error. A bad `SHIPFR_RUNNER*` value is a usage error naming the variable, here and at `mcp start`. `--controls` and `SHIPFR_RUNNER_CONTROLS` take `none` (or nothing) for none, else known controls; `none` beside a control is refused.
+  Reading a file, a runner never makes it invalid: one that breaks the rule is ignored with the warning `execution.runner_ignored`, and a control this version doesn't know with the note `execution.unknown_control`.
+  Text output adds `Runner` and `Workspace` lines.
   `issue claim --start` and `issue next --claim --start` do the same (MCP: `start: true` on `issue_claim` and `issue_next`); `--start` without `--claim` on `issue next` is `invalid_input`, and `issue renew` takes none.
 - **How it ends:** `issue release` ends it as `released` and `issue revoke` as `revoked` (with `By`), each appending `## Ended` (`At`, `Reason`) and inserting `ended_at` and `outcome` before the closing `---`, the only time the frontmatter changes.
   A lease that runs out is `expired` and a reset or recovery `reset`: reads derive them at once, and the next claim or start on the issue records them in the file.
@@ -1048,7 +1054,8 @@ Whether it is still live is the claim's, kept in `runtime.sqlite`, never in the 
 - **States:** `running` (no end in the file and its claim live at its generation), `waiting` (running, and the last entry is a Progress with a `Blocker` or a Handoff with `Open input`, or a pending [request](#requests) names it), `submitted`, `released`, `revoked`, `expired`, `reset` and `orphaned`.
   `last_update` is the later of the last entry's `At` and the holder's last call on the issue.
 - **`execution list`** (`ExecutionList`): the project's executions, newest first, with `--issue`, `--agent`, `--live` or `--ended`; 20 a page (`--limit` 1 to 100).
-  Each row (`ExecutionSummary`) has `uid`, `id`, `file`, `issue` (`uid`, `id`), `agent`, `actor`, `via`, `session`, `generation`, `started_at`, `ended_at`, `state`, `last_update`, `entries` (a count), `phase` (the newest progress report's `Phase`, or null), `latest` (the newest progress report, handoff or submit: `kind`, `n`, `at` and `text`, the text plain on one line, cut at a word to about 280 characters with `…`; null before the first), `blocker` (while `waiting`, the question it waits on, the same way; else null), `revision` and `diagnostics`; never the whole text.
+  Each row (`ExecutionSummary`) has `uid`, `id`, `file`, `issue` (`uid`, `id`), `agent`, `actor`, `via`, `session`, `generation`, `started_at`, `ended_at`, `state`, `last_update`, `entries` (a count), `phase` (the newest progress report's `Phase`, or null), `latest` (the newest progress report, handoff or submit: `kind`, `n`, `at` and `text`, the text plain on one line, cut at a word to about 280 characters with `…`; null before the first), `blocker` (while `waiting`, the question it waits on, the same way; else null), `runner` (`name`, `instance`, `controls`; null when none was recorded), `workspace` (the latest `## Workspace` entry: `n`, `at`, `repository`, `branch`, `head`, `base`, `worktree`, `isolation`, `source`, `paths`, `paths_truncated`; null before the first), `revision` and `diagnostics`; never the whole text.
+  Text output adds a WHERE column, "on <branch> in worktree <name> of <repository> (<isolation>)", only when a listed execution recorded where it works.
   It reads each file's frontmatter and `runtime.sqlite` once, read-only.
 - **`execution show <ref>`** (`ExecutionShow`): by execution ID (any case) or UID, or by issue (its live execution, else its latest).
   `execution` is the summary, `preamble` any text before the first entry, `last_handoff` the last `## Handoff` in full, and `entries` the entries newest first (`kind`, `n`, `at`, `facts`, `text`, `fields`), 10 a page (`--limit` 1 to 50).
@@ -1074,8 +1081,13 @@ Whether it is still live is the claim's, kept in `runtime.sqlite`, never in the 
   Text that would break the file's entries (a heading of level 1 to 3, a setext heading, a code fence never closed; in a body, a heading of level 1 or 2 or an unknown field) is `invalid_input` (exit 2) with `details.field` and `details.line`, as are a fact over 200 characters, a list item over 500,
   a list over 100 items and an entry over 64 KiB.
   `--idempotency-key` appends at most once, even after a crash once the entry is in place.
+  `--checkout` (MCP `checkout: true`) also records where the work is, read from Git in the folder (or `--folder`), as a `## Workspace <n>` entry just before the posted one in the same write; outside a work tree nothing is recorded and the result warns `execution.no_checkout`.
+  The place flags (`--isolation`, `--worktree-name`, `--repository`, `--path`, and `--branch` on progress) tell it instead, with `Source: told`; with `--checkout` they are a usage error.
+  On a handoff, `--branch` is the handoff's own fact and joins a told place only beside another place flag.
   `ExecutionPost` has `project`, `issue`, `opened`, `claim` (renewed), `execution` (the summary after the entry: `waiting` after a `Blocker` or `Open input`) and `entry` (as `execution show` gives entries).
   The service publishes `execution.updated`.
+- **Workspace entries** ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)): `- At`, then `Repository` (a key of the descriptor's `repositories`, by the binding's common Git directory, else by `origin`), `Branch`, `Head`, `Base`, `Worktree` (`main`, or Git's name for a linked worktree, never a path), `Isolation` (`shared`, `worktree`, `clone`; told: `container`, `vm`, `remote`), `Source` (`checkout` or `told`) and `Paths truncated`, each only when known, then `### Paths` (at most 500).
+  Written at start, at submit (just before `## Submitted`) and on `--checkout` or a told place; the latest is the execution's place. `execution show` lists them as `workspace` entries.
 - **Problems** are shown, never fixed: a missing or bad key, another project's `project_uid`, or `ended_at` without `outcome`, makes the file invalid (`validation.*` errors) and ShipFR never writes to it;
   an unknown level-2 heading is `execution.unknown_entry` (note), entries out of order `execution.entry_order` (warning), and an `## Ended` that disagrees with the frontmatter `execution.end_mismatch` (warning).
   Unknown keys and facts are `metadata.unknown_key` notes, kept as written.
@@ -1119,7 +1131,7 @@ It writes nothing: it reads the issue, the project's instructions file, the work
 - **Sections, in this order:** `## Issue` (source path, UID, revision, status with label and category, priority, assignee, delegate (only when set), labels, estimate, due, block, claim (with `not the delegate (X)` when another agent holds it), and the plan's revision or `none`, [ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#the-plans-revision)), `## Body`,
   `## Project instructions` (only when the project has one: `AGENTS.md` in the project root, with its path and revision, labelled `Trust: project configuration`; see below), `## Criteria` (each item with its box; checked is self-reported),
   `## Completion` (the workflow file and its revision, the state, where a submit would move it and whether it may now with every reason, each move from the state with its gates and whether it is allowed now, the shortest route to a done state, and, when that done state has gates, a `Done:` line with what it still needs or that it has what it needs),
-  `## Last handoff` (the issue's newest execution's last `## Handoff` entry as written),
+  `## Last handoff` (the issue's newest execution's last `## Handoff` entry as written, with `- Runner:` and `- Workspace:` lines when the execution recorded them, ADR 0030),
   `## Prerequisites` (each `blocked_by` issue: its status, whether it is satisfied, and its own last handoff's summary, up to 1,000 bytes) `## Documents` (each linked document: path, mount, revision and its text after the frontmatter),
   `## Comments` (the latest 20 comments that fit, oldest first, each with its source, author, time and revision), only when the descriptor lists repositories
   `## Repositories` (the descriptor as its source, then one line per repository: its key, remote or `no remote`, `path_base` or `whole repository`, and `bound here at <path>` or `not bound on this machine`; ADR 0016),
@@ -1439,6 +1451,10 @@ Lists that contain broken projects or issues still succeed and show them; so doe
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**New after v0.11.0-pre.8, runner and workspace** ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md), [above](#executions)): `runner` and `workspace` on `ExecutionSummary`, `ExecutionView` (`issue show`'s live execution) and the context pack's `ContextHandoffSection` (`ExecutionRunner`, `ExecutionWorkspace`); the entry kind `workspace` in `execution show`;
+`runner`, `workspace` and `folder` on `StartExecutionInput`, `ClaimIssueInput` and `NextIssueInput`, `checkout`, `workspace` and `folder` on `PostProgressInput` and `PostHandoffInput`, and `folder` on `SubmitIssueInput` (MCP's `issue_claim`, `issue_next`, `execution_progress`, `execution_handoff` and `issue_submit`, so the tool count is unchanged); the warning `execution.no_checkout`, the warning `execution.runner_ignored` and the note `execution.unknown_control`; `runnerText`, `workspaceText`, `parseControls` and `runnerFromEnvironment` (checked, naming the variable).
+v0.11.0-pre.8 reads a file with a `runner` key and Workspace entries with `metadata.unknown_key` and `execution.unknown_entry` notes, and leaves it unchanged.
 
 **New after v0.11.0-pre.8, learning a person's answer:** `--wait <seconds>` on `issue ask` and `request show`, and exit code 7 when it runs out ([above](#exit-7)); `requests` on `IssueShow` and `ExecutionShow` (so on `ExecutionResume`) and the warning `requests.unreadable`; an execution `waiting` on a pending request it asked, with the request's title as its `blocker`; the context pack's `## Requests` (`sections.requests`, `ContextRequest`, the source kind `request`, the omitted section `requests`, `CONTEXT_REQUEST_LIMIT`); the events `request.created`, `request.resolved` and `request.changed` with `request` on the change; `REQUEST_WAIT_SECONDS_MAX`, `REQUEST_CLI_WAIT_SECONDS_MAX` and `REQUEST_WAIT_POLL_MS`; and MCP's `issue_ask`, `request_show` (with `wait_seconds`), `request_list`, `request_answer` and `request_withdraw` (53 tools).
 

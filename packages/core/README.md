@@ -217,10 +217,11 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
 
 - **The context pack** ([ADR 0015](../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#the-context-pack)): `context.ts`.
   `issueContext` gathers the issue, its criteria, its completion policy, its last handoff, its prerequisites and its linked documents through the reading ports, and `@shipfr/markdown`'s `renderContextPack` fills the budget and renders it ([context](docs/context.md)).
-- **Executions** ([ADR 0014](../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-execution-file)): `executions.ts`, `execution-writes.ts`, `execution-reads.ts`.
+- **Executions** ([ADR 0014](../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-execution-file)): `executions.ts`, `execution-writes.ts`, `execution-reads.ts`, `execution-places.ts`.
   `startExecution`, and `claimIssue` or `nextIssue` with `start`, claim and open an execution (its row in the claim's transaction, then its file, journaled); a release or revoke ends it, and any claim on the issue records an expiry or reset it finds;
   `postProgress` and `postHandoff` (`execution-posts.ts`) check an agent's text and append through `appendEntry`, which renews the live claim and opens an execution when none is live;
   `submitIssue` (`submit.ts`) moves the issue to review under the live claim, records `## Submitted` and ends the execution and the claim; `listExecutions` and `showExecution` read files and the runtime store once, read-only ([docs/executions.md](docs/executions.md)).
+  A start writes its `runner` and a submit, a start or a post with `checkout` writes a `## Workspace <n>` entry, read from Git before the lock or told (`execution-places.ts`, [ADR 0030](../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md), [docs/executions.md](docs/executions.md#runner-and-workspace)).
 - **Activity** ([ADR 0024](../../docs/adr/0024-activity-is-a-machine-local-log.md)): `activity.ts`.
   `createActivitySink(store, clock)` turns each published `Change` into one entry (`activityOf`: an edit that changed `status` is `issue.moved`; renewals, execution progress, relocations and unregistrations aren't kept) and never throws; `fanOut` publishes to several sinks.
   `listActivity` checks the input, reads a page of the projects in scope (a folder in no project, or `all`, is every registered project), and adds each issue's current title from the index rows, else the files ([docs/activity.md](docs/activity.md)).

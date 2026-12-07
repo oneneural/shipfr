@@ -12,6 +12,7 @@ import { type ClaimTarget, parseRequest, requireLiveClaim } from "./claims.ts";
 import { loadCompletionFiles } from "./completion-gates.ts";
 import { parseExpectedRevision, short } from "./edit-issue.ts";
 import { publish } from "./events.ts";
+import type { PlaceRead } from "./execution-places.ts";
 import { checkSubmitText } from "./execution-posts.ts";
 import { type ExecutionPorts, recordSubmit } from "./execution-writes.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
@@ -42,7 +43,9 @@ import { checkProjectWritable } from "./writable.ts";
 export async function submitIssue(
 	ports: ExecutionPorts & { readonly seals: ReviewSeals },
 	project: ProjectDetail,
-	input: Omit<SubmitIssueInput, "scope">,
+	input: Omit<SubmitIssueInput, "scope" | "folder">,
+	/** The submitting folder's workspace (ADR 0030), read before the lock. */
+	place: PlaceRead | null = null,
 ): Promise<Outcome<IssueSubmit>> {
 	const asked = parseRequest("renew", { holder: input.holder });
 	if (!asked.ok) return asked;
@@ -342,11 +345,19 @@ export async function submitIssue(
 		}
 
 		// 2 and 3. The execution's Submitted entry and end, then its end and the claim's release.
-		const recorded = await recordSubmit(ports, current, session, asked.value, claimTarget, {
-			facts: [...text.value.facts, ["To", to]],
-			text: text.value.text,
-			keepClaim: input.keep_claim === true,
-		});
+		const recorded = await recordSubmit(
+			ports,
+			current,
+			session,
+			asked.value,
+			claimTarget,
+			{
+				facts: [...text.value.facts, ["To", to]],
+				text: text.value.text,
+				keepClaim: input.keep_claim === true,
+			},
+			place,
+		);
 		if (!recorded.ok) return recorded;
 		return success(answer(to, now, recorded.value), [...recorded.warnings, ...warnings]);
 	});

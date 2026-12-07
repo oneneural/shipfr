@@ -1,6 +1,6 @@
 # ADR 0014: Agent profiles, executions, handoffs and reconnects
 
-- **Status:** Proposed, 2026-12-03 (it follows answers 6-A and 7-A, decision-35). Amended 2026-12-07 by [ADR 0029](0029-requests-to-people-and-the-agent-delegate.md) ([a pending request makes an execution `waiting`](#2026-12-07-a-pending-request-makes-an-execution-waiting-adr-0029))
+- **Status:** Proposed, 2026-12-03 (it follows answers 6-A and 7-A, decision-35). Amended 2026-12-07 by [ADR 0029](0029-requests-to-people-and-the-agent-delegate.md) ([a pending request makes an execution `waiting`](#2026-12-07-a-pending-request-makes-an-execution-waiting-adr-0029)) and by [ADR 0030](0030-runs-runners-workspaces-dispatch-and-controls.md) ([runner, dispatch key, retry and Workspace entries](#2026-12-07-runner-dispatch-key-retry-and-workspace-entries-adr-0030))
 - **Date:** 2026-12-03
 - **Task:** SHIP-277.1, in the Record the work slice (SHIP-277); the format and rules for SHIP-89 to SHIP-93, SHIP-101, SHIP-113 and the CLI and MCP part of SHIP-110
 - **Deciders:** the maintainers
@@ -609,3 +609,7 @@ Limits accepted for M2: a profile is a label anyone on the machine can use; an e
 ## 2026-12-07: a pending request makes an execution `waiting` (ADR 0029)
 
 An execution is also `waiting` while its issue has a pending request to a person that names it, as [ADR 0029](0029-requests-to-people-and-the-agent-delegate.md#amendment-to-adr-0014-a-pending-request-makes-an-execution-waiting) records. This amends [States and liveness](#states-and-liveness) above. The state is still derived, never written. Built 2026-12-07 by SHIP-333.2: the execution's `blocker` is then the request's title, unless its last entry has a Blocker or Open input.
+
+## 2026-12-07: runner, dispatch key, retry and Workspace entries (ADR 0030)
+
+An execution may carry three more frontmatter keys, written when its file is created and never changed: `runner` (what runs the attempt and the controls it acts on), `dispatch_key` and `retry_of`. It gains one entry kind, `## Workspace <n>`, appended by the claim holder like Progress, which records where the attempt works with no machine path. [ADR 0030](0030-runs-runners-workspaces-dispatch-and-controls.md) records them. No `outcome` value is added: a cancelled attempt still ends `released` or `revoked`. Older builds keep the new keys and entries with notes.

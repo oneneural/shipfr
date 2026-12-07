@@ -22,7 +22,7 @@ An execution is the record of one claim's work on an issue: a file in `.shipfr/e
 1. The issue is found as `issue claim` finds it; it needs a valid `id`, since the execution is named by it.
 2. The number is one more than the highest among the issue's file names, the `id`s in those files and this machine's rows, so a file someone deleted never gives its number again on this machine.
 3. `claimWithExecutions` grants or renews the claim and, in the same `updateClaim` transaction, inserts the row at the claim's generation. A live row under the caller's claim is returned instead (`unchanged`) and touched.
-4. The file is created (hard link, never replacing one) with the frontmatter and no entries. A live execution whose file went missing gets it again.
+4. The file is created (hard link, never replacing one) with the frontmatter and no entries, or with `## Workspace 1` when the start read or was told a place. A live execution whose file went missing gets it again, without the start's runner or place.
 5. `execution.started` is published after the file is in place.
 
 ## Ending one
@@ -38,6 +38,15 @@ A paused project (ADR 0008) still releases and revokes: the row records the end 
 A file that already records an end, is invalid or is gone is left alone: the runtime store has the end.
 
 Release now takes the project lock, since it may write the `## Ended` entry.
+
+## Runner and workspace
+
+`execution-places.ts` holds what runs an attempt and where it works ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)):
+
+- `parseRunner` checks a start's `runner` (name in the profile-name form, at most 64 characters, instance one line of at most 100 characters, controls from `cancel` and `retry`, no other key) and `runnerMapping` gives the frontmatter mapping, written after `started_at`. A runner without a start is `invalid_input` (`shipfr.ts`'s `prepareStart`). Reading a file, `executions.ts`'s `readRunner` never makes it invalid: a runner that breaks the rule is ignored with the warning `execution.runner_ignored`, and an unknown control with the note `execution.unknown_control`, the known ones kept.
+- `readPlace` runs before the project lock: it checks a told `workspace` (`parseWorkspace`) or reads the folder's checkout through the Git reader (`scope.cwd`, or the absolute `folder`). A start and a submit read it always; a post only with `checkout`. Outside a work tree there is nothing to write, and an asked checkout warns `execution.no_checkout`.
+- `workspaceEntry`, under the lock, builds the `## Workspace <n>` entry: the repository by the binding's common Git directory, else by `origin`; the isolation (`shared` for the binding's own checkout, `worktree` for another work tree, `clone` for a remote match, as told otherwise); the worktree's name (`main`, else the last part of the Git directory, left out when it breaks the told rule); at most 500 paths, with `Paths truncated`. A told repository must be one of the project's. No folder is ever written.
+- A post's entry goes in the same append as the posted one (`appendExecutionEntry`'s `before`), and a submit's just before `Submitted`. A submit that names no folder (`PlaceRead`'s `named`) writes none when the latest place was told, or another repository or worktree (`submitPlace`). A checkout whose diff failed without timing out (`diffFailed`) gives an entry without `Base` and paths. `summarize` gives `runner` and the latest `workspace` to every summary, `issue show`'s live execution and the context pack's last handoff.
 
 ## Progress and handoffs
 

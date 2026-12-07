@@ -424,6 +424,7 @@ describe("local Git, for one issue's read (ADR 0028's table)", () => {
 		git.checkoutReads.set(CODE, {
 			kind: "checkout",
 			commonDir: CODE_GIT,
+			gitDir: CODE_GIT,
 			root: CODE,
 			branch: "atl-1-merged",
 			head: HEAD,
@@ -489,6 +490,7 @@ describe("local Git, for one issue's read (ADR 0028's table)", () => {
 		git.checkoutReads.set(CODE, {
 			kind: "checkout",
 			commonDir: CODE_GIT,
+			gitDir: CODE_GIT,
 			root: CODE,
 			branch: "merged-into-main",
 			head: HEAD,

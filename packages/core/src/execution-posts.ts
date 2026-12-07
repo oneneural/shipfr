@@ -10,6 +10,7 @@ import {
 	type ProjectDetail,
 } from "@shipfr/contracts";
 import { readEntryText } from "@shipfr/markdown";
+import type { PlaceRead } from "./execution-places.ts";
 import { appendEntry, type ExecutionPorts, type PostedEntry } from "./execution-writes.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { failure, success } from "./outcome.ts";
@@ -48,12 +49,14 @@ export function postProgress(
 	ports: ExecutionPorts,
 	project: ProjectDetail,
 	input: Omit<PostProgressInput, "scope">,
+	place: PlaceRead | null = null,
 ): Promise<Outcome<ExecutionPost>> {
-	const { holder, idempotency_key, ...rest } = input;
+	const { holder, idempotency_key, checkout, workspace, folder: _folder, ...rest } = input;
 	const entry = checkEntry("Progress", rest, [["Phase", "phase"]], PROGRESS_FIELDS, true);
-	return post(ports, project, input.ref, holder, entry, idempotency_key, {
+	return post(ports, project, input.ref, holder, entry, idempotency_key, place, {
 		kind: "progress",
 		...rest,
+		...placeKey(checkout, workspace),
 	});
 }
 
@@ -62,8 +65,9 @@ export function postHandoff(
 	ports: ExecutionPorts,
 	project: ProjectDetail,
 	input: Omit<PostHandoffInput, "scope">,
+	place: PlaceRead | null = null,
 ): Promise<Outcome<ExecutionPost>> {
-	const { holder, idempotency_key, ...rest } = input;
+	const { holder, idempotency_key, checkout, workspace, folder: _folder, ...rest } = input;
 	const entry = checkEntry(
 		"Handoff",
 		rest,
@@ -74,10 +78,19 @@ export function postHandoff(
 		HANDOFF_FIELDS,
 		false,
 	);
-	return post(ports, project, input.ref, holder, entry, idempotency_key, {
+	return post(ports, project, input.ref, holder, entry, idempotency_key, place, {
 		kind: "handoff",
 		...rest,
+		...placeKey(checkout, workspace),
 	});
+}
+
+/** What a resend compares of a post's place (ADR 0030): whether it read the checkout, and a told workspace. */
+function placeKey(checkout: unknown, workspace: unknown): Readonly<Record<string, unknown>> {
+	return {
+		...(checkout === undefined ? {} : { checkout }),
+		...(workspace === undefined ? {} : { workspace }),
+	};
 }
 
 async function post(
@@ -87,6 +100,7 @@ async function post(
 	holder: PostProgressInput["holder"],
 	entry: Outcome<PostedEntry>,
 	idempotencyKey: string | undefined,
+	place: PlaceRead | null,
 	keyInput: Readonly<Record<string, unknown>>,
 ): Promise<Outcome<ExecutionPost>> {
 	if (typeof ref !== "string" || ref.trim() === "") {
@@ -102,6 +116,7 @@ async function post(
 		holder,
 		entry: entry.value,
 		...(key.value === null ? {} : { key: { key: key.value, input: keyInput } }),
+		...(place === null || place.kind === "none" ? {} : { place }),
 	});
 }
 

@@ -5,6 +5,8 @@ import type {
 	BindingRoute,
 	BundleImportResult,
 	Diagnostic,
+	ExecutionRunner,
+	ExecutionWorkspaceInput,
 	ImageReader,
 	IssueClaim,
 	Outcome,
@@ -37,10 +39,11 @@ import { editIssue } from "./edit-issue.ts";
 import { attributed } from "./events.ts";
 import { listEvidence } from "./evidence-reads.ts";
 import { addEvidence } from "./evidence-writes.ts";
+import { type PlaceRead, parseRunner, readPlace, workspaceEntry } from "./execution-places.ts";
 import { postHandoff, postProgress } from "./execution-posts.ts";
 import { listExecutions, showExecution } from "./execution-reads.ts";
 import { resumeExecution } from "./execution-resume.ts";
-import { claimAndRecord, findTarget, startExecution } from "./execution-writes.ts";
+import { claimAndRecord, findTarget, type Opening, startExecution } from "./execution-writes.ts";
 import { exportArchive } from "./export-archive.ts";
 import { exportBundle } from "./export-bundle.ts";
 import { listGitLinks } from "./git-link-reads.ts";
@@ -85,6 +88,7 @@ import { reviewPlan } from "./review-writes.ts";
 import { resolveProject } from "./scope.ts";
 import { checkSearchInput, type SearchScope, search } from "./search.ts";
 import { submitIssue } from "./submit.ts";
+import { wholeSeconds } from "./time.ts";
 import { showWorkflow, useWorkflow, validateWorkflow } from "./use-workflow.ts";
 import { decorate, gateWrite, readWarnings } from "./worktree.ts";
 import { archivedError, checkProjectReadable } from "./writable.ts";
@@ -101,6 +105,67 @@ export function createShipfr(ports: Ports): Shipfr {
 		reader: ports.runtime,
 		clock: ports.clock,
 	};
+	/**
+	 * A start's runner and place (ADR 0030), before the project lock: the runner checked, and the checkout read in
+	 * `folder` (else the caller's folder) unless a workspace is told. Without `start` none of them may be given.
+	 */
+	const prepareStart = async (
+		input: {
+			readonly runner?: unknown;
+			readonly workspace?: unknown;
+			readonly folder?: unknown;
+		},
+		cwd: string,
+		start: boolean,
+	): Promise<Outcome<{ readonly runner: ExecutionRunner | null; readonly place: PlaceRead }>> => {
+		if (!start) {
+			for (const field of ["runner", "workspace", "folder"] as const) {
+				if (input[field] !== undefined) {
+					return failure(
+						"invalid_input",
+						`${field} goes with start: it describes the execution a start opens.`,
+						{
+							details: { field },
+						},
+					);
+				}
+			}
+			return success({ runner: null, place: { kind: "none", warnings: [] } });
+		}
+		const runner = parseRunner(input.runner);
+		if (!runner.ok) return runner;
+		const place = await readPlace(ports.git, cwd, {
+			workspace: input.workspace as ExecutionWorkspaceInput | undefined,
+			folder: input.folder as string | undefined,
+			read: "always",
+		});
+		if (!place.ok) return place;
+		return success({ runner: runner.value, place: place.value });
+	};
+	/** The opening a prepared start gives, under the project lock: its Workspace 1 entry built against the project. */
+	const openingOf = (
+		project: ProjectDetail,
+		prepared: { readonly runner: ExecutionRunner | null; readonly place: PlaceRead },
+	): Outcome<Opening> => {
+		const workspace = workspaceEntry(prepared.place, project, 1, wholeSeconds(ports.clock.now()));
+		if (!workspace.ok) return workspace;
+		return success(
+			{ runner: prepared.runner, workspace: workspace.value },
+			prepared.place.warnings,
+		);
+	};
+	/** A post's or submit's place (ADR 0030), before the project lock. */
+	const placeOf = (
+		input: { readonly workspace?: unknown; readonly folder?: unknown; readonly checkout?: unknown },
+		cwd: string,
+		read: "always" | "checkout",
+	): Promise<Outcome<PlaceRead>> =>
+		readPlace(ports.git, cwd, {
+			workspace: input.workspace as ExecutionWorkspaceInput | undefined,
+			folder: input.folder as string | undefined,
+			checkout: input.checkout as boolean | undefined,
+			read,
+		});
 
 	/**
 	 * Runs `work` on the project the scope names, reached from any worktree of its repository (ADR 0008). A read
@@ -149,7 +214,12 @@ export function createShipfr(ports: Ports): Shipfr {
 		({
 			scope,
 			...request
-		}: ClaimRequest & { readonly start?: boolean }): Promise<Outcome<IssueClaim>> =>
+		}: ClaimRequest & {
+			readonly start?: boolean;
+			readonly runner?: unknown;
+			readonly workspace?: unknown;
+			readonly folder?: unknown;
+		}): Promise<Outcome<IssueClaim>> =>
 			guard(() => {
 				if (request.start !== undefined && typeof request.start !== "boolean") {
 					return Promise.resolve(
@@ -174,14 +244,17 @@ export function createShipfr(ports: Ports): Shipfr {
 				const run = async (
 					project: ProjectDetail,
 					files: boolean,
+					opening: Opening | null = null,
 				): Promise<Outcome<IssueClaim>> => {
-					const asked = parseRequest(operation, request);
+					const { runner: _runner, workspace: _workspace, folder: _folder, ...rest } = request;
+					const asked = parseRequest(operation, rest);
 					if (!asked.ok) return asked;
 					const target = await findTarget(ports.content, project, request.ref, "Claim");
 					if (!target.ok) return target;
 					return claimAndRecord(ports, project, operation, asked.value, target.value, {
 						start,
 						files,
+						...(opening === null ? {} : { opening }),
 					});
 				};
 				switch (operation) {
@@ -206,13 +279,21 @@ export function createShipfr(ports: Ports): Shipfr {
 					// A claim may grant the issue to a new owner: under the project lock, like a write, so a fenced write's
 					// check and its rename never interleave with a change of owner (SHIP-39).
 					case "claim":
-						return inProject(scope, "write", (project) =>
-							ports.locks.withProjectLock(project.uid, async () => {
+						return inProject(scope, "write", async (project) => {
+							const prepared = await prepareStart(request, scope.cwd, start);
+							if (!prepared.ok) return prepared;
+							return ports.locks.withProjectLock(project.uid, async () => {
 								const gate = await gateWrite(ports, project);
 								if (!gate.ok) return gate;
-								return decorate(await run(project, true), gate.value, undefined);
-							}),
-						);
+								const opening = openingOf(project, prepared.value);
+								if (!opening.ok) return opening;
+								return decorate(
+									await run(project, true, start ? opening.value : null),
+									[...gate.value, ...opening.warnings],
+									undefined,
+								);
+							});
+						});
 				}
 			});
 	return {
@@ -382,13 +463,22 @@ export function createShipfr(ports: Ports): Shipfr {
 		nextIssue: ({ scope, ...ask }) =>
 			guard(() =>
 				ask.claim === true
-					? inProject(scope, "write", (project) =>
-							ports.locks.withProjectLock(project.uid, async () => {
+					? inProject(scope, "write", async (project) => {
+							const prepared = await prepareStart(ask, scope.cwd, ask.start === true);
+							if (!prepared.ok) return prepared;
+							const { runner: _runner, workspace: _workspace, folder: _folder, ...rest } = ask;
+							return ports.locks.withProjectLock(project.uid, async () => {
 								const gate = await gateWrite(ports, project);
 								if (!gate.ok) return gate;
-								return decorate(await claimNext(ports, project, ask), gate.value, undefined);
-							}),
-						)
+								const opening = openingOf(project, prepared.value);
+								if (!opening.ok) return opening;
+								return decorate(
+									await claimNext(ports, project, rest, opening.value),
+									[...gate.value, ...opening.warnings],
+									undefined,
+								);
+							});
+						})
 					: inProject(scope, "read", (project) => peekNext(reader.content, claims, project, ask)),
 			),
 		// The one write to issue files: it gets the writer and the project locks, and checks the branch under the lock.
@@ -637,15 +727,23 @@ export function createShipfr(ports: Ports): Shipfr {
 		addAgent: (input) => guard(() => addAgent(ports, input)),
 		removeAgent: (input) => guard(() => removeAgent(ports.agents, input)),
 		// Claims (or renews) and opens an execution under the project lock, like `issue claim` (ADR 0014).
-		startExecution: ({ scope, ...input }) =>
+		startExecution: ({ scope, runner, workspace, folder, ...input }) =>
 			guard(() =>
-				inProject(scope, "write", (project) =>
-					ports.locks.withProjectLock(project.uid, async () => {
+				inProject(scope, "write", async (project) => {
+					const prepared = await prepareStart({ runner, workspace, folder }, scope.cwd, true);
+					if (!prepared.ok) return prepared;
+					return ports.locks.withProjectLock(project.uid, async () => {
 						const gate = await gateWrite(ports, project);
 						if (!gate.ok) return gate;
-						return decorate(await startExecution(ports, project, input), gate.value, undefined);
-					}),
-				),
+						const opening = openingOf(project, prepared.value);
+						if (!opening.ok) return opening;
+						return decorate(
+							await startExecution(ports, project, input, opening.value),
+							[...gate.value, ...opening.warnings],
+							undefined,
+						);
+					});
+				}),
 			),
 		// Execution files and one read-only pass over the runtime store; nothing is written (SHIP-45).
 		listExecutions: ({ scope, ...ask }) =>
@@ -716,34 +814,56 @@ export function createShipfr(ports: Ports): Shipfr {
 		// Appends under the project lock and the caller's live claim, which it renews (ADR 0014, calls 6 and 9).
 		postProgress: ({ scope, ...input }) =>
 			guard(() =>
-				inProject(scope, "write", (project) =>
-					ports.locks.withProjectLock(project.uid, async () => {
+				inProject(scope, "write", async (project) => {
+					const place = await placeOf(input, scope.cwd, "checkout");
+					if (!place.ok) return place;
+					return ports.locks.withProjectLock(project.uid, async () => {
 						const gate = await gateWrite(ports, project);
 						if (!gate.ok) return gate;
-						return decorate(await postProgress(ports, project, input), gate.value, undefined);
-					}),
-				),
+						return decorate(
+							await postProgress(ports, project, input, place.value),
+							[...gate.value, ...place.value.warnings],
+							undefined,
+						);
+					});
+				}),
 			),
 		postHandoff: ({ scope, ...input }) =>
 			guard(() =>
-				inProject(scope, "write", (project) =>
-					ports.locks.withProjectLock(project.uid, async () => {
+				inProject(scope, "write", async (project) => {
+					const place = await placeOf(input, scope.cwd, "checkout");
+					if (!place.ok) return place;
+					return ports.locks.withProjectLock(project.uid, async () => {
 						const gate = await gateWrite(ports, project);
 						if (!gate.ok) return gate;
-						return decorate(await postHandoff(ports, project, input), gate.value, undefined);
-					}),
-				),
+						return decorate(
+							await postHandoff(ports, project, input, place.value),
+							[...gate.value, ...place.value.warnings],
+							undefined,
+						);
+					});
+				}),
 			),
 		// Moves the issue, then records the execution, then ends it and releases the claim (ADR 0014, call 10).
-		submitIssue: ({ scope, ...input }) =>
+		submitIssue: ({ scope, folder, ...input }) =>
 			guard(() =>
-				inProject(scope, "write", (project) =>
-					ports.locks.withProjectLock(project.uid, async () => {
+				inProject(scope, "write", async (project) => {
+					// The submitting folder's workspace (ADR 0030); a check writes nothing, so reads no Git.
+					const place: Outcome<PlaceRead> =
+						input.check === true
+							? success({ kind: "none", warnings: [] })
+							: await placeOf({ folder }, scope.cwd, "always");
+					if (!place.ok) return place;
+					return ports.locks.withProjectLock(project.uid, async () => {
 						const gate = await gateWrite(ports, project);
 						if (!gate.ok) return gate;
-						return decorate(await submitIssue(ports, project, input), gate.value, undefined);
-					}),
-				),
+						return decorate(
+							await submitIssue(ports, project, input, place.value),
+							gate.value,
+							undefined,
+						);
+					});
+				}),
 			),
 		// The Backlog.md import (ADR 0017): the dry run and the check read the source and the project and write nothing;
 		// the import writes the plan into the project, under its lock, and never the source.

@@ -21,13 +21,21 @@ import {
 	EVIDENCE_BODY_MAX,
 	EVIDENCE_CRITERIA_MAX,
 	EVIDENCE_SOURCE_MAX,
+	EXECUTION_CONTROLS,
 	EXECUTION_ENTRIES_DEFAULT,
 	EXECUTION_ENTRIES_MAX,
 	EXECUTION_FACT_MAX,
+	EXECUTION_ISOLATIONS,
 	EXECUTION_ITEM_MAX,
 	EXECUTION_ITEMS_MAX,
 	EXECUTION_LIST_DEFAULT,
 	EXECUTION_LIST_MAX,
+	EXECUTION_RUNNER_INSTANCE_MAX,
+	EXECUTION_WORKSPACE_PATHS_MAX,
+	type ExecutionControl,
+	type ExecutionIsolation,
+	type ExecutionRunnerInput,
+	type ExecutionWorkspaceInput,
 	GIT_LINK_NOTE_MAX,
 	GIT_LINK_PATHS_MAX,
 	LIST_PAGE_DEFAULT,
@@ -181,6 +189,9 @@ export type IssueClaimArgs = Project & {
 	readonly ref: string;
 	readonly lease_minutes?: number;
 	readonly start?: boolean;
+	readonly runner?: ExecutionRunnerInput;
+	readonly workspace?: ExecutionWorkspaceInput;
+	readonly folder?: string;
 };
 export type IssueRenewArgs = Project & { readonly ref: string; readonly lease_minutes?: number };
 export type ExecutionListArgs = Project & {
@@ -226,6 +237,9 @@ export type IssueNextArgs = Project & {
 	readonly claim?: boolean;
 	readonly lease_minutes?: number;
 	readonly start?: boolean;
+	readonly runner?: ExecutionRunnerInput;
+	readonly workspace?: ExecutionWorkspaceInput;
+	readonly folder?: string;
 	readonly idempotency_key?: string;
 };
 /** The keys `issue_block` and `issue_unblock` set: `issue_edit` leaves them to those tools. */
@@ -1145,8 +1159,61 @@ const start = z
 	)
 	.exactOptional();
 
+/** ADR 0030: what runs the attempt a start opens. */
+const runner = z
+	.strictObject({
+		name: text.describe(
+			"The runner's name: a lowercase letter, then up to 63 lowercase letters, digits and - (herdr, symphony).",
+		),
+		instance: text
+			.describe(
+				`Which instance of the runner (a pane, a worker, a job): one line, at most ${EXECUTION_RUNNER_INSTANCE_MAX} characters.`,
+			)
+			.exactOptional(),
+		controls: z
+			.array(z.enum(EXECUTION_CONTROLS as [ExecutionControl, ...ExecutionControl[]]))
+			.readonly()
+			.describe("The controls the runner acts on: cancel, retry, both, or none.")
+			.exactOptional(),
+	})
+	.describe(
+		"With start: what runs this attempt (ADR 0030). Left out: SHIPFR_RUNNER from the server's environment, else this session itself, which acts on cancel.",
+	)
+	.exactOptional();
+
+/** ADR 0030: a workspace ShipFR can't read, as told. */
+const workspace = z
+	.strictObject({
+		repository: text.describe("A key of the project's repositories.").exactOptional(),
+		branch: text.describe("The branch the work is on.").exactOptional(),
+		worktree: text
+			.describe("The worktree's name (never a path): letters, digits, ., _ and -.")
+			.exactOptional(),
+		isolation: z
+			.enum(EXECUTION_ISOLATIONS as [ExecutionIsolation, ...ExecutionIsolation[]])
+			.describe("How the work is kept apart: container, vm or remote are only told.")
+			.exactOptional(),
+		paths: z
+			.array(text)
+			.max(EXECUTION_WORKSPACE_PATHS_MAX)
+			.readonly()
+			.describe("Paths the work changes, relative to the repository's root.")
+			.exactOptional(),
+	})
+	.describe(
+		"The workspace as told, for one ShipFR can't read (a container, a remote sandbox); then no checkout is read.",
+	)
+	.exactOptional();
+
+/** ADR 0030: where the agent works, when it isn't the folder this server started in. */
+const folder = text
+	.describe(
+		"An absolute folder on this machine where you work (your worktree), read for the workspace instead of the server's own folder. Never written to any file.",
+	)
+	.exactOptional();
+
 export const issueClaimSchema = exact<IssueClaimArgs>()(
-	z.strictObject({ project, ref, lease_minutes: leaseMinutes, start }),
+	z.strictObject({ project, ref, lease_minutes: leaseMinutes, start, runner, workspace, folder }),
 );
 
 export const issueRenewSchema = exact<IssueRenewArgs>()(
@@ -1256,6 +1323,13 @@ const entryKey = text
 		"Optional. A new value for each report, such as a UUID. If the answer is lost, send the same call with the same key: the entry is appended at most once.",
 	)
 	.exactOptional();
+/** ADR 0030: read where the work is now and record it with this entry. */
+const checkout = z
+	.boolean()
+	.describe(
+		"true: read the checkout (folder, else this server's folder) and record where the work is now, with its changed paths, as a Workspace entry just before this one.",
+	)
+	.exactOptional();
 
 export const executionProgressSchema = exact<ExecutionProgressArgs>()(
 	z.strictObject({
@@ -1269,6 +1343,9 @@ export const executionProgressSchema = exact<ExecutionProgressArgs>()(
 		blocker: entryText(
 			"A question or obstacle you are waiting on; the execution is then waiting until your next entry.",
 		),
+		checkout,
+		workspace,
+		folder,
 		idempotency_key: entryKey,
 	}),
 );
@@ -1296,6 +1373,9 @@ export const executionHandoffSchema = exact<ExecutionHandoffArgs>()(
 		open_input: entryText(
 			"A question a person or the next session must answer; the execution is then waiting.",
 		),
+		checkout,
+		workspace,
+		folder,
 		idempotency_key: entryKey,
 	}),
 );
@@ -1333,6 +1413,9 @@ export const issueNextSchema = exact<IssueNextArgs>()(
 				"With claim: true also opens an execution under the claim (as issue_claim with start), for your progress and handoffs.",
 			)
 			.exactOptional(),
+		runner,
+		workspace,
+		folder,
 		idempotency_key: text
 			.describe(
 				"Optional, with claim. A new value for each pick, such as a UUID (1 to 128 letters, digits, . _ : -). If the answer is lost, send the same call with the same key: it returns the same issue and claim, claims nothing more, and warns idempotency.replayed. The same key with other values fails with conflict.idempotency_reused.",
@@ -1367,6 +1450,11 @@ export const issueSubmitSchema = exact<IssueSubmitArgs>()(
 			.boolean()
 			.describe(
 				"true: only check the submit and write nothing. The answer is the same workflow.transition_refused with the same details.reasons, or ok with check true. Not with idempotency_key.",
+			)
+			.exactOptional(),
+		folder: text
+			.describe(
+				"An absolute folder on this machine where you worked, read for the attempt's last workspace. Default: the folder this session's start named (issue_claim or issue_next with folder), else this server's own folder, which is recorded only when it is the attempt's repository and worktree. Never written to any file.",
 			)
 			.exactOptional(),
 		expected_revision: expectedRevision,

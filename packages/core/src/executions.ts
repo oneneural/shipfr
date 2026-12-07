@@ -1,14 +1,20 @@
 import {
 	type Diagnostic,
+	EXECUTION_CONTROLS,
 	EXECUTION_OUTCOMES,
+	EXECUTION_RUNNER_INSTANCE_MAX,
+	EXECUTION_RUNNER_NAME_MAX,
 	EXECUTION_SUMMARY_CHARS,
 	EXECUTIONS_FOLDER,
+	type ExecutionControl,
 	type ExecutionEntry,
 	type ExecutionLatest,
 	type ExecutionOutcome,
+	type ExecutionRunner,
 	type ExecutionState,
 	type ExecutionSummary,
 	type ExecutionView,
+	type ExecutionWorkspace,
 	type Outcome,
 	type ParsedSource,
 } from "@shipfr/contracts";
@@ -37,7 +43,16 @@ import type {
 	ExecutionsRead,
 	SourceRead,
 } from "./ports.ts";
-import { extensions, singleLine, timestamp, uid, type ValueCheck } from "./values.ts";
+import {
+	extensions,
+	isPlainMapping,
+	isSingleLine,
+	RUNNER_NAME,
+	singleLine,
+	timestamp,
+	uid,
+	type ValueCheck,
+} from "./values.ts";
 
 /**
  * An execution's ID as ShipFR writes it: the issue's readable ID (dotted for a child, ADR 0017), `-e`, and a number
@@ -110,7 +125,13 @@ const outcome: ValueCheck = (value) =>
 			? null
 			: { code: "validation.bad_value", expected: `one of ${EXECUTION_OUTCOMES.join(", ")}` };
 
-/** ADR 0014's frontmatter of an execution file. */
+/**
+ * The attempt's runner (ADR 0030) is never a reason to refuse the file: a runner that breaks its rule leaves the
+ * attempt without one (`readRunner`), and the file stays valid and writable for its holder.
+ */
+const runner: ValueCheck = () => null;
+
+/** ADR 0014's frontmatter of an execution file, with ADR 0030's runner. */
 const EXECUTION_RULES: FileRules = {
 	noun: "The execution",
 	keys: {
@@ -126,6 +147,7 @@ const EXECUTION_RULES: FileRules = {
 		started_at: { required: true, check: timestamp },
 		ended_at: { required: false, check: timestamp },
 		outcome: { required: false, check: outcome },
+		runner: { required: false, check: runner },
 		extensions: { required: false, check: extensions },
 	},
 	reserved: new Set(["evidence", "approvals", "requested_by"]),
@@ -148,6 +170,20 @@ const ENTRY_SHAPES: Readonly<
 			"Next step",
 			"Open input",
 		],
+	},
+	Workspace: {
+		facts: [
+			"At",
+			"Repository",
+			"Branch",
+			"Head",
+			"Base",
+			"Worktree",
+			"Isolation",
+			"Source",
+			"Paths truncated",
+		],
+		fields: ["Paths"],
 	},
 	Resumed: { facts: ["At", "Session", "Actor", "Via", "Generation"], fields: [] },
 	Submitted: { facts: ["At", "Branch", "Revision", "To"], fields: [] },
@@ -173,6 +209,8 @@ export interface ExecutionFile {
 	readonly startedAt: string | null;
 	readonly endedAt: string | null;
 	readonly outcome: ExecutionOutcome | null;
+	/** The runner its frontmatter names (ADR 0030), when the key follows its rule. */
+	readonly runner: ExecutionRunner | null;
 	/** The body's entries; null when the file can't be parsed. */
 	readonly body: ExecutionBody | null;
 	/** The body's text as read, for an entry's own text (ADR 0015); absent when the file can't be parsed. */
@@ -205,6 +243,7 @@ export function viewExecution(
 		startedAt: null,
 		endedAt: null,
 		outcome: null,
+		runner: null,
 		body: null,
 		valid: false,
 		newerSchema: false,
@@ -261,6 +300,8 @@ export function viewExecution(
 	}
 	const body = readExecutionBody(source.body);
 	diagnostics.push(...entryDiagnostics(body, source, ended));
+	const ran = readRunner(source.data.runner, at("runner"));
+	diagnostics.push(...ran.diagnostics);
 
 	const ordered = sortDiagnostics(diagnostics);
 	return {
@@ -278,12 +319,116 @@ export function viewExecution(
 		startedAt: value("started_at"),
 		endedAt,
 		outcome: ended,
+		runner: ran.runner,
 		body,
 		text: source.body,
 		diagnostics: ordered,
 		valid: !hasError(ordered),
 		newerSchema: validation.newerSchema,
 	};
+}
+
+/**
+ * The runner a file names (ADR 0030), as contracts give it, with what reading it found. A mapping that breaks the
+ * rule (no profile-form name of at most 64 characters, an instance that isn't one line of at most 100, controls that
+ * aren't a list) leaves the attempt without a runner, with a warning. A control this build doesn't know is ignored
+ * with a note, and the known ones are kept; so are other keys of the mapping, unread.
+ */
+function readRunner(
+	value: unknown,
+	at: { readonly line?: number },
+): { readonly runner: ExecutionRunner | null; readonly diagnostics: readonly Diagnostic[] } {
+	if (value === undefined || value === null) return { runner: null, diagnostics: [] };
+	const ignored = (why: string): { runner: null; diagnostics: Diagnostic[] } => ({
+		runner: null,
+		diagnostics: [
+			{
+				code: "execution.runner_ignored",
+				severity: "warning",
+				message: `\`runner\` is ignored: ${why}. The attempt is read as having no runner.`,
+				...at,
+			},
+		],
+	});
+	if (!isPlainMapping(value)) return ignored("it is not a mapping");
+	const { name, instance, controls } = value as Record<string, unknown>;
+	if (typeof name !== "string" || !RUNNER_NAME.test(name)) {
+		return ignored(
+			`its name is missing or not a lowercase letter, then lowercase letters, digits and -, at most ${EXECUTION_RUNNER_NAME_MAX} in all`,
+		);
+	}
+	if (
+		instance !== undefined &&
+		instance !== null &&
+		(typeof instance !== "string" ||
+			!isSingleLine(instance) ||
+			instance.length > EXECUTION_RUNNER_INSTANCE_MAX)
+	) {
+		return ignored(
+			`its instance is not one line of at most ${EXECUTION_RUNNER_INSTANCE_MAX} characters`,
+		);
+	}
+	if (controls !== undefined && controls !== null && !Array.isArray(controls)) {
+		return ignored("its controls are not a list");
+	}
+	const diagnostics: Diagnostic[] = [];
+	const known: ExecutionControl[] = [];
+	for (const item of Array.isArray(controls) ? controls : []) {
+		if ((EXECUTION_CONTROLS as readonly unknown[]).includes(item)) {
+			if (!known.includes(item as ExecutionControl)) known.push(item as ExecutionControl);
+			continue;
+		}
+		diagnostics.push({
+			code: "execution.unknown_control",
+			severity: "note",
+			message: `${JSON.stringify(item)} is not a control this version knows (${EXECUTION_CONTROLS.join(", ")}); it is ignored.`,
+			...at,
+		});
+	}
+	return {
+		runner: {
+			name,
+			instance: typeof instance === "string" ? instance : null,
+			controls: EXECUTION_CONTROLS.filter((control) => known.includes(control)),
+		},
+		diagnostics,
+	};
+}
+
+/** A Workspace entry as contracts give it (ADR 0030): its facts, and its `Paths` list. */
+export function workspaceOf(entry: ExecutionEntrySource): ExecutionWorkspace {
+	const fact = (label: string): string | null => {
+		const value = entry.facts.find(([name]) => name === label)?.[1];
+		return value === undefined || value === "" ? null : value;
+	};
+	const paths = entry.fields.find(([name]) => name === "Paths")?.[1] ?? "";
+	const truncated = Number(fact("Paths truncated") ?? "0");
+	return {
+		n: entry.n,
+		at: fact("At"),
+		repository: fact("Repository"),
+		branch: fact("Branch"),
+		head: fact("Head"),
+		base: fact("Base"),
+		worktree: fact("Worktree"),
+		isolation: fact("Isolation"),
+		source: fact("Source"),
+		paths: paths
+			.split("\n")
+			.map((line) => /^[-*+] (.*)$/.exec(line.trim())?.[1]?.trim() ?? "")
+			.filter((path) => path !== ""),
+		paths_truncated: Number.isInteger(truncated) && truncated > 0 ? truncated : 0,
+	};
+}
+
+/** The latest Workspace entry of a file (ADR 0030), or null before the first. */
+export function latestWorkspace(file: ExecutionFile): ExecutionWorkspace | null {
+	const entries = file.body?.entries ?? [];
+	for (let i = entries.length - 1; i >= 0; i--) {
+		const entry = entries[i] as ExecutionEntrySource;
+		if (entry.kind === "Workspace") return workspaceOf(entry);
+	}
+	return null;
 }
 
 /** ADR 0014's reading rules for entries: notes and warnings that never block anything. */
@@ -548,6 +693,8 @@ export function summarize(
 		last_update: lastUpdate,
 		entries: file.body?.entries.length ?? 0,
 		...whereItIs(file, state, askedOf(file, liveness)),
+		runner: file.runner,
+		workspace: latestWorkspace(file),
 		revision: file.revision ?? "",
 		diagnostics: file.diagnostics,
 	};
@@ -652,6 +799,8 @@ export function viewOfLive(summary: ExecutionSummary): ExecutionView | null {
 		actor: summary.actor,
 		session: summary.session,
 		last_update: summary.last_update ?? summary.started_at ?? "",
+		runner: summary.runner,
+		workspace: summary.workspace,
 	};
 }
 

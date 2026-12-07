@@ -1,4 +1,10 @@
-import type { ExecutionEntry, ExecutionShow, ProjectListItem } from "@shipfr/contracts";
+import {
+	type ExecutionEntry,
+	type ExecutionShow,
+	type ProjectListItem,
+	runnerText,
+	workspaceText,
+} from "@shipfr/contracts";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ReactElement, ReactNode } from "react";
@@ -14,6 +20,7 @@ import { projectName, projectRef } from "../state.ts";
 const ENTRY_LABEL: Readonly<Record<ExecutionEntry["kind"], string>> = {
 	progress: "Progress",
 	handoff: "Handoff",
+	workspace: "Workspace",
 	resumed: "Resumed",
 	submitted: "Submitted",
 	ended: "Ended",
@@ -193,6 +200,12 @@ function Facts({
 			<Fact label="Last heard">
 				<HeartbeatAgo iso={execution.last_update} className="text-foreground" />
 			</Fact>
+			{execution.runner === null ? null : (
+				<Fact label="Run by">
+					<span data-execution-runner="">{runnerText(execution.runner)}</span>
+				</Fact>
+			)}
+			{execution.workspace === null ? null : <Workspace workspace={execution.workspace} />}
 			<Fact label="Started">{fullTime(execution.started_at)}</Fact>
 			{execution.ended_at === null ? null : (
 				<Fact label="Ended">{fullTime(execution.ended_at)}</Fact>
@@ -201,6 +214,47 @@ function Facts({
 				<span className="break-all font-mono text-xs">{execution.file}</span>
 			</Fact>
 		</dl>
+	);
+}
+
+/** Where the execution works (ADR 0030): its latest Workspace entry, and the paths it changed. */
+function Workspace({
+	workspace,
+}: {
+	workspace: NonNullable<ExecutionShow["execution"]["workspace"]>;
+}): ReactElement {
+	const changed = workspace.paths.length + workspace.paths_truncated;
+	return (
+		<>
+			<Fact label="Workspace">
+				<span className="font-mono" data-execution-workspace="">
+					{workspaceText(workspace)}
+				</span>
+				<span className="text-muted-foreground">
+					{workspace.source === "told" ? ", as told" : ", read from Git"}
+				</span>
+			</Fact>
+			{changed === 0 ? null : (
+				<Fact label="Changed paths">
+					<details data-execution-paths="">
+						<summary className="cursor-pointer rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid">
+							{changed} {changed === 1 ? "path" : "paths"}
+							{workspace.base === null ? "" : ` since ${workspace.base}`}
+						</summary>
+						<ul className="mt-1 flex flex-col gap-0.5 font-mono text-xs">
+							{workspace.paths.map((path) => (
+								<li key={path} className="break-all">
+									{path}
+								</li>
+							))}
+							{workspace.paths_truncated === 0 ? null : (
+								<li className="text-muted-foreground">and {workspace.paths_truncated} more</li>
+							)}
+						</ul>
+					</details>
+				</Fact>
+			)}
+		</>
 	);
 }
 
