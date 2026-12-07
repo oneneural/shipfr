@@ -26,7 +26,7 @@ import {
 	type SkippedReason,
 	type TextField,
 } from "@shipfr/contracts";
-import { applyBodyLines, type BodyLineEdit, readPlan } from "@shipfr/markdown";
+import { applyBodyLines, type BodyLineEdit, readPlan, revisionOf } from "@shipfr/markdown";
 import {
 	attributionOf,
 	fenceCheck,
@@ -151,6 +151,22 @@ interface EditPorts {
 /** How often an override's review name that appeared after the scan is numbered again before giving up. */
 const REVIEW_ATTEMPTS = 3;
 
+/** The longest key an other side's key keeps as it is: with `:side-<n>`, it stays within a key's 128 characters. */
+const SIDE_KEY_PREFIX_MAX = 118;
+const encoder = new TextEncoder();
+
+/**
+ * The idempotency key of a related removal's n-th other side: `<key>:side-<n>`. A key too long for that is replaced by
+ * `h-` and the SHA-256 of the whole key, so two keys that share their first characters never share a side's key.
+ */
+export function sideKey(key: string, n: number): string {
+	const prefix =
+		key.length <= SIDE_KEY_PREFIX_MAX
+			? key
+			: `h-${revisionOf(encoder.encode(key)).slice("sha256:".length)}`;
+	return `${prefix}:side-${n}`;
+}
+
 /**
  * Changes an issue's title, status, blocked keys, priority, assignee, labels, estimate, due date, dependencies,
  * linked documents, body and acceptance criteria or Definition of Done items in one write (SHIP-25, SHIP-35, SHIP-64,
@@ -185,7 +201,7 @@ export async function editIssue(
 		const key =
 			input.idempotency_key === undefined
 				? {}
-				: { idempotency_key: `${input.idempotency_key.slice(0, 118)}:side-${i + 1}` };
+				: { idempotency_key: sideKey(input.idempotency_key, i + 1) };
 		const other = await editOne(
 			ports,
 			side.project,

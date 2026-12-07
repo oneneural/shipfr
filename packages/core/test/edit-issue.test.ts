@@ -1,6 +1,7 @@
 import type { EditIssueInput, IssueEdit, Outcome, ShipfrError } from "@shipfr/contracts";
 import { revisionOf } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
+import { sideKey } from "../src/edit-issue.ts";
 import { createShipfr, PortFailure } from "../src/index.ts";
 import {
 	ATLAS_UID,
@@ -754,5 +755,23 @@ describe("editIssue: labels, estimate and body", () => {
 		};
 		expect(error(await edit({ ref: "ATL-1", body: "New\n" })).code).toBe("conflict.stale_revision");
 		expect(text(ONE)).toBe(changed);
+	});
+});
+
+describe("sideKey", () => {
+	it("keeps a key that fits, so a receipt written before still replays", () => {
+		expect(sideKey("k-unrelate", 1)).toBe("k-unrelate:side-1");
+		const fits = "a".repeat(118);
+		expect(sideKey(fits, 2)).toBe(`${fits}:side-2`);
+	});
+
+	it("gives two long keys alike in their first 118 characters different side keys", () => {
+		const shared = "a".repeat(118);
+		const one = sideKey(`${shared}-one`, 1);
+		const two = sideKey(`${shared}-two`, 1);
+		expect(one).not.toBe(two);
+		expect(one).toBe(`h-${revisionOf(new TextEncoder().encode(`${shared}-one`)).slice(7)}:side-1`);
+		expect(sideKey(`${shared}-one`, 1)).toBe(one);
+		expect(sideKey("b".repeat(128), 9999).length).toBeLessThanOrEqual(128);
 	});
 });
