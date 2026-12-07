@@ -275,6 +275,11 @@ export interface IssueInFocus {
 	readonly others?: readonly OtherIssue[];
 	/** Its related issues and the issue it duplicates, once its full read is in; undefined until then. */
 	readonly links?: { readonly related: readonly Blocker[]; readonly duplicateOf: Blocker | null };
+	/**
+	 * Its latest attempt while the issue is open, once read (ADR 0030): its ID, and whether a person may cancel or
+	 * retry it from here (`attemptControls`); undefined otherwise.
+	 */
+	readonly attempt?: { readonly id: string; readonly cancel: boolean; readonly retry: boolean };
 }
 
 /** Another issue of the project, as a link command offers it. */
@@ -327,6 +332,8 @@ export interface CommandActions {
 	readonly createEpic: (project: ProjectSummary) => void;
 	/** Opens the project's Cycles view with its new-cycle dialog (ADR 0031). */
 	readonly createCycle: (project: ProjectSummary) => void;
+	/** Opens the open issue's Agent work form to cancel or retry its attempt (ADR 0030). */
+	readonly control: (issue: IssueInFocus, kind: "cancel" | "retry") => void;
 	/** Opens the new-project dialog (SHIP-299.3, ADR 0020's `createProject`). */
 	readonly createProject: () => void;
 	/** Collapses the sidebar to its rail or opens it again, and keeps the choice (SHIP-299.6). */
@@ -341,6 +348,7 @@ export type ItemIcon =
 
 export type SymbolName =
 	| "assignee"
+	| "cancel"
 	| "document"
 	| "epic"
 	| "cycle"
@@ -355,6 +363,7 @@ export type SymbolName =
 	| "page"
 	| "pane"
 	| "project"
+	| "retry"
 	| "search"
 	| "sidebar"
 	| "switch"
@@ -819,6 +828,31 @@ export const COMMANDS: readonly Command[] = [
 		run: (context, actions) => {
 			const issue = editable(context);
 			if (issue !== null) actions.link(issue, { kind: "duplicate", ref: null });
+		},
+	},
+	{
+		id: "issue.cancel-attempt",
+		title: "Cancel the agent's attempt…",
+		group: "issue",
+		keywords: ["cancel", "stop", "agent", "attempt", "execution", "runner"],
+		icon: symbol("cancel"),
+		shortcut: null,
+		// On the open issue, whose Agent work panel takes the reason; only when its runner takes a cancel.
+		when: (context) => context.issueOpen && context.issue?.attempt?.cancel === true,
+		run: (context, actions) => {
+			if (context.issue?.attempt !== undefined) actions.control(context.issue, "cancel");
+		},
+	},
+	{
+		id: "issue.retry-attempt",
+		title: "Retry the agent's attempt…",
+		group: "issue",
+		keywords: ["retry", "again", "restart", "agent", "attempt", "execution", "runner"],
+		icon: symbol("retry"),
+		shortcut: null,
+		when: (context) => context.issueOpen && context.issue?.attempt?.retry === true,
+		run: (context, actions) => {
+			if (context.issue?.attempt !== undefined) actions.control(context.issue, "retry");
 		},
 	},
 	{

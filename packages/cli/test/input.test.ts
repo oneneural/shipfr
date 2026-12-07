@@ -368,7 +368,7 @@ describe("issue edit --input", () => {
 			{ key: "titel", reason: "unknown_key", message: 'Unknown key "titel".' },
 		]);
 		expect(error?.hint).toContain(
-			"The keys are title, type, parent, milestone, epic, cycle, status,",
+			"The keys are title, type, parent, milestone, epic, cycle, release, status,",
 		);
 	});
 

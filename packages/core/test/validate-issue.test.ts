@@ -71,7 +71,7 @@ describe("a valid issue", () => {
 
 	// `type`, `parent_uid` and `milestone_uid` were reserved until ADR 0017 gave them a meaning (SHIP-282.5, SHIP-282.6).
 	it("keeps reserved keys silently", () => {
-		const reserved = ["release_uid", "updated_at", "aliases"];
+		const reserved = ["updated_at", "aliases"];
 		expect(
 			validate(Object.fromEntries(reserved.map((key) => [key, '"x"']))).diagnostics,
 		).toStrictEqual([]);

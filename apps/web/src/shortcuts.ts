@@ -205,3 +205,13 @@ export const paletteRequest = store<{
 	readonly command: string;
 	readonly from: Element | null;
 } | null>(null);
+
+/**
+ * A cancel or retry the palette asks of the open issue's attempt (ADR 0030), by its project and execution ID, or null:
+ * the issue's Agent work panel opens its form for it, as its own buttons do.
+ */
+export const controlForm = store<{
+	readonly projectUid: string;
+	readonly execution: string;
+	readonly kind: "cancel" | "retry";
+} | null>(null);

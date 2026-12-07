@@ -70,6 +70,7 @@ import {
 	isEpicWrite,
 	isExecutionWrite,
 	isMilestoneWrite,
+	isReleaseWrite,
 	journaledWrite,
 	unlocked,
 	type WriteSession,
@@ -117,6 +118,12 @@ import {
 	nextDuplicate,
 	nextRelated,
 } from "./related-links.ts";
+import {
+	loadReleases,
+	readReleasesForLinks,
+	resolveReleaseTarget,
+	shippedInOf,
+} from "./releases.ts";
 import { isReopen, reopenConsequences } from "./reopen.ts";
 import { loadIssueReviews } from "./reviews.ts";
 import { planSectionWrite } from "./sections.ts";
@@ -435,6 +442,7 @@ async function editOne(
 						!isMilestoneWrite(entry) &&
 						!isEpicWrite(entry) &&
 						!isCycleWrite(entry) &&
+						!isReleaseWrite(entry) &&
 						(entry.file === name || (entry.issueUid !== null && entry.issueUid === detail.uid)),
 				);
 				if (blocks.length > 0) {
@@ -533,6 +541,19 @@ async function editOne(
 						uid = cycle.value.uid;
 					}
 					values = { ...values, text: new Map(values.text).set("cycle_uid", uid) };
+				}
+				// A release (ADR 0031): a planned one of this project's whose file is valid; the file gets its UID. Filing
+				// a shipped issue into a later release moves only this key: the earlier release's file is never written.
+				if (values.release !== undefined) {
+					let uid: string | null = null;
+					if (values.release !== null) {
+						const releases = await loadReleases(ports.content, current);
+						if (!releases.ok) return releases;
+						const release = resolveReleaseTarget(releases.value, values.release, current);
+						if (!release.ok) return release;
+						uid = release.value.uid;
+					}
+					values = { ...values, text: new Map(values.text).set("release_uid", uid) };
 				}
 				let blockedBy: readonly LinkEntry[] | undefined;
 				let dependencies: DependencyEdit | undefined;
@@ -767,6 +788,11 @@ async function editOne(
 						issue,
 					);
 					if (!evidenced.ok) return evidenced;
+					// The releases that shipped it keep it (ADR 0031); a folder that can't be read names none.
+					const releases = await readReleasesForLinks(ports.content, current);
+					const shippedIn = shippedInOf(releases.files, detail.uid).map(
+						(release) => release.version ?? release.id ?? release.uid,
+					);
 					reopen = {
 						review: null,
 						reason: reopenReason ?? override?.reason ?? null,
@@ -777,6 +803,7 @@ async function editOne(
 							claim: fence === null ? null : liveClaimOf(fence, ports.clock.now()),
 							reopenedAt: reviewedAt,
 							would: check || dryRun,
+							shippedIn,
 						}),
 					};
 				}
@@ -1121,6 +1148,7 @@ function changesOf(
 	text("milestone_uid");
 	text("epic_uid");
 	text("cycle_uid");
+	text("release_uid");
 	text("status");
 	if (asked.blocked !== undefined && asked.blocked !== detail.blocked) {
 		changes.push({ field: "blocked", previous: detail.blocked, value: asked.blocked });
@@ -1183,6 +1211,8 @@ function textValue(detail: IssueDetail, field: TextField): string | null {
 			return detail.epic_uid ?? null;
 		case "cycle_uid":
 			return detail.cycle_uid ?? null;
+		case "release_uid":
+			return detail.release_uid ?? null;
 		case "status":
 			return detail.status;
 		case "blocked_type":
@@ -1272,6 +1302,7 @@ function fieldEdit(change: FieldChange): FieldEdit[] {
 		case "milestone_uid":
 		case "epic_uid":
 		case "cycle_uid":
+		case "release_uid":
 		// Free text is double-quoted where it is written new, as ADR 0012's example has it.
 		case "blocked_reason":
 		case "blocked_owner":

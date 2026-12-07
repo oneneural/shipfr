@@ -147,6 +147,16 @@ import type {
 	WorkspaceInfo,
 } from "./records.ts";
 import type {
+	CreateReleaseInput,
+	EditReleaseInput,
+	ListReleasesInput,
+	ReleaseCreate,
+	ReleaseEdit,
+	ReleaseList,
+	ReleaseShow,
+	ShowReleaseInput,
+} from "./release.ts";
+import type {
 	AnswerRequestInput,
 	AskRequestInput,
 	ListRequestsInput,
@@ -271,6 +281,11 @@ export interface ListIssuesInput {
 	 */
 	readonly cycle?: string;
 	/**
+	 * Keeps only the issues planned for this release (ADR 0031): its ID (`release-4`, any case), UID or version, or
+	 * `none` for the issues in no release. `release_filter` in the result names it.
+	 */
+	readonly release?: string;
+	/**
 	 * Labels to keep (SHIP-282.8): an issue with any of them, compared ignoring case; each value may hold several,
 	 * comma-separated. `label_filter` in the result names them.
 	 */
@@ -331,6 +346,12 @@ export interface EditIssueInput {
 	 * it out of its cycle.
 	 */
 	readonly cycle?: string | null;
+	/**
+	 * Plans the issue for a release of the project (ADR 0031), by its ID (`release-4`, any case), UID or version; the
+	 * file gets its UID in `release_uid`. Only a planned release takes issues (`release.wrong_status`). Null takes it
+	 * out of its release. A release that shipped it keeps it in its `shipped` list either way.
+	 */
+	readonly release?: string | null;
 	/**
 	 * The new status: a state of the project's workflow (ADR 0012), by slug (`in_progress`) or label (`In Progress`),
 	 * any case. The file gets the slug.
@@ -532,6 +553,11 @@ export interface CreateIssueInput {
 	 * child doesn't take its parent's cycle.
 	 */
 	readonly cycle?: string | null;
+	/**
+	 * Plans the new issue for a planned release of the project (ADR 0031), by its ID, UID or version; null or left out
+	 * for none. A child doesn't take its parent's.
+	 */
+	readonly release?: string | null;
 	/** A slug, as for `EditIssueInput.type` (ADR 0017). */
 	readonly type?: string;
 	/** A state of the project's workflow, by slug or label, any case; the workflow's first state when left out. */
@@ -733,6 +759,17 @@ export interface ShipfrApi {
 	editCycle(input: EditCycleInput): Promise<Outcome<CycleEdit>>;
 	/** Moves a cycle's unfinished issues to another cycle, each issue its own edit, reported one by one. */
 	moveUnfinished(input: MoveUnfinishedInput): Promise<Outcome<CycleMoveUnfinished>>;
+	/** The project's releases (ADR 0031), each with its planned issues' progress and what it shipped; reads only. */
+	listReleases(input: ListReleasesInput): Promise<Outcome<ReleaseList>>;
+	/** One release by ID, UID or version, with its planned issues and its frozen `shipped` list; reads only. */
+	showRelease(input: ShowReleaseInput): Promise<Outcome<ReleaseShow>>;
+	/** Creates a planned release file in `.shipfr/releases/` with the next ID. */
+	createRelease(input: CreateReleaseInput): Promise<Outcome<ReleaseCreate>>;
+	/**
+	 * Changes a release's values, checked against the revision read; `status` ships a planned release or rolls back a
+	 * released one, each in one write of the release file.
+	 */
+	editRelease(input: EditReleaseInput): Promise<Outcome<ReleaseEdit>>;
 	/** Claims an issue for the holder, or renews the holder's own live claim (SHIP-37). */
 	claimIssue(input: ClaimIssueInput): Promise<Outcome<IssueClaim>>;
 	/** Renews the holder's live claim; an expired one is `conflict.claim_lost` (SHIP-38). */

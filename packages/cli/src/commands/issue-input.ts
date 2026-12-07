@@ -11,6 +11,8 @@ export interface CreateOptions {
 	readonly epic?: string | false;
 	/** A cycle's ID or UID, current or next, or false for `--no-cycle`. */
 	readonly cycle?: string | false;
+	/** A release's ID, UID or version, or false for `--no-release`. */
+	readonly release?: string | false;
 	readonly type?: string;
 	readonly status?: string;
 	readonly priority?: string;
@@ -40,6 +42,8 @@ export interface EditOptions extends MoveFlags {
 	readonly epic?: string | false;
 	/** A cycle's ID or UID, current or next, or false for `--no-cycle`. */
 	readonly cycle?: string | false;
+	/** A release's ID, UID or version, or false for `--no-release`. */
+	readonly release?: string | false;
 	readonly status?: string;
 	readonly priority?: string;
 	readonly assignee?: string;
@@ -129,8 +133,8 @@ export type EditFields = Omit<EditIssueInput, "scope" | "ref" | "expected_revisi
 /**
  * The fields `--clear` may name. The title and status are required, so they can only be changed; the blocked keys
  * change only with `issue block` and `unblock`, dependencies only with `issue dep`, related issues and duplicates
- * only with `issue relate`, `unrelate` and `duplicate`, and the type, parent, milestone, epic and cycle with
- * `--no-type`, `--no-parent`, `--no-milestone`, `--no-epic` and `--no-cycle`.
+ * only with `issue relate`, `unrelate` and `duplicate`, and the type, parent, milestone, epic, cycle and release with
+ * `--no-type`, `--no-parent`, `--no-milestone`, `--no-epic`, `--no-cycle` and `--no-release`.
  */
 type Clearable = Exclude<
 	EditableField,
@@ -140,6 +144,7 @@ type Clearable = Exclude<
 	| "milestone_uid"
 	| "epic_uid"
 	| "cycle_uid"
+	| "release_uid"
 	| "status"
 	| "body"
 	| "blocked_by"
@@ -219,6 +224,9 @@ export function editFields(options: EditOptions): EditFields | string {
 	if (options.epic !== undefined) fields.epic = options.epic === false ? null : options.epic;
 	// `--no-cycle` takes it out of its cycle (ADR 0031).
 	if (options.cycle !== undefined) fields.cycle = options.cycle === false ? null : options.cycle;
+	// `--no-release` takes the issue out of its release (ADR 0031); a release that shipped it keeps it.
+	if (options.release !== undefined)
+		fields.release = options.release === false ? null : options.release;
 	if (options.status !== undefined) fields.status = options.status;
 	if (options.priority !== undefined) fields.priority = options.priority;
 	if (options.assignee !== undefined) fields.assignee = options.assignee;

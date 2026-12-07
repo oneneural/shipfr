@@ -63,6 +63,10 @@ export type LinkCode =
 	| "cycle.overlap"
 	/** `cycle move-unfinished` moved issues into a cycle that has ended (ADR 0031). */
 	| "cycle.past"
+	/** `release_uid` matches no release of the project (ADR 0031). */
+	| "link.release_unresolved"
+	/** Two release files have one `version`, made by hand: the version names neither (ADR 0031). */
+	| "release.duplicate_version"
 	/** A `related` entry that names no issue it can show, with its disclosure (ADR 0031). */
 	| "link.related_unresolved"
 	/** `duplicate_of` names no issue it can show, with its disclosure (ADR 0031). */
@@ -240,6 +244,8 @@ export type DiagnosticCode =
 	| "epics.unreadable"
 	/** `.shipfr/cycles/` can't be read: issues are shown with their cycle by UID only (ADR 0031). */
 	| "cycles.unreadable"
+	/** `.shipfr/releases/` can't be read: an issue's release and where it shipped are left out or unresolved (ADR 0031). */
+	| "releases.unreadable"
 	/** `activity.sqlite` can't be read (ADR 0024): the activity answer is empty; `message` says why. */
 	| "activity.unavailable";
 

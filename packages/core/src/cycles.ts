@@ -18,14 +18,13 @@ import {
 	type RecordKind,
 	type RecordRef,
 	recordDetail,
-	recordIdCheck,
 	recordNameId,
 	resolveLinkTarget,
 	resolveRecord,
 	withRecordLinks,
 } from "./planning-records.ts";
 import type { Clock, ContentReader } from "./ports.ts";
-import { date, extensions, singleLine, timestamp, uid } from "./values.ts";
+import { date, singleLine } from "./values.ts";
 
 // Cycles (ADR 0031, call 4): planning records in `.shipfr/cycles/`, named `cycle-<n>[-<slug>].md`, with dated `starts`
 // and `ends` and no status: upcoming, current and past are derived from the local date. Issues point to one with
@@ -33,7 +32,22 @@ import { date, extensions, singleLine, timestamp, uid } from "./values.ts";
 
 const PREFIX = "cycle";
 
-const base: Omit<RecordKind<never>, "rules"> = {
+/** ADR 0031's keys of a cycle file: the shared ones, with dates in place of a status and due date, and an optional title. */
+function rules(shared: FileRules): FileRules {
+	const { status: _status, due: _due, ...keys } = shared.keys;
+	return {
+		...shared,
+		noun: "The cycle",
+		keys: {
+			...keys,
+			starts: { required: true, check: date },
+			ends: { required: true, check: date },
+			title: { required: false, check: singleLine },
+		},
+	};
+}
+
+export const CYCLE: RecordKind<never> = {
 	folder: CYCLES_FOLDER,
 	prefix: PREFIX,
 	noun: "cycle",
@@ -42,25 +56,8 @@ const base: Omit<RecordKind<never>, "rules"> = {
 	unresolved: "link.cycle_unresolved",
 	notFound: "not_found.cycle",
 	listCommand: "shipfr cycle list",
+	rules,
 };
-
-/** ADR 0031's keys of a cycle file. */
-const RULES: FileRules = {
-	noun: "The cycle",
-	keys: {
-		uid: { required: true, check: uid },
-		id: { required: true, check: recordIdCheck(base) },
-		project_uid: { required: true, check: uid },
-		starts: { required: true, check: date },
-		ends: { required: true, check: date },
-		title: { required: false, check: singleLine },
-		created_at: { required: false, check: timestamp },
-		extensions: { required: false, check: extensions },
-	},
-	reserved: new Set(),
-};
-
-export const CYCLE: RecordKind<never> = { ...base, rules: RULES };
 
 export type CycleFile = RecordFile<never>;
 
@@ -72,15 +69,15 @@ export interface CycleDates {
 
 /** The dates of a cycle file, or null when either can't be read or they are the wrong way round. */
 export function datesOf(file: CycleFile): CycleDates | null {
-	const starts = file.values?.starts;
-	const ends = file.values?.ends;
+	const starts = file.values.starts;
+	const ends = file.values.ends;
 	if (typeof starts !== "string" || typeof ends !== "string" || ends < starts) return null;
 	return { starts, ends };
 }
 
 /** The cycle's title as written, when it follows its rule. */
 function titleOf(file: CycleFile): string | null {
-	const title = file.values?.title;
+	const title = file.values.title;
 	return typeof title === "string" ? title : null;
 }
 
@@ -120,8 +117,8 @@ export function overlaps(a: CycleDates, b: CycleDates): boolean {
 function checkCycles(files: readonly CycleFile[]): CycleFile[] {
 	const extra = new Map<CycleFile, Diagnostic[]>(files.map((file) => [file, []]));
 	for (const file of files) {
-		const starts = file.values?.starts;
-		const ends = file.values?.ends;
+		const starts = file.values.starts;
+		const ends = file.values.ends;
 		if (typeof starts === "string" && typeof ends === "string" && ends < starts) {
 			extra.get(file)?.push({
 				code: "validation.bad_value",
@@ -264,7 +261,7 @@ export function cycleDetailOf(
 
 /** A date key's value when it follows its rule, even with the other one broken or the two the wrong way round. */
 function stringValue(file: CycleFile, key: "starts" | "ends"): string | null {
-	const value = file.values?.[key];
+	const value = file.values[key];
 	return typeof value === "string" ? value : null;
 }
 

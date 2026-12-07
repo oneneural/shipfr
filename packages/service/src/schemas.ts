@@ -23,12 +23,14 @@ import {
 	type CreateIssueInput,
 	type CreateMilestoneInput,
 	type CreateProjectInput,
+	type CreateReleaseInput,
 	DISPATCH_KEY,
 	DISPATCH_KEY_MAX,
 	type EditCycleInput,
 	type EditEpicInput,
 	type EditIssueInput,
 	type EditMilestoneInput,
+	type EditReleaseInput,
 	EXECUTION_CONTROLS,
 	EXECUTION_ISOLATIONS,
 	type ExecutionControl,
@@ -52,6 +54,7 @@ import {
 	type ListIssuesInput,
 	type ListLiveClaimsInput,
 	type ListMilestonesInput,
+	type ListReleasesInput,
 	type ListRequestsInput,
 	type ListReviewsInput,
 	type MountDocsInput,
@@ -84,6 +87,7 @@ import {
 	type ShowImageInput,
 	type ShowIssueInput,
 	type ShowMilestoneInput,
+	type ShowReleaseInput,
 	type ShowRequestInput,
 	type ShowWorkflowInput,
 	type StartExecutionInput,
@@ -195,6 +199,7 @@ const listIssues = exact<ListIssuesInput>()(
 		milestone: text.exactOptional(),
 		epic: text.exactOptional(),
 		cycle: text.exactOptional(),
+		release: text.exactOptional(),
 		label: list.exactOptional(),
 		assignee: list.exactOptional(),
 		delegate: list.exactOptional(),
@@ -248,6 +253,7 @@ const editIssue = exact<EditIssueInput>()(
 		milestone: text.nullable().exactOptional(),
 		epic: text.nullable().exactOptional(),
 		cycle: text.nullable().exactOptional(),
+		release: text.nullable().exactOptional(),
 		status: text.exactOptional(),
 		blocked: z.boolean().exactOptional(),
 		blocked_type: text.nullable().exactOptional(),
@@ -328,6 +334,7 @@ const createIssue = exact<CreateIssueInput>()(
 		parent: text.exactOptional(),
 		epic: text.nullable().exactOptional(),
 		cycle: text.nullable().exactOptional(),
+		release: text.nullable().exactOptional(),
 		type: text.exactOptional(),
 		status: text.exactOptional(),
 		priority: text.exactOptional(),
@@ -483,13 +490,14 @@ const withdrawRequest = exact<WithdrawRequestInput>()(
 	}),
 );
 
-// Controls (ADR 0030): token calls only until SHIP-335.6; who asks or acknowledges is named as a request's author.
+// Controls (ADR 0030): who asks or acknowledges is named as a request's author; a page leaves it out (the service
+// makes it the local user, with `web`).
 const cancelExecution = exact<CancelExecutionInput>()(
 	z.strictObject({
 		scope: scope.readonly(),
 		ref: text,
 		reason: text.exactOptional(),
-		author: requestAuthor,
+		author: requestAuthor.exactOptional(),
 		idempotency_key: text.exactOptional(),
 	}),
 );
@@ -499,7 +507,7 @@ const retryExecution = exact<RetryExecutionInput>()(
 		scope: scope.readonly(),
 		ref: text,
 		reason: text.exactOptional(),
-		author: requestAuthor,
+		author: requestAuthor.exactOptional(),
 		idempotency_key: text.exactOptional(),
 	}),
 );
@@ -527,7 +535,7 @@ const ackControl = exact<AckControlInput>()(
 		outcome: z.enum(CONTROL_OUTCOMES),
 		reason: text.exactOptional(),
 		runner: text.exactOptional(),
-		author: requestAuthor,
+		author: requestAuthor.exactOptional(),
 		idempotency_key: text.exactOptional(),
 	}),
 );
@@ -674,6 +682,48 @@ const moveUnfinished = exact<MoveUnfinishedInput>()(
 		ref: text,
 		to: text.exactOptional(),
 		dry_run: z.boolean().exactOptional(),
+		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
+	}),
+);
+
+const listReleases = exact<ListReleasesInput>()(z.strictObject({ scope: scope.readonly() }));
+
+const showRelease = exact<ShowReleaseInput>()(
+	z.strictObject({ scope: scope.readonly(), ref: text }),
+);
+
+const createRelease = exact<CreateReleaseInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		version: text,
+		title: text.exactOptional(),
+		due: text.exactOptional(),
+		tag: text.exactOptional(),
+		url: text.exactOptional(),
+		body: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
+	}),
+);
+
+const editRelease = exact<EditReleaseInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		version: text.exactOptional(),
+		title: text.nullable().exactOptional(),
+		due: text.nullable().exactOptional(),
+		tag: text.nullable().exactOptional(),
+		url: text.nullable().exactOptional(),
+		body: text.exactOptional(),
+		status: text.exactOptional(),
+		commit: text.exactOptional(),
+		repository: text.exactOptional(),
+		leave_out: z.boolean().exactOptional(),
+		move_open_to: text.exactOptional(),
+		reason: text.exactOptional(),
+		expected_revision: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
 		actor: text.exactOptional(),
 	}),
@@ -1130,6 +1180,10 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	createCycle,
 	editCycle,
 	moveUnfinished,
+	listReleases,
+	showRelease,
+	createRelease,
+	editRelease,
 	claimIssue,
 	renewClaim: claimIssue,
 	releaseClaim,

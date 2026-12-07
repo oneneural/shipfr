@@ -52,6 +52,7 @@ Reserved: `path_base`, `aliases`.
 | `milestone_uid` | no | A UID: the milestone the issue is filed under, a file in `.shipfr/milestones/` (ADR 0017, [milestones](milestones.md)). One that matches no milestone is the warning `link.milestone_unresolved` |
 | `epic_uid` | no | A UID: the epic the issue is in, a file in `.shipfr/epics/` (ADR 0031, [epics](epics.md)). One that matches no epic is the warning `link.epic_unresolved`. Absent from an issue's JSON when it has none |
 | `cycle_uid` | no | A UID: the cycle the issue is in, a file in `.shipfr/cycles/` (ADR 0031, [cycles](cycles.md)). One that matches no cycle is the warning `link.cycle_unresolved`. Absent from an issue's JSON when it has none |
+| `release_uid` | no | A UID: the release the issue is filed in, a file in `.shipfr/releases/` (ADR 0031, [releases](releases.md)). One that matches no release is the warning `link.release_unresolved`. Absent from an issue's JSON when it has none |
 | `blocked` | no | `true` or `false` |
 | `blocked_type` | no | `prerequisite`, `decision`, `environment`, `external` or `conflict` ([ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#blocked)); a blocked issue without one is shown with the type unspecified |
 | `blocked_reason` | no | A string |
@@ -67,7 +68,7 @@ Reserved: `path_base`, `aliases`.
 | `documents` | no | A list of strings: linked document paths (ADR 0010). Only the shape is an error; an entry that is not a document of the project is the warning `link.document_unresolved`, reported by `issue show` ([documents](documents.md#links)) |
 | `extensions` | no | As for the descriptor |
 
-Reserved: `cycle_uid`, `release_uid`, `updated_at`, `aliases`.
+Reserved: `cycle_uid`, `updated_at`, `aliases`.
 
 A value that breaks its rule is shown as missing (null, an empty list or `false`) in the issue's record, and its diagnostic names the value found.
 
@@ -107,6 +108,9 @@ Checked over every file in `.shipfr/issues/` each time issues are read. A value 
 | `link.milestone_unresolved` | warning | `milestone_uid` matches no milestone file's `uid` (ADR 0017); the issue stays valid and writable |
 | `link.epic_unresolved` | warning | `epic_uid` matches no epic file's `uid` (ADR 0031); the issue stays valid and writable |
 | `link.cycle_unresolved` | warning | `cycle_uid` matches no cycle file's `uid` (ADR 0031); the issue stays valid and writable |
+| `link.release_unresolved` | warning | `release_uid` matches no release file's `uid` (ADR 0031); the issue stays valid and writable |
+| `release.duplicate_version` | warning | Two release files have one `version`, made by hand; the version names neither, so use the ID (ADR 0031) |
+| `releases.unreadable` | warning | `.shipfr/releases/` can't be read; an issue's release and where it shipped are left out or unresolved, and only `issue list --release <ref>` fails (ADR 0031) |
 | `link.parent_cycle` | warning | Following `parent_uid` leads back to the issue (or it names itself); on every issue in the cycle |
 | `link.document_unresolved` | warning | A `documents` entry, or a body's relative or wiki link, names no document of the project; a body link has `details` with its reason ([documents](documents.md#broken-and-ambiguous-links), ADR 0027) |
 | `link.document_ambiguous` | warning | A body's wiki link names more than one document (a file name or record ID they share); `details.candidates` lists them (ADR 0027) |

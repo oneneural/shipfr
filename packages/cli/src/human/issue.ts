@@ -51,6 +51,7 @@ import {
 } from "./format.ts";
 import { issueGitLinkLines } from "./git-link.ts";
 import { milestoneText } from "./milestone.ts";
+import { releaseText, shippedText } from "./release.ts";
 import { requestSummaryLines } from "./request.ts";
 import { issueReviewLines, planStateText } from "./review.ts";
 
@@ -74,6 +75,11 @@ export function issueList(list: IssueList, ctx: HumanContext): string {
 			: list.cycle_filter === "none"
 				? " (in no cycle)"
 				: ` (cycle ${list.cycle_filter.id})`,
+		list.release_filter === undefined
+			? ""
+			: list.release_filter === "none"
+				? " (in no release)"
+				: ` (release ${list.release_filter.id})`,
 		list.label_filter === undefined ? "" : ` (labelled ${list.label_filter.join(" or ")})`,
 		list.assignee_filter === undefined ? "" : ` (assigned to ${list.assignee_filter.join(" or ")})`,
 		list.delegate_filter === undefined
@@ -234,6 +240,8 @@ export function issueShow(
 		milestone = null,
 		epic,
 		cycle,
+		release,
+		shipped_in: shippedIn = [],
 		comments,
 		git_links: gitLinks,
 		reviews,
@@ -254,6 +262,17 @@ export function issueShow(
 		...optional("Milestone", milestone === null ? null : milestoneText(milestone, ctx)),
 		...optional("Epic", epic === undefined ? null : epicText(epic, ctx)),
 		...optional("Cycle", cycle === undefined ? null : cycleText(cycle, ctx)),
+		...optional("Release", release === undefined ? null : releaseText(release, ctx)),
+		// ADR 0031: a shipped issue that is open again shows both facts.
+		...optional(
+			"Shipped in",
+			shippedIn.length === 0
+				? null
+				: shippedText(
+						shippedIn,
+						states.find((state) => state.slug === issue.status)?.category !== "done",
+					),
+		),
 		...optional("Priority", issue.priority === null ? null : priorityLabel(issue.priority)),
 		...blockedFields(issue),
 		...optional("Assignee", issue.assignee),

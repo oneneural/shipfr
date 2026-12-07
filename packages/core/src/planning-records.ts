@@ -34,15 +34,18 @@ export interface RecordKind<Status extends string> {
 	/** The word for one, in lowercase: `epic`. */
 	readonly noun: string;
 	readonly statuses: readonly Status[];
-	/** The issue key that points to one: `epic_uid`. */
-	readonly issueKey: "epic_uid" | "cycle_uid";
+	/** The issue key that points to one: `epic_uid`, `cycle_uid`, `release_uid`. */
+	readonly issueKey: "epic_uid" | "cycle_uid" | "release_uid";
 	/** The warning for an issue whose key names no record. */
 	readonly unresolved: DiagnosticCode;
 	readonly notFound: ErrorCode;
 	/** The command that lists them, for hints: `shipfr epic list`. */
 	readonly listCommand: string;
-	/** The kind's own keys, when they aren't an epic's (title and status required, due optional). */
-	readonly rules?: FileRules;
+	/**
+	 * The kind's own key rules, from the shared ones (ADR 0031): a release's `title` is optional and it adds `version`,
+	 * `source` and the rest. Left out, a record has the shared keys only.
+	 */
+	readonly rules?: (shared: FileRules) => FileRules;
 }
 
 /** A record file's values where they follow their rule, without its state and progress. */
@@ -70,8 +73,8 @@ export interface RecordFile<Status extends string> {
 	readonly newerSchema: boolean;
 	/** The frontmatter `id` as written, even when it breaks its rule; numbering new records counts it. */
 	readonly rawId: string | number | null;
-	/** Every frontmatter value that follows its rule, by key, so a kind reads its own keys; empty when unparsed. */
-	readonly values?: Readonly<Record<string, unknown>>;
+	/** Each key of the kind's rules whose value follows its rule, as read; a broken or missing key is absent. */
+	readonly values: Readonly<Record<string, unknown>>;
 }
 
 /** A record as it is shown: its values, its state and its progress over the issues pointing to it. */
@@ -108,8 +111,21 @@ function patterns(kind: RecordKind<string>) {
 
 /** ADR 0031's keys of a record file of the kind. */
 function rulesOf(kind: RecordKind<string>): FileRules {
-	if (kind.rules !== undefined) return kind.rules;
-	const idCheck = recordIdCheck(kind);
+	const shared = sharedRules(kind);
+	return kind.rules === undefined ? shared : kind.rules(shared);
+}
+
+function sharedRules(kind: RecordKind<string>): FileRules {
+	const { written } = patterns(kind);
+	const idCheck: ValueCheck = (value) =>
+		typeof value !== "string"
+			? { code: "validation.wrong_type", expected: `a string such as ${kind.prefix}-1` }
+			: written.test(value)
+				? null
+				: {
+						code: "validation.bad_value",
+						expected: `${kind.prefix}- and a positive number without leading zeros, in lowercase (${kind.prefix}-1, ${kind.prefix}-12)`,
+					};
 	return {
 		noun: `The ${kind.noun}`,
 		keys: {
@@ -124,20 +140,6 @@ function rulesOf(kind: RecordKind<string>): FileRules {
 		},
 		reserved: new Set(),
 	};
-}
-
-/** The check of a kind's `id`, for a kind that gives its own rules. */
-export function recordIdCheck(kind: RecordKind<string>): ValueCheck {
-	const { written } = patterns(kind);
-	return (value) =>
-		typeof value !== "string"
-			? { code: "validation.wrong_type", expected: `a string such as ${kind.prefix}-1` }
-			: written.test(value)
-				? null
-				: {
-						code: "validation.bad_value",
-						expected: `${kind.prefix}- and a positive number without leading zeros, in lowercase (${kind.prefix}-1, ${kind.prefix}-12)`,
-					};
 }
 
 /** The ID a record file name starts with (`epic-3` for `epic-3-sign-in.md`), or null. */
@@ -165,7 +167,13 @@ export function viewRecord<Status extends string>(
 		created_at: null,
 		body: null,
 	};
-	const none = { name, keyLines: new Map<string, number>(), newerSchema: false, rawId: null };
+	const none = {
+		name,
+		keyLines: new Map<string, number>(),
+		newerSchema: false,
+		rawId: null,
+		values: {},
+	};
 	if (read.kind === "unreadable") {
 		return {
 			...none,
@@ -187,13 +195,15 @@ export function viewRecord<Status extends string>(
 			diagnostics: sortDiagnostics(source.diagnostics),
 		};
 	}
-	const validation = validateFrontmatter(source, rulesOf(kind));
+	const rules = rulesOf(kind);
+	const validation = validateFrontmatter(source, rules);
 	const value = (key: string): unknown =>
 		validation.brokenKeys.has(key) ? null : (source.data[key] ?? null);
 	const rawId = source.data.id;
 	const values: Record<string, unknown> = {};
-	for (const key of Object.keys(source.data)) {
-		if (!validation.brokenKeys.has(key)) values[key] = source.data[key];
+	for (const key of Object.keys(rules.keys)) {
+		const kept = value(key);
+		if (kept !== null) values[key] = kept;
 	}
 	return {
 		name,

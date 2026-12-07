@@ -221,6 +221,7 @@ function checkIssue(
 		milestone_uid: value("milestone_uid") as string | null,
 		epic_uid: value("epic_uid") as string | null,
 		cycle_uid: value("cycle_uid") as string | null,
+		release_uid: value("release_uid") as string | null,
 		estimate: value("estimate") as { value: number; unit: EstimateUnit } | null,
 		due: value("due") as string | null,
 		blocked_by: links.same,
@@ -521,6 +522,7 @@ function complete(
 		milestone_uid,
 		epic_uid,
 		cycle_uid,
+		release_uid,
 		estimate,
 		due,
 		blocked_by,
@@ -565,6 +567,8 @@ function complete(
 		...(epic_uid == null ? {} : { epic_uid }),
 		// Absent when the issue is in no cycle, likewise.
 		...(cycle_uid == null ? {} : { cycle_uid }),
+		// Absent when the issue is planned for no release, likewise.
+		...(release_uid == null ? {} : { release_uid }),
 		estimate,
 		due,
 		blocked_by,

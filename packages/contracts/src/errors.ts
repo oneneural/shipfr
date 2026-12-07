@@ -17,6 +17,7 @@ export type ErrorCode =
 	| "not_found.milestone"
 	| "not_found.epic"
 	| "not_found.cycle"
+	| "not_found.release"
 	| "not_found.heading"
 	| "not_found.request"
 	| "not_found.control"
@@ -61,6 +62,9 @@ export type ErrorCode =
 	| "dependency.cycle"
 	| "cycle.overlap"
 	| "dependency.cross_project"
+	| "release.open_issues"
+	| "release.wrong_status"
+	| "release.version_taken"
 	| "validation.failed"
 	| "workflow.invalid"
 	| "workflow.unmapped_status"
@@ -134,6 +138,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"not_found.milestone": "not_found",
 	"not_found.epic": "not_found",
 	"not_found.cycle": "not_found",
+	"not_found.release": "not_found",
 	"not_found.heading": "not_found",
 	"not_found.request": "not_found",
 	"not_found.control": "not_found",
@@ -178,6 +183,9 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"dependency.cycle": "conflict",
 	"cycle.overlap": "conflict",
 	"dependency.cross_project": "invalid_argument",
+	"release.open_issues": "conflict",
+	"release.wrong_status": "conflict",
+	"release.version_taken": "conflict",
 	"validation.failed": "validation_failed",
 	"workflow.invalid": "validation_failed",
 	"workflow.unmapped_status": "conflict",

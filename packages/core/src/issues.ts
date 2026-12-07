@@ -84,6 +84,15 @@ import {
 	linkBlocker,
 	linkWarnings,
 } from "./related-links.ts";
+import {
+	asRecordRef,
+	parseReleaseRef,
+	RELEASE,
+	readReleasesForLinks,
+	releaseLinkOf,
+	shippedInOf,
+	withReleaseLinks,
+} from "./releases.ts";
 import { askingOf, currentRequests, issueRequestsOf, requestsSince } from "./requests.ts";
 import { issueReviewsOf, loadIssueReviews } from "./reviews.ts";
 import { type ProjectWorkflow, parseState, readWorkflow, statesOf } from "./workflow.ts";
@@ -121,6 +130,12 @@ export async function listIssues(
 	const cycleNone = typeof ask.cycle === "string" && ask.cycle.trim().toLowerCase() === "none";
 	const cycleAsk = ask.cycle === undefined || cycleNone ? null : parseCycleAsk(ask.cycle);
 	if (cycleAsk !== null && !cycleAsk.ok) return cycleAsk;
+	// `none` keeps the issues in no release (ADR 0031); any other value names one release.
+	const releaseNone =
+		typeof ask.release === "string" && ask.release.trim().toLowerCase() === "none";
+	const releaseRef =
+		ask.release === undefined || releaseNone ? null : parseReleaseRef(ask.release, "release");
+	if (releaseRef !== null && !releaseRef.ok) return releaseRef;
 	const labels = parseValueFilter("label", ask.label);
 	if (!labels.ok) return labels;
 	const assignees = parseValueFilter("assignee", ask.assignee);
@@ -139,10 +154,16 @@ export async function listIssues(
 	// And of cycles; only a filter naming a cycle needs it.
 	const cycles = await readCyclesForLinks(content, project);
 	if (cycleAsk !== null && !cycles.cycles.ok) return cycles.cycles;
+	// Releases likewise: only a filter naming a release needs their folder.
+	const releases = await readReleasesForLinks(content, project);
+	if (releaseRef !== null && !releases.releases.ok) return releases.releases;
 	const { workflow } = read.value;
-	const files = withCycleLinks(
-		withEpicLinks(withMilestoneLinks(read.value.files, milestones.value), epics.files),
-		cycles.files,
+	const files = withReleaseLinks(
+		withCycleLinks(
+			withEpicLinks(withMilestoneLinks(read.value.files, milestones.value), epics.files),
+			cycles.files,
+		),
+		releases.files,
 	);
 	const states = statesOf(workflow);
 	const filter = parseStatusFilter(status, workflow);
@@ -188,6 +209,17 @@ export async function listIssues(
 		cycle = { uid: found.value.uid, id: found.value.id };
 		cycleWarnings = found.value.warnings;
 	}
+	// Only the issues planned for one release (ADR 0031), in any status; or, for `none`, those planned for none.
+	let release: { readonly uid: string; readonly id: string } | "none" | null = releaseNone
+		? "none"
+		: null;
+	if (releaseRef !== null) {
+		const named = asRecordRef(releases.files, releaseRef.value, project);
+		if (!named.ok) return named;
+		const found = resolveRecord(RELEASE, releases.files, named.value, project);
+		if (!found.ok) return found;
+		release = { uid: found.value.uid, id: found.value.id };
+	}
 	// A file whose status can't be read is kept by every filter, so a problem never hides behind one. The order is the
 	// project's manual order (ADR 0018), the same in every view.
 	const kept = [...files]
@@ -204,6 +236,10 @@ export async function listIssues(
 					(cycle === "none"
 						? (detail.cycle_uid ?? null) === null
 						: detail.cycle_uid === cycle.uid)) &&
+				(release === null ||
+					(release === "none"
+						? (detail.release_uid ?? null) === null
+						: detail.release_uid === release.uid)) &&
 				matches(labels.value, detail.labels, unreadable(detail, "labels")) &&
 				matches(
 					assignees.value,
@@ -229,6 +265,7 @@ export async function listIssues(
 			...(milestone === null ? [] : [`milestone:${milestone.uid}`]),
 			...(epic === null ? [] : [`epic:${epic === "none" ? "none" : epic.uid}`]),
 			...(cycle === null ? [] : [`cycle:${cycle === "none" ? "none" : cycle.uid}`]),
+			...(release === null ? [] : [`release:${release === "none" ? "none" : release.uid}`]),
 			...(labels.value === null && assignees.value === null && types.value === null
 				? []
 				: [{ label: labels.value, assignee: assignees.value, type: types.value }]),
@@ -251,6 +288,7 @@ export async function listIssues(
 			...(milestone === null ? {} : { milestone_filter: milestone }),
 			...(epic === null ? {} : { epic_filter: epic }),
 			...(cycle === null ? {} : { cycle_filter: cycle }),
+			...(release === null ? {} : { release_filter: release }),
 			...(labels.value === null ? {} : { label_filter: labels.value }),
 			...(assignees.value === null ? {} : { assignee_filter: assignees.value }),
 			...(delegates.value === null ? {} : { delegate_filter: delegates.value }),
@@ -263,6 +301,7 @@ export async function listIssues(
 				milestone_uid: detail.milestone_uid ?? null,
 				...(detail.epic_uid == null ? {} : { epic_uid: detail.epic_uid }),
 				...(detail.cycle_uid == null ? {} : { cycle_uid: detail.cycle_uid }),
+				...(detail.release_uid == null ? {} : { release_uid: detail.release_uid }),
 				created_at: detail.created_at,
 				claim: (detail.uid === null ? undefined : live.claims.get(detail.uid)) ?? null,
 			})),
@@ -270,7 +309,13 @@ export async function listIssues(
 			next_cursor: page.value.next_cursor,
 			states,
 		},
-		[...epics.warnings, ...cycles.warnings, ...cycleWarnings, ...live.warnings],
+		[
+			...epics.warnings,
+			...cycles.warnings,
+			...cycleWarnings,
+			...releases.warnings,
+			...live.warnings,
+		],
 	);
 }
 
@@ -392,9 +437,13 @@ async function showFound(
 	if (!milestones.ok) return milestones;
 	const epics = await readEpicsForLinks(content, project);
 	const cycles = await readCyclesForLinks(content, project);
-	const files = withCycleLinks(
-		withEpicLinks(withMilestoneLinks(completed.value, milestones.value), epics.files),
-		cycles.files,
+	const releases = await readReleasesForLinks(content, project);
+	const files = withReleaseLinks(
+		withCycleLinks(
+			withEpicLinks(withMilestoneLinks(completed.value, milestones.value), epics.files),
+			cycles.files,
+		),
+		releases.files,
 	);
 	const found = findIssue(files, wanted, project);
 	if (!found.ok) return found;
@@ -546,6 +595,9 @@ async function showFound(
 			];
 	const epic = epicLinkOf(epics.files, match.detail.epic_uid ?? null);
 	const cycle = cycleLinkOf(cycles.files, match.detail.cycle_uid ?? null, localToday(claims.clock));
+	// The release it is planned for, and each release that shipped it: a reopened issue shows both (ADR 0031).
+	const release = releaseLinkOf(releases.files, match.detail.release_uid ?? null);
+	const shippedIn = shippedInOf(releases.files, match.detail.uid);
 	return success(
 		{
 			project: refOf(project),
@@ -563,6 +615,8 @@ async function showFound(
 			milestone: milestoneLinkOf(milestones.value, match.detail.milestone_uid ?? null),
 			...(epic === null ? {} : { epic }),
 			...(cycle === null ? {} : { cycle }),
+			...(release === null ? {} : { release }),
+			...(shippedIn.length === 0 ? {} : { shipped_in: shippedIn }),
 			claim: shown.claim,
 			execution,
 			comments: comments.ok ? comments.value : { total: 0, latest: [] },
@@ -591,6 +645,7 @@ async function showFound(
 		[
 			...epics.warnings,
 			...cycles.warnings,
+			...releases.warnings,
 			...linkWarnings(
 				relatedLinks.own,
 				ownRelated,

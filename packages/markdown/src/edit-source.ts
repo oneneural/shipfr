@@ -17,6 +17,7 @@ import { planScalar } from "./plan-scalar.ts";
 import { revisionOf } from "./revision.ts";
 import {
 	renderBlockList,
+	renderBlockMapping,
 	renderFlowList,
 	renderFlowMapping,
 	renderNumber,
@@ -66,6 +67,12 @@ export interface FieldValue {
 	 * value that reads as null.
 	 */
 	readonly replaceScalar?: boolean;
+	/**
+	 * Write a list or mapping the key gets when it is inserted one entry per line (block style), as a release's
+	 * `source` and `shipped` are written (ADR 0031). Off by default: an inserted list of strings or mapping is written
+	 * on one line (flow style). It changes nothing for a key the file already has.
+	 */
+	readonly block?: boolean;
 }
 
 export interface EditSourceInput {
@@ -303,8 +310,12 @@ function plan(source: IssueSource, field: FieldValue): Planned {
 		// Omitted means no value (ADR 0001), so clearing a missing key changes nothing and adds no line.
 		if (next === null) return { kind: "unchanged" };
 		// A list holding a mapping starts as a block list (ADR 0013): the mapping's keys one per line.
-		if (isList(next) && next.some((item) => typeof item !== "string")) {
+		// So does any list or mapping asked for in block style (ADR 0031). An empty one is refused before this.
+		if (isList(next) && (field.block === true || next.some((item) => typeof item !== "string"))) {
 			return { kind: "insert", line: [`${key}:`, ...renderBlockList(next)].join("\n") };
+		}
+		if (field.block === true && typeof next === "object" && !isList(next)) {
+			return { kind: "insert", line: [`${key}:`, ...renderBlockMapping(next)].join("\n") };
 		}
 		return { kind: "insert", line: `${key}: ${renderNew(next, quote)}` };
 	}

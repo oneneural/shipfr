@@ -129,7 +129,11 @@ export interface CancelExecutionInput {
 	readonly ref: string;
 	/** Why, as Markdown; at most `CONTROL_BODY_MAX` bytes. */
 	readonly reason?: string;
-	readonly author: ControlAuthor;
+	/**
+	 * Who asks, and from which surface. A page leaves it out: the service makes it the user it runs as, with `web`
+	 * (ADR 0030's amendment to ADR 0020). Any other caller names it, or the call is `invalid_input`.
+	 */
+	readonly author?: ControlAuthor;
 	/** Makes the write safe to send again (SHIP-36). */
 	readonly idempotency_key?: string;
 }
@@ -241,7 +245,11 @@ export interface AckControlInput {
 	readonly reason?: string;
 	/** The runner answering, by name (`herdr`); one line. */
 	readonly runner?: string;
-	readonly author: ControlAuthor;
+	/**
+	 * Who answers. A page leaves it out and may only withdraw: the service makes it the user it runs as, with `web`.
+	 * Any other caller names it, or the call is `invalid_input`.
+	 */
+	readonly author?: ControlAuthor;
 	/** Makes the write safe to send again (SHIP-36). */
 	readonly idempotency_key?: string;
 }

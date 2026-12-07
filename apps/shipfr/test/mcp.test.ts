@@ -25,6 +25,10 @@ import type {
 	ProjectDetail,
 	ProjectList,
 	ReadyList,
+	ReleaseCreate,
+	ReleaseEdit,
+	ReleasePage,
+	ReleaseShow,
 	SuccessEnvelope,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
@@ -185,7 +189,7 @@ function registered(fixture = "atlas"): { m: M; project: string } {
 }
 
 describe("shipfr mcp start (AC1)", () => {
-	it("initializes, lists the sixty-five tools and answers a call, starting the service", () =>
+	it("initializes, lists the sixty-nine tools and answers a call, starting the service", () =>
 		retriedIfPortTaken(async () => {
 			const { m, project } = registered();
 			const agent = await connect(m, project);
@@ -250,6 +254,10 @@ describe("shipfr mcp start (AC1)", () => {
 				"milestone_show",
 				"project_list",
 				"project_show",
+				"release_create",
+				"release_edit",
+				"release_list",
+				"release_show",
 				"request_answer",
 				"request_list",
 				"request_show",
@@ -1118,3 +1126,60 @@ function localDate(days: number): string {
 	const pad = (n: number): string => String(n).padStart(2, "0");
 	return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
 }
+
+describe("releases over MCP (ADR 0031)", () => {
+	it("creates a release, plans an issue for it, refuses the ship while it is open, leaves it out and ships, as the CLI sees it", async () => {
+		const { m, project } = await running();
+		const agent = await connect(m, project);
+		await servicePid(m);
+		const created = data(
+			await call<ReleaseCreate>(agent, "release_create", { version: "0.12.0", due: "2026-12-20" }),
+		).release;
+		expect(created).toMatchObject({ id: "release-1", version: "0.12.0", status: "planned" });
+		expect(readdirSync(join(project, ".shipfr", "releases"))).toStrictEqual([
+			"release-1-0-12-0.md",
+		]);
+		const issue = data(await call<IssueShow>(agent, "issue_show", { ref: "ATL-42" })).issue;
+		const filed = data(
+			await call<IssueEdit>(agent, "issue_edit", {
+				ref: "ATL-42",
+				expected_revision: issue.revision,
+				release: "0.12.0",
+			}),
+		);
+		expect(filed.changes).toStrictEqual([
+			{ field: "release_uid", previous: null, value: created.uid },
+		]);
+		const listed = data(await call<IssueList>(agent, "issue_list", { release: "0.12.0" }));
+		expect(listed.issues.map((i) => i.id)).toStrictEqual(["ATL-42"]);
+		expect(listed.release_filter).toStrictEqual({ uid: created.uid, id: "release-1" });
+
+		const refused = await call<ReleaseEdit>(agent, "release_edit", {
+			ref: "0.12.0",
+			expected_revision: created.revision,
+			status: "released",
+		});
+		if (refused.ok) throw new Error("the ship should be refused");
+		expect(refused.error).toMatchObject({
+			code: "release.open_issues",
+			details: { issues: [{ id: "ATL-42" }] },
+		});
+		const shipped = data(
+			await call<ReleaseEdit>(agent, "release_edit", {
+				ref: "0.12.0",
+				expected_revision: created.revision,
+				status: "released",
+				leave_out: true,
+			}),
+		);
+		expect(shipped.ship).toMatchObject({
+			shipped: [],
+			open: [{ id: "ATL-42", result: "changed", moved_to: null }],
+			source_from: "none",
+		});
+		const page = data(await call<ReleasePage>(agent, "release_list"));
+		expect(page.releases.map((r) => [r.id, r.status])).toStrictEqual([["release-1", "released"]]);
+		const shown = data(await call<ReleaseShow>(agent, "release_show", { ref: "release-1" }));
+		expect(shown).toStrictEqual(cli<ReleaseShow>(["release", "show", "0.12.0"], project, m).data);
+	});
+});

@@ -22,6 +22,7 @@ import {
 	isEpicWrite,
 	isExecutionWrite,
 	isMilestoneWrite,
+	isReleaseWrite,
 	journaledWrite,
 	type WriteSession,
 } from "./journal.ts";
@@ -165,6 +166,7 @@ export async function rankIssue(
 							!isMilestoneWrite(entry) &&
 							!isEpicWrite(entry) &&
 							!isCycleWrite(entry) &&
+							!isReleaseWrite(entry) &&
 							(entry.file === file.name ||
 								(entry.issueUid !== null && entry.issueUid === file.detail.uid)),
 					);

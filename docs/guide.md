@@ -78,6 +78,15 @@ shipfr cycle list                        # each cycle's dates, where it is in ti
 shipfr cycle move-unfinished cycle-1     # its issues not done move to the next cycle, each reported
 ```
 
+Releases record what shipped: shipping one freezes its done issues, the time and the commit in one write.
+
+```bash
+shipfr release create 0.12.0 --due 2026-12-20   # release-1, planned
+shipfr issue edit MYP-1 --release 0.12.0        # --no-release takes it out; issue list --release release-1 filters
+shipfr release ship 0.12.0                      # refused while issues are open: --leave-out MYP-2 or --move-open-to 0.13.0
+shipfr release rollback 0.12.0 --reason "Broke sign in"   # records why; no issue changes
+```
+
 ### Workflows, criteria and blocks
 
 Each project follows a workflow: the simple preset (To Do, In Progress, Review, Done, Canceled), the software preset, or its own file. An issue moves only along it, and a refused move gives every reason.

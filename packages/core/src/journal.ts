@@ -14,8 +14,10 @@ import {
 	type MilestoneEdit,
 	type Outcome,
 	type ProjectDetail,
+	RELEASES_FOLDER,
 	REQUESTS_FOLDER,
 	REVIEWS_FOLDER,
+	type ReleaseEdit,
 } from "@shipfr/contracts";
 import { claimsReset } from "./claims.ts";
 import { createdCycle } from "./cycle-views.ts";
@@ -41,6 +43,7 @@ import {
 	type WritePlan,
 } from "./ports.ts";
 import { DESCRIPTOR_FILE, entryOf, viewProject } from "./project-view.ts";
+import { createdRelease } from "./release-views.ts";
 import { isToTell, settleRename } from "./rename-plan.ts";
 import { gateWrite } from "./worktree.ts";
 
@@ -460,6 +463,7 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		const milestone = isMilestoneWrite(entry);
 		const epic = isEpicWrite(entry);
 		const cycle = isCycleWrite(entry);
+		const release = isReleaseWrite(entry);
 		const workflow = entry.operation === "workflow.create";
 		const comment = isCommentWrite(entry);
 		const gitLink = isGitLinkWrite(entry);
@@ -492,9 +496,11 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 													? await content.readEpicFile(project.path, entry.file)
 													: cycle
 														? await content.readCycleFile(project.path, entry.file)
-														: workflow
-															? await content.readWorkflowFile(project.path, entry.file)
-															: await content.readIssueFile(project.path, entry.file);
+														: release
+															? await content.readReleaseFile(project.path, entry.file)
+															: workflow
+																? await content.readWorkflowFile(project.path, entry.file)
+																: await content.readIssueFile(project.path, entry.file);
 		// Only temporary files remain to settle for a descriptor write: it replaces the file by one rename.
 		const settle = (direction: "back" | "forward"): Promise<void> =>
 			descriptor
@@ -521,9 +527,11 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 														? content.settleEpicWrite(project.path, entry, direction)
 														: cycle
 															? content.settleCycleWrite(project.path, entry, direction)
-															: workflow
-																? content.settleWorkflowWrite(project.path, entry, direction)
-																: content.settleWrite(project.path, entry, direction);
+															: release
+																? content.settleReleaseWrite(project.path, entry, direction)
+																: workflow
+																	? content.settleWorkflowWrite(project.path, entry, direction)
+																	: content.settleWrite(project.path, entry, direction);
 		const now =
 			read.kind === "read" ? read.source.revision : read.kind === "missing" ? null : undefined;
 		const before =
@@ -646,6 +654,14 @@ async function receiptOf(
 	if (entry.operation === "cycle.create") {
 		return createdCycle(content, await viewProject(content, entryOf(project)), entry.file, clock);
 	}
+	if (entry.operation === "release.edit" && entry.planned !== null) {
+		const planned = entry.planned as ReleaseEdit;
+		return success({ ...planned, release: { ...planned.release, updated_at: modifiedAt } });
+	}
+	// A release create: read back as `release create` does.
+	if (entry.operation === "release.create") {
+		return createdRelease(content, await viewProject(content, entryOf(project)), entry.file);
+	}
 	// A create: read back as `issue create` does.
 	const current = await viewProject(content, entryOf(project));
 	const loaded = await loadIssues(content, current);
@@ -717,6 +733,7 @@ export function interrupted<T>(
 													entry.operation === "milestone.create" ||
 													entry.operation === "epic.create" ||
 													entry.operation === "cycle.create" ||
+													entry.operation === "release.create" ||
 													entry.operation === "workflow.create"
 												? "creating"
 												: entry.operation === "import.backlog"
@@ -854,15 +871,24 @@ export function isCycleWrite(entry: Pick<WriteEntry, "operation">): boolean {
 	return entry.operation === "cycle.create" || entry.operation === "cycle.edit";
 }
 
+/** True for an entry of a write to a release file in `.shipfr/releases/` (ADR 0031). */
+export function isReleaseWrite(entry: Pick<WriteEntry, "operation">): boolean {
+	return entry.operation === "release.create" || entry.operation === "release.edit";
+}
+
 /** The command noun that shows and edits what an entry writes. */
-function noun(entry: Pick<WriteEntry, "operation">): "issue" | "milestone" | "epic" | "cycle" {
+function noun(
+	entry: Pick<WriteEntry, "operation">,
+): "issue" | "milestone" | "epic" | "cycle" | "release" {
 	return isMilestoneWrite(entry)
 		? "milestone"
 		: isEpicWrite(entry)
 			? "epic"
 			: isCycleWrite(entry)
 				? "cycle"
-				: "issue";
+				: isReleaseWrite(entry)
+					? "release"
+					: "issue";
 }
 
 /** The file an entry writes, relative to the project root. */
@@ -889,11 +915,13 @@ function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
 										? EPICS_FOLDER
 										: isCycleWrite(entry)
 											? CYCLES_FOLDER
-											: entry.operation === "workflow.create"
-												? WORKFLOWS_FOLDER
-												: isImportConfigWrite(entry)
-													? IMPORTS_FOLDER
-													: ISSUES_FOLDER;
+											: isReleaseWrite(entry)
+												? RELEASES_FOLDER
+												: entry.operation === "workflow.create"
+													? WORKFLOWS_FOLDER
+													: isImportConfigWrite(entry)
+														? IMPORTS_FOLDER
+														: ISSUES_FOLDER;
 	return `${folder}/${entry.file}`;
 }
 

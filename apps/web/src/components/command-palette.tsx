@@ -29,7 +29,9 @@ import {
 	PanelLeft,
 	PanelRight,
 	Plus,
+	RotateCcw,
 	Search,
+	Square,
 	Sun,
 	UserRound,
 } from "lucide-react";
@@ -48,6 +50,7 @@ import {
 	agentsQuery,
 	cyclesQuery,
 	epicsQuery,
+	issueExecutionQuery,
 	issueQuery,
 	issuesQuery,
 	searchQuery,
@@ -73,6 +76,7 @@ import {
 	shortcutWords,
 	viewHref,
 } from "../commands.ts";
+import { attemptControls, controlsWritable } from "../controls.ts";
 import { cycleChoices } from "../cycles.ts";
 import { useIssueEdits } from "../editing.ts";
 import { cycleUidOf, type EditField, epicUidOf, type FieldValue, suggestions } from "../edits.ts";
@@ -88,8 +92,10 @@ import {
 	type PaletteSection,
 	paletteSections,
 } from "../palette.ts";
+import { beginProjectSave } from "../saves.ts";
 import { paletteHits, queryOf } from "../search.ts";
 import {
+	controlForm,
 	newCycle,
 	newEpic,
 	newProject,
@@ -106,6 +112,8 @@ import { projectViewOf } from "./sidebar.tsx";
 import { StatusIcon } from "./status-icon.tsx";
 import { Kbd } from "./ui/kbd.tsx";
 
+/** How long a Cancel or Retry asked from the palette waits for the issue's Agent work to take it. */
+const CONTROL_FORM_MS = 2_000;
 /** How long typing pauses before the palette searches every project: as the search view does. */
 const TYPING_PAUSE_MS = 120;
 /** Searching every project starts at two characters: one finds too much to be worth a read. */
@@ -113,6 +121,7 @@ const SEARCH_FROM = 2;
 
 const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	assignee: UserRound,
+	cancel: Square,
 	document: FileText,
 	epic: Layers,
 	cycle: CalendarRange,
@@ -127,6 +136,7 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	page: Maximize2,
 	pane: PanelRight,
 	project: Folder,
+	retry: RotateCcw,
 	search: Search,
 	sidebar: PanelLeft,
 	switch: ArrowLeftRight,
@@ -314,6 +324,12 @@ export function CommandPalette({
 		...issueQuery(focused?.projectUid ?? "", focused?.ref ?? ""),
 		enabled: focused !== null && (open || request !== null) && !isFileRef(focused.ref),
 	});
+	// Its latest attempt while it is open, for Cancel and Retry (ADR 0030): the read its Agent work panel keeps.
+	const issueOpen = opensAnIssue(pathname);
+	const focusedAttempt = useQuery({
+		...issueExecutionQuery(focused?.projectUid ?? "", focused?.ref ?? ""),
+		enabled: focused !== null && issueOpen && open && !isFileRef(focused.ref),
+	});
 	const issue = useMemo((): IssueInFocus | null => {
 		const data = focusedList.data;
 		if (focused === null || data === undefined) return null;
@@ -348,6 +364,28 @@ export function CommandPalette({
 			others: data.issues.flatMap((other) =>
 				other.id === null ? [] : [{ id: other.id, title: other.title, status: other.status }],
 			),
+			...(focusedAttempt.data == null || !issueOpen
+				? {}
+				: (() => {
+						const abilities = attemptControls(
+							focusedAttempt.data,
+							controlsWritable(project, row.valid),
+							{
+								category:
+									viewStates(data.states).find((state) => state.slug === row.status)?.category ??
+									null,
+								blocked: row.blocked,
+								claim: row.claim,
+							},
+						);
+						return {
+							attempt: {
+								id: focusedAttempt.data.execution.id,
+								cancel: abilities.cancel.ok,
+								retry: abilities.retry.ok,
+							},
+						};
+					})()),
 			...(focusedShow.data === undefined
 				? {}
 				: {
@@ -361,6 +399,8 @@ export function CommandPalette({
 		focused,
 		focusedList.data,
 		focusedShow.data,
+		focusedAttempt.data,
+		issueOpen,
 		agents.data,
 		focusedEpics.data,
 		focusedCycles.data,
@@ -372,7 +412,7 @@ export function CommandPalette({
 			projects,
 			project: current ?? null,
 			view,
-			issueOpen: opensAnIssue(pathname),
+			issueOpen,
 			projectsPage: pathname === PROJECTS_HREF,
 			workspacePage:
 				pathname === HOME_HREF
@@ -391,7 +431,7 @@ export function CommandPalette({
 			issueView,
 			hasCycles,
 		}),
-		[projects, current, view, pathname, issue, theme, issueView, hasCycles],
+		[projects, current, view, pathname, issueOpen, issue, theme, issueView, hasCycles],
 	);
 
 	// S, P or A on the issue in focus, open or selected, and ⌘⇧P (SHIP-299.2, SHIP-299.7): opens straight at that
@@ -448,6 +488,19 @@ export function CommandPalette({
 				const href = viewHref(project, "cycles");
 				if (router.state.location.pathname !== href) void router.navigate({ href });
 				newCycle.set(project.uid);
+			},
+			control: (target, kind) => {
+				if (target.attempt === undefined) return;
+				const asked = { projectUid: target.projectUid, execution: target.attempt.id, kind };
+				controlForm.set(asked);
+				// The open issue's Agent work takes it at once; if it isn't there (another attempt now, or not read), say so.
+				setTimeout(() => {
+					if (controlForm.get() !== asked) return;
+					controlForm.set(null);
+					beginProjectSave().failed(
+						`Can't ${kind} ${asked.execution}: the issue's Agent work shows another attempt now, or none.`,
+					);
+				}, CONTROL_FORM_MS);
 			},
 			toggleSidebar,
 		}),

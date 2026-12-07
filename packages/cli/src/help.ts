@@ -57,6 +57,10 @@ Start here:
   shipfr cycle list                     upcoming, current or past, with days left and progress
   shipfr issue edit ATL-42 --cycle current   or next, cycle-2, --no-cycle; issue list --cycle current
   shipfr cycle move-unfinished current  the issues not done to the next cycle, reported one by one
+  shipfr release create --version 0.12.0   the next ID, release-1 in a new project
+  shipfr release ship 0.12.0            freeze what shipped, when and from which commit; open issues refuse it
+  shipfr release rollback 0.12.0 --reason "Sign-in broke"   records why; no issue is touched
+  shipfr issue edit ATL-42 --release 0.12.0   or --no-release; issue list --release 0.12.0 filters
   shipfr workflow show                  the project's workflow: its states, transitions and gates
   shipfr workflow use software          switch workflow (or simple, or a file in .shipfr/workflows/)
   shipfr workflow use software --map todo=ready   moving issues in states it lacks

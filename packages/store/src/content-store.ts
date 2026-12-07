@@ -659,6 +659,17 @@ export function createFileContentStore({
 			return readRegular(join(cyclesPath(root), name));
 		},
 
+		listReleaseFiles(root): Promise<IssueFolderRead> {
+			return listMarkdown(releasesPath(root));
+		},
+
+		readReleaseFile(root, name): Promise<SourceRead> {
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
+				return Promise.resolve({ kind: "unreadable", message: "it is not a release file name" });
+			}
+			return readRegular(join(releasesPath(root), name));
+		},
+
 		readExecutionFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not an execution file name" });
@@ -830,6 +841,23 @@ export function createFileContentStore({
 
 		settleCycleWrite(root, write, direction): Promise<void> {
 			return settleIn(cyclesPath(root), write, direction);
+		},
+
+		createReleaseFile(
+			root,
+			name,
+			file: NewIssueFile | PreparedFile,
+			journal?: WriteJournal,
+		): Promise<IssueCreateWrite> {
+			return createIn(releasesPath(root), name, "a release", file, journal);
+		},
+
+		editReleaseFields(root, name, edit: FieldsEdit, journal?: WriteJournal): Promise<IssueWrite> {
+			return editFieldsIn(releasesPath(root), name, "a release", edit, journal);
+		},
+
+		settleReleaseWrite(root, write, direction): Promise<void> {
+			return settleIn(releasesPath(root), write, direction);
 		},
 
 		async createDocument(
@@ -1611,6 +1639,10 @@ function epicsPath(root: string): string {
 
 function cyclesPath(root: string): string {
 	return join(root, ".shipfr", "cycles");
+}
+
+function releasesPath(root: string): string {
+	return join(root, ".shipfr", "releases");
 }
 
 function importsPath(root: string): string {

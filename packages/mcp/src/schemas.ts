@@ -24,6 +24,7 @@ import {
 	type CreateEpicInput,
 	type CreateIssueInput,
 	type CreateMilestoneInput,
+	type CreateReleaseInput,
 	type CriteriaAction,
 	type CriteriaSection,
 	DISPATCH_KEY,
@@ -32,6 +33,7 @@ import {
 	type EditEpicInput,
 	type EditIssueInput,
 	type EditMilestoneInput,
+	type EditReleaseInput,
 	EVIDENCE_BODY_MAX,
 	EVIDENCE_CRITERIA_MAX,
 	EVIDENCE_SOURCE_MAX,
@@ -218,6 +220,14 @@ export type CycleCreateArgs = Project & Omit<CreateCycleInput, "scope" | "actor"
 /** As `EditCycleInput`, but the revision the agent read is required, as for issue_edit. */
 export type CycleEditArgs = Project &
 	Omit<EditCycleInput, "scope" | "expected_revision" | "actor"> & {
+		readonly expected_revision: string;
+	};
+export type ReleaseListArgs = Project & Paging;
+export type ReleaseShowArgs = Project & { readonly ref: string };
+export type ReleaseCreateArgs = Project & Omit<CreateReleaseInput, "scope" | "actor">;
+/** As `EditReleaseInput`, but the revision the agent read is required, as for issue_edit. */
+export type ReleaseEditArgs = Project &
+	Omit<EditReleaseInput, "scope" | "expected_revision" | "actor"> & {
 		readonly expected_revision: string;
 	};
 /** The holder and actor come from the server's session, never from the agent. */
@@ -424,6 +434,9 @@ const epicRef = text.describe("An epic: its ID (epic-1, any case) or its UID.");
 const cycleRef = text.describe(
 	"A cycle: its ID (cycle-1, any case) or UID, or current or next by today's local date.",
 );
+const releaseRef = text.describe(
+	"A release: its ID (release-1, any case), its UID or its version.",
+);
 const estimate = z
 	.strictObject({
 		value: z.number().describe("A positive number."),
@@ -472,6 +485,11 @@ export const issueListSchema = exact<IssueListArgs>()(
 		cycle: text
 			.describe(
 				"Keep only the issues in this cycle: its ID (cycle-1) or UID, current or next, or none for the issues in no cycle. data.cycle_filter names it.",
+			)
+			.exactOptional(),
+		release: text
+			.describe(
+				"Keep only the issues planned for this release: its ID, UID or version, or none for the issues in no release. data.release_filter names it.",
 			)
 			.exactOptional(),
 		label: list
@@ -835,6 +853,10 @@ export const issueCreateSchema = exact<IssueCreateArgs>()(
 				"Put it in this cycle; null or left out for none (a child doesn't take its parent's).",
 			)
 			.exactOptional(),
+		release: releaseRef
+			.nullable()
+			.describe("Plan it for this planned release of the project; null or left out for none.")
+			.exactOptional(),
 		type: issueType.exactOptional(),
 		status: status.describe("The status; todo when left out.").exactOptional(),
 		priority: priority.exactOptional(),
@@ -1023,6 +1045,12 @@ export const issueEditSchema = exact<IssueEditArgs>()(
 			.nullable()
 			.describe(
 				"Put it in this cycle; null takes it out of its cycle. One that doesn't exist, or no current or next one, is not_found.cycle.",
+			)
+			.exactOptional(),
+		release: releaseRef
+			.nullable()
+			.describe(
+				"Plan it for this release, which must be planned (else release.wrong_status); null takes it out. A release that shipped it keeps it.",
 			)
 			.exactOptional(),
 		status: status.exactOptional(),
@@ -1709,6 +1737,73 @@ export const cycleEditSchema = exact<CycleEditArgs>()(
 		starts: due.describe("Its first day, YYYY-MM-DD.").exactOptional(),
 		ends: due.describe("Its last day, YYYY-MM-DD.").exactOptional(),
 		body: body.describe("The whole new body.").exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const releaseListSchema = exact<ReleaseListArgs>()(
+	z.strictObject({ project, limit, cursor }),
+);
+
+export const releaseShowSchema = exact<ReleaseShowArgs>()(
+	z.strictObject({ project, ref: releaseRef }),
+);
+
+const version = text.describe(
+	"The version, one line, unique in the project, compared as written: 0.12.0.",
+);
+const tag = text.describe("The Git tag it is released as; recorded, never created.");
+const url = text.describe("A URL for it, with its scheme.");
+
+export const releaseCreateSchema = exact<ReleaseCreateArgs>()(
+	z.strictObject({
+		project,
+		version,
+		title: title.exactOptional(),
+		due: due.exactOptional(),
+		tag: tag.exactOptional(),
+		url: url.exactOptional(),
+		body: body.describe("The release notes, in Markdown.").exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const releaseEditSchema = exact<ReleaseEditArgs>()(
+	z.strictObject({
+		project,
+		ref: releaseRef,
+		expected_revision: text.describe(
+			"The revision you read (from release_show or release_list). The edit applies only if the file still has it.",
+		),
+		version: version
+			.describe(
+				"The new version, only while the release is planned (frozen once it ships: release.wrong_status), unique in the project.",
+			)
+			.exactOptional(),
+		title: title.nullable().exactOptional(),
+		due: due.nullable().exactOptional(),
+		tag: tag.nullable().exactOptional(),
+		url: url.nullable().exactOptional(),
+		body: body.describe("The whole new notes.").exactOptional(),
+		status: text
+			.describe(
+				"released ships a planned release; rolled_back rolls back a released one (with reason). Nothing goes back to planned.",
+			)
+			.exactOptional(),
+		commit: text
+			.describe("A ship's full commit hash; left out, the bound checkout's HEAD.")
+			.exactOptional(),
+		repository: text
+			.describe("A ship's repository key, when the project has several.")
+			.exactOptional(),
+		leave_out: z
+			.boolean()
+			.describe("A ship: first take each open issue out of the release.")
+			.exactOptional(),
+		move_open_to: releaseRef
+			.describe("A ship: first move each open issue to this other planned release.")
+			.exactOptional(),
+		reason: text.describe("A roll back's reason, one line (required for it).").exactOptional(),
 		idempotency_key: idempotencyKey,
 	}),
 );

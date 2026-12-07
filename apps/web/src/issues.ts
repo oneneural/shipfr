@@ -542,6 +542,9 @@ const NO_LINKS: ReadonlySet<string> = new Set([
 	"request.created",
 	"request.resolved",
 	"request.changed",
+	"control.created",
+	"control.acknowledged",
+	"control.changed",
 ]);
 
 /**

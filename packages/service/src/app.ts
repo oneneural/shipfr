@@ -285,6 +285,22 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 				);
 			}
 			const browser = vias.get(c) === "browser";
+			// A page is a person, never a runner (ADR 0030): it withdraws a control, and only the runner accepts or refuses.
+			if (
+				browser &&
+				method === "ackControl" &&
+				(parsed.data as { readonly outcome?: unknown }).outcome !== "withdrawn"
+			) {
+				return answer(
+					c,
+					fail(
+						"invalid_input",
+						"A page can withdraw a control, not accept or refuse it: the attempt's runner answers it. Nothing was written.",
+						{ field: "outcome" },
+						"The runner answers with `shipfr control ack <id> --accept` or MCP's control_ack.",
+					),
+				);
+			}
 			const unnamed = browser && options.user === undefined ? NEEDS_USER[method] : undefined;
 			if (unnamed !== undefined) {
 				// A page never names who acts (ADR 0020): with no local user to record, the browser can't make this write.
@@ -474,8 +490,11 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
  * needs the CLI's terminal mark for that), a person's observation recorded as evidence, with an issue's evidence
  * (ADR 0026), an issue's Git links with their history, adding one as told (ADR 0028), the requests to people
  * with a person's answer or withdrawal from the inbox and the issue page (ADR 0029; asking one needs the token), and
- * the live claims across the projects for the status bar, and the epics and cycles, created and edited as the local
- * user, with a cycle's unfinished issues moved on (ADR 0031).
+ * the live claims across the projects for the status bar, the epics and cycles, created and edited as the local user,
+ * with a cycle's unfinished issues moved on, the releases, created, edited, shipped and rolled back as the local user
+ * (ADR 0031),
+ * and a person's cancel, retry or withdrawal of a control on an agent's attempt (ADR 0030's amendment; a page never
+ * answers one as its runner).
  * Everything else, adding an existing folder, unregistering a project, the home,
  * binding, mount, import, workflow, document create, milestone, agent and execution writes, every other claim write
  * and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
@@ -511,6 +530,11 @@ const BROWSER_METHODS: readonly Method[] = [
 	"createCycle",
 	"editCycle",
 	"moveUnfinished",
+	// ADR 0031's amendment to ADR 0020: the browser plans releases, ships and rolls them back (SHIP-337.7).
+	"listReleases",
+	"showRelease",
+	"createRelease",
+	"editRelease",
 	"readyIssues",
 	"listExecutions",
 	"showExecution",
@@ -533,6 +557,10 @@ const BROWSER_METHODS: readonly Method[] = [
 	"listRequests",
 	"answerRequest",
 	"withdrawRequest",
+	// ADR 0030's amendment to ADR 0020: a person cancels, retries or withdraws from the web, as the local user.
+	"cancelExecution",
+	"retryExecution",
+	"ackControl",
 ];
 
 /**
@@ -554,12 +582,20 @@ const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly comman
 	createCycle: { who: "who created the cycle", command: "shipfr cycle create" },
 	editCycle: { who: "who edited the cycle", command: "shipfr cycle edit" },
 	moveUnfinished: { who: "who moved the issues", command: "shipfr cycle move-unfinished" },
+	createRelease: { who: "who created the release", command: "shipfr release create" },
+	editRelease: {
+		who: "who edited, shipped or rolled back the release",
+		command: "shipfr release edit",
+	},
+	cancelExecution: { who: "who asked to cancel", command: "shipfr execution cancel" },
+	retryExecution: { who: "who asked to retry", command: "shipfr execution retry" },
+	ackControl: { who: "who withdrew it", command: "shipfr control ack --withdraw" },
 };
 
 /**
  * The request writes (ADR 0029) and control writes (ADR 0030) whose author a token call names, never as `web` or
- * through elicitation: a person's surface withdraws a control it didn't ask, as it answers a request. The browser
- * writes controls from SHIP-335.6.
+ * through elicitation: a person's surface withdraws a control it didn't ask, as it answers a request. A page writes
+ * them as the local user (`asBrowser`).
  */
 const REQUEST_WRITES: ReadonlySet<Method> = new Set([
 	"askRequest",
@@ -638,7 +674,9 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 		method === "editEpic" ||
 		method === "createCycle" ||
 		method === "editCycle" ||
-		method === "moveUnfinished"
+		method === "moveUnfinished" ||
+		method === "createRelease" ||
+		method === "editRelease"
 	) {
 		const { actor: _actor, ...rest } = input as { readonly actor?: string };
 		return user === undefined ? rest : { ...rest, actor: user };
@@ -652,6 +690,16 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 		// A page's answer or withdrawal is the local user's, from the web (ADR 0029): a person's surface, never a name,
 		// agent or session the page sent.
 		const { author: _author, ...rest } = input as { readonly author?: unknown };
+		return user === undefined ? rest : { ...rest, author: { actor: user, via: "web" } };
+	}
+	if (method === "cancelExecution" || method === "retryExecution" || method === "ackControl") {
+		// A page's control or withdrawal is the local user's, from the web (ADR 0030's amendment to ADR 0020): never a
+		// name, agent, session or runner the page sent.
+		const {
+			author: _author,
+			runner: _runner,
+			...rest
+		} = input as { readonly author?: unknown; readonly runner?: unknown };
 		return user === undefined ? rest : { ...rest, author: { actor: user, via: "web" } };
 	}
 	if (method === "addEvidence") {

@@ -76,6 +76,10 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			"keep only the issues in this cycle (cycle-1, its UID, current or next), or none for the issues in no cycle",
 		)
 		.option(
+			"--release <ref>",
+			"keep only the issues planned for this release (release-1, its UID or version), or none for the issues in no release",
+		)
+		.option(
 			"--label <label>",
 			"keep issues with any of these labels, any case; repeat or separate with commas",
 			collect,
@@ -111,6 +115,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				milestone,
 				epic,
 				cycle,
+				release,
 				label,
 				assignee,
 				delegate,
@@ -124,6 +129,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				milestone?: string;
 				epic?: string;
 				cycle?: string;
+				release?: string;
 				label: string[];
 				assignee: string[];
 				delegate: string[];
@@ -141,6 +147,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				...(milestone === undefined ? {} : { milestone }),
 				...(epic === undefined ? {} : { epic }),
 				...(cycle === undefined ? {} : { cycle }),
+				...(release === undefined ? {} : { release }),
 				...(label.length === 0 ? {} : { label }),
 				...(assignee.length === 0 ? {} : { assignee }),
 				...(delegate.length === 0 ? {} : { delegate }),
@@ -220,6 +227,10 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			"put it in this cycle (cycle-1, its UID, current or next); a child doesn't take its parent's",
 		)
 		.option("--no-cycle", "put it in no cycle (the default)")
+		.option(
+			"--release <ref>",
+			"plan it for this planned release (release-1, its UID or version); a child never takes its parent's",
+		)
 		.option("--type <type>", "a type slug, such as feature, bug, chore or docs")
 		.option(
 			"--status <status>",
@@ -318,6 +329,9 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				...(options.cycle === undefined
 					? {}
 					: { cycle: options.cycle === false ? null : options.cycle }),
+				...(options.release === undefined || options.release === false
+					? {}
+					: { release: options.release }),
 				...(options.type === undefined ? {} : { type: options.type }),
 				...(options.status === undefined ? {} : { status: options.status }),
 				...(options.priority === undefined ? {} : { priority: options.priority }),
@@ -357,6 +371,11 @@ export function registerIssue(cli: Runner, program: Command): Command {
 		.option("--no-epic", "take it out of its epic")
 		.option("--cycle <ref>", "put it in this cycle (cycle-1, its UID, current or next)")
 		.option("--no-cycle", "take it out of its cycle")
+		.option(
+			"--release <ref>",
+			"plan it for this planned release (release-1, its UID or version); a release that shipped it keeps it",
+		)
+		.option("--no-release", "take it out of its release; a release that shipped it keeps it")
 		.option(
 			"--status <status>",
 			"the new status: a state of the project's workflow (shipfr workflow show), by slug or label",
@@ -479,7 +498,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			if (none && options.expectedRevision === undefined) {
 				return cli.usage(
 					options.input === undefined
-						? "issue edit needs a change: --title, --milestone, --no-milestone, --epic, --no-epic, --cycle, --no-cycle, --status, --priority, --assignee, --delegate, --no-delegate, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file, --clear or --input, such as --status in_progress; or only --expected-revision to check it."
+						? "issue edit needs a change: --title, --milestone, --no-milestone, --epic, --no-epic, --cycle, --no-cycle, --release, --no-release, --status, --priority, --assignee, --delegate, --no-delegate, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file, --clear or --input, such as --status in_progress; or only --expected-revision to check it."
 						: 'The input has no change: give at least one key, such as {"status": "in_progress"}; or only --expected-revision to check it.',
 				);
 			}
@@ -639,6 +658,7 @@ function createFlagged(options: CreateOptions): string[] {
 		["parent", options.parent !== undefined],
 		["epic", options.epic !== undefined],
 		["cycle", options.cycle !== undefined],
+		["release", options.release !== undefined],
 		["type", options.type !== undefined],
 		["status", options.status !== undefined],
 		["priority", options.priority !== undefined],
