@@ -53,6 +53,10 @@ Start here:
   shipfr epic create --title "Sign in"  the next ID, epic-1 in a new project
   shipfr epic list                      each epic's status and done out of the issues not canceled
   shipfr issue edit ATL-42 --epic epic-1   or --no-epic; a new child takes its parent's epic
+  shipfr release create --version 0.12.0   the next ID, release-1 in a new project
+  shipfr release ship 0.12.0            freeze what shipped, when and from which commit; open issues refuse it
+  shipfr release rollback 0.12.0 --reason "Sign-in broke"   records why; no issue is touched
+  shipfr issue edit ATL-42 --release 0.12.0   or --no-release; issue list --release 0.12.0 filters
   shipfr workflow show                  the project's workflow: its states, transitions and gates
   shipfr workflow use software          switch workflow (or simple, or a file in .shipfr/workflows/)
   shipfr workflow use software --map todo=ready   moving issues in states it lacks

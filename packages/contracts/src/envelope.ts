@@ -86,6 +86,8 @@ export type CommandName =
 	| "release.list"
 	| "release.show"
 	| "release.edit"
+	| "release.ship"
+	| "release.rollback"
 	| "doc.list"
 	| "doc.show"
 	| "doc.links"
