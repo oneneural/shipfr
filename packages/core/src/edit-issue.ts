@@ -44,6 +44,7 @@ import {
 	loadNamed,
 	resolveCrossPrerequisite,
 } from "./cross-projects.ts";
+import { loadCycles, localToday, resolveCycleAsk } from "./cycles.ts";
 import { blockerOf, nextBlockedBy, splitLinks, unreadWarning } from "./dependencies.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
 import {
@@ -64,6 +65,7 @@ import { findIssue, type IssueRef, loadProjectIssues, parseIssueRef, refOf } fro
 import {
 	dryRunWrite,
 	interrupted,
+	isCycleWrite,
 	isDescriptorWrite,
 	isEpicWrite,
 	isExecutionWrite,
@@ -455,6 +457,7 @@ async function editOne(
 						!isExecutionWrite(entry) &&
 						!isMilestoneWrite(entry) &&
 						!isEpicWrite(entry) &&
+						!isCycleWrite(entry) &&
 						!isReleaseWrite(entry) &&
 						(entry.file === name || (entry.issueUid !== null && entry.issueUid === detail.uid)),
 				);
@@ -536,6 +539,24 @@ async function editOne(
 						uid = epic.value.uid;
 					}
 					values = { ...values, text: new Map(values.text).set("epic_uid", uid) };
+				}
+				// A cycle (ADR 0031): one of this project's whose file is valid, or the current or next one by today's
+				// local date; the file gets its UID.
+				if (values.cycle !== undefined) {
+					let uid: string | null = null;
+					if (values.cycle !== null) {
+						const cycles = await loadCycles(ports.content, current);
+						if (!cycles.ok) return cycles;
+						const cycle = resolveCycleAsk(
+							cycles.value,
+							values.cycle,
+							localToday(ports.clock),
+							current,
+						);
+						if (!cycle.ok) return cycle;
+						uid = cycle.value.uid;
+					}
+					values = { ...values, text: new Map(values.text).set("cycle_uid", uid) };
 				}
 				// A release (ADR 0031): a planned one of this project's whose file is valid; the file gets its UID. Filing
 				// a shipped issue into a later release moves only this key: the earlier release's file is never written.
@@ -1142,6 +1163,7 @@ function changesOf(
 	text("parent_uid");
 	text("milestone_uid");
 	text("epic_uid");
+	text("cycle_uid");
 	text("release_uid");
 	text("status");
 	if (asked.blocked !== undefined && asked.blocked !== detail.blocked) {
@@ -1203,6 +1225,8 @@ function textValue(detail: IssueDetail, field: TextField): string | null {
 			return detail.milestone_uid ?? null;
 		case "epic_uid":
 			return detail.epic_uid ?? null;
+		case "cycle_uid":
+			return detail.cycle_uid ?? null;
 		case "release_uid":
 			return detail.release_uid ?? null;
 		case "status":
@@ -1293,6 +1317,7 @@ function fieldEdit(change: FieldChange): FieldEdit[] {
 		case "parent_uid":
 		case "milestone_uid":
 		case "epic_uid":
+		case "cycle_uid":
 		case "release_uid":
 		// Free text is double-quoted where it is written new, as ADR 0012's example has it.
 		case "blocked_reason":

@@ -6,7 +6,7 @@ import {
 	type Priority,
 	type WorkflowState,
 } from "@shipfr/contracts";
-import { AlertTriangle, Check, Info, Layers, Plus, X } from "lucide-react";
+import { AlertTriangle, CalendarRange, Check, Info, Layers, Plus, X } from "lucide-react";
 import {
 	type ElementType,
 	Fragment,
@@ -17,6 +17,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import type { CycleChoice } from "../cycles.ts";
 import type { FieldNotice } from "../editing.ts";
 import { allowedMoves, type EditField, FIELD_LABEL, valueText } from "../edits.ts";
 import type { EpicChoice } from "../epics.ts";
@@ -310,6 +311,91 @@ export function EpicPicker({
 						>
 							<span className="font-mono text-muted-foreground text-xs">{epic.id}</span>
 							<span className="truncate">{epic.title ?? ""}</span>
+						</MenuRadioItem>
+					))}
+				</MenuRadioGroup>
+			</MenuContent>
+		</Menu>
+	);
+}
+
+/** A cycle in words: its ID and name. */
+const cycleText = (cycle: CycleChoice): string =>
+	cycle.title === null ? cycle.id : `${cycle.id} ${cycle.title}`;
+
+/**
+ * The cycle (ADR 0031), as a menu of no cycle and the project's cycles, current first; a cycle_uid that names none of
+ * them shows as such and can be cleared.
+ */
+export function CyclePicker({
+	cycleUid,
+	cycles,
+	onPick,
+}: {
+	cycleUid: string | null;
+	cycles: readonly CycleChoice[];
+	/** The cycle's UID picked (null for none), and the one the person saw when the menu opened. */
+	onPick: (cycleUid: string | null, seen: string | null) => void;
+}): ReactElement {
+	const opened = useSeenAtOpen(cycleUid);
+	const current = cycleUid === null ? undefined : cycles.find((cycle) => cycle.uid === cycleUid);
+	const shown =
+		cycleUid === null
+			? "No cycle"
+			: current === undefined
+				? "Not a cycle of this project"
+				: cycleText(current);
+	return (
+		<Menu onOpenChange={opened.onOpenChange}>
+			<MenuTrigger
+				data-edit="cycle"
+				data-value={current?.id ?? cycleUid ?? ""}
+				aria-label={`Cycle: ${shown}`}
+				className={TRIGGER}
+			>
+				<CalendarRange
+					className="size-4 shrink-0 text-muted-foreground"
+					strokeWidth={1.5}
+					aria-hidden="true"
+				/>
+				<span
+					className={cn(
+						"truncate",
+						(cycleUid === null || current === undefined) && "text-muted-foreground",
+					)}
+				>
+					{shown}
+				</span>
+			</MenuTrigger>
+			<MenuContent className="max-h-80 min-w-56 overflow-y-auto">
+				<MenuRadioGroup
+					value={cycleUid ?? "none"}
+					onValueChange={(value: string) => {
+						const next = value === "none" ? null : value;
+						if (next !== opened.seen()) onPick(next, opened.seen());
+					}}
+				>
+					<MenuRadioItem value="none" label="No cycle" data-cycle-option="none">
+						No cycle
+					</MenuRadioItem>
+					{cycles.map((cycle) => (
+						<MenuRadioItem
+							key={cycle.uid}
+							value={cycle.uid}
+							label={cycleText(cycle)}
+							// A cycle the service would refuse is shown, with why, but can't be picked.
+							disabled={cycle.unusable !== null && cycle.uid !== cycleUid}
+							data-cycle-option={cycle.id}
+							data-unusable={cycle.unusable === null ? undefined : ""}
+							className="data-disabled:opacity-60"
+						>
+							<span className="font-mono text-muted-foreground text-xs">{cycle.id}</span>
+							<span className="truncate">{cycle.title ?? ""}</span>
+							{cycle.unusable !== null ? (
+								<span className="text-muted-foreground text-xs">{cycle.unusable}</span>
+							) : cycle.phase === "current" ? (
+								<span className="text-muted-foreground text-xs">Current</span>
+							) : null}
 						</MenuRadioItem>
 					))}
 				</MenuRadioGroup>

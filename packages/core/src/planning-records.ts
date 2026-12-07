@@ -34,8 +34,8 @@ export interface RecordKind<Status extends string> {
 	/** The word for one, in lowercase: `epic`. */
 	readonly noun: string;
 	readonly statuses: readonly Status[];
-	/** The issue key that points to one: `epic_uid`, `release_uid`. */
-	readonly issueKey: "epic_uid" | "release_uid";
+	/** The issue key that points to one: `epic_uid`, `cycle_uid`, `release_uid`. */
+	readonly issueKey: "epic_uid" | "cycle_uid" | "release_uid";
 	/** The warning for an issue whose key names no record. */
 	readonly unresolved: DiagnosticCode;
 	readonly notFound: ErrorCode;

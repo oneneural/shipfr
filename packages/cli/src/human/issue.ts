@@ -22,6 +22,7 @@ import {
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { issueCommentLines } from "./comment.ts";
+import { cycleText } from "./cycle.ts";
 import { epicText } from "./epic.ts";
 import { issueEvidenceLines } from "./evidence.ts";
 import { liveExecutionLine } from "./execution.ts";
@@ -69,6 +70,11 @@ export function issueList(list: IssueList, ctx: HumanContext): string {
 			: list.epic_filter === "none"
 				? " (in no epic)"
 				: ` (epic ${list.epic_filter.id})`,
+		list.cycle_filter === undefined
+			? ""
+			: list.cycle_filter === "none"
+				? " (in no cycle)"
+				: ` (cycle ${list.cycle_filter.id})`,
 		list.release_filter === undefined
 			? ""
 			: list.release_filter === "none"
@@ -233,6 +239,7 @@ export function issueShow(
 		children_progress: progress,
 		milestone = null,
 		epic,
+		cycle,
 		release,
 		shipped_in: shippedIn = [],
 		comments,
@@ -254,6 +261,7 @@ export function issueShow(
 		...optional("Parent", parent === null ? null : blockerText(parent, ctx, states)),
 		...optional("Milestone", milestone === null ? null : milestoneText(milestone, ctx)),
 		...optional("Epic", epic === undefined ? null : epicText(epic, ctx)),
+		...optional("Cycle", cycle === undefined ? null : cycleText(cycle, ctx)),
 		...optional("Release", release === undefined ? null : releaseText(release, ctx)),
 		// ADR 0031: a shipped issue that is open again shows both facts.
 		...optional(

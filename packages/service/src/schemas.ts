@@ -17,6 +17,7 @@ import {
 	type ClaimIssueInput,
 	CONTROL_OUTCOMES,
 	CONTROL_STATES,
+	type CreateCycleInput,
 	type CreateDocInput,
 	type CreateEpicInput,
 	type CreateIssueInput,
@@ -25,6 +26,7 @@ import {
 	type CreateReleaseInput,
 	DISPATCH_KEY,
 	DISPATCH_KEY_MAX,
+	type EditCycleInput,
 	type EditEpicInput,
 	type EditIssueInput,
 	type EditMilestoneInput,
@@ -42,6 +44,7 @@ import {
 	type ListActivityInput,
 	type ListCommentsInput,
 	type ListControlsInput,
+	type ListCyclesInput,
 	type ListDocLinksInput,
 	type ListDocsInput,
 	type ListEpicsInput,
@@ -55,6 +58,7 @@ import {
 	type ListRequestsInput,
 	type ListReviewsInput,
 	type MountDocsInput,
+	type MoveUnfinishedInput,
 	type NextIssueInput,
 	type PostHandoffInput,
 	type PostProgressInput,
@@ -76,6 +80,7 @@ import {
 	type ShipfrApi,
 	type ShowAgentInput,
 	type ShowControlInput,
+	type ShowCycleInput,
 	type ShowDocInput,
 	type ShowEpicInput,
 	type ShowExecutionInput,
@@ -193,6 +198,7 @@ const listIssues = exact<ListIssuesInput>()(
 		parent: text.exactOptional(),
 		milestone: text.exactOptional(),
 		epic: text.exactOptional(),
+		cycle: text.exactOptional(),
 		release: text.exactOptional(),
 		label: list.exactOptional(),
 		assignee: list.exactOptional(),
@@ -246,6 +252,7 @@ const editIssue = exact<EditIssueInput>()(
 		parent: text.nullable().exactOptional(),
 		milestone: text.nullable().exactOptional(),
 		epic: text.nullable().exactOptional(),
+		cycle: text.nullable().exactOptional(),
 		release: text.nullable().exactOptional(),
 		status: text.exactOptional(),
 		blocked: z.boolean().exactOptional(),
@@ -326,6 +333,7 @@ const createIssue = exact<CreateIssueInput>()(
 		title: text,
 		parent: text.exactOptional(),
 		epic: text.nullable().exactOptional(),
+		cycle: text.nullable().exactOptional(),
 		release: text.nullable().exactOptional(),
 		type: text.exactOptional(),
 		status: text.exactOptional(),
@@ -633,6 +641,47 @@ const editEpic = exact<EditEpicInput>()(
 		due: text.nullable().exactOptional(),
 		body: text.exactOptional(),
 		expected_revision: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
+	}),
+);
+
+const listCycles = exact<ListCyclesInput>()(z.strictObject({ scope: scope.readonly() }));
+
+const showCycle = exact<ShowCycleInput>()(z.strictObject({ scope: scope.readonly(), ref: text }));
+
+const createCycle = exact<CreateCycleInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		starts: text.exactOptional(),
+		ends: text.exactOptional(),
+		title: text.exactOptional(),
+		body: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
+	}),
+);
+
+const editCycle = exact<EditCycleInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		title: text.nullable().exactOptional(),
+		starts: text.exactOptional(),
+		ends: text.exactOptional(),
+		body: text.exactOptional(),
+		expected_revision: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
+	}),
+);
+
+const moveUnfinished = exact<MoveUnfinishedInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		to: text.exactOptional(),
+		dry_run: z.boolean().exactOptional(),
 		idempotency_key: text.exactOptional(),
 		actor: text.exactOptional(),
 	}),
@@ -1126,6 +1175,11 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	showEpic,
 	createEpic,
 	editEpic,
+	listCycles,
+	showCycle,
+	createCycle,
+	editCycle,
+	moveUnfinished,
 	listReleases,
 	showRelease,
 	createRelease,

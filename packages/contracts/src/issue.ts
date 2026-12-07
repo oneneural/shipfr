@@ -1,5 +1,6 @@
 import type { ClaimView } from "./claim.ts";
 import type { IssueComments } from "./comment.ts";
+import type { CycleLink } from "./cycle.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { DocumentRefusal } from "./docs.ts";
 import type { EpicLink } from "./epic.ts";
@@ -148,6 +149,11 @@ export interface IssueDetail extends IssueSummary {
 	 * reads as before.
 	 */
 	readonly epic_uid?: string | null;
+	/**
+	 * The UID of the cycle the issue is in (ADR 0031), as stored. Absent when it has none, so a project without cycles
+	 * reads as before.
+	 */
+	readonly cycle_uid?: string | null;
 	/**
 	 * The UID of the release the issue is planned for (ADR 0031), as stored. Absent when it has none, so a project
 	 * without releases reads as before.
@@ -383,6 +389,8 @@ export interface IssueListItem extends IssueSummary {
 	readonly milestone_uid?: string | null;
 	/** The UID of the epic the issue is in, as stored. Absent when it has none (ADR 0031). */
 	readonly epic_uid?: string | null;
+	/** The UID of the cycle the issue is in, as stored. Absent when it has none (ADR 0031). */
+	readonly cycle_uid?: string | null;
 	/** The UID of the release the issue is planned for, as stored. Absent when it has none (ADR 0031). */
 	readonly release_uid?: string | null;
 	/** When the issue was created, as stored (ISO 8601); null when the file has none. Absent as for `type`. */
@@ -409,6 +417,11 @@ export interface IssueList {
 	 * are. Absent when not asked.
 	 */
 	readonly epic_filter?: { readonly uid: string; readonly id: string } | "none";
+	/**
+	 * The cycle asked for (`cycle`), with its UID and ID (`current` resolved to the cycle holding today): only its
+	 * issues are listed; `none` when only issues in no cycle are. Absent when not asked.
+	 */
+	readonly cycle_filter?: { readonly uid: string; readonly id: string } | "none";
 	/**
 	 * The release asked for (`release`), with its UID and ID: only the issues planned for it are listed; `none` when
 	 * only issues in no release are. Absent when not asked.
@@ -591,6 +604,11 @@ export interface IssueShow {
 	 */
 	readonly epic?: EpicLink;
 	/**
+	 * The cycle its `cycle_uid` names (ADR 0031), with its ID, name, dates and phase; `resolved` false when it names no
+	 * cycle. Absent when the issue has none.
+	 */
+	readonly cycle?: CycleLink;
+	/**
 	 * The release its `release_uid` names (ADR 0031), with its ID, version, title and status; `resolved` false when it
 	 * names no release. Absent when the issue has none.
 	 */
@@ -648,6 +666,7 @@ export type EditableField =
 	| "parent_uid"
 	| "milestone_uid"
 	| "epic_uid"
+	| "cycle_uid"
 	| "release_uid"
 	| "status"
 	| "blocked"
@@ -673,6 +692,7 @@ export const EDITABLE_FIELDS: readonly EditableField[] = [
 	"parent_uid",
 	"milestone_uid",
 	"epic_uid",
+	"cycle_uid",
 	"release_uid",
 	"status",
 	"blocked",
@@ -700,6 +720,7 @@ export type TextField =
 	| "parent_uid"
 	| "milestone_uid"
 	| "epic_uid"
+	| "cycle_uid"
 	| "release_uid"
 	| "status"
 	| "blocked_type"

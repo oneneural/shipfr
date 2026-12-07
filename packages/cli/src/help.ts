@@ -53,6 +53,10 @@ Start here:
   shipfr epic create --title "Sign in"  the next ID, epic-1 in a new project
   shipfr epic list                      each epic's status and done out of the issues not canceled
   shipfr issue edit ATL-42 --epic epic-1   or --no-epic; a new child takes its parent's epic
+  shipfr cycle create --starts 2026-12-01 --ends 2026-12-14   optional; later ones follow the latest
+  shipfr cycle list                     upcoming, current or past, with days left and progress
+  shipfr issue edit ATL-42 --cycle current   or next, cycle-2, --no-cycle; issue list --cycle current
+  shipfr cycle move-unfinished current  the issues not done to the next cycle, reported one by one
   shipfr release create --version 0.12.0   the next ID, release-1 in a new project
   shipfr release ship 0.12.0            freeze what shipped, when and from which commit; open issues refuse it
   shipfr release rollback 0.12.0 --reason "Sign-in broke"   records why; no issue is touched

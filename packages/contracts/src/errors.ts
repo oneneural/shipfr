@@ -16,6 +16,7 @@ export type ErrorCode =
 	| "not_found.execution"
 	| "not_found.milestone"
 	| "not_found.epic"
+	| "not_found.cycle"
 	| "not_found.release"
 	| "not_found.heading"
 	| "not_found.request"
@@ -59,6 +60,7 @@ export type ErrorCode =
 	| "execution.full"
 	| "execution.wrong_agent"
 	| "dependency.cycle"
+	| "cycle.overlap"
 	| "dependency.cross_project"
 	| "release.open_issues"
 	| "release.wrong_status"
@@ -135,6 +137,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"not_found.execution": "not_found",
 	"not_found.milestone": "not_found",
 	"not_found.epic": "not_found",
+	"not_found.cycle": "not_found",
 	"not_found.release": "not_found",
 	"not_found.heading": "not_found",
 	"not_found.request": "not_found",
@@ -178,6 +181,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"execution.full": "conflict",
 	"execution.wrong_agent": "conflict",
 	"dependency.cycle": "conflict",
+	"cycle.overlap": "conflict",
 	"dependency.cross_project": "invalid_argument",
 	"release.open_issues": "conflict",
 	"release.wrong_status": "conflict",

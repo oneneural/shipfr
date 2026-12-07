@@ -72,6 +72,10 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			"keep only the issues in this epic (epic-1, or its UID), or none for the issues in no epic",
 		)
 		.option(
+			"--cycle <ref>",
+			"keep only the issues in this cycle (cycle-1, its UID, current or next), or none for the issues in no cycle",
+		)
+		.option(
 			"--release <ref>",
 			"keep only the issues planned for this release (release-1, its UID or version), or none for the issues in no release",
 		)
@@ -110,6 +114,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				parent,
 				milestone,
 				epic,
+				cycle,
 				release,
 				label,
 				assignee,
@@ -123,6 +128,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				parent?: string;
 				milestone?: string;
 				epic?: string;
+				cycle?: string;
 				release?: string;
 				label: string[];
 				assignee: string[];
@@ -140,6 +146,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				...(parent === undefined ? {} : { parent }),
 				...(milestone === undefined ? {} : { milestone }),
 				...(epic === undefined ? {} : { epic }),
+				...(cycle === undefined ? {} : { cycle }),
 				...(release === undefined ? {} : { release }),
 				...(label.length === 0 ? {} : { label }),
 				...(assignee.length === 0 ? {} : { assignee }),
@@ -215,6 +222,11 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			"put it in this epic (epic-1, or its UID); a child is in its parent's epic unless given",
 		)
 		.option("--no-epic", "put it in no epic, even as the child of an issue in one")
+		.option(
+			"--cycle <ref>",
+			"put it in this cycle (cycle-1, its UID, current or next); a child doesn't take its parent's",
+		)
+		.option("--no-cycle", "put it in no cycle (the default)")
 		.option(
 			"--release <ref>",
 			"plan it for this planned release (release-1, its UID or version); a child never takes its parent's",
@@ -314,6 +326,9 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				...(options.epic === undefined
 					? {}
 					: { epic: options.epic === false ? null : options.epic }),
+				...(options.cycle === undefined
+					? {}
+					: { cycle: options.cycle === false ? null : options.cycle }),
 				...(options.release === undefined || options.release === false
 					? {}
 					: { release: options.release }),
@@ -354,6 +369,8 @@ export function registerIssue(cli: Runner, program: Command): Command {
 		.option("--no-milestone", "take it out of its milestone")
 		.option("--epic <ref>", "put it in this epic (epic-1, or its UID), open, done or canceled")
 		.option("--no-epic", "take it out of its epic")
+		.option("--cycle <ref>", "put it in this cycle (cycle-1, its UID, current or next)")
+		.option("--no-cycle", "take it out of its cycle")
 		.option(
 			"--release <ref>",
 			"plan it for this planned release (release-1, its UID or version); a release that shipped it keeps it",
@@ -481,7 +498,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			if (none && options.expectedRevision === undefined) {
 				return cli.usage(
 					options.input === undefined
-						? "issue edit needs a change: --title, --milestone, --no-milestone, --epic, --no-epic, --release, --no-release, --status, --priority, --assignee, --delegate, --no-delegate, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file, --clear or --input, such as --status in_progress; or only --expected-revision to check it."
+						? "issue edit needs a change: --title, --milestone, --no-milestone, --epic, --no-epic, --cycle, --no-cycle, --release, --no-release, --status, --priority, --assignee, --delegate, --no-delegate, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file, --clear or --input, such as --status in_progress; or only --expected-revision to check it."
 						: 'The input has no change: give at least one key, such as {"status": "in_progress"}; or only --expected-revision to check it.',
 				);
 			}
@@ -640,6 +657,7 @@ function createFlagged(options: CreateOptions): string[] {
 		["title", options.title !== undefined],
 		["parent", options.parent !== undefined],
 		["epic", options.epic !== undefined],
+		["cycle", options.cycle !== undefined],
 		["release", options.release !== undefined],
 		["type", options.type !== undefined],
 		["status", options.status !== undefined],

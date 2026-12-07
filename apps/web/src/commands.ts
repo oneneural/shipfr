@@ -7,6 +7,7 @@ import {
 	type ProjectSummary,
 	type WorkflowState,
 } from "@shipfr/contracts";
+import type { CycleChoice } from "./cycles.ts";
 import { allowedMoves, type EditField, type FieldValue } from "./edits.ts";
 import type { EpicChoice } from "./epics.ts";
 import type { IssueView } from "./issue-view.ts";
@@ -91,6 +92,8 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 	{ id: "go.blocked", title: "Blocked", group: "go", keys: [[["G"], ["X"]]] },
 	{ id: "go.milestones", title: "Milestones", group: "go", keys: [[["G"], ["M"]]] },
 	{ id: "go.epics", title: "Epics", group: "go", keys: [[["G"], ["E"]]] },
+	// Only once the project has a cycle (ADR 0031).
+	{ id: "go.cycles", title: "Cycles", group: "go", keys: [[["G"], ["C"]]] },
 	{ id: "go.docs", title: "Docs", group: "go", keys: [[["G"], ["D"]]] },
 	// The design guide's G then A: the project's agents in a project, else every project's (SHIP-314.1).
 	{ id: "go.agents", title: "Agents", group: "go", keys: [[["G"], ["A"]]] },
@@ -214,6 +217,7 @@ export type ProjectView =
 	| "blocked"
 	| "milestones"
 	| "epics"
+	| "cycles"
 	| "docs"
 	| "agents"
 	| "activity";
@@ -257,6 +261,10 @@ export interface IssueInFocus {
 	readonly epicUid: string | null;
 	/** Its project's epics, which Set epic offers. */
 	readonly epics: readonly EpicChoice[];
+	/** The UID of the cycle it is in (ADR 0031), or null; left out, none. */
+	readonly cycleUid?: string | null;
+	/** Its project's cycles, which Set cycle offers; left out, none. */
+	readonly cycles?: readonly CycleChoice[];
 	/** Its project's workflow states, in order. */
 	readonly states: readonly WorkflowState[];
 	/** The names the assignee picker suggests: those the project uses and the agent profiles'. */
@@ -300,6 +308,8 @@ export interface CommandContext {
 	readonly issue: IssueInFocus | null;
 	readonly theme: Theme;
 	readonly issueView: IssueView;
+	/** Whether the project in view has a cycle (ADR 0031): Go to Cycles is offered only then. */
+	readonly hasCycles?: boolean;
 }
 
 /** What a command can make the app do: each is something the web already does. */
@@ -320,6 +330,8 @@ export interface CommandActions {
 	readonly showShortcuts: () => void;
 	/** Opens the project's Epics view with its new-epic dialog (ADR 0031). */
 	readonly createEpic: (project: ProjectSummary) => void;
+	/** Opens the project's Cycles view with its new-cycle dialog (ADR 0031). */
+	readonly createCycle: (project: ProjectSummary) => void;
 	/** Opens the open issue's Agent work form to cancel or retry its attempt (ADR 0030). */
 	readonly control: (issue: IssueInFocus, kind: "cancel" | "retry") => void;
 	/** Opens the new-project dialog (SHIP-299.3, ADR 0020's `createProject`). */
@@ -339,6 +351,7 @@ export type SymbolName =
 	| "cancel"
 	| "document"
 	| "epic"
+	| "cycle"
 	| "home"
 	| "my-work"
 	| "inbox"
@@ -515,6 +528,36 @@ function epicChoices(issue: IssueInFocus): ChoiceList {
 		title: `Set epic of ${issueName(issue)}`,
 		placeholder: "Set epic to…",
 		choices: [...issue.epics.map(choose), choose(null)],
+	};
+}
+
+function cycleChoicesOf(issue: IssueInFocus): ChoiceList {
+	const current = issue.cycleUid ?? null;
+	const choose = (cycle: CycleChoice | null): Choice => {
+		const label = cycle === null ? "No cycle" : `${cycle.id} ${cycle.title ?? ""}`.trim();
+		const uid = cycle?.uid ?? null;
+		return {
+			id: `cycle:${cycle?.id ?? "none"}`,
+			title: label,
+			phrase: cycle === null ? "Remove from its cycle" : `Set cycle to ${label}`,
+			keywords: ["cycle", ...(cycle === null ? ["none", "remove"] : [cycle.id, cycle.phase ?? ""])],
+			icon: symbol("cycle"),
+			current: uid === current,
+			run: (actions) => {
+				if (uid !== current) actions.edit(issue, "cycle", uid);
+			},
+		};
+	};
+	return {
+		title: `Set cycle of ${issueName(issue)}`,
+		placeholder: "Set cycle to…",
+		// A cycle the service would refuse (an invalid file) isn't offered, but the one the issue is in stays.
+		choices: [
+			...(issue.cycles ?? [])
+				.filter((cycle) => cycle.unusable === null || cycle.uid === current)
+				.map(choose),
+			choose(null),
+		],
 	};
 }
 
@@ -719,6 +762,22 @@ export const COMMANDS: readonly Command[] = [
 		choose: (context) => epicChoices(editable(context) as IssueInFocus),
 	},
 	{
+		id: "issue.cycle",
+		title: "Set cycle…",
+		group: "issue",
+		keywords: ["cycle", "sprint", "iteration"],
+		icon: symbol("cycle"),
+		shortcut: null,
+		// Only once the project has a cycle (or the issue names one): cycles are optional.
+		when: (context) => {
+			const issue = editable(context);
+			return (
+				issue !== null && ((issue.cycles ?? []).length > 0 || (issue.cycleUid ?? null) !== null)
+			);
+		},
+		choose: (context) => cycleChoicesOf(editable(context) as IssueInFocus),
+	},
+	{
 		id: "issue.relate",
 		title: "Relate to issue…",
 		group: "issue",
@@ -823,6 +882,19 @@ export const COMMANDS: readonly Command[] = [
 		},
 	},
 	{
+		id: "create.cycle",
+		title: "New cycle…",
+		group: "create",
+		keywords: ["create", "add", "cycle", "sprint", "iteration"],
+		icon: symbol("new"),
+		shortcut: null,
+		when: (context) =>
+			context.project !== null && context.project.state === "ok" && !isArchived(context.project),
+		run: (context, actions) => {
+			if (context.project !== null) actions.createCycle(context.project);
+		},
+	},
+	{
 		id: "create.project",
 		title: "New project…",
 		group: "create",
@@ -882,6 +954,14 @@ export const COMMANDS: readonly Command[] = [
 		run: (_context, actions) => actions.open(INBOX_HREF),
 	},
 	...PROJECT_VIEWS.map(goTo),
+	{
+		...goTo({ view: "cycles", label: "Cycles", shortcut: shortcutOf("go.cycles") }),
+		// Cycles are optional: a project without one offers no way there (ADR 0031).
+		when: (context) =>
+			context.project !== null &&
+			context.hasCycles === true &&
+			(context.view !== "cycles" || context.issueOpen),
+	},
 	{
 		id: "go.agents.all",
 		title: "Go to Agents",

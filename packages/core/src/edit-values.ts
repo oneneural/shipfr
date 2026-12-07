@@ -15,6 +15,7 @@ import {
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { type CriteriaAsk, parseCriteriaAsk } from "./criteria.ts";
+import { type CycleAsk, parseCycleAsk } from "./cycles.ts";
 import { parseEpicRef } from "./epics.ts";
 import { type IssueRef, parseIssueRef } from "./issues.ts";
 import { type MilestoneRef, parseMilestoneRef } from "./milestones.ts";
@@ -91,6 +92,11 @@ export interface AskedValues {
 	 */
 	readonly epic?: RecordRef | null;
 	/**
+	 * The new cycle (ADR 0031): a reference, `current` or `next`, resolved under the lock, where its UID is set as
+	 * `cycle_uid`; null takes the issue out of its cycle.
+	 */
+	readonly cycle?: CycleAsk | null;
+	/**
 	 * The new release (ADR 0031), as a reference resolved under the lock to a planned release, where its UID is set as
 	 * `release_uid`; null takes the issue out of its release.
 	 */
@@ -101,7 +107,7 @@ type FieldInput = Omit<EditIssueInput, "scope" | "ref" | "expected_revision">;
 
 const TEXT_FIELDS: readonly Exclude<
 	TextField,
-	"parent_uid" | "milestone_uid" | "epic_uid" | "release_uid"
+	"parent_uid" | "milestone_uid" | "epic_uid" | "cycle_uid" | "release_uid"
 >[] = [
 	"title",
 	"type",
@@ -168,6 +174,8 @@ export function parseAskedValues(
 	if (milestone !== undefined && !milestone.ok) return milestone;
 	const epic = input.epic === undefined ? undefined : parseEpic(input.epic);
 	if (epic !== undefined && !epic.ok) return epic;
+	const cycle = input.cycle === undefined ? undefined : parseCycleAsk(input.cycle);
+	if (cycle !== undefined && !cycle.ok) return cycle;
 	const release = input.release === undefined ? undefined : parseRelease(input.release);
 	if (release !== undefined && !release.ok) return release;
 	const labels = parseLabels(input);
@@ -245,6 +253,7 @@ export function parseAskedValues(
 		section === undefined &&
 		milestone === undefined &&
 		epic === undefined &&
+		cycle === undefined &&
 		release === undefined;
 	if (none && !noneAllowed) {
 		return failure(
@@ -268,6 +277,7 @@ export function parseAskedValues(
 		...(parent === undefined ? {} : { parent: parent.value }),
 		...(milestone === undefined ? {} : { milestone: milestone.value }),
 		...(epic === undefined ? {} : { epic: epic.value }),
+		...(cycle === undefined ? {} : { cycle: cycle.value }),
 		...(release === undefined ? {} : { release: release.value }),
 	});
 }
@@ -475,6 +485,8 @@ export interface NewIssueValues {
 	 * parent's `epic_uid` (call 3).
 	 */
 	readonly epic?: RecordRef | null;
+	/** The cycle to put the issue in (ADR 0031), resolved under the lock; null or left out for none. */
+	readonly cycle?: CycleAsk | null;
 	/** The planned release to plan the issue for (ADR 0031), resolved under the lock; null or left out for none. */
 	readonly release?: ReleaseRef | null;
 	readonly type?: string;
@@ -517,6 +529,8 @@ export function parseNewIssueValues(
 	if (parent !== undefined && !parent.ok) return parent;
 	const epic = input.epic === undefined ? undefined : parseEpic(input.epic);
 	if (epic !== undefined && !epic.ok) return epic;
+	const cycle = input.cycle === undefined ? undefined : parseCycleAsk(input.cycle);
+	if (cycle !== undefined && !cycle.ok) return cycle;
 	const release = input.release === undefined ? undefined : parseRelease(input.release);
 	if (release !== undefined && !release.ok) return release;
 	const type = input.type === undefined ? undefined : parseType(input.type);
@@ -568,6 +582,7 @@ export function parseNewIssueValues(
 		title: title.value,
 		...(parent === undefined || parent.value === null ? {} : { parent: parent.value }),
 		...(epic === undefined ? {} : { epic: epic.value }),
+		...(cycle === undefined ? {} : { cycle: cycle.value }),
 		...(release === undefined ? {} : { release: release.value }),
 		...(type === undefined ? {} : { type: type.value }),
 		...(status === undefined ? {} : { status: status.value }),
@@ -618,8 +633,9 @@ function parseField(
 		case "parent_uid":
 		case "milestone_uid":
 		case "epic_uid":
+		case "cycle_uid":
 		case "release_uid":
-			// Set from a resolved parent, milestone, epic or release under the lock, never asked for as text.
+			// Set from a resolved parent, milestone, epic, cycle or release under the lock, never asked for as text.
 			return success(given);
 		case "priority":
 			return given === null ? success(null) : parsePriority(given);

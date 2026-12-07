@@ -38,6 +38,18 @@ import type {
 	RetryExecutionInput,
 	ShowControlInput,
 } from "./control.ts";
+import type {
+	CreateCycleInput,
+	CycleCreate,
+	CycleEdit,
+	CycleList,
+	CycleMoveUnfinished,
+	CycleShow,
+	EditCycleInput,
+	ListCyclesInput,
+	MoveUnfinishedInput,
+	ShowCycleInput,
+} from "./cycle.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type {
 	AppendDocInput,
@@ -264,6 +276,11 @@ export interface ListIssuesInput {
 	 */
 	readonly epic?: string;
 	/**
+	 * Keeps only the issues in this cycle (ADR 0031): its ID (`cycle-12`, any case) or UID, `current` for the cycle
+	 * holding today, or `none` for the issues in no cycle. `cycle_filter` in the result names it.
+	 */
+	readonly cycle?: string;
+	/**
 	 * Keeps only the issues planned for this release (ADR 0031): its ID (`release-4`, any case), UID or version, or
 	 * `none` for the issues in no release. `release_filter` in the result names it.
 	 */
@@ -323,6 +340,12 @@ export interface EditIssueInput {
 	 * in `epic_uid`. Null takes it out of its epic. A done or canceled epic still takes issues.
 	 */
 	readonly epic?: string | null;
+	/**
+	 * Puts the issue in a cycle of the project (ADR 0031): its ID (`cycle-12`, any case) or UID, `current` (the cycle
+	 * holding today) or `next` (the first one starting after today); the file gets its UID in `cycle_uid`. Null takes
+	 * it out of its cycle.
+	 */
+	readonly cycle?: string | null;
 	/**
 	 * Plans the issue for a release of the project (ADR 0031), by its ID (`release-4`, any case), UID or version; the
 	 * file gets its UID in `release_uid`. Only a planned release takes issues (`release.wrong_status`). Null takes it
@@ -526,6 +549,11 @@ export interface CreateIssueInput {
 	 */
 	readonly epic?: string | null;
 	/**
+	 * Puts the new issue in a cycle of the project (ADR 0031), as `EditIssueInput.cycle`; left out or null, none. A
+	 * child doesn't take its parent's cycle.
+	 */
+	readonly cycle?: string | null;
+	/**
 	 * Plans the new issue for a planned release of the project (ADR 0031), by its ID, UID or version; null or left out
 	 * for none. A child doesn't take its parent's.
 	 */
@@ -721,6 +749,16 @@ export interface ShipfrApi {
 	createEpic(input: CreateEpicInput): Promise<Outcome<EpicCreate>>;
 	/** Changes an epic's title, status, due date or body, checked against the revision read. */
 	editEpic(input: EditEpicInput): Promise<Outcome<EpicEdit>>;
+	/** The project's cycles (ADR 0031), each with its phase from today and its progress; reads only. */
+	listCycles(input: ListCyclesInput): Promise<Outcome<CycleList>>;
+	/** One cycle by ID, UID or `current`, with its issues by state; reads only. */
+	showCycle(input: ShowCycleInput): Promise<Outcome<CycleShow>>;
+	/** Creates a cycle file in `.shipfr/cycles/` with the next ID; overlapping dates are refused. */
+	createCycle(input: CreateCycleInput): Promise<Outcome<CycleCreate>>;
+	/** Changes a cycle's title, dates or body, checked against the revision read; overlapping dates are refused. */
+	editCycle(input: EditCycleInput): Promise<Outcome<CycleEdit>>;
+	/** Moves a cycle's unfinished issues to another cycle, each issue its own edit, reported one by one. */
+	moveUnfinished(input: MoveUnfinishedInput): Promise<Outcome<CycleMoveUnfinished>>;
 	/** The project's releases (ADR 0031), each with its planned issues' progress and what it shipped; reads only. */
 	listReleases(input: ListReleasesInput): Promise<Outcome<ReleaseList>>;
 	/** One release by ID, UID or version, with its planned issues and its frozen `shipped` list; reads only. */
