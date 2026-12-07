@@ -1,6 +1,6 @@
 # ADR 0031: Planning: epics, cycles, releases, links across projects, bulk edits and saved views
 
-- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-337's plan (calls 1-A to 15-A, as recommended). Each part names the subtask that builds it. Active agents across projects built 2026-12-07 by SHIP-337.3 ([as built](#2026-12-07-active-agents-across-projects-as-built-ship-3373)).
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-337's plan (calls 1-A to 15-A, as recommended). Each part names the subtask that builds it. Active agents across projects built 2026-12-07 by SHIP-337.3 ([as built](#2026-12-07-active-agents-across-projects-as-built-ship-3373)). Epics built 2026-12-07 by SHIP-337.5 ([as built](#2026-12-07-epics-as-built-ship-3375)).
 - **Date:** 2026-12-07
 - **Task:** SHIP-337.1, the first subtask of M4 slice 6, planning (SHIP-337); the format for SHIP-337.2 to SHIP-337.12 and catalog items SHIP-78, SHIP-150, SHIP-151, SHIP-156, SHIP-157, SHIP-158, SHIP-159, SHIP-175, SHIP-178 and SHIP-327
 - **Deciders:** the maintainers
@@ -133,6 +133,7 @@ People sign in with an email code or Google.
 - **An issue points to one epic** with **`epic_uid`**. An unresolved UID is `link.epic_unresolved`.
 - **A new sub-issue copies its parent's `epic_uid`** when it is created, as a stored key (call 3). Membership is only what the key says: moving a parent to another epic doesn't move its children.
 - **Surfaces:** CLI `epic list|show|create|edit`, `issue create|edit --epic <ref>|--no-epic` and `issue list --epic <ref>|none`; MCP `epic_list`, `epic_show`, `epic_create` and `epic_edit`, and `epic` on `issue_create` and `issue_edit`; the web's Epics page with progress, an epic page with its issues by status, an Epic property and filter and palette commands. The context pack names the issue's epic.
+- Built by SHIP-337.5 ([as built](#2026-12-07-epics-as-built-ship-3375)).
 
 ### Cycles (SHIP-157; call 4)
 
@@ -483,3 +484,14 @@ All accepted as recommended (A), for the reasons below.
 ## 2026-12-07: Cross-project dependencies as built (SHIP-337.2)
 
 The first part of this record is built: cross-project `blocked_by`, as [ADR 0013](0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#2026-12-07-cross-project-dependencies-as-built-ship-3372) says, with `@shipfr/markdown`'s mixed-list edit (strings and mappings, block and flow style) and `shipfr issue deps`. Each other part is built by its own subtask, as its dated section says. Adding or removing a cross-project dependency from the browser waits for the subtask that adds the issue page's dependency editing.
+
+## 2026-12-07: Epics, as built (SHIP-337.5)
+
+- **`due` is written quoted** (`due: "2027-01-15"`), as a milestone's is; the example above leaves it unquoted. Both read the same.
+- **No epic, no key.** An issue in no epic has no `epic_uid` in its `--json` (the list's rows, `issue show`, the context pack) and `issue show` has no `epic`, so a project without epics answers byte for byte as before; a golden test records the answers of every read and a create, an edit and an export from the release before epics and compares them. A filter by epic adds `epic_filter` to `issue list` (`{ uid, id }`, or `"none"` for `--epic none`).
+- **The parent's epic is a default.** A new sub-issue copies its parent's `epic_uid` only when the create names no epic: `--epic <ref>` puts it in another, and `--no-epic` (`epic: null` over MCP and HTTP) in none. `epic_uid` is written after `parent_uid`.
+- **One module for the shared rules.** Core's `planning-records.ts` holds the identity checks, the next ID, the ref and the links of a record kind; epics use it, and cycles and releases are meant to. Milestones keep their own code, unchanged.
+- **Live.** The watcher follows `.shipfr/epics/` (from its first file) and reconcile counts it; a change there is `project.edited` with `fields: ["epics"]`, as milestones are.
+- **Codes added:** `not_found.epic` (an epic ref that names none), `link.epic_unresolved` (a warning on the issue, which stays valid) and `epics.unreadable` (a warning on the context pack when the folder can't be read; the pack still answers). An edit of an invalid epic file is `validation.failed` and writes nothing.
+- **The browser:** `listEpics`, `showEpic`, `createEpic` and `editEpic` join its list. Its writes are the local user's: the service drops the page's actor, and without a user name it refuses them, naming `shipfr epic create` or `shipfr epic edit`. The web has an Epics view (G then E) with progress, an epic page whose status is a menu, New epic, an Epic property and filter on issues (shown once the project has an epic), and the palette's New epic and Set epic.
+- **MCP:** from 53 tools to 57. The whole list is about 126 KB of JSON (some 32,000 tokens at four bytes a token); the four epic tools are 5.5 KB of it (about 1,400 tokens, 4 %). The list as a whole costs agents real context, so later subtasks should weigh a tool against it.
