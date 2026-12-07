@@ -481,8 +481,10 @@ Moving to the current state writes and checks nothing.
 
 - **Moved:** `IssueEdit` with `move`: `{ "from", "to", "check": false, "override": null }`. Text: `issue move` prints `Moved from Ready to In Progress.` and the revision; `issue edit --status` prints its usual field list.
 - **Refused:** `workflow.transition_refused` (exit 5), nothing written.
-  `details` has `issue`, `file`, `from`, `to`, `labels` (`{ from, to }`) and `reasons`: **every** reason, each with a `code` (`transition`, `claim`, `prerequisites`, `acceptance_criteria`, `definition_of_done`),
-  a `message` and its facts (`next` for a transition; `uid`, `id`, `status`, `category` for a prerequisite; `id` and `text` for an item).
+  `details` has `issue`, `file`, `from`, `to`, `labels` (`{ from, to }`) and `reasons`: **every** reason, each with a `code` (`transition`, `claim`, `prerequisites`, `acceptance_criteria`, `definition_of_done`, `plan_approval`, `evidence`, `observed_evidence`),
+  a `message` and its facts (`next` for a transition; `uid`, `id`, `status`, `category` for a prerequisite; `id` and `text` for an item;
+  `problem`, the plan's `state`, `review` and `unverified` for `plan_approval`; `problem`, `id`, `text`, `evidence` and `stale` for the evidence gates).
+  The completion gates' messages name the criterion, review or evidence record and why, such as `The plan changed since dana approved it (ATL-44-r2)`, `AC-2's evidence ATL-44-ev1 is stale: the plan changed` or `AC-1 has only self-reported evidence (ATL-44-ev3)`.
   Text prints one reason a line:
 
 ```
@@ -1068,7 +1070,7 @@ It writes nothing: it reads the issue, the project's instructions file, the work
 
 - **Sections, in this order:** `## Issue` (source path, UID, revision, status with label and category, priority, assignee, labels, estimate, due, block, claim, and the plan's revision or `none`, [ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#the-plans-revision)), `## Body`,
   `## Project instructions` (only when the project has one: `AGENTS.md` in the project root, with its path and revision, labelled `Trust: project configuration`; see below), `## Criteria` (each item with its box; checked is self-reported),
-  `## Completion` (the workflow file and its revision, the state, where a submit would move it and whether it may now with every reason, each move from the state with its gates and whether it is allowed now, and the shortest route to a done state),
+  `## Completion` (the workflow file and its revision, the state, where a submit would move it and whether it may now with every reason, each move from the state with its gates and whether it is allowed now, the shortest route to a done state, and, when that done state has gates, a `Done:` line with what it still needs or that it has what it needs),
   `## Last handoff` (the issue's newest execution's last `## Handoff` entry as written),
   `## Prerequisites` (each `blocked_by` issue: its status, whether it is satisfied, and its own last handoff's summary, up to 1,000 bytes) `## Documents` (each linked document: path, mount, revision and its text after the frontmatter),
   `## Comments` (the latest 20 comments that fit, oldest first, each with its source, author, time and revision), only when the descriptor lists repositories
@@ -1380,6 +1382,8 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB.
 
 ## Changes by version
+
+**New after v0.11.0-pre.8, completion gates:** a workflow state's `requires` takes `plan_approval`, `evidence` and `observed_evidence` ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-06-gates-as-built-ship-3294)): `WORKFLOW_GATES`, the `MoveReason` codes of the same names (`PlanApprovalProblem`, `EvidenceGateProblem`), and `done` on the context pack's completion section with its `Done:` line. v0.11.0-pre.8 refuses a workflow that names them (`validation.bad_value`), and every issue write in a project that uses one (`workflow.invalid`).
 
 **New after v0.11.0-pre.8, recorded overrides:** an override writes an `override` review with its move ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-06-overrides-as-built-ship-3295)): `via` on `EditIssueInput.override` (`OverrideVia`), `refused` and `review` on `MoveOverride` (`SkippedReason`), `refused` on `ReviewView`, `PERSON_GATES`, `review` on an `issue.edited` event, `override` on an activity entry's `move` (`activity.sqlite` schema 5), and `review.person_required` for an override of a missing plan approval.
 

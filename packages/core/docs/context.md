@@ -40,7 +40,11 @@ The output and its fields are in [the CLI's output reference](../../cli/docs/out
 ## What it decides
 
 - **Completion:** each state in the current state's `next` (every other state, in workflow order, for `any`) with its gates and whether the move is allowed now, judged by `moveReasons` with the caller's claim; the submit target, the first `review`-category state reachable now;
-  the route to done, the shortest path by `next` to a `done`-category state, ties broken by workflow order.
+  the route to done, the shortest path by `next` to a `done`-category state, ties broken by workflow order;
+  and `done`: the state at the end of that route, its gates, and the reasons they give now, the transition aside (null with no route). The issue's review and evidence files are read only when a state requires a completion gate ([moves](moves.md)); a folder that can't be read is the warning `reviews.unreadable` and the gates are judged without its files.
+  The Markdown says `- Done: done (Done) still needs: the plan has no approval; AC-1 has no evidence`, or that it has what it needs, only when that state has gates of its own.
+  When the issue's review or evidence folder can't be read, the plan and evidence gates are left unjudged rather than judged on no files: their reasons are left out, the move, submit or `done` lists them in `unjudged` and isn't allowed, the Markdown says `plan_approval and observed_evidence can't be judged now` (`evidence unknown` in the moves table), and the warning is the folder's (`reviews.unreadable` or `evidence.unreadable`).
+  A reason mid-sentence lowers only ShipFR's own first words (`The`, `A`, `An`, `Moving`, `Someone`, `Submitting`, `No`): an ID, a state's label or a person's name stays as written. Earlier packs lowered any first letter (`sHIP-12 is To Do`), so packs with such reasons change.
 - **Left out by limit:** rows past `CONTEXT_ROW_LIMIT` are one `limit` omission per section.
 - **The answer:** `renderContextPack` returns the Markdown, its size, the pack revision and what it left out or cut; `context.budget_too_small` (with `details.required_bytes`) when the required parts alone don't fit.
   `sources` lists every file read in the pack's order with `included` (`whole`, `cut` or `omitted`), and the `context.omitted` warning is added when anything was left out or cut.

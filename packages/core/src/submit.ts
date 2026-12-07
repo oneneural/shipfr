@@ -9,6 +9,7 @@ import {
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { type ClaimTarget, parseRequest, requireLiveClaim } from "./claims.ts";
+import { loadCompletionFiles } from "./completion-gates.ts";
 import { parseExpectedRevision, short } from "./edit-issue.ts";
 import { publish } from "./events.ts";
 import { checkSubmitText } from "./execution-posts.ts";
@@ -23,9 +24,9 @@ import {
 	isMilestoneWrite,
 	journaledWrite,
 } from "./journal.ts";
-import { moveReasons, refusedMove } from "./move.ts";
+import { moveReasons, needsCompletionFiles, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
-import type { InterruptedWrite } from "./ports.ts";
+import type { InterruptedWrite, ReviewSeals } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
 import { checkWorkflowValid, parseState } from "./workflow.ts";
 import { checkProjectWritable } from "./writable.ts";
@@ -39,7 +40,7 @@ import { checkProjectWritable } from "./writable.ts";
  * review state already moves nothing and finishes the rest, so a resend after a crash completes the job.
  */
 export async function submitIssue(
-	ports: ExecutionPorts,
+	ports: ExecutionPorts & { readonly seals: ReviewSeals },
 	project: ProjectDetail,
 	input: Omit<SubmitIssueInput, "scope">,
 ): Promise<Outcome<IssueSubmit>> {
@@ -175,6 +176,12 @@ export async function submitIssue(
 		const target = submitTarget(workflow.value, from, input.to);
 		if (!target.ok) return target;
 		const to = target.value.to;
+		// ADR 0026's gates read the issue's review and evidence files, only when the state entered needs them.
+		const completion =
+			target.value.reason === null && to !== from && needsCompletionFiles(workflow.value, to)
+				? await loadCompletionFiles(ports, current, detail)
+				: undefined;
+		if (completion !== undefined && !completion.ok) return completion;
 		const reasons: MoveReason[] =
 			target.value.reason !== null
 				? [target.value.reason]
@@ -185,7 +192,12 @@ export async function submitIssue(
 							from,
 							to,
 							{ blockedBy: detail.blocked_by, body: detail.body ?? "" },
-							{ holdsClaim: true, files: read.value.files },
+							{
+								holdsClaim: true,
+								files: read.value.files,
+								shown,
+								...(completion === undefined ? {} : { completion: completion.value }),
+							},
 						);
 		if (reasons.length > 0) {
 			const refused = refusedMove<IssueSubmit>(

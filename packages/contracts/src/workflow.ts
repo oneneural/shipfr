@@ -18,14 +18,28 @@ export const WORKFLOW_CATEGORIES: readonly WorkflowCategory[] = [
 	"canceled",
 ];
 
-/** What an issue needs to enter a state (ADR 0012, Gates). */
-export type WorkflowGate = "claim" | "prerequisites" | "acceptance_criteria" | "definition_of_done";
+/**
+ * What an issue needs to enter a state (ADR 0012, Gates): ADR 0012's four, and ADR 0026's three completion gates, a
+ * verified approval of the plan as it is now and passing evidence on every acceptance criterion (only observed
+ * evidence counts for `observed_evidence`). The presets use none of the three.
+ */
+export type WorkflowGate =
+	| "claim"
+	| "prerequisites"
+	| "acceptance_criteria"
+	| "definition_of_done"
+	| "plan_approval"
+	| "evidence"
+	| "observed_evidence";
 
 export const WORKFLOW_GATES: readonly WorkflowGate[] = [
 	"claim",
 	"prerequisites",
 	"acceptance_criteria",
 	"definition_of_done",
+	"plan_approval",
+	"evidence",
+	"observed_evidence",
 ];
 
 /** One state of a workflow, as a workflow file or a preset defines it. */

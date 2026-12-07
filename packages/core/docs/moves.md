@@ -15,8 +15,15 @@ Every status change goes through `editIssue`: `issue move`, `issue edit --status
 | `prerequisites` | Every `blocked_by` entry names an issue whose state is in the `done` or `canceled` category. An entry that names no issue counts as open | `uid`, `id`, `status`, `category` |
 | `acceptance_criteria` | Every acceptance criterion, removed ones aside, is checked. Items without an ID count by their box | `id` (null without one), `text` |
 | `definition_of_done` | The same for the Definition of Done | `id`, `text` |
+| `plan_approval` | The plan's state, read from verified reviews only, is Approved ([reviews](reviews.md)) | `problem` (`no_plan`, `no_approval`, `plan_changed`, `changes_requested`, `unverified`, `invalid`), the plan's `state`, the `review` and why it is `unverified` |
+| `evidence` | Every acceptance criterion, removed ones aside, has current evidence (its newest record that isn't stale) that passed ([evidence](evidence.md)) | `problem` (`no_id`, `no_evidence`, `stale`, `failed`), the criterion's `id` and `text`, the `evidence` record and its `stale` reasons |
+| `observed_evidence` | The same, counting only `observed` records | As `evidence`, and `self_reported_only` when only a self-reported record would pass |
 
-A submit for review ([executions](executions.md#submitting-for-review)) runs the same rule to the review state it picks, and adds one reason of its own: `review_state` (with `review` and `next`) when no review state can be reached.
+**The completion gates** ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-06-gates-as-built-ship-3294)) are `src/completion-gates.ts`. They read the issue's review and evidence files (`loadCompletionFiles`, seals checked), only when the state entered requires one of them (`needsCompletionFiles`); a folder that can't be read is `io.failure` (`details.folder` names it) and nothing is written.
+- `plan_approval` gives the plan's reason first ("ATL-44 has no plan", "The plan has no approval", "The plan changed since dana approved it (ATL-44-r2)", "dana requested changes to the plan (ATL-44-r5)"), then one reason for each review of the current revision that doesn't count ("ATL-44-r6 is unverified, so it doesn't count", or "has errors").
+- The evidence gates name each criterion that fails, in the body's order: "AC-2 has no evidence", "AC-2's evidence ATL-44-ev1 is stale: the plan changed", "AC-4's evidence ATL-44-ev5 failed", "AC-1 has only self-reported evidence (ATL-44-ev3)", or for an item without an ID that it can't have evidence. They never cover the Definition of Done, and an issue with no acceptance criteria passes them.
+
+A submit for review ([executions](executions.md#submitting-for-review)) runs the same rule, the completion gates included, to the review state it picks, and adds one reason of its own: `review_state` (with `review` and `next`) when no review state can be reached.
 
 Moving to the current state is not a move: nothing is checked or written. The simple preset has no gates and allows any transition, so a project without a `workflow` key refuses nothing it refused in v0.5.0.
 

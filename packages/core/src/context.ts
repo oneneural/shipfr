@@ -23,6 +23,7 @@ import {
 	type CriteriaList,
 	type CriterionEvidence,
 	type Diagnostic,
+	EVIDENCE_FOLDER,
 	type GitLinkView,
 	type IssueContext,
 	type IssueContextInput,
@@ -46,6 +47,7 @@ import {
 } from "@shipfr/markdown";
 import { claimTime, shownClaim } from "./claims.ts";
 import { commentViewOf, loadIssueComments } from "./comments.ts";
+import { type CompletionFiles, loadCompletionFiles } from "./completion-gates.ts";
 import { findDocument } from "./docs.ts";
 import { loadEvidenceOf } from "./evidence.ts";
 import {
@@ -284,11 +286,40 @@ async function packIssue(
 		definition_of_done: listOf(detail.criteria?.definition_of_done),
 		checked_is_self_reported: true as const,
 	};
+	// ADR 0026's gates read the issue's reviews and evidence: only when the workflow requires one of them somewhere.
+	const gated =
+		workflow.definition?.states.some((state) =>
+			state.requires.some(
+				(gate) => gate === "plan_approval" || gate === "evidence" || gate === "observed_evidence",
+			),
+		) ?? false;
+	let completionFiles: CompletionFiles | "unreadable" | undefined;
+	if (gated) {
+		const loaded = await loadCompletionFiles({ content, seals }, project, detail);
+		if (loaded.ok) completionFiles = loaded.value;
+		else {
+			completionFiles = "unreadable";
+			const code =
+				loaded.error.details?.folder === EVIDENCE_FOLDER
+					? ("evidence.unreadable" as const)
+					: ("reviews.unreadable" as const);
+			// The evidence folder's failure is already a warning above: said once.
+			if (!warnings.some((warning) => warning.code === code)) {
+				warnings.push({
+					code,
+					severity: "warning",
+					message: `${loaded.error.message} The completion policy leaves the plan and evidence gates unjudged.`,
+				});
+			}
+		}
+	}
 	const completion = completionOf(workflow, detail.status, {
 		blockedBy: detail.blocked_by,
 		body: detail.body ?? "",
 		holds,
 		files: prerequisiteFiles,
+		shown: ref,
+		...(completionFiles === undefined ? {} : { completion: completionFiles }),
 	});
 
 	// The last handoff: this issue's latest execution that has one.
@@ -932,6 +963,9 @@ function completionOf(
 		readonly body: string;
 		readonly holds: boolean;
 		readonly files: readonly IssueFile[];
+		readonly shown: string;
+		/** The review and evidence files; `unreadable` when they couldn't be read, so ADR 0026's gates go unjudged. */
+		readonly completion?: CompletionFiles | "unreadable";
 	},
 ): ContextCompletionSection {
 	const source: ContextSource =
@@ -962,27 +996,49 @@ function completionOf(
 			category: null,
 			submit: null,
 			moves: [],
+			done: null,
 			route_to_done: null,
 		};
 	}
 	const { states } = definition;
-	const judge = (to: string): MoveReason[] =>
-		moveReasons(
+	const unreadable = subject.completion === "unreadable";
+	const judge = (to: string): MoveReason[] => {
+		const reasons = moveReasons(
 			definition,
 			current.slug,
 			to,
 			{ blockedBy: subject.blockedBy, body: subject.body },
-			{ holdsClaim: subject.holds, files: subject.files },
+			{
+				holdsClaim: subject.holds,
+				files: subject.files,
+				shown: subject.shown,
+				...(subject.completion === undefined || subject.completion === "unreadable"
+					? {}
+					: { completion: subject.completion }),
+			},
 		);
+		// Without the files, ADR 0026's gates would be judged on none: their reasons aren't facts, so they are left out.
+		return unreadable ? reasons.filter((reason) => !COMPLETION_GATES.has(reason.code)) : reasons;
+	};
+	/** The gates of `to` that couldn't be judged, as a section's `unjudged`: present only when there are some. */
+	const unjudgedOf = (to: string): { unjudged?: string[] } => {
+		if (!unreadable) return {};
+		const gates = (states.find((state) => state.slug === to)?.requires ?? []).filter((gate) =>
+			COMPLETION_GATES.has(gate),
+		);
+		return gates.length === 0 ? {} : { unjudged: gates };
+	};
 	const moves: ContextMove[] = nextOf(current, states).map((target) => {
 		const reasons = judge(target.slug);
+		const unjudged = unjudgedOf(target.slug);
 		return {
 			to: target.slug,
 			label: target.label,
 			category: target.category,
 			requires: target.requires,
-			allowed: reasons.length === 0,
+			allowed: reasons.length === 0 && unjudged.unjudged === undefined,
 			reasons,
+			...unjudged,
 		};
 	});
 	// Submit (ADR 0014), as issue submit decides it: the issue's own review state (a resend moves nothing), else the
@@ -1009,8 +1065,35 @@ function completionOf(
 		const reasons: MoveReason[] = subject.holds
 			? gates
 			: [{ code: "claim", message: `Submitting needs your live claim` }, ...gates];
-		submit = { to: review.slug, label: review.label, allowed: reasons.length === 0, reasons };
+		const unjudged = review.slug === current.slug ? {} : unjudgedOf(review.slug);
+		submit = {
+			to: review.slug,
+			label: review.label,
+			allowed: reasons.length === 0 && unjudged.unjudged === undefined,
+			reasons,
+			...unjudged,
+		};
 	}
+	// What Done still needs (ADR 0026): the gates of the done state the route ends at, judged now.
+	const route = routeToDone(definition, current);
+	const last = route?.at(-1);
+	const doneState =
+		last === undefined ? undefined : states.find((state) => state.slug === last.state);
+	const done =
+		doneState === undefined
+			? null
+			: (() => {
+					const reasons = judge(doneState.slug).filter((reason) => reason.code !== "transition");
+					const unjudged = unjudgedOf(doneState.slug);
+					return {
+						to: doneState.slug,
+						label: doneState.label,
+						requires: doneState.requires,
+						allowed: reasons.length === 0 && unjudged.unjudged === undefined,
+						reasons,
+						...unjudged,
+					};
+				})();
 	return {
 		...base,
 		state: current.slug,
@@ -1018,9 +1101,17 @@ function completionOf(
 		category: current.category,
 		submit,
 		moves,
-		route_to_done: routeToDone(definition, current),
+		done,
+		route_to_done: route,
 	};
 }
+
+/** ADR 0026's gates, which read the issue's review and evidence files. */
+const COMPLETION_GATES: ReadonlySet<string> = new Set([
+	"plan_approval",
+	"evidence",
+	"observed_evidence",
+]);
 
 /** The states a state may move to: `next` as written, or every other state in workflow order for `any`. */
 function nextOf(state: WorkflowState, states: readonly WorkflowState[]): WorkflowState[] {

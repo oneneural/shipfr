@@ -205,9 +205,12 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   Choosing a workflow is a person's call, with `shipfr workflow use`, so no tool writes it.
   Nothing in a workflow file is ever run.
 - **Moves** ([ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#moves-and-gates)): `issue_move`, and a status change through `issue_edit`, go through one rule: the target must be in the current state's `next` (`workflow_show`), and the gates of the state entered must hold:
-  `claim` (this session's live claim: `issue_claim` first), `prerequisites` (every `blocked_by` issue done or canceled), `acceptance_criteria` and `definition_of_done` (every item checked, removed ones aside).
+  `claim` (this session's live claim: `issue_claim` first), `prerequisites` (every `blocked_by` issue done or canceled), `acceptance_criteria` and `definition_of_done` (every item checked, removed ones aside),
+  and ADR 0026's completion gates ([Gates](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#gates)):
+  `plan_approval` (a verified approval of the plan's current revision, which only a person gives), `evidence` (each acceptance criterion's newest evidence that isn't stale passed: `issue_evidence`) and `observed_evidence` (the same, counting observed evidence only; the Definition of Done is never covered).
   A refused move writes nothing and is `workflow.transition_refused` with `details.from`, `details.to` and `details.reasons`:
-  every reason, each with a `code` (`transition` or the gate), a `message` and its facts (`next`; the criterion's `id` and `text`; the prerequisite's `uid`, `id`, `status` and `category`).
+  every reason, each with a `code` (`transition` or the gate), a `message` and its facts (`next`; the criterion's `id` and `text`; the prerequisite's `uid`, `id`, `status` and `category`;
+  for `plan_approval` the `problem`, the plan's `state`, the `review` and why it is `unverified`; for the evidence gates the `problem`, the criterion's `id` and `text`, the `evidence` record and its `stale` reasons).
   `check: true` answers the same without writing, or `change: "unchanged"` with `move.check` true.
   There is no override over MCP: a person overrides with the CLI ([the rule](../../core/docs/moves.md)).
 - **Acceptance criteria and Definition of Done** ([ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#acceptance-criteria-and-definition-of-done)): task lists in the issue's body, items `AC-1` up and `DOD-1` up.
@@ -270,7 +273,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   The server instructions tell an agent to call it first when a call fails for its project.
   `session.id` is the session's ID and `session.agent` its profile (null without one), as in `meta.attribution` (ADR 0014).
 - **The context pack** ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#the-context-pack)): `issue_context` gives an agent everything for one issue in one read:
-  the issue's facts and body, the project's instructions file, its criteria, its completion policy (each move from its state and whether it is allowed now with every reason, where `issue_submit` would move it, the route to done), its last handoff, its prerequisites (with each one's last handoff summary), its linked documents and its current Git links.
+  the issue's facts and body, the project's instructions file, its criteria, its completion policy (each move from its state and whether it is allowed now with every reason, where `issue_submit` would move it, the route to done, and `done`: what the done state's gates still need; a gate whose review or evidence files can't be read is listed in `unjudged`, never judged on none), its last handoff, its prerequisites (with each one's last handoff summary), its linked documents and its current Git links.
   The Git links section lists them newest first with the proof `issue_show` gives (a branch is never proof of a merge), each line whole or left out with `read_with: issue_links <ref>`, and `sections.git_links` in the JSON form; a criterion's evidence names its commit when it differs from the newest branch head or merge commit, informational only ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md#2026-12-06-git-links-in-the-context-pack-and-beside-evidence-ship-3315)).
   Each part names its source (path, UID, revision), so `issue_show`, `execution_show` or `doc_show` checks it.
   The project's instructions file is `AGENTS.md` in the project root (the folder that holds `.shipfr/`), read but never written. It is the one text labelled as project configuration (`## Project instructions`, `Trust: project configuration`, `sections.instructions.label: "project_configuration"`); the issue, handoffs, comments and documents stay reference data.
@@ -331,7 +334,7 @@ To start agents on ready work, claim with `issue_next` and `claim: true` before 
   `to`, or the first state of the `review` category the issue may move to (an issue in one already moves nothing, so a submit sent again after a lost answer finishes the rest).
   Then it appends `## Submitted` (`At`, `Branch`, `Revision`, `To`, and the summary) to the live execution, opening one first when none is live, ends it as `submitted` and releases the claim; `keep_claim: true` keeps the claim, and later work under it opens a new execution.
   A refused submit writes nothing and is `workflow.transition_refused` with every reason in `details.reasons` and `details.submit: true`:
-  `transition`, `prerequisites`, `acceptance_criteria` and `definition_of_done` as for `issue_move`, or `review_state` (with `review`, the workflow's review states, and `next`) when no review state can be reached.
+  `transition`, `prerequisites`, `acceptance_criteria`, `definition_of_done`, `plan_approval`, `evidence` and `observed_evidence` as for `issue_move`, or `review_state` (with `review`, the workflow's review states, and `next`) when no review state can be reached.
   A `to` that isn't a review state is `invalid_input`.
   Without `revision` the result warns `execution.no_revision`.
 - **After a restart** ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-reconnect-handle)), a new session takes over its work by the execution's ID, the handle, which is not a secret:

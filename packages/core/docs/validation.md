@@ -81,7 +81,7 @@ A value that breaks its rule is shown as missing (null, an empty list or `false`
 | `extensions` | no | As for the descriptor |
 
 Each state needs `slug` (1 to 32 characters: a lowercase letter, then lowercase letters, digits and `_`; not `any`; unique), `label` (single line; unique ignoring case),
-`category` (`backlog`, `unstarted`, `started`, `review`, `done` or `canceled`) and `next` (`any`, or a list of this workflow's slugs), and may have `requires` (gates, each once: `claim`, `prerequisites`, `acceptance_criteria`, `definition_of_done`).
+`category` (`backlog`, `unstarted`, `started`, `review`, `done` or `canceled`) and `next` (`any`, or a list of this workflow's slugs), and may have `requires` (gates, each once: `claim`, `prerequisites`, `acceptance_criteria`, `definition_of_done`, `plan_approval`, `evidence`, `observed_evidence`).
 A state's errors say `State N (\`slug\`): ...` on the `states` line.
 Reserved at the top and in a state: `checks`, `approvals`, `evidence` (kept, not reported).
 Any other key, at the top or in a state, is a `metadata.unknown_key` note, kept as written: a key that looks like a hook or a command is data like any other, and nothing it names is ever run.

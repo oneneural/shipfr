@@ -8,6 +8,12 @@ import {
 	type WorkflowDefinition,
 	type WorkflowState,
 } from "@shipfr/contracts";
+import {
+	type CompletionFiles,
+	evidenceReasons,
+	NO_COMPLETION_FILES,
+	planApprovalReasons,
+} from "./completion-gates.ts";
 import { readCriteria } from "./criteria.ts";
 import { text } from "./edit-values.ts";
 import type { IssueFile } from "./issue-view.ts";
@@ -20,10 +26,16 @@ export interface MoveSubject {
 	readonly body: string;
 }
 
-/** What the rule needs besides the issue: whether the caller holds its live claim, and the project's issues. */
+/**
+ * What the rule needs besides the issue: whether the caller holds its live claim, the project's issues, and for ADR
+ * 0026's gates the issue's ID and its review and evidence files (`loadCompletionFiles`; none when absent).
+ */
 export interface MoveContext {
 	readonly holdsClaim: boolean;
 	readonly files: readonly IssueFile[];
+	/** The issue's readable ID, for "ATL-44 has no plan"; null or absent for a new issue. */
+	readonly shown?: string | null;
+	readonly completion?: CompletionFiles;
 }
 
 /**
@@ -91,9 +103,37 @@ export function moveReasons(
 				}
 				break;
 			}
+			case "plan_approval":
+				reasons.push(
+					...planApprovalReasons(
+						context.shown ?? null,
+						subject.body,
+						context.completion ?? NO_COMPLETION_FILES,
+					),
+				);
+				break;
+			case "evidence":
+			case "observed_evidence":
+				reasons.push(
+					...evidenceReasons(gate, subject.body, context.completion ?? NO_COMPLETION_FILES),
+				);
+				break;
 		}
 	}
 	return reasons;
+}
+
+/** The gates that read the issue's review and evidence files (ADR 0026). */
+const COMPLETION_GATES: ReadonlySet<string> = new Set([
+	"plan_approval",
+	"evidence",
+	"observed_evidence",
+]);
+
+/** Whether entering a state reads the issue's review and evidence files: when it requires one of ADR 0026's gates. */
+export function needsCompletionFiles(workflow: WorkflowDefinition, to: string): boolean {
+	const target = workflow.states.find((state) => state.slug === to);
+	return target?.requires.some((gate) => COMPLETION_GATES.has(gate)) ?? false;
 }
 
 function allows(state: WorkflowState, to: string): boolean {

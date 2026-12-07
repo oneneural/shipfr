@@ -34,6 +34,7 @@ They cover:
 - the Backlog and Blocked views with their counts, filters on top and live changes (`web-views`);
 - ticking checklist boxes;
 - creating and editing issues, with a refused move and conflicts (`web-edits`);
+- Done's completion gates: a drag to Done and the status picker refused with every reason in both themes, then let through by a person's approval and observation from the page (`web-done-gates`);
 - the command palette: opening, finding each kind, its issue edits, New issue, settings and focus (`web-palette`);
 - Home and My work: the sections across projects, an unavailable project, the keys, the names you go by and live changes from the CLI (`web-home`);
 - smaller windows: the list, the pane and the shortcut bar at 1280 and 768 px with nothing wrapped, overflowing or scrolling sideways, and the sidebar collapsed with `[` and kept across a reload (`web-responsive`);
