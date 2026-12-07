@@ -70,6 +70,8 @@ shipfr issue move MYP-1 --to in_progress   # --check to ask first, --override --
 shipfr issue ac add MYP-2 "A revoked link says so"   # acceptance criteria AC-1 up; issue dod for Definition of Done
 shipfr issue ac check MYP-2 AC-1
 shipfr issue dep add MYP-2 MYP-1      # MYP-2 waits on MYP-1; a cycle is refused
+shipfr issue dep add MYP-2 WEB-7      # or on an issue of another registered project
+shipfr issue deps MYP-2               # what it waits on and blocks, across projects
 shipfr issue dep remove MYP-2 MYP-1
 shipfr issue block MYP-1 --type decision --reason "Which provider?" --next "Dana picks one"   # keeps its status
 shipfr issue unblock MYP-1 && shipfr issue list --blocked

@@ -150,13 +150,16 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
 
 - **Dependencies** (ADR 0001): `dependencies.ts`.
   `editIssue` takes `add_blocked_by` or `remove_blocked_by` (readable IDs or UIDs, never both);
-  under the lock `nextBlockedBy` resolves each against the issues just read and gives the new `blocked_by` (UIDs, appended in order; one already listed is left) and what happened to each issue named (`IssueEdit.dependencies`).
-  An issue waiting on itself or closing a cycle is `dependency.cycle` with the path (`details.cycle`); another project's key is `dependency.cross_project`; a UID that matches nothing here is `not_found.issue`.
-  A removed UID is matched as stored, without lookup.
+  under the lock `nextBlockedBy` resolves each against the issues just read and gives the new `blocked_by` as written (entries kept as they are, new ones appended in order; one already listed is left) and what happened to each issue named (`IssueEdit.dependencies`).
+  A readable ID with another key names an issue of the registered project with that key (ADR 0013): it is read through a `CrossReader` (`cross-projects.ts`), each project once, never written, and the entry is a mapping of `project_uid` and `issue_uid`, which `@shipfr/markdown` appends in the list's own style.
+  An archived target project is `project.archived`, one that can't be read `project.unavailable`.
+  An issue waiting on itself or closing a cycle, in any readable project, is `dependency.cycle` with the path (`details.cycle`; across projects also `details.path` and `details.unread`); a key no registered project has is `dependency.cross_project`; a UID that matches nothing here is `not_found.issue`.
+  A removed UID is matched as stored, without lookup, in any project.
   `blocked_by` is not claim-protected.
   The rest is an ordinary edit: revision, journal, key, event.
   `showIssue` adds `blocks`, the issues whose `blocked_by` names this one, from every issue file as it is now:
   through the lookup, the search index's row stands in for a file whose stamp it still holds and every other file is read, so it is current with or without the index ([finding issues by UID](docs/search.md#finding-issues-by-uid)).
+  Then the other registered projects (`crossBlocks`): each is scanned once for files whose bytes hold the issue's UID (`ContentReader.findIssueFiles`), only those are parsed, and a project that can't be read is listed in `unread`. Its prerequisites in other projects are judged from only the files their entries name (`loadNamed`).
 
 - **Acceptance criteria and Definition of Done** ([ADR 0012](../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#acceptance-criteria-and-definition-of-done)): `criteria.ts`.
   `showIssue` reads both sections from the body (items, IDs, checked and removed state, progress, `criteria.missing_id` and `criteria.duplicate_id`).

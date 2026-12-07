@@ -125,7 +125,7 @@ describe("issue dep from a project folder", () => {
 		const other = cli(w, ["issue", "dep", "add", "ATL-31", "WEB-1"]);
 		expect(other.code).toBe(2);
 		expect(errorOf(other.envelope)).toMatchObject({ code: "dependency.cross_project" });
-		expect(errorOf(other.envelope).message).toContain("arrive in a later version");
+		expect(errorOf(other.envelope).message).toContain("no registered project has the key WEB");
 		expect(readFileSync(atl31, "utf8")).toBe(before31);
 
 		const removed = cli<IssueEdit>(w, ["issue", "dep", "remove", "ATL-43", "ATL-42"]);

@@ -164,6 +164,12 @@ export interface ContentReader {
 	/** One entry of `.shipfr/issues/`, by name; symbolic links are not followed. */
 	readIssueFile(root: string, name: string): Promise<SourceRead>;
 	/**
+	 * The issue files whose bytes contain `needle` (ASCII), sorted, read without parsing, under `readIssueFile`'s rules
+	 * (regular files only, the size limit); one that can't be read is left out. A scan across projects (ADR 0013) reads
+	 * only these whole.
+	 */
+	findIssueFiles(root: string, needle: string): Promise<IssueFolderRead>;
+	/**
 	 * One file directly in `.shipfr/workflows/`, by name (`delivery.md`); symbolic links are not followed. Read as data
 	 * only: nothing it names is ever run, opened or fetched (ADR 0012).
 	 */
@@ -274,6 +280,8 @@ export interface FieldEdit {
 		| string
 		| boolean
 		| readonly string[]
+		/** `blocked_by` with another project's entry (ADR 0013): UIDs and mappings of `project_uid` and `issue_uid`. */
+		| readonly (string | Readonly<Record<string, string>>)[]
 		| Readonly<Record<string, string | number>>
 		| null;
 	/** Double-quote the value where the key is inserted or replaces a null (dates, ADR 0001). */

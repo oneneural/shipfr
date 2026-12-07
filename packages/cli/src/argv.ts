@@ -134,6 +134,7 @@ export function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "ready") return "issue.ready";
 		if (words[1] === "next") return "issue.next";
 		if (words[1] === "show") return "issue.show";
+		if (words[1] === "deps") return "issue.deps";
 		if (words[1] === "context") return "issue.context";
 		if (words[1] === "edit") return "issue.edit";
 		if (words[1] === "rank") return "issue.rank";

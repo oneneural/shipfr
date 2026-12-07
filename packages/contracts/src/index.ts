@@ -441,6 +441,7 @@ export {
 	type CriteriaSection,
 	type Criterion,
 	type CriterionRefusal,
+	type CrossProjectEntry,
 	claimedPastDelegate,
 	type DependencyEdit,
 	EDITABLE_FIELDS,
@@ -452,6 +453,7 @@ export {
 	type FieldChange,
 	type IssueCreate,
 	type IssueCriteria,
+	type IssueDeps,
 	type IssueDetail,
 	type IssueEdit,
 	type IssueList,
@@ -463,6 +465,9 @@ export {
 	type IssueState,
 	type IssueStatus,
 	type IssueSummary,
+	LINK_DISCLOSURES,
+	type LinkDisclosure,
+	type LinkEntry,
 	type LinkedDocument,
 	type MoveOverride,
 	type MoveReason,
@@ -482,6 +487,7 @@ export {
 	type SkippedReason,
 	type TaskItemInput,
 	type TextField,
+	type UnreadProject,
 } from "./issue.ts";
 export {
 	type CommentPage,

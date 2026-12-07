@@ -1,6 +1,7 @@
 import type {
 	BlockedType,
 	CriteriaProgress,
+	CrossProjectEntry,
 	Diagnostic,
 	EstimateUnit,
 	IssueCriteria,
@@ -9,6 +10,7 @@ import type {
 	IssueState,
 	IssueStatus,
 	IssueSummary,
+	LinkEntry,
 	Priority,
 } from "@shipfr/contracts";
 import { readPlan } from "@shipfr/markdown";
@@ -34,6 +36,11 @@ export interface IssueFile {
 	readonly rawId: string | number | null;
 	/** The 1-based file line the body starts on; null when the file can't be parsed. */
 	readonly bodyLine: number | null;
+	/**
+	 * The `blocked_by` entries as written, in file order (ADR 0013): what a dependency edit starts from, so the file's
+	 * order and forms are kept. Absent for a stand-in, and empty when the key is missing or breaks its rule.
+	 */
+	readonly links?: readonly LinkEntry[];
 }
 
 /** A frozen parse's views, each for the file name and workflow states it was checked with. */
@@ -175,6 +182,11 @@ function checkIssue(
 	const criteriaView = criteriaOf(criteria, source.bodyLine);
 	const value = (key: string): unknown =>
 		validation.brokenKeys.has(key) ? null : (source.data[key] ?? null);
+	const links = linkEntriesOf(
+		value("blocked_by"),
+		value("project_uid") as string | null,
+		value("uid") as string | null,
+	);
 	const detail = {
 		uid: value("uid") as string | null,
 		id: value("id") as string | null,
@@ -198,7 +210,8 @@ function checkIssue(
 		milestone_uid: value("milestone_uid") as string | null,
 		estimate: value("estimate") as { value: number; unit: EstimateUnit } | null,
 		due: value("due") as string | null,
-		blocked_by: (value("blocked_by") as string[] | null) ?? [],
+		blocked_by: links.same,
+		...(links.cross.length === 0 ? {} : { cross_project_blocked_by: links.cross }),
 		documents: (value("documents") as string[] | null) ?? [],
 		body: source.body,
 		body_line: source.bodyLine,
@@ -215,11 +228,13 @@ function checkIssue(
 		newerSchema: validation.newerSchema,
 		rawId: typeof rawId === "string" || typeof rawId === "number" ? rawId : null,
 		bodyLine: source.bodyLine,
+		links: writtenLinks(value("blocked_by")),
 		detail: complete(
 			detail,
 			[
 				...validation.diagnostics,
 				...rankDiagnostics(source),
+				...(links.self ? [selfEntryDiagnostic(source)] : []),
 				...criteriaDiagnostics(criteria, source.bodyLine),
 			],
 			validation.newerSchema,
@@ -303,6 +318,60 @@ export function standInIssue(name: string, values: StandInValues): IssueFile {
  * A `rank` that isn't one (ADR 0018) is a warning, never an error: the issue stays valid and ready, and sorts at its
  * readable number until a move gives it a rank.
  */
+/**
+ * A valid `blocked_by` split by ADR 0013's two forms: this project's UIDs (a mapping naming the issue's own project
+ * reads as its plain UID), and the entries naming another project, each issue once, in file order. `self` is true when
+ * a mapping names the issue itself, which is an error.
+ */
+function linkEntriesOf(
+	raw: unknown,
+	projectUid: string | null,
+	uid: string | null,
+): { same: string[]; cross: CrossProjectEntry[]; self: boolean } {
+	const same: string[] = [];
+	const cross: CrossProjectEntry[] = [];
+	let self = false;
+	if (!Array.isArray(raw)) return { same, cross, self };
+	for (const entry of raw) {
+		if (typeof entry === "string") {
+			same.push(entry);
+			continue;
+		}
+		const { project_uid, issue_uid } = entry as CrossProjectEntry;
+		if (project_uid === projectUid) {
+			if (issue_uid === uid) self = true;
+			if (!same.includes(issue_uid)) same.push(issue_uid);
+		} else if (
+			!cross.some((other) => other.project_uid === project_uid && other.issue_uid === issue_uid)
+		) {
+			cross.push({ project_uid, issue_uid });
+		}
+	}
+	return { same, cross, self };
+}
+
+/** A valid `blocked_by` as written: each UID string, and each mapping with only its two keys. */
+function writtenLinks(raw: unknown): LinkEntry[] {
+	if (!Array.isArray(raw)) return [];
+	return raw.map((entry): LinkEntry => {
+		if (typeof entry === "string") return entry;
+		const { project_uid, issue_uid } = entry as CrossProjectEntry;
+		return { project_uid, issue_uid };
+	});
+}
+
+function selfEntryDiagnostic(
+	source: Parameters<typeof locate>[0] & { data: Readonly<Record<string, unknown>> },
+): Diagnostic {
+	return {
+		code: "validation.bad_value",
+		severity: "error",
+		message:
+			"`blocked_by` must be a list of issue UIDs, or mappings of project_uid and issue_uid; one mapping names the issue itself.",
+		...locate(source)("blocked_by"),
+	};
+}
+
 function rankDiagnostics(
 	source: Parameters<typeof locate>[0] & { data: Readonly<Record<string, unknown>> },
 ): Diagnostic[] {
@@ -410,6 +479,7 @@ function complete(
 		estimate,
 		due,
 		blocked_by,
+		cross_project_blocked_by,
 		documents,
 		body,
 		body_line,
@@ -447,6 +517,9 @@ function complete(
 		estimate,
 		due,
 		blocked_by,
+		...(cross_project_blocked_by === undefined || cross_project_blocked_by.length === 0
+			? {}
+			: { cross_project_blocked_by }),
 		documents,
 		body,
 		body_line,

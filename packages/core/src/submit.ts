@@ -10,6 +10,7 @@ import {
 } from "@shipfr/contracts";
 import { type ClaimTarget, parseRequest, requireLiveClaim } from "./claims.ts";
 import { loadCompletionFiles } from "./completion-gates.ts";
+import { loadNamed, NO_LINKED } from "./cross-projects.ts";
 import { parseExpectedRevision, short } from "./edit-issue.ts";
 import { publish } from "./events.ts";
 import type { PlaceRead } from "./execution-places.ts";
@@ -185,6 +186,11 @@ export async function submitIssue(
 				? await loadCompletionFiles(ports, current, detail)
 				: undefined;
 		if (completion !== undefined && !completion.ok) return completion;
+		const crossBlockedBy = detail.cross_project_blocked_by ?? [];
+		const linked =
+			target.value.reason !== null || to === from
+				? NO_LINKED
+				: await loadNamed(ports, project, crossBlockedBy);
 		const reasons: MoveReason[] =
 			target.value.reason !== null
 				? [target.value.reason]
@@ -194,8 +200,9 @@ export async function submitIssue(
 							workflow.value,
 							from,
 							to,
-							{ blockedBy: detail.blocked_by, body: detail.body ?? "" },
+							{ blockedBy: detail.blocked_by, crossBlockedBy, body: detail.body ?? "" },
 							{
+								linked,
 								holdsClaim: true,
 								files: read.value.files,
 								shown,

@@ -61,7 +61,7 @@ Reserved: `path_base`, `aliases`.
 | `labels` | no | A list of single-line strings |
 | `estimate` | no | A mapping of exactly `value`, a positive number, and `unit`, one of `points`, `hours`, `days` |
 | `due` | no | A `YYYY-MM-DD` string that is a real calendar date |
-| `blocked_by` | no | A list of UIDs |
+| `blocked_by` | no | A list of entries, each a UID (an issue of this project) or a mapping of exactly `project_uid` and `issue_uid`, each a UID (an issue of another project, ADR 0013), in block or flow style and in any order. A mapping naming this project reads as the plain UID; the same issue twice counts once |
 | `documents` | no | A list of strings: linked document paths (ADR 0010). Only the shape is an error; an entry that is not a document of the project is the warning `link.document_unresolved`, reported by `issue show` ([documents](documents.md#links)) |
 | `extensions` | no | As for the descriptor |
 
@@ -98,7 +98,7 @@ Checked over every file in `.shipfr/issues/` each time issues are read. A value 
 | `identity.duplicate_uid` | error | Another file has the same `uid`; on every file that shares it |
 | `identity.duplicate_id` | warning | Another file has the same `id`; on each. Lookups by that ID fail with `identity.ambiguous_id` |
 | `identity.file_name_mismatch` | warning | The file name doesn't start with `id` (`ATL-7-x.md` for `ATL-70`, or `untitled.md`). The name is only a hint |
-| `validation.bad_value` | error | `blocked_by` lists the issue itself |
+| `validation.bad_value` | error | `blocked_by` lists the issue itself, as a UID or as a mapping naming its own project |
 | `link.unresolved` | warning | A `blocked_by` entry matches no file's `uid` (invalid files count) |
 | `link.cycle` | warning | `blocked_by` entries lead back to the issue; on every issue in the cycle |
 | `link.parent_unresolved` | warning | `parent_uid` matches no file's `uid` (ADR 0017) |
@@ -184,9 +184,9 @@ the estimate is a finite number above 0 and a unit, `points`, `hours` or `days` 
 
 Warnings and notes never block a write: a duplicate readable ID (edit by UID; by ID it is `identity.ambiguous_id`), a file name that doesn't match, an unresolved or cyclic `blocked_by`, an unknown key.
 
-ShipFR's own dependency edits (`add_blocked_by`) refuse what these rules only warn about when it is found in a file: an issue waiting on itself, or an entry that would close a cycle, is `dependency.cycle` with the path; an issue of another project is `dependency.cross_project`;
-a reference that names no issue here is `not_found.issue`.
-The cycle check follows every issue's `blocked_by` as read under the lock, hand-made entries included, from the new entry back to the issue (breadth first, so the path is the shortest).
+ShipFR's own dependency edits (`add_blocked_by`) refuse what these rules only warn about when it is found in a file: an issue waiting on itself, or an entry that would close a cycle, is `dependency.cycle` with the path; a key no registered project has is `dependency.cross_project`;
+a reference that names no issue here, or none in the project its key names, is `not_found.issue`.
+The cycle check follows every issue's `blocked_by` as read under the lock, hand-made entries included, from the new entry back to the issue (breadth first, so the path is the shortest), through every readable project an entry leads to; once it reaches another project the error adds `details.path` and `details.unread`.
 Removing (`remove_blocked_by`) matches a UID as stored, so an unresolved entry can always go.
 
 [adr-0017]: ../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md

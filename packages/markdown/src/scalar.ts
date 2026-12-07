@@ -25,8 +25,33 @@ export function renderNumber(value: number): string {
 }
 
 /** A new list on one line, `[a, b]`, each item plain when it reads back inside a flow list. */
-export function renderFlowList(items: readonly string[]): string {
-	return `[${items.map((item) => renderScalar(item, Scalar.PLAIN, "flow")).join(", ")}]`;
+export function renderFlowList(
+	items: readonly (string | Readonly<Record<string, string>>)[],
+): string {
+	const rendered = items.map((item) =>
+		typeof item === "string" ? renderScalar(item, Scalar.PLAIN, "flow") : renderFlowMapping(item),
+	);
+	return `[${rendered.join(", ")}]`;
+}
+
+/**
+ * A new block list item's lines, without the dash and its indent (ADR 0013): one line for a string, one per key for a
+ * mapping, its values plain when they read back the same.
+ */
+export function renderBlockItem(item: string | Readonly<Record<string, string>>): string[] {
+	if (typeof item === "string") return [renderScalar(item, undefined, "list")];
+	return Object.entries(item).map(
+		([key, value]) => `${key}: ${renderScalar(value, undefined, "map")}`,
+	);
+}
+
+/** A new block list's lines under its key: `  - ` before an item's first line, `    ` before the rest. */
+export function renderBlockList(
+	items: readonly (string | Readonly<Record<string, string>>)[],
+): string[] {
+	return items.flatMap((item) =>
+		renderBlockItem(item).map((line, i) => `${i === 0 ? "  - " : "    "}${line}`),
+	);
 }
 
 /** A new mapping on one line, `{ value: 3, unit: points }`, in the given key order. */
