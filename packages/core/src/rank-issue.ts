@@ -17,6 +17,7 @@ import { type IssueFile, summarizeIssue } from "./issue-view.ts";
 import { byPlace, findIssue, loadProjectIssues, parseIssueRef, placeOf, refOf } from "./issues.ts";
 import {
 	interrupted,
+	isCycleWrite,
 	isDescriptorWrite,
 	isEpicWrite,
 	isExecutionWrite,
@@ -164,6 +165,7 @@ export async function rankIssue(
 							!isExecutionWrite(entry) &&
 							!isMilestoneWrite(entry) &&
 							!isEpicWrite(entry) &&
+							!isCycleWrite(entry) &&
 							!isReleaseWrite(entry) &&
 							(entry.file === file.name ||
 								(entry.issueUid !== null && entry.issueUid === file.detail.uid)),

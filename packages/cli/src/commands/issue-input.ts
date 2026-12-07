@@ -9,6 +9,8 @@ export interface CreateOptions {
 	readonly parent?: string;
 	/** An epic's ID or UID, or false for `--no-epic`. */
 	readonly epic?: string | false;
+	/** A cycle's ID or UID, current or next, or false for `--no-cycle`. */
+	readonly cycle?: string | false;
 	/** A release's ID, UID or version, or false for `--no-release`. */
 	readonly release?: string | false;
 	readonly type?: string;
@@ -38,6 +40,8 @@ export interface EditOptions extends MoveFlags {
 	readonly milestone?: string | false;
 	/** An epic's ID or UID, or false for `--no-epic`. */
 	readonly epic?: string | false;
+	/** A cycle's ID or UID, current or next, or false for `--no-cycle`. */
+	readonly cycle?: string | false;
 	/** A release's ID, UID or version, or false for `--no-release`. */
 	readonly release?: string | false;
 	readonly status?: string;
@@ -129,8 +133,8 @@ export type EditFields = Omit<EditIssueInput, "scope" | "ref" | "expected_revisi
 /**
  * The fields `--clear` may name. The title and status are required, so they can only be changed; the blocked keys
  * change only with `issue block` and `unblock`, dependencies only with `issue dep`, related issues and duplicates
- * only with `issue relate`, `unrelate` and `duplicate`, and the type, parent, milestone, epic and release with
- * `--no-type`, `--no-parent`, `--no-milestone`, `--no-epic` and `--no-release`.
+ * only with `issue relate`, `unrelate` and `duplicate`, and the type, parent, milestone, epic, cycle and release with
+ * `--no-type`, `--no-parent`, `--no-milestone`, `--no-epic`, `--no-cycle` and `--no-release`.
  */
 type Clearable = Exclude<
 	EditableField,
@@ -139,6 +143,7 @@ type Clearable = Exclude<
 	| "parent_uid"
 	| "milestone_uid"
 	| "epic_uid"
+	| "cycle_uid"
 	| "release_uid"
 	| "status"
 	| "body"
@@ -217,6 +222,8 @@ export function editFields(options: EditOptions): EditFields | string {
 		fields.milestone = options.milestone === false ? null : options.milestone;
 	// `--no-epic` takes the issue out of its epic (ADR 0031).
 	if (options.epic !== undefined) fields.epic = options.epic === false ? null : options.epic;
+	// `--no-cycle` takes it out of its cycle (ADR 0031).
+	if (options.cycle !== undefined) fields.cycle = options.cycle === false ? null : options.cycle;
 	// `--no-release` takes the issue out of its release (ADR 0031); a release that shipped it keeps it.
 	if (options.release !== undefined)
 		fields.release = options.release === false ? null : options.release;

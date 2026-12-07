@@ -117,6 +117,11 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		showEpic: answer,
 		createEpic: answer,
 		editEpic: answer,
+		listCycles: answer,
+		showCycle: answer,
+		createCycle: answer,
+		editCycle: answer,
+		moveUnfinished: answer,
 		listReleases: answer,
 		showRelease: answer,
 		createRelease: answer,
@@ -861,7 +866,7 @@ describe("issue commands", () => {
 			error: {
 				code: "invalid_input",
 				message:
-					"issue edit needs a change: --title, --milestone, --no-milestone, --epic, --no-epic, --release, --no-release, --status, --priority, --assignee, --delegate, --no-delegate, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file, --clear or --input, such as --status in_progress; or only --expected-revision to check it.",
+					"issue edit needs a change: --title, --milestone, --no-milestone, --epic, --no-epic, --cycle, --no-cycle, --release, --no-release, --status, --priority, --assignee, --delegate, --no-delegate, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file, --clear or --input, such as --status in_progress; or only --expected-revision to check it.",
 			},
 		});
 		const unknown = await run(

@@ -145,6 +145,13 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	showEpic: [{ scope: { cwd: "/a" }, ref: "epic-1" }],
 	createEpic: [{ scope: { cwd: "/a" }, title: "Sign in", due: "2027-01-15" }],
 	editEpic: [{ scope: { cwd: "/a" }, ref: "epic-1", status: "canceled", due: null }],
+	listCycles: [{ scope: { cwd: "/a" } }],
+	showCycle: [{ scope: { cwd: "/a" }, ref: "current" }],
+	createCycle: [
+		{ scope: { cwd: "/a" }, starts: "2026-12-07", ends: "2026-12-20", title: "Sprint 1" },
+	],
+	editCycle: [{ scope: { cwd: "/a" }, ref: "cycle-1", title: null, ends: "2026-12-21" }],
+	moveUnfinished: [{ scope: { cwd: "/a" }, ref: "cycle-1", to: "next", dry_run: true }],
 	listReleases: [{ scope: { cwd: "/a" } }],
 	showRelease: [{ scope: { cwd: "/a" }, ref: "0.12.0" }],
 	createRelease: [{ scope: { cwd: "/a" }, version: "0.12.0", due: "2026-12-20" }],

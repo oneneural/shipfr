@@ -19,6 +19,7 @@ import {
 	CONTROL_STATES,
 	type ControlOutcome,
 	type ControlState,
+	type CreateCycleInput,
 	type CreateDocInput,
 	type CreateEpicInput,
 	type CreateIssueInput,
@@ -28,6 +29,7 @@ import {
 	type CriteriaSection,
 	DISPATCH_KEY,
 	DISPATCH_KEY_MAX,
+	type EditCycleInput,
 	type EditEpicInput,
 	type EditIssueInput,
 	type EditMilestoneInput,
@@ -210,6 +212,14 @@ export type EpicCreateArgs = Project & Omit<CreateEpicInput, "scope" | "actor">;
 /** As `EditEpicInput`, but the revision the agent read is required, as for issue_edit. */
 export type EpicEditArgs = Project &
 	Omit<EditEpicInput, "scope" | "expected_revision" | "actor"> & {
+		readonly expected_revision: string;
+	};
+export type CycleListArgs = Project & Paging;
+export type CycleShowArgs = Project & { readonly ref: string };
+export type CycleCreateArgs = Project & Omit<CreateCycleInput, "scope" | "actor">;
+/** As `EditCycleInput`, but the revision the agent read is required, as for issue_edit. */
+export type CycleEditArgs = Project &
+	Omit<EditCycleInput, "scope" | "expected_revision" | "actor"> & {
 		readonly expected_revision: string;
 	};
 export type ReleaseListArgs = Project &
@@ -425,6 +435,9 @@ const issueType = text.describe(
 );
 const milestoneRef = text.describe("A milestone: its ID (m-1, any case) or its UID.");
 const epicRef = text.describe("An epic: its ID (epic-1, any case) or its UID.");
+const cycleRef = text.describe(
+	"A cycle: its ID (cycle-1, any case) or UID, or current or next by today's local date.",
+);
 const releaseRef = text.describe(
 	"A release: its ID (release-1, any case), its UID or its version.",
 );
@@ -471,6 +484,11 @@ export const issueListSchema = exact<IssueListArgs>()(
 		epic: text
 			.describe(
 				"Keep only the issues in this epic: its ID (epic-1) or UID, or none for the issues in no epic. data.epic_filter names it.",
+			)
+			.exactOptional(),
+		cycle: text
+			.describe(
+				"Keep only the issues in this cycle: its ID (cycle-1) or UID, current or next, or none for the issues in no cycle. data.cycle_filter names it.",
 			)
 			.exactOptional(),
 		release: text
@@ -833,6 +851,12 @@ export const issueCreateSchema = exact<IssueCreateArgs>()(
 				"Put it in this epic of the project, by ID (epic-1) or UID; null for none. Left out, a child gets its parent's epic and a top-level issue none.",
 			)
 			.exactOptional(),
+		cycle: cycleRef
+			.nullable()
+			.describe(
+				"Put it in this cycle; null or left out for none (a child doesn't take its parent's).",
+			)
+			.exactOptional(),
 		release: releaseRef
 			.nullable()
 			.describe("Plan it for this planned release of the project; null or left out for none.")
@@ -1019,6 +1043,12 @@ export const issueEditSchema = exact<IssueEditArgs>()(
 			.nullable()
 			.describe(
 				"Put it in this epic of the project, by ID (epic-1) or UID, in any status; null takes it out of its epic. One that doesn't exist is not_found.epic.",
+			)
+			.exactOptional(),
+		cycle: cycleRef
+			.nullable()
+			.describe(
+				"Put it in this cycle; null takes it out of its cycle. One that doesn't exist, or no current or next one, is not_found.cycle.",
 			)
 			.exactOptional(),
 		release: releaseRef
@@ -1672,6 +1702,44 @@ export const epicEditSchema = exact<EpicEditArgs>()(
 		title: title.exactOptional(),
 		status: epicStatus.exactOptional(),
 		due: due.nullable().describe("YYYY-MM-DD; null clears it.").exactOptional(),
+		body: body.describe("The whole new body.").exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const cycleListSchema = exact<CycleListArgs>()(z.strictObject({ project, limit, cursor }));
+
+export const cycleShowSchema = exact<CycleShowArgs>()(z.strictObject({ project, ref: cycleRef }));
+
+const cycleTitle = text.describe(
+	'A name for the cycle, one line; without one it shows as "Cycle 12".',
+);
+
+export const cycleCreateSchema = exact<CycleCreateArgs>()(
+	z.strictObject({
+		project,
+		starts: due
+			.describe("Its first day, YYYY-MM-DD. Left out: the day after the latest cycle ends.")
+			.exactOptional(),
+		ends: due
+			.describe("Its last day, YYYY-MM-DD. Left out: as long as the latest cycle.")
+			.exactOptional(),
+		title: cycleTitle.exactOptional(),
+		body: body.describe("Notes on the cycle, in Markdown; ShipFR never parses it.").exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const cycleEditSchema = exact<CycleEditArgs>()(
+	z.strictObject({
+		project,
+		ref: cycleRef,
+		expected_revision: text.describe(
+			"The revision you read (from cycle_show or cycle_list): sha256: and the hex digest, or at least its first 12 digits. The edit applies only if the file still has it.",
+		),
+		title: cycleTitle.nullable().describe("One line; null removes it.").exactOptional(),
+		starts: due.describe("Its first day, YYYY-MM-DD.").exactOptional(),
+		ends: due.describe("Its last day, YYYY-MM-DD.").exactOptional(),
 		body: body.describe("The whole new body.").exactOptional(),
 		idempotency_key: idempotencyKey,
 	}),

@@ -10,7 +10,10 @@ import {
 } from "@shipfr/contracts";
 import { statusLabel } from "./statuses.ts";
 
-/** The fields the browser edits in place (ADR 0020); `epic` is the issue's `epic_uid` (ADR 0031). */
+/**
+ * The fields the browser edits in place (ADR 0020); `epic` and `cycle` are the issue's `epic_uid` and `cycle_uid`
+ * (ADR 0031).
+ */
 export type EditField =
 	| "title"
 	| "status"
@@ -18,7 +21,8 @@ export type EditField =
 	| "assignee"
 	| "delegate"
 	| "labels"
-	| "epic";
+	| "epic"
+	| "cycle";
 
 /**
  * A field's value as the page holds it: a title or status, a priority, assignee or delegate (null for none), or the
@@ -34,17 +38,24 @@ export const FIELD_LABEL: Readonly<Record<EditField, string>> = {
 	delegate: "Delegate",
 	labels: "Labels",
 	epic: "Epic",
+	cycle: "Cycle",
 };
 
 export function fieldValue(issue: IssueSummary, field: EditField): FieldValue {
 	// An issue in no epic has no `epic_uid` key at all (ADR 0031).
 	if (field === "epic") return epicUidOf(issue);
+	if (field === "cycle") return cycleUidOf(issue);
 	return issue[field];
 }
 
 /** The UID of the epic an issue is in, or null: a list row and a full read carry it, absent when none (ADR 0031). */
 export function epicUidOf(issue: IssueSummary): string | null {
 	return (issue as IssueSummary & { readonly epic_uid?: string | null }).epic_uid ?? null;
+}
+
+/** The UID of the cycle an issue is in, or null: absent from a list row and a full read when none (ADR 0031). */
+export function cycleUidOf(issue: IssueSummary): string | null {
+	return (issue as IssueSummary & { readonly cycle_uid?: string | null }).cycle_uid ?? null;
 }
 
 /** The issue as it reads with `field` set to `value`: what the page shows while the write is on its way. */
@@ -56,6 +67,10 @@ export function withField<T extends IssueSummary>(
 	if (field === "epic") {
 		const { epic_uid: _left, ...rest } = issue as T & { readonly epic_uid?: string | null };
 		return (value === null ? rest : { ...rest, epic_uid: value }) as unknown as T;
+	}
+	if (field === "cycle") {
+		const { cycle_uid: _left, ...rest } = issue as T & { readonly cycle_uid?: string | null };
+		return (value === null ? rest : { ...rest, cycle_uid: value }) as unknown as T;
 	}
 	return { ...issue, [field]: value };
 }
@@ -86,6 +101,7 @@ export function valueText(
 	if (value === null) {
 		if (field === "delegate") return "No delegate";
 		if (field === "epic") return "No epic";
+		if (field === "cycle") return "No cycle";
 		return field === "priority" ? "No priority" : field === "assignee" ? "Unassigned" : "None";
 	}
 	const text = value as string;

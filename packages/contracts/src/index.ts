@@ -143,6 +143,29 @@ export {
 	type RunnerStop,
 	type ShowControlInput,
 } from "./control.ts";
+export {
+	type CreateCycleInput,
+	CYCLE_FIELDS,
+	CYCLE_PHASES,
+	CYCLES_FOLDER,
+	type CycleChange,
+	type CycleCreate,
+	type CycleDetail,
+	type CycleEdit,
+	type CycleField,
+	type CycleLink,
+	type CycleList,
+	type CycleMoveUnfinished,
+	type CyclePhase,
+	type CycleProgress,
+	type CycleShow,
+	type CycleSummary,
+	type EditCycleInput,
+	type ListCyclesInput,
+	type MovedIssue,
+	type MoveUnfinishedInput,
+	type ShowCycleInput,
+} from "./cycle.ts";
 export type {
 	ControlPendingDetails,
 	CriteriaCode,
@@ -543,6 +566,7 @@ export {
 } from "./issue.ts";
 export {
 	type CommentPage,
+	type CyclePage,
 	type EpicPage,
 	MCP_CLIENTS,
 	MCP_ENTRY_NAME,

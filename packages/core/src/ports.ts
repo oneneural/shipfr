@@ -274,6 +274,10 @@ export interface ContentReader {
 	listEpicFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/epics/`, by name; symbolic links are not followed. */
 	readEpicFile(root: string, name: string): Promise<SourceRead>;
+	/** The names of the `*.md` entries directly in `.shipfr/cycles/`, except names starting with `.` (ADR 0031). */
+	listCycleFiles(root: string): Promise<IssueFolderRead>;
+	/** One entry of `.shipfr/cycles/`, by name; symbolic links are not followed. */
+	readCycleFile(root: string, name: string): Promise<SourceRead>;
 	/** The names of the `*.md` entries directly in `.shipfr/releases/`, except names starting with `.` (ADR 0031). */
 	listReleaseFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/releases/`, by name; symbolic links are not followed. */
@@ -305,10 +309,10 @@ export type ReleaseKey =
 
 export interface FieldEdit {
 	/**
-	 * A field `issue edit` changes, the manual order's `rank` (ADR 0018), which only `issue rank` writes, or a key only a
-	 * release has (ADR 0031).
+	 * A field `issue edit` changes, the manual order's `rank` (ADR 0018), which only `issue rank` writes, a cycle's
+	 * `starts` and `ends`, or a key only a release has (ADR 0031).
 	 */
-	readonly key: Exclude<EditableField, "body"> | "rank" | ReleaseKey;
+	readonly key: Exclude<EditableField, "body"> | "rank" | "starts" | "ends" | ReleaseKey;
 	readonly value:
 		| string
 		| boolean
@@ -779,6 +783,26 @@ export interface ContentWriter {
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
 	): Promise<void>;
+	/** Writes a new entry of `.shipfr/cycles/` (ADR 0031) as `createIssueFile` writes an issue; makes the folder first. */
+	createCycleFile(
+		root: string,
+		name: string,
+		file: NewIssueFile | PreparedFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite>;
+	/** Edits an entry of `.shipfr/cycles/` as `editIssueFields` edits an issue. */
+	editCycleFields(
+		root: string,
+		name: string,
+		edit: FieldsEdit,
+		journal?: WriteJournal,
+	): Promise<IssueWrite>;
+	/** `settleWrite` for a write to `.shipfr/cycles/`. */
+	settleCycleWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
 	/** Writes a new entry of `.shipfr/releases/` (ADR 0031) as `createIssueFile` writes an issue; makes the folder first. */
 	createReleaseFile(
 		root: string,
@@ -1220,6 +1244,11 @@ export type KeyedOperation =
 	 */
 	| "issue.rank"
 	| "issue.next"
+	/**
+	 * Moving a cycle's unfinished issues (ADR 0031): its key only, whose receipt is the whole result. Each issue's move is
+	 * an `issue.edit` with a key and journal entry of its own.
+	 */
+	| "cycle.move-unfinished"
 	| "doc.mount"
 	| "doc.unmount"
 	/** A document created or updated (ADR 0017), or text appended under a heading (ADR 0027): its key, and the journal entry of its file. */
@@ -1266,6 +1295,9 @@ export type KeyedOperation =
 	/** An epic file made or edited (ADR 0031): its key, and the journal entry of the file. */
 	| "epic.create"
 	| "epic.edit"
+	/** A cycle file made or edited (ADR 0031): its key, and the journal entry of the file. */
+	| "cycle.create"
+	| "cycle.edit"
 	/** A release file made or edited, a ship and a roll back included (ADR 0031): its key, and the journal entry. */
 	| "release.create"
 	| "release.edit"

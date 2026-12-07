@@ -68,6 +68,16 @@ shipfr epic show epic-1               # one epic and its issues by state
 shipfr epic edit epic-1 --status done # done and canceled are your call
 ```
 
+Cycles are optional spans of dates to plan issues into. Each is upcoming, current or past by today's date, with progress and days left; two cycles never share a day:
+
+```bash
+shipfr cycle create --starts 2026-12-07 --ends 2026-12-20  # cycle-1; the first needs both dates
+shipfr cycle create --title "Polish"     # cycle-2 follows the latest, with the same length
+shipfr issue edit MYP-1 --cycle current  # or next, cycle-2, --no-cycle; issue list --cycle current filters
+shipfr cycle list                        # each cycle's dates, where it is in time and its progress
+shipfr cycle move-unfinished cycle-1     # its issues not done move to the next cycle, each reported
+```
+
 Releases record what shipped: shipping one freezes its done issues, the time and the commit in one write, and writes notes from those issues when it has none.
 
 ```bash
@@ -315,7 +325,7 @@ There is no sign-in: the board opens at `http://127.0.0.1:<port>/` in any browse
 - **Issues:** a project's issues grouped by workflow state, filtered and sorted, as a list or a board. Drag (or ⌥ ↑ ↓) to put issues in order; drag a card to another column to change its status where the workflow allows.
 - **An issue** opens as a full page or in a pane beside the list: its body rendered as Markdown (safely: no HTML, remote images or unsafe links; local images show, [below](#images-in-docs-and-issues)), criteria you can tick, sub-issues, milestone, links, claims and comments.
 - **Edit in place:** title, status, priority, assignee, delegate and labels. A field someone else changed since you opened it shows both values; nothing is overwritten silently ([ADR 0020](adr/0020-browser-writes.md)).
-- **Backlog, Blocked, Milestones, Epics, Docs, Overview and Projects** views, and search across issues, documents and comments (`/`). The Projects view creates a project, and archives or unarchives one from its row's actions menu.
+- **Backlog, Blocked, Milestones, Epics, Cycles (once a project has one), Docs, Overview and Projects** views, and search across issues, documents and comments (`/`). The Projects view creates a project, and archives or unarchives one from its row's actions menu.
 - **Agents:** each agent holding a claim, what it works on, when it was last heard from (`12 s ago`), whether it waits for you and its question, its phase and latest progress report; then recent handoffs and submits, each with its full record. An issue shows its agent's work the same way. Every project's agents, or one project's (G then A).
 - **Activity:** who changed what and when, newest first, each change linked to its issue or document, live as changes happen, filtered by project, person or agent and kind. Every project's, or one project's (G then V).
 - **Keyboard first:** ⌘K (Ctrl+K) opens the command palette; `?` lists every shortcut; `C` creates an issue; G then a letter goes to a view.
@@ -411,7 +421,7 @@ Setup adds one entry and keeps every other byte of the client's file; a second r
 What the agent gets ([every tool](../packages/mcp/docs/tools.md)):
 
 - **Find work:** the ready issues in order, and the next one claimed in the same step, so two agents never start the same issue.
-- **Read:** issues, the context pack (everything for one issue in one bounded read, each part with its source, the project's `AGENTS.md` included), documents, workflows, milestones, epics and search.
+- **Read:** issues, the context pack (everything for one issue in one bounded read, each part with its source, the project's `AGENTS.md` included), documents, workflows, milestones, epics, cycles and search.
 - **Write:** create and edit issues, move them along the workflow, criteria, notes, comments, dependencies, blocks, documents and decisions. An edit needs the revision the agent read, so it never overwrites a change it hasn't seen.
 - **Claims and executions:** claim, renew and release; report progress and hand off to the next session; submit for review, which records the summary and commit and releases the claim.
 

@@ -5,6 +5,8 @@ import {
 	type AgentList,
 	COMMENTS_LIMIT_MAX,
 	type CommentView,
+	type CycleList,
+	type CycleShow,
 	type Diagnostic,
 	type DocLinks,
 	type DocList,
@@ -390,6 +392,27 @@ export const epicQuery = (projectUid: string, ref: string) =>
 		queryFn: (): Promise<EpicShow> =>
 			unwrap(service.showEpic({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
 		// An epic that is gone stays gone: say so at once rather than after retries.
+		retry: false,
+	});
+
+/**
+ * A project's cycles with their phase and progress (ADR 0031). Under the project's key, so an issue change and a cycle
+ * change (`project.edited` with `fields: ["cycles"]`) both read them again.
+ */
+export const cyclesQuery = (projectUid: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "cycles"],
+		queryFn: (): Promise<CycleList> =>
+			unwrap(service.listCycles({ scope: { cwd: NO_FOLDER, project: projectUid } })),
+	});
+
+/** One cycle by ID, UID, current or next, with its issues by state. */
+export const cycleQuery = (projectUid: string, ref: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "cycle", ref],
+		queryFn: (): Promise<CycleShow> =>
+			unwrap(service.showCycle({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
+		// A cycle that is gone stays gone: say so at once rather than after retries.
 		retry: false,
 	});
 

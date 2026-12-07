@@ -121,6 +121,13 @@ export function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "show") return "epic.show";
 		if (words[1] === "edit") return "epic.edit";
 	}
+	if (words[0] === "cycle") {
+		if (words[1] === "create") return "cycle.create";
+		if (words[1] === "list") return "cycle.list";
+		if (words[1] === "show") return "cycle.show";
+		if (words[1] === "edit") return "cycle.edit";
+		if (words[1] === "move-unfinished") return "cycle.move-unfinished";
+	}
 	if (words[0] === "release") {
 		if (words[1] === "create") return "release.create";
 		if (words[1] === "list") return "release.list";

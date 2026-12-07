@@ -109,6 +109,11 @@ function fakeApi(
 		showEpic: answer("showEpic"),
 		createEpic: answer("createEpic"),
 		editEpic: answer("editEpic"),
+		listCycles: answer("listCycles"),
+		showCycle: answer("showCycle"),
+		createCycle: answer("createCycle"),
+		editCycle: answer("editCycle"),
+		moveUnfinished: answer("moveUnfinished"),
 		listReleases: answer("listReleases"),
 		showRelease: answer("showRelease"),
 		createRelease: answer("createRelease"),
@@ -200,7 +205,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the sixty-five tools with titles, annotations and object input schemas", async () => {
+	it("lists the sixty-nine tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -264,6 +269,10 @@ describe("tools/list", () => {
 			"epic_show",
 			"epic_create",
 			"epic_edit",
+			"cycle_list",
+			"cycle_show",
+			"cycle_create",
+			"cycle_edit",
 			"release_list",
 			"release_show",
 			"release_create",
@@ -338,6 +347,7 @@ describe("tools/list", () => {
 			"parent",
 			"milestone",
 			"epic",
+			"cycle",
 			"release",
 			"status",
 			"priority",
@@ -2615,7 +2625,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(65);
+		expect(data.tools.count).toBe(69);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});
