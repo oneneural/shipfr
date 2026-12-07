@@ -183,6 +183,32 @@ describe("project archive and unarchive", () => {
 		expect(t.registry.writes).toBe(0);
 	});
 
+	it("isn't refused for a settled rename's warning waiting to be told (SHIP-336)", async () => {
+		for (const unregister of [false, true]) {
+			const t = workspace();
+			t.ports.runtime.interrupted({
+				projectUid: ATLAS_UID,
+				operation: "doc.rename",
+				key: null,
+				issueUid: null,
+				issueId: null,
+				file: "docs/a.md",
+				expectedRevision: null,
+				newRevision: "",
+				temps: [],
+				planned: {
+					to: "docs/b.md",
+					warnings: [{ code: "document.rename_incomplete", severity: "warning", message: "kept" }],
+				},
+				startedAt: "2026-12-07T10:00:00Z",
+			});
+			const done = unregister
+				? await t.api.unregisterProject({ cwd: "/", ref: "ATL" })
+				: await t.api.archiveProject({ cwd: "/", ref: "ATL" });
+			expect(done.ok ? "ok" : done.error.code, unregister ? "unregister" : "archive").toBe("ok");
+		}
+	});
+
 	it("needs the project named", async () => {
 		const t = workspace();
 		expect(error(await t.api.archiveProject({ cwd: ATLAS, ref: " " }))).toMatchObject({

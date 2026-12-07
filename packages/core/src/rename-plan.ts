@@ -43,6 +43,7 @@ import {
 	type KeyedOperation,
 	PortFailure,
 	type RuntimeStore,
+	type WriteEntry,
 	type WriteJournal,
 } from "./ports.ts";
 import { rewriteLinks, spliced, type TextSplice } from "./rename-links.ts";
@@ -680,6 +681,22 @@ function whyNot(kind: string): string {
 /** The rename's own journal entry's plan: where the document goes. */
 export interface RenameEntryPlan {
 	readonly to: string;
+	/**
+	 * Set only on an entry that keeps a settled rename's warnings until a write's answer carries them (`isToTell`):
+	 * the rename is over, and nothing is left to settle.
+	 */
+	readonly warnings?: readonly Diagnostic[];
+}
+
+/**
+ * Whether a journal entry only keeps a settled rename's warnings (ADR 0027) until a successful write tells them: it
+ * settles no file, moves no claim epoch and blocks nothing.
+ */
+export function isToTell(entry: Pick<WriteEntry, "operation" | "planned">): boolean {
+	return (
+		entry.operation === "doc.rename" &&
+		Array.isArray((entry.planned as RenameEntryPlan | null)?.warnings)
+	);
 }
 
 /**
@@ -779,15 +796,23 @@ function incomplete(
 export interface RenameSettle {
 	readonly block: { readonly currentRevision: string | null; readonly blockedAt: string } | null;
 	readonly warnings: readonly Diagnostic[];
+	/**
+	 * The entry that keeps `warnings` until they are told (`isToTell`): ended by the write whose answer carries them,
+	 * left for the next write when that one fails. Null when nothing waits.
+	 */
+	readonly toTell: string | null;
 }
 
 /**
  * Settles a rename a process left open (ADR 0027), after the steps' own entries are settled. The entry's file is
  * `from` with the revision it had, and its new revision is the one written at `to`:
  * - `to` is not there: the rename never created it, and it wrote nothing else first, so it is over;
+ * - `to` has the revision written and `from` is gone: it was killed after its last step, so the move is told (its
+ *   `document.changed` with `previous_path`) and it is over;
  * - `to` has the revision written: the rename is finished from the files as they are now, planned again: each link
  *   still leading to `from` is rewritten, then `from` is removed if it still has its revision. It is told as the
- *   rename itself would tell it (`reportRename`): its events, and its warnings on the write that settled it. When
+ *   rename itself would tell it (`reportRename`): its events, and its warnings on the write that settled it, kept on
+ *   an entry of their own (`isToTell`) until a write that succeeds carries them. When
  *   `from` is kept (it changed after the kill, or can't be removed), the entry is also `blocked`, so the next rename
  *   touching either file says so until someone has looked;
  * - anything else: `to` was changed or made by someone else meanwhile, so ShipFR can't tell what to remove. Nothing is
@@ -800,10 +825,14 @@ export async function settleRename(
 	entry: InterruptedWrite,
 ): Promise<RenameSettle> {
 	const { content, runtime, clock } = ports;
-	const to = (entry.planned as RenameEntryPlan | null)?.to;
-	const end = async (warnings: readonly Diagnostic[] = []): Promise<RenameSettle> => {
+	const entryPlan = entry.planned as RenameEntryPlan | null;
+	// Warnings a settle before this one kept: told now, ended once a write's answer carries them.
+	if (isToTell(entry))
+		return { block: null, warnings: entryPlan?.warnings ?? [], toTell: entry.id };
+	const to = entryPlan?.to;
+	const end = async (): Promise<RenameSettle> => {
 		await runtime.endWrite(entry.id, { key: null, receipt: null }, clock.now());
-		return { block: null, warnings };
+		return { block: null, warnings: [], toTell: null };
 	};
 	const block = async (
 		current: string | null,
@@ -811,7 +840,11 @@ export async function settleRename(
 	): Promise<RenameSettle> => {
 		const at = clock.now();
 		await runtime.blockWrite(entry.id, current, at);
-		return { block: { currentRevision: current, blockedAt: at.toISOString() }, warnings };
+		return {
+			block: { currentRevision: current, blockedAt: at.toISOString() },
+			warnings,
+			toTell: null,
+		};
 	};
 	if (typeof to !== "string") return end();
 	const there = await content.documentRevision(project.path, to);
@@ -820,7 +853,25 @@ export async function settleRename(
 		return block(there.kind === "read" ? there.revision : null);
 	}
 	const left = await content.documentRevision(project.path, entry.file);
-	if (left.kind === "missing") return end();
+	if (left.kind === "missing") {
+		// Killed after the last step, `from`'s removal, before the entry ended: the move is told now, so the watcher
+		// takes the removal as ShipFR's own. The referrers it rewrote aren't in the entry, so they aren't told again.
+		const shown = await findDocument(content, project, to);
+		publish(ports.events, {
+			kind: "document.changed",
+			origin: "shipfr",
+			project: { uid: project.uid, key: project.key, path: project.path },
+			issue: null,
+			document: {
+				path: to,
+				mount: shown.kind === "found" ? shown.mount.key : (to.split("/")[0] ?? to),
+				previous_path: entry.file,
+			},
+			revision: there.revision,
+			fields: null,
+		});
+		return end();
+	}
 	const planned = await planRename(content, project, { from: entry.file, to }, true);
 	if (!planned.ok) return block(left.kind === "read" ? left.revision : null);
 	const fromRevision =
@@ -840,7 +891,27 @@ export async function settleRename(
 		revision: there.revision,
 		actor: null,
 	});
-	if (done.removed) return end(warnings);
-	const kept = await content.documentRevision(project.path, entry.file);
-	return block(kept.kind === "read" ? kept.revision : null, warnings);
+	if (!done.removed) {
+		// A kept `from` stays blocked, so it is seen even when no answer carries these warnings.
+		const kept = await content.documentRevision(project.path, entry.file);
+		return block(kept.kind === "read" ? kept.revision : null, warnings);
+	}
+	if (warnings.length === 0) return end();
+	// Kept until a write's answer carries them: the new entry is made before this one ends, so a kill between the two
+	// loses nothing.
+	const toTell = await runtime.beginWrite({
+		projectUid: entry.projectUid,
+		operation: "doc.rename",
+		key: null,
+		issueUid: null,
+		issueId: null,
+		file: entry.file,
+		expectedRevision: entry.expectedRevision,
+		newRevision: entry.newRevision,
+		temps: [],
+		planned: { to, warnings } satisfies RenameEntryPlan,
+		startedAt: clock.now().toISOString(),
+	});
+	await runtime.endWrite(entry.id, { key: null, receipt: null }, clock.now());
+	return { block: null, warnings, toTell };
 }

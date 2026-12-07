@@ -10,6 +10,7 @@ import { publish } from "./events.ts";
 import { failure, success } from "./outcome.ts";
 import type { Ports, RegistryDecision, RegistryEntry } from "./ports.ts";
 import { summarize } from "./project-view.ts";
+import { isToTell } from "./rename-plan.ts";
 import { wholeSeconds } from "./time.ts";
 
 /** Whether `project archive` sets `archived_at` or `project unarchive` removes it. */
@@ -131,7 +132,10 @@ async function busyProject(
 			details: { uid: project.uid, claims },
 		};
 	}
-	const writes = await ports.runtime.peekInterruptedWrites(project.uid);
+	// A settled rename's warnings waiting to be told (`isToTell`) are no write left unfinished.
+	const writes = (await ports.runtime.peekInterruptedWrites(project.uid)).filter(
+		(write) => !isToTell(write),
+	);
 	if (writes.length > 0) {
 		return {
 			code: "conflict.write_interrupted",

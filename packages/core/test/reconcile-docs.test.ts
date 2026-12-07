@@ -118,6 +118,46 @@ describe("the reconciler's documents", () => {
 		expect(await reconciler.reconcile(ENTRY, "all")).toMatchObject({ published: 1 });
 	});
 
+	it("takes a rename killed after its last step as ShipFR's own once the next write settles it (SHIP-336)", async () => {
+		const { reconciler, api, documents, content, ports } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		// The rename removes the old path, then dies before its own journal entry ends: nothing is published.
+		const endWrite = ports.runtime.endWrite.bind(ports.runtime);
+		let armed = true;
+		ports.runtime.endWrite = (async (...args: Parameters<typeof endWrite>) => {
+			if (armed && ports.runtime.writes.get(args[0])?.operation === "doc.rename") {
+				armed = false;
+				throw new Error("killed");
+			}
+			return endWrite(...args);
+		}) as typeof ports.runtime.endWrite;
+		const renamed = await api
+			.renameDoc({ scope: { cwd: ROOT }, from: "docs/api/http.md", to: "docs/http.md" })
+			.catch(() => null);
+		expect(renamed?.ok ?? false).toBe(false);
+		expect(content.documents.has(abs("docs/api/http.md"))).toBe(false);
+		expect(documents()).toStrictEqual([]);
+		// The next write settles it and tells the move, so the walk reports neither path.
+		const next = await api.createDoc({
+			scope: { cwd: ROOT },
+			path: "docs/new.md",
+			body: "# New\n",
+		});
+		if (!next.ok) throw new Error(JSON.stringify(next.error));
+		expect([...ports.runtime.writes.values()]).toStrictEqual([]);
+		expect(await reconciler.reconcile(ENTRY, "all")).toMatchObject({ published: 0 });
+		expect(
+			documents().map((c) => [
+				c.origin,
+				c.kind === "document.changed" && c.document.path,
+				c.kind === "document.changed" && c.document.previous_path,
+			]),
+		).toStrictEqual([
+			["shipfr", "docs/http.md", "docs/api/http.md"],
+			["shipfr", "docs/new.md", null],
+		]);
+	});
+
 	it("publishes nothing for the baseline, and gives the mounts to watch with the walk's own filter", async () => {
 		const { reconciler, changes } = setup();
 		const result = await reconciler.reconcile(ENTRY, "all");

@@ -233,13 +233,19 @@ describe("renameDoc", () => {
 		const own = `${SETUP}[repo](../..) [up](../../../x.md) [src](../../src/)\n`;
 		const { api, plan, text } = atlas({ [FROM]: own });
 		const planned = await plan();
+		// One folder up: `../..` now climbs above the root, and `../../../x.md` climbs one folder higher than it did, so
+		// it names another file above the root (SHIP-336).
 		expect(planned.plan.will_break).toStrictEqual([
 			{
 				path: FROM,
 				line: 4,
-				why: "it leads to the project root, and ShipFR re-bases only links to files and folders under it",
+				why: "it leads to the project root, and from the new folder it would lead elsewhere",
 			},
-			{ path: FROM, line: 4, why: "it climbs above the project root" },
+			{
+				path: FROM,
+				line: 4,
+				why: "it climbs above the project root, and from the new folder it would lead somewhere else above it",
+			},
 		]);
 		value(
 			await api.renameDoc({
@@ -253,6 +259,41 @@ describe("renameDoc", () => {
 		expect(text(TO)).toBe(
 			`${SETUP.replace("(intro.md)", "(guide/intro.md)").replace("(../spec.md)", "(spec.md)")}[repo](../..) [up](../../../x.md) [src](../src/)\n`,
 		);
+	});
+
+	it("doesn't list a root link a move to a folder as deep keeps working, so no allow_broken is needed (SHIP-336)", async () => {
+		const from = "docs/a/x.md";
+		const to = "docs/b/x.md";
+		const own = "# X\n\n[r](../..) and [up](../../../y.md)\n";
+		const { api, text, has } = atlas({ [from]: own });
+		const planned = value(await api.renameDoc({ scope, from, to, dry_run: true }));
+		expect(planned.plan.will_break).toStrictEqual([]);
+		value(await api.renameDoc({ scope, from, to, plan: planned.plan.digest }));
+		expect(has(from)).toBe(false);
+		expect(text(to)).toBe(own);
+	});
+
+	it("lists a link above the root in will_break when a move to a shallower or deeper folder changes where it leads (SHIP-336)", async () => {
+		const own = "# X\n\n[up](../../../y.md)\n";
+		const above = {
+			path: "",
+			line: 3,
+			why: "it climbs above the project root, and from the new folder it would lead somewhere else above it",
+		};
+		for (const [from, to] of [
+			["docs/a/x.md", "docs/x.md"],
+			["docs/x.md", "docs/a/x.md"],
+		] as const) {
+			const { api, text } = atlas({ [from]: own });
+			const planned = value(await api.renameDoc({ scope, from, to, dry_run: true }));
+			expect(planned.plan.will_break, `${from} to ${to}`).toStrictEqual([{ ...above, path: from }]);
+			const refused = await api.renameDoc({ scope, from, to, plan: planned.plan.digest });
+			expect(refused).toMatchObject({ ok: false, error: { details: { reason: "will_break" } } });
+			value(
+				await api.renameDoc({ scope, from, to, plan: planned.plan.digest, allow_broken: true }),
+			);
+			expect(text(to)).toBe(own);
+		}
 	});
 
 	it("refuses a path a file has, one outside every mount, or the same path", async () => {
@@ -423,6 +464,151 @@ describe("renameDoc", () => {
 		// Told once: the write after it has nothing to add.
 		const after = await api.createDoc({ scope, path: "docs/after.md", body: "# After\n" });
 		expect(after.ok && after.warnings).toStrictEqual([]);
+	});
+
+	describe("a settle's warning waits for a write that can tell it (SHIP-336)", () => {
+		const SKIPPED =
+			"docs/spec.md still links docs/guide/setup.md: ShipFR can't edit it in place (a link, hard links, read-only, or a frontmatter it can't splice). Those links lead nowhere now; `shipfr doc links --problems` lists them.";
+
+		/** A rename killed before its first referrer, whose next settle finds docs/spec.md refused by the store. */
+		async function killed() {
+			const atlasOf = atlas();
+			const { api, plan, content } = atlasOf;
+			const planned = await plan();
+			content.beforeDocumentWrite = () => {
+				throw new Error("killed");
+			};
+			expect(
+				(await api.renameDoc({ scope, from: FROM, to: TO, plan: planned.plan.digest })).ok,
+			).toBe(false);
+			content.beforeDocumentWrite = (_root, path) => {
+				if (path === "docs/spec.md") {
+					throw new PortFailure({
+						code: "invalid_input",
+						message: "docs/spec.md is a symbolic link",
+					});
+				}
+			};
+			return atlasOf;
+		}
+
+		const waiting = (ports: ReturnType<typeof atlas>["ports"]) =>
+			[...ports.runtime.writes.values()].filter((entry) => entry.operation === "doc.rename");
+
+		it("keeps it when the settling write fails, tells it on the next write that succeeds, and only once", async () => {
+			const { api, content, has, ports } = await killed();
+			// The settle runs, then the write itself is refused: the path is taken.
+			const refused = await api.createDoc({ scope, path: "docs/spec.md", body: "# Spec\n" });
+			expect(refused.ok).toBe(false);
+			expect(has(FROM)).toBe(false);
+			expect(waiting(ports)).toMatchObject([{ state: "open", planned: { to: TO } }]);
+			content.beforeDocumentWrite = undefined;
+			const next = await api.createDoc({ scope, path: "docs/new.md", body: "# New\n" });
+			if (!next.ok) throw new Error(JSON.stringify(next.error));
+			expect(next.warnings.map((warning) => warning.message)).toStrictEqual([SKIPPED]);
+			expect(waiting(ports)).toStrictEqual([]);
+			const after = await api.createDoc({ scope, path: "docs/after.md", body: "# After\n" });
+			expect(after.ok && after.warnings).toStrictEqual([]);
+		});
+
+		it("never moves the claim epoch: a claim made before it is still held once it is told", async () => {
+			const { api, ports } = atlas();
+			const holder = { token: "a".repeat(43), actor: "ada", via: "cli" };
+			value(await api.claimIssue({ scope, ref: "ATL-1", holder }));
+			const warning = {
+				code: "document.rename_incomplete",
+				severity: "warning",
+				message: SKIPPED,
+			} as const;
+			ports.runtime.interrupted({
+				projectUid: ATLAS_UID,
+				operation: "doc.rename",
+				key: null,
+				issueUid: null,
+				issueId: null,
+				file: FROM,
+				expectedRevision: null,
+				newRevision: "",
+				temps: [],
+				planned: { to: TO, warnings: [warning] },
+				startedAt: "2026-12-07T10:00:00.000Z",
+			});
+			const next = await api.createDoc({ scope, path: "docs/new.md", body: "# New\n" });
+			expect(next.ok && next.warnings).toStrictEqual([warning]);
+			expect(waiting(ports)).toStrictEqual([]);
+			expect(value(await api.showIssue({ scope, ref: "ATL-1" })).claim).toMatchObject({
+				actor: "ada",
+			});
+		});
+
+		it("keeps it when the settling write throws", async () => {
+			const { api, content, ports } = await killed();
+			const hook = content.beforeDocumentWrite;
+			content.beforeDocumentWrite = (root, path) => {
+				hook?.(root, path);
+				if (path === "docs/guide/intro.md") throw new Error("the disk is gone");
+			};
+			const intro = value(await api.showDoc({ scope, path: "docs/guide/intro.md" }));
+			const thrown = await api
+				.updateDoc({
+					scope,
+					path: "docs/guide/intro.md",
+					expected_revision: intro.document.revision,
+					body: "# Intro, edited\n",
+				})
+				.catch((error: unknown) => ({ ok: false as const, error }));
+			expect(thrown.ok).toBe(false);
+			expect(waiting(ports)).toHaveLength(1);
+			content.beforeDocumentWrite = undefined;
+			const next = await api.createDoc({ scope, path: "docs/new.md", body: "# New\n" });
+			expect(next.ok && next.warnings.map((warning) => warning.message)).toStrictEqual([SKIPPED]);
+			expect(waiting(ports)).toStrictEqual([]);
+		});
+
+		it("gives a waiting warning to the service's start, which logs it", async () => {
+			const { api, ports } = await killed();
+			expect((await api.createDoc({ scope, path: "docs/spec.md", body: "# Spec\n" })).ok).toBe(
+				false,
+			);
+			expect(await settleOnStart(ports)).toMatchObject([
+				{ kind: "settled", settled: 0, blocked: 0, warnings: [SKIPPED] },
+			]);
+			expect(waiting(ports)).toStrictEqual([]);
+		});
+
+		it("logs every waiting warning at the service's start, even when one entry can't be ended", async () => {
+			const { ports } = atlas();
+			const told = (n: number) => ({
+				code: "document.rename_incomplete",
+				severity: "warning",
+				message: `kept ${n}`,
+			});
+			const ids = [1, 2].map((n) =>
+				ports.runtime.interrupted({
+					projectUid: ATLAS_UID,
+					operation: "doc.rename",
+					key: null,
+					issueUid: null,
+					issueId: null,
+					file: `docs/${n}.md`,
+					expectedRevision: null,
+					newRevision: "",
+					temps: [],
+					planned: { to: `docs/${n}-b.md`, warnings: [told(n)] },
+					startedAt: "2026-12-07T10:00:00.000Z",
+				}),
+			);
+			const endWrite = ports.runtime.endWrite.bind(ports.runtime);
+			ports.runtime.endWrite = (async (...args: Parameters<typeof endWrite>) => {
+				if (args[0] === ids[0])
+					throw new PortFailure({ code: "store.locked", message: "the store is busy" });
+				return endWrite(...args);
+			}) as typeof ports.runtime.endWrite;
+			expect(await settleOnStart(ports)).toMatchObject([
+				{ kind: "settled", warnings: ["kept 1", "kept 2"] },
+			]);
+			expect(waiting(ports).map((entry) => entry.file)).toStrictEqual(["docs/1.md"]);
+		});
 	});
 
 	it("blocks a settle that keeps the old path, saying what names both, so the next rename of it looks again", async () => {

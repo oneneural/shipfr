@@ -1,6 +1,6 @@
 import type { ClaimHolder, Outcome, ShipfrError } from "@shipfr/contracts";
 import { describe, expect, it, vi } from "vitest";
-import { createShipfr } from "../src/index.ts";
+import { createShipfr, settleOnStart } from "../src/index.ts";
 import {
 	ATLAS_UID,
 	descriptorText,
@@ -512,6 +512,45 @@ describe("workflow use", () => {
 		);
 		expect(refused.details).toMatchObject({ file: ".shipfr/project.md", line });
 		expect(t.descriptor()).toBe(before);
+	});
+
+	it("keeps a settled rename's waiting warning when the switch fails after moving an issue (SHIP-336)", async () => {
+		const t = atlas({
+			workflow: "\n  name: delivery\n  states:\n    - todo",
+			issues: { "ATL-1-one.md": issueText(1) },
+		});
+		const warning = {
+			code: "document.rename_incomplete",
+			severity: "warning",
+			message: "docs/spec.md still links docs/a.md.",
+		} as const;
+		t.ports.runtime.interrupted({
+			projectUid: ATLAS_UID,
+			operation: "doc.rename",
+			key: null,
+			issueUid: null,
+			issueId: null,
+			file: "docs/a.md",
+			expectedRevision: null,
+			newRevision: "",
+			temps: [],
+			planned: { to: "docs/b.md", warnings: [warning] },
+			startedAt: "2026-12-07T10:00:00.000Z",
+		});
+		const waiting = () =>
+			[...t.ports.runtime.writes.values()].filter((entry) => entry.operation === "doc.rename");
+		// The issue's move is a write inside the switch: the switch, which fails, is the one that would tell it.
+		const refused = error(
+			await t.api.useWorkflow({ scope, workflow: "software", map: { todo: "ready" } }),
+		);
+		expect(refused.code).toBe("edit.refused");
+		expect(t.issue("ATL-1-one.md")).toContain("status: ready");
+		expect(waiting()).toHaveLength(1);
+		// Issue writes are refused while the workflow is a mapping: the service's start tells it instead.
+		expect(await settleOnStart(t.ports)).toMatchObject([
+			{ kind: "settled", warnings: [warning.message] },
+		]);
+		expect(waiting()).toStrictEqual([]);
 	});
 
 	it("refuses while issues have statuses the new workflow lacks, listing them, and writes nothing", async () => {
