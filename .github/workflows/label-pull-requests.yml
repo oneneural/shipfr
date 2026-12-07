@@ -1,0 +1,26 @@
+name: Label pull requests
+
+# Adds type labels from the branch prefix and area labels from the changed
+# paths, following .github/labeler.yml.
+# Uses pull_request, not pull_request_target, so no fork code runs with a write
+# token.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    name: Label
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write # to add labels to the pull request
+    steps:
+      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0

@@ -1,0 +1,59 @@
+name: Sync labels
+
+# Creates or updates the repo's labels from .github/labels.yml.
+# Run it by hand with "prune" checked to also delete labels missing from the
+# file, such as GitHub's defaults.
+on:
+  push:
+    branches: [main]
+    paths: [.github/labels.yml]
+  workflow_dispatch:
+    inputs:
+      prune:
+        description: "Delete labels that are not in .github/labels.yml"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # to create, update and delete the repo's labels
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PRUNE: ${{ inputs.prune || false }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Create or update labels
+        run: |
+          set -euo pipefail
+          yq -o=json '.' .github/labels.yml | jq -c '.[]' | while read -r label; do
+            name=$(jq -r '.name' <<<"$label")
+            color=$(jq -r '.color' <<<"$label")
+            description=$(jq -r '.description // ""' <<<"$label")
+            gh label create "$name" --color "$color" --description "$description" --force
+          done
+
+      - name: Delete labels not in the file
+        if: env.PRUNE == 'true'
+        run: |
+          set -euo pipefail
+          keep=$(yq -r '.[].name' .github/labels.yml)
+          gh label list --limit 500 --json name --jq '.[].name' | while read -r name; do
+            if ! grep -qxF "$name" <<<"$keep"; then
+              gh label delete "$name" --yes
+            fi
+          done
