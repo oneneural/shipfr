@@ -1,6 +1,8 @@
 // Release notes and the changelog (ADR 0031, call 7): the notes a ship writes into an empty release body, from the
 // issues it shipped, and the changelog derived from the released and rolled-back releases. Pure: no reads, no writes.
 
+import { CHANGELOG_MARKER } from "@shipfr/contracts";
+
 /** One shipped issue as the notes name it. */
 export interface NoteIssue {
 	readonly id: string | null;
@@ -83,9 +85,6 @@ function oneLine(text: string): string {
 	return text.replace(/\s+/g, " ").trim();
 }
 
-/** The first line of every changelog ShipFR writes; `--output` replaces only a file that starts with it. */
-export const CHANGELOG_MARKER = "<!-- shipfr release changelog -->";
-
 /** One release as the changelog reads it. */
 export interface ChangelogRelease {
 	readonly id: string | null;
@@ -143,12 +142,6 @@ export function changelogMarkdown(releases: readonly ChangelogRelease[]): string
 		if (notes !== "") parts.push(notes);
 	}
 	return `${parts.join("\n\n")}\n`;
-}
-
-/** Whether a file's text is a changelog ShipFR wrote: its first line is the marker. */
-export function isGeneratedChangelog(text: string): boolean {
-	const first = text.replace(/^﻿/, "").split(/\r?\n/, 1)[0] ?? "";
-	return first.trimEnd() === CHANGELOG_MARKER;
 }
 
 function instantOf(at: string | null): number | null {

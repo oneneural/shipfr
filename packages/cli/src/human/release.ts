@@ -1,9 +1,11 @@
 import type {
 	ReleaseChange,
+	ReleaseChangelog,
 	ReleaseCreate,
 	ReleaseEdit,
 	ReleaseLink,
 	ReleaseList,
+	ReleaseNotes,
 	ReleaseShow,
 	ReleaseSource,
 	ReleaseSummary,
@@ -27,7 +29,8 @@ import {
 	statusLabel,
 } from "./format.ts";
 
-// Human output of releases (ADR 0031): create, list, show, edit, ship and roll back, and an issue's release.
+// Human output of releases (ADR 0031): create, list, show, edit, ship and roll back, notes and the changelog, and an
+// issue's release.
 
 function name(release: Pick<ReleaseSummary, "id" | "uid" | "file">): string {
 	return shown(release.id, release.uid ?? fileName(release.file));
@@ -281,4 +284,46 @@ export function shippedText(shippedIn: readonly ShippedIn[], reopened: boolean):
 		)
 		.join(", ");
 	return reopened ? `${versions}, reopened` : versions;
+}
+
+/** `release notes`: the notes as written, Markdown to read or pipe; a line on what is missing when there are none. */
+export function releaseNotesText(
+	{ release, notes }: ReleaseNotes,
+	{ style }: HumanContext,
+): string {
+	const text = notes.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
+	if (text !== "") return `${text}\n`;
+	return `${style.dim(
+		release.status === "planned"
+			? `${name(release)} has no notes yet: its ship writes them from the issues done.`
+			: `${name(release)} has no notes.`,
+	)}\n`;
+}
+
+/** `release notes --regenerate`: what regenerating would change, line by line as `diff -u` shows them. */
+export function releaseNotesDiff({ release, diff }: ReleaseNotes, ctx: HumanContext): string {
+	const { style } = ctx;
+	const changed = diff.some((line) => line.op !== " ");
+	const lines = changed
+		? diff.map((line) =>
+				line.op === "+"
+					? style.ok(`+ ${line.text}`)
+					: line.op === "-"
+						? style.error(`- ${line.text}`)
+						: `  ${line.text}`,
+			)
+		: [style.dim("The notes already match what it shipped.")];
+	return `${[
+		style.bold(`${name(release)}  ${heading(release)}`),
+		style.dim(`Notes regenerated from the ${count(release.shipped.length, "issue")} it shipped:`),
+		...lines,
+	].join("\n")}\n`;
+}
+
+/** `release changelog --output`: the file written and how many releases it lists. */
+export function changelogWritten(
+	changelog: ReleaseChangelog & { readonly output: string },
+	{ style }: HumanContext,
+): string {
+	return `Wrote ${changelog.output}: the changelog of ${count(changelog.releases.length, "release")}.\n${style.dim("Run it again to bring the file up to date; ShipFR replaces only a file that starts with its marker line.")}\n`;
 }

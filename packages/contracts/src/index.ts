@@ -624,9 +624,11 @@ export type {
 	WorkspaceInfo,
 } from "./records.ts";
 export {
+	CHANGELOG_MARKER,
 	type ChangelogEntry,
 	type CreateReleaseInput,
 	type EditReleaseInput,
+	isGeneratedChangelog,
 	type ListReleasesInput,
 	RELEASE_FIELDS,
 	RELEASE_STATUSES,

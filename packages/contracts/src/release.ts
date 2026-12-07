@@ -304,6 +304,15 @@ export interface ReleaseNotes {
 	readonly diff: readonly PlanDiffLine[];
 }
 
+/** The first line of every changelog ShipFR writes (ADR 0031); `--output` replaces only a file that starts with it. */
+export const CHANGELOG_MARKER = "<!-- shipfr release changelog -->";
+
+/** Whether a file's text is a changelog ShipFR wrote: its first line, past a byte order mark, is the marker. */
+export function isGeneratedChangelog(text: string): boolean {
+	const first = text.replace(/^\uFEFF/, "").split(/\r?\n/, 1)[0] ?? "";
+	return first.trimEnd() === CHANGELOG_MARKER;
+}
+
 export interface ReleaseChangelogInput {
 	readonly scope: Scope;
 }

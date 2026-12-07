@@ -7,6 +7,7 @@ import {
 	type CommentView,
 	type CriterionEvidence,
 	type DocList,
+	type EditReleaseInput,
 	ERROR_CATEGORY,
 	type ErrorCode,
 	type EvidenceAdd,
@@ -30,6 +31,8 @@ import {
 	type Outcome,
 	type ProjectDetail,
 	type ReadyList,
+	type ReleaseEdit,
+	type ReleaseNotes,
 	type RequestView,
 	type ReviewAdd,
 	type ReviewList,
@@ -118,6 +121,8 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		showRelease: answer,
 		createRelease: answer,
 		editRelease: answer,
+		releaseNotes: answer,
+		releaseChangelog: answer,
 		claimIssue: answer,
 		renewClaim: answer,
 		releaseClaim: answer,
@@ -234,7 +239,11 @@ async function run(
 		},
 		readFile: async (path: string) => {
 			const bytes = files[path];
-			if (bytes === undefined) throw new Error(`ENOENT: no such file or directory, open '${path}'`);
+			if (bytes === undefined) {
+				throw Object.assign(new Error(`ENOENT: no such file or directory, open '${path}'`), {
+					code: "ENOENT",
+				});
+			}
 			return bytes;
 		},
 		stdout: {
@@ -5945,5 +5954,138 @@ describe("issue evidence (ADR 0026, SHIP-329.3)", () => {
 			"Commit    4f1e2ab (made at 4f1e2ab; branch atl-44 was linked at 9d81b07)",
 		);
 		expect(out.stdout).not.toContain("stale");
+	});
+});
+
+describe("shipfr release notes --regenerate on a terminal (ADR 0031, call 7)", () => {
+	const projectRef = { uid: "p1", key: "ATL", name: "Atlas", path: "/home/dana/dev/atlas" };
+	const release = {
+		id: "release-1",
+		uid: "r1",
+		file: ".shipfr/releases/release-1-0-12-0.md",
+		version: "0.12.0",
+		title: null,
+		status: "released",
+		revision: "sha256:aaaaaaaaaaaaaaaa",
+		shipped: ["u41"],
+	};
+	const notes = (changed: boolean) =>
+		({
+			project: projectRef,
+			release,
+			notes: changed ? "\n- Ours (ATL-41)\n" : "\n- Plan the trip page (ATL-41)\n",
+			generated: "\n- Plan the trip page (ATL-41)\n",
+			diff: changed
+				? [
+						{ op: " ", text: "" },
+						{ op: "-", text: "- Ours (ATL-41)" },
+						{ op: "+", text: "- Plan the trip page (ATL-41)" },
+						{ op: " ", text: "" },
+					]
+				: [{ op: " ", text: "" }],
+		}) as unknown as ReleaseNotes;
+	function recording(changed: boolean) {
+		const edits: EditReleaseInput[] = [];
+		const api = fakeApi({ ok: true, value: notes(changed), warnings: [] });
+		api.editRelease = async (input) => {
+			edits.push(input);
+			const value = {
+				project: projectRef,
+				release: { ...release, revision: "sha256:bbbbbbbbbbbbbbbb" },
+				change: changed ? "replaced" : "unchanged",
+				changes: [],
+				previous_revision: release.revision,
+				revision: changed ? "sha256:bbbbbbbbbbbbbbbb" : release.revision,
+			} as unknown as ReleaseEdit;
+			return { ok: true, value, warnings: [] };
+		};
+		return { api, edits };
+	}
+	const terminal = (answer: string | null) => ({
+		tty: true,
+		stdinTTY: true,
+		readLine: async () => answer,
+	});
+
+	it("shows the diff and asks; y replaces the notes at the revision shown", async () => {
+		const { api, edits } = recording(true);
+		const yes = await run(["release", "notes", "0.12.0", "--regenerate"], api, terminal("y"));
+		expect(yes.code).toBe(0);
+		expect(yes.stdout).toContain("- - Ours (ATL-41)");
+		expect(yes.stdout).toContain("+ - Plan the trip page (ATL-41)");
+		expect(yes.stdout).toContain("Replace the notes of 0.12.0 with the ones above? [y/N]");
+		expect(edits).toStrictEqual([
+			expect.objectContaining({
+				ref: "0.12.0",
+				regenerate_notes: true,
+				expected_revision: release.revision,
+			}),
+		]);
+	});
+
+	it("writes nothing when the answer is not yes, or with --json without --yes", async () => {
+		const { api, edits } = recording(true);
+		for (const answer of ["", "n", null]) {
+			const no = await run(["release", "notes", "0.12.0", "--regenerate"], api, terminal(answer));
+			expect(no.code).toBe(2);
+			expect(no.stderr).toContain("Not confirmed");
+		}
+		const json = await run(
+			["release", "notes", "0.12.0", "--regenerate", "--json"],
+			api,
+			terminal("y"),
+		);
+		expect(json.code).toBe(2);
+		expect(edits).toStrictEqual([]);
+	});
+
+	it("asks nothing when the notes already match", async () => {
+		const { api, edits } = recording(false);
+		const same = await run(["release", "notes", "0.12.0", "--regenerate"], api, terminal(null));
+		expect(same.code).toBe(0);
+		expect(same.stdout).not.toContain("[y/N]");
+		expect(same.stdout).toContain("already has these values");
+		expect(edits).toHaveLength(1);
+	});
+});
+
+describe("shipfr release changelog --output (ADR 0031, call 7)", () => {
+	const changelog = {
+		project: { uid: "p1", key: "ATL", name: "Atlas", path: "/home/dana/dev/atlas" },
+		markdown: "<!-- shipfr release changelog -->\n\n# Changelog\n",
+		releases: [],
+	};
+	const api = () => fakeApi({ ok: true, value: changelog, warnings: [] });
+	const encode = (text: string) => new TextEncoder().encode(text);
+
+	it("writes a new file or one ShipFR wrote, and refuses any other", async () => {
+		const written = new Map<string, Uint8Array>();
+		const fresh = await run(["release", "changelog", "--output", "CHANGELOG.md"], api(), {
+			written,
+		});
+		expect(fresh.code).toBe(0);
+		expect(new TextDecoder().decode(written.get("CHANGELOG.md"))).toBe(changelog.markdown);
+		const ours = await run(["release", "changelog", "--output", "CHANGELOG.md"], api(), {
+			written,
+			files: { "CHANGELOG.md": encode("\uFEFF<!-- shipfr release changelog -->\r\n# Old\r\n") },
+		});
+		expect(ours.code).toBe(0);
+
+		const theirs = new Map<string, Uint8Array>();
+		const refused = await run(["release", "changelog", "--output", "CHANGELOG.md"], api(), {
+			written: theirs,
+			files: { "CHANGELOG.md": encode("# Changelog\n<!-- shipfr release changelog -->\n") },
+		});
+		expect(refused.code).toBe(4);
+		expect(refused.stderr).toContain("not a changelog ShipFR wrote");
+		expect(theirs.size).toBe(0);
+		const unwritable = await run(["release", "changelog", "--output", "nope/CHANGELOG.md"], api());
+		expect(unwritable.code).not.toBe(0);
+		expect(unwritable.stderr).toContain("can't be written");
+	});
+
+	it("prints the Markdown alone without --output", async () => {
+		const printed = await run(["release", "changelog"], api());
+		expect(printed.stdout).toBe(changelog.markdown);
 	});
 });

@@ -6,15 +6,17 @@ import type {
 	IssueEdit,
 	IssueList,
 	IssueShow,
+	ReleaseChangelog,
 	ReleaseCreate,
 	ReleaseEdit,
 	ReleaseList,
+	ReleaseNotes,
 	ReleaseShow,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { failed, machine, success } from "./harness.ts";
 
-// ADR 0031 (calls 5 and 6): releases from the command line. A ship freezes what shipped, when and from which commit
+// ADR 0031 (calls 5 to 7): releases from the command line. A ship freezes what shipped, when and from which commit
 // in one write of the release file; open issues refuse it; a reopened issue stays shipped; a roll back touches no issue.
 
 const ISSUES = ".shipfr/issues";
@@ -265,10 +267,119 @@ describe("shipfr release rollback (AC-6)", () => {
 			"rollback_reason",
 		]);
 		expect(release()).toMatch(
-			/\nstatus: rolled_back\n[\s\S]*\nrolled_back_at: "[^"]+"\nrollback_reason: "Sign-in broke on Safari"\n---\n$/,
+			/\nstatus: rolled_back\n[\s\S]*\nrolled_back_at: "[^"]+"\nrollback_reason: "Sign-in broke on Safari"\n---\n\n### Changed\n\n- Plan the trip page \(ATL-41\)\n$/,
 		);
 		expect(issues()).toStrictEqual(before);
 		const shown = await json<IssueShow>("issue", "show", "ATL-41");
 		expect(shown.shipped_in?.map((r) => r.status)).toStrictEqual(["rolled_back"]);
+	});
+});
+
+describe("shipfr release notes (ADR 0031, call 7)", () => {
+	const GENERATED = "### Changed\n\n- Plan the trip page (ATL-41)\n";
+	const PEOPLE = "### Changed\n\n- The trip page, planned at last (ATL-41)\n";
+
+	/** 0.12.0 shipped with ATL-41, then its notes edited by a person. */
+	async function edited() {
+		const t = await planned();
+		await t.json<ReleaseEdit>("release", "ship", "0.12.0", "--leave-out");
+		expect(t.release().endsWith(`\n---\n\n${GENERATED}`)).toBe(true);
+		expect(await t.text("release", "notes", "0.12.0")).toBe(GENERATED);
+		writeFileSync(join(t.project, "notes.md"), `\n${PEOPLE}`);
+		const edit = await t.json<ReleaseEdit>("release", "edit", "0.12.0", "--body-file", "notes.md");
+		expect(edit.changes.map((c) => c.field)).toStrictEqual(["body"]);
+		return t;
+	}
+
+	it("writes the notes at ship, prints them, and keeps people's edit through a roll back", async () => {
+		const { json, text, release } = await edited();
+		expect(await text("release", "notes", "0.12.0")).toBe(PEOPLE);
+		const notes = await json<ReleaseNotes>("release", "notes", "0.12.0");
+		expect(notes).toMatchObject({ notes: `\n${PEOPLE}`, generated: `\n${GENERATED}` });
+		await json<ReleaseEdit>("release", "rollback", "0.12.0", "--reason", "Broke sign-in");
+		expect(release().endsWith(`\n---\n\n${PEOPLE}`)).toBe(true);
+		expect(await text("release", "notes", "0.13.0")).toContain("has no notes yet");
+	});
+
+	it("regenerates them only when asked: --dry-run shows the diff, off a terminal --yes is needed", async () => {
+		const { m, project, env, json, text, release } = await edited();
+		const before = release();
+		const refused = await m.runWith(env, ["release", "notes", "0.12.0", "--regenerate"], project);
+		expect(refused.code).toBe(2);
+		expect(refused.stderr).toContain("--yes");
+		expect(release()).toBe(before);
+		const diff = await text("release", "notes", "0.12.0", "--regenerate", "--dry-run");
+		expect(diff).toContain("- - The trip page, planned at last (ATL-41)");
+		expect(diff).toContain("+ - Plan the trip page (ATL-41)");
+		expect(release()).toBe(before);
+		const usage = await m.runWith(env, ["release", "notes", "0.12.0", "--yes"], project);
+		expect(usage.code).toBe(2);
+
+		const done = await json<ReleaseEdit>("release", "notes", "0.12.0", "--regenerate", "--yes");
+		expect(done.changes).toStrictEqual([
+			{ field: "body", previous: `\n${PEOPLE}`, value: `\n${GENERATED}` },
+		]);
+		expect(release().endsWith(`\n---\n\n${GENERATED}`)).toBe(true);
+		const again = await json<ReleaseEdit>("release", "notes", "0.12.0", "--regenerate", "--yes");
+		expect(again.change).toBe("unchanged");
+
+		const planned13 = await m.runWith(
+			env,
+			["release", "notes", "0.13.0", "--regenerate", "--yes", "--json"],
+			project,
+		);
+		expect(planned13.code).toBe(4);
+		expect(failed(planned13).error).toMatchObject({
+			code: "release.wrong_status",
+			details: { status: "planned" },
+		});
+	});
+});
+
+describe("shipfr release changelog (ADR 0031, call 7)", () => {
+	const MARKER = "<!-- shipfr release changelog -->";
+
+	it("prints the released and rolled-back releases newest first, and writes only a file it wrote", async () => {
+		const { m, project, env, json, text } = await planned();
+		expect(await text("release", "changelog")).toBe(`${MARKER}\n\n# Changelog\n`);
+		await json<ReleaseEdit>("release", "ship", "0.12.0", "--leave-out");
+		const printed = await text("release", "changelog");
+		expect(printed).toMatch(
+			new RegExp(
+				`^${MARKER}\\n\\n# Changelog\\n\\n## 0\\.12\\.0 \\(\\d{4}-\\d\\d-\\d\\d\\)\\n\\n### Changed\\n\\n- Plan the trip page \\(ATL-41\\)\\n$`,
+			),
+		);
+		expect(printed).not.toContain("0.13.0");
+		const data = await json<ReleaseChangelog>("release", "changelog");
+		expect(data.markdown).toBe(printed);
+		expect(data.releases.map((r) => [r.version, r.status])).toStrictEqual([["0.12.0", "released"]]);
+
+		const output = join(project, "CHANGELOG.md");
+		const wrote = await json<ReleaseChangelog & { output: string }>(
+			"release",
+			"changelog",
+			"--output",
+			"CHANGELOG.md",
+		);
+		expect(wrote.output).toBe(output);
+		expect(readFileSync(output, "utf8")).toBe(printed);
+		await json<ReleaseEdit>("release", "rollback", "0.12.0", "--reason", "Broke sign-in");
+		expect(await text("release", "changelog", "--output", "CHANGELOG.md")).toContain("Wrote ");
+		expect(readFileSync(output, "utf8")).toContain("(rolled back)");
+
+		writeFileSync(join(project, "HISTORY.md"), "# Our history\n\nWritten by hand.\n");
+		const refused = await m.runWith(
+			env,
+			["release", "changelog", "--output", "HISTORY.md", "--json"],
+			project,
+		);
+		expect(refused.code).toBe(4);
+		expect(failed(refused).error).toMatchObject({
+			code: "changelog.not_generated",
+			details: { path: "HISTORY.md" },
+		});
+		expect(readFileSync(join(project, "HISTORY.md"), "utf8")).toBe(
+			"# Our history\n\nWritten by hand.\n",
+		);
 	});
 });
