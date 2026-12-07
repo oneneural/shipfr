@@ -242,6 +242,10 @@ const editIssue = exact<EditIssueInput>()(
 		remove_documents: list.exactOptional(),
 		add_blocked_by: list.exactOptional(),
 		remove_blocked_by: list.exactOptional(),
+		add_related: list.exactOptional(),
+		remove_related: list.exactOptional(),
+		duplicate_of: text.nullable().exactOptional(),
+		keep_status: z.boolean().exactOptional(),
 		estimate: estimate.nullable().exactOptional(),
 		body: text.exactOptional(),
 		criteria: z

@@ -15,6 +15,7 @@ import type {
 import { type LiveClaims, liveClaims, shownClaim } from "./claims.ts";
 import { issueCommentsOf } from "./comments.ts";
 import {
+	type CrossLinks,
 	crossBlocker,
 	crossBlocks,
 	crossReader,
@@ -22,7 +23,7 @@ import {
 	loadNamed,
 	resolveCrossPrerequisite,
 } from "./cross-projects.ts";
-import { blockerOf, blocksOf } from "./dependencies.ts";
+import { blockerOf, blocksOf, same, targetOf } from "./dependencies.ts";
 import { loadEvidenceOf } from "./evidence.ts";
 import { liveWithOverlaps, overlapWarnings } from "./execution-overlap.ts";
 import { liveExecutionOf } from "./execution-reads.ts";
@@ -65,6 +66,7 @@ import type {
 	SourceRead,
 } from "./ports.ts";
 import { numberKey } from "./rank.ts";
+import { crossEntriesOf, duplicateLoop, linkBlocker, linkWarnings } from "./related-links.ts";
 import { askingOf, currentRequests, issueRequestsOf, requestsSince } from "./requests.ts";
 import { issueReviewsOf, loadIssueReviews } from "./reviews.ts";
 import { type ProjectWorkflow, parseState, readWorkflow, statesOf } from "./workflow.ts";
@@ -335,13 +337,19 @@ async function showFound(
 	// Other projects (ADR 0013): every registered one is scanned once for what this issue blocks there.
 	const cross = crossReader({ content, registry }, project);
 	const elsewhere = await crossBlocks(cross, project, match.detail.uid);
-	// Its prerequisites there: only the issue files they name are read (ADR 0013).
-	const linked = await loadNamed(
-		{ content, registry },
-		project,
-		match.detail.cross_project_blocked_by ?? [],
-	);
+	// Its prerequisites, related issues and the issue it duplicates there: only the issue files they name are read
+	// (ADR 0013, ADR 0031).
+	const ownRelated = found.value.related ?? [];
+	const ownDuplicate = found.value.duplicate ?? null;
+	const linked = await loadNamed({ content, registry }, project, [
+		...(match.detail.cross_project_blocked_by ?? []),
+		...crossEntriesOf(
+			[...ownRelated, ...(ownDuplicate === null ? [] : [ownDuplicate])],
+			project.uid,
+		),
+	]);
 	const blockers = blockersOf(found.value.links, match.detail, project.uid, files, linked);
+	const relatedLinks = relatedOf(files, found.value, project.uid, linked, elsewhere);
 	const children = childrenOf(files, match.detail.uid);
 	const read =
 		match.detail.uid === null
@@ -452,6 +460,9 @@ async function showFound(
 			issue: match.detail,
 			blockers,
 			blocks: [...blocksOf(files, match.detail.uid), ...elsewhere.blocks],
+			...(relatedLinks.related.length === 0 ? {} : { related: relatedLinks.related }),
+			...(relatedLinks.duplicateOf === null ? {} : { duplicate_of: relatedLinks.duplicateOf }),
+			...(relatedLinks.duplicates.length === 0 ? {} : { duplicates: relatedLinks.duplicates }),
 			...(elsewhere.unread.length === 0 ? {} : { unread: elsewhere.unread }),
 			documents: links.documents,
 			parent: parentOf(files, match.detail.parent_uid ?? null),
@@ -484,6 +495,21 @@ async function showFound(
 			states: statesOf(workflow),
 		},
 		[
+			...linkWarnings(
+				relatedLinks.own,
+				ownRelated,
+				relatedLinks.duplicateOf,
+				ownDuplicate,
+				match.detail.uid === null
+					? null
+					: duplicateLoop(
+							{ project: project.uid, issue: match.detail.uid },
+							project.uid,
+							files,
+							linked,
+						),
+				match.detail.id ?? match.detail.file,
+			),
 			...shown.warnings,
 			...(execution === null ? [] : overlapWarnings(execution)),
 			...commentWarnings,
@@ -493,6 +519,54 @@ async function showFound(
 			...requestWarnings,
 		],
 	);
+}
+
+/**
+ * An issue's related issues and duplicates (ADR 0031): its own entries resolved in file order, then the issues whose
+ * own entries name it, in this project by readable number and then in other projects; each issue once.
+ */
+function relatedOf(
+	files: readonly IssueFile[],
+	issue: IssueFile,
+	home: string,
+	linked: LinkedSet,
+	elsewhere: CrossLinks,
+): {
+	readonly own: Blocker[];
+	readonly related: Blocker[];
+	readonly duplicateOf: Blocker | null;
+	readonly duplicates: Blocker[];
+} {
+	const uid = issue.detail.uid;
+	const own = (issue.related ?? []).map((entry) =>
+		linkBlocker(targetOf(entry, home), home, files, linked),
+	);
+	const duplicateOf =
+		issue.duplicate == null
+			? null
+			: linkBlocker(targetOf(issue.duplicate, home), home, files, linked);
+	const naming = (file: IssueFile, entries: readonly LinkEntry[]): boolean =>
+		uid !== null &&
+		file.detail.uid !== uid &&
+		entries.some((entry) => same(targetOf(entry, home), { project: home, issue: uid }));
+	const here = (list: (file: IssueFile) => readonly LinkEntry[]): Blocker[] =>
+		files
+			.filter((file) => naming(file, list(file)))
+			.map((file) => blockerOf(files, file.detail.uid ?? ""));
+	const key = (blocker: Blocker): string => `${blocker.project_uid ?? home}/${blocker.uid}`;
+	const related: Blocker[] = [];
+	for (const blocker of [...own, ...here((file) => file.related ?? []), ...elsewhere.related]) {
+		if (!related.some((other) => key(other) === key(blocker))) related.push(blocker);
+	}
+	return {
+		own,
+		related,
+		duplicateOf,
+		duplicates: [
+			...here((file) => (file.duplicate == null ? [] : [file.duplicate])),
+			...elsewhere.duplicates,
+		],
+	};
 }
 
 /** When the live execution started, from the runtime store's row for it; null when there is none. */

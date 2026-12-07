@@ -2,6 +2,7 @@ import type {
 	Blocker,
 	CrossProjectEntry,
 	DependencyEdit,
+	Diagnostic,
 	LinkEntry,
 	Outcome,
 	ProjectDetail,
@@ -25,18 +26,21 @@ export interface NextBlockedBy {
 	readonly dependencies: DependencyEdit;
 	/** The other projects the edit read, for showing their issues. */
 	readonly linked: LinkedSet;
+	/** The projects a cycle search couldn't read, for an added dependency's warning (ADR 0013); empty when none. */
+	readonly unread: readonly UnreadProject[];
 }
 
-/** A `blocked_by` entry's target: the project and issue UIDs, a same-project entry under the home project's UID. */
-interface Target {
+/** A link entry's target: the project and issue UIDs, a same-project entry under the home project's UID. */
+export interface Target {
 	readonly project: string;
 	readonly issue: string;
 }
 
-const same = (a: Target, b: Target): boolean => a.project === b.project && a.issue === b.issue;
+export const same = (a: Target, b: Target): boolean =>
+	a.project === b.project && a.issue === b.issue;
 
 /** An entry as written, as the target it names; a mapping naming the home project is the plain UID (ADR 0013). */
-function targetOf(entry: LinkEntry, home: string | null): Target {
+export function targetOf(entry: LinkEntry, home: string | null): Target {
 	return typeof entry === "string"
 		? { project: home ?? "", issue: entry.toLowerCase() }
 		: { project: entry.project_uid, issue: entry.issue_uid };
@@ -98,12 +102,16 @@ export async function nextBlockedBy(
 
 	if (edit.kind === "add") {
 		let list = [...current];
+		const unread: UnreadProject[] = [];
 		for (const ref of edit.refs) {
 			const resolved = await resolveTarget(files, ref, project, shown, cross, "add");
 			if (!resolved.ok) return resolved;
 			const target = resolved.value;
-			const refused = await cycleRefusal(files, project, self, target, shown, ref.ref, cross);
-			if (refused !== null) return refused;
+			const searched = await cycleRefusal(files, project, self, target, shown, ref.ref, cross);
+			if (searched.refusal !== null) return searched.refusal;
+			for (const gone of searched.unread) {
+				if (!unread.some((known) => known.uid === gone.uid)) unread.push(gone);
+			}
 			if (listed(list, target)) {
 				already.push(target);
 			} else {
@@ -116,7 +124,7 @@ export async function nextBlockedBy(
 				changed.push(target);
 			}
 		}
-		return success(await result(files, project, list, changed, already, cross));
+		return success(await result(files, project, list, changed, already, cross, unread));
 	}
 
 	const remove: Target[] = [];
@@ -142,7 +150,22 @@ export async function nextBlockedBy(
 	const list = current.filter(
 		(entry) => !remove.some((target) => same(targetOf(entry, home), target)),
 	);
-	return success(await result(files, project, list, changed, already, cross));
+	return success(await result(files, project, list, changed, already, cross, []));
+}
+
+/**
+ * The warning for an added link whose search for a cycle couldn't read some registered projects (ADR 0013, ADR 0031):
+ * a cycle through them isn't ruled out. Null when every project was read.
+ */
+export function unreadWarning(unread: readonly UnreadProject[], what: string): Diagnostic | null {
+	if (unread.length === 0) return null;
+	const named = unread.map((project) => project.key ?? project.path).join(", ");
+	return {
+		code: "dependency.unread_projects",
+		severity: "warning",
+		message: `${what} was added, but ${named} couldn't be read, so a cycle through ${unread.length === 1 ? "it" : "them"} isn't ruled out.`,
+		details: { unread },
+	};
 }
 
 /** What the issue `uid` blocks: the issues whose `blocked_by` names it, in the files' order (by readable number). */
@@ -174,6 +197,7 @@ async function result(
 	changed: readonly Target[],
 	already: readonly Target[],
 	cross: CrossReader,
+	unread: readonly UnreadProject[],
 ): Promise<NextBlockedBy> {
 	const home = project.uid;
 	const targets = [...list.map((entry) => targetOf(entry, home)), ...changed, ...already];
@@ -198,20 +222,32 @@ async function result(
 		list,
 		dependencies: { changed: of(changed), already: of(already), blockers },
 		linked: cross.loaded,
+		unread,
 	};
 }
+
+/** How a link is named in `resolveTarget`'s messages: a dependency (ADR 0013) or a related or duplicate link (ADR 0031). */
+export interface LinkWords {
+	/** `${shown} can't ${verb} ${ref}`: `wait on`, `be related to`, `duplicate`. */
+	readonly verb: string;
+	/** What is added again once fixed: `the dependency`, `the link`. */
+	readonly noun: string;
+}
+
+const DEPENDENCY: LinkWords = { verb: "wait on", noun: "the dependency" };
 
 /**
  * The issue a reference names: in this project, or, for a readable ID with another key, in the registered project
  * with that key. Adding needs that project readable and not archived, and the issue found there.
  */
-async function resolveTarget(
+export async function resolveTarget(
 	files: readonly IssueFile[],
 	ref: IssueRef,
 	project: ProjectDetail,
 	shown: string,
 	cross: CrossReader,
 	verb: "add" | "remove",
+	words: LinkWords = DEPENDENCY,
 ): Promise<Outcome<Target>> {
 	const key = ref.kind === "id" ? ref.id.slice(0, ref.id.lastIndexOf("-")) : null;
 	if (ref.kind !== "id" || key === null || project.key === null || key === project.key) {
@@ -245,12 +281,12 @@ async function resolveTarget(
 			.map(({ entry }) => ({ uid: entry.uid, path: entry.path }));
 		return failure(
 			"dependency.cross_project",
-			`${shown} can't wait on ${ref.id}: no registered project has the key ${key}.`,
+			`${shown} can't ${words.verb} ${ref.id}: no registered project has the key ${key}.`,
 			{
 				hint:
 					unavailable.length > 0
 						? `An unavailable project's key can't be read (${unavailable.map((u) => u.path).join(", ")}); otherwise register the project with \`shipfr project add\` in its folder.`
-						: "Register the project with `shipfr project add` in its folder, then add the dependency again.",
+						: `Register the project with \`shipfr project add\` in its folder, then add ${words.noun} again.`,
 				details: {
 					ref: ref.ref,
 					project_key: project.key,
@@ -263,7 +299,7 @@ async function resolveTarget(
 	if (verb === "add" && entry.archived_at !== undefined) {
 		return failure(
 			"project.archived",
-			`${shown} can't wait on ${ref.id}: ${key} is archived, so nothing new can wait on its work.`,
+			`${shown} can't ${words.verb} ${ref.id}: ${key} is archived, so nothing new can ${words.verb} its work.`,
 			{
 				hint: `Unarchive it first with \`shipfr project unarchive ${key}\`.`,
 				details: { ref: ref.ref, uid: entry.uid, path: entry.path, archived_at: entry.archived_at },
@@ -279,7 +315,7 @@ async function resolveTarget(
 			{
 				hint:
 					verb === "add"
-						? "Make the folder readable again, then add the dependency."
+						? `Make the folder readable again, then add ${words.noun}.`
 						: "Remove the entry by the issue's UID instead: it is matched as written.",
 				details: { ref: ref.ref, uid: entry.uid, path: entry.path },
 			},
@@ -324,10 +360,11 @@ interface Node extends Target {
 }
 
 /**
- * `dependency.cycle` when `self` waiting on `target` would close a cycle, else null. Searches breadth first from the
- * target through `blocked_by` entries, in file order, in this project and every readable project an entry leads to
- * (each read once). Same-project only, the error is as before; once the search reaches another project it also gives
- * `details.path`, the IDs with their project keys, and `details.unread`, the projects it couldn't read.
+ * `dependency.cycle` when `self` waiting on `target` would close a cycle, else null, with the projects the search
+ * couldn't read either way. Searches breadth first from the target through `blocked_by` entries, in file order, in
+ * this project and every readable project an entry leads to (each read once). A cycle within this project is refused
+ * as before; one whose path crosses a project also gives `details.path`, the IDs with their project keys, and
+ * `details.unread`, the projects the search couldn't read.
  */
 async function cycleRefusal(
 	files: readonly IssueFile[],
@@ -337,15 +374,13 @@ async function cycleRefusal(
 	shown: string,
 	ref: string,
 	cross: CrossReader,
-): Promise<Outcome<never> | null> {
+): Promise<{ readonly refusal: Outcome<never> | null; readonly unread: readonly UnreadProject[] }> {
 	const home = project.uid;
 	const unread: UnreadProject[] = [];
-	let crossed = target.project !== home;
 	const filesOf = async (
 		uid: string,
 	): Promise<{ files: readonly IssueFile[]; key: string | null } | null> => {
 		if (uid === home) return { files, key: project.key };
-		crossed = true;
 		const linked = await cross.linked(uid);
 		if (linked.kind === "read") return { files: linked.files, key: linked.project.key };
 		if (linked.kind === "unavailable" && !unread.some((u) => u.uid === uid)) {
@@ -399,12 +434,14 @@ async function cycleRefusal(
 			}
 		}
 	}
-	if (cycle === null) return null;
+	if (cycle === null) return { refusal: null, unread };
+	// Only a cycle that crosses a project gives its path with project keys and the projects left unread.
+	const crossed = cycle.some((node) => node.project !== home);
 	const nodes = await Promise.all(cycle.map(nodeOf));
 	const shownOf = (node: Node): string => node.id ?? node.issue;
 	const path = nodes.map(shownOf);
 	const targetNode = nodes[1] as Node;
-	return failure(
+	const refusal: Outcome<never> = failure(
 		"dependency.cycle",
 		`${shown} can't wait on ${shownOf(targetNode)}: that would make a cycle, ${path.join(" → ")}. Nothing was written.`,
 		{
@@ -428,4 +465,5 @@ async function cycleRefusal(
 			},
 		},
 	);
+	return { refusal, unread };
 }

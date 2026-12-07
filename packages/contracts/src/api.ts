@@ -340,6 +340,30 @@ export interface EditIssueInput {
 	 */
 	readonly remove_blocked_by?: readonly string[];
 	/**
+	 * Issues related to this one (ADR 0031), appended to `related` in this order: readable IDs (any case) or UIDs of
+	 * issues in this project, or readable IDs of another registered project's issues, which the file gets as mappings.
+	 * The target must be readable: `project.unavailable`, `project.archived` and `not_found.issue` refuse it. One
+	 * already related, on either side, is left as it is; the issue itself is `invalid_input`. Not with
+	 * `remove_related`.
+	 */
+	readonly add_related?: readonly string[];
+	/**
+	 * Issues no longer related to this one: readable IDs, or UIDs matched as written. An entry on this issue is removed
+	 * here; one on the other issue is removed there, in its own write (`other_sides` in the result). One related on
+	 * neither side is ignored. Not with `add_related`.
+	 */
+	readonly remove_related?: readonly string[];
+	/**
+	 * The issue this one duplicates (ADR 0031): a readable ID or UID, in this project or another registered one; null
+	 * clears it. One that names the issue itself, or whose own `duplicate_of` chain leads back here, is
+	 * `dependency.cycle` with `details.reason: "duplicate"`. Unless `keep_status`, an issue in neither a `done` nor a
+	 * `canceled` state moves to the workflow's first `canceled`-category state in the same write, through the move's
+	 * transition, gates and claim fence; clearing moves nothing.
+	 */
+	readonly duplicate_of?: string | null;
+	/** With `duplicate_of`: only link it, leaving its status as it is. */
+	readonly keep_status?: boolean;
+	/**
 	 * A positive, finite number and a unit: `points`, `hours` or `days`, any case, singular or plural (the file gets
 	 * the plural). Null clears it.
 	 */

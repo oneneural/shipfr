@@ -121,6 +121,7 @@ export type {
 	Diagnostic,
 	DiagnosticCode,
 	DocumentationCode,
+	EntryDiagnosticDetails,
 	ExecutionCode,
 	IdentityCode,
 	ImportCode,
@@ -128,10 +129,12 @@ export type {
 	LinkDiagnosticDetails,
 	LinkProblemReason,
 	MalformedCode,
+	OtherSideDiagnosticDetails,
 	OverlapDiagnosticDetails,
 	RefusedCode,
 	RegistryCode,
 	Severity,
+	UnreadDiagnosticDetails,
 	ValidationCode,
 } from "./diagnostic.ts";
 export {
@@ -479,6 +482,7 @@ export {
 	PRIORITY_LABEL,
 	type Priority,
 	type ProjectRef,
+	type RelatedEdit,
 	SECTION_SHORT_NAMES,
 	type SectionEdit,
 	type SectionEditInput,

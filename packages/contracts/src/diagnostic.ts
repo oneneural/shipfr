@@ -1,3 +1,5 @@
+import type { LinkDisclosure, LinkEntry, UnreadProject } from "./issue.ts";
+
 /** Why a file can't be read at all: the file itself is broken. */
 export type MalformedCode =
 	| "malformed.binary"
@@ -52,7 +54,23 @@ export type LinkCode =
 	/** `parent_uid` entries form a cycle, the issue's own UID included (ADR 0017). */
 	| "link.parent_cycle"
 	/** `milestone_uid` matches no milestone of the project (ADR 0017). */
-	| "link.milestone_unresolved";
+	| "link.milestone_unresolved"
+	/** A `related` entry that names no issue it can show, with its disclosure (ADR 0031). */
+	| "link.related_unresolved"
+	/** `duplicate_of` names no issue it can show, with its disclosure (ADR 0031). */
+	| "link.duplicate_unresolved"
+	/** `duplicate_of` entries, made by hand, lead back to the issue (ADR 0031). */
+	| "link.duplicate_cycle"
+	/**
+	 * A related removal was written, but the other issue that held the entry couldn't be written: `details.ref` names
+	 * it and `details.error` says why. Removing it again finishes the job (ADR 0031).
+	 */
+	| "link.other_side_unwritten"
+	/**
+	 * A dependency or duplicate added, while the search for a cycle couldn't read some registered projects: a cycle
+	 * through them isn't ruled out (ADR 0013, ADR 0031). `details.unread` names them.
+	 */
+	| "dependency.unread_projects";
 
 /** A mount in the descriptor's `documentation` list that lists nothing, or a document's own problem (ADR 0010). */
 export type DocumentationCode =
@@ -219,7 +237,12 @@ export interface Diagnostic {
 	 * For a body's link to a document (ADR 0027): the target as written, why it doesn't resolve, and the candidates.
 	 * For `execution.overlap` and `execution.shared_worktree` (ADR 0030): the other attempt and the shared paths.
 	 */
-	readonly details?: LinkDiagnosticDetails | OverlapDiagnosticDetails;
+	readonly details?:
+		| LinkDiagnosticDetails
+		| OverlapDiagnosticDetails
+		| UnreadDiagnosticDetails
+		| EntryDiagnosticDetails
+		| OtherSideDiagnosticDetails;
 }
 
 /** The other live attempt an overlap warning names (ADR 0030), as `ExecutionOverlap` gives it. */
@@ -249,6 +272,26 @@ export type LinkProblemReason =
 	| "too_large"
 	| "case_mismatch"
 	| "no_record";
+
+/** What `dependency.unread_projects` carries: the registered projects a search for a cycle couldn't read. */
+export interface UnreadDiagnosticDetails {
+	readonly unread: readonly UnreadProject[];
+}
+
+/**
+ * What `link.related_unresolved` and `link.duplicate_unresolved` carry (ADR 0031): the entry as written and why it
+ * can't be shown.
+ */
+export interface EntryDiagnosticDetails {
+	readonly entry: LinkEntry;
+	readonly disclosure: LinkDisclosure;
+}
+
+/** What `link.other_side_unwritten` carries (ADR 0031): the other issue, and the error code its write gave. */
+export interface OtherSideDiagnosticDetails {
+	readonly ref: string;
+	readonly error: string;
+}
 
 /** What a `link.document_unresolved` or `link.document_ambiguous` about a body's link carries. */
 export interface LinkDiagnosticDetails {

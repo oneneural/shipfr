@@ -68,7 +68,6 @@ import type {
 	ExecutionMachinePlace,
 	ExecutionRecord,
 	IdGenerator,
-	RegistryReader,
 	ReviewSeals,
 	RuntimeStore,
 	SourceRead,
@@ -85,8 +84,6 @@ export interface ExecutionPorts {
 	readonly events?: EventSink;
 	/** The review key's seals, for judging the pending requests that make an execution `waiting` (ADR 0029). */
 	readonly seals: ReviewSeals;
-	/** Where other projects are, for cross-project prerequisites (ADR 0013); without it they count as open. */
-	readonly registry?: RegistryReader;
 }
 
 /**
