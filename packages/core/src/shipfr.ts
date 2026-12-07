@@ -28,7 +28,13 @@ import {
 } from "./archive-project.ts";
 import { bindRepository, unbindRepository } from "./bind-repository.ts";
 import { checkImportBundle } from "./bundle-check.ts";
-import { type ClaimOperation, type ClaimRequest, parseRequest, resetClaims } from "./claims.ts";
+import {
+	type ClaimOperation,
+	type ClaimRequest,
+	liveClaimsAcross,
+	parseRequest,
+	resetClaims,
+} from "./claims.ts";
 import { listComments } from "./comment-reads.ts";
 import { addComment } from "./comment-writes.ts";
 import { issueContext } from "./context.ts";
@@ -614,6 +620,20 @@ export function createShipfr(ports: Ports): Shipfr {
 					ports.locks.withProjectLock(project.uid, () => resetClaims(ports, project, { actor })),
 				),
 			),
+		// One read-only pass over the runtime store for every project (ADR 0031): the registry and descriptors are read,
+		// never an issue file, so a page that shows the count everywhere costs one query.
+		// Across the projects, the registry and descriptors only: no issues folder is listed, so the status bar's
+		// reads after each claim event touch no project's issues (ADR 0031).
+		listLiveClaims: ({ scope }) =>
+			guard(() =>
+				scope === undefined
+					? loadProjects(reader, false).then((projects) =>
+							liveClaimsAcross(ports.runtime, ports.clock, projects),
+						)
+					: inProject(scope, "read", (project) =>
+							liveClaimsAcross(ports.runtime, ports.clock, [project]),
+						),
+			),
 		// Documents are read through the reader only: listing and showing never write (SHIP-45, ADR 0010).
 		listDocs: ({ scope, ...ask }) =>
 			guard(() => inProject(scope, "read", (project) => listDocs(reader.content, project, ask))),
@@ -1068,13 +1088,13 @@ interface Readers {
 	readonly git: GitReader;
 }
 
-/** Every registered project as it is on disk now, sorted by key, then path. */
-async function loadProjects({
-	content,
-	registry,
-}: Pick<Readers, "content" | "registry">): Promise<ProjectDetail[]> {
+/** Every registered project as it is on disk now, sorted by key, then path; with `count` false, without issue counts. */
+async function loadProjects(
+	{ content, registry }: Pick<Readers, "content" | "registry">,
+	count = true,
+): Promise<ProjectDetail[]> {
 	const { entries } = await registry.read();
-	const projects = await Promise.all(entries.map((entry) => viewProject(content, entry)));
+	const projects = await Promise.all(entries.map((entry) => viewProject(content, entry, count)));
 	return markDuplicateKeys(projects).sort(
 		(a, b) =>
 			(a.key ?? "\u{10FFFF}").localeCompare(b.key ?? "\u{10FFFF}", "en") ||

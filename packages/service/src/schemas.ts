@@ -37,6 +37,7 @@ import {
 	type ListExecutionsInput,
 	type ListGitLinksInput,
 	type ListIssuesInput,
+	type ListLiveClaimsInput,
 	type ListMilestonesInput,
 	type ListRequestsInput,
 	type ListReviewsInput,
@@ -592,6 +593,10 @@ const resetClaims = exact<ResetClaimsInput>()(
 	z.strictObject({ scope: scope.readonly(), actor: text }),
 );
 
+const listLiveClaims = exact<ListLiveClaimsInput>()(
+	z.strictObject({ scope: scope.readonly().exactOptional() }),
+);
+
 const listDocs = exact<ListDocsInput>()(
 	z.strictObject({
 		scope: scope.readonly(),
@@ -966,6 +971,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	releaseClaim,
 	revokeClaim,
 	resetClaims,
+	listLiveClaims,
 	listDocs,
 	showDoc,
 	listDocLinks,

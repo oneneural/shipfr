@@ -24,6 +24,7 @@ const READS = new Set([
 	"listMilestones",
 	"showWorkflow",
 	"listAgents",
+	"listLiveClaims",
 	"readyIssues",
 	"listExecutions",
 	"showExecution",
@@ -161,8 +162,8 @@ describe.skipIf(browser === null)("agents in the browser (SHIP-314.1)", () => {
 		expect(
 			await js<string>(page, `document.querySelector("[data-agents-count]").textContent`),
 		).toBe("2 agents active");
-		// The status bar counts the workspace's agent profiles outside a project, and none was added.
-		await shows(page, `${agents} === "No agent profiles"`);
+		// Outside a project the status bar counts the distinct holders of every project's live claims (ADR 0031).
+		await shows(page, `${agents} === "2 agents active"`);
 		expect(await js<string>(page, `${row("ATL-43")}.dataset.agentState`)).toBe("waiting");
 		expect(
 			await js<boolean>(page, `${row("ATL-43")}.querySelector("[data-waiting-badge]") !== null`),

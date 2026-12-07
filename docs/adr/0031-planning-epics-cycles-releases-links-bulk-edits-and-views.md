@@ -1,6 +1,6 @@
 # ADR 0031: Planning: epics, cycles, releases, links across projects, bulk edits and saved views
 
-- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-337's plan (calls 1-A to 15-A, as recommended). Nothing is built yet: each part names the subtask that builds it.
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-337's plan (calls 1-A to 15-A, as recommended). Each part names the subtask that builds it. Active agents across projects built 2026-12-07 by SHIP-337.3 ([as built](#2026-12-07-active-agents-across-projects-as-built-ship-3373)).
 - **Date:** 2026-12-07
 - **Task:** SHIP-337.1, the first subtask of M4 slice 6, planning (SHIP-337); the format for SHIP-337.2 to SHIP-337.12 and catalog items SHIP-78, SHIP-150, SHIP-151, SHIP-156, SHIP-157, SHIP-158, SHIP-159, SHIP-175, SHIP-178 and SHIP-327
 - **Deciders:** the maintainers
@@ -333,6 +333,7 @@ created_at: "2026-12-08T10:00:00Z"
 - **A new read, `listLiveClaims`,** answers from one `runtime.sqlite` query: held claims with an unexpired lease, in registered projects, by project, each with its holder, agent and issue UID. It reads no issue file. The browser may call it; `claim list --all` prints it.
 - **The status bar outside a project** shows "n agents active", the distinct holders, linking to `/agents`.
 - The projects page still reads a row's issues only when it comes into view.
+- Built by SHIP-337.3 ([as built](#2026-12-07-active-agents-across-projects-as-built-ship-3373)).
 
 ### MCP tools (call 14)
 
@@ -469,3 +470,12 @@ All accepted as recommended (A), for the reasons below.
 - **Web without ship and roll back** (call 13 B): the web couldn't finish the release loop.
 - **Generic record tools** (call 14 B): arguments that change meaning with `kind`, beside separate milestone tools.
 - **Live holders in `listAgents`** (call 15 B): mixes profiles, which are files, with claims, which are runtime state.
+
+## 2026-12-07: Active agents across projects, as built (SHIP-337.3)
+
+- **One read.** The runtime store reads, in one read transaction on its read-only handle (which never creates or migrates `runtime.sqlite`), a query each for every project: the claim epochs, the held claims and the clock's high-water mark. It keeps the registered projects' claims only. Core applies [ADR 0009](0009-claims-are-leases-in-the-runtime-store.md)'s lease rule per project, so a claim whose lease ended, or that a reset or a recovered write ended, is left out, as `issue list` leaves it out.
+- **`listLiveClaims({ scope? })`** answers `LiveClaimList`: the projects with live claims, each with its `ProjectRef` and claims (`issue_uid` and the `ClaimView`, by holder, then lease end), the distinct `holders` and the `total`. With a scope it reads that project only. Across the projects it reads the registry and the descriptors only: no issue file, and no issues folder is listed (the project's `issue_count` is left out), so the web's reads after each claim event touch no project's issues; a test makes every issue read and folder listing throw and still gets the list.
+- **A store that can't be read** gives an empty list with the warning `claims.unavailable`, not a refusal, so the status bar never breaks on it.
+- **`shipfr claim list`** prints the project's live claims, and `--all` every registered project's (`claim.list` in the envelope). `--all` with `--project` is a usage error.
+- **The status bar** outside a project shows "n agents active" from `["live-claims"]`, counting holders whose lease is still running by the browser's clock, and reads it again on a claim, execution or project event. With `claims.unavailable`, or a failed read, it says "Agents" (the reason on hover), never "No agents active". Inside a project it still counts from the project's issue list.
+- **No MCP tool**: call 14 adds none for it; an agent sees who holds what with `issue_list`.

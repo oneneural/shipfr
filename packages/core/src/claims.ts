@@ -7,6 +7,8 @@ import {
 	type ClaimView,
 	type Diagnostic,
 	type IssueClaim,
+	type LiveClaim,
+	type LiveClaimList,
 	type Outcome,
 	type ProjectDetail,
 	type RecordChange,
@@ -365,6 +367,62 @@ export async function liveClaims(
 		if (isLive(record, time, read.epoch)) claims.set(issueUid, viewOf(record));
 	}
 	return { claims, warnings: [] };
+}
+
+/**
+ * The live claims of these projects (ADR 0031, active agents across projects): one read of the runtime store for all
+ * of them, which never creates or migrates it, then the lease rule of `issue show` with each project's epoch. No issue
+ * file is read: a claim names its issue by UID. Projects keep the given order and only those with a live claim are
+ * listed, each's claims by holder, then by the lease's end. A store that can't be read gives none and
+ * `claims.unavailable`.
+ */
+export async function liveClaimsAcross(
+	reader: ClaimReader,
+	clock: Clock,
+	projects: readonly ProjectDetail[],
+): Promise<Outcome<LiveClaimList>> {
+	const read = await reader.readAllClaims(projects.map((project) => project.uid));
+	if (read.kind === "unavailable") {
+		return success({ projects: [], holders: [], total: 0 }, [
+			{
+				code: "claims.unavailable",
+				severity: "warning",
+				message: `Claims can't be read, so who is active is not shown: ${read.message}`,
+			},
+		]);
+	}
+	const time = claimTime(clock.now(), read.highWater);
+	const listed: { project: ReturnType<typeof refOf>; claims: LiveClaim[] }[] = [];
+	const holders = new Set<string>();
+	let total = 0;
+	const seen = new Set<string>();
+	for (const project of projects) {
+		// A project registered twice (the same UID in two folders) is listed once.
+		if (seen.has(project.uid)) continue;
+		seen.add(project.uid);
+		const found = read.projects.get(project.uid);
+		if (found === undefined) continue;
+		const claims: LiveClaim[] = [];
+		for (const [issueUid, record] of found.records) {
+			if (!isLive(record, time, found.epoch)) continue;
+			claims.push({ issue_uid: issueUid, claim: viewOf(record) });
+			holders.add(record.actor);
+		}
+		if (claims.length === 0) continue;
+		claims.sort(
+			(a, b) =>
+				a.claim.actor.localeCompare(b.claim.actor, "en") ||
+				Date.parse(a.claim.expires_at) - Date.parse(b.claim.expires_at) ||
+				a.issue_uid.localeCompare(b.issue_uid, "en"),
+		);
+		total += claims.length;
+		listed.push({ project: refOf(project), claims });
+	}
+	return success({
+		projects: listed,
+		holders: [...holders].sort((a, b) => a.localeCompare(b, "en")),
+		total,
+	});
 }
 
 /** A claim call's values, checked. */

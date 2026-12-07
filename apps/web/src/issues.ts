@@ -4,6 +4,7 @@ import type {
 	IssueListItem,
 	IssueStatus,
 	IssueSummary,
+	LiveClaimList,
 	Priority,
 	ServiceEvent,
 	WorkflowState,
@@ -380,18 +381,27 @@ export function heldIssues(issues: readonly IssueListItem[], now: number): reado
 
 /** How many holders work in the project, in words (wireframe 04's "2 agents active"). */
 export function agentsLabel(held: readonly HeldIssue[]): string {
-	const holders = new Set(held.map(({ claim }) => claim.actor)).size;
-	if (holders === 0) return "No agents active";
-	return holders === 1 ? "1 agent active" : `${holders} agents active`;
+	return activeLabel(new Set(held.map(({ claim }) => claim.actor)).size);
 }
 
 /**
- * How many agent profiles the workspace has, in words: the status bar's count outside a project, from `listAgents`
- * alone, so a page that reads projects lazily (the projects page) isn't made to read every project's issues.
+ * The distinct holders of the live claims across the projects (ADR 0031), by this browser's clock, so a lease that ends
+ * leaves the count without a new read: the status bar's count outside a project.
  */
-export function profilesLabel(profiles: number): string {
-	if (profiles === 0) return "No agent profiles";
-	return profiles === 1 ? "1 agent profile" : `${profiles} agent profiles`;
+export function activeHolders(list: LiveClaimList, now: number): number {
+	const holders = new Set<string>();
+	for (const { claims } of list.projects) {
+		for (const { claim } of claims) {
+			if (Date.parse(claim.expires_at) > now) holders.add(claim.actor);
+		}
+	}
+	return holders.size;
+}
+
+/** A number of active agents, in words. */
+export function activeLabel(holders: number): string {
+	if (holders === 0) return "No agents active";
+	return holders === 1 ? "1 agent active" : `${holders} agents active`;
 }
 
 /** A lease's end as the person reads it: the time today, else the date and time. */
@@ -454,9 +464,17 @@ export function invalidationsFor(event: ServiceEvent): readonly QueryPrefix[] | 
 	];
 	const links = movesLinks(event) ? [["doc-links", event.project.uid]] : [];
 	const requests = touchesRequests(event.kind) ? [["requests", event.project.uid]] : [];
+	const claims = touchesClaims(event.kind) ? [["live-claims"]] : [];
 	return event.kind.startsWith("project.")
-		? [["projects"], project, ...requests, ...links, ...derived]
-		: [project, ...requests, ...links, ...derived];
+		? [["projects"], project, ...requests, ...claims, ...links, ...derived]
+		: [project, ...requests, ...claims, ...links, ...derived];
+}
+
+/** A change after which the live claims across the projects may read differently: a claim's, an execution's or a project's. */
+function touchesClaims(kind: string): boolean {
+	return (
+		kind.startsWith("issue.claim") || kind.startsWith("execution.") || kind.startsWith("project.")
+	);
 }
 
 /** A change after which a project's requests may read differently: one of theirs, the project's, or an issue's ID. */

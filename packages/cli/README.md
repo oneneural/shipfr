@@ -174,6 +174,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 - `shipfr issue renew <ref> [--for 30m|2h] [--actor NAME]`: extends the actor's live claim from now (default: its own length); a lease that already ended exits 4 with `conflict.claim_lost`.
 - `shipfr issue release <ref> [--actor NAME]`: ends the actor's claim, and the execution under it as `released`; nothing to release is exit 0.
 - `shipfr issue revoke <ref> [--actor NAME]`: takes back an issue someone else holds, recording who did; its execution ends as `revoked`.
+- `shipfr claim list [--all]`: who holds what: the project's live claims, or with `--all` every registered project's, with how many agents are active, from `runtime.sqlite` alone ([who holds what](docs/output.md#who-holds-what)).
 - `shipfr execution start <issue> [--for 30m|2h] [--actor NAME] [--runner NAME [--runner-instance ID] [--controls cancel,retry|none]]
   [--folder PATH] [--isolation KIND] [--worktree-name NAME] [--repository KEY] [--branch B] [--path P]... [--dispatch-key K] [--retry-of ID] [--idempotency-key K]`:
   claims the issue (or renews the actor's claim) and opens an execution under it ([ADR 0014](../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md)):
@@ -324,7 +325,7 @@ Global options: `--json`, `--project <ref>` (a key, a UID or a path), `--version
 | `issue approve`, `request-changes`, `plan`, `reviews` | `issue-review.ts` | `review.ts` |
 | `issue evidence` | `issue-evidence.ts` | `evidence.ts` |
 | `issue ask`, `request` | `request.ts` | `request.ts` |
-| `issue claim`, `renew`, `release`, `revoke`, `next`, `project reset-claims` | `claim.ts` (`reset-claims` is in `project.ts`) | `claim.ts` |
+| `issue claim`, `renew`, `release`, `revoke`, `next`, `project reset-claims`, `claim list` | `claim.ts` (`reset-claims` is in `project.ts`) | `claim.ts` |
 | `doc` | `doc.ts` | `doc.ts` |
 | `workflow` | `workflow.ts` | `workflow.ts` |
 | `milestone` | `milestone.ts` | `milestone.ts` |

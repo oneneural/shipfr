@@ -92,6 +92,7 @@ export function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "unarchive") return "project.unarchive";
 		if (words[1] === "unregister") return "project.unregister";
 	}
+	if (words[0] === "claim" && words[1] === "list") return "claim.list";
 	if (words[0] === "agent") {
 		if (words[1] === "add") return "agent.add";
 		if (words[1] === "list") return "agent.list";

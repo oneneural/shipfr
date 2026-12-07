@@ -12,6 +12,7 @@ export type {
 	AgentStore,
 	AgentsDecision,
 	AgentsSnapshot,
+	AllClaimsRead,
 	ArchiveEntry,
 	ArchiveOpen,
 	ArchivePorts,

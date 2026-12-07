@@ -24,6 +24,10 @@ const READS: readonly (readonly string[])[] = [
 	["issue", "list", "--project", "MSY"],
 	// SHIP-273.3: ready work reads the issues and the live claims, and never creates runtime.sqlite.
 	["issue", "ready"],
+	// ADR 0031: the live claims across projects read runtime.sqlite only, never creating it.
+	["claim", "list"],
+	["claim", "list", "--all"],
+	["claim", "list", "--all", "--json"],
 	["issue", "ready", "--project", "MSY"],
 	["issue", "ready", "--limit", "1", "--json"],
 	// SHIP-273.4: next without --claim only looks.
