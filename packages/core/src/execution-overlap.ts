@@ -101,10 +101,15 @@ export async function overlapsNow(
 	if (!isLive(summary) || summary.uid === null) return summary;
 	const read = await claims.reader.readExecutions(project.uid);
 	const liveness = livenessOf(read, claims.clock.now(), new Map());
+	// Where it works now, as the write left it, even when nothing else is live.
+	const placed =
+		liveness.kind === "read"
+			? { ...summary, worktree_path: liveness.rows.get(summary.uid)?.worktreePath ?? null }
+			: summary;
 	const all = await projectSummaries(content, project, liveness);
 	// The project as it stands after the write, this attempt included; the answer keeps its own fields.
 	const own = all.find((one) => one.summary.uid === summary.uid);
-	if (own === undefined || !isLive(own.summary)) return summary;
+	if (own === undefined || !isLive(own.summary)) return placed;
 	const [found] = await withOverlaps(content, project, all, [own.summary]);
 	return {
 		...summary,
@@ -186,7 +191,10 @@ async function attemptOf(
 	const workspace = summary.workspace;
 	const paths = new Set<string>(workspace?.paths ?? []);
 	const handoff = latest(file, "Handoff");
-	for (const path of listOf(handoff, "Files")) paths.add(filePath(path));
+	for (const item of listOf(handoff, "Files")) {
+		const path = filePath(item);
+		if (path !== "") paths.add(path);
+	}
 	const branch =
 		workspace?.branch ?? handoff?.facts.find(([name]) => name === "Branch")?.[1] ?? null;
 	if (branch !== null && branch !== "" && summary.issue.id !== null) {

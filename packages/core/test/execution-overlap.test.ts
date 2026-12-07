@@ -416,3 +416,82 @@ describe("what overlap reads (SHIP-335.2 r2)", () => {
 		expect(pastReads()).toStrictEqual([]);
 	});
 });
+
+describe("overlap after round 2 (SHIP-335.2 r3)", () => {
+	it("shows another issue's live attempt in the context pack's last handoff, in both forms", async () => {
+		const t = atlas();
+		value(await t.start("ATL-42", A, t.tree("wt17", ["src/shared.ts"])));
+		value(await t.start("ATL-43", B, t.tree("wt18", ["src/shared.ts"])));
+		value(
+			await t.api.postHandoff({
+				scope: { cwd: ROOT },
+				ref: "ATL-42",
+				holder: A,
+				done: "D",
+				remaining: "R",
+				next_step: "N",
+			}),
+		);
+		const json = value(
+			await t.api.issueContext({ scope: { cwd: ROOT }, ref: "ATL-42", format: "json" }),
+		);
+		expect(json.sections?.handoff?.overlaps).toMatchObject([
+			{ kind: "overlap", execution: { id: "ATL-43-e1" }, paths: ["src/shared.ts"] },
+		]);
+		const markdown = value(await t.api.issueContext({ scope: { cwd: ROOT }, ref: "ATL-42" }));
+		expect(markdown.markdown).toContain("- Overlap: shares src/shared.ts with ATL-43-e1 (ATL-43)");
+	});
+
+	it("answers a post with where it works now, alone or not", async () => {
+		const t = atlas();
+		value(await t.start("ATL-42", A, t.tree("wt17", [])));
+		const moved = t.tree("wt18", []);
+		const posted = value(
+			await t.api.postProgress({
+				scope: { cwd: ROOT },
+				ref: "ATL-42",
+				holder: A,
+				summary: "Moved.",
+				checkout: true,
+				folder: moved,
+			}),
+		);
+		expect(posted.execution.worktree_path).toBe(moved);
+		const handed = value(
+			await t.api.postHandoff({
+				scope: { cwd: ROOT },
+				ref: "ATL-42",
+				holder: A,
+				done: "D",
+				remaining: "R",
+				next_step: "N",
+				workspace: { isolation: "container" },
+			}),
+		);
+		expect(handed.execution.worktree_path).toBeNull();
+	});
+
+	it("never overlaps two handoffs on an empty path", async () => {
+		const t = atlas();
+		value(await t.start("ATL-42", A, t.tree("wt17", [])));
+		value(await t.start("ATL-43", B, t.tree("wt18", [])));
+		for (const [ref, holder] of [
+			["ATL-42", A],
+			["ATL-43", B],
+		] as const) {
+			value(
+				await t.api.postHandoff({
+					scope: { cwd: ROOT },
+					ref,
+					holder,
+					done: "D",
+					remaining: "R",
+					next_step: "N",
+					files: ["./", "/"],
+				}),
+			);
+		}
+		const shown = value(await t.api.showExecution({ scope: { cwd: ROOT }, ref: "ATL-42" }));
+		expect(shown.execution.overlaps).toStrictEqual([]);
+	});
+});
