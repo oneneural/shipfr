@@ -12,6 +12,7 @@ import {
 	type ControlView,
 	type Diagnostic,
 	type ExecutionRunner,
+	type ExecutionState,
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
@@ -29,7 +30,7 @@ import {
 import { ISSUE_ID_SOURCE, normalizeIssueId } from "./issue-ids.ts";
 import type { IssueFile } from "./issue-view.ts";
 import { failure, success } from "./outcome.ts";
-import type { ClaimReader, ContentReader, SourceRead } from "./ports.ts";
+import type { ClaimReader, ContentReader, RunnerCheckin, SourceRead } from "./ports.ts";
 import { isFinished } from "./prerequisites.ts";
 import { characters, isPersonVia, sameAsker } from "./requests.ts";
 import {
@@ -432,6 +433,8 @@ export interface AttemptFacts {
 	readonly endedAt: string | null;
 	/** How it ended (its derived state), for a runner's `to_stop`; null while it runs or when it can't be told. */
 	readonly endState: "submitted" | "released" | "revoked" | "expired" | "reset" | null;
+	/** Its derived state now (`running`, `waiting`, or how it ended), for a runner's `to_stop`. */
+	readonly state: ExecutionState;
 	/** The claim generation its row holds on this machine; null without one. */
 	readonly generation: number | null;
 	/** Its holder's last call on the issue on this machine (`last_update`); null without a row. */
@@ -458,8 +461,8 @@ interface BlockingFacts {
 		string,
 		{ readonly generation: number; readonly leaseMs: number; readonly running: boolean }
 	>;
-	/** Runner check-ins, `<name> <instance>` (instance empty when none) to when; none when the store can't be read. */
-	readonly checkins: ReadonlyMap<string, string>;
+	/** Runner check-ins (instance empty when none); none when the store can't be read. */
+	readonly checkins: readonly RunnerCheckin[];
 }
 
 /** The lease length a control is judged `stalled` or `runner_unseen` by when its attempt's claim doesn't say. */
@@ -481,6 +484,8 @@ export async function controlContext(
 	blocking?: {
 		readonly issues: readonly IssueFile[];
 		readonly states: Parameters<typeof isFinished>[1];
+		/** A runner checking in now: seen by the controls it is shown, recorded or not. */
+		readonly seen?: RunnerCheckin;
 	},
 ): Promise<Outcome<ControlContext>> {
 	const files = await loadExecutions(ports.content, project.path, project.uid);
@@ -533,6 +538,7 @@ export async function controlContext(
 					state === "reset"
 						? state
 						: null,
+				state,
 				generation: row?.generation ?? null,
 				lastSeenAt: row?.lastSeenAt ?? null,
 			});
@@ -551,11 +557,11 @@ export async function controlContext(
 		});
 	}
 	const checked = await ports.reader.readRunnerCheckins(project.uid);
-	const checkins = new Map<string, string>(
-		checked.kind === "read"
-			? checked.checkins.map((one) => [`${one.runner} ${one.instance}`, one.seenAt])
-			: [],
-	);
+	// A runner checking in now counts as seen by what it is shown, whether or not its check-in is recorded.
+	const checkins: RunnerCheckin[] = [
+		...(checked.kind === "read" ? checked.checkins : []),
+		...(blocking.seen === undefined ? [] : [blocking.seen]),
+	];
 	const now = liveness.kind === "read" ? liveness.time.now : ports.now.getTime();
 	return success({ attempts, dispatched, issueIds, blocking: { now, issues, claims, checkins } });
 }
@@ -595,13 +601,13 @@ function blockedReason(
 	if (!longAgo(control.createdAt)) return null;
 	const runner = attempt?.runner ?? null;
 	if (runner === null) return null;
-	// Seen: the runner checked in under its name (and its instance, when the attempt names one), or the attempt's
-	// holder called on the issue, as an agent session that is its own runner does.
+	// Seen: a check-in that would list this attempt (its runner's name, and either no instance on one side or the same
+	// on both, as `control list --runner` matches), or the attempt's holder calling on the issue, as an agent session
+	// that is its own runner does.
 	const seen = [
-		blocking.checkins.get(`${runner.name} ${runner.instance ?? ""}`),
-		runner.instance === null ? undefined : blocking.checkins.get(`${runner.name} `),
-		attempt?.lastSeenAt ?? undefined,
-	].filter((at): at is string => at !== undefined);
+		...blocking.checkins.filter((one) => seesAttempt(one, runner)).map((one) => one.seenAt),
+		...(attempt?.lastSeenAt == null ? [] : [attempt.lastSeenAt]),
+	];
 	const since = Date.parse(control.createdAt ?? "");
 	return seen.some((at) => Date.parse(at) >= since) ? null : "runner_unseen";
 }
@@ -617,6 +623,30 @@ export function blockedOnCreate(
 ): ControlBlockedReason | null {
 	if (context.blocking === undefined) return null;
 	return blockedReason(control, attempt, "pending", null, context.blocking);
+}
+
+/**
+ * Whether a runner checking in as `checkIn` (instance empty for none) runs an attempt that names `runner`: the same
+ * name, and the check-in or the attempt names no instance, or both name the same one. `control list --runner` lists
+ * the same attempts, so a runner is seen by every control it is shown.
+ */
+function seesAttempt(
+	checkIn: { readonly runner: string; readonly instance: string },
+	runner: { readonly name: string; readonly instance: string | null },
+): boolean {
+	if (checkIn.runner !== runner.name) return false;
+	return (
+		checkIn.instance === "" || runner.instance === null || checkIn.instance === runner.instance
+	);
+}
+
+/**
+ * The state a `blocked` control is in underneath: `accepted` when an acknowledgement that counts accepts it, else
+ * `pending`. A control in any other state is itself.
+ */
+export function underlyingState(view: ControlView): ControlState {
+	if (view.state !== "blocked") return view.state;
+	return view.ack?.counts === true && view.ack.outcome === "accepted" ? "accepted" : "pending";
 }
 
 /** Whether `at` is at or after `since`; true when either is unknown. */

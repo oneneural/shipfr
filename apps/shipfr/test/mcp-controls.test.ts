@@ -162,6 +162,13 @@ describe("reconciling after a restart (AC-2, AC-3)", () => {
 		});
 		expect(human.stdout).toContain("Checked in as herdr");
 		expect(human.stdout).toContain("ATL-43  retry of ATL-43-e1  dispatch key ATL-43-e1-c1");
+		// The last two answers were lost on a reconnect: with since, the runner hears of the revoke again over MCP.
+		const harness = await mcp(m, atlas, "herdr", false);
+		const resent = await call<ControlList>(harness, "control_list", {
+			runner: "herdr",
+			since: first.runner?.checked_in_at,
+		});
+		expect(resent.runner?.to_stop.map((one) => one.execution.id)).toStrictEqual(["ATL-31-e1"]);
 
 		// The runner starts the retry with its key; a check-in after that has nothing to start, nor to stop again.
 		const runner = await mcp(m, atlas, "claude-1");
@@ -173,7 +180,13 @@ describe("reconciling after a restart (AC-2, AC-3)", () => {
 		});
 		expect(started.execution?.execution).toMatchObject({ id: "ATL-43-e2" });
 		const later = checkIn(m, atlas).runner;
-		expect(later).toMatchObject({ to_start: [], to_stop: [] });
+		expect(later?.to_start).toStrictEqual([]);
+		// No new stop; the revoke may come again when it ended within the few seconds' margin before the last check-in.
+		expect(
+			later?.to_stop
+				.filter((one) => one.execution.id !== "ATL-31-e1")
+				.map((one) => one.execution.id),
+		).toStrictEqual([]);
 	});
 
 	it("loses nothing when the agent reconnects mid-cancel: execution_resume shows the control to answer", async () => {

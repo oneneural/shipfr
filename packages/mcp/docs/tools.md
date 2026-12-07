@@ -93,8 +93,8 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: as for `execution_cancel`; an issue names its live attempt, else its latest
   - `data`: `ControlCreate`; `blocked` at once when the issue is closed, blocked, or held by someone else
 - `control_list`, as `shipfr control list`
-  - Arguments: `issue?`, `execution?`, `state?` (any of `CONTROL_STATES`), `runner?` and `instance?` (a harness checking in: its name, and its instance, which needs `runner`)
-  - `data`: `ControlList`: `project` and `controls`, newest first; with `runner`, also `runner` (`RunnerControls`): the check-in and `to_answer`, `to_start` (each with its `dispatch_key`), `to_stop` and `blocked`. Not read-only: a check-in is recorded
+  - Arguments: `issue?`, `execution?`, `state?` (any of `CONTROL_STATES`; a blocked control also matches its state underneath), `runner?`, `instance?` and `since?` (a harness checking in: its name, its instance, and the `checked_in_at` of the last answer it acted on; the last two need `runner`)
+  - `data`: `ControlList`: `project` and `controls`, newest first; with `runner`, also `runner` (`RunnerControls`): the check-in (`recorded`, `since`) and `to_answer`, `to_start` (each with its `dispatch_key`), `to_stop` and `blocked`. Not read-only: a list without `issue` or `execution` that succeeds records the check-in. Not paged: a runner's own attempts only
 - `control_ack`, as `shipfr control ack`
   - Arguments: `id`, `outcome` (`accepted`, `refused` or `withdrawn`), `reason?` (required to refuse), `runner?`, `idempotency_key?`
   - `data`: `ControlAck`: the control as it stands after. The first acknowledgement wins; a second is `control.acknowledged`
@@ -410,7 +410,7 @@ Anyone can ask an agent's attempt to stop or start again with `execution_cancel`
 An agent session that is its own runner hears of each unanswered one on its next call on the issue (`issue_claim`, `issue_renew`, `execution_progress`, `execution_handoff`, `execution_resume`, `issue_context`): the warning `execution.control_pending` in `meta.warnings`, with the control's `id`, `kind` and `reason` and who asked.
 It answers with `control_ack` (`accepted`, or `refused` with a reason), then for a cancel stops and calls `issue_release` with `control`; the control shows `done` once the attempt ends.
 After a reconnect, `execution_resume` returns the attempt's `controls` with the warning, so nothing asked meanwhile is lost.
-A harness calls `control_list` with `runner` on each pass: `to_answer`, `to_start` (start each with `issue_claim`, `start: true`, its `dispatch_key` and `retry_of`; a resend returns the same attempt), `to_stop` and `blocked`, worked out from the files, so a service restart neither loses nor repeats work.
+A harness calls `control_list` with `runner` on each pass, and `since` set to the `checked_in_at` of the last answer it acted on: `to_answer`, `to_start` (start each with `issue_claim`, `start: true`, its `dispatch_key` and `retry_of`; a resend returns the same attempt), `to_stop` and `blocked`. The first two are worked out from the files, so a service restart neither loses nor repeats them; `to_stop` counts from `since`, so an answer lost on a reconnect is given again, and a stop may come twice.
 
 ## Safe retries
 

@@ -377,3 +377,201 @@ describe("an agent hears a control on its next call (SHIP-335.5)", () => {
 		);
 	});
 });
+
+describe("the PR 223 review (SHIP-335.5 r2)", () => {
+	it("keeps an accepted retry in to_start past the lease, and in blocked as stalled", async () => {
+		const t = atlas();
+		value(await t.api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR }));
+		value(await t.api.retryExecution({ scope, ref: "ATL-42-e1", author: ASKER }));
+		value(
+			await t.api.ackControl({ scope, id: "ATL-42-e1-c1", outcome: "accepted", author: RUNNER }),
+		);
+		value(await t.api.releaseClaim({ scope, ref: "ATL-42", holder: A }));
+		t.tick(61 * MINUTE);
+		t.restart();
+		const runner = await t.checkIn();
+		expect(runner?.to_start).toMatchObject([
+			{ control: { id: "ATL-42-e1-c1", state: "blocked" }, dispatch_key: "ATL-42-e1-c1" },
+		]);
+		expect(runner?.blocked).toMatchObject([{ id: "ATL-42-e1-c1", blocked_reason: "stalled" }]);
+		// A pending one that is blocked is still to answer.
+		const u = atlas();
+		value(await u.api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR }));
+		value(await u.api.releaseClaim({ scope, ref: "ATL-42", holder: A }));
+		value(await u.api.claimIssue({ scope, ref: "ATL-42", holder: B }));
+		value(await u.api.retryExecution({ scope, ref: "ATL-42-e1", author: ASKER }));
+		const held = await u.checkIn();
+		expect(held?.to_answer.map((one) => [one.id, one.blocked_reason])).toStrictEqual([
+			["ATL-42-e1-c1", "claim_held"],
+		]);
+	});
+
+	it("doesn't record a check-in kept to an issue or an attempt, or one that fails, so no stop is lost", async () => {
+		const t = atlas();
+		value(await t.api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR }));
+		value(await t.api.startExecution({ scope, ref: "ATL-43", holder: B, runner: HERDR }));
+		const first = await t.checkIn();
+		t.tick(MINUTE);
+		value(await t.api.revokeClaim({ scope, ref: "ATL-43", actor: "lee" }));
+		t.tick(MINUTE);
+		const narrow = value(await t.api.listControls({ scope, runner: "herdr", issue: "ATL-42" }));
+		expect(narrow.runner).toMatchObject({ recorded: false, to_stop: [] });
+		expect(
+			error(await t.api.listControls({ scope, runner: "herdr", execution: "ATL-99-e1" })).code,
+		).toBe("not_found.execution");
+		t.tick(MINUTE);
+		const whole = await t.checkIn();
+		expect(whole).toMatchObject({
+			recorded: true,
+			previous_check_in: first?.checked_in_at,
+			since: first?.checked_in_at,
+		});
+		expect(whole?.to_stop.map((one) => one.execution.id)).toStrictEqual(["ATL-43-e1"]);
+	});
+
+	it("gives a lost answer's stops again to a runner that passes since", async () => {
+		const t = atlas();
+		value(await t.api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR }));
+		const applied = await t.checkIn();
+		t.tick(MINUTE);
+		value(await t.api.revokeClaim({ scope, ref: "ATL-42", actor: "lee" }));
+		t.tick(MINUTE);
+		// This answer is lost on a reconnect: the runner never acts on it.
+		expect((await t.checkIn())?.to_stop.map((one) => one.execution.id)).toStrictEqual([
+			"ATL-42-e1",
+		]);
+		t.restart();
+		t.tick(MINUTE);
+		const again = value(
+			await t.api.listControls({ scope, runner: "herdr", since: applied?.checked_in_at ?? "" }),
+		).runner;
+		expect(again?.since).toBe(applied?.checked_in_at);
+		expect(again?.to_stop.map((one) => one.execution.id)).toStrictEqual(["ATL-42-e1"]);
+		// Without it, the previous recorded check-in is used.
+		expect((await t.checkIn())?.to_stop).toStrictEqual([]);
+		expect(error(await t.api.listControls({ scope, since: "2026-12-07T10:40:00Z" })).code).toBe(
+			"invalid_input",
+		);
+		expect(
+			error(await t.api.listControls({ scope, runner: "herdr", since: "yesterday" })),
+		).toMatchObject({ code: "invalid_input", details: { field: "since" } });
+	});
+
+	it("lists a stop stamped a few seconds before the previous check-in, committed after it", async () => {
+		const t = atlas();
+		value(await t.api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR }));
+		t.tick(10_000);
+		await t.checkIn();
+		// The revoke's time was taken before the check-in's, but it landed after the check-in read.
+		t.tick(-3_000);
+		value(await t.api.revokeClaim({ scope, ref: "ATL-42", actor: "lee" }));
+		t.tick(10_000);
+		expect((await t.checkIn())?.to_stop.map((one) => one.execution.id)).toStrictEqual([
+			"ATL-42-e1",
+		]);
+	});
+
+	it("counts a check-in as seen for every attempt it is shown, an instance or none on either side", async () => {
+		// The attempt names no instance; the runner checks in as pane-2.
+		const t = atlas();
+		value(await t.api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR }));
+		value(await t.api.releaseClaim({ scope, ref: "ATL-42", holder: A }));
+		t.tick(MINUTE);
+		value(await t.api.retryExecution({ scope, ref: "ATL-42-e1", author: ASKER }));
+		t.tick(61 * MINUTE);
+		expect(
+			value(await t.api.showControl({ scope, id: "ATL-42-e1-c1" })).control.blocked_reason,
+		).toBe("runner_unseen");
+		const pane = await t.checkIn("pane-2");
+		expect(pane?.to_answer).toMatchObject([{ id: "ATL-42-e1-c1", state: "pending" }]);
+		expect(value(await t.api.showControl({ scope, id: "ATL-42-e1-c1" })).control.state).toBe(
+			"pending",
+		);
+		// The attempt names pane-2; the runner checks in with no instance, and is shown it.
+		const u = atlas();
+		value(
+			await u.api.startExecution({
+				scope,
+				ref: "ATL-42",
+				holder: A,
+				runner: { ...HERDR, instance: "pane-2" },
+			}),
+		);
+		value(await u.api.releaseClaim({ scope, ref: "ATL-42", holder: A }));
+		u.tick(MINUTE);
+		value(await u.api.retryExecution({ scope, ref: "ATL-42-e1", author: ASKER }));
+		u.tick(61 * MINUTE);
+		const bare = await u.checkIn();
+		expect(bare?.to_answer).toMatchObject([{ id: "ATL-42-e1-c1", state: "pending" }]);
+		expect(value(await u.api.showControl({ scope, id: "ATL-42-e1-c1" })).control.state).toBe(
+			"pending",
+		);
+	});
+
+	it("returns blocked controls for pending (and accepted), as they are underneath", async () => {
+		const t = atlas();
+		value(await t.api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR }));
+		value(await t.api.releaseClaim({ scope, ref: "ATL-42", holder: A }));
+		value(await t.api.claimIssue({ scope, ref: "ATL-42", holder: B }));
+		value(await t.api.retryExecution({ scope, ref: "ATL-42-e1", author: ASKER }));
+		const pending = value(await t.api.listControls({ scope, state: ["pending"] }));
+		expect(pending.controls).toMatchObject([{ id: "ATL-42-e1-c1", state: "blocked" }]);
+		expect(value(await t.api.listControls({ scope, state: ["accepted"] })).controls).toStrictEqual(
+			[],
+		);
+		value(
+			await t.api.ackControl({ scope, id: "ATL-42-e1-c1", outcome: "accepted", author: RUNNER }),
+		);
+		expect(
+			value(await t.api.listControls({ scope, state: ["accepted"] })).controls.map((one) => one.id),
+		).toStrictEqual(["ATL-42-e1-c1"]);
+	});
+
+	it("keeps warning while the only acknowledgement is one that doesn't count", async () => {
+		const t = atlas();
+		value(await t.api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR }));
+		value(await t.api.cancelExecution({ scope, ref: "ATL-42", author: ASKER }));
+		t.content.controlFile(
+			ROOT,
+			"ATL-42-e1-c1-ack.md",
+			[
+				"---",
+				"schema_version: 1",
+				`uid: "${uid(0x999)}"`,
+				'id: "ATL-42-e1-c1-ack"',
+				`project_uid: "${ATLAS_UID}"`,
+				`issue_uid: "${uid(42)}"`,
+				`control_uid: "${uid(0x998)}"`,
+				"outcome: accepted",
+				'actor: "someone"',
+				'via: "cli"',
+				'created_at: "2026-12-07T10:40:00Z"',
+				"---",
+				"",
+			].join("\n"),
+		);
+		const shown = value(await t.api.showControl({ scope, id: "ATL-42-e1-c1" })).control;
+		expect(shown).toMatchObject({ state: "pending", ack: { counts: false } });
+		expect(
+			codes(await t.api.postProgress({ scope, ref: "ATL-42", holder: A, summary: "On." })),
+		).toContain("execution.control_pending");
+	});
+
+	it("gives a live attempt's own state in to_stop when its issue closed", async () => {
+		const t = atlas();
+		value(await t.api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR }));
+		value(
+			await t.api.postProgress({
+				scope,
+				ref: "ATL-42",
+				holder: A,
+				summary: "Asked.",
+				blocker: "Which port?",
+			}),
+		);
+		t.content.issue(ROOT, "ATL-42-login.md", issueText(42, { status: "done" }));
+		expect((await t.checkIn())?.to_stop).toMatchObject([
+			{ execution: { id: "ATL-42-e1" }, state: "waiting", reason: "issue_closed" },
+		]);
+	});
+});

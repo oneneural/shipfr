@@ -447,6 +447,7 @@ describe("tools/list", () => {
 			"state",
 			"runner",
 			"instance",
+			"since",
 		]);
 		expect(byName.control_ack?.inputSchema.required).toStrictEqual(["id", "outcome"]);
 		expect(byName.execution_cancel?.inputSchema.required).toStrictEqual(["ref"]);

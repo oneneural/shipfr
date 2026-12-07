@@ -64,7 +64,10 @@ Derived on read, never stored, in this order:
 | `runner_unseen` | Pending, made longer ago than the lease length, and the runner not seen since it was made |
 
 The lease length is the attempt's claim lease while that claim is live, else the default, 60 minutes.
-The runner is seen when it checked in (below) under the attempt's runner name, and its instance when the attempt names one, or when the attempt's own `last_update` in the runtime store is at or after the control (a claim, renew, progress or handoff by its holder).
+The runner is seen by a check-in (below) that would list the attempt: the same runner name, and the check-in or the attempt names no instance, or both name the same one (`seesAttempt`). The check-in being answered counts too, recorded or not, so a runner is never shown a control as `runner_unseen`.
+It is also seen when the attempt's own `last_update` in the runtime store is at or after the control (a claim, renew, progress or handoff by its holder).
+
+A `blocked` control is `pending` or `accepted` underneath (`underlyingState`): a `state` filter matches either, so `--pending` still lists the unanswered ones that are blocked.
 
 An acknowledgement counts when it is valid, its `control_uid` is the control's, a refusal has a reason, and a withdrawal is the asker's or a person's.
 One that doesn't shows with `counts: false` and the note `control.ack_ignored`, and the control reads as unanswered.
@@ -72,20 +75,22 @@ When the runtime store can't be read, no attempt counts as live or ended, so a c
 
 ## A runner's check-in
 
-`listControls` with `runner` (and `instance`, which needs it) keeps to that runner's attempts (`runner.name`, and `runner.instance` when given, or attempts that name none) and first records the check-in: `checkInRunner` in the runtime store (schema 7, `runner_checkins`) keeps the time per project, runner and instance and returns the previous one.
-The answer's `runner` gives `checked_in_at`, `previous_check_in` and four groups, worked out from every state before the `state` filter:
+`listControls` with `runner` (and `instance`, which needs it) keeps to that runner's attempts (`runner.name`, and `runner.instance` when given, or attempts that name none).
+It reads the previous check-in, works the answer out, and only then, for a list without `issue` or `execution` whose reads all succeeded, records the check-in: `checkInRunner` in the runtime store (schema 7, `runner_checkins`) keeps the time per project, runner and instance.
+A list kept to an issue or an attempt, or one that fails, records nothing, since its groups are partial.
+The answer's `runner` gives `checked_in_at`, `previous_check_in`, `since`, `recorded` and four groups, worked out from every state before the `state` filter:
 
-- `to_answer`: pending controls;
-- `to_start`: accepted retries, each with `dispatch_key`, its own ID. Stateless: listed on every check-in until an attempt takes the key, so a restart repeats nothing and loses nothing;
-- `to_stop`: attempts that ended `revoked`, `expired` or `reset` since the previous check-in (compared to the second, so an end in the same second is listed again rather than lost; every such attempt on the first check-in, and any whose end time is unknown), and live attempts on a closed issue (`issue_closed`). A superseded claim isn't listed: the attempt goes on under the session that resumed it;
+- `to_answer`: pending controls, blocked ones too;
+- `to_start`: accepted retries, blocked ones too, each with `dispatch_key`, its own ID. Stateless: listed on every check-in until an attempt takes the key, so a restart repeats nothing and loses nothing;
+- `to_stop`: attempts that ended `revoked`, `expired` or `reset` since `since`, and live attempts on a closed issue (`issue_closed`) with their own state (`running` or `waiting`). `since` is the one the runner passed (the `checked_in_at` of the last answer it acted on, so an answer lost on a reconnect is given again), else the previous recorded check-in; ends from five seconds before it count, to the second (`STOP_MARGIN_MS`), so a revoke stamped before a check-in but committed after its reads isn't lost, and a stop may come twice. Without either, every such attempt, and any whose end time is unknown. A superseded claim isn't listed: the attempt goes on under the session that resumed it;
 - `blocked`: blocked controls.
 
-The check-in is written even when the list is read only otherwise, which is why MCP's `control_list` isn't a read-only tool.
+The check-in is a write, which is why MCP's `control_list` isn't a read-only tool.
 `readRunnerCheckins` on the reader reads the rows without creating or migrating the store, so `control show` stays a read.
 
 ## The pending-control warning
 
-`controlNotices` gives one `execution.control_pending` warning per control with no acknowledgement file on the caller's live attempt at the issue: `details` has the control's `id`, `kind`, the attempt, the `reason`, and who asked.
+`controlNotices` gives one `execution.control_pending` warning per control with no acknowledgement that counts (`faultOf`) on the caller's live attempt at the issue: `details` has the control's `id`, `kind`, the attempt, the `reason`, and who asked.
 Core adds them to `issue claim` and `issue renew` (the caller holds the claim after), `execution progress`, `execution handoff`, `execution resume` and `issue context` with a holder.
 It reads the claim by the caller's token, lists `controls/` once, and reads only the files named for the live attempt; a caller with no live attempt there costs one runtime read.
 

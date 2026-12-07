@@ -501,6 +501,7 @@ const listControls = exact<ListControlsInput>()(
 		state: z.array(z.enum(CONTROL_STATES)).readonly().exactOptional(),
 		runner: text.exactOptional(),
 		instance: text.exactOptional(),
+		since: text.exactOptional(),
 	}),
 );
 

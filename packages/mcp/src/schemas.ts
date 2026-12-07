@@ -1726,12 +1726,17 @@ export const controlListSchema = exact<ControlListArgs>()(
 			.exactOptional(),
 		runner: text
 			.describe(
-				"For a harness checking in: your runner's name (herdr), as your attempts name it. Lists only your attempts' controls, records the check-in, and answers runner with to_answer, to_start, to_stop and blocked.",
+				"For a harness checking in: your runner's name (herdr), as your attempts name it. Lists only your attempts' controls and answers runner with to_answer, to_start, to_stop and blocked; without issue or execution, records the check-in once the list succeeds.",
 			)
 			.exactOptional(),
 		instance: text
 			.describe(
 				`Your runner's instance (a pane, a worker), as your attempts name it: one line, at most ${EXECUTION_RUNNER_INSTANCE_MAX} characters. Needs runner.`,
+			)
+			.exactOptional(),
+		since: text
+			.describe(
+				"Count to_stop from this ISO 8601 date-time with its zone: the checked_in_at of the last answer you acted on, so an answer lost on a reconnect is given again. Without it, your previous recorded check-in. Needs runner.",
 			)
 			.exactOptional(),
 	}),

@@ -167,12 +167,17 @@ export interface ListControlsInput {
 	readonly state?: readonly ControlState[];
 	/**
 	 * A runner checking in (ADR 0030): only its attempts' controls, by its name (`herdr`), with the four groups in
-	 * `ControlList.runner`. The check-in is recorded on this machine, so a control it has seen never shows
-	 * `runner_unseen`.
+	 * `ControlList.runner`. A list without `issue` or `execution` that succeeds records the check-in on this machine,
+	 * so the controls it was shown don't show `runner_unseen`, and its next `to_stop` counts from it.
 	 */
 	readonly runner?: string;
 	/** The runner's instance (`pane-2`): only attempts that name it, or name none. Needs `runner`. */
 	readonly instance?: string;
+	/**
+	 * Count `to_stop` from this time, an ISO 8601 date-time: the `checked_in_at` of the last answer the runner acted on,
+	 * so an answer it lost is given again. Without it, the previous recorded check-in. Needs `runner`.
+	 */
+	readonly since?: string;
 }
 
 export interface ControlList {
@@ -187,16 +192,26 @@ export interface ControlList {
 export interface RunnerControls {
 	readonly name: string;
 	readonly instance: string | null;
-	/** This check-in, and the one before it (null on its first). */
+	/** This check-in, and the recorded one before it (null on its first). */
 	readonly checked_in_at: string;
 	readonly previous_check_in: string | null;
-	/** Pending controls on its attempts, to accept or refuse. */
+	/**
+	 * What `to_stop` counted ends from: the `since` given, else `previous_check_in`; null for every such attempt. Ends
+	 * from a few seconds before it count too, so a stop is listed twice rather than lost.
+	 */
+	readonly since: string | null;
+	/** Whether this check-in was recorded: not for a list kept to an issue or an attempt, whose groups are partial. */
+	readonly recorded: boolean;
+	/** Pending controls on its attempts, to accept or refuse; a blocked one too, and in `blocked`. */
 	readonly to_answer: readonly ControlView[];
-	/** Accepted retries no attempt has started yet, each with the dispatch key to start it with: its ID. */
+	/**
+	 * Accepted retries no attempt has started yet, each with the dispatch key to start it with: its ID. A blocked one is
+	 * listed too, and in `blocked` with its reason: starting it may be refused until the reason clears.
+	 */
 	readonly to_start: readonly { readonly control: ControlView; readonly dispatch_key: string }[];
 	/**
-	 * Its attempts ShipFR no longer counts, to stop: ended revoked, expired or reset, or still live on a closed issue,
-	 * since its previous check-in (every such attempt on its first).
+	 * Its attempts ShipFR no longer counts, to stop: ended revoked, expired or reset since `since` (every such attempt
+	 * without it), or still live on a closed issue.
 	 */
 	readonly to_stop: readonly RunnerStop[];
 	/** Controls on its attempts that are blocked, with their reasons. */

@@ -1,5 +1,5 @@
 import type { ClaimHolder, Diagnostic, Outcome, ProjectDetail } from "@shipfr/contracts";
-import { isControlName, loadRecord, namesAttemptControl } from "./controls.ts";
+import { faultOf, isControlName, loadRecord, namesAttemptControl } from "./controls.ts";
 import type { ClaimReader, ContentReader } from "./ports.ts";
 
 // How an agent session that is its own runner hears of a control (ADR 0030): a warning on its next call on the issue,
@@ -7,7 +7,7 @@ import type { ClaimReader, ContentReader } from "./ports.ts";
 
 /**
  * The `execution.control_pending` warnings for a holder's call on an issue: one per control on the caller's live
- * attempt with no acknowledgement file. Costs one runtime read and one listing of `.shipfr/controls/`, then reads only
+ * attempt with no acknowledgement that counts. Costs one runtime read and one listing of `.shipfr/controls/`, then reads only
  * the files named for the attempt (any case); none for a caller that holds no live attempt there.
  */
 export async function controlNotices(
@@ -35,8 +35,10 @@ export async function controlNotices(
 	const warnings: Diagnostic[] = [];
 	for (const name of mine.sort()) {
 		const record = await loadRecord(ports.content, project.path, project.uid, name, names);
-		if (record === null || record.ack !== null) continue;
+		if (record === null) continue;
 		const { control } = record;
+		// Answered only by an acknowledgement that counts: one ignored (`control.ack_ignored`) leaves it unanswered.
+		if (record.ack !== null && faultOf(control, record.ack) === null) continue;
 		if (!control.valid || control.executionUid !== live.uid || control.kind === null) continue;
 		const id = control.id ?? name.slice(0, -".md".length);
 		const who = control.agent ?? control.actor ?? "someone";

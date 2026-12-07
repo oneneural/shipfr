@@ -206,13 +206,21 @@ function runnerGroupsText(runner: RunnerControls, ctx: HumanContext): string {
 	const { style } = ctx;
 	const who = runner.instance === null ? runner.name : `${runner.name} (${runner.instance})`;
 	const lines = [
-		`${style.bold(`Checked in as ${who}`)}  ${runner.checked_in_at}`,
+		`${style.bold(runner.recorded ? `Checked in as ${who}` : `Looked as ${who}`)}  ${runner.checked_in_at}`,
 		style.dim(
 			runner.previous_check_in === null
 				? "First check-in on this machine."
 				: `Previous check-in: ${runner.previous_check_in}`,
 		),
 	];
+	if (!runner.recorded) {
+		lines.push(
+			style.dim("Not recorded: a list kept to an issue or an attempt doesn't move the check-in."),
+		);
+	}
+	if (runner.since !== null && runner.since !== runner.previous_check_in) {
+		lines.push(style.dim(`Stops counted from ${runner.since}`));
+	}
 	const group = (title: string, hint: string, body: string[]): void => {
 		lines.push(
 			"",
