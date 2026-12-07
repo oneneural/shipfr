@@ -77,7 +77,7 @@ interface ContextPorts {
 	readonly content: ContentReader;
 	/** To tell a verified reopen, which makes earlier evidence stale (ADR 0026). */
 	readonly seals: ReviewSeals;
-	readonly index: Pick<SearchIndex, "issueLinks" | "open">;
+	readonly index: Pick<SearchIndex, "issueLinks" | "documentLinks" | "open">;
 	readonly claims: { readonly reader: ClaimReader; readonly clock: Clock };
 }
 

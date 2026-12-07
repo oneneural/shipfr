@@ -103,6 +103,8 @@ Checked over every file in `.shipfr/issues/` each time issues are read. A value 
 | `link.parent_unresolved` | warning | `parent_uid` matches no file's `uid` (ADR 0017) |
 | `link.milestone_unresolved` | warning | `milestone_uid` matches no milestone file's `uid` (ADR 0017); the issue stays valid and writable |
 | `link.parent_cycle` | warning | Following `parent_uid` leads back to the issue (or it names itself); on every issue in the cycle |
+| `link.document_unresolved` | warning | A `documents` entry, or a body's relative or wiki link, names no document of the project; a body link has `details` with its reason ([documents](documents.md#broken-and-ambiguous-links), ADR 0027) |
+| `link.document_ambiguous` | warning | A body's wiki link names more than one document (a file name or record ID they share); `details.candidates` lists them (ADR 0027) |
 
 ## Readable IDs, parents and children
 

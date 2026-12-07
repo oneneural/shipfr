@@ -74,6 +74,25 @@ export function registerDoc(cli: Runner, program: Command): void {
 		});
 
 	doc
+		.command("links")
+		.description(
+			"every link to a document in the project's documents and issue bodies, checked now: broken and ambiguous ones with why",
+		)
+		.option("--problems", "only the broken and ambiguous links")
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "doc.links";
+			const { project: chosen, problems } = command.optsWithGlobals<{
+				project?: string;
+				problems?: boolean;
+			}>();
+			const outcome = await cli.io.api.listDocLinks({
+				scope: scopeOf(cli.io.cwd, chosen),
+				...(problems === true ? { problems: true } : {}),
+			});
+			cli.report("doc.links", outcome, (value, here) => human.docLinks(value, here));
+		});
+
+	doc
 		.command("create <path>")
 		.description(
 			"create a document inside a writable mount, never over a file; with --series, number a new record in the folder <path>",

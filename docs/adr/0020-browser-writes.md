@@ -239,3 +239,7 @@ While the view is sorted by anything but the manual order, the web offers no mov
 - **Who links:** the local user. For a browser request the service sets `author` to `{ actor: <the user it runs as>, via: "web" }`, replacing any the page sent (the input's type needs one, so the page sends a placeholder), with no agent or session. A service that can't name its user refuses it (`invalid_input`, its hint naming `shipfr issue link`), as it refuses a review or an archive.
 - **Only as told:** the service drops a page's `checkout` and `base`. It never reads its own folder's checkout for a page; the web has no checkout to read.
 - **Each call carries an idempotency key,** so a lost answer is sent once more safely. A token caller's author is taken as sent, as before.
+
+## 2026-12-06: the browser reads a project's broken links (SHIP-330.3)
+
+`listDocLinks` joins the browser's list as a read: the docs view lists the project's broken and ambiguous document links ([ADR 0027](0027-connected-documents.md#2026-12-06-broken-and-ambiguous-links-as-built-ship-3303)). It writes nothing, so it needs no user and no confirmation. Nothing else is added.

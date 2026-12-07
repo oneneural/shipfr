@@ -305,7 +305,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, listEvidence, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, appendDoc, archiveProject, unarchiveProject, reviewPlan, addEvidence, listGitLinks and addGitLink (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7, ADR 0028)", async () => {
+	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, listEvidence, listDocLinks, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, appendDoc, archiveProject, unarchiveProject, reviewPlan, addEvidence, listGitLinks and addGitLink (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7, ADR 0028, SHIP-330.3)", async () => {
 		const { fromPage, calls } = setup("dana");
 		const allowed = [
 			"listProjects",
@@ -319,6 +319,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"showMilestone",
 			"listDocs",
 			"showDoc",
+			"listDocLinks",
 			"showImage",
 			"search",
 			"indexStatus",

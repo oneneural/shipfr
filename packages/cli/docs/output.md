@@ -547,6 +547,9 @@ Every path, given or printed, is relative to the project root with `/` between f
   `project`, `document` (the summary's fields, `frontmatter`, null when there is none, `body` and `diagnostics`), `linked_documents`: the project's other documents whose body links to it with a relative Markdown link or a wiki link (`[[decision-3]]`, `[[docs/spec.md]]`, `[[spec]]`), by path, each `{ "path", "mount", "title" }` (ADR 0027), and `linked_issues`: the project's issues whose `documents` name it or whose body links to it either way, by readable number, each `{ "uid", "id", "title", "status", "file" }`.
   They come from the search index where it still matches the files and from the files where it doesn't, so they are always current; `doc show` never writes the index.
   The human output lists them as `Linked from` (documents) and `Linked issues`.
+  Each body link that names no document is a `link.document_unresolved` warning in `document.diagnostics`, and one that names several is `link.document_ambiguous`, each with its `line` (the file's, frontmatter counted) and `details`: `target`, `form` (`relative` or `wiki`), `reason`, `listed_path` and `candidates` ([broken links](#broken-and-ambiguous-links)).
+  `issue show` carries the same warnings for the issue's body, resolved from the project root.
+- `doc links [--problems]` (`doc.links`; `DocLinks`): every relative and wiki link to a document in the project's document and issue bodies, checked now ([broken links](#broken-and-ambiguous-links)).
 - `issue create --add-doc <path>` (repeat for more; `documents` in `--input` and the API) links documents at creation, with the same rules as `issue edit --add-doc`: a path that is not a document is `not_found.document` (exit 3) with `details.reason`, and no issue is created.
   Each path once; the file gets the listed spellings as a block list (`documents:`, then one `  - path` line each).
 - `issue edit --add-doc <path>` links a document (repeat for more), `--remove-doc <path>` removes a link (even one that no longer resolves), `--clear documents` writes null.
@@ -576,6 +579,20 @@ Every path, given or printed, is relative to the project root with `/` between f
   `doc mount` takes `--key`, `--exclude` (repeatable), `--landing`, `--expected-revision` and `--idempotency-key`; `doc unmount` the last two.
   Unmounting the last mount removes the `documentation` key with it, so the descriptor reads as it did before the first mount.
   MCP's `doc_mount` and `doc_unmount` take the same arguments and answer the same envelopes.
+
+
+### Broken and ambiguous links
+
+`doc show` and `issue show` warn of each body link that names no document or several, and `doc links` reports them for the whole project ([ADR 0027](../../../docs/adr/0027-connected-documents.md#2026-12-06-broken-and-ambiguous-links-as-built-ship-3303)).
+Each target counts once per file, at the first line naming it; lines are the file's, from 1, frontmatter counted. A link to a section is checked for its document only.
+
+- **Unresolved** (`link.document_unresolved`), with `details.reason`: `missing`; `outside_mount` (a link out of its mount, or a wiki path in no mount); `excluded`; `not_markdown`; `too_large` (over 1 MiB); `case_mismatch`, with `details.listed_path`, the listed path that differs only in case; `no_record`, a wiki target of a record ID's form (`[[decision-1]]`) that no document has.
+- **Ambiguous** (`link.document_ambiguous`): a wiki name or record ID several documents share, with every candidate in `details.candidates`.
+- A relative link out of every mount to a file that exists in the project (`[readme](../README.md)`) is no document link, and is never reported.
+- `doc links` (`DocLinks`): `project`; `links`, sorted by file then line, each with `file` (relative to the project root; `.shipfr/issues/<name>` for an issue), `source` (`document` or `issue`), `issue` (its ID, or null), `line`, `form`, `target` (a relative link's path from the project root, a wiki link's target as written), `state` (`resolved`, `unresolved`, `ambiguous`), `path` (when resolved), `reason`, `listed_path` and `candidates`; and `checked`: `documents`, `issues`, `links`, `unresolved`, `ambiguous`.
+  `--problems` keeps only the unresolved and ambiguous links; `checked` still counts every one.
+  The human output is a table of `FILE` (with `:line`), `LINK`, `RESULT` (the document a link names, the reason, or `ambiguous:` and the candidates) and `ISSUE`, then a summary line.
+- Always current: a file's links come from the search index while its stamp holds and from the file otherwise; with no index every file is read, and nothing is written. The exit code is 0 whatever the links' state.
 
 ## Paging a list
 

@@ -504,12 +504,13 @@ describe("doc show lists the documents and issue bodies that link to it", () => 
 		value(await api.rebuildIndex({ scope }));
 		const rebuilt = value(await api.showDoc({ scope, path: "docs/spec.md" }));
 		expect(rebuilt).toStrictEqual(without);
+		// Lines count from the top of the file, its frontmatter included (SHIP-330.3).
 		const stored = ports.index.entries.get(ATLAS_UID);
 		expect(stored?.get("document:docs/how/deep.md")?.bodyLinks).toStrictEqual([
-			{ path: "docs/spec.md", line: 4 },
+			{ path: "docs/spec.md", line: 7 },
 		]);
 		expect(stored?.get("issue:ATL-1-recover.md")?.bodyLinks).toStrictEqual([
-			{ path: "docs/spec.md", line: 2 },
+			{ path: "docs/spec.md", line: 11 },
 		]);
 	});
 

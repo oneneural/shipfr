@@ -1,5 +1,7 @@
 import type {
 	DocAppendResult,
+	DocLink,
+	DocLinks,
 	DocList,
 	DocMountResult,
 	DocShow,
@@ -125,6 +127,60 @@ export function docShow(
 	}
 	const body = document.body.trim();
 	if (body !== "") lines.push("", indent(body));
+	return `${lines.join("\n")}\n`;
+}
+
+/** Why a link names no document, in words (ADR 0027). */
+const LINK_REASON: Readonly<Record<NonNullable<DocLink["reason"]>, string>> = {
+	missing: "no such document",
+	outside_mount: "outside every mount",
+	excluded: "excluded by its mount",
+	not_markdown: "not UTF-8 text",
+	too_large: "larger than 1 MiB",
+	case_mismatch: "differs only in case from",
+	no_record: "no document has this record ID",
+};
+
+function linkProblem(link: DocLink): string {
+	if (link.state === "ambiguous") return `ambiguous: ${link.candidates.join(", ")}`;
+	if (link.state === "resolved") return link.path ?? "";
+	if (link.reason === null) return "broken";
+	const why = LINK_REASON[link.reason];
+	return link.reason === "case_mismatch"
+		? `${why} ${link.listed_path ?? "a listed document"}`
+		: why;
+}
+
+/** `doc links`: each link by file and line, what it names, and why a broken or ambiguous one names no single document. */
+export function docLinks(result: DocLinks, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { checked } = result;
+	const lines = [style.bold(projectLine(result.project, ctx)), ""];
+	const problems = checked.unresolved + checked.ambiguous;
+	const summary = `${count(checked.links, "link")} in ${count(checked.documents, "document")} and ${count(checked.issues, "issue")}: ${
+		problems === 0
+			? "none broken or ambiguous"
+			: `${checked.unresolved} broken, ${checked.ambiguous} ambiguous`
+	}.`;
+	if (result.links.length === 0) {
+		lines.push(summary);
+		return `${lines.join("\n")}\n`;
+	}
+	const rows = result.links.map((link) => {
+		const where = link.line === null ? link.file : `${link.file}:${link.line}`;
+		const target = link.form === "wiki" ? `[[${link.target}]]` : link.target;
+		const problem = linkProblem(link);
+		return [
+			where,
+			target,
+			link.state === "resolved" ? problem : style.warning(problem),
+			link.issue ?? "",
+		];
+	});
+	const head = ["FILE", "LINK", "RESULT", "ISSUE"];
+	const any = result.links.some((link) => link.issue !== null);
+	const cells = any ? [head, ...rows] : [head.slice(0, 3), ...rows.map((row) => row.slice(0, 3))];
+	lines.push(...columns(cells).map((line, i) => (i === 0 ? style.dim(line) : line)), "", summary);
 	return `${lines.join("\n")}\n`;
 }
 

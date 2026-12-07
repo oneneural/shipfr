@@ -107,6 +107,7 @@ export type IssueContextArgs = Project & {
 };
 export type DocListArgs = Project & Omit<ListDocsInput, "scope"> & Paging;
 export type DocShowArgs = Project & { readonly path: string };
+export type DocLinksArgs = Project & { readonly problems?: boolean };
 export type DocCreateArgs = Project & Omit<CreateDocInput, "scope" | "actor">;
 // A whole source (SHIP-305.5) is the browser's: the tool replaces a body or sets keys. The actor is the session's.
 export type DocUpdateArgs = Project & Omit<UpdateDocInput, "scope" | "source" | "actor">;
@@ -453,6 +454,18 @@ export const docShowSchema = exact<DocShowArgs>()(
 		path: text.describe(
 			"The document's path relative to the project root, with `/` between folders, exactly as doc_list gives it (docs/guide.md), or its record ID (decision-42).",
 		),
+	}),
+);
+
+export const docLinksSchema = exact<DocLinksArgs>()(
+	z.strictObject({
+		project,
+		problems: z
+			.boolean()
+			.describe(
+				"true (the default): only the broken and ambiguous links; false: every link, the resolved ones with the document they name.",
+			)
+			.exactOptional(),
 	}),
 );
 

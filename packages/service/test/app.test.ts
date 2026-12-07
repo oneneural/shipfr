@@ -180,6 +180,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	resetClaims: { scope, actor: "dana" },
 	listDocs: { scope, mount: "docs" },
 	showDoc: { scope, path: "docs/guide.md" },
+	listDocLinks: { scope, problems: true },
 	showImage: { scope, src: "img/flow.png", document: "docs/guide.md" },
 	createDoc: {
 		scope,

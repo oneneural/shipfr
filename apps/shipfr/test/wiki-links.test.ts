@@ -63,7 +63,8 @@ describe("wiki links as backlinks", () => {
 		rmSync(join(docs, "old"), { recursive: true });
 		expect(await from("docs/releasing.md")).toStrictEqual([["docs/index.md"], ["ATL-43"]]);
 
-		// No index, and an index built before wiki links (schema 8): the same answer from the files.
+		// No index, and an index built before wiki links (schema 8): the same answer from the files. Lines are the
+		// file's, frontmatter counted (schema 10).
 		const index = join(m.data, "index.sqlite");
 		rmSync(index);
 		const without = await show("docs/releasing.md");
@@ -75,7 +76,7 @@ describe("wiki links as backlinks", () => {
 		expect(await show("docs/releasing.md")).toStrictEqual(without);
 		expect((await m.run(["search", "releasing", "--json"], atlas)).code).toBe(0);
 		const check = new DatabaseSync(index, { readOnly: true });
-		expect(check.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 9 });
+		expect(check.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 10 });
 		expect(
 			check
 				.prepare("SELECT path, line FROM links WHERE kind = 'wiki' ORDER BY path")
@@ -85,7 +86,7 @@ describe("wiki links as backlinks", () => {
 			{ path: "Releasing", line: 3 },
 			{ path: "café notes".normalize("NFC"), line: 9 },
 			{ path: "decision-3", line: 3 },
-			{ path: "docs/releasing.md", line: 1 },
+			{ path: "docs/releasing.md", line: 10 },
 		]);
 		check.close();
 

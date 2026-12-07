@@ -40,6 +40,7 @@ const fileEvents = {
 			"test/web-workflow-live.test.ts",
 			"test/web-milestone-live.test.ts",
 			"test/web-import-live.test.ts",
+			"test/web-broken-links.test.ts",
 		],
 	},
 } as const;

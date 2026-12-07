@@ -6,6 +6,7 @@ import {
 	COMMENTS_LIMIT_MAX,
 	type CommentView,
 	type Diagnostic,
+	type DocLinks,
 	type DocList,
 	type DocShow,
 	EXECUTION_ENTRIES_MAX,
@@ -229,6 +230,19 @@ export const docsQuery = (projectUid: string) =>
 		queryKey: ["project", projectUid, "docs"],
 		queryFn: (): Promise<DocList> =>
 			unwrap(service.listDocs({ scope: { cwd: NO_FOLDER, project: projectUid } })),
+	});
+
+/**
+ * A project's broken and ambiguous document links (`listDocLinks` with `problems`, SHIP-330.3): the docs view's
+ * Broken links list and its count. Under the project's key, so any change in the project reads it again.
+ */
+export const docLinksQuery = (projectUid: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "doc-links"],
+		queryFn: (): Promise<DocLinks> =>
+			unwrap(
+				service.listDocLinks({ scope: { cwd: NO_FOLDER, project: projectUid }, problems: true }),
+			),
 	});
 
 /**

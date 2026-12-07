@@ -57,6 +57,7 @@ import {
 import { verifyBacklogImport } from "./import-verify.ts";
 import { indexStatus, rebuildIndex } from "./index-admin.ts";
 import { listIssues, showIssue } from "./issues.ts";
+import { listDocLinks } from "./link-problems.ts";
 import { listMilestones, showMilestone } from "./milestone-views.ts";
 import { createMilestone, editMilestone } from "./milestone-writes.ts";
 import { mountDocs, unmountDocs } from "./mount-docs.ts";
@@ -468,6 +469,13 @@ export function createShipfr(ports: Ports): Shipfr {
 			guard(() =>
 				inProject(scope, "read", (project) =>
 					showDoc({ content: reader.content, index: ports.index }, project, path),
+				),
+			),
+		// Every link to a document, checked now (ADR 0027): reads the files and the index's rows, never writes.
+		listDocLinks: ({ scope, problems }) =>
+			guard(() =>
+				inProject(scope, "read", (project) =>
+					listDocLinks({ content: reader.content, index: ports.index }, project, problems === true),
 				),
 			),
 		// Images are read through the reader only, by the document path rules (SHIP-305.3); never written.

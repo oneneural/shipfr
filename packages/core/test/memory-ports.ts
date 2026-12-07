@@ -2126,6 +2126,8 @@ export class MemoryIndex implements SearchIndex {
 						links: e.links,
 						bodyLinks: e.bodyLinks.map((link) => link.path),
 						wikiLinks: e.wikiLinks.map((link) => link.target),
+						bodyLinkLines: e.bodyLinks.map((link) => link.line),
+						wikiLinkLines: e.wikiLinks.map((link) => link.line),
 						blockedBy: e.blockedBy,
 						parentUid: e.parentUid,
 					},
@@ -2150,6 +2152,8 @@ export class MemoryIndex implements SearchIndex {
 						title: e.title,
 						bodyLinks: e.bodyLinks.map((link) => link.path),
 						wikiLinks: e.wikiLinks.map((link) => link.target),
+						bodyLinkLines: e.bodyLinks.map((link) => link.line),
+						wikiLinkLines: e.wikiLinks.map((link) => link.line),
 					},
 				]),
 		);

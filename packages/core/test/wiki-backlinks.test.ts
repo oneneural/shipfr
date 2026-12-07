@@ -92,7 +92,7 @@ describe("doc show counts wiki links (SHIP-330.2)", () => {
 			{ target: "café notes", line: 3 },
 		]);
 		expect(stored?.get("issue:ATL-1-recover.md")?.wikiLinks).toStrictEqual([
-			{ target: "RELEASING", line: 2 },
+			{ target: "RELEASING", line: 11 },
 		]);
 		const indexed = await Promise.all(
 			["docs/releasing.md", "docs/pick.md", "docs/guide.md"].map((path) => backlinks(api, path)),

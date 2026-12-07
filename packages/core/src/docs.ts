@@ -16,9 +16,11 @@ import {
 } from "@shipfr/contracts";
 import { documentRevision, parseDocument, revisionOf } from "@shipfr/markdown";
 import { type BacklinkPorts, linkedDocuments, linkedIssues, wikiMatcher } from "./backlinks.ts";
+import { bodyOffset, folderOf } from "./doc-links.ts";
 import { checkPathForm, isMarkdownName, isWithin, joinPath, relativeTo } from "./doc-paths.ts";
 import { type Exclusions, exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
 import { refOf } from "./issues.ts";
+import { bodyLinkWarnings } from "./link-problems.ts";
 import { failure, success } from "./outcome.ts";
 import { checkPage, pageOf } from "./page.ts";
 import type { ContentReader, DocumentFile, MountFilter, MountRead, WatchMount } from "./ports.ts";
@@ -174,7 +176,24 @@ export async function showDoc(
 	if (!readable.ok) return readable;
 	const found = await findDocumentOrRecord(ports.content, project, asked);
 	if (found.kind === "refused") return refusedDocument(project, asked, found);
-	const document = await withRecordWarnings(ports.content, project, found.document);
+	// The link warnings and the backlinks share one read of the index's document rows.
+	const given = ports.index;
+	let rows: ReturnType<BacklinkPorts["index"]["documentLinks"]> | null = null;
+	ports = {
+		content: ports.content,
+		index: {
+			issueLinks: (uid) => given.issueLinks(uid),
+			documentLinks: (uid) => {
+				rows ??= given.documentLinks(uid);
+				return rows;
+			},
+		},
+	};
+	const document = await withLinkWarnings(
+		ports,
+		project,
+		await withRecordWarnings(ports.content, project, found.document),
+	);
 	// One matcher for both, so the documents are walked, and their record IDs read, at most once (ADR 0027).
 	const wiki = wikiMatcher(ports, project, document);
 	const [linked, documents] = await Promise.all([
@@ -249,6 +268,25 @@ export async function readRecords(
 	}
 	for (const list of ids.values()) list.sort(compare);
 	return { ids, supersededBy, paths };
+}
+
+/** A document shown with a warning for each body link that names no document, or several (ADR 0027). */
+async function withLinkWarnings(
+	ports: BacklinkPorts,
+	project: ProjectDetail,
+	document: DocumentDetail,
+): Promise<DocumentDetail> {
+	const found = await bodyLinkWarnings(
+		ports,
+		project,
+		document.body,
+		folderOf(document.path),
+		bodyOffset(document.frontmatter_source),
+		document.path,
+	);
+	return found.length === 0
+		? document
+		: { ...document, diagnostics: [...document.diagnostics, ...found] };
 }
 
 /** A document shown with the warnings only the whole project tells: a record ID another has, a `superseded_by` none is. */

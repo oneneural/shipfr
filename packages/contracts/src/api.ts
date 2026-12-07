@@ -30,10 +30,12 @@ import type {
 	AppendDocInput,
 	CreateDocInput,
 	DocAppendResult,
+	DocLinks,
 	DocList,
 	DocMountResult,
 	DocShow,
 	DocWriteResult,
+	ListDocLinksInput,
 	ListDocsInput,
 	MountDocsInput,
 	ShowDocInput,
@@ -578,6 +580,11 @@ export interface ShipfrApi {
 	 * `not_found.document`.
 	 */
 	showDoc(input: ShowDocInput): Promise<Outcome<DocShow>>;
+	/**
+	 * Every link to a document in the project's document and issue bodies, checked against its documents now: resolved,
+	 * unresolved (with why) or ambiguous (with the candidates), by file and line (ADR 0027). Reads only.
+	 */
+	listDocLinks(input: ListDocLinksInput): Promise<Outcome<DocLinks>>;
 	/**
 	 * An image a document or an issue body shows (SHIP-305.3): its address resolved and bounded by ADR 0010's rules,
 	 * its type and pixel size read from its bytes; any refusal is `not_found.image`. Reads only.

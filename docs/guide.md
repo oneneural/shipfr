@@ -120,6 +120,7 @@ Every change is kept in this machine's activity log for 90 days (at most 100,000
 
 A project's docs are mounted where they are, never copied, and linked from its issues. In the web app a long document has a table of contents beside it, and a link to `other.md#section` or `#section` lands on that heading.
 A wiki link names a document by record ID, path or file name: `[[decision-3]]`, `[[docs/releasing.md]]`, `[[releasing#tags|the tags]]`. ShipFR opens it in the web app and counts it under the document's Linked from; one that names no document, or more than one, is marked. Outside ShipFR it shows as written.
+A link that names no document, or more than one, is a warning on the document or issue, with its line and why; `shipfr doc links --problems` and the Broken links entry in the web app's docs view list every one in the project.
 Edit (or E) opens a document's Markdown source, frontmatter included; ⌘S saves exactly what you typed, keeping the file's line endings. If the file changes on disk while you edit, your text is kept and the editor offers theirs. A mount with `editable: false` stays read-only and says so.
 
 <picture>
@@ -132,6 +133,7 @@ shipfr doc mount docs --exclude drafts   # one item in .shipfr/project.md
 shipfr doc mount README.md            # a single file works too, and so does the project root (.)
 shipfr doc list                       # every mounted document by path, with its title
 shipfr doc show docs/guide.md         # one document, read in place, with the issues that link to it
+shipfr doc links --problems           # every broken or ambiguous link to a document, by file and line
 shipfr doc create docs/setup.md --body-file setup.md   # a new document inside a mount, never over a file
 shipfr doc create decisions --series decision --title "Keep notes in Markdown"   # the next decision-<n>
 shipfr doc show decision-1            # a record by its ID; doc list --series decision --status proposed filters

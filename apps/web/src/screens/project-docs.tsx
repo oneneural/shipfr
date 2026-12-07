@@ -24,6 +24,7 @@ import {
 } from "react";
 import { docQuery, docsQuery } from "../api.ts";
 import { AppendHere } from "../components/append-here.tsx";
+import { BrokenLinks, BrokenLinksEntry } from "../components/broken-links.tsx";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { DocEditor } from "../components/doc-editor.tsx";
 import { DocLifecycle } from "../components/doc-lifecycle.tsx";
@@ -96,17 +97,20 @@ const SECTION_LINE = 24;
 export function ProjectDocs({
 	project,
 	path,
+	links = false,
 }: {
 	project: ProjectSummary;
-	/** The stored path the URL names; null on `/projects/$ref/docs`. */
+	/** The stored path the URL names; null on `/projects/$ref/docs` and on the Broken links list. */
 	path: string | null;
+	/** `/projects/$ref/docs/links`: the project's broken and ambiguous links in place of a document (SHIP-330.3). */
+	links?: boolean;
 }): ReactElement {
 	const ref = projectRef(project);
 	const name = projectName(project);
 	const list = useQuery(docsQuery(project.uid));
 	const slow = useDelayed(list.isPending, 150);
 
-	if (path === null && list.data !== undefined) {
+	if (path === null && !links && list.data !== undefined) {
 		const first = firstDocument(list.data);
 		if (first !== null) {
 			return <Navigate to="/projects/$ref/docs/$" params={{ ref, _splat: first }} replace />;
@@ -119,7 +123,13 @@ export function ProjectDocs({
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<ViewHeader
-				trail={open === undefined ? [name, "Docs"] : [name, "Docs", open.title]}
+				trail={
+					links
+						? [name, "Docs", "Broken links"]
+						: open === undefined
+							? [name, "Docs"]
+							: [name, "Docs", open.title]
+				}
 				title="Docs"
 			/>
 			{list.isError ? (
@@ -135,6 +145,7 @@ export function ProjectDocs({
 						aria-label="Mounted files"
 						className="flex w-56 shrink-0 flex-col overflow-y-auto border-r px-2 py-4 max-lg:w-48"
 					>
+						<BrokenLinksEntry projectRef={ref} projectUid={project.uid} current={links} />
 						{list.data === undefined ? null : (
 							<Decisions projectRef={ref} list={list.data} open={path} />
 						)}
@@ -151,7 +162,9 @@ export function ProjectDocs({
 						)}
 					</aside>
 					<div className="flex min-h-0 min-w-0 flex-1 flex-col">
-						{path === null ? (
+						{links ? (
+							<BrokenLinks projectRef={ref} projectUid={project.uid} />
+						) : path === null ? (
 							list.data === undefined ? null : (
 								<p className="px-8 py-6 text-muted-foreground">
 									{list.data.documents.length === 0

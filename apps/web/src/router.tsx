@@ -117,6 +117,7 @@ function HomeScreen(): ReactElement | null {
  * `/projects/$ref/backlog` and `/projects/$ref/blocked`, each with `/issues/$issue`: its Backlog and Blocked views
  * (SHIP-289.6), with the named issue open over the view.
  * `/projects/$ref/docs` and `/projects/$ref/docs/<stored path>`: its docs, with the named document open (SHIP-13.5).
+ * `/projects/$ref/docs/links`: its broken and ambiguous document links (SHIP-330.3); no document's path is `links`.
  * `/projects/$ref/milestones` and `/projects/$ref/milestones/$milestone`: its milestones, or one (SHIP-282.11).
  * `/projects/$ref/overview`: where it lives, its repositories and mounts (SHIP-282.11).
  * `/projects/$ref/agents` and `/projects/$ref/executions/$execution`: its agents, and one execution's record (SHIP-314.1).
@@ -125,6 +126,9 @@ function HomeScreen(): ReactElement | null {
 function Project(): ReactElement | null {
 	const { ref } = projectRoute.useParams();
 	const { issue, _splat, milestone, execution } = useParams({ strict: false });
+	const links = useRouterState({
+		select: (state) => state.matches.some((match) => match.routeId === docLinksRoute.id),
+	});
 	const view = useRouterState({
 		select: (
 			state,
@@ -133,7 +137,8 @@ function Project(): ReactElement | null {
 			if (ids.includes(projectAgentsRoute.id)) return "agents";
 			if (ids.includes(projectActivityRoute.id)) return "activity";
 			if (ids.includes(executionRoute.id)) return "execution";
-			if (ids.includes(docsRoute.id) || ids.includes(docRoute.id)) return "docs";
+			if (ids.includes(docsRoute.id) || ids.includes(docRoute.id) || ids.includes(docLinksRoute.id))
+				return "docs";
 			if (ids.includes(milestonesRoute.id) || ids.includes(milestoneRoute.id)) return "milestones";
 			if (ids.includes(overviewRoute.id)) return "overview";
 			if (ids.includes(backlogRoute.id) || ids.includes(backlogIssueRoute.id)) return "backlog";
@@ -178,7 +183,8 @@ function Project(): ReactElement | null {
 			<ProjectDocs
 				key={project.uid}
 				project={project}
-				path={_splat === undefined || _splat === "" ? null : _splat}
+				path={links || _splat === undefined || _splat === "" ? null : _splat}
+				links={links}
 			/>
 		);
 	}
@@ -302,6 +308,14 @@ const docsRoute = createRoute({
 	loader: ProjectDocs.preload,
 });
 
+// The project's broken and ambiguous links (SHIP-330.3). A document's path ends in .md or .markdown, so none is this.
+const docLinksRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "docs/links",
+	component: () => null,
+	loader: ProjectDocs.preload,
+});
+
 // The stored path, `/`-separated, each segment URL-encoded (the URL contract shared with search, SHIP-13.6).
 const docRoute = createRoute({
 	getParentRoute: () => projectRoute,
@@ -401,6 +415,7 @@ export function createAppRouter(queryClient: QueryClient) {
 				projectIndexRoute,
 				issueRoute,
 				docsRoute,
+				docLinksRoute,
 				docRoute,
 				milestonesRoute,
 				milestoneRoute,

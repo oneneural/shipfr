@@ -254,7 +254,7 @@ export type ActivityScope =
 export interface ActivityReadPorts {
 	readonly activity?: ActivityStore;
 	readonly content: ContentReader;
-	readonly index: Pick<SearchIndex, "issueLinks" | "open">;
+	readonly index: Pick<SearchIndex, "issueLinks" | "documentLinks" | "open">;
 	readonly clock: Clock;
 }
 
