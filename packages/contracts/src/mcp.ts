@@ -6,6 +6,7 @@ import type { ErrorCode } from "./errors.ts";
 import type { ExecutionRunnerInput } from "./execution.ts";
 import type { MilestoneList } from "./milestone.ts";
 import type { ProjectList, ProjectSummary } from "./records.ts";
+import type { ReleaseList } from "./release.ts";
 import type { SearchResult } from "./search.ts";
 
 /** One page of a list an MCP tool returns: the page's rows, and the cursor for the next page (null on the last). */
@@ -22,6 +23,11 @@ export interface MilestonePage extends MilestoneList {
 
 /** `EpicList` a page at a time, for `epic_list`; `total` counts every epic file. */
 export interface EpicPage extends EpicList {
+	readonly next_cursor: string | null;
+}
+
+/** `ReleaseList` a page at a time, for `release_list`; `total` counts every release file. */
+export interface ReleasePage extends ReleaseList {
 	readonly next_cursor: string | null;
 }
 

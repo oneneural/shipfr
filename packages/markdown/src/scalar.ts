@@ -54,6 +54,14 @@ export function renderBlockList(
 	);
 }
 
+/** A new block mapping's lines under its key, two spaces in, one key per line, in the given key order. */
+export function renderBlockMapping(entries: Readonly<Record<string, string | number>>): string[] {
+	return Object.entries(entries).map(
+		([key, value]) =>
+			`  ${key}: ${typeof value === "number" ? renderNumber(value) : renderScalar(value, undefined, "map")}`,
+	);
+}
+
 /** A new mapping on one line, `{ value: 3, unit: points }`, in the given key order. */
 export function renderFlowMapping(entries: Readonly<Record<string, string | number>>): string {
 	const pairs = Object.entries(entries).map(

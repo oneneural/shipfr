@@ -34,6 +34,7 @@ import type {
 	RuntimeStore,
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
+import { loadReleases, resolveReleaseTarget } from "./releases.ts";
 import { wholeSeconds } from "./time.ts";
 import { checkWorkflowValid, readWorkflow, statesOf } from "./workflow.ts";
 import { decorate, gateWrite } from "./worktree.ts";
@@ -206,6 +207,15 @@ async function create(
 				epicWarnings = [...epics.warnings, ...unresolvedLink(EPIC, epics.files, epicUid)];
 			}
 		}
+		// Its release (ADR 0031): only the planned one asked for; a child never copies its parent's.
+		let releaseUid: string | null = null;
+		if (values.release !== undefined && values.release !== null) {
+			const releases = await loadReleases(ports.content, current);
+			if (!releases.ok) return releases;
+			const found = resolveReleaseTarget(releases.value, values.release, current);
+			if (!found.ok) return found;
+			releaseUid = found.value.uid;
+		}
 		const id =
 			parent === null
 				? `${projectKey}-${nextNumber(loaded.value, projectKey)}`
@@ -218,6 +228,7 @@ async function create(
 			createdAt,
 			parentUid: parent?.uid ?? null,
 			epicUid,
+			releaseUid,
 		});
 		if (dryRun) {
 			// The issue as the file would read: the bytes the writer would make, read as `issue show` reads a file.
@@ -362,6 +373,7 @@ function newIssueFields(
 		readonly createdAt: string;
 		readonly parentUid: string | null;
 		readonly epicUid: string | null;
+		readonly releaseUid: string | null;
 	},
 ): NewIssueField[] {
 	const fields: NewIssueField[] = [
@@ -380,6 +392,9 @@ function newIssueFields(
 	}
 	if (identity.epicUid !== null) {
 		fields.push({ key: "epic_uid", value: identity.epicUid, quote: true });
+	}
+	if (identity.releaseUid !== null) {
+		fields.push({ key: "release_uid", value: identity.releaseUid, quote: true });
 	}
 	if (values.priority !== undefined) fields.push({ key: "priority", value: values.priority });
 	if (values.assignee !== undefined) {

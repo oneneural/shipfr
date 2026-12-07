@@ -174,6 +174,24 @@ describe("FolderWatch.check", () => {
 		expect(names(w)).toStrictEqual([]);
 	});
 
+	it("gives no issue names for a release file created, edited or deleted, and is no longer current once the releases folder appears (ADR 0031)", () => {
+		const { root } = project();
+		const releases = join(root, ".shipfr", "releases");
+		const w = watch(root);
+		expect(w.current()).toBe(true);
+		mkdirSync(releases);
+		expect(w.current()).toBe(false);
+		expect(w.check()).toBeNull();
+		writeFileSync(join(releases, "release-1-0-12-0.md"), "---\n---\n");
+		expect(names(w)).toStrictEqual([]);
+		writeFileSync(join(releases, "release-1-0-12-0.md"), "---\nstatus: released\n---\n");
+		expect(names(w)).toStrictEqual([]);
+		writeFileSync(join(releases, ".release-1-0-12-0.md.1.tmp"), "a");
+		expect(w.check()).toBeNull();
+		rmSync(join(releases, "release-1-0-12-0.md"));
+		expect(names(w)).toStrictEqual([]);
+	});
+
 	it("gives `all` when the issues folder appears, or is removed and made again", () => {
 		const { root, issues } = project(false);
 		const w = watch(root);
@@ -382,9 +400,9 @@ describe("FolderWatch.checkDocuments", () => {
 		};
 		const w = watchMounts(root, [], { watch: spy, recursive: false });
 		// `.shipfr/comments`, `.shipfr/controls`, `.shipfr/epics`, `.shipfr/evidence`, `.shipfr/git-links`,
-		// `.shipfr/milestones`, `.shipfr/requests`, `.shipfr/reviews` and `.shipfr/workflows` are tried too; they don't
-		// exist here, so nothing is watched there (SHIP-272, SHIP-282.11, SHIP-300.5, ADR 0026, ADR 0028, ADR 0029,
-		// ADR 0030).
+		// `.shipfr/milestones`, `.shipfr/releases`, `.shipfr/requests`, `.shipfr/reviews` and `.shipfr/workflows` are tried
+		// too; they don't exist here, so nothing is watched there (SHIP-272, SHIP-282.11, SHIP-300.5, ADR 0026, ADR 0028,
+		// ADR 0029, ADR 0030, ADR 0031).
 		expect(opened.sort()).toStrictEqual([
 			".shipfr",
 			".shipfr/comments",
@@ -394,6 +412,7 @@ describe("FolderWatch.checkDocuments", () => {
 			".shipfr/git-links",
 			".shipfr/issues",
 			".shipfr/milestones",
+			".shipfr/releases",
 			".shipfr/requests",
 			".shipfr/reviews",
 			".shipfr/workflows",

@@ -21,7 +21,8 @@ export function isReopen(workflow: WorkflowDefinition, from: string | null, to: 
  * A reopen's consequences, as every client states them: the evidence records the reopen makes stale (those recorded
  * before `reopenedAt`, the reopen review's `created_at`, by the same rule as staleness), the verified approvals of the
  * plan as it stands (they still count), and the claim (unchanged). `plan` is the plan's revision as the move leaves
- * it; `claim` the issue's live claim; `would` words them for a check or a dry run, which write nothing.
+ * it; `claim` the issue's live claim; `shippedIn` names each release whose `shipped` list holds the issue (ADR 0031),
+ * which keeps it; `would` words them for a check or a dry run, which write nothing.
  */
 export function reopenConsequences(input: {
 	readonly reviews: readonly ReviewFile[];
@@ -30,6 +31,8 @@ export function reopenConsequences(input: {
 	readonly claim: ClaimView | null;
 	readonly reopenedAt: string;
 	readonly would: boolean;
+	/** Each release that shipped the issue, by version (else ID); left out or empty, no sentence. */
+	readonly shippedIn?: readonly string[];
 }): Omit<IssueReopen, "review" | "reason"> {
 	const ids = (files: readonly EvidenceFile[]) =>
 		files.flatMap((file) => (file.id === null ? [] : [file.id]));
@@ -81,6 +84,12 @@ export function reopenConsequences(input: {
 				: would
 					? `${claim.actor}'s claim would be unchanged`
 					: `${claim.actor}'s claim is unchanged`,
+			// A reopened issue stays shipped: no release file is edited (ADR 0031's amendment to ADR 0026).
+			...(input.shippedIn ?? []).map((release) =>
+				would
+					? `It shipped in ${release}; the release would keep it`
+					: `It shipped in ${release}; the release keeps it`,
+			),
 			would ? "No record would be edited or deleted" : "No record was edited or deleted",
 		],
 	};

@@ -274,6 +274,10 @@ export interface ContentReader {
 	listEpicFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/epics/`, by name; symbolic links are not followed. */
 	readEpicFile(root: string, name: string): Promise<SourceRead>;
+	/** The names of the `*.md` entries directly in `.shipfr/releases/`, except names starting with `.` (ADR 0031). */
+	listReleaseFiles(root: string): Promise<IssueFolderRead>;
+	/** One entry of `.shipfr/releases/`, by name; symbolic links are not followed. */
+	readReleaseFile(root: string, name: string): Promise<SourceRead>;
 }
 
 /** One frontmatter key of a new descriptor, in the order core chose. */
@@ -288,9 +292,23 @@ export interface DescriptorField {
  * One value core decided to write: a text field's new string, `blocked` as a boolean, the labels (at least one), the estimate as its value
  * and unit, or null to clear it.
  */
+/** The keys only a release file has, which a release edit, ship or roll back writes (ADR 0031). */
+export type ReleaseKey =
+	| "version"
+	| "tag"
+	| "url"
+	| "released_at"
+	| "source"
+	| "shipped"
+	| "rolled_back_at"
+	| "rollback_reason";
+
 export interface FieldEdit {
-	/** A field `issue edit` changes, or the manual order's `rank` (ADR 0018), which only `issue rank` writes. */
-	readonly key: Exclude<EditableField, "body"> | "rank";
+	/**
+	 * A field `issue edit` changes, the manual order's `rank` (ADR 0018), which only `issue rank` writes, or a key only a
+	 * release has (ADR 0031).
+	 */
+	readonly key: Exclude<EditableField, "body"> | "rank" | ReleaseKey;
 	readonly value:
 		| string
 		| boolean
@@ -305,6 +323,11 @@ export interface FieldEdit {
 	readonly replaceCollection?: boolean;
 	/** Let a mapping replace a single value the key holds (`duplicate_of`, ADR 0031). */
 	readonly replaceScalar?: boolean;
+	/**
+	 * Write a list or mapping inserted new one entry per line (block style), as a release's `source` and `shipped` are
+	 * shown in ADR 0031; left out, an inserted list or mapping is written in flow style.
+	 */
+	readonly block?: boolean;
 }
 
 /** An edit core decided on: the new values and body, and the exact revision the file must still have. */
@@ -752,6 +775,26 @@ export interface ContentWriter {
 	): Promise<IssueWrite>;
 	/** `settleWrite` for a write to `.shipfr/epics/`. */
 	settleEpicWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
+	/** Writes a new entry of `.shipfr/releases/` (ADR 0031) as `createIssueFile` writes an issue; makes the folder first. */
+	createReleaseFile(
+		root: string,
+		name: string,
+		file: NewIssueFile | PreparedFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite>;
+	/** Edits an entry of `.shipfr/releases/` as `editIssueFields` edits an issue. */
+	editReleaseFields(
+		root: string,
+		name: string,
+		edit: FieldsEdit,
+		journal?: WriteJournal,
+	): Promise<IssueWrite>;
+	/** `settleWrite` for a write to `.shipfr/releases/`. */
+	settleReleaseWrite(
 		root: string,
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
@@ -1223,6 +1266,9 @@ export type KeyedOperation =
 	/** An epic file made or edited (ADR 0031): its key, and the journal entry of the file. */
 	| "epic.create"
 	| "epic.edit"
+	/** A release file made or edited, a ship and a roll back included (ADR 0031): its key, and the journal entry. */
+	| "release.create"
+	| "release.edit"
 	/** The Backlog.md import's writes to the descriptor (its origin, ADR 0017): journal entries only. */
 	| "import.backlog"
 	/** `import bundle --apply` (SHIP-293.5): a journal entry only; each of its writes names its own operation. */

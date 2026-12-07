@@ -150,6 +150,7 @@ export function watchProjectFolders(
 	const workflows = join(shipfr, "workflows");
 	const milestones = join(shipfr, "milestones");
 	const epics = join(shipfr, "epics");
+	const releases = join(shipfr, "releases");
 	const comments = join(shipfr, "comments");
 	const reviews = join(shipfr, "reviews");
 	const evidence = join(shipfr, "evidence");
@@ -162,6 +163,7 @@ export function watchProjectFolders(
 	let flows: FSWatcher | null = null;
 	let marks: FSWatcher | null = null;
 	let plans: FSWatcher | null = null;
+	let ships: FSWatcher | null = null;
 	let notes: FSWatcher | null = null;
 	let verdicts: FSWatcher | null = null;
 	let proofs: FSWatcher | null = null;
@@ -173,6 +175,7 @@ export function watchProjectFolders(
 	let flowsId = identity(workflows);
 	let marksId = identity(milestones);
 	let plansId = identity(epics);
+	let shipsId = identity(releases);
 	let notesId = identity(comments);
 	let verdictsId = identity(reviews);
 	let proofsId = identity(evidence);
@@ -192,6 +195,7 @@ export function watchProjectFolders(
 		flows?.close();
 		marks?.close();
 		plans?.close();
+		ships?.close();
 		notes?.close();
 		verdicts?.close();
 		proofs?.close();
@@ -203,6 +207,7 @@ export function watchProjectFolders(
 		flows = null;
 		marks = null;
 		plans = null;
+		ships = null;
 		notes = null;
 		verdicts = null;
 		proofs = null;
@@ -273,6 +278,16 @@ export function watchProjectFolders(
 	const armEpics = (): void => {
 		plans?.close();
 		plans = open(epics, (name) => {
+			if (name === null || (!name.startsWith(".") && name.endsWith(".md"))) {
+				onHint({ kind: "names", names: [] });
+			}
+		});
+	};
+
+	// A release file (ADR 0031) is the project's own, as an epic file is.
+	const armReleases = (): void => {
+		ships?.close();
+		ships = open(releases, (name) => {
 			if (name === null || (!name.startsWith(".") && name.endsWith(".md"))) {
 				onHint({ kind: "names", names: [] });
 			}
@@ -359,6 +374,10 @@ export function watchProjectFolders(
 			plansId = identity(epics);
 			armEpics();
 			onHint({ kind: "names", names: [] });
+		} else if (name === "releases") {
+			shipsId = identity(releases);
+			armReleases();
+			onHint({ kind: "names", names: [] });
 		} else if (name === "comments") {
 			notesId = identity(comments);
 			armComments();
@@ -396,6 +415,8 @@ export function watchProjectFolders(
 	if (marks === null) marksId = null;
 	armEpics();
 	if (plans === null) plansId = null;
+	armReleases();
+	if (ships === null) shipsId = null;
 	armComments();
 	if (notes === null) notesId = null;
 	armReviews();
@@ -482,6 +503,7 @@ export function watchProjectFolders(
 		workflows,
 		milestones,
 		epics,
+		releases,
 		comments,
 		reviews,
 		evidence,
@@ -499,6 +521,7 @@ export function watchProjectFolders(
 			identity(workflows) === flowsId &&
 			identity(milestones) === marksId &&
 			identity(epics) === plansId &&
+			identity(releases) === shipsId &&
 			identity(comments) === notesId &&
 			identity(reviews) === verdictsId &&
 			identity(evidence) === proofsId &&
@@ -510,6 +533,7 @@ export function watchProjectFolders(
 			(flowsId === null) === (flows === null) &&
 			(marksId === null) === (marks === null) &&
 			(plansId === null) === (plans === null) &&
+			(shipsId === null) === (ships === null) &&
 			(notesId === null) === (notes === null) &&
 			(verdictsId === null) === (verdicts === null) &&
 			(proofsId === null) === (proofs === null) &&
@@ -524,6 +548,7 @@ export function watchProjectFolders(
 				workflows,
 				milestones,
 				epics,
+				releases,
 				comments,
 				reviews,
 				evidence,
@@ -810,6 +835,7 @@ function statFiles(
 	workflows: string,
 	milestones: string,
 	epics: string,
+	releases: string,
 	comments: string,
 	reviews: string,
 	evidence: string,
@@ -847,6 +873,7 @@ function statFiles(
 	for (const [name, key] of statFolder(workflows)) own.push(`workflows/${name}=${key}`);
 	for (const [name, key] of statFolder(milestones)) own.push(`milestones/${name}=${key}`);
 	for (const [name, key] of statFolder(epics)) own.push(`epics/${name}=${key}`);
+	for (const [name, key] of statFolder(releases)) own.push(`releases/${name}=${key}`);
 	return {
 		descriptor: own.join("\n"),
 		folder,

@@ -25,6 +25,7 @@ import {
 	isEpicWrite,
 	isExecutionWrite,
 	isMilestoneWrite,
+	isReleaseWrite,
 	journaledWrite,
 } from "./journal.ts";
 import { moveReasons, needsCompletionFiles, refusedMove } from "./move.ts";
@@ -132,6 +133,7 @@ export async function submitIssue(
 				!isExecutionWrite(entry) &&
 				!isMilestoneWrite(entry) &&
 				!isEpicWrite(entry) &&
+				!isReleaseWrite(entry) &&
 				(entry.file === name || (entry.issueUid !== null && entry.issueUid === detail.uid)),
 		);
 		if (blocks.length > 0) {
