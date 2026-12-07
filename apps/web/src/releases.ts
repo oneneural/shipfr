@@ -8,6 +8,7 @@ import type {
 	ReleaseEdit,
 	ReleaseStatus,
 	ReleaseSummary,
+	ShipfrError,
 	ShippedIn,
 	WorkflowCategory,
 	WorkflowState,
@@ -144,6 +145,67 @@ export function shippedInText(
 	const rolledBack = shipped.status === "rolled_back" ? ", rolled back" : "";
 	const reopened = category === "done" || category === "canceled" ? "" : ", reopened";
 	return `Shipped in ${name}${rolledBack}${reopened}`;
+}
+
+/** An issue a refused ship names, and what happened to it, for the dialog to list. */
+export interface ShipRefusalLine {
+	/** Its ID, else its UID. */
+	readonly ref: string;
+	readonly title: string | null;
+	/** What happened to it, in a few words. */
+	readonly text: string;
+	/** Whether this issue is why the ship was refused, rather than an edit that landed before it. */
+	readonly failed: boolean;
+}
+
+const textOf = (value: unknown): string | null => (typeof value === "string" ? value : null);
+const entriesOf = (value: unknown): readonly Record<string, unknown>[] =>
+	Array.isArray(value)
+		? value.filter(
+				(entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null,
+			)
+		: [];
+
+/**
+ * The issues a refused ship names (ADR 0031), from its `details`: with `open`, each open issue's edit, failed (and
+ * why) or already done before the refusal (left out, or moved to which release), since those edits stay; else, with
+ * `issues`, the open issues that stopped it, each with its state's label from `states`. Empty for a refusal that
+ * names none.
+ */
+export function shipRefusalLines(
+	error: ShipfrError,
+	states: readonly WorkflowState[] = [],
+): readonly ShipRefusalLine[] {
+	const details = error.details ?? {};
+	const lineOf = (
+		entry: Record<string, unknown>,
+		text: string,
+		failed: boolean,
+	): ShipRefusalLine | null => {
+		const ref = textOf(entry.id) ?? textOf(entry.uid);
+		return ref === null ? null : { ref, title: textOf(entry.title), text, failed };
+	};
+	const edits = entriesOf(details.open);
+	const lines =
+		edits.length > 0
+			? edits.map((entry) => {
+					if (entry.result === "failed") {
+						const why = entriesOf([entry.error])[0];
+						return lineOf(entry, `Not changed: ${textOf(why?.message) ?? "refused"}`, true);
+					}
+					const movedTo = textOf(entry.moved_to);
+					return lineOf(
+						entry,
+						movedTo === null ? "Already left out" : `Already moved to ${movedTo}`,
+						false,
+					);
+				})
+			: entriesOf(details.issues).map((entry) => {
+					const status = textOf(entry.status);
+					const label = states.find((state) => state.slug === status)?.label ?? status;
+					return lineOf(entry, label === null ? "Still open" : `Still open: ${label}`, true);
+				});
+	return lines.filter((line): line is ShipRefusalLine => line !== null);
 }
 
 /**

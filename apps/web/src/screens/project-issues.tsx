@@ -199,6 +199,7 @@ export function ProjectIssues({
 				id: each.id,
 				uid: each.uid,
 				title: each.version ?? each.title,
+				names: [each.uid, each.version],
 			})),
 		[releaseList.data],
 	);

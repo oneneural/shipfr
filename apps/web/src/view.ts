@@ -126,8 +126,8 @@ export function sortIssues<T extends Sorted>(issues: readonly T[], sort: IssueSo
 
 /**
  * The view's part of a project's URL (SHIP-289.5): the filter and the sort as plain text, each list comma-separated,
- * each left out when empty or the default. `none` is a field's "none" choice; milestones, epics, cycles and releases
- * go by ID.
+ * each left out when empty or the default. `none` is a field's "none" choice; milestones, epics and cycles go by
+ * ID, a release by its ID, UID or version (ADR 0031).
  *
  * `?state=todo,in_progress&blocked=yes&claimed=yes&label=web,none&priority=urgent,high&type=bug&assignee=dana&milestone=m-2&epic=epic-1&cycle=cycle-3&release=release-4&sort=priority&dir=asc`
  */

@@ -22,6 +22,7 @@ import {
 	isFiltered,
 	type MilestoneName,
 	NO_FILTER,
+	namesIt,
 	toggleState,
 	toggleValue,
 	type ValueField,
@@ -193,7 +194,7 @@ export function IssueFilterMenu({
 		];
 	}, [issues, releases]);
 	const titleIn = (choices: readonly MilestoneChoice[], id: string): string => {
-		const found = choices.find((each) => each.id.toLowerCase() === id.toLowerCase());
+		const found = choices.find((each) => namesIt(each, id));
 		return found?.title == null ? id : `${found.id} ${found.title}`;
 	};
 	const valueText = (field: ValueField, value: string | null): string =>

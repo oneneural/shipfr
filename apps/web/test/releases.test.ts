@@ -12,6 +12,7 @@ import {
 	releaseSections,
 	shipPreview,
 	shippedInText,
+	shipRefusalLines,
 } from "../src/releases.ts";
 
 function release(
@@ -143,5 +144,90 @@ describe("shippedInText", () => {
 		expect(shippedInText({ ...shipped("released"), version: null }, "done")).toBe(
 			"Shipped in release-1",
 		);
+	});
+});
+
+describe("shipRefusalLines", () => {
+	const states = SOFTWARE_WORKFLOW.states;
+	const issue = (n: number, status: string) => ({
+		uid: `u-${n}`,
+		id: `ATL-${n}`,
+		title: `Issue ${n}`,
+		status,
+	});
+
+	it("names each issue whose leave-out failed, and why, beside the ones already left out", () => {
+		const lines = shipRefusalLines({
+			code: "release.open_issues",
+			message: "1 of the 2 open issues of 0.12.0 could not be left out, so it was not shipped.",
+			details: {
+				issues: [issue(2, "todo")],
+				open: [
+					{ ...issue(1, "in_progress"), result: "changed", moved_to: null },
+					{
+						...issue(2, "todo"),
+						result: "failed",
+						moved_to: null,
+						error: { code: "issue.archived", message: "ATL-2 is archived." },
+					},
+				],
+			},
+		});
+		expect(lines).toStrictEqual([
+			{ ref: "ATL-1", title: "Issue 1", text: "Already left out", failed: false },
+			{ ref: "ATL-2", title: "Issue 2", text: "Not changed: ATL-2 is archived.", failed: true },
+		]);
+	});
+
+	it("says which issues were already moved when the ship is refused after its issue edits landed", () => {
+		const lines = shipRefusalLines({
+			code: "conflict.stale_revision",
+			message: "The release changed.",
+			details: {
+				open: [
+					{ ...issue(1, "todo"), result: "changed", moved_to: "0.13.0" },
+					{
+						uid: "u-3",
+						id: null,
+						title: null,
+						status: "todo",
+						result: "unchanged",
+						moved_to: "0.13.0",
+					},
+				],
+			},
+		});
+		expect(lines).toStrictEqual([
+			{ ref: "ATL-1", title: "Issue 1", text: "Already moved to 0.13.0", failed: false },
+			{ ref: "u-3", title: null, text: "Already moved to 0.13.0", failed: false },
+		]);
+	});
+
+	it("names the open issues that stopped a ship, by their state's label", () => {
+		const lines = shipRefusalLines(
+			{
+				code: "release.open_issues",
+				message: "0.12.0 has 1 open issue, so it was not shipped: ATL-4.",
+				details: { issues: [issue(4, "in_progress"), issue(5, "gone")] },
+			},
+			states,
+		);
+		expect(lines).toStrictEqual([
+			{ ref: "ATL-4", title: "Issue 4", text: "Still open: In Progress", failed: true },
+			{ ref: "ATL-5", title: "Issue 5", text: "Still open: gone", failed: true },
+		]);
+	});
+
+	it("names nothing for a refusal without issues, or details it can't read", () => {
+		expect(
+			shipRefusalLines({ code: "release.wrong_status", message: "Only a planned release ships." }),
+		).toStrictEqual([]);
+		expect(
+			shipRefusalLines({
+				code: "release.open_issues",
+				message: "x",
+				details: { open: "nope", issues: [null, 3, { title: "no ref" }] },
+			}),
+		).toStrictEqual([]);
 	});
 });

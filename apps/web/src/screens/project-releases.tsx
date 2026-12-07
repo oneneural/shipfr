@@ -50,7 +50,9 @@ import {
 	releaseName,
 	releaseRef,
 	releaseSections,
+	type ShipRefusalLine,
 	shipPreview,
+	shipRefusalLines,
 } from "../releases.ts";
 import { newRelease } from "../shortcuts.ts";
 import { ApiError, isArchived, projectName, projectRef } from "../state.ts";
@@ -406,6 +408,14 @@ function ReleaseContent({
 	/** What the ship from this page did, to show under the header until the page closes. */
 	const [shipResult, setShipResult] = useState<ReleaseShip | null>(null);
 	const planned = release.status === "planned";
+	const heading = useRef<HTMLHeadingElement>(null);
+	/** After a ship or a roll back its button is gone: focus goes to the heading, not the page's body. */
+	const [refocus, setRefocus] = useState(false);
+	useEffect(() => {
+		if (!refocus) return;
+		setRefocus(false);
+		heading.current?.focus();
+	}, [refocus]);
 	return (
 		<article
 			data-release-page={release.id ?? release.uid ?? release.file}
@@ -436,8 +446,11 @@ function ReleaseContent({
 					) : null}
 				</div>
 				<h1
+					ref={heading}
+					tabIndex={-1}
+					data-release-heading=""
 					className={cn(
-						"font-semibold text-xl leading-7",
+						"font-semibold text-xl leading-7 outline-none",
 						release.version === null && "text-muted-foreground",
 					)}
 				>
@@ -453,6 +466,8 @@ function ReleaseContent({
 						}}
 						className="text-base text-muted-foreground"
 					/>
+				) : edit.editable ? (
+					<AddTitle release={release} edit={edit} />
 				) : release.title === null ? null : (
 					<p className="text-base text-muted-foreground">{release.title}</p>
 				)}
@@ -600,7 +615,10 @@ function ReleaseContent({
 					states={states}
 					project={project}
 					edit={edit}
-					onShipped={setShipResult}
+					onShipped={(ship) => {
+						setShipResult(ship);
+						setRefocus(true);
+					}}
 				/>
 			) : null}
 			{edit.editable && release.status === "released" ? (
@@ -609,6 +627,7 @@ function ReleaseContent({
 					onOpenChange={(open) => setDialog(open ? "rollback" : null)}
 					release={release}
 					edit={edit}
+					onDone={() => setRefocus(true)}
 				/>
 			) : null}
 		</article>
@@ -737,14 +756,84 @@ function ShippedList({
 const CHANGED =
 	"The release changed while you edited it: it now shows the new version, so edit again.";
 
+/** A release with no title: Add title opens a field (Enter or leaving it saves, Esc closes it). */
+function AddTitle({
+	release,
+	edit,
+}: {
+	release: ReleaseDetail;
+	edit: ReleaseEditing;
+}): ReactElement {
+	const [draft, setDraft] = useState<string | null>(null);
+	const revision = useFormRevision(release.revision);
+	/** Whether a save is on its way: Enter then leaving the field saves once. */
+	const saving = useRef(false);
+	if (draft === null) {
+		return (
+			<Button
+				variant="ghost"
+				size="sm"
+				data-release-add-title=""
+				className="self-start text-muted-foreground"
+				onClick={() => {
+					revision.open();
+					setDraft("");
+				}}
+			>
+				<Plus strokeWidth={1.5} aria-hidden="true" />
+				Add title
+			</Button>
+		);
+	}
+	const save = async (): Promise<void> => {
+		const title = draft.replace(/\s+/g, " ").trim();
+		if (title === "") {
+			setDraft(null);
+			return;
+		}
+		if (saving.current) return;
+		saving.current = true;
+		const outcome = await edit.save({ title }, revision.current);
+		saving.current = false;
+		if (outcome?.ok === true) setDraft(null);
+		else if (outcome !== null) revision.refused(outcome.error);
+	};
+	return (
+		<input
+			aria-label="Title"
+			data-edit-title=""
+			value={draft}
+			// biome-ignore lint/a11y/noAutofocus: opened by a person to type the title
+			autoFocus
+			placeholder="What this release is"
+			onChange={(event) => setDraft(event.target.value)}
+			onBlur={() => void save()}
+			onKeyDown={(event) => {
+				if (event.key === "Enter") {
+					event.preventDefault();
+					void save();
+				} else if (event.key === "Escape") {
+					event.preventDefault();
+					event.stopPropagation();
+					setDraft(null);
+				}
+			}}
+			className={cn(INPUT, "max-w-md text-base")}
+		/>
+	);
+}
+
 /** The release page's writes, each as the local user under a revision the page read; a refusal says why. */
 interface ReleaseEditing {
 	/** Whether ShipFR would write the file: a valid release of a writable project, with a revision and a ref. */
 	readonly editable: boolean;
 	readonly sending: boolean;
 	readonly refusal: string | null;
-	/** Saves a value under `revision` (by default the one shown); true once written, its refusal shown on the page. */
-	readonly save: (change: ReleaseChange, revision?: string | null) => Promise<boolean>;
+	/** Saves a value under `revision` (by default the one shown); its outcome, a refusal also shown on the page. */
+	readonly save: (
+		change: ReleaseChange,
+		revision?: string | null,
+	) => Promise<Outcome<ReleaseEdit> | null>;
 	/** Sends a change and answers its outcome, for a dialog to show (a ship's or a roll back's). */
 	readonly send: (change: ReleaseChange, revision: string) => Promise<Outcome<ReleaseEdit> | null>;
 	readonly refuse: (text: string) => void;
@@ -768,16 +857,56 @@ function useReleaseEdit(release: ReleaseDetail, project: ProjectSummary): Releas
 		setSending(false);
 		return outcome;
 	};
-	const save = async (change: ReleaseChange, revision?: string | null): Promise<boolean> => {
+	const save = async (
+		change: ReleaseChange,
+		revision?: string | null,
+	): Promise<Outcome<ReleaseEdit> | null> => {
 		const at = revision ?? release.revision;
-		if (at === null) return false;
+		if (at === null) return null;
 		setRefusal(null);
 		const outcome = await send(change, at);
-		if (outcome === null) return false;
-		if (!outcome.ok) setRefusal(refusalText(outcome.error));
-		return outcome.ok;
+		if (outcome !== null && !outcome.ok) setRefusal(refusalText(outcome.error));
+		return outcome;
 	};
 	return { editable, sending, refusal, save, send, refuse: setRefusal };
+}
+
+/** The revision a form writes under, and how it moves on. */
+interface FormRevision {
+	/** The revision the person saw: the one shown when the form opened, or the newer one shown after a refusal. */
+	readonly current: string | null;
+	/** Takes the revision shown now, as the form opens. */
+	readonly open: () => void;
+	/** After a write the service refused: a stale revision lets the form take the next one the page shows. */
+	readonly refused: (error: ShipfrError) => void;
+}
+
+/**
+ * The revision a form sends (ADR 0020): the one read when it opened, so a change on disk since is refused, never
+ * written unseen. Once refused as stale, the page reads the release again and shows the change, and the form takes
+ * that revision, keeping what was typed, so the next try can land rather than being refused again and again.
+ */
+function useFormRevision(shown: string | null): FormRevision {
+	const [current, setCurrent] = useState(shown);
+	/** The revision a stale refusal named, until the page shows a newer one. */
+	const [stale, setStale] = useState<string | null>(null);
+	if (stale !== null && shown !== null && shown !== stale) {
+		setCurrent(shown);
+		setStale(null);
+	}
+	return {
+		current,
+		open: () => {
+			setCurrent(shown);
+			setStale(null);
+		},
+		refused: (error) => {
+			if (error.code === "conflict.stale_revision" && current !== null) {
+				if (shown !== null && shown !== current) setCurrent(shown);
+				else setStale(current);
+			}
+		},
+	};
 }
 
 /**
@@ -792,7 +921,7 @@ function ReleaseDue({
 	edit: ReleaseEditing;
 }): ReactElement {
 	const [draft, setDraft] = useState<string | null>(null);
-	const revision = useRef<string | null>(null);
+	const revision = useFormRevision(release.revision);
 	const id = useId();
 	if (!edit.editable) {
 		return <span className="font-mono text-[13px]">{release.due ?? "None"}</span>;
@@ -804,7 +933,7 @@ function ReleaseDue({
 				data-edit="release-due"
 				aria-label={`Due date: ${release.due ?? "No due date"}`}
 				onClick={() => {
-					revision.current = release.revision;
+					revision.open();
 					setDraft(release.due ?? "");
 				}}
 				className={cn(
@@ -817,7 +946,9 @@ function ReleaseDue({
 		);
 	}
 	const save = async (due: string | null): Promise<void> => {
-		if (await edit.save({ due }, revision.current)) setDraft(null);
+		const outcome = await edit.save({ due }, revision.current);
+		if (outcome?.ok === true) setDraft(null);
+		else if (outcome !== null) revision.refused(outcome.error);
 	};
 	return (
 		<form
@@ -885,7 +1016,7 @@ function ReleaseBody({
 	issueRefs: IssueRefs;
 }): ReactElement | null {
 	const [draft, setDraft] = useState<string | null>(null);
-	const revision = useRef<string | null>(null);
+	const revision = useFormRevision(release.revision);
 	const body = release.body ?? "";
 	const lead = leadOf(body);
 	if (draft !== null) {
@@ -895,7 +1026,9 @@ function ReleaseBody({
 				setDraft(null);
 				return;
 			}
-			if (await edit.save({ body: text }, revision.current)) setDraft(null);
+			const outcome = await edit.save({ body: text }, revision.current);
+			if (outcome?.ok === true) setDraft(null);
+			else if (outcome !== null) revision.refused(outcome.error);
 		};
 		return (
 			<div data-release-body-editor="" className="flex flex-col gap-2">
@@ -946,7 +1079,7 @@ function ReleaseBody({
 					className="self-start text-muted-foreground"
 					data-release-edit-body=""
 					onClick={() => {
-						revision.current = release.revision;
+						revision.open();
 						setDraft(body.slice(lead.length));
 					}}
 				>
@@ -961,7 +1094,7 @@ function ReleaseBody({
 /** A refused write in one sentence, for the person: a stale revision says to look again. */
 function refusalText(error: ShipfrError): string {
 	if (error.code === "conflict.stale_revision") {
-		return "The release changed since this page read it: it now shows the new version, so try again.";
+		return "The release changed since you opened this: the page now shows the change, so check it and try again.";
 	}
 	return error.message;
 }
@@ -1028,6 +1161,7 @@ function ReleaseDialog({
 	onOpenChange,
 	title,
 	data,
+	busy = false,
 	children,
 }: {
 	open: boolean;
@@ -1035,10 +1169,17 @@ function ReleaseDialog({
 	title: string;
 	/** Its `data-*` name, for tests. */
 	data: string;
+	/** While its write is on its way: Esc and X don't close it, so its outcome shows. */
+	busy?: boolean;
 	children: ReactNode;
 }): ReactElement {
 	return (
-		<Dialog.Root open={open} onOpenChange={onOpenChange}>
+		<Dialog.Root
+			open={open}
+			onOpenChange={(next) => {
+				if (next || !busy) onOpenChange(next);
+			}}
+		>
 			<Dialog.Portal>
 				<Dialog.Backdrop className="fixed inset-0 z-50 bg-black/20 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
 				<Dialog.Popup
@@ -1053,7 +1194,8 @@ function ReleaseDialog({
 						<Dialog.Title className="flex-1 font-medium text-sm">{title}</Dialog.Title>
 						<Dialog.Close
 							aria-label="Close (Escape)"
-							className="flex size-7 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+							disabled={busy}
+							className="flex size-7 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring disabled:opacity-50"
 						>
 							<X className="size-4" strokeWidth={1.5} aria-hidden="true" />
 						</Dialog.Close>
@@ -1084,6 +1226,30 @@ function IssueNames({
 					<StatusIcon status={issue.status} blocked={issue.blocked} />
 					<span className="font-mono text-muted-foreground text-xs">{issue.id ?? "-"}</span>
 					<span className="truncate">{issue.title ?? fileName(issue.file)}</span>
+				</li>
+			))}
+		</ul>
+	);
+}
+
+/** The issues a refused ship named: why each stopped it, or what was already done to it before the refusal. */
+function RefusalLines({ lines }: { lines: readonly ShipRefusalLine[] }): ReactElement {
+	return (
+		<ul data-ship-refusal-issues="" className="flex flex-col gap-0.5 text-sm">
+			{lines.map((line) => (
+				<li
+					key={line.ref}
+					data-ship-refusal-issue={line.ref}
+					data-failed={line.failed || undefined}
+					className="flex flex-col"
+				>
+					<span className="flex items-baseline gap-2">
+						<span className="font-mono text-muted-foreground text-xs">{line.ref}</span>
+						<span className="min-w-0 truncate">{line.title ?? ""}</span>
+					</span>
+					<span className={cn("pl-1", line.failed ? "text-destructive" : "text-muted-foreground")}>
+						{line.text}
+					</span>
 				</li>
 			))}
 		</ul>
@@ -1121,6 +1287,7 @@ function ShipDialog({
 			onOpenChange={onOpenChange}
 			title={`Ship ${releaseName(release)}`}
 			data="ship-dialog"
+			busy={edit.sending}
 		>
 			<ShipForm
 				release={release}
@@ -1157,7 +1324,7 @@ function ShipForm({
 }): ReactElement {
 	const id = useId();
 	// The revision the person looked at: a change since is refused, never shipped unseen.
-	const revision = useRef(release.revision);
+	const revision = useFormRevision(release.revision);
 	const preview = useMemo(() => shipPreview(issues, states), [issues, states]);
 	const others = useQuery(releasesQuery(project.uid)).data?.releases;
 	const targets = useMemo(
@@ -1171,6 +1338,8 @@ function ShipForm({
 	const [moveTo, setMoveTo] = useState<string>("");
 	const [commit, setCommit] = useState("");
 	const [problem, setProblem] = useState<string | null>(null);
+	/** The issues a refused ship named: those that stopped it, and edits that landed before it. */
+	const [named, setNamed] = useState<readonly ShipRefusalLine[]>([]);
 	const target = moveTo === "" ? (targets[0]?.uid ?? "") : moveTo;
 	const name = releaseName(release);
 
@@ -1178,6 +1347,7 @@ function ShipForm({
 		event.preventDefault();
 		if (edit.sending || revision.current === null) return;
 		setProblem(null);
+		setNamed([]);
 		const open = preview.open.length > 0;
 		if (open && choice === "move" && target === "") {
 			setProblem("Pick the planned release to move the open issues to.");
@@ -1191,7 +1361,9 @@ function ShipForm({
 		const outcome = await edit.send(change, revision.current);
 		if (outcome === null) return;
 		if (!outcome.ok) {
+			revision.refused(outcome.error);
 			setProblem(refusalText(outcome.error));
+			setNamed(shipRefusalLines(outcome.error, states));
 			return;
 		}
 		if (outcome.value.ship !== undefined) onDone(outcome.value.ship);
@@ -1303,15 +1475,16 @@ function ShipForm({
 					ships with no source.
 				</p>
 			</div>
-			<div aria-live="polite">
+			<div aria-live="polite" className="flex flex-col gap-1.5">
 				{problem === null ? null : (
 					<p role="alert" data-ship-problem="" className="text-destructive text-sm">
 						{problem}
 					</p>
 				)}
+				{named.length === 0 ? null : <RefusalLines lines={named} />}
 			</div>
 			<div className="flex items-center justify-end gap-2">
-				<Button variant="ghost" onClick={onCancel}>
+				<Button variant="ghost" disabled={edit.sending} onClick={onCancel}>
 					Cancel
 				</Button>
 				<Button type="submit" disabled={edit.sending} data-ship-submit="">
@@ -1331,11 +1504,14 @@ function RollbackDialog({
 	onOpenChange,
 	release,
 	edit,
+	onDone,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	release: ReleaseDetail;
 	edit: ReleaseEditing;
+	/** Once rolled back, after the dialog closes. */
+	onDone: () => void;
 }): ReactElement {
 	return (
 		<ReleaseDialog
@@ -1343,8 +1519,17 @@ function RollbackDialog({
 			onOpenChange={onOpenChange}
 			title={`Roll back ${releaseName(release)}`}
 			data="rollback-dialog"
+			busy={edit.sending}
 		>
-			<RollbackForm release={release} edit={edit} onDone={() => onOpenChange(false)} />
+			<RollbackForm
+				release={release}
+				edit={edit}
+				onDone={() => {
+					onOpenChange(false);
+					onDone();
+				}}
+				onCancel={() => onOpenChange(false)}
+			/>
 		</ReleaseDialog>
 	);
 }
@@ -1353,13 +1538,15 @@ function RollbackForm({
 	release,
 	edit,
 	onDone,
+	onCancel,
 }: {
 	release: ReleaseDetail;
 	edit: ReleaseEditing;
 	onDone: () => void;
+	onCancel: () => void;
 }): ReactElement {
 	const id = useId();
-	const revision = useRef(release.revision);
+	const revision = useFormRevision(release.revision);
 	const [reason, setReason] = useState("");
 	const [problem, setProblem] = useState<string | null>(null);
 
@@ -1375,6 +1562,7 @@ function RollbackForm({
 		const outcome = await edit.send({ status: "rolled_back", reason: why }, revision.current);
 		if (outcome === null) return;
 		if (!outcome.ok) {
+			revision.refused(outcome.error);
 			setProblem(refusalText(outcome.error));
 			return;
 		}
@@ -1418,7 +1606,7 @@ function RollbackForm({
 				)}
 			</div>
 			<div className="flex items-center justify-end gap-2">
-				<Button variant="ghost" onClick={onDone}>
+				<Button variant="ghost" disabled={edit.sending} onClick={onCancel}>
 					Cancel
 				</Button>
 				<Button

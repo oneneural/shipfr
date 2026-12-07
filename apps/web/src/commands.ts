@@ -96,7 +96,12 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 	// Only once the project has a cycle (ADR 0031).
 	{ id: "go.cycles", title: "Cycles", group: "go", keys: [[["G"], ["C"]]] },
 	// Only once the project has a release (ADR 0031).
-	{ id: "go.releases", title: "Releases", group: "go", keys: [[["G"], ["R"]]] },
+	{
+		id: "go.releases",
+		title: "Releases, once there is one",
+		group: "go",
+		keys: [[["G"], ["R"]]],
+	},
 	{ id: "go.docs", title: "Docs", group: "go", keys: [[["G"], ["D"]]] },
 	// The design guide's G then A: the project's agents in a project, else every project's (SHIP-314.1).
 	{ id: "go.agents", title: "Agents", group: "go", keys: [[["G"], ["A"]]] },

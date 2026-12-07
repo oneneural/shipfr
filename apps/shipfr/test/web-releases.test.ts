@@ -1,3 +1,5 @@
+import { chmodSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { Envelope, IssueShow, ReleaseShow, WebOpen } from "@shipfr/contracts";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -12,8 +14,10 @@ import { browser, js, shows, showsLive } from "./web-harness.ts";
 // that names the open issue it would refuse and leaves it out, then shows the frozen shipped list and the source; Roll
 // back needs a reason, records it and changes no issue; an issue's Release property plans it, the list filters by
 // release, and a reopened shipped issue says "Shipped in <version>, reopened". A project without releases shows no
-// Releases entry until New release, from the palette, creates one. Axe finds nothing in light and dark. Every wait is
-// an arrival check (`shows`) except the CLI's change, which is the live budget (`showsLive`).
+// Releases entry until New release, from the palette, creates one. `release=` takes a version or UID; a ship refused
+// for a stale revision or a failed leave-out names why and the issue, and the next try ships. Axe finds nothing in
+// light and dark. Every wait is an arrival check (`shows`) except the CLI's change, which is the live budget
+// (`showsLive`).
 
 type M = ReturnType<typeof machine>;
 
@@ -251,6 +255,81 @@ describe.skipIf(browser === null)("releases in the browser (ADR 0031)", () => {
 			).toBe("1");
 		},
 		// One long walk through the views, light and dark, with axe on each.
+		2 * PROCESS_TIMEOUT,
+	);
+
+	it(
+		"filters by a release's version or UID, and ships after a stale revision and a failed leave-out, naming the issue",
+		async () => {
+			const { m, atlas, address, page } = await setup("light", twoReleases);
+			const release1 = data<ReleaseShow>(m, atlas, ["release", "show", "release-1"]).release;
+
+			// ADR 0031, "One issue query": `release=` takes a release's ID, UID or version alike.
+			for (const named of ["0.12.0", release1.uid as string]) {
+				await page.goto(`${address}/projects/ATL?release=${named}`);
+				await page.waitForSelector('[data-issue="ATL-43"]');
+				await page.waitForSelector('[data-issue="ATL-41"]');
+				expect(
+					await js(page, `document.querySelector('[data-issue="ATL-42"]') === null`),
+					named,
+				).toBe(true);
+			}
+
+			// The ship dialog open while the release changes on disk: the click under the old revision is refused,
+			// the page shows the change, and the next click is no longer refused for it.
+			await page.goto(`${address}/projects/ATL/releases/${release1.uid}`);
+			await page.click("[data-ship-release]");
+			await page.waitForSelector("[data-ship-dialog] [data-ship-submit]");
+			run(m, atlas, ["release", "edit", "0.12.0", "--title", "Trips again"]);
+			await showsLive(
+				page,
+				`document.querySelector("[data-release-page] [data-edit-title-text]")?.textContent === "Trips again"`,
+			);
+			await page.click("[data-ship-submit]");
+			await shows(
+				page,
+				`document.querySelector("[data-ship-problem]")?.textContent.includes("changed since you opened this") === true`,
+			);
+
+			// The open ATL-43 can't be left out (its folder is read-only): the dialog names it and why, ships nothing.
+			const atl43 = data<IssueShow>(m, atlas, ["issue", "show", "ATL-43"]).issue;
+			const folder = dirname(join(atlas, atl43.file));
+			chmodSync(folder, 0o555);
+			try {
+				await page.click("[data-ship-submit]");
+				await shows(
+					page,
+					`document.querySelector('[data-ship-refusal-issue="ATL-43"][data-failed]') !== null`,
+				);
+			} finally {
+				chmodSync(folder, 0o755);
+			}
+			expect(
+				await js<string>(page, `document.querySelector("[data-ship-problem]").textContent`),
+			).toContain("could not be left out");
+			expect(
+				await js<string>(
+					page,
+					`document.querySelector('[data-ship-refusal-issue="ATL-43"]').textContent`,
+				),
+			).toContain("Not changed:");
+			expect(data<ReleaseShow>(m, atlas, ["release", "show", "release-1"]).release.status).toBe(
+				"planned",
+			);
+			await accessible(page, "a refused ship naming its issue");
+
+			// Again, with the folder writable: it ships, and focus lands on the page's heading.
+			await page.click("[data-ship-submit]");
+			await shows(page, `document.querySelector("[data-ship-result]") !== null`);
+			await shows(
+				page,
+				`document.activeElement === document.querySelector("[data-release-heading]")`,
+			);
+			expect(data<ReleaseShow>(m, atlas, ["release", "show", "release-1"]).release).toMatchObject({
+				status: "released",
+				title: "Trips again",
+			});
+		},
 		2 * PROCESS_TIMEOUT,
 	);
 

@@ -262,7 +262,7 @@ describe("filterIssues", () => {
 		});
 
 		it("names releases by ID, none for no release; a release_uid that names no release keeps only to its own UID (ADR 0031)", () => {
-			const r4 = { id: "release-4", uid: "ru-4" };
+			const r4 = { id: "release-4", uid: "ru-4", names: ["ru-4", "0.12.0"] };
 			const planned = [
 				issue(1, "todo", { release_uid: "ru-4" }),
 				issue(2, "todo"),
@@ -283,6 +283,10 @@ describe("filterIssues", () => {
 			expect(by(["RELEASE-4"])).toStrictEqual(["ATL-1"]);
 			expect(by([null])).toStrictEqual(["ATL-2"]);
 			expect(by(["release-7"])).toStrictEqual([]);
+			// ADR 0031, "One issue query": a release is named by its ID, UID or version alike.
+			expect(by(["0.12.0"])).toStrictEqual(["ATL-1"]);
+			expect(by(["RU-4"])).toStrictEqual(["ATL-1"]);
+			expect(by(["0.13.0"])).toStrictEqual([]);
 		});
 
 		it("names milestones by ID in any case; an ID no milestone has keeps nothing", () => {

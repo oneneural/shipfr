@@ -114,16 +114,30 @@ export type FilteredIssue = Pick<
 > &
 	Pick<IssueListItem, "type" | "milestone_uid" | "epic_uid" | "cycle_uid" | "release_uid">;
 
-/** A milestone as the filter names it (its ID) and as an issue stores it (its UID). */
+/**
+ * A milestone as the filter names it (its ID) and as an issue stores it (its UID). `names` are the other values that
+ * name it in a filter: a release's UID and version (ADR 0031, "One issue query").
+ */
 export interface MilestoneName {
 	readonly id: string;
 	readonly uid: string;
+	readonly names?: readonly (string | null)[];
+}
+
+/** Whether `value` names `each`: its ID, or one of its other names, ignoring case. */
+export function namesIt(each: MilestoneName, value: string): boolean {
+	const wanted = value.toLowerCase();
+	return (
+		each.id.toLowerCase() === wanted ||
+		(each.names ?? []).some((name) => name !== null && name.toLowerCase() === wanted)
+	);
 }
 
 /**
  * The issues a filter keeps, in their order. As `issue list` does, a file whose value can't be read is kept by that
  * field's filter (a status, or a key with a problem, or a file that can't be parsed), so a broken file never hides
- * behind one. `milestones`, `epics` and `releases` map the filter's IDs to the UIDs issues store; an ID they lack matches nothing.
+ * behind one. `milestones`, `epics`, `cycles` and `releases` map the filter's IDs (a release's UID or version too) to the UIDs
+ * issues store; a value they lack matches nothing.
  * A claim counts while its lease runs by `now`, as the claim badges show it. An epic_uid that names no epic is no
  * reason to keep an issue under every epic: only a value that can't be read is.
  */
@@ -140,9 +154,7 @@ export function filterIssues<T extends FilteredIssue>(
 	const uidsOf = (ids: readonly (string | null)[], names: readonly MilestoneName[]) =>
 		new Set(
 			ids.map((id) =>
-				id === null
-					? null
-					: (names.find((each) => each.id.toLowerCase() === id.toLowerCase())?.uid ?? `?${id}`),
+				id === null ? null : (names.find((each) => namesIt(each, id))?.uid ?? `?${id}`),
 			),
 		);
 	const wantedMilestones = uidsOf(filter.milestones, milestones);
