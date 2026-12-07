@@ -121,8 +121,43 @@ export async function journaledWrite<T>(
 	keyed: KeyedWrite | null,
 	run: (session: WriteSession) => Promise<Outcome<T>>,
 ): Promise<Outcome<T>> {
+	const settled = await settleInterrupted(ports, project);
+	const { blocked } = settled;
+	// A write run inside another (a workflow switch moving each issue's status) leaves the waiting warnings to the
+	// outermost: it tells them on its own answer, or keeps them for the next write when it fails.
+	const writing = writingIn(ports.runtime);
+	const outermost = !writing.has(project.uid);
+	const warnings = outermost ? settled.warnings : [];
+	const toTell = outermost ? settled.toTell : [];
+	if (outermost) writing.add(project.uid);
+	try {
+		return await journaled(ports, project, operation, keyed, run, { blocked, warnings, toTell });
+	} finally {
+		if (outermost) writing.delete(project.uid);
+	}
+}
+
+/** The projects a journaled write is running in, by runtime store: one process's own writes, under their locks. */
+const running = new WeakMap<object, Set<string>>();
+
+function writingIn(runtime: object): Set<string> {
+	let projects = running.get(runtime);
+	if (projects === undefined) {
+		projects = new Set();
+		running.set(runtime, projects);
+	}
+	return projects;
+}
+
+async function journaled<T>(
+	ports: JournalPorts,
+	project: ProjectDetail,
+	operation: KeyedOperation,
+	keyed: KeyedWrite | null,
+	run: (session: WriteSession) => Promise<Outcome<T>>,
+	{ blocked, warnings, toTell }: Pick<Settled, "blocked" | "warnings" | "toTell">,
+): Promise<Outcome<T>> {
 	const { runtime, clock } = ports;
-	const { blocked, warnings, toTell } = await settleInterrupted(ports, project);
 	// Warnings a settle keeps are ended only by an answer that carries them; a failure leaves them for the next write.
 	const told = async <R>(outcome: Outcome<R>): Promise<Outcome<R>> => {
 		if (!outcome.ok) return outcome;
@@ -288,9 +323,13 @@ export async function settleOnStart(ports: Ports): Promise<readonly StartSettle[
 					const gate = await gateWrite(ports, project);
 					if (!gate.ok) return { ...skipped(gate.error.message), project: shown };
 					const { settled, blocked, warnings, toTell } = await settleInterrupted(ports, project);
-					// The service's log is where these are told when it settles them as it starts.
-					for (const id of toTell)
-						await ports.runtime.endWrite(id, { key: null, receipt: null }, ports.clock.now());
+					// The service's log is where these are told when it settles them as it starts. One that can't be
+					// ended is told again later, and the others are still told now.
+					for (const id of toTell) {
+						await ports.runtime
+							.endWrite(id, { key: null, receipt: null }, ports.clock.now())
+							.catch(() => undefined);
+					}
 					return {
 						kind: "settled",
 						project: shown,
