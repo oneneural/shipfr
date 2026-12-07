@@ -1,6 +1,6 @@
 # ADR 0030: Runs: runners, workspaces, dispatch keys and controls
 
-- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-335 (calls 1 to 11 accepted as proposed, option A each). Runner and workspace built 2026-12-07 (SHIP-335.1); dispatch keys and `retry_of` built 2026-12-07 (SHIP-335.3); overlap and the worktree path built 2026-12-07 (SHIP-335.2).
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-335 (calls 1 to 11 accepted as proposed, option A each). Runner and workspace built 2026-12-07 (SHIP-335.1); dispatch keys and `retry_of` built 2026-12-07 (SHIP-335.3); overlap and the worktree path built 2026-12-07 (SHIP-335.2); controls from the CLI and the service built 2026-12-07 (SHIP-335.4).
 - **Date:** 2026-12-07
 - **Task:** SHIP-335.1, in M4 (slice 5, SHIP-335); the format for SHIP-335.2 to SHIP-335.6 and catalog items SHIP-184, SHIP-186 and SHIP-187
 - **Deciders:** the maintainers
@@ -155,7 +155,7 @@ Advisory and derived on read; nothing is stored or blocked. Built 2026-12-07.
 ### The dispatch key (SHIP-335.3)
 
 - `dispatch_key` on every start: `execution start`, `issue claim --start`, `issue next --claim --start`, MCP `issue_claim` and `issue_next` with `start: true`, and the HTTP API's `startExecution`, `claimIssue` and `nextIssue`. 1 to 200 characters of `A-Z a-z 0-9 . _ : / -`; anything else is `invalid_input`, and so is a key or `retry_of` without a start.
-- **Under the project lock,** before claiming, ShipFR looks for an execution of the project whose frontmatter `dispatch_key` equals the key. The files are the authority, with no cache: it reads every execution file's bytes and parses only those whose text could name the key (it has the key, or its `dispatch_key` line has a YAML escape). At 2,000 execution files this adds 20 to 30 ms to a start at the service, against 150 ms for parsing them all (built).
+- **Under the project lock,** before claiming, ShipFR looks for an execution of the project whose frontmatter `dispatch_key` equals the key. The files are the authority, with no cache: it reads every execution file's bytes and parses only those whose frontmatter could name the key (its `dispatch_key` line's plain or simply quoted value is the key, or the value is anything else, such as a YAML escape). At 2,000 execution files this adds 20 to 30 ms to a start at the service, against 150 ms for parsing them all, whatever the key's length (built, SHIP-335.3 and SHIP-335.4).
   - **Found:** that attempt is returned in whatever state it is, ended included, with `change: "unchanged"` and `dispatched: true` beside it (built: a field of the answer, not `details`). Nothing is claimed or written. `claim` is the caller's live claim on that attempt's issue, or null when it holds none; `issue next` returns that issue as it is now, even if it isn't ready.
   - **Not found:** the start runs and writes the key into the new file.
 - **A keyed start over the caller's own live attempt** at the issue, started without this key, is `invalid_input` (`reason: "live_execution"`, built): returning that attempt would leave the key naming nothing. When that attempt's file is missing (a start killed before its file landed), the start makes the file again, with the key.
@@ -209,10 +209,10 @@ created_at: "2026-12-07T10:41:12Z"
 
 - **A control:** `kind` is `cancel` or `retry`; the body is the reason, optional Markdown of at most 16 KiB; `agent`, `via` and `session` attribute it as [ADR 0021](0021-comments-are-one-markdown-file-each.md) does.
 - **An acknowledgement:** `outcome` is `accepted`, `refused` or `withdrawn` (the asker's or a person's taking back of a control not yet acknowledged). The body says why: required for `refused`.
-- **Refused at write:** a cancel of an ended attempt (`execution.ended`); a second pending control of the same kind on one attempt (`conflict.control_pending`, naming it); an unknown attempt (`not_found.execution`).
+- **Refused at write:** a cancel of an ended attempt (`execution.ended`); a second pending control of the same kind on one attempt (`conflict.control_pending`, naming it); an unknown attempt (`not_found.execution`). Built: "pending" here is any control still open, `pending`, `unsupported` or `accepted` and not done; a withdrawn, refused or done one lets the attempt be asked again, as the next number. A withdrawal by anyone else is `control.person_required`; a refusal without a reason is `invalid_input`. A cancel is refused with `store.runtime_invalid` while the runtime store can't be read and the attempt's file records no end, since it may name an ended attempt and then block the next cancel.
 - **Who:** anyone, through any surface, attributed and shown (call 10).
 - **Retry of a live attempt is allowed:** the runner ends it (released) and starts the next with `retry_of` (call 4).
-- **A cancelled attempt ends as ADR 0014 has it:** `released` by `issue release`, or `revoked`. "Cancelled" is derived from the acknowledged cancel, and the `Ended` entry gets a `Control: <control ID>` fact when the release names it (call 5).
+- **A cancelled attempt ends as ADR 0014 has it:** `released` by `issue release`, or `revoked`. "Cancelled" is derived from the acknowledged cancel, and the `Ended` entry gets a `Control: <control ID>` fact when the release names it (call 5). Built: `issue release --control <id>` (`control` on `releaseClaim`) names a cancel or retry of the attempt it ends, else `invalid_input` (`field: "control"`) and nothing is released. A control refused or withdrawn by an acknowledgement that counts is closed, so naming it is `invalid_input` too. On a paused project a release that names a control is refused with the pause's error, since the attempt's file can't be written then; a release without it still ends the claim.
 
 States, derived on read and never stored:
 
@@ -224,14 +224,15 @@ States, derived on read and never stored:
 | `refused` | Acknowledged `refused` |
 | `withdrawn` | Acknowledged `withdrawn` |
 | `done` | Cancel: the attempt ended after the control was made. Retry: an execution exists whose `dispatch_key` is the control's ID |
-| `blocked` | Pending or accepted, not done, with a reason: `claim_held`, `live_attempt`, `issue_blocked` or `issue_closed` (a retry), `stalled` (accepted longer ago than the lease length), `runner_unseen` (pending, and the runner hasn't checked in since, for longer than the lease length) |
+| `blocked` (SHIP-335.5) | Pending or accepted, not done, with a reason: `claim_held`, `live_attempt`, `issue_blocked` or `issue_closed` (a retry), `stalled` (accepted longer ago than the lease length), `runner_unseen` (pending, and the runner hasn't checked in since, for longer than the lease length) |
 
 **How a runner learns** (SHIP-335.5):
 
 - An agent session that is its own runner hears of a control on its next call on the issue: the warning `execution.control_pending`, with the control's ID, kind, reason and who asked. `execution_show`, `execution_resume` and `issue_context` carry the attempt's controls.
 - A harness calls `control_list` (CLI `shipfr control list --runner <name> [--instance <id>]`), which records its check-in in `runtime.sqlite` and answers in four groups: `to_answer` (pending controls on its attempts), `to_start` (accepted retries with no attempt yet, each with its dispatch key), `to_stop` (its attempts ShipFR no longer counts: claim revoked, superseded, expired or reset, or the issue closed) and `blocked`.
 - After a service restart the journal settles a cut-off control write, and every state is recomputed from the files and `runtime.sqlite`. After a client reconnect, ADR 0014's handle carries the attempt and `execution_resume` returns its pending controls.
-- Events: `control.created` and `control.acknowledged`. The watcher arms `controls/` as it does `git-links/`.
+- Events: `control.created` and `control.acknowledged`. The watcher arms `controls/` as it does `git-links/`. Built: a control or acknowledgement file changed outside ShipFR gives `control.changed`, naming the control (an acknowledgement by its control's ID and `control_uid`).
+- Built (SHIP-335.4): the states are worked out in this order: a counting withdrawal, then refusal, then `done`, then a counting acceptance, then `pending` or `unsupported`. A cancel's attempt that ended at an unknown time counts as ended after the control. An acknowledgement that breaks the format, names another control, refuses without a reason or withdraws as neither the asker nor a person doesn't count: the control is read as unanswered, with the note `control.ack_ignored`, and a second acknowledgement is still `control.acknowledged`. The acknowledgement's file is named from its control's file, as reads find it, and its `id` is the control's `id` and `-ack`, so the answer to a renamed control counts (each file warns of its name). List, show, numbering and the open-control check all read every Markdown file in `controls/` but acknowledgements, so a renamed control is found by its `id` in each.
 
 **Surfaces:**
 

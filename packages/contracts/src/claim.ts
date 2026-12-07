@@ -57,6 +57,11 @@ export interface ReleaseClaimInput {
 	readonly scope: Scope;
 	readonly ref: string;
 	readonly holder: ClaimHolder;
+	/**
+	 * The control the release answers (ADR 0030): a cancel or retry of the attempt it ends, by ID or UID. Its `## Ended`
+	 * entry gets a `Control: <control ID>` fact.
+	 */
+	readonly control?: string;
 }
 
 /** Ends whoever's live claim an issue has: a person taking the issue back. Needs no token; the actor is recorded. */

@@ -153,14 +153,17 @@ The numbers and the method are in [ADR 0013](adr/0013-ready-work-next-cross-proj
 ### Dispatch keys
 
 A start with a dispatch key first looks through every execution file of the project for the key, under the project lock, with no cache: the files are the authority ([ADR 0030](adr/0030-runs-runners-workspaces-dispatch-and-controls.md)).
-Parsing them all cost about 150 ms at 2,000 files, so the look reads their bytes (a few milliseconds) and parses only the files whose text could name the key.
-`execution start` through the CLI with the service running, the tsc build, in a project of 2,000 execution files, four runs each (2026-12-07, load 1.4 to 2.3):
+Parsing them all cost about 150 ms at 2,000 files, so the look reads their bytes (a few milliseconds) and parses only the files whose frontmatter has a `dispatch_key` line that could be the key.
+The first version searched each whole file for the key's text, so a short or common key, which every file contains somewhere, parsed nearly all of them; reading only the frontmatter's `dispatch_key` line makes a short key as fast as a long one.
+A keyed `issue next --claim --start` looks once, for the pick and the start together.
+`execution start` through the CLI with the service running, the tsc build, in a project of 2,000 execution files, four runs each:
 
-| Start | Through the CLI |
-| --- | ---: |
-| Without a key | 233 to 257 ms |
-| With a key, parsing every file | 376 to 427 ms |
-| With a key, parsing only the files that could name it | 240 to 279 ms |
+| Start | 2026-12-07, load 1.4 to 2.3 | 2026-12-07, frontmatter only, load 1.2 |
+| --- | ---: | ---: |
+| Without a key | 233 to 257 ms | 232 to 268 ms |
+| With a key, parsing every file | 376 to 427 ms | |
+| With a long key, parsing only the files that could name it | 240 to 279 ms | 250 to 266 ms |
+| With a short key (`a1`, `e`) | | 241 to 267 ms |
 
 The fixture has no executions, so `pnpm bench` doesn't measure this.
 

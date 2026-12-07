@@ -18,6 +18,7 @@ export type ErrorCode =
 	| "not_found.epic"
 	| "not_found.heading"
 	| "not_found.request"
+	| "not_found.control"
 	| "scope.no_project"
 	| "scope.ambiguous"
 	| "identity.ambiguous_id"
@@ -65,6 +66,10 @@ export type ErrorCode =
 	| "edit.refused"
 	| "review.person_required"
 	| "request.resolved"
+	| "control.acknowledged"
+	| "conflict.control_pending"
+	| "conflict.control_exists"
+	| "control.person_required"
 	| "request.person_required"
 	| "request.own_request"
 	| "import.source_invalid"
@@ -128,6 +133,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"not_found.epic": "not_found",
 	"not_found.heading": "not_found",
 	"not_found.request": "not_found",
+	"not_found.control": "not_found",
 	"scope.no_project": "not_found",
 	"scope.ambiguous": "ambiguous_project",
 	"identity.ambiguous_id": "ambiguous_issue",
@@ -175,6 +181,10 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"edit.refused": "validation_failed",
 	"review.person_required": "validation_failed",
 	"request.resolved": "conflict",
+	"control.acknowledged": "conflict",
+	"conflict.control_pending": "conflict",
+	"conflict.control_exists": "conflict",
+	"control.person_required": "validation_failed",
 	"request.person_required": "validation_failed",
 	"request.own_request": "validation_failed",
 	"import.source_invalid": "validation_failed",

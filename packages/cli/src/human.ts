@@ -6,6 +6,7 @@ export { bindingResult } from "./human/binding.ts";
 export * from "./human/claim.ts";
 export * from "./human/comment.ts";
 export * from "./human/context.ts";
+export * from "./human/control.ts";
 export * from "./human/doc.ts";
 export * from "./human/edit.ts";
 export * from "./human/epic.ts";

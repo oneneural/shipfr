@@ -70,13 +70,13 @@ describe("issue next", () => {
 		const ready = value(await t.api.readyIssues({ scope: { cwd: ROOT } }));
 		const next = value(await t.next());
 		expect(next.issue).toStrictEqual(ready.issues[0]);
-		expect(next.issue.id).toBe("ATL-3");
+		expect(next.issue?.id).toBe("ATL-3");
 		expect(next.claim).toBeNull();
 		expect(next.project.uid).toBe(ATLAS_UID);
 		expect(t.ports.locks.taken).toStrictEqual([]);
 		expect(t.ports.runtime.calls.filter((call) => !call.startsWith("read"))).toStrictEqual([]);
 		// Looking twice gives the same issue.
-		expect(value(await t.next()).issue.id).toBe("ATL-3");
+		expect(value(await t.next()).issue?.id).toBe("ATL-3");
 	});
 
 	it("with claim, takes the issues in order, one per caller, and then answers ready.none", async () => {
@@ -84,9 +84,9 @@ describe("issue next", () => {
 		const before = t.content.issues.get(ROOT)?.get("ATL-3-i.md");
 		expect(before).toBeDefined();
 		const first = value(await t.take(A));
-		expect(first.issue.id).toBe("ATL-3");
+		expect(first.issue?.id).toBe("ATL-3");
 		expect(first.claim).toMatchObject({ actor: "ship-cl", via: "mcp claude-code", generation: 1 });
-		expect(first.issue.revision).toMatch(/^sha256:[0-9a-f]{64}$/);
+		expect(first.issue?.revision).toMatch(/^sha256:[0-9a-f]{64}$/);
 		// The claim is the one issue show gives, and the status is unchanged: no file was written.
 		const shown = value(await t.api.showIssue({ scope: { cwd: ROOT }, ref: "ATL-3" }));
 		expect(shown.claim).toStrictEqual(first.claim);
@@ -97,9 +97,9 @@ describe("issue next", () => {
 			["issue.claimed", "ATL-3"],
 		]);
 
-		expect(value(await t.take(B)).issue.id).toBe("ATL-1");
+		expect(value(await t.take(B)).issue?.id).toBe("ATL-1");
 		// A caller that already holds one gets another: ready leaves out the caller's own claims too.
-		expect(value(await t.take(A)).issue.id).toBe("ATL-2");
+		expect(value(await t.take(A)).issue?.id).toBe("ATL-2");
 		const none = error(await t.take(B));
 		expect(none).toMatchObject({
 			code: "ready.none",
@@ -126,15 +126,15 @@ describe("issue next", () => {
 			);
 		child(11, "1.1", "done");
 		child(12, "1.2", "in_progress");
-		expect(value(await t.next()).issue.id).toBe("ATL-2");
-		expect(value(await t.take(A)).issue.id).toBe("ATL-2");
+		expect(value(await t.next()).issue?.id).toBe("ATL-2");
+		expect(value(await t.take(A)).issue?.id).toBe("ATL-2");
 		const none = error(await t.take(B));
 		expect(none.details).toMatchObject({ excluded: { sub_issues: 1, claimed: 1 } });
 		expect(none.message).toBe(
 			"Nothing in ATL is ready to start: left out 2 not in a ready state, 1 waiting on sub-issues, 1 claimed.",
 		);
 		child(12, "1.2", "done");
-		expect(value(await t.take(B)).issue.id).toBe("ATL-1");
+		expect(value(await t.take(B)).issue?.id).toBe("ATL-1");
 	});
 
 	it("takes the lease asked for, and checks it, the holder and the key", async () => {
@@ -167,7 +167,7 @@ describe("issue next", () => {
 		expect(value(again)).toStrictEqual(value(first));
 		expect(again.ok ? again.warnings.map((w) => w.code) : []).toContain("idempotency.replayed");
 		// Another holder's retry with the key gets the first answer too, as for edits.
-		expect(value(await t.take(B, { idempotency_key: "pick-1" })).issue.id).toBe("ATL-3");
+		expect(value(await t.take(B, { idempotency_key: "pick-1" })).issue?.id).toBe("ATL-3");
 		const ready = value(await t.api.readyIssues({ scope: { cwd: ROOT } }));
 		expect(ready.excluded.claimed).toBe(1);
 		expect(ready.issues.map((issue) => issue.id)).toStrictEqual(["ATL-1", "ATL-2"]);
@@ -185,7 +185,7 @@ describe("issue next", () => {
 		expect(error(await t.take(A, { idempotency_key: "pick-2" })).code).toBe("ready.none");
 		t.put(2);
 		const taken: NextIssue = value(await t.take(A, { idempotency_key: "pick-2" }));
-		expect(taken.issue.id).toBe("ATL-2");
+		expect(taken.issue?.id).toBe("ATL-2");
 	});
 
 	it("skips an issue waiting on an open prerequisite and takes one whose prerequisite is done", async () => {
@@ -194,6 +194,6 @@ describe("issue next", () => {
 			.put(2, { status: "in_progress" })
 			.put(3, { priority: "low" }, ["blocked_by:", `  - "${uid(4)}"`])
 			.put(4, { status: "done" });
-		expect(value(await t.take(A)).issue.id).toBe("ATL-3");
+		expect(value(await t.take(A)).issue?.id).toBe("ATL-3");
 	});
 });

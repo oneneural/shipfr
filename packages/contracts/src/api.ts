@@ -27,6 +27,17 @@ import type {
 } from "./claim.ts";
 import type { AddCommentInput, CommentAdd, CommentList, ListCommentsInput } from "./comment.ts";
 import type { IssueContext, IssueContextInput } from "./context.ts";
+import type {
+	AckControlInput,
+	CancelExecutionInput,
+	ControlAck,
+	ControlCreate,
+	ControlList,
+	ControlShow,
+	ListControlsInput,
+	RetryExecutionInput,
+	ShowControlInput,
+} from "./control.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type {
 	AppendDocInput,
@@ -627,6 +638,23 @@ export interface ShipfrApi {
 	answerRequest(input: AnswerRequestInput): Promise<Outcome<RequestResolve>>;
 	/** Withdraws a request (ADR 0029): by its asker, or by a person dismissing it; written as an answer is. */
 	withdrawRequest(input: WithdrawRequestInput): Promise<Outcome<RequestResolve>>;
+	/**
+	 * Asks an attempt to stop (ADR 0030): one new file in `.shipfr/controls/`, `<execution ID>-c<n>`, numbered under the
+	 * project lock. The execution file doesn't change; the runner acts, ShipFR never signals a process. An ended attempt
+	 * is `execution.ended`, and a cancel already pending on it is `conflict.control_pending`.
+	 */
+	cancelExecution(input: CancelExecutionInput): Promise<Outcome<ControlCreate>>;
+	/** Asks for an attempt to be started again (ADR 0030): written as a cancel is; a live attempt may be retried. */
+	retryExecution(input: RetryExecutionInput): Promise<Outcome<ControlCreate>>;
+	/** A project's controls, or one issue's or attempt's, newest first, filtered by state; reads only. */
+	listControls(input: ListControlsInput): Promise<Outcome<ControlList>>;
+	/** One control with its acknowledgement and state; reads only. */
+	showControl(input: ShowControlInput): Promise<Outcome<ControlShow>>;
+	/**
+	 * Acknowledges a control (ADR 0030): its acknowledgement file under a fixed name, so the first one wins and a
+	 * second is `control.acknowledged`, naming it.
+	 */
+	ackControl(input: AckControlInput): Promise<Outcome<ControlAck>>;
 	/** The project's milestones (ADR 0017), each with its progress derived from its issues; reads only. */
 	listMilestones(input: ListMilestonesInput): Promise<Outcome<MilestoneList>>;
 	/** One milestone by ID or UID, with its issues by state; reads only. */

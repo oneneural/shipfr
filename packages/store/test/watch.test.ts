@@ -381,6 +381,36 @@ describe("watchProjectFolders", waitsForFileEvents, () => {
 		});
 	});
 
+	it("hints a control file as controls/<name>, in a controls folder made after it started (ADR 0030)", async () => {
+		const { root } = project();
+		const controls = join(root, ".shipfr", "controls");
+		const w = watching(root);
+		await settled(w, root);
+		await untilMade(
+			() => mkdirSync(controls, { recursive: true }),
+			() => w.names().includes("controls/"),
+		);
+		expect(w.watch.current()).toBe(true);
+		await settled(w, root);
+		w.hints.length = 0;
+		await untilMade(
+			() => writeFileSync(join(controls, "ATL-1-e1-c1.md"), `---\nid: ${Date.now()}\n---\n`),
+			() => w.names().includes("controls/ATL-1-e1-c1.md"),
+		);
+		expect(w.names().filter((name) => !name.startsWith("controls/"))).toStrictEqual([]);
+		w.watch.check();
+		writeFileSync(join(controls, "ATL-1-e1-c1-ack.md"), `---\nid: ${Date.now()}\n---\n`);
+		expect(w.watch.check()).toMatchObject({
+			kind: "names",
+			names: ["controls/ATL-1-e1-c1-ack.md"],
+		});
+		rmSync(controls, { recursive: true, force: true });
+		expect(w.watch.check()).toMatchObject({
+			kind: "names",
+			names: ["controls/ATL-1-e1-c1-ack.md", "controls/ATL-1-e1-c1.md", "controls/"],
+		});
+	});
+
 	it("picks up an issues folder made after it started, and the writes in it", async () => {
 		const { root, issues } = project(false);
 		const w = watching(root);

@@ -1,5 +1,6 @@
 import {
 	COMMENTS_FOLDER,
+	CONTROLS_FOLDER,
 	type Diagnostic,
 	EPICS_FOLDER,
 	type EpicEdit,
@@ -461,6 +462,7 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		const review = isReviewWrite(entry);
 		const evidence = isEvidenceWrite(entry);
 		const request = isRequestWrite(entry);
+		const control = isControlWrite(entry);
 		const importConfig = isImportConfigWrite(entry);
 		const read = descriptor
 			? await content.readDescriptor(project.path)
@@ -476,15 +478,17 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 								? await content.readEvidenceFile(project.path, entry.file)
 								: request
 									? await content.readRequestFile(project.path, entry.file)
-									: execution
-										? await content.readExecutionFile(project.path, entry.file)
-										: milestone
-											? await content.readMilestoneFile(project.path, entry.file)
-											: epic
-												? await content.readEpicFile(project.path, entry.file)
-												: workflow
-													? await content.readWorkflowFile(project.path, entry.file)
-													: await content.readIssueFile(project.path, entry.file);
+									: control
+										? await content.readControlFile(project.path, entry.file)
+										: execution
+											? await content.readExecutionFile(project.path, entry.file)
+											: milestone
+												? await content.readMilestoneFile(project.path, entry.file)
+												: epic
+													? await content.readEpicFile(project.path, entry.file)
+													: workflow
+														? await content.readWorkflowFile(project.path, entry.file)
+														: await content.readIssueFile(project.path, entry.file);
 		// Only temporary files remain to settle for a descriptor write: it replaces the file by one rename.
 		const settle = (direction: "back" | "forward"): Promise<void> =>
 			descriptor
@@ -501,15 +505,17 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 									? content.settleEvidenceWrite(project.path, entry, direction)
 									: request
 										? content.settleRequestWrite(project.path, entry, direction)
-										: execution
-											? content.settleExecutionWrite(project.path, entry, direction)
-											: milestone
-												? content.settleMilestoneWrite(project.path, entry, direction)
-												: epic
-													? content.settleEpicWrite(project.path, entry, direction)
-													: workflow
-														? content.settleWorkflowWrite(project.path, entry, direction)
-														: content.settleWrite(project.path, entry, direction);
+										: control
+											? content.settleControlWrite(project.path, entry, direction)
+											: execution
+												? content.settleExecutionWrite(project.path, entry, direction)
+												: milestone
+													? content.settleMilestoneWrite(project.path, entry, direction)
+													: epic
+														? content.settleEpicWrite(project.path, entry, direction)
+														: workflow
+															? content.settleWorkflowWrite(project.path, entry, direction)
+															: content.settleWrite(project.path, entry, direction);
 		const now =
 			read.kind === "read" ? read.source.revision : read.kind === "missing" ? null : undefined;
 		const before =
@@ -531,12 +537,12 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 			// too (ADR 0026).
 			const receipt =
 				entry.key === null ||
-				((execution || comment || gitLink || review || evidence || request) &&
+				((execution || comment || gitLink || review || evidence || request || control) &&
 					entry.planned === null) ||
 				entry.operation === "issue.submit" ||
 				entry.operation === "issue.rank"
 					? null
-					: execution || comment || gitLink || review || evidence || request
+					: execution || comment || gitLink || review || evidence || request || control
 						? success(entry.planned)
 						: await receiptOf(ports, project, entry, read.kind === "read" ? read.modifiedAt : null);
 			await runtime.endWrite(entry.id, { key: entry.key, receipt }, clock.now());
@@ -686,31 +692,35 @@ export function interrupted<T>(
 								? "asking on"
 								: entry.operation === "request.resolve"
 									? "resolving a request on"
-									: entry.operation === "issue.create" ||
-											entry.operation === "doc.create" ||
-											entry.operation === "milestone.create" ||
-											entry.operation === "epic.create" ||
-											entry.operation === "workflow.create"
-										? "creating"
-										: entry.operation === "import.backlog"
-											? "importing Backlog.md into"
-											: isImportConfigWrite(entry)
-												? "writing the import config of"
-												: entry.operation === "doc.mount"
-													? "mounting documents in"
-													: entry.operation === "doc.unmount"
-														? "unmounting documents from"
-														: entry.operation === "workflow.use"
-															? "choosing the workflow of"
-															: entry.operation === "project.bind"
-																? "binding a repository to"
-																: entry.operation === "project.unbind"
-																	? "unbinding a repository from"
-																	: isExecutionWrite(entry)
-																		? "writing the execution of"
-																		: entry.operation === "issue.submit"
-																			? "submitting"
-																			: "editing";
+									: entry.operation === "control.create"
+										? "asking an attempt to stop or start again on"
+										: entry.operation === "control.ack"
+											? "acknowledging a control on"
+											: entry.operation === "issue.create" ||
+													entry.operation === "doc.create" ||
+													entry.operation === "milestone.create" ||
+													entry.operation === "epic.create" ||
+													entry.operation === "workflow.create"
+												? "creating"
+												: entry.operation === "import.backlog"
+													? "importing Backlog.md into"
+													: isImportConfigWrite(entry)
+														? "writing the import config of"
+														: entry.operation === "doc.mount"
+															? "mounting documents in"
+															: entry.operation === "doc.unmount"
+																? "unmounting documents from"
+																: entry.operation === "workflow.use"
+																	? "choosing the workflow of"
+																	: entry.operation === "project.bind"
+																		? "binding a repository to"
+																		: entry.operation === "project.unbind"
+																			? "unbinding a repository from"
+																			: isExecutionWrite(entry)
+																				? "writing the execution of"
+																				: entry.operation === "issue.submit"
+																					? "submitting"
+																					: "editing";
 	const revisions =
 		entry.expectedRevision === null
 			? `it now holds other bytes than ShipFR was writing (${short(entry.newRevision)})`
@@ -807,6 +817,11 @@ function isRequestWrite(entry: Pick<WriteEntry, "operation">): boolean {
 	return entry.operation === "request.ask" || entry.operation === "request.resolve";
 }
 
+/** True for an entry of a write to a control or acknowledgement file in `.shipfr/controls/` (ADR 0030). */
+function isControlWrite(entry: Pick<WriteEntry, "operation">): boolean {
+	return entry.operation === "control.create" || entry.operation === "control.ack";
+}
+
 /** True for an entry of a write to a milestone file in `.shipfr/milestones/` (ADR 0017). */
 export function isMilestoneWrite(entry: Pick<WriteEntry, "operation">): boolean {
 	return entry.operation === "milestone.create" || entry.operation === "milestone.edit";
@@ -836,17 +851,19 @@ function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
 					? EVIDENCE_FOLDER
 					: isRequestWrite(entry)
 						? REQUESTS_FOLDER
-						: isExecutionWrite(entry)
-							? EXECUTIONS_FOLDER
-							: isMilestoneWrite(entry)
-								? MILESTONES_FOLDER
-								: isEpicWrite(entry)
-									? EPICS_FOLDER
-									: entry.operation === "workflow.create"
-										? WORKFLOWS_FOLDER
-										: isImportConfigWrite(entry)
-											? IMPORTS_FOLDER
-											: ISSUES_FOLDER;
+						: isControlWrite(entry)
+							? CONTROLS_FOLDER
+							: isExecutionWrite(entry)
+								? EXECUTIONS_FOLDER
+								: isMilestoneWrite(entry)
+									? MILESTONES_FOLDER
+									: isEpicWrite(entry)
+										? EPICS_FOLDER
+										: entry.operation === "workflow.create"
+											? WORKFLOWS_FOLDER
+											: isImportConfigWrite(entry)
+												? IMPORTS_FOLDER
+												: ISSUES_FOLDER;
 	return `${folder}/${entry.file}`;
 }
 

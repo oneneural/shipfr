@@ -429,6 +429,8 @@ There is no function to change or remove a record, and no key: evidence isn't se
 ## Request files
 
 `listRequestFiles`, `readRequestFile`, `createRequestFile` and `settleRequestWrite` do for `.shipfr/requests/` what the comment functions do for `.shipfr/comments/` ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md)): a request is `<issue ID>-q<n>.md`, and its resolution `<request ID>-resolution.md`, created by the same hard link under that fixed name, so of two answers at once only the first is made and the second is `exists`.
+
+`listControlFiles`, `readControlFile`, `stampControlFiles`, `createControlFile` and `settleControlWrite` do the same for `.shipfr/controls/` ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)): a control is `<execution ID>-c<n>.md`, and its acknowledgement `<control ID>-ack.md`, created by the same hard link under that fixed name, so of two acknowledgements at once only the first is made and the second is `exists`.
 There is no function to change or remove either. A resolution is sealed with `review.key`, as a review is; core decides every value, the seal and whether a resolution counts ([requests](../../core/docs/requests.md)).
 
 ## The Backlog.md import's writes

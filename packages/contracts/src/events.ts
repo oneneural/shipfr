@@ -1,3 +1,4 @@
+import type { ControlState } from "./control.ts";
 import type { EvidenceOutcome, EvidenceProvenance } from "./evidence.ts";
 import type { GitLinkKind, PullRequestState } from "./git-link.ts";
 import type { EditableField, MoveOverride } from "./issue.ts";
@@ -22,7 +23,10 @@ import type { ReviewDecision } from "./review.ts";
  * `review.changed` (origin `external`). Evidence gives `evidence.added` (ADR 0026), naming the record, its outcome and
  * its issue, and an evidence file created, edited or removed outside ShipFR gives `evidence.changed`. Asking a person
  * gives `request.created` and answering or withdrawing it `request.resolved` (ADR 0029), naming the request and its
- * issue, and a request or resolution file created, edited or removed outside ShipFR gives `request.changed`. A client
+ * issue, and a request or resolution file created, edited or removed outside ShipFR gives `request.changed`. Asking an
+ * attempt to stop or start again gives `control.created`, and acknowledging it `control.acknowledged` (ADR 0030),
+ * naming the control, its attempt and its issue; a control or acknowledgement file created, edited or removed outside
+ * ShipFR gives `control.changed`. A client
  * meeting a kind it doesn't know reads the project again.
  */
 export type ChangeKind =
@@ -55,6 +59,9 @@ export type ChangeKind =
 	| "request.created"
 	| "request.resolved"
 	| "request.changed"
+	| "control.created"
+	| "control.acknowledged"
+	| "control.changed"
 	| "document.changed";
 
 /** Who made a change: the service itself (through the CLI, MCP or the API), or something else (an editor, git). */
@@ -235,6 +242,20 @@ export interface RecordChange {
 		readonly file: string;
 		/** The request's state after the write; null for a `request.changed` (read the request again). */
 		readonly state: RequestState | null;
+	};
+	/**
+	 * The control a `control.*` change is about (ADR 0030); absent otherwise. `file` is the file written or changed: the
+	 * control's for `control.created`, its acknowledgement's for `control.acknowledged`, either for `control.changed`.
+	 */
+	readonly control?: {
+		/** The control's `uid`; null only for a `control.changed` whose file has no valid one. */
+		readonly uid: string | null;
+		/** `<execution ID>-c<n>`, the control's ID even when `file` is its acknowledgement's. */
+		readonly id: string;
+		/** Relative to the project root. */
+		readonly file: string;
+		/** The control's state after the write; null for a `control.changed` (read the control again). */
+		readonly state: ControlState | null;
 	};
 	/** The execution an `execution.*` change is about; absent otherwise. */
 	readonly execution?: {

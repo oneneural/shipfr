@@ -194,6 +194,30 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		author: { actor: "ship-cl", via: "cli" },
 		idempotency_key: "k-qw",
 	},
+	cancelExecution: {
+		scope,
+		ref: "ATL-1-e1",
+		reason: "The tests hang.\n",
+		author: { actor: "dana", via: "cli" },
+		idempotency_key: "k-cc",
+	},
+	retryExecution: {
+		scope,
+		ref: "ATL-1",
+		author: { actor: "dana", via: "cli" },
+		idempotency_key: "k-cr",
+	},
+	showControl: { scope, id: "ATL-1-e1-c1" },
+	listControls: { scope, issue: "ATL-1", execution: "ATL-1-e1", state: ["pending", "accepted"] },
+	ackControl: {
+		scope,
+		id: "ATL-1-e1-c1",
+		outcome: "refused",
+		reason: "Busy.",
+		runner: "herdr",
+		author: { actor: "herdr", via: "cli" },
+		idempotency_key: "k-ca",
+	},
 	listMilestones: { scope },
 	showMilestone: { scope, ref: "m-1" },
 	createMilestone: { scope, title: "Launch", status: "open", due: "2026-12-20", body: "x\n" },
@@ -222,7 +246,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	},
 	claimIssue: { scope, ref: "ATL-42", holder: HOLDER, lease_minutes: 30, start: true },
 	renewClaim: { scope, ref: "ATL-42", holder: HOLDER },
-	releaseClaim: { scope, ref: "ATL-42", holder: HOLDER },
+	releaseClaim: { scope, ref: "ATL-42", holder: HOLDER, control: "ATL-42-e1-c1" },
 	revokeClaim: { scope, ref: "ATL-42", actor: "dana" },
 	resetClaims: { scope, actor: "dana" },
 	listLiveClaims: {},
@@ -501,8 +525,15 @@ describe("the service's API routes", () => {
 		expect(calls).toStrictEqual([]);
 	});
 
-	it.each(["askRequest", "answerRequest", "withdrawRequest"] as const)(
-		"refuses a token call to %s that claims to answer as the web page (ADR 0029)",
+	it.each([
+		"askRequest",
+		"answerRequest",
+		"withdrawRequest",
+		"cancelExecution",
+		"retryExecution",
+		"ackControl",
+	] as const)(
+		"refuses a token call to %s that claims to answer as the web page (ADR 0029, ADR 0030)",
 		async (method) => {
 			const { api, calls } = recordingApi();
 			const { send } = setup(api);

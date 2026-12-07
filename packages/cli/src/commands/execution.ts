@@ -11,6 +11,7 @@ import {
 	type Runner,
 	scopeOf,
 } from "../runner.ts";
+import { registerExecutionControls } from "./control.ts";
 import { readBody } from "./issue-input.ts";
 import {
 	type DispatchOptions,
@@ -47,6 +48,7 @@ export function registerExecution(cli: Runner, program: Command): void {
 		.description(
 			"executions: the record of one claim's work on an issue, in .shipfr/executions/ (ADR 0014)",
 		);
+	registerExecutionControls(cli, execution);
 
 	const start = execution
 		.command("start <issue>")

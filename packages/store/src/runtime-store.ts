@@ -1052,6 +1052,13 @@ const OPERATIONS: ReadonlySet<string> = new Set<KeyedOperation>([
 	"epic.create",
 	"epic.edit",
 	"comment.add",
+	"git_link.add",
+	"review.add",
+	"evidence.add",
+	"request.ask",
+	"request.resolve",
+	"control.create",
+	"control.ack",
 ]);
 
 /** A journal row as core sees it; a row ShipFR could not have written means the file is damaged. */

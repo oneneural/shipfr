@@ -376,9 +376,11 @@ export const TOOLS: readonly Tool[] = [
 			});
 			// A claim taken here is this session's, released with the others when it ends.
 			if (outcome.ok && outcome.value.claim) {
-				const { project, issue } = outcome.value;
-				session.held.set(issue.uid, { project: project.uid, ref: issue.uid });
-				if (args.start === true && outcome.value.execution?.dispatched !== true) {
+				const { project, issue, execution } = outcome.value;
+				// A dispatched attempt's issue may be unreadable now (null); its execution still names it.
+				const uid = issue?.uid ?? execution?.execution.issue.uid ?? null;
+				if (uid !== null) session.held.set(uid, { project: project.uid, ref: uid });
+				if (issue !== null && args.start === true && execution?.dispatched !== true) {
 					startedIn(session, issue, args.folder);
 				}
 			}

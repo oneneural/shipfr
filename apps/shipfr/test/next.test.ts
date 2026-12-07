@@ -205,7 +205,7 @@ describe("next --claim picks and claims in one step (AC2)", () => {
 		expect(viaCli.code).toBe(0);
 		const one = data(viaCli.envelope);
 		expect(one.issue).toMatchObject({ id: "QUE-1", status: "todo" });
-		expect(one.issue.revision).toMatch(/^sha256:[0-9a-f]{64}$/);
+		expect(one.issue?.revision).toMatch(/^sha256:[0-9a-f]{64}$/);
 		expect(one.claim).toMatchObject({ actor: "ship-cl", via: "cli", generation: 1 });
 		expect(Date.parse(one.claim?.expires_at ?? "") - Date.parse(one.claim?.claimed_at ?? "")).toBe(
 			30 * 60_000,
@@ -214,7 +214,7 @@ describe("next --claim picks and claims in one step (AC2)", () => {
 		await startService(m);
 		const agent = await mcp(m, dir, "ship-cx", "agent");
 		const two = data(await tool(agent, "issue_next", { claim: true }));
-		expect(two.issue.id).toBe("QUE-2");
+		expect(two.issue?.id).toBe("QUE-2");
 		expect(two.claim).toMatchObject({ actor: "ship-cx", via: "mcp agent" });
 
 		const three = await http<NextIssue>(m, "nextIssue", {
@@ -223,7 +223,7 @@ describe("next --claim picks and claims in one step (AC2)", () => {
 			holder: HOLDER,
 		});
 		if (!three.ok) throw new Error(JSON.stringify(three.error));
-		expect(three.value.issue.id).toBe("QUE-3");
+		expect(three.value.issue?.id).toBe("QUE-3");
 		expect(three.value.claim).toMatchObject({ actor: "ship-http", via: "http test" });
 		expect(JSON.stringify(three)).not.toContain(HOLDER.token);
 
@@ -250,7 +250,7 @@ describe("two agents asking at once never get the same issue (AC3)", () => {
 				racing(["next", "--claim"], dir, m, "right"),
 			]);
 			expect(answers.map((a) => a.code)).toStrictEqual([0, 0]);
-			const taken = answers.map((a) => data(a.envelope).issue.id).sort();
+			const taken = answers.map((a) => data(a.envelope).issue?.id).sort();
 			// The two first ready issues, one each, in order.
 			expect(new Set(taken)).toStrictEqual(
 				new Set([`QUE-${2 * round + 1}`, `QUE-${2 * round + 2}`]),
@@ -271,7 +271,7 @@ describe("two agents asking at once never get the same issue (AC3)", () => {
 			const lost = answers.filter((a) => !a.envelope.ok);
 			expect(won).toHaveLength(1);
 			expect(lost).toHaveLength(1);
-			expect(data((won[0] as (typeof answers)[0]).envelope).issue.id).toBe(`QUE-${round + 1}`);
+			expect(data((won[0] as (typeof answers)[0]).envelope).issue?.id).toBe(`QUE-${round + 1}`);
 			const loser = lost[0] as (typeof answers)[0];
 			expect(loser.code).toBe(3);
 			expect(errorOf(loser.envelope)).toMatchObject({
@@ -302,7 +302,7 @@ describe("two agents asking at once never get the same issue (AC3)", () => {
 				tool(one, "issue_next", { claim: true }),
 				tool(two, "issue_next", { claim: true }),
 			]);
-			const taken = answers.map((a) => data(a).issue.id);
+			const taken = answers.map((a) => data(a).issue?.id);
 			expect(new Set(taken)).toStrictEqual(
 				new Set([`QUE-${2 * round + 1}`, `QUE-${2 * round + 2}`]),
 			);
@@ -322,7 +322,7 @@ describe("two agents asking at once never get the same issue (AC3)", () => {
 			]);
 			const won = answers.filter((a) => a.ok);
 			expect(won).toHaveLength(1);
-			expect(data(won[0] as Envelope<NextIssue>).issue.id).toBe(`QUE-${round + 1}`);
+			expect(data(won[0] as Envelope<NextIssue>).issue?.id).toBe(`QUE-${round + 1}`);
 			expect(errorOf(answers.find((a) => !a.ok) as Envelope<NextIssue>)).toMatchObject({
 				code: "ready.none",
 				details: { ready: 0, excluded: { claimed: round + 1 } },
@@ -397,7 +397,7 @@ describe("nothing ready, and a paused project, over CLI, MCP and HTTP (AC5)", ()
 		const looked = await surfaces(false);
 		expect(looked.viaCli.code).toBe(0);
 		for (const envelope of [looked.viaCli.envelope, looked.viaMcp]) {
-			expect(data(envelope).issue.id).toBe("ATL-43");
+			expect(data(envelope).issue?.id).toBe("ATL-43");
 			expect(envelope.ok ? envelope.meta.warnings.map((w) => w.code) : []).toContain(
 				"project.branch_switched",
 			);

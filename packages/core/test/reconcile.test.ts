@@ -1050,3 +1050,86 @@ describe("the reconciler and request files (SHIP-333.2)", () => {
 		expect(external().map((c) => c.kind)).toStrictEqual(["request.changed"]);
 	});
 });
+
+// SHIP-335.4: control and acknowledgement files (ADR 0030) changed outside ShipFR are reported live, as
+// `control.changed`; ShipFR's own cancel and acknowledgement (`control.created`, `control.acknowledged`) are not.
+
+function controlFileText(n: number, kind = "cancel"): string {
+	return `---\nschema_version: 1\nuid: "${uid(960 + n)}"\nid: "ATL-1-e1-c${n}"\nproject_uid: "${ATLAS_UID}"\nissue_uid: "${uid(1)}"\nexecution_uid: "${uid(950)}"\nkind: ${kind}\nactor: "asha"\nvia: "cli"\ncreated_at: "2026-12-07T10:00:00Z"\n---\n`;
+}
+
+const controlChange = (
+	file: string,
+	control: { uid: string | null; id: string },
+	revision: string | null,
+): Change => ({
+	kind: "control.changed",
+	origin: "external",
+	project,
+	issue: { uid: uid(1), id: "ATL-1", file: "ATL-1-one.md", previous_file: null },
+	revision,
+	fields: null,
+	control: { ...control, file: `.shipfr/controls/${file}`, state: null },
+});
+
+describe("the reconciler and control files (SHIP-335.4)", () => {
+	it("reports a control file created, edited and removed outside ShipFR, and an acknowledgement as its control's", async () => {
+		const { content, reconciler, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		content.controlFile(ROOT, "ATL-1-e1-c1.md", controlFileText(1));
+		await reconciler.reconcile(ENTRY, ["controls/ATL-1-e1-c1.md"]);
+		const edited = controlFileText(1, "retry");
+		content.controlFile(ROOT, "ATL-1-e1-c1.md", edited);
+		await reconciler.reconcile(ENTRY, ["controls/ATL-1-e1-c1.md"]);
+		const ack = `---\nschema_version: 1\nuid: "${uid(970)}"\nid: "ATL-1-e1-c1-ack"\nproject_uid: "${ATLAS_UID}"\nissue_uid: "${uid(1)}"\ncontrol_uid: "${uid(961)}"\noutcome: accepted\nactor: "herdr"\nvia: "cli"\ncreated_at: "2026-12-07T11:00:00Z"\n---\n`;
+		content.controlFile(ROOT, "ATL-1-e1-c1-ack.md", ack);
+		await reconciler.reconcile(ENTRY, ["controls/"]);
+		content.controls.get(ROOT)?.delete("ATL-1-e1-c1-ack.md");
+		await reconciler.reconcile(ENTRY, ["controls/ATL-1-e1-c1-ack.md"]);
+		const c1 = { uid: uid(961), id: "ATL-1-e1-c1" };
+		expect(external()).toStrictEqual([
+			controlChange("ATL-1-e1-c1.md", c1, rev(controlFileText(1))),
+			controlChange("ATL-1-e1-c1.md", c1, rev(edited)),
+			controlChange("ATL-1-e1-c1-ack.md", c1, rev(ack)),
+			controlChange("ATL-1-e1-c1-ack.md", c1, null),
+		]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toHaveLength(4);
+	});
+
+	it("never reports ShipFR's own cancel or acknowledgement again", async () => {
+		const { api, reconciler, changes, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		const scope = { cwd: ROOT };
+		const holder = { token: "t".repeat(43), actor: "dana", via: "cli" };
+		const started = await api.startExecution({
+			scope,
+			ref: "ATL-1",
+			holder,
+			runner: { name: "herdr", controls: ["cancel"] },
+		});
+		expect(started.ok).toBe(true);
+		const made = await api.cancelExecution({
+			scope,
+			ref: "ATL-1",
+			author: { actor: "jo", via: "cli" },
+		});
+		if (!made.ok) throw new Error(made.error.message);
+		const acked = await api.ackControl({
+			scope,
+			id: made.value.control.id,
+			outcome: "accepted",
+			author: { actor: "herdr", via: "cli" },
+		});
+		expect(acked.ok).toBe(true);
+		await reconciler.reconcile(ENTRY, ["controls/", `controls/${made.value.control.id}.md`]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([]);
+		expect(
+			changes.filter((c) => c.kind.startsWith("control.")).map((c) => [c.kind, c.origin]),
+		).toStrictEqual([
+			["control.created", "shipfr"],
+			["control.acknowledged", "shipfr"],
+		]);
+	});
+});

@@ -117,6 +117,26 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	withdrawRequest: [
 		{ scope: { cwd: "/a" }, id: "ATL-1-q1", request_revision: `sha256:${"b".repeat(64)}` },
 	],
+	cancelExecution: [
+		{
+			scope: { cwd: "/a" },
+			ref: "ATL-1-e1",
+			reason: "Stop.",
+			author: { actor: "dana", via: "cli" },
+		},
+	],
+	retryExecution: [{ scope: { cwd: "/a" }, ref: "ATL-1", author: { actor: "dana", via: "cli" } }],
+	showControl: [{ scope: { cwd: "/a" }, id: "ATL-1-e1-c1" }],
+	listControls: [{ scope: { cwd: "/a" }, issue: "ATL-1", state: ["pending"] }],
+	ackControl: [
+		{
+			scope: { cwd: "/a" },
+			id: "ATL-1-e1-c1",
+			outcome: "accepted",
+			runner: "herdr",
+			author: { actor: "herdr", via: "cli" },
+		},
+	],
 	listMilestones: [{ scope: { cwd: "/a" } }],
 	showMilestone: [{ scope: { cwd: "/a" }, ref: "m-1" }],
 	createMilestone: [{ scope: { cwd: "/a" }, title: "Launch", due: "2026-12-20" }],

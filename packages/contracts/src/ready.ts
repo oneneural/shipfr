@@ -116,8 +116,11 @@ export interface NextIssueInput {
 /** The next ready issue: its row as `issue ready` gives it, and the claim taken on it (null without `claim`). */
 export interface NextIssue {
 	readonly project: ProjectRef;
-	/** The issue picked; for an attempt a dispatch key already names (ADR 0030), its issue as it is now, ready or not. */
-	readonly issue: ReadyIssue;
+	/**
+	 * The issue picked; for an attempt a dispatch key already names (ADR 0030), its issue as it is now, ready or not,
+	 * or null when its file can't be read now (gone, invalid or two files with its UID): the attempt names it.
+	 */
+	readonly issue: ReadyIssue | null;
 	/** The caller's claim, from the same step; null when it only looked. */
 	readonly claim: ClaimView | null;
 	/** The execution opened under the claim, with `start`; absent otherwise. */

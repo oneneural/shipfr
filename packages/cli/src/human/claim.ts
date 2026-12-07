@@ -57,6 +57,25 @@ export function nextIssue(
 	ctx: HumanContext,
 ): string {
 	const { style } = ctx;
+	if (issue === null) {
+		// A dispatched attempt whose issue can't be read now (ADR 0030): the attempt is the answer.
+		const fields: [string, string][] = [];
+		if (claim !== null) {
+			fields.push(["Claimed by", holderText(claim)], ["Until", leaseEnd(claim.expires_at, ctx)]);
+		}
+		if (execution !== undefined) fields.push(executionChangeLine(execution));
+		const named = execution?.execution.issue.id ?? execution?.execution.issue.uid ?? "its issue";
+		return `${[
+			style.bold(projectLine(project, ctx)),
+			"",
+			style.bold(
+				`Already dispatched: ${execution?.execution.id ?? "an attempt"} on ${named}, whose file can't be read now`,
+			),
+			...labelled(fields, style),
+			"",
+			style.dim("See it with `shipfr execution show`; nothing was started."),
+		].join("\n")}\n`;
+	}
 	const fields: [string, string][] = [
 		["Status", issue.status_label],
 		["Priority", issue.priority === null ? "-" : priorityLabel(issue.priority)],

@@ -4,6 +4,7 @@ import { registerActivity } from "./commands/activity.ts";
 import { registerAgent } from "./commands/agent.ts";
 import { registerClaimList, registerClaims, registerNext } from "./commands/claim.ts";
 import { registerContext } from "./commands/context.ts";
+import { registerControl } from "./commands/control.ts";
 import { registerDoc } from "./commands/doc.ts";
 import { registerEpic } from "./commands/epic.ts";
 import { registerExecution, registerSubmit } from "./commands/execution.ts";
@@ -78,6 +79,7 @@ export async function runCli(io: CliIo): Promise<number> {
 	registerContext(cli, issue, "context");
 	registerContext(cli, program, "context");
 	registerExecution(cli, program);
+	registerControl(cli, program);
 	registerActivity(cli, program);
 	registerSearch(cli, program);
 	registerWorkspace(cli, program);

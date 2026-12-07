@@ -17,6 +17,7 @@ import {
 	type CreateMilestoneInput,
 	type CriteriaAction,
 	type CriteriaSection,
+	DISPATCH_KEY,
 	DISPATCH_KEY_MAX,
 	type EditEpicInput,
 	type EditIssueInput,
@@ -1246,7 +1247,10 @@ const folder = text
 	.exactOptional();
 
 /** ADR 0030: the key a runner names an attempt by, for good. */
-const dispatchKey = text
+const dispatchKey = z
+	.string()
+	.max(DISPATCH_KEY_MAX)
+	.regex(DISPATCH_KEY)
 	.describe(
 		`With start: names the attempt for good in this project, 1 to ${DISPATCH_KEY_MAX} characters of A-Z a-z 0-9 . _ : / -. A start with a key an attempt already has returns that attempt (dispatched: true), ended or not, and starts and claims nothing; another attempt needs another key.`,
 	)
