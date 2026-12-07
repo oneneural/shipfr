@@ -34,7 +34,7 @@ import {
 	type WritePlan,
 } from "./ports.ts";
 import { DESCRIPTOR_FILE, entryOf, viewProject } from "./project-view.ts";
-import { settleRename } from "./rename-plan.ts";
+import { isToTell, settleRename } from "./rename-plan.ts";
 import { gateWrite } from "./worktree.ts";
 
 interface JournalPorts {
@@ -122,7 +122,15 @@ export async function journaledWrite<T>(
 	run: (session: WriteSession) => Promise<Outcome<T>>,
 ): Promise<Outcome<T>> {
 	const { runtime, clock } = ports;
-	const { blocked, warnings } = await settleInterrupted(ports, project);
+	const { blocked, warnings, toTell } = await settleInterrupted(ports, project);
+	// Warnings a settle keeps are ended only by an answer that carries them; a failure leaves them for the next write.
+	const told = async <R>(outcome: Outcome<R>): Promise<Outcome<R>> => {
+		if (!outcome.ok) return outcome;
+		for (const id of toTell) {
+			await runtime.endWrite(id, { key: null, receipt: null }, clock.now()).catch(() => undefined);
+		}
+		return withWarnings(outcome, warnings);
+	};
 	const key = keyed?.key ?? null;
 	if (keyed !== null) {
 		const taken = await takeKey<T>(runtime, clock, keyed);
@@ -132,7 +140,7 @@ export async function journaledWrite<T>(
 				!taken.ok && taken.error.code === "conflict.idempotency_pending"
 					? blocked.find((entry) => entry.key === keyed.key)
 					: undefined;
-			if (block === undefined) return withWarnings(taken, warnings);
+			if (block === undefined) return told(taken);
 			return interrupted(
 				isDescriptorWrite(block) ? (project.key ?? project.path) : (block.issueId ?? block.file),
 				journaledFile(block),
@@ -205,12 +213,12 @@ export async function journaledWrite<T>(
 		else await runtime.releaseKey(key);
 	}
 	// After the receipt: a call run again with its key isn't told again of a rename this one finished.
-	return withWarnings(outcome, warnings);
+	return told(outcome);
 }
 
 /**
  * A write's outcome with the warnings of the interrupted writes settled before it (a rename finished part way, ADR
- * 0027): the write that settled them is the one to tell. A failure has no warnings to carry.
+ * 0027): the first write that succeeds after the settle is the one to tell. A failure has no warnings to carry.
  */
 function withWarnings<T>(outcome: Outcome<T>, warnings: readonly Diagnostic[]): Outcome<T> {
 	if (warnings.length === 0 || !outcome.ok) return outcome;
@@ -279,7 +287,10 @@ export async function settleOnStart(ports: Ports): Promise<readonly StartSettle[
 					// A paused project writes nothing and settles nothing (ADR 0008).
 					const gate = await gateWrite(ports, project);
 					if (!gate.ok) return { ...skipped(gate.error.message), project: shown };
-					const { settled, blocked, warnings } = await settleInterrupted(ports, project);
+					const { settled, blocked, warnings, toTell } = await settleInterrupted(ports, project);
+					// The service's log is where these are told when it settles them as it starts.
+					for (const id of toTell)
+						await ports.runtime.endWrite(id, { key: null, receipt: null }, ports.clock.now());
 					return {
 						kind: "settled",
 						project: shown,
@@ -303,8 +314,10 @@ interface Settled {
 	readonly settled: number;
 	/** Every blocked entry of the project, new or old. */
 	readonly blocked: readonly InterruptedWrite[];
-	/** What the writes settled now left to tell: a rename finished part way (ADR 0027). */
+	/** What the writes settled now, or before and not told yet, left to tell: a rename finished part way (ADR 0027). */
 	readonly warnings: readonly Diagnostic[];
+	/** The entries keeping `warnings` (`isToTell`), to end once they are told. */
+	readonly toTell: readonly string[];
 }
 
 /**
@@ -327,7 +340,8 @@ interface Settled {
 async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): Promise<Settled> {
 	const { content, runtime, clock } = ports;
 	const entries = await runtime.interruptedWrites(project.uid);
-	if (entries.some((entry) => entry.state === "open")) {
+	// Warnings waiting to be told are no interrupted write: they never move the epoch.
+	if (entries.some((entry) => entry.state === "open" && !isToTell(entry))) {
 		const rotated = await runtime.rotateEpoch(project.uid, {
 			reason: "recovery",
 			by: null,
@@ -477,14 +491,16 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		}
 	}
 	const warnings: Diagnostic[] = [];
+	const toTell: string[] = [];
 	for (const entry of renames) {
 		if (entry.state === "blocked") continue;
-		settled += 1;
+		if (!isToTell(entry)) settled += 1;
 		const done = await settleRename(ports, project, entry);
 		warnings.push(...done.warnings);
+		if (done.toTell !== null) toTell.push(done.toTell);
 		if (done.block !== null) blocked.push({ ...entry, state: "blocked", ...done.block });
 	}
-	return { settled, blocked, warnings };
+	return { settled, blocked, warnings, toTell };
 }
 
 /**
