@@ -74,6 +74,20 @@ describe.skipIf(browser === null)("the delegate in the browser (ADR 0029)", () =
 			await page.waitForSelector('[data-delegate-option="codex"]');
 			await accessible(page, "the delegate picker");
 			await shot(page, `delegate-picker-${colorScheme}`);
+
+			// A name the server would refuse is never offered, and Enter writes nothing.
+			await page.fill('[data-picker="delegate"] input', "Not Valid");
+			await page.waitForSelector("[data-delegate-invalid]");
+			expect(
+				await js<number>(
+					page,
+					`document.querySelectorAll('[data-delegate-option="Not Valid"]').length`,
+				),
+			).toBe(0);
+			await page.keyboard.press("Enter");
+			await page.waitForSelector("[data-delegate-invalid]");
+			expect(shown().delegate).toBeNull();
+			await page.fill('[data-picker="delegate"] input', "");
 			await page.click('[data-delegate-option="codex"]');
 			await until(() => shown().delegate === "codex");
 			const delegated = readFileSync(file, "utf8");

@@ -28,7 +28,7 @@ A bundle is a UTF-8 [JSON Lines](https://jsonlines.org) file, `bundle.jsonl`: on
 | Kind | Required | Optional |
 | --- | --- | --- |
 | header | `shipfr_import`, `source.name` | `source.title`, `source.exported_at`, `source.converter`, `statuses` (each `name`, optional `category`: `backlog`, `unstarted`, `started`, `review`, `done`, `canceled`), `priorities`, `revision` |
-| `issue` | `kind`, `id`, `title`, `status` | `key` (the readable ID, `ENG-123`), `priority`, `type`, `labels`, `assignee`, `created_at`, `updated_at`, `due`, `estimate` (`value` above 0, `unit` `points`, `hours` or `days`), `parent` (or null), `milestone`, `relations` (each `type` and `target`), `body`, `criteria` and `done_criteria` (each `text` and `checked`), `fields`, `url`, `archived` |
+| `issue` | `kind`, `id`, `title`, `status` | `key` (the readable ID, `ENG-123`), `priority`, `type`, `labels`, `assignee`, `delegate` (the agent profile the work is delegated to, by name: written as the issue's `delegate` when it is a profile name, else kept in the extension), `created_at`, `updated_at`, `due`, `estimate` (`value` above 0, `unit` `points`, `hours` or `days`), `parent` (or null), `milestone`, `relations` (each `type` and `target`), `body`, `criteria` and `done_criteria` (each `text` and `checked`), `fields`, `url`, `archived` |
 | `milestone` | `kind`, `id`, `title` | `status`, `due`, `body`, `fields` |
 | `document` | `kind`, `id`, `title` | `path`, `series_id`, `status`, `date`, `updated_at`, `body`, `fields` |
 | `person` | `kind`, `id` | `name`, `handle` (no email address: the bundle names people as the source shows them) |
@@ -511,7 +511,7 @@ What each record holds:
 - **People:** every assignee and comment author, `id` and `handle` the name as written.
 - **Milestones:** `id` (`m-2`), title, status, due and body; `created_at` and `extensions` in `fields`.
 - **Documents:** every document the project's mounts list, by path. `id` is its record ID (`decision-1`), else its path; `path` is the mount's key and the path inside it; `series_id`, `status`, `date`, `updated_at` (the file's modification time) and body. Other frontmatter keys go in `fields`, and so does a `date` that is a timestamp, since the bundle's `date` is a date.
-- **Issues:** `id` and `key` the readable ID, title, status (the state's slug), priority, type, labels, assignee, `created_at`, `updated_at` (the file's modification time), due, estimate, parent and milestone.
+- **Issues:** `id` and `key` the readable ID, title, status (the state's slug), priority, type, labels, assignee, `delegate`, `created_at`, `updated_at` (the file's modification time), due, estimate, parent and milestone.
   `relations` are each `blocked_by` (the blocker's `id`) and each `documents` link (the document's `id`, else its path). The body is Markdown.
   `criteria` and `done_criteria` are the acceptance criteria and Definition of Done as items, taken out of the body only when an import puts them back byte for byte; otherwise they stay in the body.
   Keys the bundle has no place for (`blocked` and its reason, `rank`, `extensions`, keys ShipFR doesn't know) go in `fields` under their own names.

@@ -20,7 +20,7 @@ import { type MilestoneRef, parseMilestoneRef } from "./milestones.ts";
 import { failure, success } from "./outcome.ts";
 import { parseSectionAsk, type SectionAsk } from "./sections.ts";
 import { parseTaskItemAsk, type TaskItemAsk } from "./task-items.ts";
-import { date, isIssueType, isSingleLine } from "./values.ts";
+import { AGENT_NAME, date, isIssueType, isSingleLine } from "./values.ts";
 import { parseState } from "./workflow.ts";
 
 /** How an edit changes the labels: a whole new list (`[]` clears it), or labels removed and then added. */
@@ -656,7 +656,7 @@ export function parseBody(body: string): Outcome<string> {
  * on `delegate`.
  */
 function parseDelegate(given: unknown): Outcome<string> {
-	if (typeof given !== "string" || !isIssueType(given)) {
+	if (typeof given !== "string" || !AGENT_NAME.test(given)) {
 		return failure(
 			"invalid_input",
 			`${JSON.stringify(given)} is not an agent profile name: a lowercase letter, then up to 31 lowercase letters, digits and hyphens, such as ship-cl.`,

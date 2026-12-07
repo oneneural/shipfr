@@ -79,6 +79,8 @@ export interface BundleIssue {
 	readonly labels?: readonly string[];
 	/** A person's `id`, or the source's handle when the bundle holds no person records. */
 	readonly assignee?: string;
+	/** The agent profile the work is delegated to (ADR 0029), by name; any other value is kept in the extension. */
+	readonly delegate?: string;
 	readonly created_at?: string;
 	/** The last change, RFC 3339: the file's modification time until its first edit in ShipFR. */
 	readonly updated_at?: string;
@@ -185,6 +187,7 @@ export const BUNDLE_RECORD_KEYS: Readonly<
 			"type",
 			"labels",
 			"assignee",
+			"delegate",
 			"created_at",
 			"updated_at",
 			"due",

@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type {
+	BundleImportReport,
 	Envelope,
 	IssueCreate,
 	IssueEdit,
@@ -191,5 +192,124 @@ describe("the delegate over MCP (ADR 0029)", () => {
 			/Claimed by +dana \(mcp claude-code, agent ship-cl\) until .*, not the delegate \(codex\)\n/,
 		);
 		expect(human(w, ["issue", "list"])).toContain("claimed by dana, not the delegate");
+	});
+});
+
+describe("the delegate in a bundle (ADR 0029)", () => {
+	/** Imports `bundle` into the project at `root`: the config, a dry run, then the apply at their revisions. */
+	function load(w: W, root: string, bundle: string): BundleImportReport {
+		const at = { ...w, atlas: root };
+		data(cli(at, ["import", "bundle", bundle, "--init"]));
+		const report = data(cli<BundleImportReport>(at, ["import", "bundle", bundle, "--dry-run"]));
+		expect(report.valid).toBe(true);
+		data(
+			cli(at, [
+				"import",
+				"bundle",
+				bundle,
+				"--apply",
+				"--source-revision",
+				report.source.revision,
+				"--config-revision",
+				report.config.revision,
+			]),
+		);
+		return report;
+	}
+
+	/** A new, empty project in the home, for an import that writes from scratch. */
+	async function empty(w: W, key: string, name: string): Promise<string> {
+		expect((await w.m.run(["project", "create", key, "--name", name])).code).toBe(0);
+		return join(w.m.home, "ShipFR", name.toLowerCase());
+	}
+
+	function issueFile(root: string, id: string): string {
+		const issues = join(root, ".shipfr", "issues");
+		const name = readdirSync(issues).find((file) => file.startsWith(`${id}-`)) ?? "";
+		return readFileSync(join(issues, name), "utf8");
+	}
+
+	it("exports it in its own slot, imports it as the key, and issue_next still skips it for another profile", async () => {
+		const w = await atlas();
+		data(
+			cli<IssueCreate>(w, [
+				"issue",
+				"create",
+				"--title",
+				"Codex's work",
+				"--priority",
+				"urgent",
+				"--assignee",
+				"dana",
+				"--delegate",
+				"codex",
+			]),
+		);
+		mkdirSync(join(w.m.home, "out"));
+		const bundle = join(w.m.home, "out", "bundle.jsonl");
+		data(cli(w, ["export", "bundle", "--output", bundle]));
+		const line = readFileSync(bundle, "utf8")
+			.split("\n")
+			.find((text) => text.includes('"Codex\'s work"'));
+		const record = JSON.parse(line ?? "{}") as Record<string, unknown>;
+		expect(record.delegate).toBe("codex");
+		expect(record.fields).toBeUndefined();
+
+		const ops = await empty(w, "OPS", "Ops");
+		const report = load(w, ops, bundle);
+		expect(report.fields).toContainEqual(
+			expect.objectContaining({ kind: "issue", from: "delegate", to: "delegate", kept: "exact" }),
+		);
+		const copy = data(
+			cli<IssueList>({ ...w, atlas: ops }, ["issue", "list", "--delegate", "codex"]),
+		);
+		expect(copy.issues.map((issue) => issue.title)).toStrictEqual(["Codex's work"]);
+		const id = copy.issues[0]?.id as string;
+		const text = issueFile(ops, id);
+		expect(text).toMatch(/^delegate: "codex"$/m);
+		expect(text).not.toMatch(/^\s+delegate:/m);
+
+		// Urgent, it comes first in the imported project's ready work: a session started as ship-cl skips it, and one
+		// started as codex takes it.
+		const call = await session({ ...w, atlas: ops }, "ship-cl");
+		expect(data(await call<NextIssue>("issue_next", {})).issue.id).not.toBe(id);
+		const codex = await session({ ...w, atlas: ops }, "codex");
+		expect(data(await codex<NextIssue>("issue_next", {})).issue.id).toBe(id);
+	});
+
+	it("keeps a delegate that isn't an agent profile's name in the extension, and a bundle without one imports as before", async () => {
+		const w = await atlas();
+		mkdirSync(join(w.m.home, "out"));
+		const bundle = join(w.m.home, "out", "linear.jsonl");
+		writeFileSync(
+			bundle,
+			[
+				'{"shipfr_import":1,"source":{"name":"linear"},"statuses":[{"name":"Todo","category":"unstarted"}]}',
+				'{"kind":"issue","id":"a1","title":"Named by the source","status":"Todo","delegate":"Codex Agent"}',
+				'{"kind":"issue","id":"a2","title":"No delegate","status":"Todo"}',
+				"",
+			].join("\n"),
+		);
+		const lin = await empty(w, "LIN", "Lin");
+		const at = { ...w, atlas: lin };
+		const report = load(w, lin, bundle);
+		expect(report.fields).toContainEqual(
+			expect.objectContaining({
+				kind: "issue",
+				from: "delegate",
+				to: "extensions.linear.delegate",
+				kept: "extension",
+				records: 1,
+			}),
+		);
+		const list = data(cli<IssueList>(at, ["issue", "list"])).issues;
+		const named = list.find((issue) => issue.title === "Named by the source");
+		const plain = list.find((issue) => issue.title === "No delegate");
+		expect(named?.delegate).toBeNull();
+		expect(plain?.delegate).toBeNull();
+		const text = issueFile(lin, named?.id as string);
+		expect(text).not.toMatch(/^delegate:/m);
+		expect(text).toContain("Codex Agent");
+		expect(issueFile(lin, plain?.id as string)).not.toMatch(/^\s*delegate:/m);
 	});
 });

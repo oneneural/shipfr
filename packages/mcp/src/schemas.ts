@@ -329,7 +329,7 @@ const title = text.describe(
 );
 const assignee = text.describe("One person or agent, as a single line.");
 const delegate = text.describe(
-	"The agent profile to hand the issue's work to (agent_list), 1 to 64 lowercase letters, digits and -; the assignee stays the person accountable.",
+	"The agent profile to hand the issue's work to (agent_list): a lowercase letter, then up to 31 lowercase letters, digits and - (32 in all); the assignee stays the person accountable.",
 );
 const body = text.describe("The Markdown after the frontmatter, at most 1 MiB.");
 const idempotencyKey = text

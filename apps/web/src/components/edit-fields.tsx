@@ -363,6 +363,9 @@ const PERSON_PICKER = {
 	},
 } as const;
 
+/** An agent profile's name (ADR 0014), as the server checks a delegate: a lowercase letter, then up to 31 more. */
+const AGENT_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+
 /**
  * The assignee: type a name, or pick one the project uses or an agent profile's; Unassigned clears it. With `field`
  * delegate, the agent profile the work is handed to (ADR 0029), the same way; No delegate clears it.
@@ -387,6 +390,8 @@ export function AssigneePicker({
 	});
 	const typed = query.replace(/\s+/g, " ").trim();
 	const shown = suggestions.filter((name) => matches(name, query));
+	// A typed delegate is offered only when the server would take it; an assignee may be any name.
+	const takes = (value: string): boolean => field !== "delegate" || AGENT_NAME.test(value);
 	const pick = (value: string | null): void => {
 		setQuery("");
 		if (value !== opened.seen()) onPick(value, opened.seen());
@@ -402,7 +407,9 @@ export function AssigneePicker({
 			onQuery={setQuery}
 			onEnter={() => {
 				if (typed === "") return false;
-				pick(shown.find((name) => name.toLowerCase() === typed.toLowerCase()) ?? typed);
+				const known = shown.find((name) => name.toLowerCase() === typed.toLowerCase());
+				if (known === undefined && !takes(typed)) return false;
+				pick(known ?? typed);
 				return true;
 			}}
 			trigger={
@@ -443,7 +450,7 @@ export function AssigneePicker({
 							{name}
 						</Choice>
 					))}
-					{typed === "" || shown.includes(typed) || typed === assignee ? null : (
+					{typed === "" || shown.includes(typed) || typed === assignee ? null : takes(typed) ? (
 						<Choice
 							onClick={() => {
 								close();
@@ -453,6 +460,11 @@ export function AssigneePicker({
 						>
 							{words.typed} “{typed}”
 						</Choice>
+					) : (
+						<p data-delegate-invalid="" className="px-2 py-1.5 text-muted-foreground text-xs">
+							“{typed}” isn’t an agent profile name: a lowercase letter, then up to 31 lowercase
+							letters, digits and hyphens.
+						</p>
 					)}
 				</>
 			)}
