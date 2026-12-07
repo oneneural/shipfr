@@ -83,6 +83,17 @@ Warnings don't fail the doctor:
 The doctor can't see the `PATH` and environment of a client started some other way (from the Dock, or by another launcher).
 Inside a session an agent calls the MCP tool `server_info` to see the same from its side: ShipFR's version, the protocol agreed, its session, the folder, the project its calls use (or `project_problem` with the fix) and the tools.
 
+## Waiting for an answer
+
+An agent that asks a person with `issue_ask` waits for the answer with `request_show` and `wait_seconds`, at most 50 seconds a call; it calls again to wait longer.
+The cap sits under the 60-second request timeout of the MCP SDK's client, which several clients keep for tool calls, and progress notifications don't extend every client's limit.
+If your client gives up on tool calls sooner, raise its limit above 50 seconds:
+
+- **Claude Code:** the `MCP_TOOL_TIMEOUT` environment variable, in milliseconds, in the environment Claude Code starts in.
+- **Codex:** `tool_timeout_sec` under ShipFR's `[mcp_servers.shipfr]` entry in `config.toml`.
+
+A cancelled call, or a client that disconnects, ends the wait at once.
+
 ## Tested clients
 
 Checked on 2026-12-03 under a temporary `HOME` and `CODEX_HOME`, with no model called:

@@ -138,8 +138,17 @@ export function registerAsk(cli: Runner, issue: Command): void {
 			// With --wait, the request as it is when answered, withdrawn or out of time (ADR 0029).
 			let outcome = asked;
 			if (asked.ok && wait !== undefined) {
-				const shown = await waitForRequest(cli, scope, asked.value.request.id, wait);
-				if (!shown.ok) return cli.fail("issue.ask", shown.error);
+				const { id, uid, file } = asked.value.request;
+				const shown = await waitForRequest(cli, scope, id, wait);
+				// The request was asked: the error names it, so a retry reads it instead of asking twice.
+				if (!shown.ok) {
+					return cli.fail("issue.ask", {
+						...shown.error,
+						message: `Asked ${id} (${file}), but reading it back to wait failed: ${shown.error.message}`,
+						hint: `Read it with \`shipfr request show ${id} --wait ${wait}\`; asking again would ask twice.`,
+						details: { ...shown.error.details, request: { id, uid, file } },
+					});
+				}
 				outcome = { ...asked, value: { ...asked.value, request: shown.value.request } };
 			}
 			cli.report("issue.ask", keyedHint(outcome, options), (value, here) =>

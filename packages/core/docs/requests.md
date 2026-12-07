@@ -69,13 +69,14 @@ Nothing signals an agent: it reads its answer (ADR 0029).
 
 - **The issue's requests.** `issueRequestsOf` reads only the files named for the issue's ID and keeps those whose `issue_uid` is the issue's.
   `currentRequests(views, since)` keeps every pending one and those resolved at or after `since`, all of them when `since` is null.
-  `issue show` (`IssueShow.requests`) uses the live execution's start, from the runtime store's row; `execution show` and a resume (`ExecutionShow.requests`) use that execution's start; the context pack uses the live execution's (see [context](context.md)).
+  `requestsSince(start, starts)` gives `since`: the start of the issue's execution before the one that started at `start`, so an answer given while the previous session ran, or after it stopped and before this one started, reaches this one; null when `start` is null or no execution came before it.
+  `issue show` (`IssueShow.requests`) and the context pack pass the live execution's start and the issue's executions' starts from the runtime store; `execution show` and a resume (`ExecutionShow.requests`) pass the shown execution's start and the starts in the issue's execution files (see [context](context.md)).
   A folder that can't be read leaves `requests` out with a `requests.unreadable` warning; the rest of the answer stands.
 - **Waiting** ([ADR 0029's amendment to ADR 0014](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md)).
   `askingOf(views)` maps each execution a pending request names (lowercase) to the newest such request's title, and `askingExecutions` does it for the whole project, empty when the folder can't be read.
   `livenessOf` takes the map: a running execution in it is `waiting`, and its `blocker` is the last entry's Blocker or Open input if it has one, else the request's title.
   `execution list` and `show`, the live execution on `issue show`, an entry's answer and the context pack all pass it, so they agree.
-- **Waiting for the answer.** MCP `request_show` with `wait_seconds` (at most `REQUEST_WAIT_SECONDS_MAX`, 120) and the CLI's `--wait` (at most `REQUEST_CLI_WAIT_SECONDS_MAX`, 3600) read the request again every `REQUEST_WAIT_POLL_MS` (1 s) through the service until it is resolved or the time runs out.
+- **Waiting for the answer.** MCP `request_show` with `wait_seconds` (at most `REQUEST_WAIT_SECONDS_MAX`, 50: under several clients' 60-second tool timeout) and the CLI's `--wait` (at most `REQUEST_CLI_WAIT_SECONDS_MAX`, 3600) read the request again every `REQUEST_WAIT_POLL_MS` (1 s) through the service until it is resolved or the time runs out. MCP's wait also ends when the client cancels the call or the connection closes (the call's abort signal).
   Each read is a fresh read of the files, so an answer is never missed between reads, and the agent's process is never signalled or restarted.
 
 ## Interrupted writes

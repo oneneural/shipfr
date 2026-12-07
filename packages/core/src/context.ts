@@ -79,7 +79,7 @@ import type {
 } from "./ports.ts";
 import { issuesByUid, resolvePrerequisite } from "./prerequisites.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
-import { askingOf, currentRequests, issueRequestsOf } from "./requests.ts";
+import { askingOf, currentRequests, issueRequestsOf, requestsSince } from "./requests.ts";
 import { submitTarget } from "./submit.ts";
 import { type ProjectWorkflow, readWorkflow, statesOf } from "./workflow.ts";
 
@@ -341,7 +341,10 @@ async function packIssue(
 		});
 	}
 	const requests = requestsPart(
-		currentRequests(requestViews.ok ? requestViews.value : [], liveStartOf(read)),
+		currentRequests(
+			requestViews.ok ? requestViews.value : [],
+			requestsSince(liveStartOf(read), executionStartsOf(read)),
+		),
 		ref,
 	);
 
@@ -916,6 +919,11 @@ function livenessFrom(
 		epoch: { epoch: read.epoch, rotatedAt: null, reason: null, by: null },
 		asking,
 	};
+}
+
+/** When each of the issue's executions started, from the runtime store; none when claims can't be read. */
+function executionStartsOf(read: ClaimRead | null): string[] {
+	return read === null || read.kind !== "read" ? [] : read.executions.map((row) => row.startedAt);
 }
 
 /** When the live claim's execution started, from the runtime store; null when none runs or claims can't be read. */

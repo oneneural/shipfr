@@ -25,8 +25,11 @@ export const REQUEST_TO_MAX = 100;
 /** The most bytes a request's or a resolution's body may have, in UTF-8 (ADR 0029). */
 export const REQUEST_BODY_MAX = 16 * 1024;
 
-/** The longest MCP `request_show` waits for an answer, in seconds (ADR 0029). */
-export const REQUEST_WAIT_SECONDS_MAX = 120;
+/**
+ * The longest MCP `request_show` waits for an answer, in seconds (ADR 0029): under the 60-second tool timeout several
+ * MCP clients have by default, so a wait answers before the client gives up on the call. Call again to wait longer.
+ */
+export const REQUEST_WAIT_SECONDS_MAX = 50;
 
 /** The longest the CLI's `--wait` waits for an answer, in seconds. */
 export const REQUEST_CLI_WAIT_SECONDS_MAX = 3600;

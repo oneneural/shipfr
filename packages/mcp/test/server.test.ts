@@ -11,6 +11,7 @@ import type {
 	ServerInfo,
 	ShipfrApi,
 } from "@shipfr/contracts";
+import { REQUEST_WAIT_SECONDS_MAX } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { MCP_PROTOCOL_VERSIONS, runMcpServer, TOOLS } from "../src/index.ts";
 
@@ -2216,11 +2217,57 @@ describe("request_show (ADR 0029)", () => {
 		expect(calls.length).toBeGreaterThanOrEqual(2);
 	});
 
-	it("refuses a wait over the limit", async () => {
+	it("stops reading when the client cancels the call", async () => {
+		let reads = 0;
+		const client = await connect({
+			...fakeApi(),
+			showRequest: async () => {
+				reads += 1;
+				return shown("pending") as never;
+			},
+		});
+		const controller = new AbortController();
+		const waited = client
+			.callTool(
+				{ name: "request_show", arguments: { id: "ATL-1-q1", wait_seconds: 30 } },
+				{ signal: controller.signal },
+			)
+			.catch((error: unknown) => error);
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+		controller.abort();
+		expect(await waited).toBeInstanceOf(Error);
+		const atCancel = reads;
+		expect(atCancel).toBeGreaterThanOrEqual(2);
+		await new Promise((resolve) => setTimeout(resolve, 2500));
+		expect(reads).toBe(atCancel);
+	});
+
+	it("stops reading when the connection closes during a wait", async () => {
+		let reads = 0;
+		const client = await connect({
+			...fakeApi(),
+			showRequest: async () => {
+				reads += 1;
+				return shown("pending") as never;
+			},
+		});
+		const waited = client
+			.callTool({ name: "request_show", arguments: { id: "ATL-1-q1", wait_seconds: 30 } })
+			.catch((error: unknown) => error);
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+		await client.close();
+		await waited;
+		const atClose = reads;
+		await new Promise((resolve) => setTimeout(resolve, 2500));
+		expect(reads).toBe(atClose);
+	});
+
+	it("refuses a wait over the limit, under common client timeouts", async () => {
+		expect(REQUEST_WAIT_SECONDS_MAX).toBeLessThan(60);
 		const client = await connect(fakeApi());
 		const { envelope, isError } = await call(client, "request_show", {
 			id: "ATL-1-q1",
-			wait_seconds: 121,
+			wait_seconds: REQUEST_WAIT_SECONDS_MAX + 1,
 		});
 		expect(isError).toBe(true);
 		expect(envelope).toMatchObject({ ok: false, error: { code: "invalid_input" } });

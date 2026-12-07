@@ -223,7 +223,7 @@ describe("an execution waiting on a request", () => {
 });
 
 describe("the requests issue show carries", () => {
-	it("leaves out a request resolved before the live execution started, and shows every one when none runs", async () => {
+	it("shows every request until a second execution, then those resolved since the one before it started", async () => {
 		const { api, tick } = atlas();
 		const first = value(await api.askRequest(question({ author: { actor: "kim", via: "cli" } })));
 		value(
@@ -243,13 +243,69 @@ describe("the requests issue show carries", () => {
 		const idle = value(await api.showIssue({ scope, ref: "ATL-1" }));
 		expect(idle.requests?.map((r) => r.id)).toStrictEqual(["ATL-1-q2", "ATL-1-q1"]);
 
+		// The first execution: no session has run on the issue before, so no answer has been read yet.
 		tick(60_000);
 		value(await api.claimIssue({ scope, ref: "ATL-1", holder: AGENT, start: true }));
 		const live = value(await api.showIssue({ scope, ref: "ATL-1" }));
-		expect(live.requests?.map((r) => r.id)).toStrictEqual(["ATL-1-q2"]);
+		expect(live.requests?.map((r) => r.id)).toStrictEqual(["ATL-1-q2", "ATL-1-q1"]);
+
+		// The second: an answer from before the first execution started is left out; the pending one stays.
+		tick(60_000);
+		value(await api.releaseClaim({ scope, ref: "ATL-1", holder: AGENT }));
+		tick(60_000);
+		value(await api.claimIssue({ scope, ref: "ATL-1", holder: AGENT, start: true }));
+		const second = value(await api.showIssue({ scope, ref: "ATL-1" }));
+		expect(second.execution?.id).toBe("ATL-1-e2");
+		expect(second.requests?.map((r) => r.id)).toStrictEqual(["ATL-1-q2"]);
 		// Another issue's requests are never shown.
 		const two = value(await api.showIssue({ scope, ref: "ATL-2" }));
 		expect(two.requests).toStrictEqual([]);
+	});
+
+	it("carries an answer given after the asking session's claim lapsed to the next session", async () => {
+		const { api, tick } = atlas();
+		value(await api.claimIssue({ scope, ref: "ATL-1", holder: AGENT, start: true }));
+		tick(60_000);
+		const asked = value(await api.askRequest(question()));
+		expect(asked.request.execution).toBe("ATL-1-e1");
+		// The session dies; its lease runs out, and a person answers while no session runs.
+		tick(2 * 60 * 60_000);
+		value(
+			await api.answerRequest({
+				scope,
+				id: "ATL-1-q1",
+				request_revision: asked.request.revision ?? "",
+				body: "The board only.",
+				author: JO_TERMINAL,
+			}),
+		);
+		tick(60_000);
+		const next: ClaimHolder = {
+			...AGENT,
+			token: "b".repeat(43),
+			session: "019b3fa1-2ce8-7000-8000-000000000a02",
+		};
+		value(await api.claimIssue({ scope, ref: "ATL-1", holder: next, start: true }));
+
+		const shown = value(await api.showIssue({ scope, ref: "ATL-1" }));
+		expect(shown.execution).toMatchObject({ id: "ATL-1-e2", state: "running" });
+		expect(shown.requests).toMatchObject([
+			{ id: "ATL-1-q1", state: "answered", resolution: { body: "The board only." } },
+		]);
+		const json = value(
+			await api.issueContext({ scope, ref: "ATL-1", format: "json" }),
+		) as IssueContext;
+		expect(json.sections?.requests).toMatchObject([
+			{ id: "ATL-1-q1", state: "answered", resolution: { text: "The board only." } },
+		]);
+		const markdown = value(await api.issueContext({ scope, ref: "ATL-1" })) as IssueContext;
+		expect(markdown.markdown).toContain("The board only.");
+		const execution = value(await api.showExecution({ scope, ref: "ATL-1-e2" }));
+		expect(execution.requests?.map((r) => [r.id, r.state])).toStrictEqual([
+			["ATL-1-q1", "answered"],
+		]);
+		const resumed = value(await api.resumeExecution({ scope, ref: "ATL-1-e2", holder: next }));
+		expect(resumed.requests?.map((r) => r.id)).toStrictEqual(["ATL-1-q1"]);
 	});
 
 	it("warns, and still shows the issue, when the requests folder can't be read", async () => {

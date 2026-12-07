@@ -40,6 +40,7 @@ import {
 	currentRequests,
 	issueRequestsOf,
 	type RequestReadPorts,
+	requestsSince,
 } from "./requests.ts";
 
 interface ReadPorts {
@@ -237,7 +238,8 @@ export async function showExecution(
 
 /**
  * The requests `execution show` and a resume carry (ADR 0029): its issue's pending ones, and those resolved since the
- * execution started. Null with a warning when the folder can't be read; null for an execution that names no issue.
+ * issue's execution before it started (`requestsSince`), so a resume sees an answer given while no session ran. Null
+ * with a warning when the folder can't be read; null for an execution that names no issue.
  */
 export async function executionRequestsOf(
 	ports: RequestReadPorts,
@@ -257,7 +259,22 @@ export async function executionRequestsOf(
 			],
 		};
 	}
-	return { requests: currentRequests(views.value, summary.started_at), warnings: [] };
+	// The issue's executions' starts; when they can't be read, those resolved since this one started, as before.
+	const executions = await loadExecutions(
+		ports.content,
+		project.path,
+		project.uid,
+		summary.issue.id === null ? undefined : namesIssue(summary.issue.id),
+	);
+	const since = executions.ok
+		? requestsSince(
+				summary.started_at,
+				executions.value
+					.filter((file) => file.issueUid === summary.issue.uid)
+					.map((file) => file.startedAt),
+			)
+		: summary.started_at;
+	return { requests: currentRequests(views.value, since), warnings: [] };
 }
 
 /**

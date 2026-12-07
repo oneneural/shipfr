@@ -871,7 +871,7 @@ export async function issueRequestsOf(
 
 /**
  * The requests `issue show`, `execution show` and the context pack carry: every pending one, and those resolved at or
- * after `since` (an execution's start); all of them when `since` is null.
+ * after `since` (from `requestsSince`); all of them when `since` is null.
  */
 export function currentRequests(
 	views: readonly RequestView[],
@@ -881,6 +881,24 @@ export function currentRequests(
 		(view) =>
 			view.state === "pending" || since === null || (view.resolution?.created_at ?? "") >= since,
 	);
+}
+
+/**
+ * Since when the execution that started at `start` is shown resolved requests (ADR 0029): the start of the issue's
+ * execution before it, so an answer given while the previous session ran, or after it stopped and before this one
+ * started, reaches the next session. Null (every request) when `start` is null or no execution of the issue started
+ * before it. `starts` are the issue's executions' start times, this one's included.
+ */
+export function requestsSince(
+	start: string | null,
+	starts: readonly (string | null)[],
+): string | null {
+	if (start === null) return null;
+	let previous: string | null = null;
+	for (const at of starts) {
+		if (at !== null && at < start && (previous === null || at > previous)) previous = at;
+	}
+	return previous;
 }
 
 /**

@@ -75,7 +75,9 @@ export function createMcpServer(
 					? { readOnlyHint: true, openWorldHint: false }
 					: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 			},
-			(args: unknown) => runTool(tool, options, args, mcpSession(options, session, server)),
+			// The call's signal ends a wait when the client cancels the call or the connection closes.
+			(args: unknown, ctx: { readonly mcpReq?: { readonly signal?: AbortSignal } }) =>
+				runTool(tool, options, args, mcpSession(options, session, server), ctx?.mcpReq?.signal),
 		);
 	}
 	return server;
@@ -177,6 +179,7 @@ async function runTool(
 	options: McpServerOptions,
 	args: unknown,
 	session: McpSession,
+	signal?: AbortSignal,
 ): Promise<ToolResult> {
 	const parsed = tool.schema.safeParse(args ?? {});
 	if (!parsed.success) {
@@ -194,7 +197,7 @@ async function runTool(
 	const by = tool.readOnly ? undefined : attributionOf(session.holder());
 	let outcome: Outcome<unknown>;
 	try {
-		outcome = await tool.call(options.api, parsed.data, options.cwd, session);
+		outcome = await tool.call(options.api, parsed.data, options.cwd, session, signal);
 	} catch (error) {
 		outcome = failure(
 			"internal",

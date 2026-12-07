@@ -119,7 +119,7 @@ describe("asking a person over MCP (ADR 0029)", () => {
 		// The agent waits on its connection while a person answers in a terminal.
 		const waited = call<RequestShow>(agent.client, "request_show", {
 			id: "ATL-42-q1",
-			wait_seconds: 60,
+			wait_seconds: 45,
 		});
 		const answered = await inTerminal(
 			m,

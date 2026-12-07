@@ -158,8 +158,17 @@ export interface Tool {
 	readonly readOnly: boolean;
 	/** The text block for a successful call, when it isn't the envelope's JSON (`issue_context`'s Markdown pack). */
 	readonly text?: (value: unknown) => string | null;
-	/** Runs the call with arguments the schema has checked; `cwd` is the server's working folder. */
-	call(api: ShipfrApi, args: unknown, cwd: string, session: McpSession): Promise<Outcome<unknown>>;
+	/**
+	 * Runs the call with arguments the schema has checked; `cwd` is the server's working folder, and `signal` aborts
+	 * when the client cancels the call or the connection closes.
+	 */
+	call(
+		api: ShipfrApi,
+		args: unknown,
+		cwd: string,
+		session: McpSession,
+		signal?: AbortSignal,
+	): Promise<Outcome<unknown>>;
 }
 
 function tool<A>(definition: {
@@ -171,7 +180,13 @@ function tool<A>(definition: {
 	commandOf?: (args: A) => CommandName;
 	readOnly: boolean;
 	text?: (value: unknown) => string | null;
-	call(api: ShipfrApi, args: A, cwd: string, session: McpSession): Promise<Outcome<unknown>>;
+	call(
+		api: ShipfrApi,
+		args: A,
+		cwd: string,
+		session: McpSession,
+		signal?: AbortSignal,
+	): Promise<Outcome<unknown>>;
 }): Tool {
 	return definition as unknown as Tool;
 }
@@ -195,16 +210,32 @@ function rest<
 async function waitForRequest(
 	read: () => Promise<Outcome<RequestShow>>,
 	waitMs: number,
+	signal?: AbortSignal,
 ): Promise<Outcome<RequestShow>> {
 	const until = Date.now() + waitMs;
 	let shown = await read();
 	while (shown.ok && shown.value.request.state === "pending" && Date.now() < until) {
-		await new Promise((resolve) =>
-			setTimeout(resolve, Math.min(REQUEST_WAIT_POLL_MS, until - Date.now())),
-		);
+		// A cancelled call or a closed connection ends the wait at once: nothing reads on for a client that's gone.
+		if (await paused(Math.min(REQUEST_WAIT_POLL_MS, until - Date.now()), signal)) break;
 		shown = await read();
 	}
 	return shown;
+}
+
+/** Waits `ms`; true, at once, when `signal` aborts first (or had), with the timer cleared. */
+function paused(ms: number, signal: AbortSignal | undefined): Promise<boolean> {
+	if (signal?.aborted) return Promise.resolve(true);
+	return new Promise((resolve) => {
+		const onAbort = (): void => {
+			clearTimeout(timer);
+			resolve(true);
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve(false);
+		}, ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
 }
 
 export const TOOLS: readonly Tool[] = [
@@ -579,10 +610,11 @@ export const TOOLS: readonly Tool[] = [
 		schema: requestShowSchema,
 		command: "request.show",
 		readOnly: true,
-		call: (api, args, cwd) =>
+		call: (api, args, cwd, _session, signal) =>
 			waitForRequest(
 				() => api.showRequest({ scope: scopeOf(cwd, args.project), id: args.id }),
 				(args.wait_seconds ?? 0) * 1000,
+				signal,
 			),
 	}),
 	tool<RequestListArgs>({

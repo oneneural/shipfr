@@ -53,7 +53,7 @@ import type {
 	SourceRead,
 } from "./ports.ts";
 import { numberKey } from "./rank.ts";
-import { askingOf, currentRequests, issueRequestsOf } from "./requests.ts";
+import { askingOf, currentRequests, issueRequestsOf, requestsSince } from "./requests.ts";
 import { issueReviewsOf, loadIssueReviews } from "./reviews.ts";
 import { type ProjectWorkflow, parseState, readWorkflow, statesOf } from "./workflow.ts";
 import { unavailableError } from "./writable.ts";
@@ -432,9 +432,20 @@ async function showFound(
 				: { current: [], records: 0, invalid: [], derived: [] },
 			...(reviews.ok ? { reviews: reviews.value } : {}),
 			...(evidence.ok ? { evidence: evidence.value } : {}),
-			// Pending, and resolved since the live execution started; all of them when none runs.
+			// Pending, and resolved since the execution before the live one started (an answer the live session may not
+			// have read); all of them when none runs or none came before it.
 			...(requests.ok
-				? { requests: currentRequests(requests.value, liveStart(read, execution)) }
+				? {
+						requests: currentRequests(
+							requests.value,
+							requestsSince(
+								liveStart(read, execution),
+								read !== null && read.kind === "read"
+									? read.executions.map((row) => row.startedAt)
+									: [],
+							),
+						),
+					}
 				: {}),
 			states: statesOf(workflow),
 		},

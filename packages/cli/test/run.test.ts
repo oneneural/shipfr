@@ -705,6 +705,44 @@ describe("issue commands", () => {
 		);
 	});
 
+	it("names the request it asked when issue ask --wait can't read it back, so a retry doesn't ask twice", async () => {
+		const asked = {
+			project: { key: "ATL" },
+			request: {
+				id: "ATL-42-q3",
+				uid: "019b3fa1-2ce8-7000-8000-0000000000c3",
+				file: ".shipfr/requests/ATL-42-q3.md",
+				state: "pending",
+			},
+		};
+		const api: ShipfrApi = {
+			...fakeApi({ ok: true, value: asked, warnings: [] }),
+			showRequest: async () =>
+				({
+					ok: false,
+					error: { code: "io.failure", message: "The requests folder can't be read." },
+				}) as never,
+		};
+		const text = await run(
+			["issue", "ask", "ATL-42", "Ship on Friday?", "--wait", "5", "--actor", "ship-cl"],
+			api,
+		);
+		expect(text.code).not.toBe(0);
+		expect(text.stderr).toContain("Asked ATL-42-q3 (.shipfr/requests/ATL-42-q3.md)");
+		expect(text.stderr).toContain("shipfr request show ATL-42-q3 --wait 5");
+		const json = await run(
+			["issue", "ask", "ATL-42", "Ship on Friday?", "--wait", "5", "--actor", "ship-cl", "--json"],
+			api,
+		);
+		expect(JSON.parse(json.stdout)).toMatchObject({
+			ok: false,
+			error: {
+				code: "io.failure",
+				details: { request: { id: "ATL-42-q3", file: ".shipfr/requests/ATL-42-q3.md" } },
+			},
+		});
+	});
+
 	it("lists an override on issue show: who, when, the move, the reason and what it skipped (SHIP-329.5)", async () => {
 		const showValue: IssueShow = {
 			project: list.project,
