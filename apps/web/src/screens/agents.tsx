@@ -7,6 +7,7 @@ import { type AgentRow, agentRows, quietFor, type RecentRow, recentRows } from "
 import { agentsQuery, endedExecutionsQuery, liveExecutionsQuery } from "../api.ts";
 import {
 	AgentDot,
+	ExecutionOverlaps,
 	ExecutionPlace,
 	HeartbeatAgo,
 	WaitingBadge,
@@ -231,6 +232,7 @@ function AgentLine({
 				{execution === null ? null : (
 					<ExecutionPlace runner={execution.runner} workspace={execution.workspace} />
 				)}
+				{execution === null ? null : <ExecutionOverlaps overlaps={execution.overlaps} />}
 				<span
 					className="text-muted-foreground text-xs"
 					title={fullTime(claim.expires_at)}
@@ -360,6 +362,7 @@ function RecentLine({
 					<p className="line-clamp-2 text-muted-foreground">{execution.latest.text}</p>
 				)}
 				<ExecutionPlace runner={execution.runner} workspace={execution.workspace} />
+				<ExecutionOverlaps overlaps={execution.overlaps} />
 			</div>
 			<span
 				className="shrink-0 text-muted-foreground text-xs tabular-nums"

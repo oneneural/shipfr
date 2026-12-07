@@ -84,6 +84,12 @@ describe("runnerFromEnvironment", () => {
 		expect(message({ SHIPFR_RUNNER: "herdr", SHIPFR_RUNNER_INSTANCE: "i".repeat(101) })).toMatch(
 			/^SHIPFR_RUNNER_INSTANCE /,
 		);
+		// The same line breaks as core refuses, NEL and the Unicode separators too.
+		for (const lineBreak of ["\n", "\r", "\u0085", "\u2028", "\u2029"]) {
+			expect(message({ SHIPFR_RUNNER: "herdr", SHIPFR_RUNNER_INSTANCE: `a${lineBreak}b` })).toMatch(
+				/^SHIPFR_RUNNER_INSTANCE /,
+			);
+		}
 		expect(message({ SHIPFR_RUNNER: "herdr", SHIPFR_RUNNER_CONTROLS: "pause" })).toMatch(
 			/^SHIPFR_RUNNER_CONTROLS is "pause"/,
 		);

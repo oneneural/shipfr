@@ -27,6 +27,7 @@ import type {
 	ContentReader,
 	EventSink,
 	ExecutionDecision,
+	ExecutionMachinePlace,
 	ExecutionRecord,
 	RuntimeStore,
 } from "./ports.ts";
@@ -91,6 +92,8 @@ export interface NewExecution {
 	readonly id: string;
 	/** Relative to the project root. */
 	readonly file: string;
+	/** Where it works on this machine, when its Workspace 1 entry was read from Git (ADR 0030). */
+	readonly place?: ExecutionMachinePlace | null;
 }
 
 /**
@@ -213,6 +216,8 @@ function withExecutions(
 				lastSeenAt: decision.seen,
 				endedAt: null,
 				outcome: null,
+				worktreePath: start.place?.worktreePath ?? null,
+				commonDir: start.place?.commonDir ?? null,
 			}
 		: null;
 	const executions: ExecutionDecision = {

@@ -53,6 +53,7 @@ import { commentViewOf, loadIssueComments } from "./comments.ts";
 import { type CompletionFiles, loadCompletionFiles } from "./completion-gates.ts";
 import { findDocument } from "./docs.ts";
 import { loadEvidenceOf } from "./evidence.ts";
+import { projectSummaries, withOverlaps } from "./execution-overlap.ts";
 import {
 	type ExecutionFile,
 	type Liveness,
@@ -1042,6 +1043,17 @@ async function lastHandoff(
 			return row !== null && (row.state === "running" || row.state === "waiting");
 		}) ?? files[0];
 	const readWith = `execution_show ${shownByIssue === file ? issueId : id}`;
+	// A live attempt's overlaps with the project's other live attempts (ADR 0030).
+	const overlaps =
+		summary === null ||
+		liveness === null ||
+		(summary.state !== "running" && summary.state !== "waiting")
+			? []
+			: ((
+					await withOverlaps(content, project, await projectSummaries(content, project, liveness), [
+						summary,
+					])
+				)[0]?.overlaps ?? []);
 	const text = whole ? contextText(entrySource(file.text ?? "", entry.line)) : "";
 	return success({
 		section: {
@@ -1060,6 +1072,7 @@ async function lastHandoff(
 			via: file.via,
 			runner: file.runner,
 			workspace: latestWorkspace(file),
+			overlaps,
 			text: "",
 			cut: null,
 		},

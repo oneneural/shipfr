@@ -228,6 +228,8 @@ const row = {
 	lastSeenAt: AT,
 	endedAt: null,
 	outcome: null,
+	worktreePath: null,
+	commonDir: null,
 };
 
 function decide(
@@ -287,6 +289,38 @@ describe("execution rows in runtime.sqlite", () => {
 			epoch: { epoch: 1 },
 		});
 		expect(read.kind === "read" && read.claims.get(ISSUE)).toMatchObject({ actor: "dana" });
+	});
+
+	it("keeps where a live execution works on this machine, from its start, a later read and a told place (ADR 0030)", async () => {
+		const data = tempFolder();
+		const store = open(data);
+		const place = { worktreePath: "/work/wt17", commonDir: "/code/atlas/.git" };
+		await store.updateClaim(
+			KEY,
+			TOKEN,
+			decide({ start: { ...row, ...place }, end: [], touch: [] }),
+		);
+		expect((await store.readFence(KEY, TOKEN)).executions).toStrictEqual([{ ...row, ...place }]);
+		await store.placeExecution(row.uid, { worktreePath: "/work/wt18", commonDir: place.commonDir });
+		expect(await open(data).readExecutions(PROJECT)).toMatchObject({
+			executions: [{ worktreePath: "/work/wt18", commonDir: place.commonDir }],
+		});
+		// A told place clears it: the attempt works somewhere this machine can't name.
+		await store.placeExecution(row.uid, null);
+		expect(await open(data).readExecutions(PROJECT)).toMatchObject({
+			executions: [{ worktreePath: null, commonDir: null }],
+		});
+		// An ended execution keeps where it last was.
+		await store.placeExecution(row.uid, place);
+		const end = { uid: row.uid, endedAt: "2026-12-03T10:30:00.000Z", outcome: "released" as const };
+		await store.updateClaim(KEY, null, decide({ start: null, end: [end], touch: [] }, null));
+		await store.placeExecution(row.uid, {
+			worktreePath: "/elsewhere",
+			commonDir: "/elsewhere/.git",
+		});
+		expect(await open(data).readExecutions(PROJECT)).toMatchObject({
+			executions: [{ ...place, endedAt: end.endedAt }],
+		});
 	});
 
 	it("moves a live row with a resume's new grant, in one transaction, and never an ended one", async () => {

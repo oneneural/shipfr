@@ -13,6 +13,7 @@ import {
 	type ClaimsRead,
 	type EpochReason,
 	type EpochRotation,
+	type ExecutionMachinePlace,
 	type ExecutionRecord,
 	type ExecutionsRead,
 	type InterruptedWrite,
@@ -134,6 +135,10 @@ const MIGRATIONS: readonly string[] = [
 		outcome TEXT
 	) STRICT;
 	CREATE INDEX executions_by_issue ON executions (project_uid, issue_uid);`,
+	// v6, where an execution works on this machine (ADR 0030, SHIP-335.2): the absolute path of the work tree and its
+	// common Git directory its latest Workspace entry was read from; null when told or never read.
+	`ALTER TABLE executions ADD COLUMN worktree_path TEXT;
+	ALTER TABLE executions ADD COLUMN common_dir TEXT;`,
 ];
 
 /** The first schema version with the write journal: an older file has no interrupted writes. */
@@ -200,6 +205,7 @@ interface Statements {
 	readonly endExecution: StatementSync;
 	readonly touchExecution: StatementSync;
 	readonly resumeExecution: StatementSync;
+	readonly placeExecution: StatementSync;
 }
 
 interface ExecutionRow {
@@ -214,6 +220,9 @@ interface ExecutionRow {
 	readonly last_seen_at: string;
 	readonly ended_at: string | null;
 	readonly outcome: string | null;
+	/** Absent in a file older than schema 6, read without migrating it. */
+	readonly worktree_path?: string | null;
+	readonly common_dir?: string | null;
 }
 
 interface EpochRow {
@@ -583,6 +592,8 @@ export function createFileRuntimeStore(
 								start.session,
 								start.startedAt,
 								start.lastSeenAt,
+								start.worktreePath,
+								start.commonDir,
 							);
 						}
 					}
@@ -670,6 +681,11 @@ export function createFileRuntimeStore(
 		},
 		async touchExecution(uid: string, at: string): Promise<void> {
 			await use(({ statements }) => statements.touchExecution.run(at, uid));
+		},
+		async placeExecution(uid: string, place: ExecutionMachinePlace | null): Promise<void> {
+			await use(({ statements }) =>
+				statements.placeExecution.run(place?.worktreePath ?? null, place?.commonDir ?? null, uid),
+			);
 		},
 		async readExecutions(projectUid: string): Promise<ExecutionsRead> {
 			return readClaimTables((tables): ExecutionsRead => {
@@ -965,7 +981,7 @@ function prepare(db: DatabaseSync): Statements {
 		executions: db.prepare("SELECT * FROM executions WHERE project_uid = ? AND issue_uid = ?"),
 		startExecution: db.prepare(
 			`INSERT INTO executions (uid, project_uid, issue_uid, id, file, generation, agent, session, started_at,
-				last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				last_seen_at, worktree_path, common_dir) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		),
 		// An end is recorded once: the first one stands.
 		endExecution: db.prepare(
@@ -978,6 +994,10 @@ function prepare(db: DatabaseSync): Statements {
 		resumeExecution: db.prepare(
 			`UPDATE executions SET generation = ?, agent = ?, session = ?, last_seen_at = ?
 				WHERE uid = ? AND ended_at IS NULL`,
+		),
+		// Where a live execution works on this machine (ADR 0030); an ended one keeps where it last was.
+		placeExecution: db.prepare(
+			"UPDATE executions SET worktree_path = ?, common_dir = ? WHERE uid = ? AND ended_at IS NULL",
 		),
 	};
 }
@@ -1110,6 +1130,8 @@ function executionOf(row: ExecutionRow, path: string): ExecutionRecord {
 		lastSeenAt: row.last_seen_at,
 		endedAt: row.ended_at,
 		outcome: row.outcome as ExecutionRecord["outcome"],
+		worktreePath: row.worktree_path ?? null,
+		commonDir: row.common_dir ?? null,
 	};
 }
 

@@ -1,6 +1,6 @@
 # ADR 0030: Runs: runners, workspaces, dispatch keys and controls
 
-- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-335 (calls 1 to 11 accepted as proposed, option A each). Runner and workspace built 2026-12-07 (SHIP-335.1); dispatch keys and `retry_of` built 2026-12-07 (SHIP-335.3).
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-335 (calls 1 to 11 accepted as proposed, option A each). Runner and workspace built 2026-12-07 (SHIP-335.1); dispatch keys and `retry_of` built 2026-12-07 (SHIP-335.3); overlap and the worktree path built 2026-12-07 (SHIP-335.2).
 - **Date:** 2026-12-07
 - **Task:** SHIP-335.1, in M4 (slice 5, SHIP-335); the format for SHIP-335.2 to SHIP-335.6 and catalog items SHIP-184, SHIP-186 and SHIP-187
 - **Deciders:** the maintainers
@@ -133,16 +133,23 @@ Facts are written in this order, each only when known. At least one of repositor
 
 The place is said the same way everywhere, each part only when known: "on `<branch>` in worktree `<name>` of `<repository>` (`<isolation>`)". It appears in `issue show`'s Execution line, `execution show` (with the runner, "herdr pane-3, acts on cancel and retry"), `execution list` (a WHERE column, only when a listed attempt has a place), the context pack's last handoff, MCP results (`runner` and `workspace` on every execution summary), and the web's Agent work panel, agents views and record page (with the changed paths).
 
-The absolute path of the worktree is kept in `runtime.sqlite` and shown only on this machine, from SHIP-335.2, which is the subtask that uses it.
+The absolute path of the worktree is kept in `runtime.sqlite` and shown only on this machine (built in SHIP-335.2):
+
+- **Columns:** `executions.worktree_path` and `executions.common_dir` (runtime schema 6), the work tree's root and its common Git directory, both absolute.
+- **Set** when the attempt opens with a place read from Git, on each post that reads one, and at submit; a told place clears them, and an ended row never changes.
+- **Shown** as "Worktree path" in `execution show` ("`<path>` (this machine)") and as `worktree_path` on the execution summary (null on another machine, or when unknown). It is never written to a file.
+- **At submit** with no folder named, the folder read must be the recorded worktree path; with none recorded, both repositories must match (the binding, else the normalized remote), and two unbound repositories never match.
+- **A diff Git can't make** (no merge base, a shallow clone) still records the place, without a Base or paths, and warns `execution.diff_unavailable`.
 
 ### Overlap (SHIP-335.2)
 
-Advisory and derived on read; nothing is stored or blocked.
+Advisory and derived on read; nothing is stored or blocked. Built 2026-12-07.
 
 - **A live attempt's known paths:** its latest Workspace entry's paths, its latest Handoff's `Files`, and the paths of the issue's Git link records for its branch (ADR 0028).
-- **`execution.overlap`:** two live attempts (`running` or `waiting`) of one project, in the same repository (the binding, else the normalized remote), share a path. `details` names the other attempt, its issue, the first 20 shared paths and the count.
-- **`execution.shared_worktree`:** two live attempts on this machine record the same worktree path in `runtime.sqlite`, whatever their paths.
-- **Shown** in `execution show`, `execution list`, `issue show`, the context pack, MCP, the Agent work panel and agents views, and in the result of the write that recorded the paths.
+- **`execution.overlap`:** two live attempts (`running` or `waiting`) of one project, in the same repository (the latest Workspace entry's repository, the binding else the normalized remote; with no repository, the same common Git directory on this machine), share a path. `details` names the other attempt, its issue, the first 20 shared paths and the count.
+- **`execution.shared_worktree`:** two live attempts on this machine record the same worktree path in `runtime.sqlite`, whatever their paths. It replaces `execution.overlap` for that pair and still lists any shared paths.
+- **Shown** in `execution show` (an Overlap line each, and the warnings), `execution list` (an OVERLAPS column, only when a listed attempt overlaps), `issue show` (on the Execution line, and the warnings), the context pack's last handoff (`- Overlap:` lines), MCP and HTTP (`overlaps` on every execution summary, and the warnings), the Agent work panel and agents views, and in the result of the write that recorded the paths: a start, a claim or next with start, and a progress or handoff post. A write's overlaps are read after the write.
+- **Said** as "shares `<path>` and `<n>` more paths with ATL-43-e1 (ATL-43)", or "works in the same worktree as ATL-43-e1 (ATL-43)".
 - Paths are compared exactly, relative to the repository. Overlap never claims work is conflict-free.
 
 ### The dispatch key (SHIP-335.3)

@@ -216,7 +216,7 @@ describe("issue link --checkout", () => {
 			[
 				checkout({ base: null, paths: null, diffFailed: "fatal: no merge base" }),
 				"git_link.no_checkout",
-				{ reason: "git_unavailable" },
+				{ reason: "diff_failed" },
 			],
 		];
 		for (const [read, code, details] of cases) {

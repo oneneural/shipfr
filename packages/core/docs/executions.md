@@ -47,6 +47,16 @@ Release now takes the project lock, since it may write the `## Ended` entry.
 - `readPlace` runs before the project lock: it checks a told `workspace` (`parseWorkspace`) or reads the folder's checkout through the Git reader (`scope.cwd`, or the absolute `folder`). A start and a submit read it always; a post only with `checkout`. Outside a work tree there is nothing to write, and an asked checkout warns `execution.no_checkout`.
 - `workspaceEntry`, under the lock, builds the `## Workspace <n>` entry: the repository by the binding's common Git directory, else by `origin`; the isolation (`shared` for the binding's own checkout, `worktree` for another work tree, `clone` for a remote match, as told otherwise); the worktree's name (`main`, else the last part of the Git directory, left out when it breaks the told rule); at most 500 paths, with `Paths truncated`. A told repository must be one of the project's. No folder is ever written.
 - A post's entry goes in the same append as the posted one (`appendExecutionEntry`'s `before`), and a submit's just before `Submitted`. A submit that names no folder (`PlaceRead`'s `named`) writes none when the latest place was told, or another repository or worktree (`submitPlace`). A checkout whose diff failed without timing out (`diffFailed`) gives an entry without `Base` and paths. `summarize` gives `runner` and the latest `workspace` to every summary, `issue show`'s live execution and the context pack's last handoff.
+- A place read from Git gives `machinePlaceOf` (the work tree's root and common Git directory), which goes in the runtime row with the open (`NewExecution.place`), on a post's append and at submit (`RuntimeStore.placeExecution`); a told place clears it. `summarize` gives it as `worktree_path`. A submit with no folder named compares the folder read with that path, else the two repositories, and two without a repository never match. A diff that failed warns `execution.diff_unavailable`.
+
+## Overlap
+
+`execution-overlap.ts` derives overlap between live attempts on each read ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)); nothing is stored.
+
+- An attempt's known paths are its latest Workspace entry's paths, its latest Handoff's `Files` and its issue's Git link paths for its branch (`branch` and `pull_request` links in its repository). Its repository is the Workspace entry's, else its runtime common directory.
+- `withOverlaps` fills `overlaps` on the live summaries of a list (`listExecutions`, `showExecution`); `liveWithOverlaps` on `issue show`'s live execution; the context pack's last handoff reads them for a live attempt.
+- `startExecution`, `claimAndRecord` (with start) and `appendEntry` wrap their write: `overlapsNow` reads the project again after it, so the answer names attempts as they are, and `overlapWarnings` turns each overlap into `execution.overlap` or `execution.shared_worktree`.
+- Same worktree path wins over shared paths for a pair; at most `EXECUTION_OVERLAP_PATHS_MAX` paths are named, with the `count`.
 
 ## Dispatch keys and retries
 

@@ -1,6 +1,13 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { DocLinks, DocShow, Envelope, IssueShow, Outcome } from "@shipfr/contracts";
+import type {
+	DocLinks,
+	DocShow,
+	Envelope,
+	IssueShow,
+	LinkDiagnosticDetails,
+	Outcome,
+} from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { machine, type Run, snapshot, success } from "./harness.ts";
 import { serviceFiles, shipfr, startService } from "./service-harness.ts";
@@ -70,7 +77,9 @@ describe("broken and ambiguous links (SHIP-330.3)", () => {
 		const before = snapshot(root);
 
 		const shown = data<DocShow>(await m.run(["doc", "show", "docs/index.md", "--json"], root));
-		const warnings = shown.document.diagnostics.filter((d) => d.code.startsWith("link."));
+		const warnings = shown.document.diagnostics
+			.filter((d) => d.code.startsWith("link."))
+			.map((d) => ({ ...d, details: d.details as LinkDiagnosticDetails | undefined }));
 		expect(warnings.map((d) => [d.code, d.line, d.details?.reason ?? null])).toStrictEqual([
 			["link.document_unresolved", 7, "missing"],
 			["link.document_unresolved", 7, "case_mismatch"],

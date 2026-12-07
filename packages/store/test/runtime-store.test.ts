@@ -82,7 +82,7 @@ describe("the runtime store", () => {
 		expect(mode(`${path}-shm`)).toBe(0o600);
 		const db = new DatabaseSync(path, { readOnly: true });
 		try {
-			expect({ ...db.prepare("PRAGMA user_version").get() }).toStrictEqual({ user_version: 5 });
+			expect({ ...db.prepare("PRAGMA user_version").get() }).toStrictEqual({ user_version: 6 });
 			expect({ ...db.prepare("PRAGMA application_id").get() }).toStrictEqual({
 				application_id: 0x53485052,
 			});
@@ -92,7 +92,7 @@ describe("the runtime store", () => {
 		} finally {
 			db.close();
 		}
-		expect(RUNTIME_SCHEMA_VERSION).toBe(5);
+		expect(RUNTIME_SCHEMA_VERSION).toBe(6);
 	});
 
 	it("answers new, pending, done and reused, and keeps receipts across a reopen", async () => {
@@ -167,7 +167,7 @@ describe("the runtime store", () => {
 				"a newer schema",
 				(path) => {
 					const db = new DatabaseSync(path);
-					db.exec("PRAGMA application_id = 1397248082; PRAGMA user_version = 6; CREATE TABLE t(x)");
+					db.exec("PRAGMA application_id = 1397248082; PRAGMA user_version = 7; CREATE TABLE t(x)");
 					db.close();
 				},
 				"newer_schema",
@@ -355,7 +355,7 @@ describe("the runtime store", () => {
 			const check = new DatabaseSync(path, { readOnly: true });
 			try {
 				expect({ ...check.prepare("PRAGMA user_version").get() }).toStrictEqual({
-					user_version: 5,
+					user_version: 6,
 				});
 			} finally {
 				check.close();

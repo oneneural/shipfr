@@ -341,6 +341,7 @@ describe("reading executions", () => {
 			last_update: new Date(START).toISOString(),
 			runner: null,
 			workspace: null,
+			overlaps: [],
 		});
 		const other = value(await t.api.showIssue({ scope: t.scope, ref: "ATL-43" }));
 		expect(other.execution).toBeNull();

@@ -6,7 +6,7 @@ import type {
 	EvidenceProvenance,
 	EvidenceStaleReason,
 } from "./evidence.ts";
-import type { ExecutionRunner, ExecutionWorkspace } from "./execution.ts";
+import type { ExecutionOverlap, ExecutionRunner, ExecutionWorkspace } from "./execution.ts";
 import type { GitLinkKind } from "./git-link.ts";
 import type { Estimate, MoveReason, Priority } from "./issue.ts";
 
@@ -269,6 +269,8 @@ export interface ContextHandoffSection {
 	readonly runner: ExecutionRunner | null;
 	/** Where it worked: its latest Workspace entry (ADR 0030); null before the first. */
 	readonly workspace: ExecutionWorkspace | null;
+	/** The other live attempts it overlaps when it is live (ADR 0030); empty otherwise. */
+	readonly overlaps: readonly ExecutionOverlap[];
 	readonly text: string;
 	readonly cut: ContextCut | null;
 }

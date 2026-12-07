@@ -36,7 +36,13 @@ import {
 } from "./claims.ts";
 import { checkRetryOf } from "./dispatch.ts";
 import { publish } from "./events.ts";
-import { type PlaceRead, runnerMapping, workspaceEntry } from "./execution-places.ts";
+import { overlapsNow, overlapWarnings } from "./execution-overlap.ts";
+import {
+	machinePlaceOf,
+	type PlaceRead,
+	runnerMapping,
+	workspaceEntry,
+} from "./execution-places.ts";
 import {
 	afterEntry,
 	type ExecutionFile,
@@ -59,6 +65,7 @@ import type {
 	Clock,
 	ContentStore,
 	EventSink,
+	ExecutionMachinePlace,
 	ExecutionRecord,
 	IdGenerator,
 	ReviewSeals,
@@ -90,6 +97,8 @@ export interface Opening {
 	readonly dispatchKey?: string | null;
 	/** The attempt this one retries, by ID, checked against the issue's executions under the lock. */
 	readonly retryOf?: string | null;
+	/** Where it works on this machine, when Workspace 1 was read from Git (ADR 0030): kept in the runtime store. */
+	readonly machine?: ExecutionMachinePlace | null;
 }
 
 /** How often an append is tried again when a person's editor changed the file between ShipFR's read and write. */
@@ -136,6 +145,21 @@ export async function startExecution(
 	project: ProjectDetail,
 	input: Omit<StartExecutionInput, "scope" | "runner" | "workspace" | "folder">,
 	opening: Opening = { runner: null, workspace: null },
+): Promise<Outcome<ExecutionStart>> {
+	const started = await startOnce(ports, project, input, opening);
+	if (!started.ok) return started;
+	const execution = await withOverlapsNow(ports, project, started.value.execution);
+	return success({ ...started.value, execution }, [
+		...started.warnings,
+		...overlapWarnings(execution),
+	]);
+}
+
+async function startOnce(
+	ports: ExecutionPorts,
+	project: ProjectDetail,
+	input: Omit<StartExecutionInput, "scope" | "runner" | "workspace" | "folder">,
+	opening: Opening,
 ): Promise<Outcome<ExecutionStart>> {
 	const asked = parseRequest("claim", {
 		holder: input.holder,
@@ -260,7 +284,12 @@ async function openExecution(
 	let start: NewExecution | null = null;
 	if (how.start && target.id !== null) {
 		const id = `${target.id}-e${nextNumber(target.id, files.value, rows)}`;
-		start = { uid: ports.ids.uuid(), id, file: `${EXECUTIONS_FOLDER}/${id}.md` };
+		start = {
+			uid: ports.ids.uuid(),
+			id,
+			file: `${EXECUTIONS_FOLDER}/${id}.md`,
+			place: opening?.machine ?? null,
+		};
 	}
 	if (opening?.dispatchKey != null) {
 		const live = await liveUnkeyed(ports, project, target, asked, files.value, opening.dispatchKey);
@@ -367,6 +396,25 @@ function nextNumber(
  * runtime store records the end and the file waits for the next write that touches the issue (ADR 0014, call 5).
  */
 export async function claimAndRecord(
+	ports: ExecutionPorts,
+	project: ProjectDetail,
+	operation: ClaimOperation,
+	asked: Asked,
+	target: ClaimTarget,
+	options: { readonly start: boolean; readonly files: boolean; readonly opening?: Opening },
+): Promise<Outcome<IssueClaim>> {
+	const claimed = await claimOnce(ports, project, operation, asked, target, options);
+	// Only a start says where an attempt works: its overlaps come with the answer (ADR 0030).
+	const change = claimed.ok && options.start ? claimed.value.execution : undefined;
+	if (!claimed.ok || change === undefined || change.change === "ended") return claimed;
+	const execution = await withOverlapsNow(ports, project, change.execution);
+	return success({ ...claimed.value, execution: { ...change, execution } }, [
+		...claimed.warnings,
+		...overlapWarnings(execution),
+	]);
+}
+
+async function claimOnce(
 	ports: ExecutionPorts,
 	project: ProjectDetail,
 	operation: ClaimOperation,
@@ -888,15 +936,49 @@ export interface PostedEntry {
 export async function appendEntry(
 	ports: ExecutionPorts,
 	project: ProjectDetail,
-	input: {
-		readonly ref: string;
-		readonly holder: ClaimHolder;
-		readonly entry: PostedEntry;
-		/** The idempotency key and the input it stands for, compared on a resend. */
-		readonly key?: { readonly key: string; readonly input: Readonly<Record<string, unknown>> };
-		/** A workspace read or told before the lock (ADR 0030): its entry goes just before this one. */
-		readonly place?: PlaceRead;
-	},
+	input: PostInput,
+): Promise<Outcome<ExecutionPost>> {
+	const posted = await appendOnce(ports, project, input);
+	if (!posted.ok) return posted;
+	const execution = await withOverlapsNow(ports, project, posted.value.execution);
+	return success({ ...posted.value, execution }, [
+		...posted.warnings,
+		...overlapWarnings(execution),
+	]);
+}
+
+/** A post's input, as `appendEntry` takes it. */
+interface PostInput {
+	readonly ref: string;
+	readonly holder: ClaimHolder;
+	readonly entry: PostedEntry;
+	/** The idempotency key and the input it stands for, compared on a resend. */
+	readonly key?: { readonly key: string; readonly input: Readonly<Record<string, unknown>> };
+	/** A workspace read or told before the lock (ADR 0030): its entry goes just before this one. */
+	readonly place?: PlaceRead;
+}
+
+/**
+ * A live execution's summary with its overlaps as the project stands after a write (ADR 0030), so the agent hears of
+ * an overlap on the write that recorded it.
+ */
+function withOverlapsNow(
+	ports: ExecutionPorts,
+	project: ProjectDetail,
+	summary: ExecutionSummary,
+): Promise<ExecutionSummary> {
+	return overlapsNow(
+		ports.content,
+		{ reader: ports.runtime, clock: ports.clock },
+		project,
+		summary,
+	);
+}
+
+async function appendOnce(
+	ports: ExecutionPorts,
+	project: ProjectDetail,
+	input: PostInput,
 ): Promise<Outcome<ExecutionPost>> {
 	const asked = parseRequest("renew", { holder: input.holder });
 	if (!asked.ok) return asked;
@@ -1008,6 +1090,8 @@ export async function appendEntry(
 		if (!appended.ok) return appended;
 		if (appended.value === null) throw new Error("an append was skipped");
 		await ports.runtime.touchExecution(liveUid, ports.clock.now().toISOString());
+		if (placed && place !== null)
+			await ports.runtime.placeExecution(liveUid, machinePlaceOf(place));
 		publish(ports.events, {
 			...changeOf(
 				project,
@@ -1026,18 +1110,23 @@ export async function appendEntry(
 /**
  * The submit's Workspace entry, unless the folder it read isn't the attempt's place (ADR 0030): a submit that names
  * no folder reads the caller's own, which for an MCP server is where its client was launched. So without a named
- * folder, an attempt whose latest place was told, or was another repository or worktree, keeps that place.
+ * folder, an attempt whose latest place was told, or was another work tree, keeps that place. The work tree is told
+ * apart by the absolute path this machine recorded for the attempt; without one, by the repository and worktree
+ * name, and not at all when neither repository is known (two unbound repositories both have a `main`).
  */
 function submitPlace(
 	built: ReturnType<typeof placeEntry>,
 	place: PlaceRead | null,
 	file: ExecutionFile,
+	machine: ExecutionRecord | null,
 ): ReturnType<typeof placeEntry> {
 	if (built === null || place?.kind !== "checkout" || place.named) return built;
 	const latest = latestWorkspace(file);
 	if (latest === null) return built;
 	if (latest.source === "told") return null;
+	if (machine?.worktreePath != null) return machine.worktreePath === place.read.root ? built : null;
 	const now = workspaceOf({ ...built.source, line: 0 });
+	if (now.repository === null && latest.repository === null) return null;
 	return now.repository === latest.repository && now.worktree === latest.worktree ? built : null;
 }
 
@@ -1235,6 +1324,16 @@ export async function recordSubmit(
 	});
 	let endedAt = at;
 	const read: { file: ExecutionFile | null } = { file: null };
+	// Where this machine last saw the attempt work (ADR 0030), to tell the submit's own folder from the attempt's.
+	const claimRead = await ports.runtime.readClaim({
+		projectUid: project.uid,
+		issueUid: target.uid,
+	});
+	const machine =
+		claimRead.kind === "read"
+			? (claimRead.executions.find((row) => row.uid === liveUid) ?? null)
+			: null;
+	let placed = false;
 	const appended = await appendTo(
 		ports,
 		project,
@@ -1244,7 +1343,8 @@ export async function recordSubmit(
 		(file) => {
 			read.file = file;
 			if (file.outcome !== "submitted") {
-				const before = submitPlace(placeEntry(place, project, file, at), place, file);
+				const before = submitPlace(placeEntry(place, project, file, at), place, file, machine);
+				placed = before !== null;
 				return {
 					entry: { heading: "Submitted", facts, text: submitted.text },
 					...(before === null ? {} : { before: [before.entry] }),
@@ -1260,6 +1360,7 @@ export async function recordSubmit(
 		{ known: knownFile(files, live) },
 	);
 	if (!appended.ok) return appended;
+	if (placed && place !== null) await ports.runtime.placeExecution(liveUid, machinePlaceOf(place));
 	if (appended.value !== null) {
 		publish(ports.events, {
 			...changeOf(project, target, "execution.ended", appended.value.revision, asked.holder, null),

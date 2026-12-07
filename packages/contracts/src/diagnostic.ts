@@ -86,7 +86,13 @@ export type ExecutionCode =
 	/** ADR 0030: a control this build doesn't know in a runner's `controls`, ignored; the known ones are kept (a note). */
 	| "execution.unknown_control"
 	/** ADR 0030: a `dispatch_key` or `retry_of` that breaks its rule; the attempt is read without it (a warning). */
-	| "execution.dispatch_ignored";
+	| "execution.dispatch_ignored"
+	/** ADR 0030: the diff with the base failed, so the Workspace entry read has no Base and no paths (a warning). */
+	| "execution.diff_unavailable"
+	/** ADR 0030: another live attempt of the project, in the same repository, records a path this one does (a warning). */
+	| "execution.overlap"
+	/** ADR 0030: another live attempt on this machine works in the same work tree (a warning). */
+	| "execution.shared_worktree";
 
 /** Why an import refuses a record (ADR 0017), and what `import check` finds in a bundle (ADR 0019). */
 export type ImportCode =
@@ -207,8 +213,20 @@ export interface Diagnostic {
 	readonly key?: string;
 	readonly line?: number;
 	readonly column?: number;
-	/** For a body's link to a document (ADR 0027): the target as written, why it doesn't resolve, and the candidates. */
-	readonly details?: LinkDiagnosticDetails;
+	/**
+	 * For a body's link to a document (ADR 0027): the target as written, why it doesn't resolve, and the candidates.
+	 * For `execution.overlap` and `execution.shared_worktree` (ADR 0030): the other attempt and the shared paths.
+	 */
+	readonly details?: LinkDiagnosticDetails | OverlapDiagnosticDetails;
+}
+
+/** The other live attempt an overlap warning names (ADR 0030), as `ExecutionOverlap` gives it. */
+export interface OverlapDiagnosticDetails {
+	readonly execution: { readonly uid: string; readonly id: string };
+	readonly issue: { readonly uid: string | null; readonly id: string | null };
+	/** The shared paths, sorted, at most 20. */
+	readonly paths: readonly string[];
+	readonly count: number;
 }
 
 /**
