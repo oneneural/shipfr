@@ -11,6 +11,7 @@ import type {
 import {
 	type CrossReader,
 	crossBlocker,
+	crossBlocks,
 	type LinkedSet,
 	resolveCrossPrerequisite,
 } from "./cross-projects.ts";
@@ -187,8 +188,9 @@ export async function nextRelated(
 
 /**
  * The targets a removed reference may mean: a readable ID resolved (in this project or by its key in another); a UID
- * matched as written against this issue's entries, else as an issue of this project, so an entry that names no issue,
- * or one in a project that can't be read, can always go.
+ * matched as written against this issue's entries, else an issue of this project with that UID, else an issue of
+ * another project whose `related` names this one (found as `issue show` finds that side), else as an issue of this
+ * project, so an entry that names no issue, or one in a project that can't be read, can always go.
  */
 async function removedTargets(
 	files: readonly IssueFile[],
@@ -204,7 +206,16 @@ async function removedTargets(
 		const written = (issue.related ?? [])
 			.map((entry) => targetOf(entry, home))
 			.filter((t) => t.issue === uid);
-		return success(written.length > 0 ? written : [{ project: home, issue: uid }]);
+		if (written.length > 0) return success(written);
+		const plain: Target = { project: home, issue: uid };
+		if (issue.detail.uid === null || files.some(({ detail }) => detail.uid === uid)) {
+			return success([plain]);
+		}
+		const { related } = await crossBlocks(cross, project, issue.detail.uid);
+		const holder = related.find((blocker) => blocker.uid === uid && blocker.project_uid != null);
+		return success(
+			holder?.project_uid == null ? [plain] : [{ project: holder.project_uid, issue: uid }],
+		);
 	}
 	const resolved = await resolveTarget(files, ref, project, shown, cross, "remove", RELATED);
 	return resolved.ok ? success([resolved.value]) : resolved;
@@ -353,10 +364,15 @@ export function linkWarnings(
 ): Diagnostic[] {
 	const warnings: Diagnostic[] = [];
 	const why = (blocker: Blocker) => blocker.disclosure ?? (blocker.resolved ? null : "unresolved");
+	// One warning per issue named: an issue written twice (its UID and a mapping of its own project) is shown once.
+	const warned = new Set<string>();
 	for (const [i, blocker] of related.entries()) {
 		const disclosure = why(blocker);
 		const entry = relatedEntries[i];
 		if (disclosure === null || disclosure === "archived" || entry === undefined) continue;
+		const named = `${blocker.project_uid ?? ""}/${blocker.uid}`;
+		if (warned.has(named)) continue;
+		warned.add(named);
 		warnings.push({
 			code: "link.related_unresolved",
 			severity: "warning",
@@ -401,30 +417,25 @@ function because(disclosure: "unavailable" | "not_registered" | "unresolved"): s
 	}
 }
 
-/** The `duplicate_of` chain from an issue, as IDs, when it leads back to the issue; null otherwise. */
-export function duplicateLoop(
-	start: Target,
-	home: string,
-	files: readonly IssueFile[],
-	linked: LinkedSet,
-): string[] | null {
-	const filesIn = (project: string): readonly IssueFile[] | null => {
-		if (project === home) return files;
-		const read = linked.get(project);
-		return read?.kind === "read" ? read.files : null;
-	};
-	const shownOf = (t: Target): string =>
-		filesIn(t.project)?.find(({ detail }) => detail.uid === t.issue)?.detail.id ?? t.issue;
-	const chain: Target[] = [start];
+/** An issue's file, wherever it is: undefined when its project can't be read or it names no issue there. */
+export type FileAt = (target: Target) => Promise<IssueFile | undefined>;
+
+/**
+ * The `duplicate_of` chain from an issue, as IDs, when it leads back to the issue; null otherwise. It is followed hop
+ * by hop, each hop's issue read in its own project (`fileAt`), until it ends, comes back, or reaches an issue that
+ * can't be read; a chain can't be longer than the issues it passes through.
+ */
+export async function duplicateLoop(start: Target, fileAt: FileAt): Promise<string[] | null> {
+	const chain: string[] = [];
 	const seen = new Set<string>();
 	let at: Target = start;
 	for (;;) {
 		seen.add(`${at.project}/${at.issue}`);
-		const file = filesIn(at.project)?.find(({ detail }) => detail.uid === at.issue);
+		const file = await fileAt(at);
+		chain.push(file?.detail.id ?? at.issue);
 		if (file?.duplicate == null) return null;
 		const next = targetOf(file.duplicate, at.project);
-		chain.push(next);
-		if (same(next, start)) return chain.map(shownOf);
+		if (same(next, start)) return [...chain, chain[0] as string];
 		if (seen.has(`${next.project}/${next.issue}`)) return null;
 		at = next;
 	}

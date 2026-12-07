@@ -79,7 +79,7 @@ import {
 	parseMoveOptions,
 	refusedMove,
 } from "./move.ts";
-import { failure, success } from "./outcome.ts";
+import { caught, failure, success } from "./outcome.ts";
 import {
 	moveReviewFields,
 	nextReviewIdNow,
@@ -167,7 +167,8 @@ export async function editIssue(
 	const edited = await editOne(ports, project, input, sides);
 	if (!edited.ok || sides.length === 0) return edited;
 	// A related removal whose entry another issue holds (ADR 0031): that issue gets its own write, after this one's
-	// lock is released, each keyed from this write's key so a retry repeats it at most once.
+	// lock is released, each keyed from this write's key so a retry repeats it at most once. Its failure, thrown or not,
+	// is a warning: this issue's write stands.
 	const others: IssueEdit[] = [];
 	const warnings: Diagnostic[] = [];
 	for (const [i, side] of sides.entries()) {
@@ -186,7 +187,7 @@ export async function editIssue(
 				...(input.actor === undefined ? {} : { actor: input.actor }),
 			},
 			[],
-		);
+		).catch((error: unknown) => caught<IssueEdit>(error));
 		if (other.ok) {
 			others.push(other.value);
 			warnings.push(...other.warnings);
@@ -203,6 +204,20 @@ export async function editIssue(
 		...edited,
 		value: { ...edited.value, other_sides: others },
 		warnings: [...edited.warnings, ...warnings],
+	};
+}
+
+/** A refused move that only marking a duplicate asked for: its hint also says how to mark it without moving it. */
+function keepStatusHint(refused: Outcome<IssueEdit>): Outcome<IssueEdit> {
+	if (refused.ok) return refused;
+	const keep =
+		"To mark it a duplicate without moving it, add --keep-status (MCP: keep_status: true).";
+	return {
+		...refused,
+		error: {
+			...refused.error,
+			hint: refused.error.hint === undefined ? keep : `${refused.error.hint} ${keep}`,
+		},
 	};
 }
 
@@ -334,6 +349,8 @@ async function editOne(
 				const { name, detail } = found.value;
 				// A file without a readable `id` is named by the ID its file name starts with, as `issue show` finds it.
 				const shown = detail.id ?? fileNameId(name) ?? detail.uid ?? name;
+				// Whether this write moves the issue only because it marks a duplicate: a refused move then says how to keep it.
+				let impliedMove = false;
 				// Marking a duplicate (ADR 0031) moves an open issue to the workflow's first `canceled` state in the same
 				// write, through the move's gates and the claim fence, unless `keep_status` keeps it or a status is asked.
 				if (
@@ -357,6 +374,7 @@ async function editOne(
 							);
 						}
 						values = { ...values, text: new Map(values.text).set("status", canceled.slug) };
+						impliedMove = true;
 					}
 				}
 
@@ -659,13 +677,14 @@ async function editOne(
 						},
 					);
 					if (override === null && reasons.length > 0) {
-						return refusedMove<IssueEdit>(
+						const refused = refusedMove<IssueEdit>(
 							workflow.value,
 							{ shown, file: detail.file },
 							previousStatus,
 							to,
 							reasons,
 						);
+						return impliedMove ? keepStatusHint(refused) : refused;
 					}
 					if (override !== null && reasons.length > 0) {
 						// A missing plan approval is a person's to stand in for, as an approval is (ADR 0026, call E).

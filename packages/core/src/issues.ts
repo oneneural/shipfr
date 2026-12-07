@@ -66,7 +66,13 @@ import type {
 	SourceRead,
 } from "./ports.ts";
 import { numberKey } from "./rank.ts";
-import { crossEntriesOf, duplicateLoop, linkBlocker, linkWarnings } from "./related-links.ts";
+import {
+	crossEntriesOf,
+	duplicateLoop,
+	type FileAt,
+	linkBlocker,
+	linkWarnings,
+} from "./related-links.ts";
 import { askingOf, currentRequests, issueRequestsOf, requestsSince } from "./requests.ts";
 import { issueReviewsOf, loadIssueReviews } from "./reviews.ts";
 import { type ProjectWorkflow, parseState, readWorkflow, statesOf } from "./workflow.ts";
@@ -310,7 +316,11 @@ async function showFound(
 ): Promise<Outcome<IssueShow>> {
 	const named = findIssue(lookup.files, wanted, project);
 	if (!named.ok) return named;
-	const completed = await lookup.complete([named.value.name]);
+	const naming =
+		named.value.detail.uid === null || project.state === "missing"
+			? []
+			: await linkingFiles(content, project.path, named.value.detail.uid, named.value.name);
+	const completed = await lookup.complete([named.value.name, ...naming]);
 	if (!completed.ok) return completed;
 	const milestones = await loadMilestones(content, project);
 	if (!milestones.ok) return milestones;
@@ -350,6 +360,15 @@ async function showFound(
 	]);
 	const blockers = blockersOf(found.value.links, match.detail, project.uid, files, linked);
 	const relatedLinks = relatedOf(files, found.value, project.uid, linked, elsewhere);
+	// A hand-made loop of duplicates (ADR 0031): followed hop by hop through the projects it passes, each hop's issue
+	// read on its own when the read above didn't load it.
+	const loop =
+		match.detail.uid === null
+			? null
+			: await duplicateLoop(
+					{ project: project.uid, issue: match.detail.uid },
+					namedFileAt({ content, registry }, project, files, linked, workflow),
+				);
 	const children = childrenOf(files, match.detail.uid);
 	const read =
 		match.detail.uid === null
@@ -500,14 +519,7 @@ async function showFound(
 				ownRelated,
 				relatedLinks.duplicateOf,
 				ownDuplicate,
-				match.detail.uid === null
-					? null
-					: duplicateLoop(
-							{ project: project.uid, issue: match.detail.uid },
-							project.uid,
-							files,
-							linked,
-						),
+				loop,
 				match.detail.id ?? match.detail.file,
 			),
 			...shown.warnings,
@@ -525,6 +537,62 @@ async function showFound(
  * An issue's related issues and duplicates (ADR 0031): its own entries resolved in file order, then the issues whose
  * own entries name it, in this project by readable number and then in other projects; each issue once.
  */
+/**
+ * The files of a project, other than the issue's own, that may link to it as related or as its duplicate (ADR 0031): the
+ * index's rows carry neither key, so these are read whole. Found by passes over the project's bytes, as other projects'
+ * are for "blocks": files that hold the issue's UID and the word `related` or `duplicate_of`. A file that names it only
+ * as a prerequisite or a parent is left to its row, and a project where nothing else names it costs one pass.
+ */
+async function linkingFiles(
+	content: ContentReader,
+	root: string,
+	uid: string,
+	own: string,
+): Promise<string[]> {
+	const naming = await content.findIssueFiles(root, uid);
+	if (naming.kind !== "read") return [];
+	const others = naming.names.filter((name) => name !== own);
+	if (others.length === 0) return [];
+	const keyed = new Set<string>();
+	for (const key of ["related", "duplicate_of"]) {
+		const found = await content.findIssueFiles(root, key);
+		if (found.kind === "read") for (const name of found.names) keyed.add(name);
+	}
+	return others.filter((name) => keyed.has(name));
+}
+
+/**
+ * An issue's file by its target, read whole: the home project's (its file read when the index's row stood in for it),
+ * a project the read loaded, else the one issue read in its project.
+ */
+function namedFileAt(
+	ports: { readonly content: ContentReader; readonly registry?: RegistryReader | undefined },
+	home: Pick<ProjectDetail, "uid" | "path">,
+	files: readonly IssueFile[],
+	linked: LinkedSet,
+	workflow: ProjectWorkflow,
+): FileAt {
+	const inFiles = (list: readonly IssueFile[], uid: string): IssueFile | undefined =>
+		list.find(({ detail }) => detail.uid === uid);
+	const slugs = workflow.definition === null ? null : statesOf(workflow).map((state) => state.slug);
+	return async ({ project, issue }) => {
+		if (project === home.uid) {
+			const file = inFiles(files, issue);
+			// A stand-in has no `links`; a file read has them, empty or not.
+			if (file === undefined || file.links !== undefined) return file;
+			const read = await ports.content.readIssueFile(home.path, file.name);
+			return read.kind === "missing" ? undefined : viewIssue(file.name, read, slugs);
+		}
+		const loaded = linked.get(project);
+		const known = loaded?.kind === "read" ? inFiles(loaded.files, issue) : undefined;
+		if (known !== undefined || (loaded !== undefined && loaded.kind !== "read")) return known;
+		const one = (await loadNamed(ports, home, [{ project_uid: project, issue_uid: issue }])).get(
+			project,
+		);
+		return one?.kind === "read" ? inFiles(one.files, issue) : undefined;
+	};
+}
+
 function relatedOf(
 	files: readonly IssueFile[],
 	issue: IssueFile,

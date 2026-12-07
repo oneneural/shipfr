@@ -120,6 +120,9 @@ function reasonsOf(refused: ShipfrError): MoveReason[] {
 	return (refused.details as { reasons: MoveReason[] }).reasons;
 }
 
+const workflowText = (states: readonly string[]): string =>
+	["---", "schema_version: 1", 'name: "Custom"', "states:", ...states, "---", ""].join("\n");
+
 describe("issue dep add across projects", () => {
 	it("appends a block mapping to the dependent file only, at the list's dash indent", async () => {
 		const t = workspace({
@@ -664,6 +667,62 @@ describe("related issues (ADR 0031)", () => {
 				.map((w) => (w.details as { disclosure: string }).disclosure),
 		).toStrictEqual(["unavailable", "not_registered", "unresolved"]);
 	});
+	it("removes by the other issue's UID when only that issue, in another project, holds the link", async () => {
+		const t = workspace({
+			web: {
+				"WEB-7-seven.md": webIssue(7, "todo", ["related:", ...mapping(ATLAS_UID, uid(1))]),
+				"WEB-8-eight.md": webIssue(8),
+			},
+		});
+		const atlBefore = t.text(ATL, "ATL-1-one.md");
+		const removed = value(await t.edit("ATL-1", { remove_related: [webUid(7)] }));
+		expect(removed.related?.changed.map((b) => [b.id, b.project_key])).toStrictEqual([
+			["WEB-7", "WEB"],
+		]);
+		expect(removed.related?.already).toStrictEqual([]);
+		expect(removed.other_sides?.map((side) => [side.issue.id, side.change])).toStrictEqual([
+			["WEB-7", "replaced"],
+		]);
+		expect(t.text(WEB, "WEB-7-seven.md")).not.toContain(ATLAS_UID);
+		expect(t.text(ATL, "ATL-1-one.md")).toBe(atlBefore);
+	});
+
+	it("keeps the first write when the other side can't be written, and warns", async () => {
+		const t = workspace({
+			atl: {
+				"ATL-1-one.md": atlIssue(1, "todo", ["related:", ...mapping(WEB_UID, webUid(7))]),
+				"ATL-2-two.md": atlIssue(2),
+			},
+		});
+		t.content.beforeIssueWrite = (root) => {
+			if (root === ATL) throw new Error("The disk is full.");
+		};
+		const removed = await t.editWeb("WEB-7", { remove_related: ["ATL-1"] });
+		expect(value(removed).other_sides).toStrictEqual([]);
+		expect(removed.ok && removed.warnings).toContainEqual(
+			expect.objectContaining({
+				code: "link.other_side_unwritten",
+				details: { ref: "ATL-1", error: expect.any(String) },
+			}),
+		);
+		expect(t.text(ATL, "ATL-1-one.md")).toContain(WEB_UID);
+	});
+
+	it("warns once for an issue written twice, as its UID and as a mapping of its own project", async () => {
+		const t = workspace({
+			atl: {
+				"ATL-1-one.md": atlIssue(1, "todo", [
+					"related:",
+					`  - ${uid(99)}`,
+					...mapping(ATLAS_UID, uid(99)),
+				]),
+			},
+		});
+		const warnings = (await t.showWarnings("ATL-1")).filter(
+			(w) => w.code === "link.related_unresolved",
+		);
+		expect(warnings).toHaveLength(1);
+	});
 });
 
 describe("duplicates (ADR 0031)", () => {
@@ -729,5 +788,143 @@ describe("duplicates (ADR 0031)", () => {
 		expect(refused.code).toBe("conflict.claim_held");
 		expect(t.text(ATL, "ATL-1-one.md")).toBe(before);
 		value(await t.edit("ATL-1", { duplicate_of: "ATL-2", keep_status: true, actor: "someone" }));
+	});
+
+	it("leaves a done or canceled issue where it is", async () => {
+		const t = workspace({
+			atl: {
+				"ATL-1-one.md": atlIssue(1, "done"),
+				"ATL-2-two.md": atlIssue(2),
+				"ATL-3-three.md": atlIssue(3, "canceled"),
+			},
+		});
+		expect(value(await t.edit("ATL-1", { duplicate_of: "ATL-2" })).issue.status).toBe("done");
+		expect(value(await t.edit("ATL-3", { duplicate_of: "ATL-2" })).issue.status).toBe("canceled");
+		expect(t.text(ATL, "ATL-1-one.md")).toContain("status: done");
+	});
+
+	it("refuses to close an issue in a workflow with no canceled state, unless keep_status", async () => {
+		const t = workspace({
+			atlWorkflow: "nocancel.md",
+			atl: { "ATL-1-one.md": atlIssue(1, "open"), "ATL-2-two.md": atlIssue(2, "open") },
+		});
+		t.content.workflow(
+			ATL,
+			"nocancel.md",
+			workflowText([
+				"  - slug: open",
+				'    label: "Open"',
+				"    category: unstarted",
+				"    next: any",
+				"  - slug: closed",
+				'    label: "Closed"',
+				"    category: done",
+				"    next: any",
+			]),
+		);
+		const before = t.text(ATL, "ATL-1-one.md");
+		const refused = error(await t.edit("ATL-1", { duplicate_of: "ATL-2" }));
+		expect(refused).toMatchObject({
+			code: "invalid_input",
+			details: { field: "duplicate_of", reason: "no_canceled_state" },
+		});
+		expect(refused.hint).toContain("--keep-status");
+		expect(t.text(ATL, "ATL-1-one.md")).toBe(before);
+		const kept = value(await t.edit("ATL-1", { duplicate_of: "ATL-2", keep_status: true }));
+		expect(kept.issue.status).toBe("open");
+	});
+
+	it("says how to keep the status when the workflow refuses the move", async () => {
+		const t = workspace({
+			atlWorkflow: "stuck.md",
+			atl: { "ATL-1-one.md": atlIssue(1, "open"), "ATL-2-two.md": atlIssue(2, "open") },
+		});
+		t.content.workflow(
+			ATL,
+			"stuck.md",
+			workflowText([
+				"  - slug: open",
+				'    label: "Open"',
+				"    category: unstarted",
+				"    next: []",
+				"  - slug: closed",
+				'    label: "Closed"',
+				"    category: done",
+				"    next: any",
+				"  - slug: dropped",
+				'    label: "Dropped"',
+				"    category: canceled",
+				"    next: any",
+			]),
+		);
+		const refused = error(await t.edit("ATL-1", { duplicate_of: "ATL-2" }));
+		expect(refused.code).toBe("workflow.transition_refused");
+		expect(refused.hint).toContain("--keep-status (MCP: keep_status: true)");
+		// A move asked for on its own says nothing of it.
+		const asked = error(await t.edit("ATL-1", { status: "dropped" }));
+		expect(asked.hint).not.toContain("--keep-status");
+	});
+
+	it("marks it anyway, and warns, when the loop search can't read a project", async () => {
+		const t = workspace({
+			gone: true,
+			web: {
+				"WEB-7-seven.md": webIssue(7, "todo", [
+					`duplicate_of: { project_uid: "${GONE_UID}", issue_uid: "${uid(301)}" }`,
+				]),
+			},
+		});
+		const marked = await t.edit("ATL-1", { duplicate_of: "WEB-7" });
+		expect(value(marked).duplicate?.id).toBe("WEB-7");
+		expect(marked.ok && marked.warnings).toContainEqual(
+			expect.objectContaining({
+				code: "dependency.unread_projects",
+				details: { unread: [expect.objectContaining({ uid: GONE_UID, reason: "unavailable" })] },
+			}),
+		);
+	});
+
+	it("finds the other side in this project once the index stands in for its files", async () => {
+		const t = workspace({
+			atl: {
+				"ATL-1-one.md": atlIssue(1, "todo", [`related: ["${uid(2)}"]`]),
+				"ATL-2-two.md": atlIssue(2, "todo", [`duplicate_of: "${uid(3)}"`]),
+				"ATL-3-three.md": atlIssue(3, "todo", [`duplicate_of: "${uid(4)}"`]),
+				"ATL-4-four.md": atlIssue(4, "todo", [`duplicate_of: "${uid(2)}"`]),
+			},
+		});
+		// The first read fills the index; each read after it reads only the issue shown and what names it.
+		for (let round = 0; round < 2; round += 1) {
+			expect((await t.show("ATL-2")).related?.map((b) => b.id)).toStrictEqual(["ATL-1"]);
+			expect((await t.show("ATL-3")).duplicates?.map((b) => b.id)).toStrictEqual(["ATL-2"]);
+			expect(
+				(await t.showWarnings("ATL-2")).find((w) => w.code === "link.duplicate_cycle")?.message,
+			).toContain("ATL-2 → ATL-3 → ATL-4 → ATL-2");
+		}
+	});
+
+	it("warns of a hand-made loop through another project on every issue on it", async () => {
+		const t = workspace({
+			atl: {
+				"ATL-1-one.md": atlIssue(1, "todo", [
+					`duplicate_of: { project_uid: "${WEB_UID}", issue_uid: "${webUid(1)}" }`,
+				]),
+				"ATL-2-two.md": atlIssue(2),
+			},
+			web: {
+				"WEB-1-one.md": webIssue(1, "todo", [`duplicate_of: "${webUid(2)}"`]),
+				"WEB-2-two.md": webIssue(2, "todo", [
+					`duplicate_of: { project_uid: "${ATLAS_UID}", issue_uid: "${uid(1)}" }`,
+				]),
+				"WEB-3-three.md": webIssue(3),
+			},
+		});
+		const loopOf = async (ref: string, root: string) =>
+			(await t.showWarnings(ref, root)).find((w) => w.code === "link.duplicate_cycle")?.message;
+		expect(await loopOf("ATL-1", ATL)).toContain("ATL-1 → WEB-1 → WEB-2 → ATL-1");
+		expect(await loopOf("WEB-1", WEB)).toContain("WEB-1 → WEB-2 → ATL-1 → WEB-1");
+		expect(await loopOf("WEB-2", WEB)).toContain("WEB-2 → ATL-1 → WEB-1 → WEB-2");
+		// Off the loop, nothing.
+		expect(await loopOf("ATL-2", ATL)).toBeUndefined();
 	});
 });
