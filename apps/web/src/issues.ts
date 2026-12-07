@@ -434,7 +434,9 @@ export type QueryPrefix = readonly string[];
 /**
  * What an event makes stale: any change in a project, its issue list and open issues (all under `["project", uid]`),
  * every search, the index state and the Activity pages; a project change, the project list as well; a `resync`,
- * everything.
+ * everything. The project's link report (`["doc-links", uid]`) only for a change that can move a link: a document,
+ * the project (its mounts), an issue made, renamed or deleted, and an issue edit of its body or `documents` (or one
+ * made outside ShipFR, whose fields aren't known).
  */
 export function invalidationsFor(event: ServiceEvent): readonly QueryPrefix[] | "all" {
 	if (event.type === "resync") return "all";
@@ -448,9 +450,42 @@ export function invalidationsFor(event: ServiceEvent): readonly QueryPrefix[] | 
 			? []
 			: [["activity"]]),
 	];
+	const links = movesLinks(event) ? [["doc-links", event.project.uid]] : [];
 	return event.kind.startsWith("project.")
-		? [["projects"], project, ...derived]
-		: [project, ...derived];
+		? [["projects"], project, ...links, ...derived]
+		: [project, ...links, ...derived];
+}
+
+/** Changes that never touch a body, a `documents` list, a document or a mount. */
+const NO_LINKS: ReadonlySet<string> = new Set([
+	"issue.claimed",
+	"issue.claim_renewed",
+	"issue.claim_released",
+	"issue.claim_revoked",
+	"project.claims_reset",
+	"execution.started",
+	"execution.updated",
+	"execution.ended",
+	"comment.added",
+	"comment.changed",
+	"git_link.added",
+	"git_link.changed",
+	"review.added",
+	"review.changed",
+	"evidence.added",
+	"evidence.changed",
+]);
+
+/**
+ * Whether a change can add, drop or redirect a link to a document (`invalidationsFor`): an issue edit only when it
+ * touches the body or `documents`, or its fields aren't known; none of `NO_LINKS`; any other kind, a newer one too.
+ */
+function movesLinks(event: Extract<ServiceEvent, { type: "change" }>): boolean {
+	if (NO_LINKS.has(event.kind)) return false;
+	if (event.kind !== "issue.edited" || event.fields === null) return true;
+	return event.fields.some(
+		(field) => field === "body" || field === "documents" || field === "import",
+	);
 }
 
 /** The list never gets narrower than this beside the detail panel (wireframe 01's question). */
