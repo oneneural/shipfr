@@ -117,9 +117,11 @@ Failure:
 - Each row has `type`, `milestone_uid` and `created_at` as `issue show` gives them, each null when the file has none, so a client (the web's filters and sorts) needs no read per issue. Text output doesn't show them.
   A row of an issue in an [epic](#epics) has its `epic_uid` too; a row of one in none has no such key, so a project without epics answers as before.
   When `.shipfr/epics` can't be read, `issue list` and `issue show` still answer, with `meta.warnings` `epics.unreadable` and each `epic_uid` unresolved; only `issue list --epic <ref>` fails.
+  A row of an issue in a [cycle](#cycles) has its `cycle_uid` likewise, absent when it is in none; `.shipfr/cycles` that can't be read gives `cycles.unreadable` in the same way.
 
 `issue show` (`IssueShow`) has `project`, `issue`, `blockers`, `blocks`, `documents`, `parent`, `children`, `children_progress`, `milestone` and `claim`, and `epic` when the issue is in one.
 `epic` is the epic `epic_uid` names, in the same form as `milestone` (`resolved: false` with a `link.epic_unresolved` warning when none has that UID); text output shows `Epic  epic-1  Sign in  (open)` ([epics](#epics)).
+`cycle`, when the issue is in one, is the `CycleLink` `cycle_uid` names (`{ "uid", "resolved", "id", "name", "starts", "ends", "phase" }`, `resolved: false` with a `link.cycle_unresolved` warning when none has that UID); text output shows `Cycle  cycle-2  Sprint 2  (2026-11-29 to 2026-12-12, current)` ([cycles](#cycles)).
 `milestone` is the milestone `milestone_uid` names (`{ "uid", "resolved", "id", "title", "status" }`, `resolved: false` with a `link.milestone_unresolved` warning when none has that UID), or null; text output shows `Milestone  m-1  Email sign-in  (open)` ([milestones](#milestones)).
 `parent` is the issue `parent_uid` names, in the same form as a blocker (null for a top-level issue); `children` lists, by readable ID, the issues whose `parent_uid` names this one, derived on each read;
 `children_progress` is `{ "done", "total" }`, those in a `done` state out of those not `canceled` (ADR 0017).
@@ -224,8 +226,8 @@ JSON
 ```
 
 - **The keys** are the API's own (`CreateIssueInput`, `EditIssueInput`), with the same values and rules as the flags:
-  - `issue create`: `title`, `parent`, `epic` (null: no epic), `type`, `status`, `priority`, `assignee`, `delegate`, `labels`, `estimate`, `due`, `documents`, `body`, `acceptance_criteria`. No nulls: a new issue has nothing to clear. The title may come from `--title` instead.
-  - `issue edit`: `title`, `type`, `parent`, `milestone`, `epic`, `status`, `priority`, `assignee`, `delegate`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `add_blocked_by`, `remove_blocked_by`, `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`,
+  - `issue create`: `title`, `parent`, `epic` (null: no epic), `cycle`, `type`, `status`, `priority`, `assignee`, `delegate`, `labels`, `estimate`, `due`, `documents`, `body`, `acceptance_criteria`. No nulls: a new issue has nothing to clear. The title may come from `--title` instead.
+  - `issue edit`: `title`, `type`, `parent`, `milestone`, `epic`, `cycle`, `status`, `priority`, `assignee`, `delegate`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `add_blocked_by`, `remove_blocked_by`, `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`,
     `blocked_next_action`, `estimate`, `body`, `criteria`.
     `null` clears an optional field, as `--clear` does.
   - Text values are strings, lists are lists of strings, `blocked` is `true` or `false`, `estimate` is `{ "value": 3, "unit": "points" }` and `criteria` is `{ "section", "action", "ids" | "texts" }` (one action per edit, not with `body`).
@@ -233,7 +235,7 @@ JSON
   - What says who, where or how stays a flag: the ref, `--project`, `--expected-revision`, `--idempotency-key`, `--actor`, `--check`, `--override`, `--reason` and `--dry-run`. A section entry is `issue note`'s.
 - **Mixing** the input with flags for other keys is one edit (`--input change.json --assignee lee`).
   A key given both ways is refused, naming the flag:
-  `Give each value once: "priority" (--priority or --clear priority) is in change.json and in a flag too.` This covers `--clear` against a key, `--no-type`, `--no-parent`, `--no-milestone` and `--no-epic` against theirs, `--body-file` against `body` and `--ac` against `acceptance_criteria`.
+  `Give each value once: "priority" (--priority or --clear priority) is in change.json and in a flag too.` This covers `--clear` against a key, `--no-type`, `--no-parent`, `--no-milestone`, `--no-epic` and `--no-cycle` against theirs, `--body-file` against `body` and `--ac` against `acceptance_criteria`.
   `--input -` and `--body-file -` together are refused: standard input is read once.
 - **Refusals** are `invalid_input` (exit 2) and write nothing, with `details.field: "input"` and `details.path`:
   a file that can't be read, standard input that is a terminal, not UTF-8 or over 4 MiB, text that isn't JSON (the parser's message), JSON that isn't one object, and a shape that doesn't fit.
@@ -533,6 +535,20 @@ Epics group the issues of one larger piece of work ([ADR 0031](../../../docs/adr
 - `issue list --epic epic-1` keeps the issues in it, with `data.epic_filter` `{ "uid", "id" }`; `--epic none` keeps the issues in no epic, with `epic_filter: "none"`. Text output ends with `(epic epic-1)` or `(in no epic)`.
 - `issue edit --epic` and `--no-epic` change `epic_uid`, shown in `changes` as that field. `issue create --epic <ref>` puts the new issue in an epic and `--no-epic` in none; with neither, a child is in its parent's epic.
 - `context <ref>` names the issue's epic: `- Epic: epic-1 Sign in (open)` in the issue section, and `epic` in `sections.issue`.
+
+## Cycles
+
+Cycles are optional spans of dates a team plans issues into ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#cycles-ship-157-call-4)): files in `.shipfr/cycles/`, which an issue names with `cycle_uid` ([rules](../../core/docs/cycles.md)). A project without one answers every other command as before.
+
+- `cycle list` (`CycleList`): `project`, `cycles` (by `starts`), `total`, `today` (the local date the phases come from) and the workflow's `states`.
+  Each row (`CycleSummary`) has `uid`, `id`, `title`, `name` (the title, or `Cycle 12`), `starts`, `ends`, `phase` (`upcoming`, `current` or `past`), `days`, `days_left` (current only), `starts_in` (upcoming only), `file`, `state`, `valid`, `diagnostics`, `revision`, `updated_at` and `progress`, as a milestone's.
+  Text output: `cycle-2  2026-11-29 to 2026-12-12  current, 14 days left  0/2 done  Sprint 2`, then `Today is 2026-11-29.`; without cycles, `No cycles: they are optional.` A hand-made overlap adds `(overlaps)`.
+- `cycle show <ref>` (`CycleShow`): `project`, `cycle` (the summary with `project_uid`, `created_at` and `body`), `issues` (`issue list` rows, by state in workflow order, then readable ID), `today` and `states`. The ref is an ID, a UID, `current` or `next`.
+- `cycle create` (`CycleCreate`): `project` and the new `cycle`, `cycle-<n+1>`. A date left out follows the latest cycle; the first needs both (`invalid_input`, exit 2). Dates sharing a day with another cycle are `cycle.overlap` (exit 4, `details.cycle`), and nothing is written.
+- `cycle edit` (`CycleEdit`): `project`, `cycle` after it, `change` (`replaced` or `unchanged`), `changes` (`{ "field", "previous", "value" }` for `title`, `starts`, `ends` and `body`), `previous_revision` and `revision`. `--no-title` removes the title. An overlap is refused as on create, and an invalid file is `validation.failed`; neither is written.
+- `cycle move-unfinished <ref>` (`CycleMoveUnfinished`): `project`, `from` and `to` (each a `CycleLink`), `dry_run`, `issues` (each `{ "issue", "result", "revision", "error" }`, `result` `changed`, `unchanged` or `failed`) and `counts`. Every issue of `from` in neither a `done` nor a `canceled` category is its own `issue edit`, so one that fails (a claim, a stale revision) stays and the others move. `--to` defaults to the first cycle starting after `from` ends; `--dry-run` writes nothing. Text output: one line an issue (`ATL-42  Add email sign-in  moved`), then `Moved 1, 0 already there, 0 failed.`
+- `issue list --cycle cycle-1` keeps the issues in it, with `data.cycle_filter` `{ "uid", "id" }`; `--cycle current` and `next` name one by today's date, and `--cycle none` keeps the issues in no cycle, with `cycle_filter: "none"`.
+- `issue edit --cycle` and `--no-cycle` change `cycle_uid`, shown in `changes` as that field. `issue create --cycle <ref>` puts the new issue in a cycle; a child isn't put in its parent's. `issue show` names the cycle (`cycle` with its dates and phase).
 
 ## Workflows
 
@@ -1425,6 +1441,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
 - `not_found.git_link` (`not_found`): `issue unlink`, or `issue link` with `removed` or a link ID, named a link the issue never had (`details.link` or `details.target`); nothing was written.
 - `not_found.heading` (`not_found`): `doc append`: the document has no heading with that text (or none at `--heading-line`); `details.headings` lists every heading, as `ambiguous_heading`'s candidates, and the human output shows them. Nothing was written.
 - `not_found.binding` (`not_found`): `project unbind` with a key the project doesn't list (or, with `--local`, this machine doesn't bind); `details.repositories` lists its keys.
+- `not_found.cycle` (`not_found`): `cycle show`, `edit` or `move-unfinished`, `issue create|edit --cycle` or `issue list --cycle` named no cycle of the project, by ID or UID, or there is no `current` or `next` one (`details.today`); nothing was written.
 - `not_found.epic` (`not_found`): `epic show` or `edit`, `issue create|edit --epic` or `issue list --epic` named no epic of the project, by ID or UID; nothing was written.
 - `not_found.milestone` (`not_found`): `milestone show` or `edit`, `issue edit --milestone` or `issue list --milestone` named no milestone of the project, by ID or UID; nothing was written.
 - `project.not_initialized` (`not_found`): `project add` or `project relocate` found no `.shipfr/project.md` at or above the folder.
@@ -1451,6 +1468,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
 - `conflict.project_present` (`recovery_required`): `project relocate`: the registered path still holds the project (this folder is a copy, not a move), or its descriptor can't be read or parsed, so a move can't be told from a copy; nothing was written.
 - `workflow.unmapped_status` (`conflict`): `workflow use`: some issues have statuses the new workflow doesn't have; `details.issues` lists them and `details.statuses` the statuses, and the hint gives `--map`.
   Nothing was written.
+- `cycle.overlap` (`conflict`): `cycle create` or `edit`: the dates share a day with another cycle, named in `details.cycle`; nothing was written. Also `current` when two cycles made by hand both hold today.
 - `dependency.cycle` (`conflict`): `issue dep add`: the issue would wait on itself, or on an issue that already waits on it directly or through others; nothing was written.
   `details.cycle` is the path, each step with `uid` and `id`.
   `issue duplicate`: the issue would duplicate itself, or an issue whose duplicates lead back to it; `details.reason` is `duplicate` and `details.path` the chain, each step with `project_uid`, `project_key`, `uid` and `id`.
@@ -1573,6 +1591,10 @@ Not an error: `issue ask --wait` or `request show --wait` ran out of time with t
 v0.11.0-pre.8 reads a file with `related` or `duplicate_of` with `metadata.unknown_key` notes and leaves it unchanged.
 
 **New after v0.11.0-pre.8, overlap and the worktree path** ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md), [above](#executions)): `worktree_path` and `overlaps` (`ExecutionOverlap`: `kind` `overlap` or `shared_worktree`, `execution`, `issue`, `paths`, `count`) on `ExecutionSummary`, `overlaps` on `ExecutionView` and the context pack's `ContextHandoffSection`; the warnings `execution.overlap` and `execution.shared_worktree` (`OverlapDiagnosticDetails`) and `execution.diff_unavailable`; `EXECUTION_OVERLAP_PATHS_MAX`, `overlapText` and `isSingleLine`; `git_link.no_checkout`'s reason `diff_failed`; `execution list`'s OVERLAPS column and `execution show`'s `Worktree path` and `Overlap` lines. `runtime.sqlite` schema 6; an older build refuses the newer file as it does any newer schema.
+
+**New after v0.11.0-pre.8, cycles** ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-07-cycles-as-built-ship-3376), [above](#cycles)): `cycle list`, `show`, `create`, `edit` and `move-unfinished` (`cycle.list`, `cycle.show`, `cycle.create`, `cycle.edit`, `cycle.move-unfinished`; `listCycles`, `showCycle`, `createCycle`, `editCycle` and `moveUnfinished` on `ShipfrApi` and over HTTP, the browser's too; MCP's `cycle_list`, `cycle_show`, `cycle_create` and `cycle_edit`, for 61 tools), `CYCLES_FOLDER`, `CyclePhase`, `CYCLE_PHASES`, `CYCLE_FIELDS`, `CycleSummary`, `CycleDetail`, `CycleLink`, `CycleProgress`, `CycleList`, `CycleShow`, `CycleCreate`, `CycleEdit`, `CycleChange`, `CycleField`, `CycleMoveUnfinished`, `MovedIssue` and their inputs;
+`cycle` on `CreateIssueInput`, `EditIssueInput` and `ListIssuesInput` (`--cycle`, `--no-cycle`, `issue list --cycle <ref>|current|next|none`), `cycle_uid` on `IssueDetail` and `IssueListItem` and in `changes` (absent when an issue is in no cycle), `cycle` on `IssueShow`, `cycle_filter` on `IssueList`;
+the error codes `not_found.cycle` and `cycle.overlap` and the warnings `cycle.overlap`, `link.cycle_unresolved` and `cycles.unreadable`. A cycle written by ShipFR or changed in `.shipfr/cycles/` outside it gives a `project.edited` event with `fields: ["cycles"]`.
 
 **New after v0.11.0-pre.8, epics** ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-07-epics-as-built-ship-3375), [above](#epics)): `epic list`, `show`, `create` and `edit` (`epic.list`, `epic.show`, `epic.create`, `epic.edit`; `listEpics`, `showEpic`, `createEpic`, `editEpic` on `ShipfrApi` and over HTTP, the browser's too; MCP's `epic_list`, `epic_show`, `epic_create` and `epic_edit`, for 57 tools), `EPICS_FOLDER`, `EpicStatus`, `EPIC_STATUSES`, `EpicSummary`, `EpicDetail`, `EpicLink`, `EpicList`, `EpicShow`, `EpicCreate`, `EpicEdit` and their inputs;
 `epic` on `CreateIssueInput`, `EditIssueInput` and `ListIssuesInput` (`--epic`, `--no-epic`, `issue list --epic <ref>|none`), `epic_uid` on `IssueDetail` and `IssueListItem` and in `changes` (absent when an issue is in no epic), `epic` on `IssueShow` and on the context pack's issue section, `epic_filter` on `IssueList`;

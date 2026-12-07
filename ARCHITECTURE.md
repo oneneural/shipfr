@@ -75,7 +75,7 @@ Dependencies point one way: `contracts` ← `markdown` ← `core` ← `store` �
 
 | State | Where | Authority | Recovery |
 | --- | --- | --- | --- |
-| Project content: descriptor, issues, milestones, epics, comments, Git links, executions | `<project>/.shipfr/`, Markdown with YAML frontmatter ([ADR 0001](docs/adr/0001-file-format-v1.md)) | The source of truth | The files themselves, and Git |
+| Project content: descriptor, issues, milestones, epics, cycles, comments, Git links, executions | `<project>/.shipfr/`, Markdown with YAML frontmatter ([ADR 0001](docs/adr/0001-file-format-v1.md)) | The source of truth | The files themselves, and Git |
 | Documents | Folders and files the project mounts where they are ([ADR 0010](docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)) | The source of truth | The files themselves |
 | Search index | `index.sqlite` in the data folder ([ADR 0011](docs/adr/0011-search-through-a-rebuildable-index.md)) | A projection | Delete it; it rebuilds from the files |
 | Coordination: claims, executions, the write journal, idempotency receipts | `runtime.sqlite` in the data folder ([ADR 0009](docs/adr/0009-claims-are-leases-in-the-runtime-store.md)) | Authoritative for coordination | Kept; never treated as disposable |

@@ -101,7 +101,7 @@ export function localToday(clock: Clock): string {
 }
 
 /** Where dates are in time from `today`. */
-export function phaseOf(dates: CycleDates, today: string): CyclePhase {
+function phaseOf(dates: CycleDates, today: string): CyclePhase {
 	if (today < dates.starts) return "upcoming";
 	if (today > dates.ends) return "past";
 	return "current";
@@ -219,7 +219,7 @@ export function parseCycleRef(ref: string, field = "ref"): Outcome<RecordRef> {
 }
 
 /** A cycle's name: its title, else "Cycle 12" from its ID. */
-export function nameOf(file: CycleFile): string | null {
+function nameOf(file: CycleFile): string | null {
 	const title = titleOf(file);
 	if (title !== null) return title;
 	const id = file.fields.id ?? recordNameId(CYCLE, file.name);

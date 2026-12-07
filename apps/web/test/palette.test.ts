@@ -58,6 +58,7 @@ const focus = (over: Partial<IssueInFocus> = {}): IssueInFocus => ({
 	assignee: null,
 	epicUid: null,
 	epics: [],
+	cycles: [],
 	states: SOFTWARE_WORKFLOW.states,
 	assignees: ["dana", "ship-cl1"],
 	editable: true,
@@ -169,6 +170,7 @@ const actions = () => ({
 	showShortcuts: vi.fn<CommandActions["showShortcuts"]>(),
 	createProject: vi.fn<CommandActions["createProject"]>(),
 	createEpic: vi.fn<CommandActions["createEpic"]>(),
+	createCycle: vi.fn<CommandActions["createCycle"]>(),
 	toggleSidebar: vi.fn<CommandActions["toggleSidebar"]>(),
 });
 
@@ -197,6 +199,7 @@ describe("the command registry (SHIP-299.1)", () => {
 			"go.blocked": ["G", "X"],
 			"go.milestones": ["G", "M"],
 			"go.epics": ["G", "E"],
+			"go.cycles": ["G", "C"],
 			"go.docs": ["G", "D"],
 			"go.agents": ["G", "A"],
 			"go.activity": ["G", "V"],
@@ -354,6 +357,47 @@ describe("the command registry (SHIP-299.1)", () => {
 		expect(act.createEpic).toHaveBeenCalledWith(atlas);
 		COMMANDS.find((c) => c.id === "go.epics")?.run?.(context(), act);
 		expect(act.open).toHaveBeenCalledWith("/projects/ATL/epics");
+	});
+
+	it("offers Cycles, Set cycle and New cycle only as far as the project has cycles (ADR 0031: they are optional)", () => {
+		// No cycles: no way to the Cycles view and no Set cycle, but a cycle can be created.
+		expect(ids(context({ issue: focus() }))).not.toContain("issue.cycle");
+		expect(ids(context()).filter((id) => id.includes("cycles"))).toStrictEqual([]);
+		expect(ids(context())).toContain("create.cycle");
+		expect(ids(context({ project: null, view: null }))).not.toContain("create.cycle");
+		const act = actions();
+		COMMANDS.find((c) => c.id === "create.cycle")?.run?.(context(), act);
+		expect(act.createCycle).toHaveBeenCalledWith(atlas);
+
+		// With cycles, Go to Cycles opens the view, except from it.
+		const withCycles = ids(context({ hasCycles: true })).filter((id) => id.includes("cycles"));
+		expect(withCycles).toHaveLength(1);
+		expect(
+			ids(context({ hasCycles: true, view: "cycles" })).filter((id) => id.includes("cycles")),
+		).toStrictEqual([]);
+		COMMANDS.find((c) => c.id === withCycles[0])?.run?.(context({ hasCycles: true }), act);
+		expect(act.open).toHaveBeenCalledWith("/projects/ATL/cycles");
+
+		const cycles = [
+			{ uid: "c-2", id: "cycle-2", title: "Sprint 2", phase: "current" as const },
+			{ uid: "c-1", id: "cycle-1", title: null, phase: "past" as const },
+		];
+		const issue = focus({ cycles, cycleUid: "c-1" });
+		expect(ids(context({ issue }))).toContain("issue.cycle");
+		const list = COMMANDS.find((c) => c.id === "issue.cycle")?.choose?.(context({ issue }));
+		expect(list?.choices.map((c) => [c.title, c.current])).toStrictEqual([
+			["cycle-2 Sprint 2", false],
+			["cycle-1", true],
+			["No cycle", false],
+		]);
+		list?.choices[1]?.run(act);
+		expect(act.edit).not.toHaveBeenCalled();
+		list?.choices[0]?.run(act);
+		expect(act.edit).toHaveBeenCalledWith(issue, "cycle", "c-2");
+		list?.choices[2]?.run(act);
+		expect(act.edit).toHaveBeenLastCalledWith(issue, "cycle", null);
+		// An issue in a cycle can leave it, though the project's cycles are gone.
+		expect(ids(context({ issue: focus({ cycleUid: "c-9" }) }))).toContain("issue.cycle");
 	});
 
 	it("relates, unrelates and marks a duplicate, by a listed issue or a typed ID (ADR 0031)", () => {

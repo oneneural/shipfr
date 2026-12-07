@@ -194,6 +194,9 @@ export const newProject = store(false);
 /** The project whose new-epic dialog is open (ADR 0031), or null: the Epics page's button and the palette open it. */
 export const newEpic = store<string | null>(null);
 
+/** The project whose new-cycle dialog is open (ADR 0031), or null: the Cycles page's button and the palette open it. */
+export const newCycle = store<string | null>(null);
+
 /**
  * A command the palette is asked to open at (S, P or A on the open or selected issue: its choices), with where focus
  * was to give it back; null when none waits.

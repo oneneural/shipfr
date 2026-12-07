@@ -6,6 +6,7 @@ import {
 	type IssueComments as Comments,
 	CRITERIA_SECTION_LABEL,
 	CRITERIA_SECTIONS,
+	type CycleLink,
 	claimedPastDelegate,
 	type IssueDetail as Detail,
 	type EpicLink,
@@ -21,14 +22,22 @@ import {
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, FileText, Flag, Layers, X } from "lucide-react";
+import { AlertTriangle, CalendarRange, FileText, Flag, Layers, X } from "lucide-react";
 import { type ReactElement, type ReactNode, useMemo, useState } from "react";
-import { agentsQuery, epicsQuery, issueQuery, issuesQuery, projectsQuery } from "../api.ts";
+import {
+	agentsQuery,
+	cyclesQuery,
+	epicsQuery,
+	issueQuery,
+	issuesQuery,
+	projectsQuery,
+} from "../api.ts";
 import { lastChangeBy } from "../changes.ts";
 import { AgentWork } from "../components/agent-work.tsx";
 import {
 	AssigneePicker,
 	ConflictView,
+	CyclePicker,
 	EditableTitle,
 	EpicPicker,
 	FieldNoticeView,
@@ -57,9 +66,10 @@ import { StatusIcon } from "../components/status-icon.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { bodyCriteria } from "../criteria.ts";
+import { type CycleChoice, cycleChoices, datesText } from "../cycles.ts";
 import { REFUSAL_TEXT } from "../docs.ts";
 import { type IssueEdits, useIssueEdits } from "../editing.ts";
-import { type EditField, epicUidOf, fieldValue, suggestions } from "../edits.ts";
+import { cycleUidOf, type EditField, epicUidOf, fieldValue, suggestions } from "../edits.ts";
 import { type EpicChoice, epicChoices } from "../epics.ts";
 import type { ImageSource } from "../images.ts";
 import { useIssueRefs } from "../issue-refs.ts";
@@ -98,6 +108,8 @@ export type Shown =
 			readonly milestone: MilestoneLink | null;
 			/** The epic it is in (ADR 0031); null when none. */
 			readonly epic: EpicLink | null;
+			/** The cycle it is in (ADR 0031); null when none. */
+			readonly cycle: CycleLink | null;
 			/** Its comments (ADR 0021): the count and the latest; null from a service older than v0.11. */
 			readonly comments: Comments | null;
 			/** Why its comments can't be read, when they can't. */
@@ -168,6 +180,7 @@ export function useShownIssue(
 					childrenProgress: query.data.children_progress ?? null,
 					milestone: query.data.milestone ?? null,
 					epic: query.data.epic ?? null,
+					cycle: query.data.cycle ?? null,
 					comments: query.data.comments ?? null,
 					commentsUnreadable: query.data.comments_unreadable,
 					reviews: query.data.reviews ?? null,
@@ -210,6 +223,8 @@ export interface Editing extends IssueEdits {
 	readonly labels: readonly string[];
 	/** The project's epics the Epic picker offers (ADR 0031). */
 	readonly epics: readonly EpicChoice[];
+	/** The project's cycles the Cycle picker offers (ADR 0031), current first. */
+	readonly cycles: readonly CycleChoice[];
 	/** Related issues and the duplicate (ADR 0031). */
 	readonly linking: Linking;
 }
@@ -230,6 +245,8 @@ export function useEditing(
 	const agents = useQuery(agentsQuery).data?.agents;
 	const epicList = useQuery(epicsQuery(projectUid)).data?.epics;
 	const epics = useMemo(() => epicChoices(epicList ?? []), [epicList]);
+	const cycleList = useQuery(cyclesQuery(projectUid)).data?.cycles;
+	const cycles = useMemo(() => cycleChoices(cycleList ?? []), [cycleList]);
 	// An archived project's issues are read, never written (ADR 0013).
 	const archived = useQuery(projectsQuery).data?.projects.some(
 		(project) => project.uid === projectUid && isArchived(project),
@@ -266,7 +283,7 @@ export function useEditing(
 		issue.revision !== null &&
 		(issue.id ?? issue.uid) !== null &&
 		archived !== true;
-	return editable ? { ...edits, assignees, delegates, labels, epics, linking } : null;
+	return editable ? { ...edits, assignees, delegates, labels, epics, cycles, linking } : null;
 }
 
 /** Under an edited field: why its last edit didn't land, or its conflict to settle. */
@@ -803,7 +820,7 @@ export function Properties({
 							to="/projects/$ref/epics/$epic"
 							params={{ ref: project, epic: shown.epic.id }}
 							data-epic-link={shown.epic.id}
-							className="text-muted-foreground text-xs underline-offset-4 hover:text-foreground hover:underline"
+							className="inline-flex h-6 items-center text-muted-foreground text-xs underline-offset-4 hover:text-foreground hover:underline"
 						>
 							Open {shown.epic.id}
 						</Link>
@@ -813,6 +830,35 @@ export function Properties({
 			) : editing === null && shown.kind === "full" && shown.epic !== null ? (
 				<Property label="Epic">
 					<EpicRow epic={shown.epic} project={project} />
+				</Property>
+			) : null}
+			{/* Cycles are optional: a project without one shows no Cycle property (ADR 0031). */}
+			{editing !== null && (editing.cycles.length > 0 || cycleUidOf(issue) !== null) ? (
+				<Property label="Cycle">
+					<CyclePicker
+						cycleUid={cycleUidOf(issue)}
+						cycles={editing.cycles}
+						onPick={(cycle, seen) => editing.edit("cycle", cycle, seen)}
+					/>
+					{shown.kind === "full" &&
+					shown.cycle !== null &&
+					shown.cycle.resolved &&
+					shown.cycle.id !== null &&
+					shown.cycle.uid === cycleUidOf(issue) ? (
+						<Link
+							to="/projects/$ref/cycles/$cycle"
+							params={{ ref: project, cycle: shown.cycle.uid }}
+							data-cycle-link={shown.cycle.id}
+							className="inline-flex h-6 items-center text-muted-foreground text-xs underline-offset-4 hover:text-foreground hover:underline"
+						>
+							Open {shown.cycle.id}
+						</Link>
+					) : null}
+					<FieldExtras editing={editing} field="cycle" issue={issue} />
+				</Property>
+			) : editing === null && shown.kind === "full" && shown.cycle !== null ? (
+				<Property label="Cycle">
+					<CycleRow cycle={shown.cycle} project={project} />
 				</Property>
 			) : null}
 			<Property label="Labels">
@@ -1138,6 +1184,45 @@ function CrossLink({ issue: b }: { issue: Blocker }): ReactElement {
 				</span>
 			)}
 		</span>
+	);
+}
+
+/** The issue's cycle: its name opening its page, its ID and dates; or that it names none, muted. */
+function CycleRow({ cycle, project }: { cycle: CycleLink; project: string }): ReactElement {
+	if (!cycle.resolved || cycle.id === null) {
+		return (
+			<span
+				data-cycle=""
+				className="flex items-center gap-1.5 text-muted-foreground"
+				title={cycle.uid}
+			>
+				<AlertTriangle
+					className="size-3.5 shrink-0 text-status-progress"
+					strokeWidth={1.5}
+					aria-hidden="true"
+				/>
+				Not a cycle of this project
+			</span>
+		);
+	}
+	return (
+		<Link
+			to="/projects/$ref/cycles/$cycle"
+			params={{ ref: project, cycle: cycle.uid }}
+			data-cycle={cycle.id}
+			className="flex min-w-0 items-start gap-1.5 underline-offset-4 hover:underline"
+		>
+			<CalendarRange
+				className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+				strokeWidth={1.5}
+				aria-hidden="true"
+			/>
+			<span className="min-w-0 break-words">
+				{cycle.name ?? cycle.id}
+				<span className="ml-1.5 font-mono text-[12px] text-muted-foreground">{cycle.id}</span>
+				<span className="ml-1.5 text-muted-foreground text-xs">{datesText(cycle)}</span>
+			</span>
+		</Link>
 	);
 }
 
