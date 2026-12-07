@@ -1,6 +1,6 @@
 # ADR 0029: Requests to people, their answers, and the agent delegate
 
-- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-333's plan (calls 1-A to 9-A, as recommended). Requests and resolutions built 2026-12-07 by SHIP-333.1.
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-333's plan (calls 1-A to 9-A, as recommended). Requests and resolutions built 2026-12-07 by SHIP-333.1; the agent delegate built 2026-12-07 by SHIP-333.5.
 - **Date:** 2026-12-07
 - **Task:** SHIP-333.1, the first subtask of M4 slice 4, people in the loop (SHIP-333); the format for SHIP-333.2 to SHIP-333.5 and catalog items SHIP-171, SHIP-176, SHIP-183 and SHIP-188
 - **Deciders:** the maintainers
@@ -220,7 +220,7 @@ An issue gains one optional key, inserted before the closing `---` by `issue edi
 
 | Key | Required | Type and allowed values |
 | --- | --- | --- |
-| `delegate` | no | The agent profile the work is delegated to: an [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md#agent-profiles) profile name (a lowercase letter, then lowercase letters, digits and `-`), or null. Another value is ADR 0001's `validation.bad_value` |
+| `delegate` | no | The agent profile the work is delegated to: an [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md#agent-profiles) profile name (a lowercase letter, then up to 31 lowercase letters, digits and `-`), or null. Another value is ADR 0001's `validation.bad_value` |
 
 - **`assignee` is the accountable person.** ADR 0001 lets it name a person or an agent; from here, ShipFR's docs and clients present it as the person, and `delegate` as the agent.
 - **Derived, never stored:** the requester (the actor of the edit that set `delegate`, from the activity log) and the current attempt (the issue's live execution and claim).
@@ -228,6 +228,16 @@ An issue gains one optional key, inserted before the closing `---` by `issue edi
 - **`issue_next`** from an MCP session with a profile skips issues delegated to another profile (call 8). Lists show every issue, with a delegate column and filter.
 - **Older ShipFR** keeps the key byte for byte and reports `metadata.unknown_key`. A v1 reader that ignores it can't misread the file, so `schema_version` stays 1 (ADR 0001, "When the version changes").
 - Built by SHIP-333.5.
+
+#### As built
+
+- **Writing.** `issue create` writes `delegate: "codex"` after `assignee` when given. `issue edit` inserts the key before the closing `---` when the file lacks it, and writes a set value double-quoted the same way, so a set, a clear and the same set again give the same bytes. A clear writes `delegate: null` and keeps the key, as clearing `assignee` does. A value that is not a profile name is `invalid_input` with `details.field` `delegate`, and nothing is written. The profile need not be registered: names are labels in local mode, as the assignee is.
+- **Reading.** `delegate` is on every issue summary (`issue show`, `issue list`, `issue_list`, the service's API), null when absent. `issue list --delegate` (MCP `delegate`) keeps issues delegated to any of the names given, ignoring case, and echoes them as `delegate_filter`.
+- **Showing.** `issue show` and `issue create` print a `Delegate` line after `Assignee`. `issue list` adds `ASSIGNEE` and `DELEGATE` columns only when a listed issue has a delegate, so other lists keep their columns. The context pack's issue section adds `- Delegate: X` after the assignee only when set. The web's list rows and board cards show the delegate, with an agent icon, beside the assignee; the issue page has a Delegate property with a picker that suggests the agent profiles and the delegates in use, and offers a typed name only when it is a profile name.
+- **A claim by someone else.** A live claim whose agent profile (or, without one, its actor) is not the delegate, compared ignoring case, says so: `issue show` adds `, not the delegate (codex)` to `Claimed by`, `issue list` adds `not the delegate` to the row's marks, the context pack adds it to `- Claim:`, and the web's issue page says "Not the delegate (codex)" under Claimed by, or "The delegate is working on it" when the delegate holds it.
+- **`issue_next`.** `NextIssueInput` gains `agent`, a profile name; MCP's `issue_next` sends the session's profile on every call, peek or claim, and a claim with a holder that has a profile uses it when `agent` is left out. Issues delegated to another profile are skipped; one with no delegate, or delegated to the session's profile, is offered. Without a profile (the CLI, or `mcp start` without `--agent`) nothing is skipped. The skip is `issue_next`'s alone: `issue ready` and its exclusion counts are unchanged, and `ready.none` adds `details.delegated`, the count skipped, with "N delegated to another agent profile" in its message.
+- **Bundles.** `delegate` is an issue slot of the import bundle (ADR 0019), written and read like `assignee`: `export bundle` writes it in its own slot instead of `fields`, and `import bundle` writes it as the issue's `delegate` when it is a profile name, or keeps any other value under `extensions.<namespace>.delegate`, reported as an extension field. A bundle without the slot imports as before.
+- **Checked with an older build.** ShipFR 0.11.0-pre.8 (before this key) reads an issue with `delegate: "codex"` as valid, with one `metadata.unknown_key` note naming `delegate`; reading leaves the file's bytes unchanged, and its own `issue edit --priority high` keeps the `delegate` line as it was.
 
 ### Bounds
 

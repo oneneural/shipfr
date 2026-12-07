@@ -11,9 +11,12 @@ import {
 import { statusLabel } from "./statuses.ts";
 
 /** The fields the browser edits in place (ADR 0020). */
-export type EditField = "title" | "status" | "priority" | "assignee" | "labels";
+export type EditField = "title" | "status" | "priority" | "assignee" | "delegate" | "labels";
 
-/** A field's value as the page holds it: a title or status, a priority or assignee (null for none), or the labels. */
+/**
+ * A field's value as the page holds it: a title or status, a priority, assignee or delegate (null for none), or the
+ * labels.
+ */
 export type FieldValue = string | null | readonly string[];
 
 export const FIELD_LABEL: Readonly<Record<EditField, string>> = {
@@ -21,6 +24,7 @@ export const FIELD_LABEL: Readonly<Record<EditField, string>> = {
 	status: "Status",
 	priority: "Priority",
 	assignee: "Assignee",
+	delegate: "Delegate",
 	labels: "Labels",
 };
 
@@ -58,6 +62,7 @@ export function valueText(
 ): string {
 	if (Array.isArray(value)) return value.length === 0 ? "No labels" : value.join(", ");
 	if (value === null) {
+		if (field === "delegate") return "No delegate";
 		return field === "priority" ? "No priority" : field === "assignee" ? "Unassigned" : "None";
 	}
 	const text = value as string;
@@ -182,18 +187,19 @@ export function newKey(): string {
 }
 
 /**
- * What a picker suggests: the values the project's issues use and, for the assignee, the agent profiles' names; once
- * each, sorted, without those already chosen.
+ * What a picker suggests: the values the project's issues use and, for the assignee and the delegate, the agent
+ * profiles' names; once each, sorted, without those already chosen.
  */
 export function suggestions(
 	issues: readonly IssueSummary[],
-	field: "assignee" | "labels",
+	field: "assignee" | "delegate" | "labels",
 	agents: readonly string[],
 	chosen: readonly string[],
 ): readonly string[] {
-	const found = new Set<string>(field === "assignee" ? agents : []);
+	const found = new Set<string>(field === "labels" ? [] : agents);
 	for (const issue of issues) {
 		if (field === "assignee" && issue.assignee !== null) found.add(issue.assignee);
+		if (field === "delegate" && issue.delegate !== null) found.add(issue.delegate);
 		if (field === "labels") for (const label of issue.labels) found.add(label);
 	}
 	for (const value of chosen) found.delete(value);

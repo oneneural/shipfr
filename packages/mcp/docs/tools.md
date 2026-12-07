@@ -23,7 +23,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: none
   - `data`: `WorkflowView`: where the workflow comes from (`source`, `file` and its `revision`), its `states` in workflow order (`slug`, `label`, `category`, `order`, `next`, `requires`), `definition_of_done`, `valid` and `diagnostics`
 - `issue_list`, as `shipfr issue list`
-  - Arguments: `status?` (a list of slugs or labels), `blocked?` (true: only blocked issues; false: only the others), `parent?` (its children only), `milestone?` (a milestone's ID such as `m-1`, or UID: its issues only), `label?`, `assignee?` and `type?` (lists: any of the values, ignoring case),
+  - Arguments: `status?` (a list of slugs or labels), `blocked?` (true: only blocked issues; false: only the others), `parent?` (its children only), `milestone?` (a milestone's ID such as `m-1`, or UID: its issues only), `label?`, `assignee?`, `delegate?` and `type?` (lists: any of the values, ignoring case),
     `limit?`, `cursor?`
   - `data`: `IssueList` with this page's `issues` in the project's manual order (each with its `revision`, `updated_at`, `rank`, `type`, `milestone_uid`, `created_at`, block and live `claim`: who holds it and until when, or null), `total` (every issue file), `next_cursor`
 - `issue_ready`, as `shipfr issue ready`
@@ -34,6 +34,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: `claim?` (true: claim it for this session in the same step), `lease_minutes?` (with `claim`; 1 to 1440, default 60), `start?` (with `claim`: open an execution too), `idempotency_key?` (with `claim`)
   - `data`: `NextIssue`: `issue` (the `issue_ready` row of the first ready issue, with its `revision`) and `claim` (this session's, or null without `claim`).
     Nothing ready is `ready.none` with `details.excluded`
+  - From a session started with `--agent`, issues delegated to another agent profile are skipped, and `ready.none` adds `details.delegated` ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md#the-agent-delegate-call-7)); without a profile nothing is skipped
 - `issue_show`, as `shipfr issue show`
   - Arguments: `ref` (ID in any case, or UID)
   - `data`: `IssueShow`: every field, the body, `blockers` (what it waits on) and `blocks` (what waits on it), each with `id`, `title` and `status`, linked `documents` (each with its `title`, or `resolved: false` and a `reason`),
@@ -57,7 +58,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - With a filter and no `query`, it lists what the filter keeps; an unknown status or type is `invalid_input` with the known ones in `details.allowed`
   - `data`: `SearchResult` with this page's `hits` (exact ID, UID or path first, then text matches: every word in the ID, path or title, then in the headings or labels, then anywhere, the more linked first, an archived document after the active hits of its band; each with a plain-text `snippet`, `highlights`, `heading` and `archived` (its project's), a document's `archived_at`, and an issue's `status_label` and `status_category` from its workflow), `filters`, `kinds` (matches per kind under the other filters), `kinds_left_out` (documents and comments, with an issue filter), `total`, `next_cursor`, and for a workspace search `unavailable` and `archived_left_out`
 - `issue_create`, as `shipfr issue create`
-  - Arguments: `title`, `parent?` (ID or UID: a child, `ATL-42.3`), `type?`, `status?`, `priority?`, `assignee?`, `labels?`, `estimate?` (`{ "value": 2, "unit": "days" }`), `due?` (`YYYY-MM-DD`),
+  - Arguments: `title`, `parent?` (ID or UID: a child, `ATL-42.3`), `type?`, `status?`, `priority?`, `assignee?`, `delegate?` (an agent profile name), `labels?`, `estimate?` (`{ "value": 2, "unit": "days" }`), `due?` (`YYYY-MM-DD`),
     `documents?` (paths from `doc_list` to link, each once, as `--add-doc`: one that is not a document is `not_found.document` with `details.reason`, and no issue is created), `body?`, `acceptance_criteria?` (texts, written as AC-1 up; the project's Definition of Done follows),
     `idempotency_key?`
   - `data`: `IssueCreate`: the new issue with its `revision`
@@ -80,7 +81,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: `ref`
   - `data`: `GitLinkList`: `current` (the newest record of each target that isn't a removal) and `records` (every record, oldest first)
 - `issue_edit`, as `shipfr issue edit`
-  - Arguments: `ref`, `expected_revision`, then any of `title`, `type`, `parent`, `milestone` (ID or UID; null takes it out), `status`, `priority`, `assignee`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `estimate`, `body`; `idempotency_key?`
+  - Arguments: `ref`, `expected_revision`, then any of `title`, `type`, `parent`, `milestone` (ID or UID; null takes it out), `status`, `priority`, `assignee`, `delegate`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `estimate`, `body`; `idempotency_key?`
   - `data`: `IssueEdit`: `changes`, `previous_revision` and the new `revision`
 - `issue_move`, as `shipfr issue move`
   - Arguments: `ref`, `to` (a state's slug or label), `check?` (true: only check, write nothing), `expected_revision`; `idempotency_key?`
@@ -179,7 +180,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
     The envelope's `command` is `server.info`
 
 - **Values** follow the CLI's rules, checked by the same core: statuses, priorities, dates, estimate units, single-line text, labels. A bad value is `invalid_input` and nothing is written.
-- **Clearing:** on `issue_edit`, `null` clears `priority`, `assignee`, `due`, `labels`, `documents` or `estimate` (as `--clear`); `labels: []` and `documents: []` clear those lists too. The title, status and body can't be cleared. A field left out is not touched.
+- **Clearing:** on `issue_edit`, `null` clears `priority`, `assignee`, `delegate`, `due`, `labels`, `documents` or `estimate` (as `--clear`); `labels: []` and `documents: []` clear those lists too. The title, status and body can't be cleared. A field left out is not touched.
 - **Blocks** ([ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#blocked)): when work can't go on, `issue_block` says why with a type, a note (`reason`), what unblocks it (`next_action`) and who acts next (`owner`);
   the issue keeps its status, and `issue_unblock` writes `blocked: false` and nulls.
   `issue_edit` doesn't take the blocked keys.
@@ -250,7 +251,8 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   It writes only that issue's `rank`, unless the place has no room, when a rebalance also re-ranks the ranked issues around it (`rebalanced`).
   The anchor is found where it is now, so two agents moving at once each land as asked; an issue already in place is `change: "unchanged"`.
   The order isn't fenced by claims; `expected_revision` is optional ([the rules](../../core/docs/order.md)).
-- **List filters**: `issue_list` combines `status`, `blocked`, `parent`, `label`, `assignee` and `type`; each list keeps an issue with any of its values, ignoring case, and the result names it (`label_filter`, `assignee_filter`, `type_filter`).
+- **List filters**: `issue_list` combines `status`, `blocked`, `parent`, `label`, `assignee`, `delegate` and `type`; each list keeps an issue with any of its values, ignoring case, and the result names it (`label_filter`, `assignee_filter`, `delegate_filter`, `type_filter`).
+- **The delegate** ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md#the-agent-delegate-call-7)): `delegate` names the agent profile an issue's work is handed to, beside the `assignee`, the person accountable. Every issue row has it (null when none). A claim by another agent is allowed; `issue_context`'s pack says `not the delegate (X)` on its claim line.
 - **Labels** are real lists, so a label may contain a comma (the CLI can't name one).
 - **Documents** are read where they are ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)); mounting is a person's choice, with `shipfr doc mount`, and has no tool.
   `doc_create`, `doc_update`, `doc_append` and `doc_rename` ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents), [ADR 0027](../../../docs/adr/0027-connected-documents.md#append-under-a-heading)) write only inside a mount that isn't `editable: false`, never over a file and never through a link out of the mount;

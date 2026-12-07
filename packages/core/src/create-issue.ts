@@ -354,6 +354,9 @@ function newIssueFields(
 	if (values.assignee !== undefined) {
 		fields.push({ key: "assignee", value: values.assignee, quote: true });
 	}
+	if (values.delegate !== undefined) {
+		fields.push({ key: "delegate", value: values.delegate, quote: true });
+	}
 	if (values.labels !== undefined) fields.push({ key: "labels", value: values.labels });
 	if (values.estimate !== undefined) {
 		const { value, unit } = values.estimate;

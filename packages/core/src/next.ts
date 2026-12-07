@@ -5,13 +5,14 @@ import type {
 	ProjectDetail,
 	ReadyExclusion,
 } from "@shipfr/contracts";
+import { AGENT_NAME } from "./agents.ts";
 import { type Asked, parseRequest } from "./claims.ts";
 import { claimAndRecord, type ExecutionPorts } from "./execution-writes.ts";
 import { parseIdempotencyKey, takeKey } from "./idempotency.ts";
 import { refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import type { ClaimReader, Clock, ContentReader } from "./ports.ts";
-import { type ReadyWork, readyWork } from "./ready.ts";
+import { type ReadyEntry, type ReadyWork, readyWork } from "./ready.ts";
 import { archivedError } from "./writable.ts";
 
 /** What `issue next` asks, without its scope. */
@@ -33,8 +34,9 @@ export async function peekNext(
 	if (!work.ok) return work;
 	// An archived project offers no work (ADR 0013); claiming is refused before this by the write gate.
 	if (project.archived_at !== null) return { ok: false, error: archivedError(project) };
-	const first = work.value.ready[0];
-	if (first === undefined) return nothingReady(project, work.value);
+	const offered = forProfile(work.value.ready, checked.value);
+	const first = offered.entries[0];
+	if (first === undefined) return nothingReady(project, work.value, offered.skipped);
 	return success({ project: refOf(project), issue: first.row, claim: null }, work.warnings);
 }
 
@@ -65,7 +67,7 @@ export async function claimNext(
 	}
 	let outcome: Outcome<NextIssue>;
 	try {
-		outcome = await pickAndClaim(ports, project, claim, start);
+		outcome = await pickAndClaim(ports, project, claim, start, asked.value.agent);
 	} catch (error) {
 		if (key !== null) await ports.runtime.releaseKey(key).catch(() => undefined);
 		throw error;
@@ -83,6 +85,7 @@ async function pickAndClaim(
 	project: ProjectDetail,
 	asked: Asked,
 	start: boolean,
+	agent: string | undefined,
 ): Promise<Outcome<NextIssue>> {
 	const work = await readyWork(
 		ports.content,
@@ -90,7 +93,8 @@ async function pickAndClaim(
 		project,
 	);
 	if (!work.ok) return work;
-	for (const entry of work.value.ready) {
+	const offered = forProfile(work.value.ready, agent);
+	for (const entry of offered.entries) {
 		const { row } = entry;
 		const claimed = await claimAndRecord(
 			ports,
@@ -114,21 +118,39 @@ async function pickAndClaim(
 		}
 		if (claimed.error.code !== "conflict.claim_held") return claimed;
 	}
-	return nothingReady(project, work.value);
+	return nothingReady(project, work.value, offered.skipped);
+}
+
+/**
+ * The ready entries a session with `agent` may take (ADR 0029, call 8): an issue delegated to another profile is
+ * skipped. Without a profile, or for an issue with no delegate, nothing is skipped.
+ */
+function forProfile(
+	ready: readonly ReadyEntry[],
+	agent: string | undefined,
+): { readonly entries: readonly ReadyEntry[]; readonly skipped: number } {
+	if (agent === undefined) return { entries: ready, skipped: 0 };
+	const entries = ready.filter((entry) => entry.delegate === null || entry.delegate === agent);
+	return { entries, skipped: ready.length - entries.length };
 }
 
 /** Nothing to take: `ready.none`, a not-found (exit 3), with what was left out and why. */
-function nothingReady<T>(project: ProjectDetail, work: ReadyWork): Outcome<T> {
+function nothingReady<T>(project: ProjectDetail, work: ReadyWork, delegated = 0): Outcome<T> {
 	const left = (Object.keys(work.excluded) as ReadyExclusion[])
 		.filter((reason) => work.excluded[reason] > 0)
 		.map((reason) => `${work.excluded[reason]} ${EXCLUSION_TEXT[reason]}`);
+	if (delegated > 0) left.push(`${delegated} delegated to another agent profile`);
 	const where = project.key ?? project.path;
 	return failure(
 		"ready.none",
 		`Nothing in ${where} is ready to start${left.length === 0 ? "" : `: left out ${left.join(", ")}`}.`,
 		{
 			hint: "Nothing is free to take now: ask again later, or see who holds what with `shipfr issue list` (MCP: issue_list).",
-			details: { ready: 0, excluded: work.excluded },
+			details: {
+				ready: 0,
+				excluded: work.excluded,
+				...(delegated === 0 ? {} : { delegated }),
+			},
 		},
 	);
 }
@@ -142,8 +164,23 @@ const EXCLUSION_TEXT: Readonly<Record<ReadyExclusion, string>> = {
 	claimed: "claimed",
 };
 
+/** The asking session's agent profile (ADR 0029, call 8), checked as a profile name; undefined when none was given. */
+function agentOf(agent: unknown): Outcome<string | undefined> {
+	if (agent === undefined) return success(undefined);
+	if (typeof agent !== "string" || !AGENT_NAME.test(agent)) {
+		return failure(
+			"invalid_input",
+			`${JSON.stringify(agent)} is not an agent profile name: a lowercase letter, then up to 31 lowercase letters, digits and hyphens.`,
+			{ details: { field: "agent" } },
+		);
+	}
+	return success(agent);
+}
+
 /** Without `claim`, `issue next` only looks: a holder, a lease or a key would do nothing, so each is refused. */
-function checkPeek(ask: NextAsk): Outcome<null> {
+function checkPeek(ask: NextAsk): Outcome<string | undefined> {
+	const agent = agentOf(ask.agent);
+	if (!agent.ok) return agent;
 	if (ask.claim !== undefined && typeof ask.claim !== "boolean") {
 		return failure("invalid_input", "claim must be true or false.", {
 			details: { field: "claim" },
@@ -168,14 +205,19 @@ function checkPeek(ask: NextAsk): Outcome<null> {
 			);
 		}
 	}
-	return success(null);
+	return success(agent.value);
 }
 
-function checkClaim(
-	ask: NextAsk,
-): Outcome<{ readonly claim: Asked; readonly key: string | null; readonly start: boolean }> {
+function checkClaim(ask: NextAsk): Outcome<{
+	readonly claim: Asked;
+	readonly key: string | null;
+	readonly start: boolean;
+	readonly agent: string | undefined;
+}> {
 	const key = parseIdempotencyKey(ask.idempotency_key);
 	if (!key.ok) return key;
+	const agent = agentOf(ask.agent);
+	if (!agent.ok) return agent;
 	if (ask.start !== undefined && typeof ask.start !== "boolean") {
 		return failure("invalid_input", "start must be true or false.", {
 			details: { field: "start" },
@@ -186,5 +228,10 @@ function checkClaim(
 		...(ask.lease_minutes === undefined ? {} : { lease_minutes: ask.lease_minutes }),
 	});
 	if (!claim.ok) return claim;
-	return success({ claim: claim.value, key: key.value, start: ask.start === true });
+	return success({
+		claim: claim.value,
+		key: key.value,
+		start: ask.start === true,
+		agent: agent.value ?? ask.holder?.agent,
+	});
 }

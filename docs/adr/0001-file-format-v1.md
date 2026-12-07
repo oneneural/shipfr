@@ -362,3 +362,7 @@ A project may also live in the ShipFR home (`~/ShipFR/<folder>/`), made by `ship
 ## 2026-12-07: Request files (SHIP-333.1)
 
 [ADR 0029](0029-requests-to-people-and-the-agent-delegate.md) gives the folder **`.shipfr/requests/`** its meaning: one Markdown file per request to a person, `<issue ID>-q<n>.md`, and at most one resolution beside it, `<request ID>-resolution.md`, an answer or a withdrawal sealed as a review is. Their keys are in ADR 0029. ShipFR creates each file exclusively and never edits or removes one. Issue files don't change, and a request never changes an issue's revision. A v1 reader that doesn't know the folder ignores it, so `schema_version` stays 1.
+
+## 2026-12-07: The `delegate` key (SHIP-333.5)
+
+[ADR 0029](0029-requests-to-people-and-the-agent-delegate.md#the-agent-delegate-call-7) adds one optional issue key, **`delegate`**: the agent profile the work is delegated to, an ADR 0014 profile name (a lowercase letter, then up to 31 lowercase letters, digits and `-`), or null. Another value is `validation.bad_value`. `assignee` stays the accountable person. `issue edit` inserts the key before the closing `---` when the file lacks it and writes it double-quoted, as `issue create` does. A v1 reader that doesn't know the key keeps it byte for byte and reports `metadata.unknown_key`, so `schema_version` stays 1.

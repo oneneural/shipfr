@@ -56,17 +56,18 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   `--map todo=ready` (slug or label, repeated) first moves those issues' status lines, each its own write, claim-fenced like `issue edit --status`.
   A target that is itself invalid exits 5 with `workflow.invalid` ([workflows](docs/output.md#workflows)).
 - `shipfr issue list [--status S]... [--blocked] [--parent REF] [--milestone REF] [--label L]...
-  [--assignee A]... [--type T]... [--limit N] [--cursor C]`:
+  [--assignee A]... [--delegate D]... [--type T]... [--limit N] [--cursor C]`:
   the project's issues in its manual order (`issue rank`), an issue never ranked at its readable ID (`ATL-42`, `ATL-42.1`, `ATL-42.2`, `ATL-42.10`, `ATL-43`):
-  ID, status, priority, title and markers (blocked with its type, claimed by its holder, invalid, read-only), then each claimed issue's holder and lease end, each blocked issue's type, note, next action and owner, then every file's problems.
+  ID, status, priority, title and markers (blocked with its type, claimed by its holder, not the delegate, invalid, read-only), with ASSIGNEE and DELEGATE columns before the title when a listed issue has a delegate, then each claimed issue's holder and lease end, each blocked issue's type, note, next action and owner, then every file's problems.
   `--status` takes slugs or labels, repeated or comma-separated; `--blocked` keeps only blocked issues; `--parent` keeps only that issue's children; `--milestone` (`m-1` or a UID) keeps only the issues filed under it;
-  `--label`, `--assignee` and `--type` keep issues with any of their values, ignoring case, repeated or comma-separated, and every filter combines; `--limit` and `--cursor` page it ([paging](docs/output.md#paging-a-list)).
+  `--label`, `--assignee`, `--delegate` and `--type` keep issues with any of their values, ignoring case, repeated or comma-separated, and every filter combines; `--limit` and `--cursor` page it ([paging](docs/output.md#paging-a-list)).
 - `shipfr issue next [--claim [--start]] [--for 30m|2h] [--actor NAME] [--idempotency-key K]`, or `shipfr next`: the issue to start: the first of `issue ready`.
   With `--claim`, picks and claims it for the actor in one step, so two agents never get the same one; the status is unchanged.
   `--start` also opens an execution under the claim.
   Nothing ready exits 3 with `ready.none` and what was left out ([next](docs/output.md#next)).
+  It skips nothing for an agent's delegate: MCP's `issue_next` from a session started with `--agent` skips issues delegated to another profile.
 - `shipfr issue ready [--limit N] [--cursor C]`: what can be started now (ADR 0013): the project's valid, unblocked, unclaimed issues in an unstarted state whose prerequisites are done, by priority then number; then how many are ready and how many were left out by reason. 20 a page by default.
-- `shipfr issue create --title T [--parent REF] [--type TYPE] [--status S] [--priority P] [--assignee A]
+- `shipfr issue create --title T [--parent REF] [--type TYPE] [--status S] [--priority P] [--assignee A] [--delegate D]
   [--labels L[,L]] [--estimate "N UNIT"] [--due YYYY-MM-DD] [--add-doc PATH]... [--body-file PATH] [--ac TEXT]...
   [--input PATH] [--dry-run]`:
   creates `.shipfr/issues/<id>-<slug>.md` with the next readable ID (with `--parent`, the parent's ID, a dot and the next number under it: `ATL-42.3`, and the parent's UID in `parent_uid`; ADR 0017), a new UUIDv7,
@@ -80,7 +81,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 - `shipfr issue show <ref>`: one issue by readable ID (`ATL-42` or `ATL-42.1`, any case) or UID:
   its fields, its type, its parent, what it waits on and what it blocks, and its children with how many are done (`Children  1/2 done`; each with ID, title and status), revision, its acceptance criteria and Definition of Done with progress (`1/3 checked (self-reported)`), problems and body.
 - `shipfr issue edit <ref> [--title T] [--type TYPE|--no-type] [--parent REF|--no-parent]
-  [--milestone REF|--no-milestone] [--status S] [--priority P] [--assignee A] [--add-label L[,L]]
+  [--milestone REF|--no-milestone] [--status S] [--priority P] [--assignee A] [--delegate D|--no-delegate] [--add-label L[,L]]
   [--remove-label L[,L]] [--labels L[,L]] [--add-doc PATH] [--remove-doc PATH] [--estimate "N UNIT"]
   [--due YYYY-MM-DD] [--body-file PATH] [--clear F[,F]] [--input PATH] [--dry-run] [--expected-revision R]
   [--actor NAME] [--check] [--override --reason TEXT]`:
@@ -89,13 +90,14 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   only `parent_uid` changes, the ID and file name stay, and a parent that is the issue or one of its descendants exits 2 with `invalid_input` (`details.reason` `cycle`) (a missing key gets one line before the closing `---`; see [the editing profile](../markdown/docs/editing-profile.md)).
   `--milestone` (`m-1` or a UID, open or done) files it under a milestone, writing its UID in `milestone_uid`, and `--no-milestone` writes `null`; an unknown milestone exits 3 with `not_found.milestone`.
   Status takes a slug or label of the project's workflow and priority any case; the file gets the slug and the lowercase priority.
+  `--delegate` hands the work to an agent profile (a lowercase letter, then up to 31 lowercase letters, digits and `-`; `shipfr agent list`) while the assignee stays accountable, and `--no-delegate` (or `--clear delegate`) writes `null` ([ADR 0029](../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md#the-agent-delegate-call-7)).
   Labels: `--add-label` appends, `--remove-label` removes (both repeated or comma-separated), `--labels` replaces the whole list; names match exactly.
   `--estimate` takes a number above 0 and `points`, `hours` or `days` in any case, singular or plural (`3 points`, `3points`, `2.5 hours`, `1 day`; abbreviations such as `2.5h` are refused); the file gets the plural.
   `--body-file` replaces the body with a file's UTF-8 text, or standard input's with `-` (refused when standard input is a terminal); its line breaks become the file's newline.
   `--add-doc` and `--remove-doc` link and unlink a document by its path from `doc list` (repeated; a path that isn't a mounted document is `not_found.document`, exit 3, and `--remove-doc` also removes a link that no longer resolves).
   `--input` takes the change as one JSON object (a file, or `-` for standard input): several fields, criteria and links in one write; a key it gives that a flag gives too is refused.
   `--dry-run` makes every check and shows what would change, writing nothing ([JSON input and dry runs](docs/output.md#changes-from-a-json-file)).
-  `--clear` takes `priority`, `assignee`, `labels`, `documents`, `estimate` or `due`, repeated or comma-separated, and writes `null` in place of the value; the title, status and body can't be cleared, and setting and clearing one field is a usage error.
+  `--clear` takes `priority`, `assignee`, `delegate`, `labels`, `documents`, `estimate` or `due`, repeated or comma-separated, and writes `null` in place of the value; the title, status and body can't be cleared, and setting and clearing one field is a usage error.
   With `--expected-revision` (as `issue show` prints it, or the full one from `--json`), only if the file still has it.
   Prints each changed field's old and new value (the body as line counts) and the new revision; when nothing differs, writes nothing.
   On a claimed issue only the holder changes `--status`: the actor's claim is sent (`--actor`, else `SHIPFR_ACTOR`, else the OS user), and someone else's or a lapsed one exits 4 with `conflict.claim_held` or `conflict.claim_lost` ([fencing](docs/output.md#changing-the-status-of-a-claimed-issue)).

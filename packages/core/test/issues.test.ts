@@ -75,6 +75,7 @@ describe("listIssues", () => {
 			blocked_owner: null,
 			blocked_next_action: null,
 			assignee: "dana",
+			delegate: null,
 			labels: [],
 			criteria_progress: {
 				acceptance_criteria: { checked: 0, total: 0 },

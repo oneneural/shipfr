@@ -125,6 +125,7 @@ export const IMPORT_BUNDLE_SCHEMA: BundleSchemaNode = {
 			type: text,
 			labels: textList,
 			assignee: text,
+			delegate: text,
 			created_at: dateTime,
 			updated_at: dateTime,
 			due: date,

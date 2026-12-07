@@ -65,6 +65,7 @@ function issue(key: string, n: number, fields: Partial<IssueListItem> = {}): Iss
 		blocked_owner: null,
 		blocked_next_action: null,
 		assignee: null,
+		delegate: null,
 		labels: [],
 		criteria_progress: null,
 		file: `.shipfr/issues/${key}-${n}.md`,

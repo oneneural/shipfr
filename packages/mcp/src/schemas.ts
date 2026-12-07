@@ -330,6 +330,9 @@ const title = text.describe(
 	"A non-empty single line without control characters or surrounding spaces.",
 );
 const assignee = text.describe("One person or agent, as a single line.");
+const delegate = text.describe(
+	"The agent profile to hand the issue's work to (agent_list): a lowercase letter, then up to 31 lowercase letters, digits and - (32 in all); the assignee stays the person accountable.",
+);
 const body = text.describe("The Markdown after the frontmatter, at most 1 MiB.");
 const idempotencyKey = text
 	.describe(
@@ -387,6 +390,11 @@ export const issueListSchema = exact<IssueListArgs>()(
 			.exactOptional(),
 		assignee: list
 			.describe("Keep only issues assigned to any of these people or agents, any case.")
+			.exactOptional(),
+		delegate: list
+			.describe(
+				"Keep only issues delegated to any of these agent profiles, any case. data.delegate_filter names them.",
+			)
 			.exactOptional(),
 		type: list
 			.describe("Keep only issues of any of these type slugs (feature, bug), any case.")
@@ -726,6 +734,7 @@ export const issueCreateSchema = exact<IssueCreateArgs>()(
 		status: status.describe("The status; todo when left out.").exactOptional(),
 		priority: priority.exactOptional(),
 		assignee: assignee.exactOptional(),
+		delegate: delegate.exactOptional(),
 		labels: labels.exactOptional(),
 		estimate: estimate.exactOptional(),
 		due: due.exactOptional(),
@@ -905,6 +914,7 @@ export const issueEditSchema = exact<IssueEditArgs>()(
 			.describe("urgent, high, medium or low; null clears it.")
 			.exactOptional(),
 		assignee: assignee.nullable().describe("One person or agent; null clears it.").exactOptional(),
+		delegate: delegate.nullable().describe("An agent profile; null clears it.").exactOptional(),
 		due: due.nullable().describe("YYYY-MM-DD; null clears it.").exactOptional(),
 		labels: labels
 			.nullable()

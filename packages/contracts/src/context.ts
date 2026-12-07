@@ -121,6 +121,8 @@ export interface ContextIssueSection {
 	readonly category: string | null;
 	readonly priority: Priority | null;
 	readonly assignee: string | null;
+	/** The agent profile the work is delegated to (ADR 0029); null when none. */
+	readonly delegate: string | null;
 	readonly labels: readonly string[];
 	readonly estimate: Estimate | null;
 	readonly due: string | null;

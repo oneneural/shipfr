@@ -55,6 +55,7 @@ const ISSUE_SLOTS = new Set([
 	"priority",
 	"type",
 	"assignee",
+	"delegate",
 	"labels",
 	"estimate",
 	"due",
@@ -224,6 +225,7 @@ export async function exportBundle(
 			record.assignee = detail.assignee;
 			people.add(detail.assignee);
 		}
+		if (detail.delegate !== null) record.delegate = detail.delegate;
 		if (detail.created_at !== null) record.created_at = detail.created_at;
 		if (detail.updated_at !== null) record.updated_at = detail.updated_at;
 		if (detail.due !== null) record.due = detail.due;

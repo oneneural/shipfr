@@ -38,6 +38,7 @@ shipfr issue show MYP-1               # one issue: fields, body, revision and pr
 shipfr issue edit MYP-1 --status in_progress   # changes only the status value in the file
 shipfr issue edit MYP-1 --title "Sign in with a passkey" --priority high --assignee dana --due 2026-12-15
 shipfr issue edit MYP-1 --clear assignee,due   # writes null in place of each value
+shipfr issue edit MYP-1 --delegate codex        # hands the work to an agent profile; the assignee stays accountable
 shipfr issue edit MYP-1 --add-label ux --remove-label backend --estimate "2 days"
 shipfr issue edit MYP-1 --body-file notes.md   # or --body-file - < notes.md; the frontmatter stays as it is
 shipfr issue edit MYP-1 --input change.json --dry-run   # several changes from one JSON object; drop --dry-run to apply them in one write
@@ -284,7 +285,7 @@ There is no sign-in: the board opens at `http://127.0.0.1:<port>/` in any browse
 - **Home and My work:** what needs attention, what is ready and what changed across every project, and your issues across them.
 - **Issues:** a project's issues grouped by workflow state, filtered and sorted, as a list or a board. Drag (or ⌥ ↑ ↓) to put issues in order; drag a card to another column to change its status where the workflow allows.
 - **An issue** opens as a full page or in a pane beside the list: its body rendered as Markdown (safely: no HTML, remote images or unsafe links; local images show, [below](#images-in-docs-and-issues)), criteria you can tick, sub-issues, milestone, links, claims and comments.
-- **Edit in place:** title, status, priority, assignee and labels. A field someone else changed since you opened it shows both values; nothing is overwritten silently ([ADR 0020](adr/0020-browser-writes.md)).
+- **Edit in place:** title, status, priority, assignee, delegate and labels. A field someone else changed since you opened it shows both values; nothing is overwritten silently ([ADR 0020](adr/0020-browser-writes.md)).
 - **Backlog, Blocked, Milestones, Docs, Overview and Projects** views, and search across issues, documents and comments (`/`). The Projects view creates a project, and archives or unarchives one from its row's actions menu.
 - **Agents:** each agent holding a claim, what it works on, when it was last heard from (`12 s ago`), whether it waits for you and its question, its phase and latest progress report; then recent handoffs and submits, each with its full record. An issue shows its agent's work the same way. Every project's agents, or one project's (G then A).
 - **Activity:** who changed what and when, newest first, each change linked to its issue or document, live as changes happen, filtered by project, person or agent and kind. Every project's, or one project's (G then V).

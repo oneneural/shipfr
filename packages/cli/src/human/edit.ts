@@ -309,6 +309,7 @@ const FIELD_LABEL: Readonly<Record<EditableField, string>> = {
 	blocked_next_action: "Next action",
 	priority: "Priority",
 	assignee: "Assignee",
+	delegate: "Delegate",
 	labels: "Labels",
 	estimate: "Estimate",
 	due: "Due",

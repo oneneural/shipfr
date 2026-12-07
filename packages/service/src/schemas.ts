@@ -170,6 +170,7 @@ const listIssues = exact<ListIssuesInput>()(
 		milestone: text.exactOptional(),
 		label: list.exactOptional(),
 		assignee: list.exactOptional(),
+		delegate: list.exactOptional(),
 		type: list.exactOptional(),
 		limit: z.number().exactOptional(),
 		cursor: text.exactOptional(),
@@ -226,6 +227,7 @@ const editIssue = exact<EditIssueInput>()(
 		blocked_next_action: text.nullable().exactOptional(),
 		priority: text.nullable().exactOptional(),
 		assignee: text.nullable().exactOptional(),
+		delegate: text.nullable().exactOptional(),
 		due: text.nullable().exactOptional(),
 		labels: list.nullable().exactOptional(),
 		add_labels: list.exactOptional(),
@@ -295,6 +297,7 @@ const createIssue = exact<CreateIssueInput>()(
 		status: text.exactOptional(),
 		priority: text.exactOptional(),
 		assignee: text.exactOptional(),
+		delegate: text.exactOptional(),
 		labels: list.exactOptional(),
 		estimate: estimate.exactOptional(),
 		due: text.exactOptional(),
@@ -539,6 +542,7 @@ const nextIssue = exact<NextIssueInput>()(
 		lease_minutes: z.number().exactOptional(),
 		start: z.boolean().exactOptional(),
 		idempotency_key: text.exactOptional(),
+		agent: text.exactOptional(),
 	}),
 );
 

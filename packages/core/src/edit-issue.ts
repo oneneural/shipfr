@@ -876,6 +876,7 @@ function changesOf(
 	text("blocked_next_action");
 	text("priority");
 	text("assignee");
+	text("delegate");
 	if (asked.labels !== undefined) {
 		const value = nextLabels(detail.labels, asked.labels);
 		if (!sameList(value, detail.labels)) {
@@ -923,6 +924,8 @@ function textValue(detail: IssueDetail, field: TextField): string | null {
 			return detail.priority;
 		case "assignee":
 			return detail.assignee;
+		case "delegate":
+			return detail.delegate;
 		case "due":
 			return detail.due;
 	}
@@ -962,6 +965,9 @@ function fieldEdit(change: FieldChange): FieldEdit[] {
 		case "blocked_reason":
 		case "blocked_owner":
 		case "blocked_next_action":
+		// The delegate is double-quoted as `issue create` writes it, so a set, a clear and the same set again give the
+		// same bytes (ADR 0029).
+		case "delegate":
 			return [{ key: change.field, value: change.value, quote: true }];
 		default:
 			return [{ key: change.field, value: change.value }];
@@ -999,6 +1005,9 @@ function applied(summary: IssueSummary, changes: readonly FieldChange[]): IssueS
 				break;
 			case "assignee":
 				next = { ...next, assignee: change.value };
+				break;
+			case "delegate":
+				next = { ...next, delegate: change.value };
 				break;
 			case "labels":
 				next = { ...next, labels: change.value };

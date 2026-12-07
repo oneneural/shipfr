@@ -248,12 +248,15 @@ export function fitTitles(
 	if (width === undefined) return;
 	const widthOf = (i: number): number =>
 		Math.max(head[i]?.length ?? 0, ...rows.map((row) => row[i]?.length ?? 0));
-	const before = widthOf(0) + widthOf(1) + widthOf(2) + 6;
+	// The title is the column headed TITLE (the fourth unless more come before it), the marker the last.
+	const at = head.includes("TITLE") ? head.indexOf("TITLE") : 3;
+	let before = 2 * at;
+	for (let i = 0; i < at; i++) before += widthOf(i);
 	for (const row of rows) {
-		const marker = row[4] ?? "";
+		const marker = row[at + 1] ?? "";
 		const room = Math.max(16, width - before - (marker === "" ? 0 : marker.length + 2));
-		const text = row[3] ?? "";
-		if (text.length > room) row[3] = `${text.slice(0, room - 1)}\u2026`;
+		const text = row[at] ?? "";
+		if (text.length > room) row[at] = `${text.slice(0, room - 1)}\u2026`;
 	}
 }
 

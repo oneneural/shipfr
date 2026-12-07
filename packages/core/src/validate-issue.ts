@@ -6,6 +6,7 @@ import {
 	validateFrontmatter,
 } from "./frontmatter-rules.ts";
 import {
+	agentProfile,
 	blockedType,
 	boolean,
 	date,
@@ -52,6 +53,8 @@ const issueRules = (status: ValueCheck): FileRules => ({
 		blocked_next_action: { required: false, check: singleLine },
 		priority: { required: false, check: priority },
 		assignee: { required: false, check: singleLine },
+		// ADR 0029: the agent profile the work is delegated to.
+		delegate: { required: false, check: agentProfile },
 		labels: { required: false, check: labels },
 		estimate: { required: false, check: estimate },
 		due: { required: false, check: date },

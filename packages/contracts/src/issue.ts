@@ -90,7 +90,10 @@ export interface IssueSummary {
 	readonly blocked_owner: string | null;
 	/** What unblocks the issue. */
 	readonly blocked_next_action: string | null;
+	/** The accountable person (ADR 0029): whoever answers for the issue. */
 	readonly assignee: string | null;
+	/** The agent profile the work is delegated to (ADR 0029, an ADR 0014 profile name); null when none. */
+	readonly delegate: string | null;
 	readonly labels: readonly string[];
 	/**
 	 * How far the issue's acceptance criteria and Definition of Done are checked (ADR 0012), derived from its body on
@@ -372,6 +375,8 @@ export interface IssueList {
 	readonly label_filter?: readonly string[];
 	/** The assignees asked for (`assignee`), as for `label_filter`. Absent when not asked. */
 	readonly assignee_filter?: readonly string[];
+	/** The delegates asked for (`delegate`), as for `label_filter`. Absent when not asked. */
+	readonly delegate_filter?: readonly string[];
 	/** The types asked for (`type`), in lowercase, as for `label_filter`. Absent when not asked. */
 	readonly type_filter?: readonly string[];
 	/**
@@ -504,6 +509,7 @@ export type EditableField =
 	| "blocked_next_action"
 	| "priority"
 	| "assignee"
+	| "delegate"
 	| "labels"
 	| "estimate"
 	| "due"
@@ -524,6 +530,7 @@ export const EDITABLE_FIELDS: readonly EditableField[] = [
 	"blocked_next_action",
 	"priority",
 	"assignee",
+	"delegate",
 	"labels",
 	"estimate",
 	"due",
@@ -545,6 +552,7 @@ export type TextField =
 	| "blocked_next_action"
 	| "priority"
 	| "assignee"
+	| "delegate"
 	| "due";
 
 /**
@@ -781,4 +789,16 @@ export interface IssueCreate {
 	 * nothing was written. Absent for a create.
 	 */
 	readonly dry_run?: true;
+}
+
+/**
+ * Whether a live claim is held by someone other than the issue's delegate (ADR 0029): the claim's agent profile, or its
+ * actor when it has none, compared ignoring case. False with no claim or no delegate.
+ */
+export function claimedPastDelegate(
+	claim: { readonly actor: string; readonly agent: string | null } | null,
+	delegate: string | null,
+): boolean {
+	if (claim === null || delegate === null) return false;
+	return (claim.agent ?? claim.actor).toLowerCase() !== delegate.toLowerCase();
 }

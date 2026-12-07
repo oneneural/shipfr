@@ -6,6 +6,7 @@ import {
 	type CriteriaList,
 	type CriteriaSection,
 	type Criterion,
+	claimedPastDelegate,
 	type DocumentRefusal,
 	type IssueCreate,
 	type IssueDetail,
@@ -61,6 +62,9 @@ export function issueList(list: IssueList, ctx: HumanContext): string {
 		list.milestone_filter === undefined ? "" : ` (milestone ${list.milestone_filter.id})`,
 		list.label_filter === undefined ? "" : ` (labelled ${list.label_filter.join(" or ")})`,
 		list.assignee_filter === undefined ? "" : ` (assigned to ${list.assignee_filter.join(" or ")})`,
+		list.delegate_filter === undefined
+			? ""
+			: ` (delegated to ${list.delegate_filter.join(" or ")})`,
 		list.type_filter === undefined ? "" : ` (type ${list.type_filter.join(" or ")})`,
 	].join("");
 	const filterText = `${filter === null ? "" : ` (${filter.map((s) => label(s)).join(", ")})`}${parentText}`;
@@ -81,16 +85,28 @@ No issues match${filterText}${list.blocked_filter === true ? " (blocked)" : list
 		[
 			...issueMarkers(issue),
 			...(issue.claim === null ? [] : [`claimed by ${issue.claim.actor}`]),
+			...(claimedPastDelegate(issue.claim, issue.delegate) ? ["not the delegate"] : []),
 		].join(", "),
 	);
+	// The assignee and the delegate side by side (ADR 0029), only when a listed issue has a delegate, so other lists
+	// keep their columns.
+	const delegated = issues.some((issue) => issue.delegate !== null);
 	const cells = issues.map((issue, i) => [
 		shown(issue.id, "-"),
 		label(issue.status),
 		issue.priority === null ? "-" : priorityLabel(issue.priority),
+		...(delegated ? [issue.assignee ?? "-", issue.delegate ?? "-"] : []),
 		issue.title ?? fileName(issue.file),
 		markers[i] ?? "",
 	]);
-	const head = ["ID", "STATUS", "PRIORITY", "TITLE", ""];
+	const head = [
+		"ID",
+		"STATUS",
+		"PRIORITY",
+		...(delegated ? ["ASSIGNEE", "DELEGATE"] : []),
+		"TITLE",
+		"",
+	];
 	fitTitles(head, cells, ctx.width);
 	const table = columns([head, ...cells]).map((line, index) => {
 		if (index === 0) return style.dim(line);
@@ -218,7 +234,13 @@ export function issueShow(
 		...optional("Priority", issue.priority === null ? null : priorityLabel(issue.priority)),
 		...blockedFields(issue),
 		...optional("Assignee", issue.assignee),
-		...optional("Claimed by", claim === null ? null : claimLine(claim, ctx)),
+		...optional("Delegate", issue.delegate),
+		...optional(
+			"Claimed by",
+			claim === null
+				? null
+				: `${claimLine(claim, ctx)}${claimedPastDelegate(claim, issue.delegate) ? `, not the delegate (${issue.delegate})` : ""}`,
+		),
 		...optional("Execution", execution === null ? null : liveExecutionLine(execution)),
 		...optional("Labels", issue.labels.length === 0 ? null : issue.labels.join(", ")),
 		...optional("Estimate", estimateText(issue)),
@@ -376,6 +398,7 @@ export function issueCreate({ project, issue, dry_run }: IssueCreate, ctx: Human
 			issue.priority === null ? null : fieldValue("priority", issue.priority),
 		),
 		...optional("Assignee", issue.assignee),
+		...optional("Delegate", issue.delegate),
 		...optional("Labels", issue.labels.length === 0 ? null : issue.labels.join(", ")),
 		...optional("Estimate", issue.estimate === null ? null : estimateValue(issue.estimate)),
 		...optional("Due", issue.due),

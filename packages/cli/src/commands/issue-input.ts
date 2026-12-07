@@ -11,6 +11,7 @@ export interface CreateOptions {
 	readonly status?: string;
 	readonly priority?: string;
 	readonly assignee?: string;
+	readonly delegate?: string;
 	readonly labels?: string;
 	readonly estimate?: string;
 	readonly due?: string;
@@ -34,6 +35,8 @@ export interface EditOptions extends MoveFlags {
 	readonly status?: string;
 	readonly priority?: string;
 	readonly assignee?: string;
+	/** An agent profile, or false for `--no-delegate`. */
+	readonly delegate?: string | false;
 	readonly addLabel: string[];
 	readonly removeLabel: string[];
 	readonly labels?: string;
@@ -138,6 +141,7 @@ type Clearable = Exclude<
 const CLEARABLE: readonly Clearable[] = [
 	"priority",
 	"assignee",
+	"delegate",
 	"labels",
 	"documents",
 	"estimate",
@@ -148,6 +152,7 @@ const CLEARABLE: readonly Clearable[] = [
 const SETS: Readonly<Record<Clearable, (options: EditOptions) => boolean>> = {
 	priority: (o) => o.priority !== undefined,
 	assignee: (o) => o.assignee !== undefined,
+	delegate: (o) => o.delegate !== undefined,
 	labels: (o) => o.labels !== undefined || o.addLabel.length > 0 || o.removeLabel.length > 0,
 	documents: (o) => o.addDoc.length > 0 || o.removeDoc.length > 0,
 	estimate: (o) => o.estimate !== undefined,
@@ -200,6 +205,9 @@ export function editFields(options: EditOptions): EditFields | string {
 	if (options.status !== undefined) fields.status = options.status;
 	if (options.priority !== undefined) fields.priority = options.priority;
 	if (options.assignee !== undefined) fields.assignee = options.assignee;
+	// `--no-delegate` takes the work back from the agent profile (ADR 0029).
+	if (options.delegate !== undefined)
+		fields.delegate = options.delegate === false ? null : options.delegate;
 	if (labels !== undefined) fields.labels = labels;
 	if (add.length > 0) fields.add_labels = add;
 	if (remove.length > 0) fields.remove_labels = remove;

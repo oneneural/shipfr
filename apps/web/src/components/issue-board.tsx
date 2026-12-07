@@ -20,6 +20,7 @@ import {
 import { cn } from "../lib/cn.ts";
 import type { MoveNotice } from "../moving.ts";
 import { dropIndex } from "../order.ts";
+import { AssigneeDelegate } from "./assignee-delegate.tsx";
 import { BlockedBadge } from "./blocked-badge.tsx";
 import { ClaimBadge } from "./claim-badge.tsx";
 import { FieldNoticeView } from "./edit-fields.tsx";
@@ -377,15 +378,7 @@ function CardBody({ issue, now }: { issue: IssueListItem; now: number }): ReactE
 						+{labels.more}
 					</span>
 				) : null}
-				<span
-					className={cn(
-						"ml-auto truncate",
-						issue.assignee === null ? "text-muted-foreground" : "text-foreground",
-					)}
-					title={issue.assignee ?? undefined}
-				>
-					{issue.assignee ?? "Unassigned"}
-				</span>
+				<AssigneeDelegate assignee={issue.assignee} delegate={issue.delegate} className="ml-auto" />
 			</span>
 		</span>
 	);

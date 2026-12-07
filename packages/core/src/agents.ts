@@ -10,9 +10,9 @@ import {
 import { text } from "./edit-values.ts";
 import { failure, success } from "./outcome.ts";
 import type { AgentStore, AgentsDecision, Clock } from "./ports.ts";
+import { AGENT_NAME } from "./values.ts";
 
-/** A profile's name (ADR 0014): a lowercase letter, then lowercase letters, digits and `-`, at most 32 in all. */
-export const AGENT_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+export { AGENT_NAME };
 
 /** A control character; a profile's notes may hold tabs and line breaks, and no other. */
 const CONTROL = /\p{Cc}/u;

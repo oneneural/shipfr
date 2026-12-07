@@ -49,6 +49,7 @@ import { parseRecordId, readRecordKeys } from "./record-ids.ts";
 import { wholeSeconds } from "./time.ts";
 import { validateIssue } from "./validate-issue.ts";
 import { validateWorkflow } from "./validate-workflow.ts";
+import { AGENT_NAME } from "./values.ts";
 
 /**
  * The import pipeline's shared steps (ADR 0019, "One pipeline"): a reader turns a source into bundle records
@@ -857,6 +858,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 		// A config's type, assignee and labels (SHIP-293.5); the source's word kept whenever it changed.
 		let type = record.type;
 		let assignee = record.assignee;
+		let delegate: string | undefined;
 		let labels = [...(record.labels ?? [])];
 		const fieldsKept: Record<string, unknown> = { ...(record.fields ?? {}) };
 		if (place !== undefined) {
@@ -867,6 +869,11 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 			if (record.assignee !== undefined) {
 				assignee = place.assignee(record.assignee);
 				if (assignee !== record.assignee) copies.assignee = record.assignee;
+			}
+			// The agent delegate (ADR 0029) is an agent profile's name, written as given; anything else is kept.
+			if (record.delegate !== undefined) {
+				if (AGENT_NAME.test(record.delegate)) delegate = record.delegate;
+				else copies.delegate = record.delegate;
 			}
 			const mapped = labels.flatMap((label) => {
 				const to = place.label(label);
@@ -1022,7 +1029,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 				? (record.body?.text ?? "")
 				: criteriaBody(record.body?.text ?? "", record.criteria, record.done_criteria, entry);
 		if (place !== undefined) {
-			const written = { id, status: entry.status, type, assignee, labels, priority };
+			const written = { id, status: entry.status, type, assignee, delegate, labels, priority };
 			for (const row of issueRows(record, mapping.namespace, place, written)) field(row);
 		}
 		build(entry, () => [
@@ -1040,6 +1047,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 					...(type === undefined ? [] : [{ key: "type", value: type }]),
 					...(priority === null ? [] : [{ key: "priority", value: priority }]),
 					...(assignee === undefined ? [] : [{ key: "assignee", value: assignee, quote: true }]),
+					...(delegate === undefined ? [] : [{ key: "delegate", value: delegate, quote: true }]),
 					...(labels.length === 0 ? [] : [{ key: "labels", value: [...labels] }]),
 					...(place === undefined || record.due === undefined
 						? []
@@ -1754,6 +1762,7 @@ function issueRows(
 		readonly status: string | null;
 		readonly type: string | undefined;
 		readonly assignee: string | undefined;
+		readonly delegate: string | undefined;
 		readonly labels: readonly string[];
 		readonly priority: string | null;
 	},
@@ -1778,6 +1787,13 @@ function issueRows(
 	if (record.assignee !== undefined) {
 		rows.push(
 			row("assignee", "assignee", written.assignee === record.assignee ? "exact" : "changed"),
+		);
+	}
+	if (record.delegate !== undefined) {
+		rows.push(
+			written.delegate === undefined
+				? row("delegate", `extensions.${namespace}.delegate`, "extension")
+				: row("delegate", "delegate", "exact"),
 		);
 	}
 	if (record.labels !== undefined) {

@@ -407,6 +407,7 @@ export {
 	type CriteriaSection,
 	type Criterion,
 	type CriterionRefusal,
+	claimedPastDelegate,
 	type DependencyEdit,
 	EDITABLE_FIELDS,
 	type EditableField,

@@ -345,42 +345,76 @@ function Choice({
 const matches = (value: string, query: string): boolean =>
 	value.toLowerCase().includes(query.trim().toLowerCase());
 
-/** The assignee: type a name, or pick one the project uses or an agent profile's; Unassigned clears it. */
+/** What the assignee and delegate pickers say: the field's name, its empty value and how they offer a typed name. */
+const PERSON_PICKER = {
+	assignee: {
+		name: "Assignee",
+		none: "Unassigned",
+		label: "Change the assignee",
+		placeholder: "Assign to…",
+		typed: "Assign to",
+	},
+	delegate: {
+		name: "Delegate",
+		none: "No delegate",
+		label: "Change the delegate",
+		placeholder: "Delegate to an agent profile…",
+		typed: "Delegate to",
+	},
+} as const;
+
+/** An agent profile's name (ADR 0014), as the server checks a delegate: a lowercase letter, then up to 31 more. */
+const AGENT_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+
+/**
+ * The assignee: type a name, or pick one the project uses or an agent profile's; Unassigned clears it. With `field`
+ * delegate, the agent profile the work is handed to (ADR 0029), the same way; No delegate clears it.
+ */
 export function AssigneePicker({
+	field = "assignee",
 	assignee,
 	suggestions,
 	onPick,
 }: {
+	field?: "assignee" | "delegate";
 	assignee: string | null;
 	suggestions: readonly string[];
-	/** The assignee picked, and the one the person saw when the picker opened. */
+	/** The value picked, and the one the person saw when the picker opened. */
 	onPick: (assignee: string | null, seen: string | null) => void;
 }): ReactElement {
 	const [query, setQuery] = useState("");
 	const opened = useSeenAtOpen(assignee);
+	const words = PERSON_PICKER[field];
+	const option = (value: string): Record<`data-${string}`, string> => ({
+		[`data-${field}-option`]: value,
+	});
 	const typed = query.replace(/\s+/g, " ").trim();
 	const shown = suggestions.filter((name) => matches(name, query));
+	// A typed delegate is offered only when the server would take it; an assignee may be any name.
+	const takes = (value: string): boolean => field !== "delegate" || AGENT_NAME.test(value);
 	const pick = (value: string | null): void => {
 		setQuery("");
 		if (value !== opened.seen()) onPick(value, opened.seen());
 	};
 	return (
 		<PickerPopover
-			field="assignee"
+			field={field}
 			onOpenChange={opened.onOpenChange}
-			name={`Assignee: ${assignee ?? "Unassigned"}`}
-			label="Change the assignee"
-			placeholder="Assign to…"
+			name={`${words.name}: ${assignee ?? words.none}`}
+			label={words.label}
+			placeholder={words.placeholder}
 			query={query}
 			onQuery={setQuery}
 			onEnter={() => {
 				if (typed === "") return false;
-				pick(shown.find((name) => name.toLowerCase() === typed.toLowerCase()) ?? typed);
+				const known = shown.find((name) => name.toLowerCase() === typed.toLowerCase());
+				if (known === undefined && !takes(typed)) return false;
+				pick(known ?? typed);
 				return true;
 			}}
 			trigger={
 				assignee === null ? (
-					<span className="text-muted-foreground">Unassigned</span>
+					<span className="text-muted-foreground">{words.none}</span>
 				) : (
 					<span className="truncate">{assignee}</span>
 				)
@@ -394,13 +428,13 @@ export function AssigneePicker({
 								close();
 								pick(null);
 							}}
-							data-assignee-option=""
+							{...option("")}
 						>
-							<span className="text-muted-foreground">Unassigned</span>
+							<span className="text-muted-foreground">{words.none}</span>
 						</Choice>
 					)}
 					{assignee !== null && matches(assignee, query) ? (
-						<Choice onClick={close} checked data-assignee-option={assignee}>
+						<Choice onClick={close} checked {...option(assignee)}>
 							{assignee}
 						</Choice>
 					) : null}
@@ -411,21 +445,26 @@ export function AssigneePicker({
 								close();
 								pick(name);
 							}}
-							data-assignee-option={name}
+							{...option(name)}
 						>
 							{name}
 						</Choice>
 					))}
-					{typed === "" || shown.includes(typed) || typed === assignee ? null : (
+					{typed === "" || shown.includes(typed) || typed === assignee ? null : takes(typed) ? (
 						<Choice
 							onClick={() => {
 								close();
 								pick(typed);
 							}}
-							data-assignee-option={typed}
+							{...option(typed)}
 						>
-							Assign to “{typed}”
+							{words.typed} “{typed}”
 						</Choice>
+					) : (
+						<p data-delegate-invalid="" className="px-2 py-1.5 text-muted-foreground text-xs">
+							“{typed}” isn’t an agent profile name: a lowercase letter, then up to 31 lowercase
+							letters, digits and hyphens.
+						</p>
 					)}
 				</>
 			)}

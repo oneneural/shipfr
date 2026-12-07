@@ -82,7 +82,7 @@ Failure:
     {
       "uid": "019b...", "id": "ATL-31", "title": "Design the session flow", "status": "in_progress",
       "priority": "urgent", "blocked": false, "blocked_type": null, "blocked_reason": null, "blocked_owner": null,
-      "blocked_next_action": null, "assignee": "dana", "labels": [],
+      "blocked_next_action": null, "assignee": "dana", "delegate": null, "labels": [],
       "file": ".shipfr/issues/ATL-31-design-the-session-flow.md", "state": "ok", "valid": true, "diagnostics": [],
       "revision": "sha256:3f1b...", "updated_at": "2026-11-30T08:12:44.120Z", "rank": null,
       "type": "feature", "milestone_uid": null, "created_at": "2026-11-20T09:00:00Z",
@@ -98,7 +98,7 @@ Failure:
   `status_filter` is null without `--status`; a file whose status can't be read is kept by every filter, so problems stay in view.
   `blocked_filter` is `true` with `--blocked` (only blocked issues), null without it; a file that can't be parsed or whose `blocked` breaks its rule is kept by it.
   `total` counts every issue file before the filters.
-  `--label`, `--assignee` and `--type` (repeated or comma-separated) keep an issue with any of their values, ignoring case, and add `label_filter`, `assignee_filter` and `type_filter` (the values as given, trimmed, each once; types in lowercase), absent without them;
+  `--label`, `--assignee`, `--delegate` and `--type` (repeated or comma-separated) keep an issue with any of their values, ignoring case, and add `label_filter`, `assignee_filter`, `delegate_filter` and `type_filter` (the values as given, trimmed, each once; types in lowercase), absent without them;
   a file whose key can't be read is kept.
   `--parent` adds `parent_filter`.
   Every filter combines with the others, and text output names each after the count (`2 of 5 issues (labelled api) (assigned to dana)`).
@@ -180,7 +180,7 @@ An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads 
 }
 ```
 
-- `changes` lists only the fields whose value changed, in the order title, status, blocked, blocked_type, blocked_reason, blocked_owner, blocked_next_action, priority, assignee, labels, estimate, due, blocked_by, documents, body.
+- `changes` lists only the fields whose value changed, in the order title, status, blocked, blocked_type, blocked_reason, blocked_owner, blocked_next_action, priority, assignee, delegate, labels, estimate, due, blocked_by, documents, body.
   `blocked` is a boolean.
   For a text field and the estimate, `null` means no value (a cleared field, or one the issue didn't have); labels, documents and blocked_by (UIDs) are lists, `[]` for none; the body is its full text, `value` as written (its line breaks in the file's newline).
   A field asked for that already had the value is not listed, and neither is a body that differed only in its line breaks.
@@ -217,8 +217,8 @@ JSON
 ```
 
 - **The keys** are the API's own (`CreateIssueInput`, `EditIssueInput`), with the same values and rules as the flags:
-  - `issue create`: `title`, `parent`, `type`, `status`, `priority`, `assignee`, `labels`, `estimate`, `due`, `documents`, `body`, `acceptance_criteria`. No nulls: a new issue has nothing to clear. The title may come from `--title` instead.
-  - `issue edit`: `title`, `type`, `parent`, `milestone`, `status`, `priority`, `assignee`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `add_blocked_by`, `remove_blocked_by`, `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`,
+  - `issue create`: `title`, `parent`, `type`, `status`, `priority`, `assignee`, `delegate`, `labels`, `estimate`, `due`, `documents`, `body`, `acceptance_criteria`. No nulls: a new issue has nothing to clear. The title may come from `--title` instead.
+  - `issue edit`: `title`, `type`, `parent`, `milestone`, `status`, `priority`, `assignee`, `delegate`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `add_blocked_by`, `remove_blocked_by`, `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`,
     `blocked_next_action`, `estimate`, `body`, `criteria`.
     `null` clears an optional field, as `--clear` does.
   - Text values are strings, lists are lists of strings, `blocked` is `true` or `false`, `estimate` is `{ "value": 3, "unit": "points" }` and `criteria` is `{ "section", "action", "ids" | "texts" }` (one action per edit, not with `body`).
@@ -718,6 +718,7 @@ The list is read whole on each call, so an issue created between pages shows up 
   The actor is not part of the comparison, as for edits.
   `--for` or `--idempotency-key` without `--claim` is `invalid_input` (exit 2).
 - **Nothing ready** is the error `ready.none` (exit 3) with `details.ready` (0) and `details.excluded` (the counts of [ready work](#ready-work)), looking or claiming: `Nothing in ATL is ready to start: left out 3 not in a ready state, 1 blocked, 1 claimed.`
+- **An agent profile** (`agent` on `NextIssueInput`, [ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md#the-agent-delegate-call-7)): with one, issues delegated to another profile are skipped, and `ready.none` adds `details.delegated`, the count skipped (`... left out 1 delegated to another agent profile.`). MCP's `issue_next` sends the session's profile; the CLI sends none, so `issue next` skips nothing. `issue ready` never skips them.
 - Text output names the issue, its status, priority and revision, and with `--claim` who holds it until when.
 
 ## Importing from Backlog.md
@@ -1112,7 +1113,7 @@ Who a change names: every CLI write that takes an actor sends one (`--actor`, el
 MCP's `issue_context`) gives everything an agent needs to work on one issue in one bounded read ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#the-context-pack)).
 It writes nothing: it reads the issue, the project's instructions file, the workflow, the execution files of the issue and its prerequisites, the prerequisites and the linked documents, opens `runtime.sqlite` read-only for claims and never touches the search index.
 
-- **Sections, in this order:** `## Issue` (source path, UID, revision, status with label and category, priority, assignee, labels, estimate, due, block, claim, and the plan's revision or `none`, [ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#the-plans-revision)), `## Body`,
+- **Sections, in this order:** `## Issue` (source path, UID, revision, status with label and category, priority, assignee, delegate (only when set), labels, estimate, due, block, claim (with `not the delegate (X)` when another agent holds it), and the plan's revision or `none`, [ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#the-plans-revision)), `## Body`,
   `## Project instructions` (only when the project has one: `AGENTS.md` in the project root, with its path and revision, labelled `Trust: project configuration`; see below), `## Criteria` (each item with its box; checked is self-reported),
   `## Completion` (the workflow file and its revision, the state, where a submit would move it and whether it may now with every reason, each move from the state with its gates and whether it is allowed now, the shortest route to a done state, and, when that done state has gates, a `Done:` line with what it still needs or that it has what it needs),
   `## Last handoff` (the issue's newest execution's last `## Handoff` entry as written),
@@ -1432,6 +1433,9 @@ Lists that contain broken projects or issues still succeed and show them; so doe
 
 ## Changes by version
 
+**New after v0.11.0-pre.8, the agent delegate** ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md#the-agent-delegate-call-7)): the issue key `delegate`, an agent profile name or null, beside the accountable `assignee`; `delegate` on `IssueSummary` (so on every `issue list` row, `issue show` and `issue create`), on `CreateIssueInput` and `EditIssueInput` (null clears), and `delegate` on `ListIssuesInput` with `delegate_filter` on `IssueList`;
+`issue create --delegate`, `issue edit --delegate`, `--no-delegate` and `--clear delegate`, `issue list --delegate`, the `Delegate` line of `issue show` and `issue create`, and `issue list`'s ASSIGNEE and DELEGATE columns when a listed issue has a delegate;
+`delegate` on the context pack's issue section (`ContextIssueSection`) and its `- Delegate:` line; a claim by another agent marked `not the delegate`; `agent` on `NextIssueInput`, sent by MCP's `issue_next` from a session with a profile, which skips issues delegated to another, and `details.delegated` on `ready.none`; `claimedPastDelegate` in contracts; `delegate` on a bundle's issue record (`BundleIssue`), no longer in its `fields`.
 **New after v0.11.0-pre.8, reopening:** a move out of Done writes a `reopened` review with it ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-07-reopening-as-built-ship-3296), [above](#moving-an-issue)): `reopen` on `EditIssueInput` (`{ reason, via }`) and on `IssueEdit` (`IssueReopen`), `--reason` without `--override` on a move, `reopen_reason` on MCP's `issue_move`, and `reviews` on an `issue.edited` event (`ChangeReview`, also now the type of its `review`).
 
 **New after v0.11.0-pre.8, requests to people:** `issue ask`, `request show`, `request list`, `request answer` and `request withdraw` ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md), [above](#requests)), with the commands `issue.ask`, `request.show`, `request.list`, `request.answer` and `request.withdraw`; `AskRequestInput`, `ShowRequestInput`, `ListRequestsInput`, `AnswerRequestInput`, `WithdrawRequestInput`, `RequestAsk`, `RequestShow`, `RequestList`, `RequestResolve`, `RequestView`, `ResolutionView` and their constants; the error codes `not_found.request`, `request.resolved`, `request.person_required`, `request.own_request` and `conflict.request_exists`; `request_changed` on `ResolutionView`; and the diagnostics `request.resolution_ignored` and `request.changed_since_answer`. Checks that branch on the command or error code need these.
