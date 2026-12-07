@@ -290,6 +290,25 @@ export type StartSettle =
  * files fail is left for its next write, and the rest go on. Asking which projects have open entries only reads the
  * runtime store; nothing is opened for writing when none has.
  */
+/**
+ * Ends an unregistered project's entries that only keep a settled rename's warnings (`isToTell`), under its lock;
+ * whether any other open entry is left.
+ */
+async function endUntold(ports: Ports, uid: string): Promise<boolean> {
+	return ports.locks.withProjectLock(uid, async () => {
+		const open = await ports.runtime.peekInterruptedWrites(uid);
+		let left = false;
+		for (const write of open) {
+			if (!isToTell(write)) {
+				left = true;
+				continue;
+			}
+			await ports.runtime.endWrite(write.id, { key: null, receipt: null }, ports.clock.now());
+		}
+		return left;
+	});
+}
+
 export async function settleOnStart(ports: Ports): Promise<readonly StartSettle[]> {
 	const uids = await ports.runtime.projectsWithOpenWrites();
 	if (uids.length === 0) return [];
@@ -298,7 +317,10 @@ export async function settleOnStart(ports: Ports): Promise<readonly StartSettle[
 	for (const uid of uids) {
 		const entry = entries.find((registered) => registered.uid === uid);
 		if (entry === undefined) {
-			results.push({ kind: "skipped", project: uid, uid, reason: "not registered" });
+			// A rename's warnings kept for a project no longer registered can never be told: they are ended, so no
+			// later start reports them (an unregister tells them on its answer). Its other writes wait for it.
+			const left = await endUntold(ports, uid).catch(() => true);
+			if (left) results.push({ kind: "skipped", project: uid, uid, reason: "not registered" });
 			continue;
 		}
 		const skipped = (reason: string): StartSettle => ({

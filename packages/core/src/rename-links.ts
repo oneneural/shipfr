@@ -281,17 +281,34 @@ function leadsTo(address: string, base: string): string | null {
 	return below.ok && below.path === "x" ? "root" : null;
 }
 
-/** Where an address that climbs above the project root leads from a folder: `above:<folders up>:<path from there>`. */
+/**
+ * Where an address that climbs above the project root leads from a folder: `above:<folders up>:<path from there>`. Its
+ * segments are read as `resolveAddress` reads them: the `?` and `#` part dropped, each decoded once, so `%2E%2E`
+ * climbs as `..` does.
+ */
 function aboveRoot(address: string, base: string): string {
 	const folders = base === "" ? [] : base.split("/");
 	let up = 0;
-	for (const segment of address.split("/")) {
+	for (const raw of address
+		.trim()
+		.replace(/[?#].*$/s, "")
+		.split("/")) {
+		const segment = decodedOnce(raw);
 		if (segment === "" || segment === ".") continue;
 		if (segment !== "..") folders.push(segment);
 		else if (folders.length > 0) folders.pop();
 		else up += 1;
 	}
 	return `above:${up}:${folders.join("/")}`;
+}
+
+/** A segment decoded once, or as written when its `%` escape is malformed. */
+function decodedOnce(raw: string): string {
+	try {
+		return decodeURIComponent(raw);
+	} catch {
+		return raw;
+	}
 }
 
 /** A text with its splices made, in order; they never overlap. */

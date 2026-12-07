@@ -1,4 +1,5 @@
 import type {
+	Diagnostic,
 	Outcome,
 	ProjectArchiveResult,
 	ProjectDetail,
@@ -10,7 +11,7 @@ import { publish } from "./events.ts";
 import { failure, success } from "./outcome.ts";
 import type { Ports, RegistryDecision, RegistryEntry } from "./ports.ts";
 import { summarize } from "./project-view.ts";
-import { isToTell } from "./rename-plan.ts";
+import { isToTell, type RenameEntryPlan } from "./rename-plan.ts";
 import { wholeSeconds } from "./time.ts";
 
 /** Whether `project archive` sets `archived_at` or `project unarchive` removes it. */
@@ -72,7 +73,8 @@ export function changeArchive(
  * Forgets a project on this machine (ADR 0013, SHIP-300.7): deletes its registry entry and nothing else. Its files
  * stay, and so do its rows in the runtime store (receipts and the claim epoch, keyed by UID), so `project add` in its
  * folder brings it back with the same UID. Refused while it has a live claim or a write that never finished, unless
- * its folder can't be read: those can't be settled without its files, and they come back with it.
+ * its folder can't be read: those can't be settled without its files, and they come back with it. A settled rename's
+ * warnings still waiting to be told (`isToTell`) are told on its answer and ended, so no later start reports them.
  */
 export function unregisterProject(
 	ports: Ports,
@@ -90,12 +92,36 @@ export function unregisterProject(
 			return { kind: "unregister", entry: now };
 		});
 		if (decision.kind === "refuse") return { ok: false, error: decision.error };
+		const warnings = await tellWaiting(ports, project);
 		announce(ports, project, "project.unregistered", actor);
-		return success({
-			project: { ...summarize(project), archived_at: archivedAt(decision.entry) },
-			undo: `shipfr project add ${quoted(project.path)}`,
-		});
+		return success(
+			{
+				project: { ...summarize(project), archived_at: archivedAt(decision.entry) },
+				undo: `shipfr project add ${quoted(project.path)}`,
+			},
+			warnings,
+		);
 	});
+}
+
+/**
+ * Ends the project's entries that keep a settled rename's warnings (`isToTell`) and gives their warnings, for an answer
+ * to tell. An entry that can't be read or ended is left: its project is gone, so it is never told, only skipped.
+ */
+async function tellWaiting(ports: Ports, project: ProjectDetail): Promise<readonly Diagnostic[]> {
+	const waiting = await ports.runtime
+		.peekInterruptedWrites(project.uid)
+		.then((writes) => writes.filter(isToTell))
+		.catch(() => []);
+	const warnings: Diagnostic[] = [];
+	for (const entry of waiting) {
+		const ended = await ports.runtime
+			.endWrite(entry.id, { key: null, receipt: null }, ports.clock.now())
+			.then(() => true)
+			.catch(() => false);
+		if (ended) warnings.push(...((entry.planned as RenameEntryPlan | null)?.warnings ?? []));
+	}
+	return warnings;
 }
 
 /**

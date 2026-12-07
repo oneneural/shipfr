@@ -103,9 +103,23 @@ export async function planRename(
 		return invalid("Give the document's new path.", "to", {});
 	}
 	const found = await findDocumentOrRecord(content, project, asked.from);
-	if (found.kind === "refused") return refusedDocument(project, asked.from, found);
-	const from = found.document.path;
-	const fromMount = found.mount;
+	let from: string;
+	let fromMount: DocMount;
+	let fromRevision: string;
+	if (found.kind === "found") {
+		from = found.document.path;
+		fromMount = found.mount;
+		fromRevision = found.document.revision;
+	} else if (resume && found.reason === "missing") {
+		// A settle asks what still links a `from` that is gone: its mount is the one that holds its path.
+		const held = writableMount(project, asked.from);
+		if (!held.ok) return held;
+		from = asked.from;
+		fromMount = held.value;
+		fromRevision = "";
+	} else {
+		return refusedDocument(project, asked.from, found);
+	}
 	if (fromMount.editable === false) return readOnly(from, fromMount);
 	const form = checkPathForm(asked.to);
 	if (!form.ok) {
@@ -150,9 +164,9 @@ export async function planRename(
 
 	const { owner } = await collectDocuments(content, project, await resolveMounts(content, project));
 	const listed = [...owner.keys()];
-	const before = wikiIndex(
-		listed.filter((path) => path !== to).map((path) => ({ path, id: null })),
-	);
+	// A settle's `from` may be gone already: wiki links still name it as they did before the move.
+	const named = listed.includes(from) ? listed : [...listed, from];
+	const before = wikiIndex(named.filter((path) => path !== to).map((path) => ({ path, id: null })));
 	const after = wikiIndex(
 		[...listed.filter((path) => path !== from && path !== to), to].map((path) => ({
 			path,
@@ -163,7 +177,6 @@ export async function planRename(
 	const willBreak: RenameBrokenLink[] = [];
 	const referrers: PlannedFile[] = [];
 	let movedFile: PlannedFile | null = null;
-	let fromRevision = found.document.revision;
 
 	for (const [path, { mount, file }] of owner) {
 		if (resume && path === from) continue;
@@ -856,20 +869,27 @@ export async function settleRename(
 	if (left.kind === "missing") {
 		// Killed after the last step, `from`'s removal, before the entry ended: the move is told now, so the watcher
 		// takes the removal as ShipFR's own. The referrers it rewrote aren't in the entry, so they aren't told again.
+		// Only when no file still links `from`, though: links left mean the rename never reached its last step, so
+		// someone else removed `from` (or a referrer was skipped), and `to` is told as a new document. A `to` that
+		// isn't found as a document in a mount is told by no event: the watcher reports what it sees.
 		const shown = await findDocument(content, project, to);
-		publish(ports.events, {
-			kind: "document.changed",
-			origin: "shipfr",
-			project: { uid: project.uid, key: project.key, path: project.path },
-			issue: null,
-			document: {
-				path: to,
-				mount: shown.kind === "found" ? shown.mount.key : (to.split("/")[0] ?? to),
-				previous_path: entry.file,
-			},
-			revision: there.revision,
-			fields: null,
-		});
+		if (shown.kind === "found") {
+			const still = await planRename(content, project, { from: entry.file, to }, true);
+			const finished = still.ok && still.value.referrers.length === 0;
+			publish(ports.events, {
+				kind: "document.changed",
+				origin: "shipfr",
+				project: { uid: project.uid, key: project.key, path: project.path },
+				issue: null,
+				document: {
+					path: to,
+					mount: shown.mount.key,
+					previous_path: finished ? entry.file : null,
+				},
+				revision: there.revision,
+				fields: null,
+			});
+		}
 		return end();
 	}
 	const planned = await planRename(content, project, { from: entry.file, to }, true);
