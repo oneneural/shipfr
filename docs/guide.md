@@ -58,6 +58,16 @@ shipfr milestone show m-1             # one milestone and its issues by state
 shipfr milestone edit m-1 --status done
 ```
 
+Epics group the issues of one larger piece of work, with the same progress; a new sub-issue is in its parent's epic:
+
+```bash
+shipfr epic create --title "Sign in"  # epic-1
+shipfr issue edit MYP-1 --epic epic-1    # --no-epic takes it out; issue list --epic epic-1 (or none) filters
+shipfr epic list                      # each epic's status and done out of the issues not canceled
+shipfr epic show epic-1               # one epic and its issues by state
+shipfr epic edit epic-1 --status done # done and canceled are your call
+```
+
 ### Workflows, criteria and blocks
 
 Each project follows a workflow: the simple preset (To Do, In Progress, Review, Done, Canceled), the software preset, or its own file. An issue moves only along it, and a refused move gives every reason.
@@ -294,7 +304,7 @@ There is no sign-in: the board opens at `http://127.0.0.1:<port>/` in any browse
 - **Issues:** a project's issues grouped by workflow state, filtered and sorted, as a list or a board. Drag (or ⌥ ↑ ↓) to put issues in order; drag a card to another column to change its status where the workflow allows.
 - **An issue** opens as a full page or in a pane beside the list: its body rendered as Markdown (safely: no HTML, remote images or unsafe links; local images show, [below](#images-in-docs-and-issues)), criteria you can tick, sub-issues, milestone, links, claims and comments.
 - **Edit in place:** title, status, priority, assignee, delegate and labels. A field someone else changed since you opened it shows both values; nothing is overwritten silently ([ADR 0020](adr/0020-browser-writes.md)).
-- **Backlog, Blocked, Milestones, Docs, Overview and Projects** views, and search across issues, documents and comments (`/`). The Projects view creates a project, and archives or unarchives one from its row's actions menu.
+- **Backlog, Blocked, Milestones, Epics, Docs, Overview and Projects** views, and search across issues, documents and comments (`/`). The Projects view creates a project, and archives or unarchives one from its row's actions menu.
 - **Agents:** each agent holding a claim, what it works on, when it was last heard from (`12 s ago`), whether it waits for you and its question, its phase and latest progress report; then recent handoffs and submits, each with its full record. An issue shows its agent's work the same way. Every project's agents, or one project's (G then A).
 - **Activity:** who changed what and when, newest first, each change linked to its issue or document, live as changes happen, filtered by project, person or agent and kind. Every project's, or one project's (G then V).
 - **Keyboard first:** ⌘K (Ctrl+K) opens the command palette; `?` lists every shortcut; `C` creates an issue; G then a letter goes to a view.
@@ -390,7 +400,7 @@ Setup adds one entry and keeps every other byte of the client's file; a second r
 What the agent gets ([every tool](../packages/mcp/docs/tools.md)):
 
 - **Find work:** the ready issues in order, and the next one claimed in the same step, so two agents never start the same issue.
-- **Read:** issues, the context pack (everything for one issue in one bounded read, each part with its source, the project's `AGENTS.md` included), documents, workflows, milestones and search.
+- **Read:** issues, the context pack (everything for one issue in one bounded read, each part with its source, the project's `AGENTS.md` included), documents, workflows, milestones, epics and search.
 - **Write:** create and edit issues, move them along the workflow, criteria, notes, comments, dependencies, blocks, documents and decisions. An edit needs the revision the agent read, so it never overwrites a change it hasn't seen.
 - **Claims and executions:** claim, renew and release; report progress and hand off to the next session; submit for review, which records the summary and commit and releases the claim.
 

@@ -1,5 +1,6 @@
 import {
 	type CreateIssueInput,
+	type Diagnostic,
 	FORMAT_VERSION,
 	type IssueCreate,
 	type Outcome,
@@ -10,6 +11,7 @@ import { attributionOf, parseActor } from "./claims.ts";
 import { newIssueBody } from "./criteria.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
 import { type NewIssueValues, parseNewIssueValues, statusWord } from "./edit-values.ts";
+import { EPIC, loadEpics, readEpicsForLinks } from "./epics.ts";
 import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { heldNumbers, numbersOfId } from "./issue-ids.ts";
@@ -19,6 +21,7 @@ import { dryRunWrite, journaledWrite, unlocked, type WriteSession } from "./jour
 import { moveReasons, parseDryRun, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import { resolveParent } from "./parents.ts";
+import { resolveLinkTarget, unresolvedLink } from "./planning-records.ts";
 import type {
 	Clock,
 	ContentStore,
@@ -172,6 +175,7 @@ async function create(
 	}
 
 	let name = "";
+	let epicWarnings: Diagnostic[] = [];
 	for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
 		const loaded = await loadIssues(ports.content, current);
 		if (!loaded.ok) return loaded;
@@ -182,6 +186,25 @@ async function create(
 			const found = resolveParent(loaded.value, values.parent, current);
 			if (!found.ok) return found;
 			parent = found.value;
+		}
+		// Its epic (ADR 0031): the one asked for (a valid file), none for null, and else a child's parent's, copied
+		// as a stored key (call 3), as written in the parent's file; one that names no epic is copied with the
+		// warning `link.epic_unresolved`, as the child's reads give it.
+		let epicUid: string | null = null;
+		epicWarnings = [];
+		if (values.epic !== undefined && values.epic !== null) {
+			const epics = await loadEpics(ports.content, current);
+			if (!epics.ok) return epics;
+			const found = resolveLinkTarget(EPIC, epics.value, values.epic, current);
+			if (!found.ok) return found;
+			epicUid = found.value.uid;
+		} else if (values.epic === undefined && parent !== null) {
+			const uid = parent.uid;
+			epicUid = loaded.value.find(({ detail }) => detail.uid === uid)?.detail.epic_uid ?? null;
+			if (epicUid !== null) {
+				const epics = await readEpicsForLinks(ports.content, current);
+				epicWarnings = [...epics.warnings, ...unresolvedLink(EPIC, epics.files, epicUid)];
+			}
 		}
 		const id =
 			parent === null
@@ -194,6 +217,7 @@ async function create(
 			projectUid: current.uid,
 			createdAt,
 			parentUid: parent?.uid ?? null,
+			epicUid,
 		});
 		if (dryRun) {
 			// The issue as the file would read: the bytes the writer would make, read as `issue show` reads a file.
@@ -204,7 +228,10 @@ async function create(
 				read,
 				states.map((state) => state.slug),
 			);
-			return success({ project: refOf(current), issue: would.detail, dry_run: true as const });
+			return success(
+				{ project: refOf(current), issue: would.detail, dry_run: true as const },
+				epicWarnings,
+			);
 		}
 		const write = await ports.content.createIssueFile(
 			current.path,
@@ -237,7 +264,7 @@ async function create(
 			fields: null,
 			...attributionOf(null, actor),
 		});
-		return success({ project: refOf(current), issue: created.detail });
+		return success({ project: refOf(current), issue: created.detail }, epicWarnings);
 	}
 	return failure(
 		"conflict.issue_exists",
@@ -334,6 +361,7 @@ function newIssueFields(
 		readonly projectUid: string;
 		readonly createdAt: string;
 		readonly parentUid: string | null;
+		readonly epicUid: string | null;
 	},
 ): NewIssueField[] {
 	const fields: NewIssueField[] = [
@@ -345,10 +373,13 @@ function newIssueFields(
 		{ key: "status", value: values.status },
 		{ key: "created_at", value: identity.createdAt, quote: true },
 	];
-	// ADR 0017's order: `type` and `parent_uid` after `created_at`.
+	// ADR 0017's order: `type` and `parent_uid` after `created_at`; then the epic's UID (ADR 0031).
 	if (values.type !== undefined) fields.push({ key: "type", value: values.type });
 	if (identity.parentUid !== null) {
 		fields.push({ key: "parent_uid", value: identity.parentUid, quote: true });
+	}
+	if (identity.epicUid !== null) {
+		fields.push({ key: "epic_uid", value: identity.epicUid, quote: true });
 	}
 	if (values.priority !== undefined) fields.push({ key: "priority", value: values.priority });
 	if (values.assignee !== undefined) {

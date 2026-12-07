@@ -1,5 +1,6 @@
 import type { Scope } from "./api.ts";
 import type { ClaimHolder } from "./claim.ts";
+import type { EpicLink } from "./epic.ts";
 import type {
 	EvidenceCommitCheck,
 	EvidenceOutcome,
@@ -130,6 +131,11 @@ export interface ContextIssueSection {
 	readonly assignee: string | null;
 	/** The agent profile the work is delegated to (ADR 0029); null when none. */
 	readonly delegate: string | null;
+	/**
+	 * The epic the issue is in (ADR 0031), as `issue show` links it: `resolved` false when its `epic_uid` names no epic.
+	 * Absent when the issue is in none.
+	 */
+	readonly epic?: EpicLink;
 	readonly labels: readonly string[];
 	readonly estimate: Estimate | null;
 	readonly due: string | null;

@@ -22,6 +22,7 @@ import { findIssue, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts"
 import {
 	interrupted,
 	isDescriptorWrite,
+	isEpicWrite,
 	isExecutionWrite,
 	isMilestoneWrite,
 	journaledWrite,
@@ -130,6 +131,7 @@ export async function submitIssue(
 				!isDescriptorWrite(entry) &&
 				!isExecutionWrite(entry) &&
 				!isMilestoneWrite(entry) &&
+				!isEpicWrite(entry) &&
 				(entry.file === name || (entry.issueUid !== null && entry.issueUid === detail.uid)),
 		);
 		if (blocks.length > 0) {

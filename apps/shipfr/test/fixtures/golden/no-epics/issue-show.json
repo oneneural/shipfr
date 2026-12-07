@@ -1,0 +1,198 @@
+{
+	"schema_version": 1,
+	"ok": true,
+	"command": "issue.show",
+	"data": {
+		"project": {
+			"uid": "019b3fa1-2ce8-7000-8000-000000000001",
+			"key": "ATL",
+			"name": "Atlas",
+			"path": "<root>/home/dev/atlas",
+			"state": "ok"
+		},
+		"issue": {
+			"uid": "019b3fa1-2ce8-7000-8000-000000000042",
+			"id": "ATL-42",
+			"title": "Add email sign-in",
+			"status": "todo",
+			"priority": "high",
+			"blocked": true,
+			"blocked_type": null,
+			"blocked_reason": "Waiting for the session design review",
+			"blocked_owner": null,
+			"blocked_next_action": null,
+			"assignee": "ship-cl",
+			"delegate": null,
+			"labels": [
+				"backend",
+				"security"
+			],
+			"criteria_progress": {
+				"acceptance_criteria": {
+					"checked": 0,
+					"total": 2
+				},
+				"definition_of_done": {
+					"checked": 0,
+					"total": 0
+				}
+			},
+			"file": ".shipfr/issues/ATL-42-add-email-sign-in.md",
+			"state": "ok",
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "metadata.unknown_key",
+					"severity": "note",
+					"message": "`reviewer` is not a ShipFR key; it is kept as written. Third-party data belongs under `extensions`.",
+					"key": "reviewer",
+					"line": 23
+				},
+				{
+					"code": "criteria.missing_id",
+					"severity": "note",
+					"message": "An item under Acceptance criteria has no ID such as AC-1, so commands can't name it; it still counts by its box.",
+					"line": 35
+				},
+				{
+					"code": "criteria.missing_id",
+					"severity": "note",
+					"message": "An item under Acceptance criteria has no ID such as AC-1, so commands can't name it; it still counts by its box.",
+					"line": 36
+				}
+			],
+			"project_uid": "019b3fa1-2ce8-7000-8000-000000000001",
+			"created_at": "2026-11-29T10:05:00Z",
+			"type": null,
+			"parent_uid": null,
+			"milestone_uid": null,
+			"estimate": {
+				"value": 3,
+				"unit": "points"
+			},
+			"due": "2026-12-15",
+			"blocked_by": [
+				"019b3fa1-2ce8-7000-8000-000000000031"
+			],
+			"documents": [],
+			"body": "\n## Goal\n\nPeople sign in to Atlas with an email address and a one-time code.\n\n## Acceptance criteria\n\n- [ ] A code sent to the address signs the person in.\n- [ ] A used or expired code is refused.\n\n## Notes\n\nThe body is free Markdown. ShipFR v1 gives its headings no meaning and never rewrites it:\n\n```yaml\n---\nstatus: done\n---\n```\n",
+			"body_line": 28,
+			"criteria": {
+				"acceptance_criteria": {
+					"items": [
+						{
+							"id": null,
+							"text": "A code sent to the address signs the person in.",
+							"checked": false,
+							"removed": false,
+							"line": 35
+						},
+						{
+							"id": null,
+							"text": "A used or expired code is refused.",
+							"checked": false,
+							"removed": false,
+							"line": 36
+						}
+					],
+					"checked": 0,
+					"total": 2
+				},
+				"definition_of_done": {
+					"items": [],
+					"checked": 0,
+					"total": 0
+				},
+				"checked_is_self_reported": true
+			},
+			"plan": null,
+			"revision": "sha256:3f1b95444a1e8f4dbce755d7f3aec82c95b8add2b4a8ad1ce1e5843fe10856e4",
+			"updated_at": "<mtime>",
+			"rank": null
+		},
+		"blockers": [
+			{
+				"uid": "019b3fa1-2ce8-7000-8000-000000000031",
+				"resolved": true,
+				"id": "ATL-31",
+				"title": "Design the session flow",
+				"status": "in_progress"
+			}
+		],
+		"blocks": [],
+		"documents": [],
+		"parent": null,
+		"children": [],
+		"children_progress": {
+			"done": 0,
+			"total": 0
+		},
+		"milestone": null,
+		"claim": null,
+		"execution": null,
+		"comments": {
+			"total": 0,
+			"latest": []
+		},
+		"git_links": {
+			"current": [],
+			"records": 0,
+			"invalid": [],
+			"derived": []
+		},
+		"reviews": {
+			"state": "no_plan",
+			"reviews": []
+		},
+		"evidence": {
+			"criteria": [],
+			"records": []
+		},
+		"requests": [],
+		"states": [
+			{
+				"slug": "todo",
+				"label": "To Do",
+				"category": "unstarted",
+				"order": 1,
+				"next": "any",
+				"requires": []
+			},
+			{
+				"slug": "in_progress",
+				"label": "In Progress",
+				"category": "started",
+				"order": 2,
+				"next": "any",
+				"requires": []
+			},
+			{
+				"slug": "review",
+				"label": "Review",
+				"category": "review",
+				"order": 3,
+				"next": "any",
+				"requires": []
+			},
+			{
+				"slug": "done",
+				"label": "Done",
+				"category": "done",
+				"order": 4,
+				"next": "any",
+				"requires": []
+			},
+			{
+				"slug": "canceled",
+				"label": "Canceled",
+				"category": "canceled",
+				"order": 5,
+				"next": "any",
+				"requires": []
+			}
+		]
+	},
+	"meta": {
+		"warnings": []
+	}
+}

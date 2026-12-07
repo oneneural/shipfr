@@ -16,6 +16,7 @@ import {
 	Inbox,
 	Info,
 	Keyboard,
+	Layers,
 	ListTodo,
 	OctagonAlert,
 	PanelLeftClose,
@@ -346,12 +347,12 @@ function LocationIcon({
 }
 
 /**
- * Which of a project's views a path shows: its docs, milestones or overview, its Backlog or Blocked view (with an issue
+ * Which of a project's views a path shows: its docs, milestones, epics or overview, its Backlog or Blocked view (with an issue
  * open over it or not), its issues (the list or an issue), or none (search).
  */
 export function projectViewOf(pathname: string): ProjectView | null {
 	const view =
-		/^\/projects\/[^/]+\/(docs|milestones|overview|backlog|blocked|agents|activity|executions)(?:\/|$)/.exec(
+		/^\/projects\/[^/]+\/(docs|milestones|epics|overview|backlog|blocked|agents|activity|executions)(?:\/|$)/.exec(
 			pathname,
 		)?.[1];
 	// An execution's page belongs to the agents view (SHIP-314.1).
@@ -359,6 +360,7 @@ export function projectViewOf(pathname: string): ProjectView | null {
 	if (
 		view === "docs" ||
 		view === "milestones" ||
+		view === "epics" ||
 		view === "overview" ||
 		view === "backlog" ||
 		view === "blocked" ||
@@ -375,7 +377,7 @@ const VIEW_LINK =
 
 /**
  * The current project's views, nested under it as in wireframes 01 and 04: Overview, Issues, Backlog, Blocked,
- * Milestones, Docs, Agents (SHIP-314.1), then Activity (SHIP-314.3). Issues, Backlog and Blocked show how many issues each holds (SHIP-289.6), from the same issue
+ * Milestones, Epics (ADR 0031), Docs, Agents (SHIP-314.1), then Activity (SHIP-314.3). Issues, Backlog and Blocked show how many issues each holds (SHIP-289.6), from the same issue
  * list the project's page reads; Backlog has none when the workflow has no backlog state.
  */
 function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
@@ -474,6 +476,20 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 			</li>
 			<li>
 				<Link
+					to="/projects/$ref/epics"
+					params={{ ref }}
+					data-view="epics"
+					aria-current={view === "epics" ? "page" : undefined}
+					aria-keyshortcuts={ariaKeys("go.epics")}
+					title={titled("Epics", "go.epics")}
+					className={style(view === "epics")}
+				>
+					<Layers className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+					Epics
+				</Link>
+			</li>
+			<li>
+				<Link
 					to="/projects/$ref/docs"
 					params={{ ref }}
 					data-view="docs"
@@ -531,8 +547,8 @@ function ViewCount({ n }: { n: number | undefined }): ReactElement | null {
 /**
  * The G chords (the map's `go.*`): G then H opens Home and G then W My work (SHIP-299.4), G then N the inbox
  * (SHIP-333.3), G then P the projects page
- * (SHIP-299.3); for the project in view, G then O, I, B, X, M, D or A opens its Overview, Issues,
- * Backlog, Blocked, Milestones, Docs or Agents (every project's agents outside one, SHIP-314.1); G then V its Activity
+ * (SHIP-299.3); for the project in view, G then O, I, B, X, M, E, D or A opens its Overview, Issues,
+ * Backlog, Blocked, Milestones, Epics, Docs or Agents (every project's agents outside one, SHIP-314.1); G then V its Activity
  * (every project's outside one, SHIP-314.3); G then S and `/` open search (on the search view, `/` selects what is typed).
  * Focus goes to the new view when the old one took it away.
  */
@@ -559,6 +575,7 @@ function useGoKeys(current: ProjectListItem | undefined): void {
 		"go.backlog": go("backlog"),
 		"go.blocked": go("blocked"),
 		"go.milestones": go("milestones"),
+		"go.epics": go("epics"),
 		"go.docs": go("docs"),
 		"go.agents": current === undefined ? open(AGENTS_HREF) : go("agents"),
 		"go.activity": current === undefined ? open(ACTIVITY_HREF) : go("activity"),

@@ -22,6 +22,7 @@ import {
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { issueCommentLines } from "./comment.ts";
+import { epicText } from "./epic.ts";
 import { issueEvidenceLines } from "./evidence.ts";
 import { liveExecutionLine } from "./execution.ts";
 import {
@@ -62,6 +63,11 @@ export function issueList(list: IssueList, ctx: HumanContext): string {
 	const parentText = [
 		list.parent_filter === undefined ? "" : ` (children of ${list.parent_filter.id})`,
 		list.milestone_filter === undefined ? "" : ` (milestone ${list.milestone_filter.id})`,
+		list.epic_filter === undefined
+			? ""
+			: list.epic_filter === "none"
+				? " (in no epic)"
+				: ` (epic ${list.epic_filter.id})`,
 		list.label_filter === undefined ? "" : ` (labelled ${list.label_filter.join(" or ")})`,
 		list.assignee_filter === undefined ? "" : ` (assigned to ${list.assignee_filter.join(" or ")})`,
 		list.delegate_filter === undefined
@@ -220,6 +226,7 @@ export function issueShow(
 		children = [],
 		children_progress: progress,
 		milestone = null,
+		epic,
 		comments,
 		git_links: gitLinks,
 		reviews,
@@ -238,6 +245,7 @@ export function issueShow(
 		...optional("Type", issue.type ?? null),
 		...optional("Parent", parent === null ? null : blockerText(parent, ctx, states)),
 		...optional("Milestone", milestone === null ? null : milestoneText(milestone, ctx)),
+		...optional("Epic", epic === undefined ? null : epicText(epic, ctx)),
 		...optional("Priority", issue.priority === null ? null : priorityLabel(issue.priority)),
 		...blockedFields(issue),
 		...optional("Assignee", issue.assignee),

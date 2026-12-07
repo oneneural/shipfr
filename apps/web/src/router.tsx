@@ -50,6 +50,9 @@ const ProjectDocs = lazyScreen(() =>
 const ProjectIssues = lazyScreen(() =>
 	import("./screens/project-issues.tsx").then((m) => m.ProjectIssues),
 );
+const ProjectEpics = lazyScreen(() =>
+	import("./screens/project-epics.tsx").then((m) => m.ProjectEpics),
+);
 const ProjectMilestones = lazyScreen(() =>
 	import("./screens/project-milestones.tsx").then((m) => m.ProjectMilestones),
 );
@@ -121,20 +124,29 @@ function HomeScreen(): ReactElement | null {
  * `/projects/$ref/docs` and `/projects/$ref/docs/<stored path>`: its docs, with the named document open (SHIP-13.5).
  * `/projects/$ref/docs/links`: its broken and ambiguous document links (SHIP-330.3); no document's path is `links`.
  * `/projects/$ref/milestones` and `/projects/$ref/milestones/$milestone`: its milestones, or one (SHIP-282.11).
+ * `/projects/$ref/epics` and `/projects/$ref/epics/$epic`: its epics, or one (ADR 0031).
  * `/projects/$ref/overview`: where it lives, its repositories and mounts (SHIP-282.11).
  * `/projects/$ref/agents` and `/projects/$ref/executions/$execution`: its agents, and one execution's record (SHIP-314.1).
  * `/projects/$ref/activity`: what changed in it and who changed it (SHIP-314.3).
  */
 function Project(): ReactElement | null {
 	const { ref } = projectRoute.useParams();
-	const { issue, _splat, milestone, execution } = useParams({ strict: false });
+	const { issue, _splat, milestone, epic, execution } = useParams({ strict: false });
 	const links = useRouterState({
 		select: (state) => state.matches.some((match) => match.routeId === docLinksRoute.id),
 	});
 	const view = useRouterState({
 		select: (
 			state,
-		): "docs" | "milestones" | "overview" | "agents" | "activity" | "execution" | IssueScope => {
+		):
+			| "docs"
+			| "milestones"
+			| "epics"
+			| "overview"
+			| "agents"
+			| "activity"
+			| "execution"
+			| IssueScope => {
 			const ids = state.matches.map((match) => match.routeId);
 			if (ids.includes(projectAgentsRoute.id)) return "agents";
 			if (ids.includes(projectActivityRoute.id)) return "activity";
@@ -142,6 +154,7 @@ function Project(): ReactElement | null {
 			if (ids.includes(docsRoute.id) || ids.includes(docRoute.id) || ids.includes(docLinksRoute.id))
 				return "docs";
 			if (ids.includes(milestonesRoute.id) || ids.includes(milestoneRoute.id)) return "milestones";
+			if (ids.includes(epicsRoute.id) || ids.includes(epicRoute.id)) return "epics";
 			if (ids.includes(overviewRoute.id)) return "overview";
 			if (ids.includes(backlogRoute.id) || ids.includes(backlogIssueRoute.id)) return "backlog";
 			if (ids.includes(blockedRoute.id) || ids.includes(blockedIssueRoute.id)) return "blocked";
@@ -167,6 +180,9 @@ function Project(): ReactElement | null {
 	}
 	if (view === "milestones") {
 		return <ProjectMilestones key={project.uid} project={project} milestone={milestone ?? null} />;
+	}
+	if (view === "epics") {
+		return <ProjectEpics key={project.uid} project={project} epic={epic ?? null} />;
 	}
 	if (view === "overview") return <ProjectOverview key={project.uid} project={project} />;
 	if (view === "agents") return <AgentsView key={project.uid} project={project} />;
@@ -354,6 +370,20 @@ const milestoneRoute = createRoute({
 	loader: ProjectMilestones.preload,
 });
 
+const epicsRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "epics",
+	component: () => null,
+	loader: ProjectEpics.preload,
+});
+
+const epicRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "epics/$epic",
+	component: () => null,
+	loader: ProjectEpics.preload,
+});
+
 // The Backlog and Blocked views (SHIP-289.6), each with the issues opened over it.
 const backlogRoute = createRoute({
 	getParentRoute: () => projectRoute,
@@ -436,6 +466,8 @@ export function createAppRouter(queryClient: QueryClient) {
 				docRoute,
 				milestonesRoute,
 				milestoneRoute,
+				epicsRoute,
+				epicRoute,
 				overviewRoute,
 				backlogRoute,
 				backlogIssueRoute,

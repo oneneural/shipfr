@@ -50,6 +50,9 @@ Start here:
   shipfr milestone show m-1             one milestone and its issues by state
   shipfr milestone edit m-1 --status done   done is your call, even with open issues
   shipfr issue edit ATL-42 --milestone m-1   or --no-milestone; issue list --milestone m-1 filters
+  shipfr epic create --title "Sign in"  the next ID, epic-1 in a new project
+  shipfr epic list                      each epic's status and done out of the issues not canceled
+  shipfr issue edit ATL-42 --epic epic-1   or --no-epic; a new child takes its parent's epic
   shipfr workflow show                  the project's workflow: its states, transitions and gates
   shipfr workflow use software          switch workflow (or simple, or a file in .shipfr/workflows/)
   shipfr workflow use software --map todo=ready   moving issues in states it lacks

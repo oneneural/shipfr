@@ -9,6 +9,8 @@ import {
 	type DocLinks,
 	type DocList,
 	type DocShow,
+	type EpicList,
+	type EpicShow,
 	EXECUTION_ENTRIES_MAX,
 	EXECUTION_LIST_MAX,
 	type ExecutionList,
@@ -355,6 +357,27 @@ export const milestoneQuery = (projectUid: string, ref: string) =>
 		queryFn: (): Promise<MilestoneShow> =>
 			unwrap(service.showMilestone({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
 		// A milestone that is gone stays gone: say so at once rather than after retries.
+		retry: false,
+	});
+
+/**
+ * A project's epics with their progress (ADR 0031). Under the project's key, so an issue change (progress) and an epic
+ * change (`project.edited` with `fields: ["epics"]`) both read them again.
+ */
+export const epicsQuery = (projectUid: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "epics"],
+		queryFn: (): Promise<EpicList> =>
+			unwrap(service.listEpics({ scope: { cwd: NO_FOLDER, project: projectUid } })),
+	});
+
+/** One epic by ID or UID, with its issues by state. */
+export const epicQuery = (projectUid: string, ref: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "epic", ref],
+		queryFn: (): Promise<EpicShow> =>
+			unwrap(service.showEpic({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
+		// An epic that is gone stays gone: say so at once rather than after retries.
 		retry: false,
 	});
 

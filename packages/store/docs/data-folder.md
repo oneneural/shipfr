@@ -115,7 +115,7 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
   The lock file works like `config.lock`: O_EXCL, the owner's pid, host and token, a dead holder on this host broken, a live one waited for about 2 seconds, then `store.locked` (retryable, exit 6).
 - The lock keeps ShipFR processes that share a data folder from interleaving. It can't stop an editor or another program; the revision checks below cover them.
 - While the service runs, its reconcile of outside changes (ADR 0006) takes the same lock, only when it found a file that differs, while it reads those files again; a write waits for it.
-  Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder, and its `check()` only lists `issues/`, `workflows/`, `milestones/`, `comments/`, `reviews/`, `evidence/` and `git-links/` and takes each file's `lstat`, opening none,
+  Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder, and its `check()` only lists `issues/`, `workflows/`, `milestones/`, `epics/`, `comments/`, `reviews/`, `evidence/` and `git-links/` and takes each file's `lstat`, opening none,
   as `checkDocuments()` only walks the mounts (as `doc list` does, `lstat` and `realpath`) and opens no document; so a project paused by a branch switch ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)) is watched and checked like any other.
 
 ## The runtime store, `runtime.sqlite`
@@ -141,7 +141,7 @@ It is authoritative and never disposable: back it up with the data folder.
 
 ### Receipts
 
-One row per key: the key, the operation (`issue.create`, `issue.edit`, `issue.next`, `doc.mount`, `doc.unmount`, `workflow.use`, `execution.start`, `execution.append`, `issue.submit`, `milestone.create` or `milestone.edit`), the project UID,
+One row per key: the key, the operation (`issue.create`, `issue.edit`, `issue.next`, `doc.mount`, `doc.unmount`, `workflow.use`, `execution.start`, `execution.append`, `issue.submit`, `milestone.create`, `milestone.edit`, `epic.create` or `epic.edit`), the project UID,
 a SHA-256 of the request (the operation, the project and every value as given, as canonical JSON), the state (`pending` or `done`), the result as JSON, and when it was taken and completed.
 
 1. Core takes the project lock, settles the project's [interrupted writes](#the-write-journal), then asks for the key in one `BEGIN IMMEDIATE` transaction, before it reads anything: expired receipts are deleted, then a new key is stored as `pending`;
@@ -207,7 +207,7 @@ It is this machine's only: it is never in a project, never committed, and nothin
 Every write to an issue file, keyed or not, is recorded in `runtime.sqlite` before the file is touched and until the write has finished (steps 4 and 6 of [the write path](../../../ARCHITECTURE.md#the-write-path)),
 so a process killed at any step (a crash, a power cut, `kill -9`) leaves the issue consistent and the next write knows what to finish.
 
-**An entry** (table `writes`) holds the operation (`issue.create`, `issue.edit`, `doc.mount`, `doc.unmount`, `workflow.use`, `execution.start`, `execution.append`, `milestone.create`, `milestone.edit`, `workflow.create` and `import.backlog` (the Backlog.md import's files and descriptor writes),
+**An entry** (table `writes`) holds the operation (`issue.create`, `issue.edit`, `doc.mount`, `doc.unmount`, `workflow.use`, `execution.start`, `execution.append`, `milestone.create`, `milestone.edit`, `epic.create`, `epic.edit`, `workflow.create` and `import.backlog` (the Backlog.md import's files and descriptor writes),
 or `issue.submit` for a submit's status write), the idempotency key (or none), the project UID, the issue's UID and ID (none for a descriptor write), the file name in `.shipfr/issues/` (`project.md` for a descriptor write, in `.shipfr/`), the revision an edit expects (none for a create:
 the name must be free), the revision of the bytes it writes, the names of its temporary files, for a keyed edit the result as known before the write, and when it started.
 A finished write's entry is deleted, so the table holds only interrupted writes.
@@ -392,6 +392,11 @@ Then the plan is journaled and the file replaced atomically, looking once more j
 `editMilestoneFields` and `settleMilestoneWrite` ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md)) do for `.shipfr/milestones/<id>-<slug>.md` what the issue functions do for `.shipfr/issues/`: list the `.md` names,
 read one without following a symbolic link, create one by a hard link (never replacing a file, creating the folder when missing), splice changed values into the bytes read at the expected revision, and remove an interrupted write's temporary files.
 Core decides every value and rule ([milestones](../../core/docs/milestones.md)).
+
+## Epic files
+
+`listEpicFiles`, `readEpicFile`, `createEpicFile`, `editEpicFields` and `settleEpicWrite` ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#epics-ship-156-calls-1-to-3)) do the same for `.shipfr/epics/<id>-<slug>.md`, journaled as `epic.create` and `epic.edit`.
+Core decides every value and rule ([epics](../../core/docs/epics.md)).
 
 ## Comment files
 

@@ -10,8 +10,15 @@ import {
 } from "@shipfr/contracts";
 import { statusLabel } from "./statuses.ts";
 
-/** The fields the browser edits in place (ADR 0020). */
-export type EditField = "title" | "status" | "priority" | "assignee" | "delegate" | "labels";
+/** The fields the browser edits in place (ADR 0020); `epic` is the issue's `epic_uid` (ADR 0031). */
+export type EditField =
+	| "title"
+	| "status"
+	| "priority"
+	| "assignee"
+	| "delegate"
+	| "labels"
+	| "epic";
 
 /**
  * A field's value as the page holds it: a title or status, a priority, assignee or delegate (null for none), or the
@@ -26,10 +33,18 @@ export const FIELD_LABEL: Readonly<Record<EditField, string>> = {
 	assignee: "Assignee",
 	delegate: "Delegate",
 	labels: "Labels",
+	epic: "Epic",
 };
 
 export function fieldValue(issue: IssueSummary, field: EditField): FieldValue {
+	// An issue in no epic has no `epic_uid` key at all (ADR 0031).
+	if (field === "epic") return epicUidOf(issue);
 	return issue[field];
+}
+
+/** The UID of the epic an issue is in, or null: a list row and a full read carry it, absent when none (ADR 0031). */
+export function epicUidOf(issue: IssueSummary): string | null {
+	return (issue as IssueSummary & { readonly epic_uid?: string | null }).epic_uid ?? null;
 }
 
 /** The issue as it reads with `field` set to `value`: what the page shows while the write is on its way. */
@@ -38,6 +53,10 @@ export function withField<T extends IssueSummary>(
 	field: EditField,
 	value: FieldValue,
 ): T {
+	if (field === "epic") {
+		const { epic_uid: _left, ...rest } = issue as T & { readonly epic_uid?: string | null };
+		return (value === null ? rest : { ...rest, epic_uid: value }) as unknown as T;
+	}
 	return { ...issue, [field]: value };
 }
 
@@ -49,7 +68,10 @@ export function sameValue(a: FieldValue, b: FieldValue): boolean {
 	return a === b;
 }
 
-/** The edit's own key, as `editIssue` takes it: labels as the whole new list (ADR 0020). */
+/**
+ * The edit's own key, as `editIssue` takes it: labels as the whole new list (ADR 0020), the epic by its UID or null
+ * (ADR 0031).
+ */
 export function editInput(field: EditField, value: FieldValue): Partial<EditIssueInput> {
 	return { [field]: value } as Partial<EditIssueInput>;
 }
@@ -63,6 +85,7 @@ export function valueText(
 	if (Array.isArray(value)) return value.length === 0 ? "No labels" : value.join(", ");
 	if (value === null) {
 		if (field === "delegate") return "No delegate";
+		if (field === "epic") return "No epic";
 		return field === "priority" ? "No priority" : field === "assignee" ? "Unassigned" : "None";
 	}
 	const text = value as string;

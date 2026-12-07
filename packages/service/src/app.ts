@@ -474,7 +474,7 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
  * needs the CLI's terminal mark for that), a person's observation recorded as evidence, with an issue's evidence
  * (ADR 0026), an issue's Git links with their history, adding one as told (ADR 0028), the requests to people
  * with a person's answer or withdrawal from the inbox and the issue page (ADR 0029; asking one needs the token), and
- * the live claims across the projects for the status bar (ADR 0031).
+ * the live claims across the projects for the status bar, and the epics, created and edited as the local user (ADR 0031).
  * Everything else, adding an existing folder, unregistering a project, the home,
  * binding, mount, import, workflow, document create, milestone, agent and execution writes, every other claim write
  * and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
@@ -499,6 +499,11 @@ const BROWSER_METHODS: readonly Method[] = [
 	"listAgents",
 	// ADR 0031: the status bar's active agents outside a project.
 	"listLiveClaims",
+	// ADR 0031's amendment to ADR 0020: the browser plans epics.
+	"listEpics",
+	"showEpic",
+	"createEpic",
+	"editEpic",
 	"readyIssues",
 	"listExecutions",
 	"showExecution",
@@ -537,6 +542,8 @@ const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly comman
 	addGitLink: { who: "who linked Git", command: "shipfr issue link" },
 	answerRequest: { who: "who answered", command: "shipfr request answer" },
 	withdrawRequest: { who: "who withdrew it", command: "shipfr request withdraw" },
+	createEpic: { who: "who created the epic", command: "shipfr epic create" },
+	editEpic: { who: "who edited the epic", command: "shipfr epic edit" },
 };
 
 /**
@@ -616,7 +623,9 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 		method === "resetClaims" ||
 		method === "createProject" ||
 		method === "archiveProject" ||
-		method === "unarchiveProject"
+		method === "unarchiveProject" ||
+		method === "createEpic" ||
+		method === "editEpic"
 	) {
 		const { actor: _actor, ...rest } = input as { readonly actor?: string };
 		return user === undefined ? rest : { ...rest, actor: user };

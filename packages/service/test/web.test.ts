@@ -255,6 +255,8 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"addGitLink",
 			"answerRequest",
 			"withdrawRequest",
+			"createEpic",
+			"editEpic",
 		];
 		const refused = (Object.keys(API_ROUTES) as (keyof typeof API_ROUTES)[]).filter(
 			(method) =>
@@ -276,6 +278,28 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			expect((await fromPage(API_ROUTES[method])).status, method).toBe(401);
 		}
 		expect(calls).toEqual(["readyIssues", "listExecutions"]);
+	});
+
+	it("creates and edits an epic as the local user, whatever actor the page sent, and refuses it with no user (ADR 0031)", async () => {
+		const create = { scope: { cwd: "/" }, title: "Sign in", actor: "mallory" };
+		const page = { origin: BASE, "sec-fetch-site": "same-origin" };
+		const named = setup("dana");
+		const sent = await named.request(API_ROUTES.createEpic, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...page },
+			body: JSON.stringify(create),
+		});
+		expect(sent.status).toBe(200);
+		expect(named.inputs).toStrictEqual([{ ...create, actor: "dana" }]);
+		const unnamed = setup();
+		const refused = await unnamed.request(API_ROUTES.editEpic, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...page },
+			body: JSON.stringify({ scope: { cwd: "/" }, ref: "epic-1", status: "done" }),
+		});
+		expect(refused.status).not.toBe(200);
+		expect(JSON.stringify(await refused.json())).toContain("shipfr epic edit");
+		expect(unnamed.inputs).toStrictEqual([]);
 	});
 
 	it("edits as the local user the service runs as, whatever actor the page sent (SHIP-271.8)", async () => {
@@ -310,7 +334,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, listEvidence, listDocLinks, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, appendDoc, renameDoc, archiveProject, unarchiveProject, reviewPlan, addEvidence, listGitLinks, addGitLink, showRequest, listRequests, answerRequest and withdrawRequest (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7, ADR 0028, SHIP-330.3, SHIP-330.6, SHIP-333.3)", async () => {
+	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, listEvidence, listDocLinks, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, appendDoc, renameDoc, archiveProject, unarchiveProject, reviewPlan, addEvidence, listGitLinks, addGitLink, showRequest, listRequests, answerRequest, withdrawRequest and the epics' four (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7, ADR 0028, SHIP-330.3, SHIP-330.6, SHIP-333.3, ADR 0031)", async () => {
 		const { fromPage, calls } = setup("dana");
 		const allowed = [
 			"listProjects",
@@ -331,6 +355,10 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"showWorkflow",
 			"listAgents",
 			"listLiveClaims",
+			"listEpics",
+			"showEpic",
+			"createEpic",
+			"editEpic",
 			"readyIssues",
 			"listExecutions",
 			"showExecution",

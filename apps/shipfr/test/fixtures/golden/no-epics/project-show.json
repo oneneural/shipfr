@@ -1,0 +1,29 @@
+{
+	"schema_version": 1,
+	"ok": true,
+	"command": "project.show",
+	"data": {
+		"uid": "019b3fa1-2ce8-7000-8000-000000000001",
+		"key": "ATL",
+		"name": "Atlas",
+		"path": "<root>/home/dev/atlas",
+		"added_at": "2026-11-29T12:00:00Z",
+		"git": null,
+		"archived_at": null,
+		"description": "A trip planner, used as the ShipFR example project.",
+		"created_at": "2026-11-29T10:00:00Z",
+		"overview": "\nAtlas plans trips for small groups. This overview is free Markdown: ShipFR shows it on the project page and never parses it.\n",
+		"documentation": [],
+		"repositories": [],
+		"state": "ok",
+		"diagnostics": [],
+		"descriptor": {
+			"file": ".shipfr/project.md",
+			"revision": "sha256:4e3a53e329e466b29c269233a1e38ad18bce0c1f0ace6adee1f9903d165a33ae"
+		},
+		"issue_count": 5
+	},
+	"meta": {
+		"warnings": []
+	}
+}

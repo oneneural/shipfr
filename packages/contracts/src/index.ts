@@ -208,6 +208,26 @@ export {
 	type SuccessEnvelope,
 } from "./envelope.ts";
 export {
+	type CreateEpicInput,
+	type EditEpicInput,
+	EPIC_FIELDS,
+	EPIC_STATUSES,
+	EPICS_FOLDER,
+	type EpicChange,
+	type EpicCreate,
+	type EpicDetail,
+	type EpicEdit,
+	type EpicField,
+	type EpicLink,
+	type EpicList,
+	type EpicProgress,
+	type EpicShow,
+	type EpicStatus,
+	type EpicSummary,
+	type ListEpicsInput,
+	type ShowEpicInput,
+} from "./epic.ts";
+export {
 	ERROR_CATEGORY,
 	type ErrorCategory,
 	type ErrorCode,
@@ -518,6 +538,7 @@ export {
 } from "./issue.ts";
 export {
 	type CommentPage,
+	type EpicPage,
 	MCP_CLIENTS,
 	MCP_ENTRY_NAME,
 	MCP_ENTRY_NAME_PATTERN,

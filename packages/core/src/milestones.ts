@@ -415,8 +415,8 @@ export function detailOf(
 	};
 }
 
-/** ADR 0017's derived progress of a milestone's issues. */
-function progressOf(
+/** ADR 0017's derived progress of a milestone's issues, which an epic's follows too (ADR 0031). */
+export function progressOf(
 	issues: readonly IssueFile[],
 	states: readonly WorkflowState[],
 ): MilestoneProgress {

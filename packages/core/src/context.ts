@@ -26,6 +26,7 @@ import {
 	type CriterionEvidence,
 	type CrossProjectEntry,
 	type Diagnostic,
+	type EpicLink,
 	EVIDENCE_FOLDER,
 	type GitLinkView,
 	type IssueContext,
@@ -59,6 +60,7 @@ import {
 	resolveCrossPrerequisite,
 } from "./cross-projects.ts";
 import { findDocument } from "./docs.ts";
+import { epicLinkOf, readEpicsForLinks } from "./epics.ts";
 import { loadEvidenceOf } from "./evidence.ts";
 import { overlapsNow } from "./execution-overlap.ts";
 import {
@@ -215,6 +217,14 @@ async function packIssue(
 		prerequisiteFiles = completed.value;
 	}
 
+	// Its epic (ADR 0031), linked as `issue show` links it; the epic files are read only for an issue in one. A folder
+	// that can't be read leaves the link unresolved, with a warning, never a failed pack.
+	let epic: EpicLink | null = null;
+	if (detail.epic_uid != null) {
+		const epics = await readEpicsForLinks(content, project);
+		warnings.push(...epics.warnings);
+		epic = epicLinkOf(epics.files, detail.epic_uid);
+	}
 	const state = states.find((s) => s.slug === detail.status) ?? null;
 	const issueSource: ContextSource = {
 		kind: "issue",
@@ -234,6 +244,7 @@ async function packIssue(
 		priority: detail.priority,
 		assignee: detail.assignee,
 		delegate: detail.delegate,
+		...(epic === null ? {} : { epic }),
 		labels: detail.labels,
 		estimate: detail.estimate,
 		due: detail.due,

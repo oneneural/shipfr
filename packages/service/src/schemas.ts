@@ -18,11 +18,13 @@ import {
 	CONTROL_OUTCOMES,
 	CONTROL_STATES,
 	type CreateDocInput,
+	type CreateEpicInput,
 	type CreateIssueInput,
 	type CreateMilestoneInput,
 	type CreateProjectInput,
 	DISPATCH_KEY,
 	DISPATCH_KEY_MAX,
+	type EditEpicInput,
 	type EditIssueInput,
 	type EditMilestoneInput,
 	EXECUTION_CONTROLS,
@@ -40,6 +42,7 @@ import {
 	type ListControlsInput,
 	type ListDocLinksInput,
 	type ListDocsInput,
+	type ListEpicsInput,
 	type ListEvidenceInput,
 	type ListExecutionsInput,
 	type ListGitLinksInput,
@@ -71,6 +74,7 @@ import {
 	type ShowAgentInput,
 	type ShowControlInput,
 	type ShowDocInput,
+	type ShowEpicInput,
 	type ShowExecutionInput,
 	type ShowImageInput,
 	type ShowIssueInput,
@@ -184,6 +188,7 @@ const listIssues = exact<ListIssuesInput>()(
 		blocked: z.boolean().exactOptional(),
 		parent: text.exactOptional(),
 		milestone: text.exactOptional(),
+		epic: text.exactOptional(),
 		label: list.exactOptional(),
 		assignee: list.exactOptional(),
 		delegate: list.exactOptional(),
@@ -235,6 +240,7 @@ const editIssue = exact<EditIssueInput>()(
 		type: text.nullable().exactOptional(),
 		parent: text.nullable().exactOptional(),
 		milestone: text.nullable().exactOptional(),
+		epic: text.nullable().exactOptional(),
 		status: text.exactOptional(),
 		blocked: z.boolean().exactOptional(),
 		blocked_type: text.nullable().exactOptional(),
@@ -313,6 +319,7 @@ const createIssue = exact<CreateIssueInput>()(
 		scope: scope.readonly(),
 		title: text,
 		parent: text.exactOptional(),
+		epic: text.nullable().exactOptional(),
 		type: text.exactOptional(),
 		status: text.exactOptional(),
 		priority: text.exactOptional(),
@@ -577,6 +584,36 @@ const createMilestone = exact<CreateMilestoneInput>()(
 );
 
 const editMilestone = exact<EditMilestoneInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		title: text.exactOptional(),
+		status: text.exactOptional(),
+		due: text.nullable().exactOptional(),
+		body: text.exactOptional(),
+		expected_revision: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
+	}),
+);
+
+const listEpics = exact<ListEpicsInput>()(z.strictObject({ scope: scope.readonly() }));
+
+const showEpic = exact<ShowEpicInput>()(z.strictObject({ scope: scope.readonly(), ref: text }));
+
+const createEpic = exact<CreateEpicInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		title: text,
+		status: text.exactOptional(),
+		due: text.exactOptional(),
+		body: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
+	}),
+);
+
+const editEpic = exact<EditEpicInput>()(
 	z.strictObject({
 		scope: scope.readonly(),
 		ref: text,
@@ -1032,6 +1069,10 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	showMilestone,
 	createMilestone,
 	editMilestone,
+	listEpics,
+	showEpic,
+	createEpic,
+	editEpic,
 	claimIssue,
 	renewClaim: claimIssue,
 	releaseClaim,

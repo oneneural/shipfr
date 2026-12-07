@@ -18,6 +18,7 @@ import { byPlace, findIssue, loadProjectIssues, parseIssueRef, placeOf, refOf } 
 import {
 	interrupted,
 	isDescriptorWrite,
+	isEpicWrite,
 	isExecutionWrite,
 	isMilestoneWrite,
 	journaledWrite,
@@ -161,6 +162,7 @@ export async function rankIssue(
 							!isDescriptorWrite(entry) &&
 							!isExecutionWrite(entry) &&
 							!isMilestoneWrite(entry) &&
+							!isEpicWrite(entry) &&
 							(entry.file === file.name ||
 								(entry.issueUid !== null && entry.issueUid === file.detail.uid)),
 					);
