@@ -56,6 +56,7 @@ import { Progress } from "../components/progress.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
+import { controlsWritable, type IssueGate } from "../controls.ts";
 import { bodyCriteria } from "../criteria.ts";
 import { REFUSAL_TEXT } from "../docs.ts";
 import { type IssueEdits, useIssueEdits } from "../editing.ts";
@@ -467,6 +468,17 @@ export function IssueBody({
 	const writable = (listed === undefined || !isArchived(listed)) && full !== null && full.valid;
 	// A request's answer or withdrawal also needs a project ShipFR writes (as the inbox): not a read-only one.
 	const requestsWritable = writable && listed?.state === "ok";
+	// A cancel or retry (ADR 0030): the palette's check, and what a retry waits on in the issue.
+	const states = useStates();
+	const controlsWrite = controlsWritable(listed, full?.valid === true);
+	const gate: IssueGate | null =
+		full === null || shown.kind !== "full"
+			? null
+			: {
+					category: states.find((state) => state.slug === full.status)?.category ?? null,
+					blocked: full.blocked,
+					claim: shown.claim,
+				};
 	// An issue body's images resolve against the project root (SHIP-305.3).
 	const images = useMemo((): ImageSource => ({ projectUid }), [projectUid]);
 	return (
@@ -520,7 +532,13 @@ export function IssueBody({
 				/>
 			)}
 			{shown.kind === "full" ? (
-				<AgentWork projectUid={projectUid} project={project} issueRef={issueRef} />
+				<AgentWork
+					projectUid={projectUid}
+					project={project}
+					issueRef={issueRef}
+					writable={controlsWrite}
+					issue={gate}
+				/>
 			) : null}
 			{shown.kind === "full" ? (
 				<IssueRequests projectUid={projectUid} issueRef={issueRef} writable={requestsWritable} />
