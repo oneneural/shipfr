@@ -74,7 +74,7 @@ import {
 	shortcutWords,
 	viewHref,
 } from "../commands.ts";
-import { attemptControls } from "../controls.ts";
+import { attemptControls, controlsWritable } from "../controls.ts";
 import { useIssueEdits } from "../editing.ts";
 import { type EditField, epicUidOf, type FieldValue, suggestions } from "../edits.ts";
 import { epicChoices } from "../epics.ts";
@@ -89,6 +89,7 @@ import {
 	type PaletteSection,
 	paletteSections,
 } from "../palette.ts";
+import { beginProjectSave } from "../saves.ts";
 import { paletteHits, queryOf } from "../search.ts";
 import {
 	controlForm,
@@ -107,6 +108,8 @@ import { projectViewOf } from "./sidebar.tsx";
 import { StatusIcon } from "./status-icon.tsx";
 import { Kbd } from "./ui/kbd.tsx";
 
+/** How long a Cancel or Retry asked from the palette waits for the issue's Agent work to take it. */
+const CONTROL_FORM_MS = 2_000;
 /** How long typing pauses before the palette searches every project: as the search view does. */
 const TYPING_PAUSE_MS = 120;
 /** Searching every project starts at two characters: one finds too much to be worth a read. */
@@ -347,7 +350,14 @@ export function CommandPalette({
 				: (() => {
 						const abilities = attemptControls(
 							focusedAttempt.data,
-							project?.state === "ok" && !isArchived(project),
+							controlsWritable(project, row.valid),
+							{
+								category:
+									viewStates(data.states).find((state) => state.slug === row.status)?.category ??
+									null,
+								blocked: row.blocked,
+								claim: row.claim,
+							},
 						);
 						return {
 							attempt: {
@@ -455,7 +465,16 @@ export function CommandPalette({
 			},
 			control: (target, kind) => {
 				if (target.attempt === undefined) return;
-				controlForm.set({ projectUid: target.projectUid, execution: target.attempt.id, kind });
+				const asked = { projectUid: target.projectUid, execution: target.attempt.id, kind };
+				controlForm.set(asked);
+				// The open issue's Agent work takes it at once; if it isn't there (another attempt now, or not read), say so.
+				setTimeout(() => {
+					if (controlForm.get() !== asked) return;
+					controlForm.set(null);
+					beginProjectSave().failed(
+						`Can't ${kind} ${asked.execution}: the issue's Agent work shows another attempt now, or none.`,
+					);
+				}, CONTROL_FORM_MS);
 			},
 			toggleSidebar,
 		}),

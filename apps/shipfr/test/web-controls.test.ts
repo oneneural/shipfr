@@ -293,4 +293,48 @@ describe.skipIf(browser === null)("cancel and retry from the web (SHIP-335.6)", 
 		});
 		await accessible(page, "a withdrawn cancel at 820 px");
 	});
+
+	it("offers no retry its issue would block at once, live, and says why, dark at 820 px", async () => {
+		const { m, atlas, address, page } = await setup("dark", 820);
+		const agent = await runner(m, atlas, "cancel,retry");
+		await call(agent, "issue_claim", { ref: "ATL-43", start: true });
+		await call(agent, "issue_release", { ref: "ATL-43" });
+		await page.goto(`${address}/projects/ATL/issues/ATL-43`);
+		await shows(page, `document.querySelector('[data-control-button="retry"]')`);
+		const cli = (args: readonly string[]): void => {
+			const out = shipfr(args, atlas, m, { SHIPFR_ACTOR: "dana" });
+			expect(out.code, `${args.join(" ")}: ${out.stderr}`).toBe(0);
+		};
+		const unable = `[...document.querySelectorAll("[data-control-unable]")].map((p) => p.textContent).join(" | ")`;
+
+		// Someone else holds the issue's claim: a retry would be blocked at once, so it isn't offered.
+		cli(["issue", "claim", "ATL-43"]);
+		await showsLive(page, `document.querySelector('[data-control-button="retry"]') === null`);
+		expect(await js<string>(page, unable)).toBe(
+			"dana holds the issue's claim, so a retry would wait until it ends.",
+		);
+		await accessible(page, "a retry held by another claim, dark at 820 px");
+		await page.keyboard.press("Control+k");
+		await page.type("[data-palette-input]", "retry the agent");
+		await shows(page, `document.querySelector("[data-palette-item]") !== null`);
+		expect(
+			await js(page, `document.querySelector('[data-palette-item="command:issue.retry-attempt"]')`),
+		).toBeNull();
+		await page.keyboard.press("Escape");
+		await shows(page, `document.querySelector("[data-palette]") === null`);
+
+		// Released: Retry is back.
+		cli(["issue", "release", "ATL-43"]);
+		await showsLive(page, `document.querySelector('[data-control-button="retry"]')`);
+		expect(await js(page, `document.querySelector("[data-control-unable]")`)).toBeNull();
+
+		// Canceled: a retry would wait, so it isn't offered, and nothing was written.
+		cli(["issue", "move", "ATL-43", "--to", "canceled"]);
+		await showsLive(page, `document.querySelector('[data-control-button="retry"]') === null`);
+		expect(await js<string>(page, unable)).toBe(
+			"The issue is done or canceled, so a retry would wait: reopen it first.",
+		);
+		expect(await js(page, `document.querySelector("[data-control]")`)).toBeNull();
+		await accessible(page, "a retry on a canceled issue, dark at 820 px");
+	});
 });

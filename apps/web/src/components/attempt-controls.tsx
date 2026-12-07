@@ -17,11 +17,14 @@ import {
 	CONTROL_KIND_LABEL,
 	controlAuthorText,
 	controlStateText,
+	type IssueGate,
+	nextControlChange,
 	withdrawable,
 } from "../controls.ts";
 import { newKey } from "../edits.ts";
 import { fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import { beginProjectSave } from "../saves.ts";
 import { controlForm } from "../shortcuts.ts";
 import { EXECUTION_STATE_LABEL } from "./agent-parts.tsx";
 import { Button } from "./ui/button.tsx";
@@ -29,39 +32,61 @@ import { Button } from "./ui/button.tsx";
 /**
  * A person's controls of the attempt in an issue's Agent work (ADR 0030): Cancel and Retry, each asking the attempt's
  * runner with an optional reason (the service writes it as the local user, from the web); a line saying why one can't
- * be asked when the runner doesn't take it; the attempt's controls with their states, who asked and the runner's
+ * be asked when the runner doesn't take it or the issue would block a retry at once; the attempt's controls with their states, who asked and the runner's
  * acknowledgement, and Withdraw on one the runner hasn't answered; and the attempts chain once there was a retry. The
  * palette's Cancel and Retry open the same form. Live under the project's key, so an acknowledgement and its end show
- * without a reload.
+ * without a reload; a state that changes with time alone (`runner_unseen`, `stalled`) is read again when it may.
  */
 export function AttemptControls({
 	projectUid,
 	project,
 	show,
 	writable,
+	issue,
 	now,
 }: {
 	projectUid: string;
 	/** The project's ref in URLs. */
 	project: string;
 	show: ExecutionShow;
-	/** Whether the page may write controls: a project ShipFR writes, not archived. */
+	/** Whether the page may write controls (`controlsWritable`). */
 	writable: boolean;
+	/** What a retry waits on in the issue, from its read; null when not read (the record page). */
+	issue: IssueGate | null;
 	now: number;
 }): ReactElement | null {
+	const queryClient = useQueryClient();
 	const { execution, attempts } = show;
 	const controls = show.controls ?? [];
-	const abilities = attemptControls(show, writable);
+	const abilities = attemptControls(show, writable, issue);
 	const [form, setForm] = useState<ControlKind | null>(null);
 	const asked = controlForm.use();
 
-	// The palette's Cancel or Retry of this attempt opens the form here.
+	// The palette's Cancel or Retry of this attempt opens the form here; one that no longer applies says why.
 	useEffect(() => {
 		if (asked === null || asked.projectUid !== projectUid || asked.execution !== execution.id)
 			return;
 		controlForm.set(null);
-		if (abilities[asked.kind].ok) setForm(asked.kind);
+		const ability = abilities[asked.kind];
+		if (ability.ok) setForm(asked.kind);
+		else beginProjectSave().failed(`Can't ${asked.kind} ${execution.id}: ${ability.why}`);
 	}, [asked, projectUid, execution.id, abilities]);
+
+	// A pending control turns blocked, or an accepted one stalled, a lease on, with no write to say so: read it again then.
+	const changeAt = nextControlChange(show, issue?.claim ?? null, Date.now());
+	useEffect(() => {
+		if (changeAt === null) return;
+		const timer = setTimeout(
+			() => {
+				void queryClient.invalidateQueries({
+					queryKey: ["project", projectUid, "issue-execution"],
+				});
+				void queryClient.invalidateQueries({ queryKey: ["project", projectUid, "execution"] });
+			},
+			Math.max(0, changeAt - Date.now()),
+		);
+		return () => clearTimeout(timer);
+	}, [changeAt, projectUid, queryClient]);
 
 	const live = execution.state === "running" || execution.state === "waiting";
 	// Why a control can't be asked, when its runner stands in the way; a read-only page, an ended attempt's cancel and an
@@ -76,7 +101,12 @@ export function AttemptControls({
 	} else {
 		for (const kind of ["cancel", "retry"] as const) {
 			const ability = abilities[kind];
-			if (ability.ok || ability.cause !== "runner") continue;
+			// The issue's word too, once it is read: a retry it would block at once.
+			if (
+				ability.ok ||
+				(ability.cause !== "runner" && !(ability.cause === "issue" && issue !== null))
+			)
+				continue;
 			if (kind === "cancel" && !live) continue;
 			unable.push(ability.why);
 		}

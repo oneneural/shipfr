@@ -4,7 +4,10 @@ import {
 	attemptControls,
 	controlAuthorText,
 	controlStateText,
+	controlsWritable,
+	type IssueGate,
 	isOpenControl,
+	nextControlChange,
 	withdrawable,
 } from "../src/controls.ts";
 
@@ -61,6 +64,15 @@ const control = (over: Partial<ControlView> = {}): ControlView => ({
 	...over,
 });
 
+/** An issue a retry can go ahead on: started, not blocked, held by the attempt's own claim (generation 1). */
+const own = {
+	actor: "claude-1",
+	generation: 1,
+	renewed_at: "2026-12-07T10:00:00Z",
+	expires_at: "2026-12-07T10:30:00Z",
+};
+const free: IssueGate = { category: "started", blocked: false, claim: own };
+
 const show = (
 	over: Partial<ExecutionSummary> = {},
 	controls?: readonly ControlView[],
@@ -71,10 +83,14 @@ const show = (
 
 describe("a person's controls of an attempt from the web (ADR 0030)", () => {
 	it("cancels a live attempt and retries any attempt whose runner takes it", () => {
-		expect(attemptControls(show(), true)).toEqual({ cancel: { ok: true }, retry: { ok: true } });
+		expect(attemptControls(show(), true, free)).toEqual({
+			cancel: { ok: true },
+			retry: { ok: true },
+		});
 		const ended = attemptControls(
 			show({ state: "released", ended_at: "2026-12-07T11:00:00Z" }),
 			true,
+			free,
 		);
 		expect(ended.cancel).toMatchObject({ ok: false, cause: "ended" });
 		expect(ended.retry).toEqual({ ok: true });
@@ -84,6 +100,7 @@ describe("a person's controls of an attempt from the web (ADR 0030)", () => {
 		const cancelOnly = attemptControls(
 			show({ runner: { name: "herdr", instance: null, controls: ["cancel"] } }),
 			true,
+			free,
 		);
 		expect(cancelOnly.cancel).toEqual({ ok: true });
 		expect(cancelOnly.retry).toEqual({
@@ -94,25 +111,28 @@ describe("a person's controls of an attempt from the web (ADR 0030)", () => {
 		const none = attemptControls(
 			show({ runner: { name: "tmux", instance: null, controls: [] } }),
 			true,
+			free,
 		);
 		expect(none.cancel).toMatchObject({ ok: false, why: "Its runner, tmux, can't cancel." });
-		const noRunner = attemptControls(show({ runner: null }), true);
+		const noRunner = attemptControls(show({ runner: null }), true, free);
 		expect(noRunner.retry).toMatchObject({ ok: false, cause: "runner" });
 		expect(noRunner.retry.ok ? "" : noRunner.retry.why).toContain("No runner started it");
 	});
 
 	it("asks nothing while a control of the kind is open, nor on a read-only page", () => {
-		const open = attemptControls(show({}, [control({ state: "accepted" })]), true);
+		const open = attemptControls(show({}, [control({ state: "accepted" })]), true, free);
 		expect(open.cancel).toMatchObject({ ok: false, cause: "open" });
 		expect(open.cancel.ok ? "" : open.cancel.why).toBe(
 			"It already has a cancel, ATL-44-e1-c1: acknowledged.",
 		);
 		expect(open.retry).toEqual({ ok: true });
 		// A done or withdrawn one leaves room for the next.
-		expect(attemptControls(show({}, [control({ state: "withdrawn" })]), true).cancel).toEqual({
-			ok: true,
-		});
-		const readOnly = attemptControls(show(), false);
+		expect(attemptControls(show({}, [control({ state: "withdrawn" })]), true, free).cancel).toEqual(
+			{
+				ok: true,
+			},
+		);
+		const readOnly = attemptControls(show(), false, free);
 		expect(readOnly.cancel).toMatchObject({ ok: false, cause: "read_only" });
 		expect(readOnly.retry).toMatchObject({ ok: false, cause: "read_only" });
 	});
@@ -150,5 +170,76 @@ describe("a person's controls of an attempt from the web (ADR 0030)", () => {
 			diagnostics: [],
 		};
 		expect(withdrawable(control({ state: "accepted", ack }))).toBe(false);
+	});
+
+	it("offers no retry its issue would block at once: done or canceled, blocked, or held by another claim", () => {
+		const retry = (gate: IssueGate | null, over: Partial<ExecutionSummary> = {}) =>
+			attemptControls(show(over), true, gate).retry;
+		expect(retry({ ...free, category: "done" })).toEqual({
+			ok: false,
+			cause: "issue",
+			why: "The issue is done or canceled, so a retry would wait: reopen it first.",
+		});
+		expect(retry({ ...free, category: "canceled" })).toMatchObject({ ok: false, cause: "issue" });
+		expect(retry({ ...free, blocked: true })).toMatchObject({
+			ok: false,
+			why: "The issue is marked blocked, so a retry would wait until it is unblocked.",
+		});
+		// Someone else's claim, at another generation, whether or not an attempt runs under it.
+		expect(retry({ ...free, claim: { ...own, actor: "dana", generation: 2 } })).toMatchObject({
+			ok: false,
+			why: "dana holds the issue's claim, so a retry would wait until it ends.",
+		});
+		// The retried attempt's own claim doesn't stand in the way; nor does no claim, on an ended attempt.
+		expect(retry(free)).toEqual({ ok: true });
+		expect(
+			retry({ ...free, claim: null }, { state: "released", ended_at: "2026-12-07T11:00:00Z" }),
+		).toEqual({ ok: true });
+		// Without the issue's read, no retry; a cancel doesn't wait on the issue.
+		expect(retry(null)).toMatchObject({ ok: false, cause: "issue" });
+		expect(attemptControls(show(), true, { ...free, category: "done" }).cancel).toEqual({
+			ok: true,
+		});
+	});
+
+	it("writes only in a project ShipFR writes, on an issue file that reads, the same for the panel and the palette", () => {
+		const ok = { state: "ok" as const, archived_at: null };
+		expect(controlsWritable(ok, true)).toBe(true);
+		expect(controlsWritable(ok, false)).toBe(false);
+		expect(controlsWritable({ ...ok, archived_at: "2026-12-01T00:00:00Z" }, true)).toBe(false);
+		expect(controlsWritable({ ...ok, state: "read_only" as never }, true)).toBe(false);
+		expect(controlsWritable(undefined, true)).toBe(false);
+	});
+
+	it("reads again when a pending control may turn blocked or an accepted one stalled, a lease on", () => {
+		const made = Date.parse("2026-12-07T10:06:00Z");
+		// The attempt's own claim: a 30-minute lease.
+		expect(nextControlChange(show({}, [control()]), own, made)).toBe(made + 30 * 60_000 + 1_000);
+		// Without it, an hour.
+		expect(nextControlChange(show({}, [control()]), null, made)).toBe(made + 60 * 60_000 + 1_000);
+		const ack = {
+			id: "ATL-44-e1-c1-ack",
+			uid: null,
+			file: ".shipfr/controls/ATL-44-e1-c1-ack.md",
+			outcome: "accepted" as const,
+			runner: "herdr",
+			actor: "claude-1",
+			agent: null,
+			via: "mcp",
+			session: null,
+			created_at: "2026-12-07T10:10:00Z",
+			body: "",
+			counts: true,
+			revision: "a1",
+			diagnostics: [],
+		};
+		const accepted = control({ state: "accepted", ack });
+		expect(nextControlChange(show({}, [accepted]), own, made)).toBe(
+			Date.parse("2026-12-07T10:10:00Z") + 30 * 60_000 + 1_000,
+		);
+		// Past, done, or with no runner to be unseen: nothing to wait for.
+		expect(nextControlChange(show({}, [control()]), own, made + 31 * 60_000)).toBeNull();
+		expect(nextControlChange(show({}, [control({ state: "done" })]), own, made)).toBeNull();
+		expect(nextControlChange(show({}, [control({ runner: null })]), own, made)).toBeNull();
 	});
 });

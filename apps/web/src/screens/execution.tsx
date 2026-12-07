@@ -130,6 +130,7 @@ export function ExecutionPage({
 								project={projectRef(project)}
 								show={first}
 								writable={false}
+								issue={null}
 								now={now}
 							/>
 						</section>

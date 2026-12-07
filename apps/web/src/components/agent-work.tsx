@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import { issueExecutionQuery } from "../api.ts";
+import type { IssueGate } from "../controls.ts";
 import { fullTime, relativeTime } from "../issues.ts";
 import { useNow } from "../lib/hooks.ts";
 import {
@@ -25,13 +26,16 @@ export function AgentWork({
 	project,
 	issueRef,
 	writable,
+	issue,
 }: {
 	projectUid: string;
 	/** The project's ref in URLs. */
 	project: string;
 	issueRef: string;
-	/** Whether the page may cancel or retry: a project ShipFR writes, not archived. */
+	/** Whether the page may cancel or retry (`controlsWritable`). */
 	writable: boolean;
+	/** What a retry waits on in the issue (ADR 0030), from its read. */
+	issue: IssueGate | null;
 }): ReactElement | null {
 	const { data } = useQuery(issueExecutionQuery(projectUid, issueRef));
 	const now = useNow(30_000);
@@ -117,6 +121,7 @@ export function AgentWork({
 				project={project}
 				show={data}
 				writable={writable}
+				issue={issue}
 				now={now}
 			/>
 		</section>

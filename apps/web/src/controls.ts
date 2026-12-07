@@ -1,11 +1,15 @@
 import type {
+	ClaimView,
 	ControlBlockedReason,
 	ControlKind,
 	ControlState,
 	ControlView,
 	ExecutionShow,
+	ProjectSummary,
+	WorkflowCategory,
 } from "@shipfr/contracts";
 import { viaLabel } from "./inbox.ts";
+import { isArchived } from "./state.ts";
 
 /**
  * A person's controls of an agent's attempt from the web (ADR 0030): what the Agent work panel and the palette may ask
@@ -76,15 +80,36 @@ export function withdrawable(control: ControlView): boolean {
 }
 
 /**
+ * Whether the page may write an attempt's controls, the same for the Agent work panel and the palette: a project
+ * ShipFR writes (registered, readable, not archived) and an issue file that reads.
+ */
+export function controlsWritable(
+	project: Pick<ProjectSummary, "state" | "archived_at"> | undefined,
+	issueValid: boolean,
+): boolean {
+	return project !== undefined && project.state === "ok" && !isArchived(project) && issueValid;
+}
+
+/**
+ * What a retry waits on in its issue, as ADR 0030's blocked rules judge it: its status's category, whether it is
+ * marked blocked, and its live claim, which blocks a retry unless it is the retried attempt's own (its generation).
+ */
+export interface IssueGate {
+	readonly category: WorkflowCategory | null;
+	readonly blocked: boolean;
+	readonly claim: Pick<ClaimView, "actor" | "generation" | "renewed_at" | "expires_at"> | null;
+}
+
+/**
  * Whether the attempt can take a control of a kind from here, and if not, why, in words, and what stands in the way:
- * its runner (none, or one that doesn't list the kind), its end (a cancel of an ended attempt), an open control of the
- * kind, or a project the page doesn't write.
+ * its runner (none, or one that doesn't list the kind), its end (a cancel of an ended attempt), its issue (a retry
+ * that would be blocked at once), an open control of the kind, or a project the page doesn't write.
  */
 type ControlAbility =
 	| { readonly ok: true }
 	| {
 			readonly ok: false;
-			readonly cause: "runner" | "ended" | "open" | "read_only";
+			readonly cause: "runner" | "ended" | "issue" | "open" | "read_only";
 			readonly why: string;
 	  };
 
@@ -96,11 +121,13 @@ export interface AttemptControls {
 /**
  * What the attempt in view can be asked from the web (ADR 0030): a cancel needs a live attempt and a retry any
  * attempt; each needs a runner that lists its kind (without one, nothing would act on it), no open control of its kind,
- * and a project ShipFR writes.
+ * and a project ShipFR writes. A retry also needs an issue it wouldn't be blocked on at once: not done or canceled, not
+ * marked blocked, and held by no claim but the retried attempt's own. Without the issue's read (`issue` null), no retry.
  */
 export function attemptControls(
 	show: Pick<ExecutionShow, "execution" | "controls">,
 	writable: boolean,
+	issue: IssueGate | null,
 ): AttemptControls {
 	const ability = (kind: ControlKind): ControlAbility => {
 		if (!writable) return { ok: false, cause: "read_only", why: "The project is read only here." };
@@ -123,6 +150,10 @@ export function attemptControls(
 				why: `Its runner, ${runner.name}, can't ${kind}${runner.controls.length === 0 ? "" : `: it acts on ${runner.controls.join(" and ")} only`}.`,
 			};
 		}
+		if (kind === "retry") {
+			const waits = retryWaits(issue, execution.generation);
+			if (waits !== null) return { ok: false, cause: "issue", why: waits };
+		}
 		const open = (show.controls ?? []).find(
 			(control) => control.kind === kind && isOpenControl(control.state),
 		);
@@ -136,4 +167,50 @@ export function attemptControls(
 		return { ok: true };
 	};
 	return { cancel: ability("cancel"), retry: ability("retry") };
+}
+
+/** Why a retry would be blocked at once by its issue (ADR 0030's order), in words; null when nothing stands in the way. */
+function retryWaits(issue: IssueGate | null, generation: number | null): string | null {
+	if (issue === null) return "The issue isn't read yet.";
+	if (issue.category === "done" || issue.category === "canceled") {
+		return "The issue is done or canceled, so a retry would wait: reopen it first.";
+	}
+	if (issue.blocked)
+		return "The issue is marked blocked, so a retry would wait until it is unblocked.";
+	if (issue.claim !== null && issue.claim.generation !== generation) {
+		return `${issue.claim.actor} holds the issue's claim, so a retry would wait until it ends.`;
+	}
+	return null;
+}
+
+/** The lease a control is judged by when its attempt's claim doesn't say (ADR 0030): an hour. */
+const DEFAULT_LEASE_MS = 60 * 60_000;
+
+/**
+ * When a control of the attempt may next change state with no write and so no event (ADR 0030): a pending one turns
+ * `blocked` (`runner_unseen`) a lease after it was made, an accepted one (`stalled`) a lease after its acceptance. The
+ * lease is the attempt's own claim's while it holds one, else an hour. A second after the soonest such time still to
+ * come, as epoch milliseconds; null when none.
+ */
+export function nextControlChange(
+	show: Pick<ExecutionShow, "execution" | "controls">,
+	claim: Pick<ClaimView, "generation" | "renewed_at" | "expires_at"> | null,
+	now: number,
+): number | null {
+	const own = claim !== null && claim.generation === show.execution.generation;
+	const length = own ? Date.parse(claim.expires_at) - Date.parse(claim.renewed_at) : Number.NaN;
+	const leaseMs = Number.isFinite(length) && length > 0 ? length : DEFAULT_LEASE_MS;
+	let soonest: number | null = null;
+	for (const control of show.controls ?? []) {
+		const from =
+			control.state === "pending" && control.runner !== null
+				? control.created_at
+				: control.state === "accepted"
+					? (control.ack?.created_at ?? null)
+					: null;
+		const at = from === null ? Number.NaN : Date.parse(from) + leaseMs + 1_000;
+		if (Number.isNaN(at) || at <= now) continue;
+		if (soonest === null || at < soonest) soonest = at;
+	}
+	return soonest;
 }
