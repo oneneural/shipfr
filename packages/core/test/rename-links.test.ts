@@ -164,6 +164,16 @@ describe("rewriteLinks", () => {
 		});
 		expect(same.unwritable).toStrictEqual([]);
 		expect(spliced(level, same.splices)).toBe(level);
+		// Percent-encoded dots climb as `..` does, and a query or fragment is no segment (SHIP-339).
+		const encoded = "[up](%2E%2E/%2e%2e/%2E%2E/x.md#top) [q](../../../x.md?raw)\n";
+		expect(
+			rewriteLinks(encoded, { base: "docs/guide", newBase: "notes/other", moved, before, after })
+				.unwritable,
+		).toStrictEqual([]);
+		expect(
+			rewriteLinks(encoded, { base: "docs/guide", newBase: "notes", moved, before, after })
+				.unwritable,
+		).toHaveLength(2);
 		// One above the root names another file above it from a folder at another depth (SHIP-336).
 		for (const [climb, newBase] of [
 			["[up](../../../x.md)\n", "notes"],

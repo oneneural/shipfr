@@ -273,6 +273,16 @@ describe("renameDoc", () => {
 		expect(text(to)).toBe(own);
 	});
 
+	it("doesn't list a percent-encoded link above the root at the same depth (SHIP-339)", async () => {
+		const from = "docs/a/x.md";
+		const own = "# X\n\n[up](%2E%2E/%2E%2E/%2E%2E/y.md)\n";
+		const { api } = atlas({ [from]: own });
+		const same = value(await api.renameDoc({ scope, from, to: "docs/b/x.md", dry_run: true }));
+		expect(same.plan.will_break).toStrictEqual([]);
+		const shallower = value(await api.renameDoc({ scope, from, to: "docs/x.md", dry_run: true }));
+		expect(shallower.plan.will_break.map((link) => link.line)).toStrictEqual([3]);
+	});
+
 	it("lists a link above the root in will_break when a move to a shallower or deeper folder changes where it leads (SHIP-336)", async () => {
 		const own = "# X\n\n[up](../../../y.md)\n";
 		const above = {
@@ -673,6 +683,119 @@ describe("renameDoc", () => {
 				],
 			},
 		]);
+	});
+
+	describe("a settle that finds the old path gone (SHIP-339)", () => {
+		/** A rename that finished, then an entry left open as if the process died before ending it. */
+		async function finishedButOpen() {
+			const atlasOf = atlas();
+			const { api, content, ports } = atlasOf;
+			value(await api.renameDoc({ scope, from: FROM, to: TO }));
+			const bytes = content.documents.get(`${ROOT}/${TO}`);
+			if (bytes === undefined) throw new Error("no new file");
+			ports.runtime.interrupted({
+				projectUid: ATLAS_UID,
+				operation: "doc.rename",
+				key: null,
+				issueUid: null,
+				issueId: null,
+				file: FROM,
+				expectedRevision: revisionOf(encoder.encode(SETUP)),
+				newRevision: revisionOf(bytes),
+				temps: [],
+				planned: { to: TO },
+				startedAt: "2026-12-07T10:00:00.000Z",
+			});
+			return atlasOf;
+		}
+
+		const renamesOf = (ports: ReturnType<typeof atlas>["ports"], seen: number) =>
+			ports.events.changes
+				.slice(seen)
+				.flatMap((change) =>
+					change.kind === "document.changed" && change.document.path === TO
+						? [change.document]
+						: [],
+				);
+
+		it("tells the move when every link already leads to the new path: killed after its last step", async () => {
+			const { api, ports } = await finishedButOpen();
+			const seen = ports.events.changes.length;
+			value(await api.createDoc({ scope, path: "docs/new.md", body: "# New\n" }));
+			expect(renamesOf(ports, seen)).toStrictEqual([
+				{ path: TO, mount: "docs", previous_path: FROM },
+			]);
+			expect(ports.runtime.writes.size).toBe(0);
+		});
+
+		it("tells a deletion someone made before the rename reached its referrers as no rename", async () => {
+			const { api, plan, content, text, ports } = atlas();
+			const planned = await plan();
+			let writes = 0;
+			content.beforeDocumentWrite = () => {
+				writes += 1;
+				if (writes === 1) throw new Error("killed");
+			};
+			expect(
+				(await api.renameDoc({ scope, from: FROM, to: TO, plan: planned.plan.digest })).ok,
+			).toBe(false);
+			content.beforeDocumentWrite = undefined;
+			// A person deletes the old file before the next write; docs/spec.md still links it.
+			content.documents.delete(`${ROOT}/${FROM}`);
+			const seen = ports.events.changes.length;
+			value(await api.createDoc({ scope, path: "docs/new.md", body: "# New\n" }));
+			expect(renamesOf(ports, seen)).toStrictEqual([
+				{ path: TO, mount: "docs", previous_path: null },
+			]);
+			expect(text("docs/spec.md")).toBe(SPEC);
+			expect(ports.runtime.writes.size).toBe(0);
+		});
+
+		it("counts a referrer that names the deleted file only by a wiki link", async () => {
+			const from = "docs/old/solo.md";
+			const to = "docs/new/solo.md";
+			const { api, content, text, ports } = atlas({
+				[from]: "# Solo\n",
+				"docs/wiki.md": "See [[solo]] and [[docs/old/solo.md|it]].\n",
+			});
+			let writes = 0;
+			content.beforeDocumentWrite = () => {
+				writes += 1;
+				// The first document write after the new file is docs/wiki.md: the process dies before it.
+				if (writes === 1) throw new Error("killed");
+			};
+			expect((await api.renameDoc({ scope, from, to })).ok).toBe(false);
+			content.beforeDocumentWrite = undefined;
+			content.documents.delete(`${ROOT}/${from}`);
+			const seen = ports.events.changes.length;
+			value(await api.createDoc({ scope, path: "docs/new.md", body: "# New\n" }));
+			const told = ports.events.changes
+				.slice(seen)
+				.flatMap((change) =>
+					change.kind === "document.changed" && change.document.path === to
+						? [change.document]
+						: [],
+				);
+			expect(told).toStrictEqual([{ path: to, mount: "docs", previous_path: null }]);
+			expect(text("docs/wiki.md")).toBe("See [[solo]] and [[docs/old/solo.md|it]].\n");
+		});
+
+		it("never guesses the new path's mount: one no mount shows as a document is told by no event", async () => {
+			const { api, content, ports } = await finishedButOpen();
+			content.descriptor(
+				ROOT,
+				descriptorText(ATLAS_UID, "ATL", "Atlas", [
+					...MOUNTS.slice(0, 3),
+					"    exclude:",
+					"      - install.md",
+					...MOUNTS.slice(3),
+				]),
+			);
+			const seen = ports.events.changes.length;
+			value(await api.createDoc({ scope, path: "docs/new.md", body: "# New\n" }));
+			expect(renamesOf(ports, seen)).toStrictEqual([]);
+			expect(ports.runtime.writes.size).toBe(0);
+		});
 	});
 
 	it("settles back a rename killed before the new file was made, and blocks one whose new file someone else made", async () => {
