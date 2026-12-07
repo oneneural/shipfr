@@ -87,7 +87,10 @@ export function registerRelease(cli: Runner, program: Command): void {
 		.description(
 			"change a release's version, title, due date, tag, URL or notes in one write; ship and rollback move its status",
 		)
-		.option("--new-version <version>", "the new version, which no other release may have")
+		.option(
+			"--new-version <version>",
+			"the new version, while it is planned, which no other release may have",
+		)
 		.option("--title <title>", "the new title")
 		.option("--no-title", "clear the title")
 		.option("--due <date>", "the due date, YYYY-MM-DD")

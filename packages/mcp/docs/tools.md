@@ -229,7 +229,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: `version`, `title?`, `due?`, `tag?`, `url?`, `body?`, `idempotency_key?`
   - `data`: `ReleaseCreate`: the new planned release, `release-<n+1>`, with its `revision`. A version another release has is `release.version_taken`
 - `release_edit`, as `shipfr release edit`, `ship` and `rollback`
-  - Arguments: `ref`, `expected_revision`, then any of `version`, `title`, `due`, `tag`, `url` (each but `version` null clears it), `body`; or `status`:
+  - Arguments: `ref`, `expected_revision`, then any of `version` (only while planned), `title`, `due`, `tag`, `url` (each but `version` null clears it), `body`; or `status`:
     `released` ships a planned release (with `commit?`, `repository?`, and `leave_out?` or `move_open_to?`), `rolled_back` rolls back a released one (with `reason`); `idempotency_key?`
   - `data`: `ReleaseEdit`: `changes`, `previous_revision`, the new `revision` and, for a ship, `ship` (`shipped`, `canceled`, each open issue's edit in `open`, and `source_from`).
     Open issues refuse a ship with `release.open_issues` (`details.issues`); another status move is `release.wrong_status`. Ship and roll back are a person's decision

@@ -1707,7 +1707,11 @@ export const releaseEditSchema = exact<ReleaseEditArgs>()(
 		expected_revision: text.describe(
 			"The revision you read (from release_show or release_list). The edit applies only if the file still has it.",
 		),
-		version: version.exactOptional(),
+		version: version
+			.describe(
+				"The new version, only while the release is planned (frozen once it ships: release.wrong_status), unique in the project.",
+			)
+			.exactOptional(),
 		title: title.nullable().exactOptional(),
 		due: due.nullable().exactOptional(),
 		tag: tag.nullable().exactOptional(),

@@ -36,6 +36,7 @@ A release with an error is listed with its diagnostics and never written until f
 - **IDs and names:** `release create <version>` gives `release-<n+1>` and names the file from the ID and the version's slug (`0.12.0` becomes `release-1-0-12-0.md`). The name never changes, even when the version does.
 - **Refs:** commands take the ID in any case, the UID, or the version as written. A version two releases share names neither (`identity.ambiguous_id`): use the ID. A version that reads as an ID or a UID is refused on create and edit.
 - **Versions are unique:** a create or edit with another release's version is `release.version_taken`, and nothing is written.
+- **A shipped version is frozen:** the version changes only while the release is planned; on a released or rolled-back one it is `release.wrong_status` (`details.field: "version"`), so a changelog heading never drifts. Its title, due date, tag, URL and notes stay editable.
 - **No folder** until the first release.
 - **Progress is derived** as an epic's, over the issues whose `release_uid` names it.
 - **Planning an issue:** `issue edit --release <ref>` (or `issue create --release`) resolves the release under the project lock and writes its UID in `release_uid`; only a `planned` release takes issues (`release.wrong_status`, with `details.status`). `--no-release` writes `null`. A child never copies its parent's release.
@@ -49,6 +50,7 @@ A release with an error is listed with its diagnostics and never written until f
 - `status: released` and `released_at` now.
 - `source` from `commit` (and `repository` when the project has several bound), else from the bound checkout's HEAD, read through the Git reader. A project with no repository binding ships without `source`, and refuses a commit given. A checkout whose HEAD can't be read refuses the ship (`io.failure`, hinting at `--commit`).
 - `shipped`: the UIDs of the issues planned for it in a `done`-category state, in readable-number order. With none, no `shipped` key is written.
+- A `shipped` list or `source` written by hand on the planned release is replaced, or set to `null` when this ship has none, so the file says what this ship froze.
 - Written one entry per line (block style), as the ADR shows them.
 
 No issue file is written by the ship. An issue planned for it in neither a `done` nor a `canceled` state refuses it (`release.open_issues`, `details.issues`), unless:
@@ -56,7 +58,7 @@ No issue file is written by the ship. An issue planned for it in neither a `done
 - `leave_out` first clears each open issue's `release_uid`, or
 - `move_open_to` first files each into another planned release (not the one shipping).
 
-Each is its own issue edit, before the ship takes the lock, keyed `<key>:<issue UID>` so a retry with the same key repeats none; each is reported in `data.ship.open`. One that fails refuses the ship, with every result. Canceled issues are left out of `shipped` and named in `data.ship.canceled`.
+Each is its own issue edit, before the ship takes the lock, keyed `<key>:<issue UID>` so a retry with the same key repeats none. They run only after every other check of the ship has passed, by the same code the locked ship runs (the project, the file's state, an interrupted write, the revision, the status and the source), so a ship refused for any of those changes no issue. Each is reported in `data.ship.open`, with those a first attempt under the same key already edited (read back from their keys). One that fails refuses the ship, with every result; a ship that fails after its issue edits landed lists them in `details.open`. Canceled issues are left out of `shipped` and named in `data.ship.canceled`.
 
 A release that isn't planned is `release.wrong_status`. A release is never moved back to planned.
 
