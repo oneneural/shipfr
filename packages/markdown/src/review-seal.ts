@@ -34,7 +34,7 @@ export function reviewSealMessage(data: Readonly<Record<string, unknown>>, body:
 }
 
 /** JSON with every mapping's keys sorted and no spaces; undefined is `null`. */
-function canonicalJson(value: unknown): string {
+export function canonicalJson(value: unknown): string {
 	if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
 	if (value instanceof Date) return JSON.stringify(value.toISOString());
 	if (value !== null && typeof value === "object") {

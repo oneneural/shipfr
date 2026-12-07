@@ -419,6 +419,11 @@ There is no function to change or remove a review. Core decides every value and 
 `listEvidenceFiles`, `readEvidenceFile`, `stampEvidenceFiles`, `createEvidenceFile` and `settleEvidenceWrite` do for `.shipfr/evidence/<issue ID>-ev<n>.md` what the comment functions do for `.shipfr/comments/` ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#evidence)).
 There is no function to change or remove a record, and no key: evidence isn't sealed. Core decides every value, its provenance and whether it is stale ([evidence](../../core/docs/evidence.md)).
 
+## Request files
+
+`listRequestFiles`, `readRequestFile`, `createRequestFile` and `settleRequestWrite` do for `.shipfr/requests/` what the comment functions do for `.shipfr/comments/` ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md)): a request is `<issue ID>-q<n>.md`, and its resolution `<request ID>-resolution.md`, created by the same hard link under that fixed name, so of two answers at once only the first is made and the second is `exists`.
+There is no function to change or remove either. A resolution is sealed with `review.key`, as a review is; core decides every value, the seal and whether a resolution counts ([requests](../../core/docs/requests.md)).
+
 ## The Backlog.md import's writes
 
 For [the import](../../core/docs/import.md#the-import), core plans every byte and the store writes them, under the project lock, each write journaled.

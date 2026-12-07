@@ -418,6 +418,24 @@ A record is its own file, `.shipfr/evidence/<issue ID>-ev<n>.md`, written once; 
 - **`issue show`** carries `evidence` (`criteria` and `records`): the text adds an `Evidence  <n>` part with one line per criterion when there are records.
   An evidence folder that can't be listed gives none and the warning `evidence.unreadable`.
 
+### Requests
+
+`issue ask <ref> <title>` asks a person through ShipFR instead of a terminal prompt, and `request show`, `request list`, `request answer` and `request withdraw` read and resolve requests ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md), [the rules](../../core/docs/requests.md)).
+A request is its own file, `.shipfr/requests/<issue ID>-q<n>.md`, and its answer or withdrawal one more beside it, `<request ID>-resolution.md`, sealed with the key in ShipFR's data folder; the issue file never changes.
+
+- **Asking.** With `--option key=label` (two or more, keys lowercase letters, digits and `-`) the request is a `decision`, otherwise a `question`; `--describe key=text` adds an option's description, `--body-file` the context, `--answer-by anyone` lets any actor answer (a person must, by default), and `--to` names who should. `--idempotency-key` makes a repeat return the first request. The asker's live execution on the issue is recorded when the asker holds its claim.
+- **Answering.** `request answer <id>` takes `--option <key>` for a decision, and `--text` or `--body-file` for a question's answer or a decision's note. In a terminal (standard input and output, without `--json`) it shows the request and asks `Answer ATL-44-q1 as shown above? Type yes to confirm:`; the answer is then a person's (`via: terminal`). Anything but `yes` or `y` is `invalid_input` (exit 2, `details.field: "confirmation"`). Anywhere else it is sent as `via: cli`, which only an `anyone` request accepts: a person's request is `request.person_required` (exit 5).
+  The answer names the request's revision it was shown: a request changed since is `conflict.stale_revision` (exit 4). The asker can't answer its own (`request.own_request`, exit 5). The first answer wins: any later one is `request.resolved` (exit 4), naming who answered.
+- **Withdrawing.** `request withdraw <id> [--reason <text>]` is for the asker, from anywhere, or for a person in a terminal, who dismisses it; anyone else is `request.person_required`.
+- **`issue ask`** (`issue.ask`, `RequestAsk`): `project` and `request` (`RequestView`). Text: `Asked on ATL-44  ATL-44-q1`, then the title, kind, options, who answers, `to`, the execution, the state, the file with its revision, the project, and how to read the answer.
+- **`request show`** (`request.show`, `RequestShow`): the request with its options (the chosen one starred), its context, then its answer (`Answered: a (4660)`, who, when, the file and the note) or that it waits. An unknown request is `not_found.request` (exit 3).
+- **`request list`** (`request.list`, `RequestList`): one line a request, newest first: `ID  STATE  KIND  ASKED BY  ASKED AT  TITLE`. `--state` is `pending` (the default), `answered`, `withdrawn` or `all`; `--issue` keeps one issue's.
+- **`request answer`, `request withdraw`** (`request.answer`, `request.withdraw`, `RequestResolve`): the request as it stands after, with its resolution.
+- **`RequestView`:** `id`, `uid`, `file`, `issue` (`id`, `uid`), `kind`, `title`, `body`, `options` (each `key`, `label`, `description`), `answer_by`, `to`, `execution`, `actor`, `agent`, `via`, `session`, `created_at`, `state` (`pending`, `answered` or `withdrawn`), `resolution`, `valid`, `revision` and `diagnostics`.
+  `resolution` (`ResolutionView`, or null) has `id`, `uid`, `file`, `outcome` (`answered` or `withdrawn`), `option`, `option_label`, `request_revision`, `request_changed`, `actor`, `agent`, `via`, `session`, `created_at`, `body`, `counts`, `fault`, `revision` and `diagnostics`.
+  A request edited after its resolution keeps it, with `request_changed: true`, `option_label` null (the `option` key stays) and the warning `request.changed_since_answer`, which `request show` prints under the answer.
+  A resolution that doesn't count (`fault` `invalid`, `no_seal`, `bad_seal`, `no_key`, `own_request`, `not_a_person` or `bad_answer`) leaves the request `pending`, with the note `request.resolution_ignored`; ShipFR never removes it, so a later answer is `request.resolved` until a person removes the file by hand.
+
 ## Milestones
 
 Milestones group a project's issues (ADR 0017): files in `.shipfr/milestones/`, which an issue names with `milestone_uid` ([rules](../../core/docs/milestones.md)).
@@ -1242,6 +1260,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   `details.reason` is `path_form` (empty, absolute, a drive letter, a backslash, `%`, a control character, an empty, `.` or `..` segment), `excluded`, `not_markdown`, `outside_mount`, `outside_root`, `missing` or `too_large` (over 1 MiB),
   or for a record ID `no_record` (no document has it) or `duplicate` (`details.paths` names every document that has it); `details.listed_path` names the listed spelling of a path that differs only in case.
   The file was not read.
+- `not_found.request` (`not_found`): `request show`, `answer` or `withdraw` found no request with that ID or UID; nothing was written ([requests](#requests)).
 - `not_found.criterion` (`not_found`): `issue ac` or `issue dod` named an item it can't change: `details.reason` is `missing` (no item has the ID), `removed` (struck through) or `duplicate` (two items share it); nothing was written.
 - `not_found.execution` (`not_found`): `execution show`, `progress`, `handoff` or `resume` found no execution with that ID or UID (`details.reason` `missing`), the issue has none (`none`), or two files share the ID (`duplicate`, with `details.candidates`);
   `execution resume` of one this machine's `runtime.sqlite` has no record of (`orphaned`).
@@ -1296,6 +1315,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   `details.project` names the holder.
   Nothing was written.
 - `conflict.issue_exists` (`conflict`): `issue create`: a file kept appearing with the chosen name while ShipFR numbered it (3 tries); nothing was written.
+- `conflict.request_exists` (`conflict`): `issue ask`: a request file kept appearing with the chosen name while ShipFR numbered it (3 tries); `details.file`; nothing was written.
   Retry once the other program has finished.
 - `conflict.document_exists` (`conflict`): `doc create`: a file or link already has the path (`details.path`).
   Nothing was written.
@@ -1310,6 +1330,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   Nothing was written.
 - `export.exists` (`conflict`): `export archive`: a file is at the target (`details.path`); it is never replaced, and nothing was written.
 - `export.changed` (`conflict`): `export archive`: a file changed, appeared or went while exporting (`details.paths`); no archive was written. Retryable once nothing writes to the project.
+- `request.resolved` (`conflict`): `request answer` or `request withdraw` of a request already answered or withdrawn, or one with a resolution file that doesn't count; `details` has `id`, `state` and the `resolution`. The first answer wins, and nothing was written ([requests](#requests)).
 - `conflict.stale_revision` (`conflict`): `issue edit`, `doc update` or `doc append`: the file no longer has the expected revision, or changed while ShipFR was writing; nothing was written.
   `details.current_revision` is the revision now.
   `mcp setup --write`: the client's file changed while ShipFR wrote it (`details.path`).
@@ -1335,6 +1356,8 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   Nothing was written.
 - `review.person_required` (`validation_failed`): `issue approve` or `issue request-changes` without a terminal on standard input and output, or with `--json` (`details.reason`); through the service, a token call without the CLI's terminal mark. Nothing was written ([plan reviews](#plan-reviews)).
   Also an `--override` whose refusal includes `plan_approval`, made without a terminal or with `--json` (`details.reason: "plan_approval"`, `details.reasons`) ([moving](#moving-an-issue)).
+- `request.person_required` (`validation_failed`): `request answer` of a request a person must answer, without a terminal or with `--json`; or `request withdraw` by someone other than the asker, likewise. Nothing was written ([requests](#requests)).
+- `request.own_request` (`validation_failed`): `request answer` by the request's own asker (the same actor or agent profile). Nothing was written.
 - `workflow.invalid` (`validation_failed`): `workflow validate` of an invalid workflow, `workflow use` of one, or any issue write while the project's workflow is invalid; `details` has `workflow`, `file` and `diagnostics`.
   Nothing was written.
   Fix the file or `shipfr workflow use simple`.
@@ -1384,6 +1407,8 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB.
 
 ## Changes by version
+
+**New after v0.11.0-pre.8, requests to people:** `issue ask`, `request show`, `request list`, `request answer` and `request withdraw` ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md), [above](#requests)), with the commands `issue.ask`, `request.show`, `request.list`, `request.answer` and `request.withdraw`; `AskRequestInput`, `ShowRequestInput`, `ListRequestsInput`, `AnswerRequestInput`, `WithdrawRequestInput`, `RequestAsk`, `RequestShow`, `RequestList`, `RequestResolve`, `RequestView`, `ResolutionView` and their constants; the error codes `not_found.request`, `request.resolved`, `request.person_required`, `request.own_request` and `conflict.request_exists`; `request_changed` on `ResolutionView`; and the diagnostics `request.resolution_ignored` and `request.changed_since_answer`. Checks that branch on the command or error code need these.
 
 **New after v0.11.0-pre.8, completion gates:** a workflow state's `requires` takes `plan_approval`, `evidence` and `observed_evidence` ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-06-gates-as-built-ship-3294)): `WORKFLOW_GATES`, the `MoveReason` codes of the same names (`PlanApprovalProblem`, `EvidenceGateProblem`), and `done` on the context pack's completion section with its `Done:` line. v0.11.0-pre.8 refuses a workflow that names them (`validation.bad_value`), and every issue write in a project that uses one (`workflow.invalid`).
 

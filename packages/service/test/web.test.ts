@@ -376,6 +376,12 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 				"postProgress",
 				"postHandoff",
 				"submitIssue",
+				// Requests reach the page with the inbox (ADR 0029); until then only a token call asks or answers.
+				"askRequest",
+				"showRequest",
+				"listRequests",
+				"answerRequest",
+				"withdrawRequest",
 			]),
 		);
 		for (const method of others) {

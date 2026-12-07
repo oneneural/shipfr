@@ -1,6 +1,6 @@
 # ADR 0014: Agent profiles, executions, handoffs and reconnects
 
-- **Status:** Proposed, 2026-12-03 (it follows answers 6-A and 7-A, decision-35)
+- **Status:** Proposed, 2026-12-03 (it follows answers 6-A and 7-A, decision-35). Amended 2026-12-07 by [ADR 0029](0029-requests-to-people-and-the-agent-delegate.md) ([a pending request makes an execution `waiting`](#2026-12-07-a-pending-request-makes-an-execution-waiting-adr-0029))
 - **Date:** 2026-12-03
 - **Task:** SHIP-277.1, in the Record the work slice (SHIP-277); the format and rules for SHIP-89 to SHIP-93, SHIP-101, SHIP-113 and the CLI and MCP part of SHIP-110
 - **Deciders:** the maintainers
@@ -605,3 +605,7 @@ Left for later milestones:
 | Authenticated, scoped agent identities in place of labels (SHIP-216) | M6 |
 
 Limits accepted for M2: a profile is a label anyone on the machine can use; an execution whose issue is never touched again keeps a file without an end; two machines starting the same execution number conflict in Git; `Checks run` is self-reported.
+
+## 2026-12-07: a pending request makes an execution `waiting` (ADR 0029)
+
+An execution is also `waiting` while its issue has a pending request to a person that names it, as [ADR 0029](0029-requests-to-people-and-the-agent-delegate.md#amendment-to-adr-0014-a-pending-request-makes-an-execution-waiting) records. This amends [States and liveness](#states-and-liveness) above. The state is still derived, never written.

@@ -168,6 +168,12 @@ export type DiagnosticCode =
 	 * it. The review's `unverified` says which: `no_seal`, `bad_seal` or `no_key`. It never counts.
 	 */
 	| "review.unverified"
+	/**
+	 * A request's resolution file doesn't resolve it (ADR 0029): it isn't sealed here, or breaks the rule for its outcome.
+	 * The resolution's `fault` says which. The request stays pending.
+	 */
+	| "request.resolution_ignored"
+	| "request.changed_since_answer"
 	/** A checkout capture's work tree has uncommitted changes, which are not among its paths (ADR 0028). */
 	| "git_link.dirty"
 	/** A checkout capture found no base to compare with, so it records no changed paths (ADR 0028). */
