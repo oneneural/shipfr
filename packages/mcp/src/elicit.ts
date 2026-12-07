@@ -9,6 +9,8 @@ import {
 	inputResponse,
 	type McpServer,
 	type RequestStateCodec,
+	SdkError,
+	SdkErrorCode,
 	type ServerContext,
 } from "@modelcontextprotocol/server";
 import type {
@@ -30,6 +32,8 @@ import { type ToolResult, toolResult } from "./envelope.ts";
 
 /** What a 2026-07-28 form's `requestState` carries back on the client's retry: which request, at which revision. */
 export interface AskState {
+	/** The tool that showed the form: a state is good only for the same tool's retry. */
+	readonly tool: string;
 	/** The project's UID. */
 	readonly project: string;
 	/** The request's UID. */
@@ -57,15 +61,26 @@ const MESSAGE_BODY_MAX = 2000;
 const STATE_KEY = randomBytes(32);
 
 /**
- * The codec that seals and checks a form's `requestState` (HMAC-SHA256), bound to the method and the MCP session: a
- * state minted for one session's `issue_ask` is refused anywhere else.
+ * The codec that seals and checks a form's `requestState` (HMAC-SHA256), bound to the method and the MCP session. The
+ * SDK checks it before the tool runs, without the tool's name, so the state seals the name of the tool that minted it
+ * and a tool refuses a state another tool minted (`stateFor`, `invalid_input`): it is good only for the same tool.
  */
 export function askStateCodec(session: string | undefined): RequestStateCodec<AskState> {
 	return createRequestStateCodec<AskState>({
 		key: STATE_KEY,
 		ttlSeconds: STATE_TTL_SECONDS,
-		bind: (ctx) => `${ctx.mcpReq.method}\0issue_ask\0${session ?? ""}`,
+		bind: (ctx) => `${ctx.mcpReq.method}\0${session ?? ""}`,
 	});
+}
+
+/**
+ * The round's verified state: undefined on a first call, "foreign" when another tool minted it. The SDK checks the
+ * MAC, session and age before the tool runs, but can't see the tool, so the tool checks its own name here.
+ */
+function stateFor(ctx: ServerContext, tool: string): AskState | "foreign" | undefined {
+	const state = ctx.mcpReq.requestState<AskState>();
+	if (state === undefined || typeof state !== "object") return undefined;
+	return state.tool === tool ? state : "foreign";
 }
 
 /** How this connection can show a form: by `inputRequired` (2026-07-28), by `elicitation/create` (2025), or not at all. */
@@ -149,6 +164,8 @@ export interface AskContext {
 	readonly api: ShipfrApi;
 	readonly server: McpServer;
 	readonly ctx: ServerContext;
+	/** The tool called (`issue_ask`): its name is sealed in the form's state. */
+	readonly tool: string;
 	readonly codec: RequestStateCodec<AskState>;
 	/** The scope of a call that names no project. */
 	readonly cwd: string;
@@ -172,8 +189,23 @@ export async function askWithElicitation(
 	context: AskContext,
 ): Promise<ToolResult | InputRequiredResult> {
 	const { ctx, api, author } = context;
-	const state = ctx.mcpReq.requestState<AskState>();
-	if (state !== undefined && typeof state === "object") {
+	const state = stateFor(ctx, context.tool);
+	if (state === "foreign") {
+		return toolResult(
+			"issue.ask",
+			{
+				ok: false,
+				error: {
+					code: "invalid_input",
+					message: `This form's requestState was made by another tool, not ${context.tool}. Nothing was asked or answered.`,
+					hint: `Call ${context.tool} again without requestState: it shows a new form.`,
+					details: { field: "requestState" },
+				},
+			},
+			author,
+		);
+	}
+	if (state !== undefined) {
 		// The client's retry with the form's answer: the request was written on the first round, so it isn't asked again.
 		const shown = await api.showRequest({
 			scope: { cwd: context.cwd, project: state.project },
@@ -188,11 +220,13 @@ export async function askWithElicitation(
 		return settle(context, asked, state.revision, inputResponse(ctx.mcpReq.inputResponses, ANSWER));
 	}
 
-	const asked = await context.ask();
+	const first = await context.ask();
 	const era = elicitationOf(context.server, ctx);
-	if (!asked.ok || era === null || asked.value.request.state !== "pending") {
-		return toolResult("issue.ask", asked, author);
-	}
+	if (!first.ok || era === null) return toolResult("issue.ask", first, author);
+	// A call sent again with its idempotency key gets the first call's answer, `pending` then, even when a person has
+	// answered since (in an earlier form, the web or a terminal): the form shows only a request that is pending now.
+	const asked = await asItIsNow(context, first.value, first.warnings);
+	if (asked.value.request.state !== "pending") return toolResult("issue.ask", asked, author);
 	const { request, project } = asked.value;
 	const revision = request.revision;
 	if (revision === null || request.uid === null || !request.valid) {
@@ -201,7 +235,7 @@ export async function askWithElicitation(
 	const form = requestForm(request);
 	if (era === "modern") {
 		const requestState = await context.codec.mint(
-			{ project: project.uid, request: request.uid, revision },
+			{ tool: context.tool, project: project.uid, request: request.uid, revision },
 			ctx,
 		);
 		return inputRequired({
@@ -228,6 +262,25 @@ export async function askWithElicitation(
 		return pending(context, asked.value, waits(request, notAnsweredReason(error)));
 	}
 	return settle(context, asked.value, revision, view);
+}
+
+/** The asked request as it is now; as it was asked when it can't be read again. */
+async function asItIsNow(
+	context: AskContext,
+	asked: RequestAsk,
+	warnings: readonly Diagnostic[],
+): Promise<{
+	readonly ok: true;
+	readonly value: RequestAsk;
+	readonly warnings: readonly Diagnostic[];
+}> {
+	const id = asked.request.uid ?? asked.request.id;
+	const now = await context.api.showRequest({
+		scope: { cwd: context.cwd, project: asked.project.uid },
+		id,
+	});
+	const request = now.ok ? now.value.request : asked.request;
+	return { ok: true, value: { ...asked, request }, warnings };
 }
 
 /** Records an accepted form as the person's answer, or returns the request still pending with why. */
@@ -327,8 +380,9 @@ function resolvedBy(request: RequestView): string {
 }
 
 function notAnsweredReason(error: unknown): string {
-	const text = error instanceof Error ? error.message : String(error);
-	return /time/i.test(text) ? "the form timed out" : `the form got no answer: ${text}`;
+	if (error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout)
+		return "the form timed out";
+	return `the form got no answer: ${error instanceof Error ? error.message : String(error)}`;
 }
 
 function warning(code: Diagnostic["code"], message: string): Diagnostic {

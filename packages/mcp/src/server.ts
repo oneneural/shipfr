@@ -262,6 +262,7 @@ async function runAsk(
 			api: options.api,
 			server,
 			ctx,
+			tool: tool.name,
 			codec,
 			cwd: options.cwd,
 			author: attributionOf(holder),

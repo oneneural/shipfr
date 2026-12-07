@@ -1,15 +1,17 @@
 import { Client, InMemoryTransport, withInputRequired } from "@modelcontextprotocol/client";
+import type { ServerContext } from "@modelcontextprotocol/server";
 import type {
 	AnswerRequestInput,
 	Outcome,
 	ProjectRef,
+	RequestAsk,
 	RequestView,
 	ShipfrApi,
 	ShipfrError,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { answerOf, requestForm } from "../src/elicit.ts";
+import { answerOf, askStateCodec, requestForm } from "../src/elicit.ts";
 import { runMcpServer } from "../src/index.ts";
 
 // ADR 0029, call 3: issue_ask on a client that declares elicitation shows the person a form, in both protocol eras,
@@ -70,10 +72,17 @@ const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
 /** A ShipfrApi with the three request calls `issue_ask` makes; anything else fails the test. */
 function fake(kind: "decision" | "question"): Fake {
 	const state: Fake = { api: {} as ShipfrApi, asks: [], answers: [], request: requestView(kind) };
+	const receipts = new Map<string, Outcome<RequestAsk>>();
 	const handlers: Partial<Record<keyof ShipfrApi, (input: never) => Promise<unknown>>> = {
-		askRequest: async (input: unknown) => {
+		// As core: a call sent again with its idempotency key gets the first call's answer, as the request was then.
+		askRequest: async (input: { readonly idempotency_key?: string }) => {
 			state.asks.push(input);
-			return ok({ project: PROJECT, issue: ISSUE, request: state.request });
+			const key = input.idempotency_key;
+			const replayed = key === undefined ? undefined : receipts.get(key);
+			if (replayed !== undefined) return replayed;
+			const asked = ok({ project: PROJECT, issue: ISSUE, request: state.request });
+			if (key !== undefined) receipts.set(key, asked);
+			return asked;
 		},
 		showRequest: async () => ok({ project: PROJECT, request: state.request }),
 		answerRequest: async (input: AnswerRequestInput) => {
@@ -330,13 +339,20 @@ describe.each(["2026-07-28", "2025-11-25"] as const)("issue_ask with elicitation
 		expect(envelope.meta?.warnings).toStrictEqual([]);
 	});
 
-	it("shows no form for a request that isn't pending any more (sent again with its key)", async () => {
+	it("shows no form for a request answered since, when the ask is sent again with its key", async () => {
 		const f = fake("decision");
-		f.request = { ...f.request, state: "answered" };
+		const before = await connect(f.api, era, "never", { capable: false });
+		const key = { kind: "decision", idempotency_key: "ask-1" };
+		expect((await ask(before.client, key)).envelope.data?.request.state).toBe("pending");
+		// A person answers (an earlier form, the web, a terminal); the agent's client sends the ask again with its key.
+		f.request = { ...f.request, state: "answered", revision: "sha256:bbbb" };
 		const { client, forms } = await connect(f.api, era, "never");
-		const { envelope } = await ask(client, { kind: "decision" });
+		const { envelope } = await ask(client, key);
+		expect(f.asks).toHaveLength(2);
 		expect(forms).toStrictEqual([]);
-		expect(envelope.data?.request.state).toBe("answered");
+		expect(f.answers).toStrictEqual([]);
+		expect(envelope.data?.request).toMatchObject({ state: "answered", revision: "sha256:bbbb" });
+		expect(envelope.meta?.warnings).toStrictEqual([]);
 	});
 });
 
@@ -391,6 +407,33 @@ describe("issue_ask's requestState on 2026-07-28", () => {
 		};
 		expect(done.structuredContent?.data?.request.state).toBe("answered");
 		expect(f.answers).toHaveLength(1);
+	});
+
+	it("is bound to the tool that showed the form: another tool's state is refused, and nothing is asked", async () => {
+		const f = fake("question");
+		const { client } = await connect(f.api, "2026-07-28", "never", { manual: true });
+		// Sealed with this process's key and this session, as a real state is, but minted for another tool.
+		const ctx = { mcpReq: { method: "tools/call" } } as unknown as ServerContext;
+		const foreign = await askStateCodec(`s-${sessions}`).mint(
+			{
+				tool: "issue_other",
+				project: PROJECT.uid,
+				request: "019b0000-0000-7000-8000-000000000003",
+				revision: "sha256:aaaa",
+			},
+			ctx,
+		);
+		const refused = (await callTool(client, {
+			inputResponses: { answer: { action: "accept", content: { answer: "Both." } } },
+			requestState: foreign,
+		})) as { isError?: boolean; structuredContent?: { error?: unknown } };
+		expect(refused.isError).toBe(true);
+		expect(refused.structuredContent?.error).toMatchObject({
+			code: "invalid_input",
+			details: { field: "requestState" },
+		});
+		expect(f.answers).toStrictEqual([]);
+		expect(f.asks).toStrictEqual([]);
 	});
 
 	it("from another connection is refused: a reconnect leaves the request pending", async () => {

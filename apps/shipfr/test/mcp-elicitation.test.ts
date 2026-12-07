@@ -177,6 +177,35 @@ describe("issue_ask with MCP elicitation, through the service (ADR 0029)", () =>
 		},
 	);
 
+	it.each([
+		["2026-07-28", "claude-code"],
+		["2025-11-25", "codex"],
+	] as const)(
+		"on %s shows no form again when an answered ask is sent again with its key",
+		async (era, name) => {
+			const m = machine();
+			const atlas = m.project("atlas");
+			expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+			await startService(m);
+			const forms: Form[] = [];
+			const client = await connect(m, atlas, era, name, async (form) => {
+				forms.push(form);
+				return { action: "accept", content: { option: "1w" } };
+			});
+			const keyed = { ...DECISION, idempotency_key: "ask-session-length" };
+			expect((await ask(client, keyed)).data.request.state).toBe("answered");
+			expect(forms).toHaveLength(1);
+			// The client gave up waiting and the agent sends the ask again with its key, as the tool says to: the
+			// service replays the first answer (pending then), but the person has answered, so no form shows again.
+			const { data, warnings } = await ask(client, keyed);
+			expect(forms).toHaveLength(1);
+			expect(warnings.map(({ code }) => code)).toStrictEqual(["idempotency.replayed"]);
+			expect(data.request).toMatchObject({ id: "ATL-42-q1", state: "answered" });
+			expect(data.request.resolution).toMatchObject({ option: "1w", via: `elicitation ${name}` });
+			expect(shown(m, atlas, "ATL-42-q1").request.resolution).toMatchObject({ option: "1w" });
+		},
+	);
+
 	it("gives a client without elicitation the pending request, which the inbox and the web show", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");
