@@ -1,4 +1,5 @@
 import {
+	type Blocker,
 	type IssueStatus,
 	PRIORITIES,
 	PRIORITY_LABEL,
@@ -8,6 +9,7 @@ import {
 } from "@shipfr/contracts";
 import { allowedMoves, type EditField, type FieldValue } from "./edits.ts";
 import type { IssueView } from "./issue-view.ts";
+import type { LinkChange } from "./linking.ts";
 import { isArchived, projectName, projectRef } from "./state.ts";
 import type { Theme } from "./theme.ts";
 
@@ -253,6 +255,17 @@ export interface IssueInFocus {
 	readonly assignees: readonly string[];
 	/** Whether ShipFR would write it: a valid file with a revision, an ID or UID, in a project that is ok. */
 	readonly editable: boolean;
+	/** The project's other issues with an ID, for relating and marking a duplicate (ADR 0031), in the list's order. */
+	readonly others?: readonly OtherIssue[];
+	/** Its related issues and the issue it duplicates, once its full read is in; undefined until then. */
+	readonly links?: { readonly related: readonly Blocker[]; readonly duplicateOf: Blocker | null };
+}
+
+/** Another issue of the project, as a link command offers it. */
+interface OtherIssue {
+	readonly id: string;
+	readonly title: string | null;
+	readonly status: IssueStatus | null;
 }
 
 /** What is in view when the palette opens. */
@@ -286,6 +299,8 @@ export interface CommandActions {
 	readonly createIssue: (project: ProjectSummary) => void;
 	/** Edits a field of the issue in focus through its editor (`useIssueEdits`, ADR 0020). */
 	readonly edit: (issue: IssueInFocus, field: EditField, value: FieldValue) => void;
+	/** Relates the issue in focus, or marks or clears its duplicate (ADR 0031, `linking.ts`). */
+	readonly link: (issue: IssueInFocus, change: LinkChange) => void;
 	readonly setTheme: (theme: Theme) => void;
 	readonly setIssueView: (view: IssueView) => void;
 	/** Opens the shortcut reference (SHIP-299.2). */
@@ -310,6 +325,8 @@ export type SymbolName =
 	| "inbox"
 	| "issue"
 	| "keyboard"
+	| "link"
+	| "duplicate"
 	| "new"
 	| "page"
 	| "pane"
@@ -458,6 +475,105 @@ function assigneeChoices(issue: IssueInFocus): ChoiceList {
 	};
 }
 
+/** The issues a link command offers: the project's others with an ID, less those `skip` names. */
+function otherChoices(
+	issue: IssueInFocus,
+	skip: readonly string[],
+	make: (other: OtherIssue) => Choice,
+): Choice[] {
+	return (issue.others ?? [])
+		.filter((other) => other.id !== issue.id && !skip.includes(other.id))
+		.map(make);
+}
+
+/** An issue typed by its readable ID or UID (WEB-7 for another project's), when no choice is it exactly. */
+const typedRef = (text: string): string | null => {
+	const ref = text.trim();
+	return ref === "" || /\s/.test(ref) ? null : ref;
+};
+
+function relateChoices(issue: IssueInFocus): ChoiceList {
+	const related = (issue.links?.related ?? []).flatMap((b) => (b.id === null ? [] : [b.id]));
+	const relate = (ref: string, title: string, status: IssueStatus | null): Choice => ({
+		id: `relate:${ref}`,
+		title,
+		phrase: `Relate to ${ref}`,
+		keywords: [ref, "related", "link"],
+		icon: { kind: "status", status },
+		current: false,
+		run: (actions) => actions.link(issue, { kind: "relate", ref }),
+	});
+	return {
+		title: `Relate ${issueName(issue)} to…`,
+		placeholder: "Relate to an issue ID…",
+		choices: otherChoices(issue, related, (other) =>
+			relate(other.id, `${other.id}  ${other.title ?? ""}`.trim(), other.status),
+		),
+		typed: (text) => {
+			const ref = typedRef(text);
+			if (ref === null) return null;
+			const known = (issue.others ?? []).some((o) => o.id.toLowerCase() === ref.toLowerCase());
+			return known ? null : { ...relate(ref, `Relate to “${ref}”`, null), icon: symbol("link") };
+		},
+	};
+}
+
+function unrelateChoices(issue: IssueInFocus): ChoiceList {
+	return {
+		title: `Remove a related issue of ${issueName(issue)}`,
+		placeholder: "Remove the link to…",
+		choices: (issue.links?.related ?? []).map((b) => {
+			const ref = b.id ?? b.uid;
+			const where = b.project_key == null ? "" : ` (${b.project_key})`;
+			return {
+				id: `unrelate:${b.project_uid ?? ""}/${b.uid}`,
+				title: `${ref}${where}  ${b.title ?? ""}`.trim(),
+				phrase: `Remove the link to ${ref}`,
+				keywords: [ref, "related", "unlink"],
+				icon: { kind: "status", status: b.status ?? null },
+				current: false,
+				run: (actions) => actions.link(issue, { kind: "unrelate", ref }),
+			};
+		}),
+	};
+}
+
+/** Marking a duplicate moves an open issue to Canceled, unless `keepStatus` keeps it, as the issue page's box does. */
+function duplicateChoices(issue: IssueInFocus, keepStatus: boolean): ChoiceList {
+	const now = issue.links?.duplicateOf?.id ?? null;
+	const keep = keepStatus ? { keepStatus: true } : {};
+	const mark = (ref: string, title: string, status: IssueStatus | null): Choice => ({
+		id: `${keepStatus ? "duplicate-keep" : "duplicate"}:${ref}`,
+		title,
+		phrase: `Mark as a duplicate of ${ref}`,
+		keywords: [ref, "duplicate"],
+		icon: { kind: "status", status },
+		current: ref === now,
+		run: (actions) => {
+			if (ref !== now) actions.link(issue, { kind: "duplicate", ref, ...keep });
+		},
+	});
+	return {
+		title: keepStatus
+			? `Mark ${issueName(issue)} as a duplicate of…, keeping its status`
+			: `Mark ${issueName(issue)} as a duplicate of…`,
+		placeholder: keepStatus
+			? "Duplicate of an issue ID… (keeps its status)"
+			: "Duplicate of an issue ID… (moves it to Canceled)",
+		choices: otherChoices(issue, [], (other) =>
+			mark(other.id, `${other.id}  ${other.title ?? ""}`.trim(), other.status),
+		),
+		typed: (text) => {
+			const ref = typedRef(text);
+			if (ref === null) return null;
+			const known = (issue.others ?? []).some((o) => o.id.toLowerCase() === ref.toLowerCase());
+			return known
+				? null
+				: { ...mark(ref, `Duplicate of “${ref}”`, null), icon: symbol("duplicate") };
+		},
+	};
+}
+
 const THEME_LABEL: Readonly<Record<Theme, string>> = {
 	light: "Light",
 	dark: "Dark",
@@ -544,6 +660,59 @@ export const COMMANDS: readonly Command[] = [
 		shortcut: shortcutOf("issue.assignee"),
 		when: (context) => editable(context) !== null,
 		choose: (context) => assigneeChoices(editable(context) as IssueInFocus),
+	},
+	{
+		id: "issue.relate",
+		title: "Relate to issue…",
+		group: "issue",
+		keywords: ["related", "link", "relate"],
+		icon: symbol("link"),
+		shortcut: null,
+		when: (context) => editable(context) !== null,
+		choose: (context) => relateChoices(editable(context) as IssueInFocus),
+	},
+	{
+		id: "issue.unrelate",
+		title: "Remove related issue…",
+		group: "issue",
+		keywords: ["related", "unlink", "unrelate"],
+		icon: symbol("link"),
+		shortcut: null,
+		when: (context) => (editable(context)?.links?.related.length ?? 0) > 0,
+		choose: (context) => unrelateChoices(editable(context) as IssueInFocus),
+	},
+	{
+		id: "issue.duplicate",
+		title: "Mark as duplicate of…",
+		group: "issue",
+		keywords: ["duplicate", "dupe", "same"],
+		icon: symbol("duplicate"),
+		shortcut: null,
+		when: (context) => editable(context) !== null,
+		choose: (context) => duplicateChoices(editable(context) as IssueInFocus, false),
+	},
+	{
+		id: "issue.duplicate.keep",
+		title: "Mark as duplicate of…, keep status",
+		group: "issue",
+		keywords: ["duplicate", "dupe", "same", "keep status"],
+		icon: symbol("duplicate"),
+		shortcut: null,
+		when: (context) => editable(context) !== null,
+		choose: (context) => duplicateChoices(editable(context) as IssueInFocus, true),
+	},
+	{
+		id: "issue.duplicate.clear",
+		title: "Not a duplicate",
+		group: "issue",
+		keywords: ["duplicate", "clear", "unmark"],
+		icon: symbol("duplicate"),
+		shortcut: null,
+		when: (context) => (editable(context)?.links?.duplicateOf ?? null) !== null,
+		run: (context, actions) => {
+			const issue = editable(context);
+			if (issue !== null) actions.link(issue, { kind: "duplicate", ref: null });
+		},
 	},
 	{
 		id: "create.issue",

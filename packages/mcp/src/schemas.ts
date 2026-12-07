@@ -995,6 +995,26 @@ export const issueEditSchema = exact<IssueEditArgs>()(
 		remove_documents: list
 			.describe("Links to remove, as stored; a broken link can be removed too.")
 			.exactOptional(),
+		add_related: list
+			.describe(
+				"Issues to relate it to, by readable ID (WEB-7 for another registered project's) or UID. The link is written on this issue only and shows on both. One already related, on either side, is in related.already. The issue itself is invalid_input; an archived or unreadable project, or an issue that doesn't exist, is refused.",
+			)
+			.exactOptional(),
+		remove_related: list
+			.describe(
+				"Related issues to unlink, by readable ID or UID as stored, so a broken entry can go. When the other issue holds the link, it is removed there in a write of its own, in other_sides.",
+			)
+			.exactOptional(),
+		duplicate_of: text
+			.nullable()
+			.describe(
+				"Mark it a duplicate of this issue, by readable ID or UID, in this project or another; null clears it. An open issue moves to the workflow's first canceled state in the same write, with the move's gates and claim (status), unless keep_status. Itself, or an issue whose duplicates lead back here, is dependency.cycle with details.reason duplicate.",
+			)
+			.exactOptional(),
+		keep_status: z
+			.boolean()
+			.describe("true: mark the duplicate without moving it. Only with duplicate_of.")
+			.exactOptional(),
 		estimate: estimate.nullable().describe("{ value, unit }; null clears it.").exactOptional(),
 		body: body.describe("The whole new body.").exactOptional(),
 		idempotency_key: idempotencyKey,

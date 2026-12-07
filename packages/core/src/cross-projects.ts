@@ -2,6 +2,7 @@ import type {
 	Blocker,
 	CrossProjectEntry,
 	LinkDisclosure,
+	LinkEntry,
 	ProjectDetail,
 	UnreadProject,
 	WorkflowCategory,
@@ -341,19 +342,33 @@ export function crossShown(judged: CrossPrerequisite): string {
 	return judged.file?.detail.id ?? judged.entry.issue_uid;
 }
 
+/** The links other projects' issues hold to one issue (ADR 0013, ADR 0031), derived on read, never stored. */
+export interface CrossLinks {
+	/** Issues whose `blocked_by` names it. */
+	readonly blocks: Blocker[];
+	/** Issues whose `related` names it. */
+	readonly related: Blocker[];
+	/** Issues whose `duplicate_of` names it. */
+	readonly duplicates: Blocker[];
+	readonly unread: UnreadProject[];
+}
+
 /**
- * What `issue` blocks in other projects (ADR 0013, derived, never stored): the issues of every other registered,
- * readable project (archived ones included) whose `blocked_by` names it, by project then readable number, and every
- * project that couldn't be read. Each project is read once, through the operation's reader.
+ * What names `issue` in other projects (ADR 0013, ADR 0031, derived, never stored): the issues of every other
+ * registered, readable project (archived ones included) whose `blocked_by`, `related` or `duplicate_of` names it, by
+ * project then readable number, and every project that couldn't be read. Each project is read once, through the
+ * operation's reader.
  */
 export async function crossBlocks(
 	reader: CrossReader,
 	home: Pick<ProjectDetail, "uid">,
 	uid: string | null,
-): Promise<{ readonly blocks: Blocker[]; readonly unread: UnreadProject[] }> {
+): Promise<CrossLinks> {
 	const blocks: Blocker[] = [];
+	const related: Blocker[] = [];
+	const duplicates: Blocker[] = [];
 	const unread: UnreadProject[] = [];
-	if (uid === null) return { blocks, unread };
+	if (uid === null) return { blocks, related, duplicates, unread };
 	const { content } = reader;
 	const registered = await reader.registered();
 	const scanned = await Promise.all(
@@ -382,33 +397,41 @@ export async function crossBlocks(
 					return read.kind === "missing" ? null : viewIssue(name, read, slugs);
 				}),
 			);
-			return sortByNumber(files.filter((file) => file !== null)).flatMap(
-				({ detail }): Blocker[] => {
-					const names = (detail.cross_project_blocked_by ?? []).some(
-						(other) => other.project_uid === home.uid && other.issue_uid === uid,
-					);
-					if (!names || detail.uid === null) return [];
-					return [
-						{
-							uid: detail.uid,
-							resolved: true,
-							id: detail.id,
-							title: detail.title,
-							status: detail.status,
-							status_label: states.find((s) => s.slug === detail.status)?.label ?? null,
-							project_uid: project.uid,
-							project_key: project.key,
-							project_name: project.name,
-							disclosure: entry.archived_at === undefined ? null : "archived",
-						},
-					];
-				},
-			);
+			const named: { kind: "blocks" | "related" | "duplicates"; blocker: Blocker }[] = [];
+			const here = (entry: LinkEntry): boolean =>
+				typeof entry !== "string" && entry.project_uid === home.uid && entry.issue_uid === uid;
+			for (const file of sortByNumber(files.filter((file) => file !== null))) {
+				const { detail } = file;
+				if (detail.uid === null) continue;
+				const blocker: Blocker = {
+					uid: detail.uid,
+					resolved: true,
+					id: detail.id,
+					title: detail.title,
+					status: detail.status,
+					status_label: states.find((s) => s.slug === detail.status)?.label ?? null,
+					project_uid: project.uid,
+					project_key: project.key,
+					project_name: project.name,
+					disclosure: entry.archived_at === undefined ? null : "archived",
+				};
+				if ((detail.cross_project_blocked_by ?? []).some(here))
+					named.push({ kind: "blocks", blocker });
+				if ((file.related ?? []).some(here)) named.push({ kind: "related", blocker });
+				if (file.duplicate != null && here(file.duplicate))
+					named.push({ kind: "duplicates", blocker });
+			}
+			return named;
 		}),
 	);
 	for (const result of scanned) {
-		if (Array.isArray(result)) blocks.push(...result);
-		else unread.push(result);
+		if (!Array.isArray(result)) {
+			unread.push(result);
+			continue;
+		}
+		for (const { kind, blocker } of result) {
+			(kind === "blocks" ? blocks : kind === "related" ? related : duplicates).push(blocker);
+		}
 	}
-	return { blocks, unread };
+	return { blocks, related, duplicates, unread };
 }

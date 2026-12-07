@@ -179,23 +179,32 @@ export const linkEntries: ValueCheck = (value) => {
 	const expected = "a list of issue UIDs, or mappings of project_uid and issue_uid";
 	if (!Array.isArray(value)) return wrongType(expected);
 	for (const entry of value) {
-		if (typeof entry === "string") {
-			if (!isUid(entry)) return badValue(expected);
-			continue;
-		}
-		if (!isPlainMapping(entry)) return wrongType(expected);
-		const keys = Object.keys(entry);
-		const { project_uid: project, issue_uid: issue } = entry;
-		const ok =
-			keys.length === 2 &&
-			typeof project === "string" &&
-			isUid(project) &&
-			typeof issue === "string" &&
-			isUid(issue);
-		if (!ok) return badValue(expected);
+		const problem = linkEntryProblem(entry, expected);
+		if (problem !== null) return problem;
 	}
 	return null;
 };
+
+/**
+ * `duplicate_of` (ADR 0031): one link entry, a UID in lowercase canonical form (an issue of this project) or a mapping
+ * of exactly `project_uid` and `issue_uid`, each such a UID (an issue in another project).
+ */
+export const linkEntry: ValueCheck = (value) =>
+	linkEntryProblem(value, "an issue UID, or a mapping of project_uid and issue_uid");
+
+function linkEntryProblem(entry: unknown, expected: string): ValueProblem | null {
+	if (typeof entry === "string") return isUid(entry) ? null : badValue(expected);
+	if (!isPlainMapping(entry)) return wrongType(expected);
+	const keys = Object.keys(entry);
+	const { project_uid: project, issue_uid: issue } = entry;
+	const ok =
+		keys.length === 2 &&
+		typeof project === "string" &&
+		isUid(project) &&
+		typeof issue === "string" &&
+		isUid(issue);
+	return ok ? null : badValue(expected);
+}
 
 /** A mapping of exactly `value`, a positive number, and `unit`, one of the estimate units. */
 export const estimate: ValueCheck = (value) => {

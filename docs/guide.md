@@ -73,6 +73,8 @@ shipfr issue dep add MYP-2 MYP-1      # MYP-2 waits on MYP-1; a cycle is refused
 shipfr issue dep add MYP-2 WEB-7      # or on an issue of another registered project
 shipfr issue deps MYP-2               # what it waits on and blocks, across projects
 shipfr issue dep remove MYP-2 MYP-1
+shipfr issue relate MYP-2 WEB-7       # related, shown on both issues; unrelate removes it from either side
+shipfr issue duplicate MYP-3 --of MYP-2   # closes MYP-3 as Canceled; --keep-status keeps it, --clear unmarks
 shipfr issue block MYP-1 --type decision --reason "Which provider?" --next "Dana picks one"   # keeps its status
 shipfr issue unblock MYP-1 && shipfr issue list --blocked
 ```

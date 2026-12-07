@@ -6,6 +6,7 @@ import {
 	type CriteriaEdit,
 	type CrossProjectEntry,
 	type DependencyEdit,
+	type Diagnostic,
 	type EditIssueInput,
 	type Estimate,
 	type FieldChange,
@@ -43,7 +44,7 @@ import {
 	loadNamed,
 	resolveCrossPrerequisite,
 } from "./cross-projects.ts";
-import { blockerOf, nextBlockedBy, splitLinks } from "./dependencies.ts";
+import { blockerOf, nextBlockedBy, splitLinks, unreadWarning } from "./dependencies.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
 import {
 	type AskedValues,
@@ -78,7 +79,7 @@ import {
 	parseMoveOptions,
 	refusedMove,
 } from "./move.ts";
-import { failure, success } from "./outcome.ts";
+import { caught, failure, success } from "./outcome.ts";
 import {
 	moveReviewFields,
 	nextReviewIdNow,
@@ -105,6 +106,12 @@ import type {
 	WriteJournal,
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
+import {
+	type NextDuplicate,
+	type NextRelated,
+	nextDuplicate,
+	nextRelated,
+} from "./related-links.ts";
 import { isReopen, reopenConsequences } from "./reopen.ts";
 import { loadIssueReviews } from "./reviews.ts";
 import { planSectionWrite } from "./sections.ts";
@@ -155,6 +162,80 @@ export async function editIssue(
 	ports: EditPorts,
 	project: ProjectDetail,
 	input: Omit<EditIssueInput, "scope">,
+): Promise<Outcome<IssueEdit>> {
+	const sides: OtherSide[] = [];
+	const edited = await editOne(ports, project, input, sides);
+	if (!edited.ok || sides.length === 0) return edited;
+	// A related removal whose entry another issue holds (ADR 0031): that issue gets its own write, after this one's
+	// lock is released, each keyed from this write's key so a retry repeats it at most once. Its failure, thrown or not,
+	// is a warning: this issue's write stands.
+	const others: IssueEdit[] = [];
+	const warnings: Diagnostic[] = [];
+	for (const [i, side] of sides.entries()) {
+		const key =
+			input.idempotency_key === undefined
+				? {}
+				: { idempotency_key: `${input.idempotency_key.slice(0, 118)}:side-${i + 1}` };
+		const other = await editOne(
+			ports,
+			side.project,
+			{
+				ref: side.uid,
+				remove_related: [side.names],
+				...key,
+				...(input.holder === undefined ? {} : { holder: input.holder }),
+				...(input.actor === undefined ? {} : { actor: input.actor }),
+			},
+			[],
+		).catch((error: unknown) => caught<IssueEdit>(error));
+		if (other.ok) {
+			others.push(other.value);
+			warnings.push(...other.warnings);
+		} else {
+			warnings.push({
+				code: "link.other_side_unwritten",
+				severity: "warning",
+				message: `${side.shown} also holds the link, and couldn't be written: ${other.error.message}`,
+				details: { ref: side.shown, error: other.error.code },
+			});
+		}
+	}
+	return {
+		...edited,
+		value: { ...edited.value, other_sides: others },
+		warnings: [...edited.warnings, ...warnings],
+	};
+}
+
+/** A refused move that only marking a duplicate asked for: its hint also says how to mark it without moving it. */
+function keepStatusHint(refused: Outcome<IssueEdit>): Outcome<IssueEdit> {
+	if (refused.ok) return refused;
+	const keep =
+		"To mark it a duplicate without moving it, add --keep-status (MCP: keep_status: true).";
+	return {
+		...refused,
+		error: {
+			...refused.error,
+			hint: refused.error.hint === undefined ? keep : `${refused.error.hint} ${keep}`,
+		},
+	};
+}
+
+/** Another issue that holds a removed related entry naming the edited one, to be written on its own (ADR 0031). */
+interface OtherSide {
+	readonly project: ProjectDetail;
+	readonly uid: string;
+	/** The edited issue's UID, which its entry names. */
+	readonly names: string;
+	readonly shown: string;
+}
+
+async function editOne(
+	ports: EditPorts,
+	project: ProjectDetail,
+	input: Omit<EditIssueInput, "scope">,
+	/** Filled with the other issues a related removal must write next, once this write succeeded. */
+	sides: OtherSide[],
 ): Promise<Outcome<IssueEdit>> {
 	// The workflow as it is now, to check a status before the lock; it is read again, and the status with it, under it.
 	const before = await readWorkflow(ports.content, project);
@@ -268,6 +349,34 @@ export async function editIssue(
 				const { name, detail } = found.value;
 				// A file without a readable `id` is named by the ID its file name starts with, as `issue show` finds it.
 				const shown = detail.id ?? fileNameId(name) ?? detail.uid ?? name;
+				// Whether this write moves the issue only because it marks a duplicate: a refused move then says how to keep it.
+				let impliedMove = false;
+				// Marking a duplicate (ADR 0031) moves an open issue to the workflow's first `canceled` state in the same
+				// write, through the move's gates and the claim fence, unless `keep_status` keeps it or a status is asked.
+				if (
+					values.duplicate?.ref != null &&
+					!values.duplicate.keepStatus &&
+					!values.text.has("status") &&
+					detail.status !== null
+				) {
+					const states = workflow.value.states;
+					const category = states.find((state) => state.slug === detail.status)?.category;
+					if (category !== "done" && category !== "canceled") {
+						const canceled = states.find((state) => state.category === "canceled");
+						if (canceled === undefined) {
+							return failure(
+								"invalid_input",
+								`${shown} can't be closed as a duplicate: this project's workflow has no canceled state. Nothing was written.`,
+								{
+									hint: "Keep its status with --keep-status (MCP: keep_status), or move it yourself.",
+									details: { field: "duplicate_of", reason: "no_canceled_state" },
+								},
+							);
+						}
+						values = { ...values, text: new Map(values.text).set("status", canceled.slug) };
+						impliedMove = true;
+					}
+				}
 
 				// One task item's box (SHIP-271.8): planned now for the fence; a refusal waits for the revision check,
 				// since a stale caller's line may name another line now.
@@ -288,6 +397,7 @@ export async function editIssue(
 				// A new body that checks or unchecks an item is fenced like a criteria command (ADR 0012), and so is a
 				// task item's box under Acceptance criteria or Definition of Done: the one rule for every box.
 				const guarded = [...fenced];
+				if (values.text.has("status") && !guarded.includes("status")) guarded.push("status");
 				const newBody = asked.value.body ?? taskBody;
 				if (newBody !== undefined && detail.body !== null) {
 					const flipped = flipsABox(readCriteria(detail.body), readCriteria(newBody));
@@ -389,6 +499,7 @@ export async function editIssue(
 				}
 				let blockedBy: readonly LinkEntry[] | undefined;
 				let dependencies: DependencyEdit | undefined;
+				const warnings: Diagnostic[] = [];
 				// Other projects are read only for an entry or reference that names one, each once (ADR 0013).
 				const cross = crossReader(ports, current);
 				if (values.blockedBy !== undefined) {
@@ -403,6 +514,58 @@ export async function editIssue(
 					if (!next.ok) return next;
 					blockedBy = next.value.list;
 					dependencies = next.value.dependencies;
+					const unread = unreadWarning(next.value.unread, "The dependency");
+					if (unread !== null) warnings.push(unread);
+				}
+				// Related issues and the issue this one duplicates (ADR 0031), checked as a dependency is.
+				let related: NextRelated | undefined;
+				if (values.related !== undefined) {
+					const next = await nextRelated(
+						loaded.value,
+						found.value,
+						current,
+						values.related,
+						shown,
+						cross,
+					);
+					if (!next.ok) return next;
+					related = next.value;
+					if (!dryRun && !check && detail.uid !== null) {
+						for (const target of next.value.elsewhere) {
+							const linked = cross.loaded.get(target.project);
+							const other =
+								target.project === current.uid
+									? current
+									: linked?.kind === "read"
+										? linked.project
+										: null;
+							if (other === null) continue;
+							const blocker = next.value.related.changed.find(
+								(b) => b.uid === target.issue && (b.project_uid ?? current.uid) === target.project,
+							);
+							sides.push({
+								project: other,
+								uid: target.issue,
+								names: detail.uid,
+								shown: blocker?.id ?? target.issue,
+							});
+						}
+					}
+				}
+				let duplicate: NextDuplicate | undefined;
+				if (values.duplicate !== undefined) {
+					const next = await nextDuplicate(
+						loaded.value,
+						found.value,
+						current,
+						values.duplicate.ref,
+						shown,
+						cross,
+					);
+					if (!next.ok) return next;
+					duplicate = next.value;
+					const unread = unreadWarning(next.value.unread, "The duplicate link");
+					if (unread !== null) warnings.push(unread);
 				}
 				let lines: readonly BodyLineEdit[] | undefined =
 					taskBody === undefined ? undefined : taskItem?.ok ? taskItem.value.lines : undefined;
@@ -466,6 +629,11 @@ export async function editIssue(
 					blockedBy,
 					found.value.links ?? detail.blocked_by,
 					criteriaBody,
+					{
+						related: related?.list,
+						duplicate: duplicate?.entry,
+						file: found.value,
+					},
 				);
 				// A status change is a move: the workflow's one rule, judged on the issue as this write would leave it.
 				let move: IssueMove | undefined;
@@ -509,13 +677,14 @@ export async function editIssue(
 						},
 					);
 					if (override === null && reasons.length > 0) {
-						return refusedMove<IssueEdit>(
+						const refused = refusedMove<IssueEdit>(
 							workflow.value,
 							{ shown, file: detail.file },
 							previousStatus,
 							to,
 							reasons,
 						);
+						return impliedMove ? keepStatusHint(refused) : refused;
 					}
 					if (override !== null && reasons.length > 0) {
 						// A missing plan approval is a person's to stand in for, as an approval is (ADR 0026, call E).
@@ -656,7 +825,7 @@ export async function editIssue(
 					now: string,
 					updatedAt: string | null = detail.updated_at,
 				): IssueEdit => {
-					const links = linksOf(changed, loaded.value, cross.loaded);
+					const links = linksOf(changed, loaded.value, cross.loaded, current.uid);
 					return {
 						project: refOf(current),
 						issue: {
@@ -667,6 +836,8 @@ export async function editIssue(
 						change: changed.length === 0 ? "unchanged" : "replaced",
 						changes: changed,
 						...(dependencies === undefined ? {} : { dependencies }),
+						...(related === undefined ? {} : { related: related.related }),
+						...(duplicate === undefined ? {} : { duplicate: duplicate.duplicate }),
 						...(criteriaEdit === undefined ? {} : { criteria: criteriaEdit }),
 						...(links.length === 0 ? {} : { links }),
 						...(sectionEdit === undefined ? {} : { section: sectionEdit }),
@@ -685,10 +856,10 @@ export async function editIssue(
 						if (!next.ok) return next;
 						named(numbered(next.value, plans.length));
 					}
-					return success({ ...result(changes, revision), dry_run: true as const });
+					return success({ ...result(changes, revision), dry_run: true as const }, warnings);
 				}
 				// A check writes nothing: the move would be allowed, and every other check passed.
-				if (changes.length === 0 || check) return success(result([], revision));
+				if (changes.length === 0 || check) return success(result([], revision), warnings);
 
 				const body = changes.find((change) => change.field === "body");
 				const edit = {
@@ -777,10 +948,10 @@ export async function editIssue(
 							...reviewsOfEvent(plans, reviewNames, write.reviewRevisions),
 							...by,
 						});
-						return success(edited);
+						return success(edited, warnings);
 					}
 					case "unchanged":
-						return success(result([], revision));
+						return success(result([], revision), warnings);
 					case "stale":
 						// Changed by another program between core's read and the write.
 						return stale(shown, detail.file, expected.value ?? revision, write.currentRevision);
@@ -894,6 +1065,12 @@ function changesOf(
 	/** `blocked_by` as written before the edit. */
 	links: readonly LinkEntry[],
 	criteriaBody: string | undefined,
+	/** `related` and `duplicate_of` after the edit (ADR 0031), and the file as read, for their values before it. */
+	after: {
+		readonly related: readonly LinkEntry[] | undefined;
+		readonly duplicate: LinkEntry | null | undefined;
+		readonly file: IssueFile;
+	},
 ): FieldChange[] {
 	const changes: FieldChange[] = [];
 	const text = (field: TextField): void => {
@@ -928,6 +1105,20 @@ function changesOf(
 	text("due");
 	if (blockedBy !== undefined && !sameLinks(blockedBy, links)) {
 		changes.push({ field: "blocked_by", previous: links, value: blockedBy });
+	}
+	const related = after.file.related ?? [];
+	if (after.related !== undefined && !sameLinks(after.related, related)) {
+		changes.push({ field: "related", previous: related, value: after.related });
+	}
+	const duplicate = after.file.duplicate ?? null;
+	if (
+		after.duplicate !== undefined &&
+		!sameLinks(
+			after.duplicate === null ? [] : [after.duplicate],
+			duplicate === null ? [] : [duplicate],
+		)
+	) {
+		changes.push({ field: "duplicate_of", previous: duplicate, value: after.duplicate });
 	}
 	if (documents !== undefined && !sameList(documents, detail.documents)) {
 		changes.push({ field: "documents", previous: detail.documents, value: documents });
@@ -993,6 +1184,7 @@ function fieldEdit(change: FieldChange): FieldEdit[] {
 		case "documents":
 			return [{ key: change.field, value: change.value.length === 0 ? null : change.value }];
 		case "blocked_by":
+		case "related":
 			// Another project's entry is a mapping of its two UIDs (ADR 0013), in the list's own style.
 			return [
 				{
@@ -1007,6 +1199,21 @@ function fieldEdit(change: FieldChange): FieldEdit[] {
 								),
 				},
 			];
+		case "duplicate_of": {
+			// One entry (ADR 0031): a UID double-quoted, or a mapping, each able to replace the other's form.
+			const value = change.value;
+			if (value === null) return [{ key: change.field, value: null, replaceCollection: true }];
+			if (typeof value === "string") {
+				return [{ key: change.field, value, quote: true, replaceCollection: true }];
+			}
+			return [
+				{
+					key: change.field,
+					value: { project_uid: value.project_uid, issue_uid: value.issue_uid },
+					replaceScalar: true,
+				},
+			];
+		}
 		case "estimate":
 			return [
 				{
@@ -1141,6 +1348,8 @@ function linksOf(
 	files: readonly IssueFile[],
 	/** The other projects the edit read, for an entry naming one (ADR 0013). */
 	linked: LinkedSet,
+	/** The issue's own project: a mapping that names it is read as the plain UID. */
+	home: string,
 ): Blocker[] {
 	const uids: string[] = [];
 	const cross: CrossProjectEntry[] = [];
@@ -1151,9 +1360,18 @@ function linksOf(
 		if (change.field === "parent_uid") {
 			add(change.previous);
 			add(change.value);
-		} else if (change.field === "blocked_by") {
-			for (const entry of [...change.previous, ...change.value]) {
+		} else if (
+			change.field === "blocked_by" ||
+			change.field === "related" ||
+			change.field === "duplicate_of"
+		) {
+			const entries =
+				change.field === "duplicate_of"
+					? [change.previous, change.value].filter((entry) => entry !== null)
+					: [...change.previous, ...change.value];
+			for (const entry of entries) {
 				if (typeof entry === "string") add(entry);
+				else if (entry.project_uid === home) add(entry.issue_uid);
 				else if (
 					!cross.some(
 						(other) =>

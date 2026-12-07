@@ -28,6 +28,8 @@ Start here:
   shipfr issue list --blocked
   shipfr issue dep add ATL-42 ATL-31    ATL-42 waits on ATL-31; issue show lists both ways
   shipfr issue dep remove ATL-42 ATL-31
+  shipfr issue relate ATL-42 WEB-7      related, across projects too; issue show lists it on both
+  shipfr issue duplicate ATL-42 --of ATL-31   closes it as Canceled; --keep-status keeps it, --clear unmarks
   shipfr issue create --title "Share a trip" --ac "The link opens it" --ac "Revoking works"
   shipfr issue ac check ATL-42 AC-2     check acceptance criterion AC-2 (issue show lists them)
   shipfr issue ac add ATL-42 "A revoked link says so"   also uncheck, remove; issue dod for Definition of Done
