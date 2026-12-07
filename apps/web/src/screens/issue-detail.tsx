@@ -430,12 +430,12 @@ export function IssueBody({
 	);
 	const issueRefs = useIssueRefs(full?.body ?? "", projectUid);
 	// A review is a write (ADR 0026): an archived project's issues are read, never written (ADR 0013).
-	const writable =
-		useQuery(projectsQuery).data?.projects.some(
-			(project) => project.uid === projectUid && isArchived(project),
-		) !== true &&
-		full !== null &&
-		full.valid;
+	const listed = useQuery(projectsQuery).data?.projects.find(
+		(project) => project.uid === projectUid,
+	);
+	const writable = (listed === undefined || !isArchived(listed)) && full !== null && full.valid;
+	// A request's answer or withdrawal also needs a project ShipFR writes (as the inbox): not a read-only one.
+	const requestsWritable = writable && listed?.state === "ok";
 	// An issue body's images resolve against the project root (SHIP-305.3).
 	const images = useMemo((): ImageSource => ({ projectUid }), [projectUid]);
 	return (
@@ -492,7 +492,7 @@ export function IssueBody({
 				<AgentWork projectUid={projectUid} project={project} issueRef={issueRef} />
 			) : null}
 			{shown.kind === "full" ? (
-				<IssueRequests projectUid={projectUid} issueRef={issueRef} writable={writable} />
+				<IssueRequests projectUid={projectUid} issueRef={issueRef} writable={requestsWritable} />
 			) : null}
 			{shown.kind === "full" && shown.children.length > 0 ? (
 				<SubIssues issues={shown.children} progress={shown.childrenProgress} project={project} />

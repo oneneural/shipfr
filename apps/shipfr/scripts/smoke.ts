@@ -300,6 +300,101 @@ async function claimRace(cwd: string, rounds: number, how: string): Promise<void
 }
 
 /**
+ * MCP elicitation (ADR 0029, call 3): a second `mcp start`, as a client that declares elicitation, asks on ATL-44; the
+ * question comes to it as an `elicitation/create` form, the person's answer goes back, and the same `issue_ask` call
+ * returns the request answered, recorded on disk as that person's from that client.
+ */
+async function elicitedAnswer(work: string, env: Record<string, string>): Promise<void> {
+	const person = spawn(bin, ["mcp", "start", "--actor", "smoke-agent"], {
+		cwd: work,
+		env,
+		stdio: ["pipe", "pipe", "pipe"],
+	});
+	let out = "";
+	let err = "";
+	person.stdout.on("data", (chunk: Buffer) => {
+		out += chunk.toString("utf8");
+	});
+	person.stderr.on("data", (chunk: Buffer) => {
+		err += chunk.toString("utf8");
+	});
+	const exited = new Promise<number | null>((done) => person.once("exit", (code) => done(code)));
+	const failWith = (message: string): never => {
+		person.kill("SIGKILL");
+		return fail(`${message}\n  mcp stdout:\n${indent(out)}\n  mcp stderr:\n${indent(err)}`);
+	};
+	const send = (message: Record<string, unknown>): void => {
+		person.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+	};
+	const waitFor = async (
+		found: (message: Record<string, unknown>) => boolean,
+		what: string,
+	): Promise<Record<string, unknown>> => {
+		const deadline = Date.now() + 20_000;
+		for (;;) {
+			const messages = out
+				.split("\n")
+				.filter((line) => line !== "")
+				.map((line) => JSON.parse(line) as Record<string, unknown>);
+			const message = messages.find(found);
+			if (message !== undefined) return message;
+			if (Date.now() > deadline) failWith(`no ${what} in 20 s`);
+			await new Promise((done) => setTimeout(done, 25));
+		}
+	};
+	send({
+		id: 1,
+		method: "initialize",
+		params: {
+			protocolVersion: "2025-11-25",
+			capabilities: { elicitation: {} },
+			clientInfo: { name: "smoke-person", version: "0" },
+		},
+	});
+	await waitFor((message) => message.id === 1 && message.result !== undefined, "initialize answer");
+	send({ method: "notifications/initialized" });
+	send({
+		id: 2,
+		method: "tools/call",
+		params: {
+			name: "issue_ask",
+			arguments: { ref: "ATL-44", kind: "question", title: "Which port should the docs use?" },
+		},
+	});
+	const form = await waitFor((message) => message.method === "elicitation/create", "form");
+	const message = (form.params as { message?: string } | undefined)?.message ?? "";
+	send({
+		id: form.id,
+		result: { action: "accept", content: { answer: "The one the service picks." } },
+	});
+	const answered = await waitFor(
+		(reply) => reply.id === 2 && reply.result !== undefined,
+		"issue_ask answer",
+	);
+	const envelope = (answered.result as { structuredContent?: Envelope }).structuredContent;
+	const request = envelope?.data?.request as { id?: string; state?: string } | undefined;
+	const shown = json(["request", "show", request?.id ?? "ATL-44-q1"], work, "request.show", true);
+	const resolution = (shown.data?.request as { resolution?: Record<string, unknown> } | undefined)
+		?.resolution;
+	check(
+		envelope?.ok === true &&
+			message.includes("smoke-agent asks on ATL-44") &&
+			request?.state === "answered" &&
+			resolution?.via === "elicitation smoke-person" &&
+			resolution.body === "The one the service picks." &&
+			resolution.fault === null,
+		"issue_ask over MCP elicitation shows the person the form, and records their answer as theirs (via elicitation smoke-person)",
+	);
+	person.stdin.end();
+	const code = await Promise.race([
+		exited,
+		new Promise<"timeout">((done) => setTimeout(() => done("timeout"), 5_000)),
+	]);
+	if (code === "timeout") person.kill("SIGKILL");
+	check(code === 0, `the elicitation client's mcp start exits 0 when its stdin closes (${code})`);
+}
+
+/**
  * Starts `shipfr args` and SIGKILLs it the moment its own temporary file (`.<file>.<pid>.<hex>.tmp`) appears in
  * `folder`, polling between turns of the event loop. Reports whether the kill landed and whether that temporary
  * file was still there afterwards (killed before the rename or link).
@@ -1992,6 +2087,7 @@ try {
 			readFileSync(file44, "utf8").includes("\n- [ ] AC-1 Agents check this\n"),
 		"issue_criteria over MCP adds an acceptance criterion",
 	);
+	await elicitedAnswer(work, { ...shipfrEnv, SHIPFR_SERVICE_PORT: SERVICE_PORT });
 	check(
 		lines().every((message) => message.jsonrpc === "2.0") && lines().length === nextId,
 		`stdout carried only the ${nextId} JSON-RPC answers`,

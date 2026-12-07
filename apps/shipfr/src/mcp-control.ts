@@ -18,6 +18,8 @@ export interface McpControlDeps {
 	readonly version: string;
 	readonly api: () => McpApi;
 	readonly log: (line: string) => void;
+	/** The OS user's name: who answered a form the client showed (ADR 0029, call 3), as the service would stamp it. */
+	readonly user?: string;
 	readonly onShutdownSignal?: (stop: () => void) => void;
 	/** `mcp setup` and `mcp doctor`, wired by the app (`mcp-setup.ts`, `mcp-doctor.ts`). */
 	readonly setup: (input: McpSetupInput) => Promise<Outcome<McpSetup>>;
@@ -49,6 +51,7 @@ export function createMcpControl(deps: McpControlDeps): McpControl {
 				holder: { token, actor, session, ...(agent === undefined ? {} : { agent }) },
 				...(runner === undefined ? {} : { runner }),
 				serviceVersion,
+				...(deps.user === undefined ? {} : { user: deps.user }),
 				log: deps.log,
 				transport: stdioTransport(deps.stdio.input, deps.stdio.output),
 				onError: (error) => deps.log(`shipfr mcp: ${error.message}`),

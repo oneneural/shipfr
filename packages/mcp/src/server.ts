@@ -1,6 +1,10 @@
 import type { Readable, Writable } from "node:stream";
 import {
+	CLIENT_INFO_META_KEY,
+	type InputRequiredResult,
 	McpServer,
+	type RequestStateCodec,
+	type ServerContext,
 	type StandardSchemaWithJSON,
 	type Transport,
 } from "@modelcontextprotocol/server";
@@ -10,10 +14,12 @@ import type {
 	ClaimHolder,
 	ExecutionRunnerInput,
 	Outcome,
+	RequestAsk,
 	ShipfrApi,
 	ShipfrError,
 } from "@shipfr/contracts";
 import type { z } from "zod";
+import { type AskState, askStateCodec, askWithElicitation, ELICIT_TIMEOUT_MS } from "./elicit.ts";
 import { type ToolResult, toolResult } from "./envelope.ts";
 import { type McpSession, TOOLS, type Tool } from "./tools.ts";
 import { MCP_PROTOCOL_VERSIONS } from "./versions.ts";
@@ -35,6 +41,10 @@ export interface McpServerOptions {
 	readonly serviceVersion?: () => Promise<string | null>;
 	/** One line for stderr, such as the claims kept when the connection closed. */
 	readonly log?: (line: string) => void;
+	/** The user ShipFR runs as: who answered a form shown in the client (ADR 0029, call 3); the service stamps it too. */
+	readonly user?: string;
+	/** How long `issue_ask`'s form waits for its person on a 2025 connection; 10 minutes by default. */
+	readonly elicitTimeoutMs?: number;
 }
 
 const INSTRUCTIONS = `ShipFR keeps a developer's projects and issues as Markdown files. Every result is the JSON envelope \`shipfr --json\` prints: ok, data and meta.warnings, or error with a stable code to branch on.
@@ -65,12 +75,16 @@ export function createMcpServer(
 	options: McpServerOptions,
 	session: SessionState = newSession(),
 ): McpServer {
+	// A form's `requestState` (ADR 0029, call 3) is sealed and checked here: a tampered or foreign one is refused by the
+	// SDK (`-32602`) before any tool runs.
+	const codec = askStateCodec(options.holder.session);
 	const server = new McpServer(
 		{ name: "shipfr", version: options.version },
 		{
 			capabilities: { tools: {} },
 			instructions: INSTRUCTIONS,
 			supportedProtocolVersions: [...MCP_PROTOCOL_VERSIONS],
+			requestState: { verify: (state, ctx) => codec.verify(state, ctx) },
 		},
 	);
 	for (const tool of TOOLS) {
@@ -85,8 +99,10 @@ export function createMcpServer(
 					: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 			},
 			// The call's signal ends a wait when the client cancels the call or the connection closes.
-			(args: unknown, ctx: { readonly mcpReq?: { readonly signal?: AbortSignal } }) =>
-				runTool(tool, options, args, mcpSession(options, session, server), ctx?.mcpReq?.signal),
+			(args: unknown, ctx: ServerContext) =>
+				tool.name === "issue_ask"
+					? runAsk(tool, options, args, mcpSession(options, session, server), server, ctx, codec)
+					: runTool(tool, options, args, mcpSession(options, session, server), ctx?.mcpReq?.signal),
 		);
 	}
 	return server;
@@ -223,6 +239,64 @@ async function runTool(
 	// stays the structured content.
 	const text = outcome.ok ? (tool.text?.(outcome.value) ?? null) : null;
 	return text === null ? result : { ...result, content: [{ type: "text", text }] };
+}
+
+/**
+ * `issue_ask`: the request is asked as before, then a client that declares elicitation gets the form (ADR 0029, call
+ * 3); any other client, or a form not answered, gets the pending request.
+ */
+async function runAsk(
+	tool: Tool,
+	options: McpServerOptions,
+	args: unknown,
+	session: McpSession,
+	server: McpServer,
+	ctx: ServerContext,
+	codec: RequestStateCodec<AskState>,
+): Promise<ToolResult | InputRequiredResult> {
+	const parsed = tool.schema.safeParse(args ?? {});
+	if (!parsed.success) return runTool(tool, options, args, session, ctx.mcpReq.signal);
+	const holder = session.holder();
+	try {
+		return await askWithElicitation({
+			api: options.api,
+			server,
+			ctx,
+			tool: tool.name,
+			codec,
+			cwd: options.cwd,
+			author: attributionOf(holder),
+			user: options.user ?? holder.actor,
+			client: clientNameOf(server, ctx),
+			timeoutMs: options.elicitTimeoutMs ?? ELICIT_TIMEOUT_MS,
+			ask: () =>
+				tool.call(options.api, parsed.data, options.cwd, session, ctx.mcpReq.signal) as Promise<
+					Outcome<RequestAsk>
+				>,
+		});
+	} catch (error) {
+		return toolResult(
+			tool.command,
+			failure(
+				"internal",
+				`Unexpected error: ${error instanceof Error ? error.message : String(error)}`,
+				{},
+				"This is a bug in ShipFR. Please report it with the tool call you made.",
+			),
+		);
+	}
+}
+
+/**
+ * The MCP client's name: from its `initialize` on 2025 connections, else from the 2026-07-28 request envelope's client
+ * info; empty when it gave none.
+ */
+function clientNameOf(server: McpServer, ctx: ServerContext): string {
+	const envelope = ctx.mcpReq.envelope as
+		| Record<string, { name?: unknown } | undefined>
+		| undefined;
+	const name = server.server.getClientVersion()?.name ?? envelope?.[CLIENT_INFO_META_KEY]?.name;
+	return typeof name === "string" ? name.trim().replace(/\s+/g, " ") : "";
 }
 
 /** The session's profile, actor, `via` and session ID, as a write's result names them. */

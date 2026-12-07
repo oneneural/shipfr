@@ -1097,6 +1097,27 @@ describe("a request answered or withdrawn from a page (ADR 0029, SHIP-333.3)", (
 		]);
 	});
 
+	it("refuses a page's answer that claims elicitation, and takes a token call's as the local user's from the form", async () => {
+		const context = setup("dana");
+		const elicited = {
+			...answer,
+			author: {
+				actor: "claude-1",
+				via: "elicitation claude-code",
+				agent: "claude-1",
+				session: "s-1",
+			},
+		};
+		// A page's author is replaced by the service anyway; one that claims elicitation is refused outright.
+		expect((await post(context, API_ROUTES.answerRequest, elicited, page)).status).toBe(400);
+		expect(context.calls).toStrictEqual([]);
+		// ShipFR's MCP server reports the person's form: the service's user, from that client, no agent or session.
+		expect((await post(context, API_ROUTES.answerRequest, elicited, token)).status).toBe(200);
+		expect(context.inputs).toStrictEqual([
+			{ ...answer, author: { actor: "dana", via: "elicitation claude-code" } },
+		]);
+	});
+
 	it("still refuses a token call that claims the web", async () => {
 		const context = setup("dana");
 		const response = await post(

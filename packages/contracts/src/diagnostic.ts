@@ -190,6 +190,8 @@ export type DiagnosticCode =
 	 */
 	| "request.resolution_ignored"
 	| "request.changed_since_answer"
+	| "request.waits_in_inbox"
+	| "request.inline_answer_not_recorded"
 	/** A checkout capture's work tree has uncommitted changes, which are not among its paths (ADR 0028). */
 	| "git_link.dirty"
 	/** A checkout capture found no base to compare with, so it records no changed paths (ADR 0028). */

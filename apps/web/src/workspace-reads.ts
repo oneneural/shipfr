@@ -146,8 +146,8 @@ export function useHomeReads(
 
 /**
  * Every readable project's requests (ADR 0029), for the inbox and the sidebar's count (SHIP-333.3), and with
- * `executions` each project's live executions, to say where a pending request's asker is. Under each project's key,
- * so the change events keep them live.
+ * `executions` each project's live executions, to say where a pending request's asker is. Under each project's
+ * `["requests", uid]` key, which the change events keep live (`invalidationsFor`).
  */
 export function useRequestReads(
 	projects: readonly ProjectListItem[] | undefined,

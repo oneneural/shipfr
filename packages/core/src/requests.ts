@@ -81,12 +81,12 @@ export function characters(text: string): number {
  * shows the form to its user, not to the model).
  */
 export function isPersonVia(via: string | null | undefined): boolean {
-	return (
-		via === "web" ||
-		via === "terminal" ||
-		via === "elicitation" ||
-		(via?.startsWith("elicitation ") ?? false)
-	);
+	return via === "web" || via === "terminal" || isElicitedVia(via);
+}
+
+/** Whether `via` is MCP elicitation's (ADR 0029, call 3): `elicitation`, or `elicitation <client>`. */
+export function isElicitedVia(via: string | null | undefined): boolean {
+	return via === "elicitation" || (via?.startsWith("elicitation ") ?? false);
 }
 
 /** Whether two attributions are the same asker: the same actor, or the same agent profile when both have one. */
@@ -567,7 +567,8 @@ function faultOf(request: RequestFile, resolution: ResolutionFile): ResolutionFa
 	if (resolution.outcome === "withdrawn") {
 		return sameAsker(request, resolution) || isPersonVia(resolution.via) ? null : "not_a_person";
 	}
-	if (sameAsker(request, resolution)) return "own_request";
+	// An elicited answer is the person at the asking agent's client, never the agent's own, even under one name.
+	if (!isElicitedVia(resolution.via) && sameAsker(request, resolution)) return "own_request";
 	if (request.answerBy !== "anyone" && !isPersonVia(resolution.via)) return "not_a_person";
 	if (request.kind === "decision") {
 		return request.options.some((option) => option.key === resolution.option) ? null : "bad_answer";
