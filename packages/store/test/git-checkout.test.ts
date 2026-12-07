@@ -160,6 +160,29 @@ describe("a checkout capture", spawns, () => {
 		expect(s.calls().at(-1)).toBe("symbolic-ref -q --short refs/remotes/origin/HEAD");
 	});
 
+	it("keeps the read without base and paths when the diff fails: no merge base, or a stale origin HEAD", async () => {
+		const s = scratch();
+		const repo = s.repo("repo");
+		s.commit(repo, { "a.txt": "1" }, "start");
+		fakeClone(s, repo);
+		s.git(repo, "switch", "-q", "--orphan", "atl-44");
+		const head = s.commit(repo, { "b.txt": "2" }, "unrelated");
+		const unrelated = await s.reader.checkout(repo, null);
+		expect(unrelated).toMatchObject({
+			kind: "checkout",
+			branch: "atl-44",
+			head,
+			base: null,
+			paths: null,
+		});
+		expect(unrelated.kind === "checkout" && unrelated.diffFailed).toMatch(/merge base/);
+		s.git(repo, "switch", "-q", "main");
+		s.git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone");
+		const stale = await s.reader.checkout(repo, null);
+		expect(stale).toMatchObject({ kind: "checkout", branch: "main", base: null, paths: null });
+		expect(stale.kind === "checkout" && typeof stale.diffFailed).toBe("string");
+	});
+
 	it("reads a detached HEAD as its commit with no branch, and an unborn branch with no head", async () => {
 		const s = scratch();
 		const repo = s.repo("repo");

@@ -92,19 +92,21 @@ export function createMcpServer(
 	return server;
 }
 
-/** What a connection keeps between calls: the issues it holds. */
+/** What a connection keeps between calls: the issues it holds, and the folders its starts named. */
 interface SessionState {
 	readonly held: McpSession["held"];
+	readonly folders: McpSession["folders"];
 }
 
 function newSession(): SessionState {
-	return { held: new Map() };
+	return { held: new Map(), folders: new Map() };
 }
 
 /** The session as tools see it, its `via` naming the client from its `initialize`. */
 function mcpSession(options: McpServerOptions, state: SessionState, server: McpServer): McpSession {
 	return {
 		held: state.held,
+		folders: state.folders,
 		version: options.version,
 		serviceVersion: options.serviceVersion ?? (async () => null),
 		runner: options.runner ?? null,

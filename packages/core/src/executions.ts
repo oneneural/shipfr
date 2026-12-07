@@ -3,8 +3,10 @@ import {
 	EXECUTION_CONTROLS,
 	EXECUTION_OUTCOMES,
 	EXECUTION_RUNNER_INSTANCE_MAX,
+	EXECUTION_RUNNER_NAME_MAX,
 	EXECUTION_SUMMARY_CHARS,
 	EXECUTIONS_FOLDER,
+	type ExecutionControl,
 	type ExecutionEntry,
 	type ExecutionLatest,
 	type ExecutionOutcome,
@@ -45,6 +47,7 @@ import {
 	extensions,
 	isPlainMapping,
 	isSingleLine,
+	RUNNER_NAME,
 	singleLine,
 	timestamp,
 	uid,
@@ -123,46 +126,10 @@ const outcome: ValueCheck = (value) =>
 			: { code: "validation.bad_value", expected: `one of ${EXECUTION_OUTCOMES.join(", ")}` };
 
 /**
- * The attempt's runner (ADR 0030): `name` in the form of a profile name, an optional one-line `instance`, and
- * `controls` drawn from cancel and retry, each once. Other keys in the mapping are kept and not read.
+ * The attempt's runner (ADR 0030) is never a reason to refuse the file: a runner that breaks its rule leaves the
+ * attempt without one (`readRunner`), and the file stays valid and writable for its holder.
  */
-const runner: ValueCheck = (value) => {
-	const expected =
-		"a mapping with name (a profile name), an optional instance (one line) and controls (cancel, retry)";
-	if (!isPlainMapping(value)) return { code: "validation.wrong_type", expected };
-	const { name, instance, controls } = value as Record<string, unknown>;
-	if (typeof name !== "string" || !AGENT_NAME.test(name)) {
-		return {
-			code: "validation.bad_value",
-			expected: `${expected}; name is missing or not a profile name`,
-		};
-	}
-	if (
-		instance !== undefined &&
-		(typeof instance !== "string" ||
-			!isSingleLine(instance) ||
-			instance.length > EXECUTION_RUNNER_INSTANCE_MAX)
-	) {
-		return {
-			code: "validation.bad_value",
-			expected: `${expected}; instance is one line of at most ${EXECUTION_RUNNER_INSTANCE_MAX} characters`,
-		};
-	}
-	if (controls !== undefined) {
-		const list = Array.isArray(controls) ? controls : null;
-		if (
-			list === null ||
-			list.some((item) => !(EXECUTION_CONTROLS as readonly unknown[]).includes(item)) ||
-			new Set(list).size !== list.length
-		) {
-			return {
-				code: "validation.bad_value",
-				expected: `${expected}; controls is a list of ${EXECUTION_CONTROLS.join(" and ")}, each once`,
-			};
-		}
-	}
-	return null;
-};
+const runner: ValueCheck = () => null;
 
 /** ADR 0014's frontmatter of an execution file, with ADR 0030's runner. */
 const EXECUTION_RULES: FileRules = {
@@ -333,6 +300,8 @@ export function viewExecution(
 	}
 	const body = readExecutionBody(source.body);
 	diagnostics.push(...entryDiagnostics(body, source, ended));
+	const ran = readRunner(source.data.runner, at("runner"));
+	diagnostics.push(...ran.diagnostics);
 
 	const ordered = sortDiagnostics(diagnostics);
 	return {
@@ -350,7 +319,7 @@ export function viewExecution(
 		startedAt: value("started_at"),
 		endedAt,
 		outcome: ended,
-		runner: runnerOf(value<Record<string, unknown>>("runner")),
+		runner: ran.runner,
 		body,
 		text: source.body,
 		diagnostics: ordered,
@@ -359,13 +328,70 @@ export function viewExecution(
 	};
 }
 
-/** A `runner` mapping that follows its rule, as contracts give it. */
-function runnerOf(value: Record<string, unknown> | null): ExecutionRunner | null {
-	if (value === null) return null;
+/**
+ * The runner a file names (ADR 0030), as contracts give it, with what reading it found. A mapping that breaks the
+ * rule (no profile-form name of at most 64 characters, an instance that isn't one line of at most 100, controls that
+ * aren't a list) leaves the attempt without a runner, with a warning. A control this build doesn't know is ignored
+ * with a note, and the known ones are kept; so are other keys of the mapping, unread.
+ */
+function readRunner(
+	value: unknown,
+	at: { readonly line?: number },
+): { readonly runner: ExecutionRunner | null; readonly diagnostics: readonly Diagnostic[] } {
+	if (value === undefined || value === null) return { runner: null, diagnostics: [] };
+	const ignored = (why: string): { runner: null; diagnostics: Diagnostic[] } => ({
+		runner: null,
+		diagnostics: [
+			{
+				code: "execution.runner_ignored",
+				severity: "warning",
+				message: `\`runner\` is ignored: ${why}. The attempt is read as having no runner.`,
+				...at,
+			},
+		],
+	});
+	if (!isPlainMapping(value)) return ignored("it is not a mapping");
+	const { name, instance, controls } = value as Record<string, unknown>;
+	if (typeof name !== "string" || !RUNNER_NAME.test(name)) {
+		return ignored(
+			`its name is missing or not a lowercase letter, then lowercase letters, digits and -, at most ${EXECUTION_RUNNER_NAME_MAX} in all`,
+		);
+	}
+	if (
+		instance !== undefined &&
+		instance !== null &&
+		(typeof instance !== "string" ||
+			!isSingleLine(instance) ||
+			instance.length > EXECUTION_RUNNER_INSTANCE_MAX)
+	) {
+		return ignored(
+			`its instance is not one line of at most ${EXECUTION_RUNNER_INSTANCE_MAX} characters`,
+		);
+	}
+	if (controls !== undefined && controls !== null && !Array.isArray(controls)) {
+		return ignored("its controls are not a list");
+	}
+	const diagnostics: Diagnostic[] = [];
+	const known: ExecutionControl[] = [];
+	for (const item of Array.isArray(controls) ? controls : []) {
+		if ((EXECUTION_CONTROLS as readonly unknown[]).includes(item)) {
+			if (!known.includes(item as ExecutionControl)) known.push(item as ExecutionControl);
+			continue;
+		}
+		diagnostics.push({
+			code: "execution.unknown_control",
+			severity: "note",
+			message: `${JSON.stringify(item)} is not a control this version knows (${EXECUTION_CONTROLS.join(", ")}); it is ignored.`,
+			...at,
+		});
+	}
 	return {
-		name: value.name as string,
-		instance: typeof value.instance === "string" ? value.instance : null,
-		controls: Array.isArray(value.controls) ? (value.controls as ExecutionRunner["controls"]) : [],
+		runner: {
+			name,
+			instance: typeof instance === "string" ? instance : null,
+			controls: EXECUTION_CONTROLS.filter((control) => known.includes(control)),
+		},
+		diagnostics,
 	};
 }
 

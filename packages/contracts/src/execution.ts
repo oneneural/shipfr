@@ -59,26 +59,77 @@ export interface ExecutionRunnerInput {
 }
 
 /**
+ * The controls a runner acts on, as one comma-separated text (ADR 0030): `none`, or nothing, for none; else each a
+ * known control. The flag `--controls` and `SHIPFR_RUNNER_CONTROLS` read it the same way. Null when a word is
+ * neither, or `none` comes with a control.
+ */
+export function parseControls(text: string): ExecutionControl[] | null {
+	const words = text
+		.split(",")
+		.map((word) => word.trim())
+		.filter((word) => word !== "");
+	if (words.length === 1 && words[0] === "none") return [];
+	const controls: ExecutionControl[] = [];
+	for (const word of words) {
+		if (!(EXECUTION_CONTROLS as readonly string[]).includes(word)) return null;
+		if (!controls.includes(word as ExecutionControl)) controls.push(word as ExecutionControl);
+	}
+	return controls;
+}
+
+/** The runner the environment names, or why it can't be used: the message names the variable. */
+export type RunnerFromEnvironment =
+	| { readonly ok: true; readonly runner: ExecutionRunnerInput | null }
+	| { readonly ok: false; readonly message: string };
+
+/**
  * The runner a harness names in the agent's environment (ADR 0030): `SHIPFR_RUNNER`, with `SHIPFR_RUNNER_INSTANCE`
- * and `SHIPFR_RUNNER_CONTROLS` (comma-separated, `none` or empty for none). Null without `SHIPFR_RUNNER`. Values are
- * passed on as given: the start checks them.
+ * and `SHIPFR_RUNNER_CONTROLS` (`parseControls`). No runner without `SHIPFR_RUNNER`. Each value is checked by the
+ * rule the start applies, so every surface that reads the environment refuses the same values, naming the variable.
  */
 export function runnerFromEnvironment(
 	env: Readonly<Record<string, string | undefined>>,
-): ExecutionRunnerInput | null {
+): RunnerFromEnvironment {
 	const name = env.SHIPFR_RUNNER?.trim();
-	if (name === undefined || name === "") return null;
+	if (name === undefined || name === "") return { ok: true, runner: null };
+	if (!EXECUTION_RUNNER_NAME.test(name)) {
+		return {
+			ok: false,
+			message: `SHIPFR_RUNNER is ${JSON.stringify(name)}, not a runner name: a lowercase letter, then up to ${EXECUTION_RUNNER_NAME_MAX - 1} lowercase letters, digits and hyphens, such as herdr.`,
+		};
+	}
 	const instance = env.SHIPFR_RUNNER_INSTANCE?.trim();
-	const controls = (env.SHIPFR_RUNNER_CONTROLS ?? "")
-		.split(",")
-		.map((word) => word.trim())
-		.filter((word) => word !== "" && word !== "none");
+	if (
+		instance !== undefined &&
+		(/[\r\n\u2028\u2029]/.test(instance) || instance.length > EXECUTION_RUNNER_INSTANCE_MAX)
+	) {
+		return {
+			ok: false,
+			message: `SHIPFR_RUNNER_INSTANCE is one line of at most ${EXECUTION_RUNNER_INSTANCE_MAX} characters.`,
+		};
+	}
+	const controls = parseControls(env.SHIPFR_RUNNER_CONTROLS ?? "");
+	if (controls === null) {
+		return {
+			ok: false,
+			message: `SHIPFR_RUNNER_CONTROLS is ${JSON.stringify(env.SHIPFR_RUNNER_CONTROLS)}: give ${EXECUTION_CONTROLS.join(", ")} or none, comma-separated.`,
+		};
+	}
 	return {
-		name,
-		...(instance === undefined || instance === "" ? {} : { instance }),
-		controls: controls as ExecutionControl[],
+		ok: true,
+		runner: {
+			name,
+			...(instance === undefined || instance === "" ? {} : { instance }),
+			controls,
+		},
 	};
 }
+
+/** At most this many characters in a runner's `name`, which has the form of a profile name. */
+export const EXECUTION_RUNNER_NAME_MAX = 64;
+
+/** A runner's name (ADR 0030): a lowercase letter, then lowercase letters, digits and `-`, at most 64 in all. */
+export const EXECUTION_RUNNER_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 
 /** At most this many characters in a runner's `instance`. */
 export const EXECUTION_RUNNER_INSTANCE_MAX = 100;

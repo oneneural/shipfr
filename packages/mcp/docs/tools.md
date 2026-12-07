@@ -127,7 +127,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
     The envelope's `command` is `issue.note`
 - `issue_claim`, as `shipfr issue claim`
   - Arguments: `ref`, `lease_minutes?` (1 to 1440, default 60), `start?` (true: open an execution under the claim), and with `start` ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)):
-    `runner?` (`name`, `instance?`, `controls?` from `cancel` and `retry`: what runs the attempt; default the server's `SHIPFR_RUNNER`, `SHIPFR_RUNNER_INSTANCE` and `SHIPFR_RUNNER_CONTROLS`, else this session, named after its client with `controls: ["cancel"]`),
+    `runner?` (`name`, `instance?`, `controls?` from `cancel` and `retry`: what runs the attempt; default the server's `SHIPFR_RUNNER`, `SHIPFR_RUNNER_INSTANCE` and `SHIPFR_RUNNER_CONTROLS` (checked when `mcp start` runs), else this session, named after its client with `controls: ["cancel"]`),
     `folder?` (an absolute folder on this machine whose Git says where the work is, when it isn't the server's folder; never written) and `workspace?` (`repository?`, `branch?`, `worktree?`, `isolation?`, `paths?`: the place as told, for a sandbox ShipFR can't read)
   - `data`: `IssueClaim`: `change` (`claimed`, or `renewed` when this session already held it) and the `claim`; with `start`, `execution` (`change` `started`, or `unchanged` for this session's live one, and the `ExecutionSummary`)
 - `issue_renew`, as `shipfr issue renew`
@@ -155,7 +155,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: `ref` (the handle: an execution's ID such as `ATL-44-e1`, any case, or UID; never an issue)
   - `data`: `ExecutionResume`: `execution_show`'s answer (the summary, `last_handoff`, the newest entries) with `change` (`resumed`, or `unchanged` when this session holds it already), `issue` and `claim` (this session's now, at the next generation)
 - `issue_submit`, as `shipfr issue submit`
-  - Arguments: `ref`, `summary`, `expected_revision`, and optionally `revision` (the commit), `branch`, `to` (a review state), `keep_claim`, `check`, `folder` (whose Git gives the `Workspace` entry written just before `Submitted`; default the server's folder), `idempotency_key`
+  - Arguments: `ref`, `summary`, `expected_revision`, and optionally `revision` (the commit), `branch`, `to` (a review state), `keep_claim`, `check`, `folder` (whose Git gives the `Workspace` entry written just before `Submitted`; default the folder this session's start named, else the server's folder, whose entry is written only when the attempt's latest place was read from the same repository and worktree), `idempotency_key`
   - `data`: `IssueSubmit`: the `issue` with its `status` now, `move` (`from`, `to`; null when it was in review already), `check`, `opened`, the `execution` ended as `submitted`, its `Submitted` `entry`, `claim` (null once released; this session's when kept), `previous_revision` and `revision`
 - `doc_create`, as `shipfr doc create`
   - Arguments: `path` (a new `.md` file inside a mount, or with `series` the folder for the record), `series?`, `title?` and `status?` (with `series` only), `body?`, `idempotency_key?`

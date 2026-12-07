@@ -2113,6 +2113,30 @@ describe("claims", () => {
 		expect(bad.isError).toBe(true);
 	});
 
+	it("submits from the folder a start named, unless the submit names one, and forgets it after", async () => {
+		const calls: Calls = [];
+		const submitted = ok({
+			project: { uid: "019b3fa1-2ce8-7000-8000-000000000001", key: "ATL" },
+			issue: { uid: "u1", id: "ATL-1", title: "T", file: ".shipfr/issues/ATL-1-t.md" },
+			check: false,
+			claim: view,
+		});
+		const client = await connect(
+			fakeApi({ claimIssue: held("u1", "claimed", view), submitIssue: submitted }, calls),
+		);
+		const submit = { summary: "S", expected_revision: "sha256:abcdefabcdef" };
+		await call(client, "issue_claim", { ref: "ATL-1", start: true, folder: "/srv/wt17" });
+		await call(client, "issue_submit", { ref: "ATL-1", ...submit, keep_claim: true });
+		// The attempt ended: a later submit reads the server's folder again.
+		await call(client, "issue_submit", { ref: "ATL-1", ...submit, keep_claim: true });
+		await call(client, "issue_claim", { ref: "u1", start: true, folder: "/srv/wt18" });
+		await call(client, "issue_submit", { ref: "ATL-1", ...submit, folder: "/srv/other" });
+		const folders = calls
+			.filter(([name]) => name === "submitIssue")
+			.map(([, input]) => (input as { folder?: string }).folder ?? null);
+		expect(folders).toStrictEqual(["/srv/wt17", null, "/srv/other"]);
+	});
+
 	it("issue_next with claim takes it with the session's holder, and the session releases it at the end", async () => {
 		const calls: Calls = [];
 		const project = {

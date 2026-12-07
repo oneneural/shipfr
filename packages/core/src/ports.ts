@@ -1020,6 +1020,11 @@ export type CheckoutRead =
 			readonly paths: readonly string[] | null;
 			/** Whether the work tree has uncommitted changes, untracked files included. */
 			readonly dirty: boolean;
+			/**
+			 * Set when the diff with the base failed without timing out (a stale `origin/HEAD`, no merge base in a shallow
+			 * clone): `base` and `paths` are then null, and the rest was read (ADR 0030).
+			 */
+			readonly diffFailed?: string;
 	  };
 
 /** A commit as the repository holding a folder has it; none outside a work tree, without Git, or without the commit. */

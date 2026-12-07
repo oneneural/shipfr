@@ -5,6 +5,7 @@ import {
 	type ExecutionIsolation,
 	type ExecutionRunnerInput,
 	type ExecutionWorkspaceInput,
+	parseControls,
 	runnerFromEnvironment,
 } from "@shipfr/contracts";
 import type { Command } from "commander";
@@ -72,7 +73,10 @@ export function placeOptions(command: Command, branch: "own" | "told"): Command 
 	return command;
 }
 
-/** The runner to send: the flags, else the environment, else none. A string is a usage error. */
+/**
+ * The runner to send: the flags, else the environment (checked as `mcp start` checks it, naming the variable), else
+ * none. A string is a usage error.
+ */
 export function runnerOf(
 	cli: Runner,
 	options: RunnerOptions,
@@ -82,15 +86,17 @@ export function runnerOf(
 			return "--runner-instance and --controls go with --runner.";
 		}
 		const named = runnerFromEnvironment(cli.io.env);
-		if (named === null) return {};
-		const wrong = named.controls?.find((word) => !EXECUTION_CONTROLS.includes(word));
-		if (wrong !== undefined) {
-			return `SHIPFR_RUNNER_CONTROLS names ${JSON.stringify(wrong)}: give ${EXECUTION_CONTROLS.join(", ")} or none, comma-separated.`;
-		}
-		return { runner: named };
+		if (!named.ok) return named.message;
+		return named.runner === null ? {} : { runner: named.runner };
 	}
-	const controls = controlsOf(options.controls);
-	if (typeof controls === "string") return controls;
+	let controls: ExecutionControl[] | undefined;
+	if (options.controls !== undefined) {
+		const parsed = parseControls(options.controls);
+		if (parsed === null) {
+			return `--controls takes ${EXECUTION_CONTROLS.join(", ")} or none, comma-separated, such as --controls cancel,retry.`;
+		}
+		controls = parsed;
+	}
 	return {
 		runner: {
 			name: options.runner,
@@ -98,21 +104,6 @@ export function runnerOf(
 			...(controls === undefined ? {} : { controls }),
 		},
 	};
-}
-
-function controlsOf(text: string | undefined): ExecutionControl[] | undefined | string {
-	if (text === undefined) return undefined;
-	const words = text
-		.split(",")
-		.map((word) => word.trim())
-		.filter((word) => word !== "");
-	if (words.length === 1 && words[0] === "none") return [];
-	for (const word of words) {
-		if (!EXECUTION_CONTROLS.includes(word as ExecutionControl)) {
-			return `--controls takes ${EXECUTION_CONTROLS.join(", ")} or none, comma-separated, such as --controls cancel,retry.`;
-		}
-	}
-	return words as ExecutionControl[];
 }
 
 /**

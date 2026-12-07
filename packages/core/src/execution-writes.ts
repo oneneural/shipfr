@@ -40,6 +40,7 @@ import {
 	type ExecutionFile,
 	entryOf,
 	type Liveness,
+	latestWorkspace,
 	loadExecutions,
 	namesIssue,
 	parseExecutionRef,
@@ -915,6 +916,24 @@ export async function appendEntry(
 }
 
 /**
+ * The submit's Workspace entry, unless the folder it read isn't the attempt's place (ADR 0030): a submit that names
+ * no folder reads the caller's own, which for an MCP server is where its client was launched. So without a named
+ * folder, an attempt whose latest place was told, or was another repository or worktree, keeps that place.
+ */
+function submitPlace(
+	built: ReturnType<typeof placeEntry>,
+	place: PlaceRead | null,
+	file: ExecutionFile,
+): ReturnType<typeof placeEntry> {
+	if (built === null || place?.kind !== "checkout" || place.named) return built;
+	const latest = latestWorkspace(file);
+	if (latest === null) return built;
+	if (latest.source === "told") return null;
+	const now = workspaceOf({ ...built.source, line: 0 });
+	return now.repository === latest.repository && now.worktree === latest.worktree ? built : null;
+}
+
+/**
  * The Workspace entry a place gives a file as it is now (ADR 0030), numbered after its Workspace entries; null when
  * there is none. The place was checked against the project before the lock, so building it can't fail here.
  */
@@ -1117,7 +1136,7 @@ export async function recordSubmit(
 		(file) => {
 			read.file = file;
 			if (file.outcome !== "submitted") {
-				const before = placeEntry(place, project, file, at);
+				const before = submitPlace(placeEntry(place, project, file, at), place, file);
 				return {
 					entry: { heading: "Submitted", facts, text: submitted.text },
 					...(before === null ? {} : { before: [before.entry] }),

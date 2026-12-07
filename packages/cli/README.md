@@ -179,7 +179,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   `.shipfr/executions/<issue>-e<n>.md`, its frontmatter, and a `Workspace 1` entry when the folder is a Git work tree.
   The actor's live one is returned as it is; someone else's claim exits 4 ([executions](docs/output.md#executions)).
   What runs it and where it works ([ADR 0030](../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)):
-  `--runner`, `--runner-instance` and `--controls` name the runner (else `SHIPFR_RUNNER`, `SHIPFR_RUNNER_INSTANCE` and `SHIPFR_RUNNER_CONTROLS`, else none), written in the frontmatter.
+  `--runner`, `--runner-instance` and `--controls` name the runner (else `SHIPFR_RUNNER`, `SHIPFR_RUNNER_INSTANCE` and `SHIPFR_RUNNER_CONTROLS`, else none), written in the frontmatter. A bad environment value is a usage error naming the variable, as at `shipfr mcp start`.
   The place is read from local Git in the current folder, or `--folder` (absolute): repository, branch, head, the worktree's name (never its path), isolation (`shared` in the registered checkout, `worktree`, `clone`) and changed paths; outside a work tree nothing is recorded.
   `--isolation` (`container`, `vm`, `remote`, or a read one), `--worktree-name`, `--repository`, `--branch` and `--path` tell it instead, for a sandbox ShipFR can't read.
 - `shipfr execution list [--issue REF] [--agent NAME] [--live|--ended] [--limit N] [--cursor C]`: the project's executions, newest first: ID, state (`running`, `waiting`, `submitted`, `released`, `revoked`, `expired`, `reset`, `orphaned`), who, where (only when one recorded it), start, last update, entry count. 20 a page by default.

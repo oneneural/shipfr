@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	type ExecutionWorkspace,
+	parseControls,
 	runnerFromEnvironment,
 	runnerText,
 	workspaceText,
@@ -55,15 +56,49 @@ describe("runnerFromEnvironment", () => {
 			runnerFromEnvironment({
 				SHIPFR_RUNNER: " herdr ",
 				SHIPFR_RUNNER_INSTANCE: "pane-3",
-				SHIPFR_RUNNER_CONTROLS: "cancel, retry",
+				SHIPFR_RUNNER_CONTROLS: "retry, cancel",
 			}),
-		).toStrictEqual({ name: "herdr", instance: "pane-3", controls: ["cancel", "retry"] });
-		expect(
-			runnerFromEnvironment({ SHIPFR_RUNNER: "ci", SHIPFR_RUNNER_CONTROLS: "none" }),
 		).toStrictEqual({
-			name: "ci",
-			controls: [],
+			ok: true,
+			runner: { name: "herdr", instance: "pane-3", controls: ["retry", "cancel"] },
 		});
-		expect(runnerFromEnvironment({ SHIPFR_RUNNER_INSTANCE: "x" })).toBeNull();
+		for (const none of ["none", "", " , "]) {
+			expect(
+				runnerFromEnvironment({ SHIPFR_RUNNER: "ci", SHIPFR_RUNNER_CONTROLS: none }),
+			).toStrictEqual({ ok: true, runner: { name: "ci", controls: [] } });
+		}
+		expect(runnerFromEnvironment({ SHIPFR_RUNNER_INSTANCE: "x" })).toStrictEqual({
+			ok: true,
+			runner: null,
+		});
+	});
+
+	it("refuses what a start would, naming the variable", () => {
+		const message = (env: Record<string, string>): string => {
+			const read = runnerFromEnvironment(env);
+			return read.ok ? "" : read.message;
+		};
+		expect(message({ SHIPFR_RUNNER: "Herdr" })).toMatch(/^SHIPFR_RUNNER is "Herdr"/);
+		expect(message({ SHIPFR_RUNNER: `r${"x".repeat(64)}` })).toMatch(/^SHIPFR_RUNNER is/);
+		expect(message({ SHIPFR_RUNNER: `r${"x".repeat(63)}` })).toBe("");
+		expect(message({ SHIPFR_RUNNER: "herdr", SHIPFR_RUNNER_INSTANCE: "i".repeat(101) })).toMatch(
+			/^SHIPFR_RUNNER_INSTANCE /,
+		);
+		expect(message({ SHIPFR_RUNNER: "herdr", SHIPFR_RUNNER_CONTROLS: "pause" })).toMatch(
+			/^SHIPFR_RUNNER_CONTROLS is "pause"/,
+		);
+		expect(message({ SHIPFR_RUNNER: "herdr", SHIPFR_RUNNER_CONTROLS: "none,cancel" })).toMatch(
+			/^SHIPFR_RUNNER_CONTROLS /,
+		);
+	});
+});
+
+describe("parseControls", () => {
+	it("reads none or nothing as none, each known control once, and refuses the rest", () => {
+		expect(parseControls("none")).toStrictEqual([]);
+		expect(parseControls("")).toStrictEqual([]);
+		expect(parseControls("cancel,retry,cancel")).toStrictEqual(["cancel", "retry"]);
+		expect(parseControls("none,retry")).toBeNull();
+		expect(parseControls("pause")).toBeNull();
 	});
 });

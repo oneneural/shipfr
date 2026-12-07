@@ -2,8 +2,10 @@ import {
 	type ClaimHolder,
 	type CommandName,
 	type CommentPage,
+	EXECUTION_RUNNER_NAME_MAX,
 	type ExecutionRunnerInput,
 	type IssueClaim,
+	type IssueSubmit,
 	LIST_PAGE_DEFAULT,
 	type MilestonePage,
 	type Outcome,
@@ -143,7 +145,7 @@ function runnerOf(
 		.toLowerCase()
 		.replace(/[^a-z0-9-]+/g, "-")
 		.replace(/^[^a-z]+/, "")
-		.slice(0, 32)
+		.slice(0, EXECUTION_RUNNER_NAME_MAX)
 		.replace(/-+$/, "");
 	return { name: name === "" ? "mcp" : name, controls: ["cancel"] };
 }
@@ -157,6 +159,11 @@ export interface McpSession {
 	holder(): ClaimHolder;
 	/** The issues this session holds, by UID: the scope and reference to release each with. */
 	readonly held: Map<string, { readonly project: string; readonly ref: string }>;
+	/**
+	 * The folder a start named for an issue's attempt (ADR 0030), by the issue's UID and its ID: a submit that names
+	 * none reads that folder, not the server's, so the place it records is the attempt's.
+	 */
+	readonly folders: Map<string, string>;
 	/** The connection as `server_info` reports it: what the client said in its `initialize`, and what was agreed. */
 	connection(): {
 		readonly protocol_version: string | null;
@@ -362,6 +369,7 @@ export const TOOLS: readonly Tool[] = [
 			if (outcome.ok && outcome.value.claim) {
 				const { project, issue } = outcome.value;
 				session.held.set(issue.uid, { project: project.uid, ref: issue.uid });
+				if (args.start === true) startedIn(session, issue, args.folder);
 			}
 			return outcome;
 		},
@@ -869,8 +877,8 @@ export const TOOLS: readonly Tool[] = [
 		schema: issueClaimSchema,
 		command: "issue.claim",
 		readOnly: false,
-		call: (api, args, cwd, session) =>
-			tracked(
+		async call(api, args, cwd, session) {
+			const outcome = await tracked(
 				session,
 				args,
 				api.claimIssue({
@@ -883,7 +891,10 @@ export const TOOLS: readonly Tool[] = [
 					...(args.workspace === undefined ? {} : { workspace: args.workspace }),
 					...(args.folder === undefined ? {} : { folder: args.folder }),
 				}),
-			),
+			);
+			if (outcome.ok && args.start === true) startedIn(session, outcome.value.issue, args.folder);
+			return outcome;
+		},
 	}),
 	tool<IssueRenewArgs>({
 		name: "issue_renew",
@@ -1034,14 +1045,23 @@ export const TOOLS: readonly Tool[] = [
 		command: "issue.submit",
 		readOnly: false,
 		async call(api, args, cwd, session) {
+			// Without a folder, the one this session's start named (ADR 0030), so the place recorded is the attempt's.
+			const folder = args.folder ?? session.folders.get(args.ref);
 			const outcome = await api.submitIssue({
 				scope: scopeOf(cwd, args.project),
 				...rest(args),
+				...(folder === undefined ? {} : { folder }),
 				holder: session.holder(),
 			});
 			// A released claim is no longer this session's to release when it ends.
 			if (outcome.ok && !outcome.value.check && outcome.value.claim === null) {
 				session.held.delete(outcome.value.issue.uid);
+			}
+			// The attempt ended: work after it (keep_claim) is a new attempt, which names its own folder.
+			if (outcome.ok && !outcome.value.check) {
+				session.folders.delete(args.ref);
+				const issue = outcome.value.issue as IssueSubmit["issue"] | undefined;
+				if (issue !== undefined) forgetFolder(session, issue);
 			}
 			return outcome;
 		},
@@ -1212,6 +1232,31 @@ export const TOOLS: readonly Tool[] = [
 ];
 
 /** Keeps the session's list of held issues up to date with a claim call's outcome. */
+/**
+ * Remembers the folder a start named for the issue's attempt (by its UID and ID), or forgets an earlier one when this
+ * start named none: the attempt then works in the server's folder.
+ */
+function startedIn(
+	session: McpSession,
+	issue: { readonly uid: string; readonly id: string | null },
+	folder: string | undefined,
+): void {
+	if (folder === undefined) {
+		forgetFolder(session, issue);
+		return;
+	}
+	session.folders.set(issue.uid, folder);
+	if (issue.id !== null) session.folders.set(issue.id, folder);
+}
+
+function forgetFolder(
+	session: McpSession,
+	issue: { readonly uid: string; readonly id: string | null },
+): void {
+	session.folders.delete(issue.uid);
+	if (issue.id !== null) session.folders.delete(issue.id);
+}
+
 async function tracked(
 	session: McpSession,
 	args: { readonly project?: string; readonly ref: string },

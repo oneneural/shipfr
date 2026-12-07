@@ -69,18 +69,18 @@ retry_of: "ATL-44-e1"
 
 | Key | Meaning |
 | --- | --- |
-| `runner.name` | The runner, by the agent profile name rule: a lowercase letter, then up to 31 lowercase letters, digits and `-` (`herdr`, `symphony`, `claude-code`) |
+| `runner.name` | The runner, in the form of an agent profile name but longer: a lowercase letter, then up to 63 lowercase letters, digits and `-` (`herdr`, `symphony`, `claude-code`) |
 | `runner.instance` | Optional: which instance of the runner (a pane, a worker, a job), one line of at most 100 characters. Gives a runner back its own attempts after it reconnects |
 | `runner.controls` | The controls the runner acts on, written in the order `cancel`, `retry`; left out when none. A control the runner doesn't list is `unsupported` the moment it is asked |
 | `dispatch_key` | Optional, SHIP-335.3. A start with this key returns this attempt and never starts another |
 | `retry_of` | Optional, SHIP-335.3. The attempt this one retries, by ID: an issue's attempts form a chain |
 
-A `runner` with another key, a bad name, a multi-line or long instance, or a control outside the list is `invalid_input` at start and writes nothing; read from a file, it is `validation.bad_value` and the attempt has no runner.
+A `runner` with another key, a bad name, a multi-line or long instance, or a control outside the list is `invalid_input` at start and writes nothing. Read from a file, a runner never makes the file invalid, so its holder can always append: a mapping that breaks the rule (not a mapping, a bad name, a bad instance, `controls` not a list) is ignored with the warning `execution.runner_ignored`, and the attempt has no runner; a control this build doesn't know is ignored with the note `execution.unknown_control`, and the known ones are kept. Other keys of the mapping are kept and not read.
 
 **Where the runner comes from,** at `execution start`, `issue claim --start` and `issue next --claim --start` (MCP `issue_claim` and `issue_next` with `start: true`):
 
 1. the CLI's `--runner <name>`, `--runner-instance <id>` and `--controls cancel,retry` (or `none`), or MCP's `runner` argument;
-2. else `SHIPFR_RUNNER`, `SHIPFR_RUNNER_INSTANCE` and `SHIPFR_RUNNER_CONTROLS` (comma-separated), which a harness sets in the agent's environment. `shipfr mcp start` reads them when it starts;
+2. else `SHIPFR_RUNNER`, `SHIPFR_RUNNER_INSTANCE` and `SHIPFR_RUNNER_CONTROLS` (comma-separated), which a harness sets in the agent's environment. `shipfr mcp start` reads them when it starts, and the CLI on each start. Both check them by the rules above and refuse a bad value as a usage error naming the variable, `mcp start` before it serves anything. `--controls` and `SHIPFR_RUNNER_CONTROLS` read alike: `none`, or nothing, for none, else each a known control; `none` beside a control is refused;
 3. else, for an MCP session, the session itself: its client's name, lower-cased with other characters as `-` (`Claude Code` is `claude-code`; `mcp` when nothing is left), with `controls: [cancel]`, since it hears of a cancel on its next call;
 4. else, from the CLI, no `runner` key: the attempt supports no controls and is shown as one ShipFR can't cancel or retry.
 
@@ -111,8 +111,8 @@ A new entry kind, appended like Progress and only by the claim holder at its gen
 | Fact or field | Meaning |
 | --- | --- |
 | `Repository` | A key of the descriptor's `repositories`. Read from Git: matched by the common Git directory (this machine's binding), else by the normalized `origin` remote. Left out when none matches |
-| `Branch`, `Head`, `Base` | As a checkout capture's `branch` record (ADR 0028). `Head` is left out on an unborn branch; without a base there are no paths |
-| `Worktree` | `main` for a repository's main work tree, else Git's name for the linked worktree (the last part of its Git directory, `<common dir>/worktrees/<name>`). Never a path. Told: letters, digits, `.`, `_` and `-`, at most 100 |
+| `Branch`, `Head`, `Base` | As a checkout capture's `branch` record (ADR 0028). `Head` is left out on an unborn branch; without a base there are no paths. When the diff with the base fails without timing out (a stale `origin/HEAD`, no merge base in a shallow clone), the entry is written without `Base` and paths; ADR 0028's capture still refuses then |
+| `Worktree` | `main` for a repository's main work tree, else Git's name for the linked worktree (the last part of its Git directory, `<common dir>/worktrees/<name>`). Never a path. Told or read: letters, digits, `.`, `_` and `-`, at most 100; a name read from Git that breaks this is left out |
 | `Isolation` | `shared`, `worktree` or `clone` when read; `container`, `vm` or `remote` only when told. Left out when unknown |
 | `Source` | `checkout` (read from Git) or `told` |
 | `Paths truncated` | How many changed paths were left out past 500 |
@@ -126,6 +126,7 @@ Facts are written in this order, each only when known. At least one of repositor
   - `clone`: another clone, matched only by its `origin` remote.
 - **Read automatically:** when the attempt opens (Workspace 1 goes in the new file, one write) and when it submits (just before `Submitted`, the same append), if the folder is a work tree; and on `execution progress` and `execution handoff` with `--checkout` (MCP `checkout: true`), just before the posted entry in the same append.
 - **The folder** is the caller's: the CLI's current folder, or `--folder <absolute path>`; MCP's server folder, or its `folder` argument, since an MCP server runs where the client was launched. A relative folder is `invalid_input`. The folder is never written.
+- **At submit,** a folder that isn't named may not be the attempt's: an MCP server's own folder is where its client was launched. So an MCP session submits from the folder its start named, unless the submit names one. And a submit that names no folder records nothing when the attempt's latest place was told, or was another repository or worktree than the folder read; the latest place stands.
 - **Git is read before the project lock,** as ADR 0028's capture does; the binding is matched under it. A folder outside a work tree, or no Git, writes no Workspace entry and fails nothing. Only an asked `checkout` then warns, `execution.no_checkout`.
 - **Told:** `--isolation`, `--worktree-name`, `--repository`, `--path` (repeatable) and `--branch` (MCP `workspace`), with `Source: told`, for a sandbox ShipFR can't read. On `execution handoff`, whose `--branch` is the handoff's own, `--branch` joins the told place only beside another of these. A told repository must be one of the project's. A told place and `--checkout` together are `invalid_input`.
 - **Idempotency:** a post's `checkout` and told place are part of its `idempotency_key` input; the folder, a machine path, is not.

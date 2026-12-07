@@ -151,16 +151,95 @@ describe("the runner (ADR 0030)", () => {
 		expect(without.code).toBe("invalid_input");
 	});
 
-	it("reads a runner from an older build's file as none, with a note, and an unknown key as a note", async () => {
+	it("takes a runner name of 64 characters in the profile form, and refuses 65", async () => {
+		const t = atlas();
+		const long = `r${"x".repeat(63)}`;
+		const refused = error(
+			await t.api.startExecution({
+				scope: { cwd: ROOT },
+				ref: "ATL-42",
+				holder: A,
+				runner: { name: `${long}x` },
+			}),
+		);
+		expect(refused).toMatchObject({ code: "invalid_input", details: { field: "runner.name" } });
+		const started = value(
+			await t.api.startExecution({
+				scope: { cwd: ROOT },
+				ref: "ATL-42",
+				holder: A,
+				runner: { name: long },
+			}),
+		);
+		expect(started.execution.runner?.name).toBe(long);
+	});
+
+	it("reads a runner that breaks the rule as none, with a warning, and the file stays valid and writable", async () => {
+		const bad = [
+			`runner:\n  name: "Bad Name"\n`,
+			`runner:\n  name: "r${"x".repeat(100)}"\n`,
+			`runner:\n  name: "herdr"\n  instance: "${"i".repeat(101)}"\n`,
+			`runner:\n  name: "herdr"\n  controls: "cancel"\n`,
+			`runner: "herdr"\n`,
+		];
+		for (const runner of bad) {
+			const t = atlas();
+			value(await t.api.startExecution({ scope: { cwd: ROOT }, ref: "ATL-42", holder: A }));
+			const text = t.file().replace(/started_at: "[^"]+"\n/, (line) => `${line}${runner}`);
+			t.content.execution(ROOT, "ATL-42-e1.md", text);
+			const shown = value(await t.api.showExecution({ scope: { cwd: ROOT }, ref: "ATL-42-e1" }));
+			expect(shown.execution.runner, runner).toBeNull();
+			expect(
+				shown.execution.diagnostics.map((d) => [d.code, d.severity]),
+				runner,
+			).toStrictEqual([["execution.runner_ignored", "warning"]]);
+			t.tick(60_000);
+			value(
+				await t.api.postProgress({
+					scope: { cwd: ROOT },
+					ref: "ATL-42",
+					holder: A,
+					summary: "Still going.",
+				}),
+			);
+			t.tick(60_000);
+			value(
+				await t.api.submitIssue({
+					scope: { cwd: ROOT },
+					ref: "ATL-42",
+					holder: A,
+					summary: "Done.",
+				}),
+			);
+			expect(t.file(), runner).toContain(runner);
+			expect(t.file()).toContain("## Progress 1");
+			expect(t.file()).toContain("## Submitted");
+		}
+	});
+
+	it("ignores a control this build doesn't know with a note, and keeps the known ones", async () => {
 		const t = atlas();
 		value(await t.api.startExecution({ scope: { cwd: ROOT }, ref: "ATL-42", holder: A }));
 		const text = t
 			.file()
-			.replace(/started_at: "[^"]+"\n/, (line) => `${line}runner:\n  name: "Bad Name"\n`);
+			.replace(
+				/started_at: "[^"]+"\n/,
+				(line) =>
+					`${line}runner:\n  name: "herdr"\n  controls:\n    - "pause"\n    - "retry"\n    - "cancel"\n    - "retry"\n`,
+			);
 		t.content.execution(ROOT, "ATL-42-e1.md", text);
 		const shown = value(await t.api.showExecution({ scope: { cwd: ROOT }, ref: "ATL-42-e1" }));
-		expect(shown.execution.runner).toBeNull();
-		expect(shown.execution.diagnostics.map((d) => d.code)).toContain("validation.bad_value");
+		expect(shown.execution.runner).toStrictEqual({
+			name: "herdr",
+			instance: null,
+			controls: ["cancel", "retry"],
+		});
+		expect(shown.execution.diagnostics.map((d) => [d.code, d.severity])).toStrictEqual([
+			["execution.unknown_control", "note"],
+		]);
+		value(
+			await t.api.postProgress({ scope: { cwd: ROOT }, ref: "ATL-42", holder: A, summary: "On." }),
+		);
 	});
 });
 
@@ -329,6 +408,10 @@ describe("the workspace (ADR 0030)", () => {
 			[{ workspace: { worktree: "../up" } }, "workspace.worktree"],
 			[{ workspace: { isolation: "sandbox" } }, "workspace.isolation"],
 			[{ workspace: { paths: ["/abs/path"] } }, "workspace.paths"],
+			[{ workspace: { paths: ["../outside.ts"] } }, "workspace.paths"],
+			[{ workspace: { paths: ["src/a\nb.ts"] } }, "workspace.paths"],
+			[{ workspace: { branch: "atl-42\nmain" } }, "workspace.branch"],
+			[{ workspace: { worktree: "box\n1" } }, "workspace.worktree"],
 			[{ workspace: {} }, "workspace"],
 			[{ workspace: { isolation: "vm" }, checkout: true }, "checkout"],
 			[{ checkout: true, folder: "relative/dir" }, "folder"],
@@ -365,6 +448,129 @@ describe("the workspace (ADR 0030)", () => {
 		expect(t.file()).toMatch(
 			/\n- Source: checkout\n\n### Paths\n\n- src\/login\.ts\n\n## Submitted\n/,
 		);
+	});
+
+	it("keeps a told place at submit: the caller's own folder is not the attempt's", async () => {
+		const t = atlas();
+		value(
+			await t.api.startExecution({
+				scope: { cwd: ROOT },
+				ref: "ATL-42",
+				holder: A,
+				workspace: { isolation: "container", worktree: "box-1" },
+			}),
+		);
+		t.ports.git.checkoutReads.set(CODE, checkout({ branch: "server-branch" }));
+		const submitted = value(
+			await t.api.submitIssue({
+				scope: { cwd: CODE, project: "ATL" },
+				ref: "ATL-42",
+				holder: A,
+				summary: "Done.",
+			}),
+		);
+		expect(submitted.execution?.workspace ?? null).toMatchObject({ n: 1, source: "told" });
+		expect(t.file()).not.toContain("## Workspace 2");
+		expect(t.file()).not.toContain("server-branch");
+	});
+
+	it("keeps a start's named folder at submit unless the submit names one", async () => {
+		const run = async (submitFolder: string | undefined) => {
+			const t = atlas();
+			t.ports.git.checkoutReads.set(
+				"/work/wt17",
+				checkout({ root: "/work/wt17", gitDir: `${CODE_GIT}/worktrees/wt17`, branch: "atl-42-wt" }),
+			);
+			value(
+				await t.api.startExecution({
+					scope: { cwd: ROOT },
+					ref: "ATL-42",
+					holder: A,
+					folder: "/work/wt17",
+				}),
+			);
+			t.ports.git.checkoutReads.set(CODE, checkout({ branch: "server-branch" }));
+			t.tick(60_000);
+			value(
+				await t.api.submitIssue({
+					scope: { cwd: CODE, project: "ATL" },
+					ref: "ATL-42",
+					holder: A,
+					summary: "Done.",
+					...(submitFolder === undefined ? {} : { folder: submitFolder }),
+				}),
+			);
+			return t.file();
+		};
+		// The server's folder is the bound checkout, not the attempt's worktree: nothing is recorded.
+		const unnamed = await run(undefined);
+		expect(unnamed).not.toContain("## Workspace 2");
+		expect(unnamed).not.toContain("server-branch");
+		// Named, it is the agent's word: recorded, even in another worktree.
+		const named = await run(CODE);
+		expect(named).toMatch(
+			/## Workspace 2\n\n- At: [^\n]+\n- Repository: atlas\n- Branch: server-branch\n/,
+		);
+	});
+
+	it("records the submit's place when it is the attempt's worktree, its branch moved on", async () => {
+		const t = atlas();
+		t.ports.git.checkoutReads.set(CODE, checkout());
+		value(
+			await t.api.startExecution({
+				scope: { cwd: CODE, project: "ATL" },
+				ref: "ATL-42",
+				holder: A,
+			}),
+		);
+		t.ports.git.checkoutReads.set(CODE, checkout({ head: "b".repeat(40) }));
+		t.tick(60_000);
+		value(
+			await t.api.submitIssue({
+				scope: { cwd: CODE, project: "ATL" },
+				ref: "ATL-42",
+				holder: A,
+				summary: "Done.",
+			}),
+		);
+		expect(t.file()).toContain(`## Workspace 2\n\n- At:`);
+		expect(t.file()).toContain(`- Head: ${"b".repeat(40)}\n`);
+	});
+
+	it("leaves out a worktree name from Git that breaks the told rule", async () => {
+		const t = atlas();
+		t.ports.git.checkoutReads.set(
+			"/work/odd",
+			checkout({ root: "/work/odd", gitDir: `${CODE_GIT}/worktrees/wt 17` }),
+		);
+		const started = value(
+			await t.api.startExecution({
+				scope: { cwd: ROOT },
+				ref: "ATL-42",
+				holder: A,
+				folder: "/work/odd",
+			}),
+		);
+		expect(started.execution.workspace).toMatchObject({ worktree: null, isolation: "worktree" });
+		expect(t.file()).not.toContain("- Worktree:");
+	});
+
+	it("writes the entry without Base and Paths when the diff failed", async () => {
+		const t = atlas();
+		t.ports.git.checkoutReads.set(
+			CODE,
+			checkout({ base: null, paths: null, diffFailed: "fatal: no merge base" }),
+		);
+		const started = value(
+			await t.api.startExecution({
+				scope: { cwd: CODE, project: "ATL" },
+				ref: "ATL-42",
+				holder: A,
+			}),
+		);
+		expect(started.execution.workspace).toMatchObject({ base: null, paths: [], head: HEAD });
+		expect(t.file()).not.toContain("- Base:");
+		expect(t.file()).toContain("- Branch: atl-42-login\n");
 	});
 
 	it("writes the start's file whole, Workspace entry included, even when the process dies just after", async () => {

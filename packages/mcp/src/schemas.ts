@@ -1163,7 +1163,7 @@ const start = z
 const runner = z
 	.strictObject({
 		name: text.describe(
-			"The runner's name: a lowercase letter, then up to 31 lowercase letters, digits and - (herdr, symphony).",
+			"The runner's name: a lowercase letter, then up to 63 lowercase letters, digits and - (herdr, symphony).",
 		),
 		instance: text
 			.describe(
@@ -1454,7 +1454,7 @@ export const issueSubmitSchema = exact<IssueSubmitArgs>()(
 			.exactOptional(),
 		folder: text
 			.describe(
-				"An absolute folder on this machine where you worked, read for the attempt's last workspace instead of this server's own folder. Never written to any file.",
+				"An absolute folder on this machine where you worked, read for the attempt's last workspace. Default: the folder this session's start named (issue_claim or issue_next with folder), else this server's own folder, which is recorded only when it is the attempt's repository and worktree. Never written to any file.",
 			)
 			.exactOptional(),
 		expected_revision: expectedRevision,

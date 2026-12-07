@@ -175,6 +175,11 @@ export function registerService(cli: Runner, program: Command): void {
 				options.agent ?? (envAgent === undefined || envAgent === "" ? undefined : envAgent);
 			const actor = cli.actorOf(options);
 			if (actor === null) return cli.usage(NO_ACTOR);
+			// A harness names the runner in the environment (ADR 0030); the session records it on what it starts,
+			// checked before anything is served.
+			const named = runnerFromEnvironment(cli.io.env);
+			if (!named.ok) return cli.usage(named.message);
+			const runner = named.runner;
 			// The profile is looked up before anything is served (ADR 0014): an unknown one is a usage error.
 			if (agent !== undefined) {
 				const found = await cli.io.api.showAgent({ name: agent });
@@ -192,8 +197,6 @@ export function registerService(cli: Runner, program: Command): void {
 					});
 				}
 			}
-			// A harness names the runner in the environment (ADR 0030); the session records it on what it starts.
-			const runner = runnerFromEnvironment(cli.io.env);
 			const outcome = await cli.io.mcp.serve({
 				actor,
 				...(agent === undefined ? {} : { agent }),

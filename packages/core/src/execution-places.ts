@@ -4,6 +4,7 @@ import {
 	EXECUTION_CONTROLS,
 	EXECUTION_ISOLATIONS,
 	EXECUTION_RUNNER_INSTANCE_MAX,
+	EXECUTION_RUNNER_NAME_MAX,
 	EXECUTION_WORKSPACE_PATHS_MAX,
 	type ExecutionControl,
 	type ExecutionIsolation,
@@ -13,12 +14,11 @@ import {
 	type ProjectDetail,
 } from "@shipfr/contracts";
 import type { NestedMapping, NewExecutionEntry } from "@shipfr/markdown";
-import { AGENT_NAME } from "./agents.ts";
 import { branchProblem, pathProblem } from "./git-links.ts";
 import { failure, success } from "./outcome.ts";
 import type { CheckoutRead, GitReader } from "./ports.ts";
 import { normalizeRemote } from "./repositories.ts";
-import { isSingleLine } from "./values.ts";
+import { isSingleLine, RUNNER_NAME } from "./values.ts";
 
 /**
  * Where an attempt works and what runs it (ADR 0030). The runner is checked and written in the execution's
@@ -52,10 +52,10 @@ export function parseRunner(given: unknown): Outcome<ExecutionRunner | null> {
 		);
 	}
 	const { name, instance, controls } = given as Record<string, unknown>;
-	if (typeof name !== "string" || !AGENT_NAME.test(name)) {
+	if (typeof name !== "string" || !RUNNER_NAME.test(name)) {
 		return invalid(
 			"runner.name",
-			`${JSON.stringify(name ?? null)} is not a runner name: a lowercase letter, then up to 31 lowercase letters, digits and hyphens, such as herdr.`,
+			`${JSON.stringify(name ?? null)} is not a runner name: a lowercase letter, then up to ${EXECUTION_RUNNER_NAME_MAX - 1} lowercase letters, digits and hyphens, such as herdr.`,
 		);
 	}
 	if (
@@ -118,6 +118,8 @@ export type PlaceRead =
 	| {
 			readonly kind: "checkout";
 			readonly read: Extract<CheckoutRead, { kind: "checkout" }>;
+			/** Whether the caller named the folder (`folder`), rather than it being the caller's own. */
+			readonly named: boolean;
 			readonly warnings: readonly Diagnostic[];
 	  }
 	| {
@@ -173,7 +175,9 @@ export async function readPlace(
 	if (input.read === "never" || (input.read === "checkout" && !explicit)) return success(NOTHING);
 	const folder = input.folder ?? callerFolder;
 	const read = await git.checkout(folder, null);
-	if (read.kind === "checkout") return success({ kind: "checkout", read, warnings: [] });
+	if (read.kind === "checkout") {
+		return success({ kind: "checkout", read, named: input.folder !== undefined, warnings: [] });
+	}
 	if (!explicit) return success(NOTHING);
 	return success({
 		kind: "none",
@@ -318,7 +322,9 @@ export function workspaceEntry(
 			: repository !== undefined
 				? "clone"
 				: null;
-	const worktree = read.gitDir === read.commonDir ? "main" : lastPart(read.gitDir);
+	// The name Git gives a linked worktree follows the told rule, or is left out (ADR 0030).
+	const named = read.gitDir === read.commonDir ? "main" : lastPart(read.gitDir);
+	const worktree = WORKTREE_NAME.test(named) ? named : null;
 	const branch = read.branch !== null && branchProblem(read.branch) === null ? read.branch : null;
 	fact("Repository", repository?.key ?? null);
 	fact("Branch", branch);

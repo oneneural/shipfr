@@ -1,4 +1,10 @@
-import { BLOCKED_TYPES, ESTIMATE_UNITS, PRIORITIES, type ValidationCode } from "@shipfr/contracts";
+import {
+	BLOCKED_TYPES,
+	ESTIMATE_UNITS,
+	EXECUTION_RUNNER_NAME,
+	PRIORITIES,
+	type ValidationCode,
+} from "@shipfr/contracts";
 import { isIssueId } from "./issue-ids.ts";
 
 /** A value that breaks its key's rule: `wrong_type` or `bad_value`, and what the value must be. */
@@ -87,6 +93,12 @@ export const issueType: ValueCheck = (value) => {
 
 /** A profile's name (ADR 0014): a lowercase letter, then lowercase letters, digits and `-`, at most 32 in all. */
 export const AGENT_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+
+/**
+ * A runner's name (ADR 0030): the form of a profile name, a lowercase letter, then lowercase letters, digits and `-`,
+ * but up to 64 in all, so a client's name fits.
+ */
+export const RUNNER_NAME = EXECUTION_RUNNER_NAME;
 
 /** An issue's `delegate` (ADR 0029): an ADR 0014 agent profile name, a lowercase letter, then up to 31 lowercase letters, digits and hyphens. */
 export const agentProfile: ValueCheck = (value) => {

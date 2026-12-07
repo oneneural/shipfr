@@ -309,6 +309,28 @@ describe("where an attempt works (SHIP-335.1)", () => {
 		const badName = failed(
 			await run(code, ["execution", "start", "ATL-43", "--runner", "Not Valid", "--json"]),
 		);
+		// The environment is checked as mcp start checks it, and the error names the variable.
+		const badEnv = await run(code, ["execution", "start", "ATL-43"], {
+			SHIPFR_RUNNER: "ci",
+			SHIPFR_RUNNER_CONTROLS: "pause",
+		});
+		expect(badEnv.code).toBe(2);
+		expect(badEnv.stderr).toContain("SHIPFR_RUNNER_CONTROLS");
+		const badEnvName = await run(code, ["execution", "start", "ATL-43"], {
+			SHIPFR_RUNNER: "Not Valid",
+		});
+		expect(badEnvName.code).toBe(2);
+		expect(badEnvName.stderr).toContain("SHIPFR_RUNNER is");
+		const mixed = await run(code, [
+			"execution",
+			"start",
+			"ATL-43",
+			"--runner",
+			"ci",
+			"--controls",
+			"none,cancel",
+		]);
+		expect(mixed.code).toBe(2);
 		expect(badName.error).toMatchObject({
 			code: "invalid_input",
 			details: { field: "runner.name" },
@@ -422,5 +444,17 @@ describe("MCP: the session's runner and folder (SHIP-335.1)", () => {
 			},
 		});
 		expect(shipfr(["execution", "list"], project, m).stdout).toContain("ATL-");
+	});
+
+	it("refuses to start MCP with a bad runner in the environment, naming the variable", async () => {
+		const { m, project } = await setup();
+		for (const [env, named] of [
+			[{ SHIPFR_RUNNER: "Herdr" }, "SHIPFR_RUNNER is"],
+			[{ SHIPFR_RUNNER: "herdr", SHIPFR_RUNNER_CONTROLS: "pause" }, "SHIPFR_RUNNER_CONTROLS"],
+		] as const) {
+			const out = shipfr(["mcp", "start", "--actor", "ship-cl"], project, m, env);
+			expect(out.code).toBe(2);
+			expect(out.stderr).toContain(named);
+		}
 	});
 });

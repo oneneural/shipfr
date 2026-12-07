@@ -213,6 +213,11 @@ describe("issue link --checkout", () => {
 				{},
 			],
 			[{ kind: "no_such_base", base: "trunk" }, "invalid_input", { field: "base" }],
+			[
+				checkout({ base: null, paths: null, diffFailed: "fatal: no merge base" }),
+				"git_link.no_checkout",
+				{ reason: "git_unavailable" },
+			],
 		];
 		for (const [read, code, details] of cases) {
 			git.checkoutReads.set(CODE, read);
