@@ -24,9 +24,15 @@ import { slugOf } from "./create-issue.ts";
 import { editIssue, parseExpectedRevision, short } from "./edit-issue.ts";
 import { parseBody, parseDue, text } from "./edit-values.ts";
 import { publish } from "./events.ts";
-import { parseIdempotencyKey } from "./idempotency.ts";
+import { canonicalRequest, parseIdempotencyKey } from "./idempotency.ts";
 import { loadProjectIssues, refOf } from "./issues.ts";
-import { interrupted, isReleaseWrite, journaledWrite, type WriteSession } from "./journal.ts";
+import {
+	dryRunWrite,
+	interrupted,
+	isReleaseWrite,
+	journaledWrite,
+	type WriteSession,
+} from "./journal.ts";
 import { caught, failure, success } from "./outcome.ts";
 import { nextRecordId, recordNameId } from "./planning-records.ts";
 import type {
@@ -204,12 +210,13 @@ interface EditValues {
  *   given, else the bound checkout's HEAD; none without a repository binding) and `shipped`, the UIDs of the issues
  *   planned for it in a done-category state, in readable-number order. An issue in neither a done nor a canceled
  *   state refuses it (`release.open_issues`), unless `leave_out` clears its `release_uid` or `move_open_to` files it
- *   into another planned release first: one issue edit each, keyed from this write's key, each reported. Canceled
- *   issues are left out of `shipped` and named. No issue file is written by the ship itself.
+ *   into another planned release first: one issue edit each, keyed from this write's key, each reported. Those edits
+ *   run only once every other check of the ship has passed, so a ship refused for any other reason changes no issue.
+ *   Canceled issues are left out of `shipped` and named. No issue file is written by the ship itself.
  * - **Roll back** is `status: rolled_back` on a released release, with a reason: it writes `status`, `rolled_back_at`
  *   and `rollback_reason`, and touches no issue.
- * - The other values (version, title, due date, tag, URL, body) change in any status; a version another release has
- *   is `release.version_taken`.
+ * - The other values (title, due date, tag, URL, body) change in any status; the version only while the release is
+ *   planned (`release.wrong_status` after), and a version another release has is `release.version_taken`.
  */
 export async function editRelease(
 	ports: ReleasePorts,
@@ -235,18 +242,30 @@ export async function editRelease(
 					input: { ...submitted, idempotency_key: key.value },
 				};
 
-	// The open issues first, each in its own write and outside the release's lock, which an issue edit takes itself.
+	// The open issues first, each in its own write and outside the release's lock, which an issue edit takes itself;
+	// and only after the ship's other checks pass, made by the same code the locked ship runs.
 	let open: ShipIssueEdit[] = [];
 	if (
 		asked.value.status === "released" &&
 		(asked.value.leaveOut || asked.value.moveOpenTo !== undefined)
 	) {
-		const moved = await settleOpen(ports, project, ref.value, asked.value, key.value, input.actor);
-		if (!moved.ok) return moved;
-		open = moved.value;
+		const checked = await preflight(
+			ports,
+			project,
+			ref.value,
+			asked.value,
+			expected.value,
+			key.value,
+		);
+		if (!checked.ok) return checked;
+		if (checked.value !== null) {
+			const moved = await settleOpen(ports, project, checked.value, key.value, input.actor);
+			if (!moved.ok) return moved;
+			open = moved.value;
+		}
 	}
 
-	return ports.locks.withProjectLock(project.uid, async () => {
+	const shipped = await ports.locks.withProjectLock(project.uid, async () => {
 		const gate = await gateWrite(ports, project);
 		if (!gate.ok) return gate;
 		return decorate(
@@ -257,59 +276,173 @@ export async function editRelease(
 			undefined,
 		);
 	});
+	// A ship that fails after its issue edits landed says what they did, so the caller sees what changed.
+	if (shipped.ok || !open.some((issue) => issue.result === "changed")) return shipped;
+	return {
+		...shipped,
+		error: {
+			...shipped.error,
+			details: { ...(shipped.error.details ?? {}), open },
+		},
+	};
+}
+
+/** What the open issues' edits need, from a ship whose other checks passed. */
+interface OpenPlan {
+	/** The release being shipped. */
+	readonly releaseUid: string;
+	readonly releaseShown: string;
+	/** The release the open issues move to; null to leave them out. */
+	readonly target: string | null;
+	readonly targetShown: string | null;
+	/** Issues a first attempt with the same key already edited, by UID, as their receipts tell it. */
+	readonly settled: ReadonlyMap<string, ShipIssueEdit>;
 }
 
 /**
- * Leaves out or moves each open issue planned for the release (ADR 0031, call 6), one issue edit each, keyed
- * `<key>:<issue UID>` so a retry repeats each at most once. Done before the ship takes the lock; the ship checks the
- * issues again under it. Any edit that fails refuses the ship, with every issue's result.
+ * The ship's checks before its open issues are edited (ADR 0031, call 3-A: a refused ship writes nothing): under the
+ * project lock, with a session that writes nothing, the locked ship's own checks but the open-issue one (the project,
+ * the file's state and revision, an interrupted write, the status, the version and the source), then the target of
+ * `move_open_to`. Null when the release isn't planned: the locked ship refuses it, or a retry replays its answer.
  */
-async function settleOpen(
+async function preflight(
 	ports: ReleasePorts,
 	project: ProjectDetail,
 	ref: ReleaseRef,
 	asked: EditValues,
+	expected: string | null,
+	key: string | null,
+): Promise<Outcome<OpenPlan | null>> {
+	return ports.locks.withProjectLock(project.uid, async () => {
+		const gate = await gateWrite(ports, project);
+		if (!gate.ok) return gate;
+		const releases = await loadReleases(ports.content, project);
+		if (!releases.ok) return releases;
+		const found = findRelease(releases.value, ref, project);
+		if (!found.ok) return found;
+		if (found.value.fields.status !== "planned" || found.value.fields.uid === null) {
+			return success(null);
+		}
+		const prepared = await dryRunWrite(ports, project, (session) =>
+			prepare(ports, project, ref, asked, expected, session, { openCheck: false, dryRun: true }),
+		);
+		if (!prepared.ok) return prepared;
+		const { file, current, issues } = prepared.value;
+		const releaseUid = file.fields.uid as string;
+		let target: string | null = null;
+		let targetShown: string | null = null;
+		if (asked.moveOpenTo !== undefined) {
+			const resolved = resolveReleaseTarget(releases.value, asked.moveOpenTo, project);
+			if (!resolved.ok) return resolved;
+			if (resolved.value.uid === releaseUid) {
+				return failure(
+					"invalid_input",
+					"The open issues can't move to the release being shipped: name another planned release.",
+					{ details: { field: "move_open_to", ref: asked.moveOpenTo.ref } },
+				);
+			}
+			target = resolved.value.uid;
+			targetShown = releases.value.find((r) => r.fields.uid === target)?.fields.id ?? target;
+		}
+		const settled =
+			key === null
+				? new Map<string, ShipIssueEdit>()
+				: await settledBefore(ports, current, issues, releaseUid, target, targetShown, key);
+		return success({
+			releaseUid,
+			releaseShown: releaseValues(file).version ?? file.fields.id ?? file.name,
+			target,
+			targetShown,
+			settled,
+		});
+	});
+}
+
+/** The per-issue key of a ship's open-issue edit: `<key>:<issue UID>`, the ship's key cut so it fits 128. */
+function issueKey(key: string, uid: string): string {
+	return `${key.slice(0, 90)}:${uid}`;
+}
+
+/** The issue edit a ship makes for one open issue: its release cleared, or set to the target. */
+function issueEditInput(
+	uid: string,
+	target: string | null,
+): { ref: string; release: string | null } {
+	return { ref: uid, release: target };
+}
+
+/**
+ * The issues a first attempt of this ship (the same key) already left out or moved, which are no longer open in the
+ * release: each issue now where the edit puts it whose per-issue key holds a finished receipt for that edit. A key
+ * this finds free is freed again at once, under the project lock the caller holds.
+ */
+async function settledBefore(
+	ports: ReleasePorts,
+	project: ProjectDetail,
+	issues: readonly IssueDetail[],
+	releaseUid: string,
+	target: string | null,
+	targetShown: string | null,
+	key: string,
+): Promise<Map<string, ShipIssueEdit>> {
+	const settled = new Map<string, ShipIssueEdit>();
+	for (const detail of issues) {
+		if (detail.uid === null || detail.release_uid === releaseUid) continue;
+		if ((detail.release_uid ?? null) !== target) continue;
+		const perIssue = issueKey(key, detail.uid);
+		const state = await ports.runtime.reserveKey({
+			key: perIssue,
+			operation: "issue.edit",
+			projectUid: project.uid,
+			request: canonicalRequest("issue.edit", project.uid, issueEditInput(detail.uid, target)),
+			now: ports.clock.now(),
+		});
+		if (state.kind === "new") {
+			await ports.runtime.releaseKey(perIssue);
+			continue;
+		}
+		if (state.kind !== "done" || !state.receipt.ok) continue;
+		const receipt = state.receipt.value as { readonly change?: string };
+		settled.set(detail.uid, {
+			...shipIssueOf(detail),
+			result: receipt.change === "replaced" ? "changed" : "unchanged",
+			moved_to: target === null ? null : targetShown,
+		});
+	}
+	return settled;
+}
+
+/**
+ * Leaves out or moves each open issue planned for the release (ADR 0031, call 6), one issue edit each, keyed
+ * `<key>:<issue UID>` so a retry repeats each at most once, with the issues a first attempt already edited. Done
+ * before the ship takes the lock; the ship checks the issues again under it. Any edit that fails refuses the ship,
+ * with every issue's result.
+ */
+async function settleOpen(
+	ports: ReleasePorts,
+	project: ProjectDetail,
+	plan: OpenPlan,
 	key: string | null,
 	actor: string | undefined,
 ): Promise<Outcome<ShipIssueEdit[]>> {
 	const issues = await loadProjectIssues(ports.content, project);
 	if (!issues.ok) return issues;
-	const releases = await loadReleases(ports.content, project);
-	if (!releases.ok) return releases;
-	const found = findRelease(releases.value, ref, project);
-	if (!found.ok) return found;
-	const release = found.value;
-	// A release that isn't planned has no open issue to settle: the ship refuses it, or a retry replays its answer.
-	if (release.fields.status !== "planned" || release.fields.uid === null) return success([]);
-	let target: string | null = null;
-	if (asked.moveOpenTo !== undefined) {
-		const resolved = resolveReleaseTarget(releases.value, asked.moveOpenTo, project);
-		if (!resolved.ok) return resolved;
-		if (resolved.value.uid === release.fields.uid) {
-			return failure(
-				"invalid_input",
-				"The open issues can't move to the release being shipped: name another planned release.",
-				{ details: { field: "move_open_to", ref: asked.moveOpenTo.ref } },
-			);
-		}
-		target = resolved.value.uid;
-	}
 	const states = statesOf(issues.value.workflow);
-	const open = issues.value.files
-		.map(({ detail }) => detail)
-		.filter(
-			(detail) =>
-				detail.release_uid === release.fields.uid &&
-				detail.uid !== null &&
-				categoryOf(detail.status, states) === "open",
-		);
+	const { target } = plan;
 	const results: ShipIssueEdit[] = [];
-	for (const detail of open) {
-		const uid = detail.uid as string;
+	for (const { detail } of issues.value.files) {
+		if (detail.uid === null) continue;
+		const uid = detail.uid;
+		const before = plan.settled.get(uid);
+		const open =
+			detail.release_uid === plan.releaseUid && categoryOf(detail.status, states) === "open";
+		if (!open) {
+			if (before !== undefined) results.push(before);
+			continue;
+		}
 		const edited = await editIssue(ports, project, {
-			ref: uid,
-			release: target,
-			...(key === null ? {} : { idempotency_key: `${key.slice(0, 90)}:${uid}` }),
+			...issueEditInput(uid, target),
+			...(key === null ? {} : { idempotency_key: issueKey(key, uid) }),
 			...(actor === undefined ? {} : { actor }),
 		}).catch((error: unknown) => caught<never>(error));
 		const named = shipIssueOf(detail);
@@ -318,10 +451,7 @@ async function settleOpen(
 				? {
 						...named,
 						result: edited.value.change === "replaced" ? "changed" : "unchanged",
-						moved_to:
-							target === null
-								? null
-								: (releases.value.find((r) => r.fields.uid === target)?.fields.id ?? target),
+						moved_to: target === null ? null : plan.targetShown,
 					}
 				: {
 						...named,
@@ -333,10 +463,9 @@ async function settleOpen(
 	}
 	const failed = results.filter((r) => r.result === "failed");
 	if (failed.length > 0) {
-		const shown = releaseValues(release).version ?? release.fields.id ?? release.name;
 		return failure(
 			"release.open_issues",
-			`${failed.length} of the ${results.length} open issues of ${shown} could not be ${target === null ? "left out" : "moved"}, so it was not shipped.`,
+			`${failed.length} of the ${results.length} open issues of ${plan.releaseShown} could not be ${target === null ? "left out" : "moved"}, so it was not shipped.`,
 			{
 				hint: "Fix what each failed issue's error says, then ship again.",
 				details: {
@@ -349,16 +478,33 @@ async function settleOpen(
 	return success(results);
 }
 
-/** The edit itself, under the project lock. */
-async function edit(
+/** A release edit checked and planned, before its write. */
+interface Prepared {
+	readonly current: ProjectDetail;
+	readonly issues: readonly IssueDetail[];
+	readonly file: ReleaseFile;
+	readonly shown: string;
+	readonly before: ReleaseDetail;
+	readonly revision: string;
+	readonly changes: ReleaseChange[];
+	readonly ship: Omit<ReleaseShip, "open"> | undefined;
+}
+
+/**
+ * Every check of a release edit and the changes it makes, writing nothing: the project, the file's state, an
+ * interrupted write of it, the revision, the version, the status move, and a ship's issues and source. `openCheck`
+ * false leaves out the open-issue refusal (the check before a ship's open issues are edited); `dryRun` reads an
+ * interrupted write without dropping it.
+ */
+async function prepare(
 	ports: ReleasePorts,
 	project: ProjectDetail,
 	ref: ReleaseRef,
 	asked: EditValues,
 	expected: string | null,
-	open: readonly ShipIssueEdit[],
 	session: WriteSession,
-): Promise<Outcome<ReleaseEdit>> {
+	{ openCheck, dryRun }: { readonly openCheck: boolean; readonly dryRun: boolean },
+): Promise<Outcome<Prepared>> {
 	const current = await viewProject(ports.content, entryOf(project));
 	const writable = checkProjectWritable(current);
 	if (!writable.ok) return writable;
@@ -385,7 +531,7 @@ async function edit(
 		if (!acknowledged) {
 			return interrupted(shown, fields.file, fields.revision, blocks[0] as InterruptedWrite);
 		}
-		for (const entry of blocks) await ports.runtime.dropWrite(entry.id);
+		if (!dryRun) for (const entry of blocks) await ports.runtime.dropWrite(entry.id);
 	}
 	if (before.state === "read_only") {
 		return failure(
@@ -412,12 +558,14 @@ async function edit(
 		return stale(shown, fields.file, expected, revision);
 	}
 	if (asked.version !== undefined && asked.version !== before.version) {
+		// What shipped is frozen, its version too, so a changelog heading never drifts from the release.
+		if (before.status !== "planned") return versionFrozen(shown, before);
 		const taken = versionTaken(read.value.releases, asked.version, file);
 		if (taken !== null) return taken;
 	}
 
 	const changes = changesOf(asked, before);
-	let ship: ReleaseShip | undefined;
+	let ship: Omit<ReleaseShip, "open"> | undefined;
 	const now = wholeSeconds(ports.clock.now());
 	// Ship moves a planned release to released, roll back a released one to rolled back; nothing goes back to planned.
 	// Asking for planned on a planned release changes nothing.
@@ -437,11 +585,13 @@ async function edit(
 				issues.value.files.map((f) => f.detail),
 				statesOf(issues.value.workflow),
 				asked,
+				openCheck,
 			);
 			if (!planned.ok) return planned;
-			ship = { ...planned.value.ship, open };
+			ship = planned.value.ship;
 			changes.push({ field: "released_at", previous: before.released_at, value: now });
-			if (planned.value.source !== null) {
+			// `source` and `shipped` say what this ship froze: a value written by hand before is replaced or removed.
+			if (planned.value.source !== null || before.source !== null) {
 				changes.push({ field: "source", previous: before.source, value: planned.value.source });
 			}
 			changes.push({ field: "shipped", previous: before.shipped, value: planned.value.shipped });
@@ -454,6 +604,37 @@ async function edit(
 			});
 		}
 	}
+	return success({
+		current,
+		issues: issues.value.files.map((f) => f.detail),
+		file,
+		shown,
+		before,
+		revision,
+		changes,
+		ship,
+	});
+}
+
+/** The edit itself, under the project lock. */
+async function edit(
+	ports: ReleasePorts,
+	project: ProjectDetail,
+	ref: ReleaseRef,
+	asked: EditValues,
+	expected: string | null,
+	open: readonly ShipIssueEdit[],
+	session: WriteSession,
+): Promise<Outcome<ReleaseEdit>> {
+	const prepared = await prepare(ports, project, ref, asked, expected, session, {
+		openCheck: true,
+		dryRun: false,
+	});
+	if (!prepared.ok) return prepared;
+	const { current, file, shown, before, revision, changes } = prepared.value;
+	const { fields, name } = file;
+	const ship: ReleaseShip | undefined =
+		prepared.value.ship === undefined ? undefined : { ...prepared.value.ship, open };
 
 	const result = (
 		changed: readonly ReleaseChange[],
@@ -532,6 +713,7 @@ async function shipPlan(
 	issues: readonly IssueDetail[],
 	states: readonly WorkflowState[],
 	asked: EditValues,
+	openCheck: boolean,
 ): Promise<
 	Outcome<{
 		readonly ship: Omit<ReleaseShip, "open">;
@@ -544,7 +726,7 @@ async function shipPlan(
 	);
 	const open = mine.filter((detail) => categoryOf(detail.status, states) === "open");
 	const shown = releaseValues(file).version ?? file.fields.id ?? file.name;
-	if (open.length > 0) {
+	if (openCheck && open.length > 0) {
 		return failure(
 			"release.open_issues",
 			`${shown} has ${open.length} open ${open.length === 1 ? "issue" : "issues"}, so it was not shipped: ${open.map((d) => d.id ?? d.uid).join(", ")}.`,
@@ -668,6 +850,19 @@ function wrongStatus(shown: string, before: ReleaseDetail, asked: ReleaseStatus)
 		{
 			hint: `Run \`shipfr release show ${shown}\` to see it.`,
 			details: { ref: shown, status },
+		},
+	);
+}
+
+/** `release.wrong_status` for a version change once the release shipped: what shipped is frozen (ADR 0031). */
+function versionFrozen(shown: string, before: ReleaseDetail): Outcome<never> {
+	const status = before.status;
+	return failure(
+		"release.wrong_status",
+		`${before.version ?? shown} (${shown}) is ${status === "rolled_back" ? "rolled back" : status}, so its version is frozen and nothing was written.`,
+		{
+			hint: "Change the title, due date, tag, URL or notes instead, or create a new release for another version.",
+			details: { ref: shown, status, field: "version" },
 		},
 	);
 }
@@ -904,7 +1099,9 @@ function fieldEdit(change: ReleaseChange): FieldEdit[] {
 			return [{ key: "status", value: change.value as string }];
 		// The ship's lists and mappings one entry per line, as ADR 0031 shows them.
 		case "source": {
-			const source = change.value as ReleaseSource;
+			const source = change.value as ReleaseSource | null;
+			// A source written by hand before a ship that has none is cleared, so the file says what this ship froze.
+			if (source === null) return [{ key: "source", value: null, replaceCollection: true }];
 			return [
 				{
 					key: "source",
@@ -913,10 +1110,15 @@ function fieldEdit(change: ReleaseChange): FieldEdit[] {
 				},
 			];
 		}
-		// A ship with no done issue writes no `shipped` key: none shipped, and a list is never written empty.
+		// A ship with no done issue writes no `shipped` key: none shipped, and a list is never written empty. One
+		// written by hand before is cleared.
 		case "shipped": {
 			const shipped = change.value as readonly string[];
-			return shipped.length === 0 ? [] : [{ key: "shipped", value: shipped, block: true }];
+			if (shipped.length > 0) return [{ key: "shipped", value: shipped, block: true }];
+			const previous = change.previous as readonly string[] | null;
+			return previous === null || previous.length === 0
+				? []
+				: [{ key: "shipped", value: null, replaceCollection: true }];
 		}
 		// Text, dates and times are double-quoted where they are written new, as a milestone's are (ADR 0017).
 		default:
@@ -966,12 +1168,7 @@ function newFields(
 	return fields;
 }
 
-function stale(
-	shown: string,
-	file: string,
-	expected: string,
-	current: string,
-): Outcome<ReleaseEdit> {
+function stale(shown: string, file: string, expected: string, current: string): Outcome<never> {
 	return failure(
 		"conflict.stale_revision",
 		`${shown} changed since revision ${short(expected)}: it is now ${short(current)}. Nothing was written.`,

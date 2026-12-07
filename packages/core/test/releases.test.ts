@@ -437,6 +437,168 @@ describe("release ship (AC-1, AC-2, AC-5)", () => {
 		);
 	});
 
+	it("runs every other check before an open issue is left out, so a refused ship changes no issue", async () => {
+		const open = filed(5, "in_progress", R1_UID);
+		const leave = { scope, ref: "0.12.0", status: "released", leave_out: true } as const;
+		const unchanged = (setup: ReturnType<typeof shippable>) => {
+			expect(setup.issue("ATL-5-five.md")).toBe(open);
+			expect(setup.ports.content.issueWrites).toStrictEqual([]);
+			expect(setup.content.releaseWrites).toStrictEqual([]);
+		};
+
+		// The bound checkout's commit can't be read.
+		const headless = shippable(true);
+		headless.content.issue(ROOT, "ATL-5-five.md", open);
+		headless.ports.git.checkoutReads.set(CODE, {
+			kind: "unavailable",
+			message: "git is not installed",
+		});
+		expect(error(await headless.api.editRelease({ ...leave, idempotency_key: KEY })).code).toBe(
+			"io.failure",
+		);
+		unchanged(headless);
+
+		// A stale revision, as an agent shipping from an old read sends it.
+		const stale = shippable();
+		stale.content.issue(ROOT, "ATL-5-five.md", open);
+		expect(
+			error(await stale.api.editRelease({ ...leave, expected_revision: "sha256:000000000000" }))
+				.code,
+		).toBe("conflict.stale_revision");
+		unchanged(stale);
+
+		// Several repositories and none named, and a commit with no binding.
+		const unbound = shippable();
+		unbound.content.issue(ROOT, "ATL-5-five.md", open);
+		expect(error(await unbound.api.editRelease({ ...leave, commit: GIVEN })).code).toBe(
+			"invalid_input",
+		);
+		unchanged(unbound);
+
+		// A newer-format file, and an invalid one.
+		for (const [changes, code] of [
+			[{ schema_version: "2" }, "schema.unsupported"],
+			[{ tag: '"a b"' }, "validation.failed"],
+		] as const) {
+			const broken = atlas(
+				{ "ATL-1-one.md": filed(1, "done", R1_UID), "ATL-5-five.md": open },
+				{ "release-1-0-12-0.md": releaseText("release-1", R1_UID, "0.12.0", changes) },
+			);
+			expect(error(await broken.api.editRelease(leave)).code).toBe(code);
+			expect(broken.issue("ATL-5-five.md")).toBe(open);
+			expect(broken.ports.content.issueWrites).toStrictEqual([]);
+		}
+
+		// A release that already shipped edits no issue either.
+		const done = atlas(
+			{ "ATL-5-five.md": open },
+			{
+				"release-1-0-12-0.md": releaseText("release-1", R1_UID, "0.12.0", {
+					status: "released",
+					released_at: '"2026-12-02T10:00:00Z"',
+				}),
+			},
+		);
+		expect(error(await done.api.editRelease(leave)).code).toBe("release.wrong_status");
+		expect(done.issue("ATL-5-five.md")).toBe(open);
+	});
+
+	it("names the issues already left out when a ship fails after them, and a retry reports them too", async () => {
+		const { api, content, ports, issue } = shippable(true);
+		content.issue(ROOT, "ATL-5-five.md", filed(5, "in_progress", R1_UID));
+		// The checkout reads at the check before the issue edits, then can't under the lock.
+		const checkout = ports.git.checkout.bind(ports.git);
+		let reads = 0;
+		ports.git.checkout = async (folder, base) => {
+			reads += 1;
+			return reads === 1
+				? checkout(folder, base)
+				: { kind: "unavailable", message: "git is not installed" };
+		};
+		const failed = error(
+			await api.editRelease({
+				scope,
+				ref: "0.12.0",
+				status: "released",
+				leave_out: true,
+				idempotency_key: KEY,
+			}),
+		);
+		expect(failed.code).toBe("io.failure");
+		expect(failed.details?.open).toMatchObject([
+			{ id: "ATL-5", result: "changed", moved_to: null },
+		]);
+		expect(issue("ATL-5-five.md")).toContain("\nrelease_uid: null\n");
+		expect(content.releaseWrites).toStrictEqual([]);
+
+		// The same key with the commit given: the issue edit answers from its own key, and the ship reports it.
+		const shipped = value(
+			await api.editRelease({
+				scope,
+				ref: "0.12.0",
+				status: "released",
+				leave_out: true,
+				commit: GIVEN,
+				idempotency_key: KEY,
+			}),
+		);
+		expect(shipped.ship?.open).toMatchObject([{ id: "ATL-5", result: "changed", moved_to: null }]);
+		expect(shipped.ship?.shipped.map((i) => i.id)).toStrictEqual(["ATL-1", "ATL-2"]);
+		// ATL-4, in no release and never edited by this ship, isn't reported, and its key isn't left held.
+		expect(shipped.ship?.open.map((i) => i.id)).not.toContain("ATL-4");
+		value(
+			await api.editIssue({
+				scope,
+				ref: "ATL-4",
+				release: "0.13.0",
+				idempotency_key: `${KEY}:${value(await api.showIssue({ scope, ref: "ATL-4" })).issue.uid}`,
+			}),
+		);
+	});
+
+	it("replaces a shipped list or source written by hand, so the file says what this ship froze", async () => {
+		const handWritten = releaseText("release-2", R2_UID, "0.13.0", {
+			source: `{ repository: app, commit: ${HEAD} }`,
+			shipped: '["019b3fa1-2ce8-7000-8000-000000000099"]',
+		});
+		const { api, content } = atlas({}, { "release-2-0-13-0.md": handWritten });
+		const shipped = value(await api.editRelease({ scope, ref: "0.13.0", status: "released" }));
+		expect(shipped.release).toMatchObject({ source: null, shipped: [], shipped_count: 0 });
+		const text = content.releaseText(ROOT, "release-2-0-13-0.md");
+		expect(text).toContain("\nsource: null\n");
+		expect(text).toContain("\nshipped: null\n");
+		expect(value(await api.showRelease({ scope, ref: "0.13.0" })).release).toMatchObject({
+			source: null,
+			shipped: [],
+		});
+	});
+
+	it("freezes a shipped release's version, keeping its other values editable", async () => {
+		const { api, content } = shippable();
+		value(await api.editRelease({ scope, ref: "0.12.0", status: "released" }));
+		const frozen = error(await api.editRelease({ scope, ref: "0.12.0", version: "0.12.1" }));
+		expect(frozen.code).toBe("release.wrong_status");
+		expect(frozen.details).toMatchObject({ status: "released", field: "version" });
+		expect(content.releaseWrites).toHaveLength(1);
+		const titled = value(await api.editRelease({ scope, ref: "0.12.0", title: "Sign in" }));
+		expect(titled.changes.map((c) => c.field)).toStrictEqual(["title"]);
+		value(
+			await api.editRelease({
+				scope,
+				ref: "0.12.0",
+				status: "rolled_back",
+				reason: "Broke sign in",
+			}),
+		);
+		expect(error(await api.editRelease({ scope, ref: "release-1", version: "0.12.2" })).code).toBe(
+			"release.wrong_status",
+		);
+		// The same version again is no change.
+		expect(
+			value(await api.editRelease({ scope, ref: "release-1", version: "0.12.0" })).change,
+		).toBe("unchanged");
+	});
+
 	it("refuses a release that isn't planned, an invalid one and a newer-format one, writing nothing", async () => {
 		const { api, content } = atlas(
 			{},
