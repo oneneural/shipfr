@@ -7,6 +7,7 @@ import {
 	CONTEXT_FORMATS,
 	CONTEXT_INSTRUCTIONS_FILE,
 	CONTEXT_PREREQUISITE_HANDOFF_BYTES,
+	CONTEXT_REQUEST_LIMIT,
 	CONTEXT_ROW_LIMIT,
 	type ContextCompletionSection,
 	type ContextCriteriaList,
@@ -18,6 +19,7 @@ import {
 	type ContextMove,
 	type ContextOmission,
 	type ContextPrerequisite,
+	type ContextRequest,
 	type ContextSections,
 	type ContextSource,
 	type CriteriaList,
@@ -31,6 +33,7 @@ import {
 	type MoveReason,
 	type Outcome,
 	type ProjectDetail,
+	type RequestView,
 	type WorkflowDefinition,
 	type WorkflowState,
 } from "@shipfr/contracts";
@@ -76,6 +79,7 @@ import type {
 } from "./ports.ts";
 import { issuesByUid, resolvePrerequisite } from "./prerequisites.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
+import { askingOf, currentRequests, issueRequestsOf, requestsSince } from "./requests.ts";
 import { submitTarget } from "./submit.ts";
 import { type ProjectWorkflow, readWorkflow, statesOf } from "./workflow.ts";
 
@@ -323,8 +327,29 @@ async function packIssue(
 		...(completionFiles === undefined ? {} : { completion: completionFiles }),
 	});
 
+	// The issue's requests to people (ADR 0029): pending, and resolved since the live execution started (all of them
+	// when none runs). A folder that can't be read is a warning, never a failed pack.
+	const requestViews =
+		detail.uid === null
+			? success([])
+			: await issueRequestsOf({ content, seals }, project, { uid: detail.uid, id: detail.id });
+	if (!requestViews.ok) {
+		warnings.push({
+			code: "requests.unreadable",
+			severity: "warning",
+			message: requestViews.error.message,
+		});
+	}
+	const requests = requestsPart(
+		currentRequests(
+			requestViews.ok ? requestViews.value : [],
+			requestsSince(liveStartOf(read), executionStartsOf(read)),
+		),
+		ref,
+	);
+
 	// The last handoff: this issue's latest execution that has one.
-	const liveness = livenessFrom(read, now);
+	const liveness = livenessFrom(read, now, askingOf(requestViews.ok ? requestViews.value : []));
 	const handoff =
 		detail.uid === null || detail.id === null
 			? null
@@ -542,6 +567,7 @@ async function packIssue(
 		criteria,
 		completion,
 		handoff: handoff === null || handoff.value === null ? null : handoff.value,
+		requests,
 		comments,
 		prerequisites,
 		documents,
@@ -569,6 +595,9 @@ async function packIssue(
 	if (parts.handoff !== null) {
 		sources.push({ ...parts.handoff.section.source, included: includedOf(pack.handoff) });
 	}
+	requests?.rows.forEach((request, i) => {
+		sources.push({ ...request.source, included: pack.requests[i] === true ? "whole" : "omitted" });
+	});
 	comments?.rows.forEach((comment, i) => {
 		sources.push({ ...comment.source, included: pack.comments[i] === true ? "whole" : "omitted" });
 	});
@@ -648,6 +677,9 @@ async function packIssue(
 						text: pack.handoff.text,
 						cut: pack.handoff.state === "cut" ? pack.handoff.cut : null,
 					},
+		...(requests === null
+			? {}
+			: { requests: requests.rows.filter((_, i) => pack.requests[i] === true) }),
 		...(comments === null
 			? {}
 			: { comments: comments.rows.filter((_, i) => pack.comments[i] === true) }),
@@ -870,7 +902,11 @@ function textFields(outcome: ContextTextOutcome): Pick<ContextIssueSection, "bod
 }
 
 /** The issue's executions' liveness, from the claim read already made (ADR 0014's states). */
-function livenessFrom(read: ClaimRead | null, clock: Date): Liveness {
+function livenessFrom(
+	read: ClaimRead | null,
+	clock: Date,
+	asking: ReadonlyMap<string, string>,
+): Liveness {
 	if (read === null || read.kind !== "read") return { kind: "unavailable" };
 	const claims = new Map();
 	const issueUid = read.executions[0]?.issueUid;
@@ -881,6 +917,89 @@ function livenessFrom(read: ClaimRead | null, clock: Date): Liveness {
 		claims,
 		time: claimTime(clock, read.highWater),
 		epoch: { epoch: read.epoch, rotatedAt: null, reason: null, by: null },
+		asking,
+	};
+}
+
+/** When each of the issue's executions started, from the runtime store; none when claims can't be read. */
+function executionStartsOf(read: ClaimRead | null): string[] {
+	return read === null || read.kind !== "read" ? [] : read.executions.map((row) => row.startedAt);
+}
+
+/** When the live claim's execution started, from the runtime store; null when none runs or claims can't be read. */
+function liveStartOf(read: ClaimRead | null): string | null {
+	if (read === null || read.kind !== "read" || read.record === null) return null;
+	const { generation } = read.record;
+	return (
+		read.executions.find((row) => row.endedAt === null && row.generation === generation)
+			?.startedAt ?? null
+	);
+}
+
+/**
+ * The pack's requests (ADR 0029), newest first: the readable ones up to `CONTEXT_REQUEST_LIMIT`, and the files that
+ * can't be used as left-out entries. Null when the issue has none, so the pack keeps its bytes.
+ */
+function requestsPart(
+	views: readonly RequestView[],
+	ref: string,
+): NonNullable<ContextPackParts["requests"]> | null {
+	if (views.length === 0) return null;
+	const readWith = `request_list ${ref}`;
+	const readable = views.filter((view) => view.valid && view.body !== null);
+	return {
+		rows: readable.slice(0, CONTEXT_REQUEST_LIMIT).map(contextRequestOf),
+		more: Math.max(0, readable.length - CONTEXT_REQUEST_LIMIT),
+		readWith,
+		unreadable: views
+			.filter((view) => !(view.valid && view.body !== null))
+			.map((view) => ({
+				section: "requests" as const,
+				ref: view.id,
+				reason: "unreadable" as const,
+				detail: view.diagnostics[0]?.code ?? null,
+				bytes: null,
+				cut: null,
+				read_with: `request_show ${view.id}`,
+			})),
+	};
+}
+
+function contextRequestOf(view: RequestView): ContextRequest {
+	const resolution = view.resolution?.counts === true ? view.resolution : null;
+	return {
+		source: {
+			kind: "request",
+			path: view.file,
+			uid: view.uid,
+			revision: view.revision,
+			included: "whole",
+		},
+		id: view.id,
+		kind: view.kind,
+		title: view.title,
+		state: view.state,
+		answer_by: view.answer_by ?? "person",
+		to: view.to,
+		execution: view.execution,
+		options: view.options.map(({ key, label }) => ({ key, label })),
+		actor: view.actor,
+		agent: view.agent,
+		via: view.via,
+		created_at: view.created_at,
+		text: contextText(view.body ?? ""),
+		resolution:
+			resolution === null || resolution.outcome === null
+				? null
+				: {
+						outcome: resolution.outcome,
+						option: resolution.option,
+						option_label: resolution.option_label,
+						actor: resolution.actor,
+						via: resolution.via,
+						created_at: resolution.created_at,
+						text: contextText(resolution.body ?? ""),
+					},
 	};
 }
 

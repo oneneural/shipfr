@@ -30,6 +30,7 @@ import {
 	type Outcome,
 	type ProjectDetail,
 	type ReadyList,
+	type RequestView,
 	type ReviewAdd,
 	type ReviewList,
 	type ReviewPlanInput,
@@ -614,6 +615,132 @@ describe("issue commands", () => {
 		expect(shown.stdout).toMatch(
 			/\nComments {2}23\n21 earlier comments: shipfr issue comments ATL-42\n\nATL-42-c4 {2}dana \(cli\) {2}2026-12-05T03:04:00Z\n {2}Comment 4\.\n\nATL-42-c5 .*\n {2}Comment 5\.\n$/,
 		);
+	});
+
+	it("lists the issue's requests on issue show, pending and answered, with the answer's first line (ADR 0029)", async () => {
+		const request = (n: number, answered: boolean): RequestView => ({
+			id: `ATL-42-q${n}`,
+			uid: null,
+			file: `.shipfr/requests/ATL-42-q${n}.md`,
+			issue: { uid: null, id: "ATL-42" },
+			kind: answered ? "decision" : "question",
+			title: answered ? "Which length?" : "Ship on Friday?",
+			options: answered
+				? [
+						{ key: "six", label: "6 digits", description: null },
+						{ key: "eight", label: "8 digits", description: null },
+					]
+				: [],
+			answer_by: "person",
+			to: null,
+			execution: "ATL-42-e1",
+			actor: "dana",
+			agent: "ship-cl",
+			via: "mcp claude-code",
+			session: null,
+			created_at: "2026-12-07T10:00:00Z",
+			body: "",
+			state: answered ? "answered" : "pending",
+			resolution: answered
+				? {
+						id: `ATL-42-q${n}-resolution`,
+						uid: null,
+						file: `.shipfr/requests/ATL-42-q${n}-resolution.md`,
+						outcome: "answered",
+						option: "eight",
+						option_label: "8 digits",
+						request_revision: null,
+						request_changed: false,
+						actor: "jo",
+						agent: null,
+						via: "terminal",
+						session: null,
+						created_at: "2026-12-07T11:00:00Z",
+						body: "Harder to guess.\nMore below.",
+						counts: true,
+						fault: null,
+						revision: null,
+						diagnostics: [],
+					}
+				: null,
+			valid: true,
+			revision: null,
+			diagnostics: [],
+		});
+		const showValue: IssueShow = {
+			project: list.project,
+			issue: {
+				...issue,
+				project_uid: null,
+				created_at: null,
+				blocked_reason: null,
+				estimate: null,
+				due: null,
+				blocked_by: [],
+				documents: [],
+				body: null,
+				body_line: null,
+				criteria: null,
+			},
+			blockers: [],
+			blocks: [],
+			documents: [],
+			claim: null,
+			execution: null,
+			states: SIMPLE_WORKFLOW.states,
+			requests: [request(2, false), request(1, true)],
+		};
+		const shown = await run(
+			["issue", "show", "ATL-42"],
+			fakeApi({ ok: true, value: showValue, warnings: [] }),
+		);
+		expect(shown.stdout).toContain(
+			[
+				"Requests  1 pending",
+				"  ATL-42-q2  pending  Ship on Friday?  asked by ship-cl",
+				"  ATL-42-q1  answered  Which length?  asked by ship-cl",
+				"      eight (8 digits): Harder to guess.  by jo (terminal)",
+				"  Read one: shipfr request show ATL-42-q2",
+			].join("\n"),
+		);
+	});
+
+	it("names the request it asked when issue ask --wait can't read it back, so a retry doesn't ask twice", async () => {
+		const asked = {
+			project: { key: "ATL" },
+			request: {
+				id: "ATL-42-q3",
+				uid: "019b3fa1-2ce8-7000-8000-0000000000c3",
+				file: ".shipfr/requests/ATL-42-q3.md",
+				state: "pending",
+			},
+		};
+		const api: ShipfrApi = {
+			...fakeApi({ ok: true, value: asked, warnings: [] }),
+			showRequest: async () =>
+				({
+					ok: false,
+					error: { code: "io.failure", message: "The requests folder can't be read." },
+				}) as never,
+		};
+		const text = await run(
+			["issue", "ask", "ATL-42", "Ship on Friday?", "--wait", "5", "--actor", "ship-cl"],
+			api,
+		);
+		expect(text.code).not.toBe(0);
+		expect(text.stderr).toContain("Asked ATL-42-q3 (.shipfr/requests/ATL-42-q3.md)");
+		expect(text.stderr).toContain("shipfr request show ATL-42-q3 --wait 5");
+		const json = await run(
+			["issue", "ask", "ATL-42", "Ship on Friday?", "--wait", "5", "--actor", "ship-cl", "--json"],
+			api,
+		);
+		expect(JSON.parse(json.stdout)).toMatchObject({
+			ok: false,
+			error: {
+				code: "io.failure",
+				details: { request: { id: "ATL-42-q3", file: ".shipfr/requests/ATL-42-q3.md" } },
+			},
+		});
 	});
 
 	it("lists an override on issue show: who, when, the move, the reason and what it skipped (SHIP-329.5)", async () => {

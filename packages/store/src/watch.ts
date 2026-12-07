@@ -5,6 +5,7 @@ import {
 	COMMENTS_SCOPE,
 	EVIDENCE_SCOPE,
 	GIT_LINKS_SCOPE,
+	REQUESTS_SCOPE,
 	REVIEWS_SCOPE,
 	type WatchMount,
 } from "@shipfr/core";
@@ -26,7 +27,8 @@ export const MOUNT_FOLDER_CAP = 256;
  *   issue file can be, and `comments/` alone says to look at every comment file (ADR 0021, SHIP-300.5). A review file
  *   in `.shipfr/reviews/` is named `reviews/<name>`, and `reviews/` says to look at every one (ADR 0026); an evidence
  *   file in `.shipfr/evidence/` likewise, as `evidence/<name>` and `evidence/`, and a Git link file in
- *   `.shipfr/git-links/` as `git-links/<name>` and `git-links/` (ADR 0028).
+ *   `.shipfr/git-links/` as `git-links/<name>` and `git-links/` (ADR 0028), and a request or resolution file in
+ *   `.shipfr/requests/` as `requests/<name>` and `requests/` (ADR 0029).
  * - `all`: look at every file: the system gave no name, or `.shipfr/issues/` appeared, went or was replaced.
  * - `failed`: a watcher reported an error; both are closed, and nothing more is reported.
  */
@@ -60,7 +62,7 @@ export type DocumentsHint =
 export interface FolderWatch {
 	/**
 	 * Whether the folders are still the ones being watched: the same `.shipfr/`, `.shipfr/issues/`,
-	 * `.shipfr/workflows/`, `.shipfr/milestones/`, `.shipfr/comments/`, `.shipfr/reviews/`, `.shipfr/evidence/` and `.shipfr/git-links/` (device, inode and birth
+	 * `.shipfr/workflows/`, `.shipfr/milestones/`, `.shipfr/comments/`, `.shipfr/reviews/`, `.shipfr/evidence/`, `.shipfr/git-links/` and `.shipfr/requests/` (device, inode and birth
 	 * time), each watched
 	 * if it exists. False after a folder was moved,
 	 * deleted or replaced, when a watcher may have gone quiet without an error (macOS does that after a move), so the
@@ -71,7 +73,7 @@ export interface FolderWatch {
 	 * Compares the watched files' stats (inode, size, modification and change time) with the last check, or with the
 	 * moment the watch started, and keeps the new ones: the names that differ (none: only `.shipfr/project.md`, a
 	 * workflow file or a milestone file; `comments/<name>` for a comment file, `comments/` when `.shipfr/comments/`
-	 * appeared, went or was replaced; the same for `reviews/`, `evidence/` and `git-links/`), `all` when `.shipfr/issues/` appeared, went or was replaced, or null when nothing differs. It
+	 * appeared, went or was replaced; the same for `reviews/`, `evidence/`, `git-links/` and `requests/`), `all` when `.shipfr/issues/` appeared, went or was replaced, or null when nothing differs. It
 	 * finds a change whose file event the system dropped (macOS, a busy fseventsd). It reads no file's content and writes nothing. After
 	 * `close()` it gives null. A hint from a check carries `changedAt`, the newest change time (ms since the epoch) of
 	 * what differs, when a file or folder that is there now tells it: a change that recent may still have its file
@@ -119,7 +121,8 @@ export interface WatchOptions {
  * and an unnamed event there, or the folder coming or going, as `comments/` (ADR 0021, SHIP-300.5); a review file in
  * `.shipfr/reviews/` likewise, as `reviews/<name>` and `reviews/` (ADR 0026), an evidence file in
  * `.shipfr/evidence/` as `evidence/<name>` and `evidence/`, and a Git link file in `.shipfr/git-links/` as
- * `git-links/<name>` and `git-links/` (ADR 0028). A folder that
+ * `git-links/<name>` and `git-links/` (ADR 0028), and a request or resolution file in `.shipfr/requests/` as
+ * `requests/<name>` and `requests/` (ADR 0029). A folder that
  * doesn't exist yet isn't watched: the four are picked up when `.shipfr/` reports them, and `current()` turns false
  * when any appears.
  *
@@ -148,6 +151,7 @@ export function watchProjectFolders(
 	const reviews = join(shipfr, "reviews");
 	const evidence = join(shipfr, "evidence");
 	const gitLinks = join(shipfr, "git-links");
+	const requests = join(shipfr, "requests");
 	let closed = false;
 	let top: FSWatcher | null = null;
 	let inner: FSWatcher | null = null;
@@ -157,6 +161,7 @@ export function watchProjectFolders(
 	let verdicts: FSWatcher | null = null;
 	let proofs: FSWatcher | null = null;
 	let links: FSWatcher | null = null;
+	let asks: FSWatcher | null = null;
 	let topId = identity(shipfr);
 	let innerId = identity(issues);
 	let flowsId = identity(workflows);
@@ -165,6 +170,7 @@ export function watchProjectFolders(
 	let verdictsId = identity(reviews);
 	let proofsId = identity(evidence);
 	let linksId = identity(gitLinks);
+	let asksId = identity(requests);
 
 	let mountSet: readonly WatchMount[] = mounts;
 	/** The watched mount folders, by real path. */
@@ -181,6 +187,7 @@ export function watchProjectFolders(
 		verdicts?.close();
 		proofs?.close();
 		links?.close();
+		asks?.close();
 		top = null;
 		inner = null;
 		flows = null;
@@ -189,6 +196,7 @@ export function watchProjectFolders(
 		verdicts = null;
 		proofs = null;
 		links = null;
+		asks = null;
 		for (const { watcher } of mountWatchers.values()) watcher?.close();
 		mountWatchers.clear();
 	};
@@ -289,6 +297,16 @@ export function watchProjectFolders(
 		});
 	};
 
+	const armRequests = (): void => {
+		asks?.close();
+		asks = open(requests, (name) => {
+			if (name === null) onHint({ kind: "names", names: [REQUESTS_SCOPE] });
+			else if (!name.startsWith(".") && name.endsWith(".md")) {
+				onHint({ kind: "names", names: [`${REQUESTS_SCOPE}${name}`] });
+			}
+		});
+	};
+
 	top = open(shipfr, (name) => {
 		if (name === null) {
 			onHint({ kind: "all", reason: "unnamed" });
@@ -321,6 +339,10 @@ export function watchProjectFolders(
 			linksId = identity(gitLinks);
 			armGitLinks();
 			onHint({ kind: "names", names: [GIT_LINKS_SCOPE] });
+		} else if (name === "requests") {
+			asksId = identity(requests);
+			armRequests();
+			onHint({ kind: "names", names: [REQUESTS_SCOPE] });
 		} else if (name === "project.md") {
 			onHint({ kind: "names", names: [] });
 		}
@@ -340,6 +362,8 @@ export function watchProjectFolders(
 	if (proofs === null) proofsId = null;
 	armGitLinks();
 	if (links === null) linksId = null;
+	armRequests();
+	if (asks === null) asksId = null;
 
 	/** A watched mount folder reported `name`: a document to look at, or a folder that came or went. */
 	const onMountEvent = (folder: MountFolder, name: string | null): void => {
@@ -417,6 +441,7 @@ export function watchProjectFolders(
 		reviews,
 		evidence,
 		gitLinks,
+		requests,
 	);
 	let documents = mountScan.files;
 
@@ -431,6 +456,7 @@ export function watchProjectFolders(
 			identity(reviews) === verdictsId &&
 			identity(evidence) === proofsId &&
 			identity(gitLinks) === linksId &&
+			identity(requests) === asksId &&
 			(topId === null) === (top === null) &&
 			(innerId === null) === (inner === null) &&
 			(flowsId === null) === (flows === null) &&
@@ -438,7 +464,8 @@ export function watchProjectFolders(
 			(notesId === null) === (notes === null) &&
 			(verdictsId === null) === (verdicts === null) &&
 			(proofsId === null) === (proofs === null) &&
-			(linksId === null) === (links === null),
+			(linksId === null) === (links === null) &&
+			(asksId === null) === (asks === null),
 		check: () => {
 			if (closed) return null;
 			const now = statFiles(
@@ -450,6 +477,7 @@ export function watchProjectFolders(
 				reviews,
 				evidence,
 				gitLinks,
+				requests,
 			);
 			const before = snapshot;
 			snapshot = now;
@@ -468,6 +496,7 @@ export function watchProjectFolders(
 			if (now.reviews !== before.reviews) names.push(REVIEWS_SCOPE);
 			if (now.evidence !== before.evidence) names.push(EVIDENCE_SCOPE);
 			if (now.gitLinks !== before.gitLinks) names.push(GIT_LINKS_SCOPE);
+			if (now.requests !== before.requests) names.push(REQUESTS_SCOPE);
 			if (names.length > 0) return { kind: "names", names, ...changed(keys) };
 			if (now.descriptor === before.descriptor) return null;
 			const was = new Set(before.descriptor.split("\n"));
@@ -699,7 +728,8 @@ function realOrNull(path: string): string | null {
 /**
  * What `check()` compares: the project's own files' stats (the descriptor's, the workflow files' and the milestone
  * files', as one string), each issue file's, each comment file's (`comments/<name>`), each review file's
- * (`reviews/<name>`), each evidence file's (`evidence/<name>`) and each Git link file's (`git-links/<name>`), and
+ * (`reviews/<name>`), each evidence file's (`evidence/<name>`), each Git link file's (`git-links/<name>`) and each
+ * request or resolution file's (`requests/<name>`), and
  * those folders' identities.
  */
 interface FileStats {
@@ -709,12 +739,13 @@ interface FileStats {
 	readonly reviews: string | null;
 	readonly evidence: string | null;
 	readonly gitLinks: string | null;
+	readonly requests: string | null;
 	readonly files: ReadonlyMap<string, string>;
 }
 
 /**
  * The stats of `.shipfr/project.md`, of each `.shipfr/workflows/`, `.shipfr/milestones/`, `.shipfr/issues/` and
- * `.shipfr/comments/`, `.shipfr/reviews/`, `.shipfr/evidence/` and `.shipfr/git-links/` entry the watcher would report
+ * `.shipfr/comments/`, `.shipfr/reviews/`, `.shipfr/evidence/`, `.shipfr/git-links/` and `.shipfr/requests/` entry the watcher would report
  * (not a dot-file, ending in `.md`), with `lstat`, so nothing is opened or followed. The change time is in the key because no tool
  * can set it: an edit that keeps the size and the modification time is still seen. About 10 µs a file on a laptop
  * when run every few seconds.
@@ -728,6 +759,7 @@ function statFiles(
 	reviews: string,
 	evidence: string,
 	gitLinks: string,
+	requests: string,
 ): FileStats {
 	const folder = identity(issues);
 	const files = folder === null ? new Map<string, string>() : statFolder(issues);
@@ -747,6 +779,10 @@ function statFiles(
 	if (links !== null) {
 		for (const [name, key] of statFolder(gitLinks)) files.set(`${GIT_LINKS_SCOPE}${name}`, key);
 	}
+	const asks = identity(requests);
+	if (asks !== null) {
+		for (const [name, key] of statFolder(requests)) files.set(`${REQUESTS_SCOPE}${name}`, key);
+	}
 	const own = [`project.md=${statKey(join(shipfr, "project.md")) ?? "-"}`];
 	for (const [name, key] of statFolder(workflows)) own.push(`workflows/${name}=${key}`);
 	for (const [name, key] of statFolder(milestones)) own.push(`milestones/${name}=${key}`);
@@ -757,6 +793,7 @@ function statFiles(
 		reviews: verdicts,
 		evidence: proofs,
 		gitLinks: links,
+		requests: asks,
 		files,
 	};
 }

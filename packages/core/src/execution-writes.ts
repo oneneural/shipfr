@@ -51,8 +51,10 @@ import type {
 	EventSink,
 	ExecutionRecord,
 	IdGenerator,
+	ReviewSeals,
 	RuntimeStore,
 } from "./ports.ts";
+import { askingExecutions } from "./requests.ts";
 import { wholeSeconds } from "./time.ts";
 
 /** What writing executions needs: the files, the runtime store, the clock, new UIDs, and whom to tell. */
@@ -62,6 +64,8 @@ export interface ExecutionPorts {
 	readonly clock: Clock;
 	readonly ids: IdGenerator;
 	readonly events?: EventSink;
+	/** The review key's seals, for judging the pending requests that make an execution `waiting` (ADR 0029). */
+	readonly seals: ReviewSeals;
 }
 
 /** How often an append is tried again when a person's editor changed the file between ShipFR's read and write. */
@@ -682,7 +686,7 @@ export async function readAfter(
 
 /** An execution's summary as it stands now: its file, and the runtime store's row and claim, read again. */
 export async function summaryNow(
-	ports: Pick<ExecutionPorts, "runtime" | "clock">,
+	ports: Pick<ExecutionPorts, "runtime" | "clock" | "content" | "seals">,
 	project: ProjectDetail,
 	file: ExecutionFile,
 	target: Pick<ClaimTarget, "uid" | "id">,
@@ -697,6 +701,7 @@ export async function summaryNow(
 					claims: new Map(read.record === null ? [] : [[target.uid, read.record]]),
 					time: claimTime(ports.clock.now(), read.highWater),
 					epoch: { epoch: read.epoch, rotatedAt: null, reason: null, by: null },
+					asking: await askingExecutions(ports, project),
 				};
 	return summarize(file, liveness, target.id);
 }

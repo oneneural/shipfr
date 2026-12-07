@@ -939,3 +939,85 @@ describe("the reconciler and a reopen's reviews (SHIP-329.6)", () => {
 		]);
 	});
 });
+
+// SHIP-333.2: request and resolution files (ADR 0029) changed outside ShipFR are reported live, as `request.changed`;
+// ShipFR's own ask and answer (`request.created`, `request.resolved`) are never reported a second time.
+
+/** A request file as a person or an earlier ShipFR wrote it. */
+function requestFileText(n: number, title = "Which threshold?"): string {
+	return `---\nschema_version: 1\nuid: "${uid(980 + n)}"\nid: "ATL-1-q${n}"\nproject_uid: "${ATLAS_UID}"\nissue_uid: "${uid(1)}"\nkind: question\ntitle: "${title}"\nanswer_by: person\nactor: "asha"\nvia: "cli"\ncreated_at: "2026-12-07T10:00:00Z"\n---\n`;
+}
+
+const requestChange = (
+	file: string,
+	request: { uid: string | null; id: string },
+	revision: string | null,
+): Change => ({
+	kind: "request.changed",
+	origin: "external",
+	project,
+	issue: { uid: uid(1), id: "ATL-1", file: "ATL-1-one.md", previous_file: null },
+	revision,
+	fields: null,
+	request: { ...request, file: `.shipfr/requests/${file}`, state: null },
+});
+
+describe("the reconciler and request files (SHIP-333.2)", () => {
+	it("reports a request file created, edited and removed outside ShipFR, and a resolution as its request's", async () => {
+		const { content, reconciler, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		content.requestFile(ROOT, "ATL-1-q1.md", requestFileText(1));
+		expect(await reconciler.reconcile(ENTRY, ["requests/ATL-1-q1.md"])).toMatchObject({
+			published: 1,
+		});
+		const edited = requestFileText(1, "Which threshold, again?");
+		content.requestFile(ROOT, "ATL-1-q1.md", edited);
+		await reconciler.reconcile(ENTRY, ["requests/ATL-1-q1.md"]);
+		const resolution = `---\nschema_version: 1\nuid: "${uid(990)}"\nid: "ATL-1-q1-resolution"\nproject_uid: "${ATLAS_UID}"\nrequest_uid: "${uid(981)}"\noutcome: answered\nactor: "jo"\nvia: "web"\ncreated_at: "2026-12-07T11:00:00Z"\n---\nFive.\n`;
+		content.requestFile(ROOT, "ATL-1-q1-resolution.md", resolution);
+		await reconciler.reconcile(ENTRY, ["requests/"]);
+		content.requests.get(ROOT)?.delete("ATL-1-q1-resolution.md");
+		await reconciler.reconcile(ENTRY, ["requests/ATL-1-q1-resolution.md"]);
+		const q1 = { uid: uid(981), id: "ATL-1-q1" };
+		expect(external()).toStrictEqual([
+			requestChange("ATL-1-q1.md", q1, rev(requestFileText(1))),
+			requestChange("ATL-1-q1.md", q1, rev(edited)),
+			requestChange("ATL-1-q1-resolution.md", q1, rev(resolution)),
+			requestChange("ATL-1-q1-resolution.md", q1, null),
+		]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toHaveLength(4);
+	});
+
+	it("never reports ShipFR's own ask or answer again", async () => {
+		const { api, content, reconciler, changes, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		const asked = await api.askRequest({
+			scope: { cwd: ROOT },
+			ref: "ATL-1",
+			kind: "question",
+			title: "Which threshold?",
+			author: { actor: "dana", via: "cli" },
+		});
+		if (!asked.ok) throw new Error(asked.error.message);
+		const answered = await api.answerRequest({
+			scope: { cwd: ROOT },
+			id: "ATL-1-q1",
+			request_revision: asked.value.request.revision ?? "",
+			body: "Five minutes.",
+			author: { actor: "jo", via: "terminal" },
+		});
+		expect(answered.ok).toBe(true);
+		await reconciler.reconcile(ENTRY, ["requests/", "requests/ATL-1-q1.md"]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([]);
+		expect(changes.map((c) => [c.kind, c.origin])).toStrictEqual([
+			["request.created", "shipfr"],
+			["request.resolved", "shipfr"],
+		]);
+		// The next outside change is still reported.
+		content.requestFile(ROOT, "ATL-1-q1.md", requestFileText(1, "Edited by hand"));
+		await reconciler.reconcile(ENTRY, ["requests/ATL-1-q1.md"]);
+		expect(external().map((c) => c.kind)).toStrictEqual(["request.changed"]);
+	});
+});

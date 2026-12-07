@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 48 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 53 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
@@ -70,6 +70,22 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: `ref`, `criteria` (`AC-1` or `1`, 1 to 64), `outcome` (`passed` or `failed`), `source` (one line, at most 1024 bytes), `observed?`, `artifact?` (a path in the project or an `http`/`https` URL), `commit?`, `body?` (Markdown, up to 64 KiB), `idempotency_key?`
   - `data`: `EvidenceAdd`: `project`, `issue`, `evidence` (`EvidenceView`, with the `provenance` ShipFR derived) and `criteria`, the evidence of each criterion it covers after it.
     The author is always this session's, never an argument
+- `issue_ask`, as `shipfr issue ask`
+  - Arguments: `ref`, `kind` (`question` or `decision`), `title` (one line, up to 200 characters), `body?` (the context, Markdown, up to 16 KiB), `options?` (a decision's 2 to 10, each `{ "key", "label", "description"? }`), `answer_by?` (`person`, the default, or `anyone`), `to?`, `idempotency_key?`
+  - `data`: `RequestAsk`: `project`, `issue` and `request` (`RequestView`: its `id` (`ATL-42-q1`), `state: "pending"`, `execution`, options and `revision`). It returns at once; the request waits in the inbox.
+    The author is always this session's, never an argument
+- `request_show`, as `shipfr request show`
+  - Arguments: `id` (`ATL-42-q1`, any case, or UID), `wait_seconds?` (0 to 50, under the 60-second tool timeout several clients have: read again every second until it is answered or withdrawn, the time runs out, or the client cancels the call; call again to wait longer)
+  - `data`: `RequestShow`: `project` and `request`, with its `state` and `resolution` (the answer, its `option` and `option_label`, who, from where and whether it `counts`). Still `pending` after a wait means no answer yet
+- `request_list`, as `shipfr request list`
+  - Arguments: `issue?` (ID or UID), `state?` (any of `pending`, `answered`, `withdrawn`; all when left out)
+  - `data`: `RequestList`: `project` and `requests`, newest first
+- `request_answer`, as `shipfr request answer`
+  - Arguments: `id`, `request_revision` (from `request_show`), `option?` (a decision's key), `body?` (a question's answer, or a decision's note), `idempotency_key?`
+  - `data`: `RequestResolve`: `project`, `issue` and `request` with its new `resolution`. Only for an `answer_by: anyone` request another asked
+- `request_withdraw`, as `shipfr request withdraw`
+  - Arguments: `id`, `request_revision`, `reason?`, `idempotency_key?`
+  - `data`: `RequestResolve`, as for an answer. Only for the session's own request
 - `issue_comments`, as `shipfr issue comments`
   - Arguments: `ref`, `limit?` (1 to 200, default 50), `cursor?`
   - `data`: `CommentPage`: this page's `comments`, oldest first (each as above, with `reply_to` and `diagnostics`), `total`, `offset`, `limit` and `next_cursor`
@@ -197,6 +213,10 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   Provenance is derived: `self_reported` when this session holds the issue's claim or runs its live execution (with that execution's ID), `observed` otherwise. Asking for `observed` while holding the claim is `invalid_input` (`details.reason: "self_reported"`), so a worker can't vouch for its own work.
   There is no list tool: `issue_show` carries `evidence`, each criterion's `current` record, its `stale` ones with their reasons (`plan_changed`, `criterion_changed`, `reopened`) and `history`, then every record; `issue_context` puts each criterion's current and stale evidence on its line. A checked box stays separate and self-reported.
   Each record's `commit_check` sets its commit beside the head the issue's newest branch link recorded, or a merged pull request's merge commit (`made at 4f1e2ab; branch atl-44 was linked at 9d81b07`); a criterion's entries carry it only when they differ. A linked head is never refreshed, so it claims no order. It is informational: nothing goes stale for it.
+- **Requests to people** ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md)): `issue_ask` writes one new file, `.shipfr/requests/<issue ID>-q<n>.md`, attributed to the session and naming its live execution when it holds the issue's claim; it needs no claim or revision and never changes the issue file.
+  While it is pending the execution is `waiting`, its `blocker` the request's title. A person answers in the web inbox or a terminal; nothing signals, restarts or reconnects the agent.
+  The agent reads the answer with `request_show` (`wait_seconds` to wait on the same connection), and `issue_show`, `execution_show`, `execution_resume` and `issue_context` carry the issue's `requests`: the pending ones and those resolved since the issue's execution before the live one started, with their answers, so a new session after a restart, or after the asking session's claim lapsed, still sees it.
+  This server never answers as a person: `request_answer` on an `answer_by: person` request is `request.person_required`, and on the session's own `request.own_request`. Its tools' results are the CLI's envelopes, with the same errors (`not_found.request`, `request.resolved` naming the first answer, `conflict.stale_revision`).
 - **Dependencies** ([ADR 0001](../../../docs/adr/0001-file-format-v1.md#dependencies)): `issue_dep_add` records that an issue waits on others of the same project, storing their UIDs in its `blocked_by`; `issue_dep_remove` takes them off.
   One already listed (or not listed) changes nothing and is in `dependencies.already`.
   Waiting on itself or closing a cycle is `dependency.cycle` with `details.cycle` (the path, each with `uid` and `id`); an issue of another project is `dependency.cross_project`, until cross-project dependencies arrive.

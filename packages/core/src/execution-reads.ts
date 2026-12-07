@@ -13,6 +13,7 @@ import {
 	type ListExecutionsInput,
 	type Outcome,
 	type ProjectDetail,
+	type RequestView,
 	type ShowExecutionInput,
 } from "@shipfr/contracts";
 import { AGENT_NAME } from "./agents.ts";
@@ -33,11 +34,20 @@ import {
 import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import { pageOf } from "./page.ts";
-import type { ClaimRead, ClaimReader, Clock, ContentReader } from "./ports.ts";
+import type { ClaimRead, ClaimReader, Clock, ContentReader, ReviewSeals } from "./ports.ts";
+import {
+	askingExecutions,
+	currentRequests,
+	issueRequestsOf,
+	type RequestReadPorts,
+	requestsSince,
+} from "./requests.ts";
 
 interface ReadPorts {
 	readonly content: ContentReader;
 	readonly claims: { readonly reader: ClaimReader; readonly clock: Clock };
+	/** For the pending requests that make an execution `waiting` (ADR 0029). */
+	readonly seals: ReviewSeals;
 }
 
 /**
@@ -46,7 +56,7 @@ interface ReadPorts {
  * bounded rows without text.
  */
 export async function listExecutions(
-	{ content, claims }: ReadPorts,
+	{ content, claims, seals }: ReadPorts,
 	project: ProjectDetail,
 	ask: Omit<ListExecutionsInput, "scope">,
 ): Promise<Outcome<ExecutionList>> {
@@ -80,7 +90,11 @@ export async function listExecutions(
 	);
 	if (!files.ok) return files;
 	const read = await claims.reader.readExecutions(project.uid);
-	const liveness = livenessOf(read, claims.clock.now());
+	const liveness = livenessOf(
+		read,
+		claims.clock.now(),
+		await askingExecutions({ content, seals }, project),
+	);
 	const rows = files.value
 		.filter((file) => issue === null || file.issueUid === issue.uid)
 		.map((file) => summarize(file, liveness, issueIdOf(file)))
@@ -115,7 +129,7 @@ export async function listExecutions(
  * state, the last handoff in full, and its entries newest first, a page at a time. Reads only.
  */
 export async function showExecution(
-	{ content, claims }: ReadPorts,
+	{ content, claims, seals }: ReadPorts,
 	project: ProjectDetail,
 	ask: Omit<ShowExecutionInput, "scope">,
 ): Promise<Outcome<ExecutionShow>> {
@@ -125,7 +139,11 @@ export async function showExecution(
 	if (!loaded.ok) return loaded;
 	const issues = loaded.value;
 	const read = await claims.reader.readExecutions(project.uid);
-	const liveness = livenessOf(read, claims.clock.now());
+	const liveness = livenessOf(
+		read,
+		claims.clock.now(),
+		await askingExecutions({ content, seals }, project),
+	);
 
 	const ref = parseExecutionRef(ask.ref);
 	let candidates: ExecutionFile[];
@@ -204,13 +222,59 @@ export async function showExecution(
 					},
 				]
 			: [...summary.diagnostics];
+	const requests = await executionRequestsOf({ content, seals }, project, summary);
 	return shownExecution(
 		project,
 		file,
 		{ ...summary, diagnostics },
 		{ limit: limit.value, cursor: ask.cursor },
-		unavailableWarning(read.kind === "unavailable" ? read.message : null),
+		[
+			...unavailableWarning(read.kind === "unavailable" ? read.message : null),
+			...requests.warnings,
+		],
+		requests.requests,
 	);
+}
+
+/**
+ * The requests `execution show` and a resume carry (ADR 0029): its issue's pending ones, and those resolved since the
+ * issue's execution before it started (`requestsSince`), so a resume sees an answer given while no session ran. Null
+ * with a warning when the folder can't be read; null for an execution that names no issue.
+ */
+export async function executionRequestsOf(
+	ports: RequestReadPorts,
+	project: ProjectDetail,
+	summary: Pick<ExecutionSummary, "issue" | "started_at">,
+): Promise<{ readonly requests: RequestView[] | null; readonly warnings: Diagnostic[] }> {
+	if (summary.issue.uid === null) return { requests: null, warnings: [] };
+	const views = await issueRequestsOf(ports, project, {
+		uid: summary.issue.uid,
+		id: summary.issue.id,
+	});
+	if (!views.ok) {
+		return {
+			requests: null,
+			warnings: [
+				{ code: "requests.unreadable", severity: "warning", message: views.error.message },
+			],
+		};
+	}
+	// The issue's executions' starts; when they can't be read, those resolved since this one started, as before.
+	const executions = await loadExecutions(
+		ports.content,
+		project.path,
+		project.uid,
+		summary.issue.id === null ? undefined : namesIssue(summary.issue.id),
+	);
+	const since = executions.ok
+		? requestsSince(
+				summary.started_at,
+				executions.value
+					.filter((file) => file.issueUid === summary.issue.uid)
+					.map((file) => file.startedAt),
+			)
+		: summary.started_at;
+	return { requests: currentRequests(views.value, since), warnings: [] };
 }
 
 /**
@@ -223,6 +287,7 @@ export function shownExecution(
 	summary: ExecutionSummary,
 	ask: { readonly limit?: number | undefined; readonly cursor?: string | undefined },
 	warnings: readonly Diagnostic[],
+	requests: readonly RequestView[] | null,
 ): Outcome<ExecutionShow> {
 	const entries = (file.body?.entries ?? []).map(entryOf).reverse();
 	const lastHandoff = entries.find((entry) => entry.kind === "handoff") ?? null;
@@ -239,6 +304,7 @@ export function shownExecution(
 			last_handoff: lastHandoff,
 			entries: page.value.rows,
 			next_cursor: page.value.next_cursor,
+			...(requests === null ? {} : { requests }),
 		},
 		warnings,
 	);
@@ -255,6 +321,7 @@ export async function liveExecutionOf(
 	read: ClaimRead,
 	claim: ClaimView | null,
 	clock: Date,
+	asking: ReadonlyMap<string, string>,
 ): Promise<ExecutionView | null> {
 	if (read.kind !== "read" || claim === null || read.record === null) return null;
 	const row = read.executions.find(
@@ -272,6 +339,7 @@ export async function liveExecutionOf(
 		claims: new Map([[row.issueUid, read.record]]),
 		time: claimTime(clock, read.highWater),
 		epoch: { epoch: read.epoch, rotatedAt: null, reason: null, by: null },
+		asking,
 	};
 	return viewOfLive(summarize(file, liveness, issueId));
 }

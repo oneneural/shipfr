@@ -25,6 +25,7 @@ import {
 import { formatNewFile, parseSource, resolutionSealMessage } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { shownClaim } from "./claims.ts";
+import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
 import { journaledWrite } from "./journal.ts";
@@ -247,6 +248,18 @@ export async function askRequest(
 						continue;
 					}
 					session.wrote();
+					publish(ports.events, {
+						kind: "request.created",
+						origin: "shipfr",
+						project: { uid: current.uid, key: current.key, path: current.path },
+						issue: { uid: issueUid, id: issueId, file: found.value.name, previous_file: null },
+						revision: write.revision,
+						fields: null,
+						actor: author.value.actor,
+						...(author.value.agent === undefined ? {} : { agent: author.value.agent }),
+						...(author.value.session === undefined ? {} : { session: author.value.session }),
+						request: { uid, id, file: `${REQUESTS_FOLDER}/${name}`, state: "pending" },
+					});
 					return success(planned(write.revision));
 				}
 				return failure(
@@ -391,7 +404,7 @@ async function resolveRequest(
 							details: { id: shownId },
 						});
 					}
-					const issueIds = await issueIdsOf(ports, current);
+					const { ids: issueIds, files: issueFiles } = await issuesOf(ports, current);
 					const request = record.request;
 					const requestId = request.id ?? requestNameId(request.name) ?? shownId;
 					if (record.resolution !== null) return resolved(record, requestId, issueIds);
@@ -519,6 +532,28 @@ async function resolveRequest(
 					}
 					session.wrote();
 					const view = await after();
+					publish(ports.events, {
+						kind: "request.resolved",
+						origin: "shipfr",
+						project: { uid: current.uid, key: current.key, path: current.path },
+						issue: {
+							uid: request.issueUid,
+							id: issueId,
+							file: issueFiles.get(request.issueUid) ?? "",
+							previous_file: null,
+						},
+						revision: write.revision,
+						fields: null,
+						actor: author.value.actor,
+						...(author.value.agent === undefined ? {} : { agent: author.value.agent }),
+						...(author.value.session === undefined ? {} : { session: author.value.session }),
+						request: {
+							uid: request.uid,
+							id: requestId,
+							file: `${REQUESTS_FOLDER}/${name}`,
+							state: view.state,
+						},
+					});
 					return success({
 						project: refOf(current),
 						issue: { uid: request.issueUid, id: issueId },
@@ -646,18 +681,21 @@ async function executionOf(
 	return own ? (live?.id ?? null) : null;
 }
 
-/** Each issue's readable ID by UID, for views; empty when the issues can't be read. */
-async function issueIdsOf(
+/** Each issue's readable ID and file name by UID, for views and events; empty when the issues can't be read. */
+async function issuesOf(
 	ports: RequestPorts,
 	project: ProjectDetail,
-): Promise<Map<string, string | null>> {
+): Promise<{ ids: Map<string, string | null>; files: Map<string, string> }> {
 	const issues = await loadIssues(ports.content, project);
 	const ids = new Map<string, string | null>();
-	if (!issues.ok) return ids;
+	const files = new Map<string, string>();
+	if (!issues.ok) return { ids, files };
 	for (const issue of issues.value) {
-		if (issue.detail.uid !== null) ids.set(issue.detail.uid, issue.detail.id);
+		if (issue.detail.uid === null) continue;
+		ids.set(issue.detail.uid, issue.detail.id);
+		files.set(issue.detail.uid, issue.name);
 	}
-	return ids;
+	return { ids, files };
 }
 
 /** The `id`s in the frontmatter of the issue's request files, read under the lock, so a renamed file keeps its number. */

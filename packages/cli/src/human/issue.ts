@@ -48,6 +48,7 @@ import {
 } from "./format.ts";
 import { issueGitLinkLines } from "./git-link.ts";
 import { milestoneText } from "./milestone.ts";
+import { requestSummaryLines } from "./request.ts";
 import { issueReviewLines, planStateText } from "./review.ts";
 
 // Human output of reading and creating issues: the list, the ready work and one issue.
@@ -222,6 +223,7 @@ export function issueShow(
 		git_links: gitLinks,
 		reviews,
 		evidence,
+		requests,
 	}: IssueShow,
 	ctx: HumanContext,
 ): string {
@@ -325,6 +327,10 @@ export function issueShow(
 	// Each acceptance criterion's evidence (ADR 0026), when the issue has any record.
 	if (evidence !== undefined && evidence.records.length > 0) {
 		lines.push("", ...issueEvidenceLines(evidence, issue.id ?? issue.uid ?? issue.file, ctx));
+	}
+	// Requests to people (ADR 0029): pending, and answered since the live execution started.
+	if (requests !== undefined && requests.length > 0) {
+		lines.push("", ...requestSummaryLines(requests, ctx));
 	}
 	// The comments last (ADR 0021): the latest, oldest first.
 	if (comments !== undefined && comments.total > 0) {

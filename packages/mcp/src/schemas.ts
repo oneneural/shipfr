@@ -5,7 +5,9 @@ import {
 	type ActivityKind,
 	type AddEvidenceInput,
 	type AddGitLinkInput,
+	type AnswerRequestInput,
 	type AppendDocInput,
+	type AskRequestInput,
 	COMMENT_BODY_MAX,
 	COMMENTS_LIMIT_DEFAULT,
 	COMMENTS_LIMIT_MAX,
@@ -32,12 +34,22 @@ import {
 	LIST_PAGE_MAX,
 	type ListDocsInput,
 	type ListIssuesInput,
+	type ListRequestsInput,
 	type MountDocsInput,
 	type PostHandoffInput,
 	type PostProgressInput,
 	type RankPlace,
 	READY_PAGE_DEFAULT,
 	READY_PAGE_MAX,
+	REQUEST_BODY_MAX,
+	REQUEST_OPTION_DESCRIPTION_MAX,
+	REQUEST_OPTION_KEY_MAX,
+	REQUEST_OPTION_LABEL_MAX,
+	REQUEST_OPTIONS_MAX,
+	REQUEST_OPTIONS_MIN,
+	REQUEST_TITLE_MAX,
+	REQUEST_TO_MAX,
+	REQUEST_WAIT_SECONDS_MAX,
 	type ReadyIssuesInput,
 	type RenameDocInput,
 	SEARCH_LIMIT_DEFAULT,
@@ -48,6 +60,7 @@ import {
 	type SubmitIssueInput,
 	type UnmountDocsInput,
 	type UpdateDocInput,
+	type WithdrawRequestInput,
 } from "@shipfr/contracts";
 import { z } from "zod";
 
@@ -141,6 +154,12 @@ export type IssueCommentsArgs = Project & {
 	readonly limit?: number;
 	readonly cursor?: string;
 };
+/** Requests to people (ADR 0029): the author is always the session's, never an argument. */
+export type IssueAskArgs = Project & Omit<AskRequestInput, "scope" | "author">;
+export type RequestShowArgs = Project & { readonly id: string; readonly wait_seconds?: number };
+export type RequestListArgs = Project & Omit<ListRequestsInput, "scope">;
+export type RequestAnswerArgs = Project & Omit<AnswerRequestInput, "scope" | "author">;
+export type RequestWithdrawArgs = Project & Omit<WithdrawRequestInput, "scope" | "author">;
 /** The author is always the session's, never an argument (ADR 0028). */
 export type IssueLinkArgs = Project & Omit<AddGitLinkInput, "scope" | "author">;
 export type IssueLinksArgs = Project & { readonly ref: string };
@@ -1385,6 +1404,118 @@ export const milestoneEditSchema = exact<MilestoneEditArgs>()(
 		status: milestoneStatus.exactOptional(),
 		due: due.nullable().describe("YYYY-MM-DD; null clears it.").exactOptional(),
 		body: body.describe("The whole new body.").exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+const requestId = text.describe("The request: its ID (ATL-44-q1, any case) or its UID.");
+const requestRevision = text.describe(
+	"The request file's revision as you read it (request_show or request_list): sha256: and the hex digest. Another than the file's now is conflict.stale_revision, and nothing is written.",
+);
+const requestState = z.enum(["pending", "answered", "withdrawn"]);
+
+export const issueAskSchema = exact<IssueAskArgs>()(
+	z.strictObject({
+		project,
+		ref,
+		kind: z
+			.enum(["question", "decision"])
+			.describe("question: answered in text. decision: answered by choosing one of options."),
+		title: text.describe(
+			`What you ask, on one line: 1 to ${REQUEST_TITLE_MAX} characters. A person sees it first in the inbox.`,
+		),
+		body: text
+			.describe(
+				`Context for whoever answers, Markdown: what you tried, what each choice means. At most ${REQUEST_BODY_MAX} bytes.`,
+			)
+			.exactOptional(),
+		options: z
+			.array(
+				z.strictObject({
+					key: text.describe(
+						`A short key, [a-z0-9][a-z0-9-]*, at most ${REQUEST_OPTION_KEY_MAX} characters, unique.`,
+					),
+					label: text.describe(`One line, at most ${REQUEST_OPTION_LABEL_MAX} characters.`),
+					description: text
+						.describe(`One line, at most ${REQUEST_OPTION_DESCRIPTION_MAX} characters.`)
+						.exactOptional(),
+				}),
+			)
+			.readonly()
+			.describe(
+				`A decision's options, ${REQUEST_OPTIONS_MIN} to ${REQUEST_OPTIONS_MAX}, in the order a person sees them; leave out for a question.`,
+			)
+			.exactOptional(),
+		answer_by: z
+			.enum(["person", "anyone"])
+			.describe(
+				"person (the default): only a person, in the web or a terminal, can answer. anyone: another agent may answer too. Never you.",
+			)
+			.exactOptional(),
+		to: text
+			.describe(
+				`Who should answer, as an assignee is written: one line, at most ${REQUEST_TO_MAX} characters.`,
+			)
+			.exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const requestShowSchema = exact<RequestShowArgs>()(
+	z.strictObject({
+		project,
+		id: requestId,
+		wait_seconds: z
+			.number()
+			.int()
+			.min(0)
+			.max(REQUEST_WAIT_SECONDS_MAX)
+			.describe(
+				`Wait up to this many seconds, 0 to ${REQUEST_WAIT_SECONDS_MAX}, for the request to be answered or withdrawn, then answer with it as it is; 0 or left out answers at once. Call again to keep waiting.`,
+			)
+			.exactOptional(),
+	}),
+);
+
+export const requestListSchema = exact<RequestListArgs>()(
+	z.strictObject({
+		project,
+		issue: ref
+			.describe("Only this issue's requests: its readable ID (ATL-42, any case) or its UID.")
+			.exactOptional(),
+		state: z
+			.array(requestState)
+			.readonly()
+			.describe("Only requests in these states: pending, answered, withdrawn; all when left out.")
+			.exactOptional(),
+	}),
+);
+
+export const requestAnswerSchema = exact<RequestAnswerArgs>()(
+	z.strictObject({
+		project,
+		id: requestId,
+		request_revision: requestRevision,
+		option: text
+			.describe("A decision's chosen option key; leave out for a question.")
+			.exactOptional(),
+		body: text
+			.describe(
+				`A question's answer (required), or a note on a decision: Markdown, at most ${REQUEST_BODY_MAX} bytes.`,
+			)
+			.exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const requestWithdrawSchema = exact<RequestWithdrawArgs>()(
+	z.strictObject({
+		project,
+		id: requestId,
+		request_revision: requestRevision,
+		reason: text
+			.describe(`Why it is no longer needed: Markdown, at most ${REQUEST_BODY_MAX} bytes.`)
+			.exactOptional(),
 		idempotency_key: idempotencyKey,
 	}),
 );

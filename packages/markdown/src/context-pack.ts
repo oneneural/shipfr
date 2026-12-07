@@ -14,6 +14,7 @@ import {
 	type ContextOmission,
 	type ContextPrerequisite,
 	type ContextRepository,
+	type ContextRequest,
 	type ContextSource,
 	claimedPastDelegate,
 	type MoveReason,
@@ -77,6 +78,18 @@ export interface ContextPackParts {
 	readonly handoff: {
 		readonly section: ContextHandoffSection;
 		readonly part: ContextTextPart;
+	} | null;
+	/**
+	 * The issue's requests to people (ADR 0029), newest first, at most `CONTEXT_REQUEST_LIMIT`, and how many more there
+	 * were; absent or null when the issue has none, so the pack keeps its bytes.
+	 */
+	readonly requests?: {
+		readonly rows: readonly ContextRequest[];
+		readonly more: number;
+		/** `request_list` with the issue. */
+		readonly readWith: string;
+		/** Request files that can't be used, listed first among the requests' left-out entries. */
+		readonly unreadable: readonly ContextOmission[];
 	} | null;
 	/**
 	 * The issue's latest comments (ADR 0021), oldest first, at most `CONTEXT_COMMENT_LIMIT`, and how many earlier ones
@@ -152,6 +165,8 @@ export type ContextPackResult =
 			readonly gitLinks: readonly boolean[];
 			/** Whether each comment row given (oldest first) is in. */
 			readonly comments: readonly boolean[];
+			/** Whether each request row given (newest first) is in. */
+			readonly requests: readonly boolean[];
 	  };
 
 const encoder = new TextEncoder();
@@ -211,6 +226,22 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 		handoff = fillText(handoffHead(section), part, room());
 		used += handoff.state === "whole" || handoff.state === "cut" ? size(handoff.rendered) + 1 : 0;
 	}
+
+	// 2b. The issue's requests to people (ADR 0029), newest first, each whole or not at all: an answer an agent waits on
+	// comes before the rest. The heading counts with the first one in.
+	const requestsHeading = "## Requests\n";
+	const requestRows = parts.requests?.rows ?? [];
+	const requestIn: boolean[] = requestRows.map(() => false);
+	let requestsIn = 0;
+	requestRows.forEach((request, i) => {
+		const part = requestPart(request);
+		const cost = size(part) + 1 + (requestsIn === 0 ? size(requestsHeading) + 1 : 0);
+		if (cost <= room()) {
+			used += cost;
+			requestsIn++;
+			requestIn[i] = true;
+		}
+	});
 
 	// 3. Each prerequisite, whole or not at all; the heading counts with the first one in.
 	const prerequisitesHeading = "## Prerequisites\n";
@@ -324,6 +355,12 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 	if (isIn(instructions)) content.push(instructions.rendered);
 	content.push(criteria, completion);
 	if (isIn(handoff)) content.push(handoff.rendered);
+	if (requestsIn > 0) {
+		content.push(requestsHeading);
+		requestRows.forEach((request, i) => {
+			if (requestIn[i] === true) content.push(requestPart(request));
+		});
+	}
 	if (commentsIn > 0) {
 		content.push(commentsHeading);
 		commentRows.forEach((comment, i) => {
@@ -366,6 +403,33 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 	if (parts.handoff !== null) {
 		const { section, part } = parts.handoff;
 		pushText(omitted, handoff, part, "handoff", `${section.execution} ${section.entry}`);
+	}
+	if (parts.requests != null) {
+		const { more, readWith, unreadable } = parts.requests;
+		omitted.push(...unreadable);
+		if (more > 0) {
+			omitted.push({
+				section: "requests",
+				ref: parts.ref,
+				reason: "limit",
+				detail: `${more} more`,
+				bytes: null,
+				cut: null,
+				read_with: readWith,
+			});
+		}
+		requestRows.forEach((request, i) => {
+			if (requestIn[i] === true) return;
+			omitted.push({
+				section: "requests",
+				ref: request.id,
+				reason: "budget",
+				detail: null,
+				bytes: size(requestPart(request)),
+				cut: null,
+				read_with: `request_show ${request.id}`,
+			});
+		});
 	}
 	if (parts.comments != null) {
 		const { more, readWith, unreadable } = parts.comments;
@@ -515,6 +579,7 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 		repositories: repositoriesIn,
 		gitLinks: gitLinkIn,
 		comments: commentIn,
+		requests: requestIn,
 	};
 }
 
@@ -670,6 +735,7 @@ const SECTION_NAME: Readonly<Record<ContextOmission["section"], string>> = {
 	issue: "issue body",
 	instructions: "project instructions",
 	handoff: "last handoff",
+	requests: "request",
 	comments: "comment",
 	prerequisites: "prerequisite",
 	documents: "document",
@@ -1014,6 +1080,51 @@ function gitLinkLine(link: ContextGitLink): string {
 		link.kind === "pull_request" && !link.target.includes(link.url ?? "") ? link.url : null;
 	const where = link.repository ?? link.remote ?? url;
 	return `- ${link.id} ${link.target}${where === null ? "" : ` (${where})`}: ${link.proof}\n`;
+}
+
+/**
+ * A request to a person (ADR 0029): its ID and title, its source, who asked and who answers, its options, its state
+ * with the answer that counts, then its context and the answer's text, each in a fence.
+ */
+function requestPart(request: ContextRequest): string {
+	const lines = [
+		`### ${request.id}${request.title === null ? "" : `: ${request.title}`}`,
+		"",
+		`- Source: ${request.source.path}`,
+	];
+	if (request.source.revision !== null) lines.push(`- Revision: ${request.source.revision}`);
+	const answers =
+		request.answer_by === "anyone"
+			? "anyone may answer"
+			: `a person answers${request.to === null ? "" : `, ${request.to} asked for`}`;
+	lines.push(`- Kind: ${request.kind ?? "unknown"}, ${answers}`);
+	if (request.options.length > 0) {
+		lines.push(
+			`- Options: ${request.options.map((option) => `\`${option.key}\` ${option.label}`).join("; ")}`,
+		);
+	}
+	lines.push(
+		`- Asked by: ${who(request.agent, request.actor, request.via)}${request.created_at === null ? "" : `, at ${request.created_at}`}`,
+	);
+	if (request.execution !== null) lines.push(`- Execution: ${request.execution}`);
+	const { resolution } = request;
+	if (resolution === null) {
+		lines.push("- State: pending: no answer yet");
+	} else {
+		const by = `by ${resolution.actor ?? "unknown"}${resolution.via === null ? "" : ` (${resolution.via})`}${resolution.created_at === null ? "" : ` at ${resolution.created_at}`}`;
+		const chose =
+			resolution.option === null
+				? ""
+				: ` \`${resolution.option}\`${resolution.option_label === null ? "" : ` (${resolution.option_label})`},`;
+		lines.push(`- State: ${resolution.outcome}:${chose} ${by}`);
+	}
+	let text = `${lines.join("\n")}\n`;
+	if (request.text !== "") text += `\n${fenced(request.text, fenceFor(request.text))}`;
+	if (resolution !== null && resolution.text !== "") {
+		const label = resolution.outcome === "withdrawn" ? "Why it was withdrawn:" : "Answer:";
+		text += `\n${label}\n\n${fenced(resolution.text, fenceFor(resolution.text))}`;
+	}
+	return text;
 }
 
 /** A comment (ADR 0021): its ID, who and when, its source, then its text in a fence. */

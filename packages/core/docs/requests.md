@@ -11,6 +11,7 @@ Core decides every rule; the store lists, reads and creates files, since core im
   `viewRequestFile` and `viewResolutionFile` judge a file against `REQUEST_RULES` and `RESOLUTION_RULES` (the resolution's seal checked with `ReviewSeals`).
   `faultOf` and `judge` decide whether a resolution counts and the request's state; `requestViewOf` gives the result's `RequestView`.
   `loadRequests` (newest first), `loadRecord`, `findRequest` (by ID or UID) and `nextRequestId` read the folder.
+  `issueRequestsOf`, `currentRequests`, `askingOf` and `askingExecutions` give what agents read (below).
 - `request-writes.ts`: `askRequest`, `answerRequest` and `withdrawRequest`.
 - `request-reads.ts`: `showRequest` and `listRequests`.
 
@@ -52,6 +53,31 @@ A resolution whose `request_revision` isn't the request file's revision now (the
 `showRequest` gives one request with its resolution; a missing one is `not_found.request`.
 `listRequests` lists the project's requests newest first, filtered by `issue` and by `state` (any of `pending`, `answered`, `withdrawn`; all when omitted).
 A malformed request is listed with its diagnostics; an unreadable folder is `io.failure`.
+
+## Changes and events
+
+An ask publishes `request.created`, and an answer or withdrawal `request.resolved`, each once after its file is written and under the project lock, with `Change.request` (`uid`, `id`, `file` and `state`) and the issue.
+`revision` and `request.file` are the file written: the request's for an ask, the resolution's for a resolution, whose `request.id` and `request.uid` are its request's.
+A refused answer publishes nothing. Requests are not in the activity log yet (`kindOf` gives null for them), so `activity.sqlite` keeps its schema.
+
+The reconciler watches `requests/` as it watches `comments/` (`REQUESTS_SCOPE`, `stampRequestFiles`): a request or resolution file created, edited or removed outside ShipFR is one `request.changed` with `origin: "external"` and `state` null, a resolution named by its request's ID and its `request_uid`.
+ShipFR's own `request.created` and `request.resolved` are recorded as seen and never reported again.
+
+## What agents read
+
+Nothing signals an agent: it reads its answer (ADR 0029).
+
+- **The issue's requests.** `issueRequestsOf` reads only the files named for the issue's ID and keeps those whose `issue_uid` is the issue's.
+  `currentRequests(views, since)` keeps every pending one and those resolved at or after `since`, all of them when `since` is null.
+  `requestsSince(start, starts)` gives `since`: the start of the issue's execution before the one that started at `start`, so an answer given while the previous session ran, or after it stopped and before this one started, reaches this one; null when `start` is null or no execution came before it.
+  `issue show` (`IssueShow.requests`) and the context pack pass the live execution's start and the issue's executions' starts from the runtime store; `execution show` and a resume (`ExecutionShow.requests`) pass the shown execution's start and the starts in the issue's execution files (see [context](context.md)).
+  A folder that can't be read leaves `requests` out with a `requests.unreadable` warning; the rest of the answer stands.
+- **Waiting** ([ADR 0029's amendment to ADR 0014](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md)).
+  `askingOf(views)` maps each execution a pending request names (lowercase) to the newest such request's title, and `askingExecutions` does it for the whole project, empty when the folder can't be read.
+  `livenessOf` takes the map: a running execution in it is `waiting`, and its `blocker` is the last entry's Blocker or Open input if it has one, else the request's title.
+  `execution list` and `show`, the live execution on `issue show`, an entry's answer and the context pack all pass it, so they agree.
+- **Waiting for the answer.** MCP `request_show` with `wait_seconds` (at most `REQUEST_WAIT_SECONDS_MAX`, 50: under several clients' 60-second tool timeout) and the CLI's `--wait` (at most `REQUEST_CLI_WAIT_SECONDS_MAX`, 3600) read the request again every `REQUEST_WAIT_POLL_MS` (1 s) through the service until it is resolved or the time runs out. MCP's wait also ends when the client cancels the call or the connection closes (the call's abort signal).
+  Each read is a fresh read of the files, so an answer is never missed between reads, and the agent's process is never signalled or restarted.
 
 ## Interrupted writes
 

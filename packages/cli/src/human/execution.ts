@@ -25,6 +25,7 @@ import {
 	shown,
 	statusLabel,
 } from "./format.ts";
+import { requestSummaryLines } from "./request.ts";
 
 // Human output of executions (ADR 0014): start, list and show, and the line other commands print about one.
 
@@ -142,7 +143,7 @@ export function executionList(
 
 /** `execution show`: the execution's facts, its last handoff, then its entries newest first. */
 export function executionShow(
-	{ project, execution, last_handoff, entries, next_cursor }: ExecutionShow,
+	{ project, execution, last_handoff, entries, next_cursor, requests }: ExecutionShow,
 	ctx: HumanContext,
 ): string {
 	const { style } = ctx;
@@ -157,6 +158,10 @@ export function executionShow(
 	}
 	if (last_handoff !== null)
 		lines.push("", style.bold("Last handoff"), ...entryLines(last_handoff, ctx));
+	// Its issue's requests to people (ADR 0029): pending, and answered since it started.
+	if (requests !== undefined && requests.length > 0) {
+		lines.push("", ...requestSummaryLines(requests, ctx));
+	}
 	if (entries.length > 0) {
 		lines.push("", style.bold("Entries, newest first"));
 		for (const entry of entries) lines.push("", ...entryLines(entry, ctx, true));

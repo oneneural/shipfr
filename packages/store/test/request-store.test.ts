@@ -43,6 +43,9 @@ describe("request files on disk", () => {
 		expect(plans).toMatchObject([{ file: NAME }]);
 		expect(readFileSync(join(folder(root), NAME), "utf8")).toBe(CREATED);
 		expect(await store.listRequestFiles(root)).toStrictEqual({ kind: "read", names: [NAME] });
+		// Stamped for the reconciler, as comment files are (SHIP-333.2).
+		const stamps = await store.stampRequestFiles(root);
+		expect(stamps.kind === "read" ? stamps.files.map((f) => f.name) : stamps).toStrictEqual([NAME]);
 		const read = await store.readRequestFile(root, NAME);
 		expect(read.kind === "read" && read.source.ok ? read.source.data.kind : read).toBe("question");
 		expect(

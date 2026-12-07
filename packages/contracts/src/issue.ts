@@ -7,6 +7,7 @@ import type { ExecutionView } from "./execution.ts";
 import type { IssueGitLinks } from "./git-link.ts";
 import type { MilestoneLink } from "./milestone.ts";
 import type { ProjectSummary } from "./records.ts";
+import type { RequestView } from "./request.ts";
 import type { IssueReviews, PlanState, UnverifiedReason } from "./review.ts";
 import type { WorkflowState } from "./workflow.ts";
 
@@ -491,6 +492,12 @@ export interface IssueShow {
 	 * v0.12, and when `.shipfr/evidence/` can't be read (with an `evidence.unreadable` warning).
 	 */
 	readonly evidence?: IssueEvidence;
+	/**
+	 * The issue's requests to people (ADR 0029), newest first: every pending one, and those resolved since its live
+	 * execution started (all of them when none is live). Absent only from a service older than v0.12, and when
+	 * `.shipfr/requests/` can't be read (with a `requests.unreadable` warning).
+	 */
+	readonly requests?: readonly RequestView[];
 	/** The project's workflow states, in workflow order, to show each status by its label; empty while invalid. */
 	readonly states: readonly WorkflowState[];
 }

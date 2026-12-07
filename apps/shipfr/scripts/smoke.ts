@@ -1897,6 +1897,7 @@ try {
 				"execution_progress",
 				"execution_resume",
 				"execution_show",
+				"issue_ask",
 				"issue_block",
 				"issue_claim",
 				"issue_comment",
@@ -1927,11 +1928,15 @@ try {
 				"milestone_show",
 				"project_list",
 				"project_show",
+				"request_answer",
+				"request_list",
+				"request_show",
+				"request_withdraw",
 				"search",
 				"server_info",
 				"workflow_show",
 			]),
-		`tools/list gives the forty-eight tools (${toolNames.join(", ")})`,
+		`tools/list gives the fifty-three tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

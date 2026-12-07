@@ -16,4 +16,6 @@ export const EXIT_CODE: Readonly<Record<ErrorCategory, number>> = {
 };
 
 export const EXIT_OK = 0;
+/** `--wait` ran out with the request still pending (ADR 0029): the answer is `ok`, but there is no answer yet. */
+export const EXIT_WAIT_TIMEOUT = 7;
 export const EXIT_USAGE = EXIT_CODE.invalid_argument;

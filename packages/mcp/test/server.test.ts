@@ -11,6 +11,7 @@ import type {
 	ServerInfo,
 	ShipfrApi,
 } from "@shipfr/contracts";
+import { REQUEST_WAIT_SECONDS_MAX } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { MCP_PROTOCOL_VERSIONS, runMcpServer, TOOLS } from "../src/index.ts";
 
@@ -183,7 +184,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the forty-eight tools with titles, annotations and object input schemas", async () => {
+	it("lists the fifty-three tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -205,6 +206,11 @@ describe("tools/list", () => {
 			"issue_link",
 			"issue_links",
 			"issue_evidence",
+			"issue_ask",
+			"request_show",
+			"request_list",
+			"request_answer",
+			"request_withdraw",
 			"issue_edit",
 			"issue_move",
 			"issue_rank",
@@ -1058,6 +1064,70 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				// The session's attribution without its token (ADR 0021): never an argument.
 				author: { actor: "ship-cl", via: "mcp test" },
 				idempotency_key: "k-c",
+			},
+		],
+		[
+			"issue_ask",
+			{
+				ref: "ATL-1",
+				kind: "decision",
+				title: "Which threshold?",
+				options: [
+					{ key: "1m", label: "After 1 minute" },
+					{ key: "5m", label: "After 5 minutes", description: "Fewer false alarms" },
+				],
+				body: "Context.",
+				answer_by: "person",
+				to: "jo",
+				idempotency_key: "k-q",
+			},
+			"askRequest",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-1",
+				kind: "decision",
+				title: "Which threshold?",
+				options: [
+					{ key: "1m", label: "After 1 minute" },
+					{ key: "5m", label: "After 5 minutes", description: "Fewer false alarms" },
+				],
+				body: "Context.",
+				answer_by: "person",
+				to: "jo",
+				idempotency_key: "k-q",
+				// The session's attribution without its token (ADR 0029): never an argument.
+				author: { actor: "ship-cl", via: "mcp test" },
+			},
+		],
+		[
+			"request_list",
+			{ issue: "ATL-1", state: ["pending", "answered"] },
+			"listRequests",
+			{ scope: { cwd: CWD }, issue: "ATL-1", state: ["pending", "answered"] },
+		],
+		[
+			"request_answer",
+			{ id: "ATL-1-q1", request_revision: "sha256:abc", option: "5m", body: "Note." },
+			"answerRequest",
+			{
+				scope: { cwd: CWD },
+				id: "ATL-1-q1",
+				request_revision: "sha256:abc",
+				option: "5m",
+				body: "Note.",
+				author: { actor: "ship-cl", via: "mcp test" },
+			},
+		],
+		[
+			"request_withdraw",
+			{ id: "ATL-1-q1", request_revision: "sha256:abc", reason: "Not needed." },
+			"withdrawRequest",
+			{
+				scope: { cwd: CWD },
+				id: "ATL-1-q1",
+				request_revision: "sha256:abc",
+				reason: "Not needed.",
+				author: { actor: "ship-cl", via: "mcp test" },
 			},
 		],
 		[
@@ -2107,6 +2177,103 @@ describe("claims", () => {
 	});
 });
 
+describe("request_show (ADR 0029)", () => {
+	const shown = (state: string) =>
+		ok({ project: { key: "ATL" }, request: { id: "ATL-1-q1", state, resolution: null } });
+
+	it("answers at once without wait_seconds", async () => {
+		const calls: Calls = [];
+		const client = await connect(fakeApi({ showRequest: shown("pending") }, calls));
+		const { envelope } = await call(client, "request_show", { id: "ATL-1-q1" });
+		expect(envelope).toMatchObject({ ok: true, command: "request.show" });
+		expect(calls).toStrictEqual([["showRequest", { scope: { cwd: CWD }, id: "ATL-1-q1" }]]);
+	});
+
+	it("reads again each second until the request is resolved, on the same connection", async () => {
+		const calls: Calls = [];
+		let reads = 0;
+		const api = fakeApi({}, calls);
+		const client = await connect({
+			...api,
+			showRequest: async (input) => {
+				calls.push(["showRequest", input]);
+				reads += 1;
+				return (reads < 3 ? shown("pending") : shown("answered")) as never;
+			},
+		});
+		const started = Date.now();
+		const { envelope } = await call(client, "request_show", { id: "ATL-1-q1", wait_seconds: 30 });
+		expect((envelope.data as { request: { state: string } }).request.state).toBe("answered");
+		expect(reads).toBe(3);
+		expect(Date.now() - started).toBeGreaterThanOrEqual(1900);
+		expect(Date.now() - started).toBeLessThan(10_000);
+	});
+
+	it("answers with the request still pending when the time runs out", async () => {
+		const calls: Calls = [];
+		const client = await connect(fakeApi({ showRequest: shown("pending") }, calls));
+		const { envelope } = await call(client, "request_show", { id: "ATL-1-q1", wait_seconds: 1 });
+		expect(envelope).toMatchObject({ ok: true, data: { request: { state: "pending" } } });
+		expect(calls.length).toBeGreaterThanOrEqual(2);
+	});
+
+	it("stops reading when the client cancels the call", async () => {
+		let reads = 0;
+		const client = await connect({
+			...fakeApi(),
+			showRequest: async () => {
+				reads += 1;
+				return shown("pending") as never;
+			},
+		});
+		const controller = new AbortController();
+		const waited = client
+			.callTool(
+				{ name: "request_show", arguments: { id: "ATL-1-q1", wait_seconds: 30 } },
+				{ signal: controller.signal },
+			)
+			.catch((error: unknown) => error);
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+		controller.abort();
+		expect(await waited).toBeInstanceOf(Error);
+		const atCancel = reads;
+		expect(atCancel).toBeGreaterThanOrEqual(2);
+		await new Promise((resolve) => setTimeout(resolve, 2500));
+		expect(reads).toBe(atCancel);
+	});
+
+	it("stops reading when the connection closes during a wait", async () => {
+		let reads = 0;
+		const client = await connect({
+			...fakeApi(),
+			showRequest: async () => {
+				reads += 1;
+				return shown("pending") as never;
+			},
+		});
+		const waited = client
+			.callTool({ name: "request_show", arguments: { id: "ATL-1-q1", wait_seconds: 30 } })
+			.catch((error: unknown) => error);
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+		await client.close();
+		await waited;
+		const atClose = reads;
+		await new Promise((resolve) => setTimeout(resolve, 2500));
+		expect(reads).toBe(atClose);
+	});
+
+	it("refuses a wait over the limit, under common client timeouts", async () => {
+		expect(REQUEST_WAIT_SECONDS_MAX).toBeLessThan(60);
+		const client = await connect(fakeApi());
+		const { envelope, isError } = await call(client, "request_show", {
+			id: "ATL-1-q1",
+			wait_seconds: REQUEST_WAIT_SECONDS_MAX + 1,
+		});
+		expect(isError).toBe(true);
+		expect(envelope).toMatchObject({ ok: false, error: { code: "invalid_input" } });
+	});
+});
+
 describe("server_info", () => {
 	const project: ProjectDetail = {
 		uid: "019b3fa1-2ce8-7000-8000-000000000001",
@@ -2170,7 +2337,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(48);
+		expect(data.tools.count).toBe(53);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

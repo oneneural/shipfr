@@ -1,5 +1,14 @@
-import type { RequestOptionInput, RequestState } from "@shipfr/contracts";
+import {
+	type Outcome,
+	REQUEST_CLI_WAIT_SECONDS_MAX,
+	REQUEST_WAIT_POLL_MS,
+	type RequestOptionInput,
+	type RequestShow,
+	type RequestState,
+	type Scope,
+} from "@shipfr/contracts";
 import type { Command } from "commander";
+import { EXIT_WAIT_TIMEOUT } from "../exit-codes.ts";
 import * as human from "../human.ts";
 import { collect, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
 import { readBody } from "./issue-input.ts";
@@ -13,6 +22,7 @@ interface AskOptions {
 	readonly to?: string;
 	readonly idempotencyKey?: string;
 	readonly actor?: string;
+	readonly wait?: string;
 }
 
 interface AnswerOptions {
@@ -84,10 +94,13 @@ export function registerAsk(cli: Runner, issue: Command): void {
 			"apply this write at most once: running it again with the same key returns the first result",
 		)
 		.option("--actor <name>", "who asks (default: SHIPFR_ACTOR, else your user name)")
+		.option(WAIT_FLAG, WAIT_DESCRIPTION)
 		.addHelpText("after", ASK_HELP)
 		.action(async (ref: string, title: string, _options: unknown, command: Command) => {
 			cli.ran = "issue.ask";
 			const options = command.optsWithGlobals<AskOptions>();
+			const wait = waitSeconds(cli, options.wait);
+			if (wait === null) return;
 			const parsed = parseOptions(options.option, options.describe);
 			if (typeof parsed === "string") return cli.usage(parsed);
 			if (
@@ -109,8 +122,9 @@ export function registerAsk(cli: Runner, issue: Command): void {
 					"No actor for the request: give --actor <name> or set SHIPFR_ACTOR, such as --actor ship-cl.",
 				);
 			}
-			const outcome = await cli.io.api.askRequest({
-				scope: scopeOf(cli.io.cwd, options.project),
+			const scope = scopeOf(cli.io.cwd, options.project);
+			const asked = await cli.io.api.askRequest({
+				scope,
 				ref,
 				kind: parsed.length > 0 ? "decision" : "question",
 				title,
@@ -121,10 +135,64 @@ export function registerAsk(cli: Runner, issue: Command): void {
 				author: { actor, via: "cli" },
 				...keyOf(options),
 			});
+			// With --wait, the request as it is when answered, withdrawn or out of time (ADR 0029).
+			let outcome = asked;
+			if (asked.ok && wait !== undefined) {
+				const { id, uid, file } = asked.value.request;
+				const shown = await waitForRequest(cli, scope, id, wait);
+				// The request was asked: the error names it, so a retry reads it instead of asking twice.
+				if (!shown.ok) {
+					return cli.fail("issue.ask", {
+						...shown.error,
+						message: `Asked ${id} (${file}), but reading it back to wait failed: ${shown.error.message}`,
+						hint: `Read it with \`shipfr request show ${id} --wait ${wait}\`; asking again would ask twice.`,
+						details: { ...shown.error.details, request: { id, uid, file } },
+					});
+				}
+				outcome = { ...asked, value: { ...asked.value, request: shown.value.request } };
+			}
 			cli.report("issue.ask", keyedHint(outcome, options), (value, here) =>
 				human.requestAsk(value, here),
 			);
+			if (outcome.ok && wait !== undefined && outcome.value.request.state === "pending") {
+				cli.exitCode = EXIT_WAIT_TIMEOUT;
+			}
 		});
+}
+
+const WAIT_FLAG = "--wait <seconds>";
+const WAIT_DESCRIPTION = `wait up to this many seconds (at most ${REQUEST_CLI_WAIT_SECONDS_MAX}) for an answer or a withdrawal; exit ${EXIT_WAIT_TIMEOUT} if there is none by then`;
+
+/** `--wait`'s seconds: undefined without it, null after a usage error. */
+function waitSeconds(cli: Runner, text: string | undefined): number | undefined | null {
+	const seconds = cli.wholeNumber(text, "--wait");
+	if (seconds === null || seconds === undefined) return seconds;
+	if (seconds > REQUEST_CLI_WAIT_SECONDS_MAX) {
+		cli.usage(`--wait takes at most ${REQUEST_CLI_WAIT_SECONDS_MAX} seconds.`);
+		return null;
+	}
+	return seconds;
+}
+
+/**
+ * Reads a request, then again every `REQUEST_WAIT_POLL_MS` while it is pending, until it is resolved or `seconds`
+ * have passed. Each read is a fresh one through the service, so nothing is missed between reads.
+ */
+async function waitForRequest(
+	cli: Runner,
+	scope: Scope,
+	id: string,
+	seconds: number,
+): Promise<Outcome<RequestShow>> {
+	const until = Date.now() + seconds * 1000;
+	let shown = await cli.io.api.showRequest({ scope, id });
+	while (shown.ok && shown.value.request.state === "pending" && Date.now() < until) {
+		await new Promise((resolve) =>
+			setTimeout(resolve, Math.min(REQUEST_WAIT_POLL_MS, until - Date.now())),
+		);
+		shown = await cli.io.api.showRequest({ scope, id });
+	}
+	return shown;
 }
 
 export function registerRequest(cli: Runner, program: Command): void {
@@ -135,11 +203,22 @@ export function registerRequest(cli: Runner, program: Command): void {
 	request
 		.command("show <id>")
 		.description("one request (ATL-44-q1) with its state, options and answer")
+		.option(WAIT_FLAG, WAIT_DESCRIPTION)
 		.action(async (id: string, _options: unknown, command: Command) => {
 			cli.ran = "request.show";
-			const { project } = command.optsWithGlobals<{ project?: string }>();
-			const outcome = await cli.io.api.showRequest({ scope: scopeOf(cli.io.cwd, project), id });
+			const options = command.optsWithGlobals<{ project?: string; wait?: string }>();
+			const wait = waitSeconds(cli, options.wait);
+			if (wait === null) return;
+			const outcome = await waitForRequest(
+				cli,
+				scopeOf(cli.io.cwd, options.project),
+				id,
+				wait ?? 0,
+			);
 			cli.report("request.show", outcome, (value, here) => human.requestShow(value, here));
+			if (outcome.ok && wait !== undefined && outcome.value.request.state === "pending") {
+				cli.exitCode = EXIT_WAIT_TIMEOUT;
+			}
 		});
 
 	request

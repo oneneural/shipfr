@@ -52,9 +52,9 @@ shipfr mcp doctor --client claude-code # also checks Claude Code has the entry
 ok    shipfr   shipfr 0.9.0 is on PATH at /usr/local/bin/shipfr.
 ok    project  ~/dev/atlas resolves to ATL (Atlas) at ~/dev/atlas.
 ok    service  The ShipFR service runs at http://127.0.0.1:52817 (version 0.9.0).
-ok    mcp      mcp start answered over protocol 2025-11-25 with 48 tools, for ATL.
+ok    mcp      mcp start answered over protocol 2025-11-25 with 53 tools, for ATL.
 ok    client   claude-code has the entry shipfr in ~/dev/atlas/.mcp.json.
-Ready: a client started here gets ShipFR's 48 tools for ATL over MCP 2025-11-25.
+Ready: a client started here gets ShipFR's 53 tools for ATL over MCP 2025-11-25.
 ```
 
 </details>
@@ -82,6 +82,17 @@ Warnings don't fail the doctor:
 
 The doctor can't see the `PATH` and environment of a client started some other way (from the Dock, or by another launcher).
 Inside a session an agent calls the MCP tool `server_info` to see the same from its side: ShipFR's version, the protocol agreed, its session, the folder, the project its calls use (or `project_problem` with the fix) and the tools.
+
+## Waiting for an answer
+
+An agent that asks a person with `issue_ask` waits for the answer with `request_show` and `wait_seconds`, at most 50 seconds a call; it calls again to wait longer.
+The cap sits under the 60-second request timeout of the MCP SDK's client, which several clients keep for tool calls, and progress notifications don't extend every client's limit.
+If your client gives up on tool calls sooner, raise its limit above 50 seconds:
+
+- **Claude Code:** the `MCP_TOOL_TIMEOUT` environment variable, in milliseconds, in the environment Claude Code starts in.
+- **Codex:** `tool_timeout_sec` under ShipFR's `[mcp_servers.shipfr]` entry in `config.toml`.
+
+A cancelled call, or a client that disconnects, ends the wait at once.
 
 ## Tested clients
 

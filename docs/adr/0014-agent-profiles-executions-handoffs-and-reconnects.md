@@ -608,4 +608,4 @@ Limits accepted for M2: a profile is a label anyone on the machine can use; an e
 
 ## 2026-12-07: a pending request makes an execution `waiting` (ADR 0029)
 
-An execution is also `waiting` while its issue has a pending request to a person that names it, as [ADR 0029](0029-requests-to-people-and-the-agent-delegate.md#amendment-to-adr-0014-a-pending-request-makes-an-execution-waiting) records. This amends [States and liveness](#states-and-liveness) above. The state is still derived, never written.
+An execution is also `waiting` while its issue has a pending request to a person that names it, as [ADR 0029](0029-requests-to-people-and-the-agent-delegate.md#amendment-to-adr-0014-a-pending-request-makes-an-execution-waiting) records. This amends [States and liveness](#states-and-liveness) above. The state is still derived, never written. Built 2026-12-07 by SHIP-333.2: the execution's `blocker` is then the request's title, unless its last entry has a Blocker or Open input.
