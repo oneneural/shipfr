@@ -1,5 +1,6 @@
 import {
 	type CreateIssueInput,
+	type Diagnostic,
 	FORMAT_VERSION,
 	type IssueCreate,
 	type Outcome,
@@ -10,7 +11,7 @@ import { attributionOf, parseActor } from "./claims.ts";
 import { newIssueBody } from "./criteria.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
 import { type NewIssueValues, parseNewIssueValues, statusWord } from "./edit-values.ts";
-import { EPIC, loadEpics } from "./epics.ts";
+import { EPIC, loadEpics, readEpicsForLinks } from "./epics.ts";
 import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { heldNumbers, numbersOfId } from "./issue-ids.ts";
@@ -20,7 +21,7 @@ import { dryRunWrite, journaledWrite, unlocked, type WriteSession } from "./jour
 import { moveReasons, parseDryRun, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import { resolveParent } from "./parents.ts";
-import { resolveRecord } from "./planning-records.ts";
+import { resolveLinkTarget, unresolvedLink } from "./planning-records.ts";
 import type {
 	Clock,
 	ContentStore,
@@ -174,6 +175,7 @@ async function create(
 	}
 
 	let name = "";
+	let epicWarnings: Diagnostic[] = [];
 	for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
 		const loaded = await loadIssues(ports.content, current);
 		if (!loaded.ok) return loaded;
@@ -185,18 +187,24 @@ async function create(
 			if (!found.ok) return found;
 			parent = found.value;
 		}
-		// Its epic (ADR 0031): the one asked for, none for null, and else a child's parent's, copied as a stored key
-		// (call 3), as written in the parent's file.
+		// Its epic (ADR 0031): the one asked for (a valid file), none for null, and else a child's parent's, copied
+		// as a stored key (call 3), as written in the parent's file; one that names no epic is copied with the
+		// warning `link.epic_unresolved`, as the child's reads give it.
 		let epicUid: string | null = null;
+		epicWarnings = [];
 		if (values.epic !== undefined && values.epic !== null) {
 			const epics = await loadEpics(ports.content, current);
 			if (!epics.ok) return epics;
-			const found = resolveRecord(EPIC, epics.value, values.epic, current);
+			const found = resolveLinkTarget(EPIC, epics.value, values.epic, current);
 			if (!found.ok) return found;
 			epicUid = found.value.uid;
 		} else if (values.epic === undefined && parent !== null) {
 			const uid = parent.uid;
 			epicUid = loaded.value.find(({ detail }) => detail.uid === uid)?.detail.epic_uid ?? null;
+			if (epicUid !== null) {
+				const epics = await readEpicsForLinks(ports.content, current);
+				epicWarnings = [...epics.warnings, ...unresolvedLink(EPIC, epics.files, epicUid)];
+			}
 		}
 		const id =
 			parent === null
@@ -220,7 +228,10 @@ async function create(
 				read,
 				states.map((state) => state.slug),
 			);
-			return success({ project: refOf(current), issue: would.detail, dry_run: true as const });
+			return success(
+				{ project: refOf(current), issue: would.detail, dry_run: true as const },
+				epicWarnings,
+			);
 		}
 		const write = await ports.content.createIssueFile(
 			current.path,
@@ -253,7 +264,7 @@ async function create(
 			fields: null,
 			...attributionOf(null, actor),
 		});
-		return success({ project: refOf(current), issue: created.detail });
+		return success({ project: refOf(current), issue: created.detail }, epicWarnings);
 	}
 	return failure(
 		"conflict.issue_exists",

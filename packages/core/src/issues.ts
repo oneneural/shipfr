@@ -23,7 +23,7 @@ import {
 	resolveCrossPrerequisite,
 } from "./cross-projects.ts";
 import { blockerOf, blocksOf } from "./dependencies.ts";
-import { EPIC, epicLinkOf, loadEpics, parseEpicRef, withEpicLinks } from "./epics.ts";
+import { EPIC, epicLinkOf, parseEpicRef, readEpicsForLinks, withEpicLinks } from "./epics.ts";
 import { loadEvidenceOf } from "./evidence.ts";
 import { liveWithOverlaps, overlapWarnings } from "./execution-overlap.ts";
 import { liveExecutionOf } from "./execution-reads.ts";
@@ -112,10 +112,11 @@ export async function listIssues(
 	if (!read.ok) return read;
 	const milestones = await loadMilestones(content, project);
 	if (!milestones.ok) return milestones;
-	const epics = await loadEpics(content, project);
-	if (!epics.ok) return epics;
+	// A folder of epics that can't be read is a warning (ADR 0031); only a filter naming an epic needs it.
+	const epics = await readEpicsForLinks(content, project);
+	if (epicRef !== null && !epics.epics.ok) return epics.epics;
 	const { workflow } = read.value;
-	const files = withEpicLinks(withMilestoneLinks(read.value.files, milestones.value), epics.value);
+	const files = withEpicLinks(withMilestoneLinks(read.value.files, milestones.value), epics.files);
 	const states = statesOf(workflow);
 	const filter = parseStatusFilter(status, workflow);
 	if (!filter.ok) return filter;
@@ -139,7 +140,7 @@ export async function listIssues(
 		? "none"
 		: null;
 	if (epicRef !== null) {
-		const found = resolveRecord(EPIC, epics.value, epicRef.value, project);
+		const found = resolveRecord(EPIC, epics.files, epicRef.value, project);
 		if (!found.ok) return found;
 		epic = { uid: found.value.uid, id: found.value.id };
 	}
@@ -218,7 +219,7 @@ export async function listIssues(
 			next_cursor: page.value.next_cursor,
 			states,
 		},
-		live.warnings,
+		[...epics.warnings, ...live.warnings],
 	);
 }
 
@@ -334,9 +335,8 @@ async function showFound(
 	if (!completed.ok) return completed;
 	const milestones = await loadMilestones(content, project);
 	if (!milestones.ok) return milestones;
-	const epics = await loadEpics(content, project);
-	if (!epics.ok) return epics;
-	const files = withEpicLinks(withMilestoneLinks(completed.value, milestones.value), epics.value);
+	const epics = await readEpicsForLinks(content, project);
+	const files = withEpicLinks(withMilestoneLinks(completed.value, milestones.value), epics.files);
 	const found = findIssue(files, wanted, project);
 	if (!found.ok) return found;
 	const links = await resolveLinks(
@@ -470,7 +470,7 @@ async function showFound(
 					message: evidence.error.message,
 				},
 			];
-	const epic = epicLinkOf(epics.value, match.detail.epic_uid ?? null);
+	const epic = epicLinkOf(epics.files, match.detail.epic_uid ?? null);
 	return success(
 		{
 			project: refOf(project),
@@ -510,6 +510,7 @@ async function showFound(
 			states: statesOf(workflow),
 		},
 		[
+			...epics.warnings,
 			...shown.warnings,
 			...(execution === null ? [] : overlapWarnings(execution)),
 			...commentWarnings,

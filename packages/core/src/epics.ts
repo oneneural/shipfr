@@ -1,4 +1,5 @@
 import {
+	type Diagnostic,
 	EPIC_STATUSES,
 	EPICS_FOLDER,
 	type EpicDetail,
@@ -50,6 +51,29 @@ export function loadEpics(
 		},
 		project,
 	);
+}
+
+/** What a read that only links issues to their epics has: the epic files, or none and the warning
+ * `epics.unreadable` when the folder can't be read, so the read answers with its links unresolved. */
+export interface ReadableEpics {
+	readonly epics: Outcome<EpicFile[]>;
+	readonly files: readonly EpicFile[];
+	readonly warnings: readonly Diagnostic[];
+}
+
+/** The project's epics for a read that links issues to them: a folder that can't be read is a warning, never a
+ * failure, so a project's issues read as they did before epics (ADR 0031). */
+export async function readEpicsForLinks(
+	content: ContentReader,
+	project: ProjectDetail,
+): Promise<ReadableEpics> {
+	const epics = await loadEpics(content, project);
+	if (epics.ok) return { epics, files: epics.value, warnings: [] };
+	return {
+		epics,
+		files: [],
+		warnings: [{ code: "epics.unreadable", severity: "warning", message: epics.error.message }],
+	};
 }
 
 /** An epic reference: its ID (`epic-3`, any case) or UID. */

@@ -232,4 +232,41 @@ describe("shipfr epic create, list, show and edit", () => {
 		expect(shown.data.epic).toMatchObject({ uid: ghost, resolved: false });
 		expect(await text("issue", "show", "ATL-9")).toContain("(no such epic in this project)");
 	});
+
+	it("lists and shows issues as before when .shipfr/epics can't be read, with a warning", async () => {
+		const { m, project, json } = await atlas();
+		// A plain file where the folder would be: a project without epics, made unreadable for them.
+		writeFileSync(join(project, ".shipfr/epics"), "not a folder\n");
+		const listed = success<IssueList>(await m.run(["issue", "list", "--json"], project));
+		expect(listed.data.issues.length).toBeGreaterThan(0);
+		expect(listed.meta.warnings.map((w) => w.code)).toStrictEqual(["epics.unreadable"]);
+		const shown = success<IssueShow>(await m.run(["issue", "show", "ATL-9", "--json"], project));
+		expect(shown.data.issue.id).toBe("ATL-9");
+		expect(shown.meta.warnings.map((w) => w.code)).toContain("epics.unreadable");
+		const human = await m.run(["issue", "show", "ATL-9"], project);
+		expect(human.code, human.stderr).toBe(0);
+		expect((await m.run(["issue", "list"], project)).code).toBe(0);
+		// A filter by an epic needs the folder; none doesn't.
+		expect(
+			failed(await m.run(["issue", "list", "--epic", "epic-1", "--json"], project)).error.code,
+		).toBe("io.failure");
+		expect((await json<IssueList>("issue", "list", "--epic", "none")).issues.length).toBe(
+			listed.data.issues.length,
+		);
+	});
+
+	it("warns on a new sub-issue that copies an epic its parent names but the project hasn't", async () => {
+		const { m, project } = await atlas();
+		const issueFile = join(project, ".shipfr/issues/ATL-9-write-the-readme.md");
+		const ghost = "0b8a3c1e-7d2f-4e5a-9c6b-1f0e2d3c4b5a";
+		writeFileSync(
+			issueFile,
+			readFileSync(issueFile, "utf8").replace(/\nstatus: /, `\nepic_uid: "${ghost}"\nstatus: `),
+		);
+		const created = success<IssueCreate>(
+			await m.run(["issue", "create", "--title", "Child", "--parent", "ATL-9", "--json"], project),
+		);
+		expect(created.data.issue.epic_uid).toBe(ghost);
+		expect(created.meta.warnings.map((w) => w.code)).toStrictEqual(["link.epic_unresolved"]);
+	});
 });

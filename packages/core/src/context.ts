@@ -60,7 +60,7 @@ import {
 	resolveCrossPrerequisite,
 } from "./cross-projects.ts";
 import { findDocument } from "./docs.ts";
-import { epicLinkOf, loadEpics } from "./epics.ts";
+import { epicLinkOf, readEpicsForLinks } from "./epics.ts";
 import { loadEvidenceOf } from "./evidence.ts";
 import { overlapsNow } from "./execution-overlap.ts";
 import {
@@ -221,14 +221,9 @@ async function packIssue(
 	// that can't be read leaves the link unresolved, with a warning, never a failed pack.
 	let epic: EpicLink | null = null;
 	if (detail.epic_uid != null) {
-		const epics = await loadEpics(content, project);
-		if (!epics.ok)
-			warnings.push({
-				code: "epics.unreadable",
-				severity: "warning",
-				message: epics.error.message,
-			});
-		epic = epicLinkOf(epics.ok ? epics.value : [], detail.epic_uid);
+		const epics = await readEpicsForLinks(content, project);
+		warnings.push(...epics.warnings);
+		epic = epicLinkOf(epics.files, detail.epic_uid);
 	}
 	const state = states.find((s) => s.slug === detail.status) ?? null;
 	const issueSource: ContextSource = {

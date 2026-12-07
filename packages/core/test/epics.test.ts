@@ -65,6 +65,12 @@ function value<T>(outcome: Outcome<T>): T {
 	return outcome.value;
 }
 
+/** The codes of a successful outcome's warnings. */
+function warned<T>(outcome: Outcome<T>): string[] {
+	if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+	return outcome.warnings.map((w) => w.code);
+}
+
 function error<T>(outcome: Outcome<T>): ShipfrError {
 	if (outcome.ok) throw new Error(`expected an error, got ${JSON.stringify(outcome.value)}`);
 	return outcome.error;
@@ -470,6 +476,85 @@ describe("issues and their epic", () => {
 		expect(top.issue).not.toHaveProperty("epic_uid");
 		value(await api.editIssue({ scope, ref: "ATL-2", epic: "epic-2" }));
 		expect(value(await api.showIssue({ scope, ref: "ATL-2.1" })).issue.epic_uid).toBe(E1_UID);
+	});
+
+	it("reads issues as before when .shipfr/epics can't be read: links unresolved, with a warning", async () => {
+		const { api, content } = planned();
+		content.listEpicFiles = async () => ({
+			kind: "unreadable",
+			message: ".shipfr/epics is not a folder.",
+		});
+		const listed = await api.listIssues({ scope });
+		expect(listed.ok).toBe(true);
+		expect(warned(listed)).toStrictEqual(["epics.unreadable"]);
+		expect(value(listed).issues.map((i) => i.id)).toStrictEqual([
+			"ATL-1",
+			"ATL-2",
+			"ATL-3",
+			"ATL-4",
+			"ATL-5",
+			"ATL-6",
+		]);
+		expect(
+			value(await api.listIssues({ scope, epic: "none" })).issues.map((i) => i.id),
+		).toStrictEqual(["ATL-6"]);
+		// A filter that names an epic needs the folder.
+		expect(error(await api.listIssues({ scope, epic: "epic-1" })).code).toBe("io.failure");
+		const shown = await api.showIssue({ scope, ref: "ATL-2" });
+		expect(warned(shown)).toContain("epics.unreadable");
+		expect(value(shown).issue.diagnostics.map((d) => d.code)).toStrictEqual([
+			"link.epic_unresolved",
+		]);
+		expect(value(shown).epic).toMatchObject({ uid: E1_UID, resolved: false });
+		const plain = await api.showIssue({ scope, ref: "ATL-6" });
+		expect(value(plain)).not.toHaveProperty("epic");
+	});
+
+	it("copies a parent's epic that names no epic, with the warning on the create", async () => {
+		const { api, issue } = atlas({ "ATL-1-one.md": filed(1, "todo", uid(99)) });
+		const created = await api.createIssue({ scope, title: "Child", parent: "ATL-1" });
+		expect(value(created).issue.epic_uid).toBe(uid(99));
+		expect(warned(created)).toStrictEqual(["link.epic_unresolved"]);
+		expect(issue("ATL-1.1-child.md")).toContain(`epic_uid: "${uid(99)}"`);
+		// A parent in a real epic gives no warning.
+		const { api: other } = planned();
+		const fine = await other.createIssue({ scope, title: "Child", parent: "ATL-2" });
+		expect(warned(fine)).toStrictEqual([]);
+	});
+
+	it("refuses an invalid epic as the target of a new link, with its diagnostics, writing nothing", async () => {
+		const { api, issue } = atlas(
+			{ "ATL-1-one.md": filed(1, "todo") },
+			{
+				"epic-1-sign-in.md": epicText("epic-1", E1_UID, { project_uid: `"${uid(42)}"` }),
+				"epic-2-billing.md": epicText("epic-2", E2_UID),
+				"epic-3-billing.md": epicText("epic-3", E2_UID),
+				"epic-4-trips.md": epicText("epic-4", uid(44)),
+				"epic-4-twin.md": epicText("epic-4", uid(45)),
+			},
+		);
+		const before = issue("ATL-1-one.md");
+		for (const [ref, code] of [
+			["epic-1", "validation.project_mismatch"],
+			["epic-2", "identity.duplicate_uid"],
+		] as const) {
+			const refused = error(await api.editIssue({ scope, ref: "ATL-1", epic: ref }));
+			expect(refused.code).toBe("validation.failed");
+			expect(refused.message).toContain(code);
+			expect(
+				((refused.details?.diagnostics ?? []) as { code: string }[]).map((d) => d.code),
+			).toContain(code);
+			expect(error(await api.createIssue({ scope, title: "New", epic: ref })).code).toBe(
+				"validation.failed",
+			);
+		}
+		expect(issue("ATL-1-one.md")).toBe(before);
+		// Two epics sharing an ID is a warning: each is named by its UID, and takes issues.
+		expect(error(await api.editIssue({ scope, ref: "ATL-1", epic: "epic-4" })).code).toBe(
+			"identity.ambiguous_id",
+		);
+		const put = value(await api.editIssue({ scope, ref: "ATL-1", epic: uid(45) }));
+		expect(put.changes).toStrictEqual([{ field: "epic_uid", previous: null, value: uid(45) }]);
 	});
 
 	it("names the issue's epic in the context pack", async () => {

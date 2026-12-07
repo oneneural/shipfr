@@ -452,6 +452,48 @@ export function resolveRecord<Status extends string>(
 	return success({ file: found.value, uid: fields.uid, id });
 }
 
+/**
+ * The record an issue is to be put in: one `resolveRecord` finds whose file is valid. An invalid one (a project
+ * mismatch, a UID another file shares, an unknown status) is refused with its diagnostics, so no new link counts an
+ * issue in a record that can't be read for sure.
+ */
+export function resolveLinkTarget<Status extends string>(
+	kind: RecordKind<Status>,
+	files: readonly RecordFile<Status>[],
+	ref: RecordRef,
+	project: ProjectDetail,
+): Outcome<{ readonly file: RecordFile<Status>; readonly uid: string; readonly id: string }> {
+	const found = resolveRecord(kind, files, ref, project);
+	if (!found.ok) return found;
+	const { file, id } = found.value;
+	const errors = file.diagnostics.filter((d) => d.severity === "error");
+	if (errors.length === 0) return found;
+	return failure(
+		"validation.failed",
+		`${id} (${file.fields.file}) is invalid (${errors.map((d) => d.code).join(", ")}), so no issue can be put in it until the file is fixed.`,
+		{
+			hint: `See its problems with \`shipfr ${kind.noun} show ${id}\`.`,
+			details: { file: file.fields.file, diagnostics: file.diagnostics },
+		},
+	);
+}
+
+/** The warning for an issue whose key names a record none of `records` has: as `withRecordLinks` gives it. */
+export function unresolvedLink(
+	kind: RecordKind<string>,
+	records: readonly RecordFile<string>[],
+	wanted: string | null,
+): Diagnostic[] {
+	if (wanted === null || records.some(({ fields }) => fields.uid === wanted)) return [];
+	return [
+		{
+			code: kind.unresolved,
+			severity: "warning",
+			message: `\`${kind.issueKey}\` ${wanted} matches no ${kind.noun} in ${kind.folder}.`,
+		},
+	];
+}
+
 /** The record a file's values describe, with its state and its progress over the issues pointing to it. */
 export function recordDetail<Status extends string>(
 	kind: RecordKind<Status>,

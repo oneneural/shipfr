@@ -88,7 +88,7 @@ import {
 	skippedOf,
 } from "./override-review.ts";
 import { parentCyclePath, resolveParent } from "./parents.ts";
-import { resolveRecord } from "./planning-records.ts";
+import { resolveLinkTarget } from "./planning-records.ts";
 import type {
 	ClaimState,
 	Clock,
@@ -391,13 +391,13 @@ export async function editIssue(
 					}
 					values = { ...values, text: new Map(values.text).set("milestone_uid", uid) };
 				}
-				// An epic (ADR 0031): one of this project's, in any status; the file gets its UID.
+				// An epic (ADR 0031): one of this project's, in any status, whose file is valid; the file gets its UID.
 				if (values.epic !== undefined) {
 					let uid: string | null = null;
 					if (values.epic !== null) {
 						const epics = await loadEpics(ports.content, current);
 						if (!epics.ok) return epics;
-						const epic = resolveRecord(EPIC, epics.value, values.epic, current);
+						const epic = resolveLinkTarget(EPIC, epics.value, values.epic, current);
 						if (!epic.ok) return epic;
 						uid = epic.value.uid;
 					}
