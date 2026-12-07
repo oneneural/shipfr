@@ -141,6 +141,15 @@ The start also takes the documents as seen before it writes its record, so a doc
 | `shipfr open --no-browser`, the first after the start, cold / warm | 494 / 496 ms | 118 / 123 ms |
 | A useful board from a stopped service, cold / warm | 2,360 / 2,341 ms | 2,136 / 2,058 ms |
 
+### Dependencies across projects
+
+An issue that waits on another project's issue (ADR 0013) costs reads of that project. Measured on the fixture, each command its own process, no service (2026-12-07, p50):
+
+- `issue ready` and `issue next` read each project an entry names once, whole: 335 ms on the fixture as written (main 324 ms), 544 ms with 100 Atlas issues waiting on Boreal and Cedar issues (two more project reads).
+- `issue show` scans the other projects' issue bytes once for the issue's UID, for what it blocks there, and parses only the files that hold it: 255 to 266 ms against main's 209 ms. A prerequisite in another project is read from its named files only.
+
+The numbers and the method are in [ADR 0013](adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#measured-cross-project-reads-2026-12-07).
+
 ### Dispatch keys
 
 A start with a dispatch key first looks through every execution file of the project for the key, under the project lock, with no cache: the files are the authority ([ADR 0030](adr/0030-runs-runners-workspaces-dispatch-and-controls.md)).
