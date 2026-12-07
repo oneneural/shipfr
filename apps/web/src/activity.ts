@@ -200,6 +200,7 @@ export function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] | 
 const FIELD_LABELS: Readonly<Record<string, string>> = {
 	parent_uid: "parent",
 	milestone_uid: "milestone",
+	epic_uid: "epic",
 	blocked_by: "dependencies",
 	blocked: "blocked",
 	blocked_type: "blocked type",

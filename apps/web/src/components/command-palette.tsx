@@ -16,6 +16,7 @@ import {
 	Inbox,
 	Info,
 	Keyboard,
+	Layers,
 	ListTodo,
 	type LucideIcon,
 	Maximize2,
@@ -40,7 +41,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { agentsQuery, issuesQuery, searchQuery } from "../api.ts";
+import { agentsQuery, epicsQuery, issuesQuery, searchQuery } from "../api.ts";
 import {
 	ACTIVITY_HREF,
 	AGENTS_HREF,
@@ -63,7 +64,8 @@ import {
 	viewHref,
 } from "../commands.ts";
 import { useIssueEdits } from "../editing.ts";
-import { type EditField, type FieldValue, suggestions } from "../edits.ts";
+import { type EditField, epicUidOf, type FieldValue, suggestions } from "../edits.ts";
+import { epicChoices } from "../epics.ts";
 import { type FocusedIssue, requestCreate, useFocusedIssue } from "../issue-focus.ts";
 import { chooseIssueView, opensAnIssue, useIssueView } from "../issue-view.ts";
 import { findIssue } from "../issues.ts";
@@ -75,7 +77,7 @@ import {
 	paletteSections,
 } from "../palette.ts";
 import { paletteHits, queryOf } from "../search.ts";
-import { newProject, paletteRequest, reference, useShortcuts } from "../shortcuts.ts";
+import { newEpic, newProject, paletteRequest, reference, useShortcuts } from "../shortcuts.ts";
 import { toggleSidebar } from "../sidebar-state.ts";
 import { isArchived, projectName, projectRef } from "../state.ts";
 import { StatesContext, viewStates } from "../statuses.ts";
@@ -93,6 +95,7 @@ const SEARCH_FROM = 2;
 const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	assignee: UserRound,
 	document: FileText,
+	epic: Layers,
 	home: House,
 	"my-work": UserRound,
 	inbox: Inbox,
@@ -113,6 +116,7 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	backlog: CircleDashed,
 	blocked: OctagonAlert,
 	milestones: Flag,
+	epics: Layers,
 	docs: FileText,
 	agents: Bot,
 	activity: History,
@@ -154,6 +158,7 @@ function seenValue(issue: IssueInFocus, field: EditField): FieldValue {
 	if (field === "status") return issue.status;
 	if (field === "priority") return issue.priority;
 	if (field === "assignee") return issue.assignee;
+	if (field === "epic") return issue.epicUid;
 	return null;
 }
 
@@ -265,6 +270,10 @@ export function CommandPalette({
 		...agentsQuery,
 		enabled: (open || request !== null) && focused !== null,
 	});
+	const focusedEpics = useQuery({
+		...epicsQuery(focused?.projectUid ?? ""),
+		enabled: (open || request !== null) && focused !== null,
+	});
 	const issue = useMemo((): IssueInFocus | null => {
 		const data = focusedList.data;
 		if (focused === null || data === undefined) return null;
@@ -279,6 +288,8 @@ export function CommandPalette({
 			status: row.status,
 			priority: row.priority,
 			assignee: row.assignee,
+			epicUid: epicUidOf(row),
+			epics: epicChoices(focusedEpics.data?.epics ?? []),
 			states: viewStates(data.states),
 			assignees: suggestions(
 				data.issues,
@@ -293,7 +304,7 @@ export function CommandPalette({
 				row.revision !== null &&
 				(row.id ?? row.uid) !== null,
 		};
-	}, [focused, focusedList.data, agents.data, projects]);
+	}, [focused, focusedList.data, agents.data, focusedEpics.data, projects]);
 
 	const context = useMemo(
 		(): CommandContext => ({
@@ -363,6 +374,11 @@ export function CommandPalette({
 			setIssueView: chooseIssueView,
 			showShortcuts: () => reference.set(true),
 			createProject: () => newProject.set(true),
+			createEpic: (project) => {
+				const href = viewHref(project, "epics");
+				if (router.state.location.pathname !== href) void router.navigate({ href });
+				newEpic.set(project.uid);
+			},
 			toggleSidebar,
 		}),
 		[router, navigate, view, current],

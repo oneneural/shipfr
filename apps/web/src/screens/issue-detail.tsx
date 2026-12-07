@@ -8,6 +8,7 @@ import {
 	CRITERIA_SECTIONS,
 	claimedPastDelegate,
 	type IssueDetail as Detail,
+	type EpicLink,
 	type IssueGitLinks as GitLinks,
 	type IssueEvidence,
 	type IssueSummary,
@@ -20,15 +21,16 @@ import {
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, FileText, Flag, X } from "lucide-react";
+import { AlertTriangle, FileText, Flag, Layers, X } from "lucide-react";
 import { type ReactElement, type ReactNode, useMemo } from "react";
-import { agentsQuery, issueQuery, issuesQuery, projectsQuery } from "../api.ts";
+import { agentsQuery, epicsQuery, issueQuery, issuesQuery, projectsQuery } from "../api.ts";
 import { lastChangeBy } from "../changes.ts";
 import { AgentWork } from "../components/agent-work.tsx";
 import {
 	AssigneePicker,
 	ConflictView,
 	EditableTitle,
+	EpicPicker,
 	FieldNoticeView,
 	LabelsPicker,
 	PriorityPicker,
@@ -49,7 +51,8 @@ import { Kbd } from "../components/ui/kbd.tsx";
 import { bodyCriteria } from "../criteria.ts";
 import { REFUSAL_TEXT } from "../docs.ts";
 import { type IssueEdits, useIssueEdits } from "../editing.ts";
-import { type EditField, fieldValue, suggestions } from "../edits.ts";
+import { type EditField, epicUidOf, fieldValue, suggestions } from "../edits.ts";
+import { type EpicChoice, epicChoices } from "../epics.ts";
 import type { ImageSource } from "../images.ts";
 import { useIssueRefs } from "../issue-refs.ts";
 import { fileName, fullTime, holderVia, isFileRef, shortTime } from "../issues.ts";
@@ -79,6 +82,8 @@ export type Shown =
 			readonly childrenProgress: ChildrenProgress | null;
 			/** The milestone it is filed under; null when none. */
 			readonly milestone: MilestoneLink | null;
+			/** The epic it is in (ADR 0031); null when none. */
+			readonly epic: EpicLink | null;
 			/** Its comments (ADR 0021): the count and the latest; null from a service older than v0.11. */
 			readonly comments: Comments | null;
 			/** Why its comments can't be read, when they can't. */
@@ -144,6 +149,7 @@ export function useShownIssue(
 					children: query.data.children ?? [],
 					childrenProgress: query.data.children_progress ?? null,
 					milestone: query.data.milestone ?? null,
+					epic: query.data.epic ?? null,
 					comments: query.data.comments ?? null,
 					commentsUnreadable: query.data.comments_unreadable,
 					reviews: query.data.reviews ?? null,
@@ -184,6 +190,8 @@ export interface Editing extends IssueEdits {
 	readonly assignees: readonly string[];
 	readonly delegates: readonly string[];
 	readonly labels: readonly string[];
+	/** The project's epics the Epic picker offers (ADR 0031). */
+	readonly epics: readonly EpicChoice[];
 }
 
 /**
@@ -199,6 +207,8 @@ export function useEditing(
 	const edits = useIssueEdits(projectUid, issueRef);
 	const issues = useQuery(issuesQuery(projectUid)).data?.issues;
 	const agents = useQuery(agentsQuery).data?.agents;
+	const epicList = useQuery(epicsQuery(projectUid)).data?.epics;
+	const epics = useMemo(() => epicChoices(epicList ?? []), [epicList]);
 	// An archived project's issues are read, never written (ADR 0013).
 	const archived = useQuery(projectsQuery).data?.projects.some(
 		(project) => project.uid === projectUid && isArchived(project),
@@ -235,7 +245,7 @@ export function useEditing(
 		issue.revision !== null &&
 		(issue.id ?? issue.uid) !== null &&
 		archived !== true;
-	return editable ? { ...edits, assignees, delegates, labels } : null;
+	return editable ? { ...edits, assignees, delegates, labels, epics } : null;
 }
 
 /** Under an edited field: why its last edit didn't land, or its conflict to settle. */
@@ -755,6 +765,35 @@ export function Properties({
 					<MilestoneRow milestone={shown.milestone} project={project} />
 				</Property>
 			) : null}
+			{/* A project without epics shows no Epic property, as before them (ADR 0031). */}
+			{editing !== null && (editing.epics.length > 0 || epicUidOf(issue) !== null) ? (
+				<Property label="Epic">
+					<EpicPicker
+						epicUid={epicUidOf(issue)}
+						epics={editing.epics}
+						onPick={(epic, seen) => editing.edit("epic", epic, seen)}
+					/>
+					{shown.kind === "full" &&
+					shown.epic !== null &&
+					shown.epic.resolved &&
+					shown.epic.id !== null &&
+					shown.epic.uid === epicUidOf(issue) ? (
+						<Link
+							to="/projects/$ref/epics/$epic"
+							params={{ ref: project, epic: shown.epic.id }}
+							data-epic-link={shown.epic.id}
+							className="text-muted-foreground text-xs underline-offset-4 hover:text-foreground hover:underline"
+						>
+							Open {shown.epic.id}
+						</Link>
+					) : null}
+					<FieldExtras editing={editing} field="epic" issue={issue} />
+				</Property>
+			) : editing === null && shown.kind === "full" && shown.epic !== null ? (
+				<Property label="Epic">
+					<EpicRow epic={shown.epic} project={project} />
+				</Property>
+			) : null}
 			<Property label="Labels">
 				{editing !== null ? (
 					<LabelsPicker
@@ -985,6 +1024,52 @@ function CrossLink({ issue: b }: { issue: Blocker }): ReactElement {
 				</span>
 			)}
 		</span>
+	);
+}
+
+/** The issue's epic: its title opening its page, its ID and status; or that it names none, muted. */
+function EpicRow({ epic, project }: { epic: EpicLink; project: string }): ReactElement {
+	if (!epic.resolved || epic.id === null) {
+		return (
+			<span
+				data-epic=""
+				className="flex items-center gap-1.5 text-muted-foreground"
+				title={epic.uid}
+			>
+				<AlertTriangle
+					className="size-3.5 shrink-0 text-status-progress"
+					strokeWidth={1.5}
+					aria-hidden="true"
+				/>
+				Not an epic of this project
+			</span>
+		);
+	}
+	return (
+		<Link
+			to="/projects/$ref/epics/$epic"
+			params={{ ref: project, epic: epic.id }}
+			data-epic={epic.id}
+			className="flex min-w-0 items-start gap-1.5 underline-offset-4 hover:underline"
+		>
+			<Layers
+				className={cn(
+					"mt-0.5 size-3.5 shrink-0",
+					epic.status === "done" ? "text-status-done" : "text-muted-foreground",
+				)}
+				strokeWidth={1.5}
+				aria-hidden="true"
+			/>
+			<span className="min-w-0 break-words">
+				{epic.title ?? epic.id}
+				<span className="ml-1.5 font-mono text-[12px] text-muted-foreground">{epic.id}</span>
+				{epic.status !== "open" && epic.status !== null ? (
+					<span className="ml-1.5 text-muted-foreground text-xs">
+						{epic.status === "done" ? "Done" : "Canceled"}
+					</span>
+				) : null}
+			</span>
+		</Link>
 	);
 }
 
