@@ -19,6 +19,7 @@ const MAP: Readonly<Record<string, readonly string[]>> = {
 	go: [
 		"go.home",
 		"go.my-work",
+		"go.inbox",
 		"go.projects",
 		"go.overview",
 		"go.issues",

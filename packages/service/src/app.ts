@@ -466,7 +466,9 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
  * creating a project in the home (SHIP-299.3), saving a document in a writable mount (SHIP-305.5), archiving or
  * unarchiving a project (SHIP-301), a person's review of an issue's plan with its reviews (ADR 0026: a token call
  * needs the CLI's terminal mark for that), a person's observation recorded as evidence, with an issue's evidence
- * (ADR 0026), and an issue's Git links with their history, adding one as told (ADR 0028). Everything else, adding an existing folder, unregistering a project, the home,
+ * (ADR 0026), an issue's Git links with their history, adding one as told (ADR 0028), and the requests to people
+ * with a person's answer or withdrawal from the inbox and the issue page (ADR 0029; asking one needs the token).
+ * Everything else, adding an existing folder, unregistering a project, the home,
  * binding, mount, import, workflow, document create, milestone, agent and execution writes, every other claim write
  * and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
  */
@@ -506,6 +508,10 @@ const BROWSER_METHODS: readonly Method[] = [
 	"addEvidence",
 	"listGitLinks",
 	"addGitLink",
+	"showRequest",
+	"listRequests",
+	"answerRequest",
+	"withdrawRequest",
 ];
 
 /**
@@ -520,6 +526,8 @@ const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly comman
 	reviewPlan: { who: "who reviewed the plan", command: "shipfr issue approve" },
 	addEvidence: { who: "who observed it", command: "shipfr issue evidence" },
 	addGitLink: { who: "who linked Git", command: "shipfr issue link" },
+	answerRequest: { who: "who answered", command: "shipfr request answer" },
+	withdrawRequest: { who: "who withdrew it", command: "shipfr request withdraw" },
 };
 
 /** The request writes whose author a token call names, never as `web` (ADR 0029). */
@@ -584,6 +592,12 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 	}
 	if (method === "reviewPlan") {
 		// A page's review is the local user's, from the web (ADR 0026): never a name or a surface the page sent.
+		const { author: _author, ...rest } = input as { readonly author?: unknown };
+		return user === undefined ? rest : { ...rest, author: { actor: user, via: "web" } };
+	}
+	if (method === "answerRequest" || method === "withdrawRequest") {
+		// A page's answer or withdrawal is the local user's, from the web (ADR 0029): a person's surface, never a name,
+		// agent or session the page sent.
 		const { author: _author, ...rest } = input as { readonly author?: unknown };
 		return user === undefined ? rest : { ...rest, author: { actor: user, via: "web" } };
 	}

@@ -13,6 +13,7 @@ import {
 	Folder,
 	History,
 	House,
+	Inbox,
 	Info,
 	Keyboard,
 	ListTodo,
@@ -48,6 +49,7 @@ import {
 	type CommandActions,
 	type CommandContext,
 	HOME_HREF,
+	INBOX_HREF,
 	type IssueInFocus,
 	type ItemIcon,
 	MY_WORK_HREF,
@@ -93,6 +95,7 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	document: FileText,
 	home: House,
 	"my-work": UserRound,
+	inbox: Inbox,
 	issue: CircleDot,
 	keyboard: Keyboard,
 	new: Plus,
@@ -304,11 +307,13 @@ export function CommandPalette({
 					? "home"
 					: pathname === MY_WORK_HREF
 						? "my-work"
-						: pathname === AGENTS_HREF
-							? "agents"
-							: pathname === ACTIVITY_HREF
-								? "activity"
-								: null,
+						: pathname === INBOX_HREF
+							? "inbox"
+							: pathname === AGENTS_HREF
+								? "agents"
+								: pathname === ACTIVITY_HREF
+									? "activity"
+									: null,
 			issue,
 			theme,
 			issueView,

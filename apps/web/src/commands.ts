@@ -78,6 +78,8 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 	{ id: "sidebar.toggle", title: "Toggle the sidebar", group: "general", keys: [[["["]]] },
 	{ id: "go.home", title: "Home", group: "go", keys: [[["G"], ["H"]]] },
 	{ id: "go.my-work", title: "My work", group: "go", keys: [[["G"], ["W"]]] },
+	// N for iNbox: I is the Issues' (SHIP-333.3).
+	{ id: "go.inbox", title: "Inbox", group: "go", keys: [[["G"], ["N"]]] },
 	{ id: "go.projects", title: "Projects", group: "go", keys: [[["G"], ["P"]]] },
 	{ id: "go.overview", title: "Overview", group: "go", keys: [[["G"], ["O"]]] },
 	{ id: "go.issues", title: "Issues", group: "go", keys: [[["G"], ["I"]]] },
@@ -191,6 +193,9 @@ export const HOME_HREF = "/";
 /** My work (SHIP-299.4): the issues assigned to or claimed by you, across every project. */
 export const MY_WORK_HREF = "/my-work";
 
+/** The inbox (SHIP-333.3): the requests to people and the plans to review, across every project. */
+export const INBOX_HREF = "/inbox";
+
 /** The agents view across every project (SHIP-314.1): who works on what, its last heartbeat and what it waits on. */
 export const AGENTS_HREF = "/agents";
 
@@ -265,7 +270,7 @@ export interface CommandContext {
 	 * Whether Home, My work, every project's agents or every project's activity is in view (SHIP-299.4, SHIP-314.1,
 	 * SHIP-314.3); null for any other screen.
 	 */
-	readonly workspacePage: "home" | "my-work" | "agents" | "activity" | null;
+	readonly workspacePage: "home" | "my-work" | "inbox" | "agents" | "activity" | null;
 	readonly issue: IssueInFocus | null;
 	readonly theme: Theme;
 	readonly issueView: IssueView;
@@ -302,6 +307,7 @@ export type SymbolName =
 	| "document"
 	| "home"
 	| "my-work"
+	| "inbox"
 	| "issue"
 	| "keyboard"
 	| "new"
@@ -566,7 +572,7 @@ export const COMMANDS: readonly Command[] = [
 		id: "go.home",
 		title: "Go to Home",
 		group: "navigation",
-		keywords: ["home", "attention", "ready", "recent", "inbox", "workspace"],
+		keywords: ["home", "attention", "ready", "recent", "workspace"],
 		icon: symbol("home"),
 		shortcut: shortcutOf("go.home"),
 		when: (context) => context.workspacePage !== "home",
@@ -591,6 +597,25 @@ export const COMMANDS: readonly Command[] = [
 		shortcut: shortcutOf("go.projects"),
 		when: (context) => !context.projectsPage,
 		run: (_context, actions) => actions.open(PROJECTS_HREF),
+	},
+	{
+		id: "go.inbox",
+		title: "Go to Inbox",
+		group: "navigation",
+		keywords: [
+			"inbox",
+			"requests",
+			"questions",
+			"decisions",
+			"answer",
+			"reviews",
+			"approve",
+			"waiting",
+		],
+		icon: symbol("inbox"),
+		shortcut: shortcutOf("go.inbox"),
+		when: (context) => context.workspacePage !== "inbox",
+		run: (_context, actions) => actions.open(INBOX_HREF),
 	},
 	...PROJECT_VIEWS.map(goTo),
 	{

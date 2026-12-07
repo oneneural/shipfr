@@ -437,7 +437,8 @@ export type QueryPrefix = readonly string[];
  * everything. The project's link report (`["doc-links", uid]`) only for a change that can move a link: a document,
  * the project (its mounts), an issue made, renamed or deleted, and an issue edit of anything but its `status` or
  * `title` (or one made outside ShipFR, whose fields aren't known): a frontmatter key added or removed moves the body's
- * lines.
+ * lines. The project's requests (`["requests", uid]`, read by the sidebar on every page) only for a request's event, a
+ * project change, and an issue made, renamed or deleted (a request names its issue by ID).
  */
 export function invalidationsFor(event: ServiceEvent): readonly QueryPrefix[] | "all" {
 	if (event.type === "resync") return "all";
@@ -452,9 +453,21 @@ export function invalidationsFor(event: ServiceEvent): readonly QueryPrefix[] | 
 			: [["activity"]]),
 	];
 	const links = movesLinks(event) ? [["doc-links", event.project.uid]] : [];
+	const requests = touchesRequests(event.kind) ? [["requests", event.project.uid]] : [];
 	return event.kind.startsWith("project.")
-		? [["projects"], project, ...links, ...derived]
-		: [project, ...links, ...derived];
+		? [["projects"], project, ...requests, ...links, ...derived]
+		: [project, ...requests, ...links, ...derived];
+}
+
+/** A change after which a project's requests may read differently: one of theirs, the project's, or an issue's ID. */
+function touchesRequests(kind: string): boolean {
+	return (
+		kind.startsWith("request.") ||
+		kind.startsWith("project.") ||
+		kind === "issue.created" ||
+		kind === "issue.renamed" ||
+		kind === "issue.deleted"
+	);
 }
 
 /** Changes that never touch a body, a `documents` list, a document or a mount. */

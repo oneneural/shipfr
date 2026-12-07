@@ -18,6 +18,8 @@ const ATL_42 = { uid: "019b3fa1-2ce8-7000-8000-000000000042", id: "ATL-42" };
 /** The methods the page may call here: reads only. */
 const READS = new Set([
 	"listProjects",
+	// The sidebar's Inbox count (SHIP-333.3).
+	"listRequests",
 	"showProject",
 	"listIssues",
 	"showIssue",

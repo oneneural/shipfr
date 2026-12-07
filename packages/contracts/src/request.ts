@@ -257,3 +257,61 @@ export interface RequestResolve {
 	/** The request after it, with its new resolution. */
 	readonly request: RequestView;
 }
+
+/** How far back the inbox's resolved requests go, in days (ADR 0029, call 9): `shipfr inbox --resolved`, the web's tab. */
+export const INBOX_RESOLVED_DAYS = 14;
+
+/**
+ * Where a pending request's asker is now (ADR 0029: the inbox shows that its execution ended): `running` or `waiting`
+ * while the execution it asked from is live, `ended` once it isn't.
+ */
+export type InboxExecution = "running" | "waiting" | "ended";
+
+/** One request in the inbox, with its project. */
+export interface InboxItem {
+	readonly project: ProjectRef;
+	readonly request: RequestView;
+	/** The asker's execution now, for a pending request that names one; null otherwise. */
+	readonly execution: InboxExecution | null;
+}
+
+/** `shipfr inbox`: requests across the registered projects (ADR 0029, call 9); reads only. */
+export interface Inbox {
+	/** Pending ones newest first; with `resolved`, those resolved in the last `INBOX_RESOLVED_DAYS` days, latest first. */
+	readonly items: readonly InboxItem[];
+	readonly resolved: boolean;
+	/** The name `--for` kept requests for; null when every request is shown. */
+	readonly for: string | null;
+	/** Projects whose requests couldn't be read, with why: never left out silently. */
+	readonly unavailable: readonly { readonly project: ProjectRef; readonly message: string }[];
+}
+
+/** Whether a request is for one of these names: its `to`, compared trimmed and ignoring case (ADR 0029's "for you"). */
+export function requestIsFor(request: Pick<RequestView, "to">, names: readonly string[]): boolean {
+	const to = request.to?.trim().toLowerCase() ?? "";
+	return to !== "" && names.some((name) => name.trim().toLowerCase() === to);
+}
+
+/** Whether a resolved request falls in the inbox's resolved window, measured back from `now` (milliseconds). */
+export function resolvedRecently(
+	request: Pick<RequestView, "state" | "resolution">,
+	now: number,
+): boolean {
+	if (request.state === "pending") return false;
+	const at = Date.parse(request.resolution?.created_at ?? "");
+	return Number.isFinite(at) && at >= now - INBOX_RESOLVED_DAYS * 24 * 60 * 60 * 1000;
+}
+
+/** When an inbox row's time is: a pending request's ask, else its resolution. */
+export function inboxTime(
+	request: Pick<RequestView, "state" | "created_at" | "resolution">,
+): string {
+	return (request.state === "pending" ? request.created_at : request.resolution?.created_at) ?? "";
+}
+
+/** Inbox rows in order: the latest time first, then by request ID, so the order is stable. */
+export function byInboxTime<T extends { readonly request: RequestView }>(a: T, b: T): number {
+	const at = inboxTime(a.request);
+	const bt = inboxTime(b.request);
+	return at === bt ? a.request.id.localeCompare(b.request.id) : at < bt ? 1 : -1;
+}

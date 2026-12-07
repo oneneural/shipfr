@@ -61,6 +61,8 @@ export interface CliIo {
 	readonly holders: HolderTokens;
 	/** The OS user's name: the actor of a claim when neither --actor nor SHIPFR_ACTOR gives one. */
 	readonly user?: string;
+	/** The clock, for a window measured back from now (`inbox --resolved`); the system's when left out. */
+	readonly clock?: { now(): Date };
 	readonly version: string;
 }
 

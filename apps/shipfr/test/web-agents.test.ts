@@ -15,6 +15,8 @@ import { browser, js, shows } from "./web-harness.ts";
 /** The methods the page may call here: reads only. */
 const READS = new Set([
 	"listProjects",
+	// The sidebar's Inbox count (SHIP-333.3).
+	"listRequests",
 	"showProject",
 	"listIssues",
 	"showIssue",

@@ -558,6 +558,12 @@ export type {
 export {
 	type AnswerRequestInput,
 	type AskRequestInput,
+	byInboxTime,
+	INBOX_RESOLVED_DAYS,
+	type Inbox,
+	type InboxExecution,
+	type InboxItem,
+	inboxTime,
 	type ListRequestsInput,
 	REQUEST_BODY_MAX,
 	REQUEST_CLI_WAIT_SECONDS_MAX,
@@ -585,6 +591,8 @@ export {
 	type ResolutionFault,
 	type ResolutionOutcome,
 	type ResolutionView,
+	requestIsFor,
+	resolvedRecently,
 	type ShowRequestInput,
 	type WithdrawRequestInput,
 } from "./request.ts";

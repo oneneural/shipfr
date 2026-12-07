@@ -23,6 +23,7 @@ import { Sidebar } from "./components/sidebar.tsx";
 import { StatusBar } from "./components/status-bar.tsx";
 import { ViewHeader } from "./components/view-header.tsx";
 import { docPageScrolls } from "./docs.ts";
+import { inboxParams } from "./inbox.ts";
 import { type FromList, keepsListMounted, useIssueView } from "./issue-view.ts";
 import { lazyScreen, preloadAll, preloadScreens } from "./lazy.ts";
 import { useLive } from "./live.ts";
@@ -40,6 +41,7 @@ const ExecutionPage = lazyScreen(() =>
 	import("./screens/execution.tsx").then((m) => m.ExecutionPage),
 );
 const FirstRun = lazyScreen(() => import("./screens/first-run.tsx").then((m) => m.FirstRun));
+const InboxView = lazyScreen(() => import("./screens/inbox.tsx").then((m) => m.InboxView));
 const Home = lazyScreen(() => import("./screens/home.tsx").then((m) => m.Home));
 const MyWork = lazyScreen(() => import("./screens/my-work.tsx").then((m) => m.MyWork));
 const ProjectDocs = lazyScreen(() =>
@@ -211,6 +213,11 @@ function WorkspaceActivity(): ReactElement {
 	return <ActivityView project={null} params={activityRoute.useSearch()} />;
 }
 
+/** `/inbox?tab=&for=`: the inbox (SHIP-333.3). */
+function InboxScreen(): ReactElement {
+	return <InboxView params={inboxRoute.useSearch()} />;
+}
+
 /** `/search?q=&project=`: the search view (SHIP-13.6). */
 function SearchScreen(): ReactElement {
 	return <SearchView params={searchRoute.useSearch()} />;
@@ -243,6 +250,15 @@ const myWorkRoute = createRoute({
 	path: "/my-work",
 	component: () => <MyWork />,
 	loader: MyWork.preload,
+});
+
+/** `/inbox?tab=&for=`: the requests to people and the plans to review, across every project (SHIP-333.3). */
+const inboxRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/inbox",
+	validateSearch: inboxParams,
+	component: InboxScreen,
+	loader: InboxView.preload,
 });
 
 /** `/agents`: every agent at work across the projects, and what ended lately (SHIP-314.1). */
@@ -407,6 +423,7 @@ export function createAppRouter(queryClient: QueryClient) {
 		routeTree: rootRoute.addChildren([
 			homeRoute,
 			myWorkRoute,
+			inboxRoute,
 			agentsRoute,
 			activityRoute,
 			projectsRoute,
