@@ -1,0 +1,74 @@
+{
+	"schema_version": 1,
+	"ok": true,
+	"command": "issue.create",
+	"data": {
+		"project": {
+			"uid": "019b3fa1-2ce8-7000-8000-000000000001",
+			"key": "ATL",
+			"name": "Atlas",
+			"path": "<root>/home/dev/atlas",
+			"state": "ok"
+		},
+		"issue": {
+			"uid": "019b3fa1-2ce8-7000-8000-aaaaaaaaaaa1",
+			"id": "ATL-42.1",
+			"title": "Send the code",
+			"status": "todo",
+			"priority": null,
+			"blocked": false,
+			"blocked_type": null,
+			"blocked_reason": null,
+			"blocked_owner": null,
+			"blocked_next_action": null,
+			"assignee": null,
+			"delegate": null,
+			"labels": [],
+			"criteria_progress": {
+				"acceptance_criteria": {
+					"checked": 0,
+					"total": 0
+				},
+				"definition_of_done": {
+					"checked": 0,
+					"total": 0
+				}
+			},
+			"file": ".shipfr/issues/ATL-42.1-send-the-code.md",
+			"state": "ok",
+			"valid": true,
+			"diagnostics": [],
+			"project_uid": "019b3fa1-2ce8-7000-8000-000000000001",
+			"created_at": "2026-11-29T12:00:00Z",
+			"type": null,
+			"parent_uid": "019b3fa1-2ce8-7000-8000-000000000042",
+			"milestone_uid": null,
+			"estimate": null,
+			"due": null,
+			"blocked_by": [],
+			"documents": [],
+			"body": "",
+			"body_line": 11,
+			"criteria": {
+				"acceptance_criteria": {
+					"items": [],
+					"checked": 0,
+					"total": 0
+				},
+				"definition_of_done": {
+					"items": [],
+					"checked": 0,
+					"total": 0
+				},
+				"checked_is_self_reported": true
+			},
+			"plan": null,
+			"revision": "sha256:72f43bc4004906cf6a2a204794443f36bb0a75070b31afa01e8c38aba648c11a",
+			"updated_at": "<mtime>",
+			"rank": null
+		}
+	},
+	"meta": {
+		"warnings": []
+	}
+}

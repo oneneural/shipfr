@@ -1,0 +1,62 @@
+{
+	"schema_version": 1,
+	"ok": true,
+	"command": "issue.edit",
+	"data": {
+		"project": {
+			"uid": "019b3fa1-2ce8-7000-8000-000000000001",
+			"key": "ATL",
+			"name": "Atlas",
+			"path": "<root>/home/dev/atlas",
+			"state": "ok"
+		},
+		"issue": {
+			"uid": "019b3fa1-2ce8-7000-8000-000000000009",
+			"id": "ATL-9",
+			"title": "Write the README",
+			"status": "review",
+			"priority": "low",
+			"blocked": false,
+			"blocked_type": null,
+			"blocked_reason": null,
+			"blocked_owner": null,
+			"blocked_next_action": null,
+			"assignee": null,
+			"delegate": null,
+			"labels": [
+				"docs"
+			],
+			"criteria_progress": {
+				"acceptance_criteria": {
+					"checked": 0,
+					"total": 0
+				},
+				"definition_of_done": {
+					"checked": 0,
+					"total": 0
+				}
+			},
+			"file": ".shipfr/issues/ATL-9-write-the-readme.md",
+			"state": "ok",
+			"valid": true,
+			"diagnostics": [],
+			"revision": "sha256:711042360ed992a1019a09782cf556537f8a693b553d776a5e55b87edf4875f4",
+			"updated_at": "<mtime>",
+			"rank": null
+		},
+		"change": "replaced",
+		"changes": [
+			{
+				"field": "priority",
+				"previous": null,
+				"value": "low"
+			}
+		],
+		"previous_status": "review",
+		"previous_revision": "sha256:05692c76aed7f5af3aa6366692f0337ddb88ad823a9ac645a897953949533021",
+		"revision": "sha256:711042360ed992a1019a09782cf556537f8a693b553d776a5e55b87edf4875f4"
+	},
+	"meta": {
+		"warnings": []
+	}
+}
