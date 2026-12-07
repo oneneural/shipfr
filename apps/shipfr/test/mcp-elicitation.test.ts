@@ -136,7 +136,7 @@ describe("issue_ask with MCP elicitation, through the service (ADR 0029)", () =>
 			const m = machine();
 			const atlas = m.project("atlas");
 			expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
-			await startService(m);
+			const { address } = await startService(m);
 			const forms: Form[] = [];
 			const client = await connect(m, atlas, era, name, async (form) => {
 				forms.push(form);
@@ -161,6 +161,19 @@ describe("issue_ask with MCP elicitation, through the service (ADR 0029)", () =>
 				fault: null,
 			});
 			expect(request.resolution?.actor).not.toBe("claude-1");
+
+			// The web's Resolved tab says where the person answered.
+			if (browser === null) return;
+			const context = await (browser as Browser).newContext({
+				viewport: { width: 1440, height: 900 },
+			});
+			onTestFinished(() => context.close());
+			const page = await context.newPage();
+			await page.goto(`${address}/inbox?tab=resolved`);
+			await shows(
+				page,
+				`document.querySelector('[data-request="ATL-42-q1"][data-request-state="answered"]')?.textContent.includes("inline in an agent's client") === true`,
+			);
 		},
 	);
 
