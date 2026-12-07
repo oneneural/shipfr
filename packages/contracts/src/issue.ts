@@ -161,6 +161,14 @@ export interface IssueDetail extends IssueSummary {
 	 */
 	readonly cross_project_blocked_by?: readonly CrossProjectEntry[];
 	/**
+	 * The issues this one is related to (ADR 0031), as written in its file, in file order, each issue once: a UID of
+	 * this project (a mapping naming the issue's own project read as its plain UID), or a mapping for another
+	 * project's issue. Absent when the file has none.
+	 */
+	readonly related?: readonly LinkEntry[];
+	/** The issue this one duplicates (ADR 0031), as written, in the same forms. Absent when the file has none. */
+	readonly duplicate_of?: LinkEntry;
+	/**
 	 * Linked documents (ADR 0010, decision-31): paths relative to the project root, as stored, in file order. Stored on
 	 * the issue only; the document is never written.
 	 */
@@ -532,6 +540,19 @@ export interface IssueShow {
 	 * project was read.
 	 */
 	readonly unread?: readonly UnreadProject[];
+	/**
+	 * The issues related to this one (ADR 0031): this file's `related` entries in file order, then the issues whose
+	 * `related` names this one (in this project by readable number, then across the registered projects), each issue
+	 * once. Absent when there are none.
+	 */
+	readonly related?: readonly Blocker[];
+	/** The issue its `duplicate_of` names (ADR 0031). Absent when it has none. */
+	readonly duplicate_of?: Blocker;
+	/**
+	 * The issues whose `duplicate_of` names this one (ADR 0031, derived, never stored), in this project by readable
+	 * number, then across the registered projects. Absent when there are none.
+	 */
+	readonly duplicates?: readonly Blocker[];
 	/** One per `documents` entry, in file order. */
 	readonly documents: readonly LinkedDocument[];
 	/**
@@ -617,6 +638,8 @@ export type EditableField =
 	| "estimate"
 	| "due"
 	| "blocked_by"
+	| "related"
+	| "duplicate_of"
 	| "documents"
 	| "body";
 
@@ -639,6 +662,8 @@ export const EDITABLE_FIELDS: readonly EditableField[] = [
 	"estimate",
 	"due",
 	"blocked_by",
+	"related",
+	"duplicate_of",
 	"documents",
 	"body",
 ];
@@ -673,10 +698,16 @@ export type FieldChange =
 			readonly value: readonly string[];
 	  }
 	| {
-			/** As written: a UID for this project, a mapping for another project (ADR 0013). */
-			readonly field: "blocked_by";
+			/** As written: a UID for this project, a mapping for another project (ADR 0013, ADR 0031). */
+			readonly field: "blocked_by" | "related";
 			readonly previous: readonly LinkEntry[];
 			readonly value: readonly LinkEntry[];
+	  }
+	| {
+			/** As written, or null for none (ADR 0031). */
+			readonly field: "duplicate_of";
+			readonly previous: LinkEntry | null;
+			readonly value: LinkEntry | null;
 	  }
 	| {
 			readonly field: "estimate";
@@ -695,6 +726,16 @@ export interface DependencyEdit {
 	readonly blockers: readonly Blocker[];
 }
 
+/** The issues an edit of `related` named, by what happened to each, and the issue's related issues after it. */
+export interface RelatedEdit {
+	/** Added to `related` (add) or removed from it, on this issue or the other (remove), in the order given. */
+	readonly changed: readonly Blocker[];
+	/** Already related, on either side (add), or not related (remove): nothing to do for them. */
+	readonly already: readonly Blocker[];
+	/** This issue's `related` entries after the edit, in file order. */
+	readonly related: readonly Blocker[];
+}
+
 /** The result of `issue edit`: the issue after the edit, and what changed. */
 export interface IssueEdit {
 	readonly project: ProjectRef;
@@ -708,10 +749,23 @@ export interface IssueEdit {
 	 * What an edit that adds or removes dependencies did with each issue it named (ADR 0001); absent for other edits.
 	 */
 	readonly dependencies?: DependencyEdit;
+	/** What an edit that adds or removes related issues did with each one it named (ADR 0031); absent otherwise. */
+	readonly related?: RelatedEdit;
+	/**
+	 * The issue `duplicate_of` names after an edit that sets it, or null after one that clears it (ADR 0031); absent
+	 * for other edits.
+	 */
+	readonly duplicate?: Blocker | null;
+	/**
+	 * The other issues written for a related removal (ADR 0031): an entry found on the other issue, in this project or
+	 * another, is removed there in a write of its own, each reported with its own result. Absent when none was.
+	 */
+	readonly other_sides?: readonly IssueEdit[];
 	/** What a criteria command did with each item it named (ADR 0012); absent for other edits. */
 	readonly criteria?: CriteriaEdit;
 	/**
-	 * The issues the UIDs in `changes` name (the `parent_uid` and `blocked_by` values, before and after), each once, in
+	 * The issues the UIDs in `changes` name (the `parent_uid`, `blocked_by`, `related` and `duplicate_of` values, before
+	 * and after), each once, in
 	 * the order they first appear, so a client shows them by ID and title (SHIP-300.6); absent when no change names one.
 	 */
 	readonly links?: readonly Blocker[];

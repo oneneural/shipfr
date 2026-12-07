@@ -22,7 +22,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, FileText, Flag, Layers, X } from "lucide-react";
-import { type ReactElement, type ReactNode, useMemo } from "react";
+import { type ReactElement, type ReactNode, useMemo, useState } from "react";
 import { agentsQuery, epicsQuery, issueQuery, issuesQuery, projectsQuery } from "../api.ts";
 import { lastChangeBy } from "../changes.ts";
 import { AgentWork } from "../components/agent-work.tsx";
@@ -39,6 +39,14 @@ import {
 import { IssueComments } from "../components/issue-comments.tsx";
 import { IssueEvidencePanel } from "../components/issue-evidence.tsx";
 import { IssueGitLinks } from "../components/issue-git-links.tsx";
+import {
+	AddLink,
+	type Linking,
+	LinkNoticeView,
+	linkRef,
+	RemoveLink,
+	useLinking,
+} from "../components/issue-link-edit.tsx";
 import { IssuePlanReview, PLAN_STATE_LABEL } from "../components/issue-plan.tsx";
 import { IssueRequests } from "../components/issue-requests.tsx";
 import { Markdown } from "../components/markdown.tsx";
@@ -70,6 +78,12 @@ export type Shown =
 			readonly blockers: readonly Blocker[];
 			/** The issues whose `blocked_by` names this one: what it blocks (derived, never stored). */
 			readonly blocks: readonly Blocker[];
+			/** Its related issues (ADR 0031), whichever side holds the link. */
+			readonly related: readonly Blocker[];
+			/** The issue it duplicates; null when none. */
+			readonly duplicateOf: Blocker | null;
+			/** The issues that duplicate it (derived, never stored). */
+			readonly duplicates: readonly Blocker[];
 			/** Registered projects the read across projects couldn't use (ADR 0013). */
 			readonly unread: readonly UnreadProject[];
 			readonly claim: ClaimView | null;
@@ -141,6 +155,10 @@ export function useShownIssue(
 					issue: query.data.issue,
 					blockers: query.data.blockers,
 					blocks: query.data.blocks,
+					// Absent when empty, and from a service older than v0.13.
+					related: query.data.related ?? [],
+					duplicateOf: query.data.duplicate_of ?? null,
+					duplicates: query.data.duplicates ?? [],
 					unread: query.data.unread ?? [],
 					claim: query.data.claim,
 					documents: query.data.documents,
@@ -192,6 +210,8 @@ export interface Editing extends IssueEdits {
 	readonly labels: readonly string[];
 	/** The project's epics the Epic picker offers (ADR 0031). */
 	readonly epics: readonly EpicChoice[];
+	/** Related issues and the duplicate (ADR 0031). */
+	readonly linking: Linking;
 }
 
 /**
@@ -205,6 +225,7 @@ export function useEditing(
 	final: boolean,
 ): Editing | null {
 	const edits = useIssueEdits(projectUid, issueRef);
+	const linking = useLinking(projectUid, issueRef);
 	const issues = useQuery(issuesQuery(projectUid)).data?.issues;
 	const agents = useQuery(agentsQuery).data?.agents;
 	const epicList = useQuery(epicsQuery(projectUid)).data?.epics;
@@ -245,7 +266,7 @@ export function useEditing(
 		issue.revision !== null &&
 		(issue.id ?? issue.uid) !== null &&
 		archived !== true;
-	return editable ? { ...edits, assignees, delegates, labels, epics } : null;
+	return editable ? { ...edits, assignees, delegates, labels, epics, linking } : null;
 }
 
 /** Under an edited field: why its last edit didn't land, or its conflict to settle. */
@@ -837,6 +858,9 @@ export function Properties({
 					<IssueLinks issues={shown.blocks} project={project} kind="blocks" />
 				</Property>
 			) : null}
+			{shown.kind === "full" ? (
+				<LinkProperties shown={shown} project={project} editing={editing} />
+			) : null}
 			{shown.kind === "full" && shown.unread.length > 0 ? (
 				<Property label="Not read">
 					<ul data-unread-projects="" className="flex flex-col gap-1">
@@ -899,17 +923,104 @@ export function Properties({
 }
 
 /**
- * Issues the open one waits on (`blocked-by`) or blocks (`blocks`): each with its state's icon, its ID opening it,
- * and its state's label; an entry that names no issue in the project is said so, muted.
+ * Its related issues, the issue it duplicates and those that duplicate it (ADR 0031), each link shown whichever side
+ * holds it. Editing, related issues are added and removed here and the duplicate set or cleared; marking a duplicate
+ * moves an open issue to the workflow's first canceled state unless Keep status is on.
+ */
+function LinkProperties({
+	shown,
+	project,
+	editing,
+}: {
+	shown: Extract<Shown, { kind: "full" }>;
+	project: string;
+	editing: Editing | null;
+}): ReactElement {
+	const [keepStatus, setKeepStatus] = useState(false);
+	const linking = editing?.linking ?? null;
+	return (
+		<>
+			{shown.related.length > 0 || linking !== null ? (
+				<Property label="Related">
+					{shown.related.length > 0 ? (
+						<IssueLinks
+							issues={shown.related}
+							project={project}
+							kind="related"
+							onRemove={
+								linking === null
+									? undefined
+									: (b) => linking.link({ kind: "unrelate", ref: linkRef(b) })
+							}
+						/>
+					) : null}
+					{linking === null ? null : (
+						<AddLink
+							label="Relate to an issue"
+							placeholder="Add an issue ID…"
+							onAdd={(ref) => linking.link({ kind: "relate", ref })}
+						/>
+					)}
+				</Property>
+			) : null}
+			{shown.duplicateOf !== null || linking !== null ? (
+				<Property label="Duplicate of">
+					{shown.duplicateOf !== null ? (
+						<IssueLinks
+							issues={[shown.duplicateOf]}
+							project={project}
+							kind="duplicate-of"
+							onRemove={
+								linking === null ? undefined : () => linking.link({ kind: "duplicate", ref: null })
+							}
+						/>
+					) : linking === null ? null : (
+						<>
+							<AddLink
+								label="Mark a duplicate of"
+								placeholder="Duplicate of issue ID…"
+								onAdd={(ref) => linking.link({ kind: "duplicate", ref, keepStatus })}
+							/>
+							<label className="mt-1 flex items-center gap-1.5 text-muted-foreground text-xs">
+								<input
+									type="checkbox"
+									data-keep-status=""
+									checked={keepStatus}
+									onChange={(event) => setKeepStatus(event.target.checked)}
+								/>
+								Keep status
+							</label>
+						</>
+					)}
+				</Property>
+			) : null}
+			{shown.duplicates.length > 0 ? (
+				<Property label="Duplicates">
+					<IssueLinks issues={shown.duplicates} project={project} kind="duplicates" />
+				</Property>
+			) : null}
+			{linking?.notice == null ? null : (
+				<LinkNoticeView notice={linking.notice} onDismiss={linking.dismiss} />
+			)}
+		</>
+	);
+}
+
+/**
+ * Issues the open one waits on (`blocked-by`), blocks (`blocks`), is related to or duplicates (ADR 0031): each with its
+ * state's icon, its ID opening it, and its state's label; an entry that names no issue in the project is said so,
+ * muted. With `onRemove`, each has a button that removes its link.
  */
 function IssueLinks({
 	issues,
 	project,
 	kind,
+	onRemove,
 }: {
 	issues: readonly Blocker[];
 	project: string;
-	kind: "blocked-by" | "blocks" | "parent";
+	kind: "blocked-by" | "blocks" | "parent" | "related" | "duplicate-of" | "duplicates";
+	onRemove?: ((issue: Blocker) => void) | undefined;
 }): ReactElement {
 	const states = useStates();
 	return (
@@ -945,6 +1056,9 @@ function IssueLinks({
 						<span className="truncate text-muted-foreground" title={b.uid}>
 							Not in this project
 						</span>
+					)}
+					{onRemove === undefined ? null : (
+						<RemoveLink label={`Remove ${b.id ?? b.uid}`} onRemove={() => onRemove(b)} />
 					)}
 				</li>
 			))}

@@ -159,6 +159,87 @@ ${labelled(fields, style).join("\n")}
 `;
 }
 
+/**
+ * `issue relate` and `issue unrelate` (ADR 0031): what changed for each issue named, what was already so, the other
+ * issues written for a removal, and the issue's related issues as written on it.
+ */
+export function issueRelate(result: IssueEdit, adding: boolean, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { issue } = result;
+	const name = shown(issue.id, issue.uid ?? fileName(issue.file));
+	const edit = result.related ?? { changed: [], already: [], related: [] };
+	const lines: string[] = [
+		...edit.changed.map(
+			(b) =>
+				`${name} ${adding ? "is now related to" : "is no longer related to"} ${blockerName(b)}.`,
+		),
+		...edit.already.map(
+			(b) =>
+				`${name} ${adding ? "is already related to" : "isn't related to"} ${blockerName(b)}; nothing to change.`,
+		),
+		...(result.other_sides ?? []).map(
+			(side) =>
+				`Removed from ${shown(side.issue.id, side.issue.uid ?? fileName(side.issue.file))}, which held the link (${side.issue.file}).`,
+		),
+	];
+	if (result.change === "unchanged" && (result.other_sides ?? []).length === 0) {
+		lines.push("Nothing written.");
+	}
+	const fields: [string, string][] = [
+		...(edit.related.length === 0
+			? ([["Related", "(none written here)"]] as [string, string][])
+			: edit.related.map((b, i): [string, string] => [
+					i === 0 ? "Related" : "",
+					blockerText(b, ctx),
+				])),
+		[
+			"Revision",
+			result.change === "unchanged"
+				? shortRevision(result.revision)
+				: `${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+		],
+		["File", issue.file],
+	];
+	return `${style.bold(projectLine(result.project, ctx))}
+
+${lines.join("\n")}
+${labelled(fields, style).join("\n")}
+`;
+}
+
+/** `issue duplicate` (ADR 0031): what it duplicates now, the move it made, and the revision. */
+export function issueDuplicate(result: IssueEdit, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { issue } = result;
+	const name = shown(issue.id, issue.uid ?? fileName(issue.file));
+	const duplicate = result.duplicate ?? null;
+	const status = result.changes.find((change) => change.field === "status");
+	const lines = [
+		duplicate === null
+			? `${name} duplicates nothing${result.change === "unchanged" ? " already; nothing written" : " now"}.`
+			: `${name} duplicates ${blockerName(duplicate)}${result.change === "unchanged" ? " already; nothing written" : ""}.`,
+		...(status?.field === "status" && status.value !== null
+			? [`Moved to ${statusLabel(status.value)}.`]
+			: []),
+	];
+	const fields: [string, string][] = [
+		["Duplicate of", duplicate === null ? "(none)" : blockerText(duplicate, ctx)],
+		["Status", statusLabel(issue.status)],
+		[
+			"Revision",
+			result.change === "unchanged"
+				? shortRevision(result.revision)
+				: `${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+		],
+		["File", issue.file],
+	];
+	return `${style.bold(projectLine(result.project, ctx))}
+
+${lines.join("\n")}
+${labelled(fields, style).join("\n")}
+`;
+}
+
 export function issueEdit(result: IssueEdit, ctx: HumanContext): string {
 	const { style } = ctx;
 	const { issue } = result;
@@ -174,7 +255,7 @@ ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
 	}
 	const fields: [string, string][] = [
 		...result.changes.map((change): [string, string] => {
-			const [previous, value] = changeValues(change, result.links);
+			const [previous, value] = changeValues(change, result.links, result.project.uid);
 			return [FIELD_LABEL[change.field], `${previous} -> ${style.ok(value)}`];
 		}),
 		[
@@ -243,7 +324,7 @@ ${reopenText(result.reopen, "Would record", ctx)}`;
 	const others = result.changes.filter((change) => change.field !== "status");
 	const fields: [string, string][] = [
 		...others.map((change): [string, string] => {
-			const [previous, value] = changeValues(change, result.links);
+			const [previous, value] = changeValues(change, result.links, result.project.uid);
 			return [FIELD_LABEL[change.field], `${previous} -> ${style.ok(value)}`];
 		}),
 		...(move.override === null
@@ -316,6 +397,8 @@ const FIELD_LABEL: Readonly<Record<EditableField, string>> = {
 	estimate: "Estimate",
 	due: "Due",
 	blocked_by: "Waits on",
+	related: "Related",
+	duplicate_of: "Duplicate of",
 	documents: "Documents",
 	body: "Body",
 };
@@ -324,11 +407,17 @@ const FIELD_LABEL: Readonly<Record<EditableField, string>> = {
  * A change's old and new value as `issue edit` shows them; the body by its number of lines, and an issue its UID names
  * (the parent, what it waits on) by its ID and title, as `issue show` does.
  */
-function changeValues(change: FieldChange, links: readonly Blocker[] = []): [string, string] {
+function changeValues(
+	change: FieldChange,
+	links: readonly Blocker[] = [],
+	/** The issue's own project: a mapping naming it is the plain UID. */
+	home?: string,
+): [string, string] {
 	const issue = (entry: LinkEntry): string => {
 		const uid = typeof entry === "string" ? entry : entry.issue_uid;
-		const project = typeof entry === "string" ? undefined : entry.project_uid;
-		const link = links.find((l) => l.uid === uid && l.project_uid === project);
+		const named = typeof entry === "string" ? undefined : entry.project_uid;
+		const project = named === home ? undefined : named;
+		const link = links.find((l) => l.uid === uid && (l.project_uid ?? undefined) === project);
 		return link === undefined || !link.resolved
 			? uid
 			: `${blockerName(link)}  ${shown(link.title, "(no title)")}`;
@@ -338,7 +427,9 @@ function changeValues(change: FieldChange, links: readonly Blocker[] = []): [str
 		case "documents":
 			return [labelsText(change.previous), labelsText(change.value)];
 		case "blocked_by":
+		case "related":
 			return [labelsText(change.previous.map(issue)), labelsText(change.value.map(issue))];
+		case "duplicate_of":
 		case "parent_uid":
 			return [
 				change.previous === null ? "(none)" : issue(change.previous),

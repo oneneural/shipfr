@@ -144,6 +144,10 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   Waiting on itself, or closing a cycle (across projects too), exits 4 with `dependency.cycle` and the path; an archived target project exits 4 with `project.archived`; a key no registered project has exits 2 with `dependency.cross_project`.
   No claim is needed ([dependencies](docs/output.md#dependencies)).
 - `shipfr issue dep remove <ref> <on>... [--expected-revision R] [--idempotency-key K]`: removes those issues from `blocked_by` (a UID is matched as stored, so an entry that names no issue, or one in a project that can't be read, can go); the last one leaves `blocked_by: null`.
+- `shipfr issue relate <ref> <to>... [--expected-revision R] [--idempotency-key K]`: relates the issue to each issue named (readable IDs or UIDs, another project's by its ID such as `WEB-7`), written on this issue only and shown on both; one already related, on either side, changes nothing.
+  `shipfr issue unrelate <ref> <from>...` removes the link on whichever side holds it, the other issue in its own write ([related issues and duplicates](docs/output.md#related-issues-and-duplicates)).
+- `shipfr issue duplicate <ref> --of <issue> [--keep-status] [--actor NAME]`: marks the issue a duplicate, moving an open one to the workflow's first canceled state in the same write (on a claimed issue only the holder may), unless `--keep-status`; `--clear` unmarks it and keeps the status.
+  A loop exits 4 with `dependency.cycle` and `details.reason` `duplicate`.
 - `shipfr issue ac add <ref> <text>... [--expected-revision R] [--idempotency-key K]`: adds acceptance criteria to the body, one per argument, numbered after the highest `AC` ID (removed ones included), after the section's last item; the section is created when missing.
   `issue dod add` does the same for Definition of Done items (`DOD-1` up) ([criteria](docs/output.md#acceptance-criteria-and-definition-of-done)).
 - `shipfr issue ac check|uncheck <ref> <id>... [--expected-revision R] [--idempotency-key K] [--actor NAME]`: checks or unchecks items by ID (`AC-2`, or `2`), changing one character each; `issue dod` for `DOD` items.

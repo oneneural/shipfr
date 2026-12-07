@@ -232,6 +232,9 @@ export function issueShow(
 		reviews,
 		evidence,
 		requests,
+		related = [],
+		duplicate_of: duplicateOf,
+		duplicates = [],
 		unread = [],
 	}: IssueShow,
 	ctx: HumanContext,
@@ -264,6 +267,19 @@ export function issueShow(
 		]),
 		...blocks.map((b, i): [string, string] => [
 			i === 0 ? "Blocks" : "",
+			blockerText(b, ctx, states),
+		]),
+		// Related issues and duplicates (ADR 0031), whichever side holds the link.
+		...related.map((b, i): [string, string] => [
+			i === 0 ? "Related" : "",
+			blockerText(b, ctx, states),
+		]),
+		...optional(
+			"Duplicate of",
+			duplicateOf === undefined ? null : blockerText(duplicateOf, ctx, states),
+		),
+		...duplicates.map((b, i): [string, string] => [
+			i === 0 ? "Duplicates" : "",
 			blockerText(b, ctx, states),
 		]),
 		// Projects a read across projects couldn't use (ADR 0013): what they wait on or block there isn't known.

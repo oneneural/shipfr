@@ -301,6 +301,10 @@ export interface FieldEdit {
 		| null;
 	/** Double-quote the value where the key is inserted or replaces a null (dates, ADR 0001). */
 	readonly quote?: boolean;
+	/** Let a single value replace a list or mapping the key holds (`duplicate_of`, ADR 0031). */
+	readonly replaceCollection?: boolean;
+	/** Let a mapping replace a single value the key holds (`duplicate_of`, ADR 0031). */
+	readonly replaceScalar?: boolean;
 }
 
 /** An edit core decided on: the new values and body, and the exact revision the file must still have. */

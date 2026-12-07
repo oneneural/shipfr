@@ -1267,6 +1267,149 @@ describe("issue commands", () => {
 		);
 	});
 
+	it("passes issue relate's, unrelate's and duplicate's issues to the API, a claim only for a duplicate that moves", async () => {
+		const seen: unknown[] = [];
+		const api = fakeApi({ ok: true, value: null, warnings: [] });
+		api.editIssue = async (input) => {
+			seen.push(input);
+			return { ok: false, error: { code: "dependency.cycle", message: "A loop." } };
+		};
+		await run(["issue", "relate", "ATL-42", "ATL-31", "WEB-7", "--idempotency-key", "k-1"], api);
+		await run(["issue", "unrelate", "ATL-42", "WEB-7", "--project", "ATL"], api);
+		await run(["issue", "duplicate", "ATL-42", "--of", "ATL-31", "--actor", "agent-a"], api);
+		await run(["issue", "duplicate", "ATL-42", "--of", "WEB-7", "--keep-status"], api);
+		await run(["issue", "duplicate", "ATL-42", "--clear"], api);
+		expect(seen).toStrictEqual([
+			{
+				scope: { cwd: "/home/dana/dev/atlas" },
+				ref: "ATL-42",
+				add_related: ["ATL-31", "WEB-7"],
+				idempotency_key: "k-1",
+			},
+			{
+				scope: { cwd: "/home/dana/dev/atlas", project: "ATL" },
+				ref: "ATL-42",
+				remove_related: ["WEB-7"],
+			},
+			{
+				scope: { cwd: "/home/dana/dev/atlas" },
+				ref: "ATL-42",
+				holder: { token: tokenOf("agent-a"), actor: "agent-a", via: "cli" },
+				duplicate_of: "ATL-31",
+			},
+			{
+				scope: { cwd: "/home/dana/dev/atlas" },
+				ref: "ATL-42",
+				duplicate_of: "WEB-7",
+				keep_status: true,
+			},
+			{ scope: { cwd: "/home/dana/dev/atlas" }, ref: "ATL-42", duplicate_of: null },
+		]);
+		for (const argv of [
+			["issue", "duplicate", "ATL-42", "--json"],
+			["issue", "duplicate", "ATL-42", "--of", "ATL-31", "--clear", "--json"],
+			["issue", "duplicate", "ATL-42", "--clear", "--keep-status", "--json"],
+		]) {
+			const refused = await run(argv, api);
+			expect(refused.code).toBe(2);
+			expect(JSON.parse(refused.stdout)).toMatchObject({ command: "issue.duplicate" });
+		}
+		expect(seen).toHaveLength(5);
+	});
+
+	it("prints what issue relate and duplicate changed, and the other sides written", async () => {
+		const linked = (n: number, title: string) => ({
+			uid: `uid-${n}`,
+			resolved: true,
+			id: `ATL-${n}`,
+			title,
+			status: "todo" as const,
+		});
+		const edit = (value: Partial<IssueEdit>) =>
+			fakeApi({
+				ok: true,
+				value: {
+					project: list.project,
+					issue,
+					change: "replaced",
+					changes: [],
+					previous_status: "in_progress",
+					previous_revision: `sha256:${"a".repeat(64)}`,
+					revision: `sha256:${"b".repeat(64)}`,
+					...value,
+				},
+				warnings: [],
+			});
+		const related = await run(
+			["issue", "relate", "ATL-42", "ATL-31", "ATL-7"],
+			edit({
+				related: {
+					changed: [linked(31, "Session design")],
+					already: [linked(7, "Login page")],
+					related: [linked(31, "Session design")],
+				},
+			}),
+		);
+		expect(related.stdout).toBe(
+			[
+				"ATL  Atlas  ~/dev/atlas",
+				"",
+				"ATL-42 is now related to ATL-31.",
+				"ATL-42 is already related to ATL-7; nothing to change.",
+				"Related   ATL-31  Session design  (To Do)",
+				`Revision  sha256:${"b".repeat(12)} (was sha256:${"a".repeat(12)})`,
+				"File      .shipfr/issues/ATL-42-add-email-sign-in.md",
+				"",
+			].join("\n"),
+		);
+		const other = { ...issue, id: "ATL-7", file: ".shipfr/issues/ATL-7-login-page.md" };
+		const removed = await run(
+			["issue", "unrelate", "ATL-42", "ATL-7"],
+			edit({
+				change: "unchanged",
+				revision: `sha256:${"a".repeat(64)}`,
+				related: { changed: [linked(7, "Login page")], already: [], related: [] },
+				other_sides: [
+					{
+						project: list.project,
+						issue: other,
+						change: "replaced",
+						changes: [],
+						previous_status: "todo",
+						previous_revision: `sha256:${"c".repeat(64)}`,
+						revision: `sha256:${"d".repeat(64)}`,
+					},
+				],
+			}),
+		);
+		expect(removed.stdout).toContain("ATL-42 is no longer related to ATL-7.\n");
+		expect(removed.stdout).toContain(
+			"Removed from ATL-7, which held the link (.shipfr/issues/ATL-7-login-page.md).\n",
+		);
+		expect(removed.stdout).not.toContain("Nothing written.");
+		const duplicate = await run(
+			["issue", "duplicate", "ATL-42", "--of", "ATL-31"],
+			edit({
+				issue: { ...issue, status: "canceled" },
+				duplicate: linked(31, "Session design"),
+				changes: [{ field: "status", previous: "in_progress", value: "canceled" }],
+			}),
+		);
+		expect(duplicate.stdout).toBe(
+			[
+				"ATL  Atlas  ~/dev/atlas",
+				"",
+				"ATL-42 duplicates ATL-31.",
+				"Moved to Canceled.",
+				"Duplicate of  ATL-31  Session design  (To Do)",
+				"Status        Canceled",
+				`Revision      sha256:${"b".repeat(12)} (was sha256:${"a".repeat(12)})`,
+				"File          .shipfr/issues/ATL-42-add-email-sign-in.md",
+				"",
+			].join("\n"),
+		);
+	});
+
 	it("asks for --type, --reason and --next before issue block calls the API", async () => {
 		const api = fakeApi({ ok: true, value: null, warnings: [] });
 		let called = false;

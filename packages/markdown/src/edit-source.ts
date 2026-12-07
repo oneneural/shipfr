@@ -60,6 +60,12 @@ export interface FieldValue {
 	 * mapping still apply (a comment inside, an anchor, a tag, a nested value).
 	 */
 	readonly replaceCollection?: boolean;
+	/**
+	 * Let a mapping replace a single value the key holds, on its line, as `issue duplicate` does when `duplicate_of`
+	 * changes from a UID to another project's issue (ADR 0031). Off by default: a mapping goes only in place of a
+	 * value that reads as null.
+	 */
+	readonly replaceScalar?: boolean;
 }
 
 export interface EditSourceInput {
@@ -342,8 +348,8 @@ function plan(source: IssueSource, field: FieldValue): Planned {
 	if (next === null || typeof next !== "object") {
 		return planScalar(keyed, value, next, quote, `\`${key}\``);
 	}
-	// A list or mapping where the file has a scalar: only in place of a value that reads as null.
-	if (value.value !== null) {
+	// A list or mapping where the file has a scalar: only in place of a value that reads as null, unless asked.
+	if (value.value !== null && (field.replaceScalar !== true || isList(next))) {
 		return keyed.refuse(
 			"refused.value_shape",
 			`\`${key}\` holds a single value, not the ${isList(next) ? "list" : "mapping"} asked for.`,

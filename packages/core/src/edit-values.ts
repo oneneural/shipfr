@@ -58,6 +58,13 @@ export interface AskedValues {
 	readonly labels?: LabelEdit;
 	readonly documents?: DocumentEdit;
 	readonly blockedBy?: BlockedByEdit;
+	/** Issues related (ADR 0031) added or removed, as references resolved under the lock. */
+	readonly related?: BlockedByEdit;
+	/**
+	 * The issue this one duplicates (ADR 0031), as a reference resolved under the lock, or null to clear it; with
+	 * `keepStatus`, an open issue isn't moved to the workflow's first `canceled`-category state.
+	 */
+	readonly duplicate?: { readonly ref: IssueRef | null; readonly keepStatus: boolean };
 	/** Null clears. */
 	readonly estimate?: Estimate | null;
 	readonly body?: string;
@@ -160,6 +167,16 @@ export function parseAskedValues(
 	if (!documents.ok) return documents;
 	const blockedBy = parseBlockedBy(input);
 	if (!blockedBy.ok) return blockedBy;
+	const related = parseLinkRefs(input.add_related, input.remove_related, {
+		add: "add_related",
+		remove: "remove_related",
+		field: "related",
+		both: "Relate issues or unrelate them, not both in one edit.",
+		each: "A related issue must be its readable ID or UID.",
+	});
+	if (!related.ok) return related;
+	const duplicate = parseDuplicate(input.duplicate_of, input.keep_status);
+	if (!duplicate.ok) return duplicate;
 	const body = input.body === undefined ? undefined : parseBody(input.body);
 	if (body !== undefined && !body.ok) return body;
 	const criteria = input.criteria === undefined ? undefined : parseCriteriaAsk(input.criteria);
@@ -208,6 +225,8 @@ export function parseAskedValues(
 		estimate === undefined &&
 		documents.value === null &&
 		blockedBy.value === null &&
+		related.value === null &&
+		duplicate.value === undefined &&
 		body === undefined &&
 		criteria === undefined &&
 		taskItem === undefined &&
@@ -228,6 +247,8 @@ export function parseAskedValues(
 		...(estimate === undefined ? {} : { estimate: estimate.value }),
 		...(documents.value === null ? {} : { documents: documents.value }),
 		...(blockedBy.value === null ? {} : { blockedBy: blockedBy.value }),
+		...(related.value === null ? {} : { related: related.value }),
+		...(duplicate.value === undefined ? {} : { duplicate: duplicate.value }),
 		...(body === undefined ? {} : { body: body.value }),
 		...(criteria === undefined ? {} : { criteria: criteria.value }),
 		...(taskItem === undefined ? {} : { taskItem: taskItem.value }),
@@ -284,10 +305,75 @@ function parseParent(given: string | null, clearable: boolean): Outcome<IssueRef
 function parseBlockedBy(
 	input: Pick<FieldInput, "add_blocked_by" | "remove_blocked_by">,
 ): Outcome<BlockedByEdit | null> {
-	const { add_blocked_by: added, remove_blocked_by: removed } = input;
+	return parseLinkRefs(input.add_blocked_by, input.remove_blocked_by, {
+		add: "add_blocked_by",
+		remove: "remove_blocked_by",
+		field: "blocked_by",
+		both: "Add dependencies or remove them, not both in one edit.",
+		each: "A dependency must be an issue's readable ID or UID.",
+	});
+}
+
+/**
+ * The issue `duplicate_of` is to name (ADR 0031): a readable ID or UID, or null to clear it; `keep_status` only with
+ * it. Undefined when neither is given.
+ */
+function parseDuplicate(
+	given: string | null | undefined,
+	keep: boolean | undefined,
+): Outcome<AskedValues["duplicate"]> {
+	if (keep !== undefined && typeof keep !== "boolean") {
+		return failure("invalid_input", "`keep_status` must be true or false.", {
+			details: { field: "keep_status", value: keep },
+		});
+	}
+	if (given === undefined) {
+		if (keep !== undefined) {
+			return failure(
+				"invalid_input",
+				"`keep_status` goes with `duplicate_of`: it keeps a duplicate's status as it is.",
+				{ details: { field: "keep_status" } },
+			);
+		}
+		return success(undefined);
+	}
+	if (given === null) return success({ ref: null, keepStatus: keep === true });
+	if (typeof given !== "string") {
+		return failure(
+			"invalid_input",
+			"`duplicate_of` must be an issue's readable ID or UID, or null.",
+			{
+				details: { field: "duplicate_of", value: given },
+			},
+		);
+	}
+	const ref = parseIssueRef(given);
+	if (!ref.ok) {
+		return failure("invalid_input", ref.error.message, {
+			details: { field: "duplicate_of", ref: given },
+		});
+	}
+	return success({ ref: ref.value, keepStatus: keep === true });
+}
+
+/**
+ * The issues an edit adds to or removes from a list of link entries, as references: readable IDs or UIDs, never both
+ * lists, each once. Only their form is checked here.
+ */
+function parseLinkRefs(
+	added: readonly string[] | undefined,
+	removed: readonly string[] | undefined,
+	names: {
+		readonly add: string;
+		readonly remove: string;
+		readonly field: string;
+		readonly both: string;
+		readonly each: string;
+	},
+): Outcome<BlockedByEdit | null> {
 	for (const [field, list] of [
-		["add_blocked_by", added],
-		["remove_blocked_by", removed],
+		[names.add, added],
+		[names.remove, removed],
 	] as const) {
 		if (list !== undefined && (!Array.isArray(list) || list.length === 0)) {
 			return failure("invalid_input", `\`${field}\` must list at least one issue.`, {
@@ -296,17 +382,15 @@ function parseBlockedBy(
 		}
 	}
 	if (added !== undefined && removed !== undefined) {
-		return failure("invalid_input", "Add dependencies or remove them, not both in one edit.", {
-			details: { field: "blocked_by" },
-		});
+		return failure("invalid_input", names.both, { details: { field: names.field } });
 	}
 	const list = added ?? removed;
 	if (list === undefined) return success(null);
 	const refs: IssueRef[] = [];
 	for (const given of list) {
 		if (typeof given !== "string") {
-			return failure("invalid_input", "A dependency must be an issue's readable ID or UID.", {
-				details: { field: "blocked_by", value: given },
+			return failure("invalid_input", names.each, {
+				details: { field: names.field, value: given },
 			});
 		}
 		const ref = parseIssueRef(given);

@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import type { ProjectListItem } from "@shipfr/contracts";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import {
 	ArrowLeftRight,
@@ -8,6 +8,7 @@ import {
 	Check,
 	CircleDashed,
 	CircleDot,
+	Copy,
 	FileText,
 	Flag,
 	Folder,
@@ -17,6 +18,7 @@ import {
 	Info,
 	Keyboard,
 	Layers,
+	Link2,
 	ListTodo,
 	type LucideIcon,
 	Maximize2,
@@ -41,7 +43,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { agentsQuery, epicsQuery, issuesQuery, searchQuery } from "../api.ts";
+import { agentsQuery, epicsQuery, issueQuery, issuesQuery, searchQuery } from "../api.ts";
 import {
 	ACTIVITY_HREF,
 	AGENTS_HREF,
@@ -68,8 +70,9 @@ import { type EditField, epicUidOf, type FieldValue, suggestions } from "../edit
 import { epicChoices } from "../epics.ts";
 import { type FocusedIssue, requestCreate, useFocusedIssue } from "../issue-focus.ts";
 import { chooseIssueView, opensAnIssue, useIssueView } from "../issue-view.ts";
-import { findIssue } from "../issues.ts";
+import { findIssue, isFileRef } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import { sendLink } from "../linking.ts";
 import {
 	choiceSections,
 	type PaletteItem,
@@ -101,6 +104,8 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	inbox: Inbox,
 	issue: CircleDot,
 	keyboard: Keyboard,
+	link: Link2,
+	duplicate: Copy,
 	new: Plus,
 	page: Maximize2,
 	pane: PanelRight,
@@ -205,6 +210,7 @@ export function CommandPalette({
 	const issueView = useIssueView();
 	const focused = useFocusedIssue();
 	const editor = useRef<Editor | null>(null);
+	const queryClient = useQueryClient();
 
 	// ⌘K or Ctrl+K (the map's `palette`) opens it from anywhere, typing included, and closes it again. Read before any
 	// menu takes the key (`shortcuts.ts`).
@@ -274,6 +280,11 @@ export function CommandPalette({
 		...epicsQuery(focused?.projectUid ?? ""),
 		enabled: (open || request !== null) && focused !== null,
 	});
+	// Its full read, for its related issues and duplicate (ADR 0031): the one its open view keeps, when it is open.
+	const focusedShow = useQuery({
+		...issueQuery(focused?.projectUid ?? "", focused?.ref ?? ""),
+		enabled: focused !== null && (open || request !== null) && !isFileRef(focused.ref),
+	});
 	const issue = useMemo((): IssueInFocus | null => {
 		const data = focusedList.data;
 		if (focused === null || data === undefined) return null;
@@ -303,8 +314,19 @@ export function CommandPalette({
 				row.valid &&
 				row.revision !== null &&
 				(row.id ?? row.uid) !== null,
+			others: data.issues.flatMap((other) =>
+				other.id === null ? [] : [{ id: other.id, title: other.title, status: other.status }],
+			),
+			...(focusedShow.data === undefined
+				? {}
+				: {
+						links: {
+							related: focusedShow.data.related ?? [],
+							duplicateOf: focusedShow.data.duplicate_of ?? null,
+						},
+					}),
 		};
-	}, [focused, focusedList.data, agents.data, focusedEpics.data, projects]);
+	}, [focused, focusedList.data, focusedShow.data, agents.data, focusedEpics.data, projects]);
 
 	const context = useMemo(
 		(): CommandContext => ({
@@ -370,6 +392,9 @@ export function CommandPalette({
 				if (now === null || now.projectUid !== target.projectUid || now.ref !== target.ref) return;
 				now.edit(field, value, seenValue(target, field));
 			},
+			// A refusal shows in the status bar, as a write's does (`saves.ts`).
+			link: (target, change) =>
+				sendLink(queryClient, target.projectUid, target.ref, change, () => {}),
 			setTheme: chooseTheme,
 			setIssueView: chooseIssueView,
 			showShortcuts: () => reference.set(true),
@@ -381,7 +406,7 @@ export function CommandPalette({
 			},
 			toggleSidebar,
 		}),
-		[router, navigate, view, current],
+		[router, navigate, view, current, queryClient],
 	);
 
 	// Searching every project, on a pause in typing, while the main list shows.

@@ -16,6 +16,7 @@ import {
 	issueType,
 	labels,
 	linkEntries,
+	linkEntry,
 	oneOf,
 	priority,
 	readableId,
@@ -62,6 +63,9 @@ const issueRules = (status: ValueCheck): FileRules => ({
 		due: { required: false, check: date },
 		// ADR 0013: UIDs of this project, or mappings of project_uid and issue_uid for another project's issues.
 		blocked_by: { required: false, check: linkEntries },
+		// ADR 0031: related issues and the issue this one duplicates, in the same entry forms.
+		related: { required: false, check: linkEntries },
+		duplicate_of: { required: false, check: linkEntry },
 		// Only its shape is an error; an entry that is not a document is a warning where links are resolved (ADR 0010).
 		documents: { required: false, check: documentPaths },
 		extensions: { required: false, check: extensions },

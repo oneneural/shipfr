@@ -94,7 +94,7 @@ export function registerBlock(cli: Runner, issue: Command): void {
 	// Dependencies (SHIP-76, SHIP-77, ADR 0001): only `blocked_by`, through the same edit; not claim-protected.
 	const dep = issue
 		.command("dep")
-		.description("say which issues an issue waits on, in the same project (blocked_by)");
+		.description("say which issues an issue waits on, in this project or another (blocked_by)");
 	const writeDep = async (
 		name: "issue.dep.add" | "issue.dep.remove",
 		ref: string,
@@ -120,7 +120,7 @@ export function registerBlock(cli: Runner, issue: Command): void {
 	const depAdd = dep
 		.command("add <ref> <on...>")
 		.description(
-			"record that <ref> waits on each issue named (readable IDs or UIDs); a cycle or another project's issue is refused",
+			"record that <ref> waits on each issue named (readable IDs, WEB-7 for another project's, or UIDs); a cycle is refused",
 		);
 	for (const [flags, text] of DEP_WRITE_OPTIONS) depAdd.option(flags, text);
 	depAdd.action(async (ref: string, on: string[], _options: unknown, command: Command) => {
