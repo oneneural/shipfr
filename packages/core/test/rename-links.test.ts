@@ -141,14 +141,29 @@ describe("rewriteLinks", () => {
 		expect(unwritable).toStrictEqual([
 			{
 				line: 1,
-				why: "it leads to the project root, and ShipFR re-bases only links to files and folders under it",
+				why: "it leads to the project root, and from the new folder it would lead elsewhere",
 			},
 			{
 				line: 1,
-				why: "it leads to the project root, and ShipFR re-bases only links to files and folders under it",
+				why: "it leads to the project root, and from the new folder it would lead elsewhere",
 			},
-			{ line: 1, why: "it climbs above the project root" },
+			{
+				line: 1,
+				why: "it climbs above the project root, and from the new folder it would lead into the project",
+			},
 		]);
+		// A move to a folder as deep keeps a root link leading to the root, and one above the root stays above it: neither
+		// is the rename's to break (SHIP-336).
+		const level = "[repo](../..) [root](../../) [up](../../../x.md) [src](../../src/)\n";
+		const same = rewriteLinks(level, {
+			base: "docs/guide",
+			newBase: "notes/other",
+			moved,
+			before,
+			after,
+		});
+		expect(same.unwritable).toStrictEqual([]);
+		expect(spliced(level, same.splices)).toBe(level);
 		// A referrer that stays put never re-bases, so its root links are fine.
 		expect(
 			rewriteLinks("[repo](..) [up](../../x.md)\n", {
