@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Envelope, RequestAsk, RequestShow, WebOpen } from "@shipfr/contracts";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
 import { axeViolations } from "./axe.ts";
 import { machine } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
@@ -251,6 +252,9 @@ describe.skipIf(browser === null)("the inbox (SHIP-333.3)", () => {
 				`document.querySelector('[data-plan-review]')?.dataset.planState === "unreviewed"`,
 			);
 		},
+		// One journey through the whole inbox, two pages and axe takes most of the process allowance alone, and went past
+		// it in full runs on a busy machine, so it gets twice that.
+		2 * PROCESS_TIMEOUT,
 	);
 
 	it("answers from the issue page's Requests panel, opens from the palette, and is accessible at 820 px", async () => {
