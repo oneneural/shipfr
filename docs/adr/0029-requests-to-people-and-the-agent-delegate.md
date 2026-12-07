@@ -1,6 +1,6 @@
 # ADR 0029: Requests to people, their answers, and the agent delegate
 
-- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-333's plan (calls 1-A to 9-A, as recommended). Requests and resolutions built 2026-12-07 by SHIP-333.1; asking over MCP, waiting and the events built 2026-12-07 by SHIP-333.2 ([as built](#2026-12-07-asking-over-mcp-and-learning-the-answer-as-built-ship-3332)); the agent delegate built 2026-12-07 by SHIP-333.5; the inbox built 2026-12-07 by SHIP-333.3 ([as built](#2026-12-07-the-inbox-as-built-ship-3333)).
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-333's plan (calls 1-A to 9-A, as recommended). Requests and resolutions built 2026-12-07 by SHIP-333.1; asking over MCP, waiting and the events built 2026-12-07 by SHIP-333.2 ([as built](#2026-12-07-asking-over-mcp-and-learning-the-answer-as-built-ship-3332)); the agent delegate built 2026-12-07 by SHIP-333.5; the inbox built 2026-12-07 by SHIP-333.3 ([as built](#2026-12-07-the-inbox-as-built-ship-3333)); MCP elicitation built 2026-12-07 by SHIP-333.4 ([as built](#2026-12-07-mcp-elicitation-as-built-ship-3334)), with one change to the counting rule (call 4 of SHIP-333.4).
 - **Date:** 2026-12-07
 - **Task:** SHIP-333.1, the first subtask of M4 slice 4, people in the loop (SHIP-333); the format for SHIP-333.2 to SHIP-333.5 and catalog items SHIP-171, SHIP-176, SHIP-183 and SHIP-188
 - **Deciders:** the maintainers
@@ -151,7 +151,7 @@ A resolution counts when all of these hold:
 1. Its file is valid, and its `request_uid` is the request's UID.
 2. Its seal checks on this machine.
 3. It follows the rule for its outcome:
-   - **An answer:** its actor is not the request's actor, and its agent is not the request's agent when both have one. For `answer_by: person`, its `via` is a person's surface. A decision's answer names one of the request's options, and a question's answer has a body.
+   - **An answer:** its actor is not the request's actor, and its agent is not the request's agent when both have one, unless its `via` is `elicitation <client>`: the client showed the form to its person, so it is never the asking agent's own ([as built](#2026-12-07-mcp-elicitation-as-built-ship-3334)). For `answer_by: person`, its `via` is a person's surface. A decision's answer names one of the request's options, and a question's answer has a body.
    - **A withdrawal:** it is made by the request's actor or agent profile, or its `via` is a person's surface.
 
 **A request changed since it was resolved.** Requests aren't sealed, but the seal covers `request_revision`, the request as the person was shown it. When the request file's revision is another now, the resolution still counts, with `request_changed: true` and the warning `request.changed_since_answer`, shown wherever the request is. Its `option` stays the key the person chose, and `option_label` is null, so an edited label is never shown as their choice.
@@ -202,7 +202,7 @@ The state is derived, never written. [ADR 0014](0014-agent-profiles-executions-h
 4. **A client without the capability,** or a 2025 shim that times out, leaves the request pending. It is the same request every other client shows.
 5. **A reconnect** loses only the in-flight form. The request is in a file, and the same `idempotency_key` returns it.
 
-A request is never a gate. Plan approval still needs ADR 0026's review from the web or a terminal. Built by SHIP-333.4.
+A request is never a gate. Plan approval still needs ADR 0026's review from the web or a terminal. Built by SHIP-333.4 ([as built](#2026-12-07-mcp-elicitation-as-built-ship-3334)).
 
 ### The inbox (call 9)
 
@@ -367,3 +367,16 @@ Found the answer in the design notes.
 - **Live.** Every request read is under its own query key (`["requests", uid]`), so the change events (`request.created`, `request.resolved`, `request.changed`), a project change and an issue's new ID read them again: an answer from another page, the CLI or MCP leaves the list without a reload. Nothing else does, so a claim renewal or a progress report doesn't read every project's requests on every page for the sidebar's count.
 - **Refusals.** A stale revision says so in the card, which reads the request again. A `request.resolved` whose winner counts names who answered or withdrew first; one whose resolution file doesn't count (`details.resolution.counts: false`) gives core's message and hint, to remove the file by hand, and the request stays pending.
 - **Where the asker is** reads every page of a project's live executions, in the web and in `shipfr inbox`, so an asker past the first page is never called ended. The issue page's Requests panel shows it too.
+
+## 2026-12-07: MCP elicitation, as built (SHIP-333.4)
+
+[MCP elicitation](#mcp-elicitation-call-3) is built as written, with these choices (the coordinator's calls 1-A to 4-A on SHIP-333.4's plan):
+
+- **The form.** A decision is a single-select (`oneOf`, each option's key titled with its label) plus an optional note; a question is one required text field. The message names the asker, the issue, the request's ID and its title, then up to 2000 characters of its body.
+- **2026-07-28 connections.** `issue_ask` returns `inputRequired` with the form and a `requestState` holding the project, the request's UID and its revision. The client's retry carries the answer and the state; the request is read again and the answer written from it.
+- **2025 connections (call 1-A).** The server asks with its own `elicitation/create` and waits up to 10 minutes on the same call (`ELICIT_TIMEOUT_MS`), since the SDK's legacy shim turns a timeout into a bare error text. A timeout, a lost connection or a client error leaves the request pending.
+- **The state's key (call 3-A).** An HMAC key made at random per process, and each state bound to the method, the tool and the MCP session, valid 15 minutes. A tampered, expired or another session's state is the SDK's `-32602` "Invalid or expired requestState", and nothing is written. A restarted server, or a reconnect, refuses the old state; the request stays pending and answerable everywhere.
+- **Who answers (call 2-A).** The answer is the service's local user, with `via: elicitation <client>` (the client's name from `initialize`, or the 2026 envelope's client info), and no agent or session, like the CLI's terminal mark. The service trusts that `via` only on a token call to `answerRequest`; a page claiming it, or a token call to `askRequest` or `withdrawRequest`, is `invalid_input` on `author.via`.
+- **Never the asker's own (call 4-A).** The asking agent and the person share the service's user, so an elicited answer is exempt from `request.own_request`, when written and when counted. Nothing else of the counting rule changes.
+- **What the call returns.** An accepted answer returns the answered request. A decline, a cancel, an answer that doesn't fit the form or no answer returns the pending request with the warning `request.waits_in_inbox`, which says why. An answer that lost to another (the web first) or met a request changed since the form was shown returns the request as it is now, with the warning `request.inline_answer_not_recorded`, naming who resolved it first.
+- **Limits.** On 2026 connections the session's own `via` (`mcp <client>`) still lacks the client's name, as before: the SDK gives no client version there.

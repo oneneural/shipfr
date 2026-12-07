@@ -254,18 +254,20 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 					),
 				);
 			}
-			// An elicited answer comes only from ShipFR's own MCP server once it asks inline (ADR 0029, call 3); until
-			// then a token call can't claim it, to pass for a person's answer.
+			// An elicited answer (ADR 0029, call 3) is ShipFR's MCP server reporting what the person at its client
+			// answered in the form: an answer only, from a token call, like the CLI's terminal mark (ADR 0026). A page
+			// or another request write can't claim it.
 			const via = viaOf(body);
 			if (
 				REQUEST_WRITES.has(method) &&
-				(via === "elicitation" || via?.startsWith("elicitation ") === true)
+				isElicited(via) &&
+				(method !== "answerRequest" || vias.get(c) === "browser")
 			) {
 				return answer(
 					c,
 					fail(
 						"invalid_input",
-						"An answer through MCP elicitation comes only from ShipFR's MCP server, which doesn't ask inline yet; a program names its own surface (`cli`, `terminal`, `mcp <client>`). Nothing was written.",
+						"Only an answer from ShipFR's MCP server, asked inline in its client's form, is `elicitation`; a program names its own surface (`cli`, `terminal`, `mcp <client>`). Nothing was written.",
 						{ field: "author.via" },
 					),
 				);
@@ -296,7 +298,11 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 					),
 				);
 			}
-			const input = browser ? asBrowser(method, parsed.data, options.user) : parsed.data;
+			const input = browser
+				? asBrowser(method, parsed.data, options.user)
+				: isElicited(via)
+					? asElicited(parsed.data, options.user)
+					: parsed.data;
 			// Checked once the body is read, so a refused call's connection closes cleanly. A stopping service runs no
 			// call, so a client that gets no answer from a clean stop knows its call never ran (SHIP-326).
 			if (options.calls?.begin() === false) {
@@ -543,6 +549,21 @@ const REQUEST_WRITES: ReadonlySet<Method> = new Set([
 /** Whether a token call's review carries the CLI's terminal mark (ADR 0026): its author's `via` is `terminal`. */
 function terminalMarked(input: unknown): boolean {
 	return viaOf(input) === "terminal";
+}
+
+/** Whether a request write's author `via` is MCP elicitation's: `elicitation`, or `elicitation <client>`. */
+function isElicited(via: string | null): boolean {
+	return via === "elicitation" || via?.startsWith("elicitation ") === true;
+}
+
+/**
+ * An elicited answer as the person at the agent's client gave it: the user the service runs as (when it knows it),
+ * from that client's form, and never the asking agent's profile or session.
+ */
+function asElicited(input: unknown, user: string | undefined): unknown {
+	if (typeof input !== "object" || input === null) return input;
+	const { author, ...rest } = input as { readonly author: { actor: string; via: string } };
+	return { ...rest, author: { actor: user ?? author.actor, via: author.via } };
 }
 
 function viaOf(input: unknown): string | null {
