@@ -26,7 +26,7 @@ pnpm check
 
 ## Make a change
 
-1. Branch from `main`: `type/short-summary`, for example `fix/stale-claim-message`.
+1. Branch from `main`: `type/short-summary`, for example `fix/stale-claim-message`. The prefix gives your pull request its `type:` label, and the paths you change its `area:` labels.
 2. Write the test first, then the code. Tests use a temporary folder as HOME and never touch your own projects.
 3. Try the change the way a user would: run the command from a project folder, or use the web app in a browser.
 4. Update the docs your change affects: the README and `docs/` at the root, app and package levels.

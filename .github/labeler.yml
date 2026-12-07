@@ -1,0 +1,77 @@
+# Which labels a PR gets. Define every label used here in .github/labels.yml.
+
+# Type, from the branch prefix
+"type: feat":
+  - head-branch: ["^feat/"]
+"type: fix":
+  - head-branch: ["^fix/"]
+"type: perf":
+  - head-branch: ["^perf/"]
+"type: docs":
+  - head-branch: ["^docs/"]
+"type: refactor":
+  - head-branch: ["^refactor/"]
+"type: test":
+  - head-branch: ["^test/"]
+"type: ci":
+  - head-branch: ["^ci/"]
+"type: chore":
+  - head-branch: ["^chore/"]
+
+# Area, from the changed paths
+"area: app":
+  - changed-files:
+      - any-glob-to-any-file: apps/shipfr/**
+"area: web":
+  - changed-files:
+      - any-glob-to-any-file: apps/web/**
+"area: core":
+  - changed-files:
+      - any-glob-to-any-file: packages/core/**
+"area: contracts":
+  - changed-files:
+      - any-glob-to-any-file: packages/contracts/**
+"area: markdown":
+  - changed-files:
+      - any-glob-to-any-file: packages/markdown/**
+"area: store":
+  - changed-files:
+      - any-glob-to-any-file: packages/store/**
+"area: service":
+  - changed-files:
+      - any-glob-to-any-file: packages/service/**
+"area: client":
+  - changed-files:
+      - any-glob-to-any-file: packages/client/**
+"area: cli":
+  - changed-files:
+      - any-glob-to-any-file: packages/cli/**
+"area: mcp":
+  - changed-files:
+      - any-glob-to-any-file: packages/mcp/**
+"area: test":
+  - changed-files:
+      - any-glob-to-any-file: test/**
+"area: docs":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "*.md"
+          - docs/**
+"area: tooling":
+  - changed-files:
+      - any-glob-to-any-file:
+          - package.json
+          - pnpm-lock.yaml
+          - pnpm-workspace.yaml
+          - "tsconfig*.json"
+          - "*.config.ts"
+          - biome.json
+          - knip.json
+          - .mcp.json
+          - .editorconfig
+          - .gitattributes
+          - .gitignore
+          - .node-version
+"area: github":
+  - changed-files:
+      - any-glob-to-any-file: .github/**

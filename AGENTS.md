@@ -111,6 +111,7 @@ Put the commands you ran and what you saw in the pull request, so a reviewer can
 ## Git, commits and pull requests
 
 - **One branch per change**, `type/short-summary` (for example `feat/issue-search`), from `main`.
+- **Labels come from the branch and the paths.** A pull request gets a `type:` label from its branch prefix and `area:` labels from the paths it changes (`.github/labels.yml` defines them, `.github/labeler.yml` holds the rules). Add `needs: maintainer` by hand when it waits for a decision.
 - **[Conventional Commits](https://www.conventionalcommits.org/):** `type(scope): summary`, lowercase and imperative, for example `fix(store): keep the lock when a write fails`.
 - **Sign off every commit** (`git commit -s`) to certify the [Developer Certificate of Origin](https://developercertificate.org/).
 - **Scope each commit to the change.** Look at the staged paths (`git diff --cached --stat`) before you commit.
