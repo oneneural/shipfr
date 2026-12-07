@@ -556,6 +556,36 @@ describe("release ship (AC-1, AC-2, AC-5)", () => {
 		);
 	});
 
+	it("keys each issue edit from the whole ship key, so two long keys alike at the start never collide", async () => {
+		const { api, content, issue } = shippable();
+		content.issue(ROOT, "ATL-5-five.md", filed(5, "in_progress", R1_UID));
+		const first = `${"k".repeat(95)}-one`;
+		const second = `${"k".repeat(95)}-two`;
+		const one = value(
+			await api.editRelease({
+				scope,
+				ref: "0.12.0",
+				status: "released",
+				leave_out: true,
+				idempotency_key: first,
+			}),
+		);
+		expect(one.ship?.open).toMatchObject([{ id: "ATL-5", result: "changed" }]);
+		// ATL-5 is planned again, for 0.13.0, and left out of that ship under a key that starts the same way.
+		value(await api.editIssue({ scope, ref: "ATL-5", release: "0.13.0" }));
+		const two = value(
+			await api.editRelease({
+				scope,
+				ref: "0.13.0",
+				status: "released",
+				leave_out: true,
+				idempotency_key: second,
+			}),
+		);
+		expect(two.ship?.open).toMatchObject([{ id: "ATL-5", result: "changed", moved_to: null }]);
+		expect(issue("ATL-5-five.md")).toContain("\nrelease_uid: null\n");
+	});
+
 	it("replaces a shipped list or source written by hand, so the file says what this ship froze", async () => {
 		const handWritten = releaseText("release-2", R2_UID, "0.13.0", {
 			source: `{ repository: app, commit: ${HEAD} }`,

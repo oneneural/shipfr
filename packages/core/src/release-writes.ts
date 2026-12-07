@@ -20,6 +20,7 @@ import {
 	type ShipIssueEdit,
 	type WorkflowState,
 } from "@shipfr/contracts";
+import { revisionOf } from "@shipfr/markdown";
 import { slugOf } from "./create-issue.ts";
 import { editIssue, parseExpectedRevision, short } from "./edit-issue.ts";
 import { parseBody, parseDue, text } from "./edit-values.ts";
@@ -358,9 +359,20 @@ async function preflight(
 	});
 }
 
-/** The per-issue key of a ship's open-issue edit: `<key>:<issue UID>`, the ship's key cut so it fits 128. */
+/** The longest ship key kept as written in a per-issue key: with `:` and a 36-character UID it fits 128. */
+const ISSUE_KEY_PREFIX_MAX = 90;
+const encoder = new TextEncoder();
+
+/**
+ * The per-issue key of a ship's open-issue edit: `<key>:<issue UID>`. A ship key too long for that is replaced by
+ * `h-` and the SHA-256 of the whole key, so two keys that share their first characters never share an issue's key.
+ */
 function issueKey(key: string, uid: string): string {
-	return `${key.slice(0, 90)}:${uid}`;
+	const prefix =
+		key.length <= ISSUE_KEY_PREFIX_MAX
+			? key
+			: `h-${revisionOf(encoder.encode(key)).slice("sha256:".length)}`;
+	return `${prefix}:${uid}`;
 }
 
 /** The issue edit a ship makes for one open issue: its release cleared, or set to the target. */
