@@ -1,4 +1,5 @@
 import {
+	type Diagnostic,
 	type DocMount,
 	type DocRenamePlan,
 	MAX_DOCUMENT_BYTES,
@@ -18,16 +19,25 @@ import {
 	revisionOf,
 	type WikiIndex,
 	wikiIndex,
+	wikiNameKey,
 } from "@shipfr/markdown";
 import { folderOf } from "./doc-links.ts";
 import { checkPathForm, isMarkdownName } from "./doc-paths.ts";
-import { collectDocuments, findDocumentOrRecord, refusedDocument, resolveMounts } from "./docs.ts";
+import {
+	collectDocuments,
+	findDocument,
+	findDocumentOrRecord,
+	refusedDocument,
+	resolveMounts,
+} from "./docs.ts";
+import { publish } from "./events.ts";
 import { isDefaultExcluded } from "./exclusions.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { failure, success } from "./outcome.ts";
 import {
 	type Clock,
 	type ContentStore,
+	type EventSink,
 	type FieldEdit,
 	type InterruptedWrite,
 	type KeyedOperation,
@@ -476,11 +486,12 @@ function lineCount(text: string): number {
 	return count;
 }
 
-/** What `carryOut` and `settleRename` need: the files, the journal and the clock. */
+/** What `carryOut` and `settleRename` need: the files, the journal, the clock and where changes are told. */
 export interface RenamePorts {
 	readonly content: ContentStore;
 	readonly runtime: RuntimeStore;
 	readonly clock: Clock;
+	readonly events?: EventSink;
 }
 
 /** What a rename's steps wrote, and what they could not. */
@@ -672,33 +683,135 @@ export interface RenameEntryPlan {
 }
 
 /**
+ * Tells what a rename's steps did (ADR 0027), the same for a rename that ran and one a later write finished
+ * (`settleRename`): publishes `document.changed` for `to` (with `previous_path` when `from` went, so the watcher knows
+ * the removal as ShipFR's own), for each document rewritten, and `issue.edited` for each issue; and returns a
+ * `document.rename_incomplete` warning for each step it skipped.
+ */
+export async function reportRename(
+	ports: RenamePorts,
+	project: ProjectDetail,
+	planned: PlannedRename,
+	done: CarriedOut,
+	to: { readonly revision: string; readonly actor: string | null },
+): Promise<Diagnostic[]> {
+	const { plan, toMount, fromMount } = planned;
+	const where = { uid: project.uid, key: project.key, path: project.path };
+	const by = to.actor === null ? {} : { actor: to.actor };
+	publish(ports.events, {
+		kind: "document.changed",
+		origin: "shipfr",
+		project: where,
+		issue: null,
+		// The old path only when it went: a rename that kept it (a file changed meanwhile) is a new document.
+		document: { path: plan.to, mount: toMount.key, previous_path: done.removed ? plan.from : null },
+		revision: to.revision,
+		fields: null,
+		...by,
+	});
+	for (const document of done.documents) {
+		const mount = planned.referrers.find((file) => file.plan.path === document.path)?.mount;
+		publish(ports.events, {
+			kind: "document.changed",
+			origin: "shipfr",
+			project: where,
+			issue: null,
+			document: { path: document.path, mount: mount?.key ?? fromMount.key, previous_path: null },
+			revision: document.revision,
+			fields: null,
+			...by,
+		});
+	}
+	for (const issue of done.issues) {
+		if (issue.uid === null) continue;
+		publish(ports.events, {
+			kind: "issue.edited",
+			origin: "shipfr",
+			project: where,
+			issue: { uid: issue.uid, id: issue.id, file: issue.name, previous_file: null },
+			revision: issue.revision,
+			fields: issue.edited.filter((key) => key === "documents" || key === "body") as (
+				| "documents"
+				| "body"
+			)[],
+			...by,
+		});
+	}
+	if (done.skipped.length === 0) return [];
+	const shown = await findDocument(ports.content, project, plan.to);
+	const id = shown.kind === "found" ? shown.document.id : null;
+	return done.skipped.map((skip) => ({
+		code: "document.rename_incomplete" as const,
+		severity: "warning" as const,
+		message: incomplete(plan, skip, done.removed, id),
+	}));
+}
+
+/**
+ * What a skipped step of a rename left (ADR 0027), for its `document.rename_incomplete` warning: a referrer whose links
+ * now lead nowhere (or still to `from`, when it was kept), or `from` kept beside `to`, naming what then names both:
+ * a shared file name, or the moved document's record ID `id`.
+ */
+function incomplete(
+	plan: DocRenamePlan,
+	skip: { readonly path: string; readonly why: string },
+	removed: boolean,
+	id: string | null,
+): string {
+	if (skip.path !== plan.from) {
+		return removed
+			? `${skip.path} still links ${plan.from}: ${skip.why}. Those links lead nowhere now; \`shipfr doc links --problems\` lists them.`
+			: `${skip.path} still links ${plan.from}: ${skip.why}. ${plan.from} was kept, so they still lead to it.`;
+	}
+	const name = plan.to.slice(plan.to.lastIndexOf("/") + 1).replace(/\.(md|markdown)$/i, "");
+	const both = [
+		wikiNameKey(plan.from) === wikiNameKey(plan.to)
+			? `a wiki link by its name ([[${name}]])`
+			: null,
+		id === null ? null : `its record ID ${id}`,
+	].filter((part): part is string => part !== null);
+	return `${plan.from} was kept: ${skip.why}. It and ${plan.to} both exist now${
+		both.length === 0 ? "" : `, so ${both.join(" and ")} ${both.length > 1 ? "name" : "names"} both`
+	}: compare them and remove one.`;
+}
+
+/** What settling a rename did: the entry `blocked`, if it is, and the warnings for the write that settled it. */
+export interface RenameSettle {
+	readonly block: { readonly currentRevision: string | null; readonly blockedAt: string } | null;
+	readonly warnings: readonly Diagnostic[];
+}
+
+/**
  * Settles a rename a process left open (ADR 0027), after the steps' own entries are settled. The entry's file is
  * `from` with the revision it had, and its new revision is the one written at `to`:
  * - `to` is not there: the rename never created it, and it wrote nothing else first, so it is over;
  * - `to` has the revision written: the rename is finished from the files as they are now, planned again: each link
- *   still leading to `from` is rewritten, then `from` is removed if it still has its revision;
+ *   still leading to `from` is rewritten, then `from` is removed if it still has its revision. It is told as the
+ *   rename itself would tell it (`reportRename`): its events, and its warnings on the write that settled it. When
+ *   `from` is kept (it changed after the kill, or can't be removed), the entry is also `blocked`, so the next rename
+ *   touching either file says so until someone has looked;
  * - anything else: `to` was changed or made by someone else meanwhile, so ShipFR can't tell what to remove. Nothing is
  *   written and the entry is `blocked`: both files stay, so no link breaks, but a wiki link by a name they share, or
  *   a record ID, names both until one is removed.
- * Returns null when settled, else what the blocked entry records.
  */
 export async function settleRename(
 	ports: RenamePorts,
 	project: ProjectDetail,
 	entry: InterruptedWrite,
-): Promise<{ readonly currentRevision: string | null; readonly blockedAt: string } | null> {
+): Promise<RenameSettle> {
 	const { content, runtime, clock } = ports;
 	const to = (entry.planned as RenameEntryPlan | null)?.to;
-	const end = async (): Promise<null> => {
+	const end = async (warnings: readonly Diagnostic[] = []): Promise<RenameSettle> => {
 		await runtime.endWrite(entry.id, { key: null, receipt: null }, clock.now());
-		return null;
+		return { block: null, warnings };
 	};
 	const block = async (
 		current: string | null,
-	): Promise<{ currentRevision: string | null; blockedAt: string }> => {
+		warnings: readonly Diagnostic[] = [],
+	): Promise<RenameSettle> => {
 		const at = clock.now();
 		await runtime.blockWrite(entry.id, current, at);
-		return { currentRevision: current, blockedAt: at.toISOString() };
+		return { block: { currentRevision: current, blockedAt: at.toISOString() }, warnings };
 	};
 	if (typeof to !== "string") return end();
 	const there = await content.documentRevision(project.path, to);
@@ -715,12 +828,19 @@ export async function settleRename(
 			? planned.value.fromRevision
 			: // `from` changed after the kill: its links are finished, and it stays.
 				"";
+	let done: CarriedOut;
 	try {
-		await carryOut(ports, project, { ...planned.value, fromRevision });
+		done = await carryOut(ports, project, { ...planned.value, fromRevision });
 	} catch (error) {
 		// Anything else the store refuses: blocked, both paths kept, rather than every later write failing.
 		if (!(error instanceof PortFailure)) throw error;
 		return block(left.kind === "read" ? left.revision : null);
 	}
-	return end();
+	const warnings = await reportRename(ports, project, planned.value, done, {
+		revision: there.revision,
+		actor: null,
+	});
+	if (done.removed) return end(warnings);
+	const kept = await content.documentRevision(project.path, entry.file);
+	return block(kept.kind === "read" ? kept.revision : null, warnings);
 }

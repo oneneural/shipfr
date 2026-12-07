@@ -340,7 +340,7 @@ describe("settling when the service starts", () => {
 		f.runtime.calls.length = 0;
 
 		expect(await settleOnStart(f.ports)).toStrictEqual([
-			{ kind: "settled", project: "ATL", uid: ATLAS_UID, settled: 1, blocked: 0 },
+			{ kind: "settled", project: "ATL", uid: ATLAS_UID, settled: 1, blocked: 0, warnings: [] },
 		]);
 		expect(f.text(ONE)).toBe(landed);
 		expect(f.content.settled).toMatchObject([{ file: ONE, direction: "forward" }]);
@@ -492,6 +492,7 @@ describe("settling when the service starts", () => {
 			uid: ATLAS_UID,
 			settled: 1,
 			blocked: 0,
+			warnings: [],
 		});
 	});
 });

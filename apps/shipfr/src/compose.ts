@@ -188,6 +188,9 @@ export function createServing(
 							? `settled ${result.settled} interrupted ${result.settled === 1 ? "write" : "writes"} in ${result.project}${result.blocked > 0 ? ` (${result.blocked} blocked until someone sees the file)` : ""}`
 							: `left interrupted writes in ${result.project} for its next write: ${result.reason}`,
 					);
+					if (result.kind === "settled") {
+						for (const warning of result.warnings) stamp(`${result.project}: ${warning}`);
+					}
 				}
 			},
 			watching: createProjectWatching({

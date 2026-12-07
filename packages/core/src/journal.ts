@@ -1,5 +1,6 @@
 import {
 	COMMENTS_FOLDER,
+	type Diagnostic,
 	EVIDENCE_FOLDER,
 	EXECUTIONS_FOLDER,
 	GIT_LINKS_FOLDER,
@@ -121,7 +122,7 @@ export async function journaledWrite<T>(
 	run: (session: WriteSession) => Promise<Outcome<T>>,
 ): Promise<Outcome<T>> {
 	const { runtime, clock } = ports;
-	const { blocked } = await settleInterrupted(ports, project);
+	const { blocked, warnings } = await settleInterrupted(ports, project);
 	const key = keyed?.key ?? null;
 	if (keyed !== null) {
 		const taken = await takeKey<T>(runtime, clock, keyed);
@@ -131,7 +132,7 @@ export async function journaledWrite<T>(
 				!taken.ok && taken.error.code === "conflict.idempotency_pending"
 					? blocked.find((entry) => entry.key === keyed.key)
 					: undefined;
-			if (block === undefined) return taken;
+			if (block === undefined) return withWarnings(taken, warnings);
 			return interrupted(
 				isDescriptorWrite(block) ? (project.key ?? project.path) : (block.issueId ?? block.file),
 				journaledFile(block),
@@ -203,7 +204,17 @@ export async function journaledWrite<T>(
 		if (receipt !== null) await runtime.completeKey(key, receipt, clock.now());
 		else await runtime.releaseKey(key);
 	}
-	return outcome;
+	// After the receipt: a call run again with its key isn't told again of a rename this one finished.
+	return withWarnings(outcome, warnings);
+}
+
+/**
+ * A write's outcome with the warnings of the interrupted writes settled before it (a rename finished part way, ADR
+ * 0027): the write that settled them is the one to tell. A failure has no warnings to carry.
+ */
+function withWarnings<T>(outcome: Outcome<T>, warnings: readonly Diagnostic[]): Outcome<T> {
+	if (warnings.length === 0 || !outcome.ok) return outcome;
+	return { ...outcome, warnings: [...warnings, ...outcome.warnings] };
 }
 
 /** What settling at the service's start did in one project. */
@@ -217,6 +228,8 @@ export type StartSettle =
 			readonly settled: number;
 			/** Entries of the project now blocked, waiting for someone to see the file. */
 			readonly blocked: number;
+			/** What a settled write left to tell (a rename finished part way, ADR 0027), by message. */
+			readonly warnings: readonly string[];
 	  }
 	| {
 			readonly kind: "skipped";
@@ -266,8 +279,15 @@ export async function settleOnStart(ports: Ports): Promise<readonly StartSettle[
 					// A paused project writes nothing and settles nothing (ADR 0008).
 					const gate = await gateWrite(ports, project);
 					if (!gate.ok) return { ...skipped(gate.error.message), project: shown };
-					const { settled, blocked } = await settleInterrupted(ports, project);
-					return { kind: "settled", project: shown, uid, settled, blocked: blocked.length };
+					const { settled, blocked, warnings } = await settleInterrupted(ports, project);
+					return {
+						kind: "settled",
+						project: shown,
+						uid,
+						settled,
+						blocked: blocked.length,
+						warnings: warnings.map((warning) => warning.message),
+					};
 				}),
 			);
 		} catch (error) {
@@ -283,6 +303,8 @@ interface Settled {
 	readonly settled: number;
 	/** Every blocked entry of the project, new or old. */
 	readonly blocked: readonly InterruptedWrite[];
+	/** What the writes settled now left to tell: a rename finished part way (ADR 0027). */
+	readonly warnings: readonly Diagnostic[];
 }
 
 /**
@@ -295,7 +317,8 @@ interface Settled {
  * - anything else: the file changed meanwhile, so ShipFR can't tell what happened. The file is left as it is, the
  *   temporary files go, the key stays pending, and the entry is `blocked` until someone has seen the file.
  * Nothing is published for the files: a rolled-forward file has the bytes it had, and temporary files are never
- * listed.
+ * listed. A rename's own entry is the exception (`settleRename`): finishing it writes the files it hadn't reached, so
+ * it publishes those changes and returns its warnings, as the rename would have.
  *
  * Finding any entry to settle first moves the project to its next claim epoch (SHIP-40), so every claim from before
  * the crash is over and its holder claims again with the issue as it is now. It goes first, so a process killed while
@@ -453,13 +476,15 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 			});
 		}
 	}
+	const warnings: Diagnostic[] = [];
 	for (const entry of renames) {
 		if (entry.state === "blocked") continue;
 		settled += 1;
-		const block = await settleRename(ports, project, entry);
-		if (block !== null) blocked.push({ ...entry, state: "blocked", ...block });
+		const done = await settleRename(ports, project, entry);
+		warnings.push(...done.warnings);
+		if (done.block !== null) blocked.push({ ...entry, state: "blocked", ...done.block });
 	}
-	return { settled, blocked };
+	return { settled, blocked, warnings };
 }
 
 /**

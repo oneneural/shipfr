@@ -1,7 +1,7 @@
 import type { DocRenameResult, Outcome, ShipfrError } from "@shipfr/contracts";
 import { revisionOf } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
-import { createShipfr, PortFailure } from "../src/index.ts";
+import { createShipfr, PortFailure, settleOnStart } from "../src/index.ts";
 import {
 	ATLAS_UID,
 	descriptorText,
@@ -229,6 +229,32 @@ describe("renameDoc", () => {
 		expect(text("archive/old.md")).toBe(old);
 	});
 
+	it("lists the moved document's links to the project root or above in will_break, and keeps a folder link's slash", async () => {
+		const own = `${SETUP}[repo](../..) [up](../../../x.md) [src](../../src/)\n`;
+		const { api, plan, text } = atlas({ [FROM]: own });
+		const planned = await plan();
+		expect(planned.plan.will_break).toStrictEqual([
+			{
+				path: FROM,
+				line: 4,
+				why: "it leads to the project root, and ShipFR re-bases only links to files and folders under it",
+			},
+			{ path: FROM, line: 4, why: "it climbs above the project root" },
+		]);
+		value(
+			await api.renameDoc({
+				scope,
+				from: FROM,
+				to: TO,
+				plan: planned.plan.digest,
+				allow_broken: true,
+			}),
+		);
+		expect(text(TO)).toBe(
+			`${SETUP.replace("(intro.md)", "(guide/intro.md)").replace("(../spec.md)", "(spec.md)")}[repo](../..) [up](../../../x.md) [src](../src/)\n`,
+		);
+	});
+
 	it("refuses a path a file has, one outside every mount, or the same path", async () => {
 		const { api } = atlas();
 		expect(error(await api.renameDoc({ scope, from: FROM, to: "docs/spec.md" })).code).toBe(
@@ -260,8 +286,8 @@ describe("renameDoc", () => {
 		let writes = 0;
 		content.beforeDocumentWrite = () => {
 			writes += 1;
-			// The second document write is the first referrer: the process dies before it.
-			if (writes === 2) throw new Error("killed");
+			// The first document write after the new file is the first referrer: the process dies before it.
+			if (writes === 1) throw new Error("killed");
 		};
 		const killed = await api.renameDoc({ scope, from: FROM, to: TO, plan: planned.plan.digest });
 		expect(killed.ok).toBe(false);
@@ -336,6 +362,131 @@ describe("renameDoc", () => {
 			reason: "duplicate",
 		});
 		expect(done.ok && done.value.document?.path).toBe(to);
+	});
+
+	it("tells a settle that skips a referrer as the rename would: its warning on the settling write, and its events", async () => {
+		// Referrers are written by path: the issue, then docs/spec.md (where the kill falls), then docs/zz.md.
+		const { api, plan, content, has, text, issue, ports } = atlas({
+			"docs/zz.md": "See [setup](guide/setup.md).\n",
+		});
+		const planned = await plan();
+		let writes = 0;
+		content.beforeDocumentWrite = () => {
+			writes += 1;
+			if (writes === 1) throw new Error("killed");
+		};
+		expect((await api.renameDoc({ scope, from: FROM, to: TO, plan: planned.plan.digest })).ok).toBe(
+			false,
+		);
+		// The referrer the kill stopped at is refused when the next write finishes the rename.
+		content.beforeDocumentWrite = (_root, path) => {
+			if (path === "docs/spec.md") {
+				throw new PortFailure({
+					code: "invalid_input",
+					message: "docs/spec.md is a symbolic link",
+				});
+			}
+		};
+		const seen = ports.events.changes.length;
+		const next = await api.createDoc({ scope, path: "docs/new.md", body: "# New\n" });
+		content.beforeDocumentWrite = undefined;
+		if (!next.ok) throw new Error(JSON.stringify(next.error));
+		expect(next.warnings).toStrictEqual([
+			{
+				code: "document.rename_incomplete",
+				severity: "warning",
+				message:
+					"docs/spec.md still links docs/guide/setup.md: ShipFR can't edit it in place (a link, hard links, read-only, or a frontmatter it can't splice). Those links lead nowhere now; `shipfr doc links --problems` lists them.",
+			},
+		]);
+		expect(ports.runtime.writes.size).toBe(0);
+		expect(has(FROM)).toBe(false);
+		expect(text("docs/spec.md")).toBe(SPEC);
+		expect(issue()).toContain("Follow [setup](docs/install.md) and [[install]].");
+		// The old path's removal is ShipFR's own (`previous_path`), and the referrer it rewrote is told.
+		const told = ports.events.changes.slice(seen);
+		expect(told).toContainEqual(
+			expect.objectContaining({
+				kind: "document.changed",
+				origin: "shipfr",
+				document: { path: TO, mount: "docs", previous_path: FROM },
+			}),
+		);
+		expect(text("docs/zz.md")).toBe("See [setup](install.md).\n");
+		expect(told).toContainEqual(
+			expect.objectContaining({
+				kind: "document.changed",
+				origin: "shipfr",
+				document: { path: "docs/zz.md", mount: "docs", previous_path: null },
+			}),
+		);
+		// Told once: the write after it has nothing to add.
+		const after = await api.createDoc({ scope, path: "docs/after.md", body: "# After\n" });
+		expect(after.ok && after.warnings).toStrictEqual([]);
+	});
+
+	it("blocks a settle that keeps the old path, saying what names both, so the next rename of it looks again", async () => {
+		const from = "docs/old/keep.md";
+		const to = "docs/new/keep.md";
+		const { api, has, content, ports } = atlas({
+			[from]: "---\nid: decision-1\ntitle: Keep\n---\nKeep it.\n",
+		});
+		let writes = 0;
+		content.beforeDocumentWrite = () => {
+			writes += 1;
+			// With no referrer, the first document write after the new file is the old path's removal: the process dies before it.
+			if (writes === 1) throw new Error("killed");
+		};
+		expect((await api.renameDoc({ scope, from, to })).ok).toBe(false);
+		content.beforeDocumentWrite = undefined;
+		// An editor saves the old file before the next write.
+		content.document(ROOT, from, "---\nid: decision-1\ntitle: Keep\n---\nKeep it, edited.\n");
+		const seen = ports.events.changes.length;
+		const next = await api.createDoc({ scope, path: "docs/new.md", body: "# New\n" });
+		if (!next.ok) throw new Error(JSON.stringify(next.error));
+		expect(next.warnings.map((warning) => warning.message)).toStrictEqual([
+			"docs/old/keep.md was kept: it changed while the rename ran. It and docs/new/keep.md both exist now, so a wiki link by its name ([[keep]]) and its record ID decision-1 name both: compare them and remove one.",
+		]);
+		expect(has(from) && has(to)).toBe(true);
+		const [entry] = [...ports.runtime.writes.values()];
+		expect(entry).toMatchObject({ operation: "doc.rename", file: from, state: "blocked" });
+		// Kept, so `to` is a new document: no `previous_path`, and the watcher reports nothing of the old path.
+		expect(ports.events.changes.slice(seen)).toContainEqual(
+			expect.objectContaining({
+				kind: "document.changed",
+				document: { path: to, mount: "docs", previous_path: null },
+			}),
+		);
+		// The blocked entry stays for someone to look; a rename of the old path again goes on from the files as they are.
+		expect(ports.runtime.writes.size).toBe(1);
+		const again = await api.renameDoc({ scope, from, to: "docs/new/keep-old.md" });
+		if (!again.ok) throw new Error(JSON.stringify(again.error));
+		expect(ports.runtime.writes.size).toBe(0);
+		expect(has(from)).toBe(false);
+	});
+
+	it("gives the service's start the warnings of a rename it finishes, for its log", async () => {
+		const from = "docs/old/keep.md";
+		const to = "docs/new/keep.md";
+		const { api, content, ports } = atlas({ [from]: "# Keep\n" });
+		content.beforeDocumentWrite = () => {
+			throw new Error("killed");
+		};
+		expect((await api.renameDoc({ scope, from, to })).ok).toBe(false);
+		content.beforeDocumentWrite = undefined;
+		content.document(ROOT, from, "# Keep, edited\n");
+		expect(await settleOnStart(ports)).toStrictEqual([
+			{
+				kind: "settled",
+				project: "ATL",
+				uid: ATLAS_UID,
+				settled: 1,
+				blocked: 1,
+				warnings: [
+					"docs/old/keep.md was kept: it changed while the rename ran. It and docs/new/keep.md both exist now, so a wiki link by its name ([[keep]]) names both: compare them and remove one.",
+				],
+			},
+		]);
 	});
 
 	it("settles back a rename killed before the new file was made, and blocks one whose new file someone else made", async () => {
