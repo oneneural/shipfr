@@ -296,7 +296,7 @@ describe("MCP server_info", () => {
 			},
 			project_problem: null,
 			service: { version: VERSION, current: true },
-			tools: { count: 57 },
+			tools: { count: 61 },
 		});
 		expect(envelope.data.protocol_versions).toContain(envelope.data.protocol_version);
 		expect(envelope.data.session.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-/);
