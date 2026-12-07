@@ -538,22 +538,28 @@ function unrelateChoices(issue: IssueInFocus): ChoiceList {
 	};
 }
 
-function duplicateChoices(issue: IssueInFocus): ChoiceList {
+/** Marking a duplicate moves an open issue to Canceled, unless `keepStatus` keeps it, as the issue page's box does. */
+function duplicateChoices(issue: IssueInFocus, keepStatus: boolean): ChoiceList {
 	const now = issue.links?.duplicateOf?.id ?? null;
+	const keep = keepStatus ? { keepStatus: true } : {};
 	const mark = (ref: string, title: string, status: IssueStatus | null): Choice => ({
-		id: `duplicate:${ref}`,
+		id: `${keepStatus ? "duplicate-keep" : "duplicate"}:${ref}`,
 		title,
 		phrase: `Mark as a duplicate of ${ref}`,
 		keywords: [ref, "duplicate"],
 		icon: { kind: "status", status },
 		current: ref === now,
 		run: (actions) => {
-			if (ref !== now) actions.link(issue, { kind: "duplicate", ref });
+			if (ref !== now) actions.link(issue, { kind: "duplicate", ref, ...keep });
 		},
 	});
 	return {
-		title: `Mark ${issueName(issue)} as a duplicate of…`,
-		placeholder: "Duplicate of an issue ID… (moves it to Canceled)",
+		title: keepStatus
+			? `Mark ${issueName(issue)} as a duplicate of…, keeping its status`
+			: `Mark ${issueName(issue)} as a duplicate of…`,
+		placeholder: keepStatus
+			? "Duplicate of an issue ID… (keeps its status)"
+			: "Duplicate of an issue ID… (moves it to Canceled)",
 		choices: otherChoices(issue, [], (other) =>
 			mark(other.id, `${other.id}  ${other.title ?? ""}`.trim(), other.status),
 		),
@@ -683,7 +689,17 @@ export const COMMANDS: readonly Command[] = [
 		icon: symbol("duplicate"),
 		shortcut: null,
 		when: (context) => editable(context) !== null,
-		choose: (context) => duplicateChoices(editable(context) as IssueInFocus),
+		choose: (context) => duplicateChoices(editable(context) as IssueInFocus, false),
+	},
+	{
+		id: "issue.duplicate.keep",
+		title: "Mark as duplicate of…, keep status",
+		group: "issue",
+		keywords: ["duplicate", "dupe", "same", "keep status"],
+		icon: symbol("duplicate"),
+		shortcut: null,
+		when: (context) => editable(context) !== null,
+		choose: (context) => duplicateChoices(editable(context) as IssueInFocus, true),
 	},
 	{
 		id: "issue.duplicate.clear",

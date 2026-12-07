@@ -108,7 +108,7 @@ describe.skipIf(browser === null)("related issues and duplicates on the issue pa
 		},
 	);
 
-	it("relates and unrelates from the command palette", async () => {
+	it("relates, unrelates, marks and clears a duplicate from the command palette", async () => {
 		const { page, origin, atlas } = await open("light");
 		await page.goto(`${origin}/projects/ATL/issues/ATL-42`);
 		await shows(page, `document.querySelector('[data-issue-page] [data-link-add]') !== null`);
@@ -141,5 +141,45 @@ describe.skipIf(browser === null)("related issues and duplicates on the issue pa
 		await page.keyboard.press("Enter");
 		await shows(page, `${list("related")} === null`);
 		expect(readFileSync(file, "utf8")).not.toContain(WEB_7);
+
+		// Mark as duplicate, keeping its status: To Do stays.
+		const mapping = `duplicate_of: { project_uid: ${WEB_UID}, issue_uid: ${WEB_7} }\n`;
+		await command("duplicate keep status", "issue.duplicate.keep");
+		await shows(
+			page,
+			`document.querySelector('[data-palette-item^="choice:duplicate-keep:"]') !== null`,
+		);
+		await page.type(INPUT, "WEB-7");
+		await shows(
+			page,
+			`document.querySelector('[data-palette-item="choice:duplicate-keep:WEB-7"]') !== null`,
+		);
+		await page.keyboard.press("Enter");
+		await shows(page, `${list("duplicate-of")}?.querySelectorAll("li").length === 1`);
+		expect(await rows(page, "duplicate-of")).toStrictEqual(["WEB WEB-7 In Progress"]);
+		expect(readFileSync(file, "utf8")).toContain(mapping);
+		expect(readFileSync(file, "utf8")).toContain("status: todo\n");
+
+		// Not a duplicate clears it, and the status stays.
+		await command("not a duplicate", "issue.duplicate.clear");
+		await shows(page, `${list("duplicate-of")} === null`);
+		expect(readFileSync(file, "utf8")).toContain("duplicate_of: null\n");
+		expect(readFileSync(file, "utf8")).toContain("status: todo\n");
+
+		// Mark as duplicate of moves it to Canceled in the same write.
+		await command("mark as duplicate of", "issue.duplicate");
+		await shows(
+			page,
+			`document.querySelector('[data-palette-item^="choice:duplicate:"]') !== null`,
+		);
+		await page.type(INPUT, "WEB-7");
+		await shows(
+			page,
+			`document.querySelector('[data-palette-item="choice:duplicate:WEB-7"]') !== null`,
+		);
+		await page.keyboard.press("Enter");
+		await shows(page, `${list("duplicate-of")}?.querySelectorAll("li").length === 1`);
+		expect(readFileSync(file, "utf8")).toContain(mapping);
+		expect(readFileSync(file, "utf8")).toContain("status: canceled\n");
 	});
 });

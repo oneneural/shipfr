@@ -337,7 +337,7 @@ describe("the command registry (SHIP-299.1)", () => {
 		];
 		const bare = focus({ others });
 		expect(ids(context({ issue: bare }))).toEqual(
-			expect.arrayContaining(["issue.relate", "issue.duplicate"]),
+			expect.arrayContaining(["issue.relate", "issue.duplicate", "issue.duplicate.keep"]),
 		);
 		// Remove related and Not a duplicate need its links, and one of them there.
 		expect(ids(context({ issue: bare }))).not.toContain("issue.unrelate");
@@ -364,6 +364,23 @@ describe("the command registry (SHIP-299.1)", () => {
 		);
 		duplicate?.choices.find((c) => c.id === "duplicate:ATL-7")?.run(act);
 		expect(act.link).toHaveBeenLastCalledWith(issue, { kind: "duplicate", ref: "ATL-7" });
+		// The same, keeping its status, as the issue page's Keep status box does.
+		const keep = COMMANDS.find((c) => c.id === "issue.duplicate.keep")?.choose?.(
+			context({ issue }),
+		);
+		expect(keep?.placeholder).toContain("keeps its status");
+		keep?.choices.find((c) => c.id === "duplicate-keep:ATL-7")?.run(act);
+		expect(act.link).toHaveBeenLastCalledWith(issue, {
+			kind: "duplicate",
+			ref: "ATL-7",
+			keepStatus: true,
+		});
+		keep?.typed?.("WEB-8")?.run(act);
+		expect(act.link).toHaveBeenLastCalledWith(issue, {
+			kind: "duplicate",
+			ref: "WEB-8",
+			keepStatus: true,
+		});
 
 		const marked = focus({ others, links: { related: [], duplicateOf: { ...web7 } } });
 		COMMANDS.find((c) => c.id === "issue.duplicate.clear")?.run?.(context({ issue: marked }), act);
