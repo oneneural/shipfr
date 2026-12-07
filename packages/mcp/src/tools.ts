@@ -2,6 +2,7 @@ import {
 	type ClaimHolder,
 	type CommandName,
 	type CommentPage,
+	type CyclePage,
 	type EpicPage,
 	EXECUTION_RUNNER_NAME_MAX,
 	type ExecutionRunnerInput,
@@ -27,8 +28,16 @@ import {
 	activityListSchema,
 	type ControlAckArgs,
 	type ControlListArgs,
+	type CycleCreateArgs,
+	type CycleEditArgs,
+	type CycleListArgs,
+	type CycleShowArgs,
 	controlAckSchema,
 	controlListSchema,
+	cycleCreateSchema,
+	cycleEditSchema,
+	cycleListSchema,
+	cycleShowSchema,
 	type DocAppendArgs,
 	type DocCreateArgs,
 	type DocLinksArgs,
@@ -1366,6 +1375,67 @@ export const TOOLS: readonly Tool[] = [
 		readOnly: false,
 		call: (api, args, cwd, session) =>
 			api.editEpic({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				actor: session.holder().actor,
+			}),
+	}),
+	tool<CycleListArgs>({
+		name: "cycle_list",
+		title: "List cycles",
+		description:
+			"The project's cycles by start date (cycle-1, cycle-2), each with its dates (inclusive), phase (upcoming, current or past by today's local date), days, days_left (current only), starts_in (upcoming only), revision and progress derived from its issues (as `shipfr cycle list --json`); data.today is the date used. Cycles are optional: a project without any lists none. Paged: pass next_cursor back as cursor; total counts every cycle file.",
+		schema: cycleListSchema,
+		command: "cycle.list",
+		readOnly: true,
+		async call(api, args, cwd) {
+			const listed = await api.listCycles({ scope: scopeOf(cwd, args.project) });
+			if (!listed.ok) return listed;
+			const page = pageOf(listed.value.cycles, "cycle_list", args.limit, args.cursor);
+			if (!page.ok) return page;
+			const value: CyclePage = {
+				...listed.value,
+				cycles: page.value.rows,
+				next_cursor: page.value.next_cursor,
+			};
+			return { ...listed, value };
+		},
+	}),
+	tool<CycleShowArgs>({
+		name: "cycle_show",
+		title: "Show a cycle",
+		description:
+			"One cycle by ID (cycle-1), UID, current or next (as `shipfr cycle show --json`): its dates, phase, days left, body, revision and progress, and its issues by state in workflow order. None is not_found.cycle; two cycles holding today (an overlap made by hand) is cycle.overlap.",
+		schema: cycleShowSchema,
+		command: "cycle.show",
+		readOnly: true,
+		call: (api, args, cwd) => api.showCycle({ scope: scopeOf(cwd, args.project), ref: args.ref }),
+	}),
+	tool<CycleCreateArgs>({
+		name: "cycle_create",
+		title: "Create a cycle",
+		description:
+			"Creates a cycle file in .shipfr/cycles/ with the next ID (as `shipfr cycle create --json`). Dates left out follow the latest cycle: starting the day after it ends, as long as it; the first cycle needs both. Dates that overlap another cycle's are cycle.overlap with details.cycle, and nothing is written. Put issues in it with issue_edit's or issue_create's cycle. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+		schema: cycleCreateSchema,
+		command: "cycle.create",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.createCycle({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				actor: session.holder().actor,
+			}),
+	}),
+	tool<CycleEditArgs>({
+		name: "cycle_edit",
+		title: "Edit a cycle",
+		description:
+			"Changes a cycle's title (null removes it), dates or body in one write, rewriting only those values (as `shipfr cycle edit --json`). expected_revision is required: the revision from cycle_show or cycle_list; a stale one is conflict.stale_revision. New dates that overlap another cycle's are cycle.overlap. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+		schema: cycleEditSchema,
+		command: "cycle.edit",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.editCycle({
 				scope: scopeOf(cwd, args.project),
 				...rest(args),
 				actor: session.holder().actor,

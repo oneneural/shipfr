@@ -279,7 +279,7 @@ describe("filterIssues", () => {
 				}),
 			];
 			const by = (releases: (string | null)[]) =>
-				ids(filterIssues(planned, { ...NO_FILTER, releases }, [], Date.now(), [], [r4]));
+				ids(filterIssues(planned, { ...NO_FILTER, releases }, [], Date.now(), [], [], [r4]));
 			expect(by(["RELEASE-4"])).toStrictEqual(["ATL-1"]);
 			expect(by([null])).toStrictEqual(["ATL-2"]);
 			expect(by(["release-7"])).toStrictEqual([]);

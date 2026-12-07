@@ -648,6 +648,17 @@ export function createFileContentStore({
 			return readRegular(join(epicsPath(root), name));
 		},
 
+		listCycleFiles(root): Promise<IssueFolderRead> {
+			return listMarkdown(cyclesPath(root));
+		},
+
+		readCycleFile(root, name): Promise<SourceRead> {
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
+				return Promise.resolve({ kind: "unreadable", message: "it is not a cycle file name" });
+			}
+			return readRegular(join(cyclesPath(root), name));
+		},
+
 		listReleaseFiles(root): Promise<IssueFolderRead> {
 			return listMarkdown(releasesPath(root));
 		},
@@ -813,6 +824,23 @@ export function createFileContentStore({
 
 		settleEpicWrite(root, write, direction): Promise<void> {
 			return settleIn(epicsPath(root), write, direction);
+		},
+
+		createCycleFile(
+			root,
+			name,
+			file: NewIssueFile | PreparedFile,
+			journal?: WriteJournal,
+		): Promise<IssueCreateWrite> {
+			return createIn(cyclesPath(root), name, "a cycle", file, journal);
+		},
+
+		editCycleFields(root, name, edit: FieldsEdit, journal?: WriteJournal): Promise<IssueWrite> {
+			return editFieldsIn(cyclesPath(root), name, "a cycle", edit, journal);
+		},
+
+		settleCycleWrite(root, write, direction): Promise<void> {
+			return settleIn(cyclesPath(root), write, direction);
 		},
 
 		createReleaseFile(
@@ -1607,6 +1635,10 @@ function milestonesPath(root: string): string {
 
 function epicsPath(root: string): string {
 	return join(root, ".shipfr", "epics");
+}
+
+function cyclesPath(root: string): string {
+	return join(root, ".shipfr", "cycles");
 }
 
 function releasesPath(root: string): string {

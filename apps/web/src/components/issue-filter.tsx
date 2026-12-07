@@ -95,10 +95,11 @@ const FIELD: Readonly<Record<ValueField, { label: string; none: string }>> = {
 	assignees: { label: "Assignee", none: "Unassigned" },
 	milestones: { label: "Milestone", none: "No milestone" },
 	epics: { label: "Epic", none: "No epic" },
+	cycles: { label: "Cycle", none: "No cycle" },
 	releases: { label: "Release", none: "No release" },
 };
 
-/** A milestone, an epic or a release the filter can offer: its ID, UID and title (a release's version). */
+/** A milestone, an epic, a cycle or a release the filter can offer: its ID, UID and title (a release's version). */
 export interface MilestoneChoice extends MilestoneName {
 	readonly title: string | null;
 }
@@ -108,7 +109,7 @@ export const FILTER_TRIGGER =
 
 /**
  * The filter (F, SHIP-289.5): a menu of fields (State, Blocked, Claimed, Label, Priority, Type, Assignee, Milestone, and
- * Epic and Release once the project has one, ADR 0031), each
+ * Epic, Cycle and Release once the project has one, ADR 0031), each
  * opening its values with their counts (→ or Enter, or hover; type a letter to jump). Values of one field add up;
  * fields narrow each other. What is on shows beside it as chips that each take one field away, and Clear takes all.
  */
@@ -117,6 +118,7 @@ export function IssueFilterMenu({
 	issues,
 	milestones,
 	epics = [],
+	cycles = [],
 	releases = [],
 	filter,
 	onChange,
@@ -131,6 +133,8 @@ export function IssueFilterMenu({
 	milestones: readonly MilestoneChoice[];
 	/** The project's epics; with none, the menu has no Epic field. */
 	epics?: readonly MilestoneChoice[];
+	/** The project's cycles, current first; with none, the menu has no Cycle field (they are optional). */
+	cycles?: readonly MilestoneChoice[];
 	/** The project's releases; with none, the menu has no Release field (they are optional). */
 	releases?: readonly MilestoneChoice[];
 	filter: IssueFilter;
@@ -172,6 +176,14 @@ export function IssueFilterMenu({
 			...epics.map((each) => ({ value: each.id, count: count(each.uid), title: each.title })),
 		];
 	}, [issues, epics]);
+	const cycleCounts = useMemo(() => {
+		const count = (uid: string | null): number =>
+			issues.filter((issue) => (issue.cycle_uid ?? null) === uid).length;
+		return [
+			{ value: null, count: count(null), title: null },
+			...cycles.map((each) => ({ value: each.id, count: count(each.uid), title: each.title })),
+		];
+	}, [issues, cycles]);
 	const releaseCounts = useMemo(() => {
 		const count = (uid: string | null): number =>
 			issues.filter((issue) => (issue.release_uid ?? null) === uid).length;
@@ -193,9 +205,11 @@ export function IssueFilterMenu({
 					? titleIn(milestones, value)
 					: field === "epics"
 						? titleIn(epics, value)
-						: field === "releases"
-							? titleIn(releases, value)
-							: value;
+						: field === "cycles"
+							? titleIn(cycles, value)
+							: field === "releases"
+								? titleIn(releases, value)
+								: value;
 
 	/** One chip per field that is on, in the menu's order, each with what removing it clears. */
 	const chips: readonly { key: string; label: string; cleared: Partial<IssueFilter> }[] = [
@@ -221,7 +235,16 @@ export function IssueFilterMenu({
 					];
 		}),
 		...(
-			["labels", "priorities", "types", "assignees", "milestones", "epics", "releases"] as const
+			[
+				"labels",
+				"priorities",
+				"types",
+				"assignees",
+				"milestones",
+				"epics",
+				"cycles",
+				"releases",
+			] as const
 		).flatMap((field) =>
 			filter[field].length === 0
 				? []
@@ -363,6 +386,17 @@ export function IssueFilterMenu({
 								chosen={filter.epics}
 								text={(value) => valueText("epics", value)}
 								onToggle={(value) => onChange(toggleValue(filter, "epics", value))}
+							/>
+						</FieldMenu>
+					)}
+					{cycles.length === 0 && filter.cycles.length === 0 ? null : (
+						<FieldMenu field="cycles" label="Cycle">
+							<Values
+								field="cycles"
+								values={cycleCounts}
+								chosen={filter.cycles}
+								text={(value) => valueText("cycles", value)}
+								onToggle={(value) => onChange(toggleValue(filter, "cycles", value))}
 							/>
 						</FieldMenu>
 					)}

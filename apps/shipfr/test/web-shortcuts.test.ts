@@ -27,6 +27,7 @@ const MAP: Readonly<Record<string, readonly string[]>> = {
 		"go.blocked",
 		"go.milestones",
 		"go.epics",
+		"go.cycles",
 		"go.releases",
 		"go.docs",
 		"go.agents",

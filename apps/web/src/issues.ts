@@ -44,9 +44,9 @@ export function groupIssues<T extends Pick<IssueSummary, "status"> = IssueListIt
  * What the list and the board keep (SHIP-289.5): issues in any of `states` (all when empty), blocked ones, others, or
  * both (null), those with a live claim, without one, or both (null, SHIP-299.5), and for each other field any of its
  * values (all when empty). `null` in a field's values is "none": no
- * label, no priority, no type, unassigned, no milestone, no epic, no release. The fields combine: an issue is kept when
- * every one keeps it. Labels, types and assignees compare ignoring case, as `issue list` does; milestones, epics and
- * releases are named by ID (`m-2`, `epic-1`, `release-4`).
+ * label, no priority, no type, unassigned, no milestone, no epic, no cycle, no release. The fields combine: an issue is
+ * kept when every one keeps it. Labels, types and assignees compare ignoring case, as `issue list` does; milestones,
+ * epics, cycles and releases are named by ID (`m-2`, `epic-1`, `cycle-3`, `release-4`).
  */
 export interface IssueFilter {
 	readonly states: readonly IssueStatus[];
@@ -58,6 +58,7 @@ export interface IssueFilter {
 	readonly assignees: readonly (string | null)[];
 	readonly milestones: readonly (string | null)[];
 	readonly epics: readonly (string | null)[];
+	readonly cycles: readonly (string | null)[];
 	readonly releases: readonly (string | null)[];
 }
 
@@ -71,6 +72,7 @@ export const NO_FILTER: IssueFilter = {
 	assignees: [],
 	milestones: [],
 	epics: [],
+	cycles: [],
 	releases: [],
 };
 
@@ -82,6 +84,7 @@ export type ValueField =
 	| "assignees"
 	| "milestones"
 	| "epics"
+	| "cycles"
 	| "releases";
 
 const VALUE_FIELDS: readonly ValueField[] = [
@@ -91,6 +94,7 @@ const VALUE_FIELDS: readonly ValueField[] = [
 	"assignees",
 	"milestones",
 	"epics",
+	"cycles",
 	"releases",
 ];
 
@@ -108,7 +112,7 @@ export type FilteredIssue = Pick<
 	IssueListItem,
 	"status" | "blocked" | "labels" | "priority" | "assignee" | "diagnostics" | "revision" | "claim"
 > &
-	Pick<IssueListItem, "type" | "milestone_uid" | "epic_uid" | "release_uid">;
+	Pick<IssueListItem, "type" | "milestone_uid" | "epic_uid" | "cycle_uid" | "release_uid">;
 
 /** A milestone as the filter names it (its ID) and as an issue stores it (its UID). */
 export interface MilestoneName {
@@ -129,6 +133,7 @@ export function filterIssues<T extends FilteredIssue>(
 	milestones: readonly MilestoneName[] = [],
 	now: number = Date.now(),
 	epics: readonly MilestoneName[] = [],
+	cycles: readonly MilestoneName[] = [],
 	releases: readonly MilestoneName[] = [],
 ): readonly T[] {
 	if (!isFiltered(filter)) return issues;
@@ -142,6 +147,7 @@ export function filterIssues<T extends FilteredIssue>(
 		);
 	const wantedMilestones = uidsOf(filter.milestones, milestones);
 	const wantedEpics = uidsOf(filter.epics, epics);
+	const wantedCycles = uidsOf(filter.cycles, cycles);
 	const wantedReleases = uidsOf(filter.releases, releases);
 	return issues.filter(
 		(issue) =>
@@ -160,6 +166,9 @@ export function filterIssues<T extends FilteredIssue>(
 			(filter.epics.length === 0 ||
 				unreadable(issue, "epic_uid", "link.epic_unresolved") ||
 				wantedEpics.has(issue.epic_uid ?? null)) &&
+			(filter.cycles.length === 0 ||
+				unreadable(issue, "cycle_uid", "link.cycle_unresolved") ||
+				wantedCycles.has(issue.cycle_uid ?? null)) &&
 			(filter.releases.length === 0 ||
 				unreadable(issue, "release_uid", "link.release_unresolved") ||
 				wantedReleases.has(issue.release_uid ?? null)),

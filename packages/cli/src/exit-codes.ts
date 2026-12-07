@@ -18,4 +18,9 @@ export const EXIT_CODE: Readonly<Record<ErrorCategory, number>> = {
 export const EXIT_OK = 0;
 /** `--wait` ran out with the request still pending (ADR 0029): the answer is `ok`, but there is no answer yet. */
 export const EXIT_WAIT_TIMEOUT = 7;
+/**
+ * A bulk operation (ADR 0031) failed for some of its items: the answer is `ok` with every item's result, but not all
+ * of them were done.
+ */
+export const EXIT_SOME_FAILED = 1;
 export const EXIT_USAGE = EXIT_CODE.invalid_argument;

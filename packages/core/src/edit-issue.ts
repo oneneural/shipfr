@@ -26,7 +26,7 @@ import {
 	type SkippedReason,
 	type TextField,
 } from "@shipfr/contracts";
-import { applyBodyLines, type BodyLineEdit, readPlan } from "@shipfr/markdown";
+import { applyBodyLines, type BodyLineEdit, readPlan, revisionOf } from "@shipfr/markdown";
 import {
 	attributionOf,
 	fenceCheck,
@@ -44,6 +44,7 @@ import {
 	loadNamed,
 	resolveCrossPrerequisite,
 } from "./cross-projects.ts";
+import { loadCycles, localToday, resolveCycleAsk } from "./cycles.ts";
 import { blockerOf, nextBlockedBy, splitLinks, unreadWarning } from "./dependencies.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
 import {
@@ -64,6 +65,7 @@ import { findIssue, type IssueRef, loadProjectIssues, parseIssueRef, refOf } fro
 import {
 	dryRunWrite,
 	interrupted,
+	isCycleWrite,
 	isDescriptorWrite,
 	isEpicWrite,
 	isExecutionWrite,
@@ -151,6 +153,22 @@ interface EditPorts {
 /** How often an override's review name that appeared after the scan is numbered again before giving up. */
 const REVIEW_ATTEMPTS = 3;
 
+/** The longest key an other side's key keeps as it is: with `:side-<n>`, it stays within a key's 128 characters. */
+const SIDE_KEY_PREFIX_MAX = 118;
+const encoder = new TextEncoder();
+
+/**
+ * The idempotency key of a related removal's n-th other side: `<key>:side-<n>`. A key too long for that is replaced by
+ * `h-` and the SHA-256 of the whole key, so two keys that share their first characters never share a side's key.
+ */
+export function sideKey(key: string, n: number): string {
+	const prefix =
+		key.length <= SIDE_KEY_PREFIX_MAX
+			? key
+			: `h-${revisionOf(encoder.encode(key)).slice("sha256:".length)}`;
+	return `${prefix}:side-${n}`;
+}
+
 /**
  * Changes an issue's title, status, blocked keys, priority, assignee, labels, estimate, due date, dependencies,
  * linked documents, body and acceptance criteria or Definition of Done items in one write (SHIP-25, SHIP-35, SHIP-64,
@@ -185,7 +203,7 @@ export async function editIssue(
 		const key =
 			input.idempotency_key === undefined
 				? {}
-				: { idempotency_key: `${input.idempotency_key.slice(0, 118)}:side-${i + 1}` };
+				: { idempotency_key: sideKey(input.idempotency_key, i + 1) };
 		const other = await editOne(
 			ports,
 			side.project,
@@ -439,6 +457,7 @@ async function editOne(
 						!isExecutionWrite(entry) &&
 						!isMilestoneWrite(entry) &&
 						!isEpicWrite(entry) &&
+						!isCycleWrite(entry) &&
 						!isReleaseWrite(entry) &&
 						(entry.file === name || (entry.issueUid !== null && entry.issueUid === detail.uid)),
 				);
@@ -520,6 +539,24 @@ async function editOne(
 						uid = epic.value.uid;
 					}
 					values = { ...values, text: new Map(values.text).set("epic_uid", uid) };
+				}
+				// A cycle (ADR 0031): one of this project's whose file is valid, or the current or next one by today's
+				// local date; the file gets its UID.
+				if (values.cycle !== undefined) {
+					let uid: string | null = null;
+					if (values.cycle !== null) {
+						const cycles = await loadCycles(ports.content, current);
+						if (!cycles.ok) return cycles;
+						const cycle = resolveCycleAsk(
+							cycles.value,
+							values.cycle,
+							localToday(ports.clock),
+							current,
+						);
+						if (!cycle.ok) return cycle;
+						uid = cycle.value.uid;
+					}
+					values = { ...values, text: new Map(values.text).set("cycle_uid", uid) };
 				}
 				// A release (ADR 0031): a planned one of this project's whose file is valid; the file gets its UID. Filing
 				// a shipped issue into a later release moves only this key: the earlier release's file is never written.
@@ -1126,6 +1163,7 @@ function changesOf(
 	text("parent_uid");
 	text("milestone_uid");
 	text("epic_uid");
+	text("cycle_uid");
 	text("release_uid");
 	text("status");
 	if (asked.blocked !== undefined && asked.blocked !== detail.blocked) {
@@ -1187,6 +1225,8 @@ function textValue(detail: IssueDetail, field: TextField): string | null {
 			return detail.milestone_uid ?? null;
 		case "epic_uid":
 			return detail.epic_uid ?? null;
+		case "cycle_uid":
+			return detail.cycle_uid ?? null;
 		case "release_uid":
 			return detail.release_uid ?? null;
 		case "status":
@@ -1277,6 +1317,7 @@ function fieldEdit(change: FieldChange): FieldEdit[] {
 		case "parent_uid":
 		case "milestone_uid":
 		case "epic_uid":
+		case "cycle_uid":
 		case "release_uid":
 		// Free text is double-quoted where it is written new, as ADR 0012's example has it.
 		case "blocked_reason":

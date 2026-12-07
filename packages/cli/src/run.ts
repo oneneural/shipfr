@@ -5,6 +5,7 @@ import { registerAgent } from "./commands/agent.ts";
 import { registerClaimList, registerClaims, registerNext } from "./commands/claim.ts";
 import { registerContext } from "./commands/context.ts";
 import { registerControl } from "./commands/control.ts";
+import { registerCycle } from "./commands/cycle.ts";
 import { registerDoc } from "./commands/doc.ts";
 import { registerEpic } from "./commands/epic.ts";
 import { registerExecution, registerSubmit } from "./commands/execution.ts";
@@ -74,6 +75,7 @@ export async function runCli(io: CliIo): Promise<number> {
 	registerWorkflow(cli, program);
 	registerMilestone(cli, program);
 	registerEpic(cli, program);
+	registerCycle(cli, program);
 	registerRelease(cli, program);
 	registerClaims(cli, issue);
 	registerClaimList(cli, program);

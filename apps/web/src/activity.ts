@@ -201,6 +201,7 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
 	parent_uid: "parent",
 	milestone_uid: "milestone",
 	epic_uid: "epic",
+	cycle_uid: "cycle",
 	release_uid: "release",
 	blocked_by: "dependencies",
 	blocked: "blocked",

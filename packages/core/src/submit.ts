@@ -21,6 +21,7 @@ import { fileNameId } from "./issue-ids.ts";
 import { findIssue, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts";
 import {
 	interrupted,
+	isCycleWrite,
 	isDescriptorWrite,
 	isEpicWrite,
 	isExecutionWrite,
@@ -133,6 +134,7 @@ export async function submitIssue(
 				!isExecutionWrite(entry) &&
 				!isMilestoneWrite(entry) &&
 				!isEpicWrite(entry) &&
+				!isCycleWrite(entry) &&
 				!isReleaseWrite(entry) &&
 				(entry.file === name || (entry.issueUid !== null && entry.issueUid === detail.uid)),
 		);

@@ -15,7 +15,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { epicsQuery, issuesQuery, milestonesQuery, releasesQuery } from "../api.ts";
+import { cyclesQuery, epicsQuery, issuesQuery, milestonesQuery, releasesQuery } from "../api.ts";
 import {
 	boardColumns,
 	boardStep,
@@ -40,6 +40,7 @@ import { QuickCreate } from "../components/quick-create.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
+import { cycleChoices } from "../cycles.ts";
 import {
 	clearFocusedIssue,
 	setFocusedIssue,
@@ -181,6 +182,16 @@ export function ProjectIssues({
 			),
 		[epicList.data],
 	);
+	const cycleList = useQuery(cyclesQuery(project.uid));
+	const cycles = useMemo<MilestoneChoice[]>(
+		() =>
+			cycleChoices(cycleList.data?.cycles ?? []).map((each) => ({
+				id: each.id,
+				uid: each.uid,
+				title: each.title,
+			})),
+		[cycleList.data],
+	);
 	const releaseList = useQuery(releasesQuery(project.uid));
 	const releases = useMemo<MilestoneChoice[]>(
 		() =>
@@ -208,8 +219,8 @@ export function ProjectIssues({
 	const now = useNow(30_000);
 	/** The issues the filter keeps, in the sort's order: what the list groups and the board puts in columns. */
 	const shown = useMemo(
-		() => sortIssues(filterIssues(scoped, filter, milestones, now, epics, releases), sort),
-		[scoped, filter, milestones, now, epics, releases, sort],
+		() => sortIssues(filterIssues(scoped, filter, milestones, now, epics, cycles, releases), sort),
+		[scoped, filter, milestones, now, epics, cycles, releases, sort],
 	);
 	const groups = useMemo(() => groupIssues(shown, states), [shown, states]);
 	const flat = useMemo(() => groups.flatMap((group) => group.issues.map(issueRef)), [groups]);
@@ -705,6 +716,7 @@ export function ProjectIssues({
 								issues={scoped}
 								milestones={milestones}
 								epics={epics}
+								cycles={cycles}
 								releases={releases}
 								filter={filter}
 								onChange={setFilter}

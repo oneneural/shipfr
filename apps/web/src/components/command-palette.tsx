@@ -5,6 +5,7 @@ import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import {
 	ArrowLeftRight,
 	Bot,
+	CalendarRange,
 	Check,
 	CircleDashed,
 	CircleDot,
@@ -48,6 +49,7 @@ import {
 } from "react";
 import {
 	agentsQuery,
+	cyclesQuery,
 	epicsQuery,
 	issueExecutionQuery,
 	issueQuery,
@@ -77,8 +79,16 @@ import {
 	viewHref,
 } from "../commands.ts";
 import { attemptControls, controlsWritable } from "../controls.ts";
+import { cycleChoices } from "../cycles.ts";
 import { useIssueEdits } from "../editing.ts";
-import { type EditField, epicUidOf, type FieldValue, releaseUidOf, suggestions } from "../edits.ts";
+import {
+	cycleUidOf,
+	type EditField,
+	epicUidOf,
+	type FieldValue,
+	releaseUidOf,
+	suggestions,
+} from "../edits.ts";
 import { epicChoices } from "../epics.ts";
 import { type FocusedIssue, requestCreate, useFocusedIssue } from "../issue-focus.ts";
 import { chooseIssueView, opensAnIssue, useIssueView } from "../issue-view.ts";
@@ -96,6 +106,7 @@ import { beginProjectSave } from "../saves.ts";
 import { paletteHits, queryOf } from "../search.ts";
 import {
 	controlForm,
+	newCycle,
 	newEpic,
 	newProject,
 	newRelease,
@@ -124,6 +135,7 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	cancel: Square,
 	document: FileText,
 	epic: Layers,
+	cycle: CalendarRange,
 	release: Rocket,
 	home: House,
 	"my-work": UserRound,
@@ -149,6 +161,7 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	blocked: OctagonAlert,
 	milestones: Flag,
 	epics: Layers,
+	cycles: CalendarRange,
 	releases: Rocket,
 	docs: FileText,
 	agents: Bot,
@@ -192,6 +205,7 @@ function seenValue(issue: IssueInFocus, field: EditField): FieldValue {
 	if (field === "priority") return issue.priority;
 	if (field === "assignee") return issue.assignee;
 	if (field === "epic") return issue.epicUid;
+	if (field === "cycle") return issue.cycleUid ?? null;
 	if (field === "release") return issue.releaseUid ?? null;
 	return null;
 }
@@ -309,6 +323,16 @@ export function CommandPalette({
 		...epicsQuery(focused?.projectUid ?? ""),
 		enabled: (open || request !== null) && focused !== null,
 	});
+	const focusedCycles = useQuery({
+		...cyclesQuery(focused?.projectUid ?? ""),
+		enabled: (open || request !== null) && focused !== null,
+	});
+	// Whether the project in view has a cycle, for Go to Cycles (ADR 0031: they are optional).
+	const currentCycles = useQuery({
+		...cyclesQuery(current?.uid ?? ""),
+		enabled: open && current !== undefined,
+	});
+	const hasCycles = (currentCycles.data?.cycles.length ?? 0) > 0;
 	const focusedReleases = useQuery({
 		...releasesQuery(focused?.projectUid ?? ""),
 		enabled: (open || request !== null) && focused !== null,
@@ -346,6 +370,8 @@ export function CommandPalette({
 			assignee: row.assignee,
 			epicUid: epicUidOf(row),
 			epics: epicChoices(focusedEpics.data?.epics ?? []),
+			cycleUid: cycleUidOf(row),
+			cycles: cycleChoices(focusedCycles.data?.cycles ?? []),
 			releaseUid: releaseUidOf(row),
 			releases: releaseChoices(focusedReleases.data?.releases ?? []),
 			states: viewStates(data.states),
@@ -403,6 +429,7 @@ export function CommandPalette({
 		issueOpen,
 		agents.data,
 		focusedEpics.data,
+		focusedCycles.data,
 		focusedReleases.data,
 		projects,
 	]);
@@ -429,9 +456,10 @@ export function CommandPalette({
 			issue,
 			theme,
 			issueView,
+			hasCycles,
 			hasReleases,
 		}),
-		[projects, current, view, pathname, issueOpen, issue, theme, issueView, hasReleases],
+		[projects, current, view, pathname, issueOpen, issue, theme, issueView, hasCycles, hasReleases],
 	);
 
 	// S, P or A on the issue in focus, open or selected, and ⌘⇧P (SHIP-299.2, SHIP-299.7): opens straight at that
@@ -483,6 +511,11 @@ export function CommandPalette({
 				const href = viewHref(project, "epics");
 				if (router.state.location.pathname !== href) void router.navigate({ href });
 				newEpic.set(project.uid);
+			},
+			createCycle: (project) => {
+				const href = viewHref(project, "cycles");
+				if (router.state.location.pathname !== href) void router.navigate({ href });
+				newCycle.set(project.uid);
 			},
 			createRelease: (project) => {
 				const href = viewHref(project, "releases");

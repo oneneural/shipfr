@@ -1612,6 +1612,103 @@ export class MemoryContent implements ContentStore {
 		this.settled.push({ root, file: write.file, temps: write.temps, direction });
 	}
 
+	/** Cycle files by project root, then name (ADR 0031). */
+	readonly cycles = new Map<string, Map<string, Uint8Array>>();
+	readonly cycleWrites: { name: string; kind: "create" | "edit"; locked: boolean }[] = [];
+
+	/** Puts a cycle file in place, as a person would. */
+	cycle(root: string, name: string, text: string | Uint8Array): this {
+		let files = this.cycles.get(root);
+		if (files === undefined) {
+			files = new Map();
+			this.cycles.set(root, files);
+		}
+		files.set(name, typeof text === "string" ? encoder.encode(text) : text);
+		return this;
+	}
+
+	/** The bytes of a cycle file, as written now. */
+	cycleText(root: string, name: string): string {
+		const bytes = this.cycles.get(root)?.get(name);
+		if (bytes === undefined) throw new Error(`no cycle file ${name}`);
+		return new TextDecoder().decode(bytes);
+	}
+
+	async listCycleFiles(root: string): Promise<IssueFolderRead> {
+		return { kind: "read", names: [...(this.cycles.get(root)?.keys() ?? [])].sort() };
+	}
+
+	async readCycleFile(root: string, name: string): Promise<SourceRead> {
+		const bytes = this.cycles.get(root)?.get(name);
+		if (bytes === undefined) return { kind: "missing" };
+		return { kind: "read", source: parseSource(bytes), modifiedAt: MEMORY_MTIME };
+	}
+
+	async createCycleFile(
+		root: string,
+		name: string,
+		file: NewIssueFile | PreparedFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite> {
+		const bytes = bytesOf(file);
+		await this.begin(journal, {
+			file: name,
+			newRevision: revisionOf(bytes),
+			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
+			edited: keysOf(file),
+			body: null,
+		});
+		this.beforeCreate?.(`.shipfr/cycles/${name}`);
+		if (this.cycles.get(root)?.has(name) === true) return { kind: "exists" };
+		this.cycleWrites.push({ name, kind: "create", locked: (this.locks?.held.size ?? 0) > 0 });
+		this.cycle(root, name, bytes);
+		return { kind: "created", revision: revisionOf(bytes) };
+	}
+
+	async editCycleFields(
+		root: string,
+		name: string,
+		edit: FieldsEdit,
+		journal?: WriteJournal,
+	): Promise<IssueWrite> {
+		const current = this.cycles.get(root)?.get(name);
+		if (current === undefined) return { kind: "missing" };
+		const result = editSource(current, edit);
+		if (!result.ok) {
+			const { error } = result;
+			if (error.code === "conflict.stale_revision") {
+				return { kind: "stale", currentRevision: error.currentRevision };
+			}
+			if (error.code === "invalid_input") throw new Error(error.message);
+			return { kind: "refused", diagnostics: error.diagnostics };
+		}
+		if (result.change === "unchanged") return { kind: "unchanged" };
+		await this.begin(journal, {
+			file: name,
+			newRevision: result.revision,
+			temps: [`.${name}.1.0000000a.tmp`],
+			edited: result.edited.map(({ key }) => key),
+			body: result.body,
+		});
+		this.cycleWrites.push({ name, kind: "edit", locked: (this.locks?.held.size ?? 0) > 0 });
+		this.cycle(root, name, result.bytes);
+		return {
+			kind: "written",
+			revision: result.revision,
+			edited: result.edited.map(({ key }) => key),
+			body: result.body,
+			modifiedAt: MEMORY_WRITTEN_MTIME,
+		};
+	}
+
+	async settleCycleWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void> {
+		this.settled.push({ root, file: write.file, temps: write.temps, direction });
+	}
+
 	/** Release files by project root, then name (ADR 0031). */
 	readonly releases = new Map<string, Map<string, Uint8Array>>();
 	readonly releaseWrites: { name: string; kind: "create" | "edit"; locked: boolean }[] = [];
@@ -1788,13 +1885,15 @@ export class MemoryContent implements ContentStore {
 						? this.milestones.get(root)
 						: folder === ".shipfr/epics"
 							? this.epics.get(root)
-							: folder === ".shipfr/releases"
-								? this.releases.get(root)
-								: folder === ".shipfr/workflows"
-									? this.workflows.get(root)
-									: folder === ".shipfr/comments"
-										? this.comments.get(root)
-										: undefined;
+							: folder === ".shipfr/cycles"
+								? this.cycles.get(root)
+								: folder === ".shipfr/releases"
+									? this.releases.get(root)
+									: folder === ".shipfr/workflows"
+										? this.workflows.get(root)
+										: folder === ".shipfr/comments"
+											? this.comments.get(root)
+											: undefined;
 			const key = store === undefined ? posix.join(root, path) : name;
 			const now = store === undefined ? this.documents.get(key) : store.get(key);
 			if (now === undefined) continue;

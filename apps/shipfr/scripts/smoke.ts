@@ -1980,6 +1980,10 @@ try {
 				"activity_list",
 				"control_ack",
 				"control_list",
+				"cycle_create",
+				"cycle_edit",
+				"cycle_list",
+				"cycle_show",
 				"doc_append",
 				"doc_create",
 				"doc_links",
@@ -2043,7 +2047,7 @@ try {
 				"server_info",
 				"workflow_show",
 			]),
-		`tools/list gives the sixty-five tools (${toolNames.join(", ")})`,
+		`tools/list gives the sixty-nine tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

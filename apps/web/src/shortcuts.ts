@@ -194,6 +194,9 @@ export const newProject = store(false);
 /** The project whose new-epic dialog is open (ADR 0031), or null: the Epics page's button and the palette open it. */
 export const newEpic = store<string | null>(null);
 
+/** The project whose new-cycle dialog is open (ADR 0031), or null: the Cycles page's button and the palette open it. */
+export const newCycle = store<string | null>(null);
+
 /**
  * The project whose new-release dialog is open (ADR 0031), or null: the Releases page's button and the palette open
  * it.
