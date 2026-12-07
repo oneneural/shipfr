@@ -448,7 +448,8 @@ export type QueryPrefix = readonly string[];
  * the project (its mounts), an issue made, renamed or deleted, and an issue edit of anything but its `status` or
  * `title` (or one made outside ShipFR, whose fields aren't known): a frontmatter key added or removed moves the body's
  * lines. The project's requests (`["requests", uid]`, read by the sidebar on every page) only for a request's event, a
- * project change, and an issue made, renamed or deleted (a request names its issue by ID).
+ * project change, an issue made, renamed or deleted, and an issue file edited outside ShipFR, whose `id` may have
+ * changed (a request names its issue by ID).
  */
 export function invalidationsFor(event: ServiceEvent): readonly QueryPrefix[] | "all" {
 	if (event.type === "resync") return "all";
@@ -463,7 +464,10 @@ export function invalidationsFor(event: ServiceEvent): readonly QueryPrefix[] | 
 			: [["activity"]]),
 	];
 	const links = movesLinks(event) ? [["doc-links", event.project.uid]] : [];
-	const requests = touchesRequests(event.kind) ? [["requests", event.project.uid]] : [];
+	const requests =
+		touchesRequests(event.kind) || (event.kind === "issue.edited" && event.origin === "external")
+			? [["requests", event.project.uid]]
+			: [];
 	const claims = touchesClaims(event.kind) ? [["live-claims"]] : [];
 	return event.kind.startsWith("project.")
 		? [["projects"], project, ...requests, ...claims, ...links, ...derived]

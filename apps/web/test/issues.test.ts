@@ -409,7 +409,9 @@ describe("invalidationsFor", () => {
 		}) as ServiceEvent;
 
 	it("refreshes the project's issues, open details, searches and index state on any issue change", () => {
-		expect(invalidationsFor(change("issue.edited"))).toStrictEqual([
+		expect(
+			invalidationsFor({ ...change("issue.edited"), origin: "shipfr" } as ServiceEvent),
+		).toStrictEqual([
 			["project", "p-1"],
 			["doc-links", "p-1"],
 			["search"],
@@ -445,16 +447,23 @@ describe("invalidationsFor", () => {
 		for (const kind of ["issue.created", "issue.renamed", "issue.deleted"]) {
 			expect(keys(kind)).toContain("requests p-1");
 		}
-		// The sidebar reads them on every page: a renewal, a progress report or an edit leaves them be.
+		// An issue file edited outside ShipFR may have a new `id`, which the request rows show.
+		expect(keys("issue.edited")).toContain("requests p-1");
+		// The sidebar reads them on every page: a renewal, a progress report or ShipFR's own edit leaves them be.
 		for (const kind of [
 			"issue.claim_renewed",
 			"execution.updated",
 			"issue.claimed",
-			"issue.edited",
 			"comment.added",
 		]) {
 			expect(keys(kind)).not.toContain("requests p-1");
 		}
+		const own = invalidationsFor({
+			...change("issue.edited"),
+			origin: "shipfr",
+			fields: ["title"],
+		} as ServiceEvent);
+		expect(own === "all" ? own : own.map((key) => key.join(" "))).not.toContain("requests p-1");
 	});
 
 	it("reads the link report again only for a change that can move a link (SHIP-330.8)", () => {

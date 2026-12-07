@@ -7,7 +7,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "./axe.ts";
 import { machine } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
-import { browser, js, shows, showsLive } from "./web-harness.ts";
+import { browser, js, PANE_COOKIE, shows, showsLive } from "./web-harness.ts";
 
 // SHIP-333.3 (ADR 0029, call 9): the inbox in a real browser (web-harness.ts) against the built binary and web build.
 // Requests asked from the CLI show across projects with who asked, about what and since when; a decision is answered
@@ -15,7 +15,7 @@ import { browser, js, shows, showsLive } from "./web-harness.ts";
 // user from the web and read back by the asker; a second page sees an answered request leave live; a plan in review
 // links to its review; the issue page's Requests panel answers too; the sidebar's count, G then N and the palette open
 // it; and axe finds nothing in light, dark and at 820 px. Every wait is an arrival check (`shows`) except the second
-// page's, which is the live budget (`showsLive`).
+// page's, which is the live budget (`showsLive`), and a 200 ms settle after an Escape in a pane that must change nothing.
 
 type M = ReturnType<typeof machine>;
 
@@ -323,6 +323,27 @@ describe.skipIf(browser === null)("the inbox (SHIP-333.3)", () => {
 			await js(page, `document.activeElement?.matches("[data-request-answer]") ?? false`),
 		).toBe(false);
 
+		// In an issue list's pane the list's own Escape closes the pane, so Escape with focus on Send (where the
+		// shortcuts aren't held back, unlike in a text field) must keep the draft and the pane.
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.context().addCookies([PANE_COOKIE]);
+		await page.goto(`${address}/projects/ATL`);
+		await page.click('[data-issue="ATL-31"]');
+		const inPane = `aside[aria-label="Issue"] [data-request="${asked.request.id}"]`;
+		await page.waitForSelector(`${inPane} [data-request-answer]`);
+		await page.fill(`${inPane} [data-request-answer]`, "Two weeks.");
+		await page.focus(`${inPane} [data-request-send]`);
+		await page.keyboard.press("Escape");
+		await page.waitForTimeout(200);
+		expect(await js(page, `document.querySelector('aside[aria-label="Issue"]') !== null`)).toBe(
+			true,
+		);
+		expect(await page.inputValue(`${inPane} [data-request-answer]`)).toBe("Two weeks.");
+		await page.context().addCookies([{ ...PANE_COOKIE, value: "page" }]);
+		await page.setViewportSize({ width: 820, height: 900 });
+		await page.goto(`${address}/projects/ATL/issues/ATL-31`);
+		await page.fill(`${q2} [data-request-answer]`, "A week, as now.");
+
 		// The request edited by hand after the page read it: the answer is refused as stale, the card says so inline
 		// and reads the request again, and nothing is written.
 		const file = join(atlas, ".shipfr", "requests", `${asked.request.id}.md`);
@@ -351,5 +372,23 @@ describe.skipIf(browser === null)("the inbox (SHIP-333.3)", () => {
 			body: "A week, as now.",
 			via: "web",
 		});
+	});
+
+	it("offers no answer or withdrawal on the issue page of a project ShipFR only reads", async () => {
+		const { atlas, address, page } = await setup("light");
+		// A descriptor from a newer ShipFR: the project is read, never written (`read_only`), as the inbox shows it.
+		const descriptor = join(atlas, ".shipfr", "project.md");
+		writeFileSync(
+			descriptor,
+			readFileSync(descriptor, "utf8").replace("schema_version: 1", "schema_version: 2"),
+		);
+		await page.goto(`${address}/projects/ATL/issues/ATL-43`);
+		await shows(page, `${request$("ATL-43-q1")}?.dataset.requestState === "pending"`);
+		expect(
+			await js(
+				page,
+				`document.querySelectorAll("[data-issue-requests] [data-request-send], [data-issue-requests] [data-request-menu], [data-issue-requests] [data-request-answer], [data-issue-requests] [data-request-option]").length`,
+			),
+		).toBe(0);
 	});
 });
