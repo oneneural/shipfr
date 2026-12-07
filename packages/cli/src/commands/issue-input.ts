@@ -120,8 +120,9 @@ export type EditFields = Omit<EditIssueInput, "scope" | "ref" | "expected_revisi
 
 /**
  * The fields `--clear` may name. The title and status are required, so they can only be changed; the blocked keys
- * change only with `issue block` and `unblock`, dependencies only with `issue dep`, and the type, parent and milestone
- * with `--no-type`, `--no-parent` and `--no-milestone`.
+ * change only with `issue block` and `unblock`, dependencies only with `issue dep`, related issues and duplicates
+ * only with `issue relate`, `unrelate` and `duplicate`, and the type, parent and milestone with `--no-type`,
+ * `--no-parent` and `--no-milestone`.
  */
 type Clearable = Exclude<
 	EditableField,
@@ -132,6 +133,8 @@ type Clearable = Exclude<
 	| "status"
 	| "body"
 	| "blocked_by"
+	| "related"
+	| "duplicate_of"
 	| "blocked"
 	| "blocked_type"
 	| "blocked_reason"
