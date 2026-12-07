@@ -623,7 +623,28 @@ describe("link lines (SHIP-330.3, ADR 0027)", () => {
 		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
 		expect(await session.stamps(P)).toStrictEqual(new Map());
 		index.close();
-		expect(header(path).version).toBe(10);
+		expect(header(path).version).toBe(INDEX_SCHEMA_VERSION);
+	});
+});
+
+describe("archived documents (SHIP-330.5, ADR 0027)", () => {
+	it("takes a version 10 index, which keeps no archived_at, for an older one: emptied and built again as 11", async () => {
+		const folder = tempFolder();
+		const path = join(folder, INDEX_FILE);
+		const first = createFileSearchIndex(folder);
+		await put(await first.open(), entry("docs/a.md", "z", { title: "A" }));
+		first.close();
+		const v10 = new DatabaseSync(path);
+		v10.exec("PRAGMA user_version = 10;");
+		v10.close();
+		expect(await createFileSearchIndex(folder).documentLinks(P)).toBeNull();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
+		expect(await session.stamps(P)).toStrictEqual(new Map());
+		index.close();
+		expect(INDEX_SCHEMA_VERSION).toBe(11);
+		expect(header(path).version).toBe(11);
 	});
 });
 

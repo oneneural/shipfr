@@ -48,7 +48,7 @@ The exact hits come first (`match` `id` or `path`), then the text hits in the st
 2. every word in the headings or the labels;
 3. the rest (the words anywhere, the body included).
 
-In each, an archived document after the active hits (since schema 10), then the more linked item first: for an issue, the documents it links (its `documents` and, since schema 8, its body's links; since 9, its wiki links), its `blocked_by` and the issues of its project it blocks; for a document, the issues and documents of its project that link it (a wiki link only when its target is the document's path); a comment has none.
+In each, an archived document after the active hits (since schema 11), then the more linked item first: for an issue, the documents it links (its `documents` and, since schema 8, its body's links; since 9, its wiki links), its `blocked_by` and the issues of its project it blocks; for a document, the issues and documents of its project that link it (a wiki link only when its target is the document's path); a comment has none.
 Then bm25 (ID or path 5, title 10, labels 3, headings 4, body 1), then the project and the path.
 The store pages the whole answer (`limit` and `offset`, exact rows first), so `total` counts both and only the rows shown have their matches marked.
 Tested on fixed fixtures in `packages/store/test/index-store.test.ts` and `apps/shipfr/test/search-snippets.test.ts`.
