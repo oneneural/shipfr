@@ -1,0 +1,266 @@
+import {
+	INBOX_RESOLVED_DAYS,
+	type IssueListItem,
+	type ProjectListItem,
+	type RequestView,
+	type ResolutionView,
+	requestIsFor,
+	resolvedRecently,
+	SIMPLE_WORKFLOW,
+	SOFTWARE_WORKFLOW,
+} from "@shipfr/contracts";
+import { describe, expect, it } from "vitest";
+import {
+	askedBy,
+	inboxParams,
+	type ProjectRequests,
+	pendingCount,
+	preview,
+	requestRows,
+	reviewCandidates,
+	viaLabel,
+	waitsForReview,
+} from "../src/inbox.ts";
+
+// The inbox's derivation (SHIP-333.3, ADR 0029 call 9): which requests a tab and scope list, in what order, where the
+// asker is, and which issues in review have a plan to read.
+
+const NOW = Date.parse("2026-12-07T12:00:00.000Z");
+const DAY = 24 * 60 * 60 * 1000;
+
+function project(key: string): ProjectListItem {
+	return {
+		uid: `uid-${key}`,
+		key,
+		name: key,
+		path: `/home/${key}`,
+		added_at: "2026-12-01T00:00:00.000Z",
+		state: "ok",
+		diagnostics: [],
+		issue_count: 0,
+		git: null,
+		archived_at: null,
+		location: "home",
+	};
+}
+
+function resolution(at: string, fields: Partial<ResolutionView> = {}): ResolutionView {
+	return {
+		id: "x-resolution",
+		uid: null,
+		file: ".shipfr/requests/x-resolution.md",
+		outcome: "answered",
+		option: null,
+		option_label: null,
+		request_revision: "sha256:00",
+		request_changed: false,
+		actor: "dana",
+		agent: null,
+		via: "web",
+		session: null,
+		created_at: at,
+		body: "Yes",
+		counts: true,
+		fault: null,
+		revision: "sha256:01",
+		diagnostics: [],
+		...fields,
+	};
+}
+
+function request(id: string, created: string, fields: Partial<RequestView> = {}): RequestView {
+	return {
+		id,
+		uid: `uid-${id}`,
+		file: `.shipfr/requests/${id}.md`,
+		issue: { uid: "issue-uid", id: id.replace(/-q\d+$/, "") },
+		kind: "question",
+		title: `Title of ${id}`,
+		options: [],
+		answer_by: "person",
+		to: null,
+		execution: null,
+		actor: "claude-1",
+		agent: null,
+		via: "mcp claude-code",
+		session: null,
+		created_at: created,
+		body: "",
+		state: "pending",
+		resolution: null,
+		valid: true,
+		revision: "sha256:00",
+		diagnostics: [],
+		...fields,
+	};
+}
+
+function reads(
+	key: string,
+	requests: readonly RequestView[],
+	live?: ReadonlyMap<string, "running" | "waiting">,
+): ProjectRequests {
+	const p = project(key);
+	return {
+		project: p,
+		list: {
+			project: { uid: p.uid, key: p.key, name: p.name, path: p.path, state: p.state },
+			requests,
+		},
+		live,
+	};
+}
+
+function issue(key: string, n: number, fields: Partial<IssueListItem> = {}): IssueListItem {
+	return {
+		uid: `${key}-uid-${n}`,
+		id: `${key}-${n}`,
+		title: `Issue ${n}`,
+		status: "todo",
+		priority: null,
+		blocked: false,
+		blocked_type: null,
+		blocked_reason: null,
+		blocked_owner: null,
+		blocked_next_action: null,
+		assignee: null,
+		delegate: null,
+		labels: [],
+		criteria_progress: null,
+		file: `.shipfr/issues/${key}-${n}.md`,
+		state: "ok",
+		valid: true,
+		diagnostics: [],
+		revision: "sha256:00",
+		updated_at: "2026-12-05T09:00:00.000Z",
+		claim: null,
+		...fields,
+	};
+}
+
+describe("requestIsFor and resolvedRecently (contracts)", () => {
+	it("matches `to` trimmed and ignoring case, and never a request for no one", () => {
+		expect(requestIsFor({ to: " Dana " }, ["dana"])).toBe(true);
+		expect(requestIsFor({ to: "dana" }, ["lee", "DANA"])).toBe(true);
+		expect(requestIsFor({ to: "dana" }, ["lee"])).toBe(false);
+		expect(requestIsFor({ to: null }, ["dana"])).toBe(false);
+		expect(requestIsFor({ to: "" }, [""])).toBe(false);
+	});
+
+	it(`keeps a resolution of the last ${INBOX_RESOLVED_DAYS} days, never a pending one or one with no time`, () => {
+		const at = (ms: number) => new Date(ms).toISOString();
+		const answered = (iso: string) =>
+			request("A-1-q1", "2026-11-01T00:00:00Z", { state: "answered", resolution: resolution(iso) });
+		expect(resolvedRecently(answered(at(NOW - DAY)), NOW)).toBe(true);
+		expect(resolvedRecently(answered(at(NOW - INBOX_RESOLVED_DAYS * DAY)), NOW)).toBe(true);
+		expect(resolvedRecently(answered(at(NOW - INBOX_RESOLVED_DAYS * DAY - 1)), NOW)).toBe(false);
+		expect(resolvedRecently(answered("not a time"), NOW)).toBe(false);
+		expect(resolvedRecently(request("A-1-q2", at(NOW)), NOW)).toBe(false);
+	});
+});
+
+describe("requestRows", () => {
+	const old = request("ATL-1-q1", "2026-12-07T09:00:00Z", { to: "dana", execution: "ATL-1-e1" });
+	const newer = request("LST-2-q1", "2026-12-07T10:00:00Z", { execution: "LST-2-e1" });
+	const ended = request("ATL-3-q1", "2026-12-07T08:00:00Z", { execution: "ATL-3-e1" });
+	const answered = request("ATL-4-q1", "2026-12-06T08:00:00Z", {
+		state: "answered",
+		resolution: resolution("2026-12-07T11:00:00Z"),
+	});
+	const longAgo = request("ATL-5-q1", "2026-11-01T08:00:00Z", {
+		state: "withdrawn",
+		resolution: resolution("2026-11-02T08:00:00Z", { outcome: "withdrawn" }),
+	});
+	const atlas = reads("ATL", [old, ended, answered, longAgo], new Map([["ATL-1-e1", "waiting"]]));
+	const lists = reads("LST", [newer]);
+
+	it("lists the pending ones across projects, newest first, with where each asker is once known", () => {
+		const rows = requestRows([atlas, lists], "pending", "all", [], NOW);
+		expect(rows.map((row) => [row.request.id, row.execution])).toStrictEqual([
+			// Its project's live executions aren't read yet: unknown, never "ended" early.
+			["LST-2-q1", null],
+			["ATL-1-q1", "waiting"],
+			["ATL-3-q1", "ended"],
+		]);
+	});
+
+	it("keeps those for your names", () => {
+		expect(
+			requestRows([atlas, lists], "pending", "mine", ["Dana"], NOW).map((row) => row.request.id),
+		).toStrictEqual(["ATL-1-q1"]);
+		expect(requestRows([atlas, lists], "pending", "mine", [], NOW)).toStrictEqual([]);
+	});
+
+	it("lists the resolved ones of the window, latest resolution first, without an execution", () => {
+		const rows = requestRows([atlas, lists], "resolved", "all", [], NOW);
+		expect(rows.map((row) => [row.request.id, row.execution])).toStrictEqual([["ATL-4-q1", null]]);
+	});
+
+	it("counts what waits for the sidebar", () => {
+		expect(pendingCount([atlas, lists])).toBe(3);
+		expect(pendingCount([])).toBe(0);
+	});
+});
+
+describe("reviewCandidates", () => {
+	const software = {
+		project: project("ATL"),
+		list: {
+			states: SOFTWARE_WORKFLOW.states,
+			issues: [
+				issue("ATL", 1, { status: "review", assignee: "dana" }),
+				issue("ATL", 2, { status: "in_progress", assignee: "dana" }),
+				issue("ATL", 3, { status: "review", assignee: "lee" }),
+				issue("ATL", 4, { status: "review", id: null, uid: null }),
+			],
+		},
+	};
+	const simple = {
+		project: project("LST"),
+		list: { states: SIMPLE_WORKFLOW.states, issues: [issue("LST", 1, { status: "done" })] },
+	};
+
+	it("takes the issues in a review state, and for you those assigned to your names", () => {
+		expect(reviewCandidates([software, simple], "all", []).map((c) => c.issue.id)).toStrictEqual([
+			"ATL-1",
+			"ATL-3",
+		]);
+		expect(
+			reviewCandidates([software, simple], "mine", ["Dana"]).map((c) => c.issue.id),
+		).toStrictEqual(["ATL-1"]);
+	});
+
+	it("waits for a person while the plan is unreviewed or changed since its review", () => {
+		expect(waitsForReview("unreviewed")).toBe(true);
+		expect(waitsForReview("stale")).toBe(true);
+		expect(waitsForReview("approved")).toBe(false);
+		expect(waitsForReview("changes_requested")).toBe(false);
+		expect(waitsForReview("no_plan")).toBe(false);
+		expect(waitsForReview(undefined)).toBe(false);
+	});
+});
+
+describe("how a row says it", () => {
+	it("previews the body's first lines and names who asked and how it was answered", () => {
+		expect(preview("\n# Context\n\nThe draft has a board.\nAnd a list.\nAnd more.")).toBe(
+			"# Context The draft has a board.",
+		);
+		expect(preview(null)).toBe("");
+		expect(askedBy({ actor: "dana", agent: "claude-1" })).toBe("dana · claude-1");
+		expect(askedBy({ actor: "claude-1", agent: "claude-1" })).toBe("claude-1");
+		expect(askedBy({ actor: null, agent: null })).toBe("Someone");
+		expect(viaLabel("web")).toBe("in the web");
+		expect(viaLabel("terminal")).toBe("in a terminal");
+		expect(viaLabel("mcp claude-code")).toBe("through MCP");
+		expect(viaLabel(null)).toBe("");
+	});
+
+	it("reads the tab and scope from the URL, keeping only what it knows", () => {
+		expect(inboxParams({})).toStrictEqual({});
+		expect(inboxParams({ tab: "resolved", for: "me" })).toStrictEqual({
+			tab: "resolved",
+			for: "me",
+		});
+		expect(inboxParams({ tab: "nope", for: "dana" })).toStrictEqual({});
+	});
+});

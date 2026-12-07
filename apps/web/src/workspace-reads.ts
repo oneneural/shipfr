@@ -1,13 +1,21 @@
 import type { ExecutionSummary, ProjectListItem } from "@shipfr/contracts";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { endedExecutionsQuery, issuesQuery, projectsQuery, readyQuery } from "./api.ts";
+import {
+	endedExecutionsQuery,
+	issuesQuery,
+	liveExecutionsQuery,
+	projectsQuery,
+	readyQuery,
+	requestsQuery,
+} from "./api.ts";
 import {
 	type ProjectIssues,
 	type ProjectReady,
 	soonestExpiry,
 	type UnavailableProject,
 } from "./home.ts";
+import type { ProjectRequests } from "./inbox.ts";
 import { projectProblem } from "./projects.ts";
 import { isArchived } from "./state.ts";
 
@@ -134,4 +142,53 @@ export function useHomeReads(
 		else pending += 1;
 	});
 	return { ready: rows, executions, readyFailed, executionsFailed, pending };
+}
+
+/**
+ * Every readable project's requests (ADR 0029), for the inbox and the sidebar's count (SHIP-333.3), and with
+ * `executions` each project's live executions, to say where a pending request's asker is. Under each project's key,
+ * so the change events keep them live.
+ */
+export function useRequestReads(
+	projects: readonly ProjectListItem[] | undefined,
+	executions: boolean,
+): {
+	readonly reads: readonly ProjectRequests[];
+	/** Projects whose requests couldn't be read, with why. */
+	readonly failed: readonly UnavailableProject[];
+	/** How many projects' requests are still on their way. */
+	readonly pending: number;
+} {
+	const readableProjects = useMemo(() => (projects ?? []).filter(readable), [projects]);
+	const requests = useQueries({
+		queries: readableProjects.map((project) => requestsQuery(project.uid)),
+	});
+	const live = useQueries({
+		queries: readableProjects.map((project) => ({
+			...liveExecutionsQuery(project.uid),
+			enabled: executions,
+		})),
+	});
+	const reads: ProjectRequests[] = [];
+	const failed: UnavailableProject[] = [];
+	let pending = 0;
+	readableProjects.forEach((project, index) => {
+		const read = requests[index];
+		if (read?.data !== undefined) {
+			const running = live[index]?.data?.executions;
+			const states =
+				running === undefined
+					? undefined
+					: new Map(
+							running.flatMap((execution) =>
+								execution.state === "running" || execution.state === "waiting"
+									? [[execution.id, execution.state] as const]
+									: [],
+							),
+						);
+			reads.push({ project, list: read.data, live: states });
+		} else if (read?.isError === true) failed.push({ project, message: read.error.message });
+		else pending += 1;
+	});
+	return { reads, failed, pending };
 }

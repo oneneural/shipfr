@@ -1,11 +1,14 @@
-import type {
-	RequestAsk,
-	RequestList,
-	RequestResolve,
-	RequestShow,
-	RequestState,
-	RequestView,
-	ResolutionView,
+import {
+	INBOX_RESOLVED_DAYS,
+	type Inbox,
+	type InboxExecution,
+	type RequestAsk,
+	type RequestList,
+	type RequestResolve,
+	type RequestShow,
+	type RequestState,
+	type RequestView,
+	type ResolutionView,
 } from "@shipfr/contracts";
 import {
 	columns,
@@ -200,4 +203,76 @@ export function requestResolve({ project, request }: RequestResolve, ctx: HumanC
 	const { style } = ctx;
 	const verb = request.state === "withdrawn" ? "Withdrew" : "Answered";
 	return `${style.bold(`${verb} ${request.id}`)}  ${projectLine(project, ctx)}\n\n${requestLines(request, ctx).join("\n")}\n`;
+}
+
+/** The asker's execution as the inbox says it. */
+function executionText(execution: InboxExecution | null, ctx: HumanContext): string {
+	if (execution === null) return "";
+	if (execution === "ended") return ctx.style.dim("ended");
+	return execution;
+}
+
+/** `inbox`: one request a line across projects, newest first; resolved ones with who answered, how and when. */
+export function inbox(
+	{ items, resolved, for: name, unavailable }: Inbox,
+	ctx: HumanContext,
+): string {
+	const { style } = ctx;
+	const lines: string[] = [];
+	for (const { project, message } of unavailable) {
+		lines.push(style.warning(`${projectKey(project)} isn't listed: ${message}`));
+	}
+	if (unavailable.length > 0) lines.push("");
+	const forText = name === null ? "" : ` for ${name}`;
+	if (items.length === 0) {
+		lines.push(
+			resolved
+				? `No requests${forText} were answered or withdrawn in the last ${INBOX_RESOLVED_DAYS} days.`
+				: `No requests${forText} are waiting.`,
+		);
+		return `${lines.join("\n")}\n`;
+	}
+	const head = resolved
+		? ["PROJECT", "ID", "KIND", "STATE", "BY", "AT", "TITLE"]
+		: ["PROJECT", "ID", "KIND", "ASKED BY", "TO", "SINCE", "EXECUTION", "TITLE"];
+	const rows = [
+		head.map((each) => style.dim(each)),
+		...items.map(({ project, request, execution }) =>
+			resolved
+				? [
+						projectKey(project),
+						request.id,
+						request.kind ?? "?",
+						request.state,
+						request.resolution === null ? "?" : resolverText(request.resolution),
+						request.resolution?.created_at ?? "",
+						request.title ?? "",
+					]
+				: [
+						projectKey(project),
+						request.id,
+						request.kind ?? "?",
+						askerText(request),
+						request.to ?? "",
+						request.created_at ?? "",
+						executionText(execution, ctx),
+						request.title ?? "",
+					],
+		),
+	];
+	lines.push(...columns(rows));
+	if (!resolved) {
+		lines.push(
+			"",
+			style.dim(
+				"Answer with `shipfr request answer <id>`, or open the inbox in the web (`shipfr open`).",
+			),
+		);
+	}
+	return `${lines.join("\n")}\n`;
+}
+
+/** A project as the inbox names it: its key, else its name, else its folder (a missing project's only name). */
+function projectKey(project: Inbox["items"][number]["project"]): string {
+	return project.key ?? project.name ?? project.path;
 }

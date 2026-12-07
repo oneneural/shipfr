@@ -36,6 +36,7 @@ import { IssueComments } from "../components/issue-comments.tsx";
 import { IssueEvidencePanel } from "../components/issue-evidence.tsx";
 import { IssueGitLinks } from "../components/issue-git-links.tsx";
 import { IssuePlanReview, PLAN_STATE_LABEL } from "../components/issue-plan.tsx";
+import { IssueRequests } from "../components/issue-requests.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PriorityIcon, priorityText } from "../components/priority-icon.tsx";
 import { Problems } from "../components/problems.tsx";
@@ -484,6 +485,9 @@ export function IssueBody({
 			)}
 			{shown.kind === "full" ? (
 				<AgentWork projectUid={projectUid} project={project} issueRef={issueRef} />
+			) : null}
+			{shown.kind === "full" ? (
+				<IssueRequests projectUid={projectUid} issueRef={issueRef} writable={writable} />
 			) : null}
 			{shown.kind === "full" && shown.children.length > 0 ? (
 				<SubIssues issues={shown.children} progress={shown.childrenProgress} project={project} />

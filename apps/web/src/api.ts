@@ -24,6 +24,7 @@ import {
 	type ProjectList,
 	type ProjectSummary,
 	type ReadyList,
+	type RequestList,
 	type ReviewList,
 	type SearchInput,
 	type SearchResult,
@@ -99,6 +100,25 @@ export const reviewsQuery = (projectUid: string, ref: string) =>
 		queryKey: ["project", projectUid, "issue", ref, "reviews"],
 		queryFn: (): Promise<ReviewList> =>
 			unwrap(service.listReviews({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
+	});
+
+/**
+ * A project's requests to people, every state, newest first (ADR 0029), for the inbox (SHIP-333.3). Under the project's
+ * key, so a request asked, answered, withdrawn or edited by hand (its change event) reads them again.
+ */
+export const requestsQuery = (projectUid: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "requests"],
+		queryFn: (): Promise<RequestList> =>
+			unwrap(service.listRequests({ scope: { cwd: NO_FOLDER, project: projectUid } })),
+	});
+
+/** One issue's requests, every state, newest first (ADR 0029), for its Requests panel. Under the issue's key. */
+export const issueRequestsQuery = (projectUid: string, ref: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "issue", ref, "requests"],
+		queryFn: (): Promise<RequestList> =>
+			unwrap(service.listRequests({ scope: { cwd: NO_FOLDER, project: projectUid }, issue: ref })),
 	});
 
 /**

@@ -286,6 +286,7 @@ There is no sign-in: the board opens at `http://127.0.0.1:<port>/` in any browse
 </picture>
 
 - **Home and My work:** what needs attention, what is ready and what changed across every project, and your issues across them.
+- **Inbox:** the questions and decisions agents asked you, across every project, answered in place (an option and Enter, or your text), withdrawn with a reason, or read once resolved; with the plans in review that wait for your approval. The sidebar counts what waits (G then N). `shipfr inbox` lists the same in a terminal.
 - **Issues:** a project's issues grouped by workflow state, filtered and sorted, as a list or a board. Drag (or ⌥ ↑ ↓) to put issues in order; drag a card to another column to change its status where the workflow allows.
 - **An issue** opens as a full page or in a pane beside the list: its body rendered as Markdown (safely: no HTML, remote images or unsafe links; local images show, [below](#images-in-docs-and-issues)), criteria you can tick, sub-issues, milestone, links, claims and comments.
 - **Edit in place:** title, status, priority, assignee, delegate and labels. A field someone else changed since you opened it shows both values; nothing is overwritten silently ([ADR 0020](adr/0020-browser-writes.md)).

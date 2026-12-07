@@ -224,7 +224,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(calls).not.toContain("rebuildIndex");
 	});
 
-	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's twelve (SHIP-299.4, SHIP-305.5, SHIP-301, ADR 0026, SHIP-330.7, ADR 0028)", async () => {
+	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's list (SHIP-299.4, SHIP-305.5, SHIP-301, ADR 0026, SHIP-330.7, ADR 0028, ADR 0029)", async () => {
 		const { request, fromPage, calls } = setup("dana");
 		const read = (path: string) =>
 			request(path, {
@@ -253,6 +253,8 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"reviewPlan",
 			"addEvidence",
 			"addGitLink",
+			"answerRequest",
+			"withdrawRequest",
 		];
 		const refused = (Object.keys(API_ROUTES) as (keyof typeof API_ROUTES)[]).filter(
 			(method) =>
@@ -266,6 +268,8 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 				"claimIssue",
 				"submitIssue",
 				"unregisterProject",
+				// A page answers or withdraws a request, but never asks one (ADR 0029).
+				"askRequest",
 			]),
 		);
 		for (const method of refused) {
@@ -306,7 +310,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, listEvidence, listDocLinks, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, appendDoc, renameDoc, archiveProject, unarchiveProject, reviewPlan, addEvidence, listGitLinks and addGitLink (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7, ADR 0028, SHIP-330.3, SHIP-330.6)", async () => {
+	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, listEvidence, listDocLinks, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, appendDoc, renameDoc, archiveProject, unarchiveProject, reviewPlan, addEvidence, listGitLinks, addGitLink, showRequest, listRequests, answerRequest and withdrawRequest (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7, ADR 0028, SHIP-330.3, SHIP-330.6, SHIP-333.3)", async () => {
 		const { fromPage, calls } = setup("dana");
 		const allowed = [
 			"listProjects",
@@ -344,6 +348,10 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"addEvidence",
 			"listGitLinks",
 			"addGitLink",
+			"showRequest",
+			"listRequests",
+			"answerRequest",
+			"withdrawRequest",
 		] as const;
 		for (const method of allowed) {
 			expect([401, 403], method).not.toContain((await fromPage(API_ROUTES[method])).status);
@@ -378,12 +386,8 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 				"postProgress",
 				"postHandoff",
 				"submitIssue",
-				// Requests reach the page with the inbox (ADR 0029); until then only a token call asks or answers.
+				// The inbox answers and withdraws requests (ADR 0029, SHIP-333.3), but only a token call asks one.
 				"askRequest",
-				"showRequest",
-				"listRequests",
-				"answerRequest",
-				"withdrawRequest",
 			]),
 		);
 		for (const method of others) {
@@ -1050,4 +1054,78 @@ describe("a Git link through the service (ADR 0028)", () => {
 		});
 		expect(context.calls).toStrictEqual([]);
 	});
+});
+
+describe("a request answered or withdrawn from a page (ADR 0029, SHIP-333.3)", () => {
+	const answer = {
+		scope: { cwd: "/", project: "ATL" },
+		id: "ATL-1-q1",
+		request_revision: `sha256:${"d".repeat(64)}`,
+		option: "a",
+	};
+	const withdraw = {
+		scope: { cwd: "/", project: "ATL" },
+		id: "ATL-1-q1",
+		request_revision: `sha256:${"d".repeat(64)}`,
+		reason: "Settled in chat",
+	};
+	const post = (
+		context: ReturnType<typeof setup>,
+		route: string,
+		body: unknown,
+		headers: Record<string, string>,
+	) =>
+		context.request(route, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...headers },
+			body: JSON.stringify(body),
+		});
+	const page = { origin: BASE, "sec-fetch-site": "same-origin" };
+	const token = { authorization: `Bearer ${TOKEN}` };
+
+	it("makes a page's answer and withdrawal the local user's, from the web, whatever author the page sent", async () => {
+		const context = setup("dana");
+		const sent = { ...answer, author: { actor: "mallory", via: "terminal", agent: "claude-1" } };
+		expect((await post(context, API_ROUTES.answerRequest, sent, page)).status).toBe(200);
+		expect((await post(context, API_ROUTES.answerRequest, answer, page)).status).toBe(200);
+		expect((await post(context, API_ROUTES.withdrawRequest, withdraw, page)).status).toBe(200);
+		expect(context.inputs).toStrictEqual([
+			{ ...answer, author: { actor: "dana", via: "web" } },
+			{ ...answer, author: { actor: "dana", via: "web" } },
+			{ ...withdraw, author: { actor: "dana", via: "web" } },
+		]);
+	});
+
+	it("still refuses a token call that claims the web", async () => {
+		const context = setup("dana");
+		const response = await post(
+			context,
+			API_ROUTES.answerRequest,
+			{ ...answer, author: { actor: "dana", via: "web" } },
+			token,
+		);
+		expect(response.status).toBe(400);
+		expect(context.calls).toStrictEqual([]);
+	});
+
+	it.each([
+		["answerRequest", "shipfr request answer"],
+		["withdrawRequest", "shipfr request withdraw"],
+	] as const)(
+		"refuses a page's %s when the service can't name the local user",
+		async (method, command) => {
+			const context = setup();
+			const response = await post(
+				context,
+				API_ROUTES[method],
+				method === "answerRequest" ? answer : withdraw,
+				page,
+			);
+			expect(response.status).toBe(400);
+			expect(await response.json()).toMatchObject({
+				error: { code: "invalid_input", hint: expect.stringContaining(command) },
+			});
+			expect(context.calls).toStrictEqual([]);
+		},
+	);
 });
