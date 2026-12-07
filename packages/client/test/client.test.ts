@@ -149,6 +149,8 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	showRelease: [{ scope: { cwd: "/a" }, ref: "0.12.0" }],
 	createRelease: [{ scope: { cwd: "/a" }, version: "0.12.0", due: "2026-12-20" }],
 	editRelease: [{ scope: { cwd: "/a" }, ref: "0.12.0", status: "released", leave_out: true }],
+	releaseNotes: [{ scope: { cwd: "/a" }, ref: "0.12.0" }],
+	releaseChangelog: [{ scope: { cwd: "/a" } }],
 	claimIssue: [{ scope: { cwd: "/a" }, ref: "ATL-1", holder: HOLDER, lease_minutes: 30 }],
 	renewClaim: [{ scope: { cwd: "/a" }, ref: "ATL-1", holder: HOLDER }],
 	releaseClaim: [{ scope: { cwd: "/a" }, ref: "ATL-1", holder: HOLDER }],

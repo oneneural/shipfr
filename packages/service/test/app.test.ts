@@ -257,6 +257,8 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		expected_revision: "sha256:abc",
 		idempotency_key: "k-5",
 	},
+	releaseNotes: { scope, ref: "0.12.0" },
+	releaseChangelog: { scope },
 	claimIssue: { scope, ref: "ATL-42", holder: HOLDER, lease_minutes: 30, start: true },
 	renewClaim: { scope, ref: "ATL-42", holder: HOLDER },
 	releaseClaim: { scope, ref: "ATL-42", holder: HOLDER, control: "ATL-42-e1-c1" },
