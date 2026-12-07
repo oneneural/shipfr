@@ -323,3 +323,166 @@ describe("a dispatch key starts an attempt once (SHIP-335.3)", () => {
 		value(await api.postProgress({ scope, ref: "ATL-42", holder: A, summary: "Going on." }));
 	});
 });
+
+describe("dispatch keys after the PR 213 review (SHIP-335.4)", () => {
+	const HERDR = { name: "herdr", controls: ["cancel", "retry"] } as const;
+
+	it("refuses a dispatch key, retry_of, runner, workspace or folder on next without a claim", async () => {
+		const { api } = atlas();
+		for (const [field, extra] of [
+			["dispatch_key", { dispatch_key: "k" }],
+			["retry_of", { retry_of: "ATL-42-e1" }],
+			["runner", { runner: HERDR }],
+			["workspace", { workspace: { branch: "main" } }],
+			["folder", { folder: "/dev/atlas" }],
+		] as const) {
+			expect(error(await api.nextIssue({ scope, ...extra }))).toMatchObject({
+				code: "invalid_input",
+				details: { field },
+			});
+		}
+	});
+
+	it("keys next's idempotency receipt by the dispatch key too", async () => {
+		const { api, files } = atlas();
+		const key = "0b5c2f4e-7a1d-4c3b-9e8f-112233445566";
+		const ask = { scope, holder: A, claim: true, start: true, idempotency_key: key } as const;
+		value(await api.nextIssue({ ...ask, dispatch_key: "k1" }));
+		expect(value(await api.nextIssue({ ...ask, dispatch_key: "k1" })).execution?.execution.id).toBe(
+			files()[0]?.slice(0, -3),
+		);
+		expect(error(await api.nextIssue({ ...ask, dispatch_key: "k2" })).code).toBe(
+			"conflict.idempotency_reused",
+		);
+	});
+
+	it("makes a killed keyed start's file again with the resend's runner, from every way of starting", async () => {
+		const starts: Record<string, (api: Api) => Promise<Outcome<unknown>>> = {
+			start: (api: Api) =>
+				api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR, dispatch_key: "k" }),
+			claim: (api: Api) =>
+				api.claimIssue({
+					scope,
+					ref: "ATL-42",
+					holder: A,
+					start: true,
+					runner: HERDR,
+					dispatch_key: "k",
+				}),
+			next: (api: Api) =>
+				api.nextIssue({
+					scope,
+					holder: A,
+					claim: true,
+					start: true,
+					runner: HERDR,
+					dispatch_key: "k",
+				}),
+		};
+		for (const [how, start] of Object.entries(starts)) {
+			const { api, content, files, file } = atlas();
+			value(await start(api));
+			const [name] = files();
+			if (name === undefined) throw new Error(how);
+			// The start was killed after its claim and row, before its file landed.
+			content.executions.get(ROOT)?.delete(name);
+			value(await start(api));
+			expect(files(), how).toStrictEqual([name]);
+			expect(file(name), how).toContain('dispatch_key: "k"');
+			expect(file(name), how).toContain('runner:\n  name: "herdr"');
+		}
+	});
+
+	it("returns a found attempt when its issue file is gone", async () => {
+		const { api, content } = atlas();
+		value(await api.startExecution({ scope, ref: "ATL-42", holder: A, dispatch_key: "gone" }));
+		value(await api.releaseClaim({ scope, ref: "ATL-42", holder: A }));
+		content.issues.get(ROOT)?.delete("ATL-42-login.md");
+		const started = value(
+			await api.startExecution({ scope, ref: "ATL-43", holder: A, dispatch_key: "gone" }),
+		);
+		expect(started).toMatchObject({
+			dispatched: true,
+			issue: { id: "ATL-42" },
+			execution: { id: "ATL-42-e1" },
+		});
+		const next = value(
+			await api.nextIssue({ scope, holder: A, claim: true, start: true, dispatch_key: "gone" }),
+		);
+		expect(next).toMatchObject({
+			issue: null,
+			execution: { dispatched: true, execution: { id: "ATL-42-e1" } },
+		});
+	});
+
+	it("parses a file whose dispatch_key value is on the next line", async () => {
+		const { api, content, file } = atlas();
+		value(await api.startExecution({ scope, ref: "ATL-42", holder: A, dispatch_key: "ci:run-7" }));
+		value(await api.releaseClaim({ scope, ref: "ATL-42", holder: A }));
+		const text = file("ATL-42-e1.md").replace(
+			'dispatch_key: "ci:run-7"',
+			'dispatch_key:\n  "ci\\x3arun-7"',
+		);
+		expect(text).not.toContain("ci:run-7");
+		content.execution(ROOT, "ATL-42-e1.md", text);
+		expect(
+			value(
+				await api.startExecution({ scope, ref: "ATL-42", holder: A, dispatch_key: "ci:run-7" }),
+			),
+		).toMatchObject({ dispatched: true, execution: { id: "ATL-42-e1" } });
+	});
+
+	it("reads the key from the frontmatter, however it is quoted, and never from the body", async () => {
+		const spellings: readonly [string, string][] = [
+			["'k-1'", "k-1"],
+			["k-1 # set by hand", "k-1"],
+			['"k-1"   # quoted, with a comment', "k-1"],
+		];
+		for (const [spelled, key] of spellings) {
+			const { api, content, file } = atlas();
+			value(await api.startExecution({ scope, ref: "ATL-42", holder: A, dispatch_key: "seed" }));
+			value(await api.releaseClaim({ scope, ref: "ATL-42", holder: A }));
+			content.execution(
+				ROOT,
+				"ATL-42-e1.md",
+				file("ATL-42-e1.md").replace('dispatch_key: "seed"', `dispatch_key: ${spelled}`),
+			);
+			expect(
+				value(await api.startExecution({ scope, ref: "ATL-42", holder: A, dispatch_key: key })),
+				spelled,
+			).toMatchObject({ dispatched: true, execution: { id: "ATL-42-e1" } });
+		}
+		// A short key many files' text contains matches only the file that names it.
+		const { api, content, file, files } = atlas();
+		value(await api.startExecution({ scope, ref: "ATL-42", holder: A, dispatch_key: "a" }));
+		value(await api.releaseClaim({ scope, ref: "ATL-42", holder: A }));
+		value(await api.startExecution({ scope, ref: "ATL-43", holder: A, dispatch_key: "abc" }));
+		content.execution(
+			ROOT,
+			"ATL-43-e1.md",
+			`${file("ATL-43-e1.md")}
+dispatch_key: "a"
+`,
+		);
+		expect(
+			value(await api.startExecution({ scope, ref: "ATL-43", holder: A, dispatch_key: "a" })),
+		).toMatchObject({ dispatched: true, execution: { id: "ATL-42-e1" } });
+		expect(files()).toStrictEqual(["ATL-42-e1.md", "ATL-43-e1.md"]);
+	});
+
+	it("looks for a keyed next's key once", async () => {
+		const { api, content } = atlas();
+		const read = content.readExecutionTexts.bind(content);
+		let scans = 0;
+		content.readExecutionTexts = (root: string) => {
+			scans += 1;
+			return read(root);
+		};
+		value(
+			await api.nextIssue({ scope, holder: A, claim: true, start: true, dispatch_key: "once" }),
+		);
+		expect(scans).toBe(1);
+	});
+});
+
+type Api = ReturnType<typeof atlas>["api"];

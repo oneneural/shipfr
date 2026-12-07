@@ -138,6 +138,7 @@ export type {
 } from "./ports.ts";
 export {
 	COMMENTS_SCOPE,
+	CONTROLS_SCOPE,
 	EVIDENCE_SCOPE,
 	GIT_LINKS_SCOPE,
 	PortFailure,

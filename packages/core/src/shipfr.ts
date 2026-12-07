@@ -38,6 +38,8 @@ import {
 import { listComments } from "./comment-reads.ts";
 import { addComment } from "./comment-writes.ts";
 import { issueContext } from "./context.ts";
+import { listControls, showControl } from "./control-reads.ts";
+import { ackControl, cancelExecution, releaseControl, retryExecution } from "./control-writes.ts";
 import { createIssue } from "./create-issue.ts";
 import { createProject } from "./create-project.ts";
 import { type DispatchAsk, parseDispatch } from "./dispatch.ts";
@@ -253,6 +255,7 @@ export function createShipfr(ports: Ports): Shipfr {
 			readonly folder?: unknown;
 			readonly dispatch_key?: unknown;
 			readonly retry_of?: unknown;
+			readonly control?: unknown;
 		}): Promise<Outcome<IssueClaim>> =>
 			guard(() => {
 				if (request.start !== undefined && typeof request.start !== "boolean") {
@@ -263,6 +266,13 @@ export function createShipfr(ports: Ports): Shipfr {
 					);
 				}
 				const start = request.start === true;
+				if (request.control !== undefined && operation !== "release") {
+					return Promise.resolve(
+						failure("invalid_input", "control goes with a release: the control it answers.", {
+							details: { field: "control" },
+						}),
+					);
+				}
 				if (start && operation !== "claim") {
 					return Promise.resolve(
 						failure(
@@ -286,16 +296,24 @@ export function createShipfr(ports: Ports): Shipfr {
 						folder: _folder,
 						dispatch_key: _key,
 						retry_of: _retry,
+						control: _control,
 						...rest
 					} = request;
 					const asked = parseRequest(operation, rest);
 					if (!asked.ok) return asked;
 					const target = await findTarget(ports.content, project, request.ref, "Claim");
 					if (!target.ok) return target;
+					// A release that answers a control names it in the ended attempt's `## Ended` entry (ADR 0030).
+					const control =
+						request.control === undefined
+							? null
+							: await releaseControl(ports, project, target.value, request.control);
+					if (control !== null && !control.ok) return control;
 					return claimAndRecord(ports, project, operation, asked.value, target.value, {
 						start,
 						files,
 						...(opening === null ? {} : { opening }),
+						...(control === null ? {} : { control: control.value }),
 					});
 				};
 				switch (operation) {
@@ -595,6 +613,26 @@ export function createShipfr(ports: Ports): Shipfr {
 			guard(() => inProject(scope, "write", (project) => answerRequest(ports, project, input))),
 		withdrawRequest: ({ scope, ...input }) =>
 			guard(() => inProject(scope, "write", (project) => withdrawRequest(ports, project, input))),
+		// A control is a new file in `.shipfr/controls/`, and its acknowledgement one beside it (ADR 0030). No control
+		// path starts, signals or stops a process: the runner acts on what it reads.
+		cancelExecution: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => cancelExecution(ports, project, input))),
+		retryExecution: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => retryExecution(ports, project, input))),
+		showControl: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "read", (project) =>
+					showControl({ content: reader.content, claims }, project, input),
+				),
+			),
+		listControls: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "read", (project) =>
+					listControls({ content: reader.content, claims }, project, input),
+				),
+			),
+		ackControl: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => ackControl(ports, project, input))),
 		// Milestone files and the issues whose progress they derive: read through the reader only (ADR 0017).
 		listMilestones: ({ scope }) =>
 			guard(() => inProject(scope, "read", (project) => listMilestones(reader.content, project))),

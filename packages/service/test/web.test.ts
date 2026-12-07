@@ -389,6 +389,12 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 				"submitIssue",
 				// The inbox answers and withdraws requests (ADR 0029, SHIP-333.3), but only a token call asks one.
 				"askRequest",
+				// Controls reach the page with SHIP-335.6; until then only a token call writes or reads them.
+				"cancelExecution",
+				"retryExecution",
+				"showControl",
+				"listControls",
+				"ackControl",
 			]),
 		);
 		for (const method of others) {

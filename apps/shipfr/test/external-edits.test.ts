@@ -374,6 +374,80 @@ describe("edits made outside ShipFR while the service runs", () => {
 		});
 	});
 
+	it("gives control.created and control.acknowledged for a cancel and its acknowledgement, and control.changed live for an outside edit (ADR 0030)", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+		await startService(m);
+		json(
+			[
+				"execution",
+				"start",
+				"ATL-42",
+				"--runner",
+				"herdr",
+				"--controls",
+				"cancel",
+				"--actor",
+				"ship-cl",
+			],
+			atlas,
+			m,
+		);
+		const stream = await follow(m);
+		const asked = json<{ control: { id: string; uid: string; revision: string } }>(
+			["execution", "cancel", "ATL-42", "--reason", "Port clash.", "--actor", "jo"],
+			atlas,
+			m,
+		).control;
+		const [created] = await stream.settle(1, 1000);
+		expect(created).toMatchObject({
+			kind: "control.created",
+			origin: "shipfr",
+			issue: { id: "ATL-42" },
+			revision: asked.revision,
+			control: {
+				uid: asked.uid,
+				id: "ATL-42-e1-c1",
+				file: ".shipfr/controls/ATL-42-e1-c1.md",
+				state: "pending",
+			},
+		});
+		json(
+			["control", "ack", "ATL-42-e1-c1", "--accept", "--runner", "herdr", "--actor", "herdr"],
+			atlas,
+			m,
+		);
+		const [acked] = (await stream.settle(2, 1000)).slice(-1);
+		expect(acked).toMatchObject({
+			kind: "control.acknowledged",
+			origin: "shipfr",
+			control: {
+				uid: asked.uid,
+				id: "ATL-42-e1-c1",
+				file: ".shipfr/controls/ATL-42-e1-c1-ack.md",
+				state: "accepted",
+			},
+		});
+
+		const file = join(atlas, ".shipfr", "controls", "ATL-42-e1-c1.md");
+		const wroteAt = Date.now();
+		appendFileSync(file, "Edited by hand.\n");
+		const [changed] = (await stream.settle(3)).slice(-1);
+		await stream.live(2, wroteAt, "ATL-42-e1-c1.md");
+		expect(changed).toMatchObject({
+			kind: "control.changed",
+			origin: "external",
+			issue: { id: "ATL-42" },
+			control: {
+				uid: asked.uid,
+				id: "ATL-42-e1-c1",
+				file: ".shipfr/controls/ATL-42-e1-c1.md",
+				state: null,
+			},
+		});
+	});
+
 	it("gives issue.deleted within the live budget for a file `issue create` made with no service running", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");

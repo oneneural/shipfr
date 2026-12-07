@@ -1231,6 +1231,92 @@ export class MemoryContent implements ContentStore {
 		this.settled.push({ root, file: write.file, temps: write.temps, direction });
 	}
 
+	/** Control and acknowledgement files by project root, then file name (ADR 0030). */
+	readonly controls = new Map<string, Map<string, Uint8Array | string>>();
+	/** Every control or acknowledgement created, in order, with whether the project lock was held. */
+	readonly controlWrites: { name: string; locked: boolean }[] = [];
+	/** Runs between a control create's journal entry and its write, as another writer without the lock would. */
+	duringControlCreate: ((root: string, name: string) => Promise<void> | void) | undefined;
+	/** A control folder that can't be listed, by root, and why. */
+	readonly unlistableControls = new Map<string, string>();
+
+	/** Puts a control or acknowledgement file in place, as a person would; a string that isn't bytes is an unreadable entry's reason. */
+	controlFile(root: string, name: string, text: string | Uint8Array, unreadable = false): this {
+		let files = this.controls.get(root);
+		if (files === undefined) {
+			files = new Map();
+			this.controls.set(root, files);
+		}
+		files.set(
+			name,
+			unreadable ? (text as string) : typeof text === "string" ? encoder.encode(text) : text,
+		);
+		return this;
+	}
+
+	/** The bytes of a control or acknowledgement file, as written now. */
+	controlText(root: string, name: string): string {
+		const bytes = this.controls.get(root)?.get(name);
+		if (bytes === undefined || typeof bytes === "string")
+			throw new Error(`no control file ${name}`);
+		return new TextDecoder().decode(bytes);
+	}
+
+	async listControlFiles(root: string): Promise<IssueFolderRead> {
+		const reason = this.unlistableControls.get(root);
+		if (reason !== undefined) return { kind: "unreadable", message: reason };
+		return { kind: "read", names: [...(this.controls.get(root)?.keys() ?? [])].sort() };
+	}
+
+	async stampControlFiles(root: string): Promise<IssueStampsRead> {
+		const reason = this.unlistableControls.get(root);
+		if (reason !== undefined) return { kind: "unreadable", message: reason };
+		const files = [...(this.controls.get(root) ?? new Map<string, Uint8Array | string>())]
+			.sort(([a], [b]) => (a < b ? -1 : 1))
+			.map(([name, entry]) => ({
+				name,
+				stamp: typeof entry === "string" ? `unreadable:${entry}` : stampOf(entry),
+			}));
+		return { kind: "read", files };
+	}
+
+	async readControlFile(root: string, name: string): Promise<SourceRead> {
+		const entry = this.controls.get(root)?.get(name);
+		if (entry === undefined) return { kind: "missing" };
+		if (typeof entry === "string") return { kind: "unreadable", message: entry };
+		return { kind: "read", source: parseSource(entry), modifiedAt: MEMORY_MTIME };
+	}
+
+	async createControlFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite> {
+		const bytes = bytesOf(file);
+		await this.begin(journal, {
+			file: name,
+			newRevision: revisionOf(bytes),
+			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
+			edited: keysOf(file),
+			body: null,
+		});
+		await this.duringControlCreate?.(root, name);
+		this.beforeCreate?.(`.shipfr/controls/${name}`);
+		if (this.controls.get(root)?.has(name) === true) return { kind: "exists" };
+		this.controlWrites.push({ name, locked: (this.locks?.held.size ?? 0) > 0 });
+		this.controlFile(root, name, bytes);
+		return { kind: "created", revision: revisionOf(bytes) };
+	}
+
+	async settleControlWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void> {
+		this.settled.push({ root, file: write.file, temps: write.temps, direction });
+	}
+
 	/** Git link files by project root, then file name (ADR 0028). */
 	readonly gitLinks = new Map<string, Map<string, Uint8Array | string>>();
 	/** Every Git link created, in order, with whether the project lock was held. */

@@ -195,7 +195,7 @@ describe("starting an execution", () => {
 		const next = value(
 			await t.api.nextIssue({ scope: t.scope, claim: true, start: true, holder: A }),
 		);
-		expect(next.execution?.execution.id).toBe(`${next.issue.id}-e1`);
+		expect(next.execution?.execution.id).toBe(`${next.issue?.id}-e1`);
 		expect(error(await t.api.nextIssue({ scope: t.scope, start: true })).code).toBe(
 			"invalid_input",
 		);

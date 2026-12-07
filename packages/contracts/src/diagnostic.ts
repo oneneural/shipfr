@@ -190,6 +190,13 @@ export type DiagnosticCode =
 	 */
 	| "request.resolution_ignored"
 	| "request.changed_since_answer"
+	/**
+	 * A control's acknowledgement doesn't count (ADR 0030): it breaks the format, names another control, is a refusal
+	 * without a reason, or a withdrawal by someone other than the asker or a person. The control stays as if unanswered.
+	 */
+	| "control.ack_ignored"
+	/** `.shipfr/controls/` can't be read: an attempt is shown without its controls (ADR 0030). */
+	| "controls.unreadable"
 	/** A checkout capture's work tree has uncommitted changes, which are not among its paths (ADR 0028). */
 	| "git_link.dirty"
 	/** A checkout capture found no base to compare with, so it records no changed paths (ADR 0028). */

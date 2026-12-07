@@ -1,5 +1,6 @@
 import {
 	ACTIVITY_KINDS,
+	type AckControlInput,
 	type ActivityKind,
 	type AddAgentInput,
 	type AddCommentInput,
@@ -11,12 +12,17 @@ import {
 	type ArchiveProjectInput,
 	type AskRequestInput,
 	type BindRepositoryInput,
+	type CancelExecutionInput,
 	type CheckImportBundleInput,
 	type ClaimIssueInput,
+	CONTROL_OUTCOMES,
+	CONTROL_STATES,
 	type CreateDocInput,
 	type CreateIssueInput,
 	type CreateMilestoneInput,
 	type CreateProjectInput,
+	DISPATCH_KEY,
+	DISPATCH_KEY_MAX,
 	type EditIssueInput,
 	type EditMilestoneInput,
 	EXECUTION_CONTROLS,
@@ -31,6 +37,7 @@ import {
 	type IssueContextInput,
 	type ListActivityInput,
 	type ListCommentsInput,
+	type ListControlsInput,
 	type ListDocLinksInput,
 	type ListDocsInput,
 	type ListEvidenceInput,
@@ -54,6 +61,7 @@ import {
 	type RenameDocInput,
 	type ResetClaimsInput,
 	type ResumeExecutionInput,
+	type RetryExecutionInput,
 	type ReviewPlanInput,
 	type RevokeClaimInput,
 	type Scope,
@@ -61,6 +69,7 @@ import {
 	type SetHomeInput,
 	type ShipfrApi,
 	type ShowAgentInput,
+	type ShowControlInput,
 	type ShowDocInput,
 	type ShowExecutionInput,
 	type ShowImageInput,
@@ -111,6 +120,8 @@ function exact<T>() {
 // Only shapes are checked here; core checks every value, exactly as for the CLI.
 const text = z.string();
 const list = z.array(text).readonly();
+/** ADR 0030: the shared form of a dispatch key, checked again in core. */
+const dispatchKey = z.string().max(DISPATCH_KEY_MAX).regex(DISPATCH_KEY);
 
 const scope = exact<Scope>()(z.strictObject({ cwd: text, project: text.exactOptional() }));
 
@@ -453,6 +464,52 @@ const withdrawRequest = exact<WithdrawRequestInput>()(
 	}),
 );
 
+// Controls (ADR 0030): token calls only until SHIP-335.6; who asks or acknowledges is named as a request's author.
+const cancelExecution = exact<CancelExecutionInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		reason: text.exactOptional(),
+		author: requestAuthor,
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
+const retryExecution = exact<RetryExecutionInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		reason: text.exactOptional(),
+		author: requestAuthor,
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
+const showControl = exact<ShowControlInput>()(
+	z.strictObject({ scope: scope.readonly(), id: text }),
+);
+
+const listControls = exact<ListControlsInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		issue: text.exactOptional(),
+		execution: text.exactOptional(),
+		state: z.array(z.enum(CONTROL_STATES)).readonly().exactOptional(),
+	}),
+);
+
+const ackControl = exact<AckControlInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		id: text,
+		outcome: z.enum(CONTROL_OUTCOMES),
+		reason: text.exactOptional(),
+		runner: text.exactOptional(),
+		author: requestAuthor,
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
 const listComments = exact<ListCommentsInput>()(
 	z.strictObject({
 		scope: scope.readonly(),
@@ -559,7 +616,7 @@ const claimIssue = exact<ClaimIssueInput>()(
 		runner: runner.exactOptional(),
 		workspace: workspace.exactOptional(),
 		folder: text.exactOptional(),
-		dispatch_key: text.exactOptional(),
+		dispatch_key: dispatchKey.exactOptional(),
 		retry_of: text.exactOptional(),
 	}),
 );
@@ -574,7 +631,7 @@ const nextIssue = exact<NextIssueInput>()(
 		runner: runner.exactOptional(),
 		workspace: workspace.exactOptional(),
 		folder: text.exactOptional(),
-		dispatch_key: text.exactOptional(),
+		dispatch_key: dispatchKey.exactOptional(),
 		retry_of: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
 		agent: text.exactOptional(),
@@ -582,7 +639,7 @@ const nextIssue = exact<NextIssueInput>()(
 );
 
 const releaseClaim = exact<ReleaseClaimInput>()(
-	z.strictObject({ scope: scope.readonly(), ref: text, holder }),
+	z.strictObject({ scope: scope.readonly(), ref: text, holder, control: text.exactOptional() }),
 );
 
 const revokeClaim = exact<RevokeClaimInput>()(
@@ -768,7 +825,7 @@ const startExecution = exact<StartExecutionInput>()(
 		runner: runner.exactOptional(),
 		workspace: workspace.exactOptional(),
 		folder: text.exactOptional(),
-		dispatch_key: text.exactOptional(),
+		dispatch_key: dispatchKey.exactOptional(),
 		retry_of: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
 	}),
@@ -962,6 +1019,11 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	listRequests,
 	answerRequest,
 	withdrawRequest,
+	cancelExecution,
+	retryExecution,
+	showControl,
+	listControls,
+	ackControl,
 	listMilestones,
 	showMilestone,
 	createMilestone,

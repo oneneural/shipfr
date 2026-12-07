@@ -72,16 +72,22 @@ export function registerClaims(cli: Runner, issue: Command): void {
 	issue
 		.command("release <ref>")
 		.description("end your claim on an issue, so others can take it")
+		.option(
+			"--control <id>",
+			"the cancel or retry this release answers (ATL-44-e1-c1): its ID goes in the attempt's Ended entry",
+		)
 		.option(...ACTOR_OPTION)
 		.action(async (ref: string, _options: unknown, command: Command) => {
 			cli.ran = "issue.release";
 			const options = command.optsWithGlobals<ClaimOptions>();
 			const holder = await cli.holderOf("issue.release", options);
 			if (holder === null) return;
+			const { control } = command.optsWithGlobals<{ control?: string }>();
 			const outcome = await cli.io.api.releaseClaim({
 				scope: scopeOf(cli.io.cwd, options.project),
 				ref,
 				holder,
+				...(control === undefined ? {} : { control }),
 			});
 			cli.report("issue.release", outcome, (value, here) =>
 				human.issueClaim(value, "release", here),

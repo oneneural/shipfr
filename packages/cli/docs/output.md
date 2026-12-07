@@ -443,6 +443,21 @@ A request is its own file, `.shipfr/requests/<issue ID>-q<n>.md`, and its answer
   A request edited after its resolution keeps it, with `request_changed: true`, `option_label` null (the `option` key stays) and the warning `request.changed_since_answer`, which `request show` prints under the answer.
   A resolution that doesn't count (`fault` `invalid`, `no_seal`, `bad_seal`, `no_key`, `own_request`, `not_a_person` or `bad_answer`) leaves the request `pending`, with the note `request.resolution_ignored`; ShipFR never removes it, so a later answer is `request.resolved` until a person removes the file by hand.
 
+### Controls
+
+`execution cancel <ref>` and `execution retry <ref>` ask an attempt's runner to stop it or start it again, and `control list`, `control show` and `control ack` read and answer those controls ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md), [the rules](../../core/docs/controls.md)).
+A control is its own file, `.shipfr/controls/<execution ID>-c<n>.md`, and its acknowledgement one more beside it, `<control ID>-ack.md`; the execution file never changes, and ShipFR never starts, signals or stops a process.
+
+- **Asking.** `<ref>` is an execution ID (`ATL-44-e1`, any case) or UID, or an issue for its live attempt (a retry: else its latest). `--reason` says why, `--idempotency-key` makes a repeat return the first control, `--actor` names who asks. A cancel of an ended attempt is `execution.ended` (exit 4); a second open control of the same kind is `conflict.control_pending` (exit 4), naming it.
+- **`execution cancel`, `execution retry`** (`execution.cancel`, `execution.retry`, `ControlCreate`): `project`, `issue` and `control` (`ControlView`). Text: `Asked to cancel ATL-44-e1  ATL-44-e1-c1`, the issue, the state, the runner, the file, the project, and what happens next: a runner that doesn't list the kind, or no runner, shows `unsupported` at once.
+- **`control list`** (`control.list`, `ControlList`): one line a control, newest first: `ID  KIND  STATE  RUNNER  ASKED BY  ASKED AT`. `--issue`, `--execution`, `--pending` or `--state` (`pending`, `unsupported`, `accepted`, `refused`, `withdrawn`, `done` or `all`, comma-separated) narrow it; every state by default.
+- **`control show <id>`** (`control.show`, `ControlShow`): the control with its attempt, runner, asker, reason, its acknowledgement (who, the runner, when, the file and why) and what its state means. An unknown control is `not_found.control` (exit 3).
+- **`control ack <id>`** (`control.ack`, `ControlAck`): `--accept`, `--refuse --reason <text>`, or `--withdraw`, one of them; `--runner <name>` names the runner answering. The first acknowledgement wins: a later one is `control.acknowledged` (exit 4), naming it. A withdrawal is the asker's, or a person's in a terminal (standard input and output, without `--json`, sent as `via: terminal`); anyone else's is `control.person_required` (exit 5). Prints the control as it stands after.
+- **`issue release --control <id>`** names the cancel or retry the release answers: the attempt's `## Ended` entry gets `- Control: <id>`. A control of another attempt is `invalid_input` (exit 2) and nothing is released.
+- **States:** `pending` (no acknowledgement, the runner lists the kind), `unsupported` (it doesn't, or there is no runner), `accepted`, `refused`, `withdrawn`, and `done`: a cancel whose attempt ended after it was asked, a retry whose ID an attempt took as its `dispatch_key` (`retried_by` names it).
+- **`ControlView`:** `id`, `uid`, `file`, `issue` (`id`, `uid`), `execution` (`id`, `uid`), `kind`, `actor`, `agent`, `via`, `session`, `created_at`, `reason`, `state`, `runner` (`name`, `supports`, or null), `retried_by`, `ack`, `valid`, `revision` and `diagnostics`.
+  `ack` (`ControlAckView`, or null) has `id`, `uid`, `file`, `outcome`, `runner`, `actor`, `agent`, `via`, `session`, `created_at`, `body`, `counts`, `revision` and `diagnostics`. One that doesn't count (it breaks the format, names another control, refuses without a reason, or withdraws as neither the asker nor a person) carries the note `control.ack_ignored`, and the control reads as unanswered.
+
 ## Milestones
 
 Milestones group a project's issues (ADR 0017): files in `.shipfr/milestones/`, which an issue names with `milestone_uid` ([rules](../../core/docs/milestones.md)).

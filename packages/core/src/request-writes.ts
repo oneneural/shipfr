@@ -78,7 +78,7 @@ interface RequestPorts {
 }
 
 /** Who asks, answers or withdraws, as checked. */
-interface Author {
+export interface Author {
 	readonly actor: string;
 	readonly via: string;
 	readonly agent?: string;
@@ -908,7 +908,7 @@ function parseOptions(kind: RequestKind, given: unknown): Outcome<RequestOption[
  * A body as written: line endings as `\n`, blank lines at both ends trimmed, a final newline; empty when none is
  * given. More than `REQUEST_BODY_MAX` bytes is refused.
  */
-function parseBody(given: unknown, field: string, noun: string): Outcome<string> {
+export function parseBody(given: unknown, field: string, noun: string): Outcome<string> {
 	if (given === undefined || given === null) return success("");
 	if (typeof given !== "string") {
 		return failure("invalid_input", `${noun}'s text is a string.`, { details: { field } });
@@ -929,7 +929,7 @@ function parseBody(given: unknown, field: string, noun: string): Outcome<string>
 	return success(`${text}\n`);
 }
 
-function parseAuthor(author: RequestAuthor | undefined, noun: string): Outcome<Author> {
+export function parseAuthor(author: RequestAuthor | undefined, noun: string): Outcome<Author> {
 	const bad = (field: string, expected: string): Outcome<Author> =>
 		failure("invalid_input", `${noun}'s author has no valid ${field}: ${expected}.`, {
 			details: { field: `author.${field}` },

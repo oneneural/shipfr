@@ -371,6 +371,40 @@ async function liveUnkeyed(
 	);
 }
 
+/**
+ * The issue of the caller's live attempt in the project whose file is missing: a keyed start killed after its claim
+ * and row, before its file landed (ADR 0030). A keyed `issue next` resends there, as `execution start` and
+ * `issue claim` do, instead of picking another issue. Null when there is none.
+ */
+export async function orphanedStart(
+	ports: ExecutionPorts,
+	project: ProjectDetail,
+	asked: Asked,
+): Promise<string | null> {
+	if (asked.holder == null) return null;
+	const claims = await ports.runtime.readClaims(project.uid);
+	const listed = await ports.content.listExecutionFiles(project.path);
+	if (claims.kind !== "read" || listed.kind !== "read") return null;
+	const names = new Set(listed.names);
+	const held = [...claims.records]
+		.filter(([, record]) => record.state === "held")
+		.map(([uid]) => uid);
+	for (const issueUid of held.sort()) {
+		const read = await ports.runtime.readClaim(
+			{ projectUid: project.uid, issueUid },
+			asked.holder.token,
+		);
+		const claim = callerClaimOf(read, ports.clock.now());
+		if (read.kind !== "read" || claim === null) continue;
+		const row = read.executions.find(
+			(candidate) => candidate.endedAt === null && candidate.generation === claim.generation,
+		);
+		if (row !== undefined && !names.has(row.file.slice(row.file.lastIndexOf("/") + 1)))
+			return issueUid;
+	}
+	return null;
+}
+
 /** One more than the highest number among the issue's executions: in its file names, their IDs and this machine's rows. */
 function nextNumber(
 	issueId: string,
@@ -390,6 +424,17 @@ function nextNumber(
 	return highest + 1;
 }
 
+/** What a claim call does besides claiming. */
+interface ClaimOptions {
+	readonly start: boolean;
+	readonly files: boolean;
+	readonly opening?: Opening;
+	/** The dispatch key was looked for already under this lock (`issue next`), so it isn't looked for again. */
+	readonly looked?: true;
+	/** A release's control, checked already: its ID goes in the `## Ended` entry (ADR 0030). */
+	readonly control?: string;
+}
+
 /**
  * A claim call that may end executions (claim, release, revoke) and, with `start`, open one: inside a journaled write
  * when the project can be written, so each ended execution gets its `## Ended` entry; otherwise (a paused project) the
@@ -401,7 +446,7 @@ export async function claimAndRecord(
 	operation: ClaimOperation,
 	asked: Asked,
 	target: ClaimTarget,
-	options: { readonly start: boolean; readonly files: boolean; readonly opening?: Opening },
+	options: ClaimOptions,
 ): Promise<Outcome<IssueClaim>> {
 	const claimed = await claimOnce(ports, project, operation, asked, target, options);
 	// Only a start says where an attempt works: its overlaps come with the answer (ADR 0030).
@@ -420,11 +465,14 @@ async function claimOnce(
 	operation: ClaimOperation,
 	asked: Asked,
 	target: ClaimTarget,
-	options: { readonly start: boolean; readonly files: boolean; readonly opening?: Opening },
+	options: ClaimOptions,
 ): Promise<Outcome<IssueClaim>> {
 	const run = async (session: WriteSession | null): Promise<Outcome<IssueClaim>> => {
 		if (options.start && session !== null) {
-			const dispatched = await dispatchedFirst(ports, project, options.opening ?? null, asked);
+			const dispatched =
+				options.looked === true
+					? success(null)
+					: await dispatchedFirst(ports, project, options.opening ?? null, asked);
 			if (!dispatched.ok) return dispatched;
 			if (dispatched.value !== null) {
 				const { target: named, claim, execution } = dispatched.value;
@@ -462,6 +510,7 @@ async function claimOnce(
 			executions,
 			{
 				actor: asked.actor,
+				...(options.control === undefined ? {} : { control: options.control }),
 			},
 		);
 		if (!written.ok) return written;
@@ -495,7 +544,8 @@ export async function writeExecutions(
 	target: ClaimTarget,
 	holder: ClaimHolder | null,
 	changes: ExecutionChanges,
-	by: { readonly actor: string } | null = null,
+	/** Who ended it, for `revoked` and `reset`; with `control`, the control a release answers (ADR 0030). */
+	by: { readonly actor: string; readonly control?: string } | null = null,
 	/** Files already read and parsed under this lock, so the same revision isn't parsed again. */
 	known: readonly ExecutionFile[] = [],
 	/** What a file this call creates starts with (ADR 0030). */
@@ -524,6 +574,9 @@ export async function writeExecutions(
 						...(end.by !== null && (end.outcome === "revoked" || end.outcome === "reset")
 							? ([["By", end.by]] as const)
 							: []),
+						...(by?.control !== undefined && end.outcome === "released"
+							? ([["Control", by.control]] as const)
+							: []),
 					],
 				},
 				end: { ended_at: wholeSeconds(new Date(end.at)), outcome: end.outcome },
@@ -551,18 +604,10 @@ export async function writeExecutions(
 			opened,
 			holder,
 			knownFile(known, opened),
-			// Only a file made now takes the start's runner and workspace; a live one's file made again doesn't, but a
-			// keyed start making it again names it by its key (ADR 0030: the start was killed before the file landed).
-			changes.started !== null
-				? opening
-				: opening?.dispatchKey == null
-					? null
-					: {
-							runner: null,
-							workspace: null,
-							dispatchKey: opening.dispatchKey,
-							retryOf: opening.retryOf ?? null,
-						},
+			// Only a file made now takes the start's runner and workspace; a live one's file made again doesn't, unless a
+			// keyed start makes it again: that start was killed before its file landed, so the file is the resend's
+			// whole opening, its runner and workspace with its key (ADR 0030).
+			changes.started !== null || opening?.dispatchKey != null ? opening : null,
 		);
 		if (!created.ok) return created;
 		const summary = created.value.summary;
@@ -1421,11 +1466,32 @@ export interface Dispatched {
 }
 
 /**
- * Whether an execution file's text may hold `key` as its `dispatch_key`: it has the key's characters, or its
- * `dispatch_key` line has a YAML escape, which can spell them otherwise. The parse decides.
+ * Whether an execution file's text may hold `key` as its `dispatch_key`, so it must be parsed. Only its frontmatter
+ * is looked at, so a short key that many files' text happens to contain still parses only the file that names it:
+ * - its one top-level `dispatch_key:` line has a plain or simply quoted value: it may when that value is the key;
+ * - that value is anything else (empty, so it is on the next lines; a block scalar, anchor, alias, tag or flow value;
+ *   a YAML escape), the line is there twice, or the key is spelled otherwise (`"dispatch_key":`): it may. The parse
+ *   decides.
  */
 function mayName(text: string, key: string): boolean {
-	return text.includes(key) || /^dispatch_key:[^\n]*\\/m.test(text);
+	const front = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)?.[1];
+	if (front === undefined) return false;
+	const lines = [...front.matchAll(/^dispatch_key:(.*)$/gm)].map((match) =>
+		(match[1] ?? "").trim(),
+	);
+	if (lines.length === 0) return front.includes("dispatch_key");
+	const [raw] = lines;
+	if (lines.length > 1 || raw === undefined) return true;
+	const quoted = /^"([^"\\]*)"\s*(?:#.*)?$/.exec(raw) ?? /^'([^']*)'\s*(?:#.*)?$/.exec(raw);
+	if (quoted !== null) return quoted[1] === key;
+	const plain = raw.replace(/\s+#.*$/, "").trim();
+	if (plain === "" || plain.includes("\\") || /^["'|>&*!%@`[{]/.test(plain)) return true;
+	return plain === key;
+}
+
+/** The issue ID an execution ID is made of (`ATL-42` of `ATL-42-e1`), or null. */
+function issueIdOf(executionId: string | null): string | null {
+	return executionId === null ? null : (/^(.+)-e[1-9][0-9]*$/.exec(executionId)?.[1] ?? null);
 }
 
 /**
@@ -1470,18 +1536,16 @@ async function findDispatched(
 		}
 	}
 	if (found === null) return success(null);
-	const target = await findTarget(ports.content, project, found.issueUid as string, "Start");
-	if (!target.ok) return target;
+	const issueUid = found.issueUid as string;
+	// The key names the attempt for good, so it is the answer even when its issue file is gone or ambiguous now: the
+	// target is then what the execution file knows of it.
+	const read = await findTarget(ports.content, project, issueUid, "Start");
+	const target: ClaimTarget = read.ok
+		? read.value
+		: { uid: issueUid, id: issueIdOf(found.id), title: null, file: "", name: "" };
 	const claim = callerClaimOf(
-		await ports.runtime.readClaim(
-			{ projectUid: project.uid, issueUid: target.value.uid },
-			holder?.token,
-		),
+		await ports.runtime.readClaim({ projectUid: project.uid, issueUid }, holder?.token),
 		ports.clock.now(),
 	);
-	return success({
-		target: target.value,
-		claim,
-		execution: await summaryNow(ports, project, found, target.value),
-	});
+	return success({ target, claim, execution: await summaryNow(ports, project, found, target) });
 }

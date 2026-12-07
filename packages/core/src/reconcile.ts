@@ -3,6 +3,7 @@ import {
 	type ChangedIssue,
 	type ChangeKind,
 	COMMENTS_FOLDER,
+	CONTROLS_FOLDER,
 	type DocumentChange,
 	EVIDENCE_FOLDER,
 	GIT_LINKS_FOLDER,
@@ -30,6 +31,7 @@ import type {
 } from "./ports.ts";
 import {
 	COMMENTS_SCOPE,
+	CONTROLS_SCOPE,
 	EVIDENCE_SCOPE,
 	GIT_LINKS_SCOPE,
 	PortFailure,
@@ -59,6 +61,8 @@ const OTHER_FILE_KINDS: ReadonlySet<ChangeKind> = new Set<ChangeKind>([
 	"evidence.added",
 	"request.created",
 	"request.resolved",
+	"control.created",
+	"control.acknowledged",
 	"execution.started",
 	"execution.updated",
 	"execution.ended",
@@ -216,15 +220,18 @@ interface Seen {
 	gitLinks: Map<string, SeenComment> | null;
 	/** The request and resolution files by name in `.shipfr/requests/` (ADR 0029), seen as comment files are. */
 	requests: Map<string, SeenComment> | null;
+	/** The control and acknowledgement files by name in `.shipfr/controls/` (ADR 0030), seen as comment files are. */
+	controls: Map<string, SeenComment> | null;
 }
 
 /**
  * A folder of records ShipFR creates one file each and the watcher reports by name, `<scope><name>`: comments (ADR 0021),
- * reviews (ADR 0026), evidence (ADR 0026), Git links (ADR 0028) and requests with their resolutions (ADR 0029). All are
+ * reviews (ADR 0026), evidence (ADR 0026), Git links (ADR 0028), requests with their resolutions (ADR 0029) and controls
+ * with their acknowledgements (ADR 0030). All are
  * seen, compared and reported alike.
  */
 interface RecordFolder {
-	readonly state: "comments" | "reviews" | "evidence" | "gitLinks" | "requests";
+	readonly state: "comments" | "reviews" | "evidence" | "gitLinks" | "requests" | "controls";
 	readonly scope: string;
 	readonly folder: string;
 	/** The number at the end of a record's ID, to find its issue by the ID its name starts with. */
@@ -234,7 +241,8 @@ interface RecordFolder {
 		| "review.changed"
 		| "evidence.changed"
 		| "git_link.changed"
-		| "request.changed";
+		| "request.changed"
+		| "control.changed";
 }
 
 const COMMENT_RECORDS: RecordFolder = {
@@ -278,12 +286,25 @@ const REQUEST_RECORDS: RecordFolder = {
 	changed: "request.changed",
 };
 
+/**
+ * A control's file is `<execution ID>-c<n>.md` and its acknowledgement's `<control ID>-ack.md` (ADR 0030); the issue's
+ * ID is what is left without `-e<n>-c<n>`.
+ */
+const CONTROL_RECORDS: RecordFolder = {
+	state: "controls",
+	scope: CONTROLS_SCOPE,
+	folder: CONTROLS_FOLDER,
+	suffix: /-e[0-9]+-c[0-9]+(-ack)?$/i,
+	changed: "control.changed",
+};
+
 const RECORD_FOLDERS: readonly RecordFolder[] = [
 	COMMENT_RECORDS,
 	REVIEW_RECORDS,
 	EVIDENCE_RECORDS,
 	GIT_LINK_RECORDS,
 	REQUEST_RECORDS,
+	CONTROL_RECORDS,
 ];
 
 /** The record files of each folder that may differ from what was seen, with their stamps when taken. */
@@ -373,10 +394,18 @@ export function createReconciler(
 				? await content.readReviewFile(entry.path, name)
 				: kind === REQUEST_RECORDS
 					? await content.readRequestFile(entry.path, name)
-					: await content.readEvidenceFile(entry.path, name);
-		// A resolution is reported as its request's: the request's ID and UID (ADR 0029).
+					: kind === CONTROL_RECORDS
+						? await content.readControlFile(entry.path, name)
+						: await content.readEvidenceFile(entry.path, name);
+		// A resolution is reported as its request's: the request's ID and UID (ADR 0029); an acknowledgement as its
+		// control's (ADR 0030).
 		const fileId = name.replace(/\.md$/, "");
-		const ownId = kind === REQUEST_RECORDS ? fileId.replace(/-resolution$/i, "") : fileId;
+		const ownId =
+			kind === REQUEST_RECORDS
+				? fileId.replace(/-resolution$/i, "")
+				: kind === CONTROL_RECORDS
+					? fileId.replace(/-ack$/i, "")
+					: fileId;
 		if (read.kind === "missing") return "gone";
 		if (read.kind === "unreadable") {
 			return { revision: null, uid: null, id: ownId, issueUid: null };
@@ -384,10 +413,12 @@ export function createReconciler(
 		const data = read.source.ok ? read.source.data : {};
 		const text = (key: string): string | null =>
 			typeof data[key] === "string" ? (data[key] as string) : null;
-		const resolution = kind === REQUEST_RECORDS && ownId !== fileId;
+		const resolution = (kind === REQUEST_RECORDS || kind === CONTROL_RECORDS) && ownId !== fileId;
 		return {
 			revision: read.source.revision,
-			uid: resolution ? text("request_uid") : text("uid"),
+			uid: resolution
+				? text(kind === CONTROL_RECORDS ? "control_uid" : "request_uid")
+				: text("uid"),
 			id: resolution ? ownId : (text("id") ?? ownId),
 			issueUid: text("issue_uid"),
 		};
@@ -407,7 +438,9 @@ export function createReconciler(
 						? await content.stampEvidenceFiles(root)
 						: kind === REQUEST_RECORDS
 							? await content.stampRequestFiles(root)
-							: await content.stampGitLinkFiles(root);
+							: kind === CONTROL_RECORDS
+								? await content.stampControlFiles(root)
+								: await content.stampGitLinkFiles(root);
 		if (stamps.kind !== "read") return null;
 		return new Map(stamps.files.map((file) => [file.name, file.stamp]));
 	};
@@ -529,6 +562,7 @@ export function createReconciler(
 			evidence: null,
 			gitLinks: null,
 			requests: null,
+			controls: null,
 		};
 		seen.set(entry.uid, state);
 		try {
@@ -884,16 +918,18 @@ export function createReconciler(
 							? { evidence: { ...record, outcome: null, provenance: null, criteria: [] } }
 							: kind === REQUEST_RECORDS
 								? { request: { ...record, state: null } }
-								: {
-										// What the file holds now; nothing once it is gone, since the link's facts went with it.
-										git_link: {
-											...record,
-											kind: now === "gone" ? null : (now.link?.kind ?? null),
-											target: now === "gone" ? null : (now.link?.target ?? null),
-											change: null,
-											state: now === "gone" ? null : (now.link?.state ?? null),
-										},
-									}),
+								: kind === CONTROL_RECORDS
+									? { control: { ...record, state: null } }
+									: {
+											// What the file holds now; nothing once it is gone, since the link's facts went with it.
+											git_link: {
+												...record,
+												kind: now === "gone" ? null : (now.link?.kind ?? null),
+												target: now === "gone" ? null : (now.link?.target ?? null),
+												change: null,
+												state: now === "gone" ? null : (now.link?.state ?? null),
+											},
+										}),
 			});
 		}
 		return changes;
@@ -1028,15 +1064,29 @@ export function createReconciler(
 									? [{ kind: GIT_LINK_RECORDS, record: change.git_link, revision: change.revision }]
 									: change.kind === "request.created" || change.kind === "request.resolved"
 										? [{ kind: REQUEST_RECORDS, record: change.request, revision: change.revision }]
-										: change.kind === "issue.edited"
-											? (
-													change.reviews ?? (change.review === undefined ? [] : [change.review])
-												).flatMap((review) =>
-													review.revision === undefined
-														? []
-														: [{ kind: REVIEW_RECORDS, record: review, revision: review.revision }],
-												)
-											: [];
+										: change.kind === "control.created" || change.kind === "control.acknowledged"
+											? [
+													{
+														kind: CONTROL_RECORDS,
+														record: change.control,
+														revision: change.revision,
+													},
+												]
+											: change.kind === "issue.edited"
+												? (
+														change.reviews ?? (change.review === undefined ? [] : [change.review])
+													).flatMap((review) =>
+														review.revision === undefined
+															? []
+															: [
+																	{
+																		kind: REVIEW_RECORDS,
+																		record: review,
+																		revision: review.revision,
+																	},
+																],
+													)
+												: [];
 				for (const own of owns) {
 					const ownSeen = state?.[own.kind.state];
 					if (own.record === undefined || ownSeen == null) continue;
@@ -1072,6 +1122,7 @@ export function createReconciler(
 					state.evidence = null;
 					state.gitLinks = null;
 					state.requests = null;
+					state.controls = null;
 					state.workflowStale = true;
 					state.milestonesStale = true;
 					state.mountsStale = true;

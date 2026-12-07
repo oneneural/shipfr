@@ -2,6 +2,7 @@
 // Tests only, never shipped: `shipfr` as `src/bin.ts` runs it, with the real adapters, except that it kills itself
 // (SIGKILL: nothing runs after it, as when the machine loses power or a person kills it) at one step of an issue
 // write, named by SHIPFR_TEST_CRASH:
+// - `claimed`: just after a claim's runtime transaction (a start's claim and execution row), before any journal entry;
 // - `journaled`: just after the journal entry is recorded, before any temporary file;
 // - `temp`: once the temporary files are written and flushed, before the rename (an edit) or link (a create);
 // - `renamed`: just after that rename or link;
@@ -45,7 +46,11 @@ const runtime = (store: RuntimeStore): RuntimeStore => ({
 	readClaim: (key, token) => store.readClaim(key, token),
 	readClaims: (projectUid) => store.readClaims(projectUid),
 	readAllClaims: (projectUids) => store.readAllClaims(projectUids),
-	updateClaim: (key, token, decide) => store.updateClaim(key, token, decide),
+	updateClaim: async (key, token, decide) => {
+		const updated = await store.updateClaim(key, token, decide);
+		if (at === "claimed") die();
+		return updated;
+	},
 	readFence: (key, token) => store.readFence(key, token),
 	peekFence: (key, token) => store.peekFence(key, token),
 	rotateEpoch: (projectUid, rotation) => store.rotateEpoch(projectUid, rotation),
