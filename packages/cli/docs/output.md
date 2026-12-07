@@ -120,6 +120,7 @@ Failure:
 
 `issue show` (`IssueShow`) has `project`, `issue`, `blockers`, `blocks`, `documents`, `parent`, `children`, `children_progress`, `milestone` and `claim`, and `epic` when the issue is in one.
 `epic` is the epic `epic_uid` names, in the same form as `milestone` (`resolved: false` with a `link.epic_unresolved` warning when none has that UID); text output shows `Epic  epic-1  Sign in  (open)` ([epics](#epics)).
+`release` and `shipped_in` are there when the issue is filed in a release or one shipped it ([releases](#releases)).
 `milestone` is the milestone `milestone_uid` names (`{ "uid", "resolved", "id", "title", "status" }`, `resolved: false` with a `link.milestone_unresolved` warning when none has that UID), or null; text output shows `Milestone  m-1  Email sign-in  (open)` ([milestones](#milestones)).
 `parent` is the issue `parent_uid` names, in the same form as a blocker (null for a top-level issue); `children` lists, by readable ID, the issues whose `parent_uid` names this one, derived on each read;
 `children_progress` is `{ "done", "total" }`, those in a `done` state out of those not `canceled` (ADR 0017).
@@ -224,8 +225,8 @@ JSON
 ```
 
 - **The keys** are the API's own (`CreateIssueInput`, `EditIssueInput`), with the same values and rules as the flags:
-  - `issue create`: `title`, `parent`, `epic` (null: no epic), `type`, `status`, `priority`, `assignee`, `delegate`, `labels`, `estimate`, `due`, `documents`, `body`, `acceptance_criteria`. No nulls: a new issue has nothing to clear. The title may come from `--title` instead.
-  - `issue edit`: `title`, `type`, `parent`, `milestone`, `epic`, `status`, `priority`, `assignee`, `delegate`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `add_blocked_by`, `remove_blocked_by`, `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`,
+  - `issue create`: `title`, `parent`, `epic` (null: no epic), `release` (null: none), `type`, `status`, `priority`, `assignee`, `delegate`, `labels`, `estimate`, `due`, `documents`, `body`, `acceptance_criteria`. No nulls: a new issue has nothing to clear. The title may come from `--title` instead.
+  - `issue edit`: `title`, `type`, `parent`, `milestone`, `epic`, `release`, `status`, `priority`, `assignee`, `delegate`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `add_blocked_by`, `remove_blocked_by`, `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`,
     `blocked_next_action`, `estimate`, `body`, `criteria`.
     `null` clears an optional field, as `--clear` does.
   - Text values are strings, lists are lists of strings, `blocked` is `true` or `false`, `estimate` is `{ "value": 3, "unit": "points" }` and `criteria` is `{ "section", "action", "ids" | "texts" }` (one action per edit, not with `body`).
@@ -233,7 +234,7 @@ JSON
   - What says who, where or how stays a flag: the ref, `--project`, `--expected-revision`, `--idempotency-key`, `--actor`, `--check`, `--override`, `--reason` and `--dry-run`. A section entry is `issue note`'s.
 - **Mixing** the input with flags for other keys is one edit (`--input change.json --assignee lee`).
   A key given both ways is refused, naming the flag:
-  `Give each value once: "priority" (--priority or --clear priority) is in change.json and in a flag too.` This covers `--clear` against a key, `--no-type`, `--no-parent`, `--no-milestone` and `--no-epic` against theirs, `--body-file` against `body` and `--ac` against `acceptance_criteria`.
+  `Give each value once: "priority" (--priority or --clear priority) is in change.json and in a flag too.` This covers `--clear` against a key, `--no-type`, `--no-parent`, `--no-milestone`, `--no-epic` and `--no-release` against theirs, `--body-file` against `body` and `--ac` against `acceptance_criteria`.
   `--input -` and `--body-file -` together are refused: standard input is read once.
 - **Refusals** are `invalid_input` (exit 2) and write nothing, with `details.field: "input"` and `details.path`:
   a file that can't be read, standard input that is a terminal, not UTF-8 or over 4 MiB, text that isn't JSON (the parser's message), JSON that isn't one object, and a shape that doesn't fit.
@@ -535,6 +536,30 @@ Epics group the issues of one larger piece of work ([ADR 0031](../../../docs/adr
 - `issue list --epic epic-1` keeps the issues in it, with `data.epic_filter` `{ "uid", "id" }`; `--epic none` keeps the issues in no epic, with `epic_filter: "none"`. Text output ends with `(epic epic-1)` or `(in no epic)`.
 - `issue edit --epic` and `--no-epic` change `epic_uid`, shown in `changes` as that field. `issue create --epic <ref>` puts the new issue in an epic and `--no-epic` in none; with neither, a child is in its parent's epic.
 - `context <ref>` names the issue's epic: `- Epic: epic-1 Sign in (open)` in the issue section, and `epic` in `sections.issue`.
+
+## Releases
+
+Releases record what shipped ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md)): files in `.shipfr/releases/`, which an issue names with `release_uid` ([rules](../../core/docs/releases.md)).
+
+- `release list` (`ReleaseList`): `project`, `releases`, `total` and the workflow's `states`.
+  Each row (`ReleaseSummary`) has `uid`, `id`, `version`, `title`, `status` (`planned`, `released` or `rolled_back`), `due`, `released_at`, `file`, `state`, `valid`, `diagnostics`, `revision`, `updated_at`, `progress` (`done` out of `total`, the issues filed in it and not canceled) and `shipped_count`.
+  Text output: `release-1  0.12.0  planned  1/3 done  2026-12-20`; a shipped release shows `2 issues shipped` and its release date.
+- `release show` (`ReleaseShow`): `project`, `release` (the summary with `project_uid`, `created_at`, `source` (`{ "repository", "commit" }` or null), `tag`, `url`, `shipped` (the frozen UIDs), `rolled_back_at`, `rollback_reason` and `body`), `issues` (`issue list` rows of the issues filed in it, by state in workflow order), `shipped` and `states`.
+  `shipped` is each frozen UID with the issue it names now (`{ "uid", "issue" }`, `issue` null when no issue has it any more), so a reopened issue shows it shipped and is open again.
+- `release create <version>` (`ReleaseCreate`): `project` and the new `release`, `release-<n+1>`, planned. `--title`, `--due`, `--tag` (the Git tag, recorded and never created), `--url`, `--body-file` and `--idempotency-key`.
+  The version is the argument because `--version` is the root's. A version another release has, or one that reads as an ID or a UID, is refused.
+- `release edit` (`ReleaseEdit`): `project`, `release` after it, `change`, `changes`, `previous_revision` and `revision`, as for epics.
+  `--new-version`, `--title`, `--due`, `--tag` and `--url`, each but the version with a `--no-` form that clears it, and `--body-file`. What a ship freezes is not editable.
+- `release ship <ref>` (`ReleaseEdit`, command `release.ship`): moves a planned release to released, writing `shipped` (its done issues), `released_at` and `source` in one write, with `data.ship` saying what it did.
+  The source is `--commit` (a full hash) or the bound checkout's HEAD; with several bindings `--repository <key>` picks one; a project with no binding ships without a source, and refuses `--commit`. `data.ship.source_from` is `given`, `checkout` or `none`.
+  An open issue (neither done nor canceled) refuses the ship with `release.open_issues` and each one in `details.issues`, unless `--leave-out` first takes every open issue out of the release or `--move-open-to <release>` first files each in another planned release. Each of those edits is the issue's own write, listed in `data.ship.open` with its `result` (`changed`, `unchanged` or `failed`, with the `error`) and `moved_to`; one that failed refuses the ship.
+  Canceled issues are left out of `shipped` and named in `data.ship.canceled`.
+- `release rollback <ref> --reason <text>` (`ReleaseEdit`, command `release.rollback`): moves a released release to rolled back and records `rolled_back_at` and the reason. No issue file changes. Without `--reason` it is a usage error (exit 2).
+- Any other status move is `release.wrong_status`.
+- `issue list --release <ref>` keeps the issues filed in it, with `data.release_filter` `{ "uid", "id" }`; `--release none` keeps those in none, with `release_filter: "none"`. Text output ends with `(release release-1)` or `(in no release)`.
+- `issue create --release <ref>` and `issue edit --release` or `--no-release` change `release_uid`, shown in `changes` as that field. Only a planned release takes an issue: one that shipped or rolled back is `release.wrong_status`.
+- `issue show` adds `release` (`{ "uid", "resolved", "id", "version", "title", "status" }`) when the issue names one, and `shipped_in`, each release whose frozen list has it (`uid`, `id`, `version`, `status`, `released_at`), when any does.
+  Text output: `Release  0.13.0  (release-2, planned)` and `Shipped in  0.12.0`, with `, reopened` when the issue is open again and `(rolled back)` after a rolled-back release.
 
 ## Workflows
 
@@ -1577,6 +1602,11 @@ Not an error: `issue ask --wait` or `request show --wait` ran out of time with t
 v0.11.0-pre.8 reads a file with `related` or `duplicate_of` with `metadata.unknown_key` notes and leaves it unchanged.
 
 **New after v0.11.0-pre.8, overlap and the worktree path** ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md), [above](#executions)): `worktree_path` and `overlaps` (`ExecutionOverlap`: `kind` `overlap` or `shared_worktree`, `execution`, `issue`, `paths`, `count`) on `ExecutionSummary`, `overlaps` on `ExecutionView` and the context pack's `ContextHandoffSection`; the warnings `execution.overlap` and `execution.shared_worktree` (`OverlapDiagnosticDetails`) and `execution.diff_unavailable`; `EXECUTION_OVERLAP_PATHS_MAX`, `overlapText` and `isSingleLine`; `git_link.no_checkout`'s reason `diff_failed`; `execution list`'s OVERLAPS column and `execution show`'s `Worktree path` and `Overlap` lines. `runtime.sqlite` schema 6; an older build refuses the newer file as it does any newer schema.
+
+**New after v0.11.0-pre.8, releases** ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-07-releases-as-built-ship-3377), [above](#releases)): `release list`, `show`, `create`, `edit`, `ship` and `rollback` (`release.list`, `release.show`, `release.create`, `release.edit`, `release.ship`, `release.rollback`; `listReleases`, `showRelease`, `createRelease`, `editRelease` on `ShipfrApi` and over HTTP, the browser's too; MCP's `release_list`, `release_show`, `release_create` and `release_edit`, for 61 tools), `RELEASES_FOLDER`, `ReleaseStatus`, `RELEASE_STATUSES`, `ReleaseSource`, `ReleaseSummary`, `ReleaseDetail`, `ReleaseLink`, `ShippedIn`, `ShippedIssue`, `ReleaseList`, `ReleaseShow`, `ReleaseCreate`, `ReleaseEdit`, `ReleaseShip`, `ShipIssue`, `ShipIssueEdit` and their inputs;
+`release` on `CreateIssueInput`, `EditIssueInput` and `ListIssuesInput` (`--release`, `--no-release`, `issue list --release <ref>|none`), `release_uid` on `IssueDetail` and `IssueListItem` and in `changes` (absent when an issue is in no release), `release` and `shipped_in` on `IssueShow`, `release_filter` on `IssueList`;
+the error codes `not_found.release`, `release.open_issues`, `release.wrong_status` and `release.version_taken`, and the warnings `link.release_unresolved`, `release.duplicate_version` and `releases.unreadable`. A release written by ShipFR or changed in `.shipfr/releases/` outside it gives a `project.edited` event with `fields: ["releases"]`.
+v0.11.0-pre.8 reads an issue's `release_uid` as a reserved key, unchecked, and never writes a release file.
 
 **New after v0.11.0-pre.8, epics** ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-07-epics-as-built-ship-3375), [above](#epics)): `epic list`, `show`, `create` and `edit` (`epic.list`, `epic.show`, `epic.create`, `epic.edit`; `listEpics`, `showEpic`, `createEpic`, `editEpic` on `ShipfrApi` and over HTTP, the browser's too; MCP's `epic_list`, `epic_show`, `epic_create` and `epic_edit`, for 57 tools), `EPICS_FOLDER`, `EpicStatus`, `EPIC_STATUSES`, `EpicSummary`, `EpicDetail`, `EpicLink`, `EpicList`, `EpicShow`, `EpicCreate`, `EpicEdit` and their inputs;
 `epic` on `CreateIssueInput`, `EditIssueInput` and `ListIssuesInput` (`--epic`, `--no-epic`, `issue list --epic <ref>|none`), `epic_uid` on `IssueDetail` and `IssueListItem` and in `changes` (absent when an issue is in no epic), `epic` on `IssueShow` and on the context pack's issue section, `epic_filter` on `IssueList`;

@@ -55,11 +55,11 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   While any issue's status isn't a state of the new workflow it exits 4 with `workflow.unmapped_status`, listing those issues, and writes nothing.
   `--map todo=ready` (slug or label, repeated) first moves those issues' status lines, each its own write, claim-fenced like `issue edit --status`.
   A target that is itself invalid exits 5 with `workflow.invalid` ([workflows](docs/output.md#workflows)).
-- `shipfr issue list [--status S]... [--blocked] [--parent REF] [--milestone REF] [--epic REF|none] [--label L]...
+- `shipfr issue list [--status S]... [--blocked] [--parent REF] [--milestone REF] [--epic REF|none] [--release REF|none] [--label L]...
   [--assignee A]... [--delegate D]... [--type T]... [--limit N] [--cursor C]`:
   the project's issues in its manual order (`issue rank`), an issue never ranked at its readable ID (`ATL-42`, `ATL-42.1`, `ATL-42.2`, `ATL-42.10`, `ATL-43`):
   ID, status, priority, title and markers (blocked with its type, claimed by its holder, not the delegate, invalid, read-only), with ASSIGNEE and DELEGATE columns before the title when a listed issue has a delegate, then each claimed issue's holder and lease end, each blocked issue's type, note, next action and owner, then every file's problems.
-  `--status` takes slugs or labels, repeated or comma-separated; `--blocked` keeps only blocked issues; `--parent` keeps only that issue's children; `--milestone` (`m-1` or a UID) keeps only the issues filed under it; `--epic` (`epic-1` or a UID) only the issues in that epic, and `--epic none` those in none;
+  `--status` takes slugs or labels, repeated or comma-separated; `--blocked` keeps only blocked issues; `--parent` keeps only that issue's children; `--milestone` (`m-1` or a UID) keeps only the issues filed under it; `--epic` (`epic-1` or a UID) only the issues in that epic, and `--epic none` those in none; `--release` (`release-1`, a UID or the version) only the issues filed in that release, and `--release none` those in none;
   `--label`, `--assignee`, `--delegate` and `--type` keep issues with any of their values, ignoring case, repeated or comma-separated, and every filter combines; `--limit` and `--cursor` page it ([paging](docs/output.md#paging-a-list)).
 - `shipfr issue next [--claim [--start]] [--for 30m|2h] [--actor NAME] [--idempotency-key K]`, or `shipfr next`: the issue to start: the first of `issue ready`.
   With `--claim`, picks and claims it for the actor in one step, so two agents never get the same one; the status is unchanged.
@@ -67,14 +67,14 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   Nothing ready exits 3 with `ready.none` and what was left out ([next](docs/output.md#next)).
   It skips nothing for an agent's delegate: MCP's `issue_next` from a session started with `--agent` skips issues delegated to another profile.
 - `shipfr issue ready [--limit N] [--cursor C]`: what can be started now (ADR 0013): the project's valid, unblocked, unclaimed issues in an unstarted state whose prerequisites are done, by priority then number; then how many are ready and how many were left out by reason. 20 a page by default.
-- `shipfr issue create --title T [--parent REF] [--epic REF|--no-epic] [--type TYPE] [--status S] [--priority P] [--assignee A] [--delegate D]
+- `shipfr issue create --title T [--parent REF] [--epic REF|--no-epic] [--release REF] [--type TYPE] [--status S] [--priority P] [--assignee A] [--delegate D]
   [--labels L[,L]] [--estimate "N UNIT"] [--due YYYY-MM-DD] [--add-doc PATH]... [--body-file PATH] [--ac TEXT]...
   [--input PATH] [--dry-run]`:
   creates `.shipfr/issues/<id>-<slug>.md` with the next readable ID (with `--parent`, the parent's ID, a dot and the next number under it: `ATL-42.3`, and the parent's UID in `parent_uid`; ADR 0017), a new UUIDv7,
   `created_at` now and the workflow's first state (`todo` without a workflow) unless given, and prints the ID, title, the fields given, the revision and the file.
   Takes the same values as `issue edit` (labels comma-separated; `--body-file -` reads standard input); a bad value exits 2 and creates nothing.
   Creates `.shipfr/issues/` when it is missing.
-  `--epic` puts it in an epic and `--no-epic` in none; with neither, a child is in its parent's epic (ADR 0031).
+  `--epic` puts it in an epic and `--no-epic` in none; with neither, a child is in its parent's epic (ADR 0031). `--release` files it in a planned release; a child doesn't copy its parent's.
   Each `--add-doc` links a document by its path from `doc list`, checked as `issue edit --add-doc` checks it: a path that isn't a mounted document is `not_found.document`, exit 3, and creates nothing.
   Each `--ac` is an acceptance criterion, written under `## Acceptance criteria` as `AC-1` up, and the workflow's Definition of Done follows as `DOD-1` up ([criteria](docs/output.md#acceptance-criteria-and-definition-of-done)).
   `--input` takes the issue as one JSON object (a file, or `-` for standard input) and `--dry-run` shows the issue it would create, writing nothing ([JSON input and dry runs](docs/output.md#changes-from-a-json-file)).
@@ -83,7 +83,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   its fields, its type, its parent, what it waits on and what it blocks (in other registered projects too, with why any can't be read), and its children with how many are done (`Children  1/2 done`; each with ID, title and status), revision, its acceptance criteria and Definition of Done with progress (`1/3 checked (self-reported)`), problems and body.
 - `shipfr issue deps <ref>`: what one issue waits on and what it blocks, here and in the other registered projects, each with its project and disclosure, and the projects that couldn't be read ([across projects](docs/output.md#dependencies-across-projects)).
 - `shipfr issue edit <ref> [--title T] [--type TYPE|--no-type] [--parent REF|--no-parent]
-  [--milestone REF|--no-milestone] [--epic REF|--no-epic] [--status S] [--priority P] [--assignee A] [--delegate D|--no-delegate] [--add-label L[,L]]
+  [--milestone REF|--no-milestone] [--epic REF|--no-epic] [--release REF|--no-release] [--status S] [--priority P] [--assignee A] [--delegate D|--no-delegate] [--add-label L[,L]]
   [--remove-label L[,L]] [--labels L[,L]] [--add-doc PATH] [--remove-doc PATH] [--estimate "N UNIT"]
   [--due YYYY-MM-DD] [--body-file PATH] [--clear F[,F]] [--input PATH] [--dry-run] [--expected-revision R]
   [--actor NAME] [--check] [--override --reason TEXT]`:
@@ -92,6 +92,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   only `parent_uid` changes, the ID and file name stay, and a parent that is the issue or one of its descendants exits 2 with `invalid_input` (`details.reason` `cycle`) (a missing key gets one line before the closing `---`; see [the editing profile](../markdown/docs/editing-profile.md)).
   `--milestone` (`m-1` or a UID, open or done) files it under a milestone, writing its UID in `milestone_uid`, and `--no-milestone` writes `null`; an unknown milestone exits 3 with `not_found.milestone`.
   `--epic` (`epic-1` or a UID, in any status) puts it in an epic, writing its UID in `epic_uid`, and `--no-epic` writes `null`; an unknown epic exits 3 with `not_found.epic`.
+  `--release` (`release-1`, a UID or the version) files it in a planned release, writing its UID in `release_uid`, and `--no-release` writes `null`; an unknown release exits 3 with `not_found.release`, and one that shipped or rolled back exits 4 with `release.wrong_status`. Filing a shipped issue in a later release leaves the earlier release's file as it is.
   Status takes a slug or label of the project's workflow and priority any case; the file gets the slug and the lowercase priority.
   `--delegate` hands the work to an agent profile (a lowercase letter, then up to 31 lowercase letters, digits and `-`; `shipfr agent list`) while the assignee stays accountable, and `--no-delegate` (or `--clear delegate`) writes `null` ([ADR 0029](../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md#the-agent-delegate-call-7)).
   Labels: `--add-label` appends, `--remove-label` removes (both repeated or comma-separated), `--labels` replaces the whole list; names match exactly.
@@ -119,6 +120,11 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   `epic list`, `epic show <ref>` and `epic edit <ref> [--title T] [--status S] [--due YYYY-MM-DD|--no-due] [--body-file PATH] [--expected-revision R] [--idempotency-key K]`:
   epics in `.shipfr/epics/epic-<n>-<slug>.md`, as milestones are, with progress over the issues not canceled; done and canceled are a person's call
   ([ADR 0031](../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#epics-ship-156-calls-1-to-3), [epics](../core/docs/epics.md), [output](docs/output.md#epics)).
+- `shipfr release create <version> [--title T] [--due YYYY-MM-DD] [--tag NAME] [--url URL] [--body-file PATH] [--idempotency-key K]`, `release list`, `release show <ref>`,
+  `release edit <ref> [--new-version V] [--title T|--no-title] [--due D|--no-due] [--tag NAME|--no-tag] [--url URL|--no-url] [--body-file PATH] [--expected-revision R] [--idempotency-key K]`,
+  `release ship <ref> [--commit HASH] [--repository KEY] [--leave-out|--move-open-to REF] [--expected-revision R] [--idempotency-key K]` and `release rollback <ref> --reason TEXT`:
+  releases in `.shipfr/releases/release-<n>-<version slug>.md`, found by ID, UID or version. A ship freezes the done issues, the time and the commit (the bound checkout's HEAD unless given; none without a binding) in one write, and open issues refuse it unless left out or moved; a roll back records its reason and changes no issue
+  ([ADR 0031](../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-07-releases-as-built-ship-3377), [releases](../core/docs/releases.md), [output](docs/output.md#releases)).
 - `shipfr issue move <ref> --to STATE [--check] [--override --reason TEXT | --reason TEXT] [--expected-revision R]
   [--idempotency-key K] [--actor NAME]`:
   moves the issue to another state of its workflow, writing only its status line:
@@ -345,6 +351,7 @@ Global options: `--json`, `--project <ref>` (a key, a UID or a path), `--version
 | `workflow` | `workflow.ts` | `workflow.ts` |
 | `milestone` | `milestone.ts` | `milestone.ts` |
 | `epic` | `epic.ts` | `epic.ts` |
+| `release` | `release.ts` | `release.ts` |
 | `search`, `index` | `search.ts` | `search.ts` |
 | `open`, `service`, `mcp start` | `service.ts` | `service.ts` |
 | `mcp setup`, `mcp doctor` | `mcp.ts` | `mcp.ts` |

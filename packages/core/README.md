@@ -123,6 +123,8 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
   `listMilestones`, `showMilestone`, `createMilestone` and `editMilestone` over milestone files in `.shipfr/milestones/`, with progress derived from the issues whose `milestone_uid` names each; `editIssue` takes `milestone` and `listIssues` filters by it ([docs/milestones.md](docs/milestones.md)).
 - **Epics** (ADR 0031): `planning-records.ts`, `epics.ts`, `epic-views.ts` and `epic-writes.ts`.
   `listEpics`, `showEpic`, `createEpic` and `editEpic` over epic files in `.shipfr/epics/` (ADR 0031), with the same derived progress; `createIssue` and `editIssue` take `epic`, a new child is in its parent's epic, and `listIssues` filters by it or by none ([docs/epics.md](docs/epics.md)).
+- **Releases** (ADR 0031): `releases.ts`, `release-views.ts` and `release-writes.ts`.
+  `listReleases`, `showRelease`, `createRelease` and `editRelease` over release files in `.shipfr/releases/`; `editRelease` ships a planned release (freezing its done issues, the time and the source commit in one write) and rolls a released one back with a reason; `createIssue` and `editIssue` take `release`, `listIssues` filters by it, and `showIssue` names the releases that shipped an issue ([docs/releases.md](docs/releases.md)).
 
 - **Creating an issue**: `createIssue` checks every value first with the same rules as an edit (a title is required; the status defaults to the workflow's first state; an empty list of labels is none; nothing is cleared), so a bad value is `invalid_input` before the lock.
   Under the project lock, core reads the descriptor again and refuses a project that is not writable (as for an edit), then reads every issue file.

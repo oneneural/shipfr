@@ -23,9 +23,9 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: none
   - `data`: `WorkflowView`: where the workflow comes from (`source`, `file` and its `revision`), its `states` in workflow order (`slug`, `label`, `category`, `order`, `next`, `requires`), `definition_of_done`, `valid` and `diagnostics`
 - `issue_list`, as `shipfr issue list`
-  - Arguments: `status?` (a list of slugs or labels), `blocked?` (true: only blocked issues; false: only the others), `parent?` (its children only), `milestone?` (a milestone's ID such as `m-1`, or UID: its issues only), `epic?` (an epic's ID such as `epic-1`, or UID: its issues only; `none`: the issues in no epic), `label?`, `assignee?`, `delegate?` and `type?` (lists: any of the values, ignoring case),
+  - Arguments: `status?` (a list of slugs or labels), `blocked?` (true: only blocked issues; false: only the others), `parent?` (its children only), `milestone?` (a milestone's ID such as `m-1`, or UID: its issues only), `epic?` (an epic's ID such as `epic-1`, or UID: its issues only; `none`: the issues in no epic), `release?` (a release's ID, UID or version: the issues planned for it; `none`: those in no release), `label?`, `assignee?`, `delegate?` and `type?` (lists: any of the values, ignoring case),
     `limit?`, `cursor?`
-  - `data`: `IssueList` with this page's `issues` in the project's manual order (each with its `revision`, `updated_at`, `rank`, `type`, `milestone_uid`, `epic_uid` (only when it is in one), `created_at`, block and live `claim`: who holds it and until when, or null), `total` (every issue file), `next_cursor`
+  - `data`: `IssueList` with this page's `issues` in the project's manual order (each with its `revision`, `updated_at`, `rank`, `type`, `milestone_uid`, `epic_uid` and `release_uid` (only when it is in one), `created_at`, block and live `claim`: who holds it and until when, or null), `total` (every issue file), `next_cursor`
 - `issue_ready`, as `shipfr issue ready`
   - Arguments: `limit?` (1 to 100, default 20), `cursor?`
   - `data`: `ReadyList`: this page's `issues` (bounded rows: `uid`, `id`, `title`, `status`, `status_label`, `priority`, `labels`, `criteria_progress`, `revision`, `prerequisites`, `rank`; no body), `ready` (every ready issue),
@@ -58,7 +58,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - With a filter and no `query`, it lists what the filter keeps; an unknown status or type is `invalid_input` with the known ones in `details.allowed`
   - `data`: `SearchResult` with this page's `hits` (exact ID, UID or path first, then text matches: every word in the ID, path or title, then in the headings or labels, then anywhere, the more linked first, an archived document after the active hits of its band; each with a plain-text `snippet`, `highlights`, `heading` and `archived` (its project's), a document's `archived_at`, and an issue's `status_label` and `status_category` from its workflow), `filters`, `kinds` (matches per kind under the other filters), `kinds_left_out` (documents and comments, with an issue filter), `total`, `next_cursor`, and for a workspace search `unavailable` and `archived_left_out`
 - `issue_create`, as `shipfr issue create`
-  - Arguments: `title`, `parent?` (ID or UID: a child, `ATL-42.3`), `epic?` (ID or UID; null: no epic; left out, a child is in its parent's epic), `type?`, `status?`, `priority?`, `assignee?`, `delegate?` (an agent profile name), `labels?`, `estimate?` (`{ "value": 2, "unit": "days" }`), `due?` (`YYYY-MM-DD`),
+  - Arguments: `title`, `parent?` (ID or UID: a child, `ATL-42.3`), `epic?` (ID or UID; null: no epic; left out, a child is in its parent's epic), `release?` (a planned release's ID, UID or version; null or left out: none), `type?`, `status?`, `priority?`, `assignee?`, `delegate?` (an agent profile name), `labels?`, `estimate?` (`{ "value": 2, "unit": "days" }`), `due?` (`YYYY-MM-DD`),
     `documents?` (paths from `doc_list` to link, each once, as `--add-doc`: one that is not a document is `not_found.document` with `details.reason`, and no issue is created), `body?`, `acceptance_criteria?` (texts, written as AC-1 up; the project's Definition of Done follows),
     `idempotency_key?`
   - `data`: `IssueCreate`: the new issue with its `revision`
@@ -109,7 +109,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: `ref`
   - `data`: `GitLinkList`: `current` (the newest record of each target that isn't a removal) and `records` (every record, oldest first)
 - `issue_edit`, as `shipfr issue edit`
-  - Arguments: `ref`, `expected_revision`, then any of `title`, `type`, `parent`, `milestone` (ID or UID; null takes it out), `epic` (ID or UID; null takes it out), `status`, `priority`, `assignee`, `delegate`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `estimate`, `body`; `idempotency_key?`
+  - Arguments: `ref`, `expected_revision`, then any of `title`, `type`, `parent`, `milestone` (ID or UID; null takes it out), `epic` (ID or UID; null takes it out), `release` (ID, UID or version of a planned release, else `release.wrong_status`; null takes it out, and a release that shipped it keeps it), `status`, `priority`, `assignee`, `delegate`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `estimate`, `body`; `idempotency_key?`
   - `data`: `IssueEdit`: `changes`, `previous_revision` and the new `revision`
 - `issue_move`, as `shipfr issue move`
   - Arguments: `ref`, `to` (a state's slug or label), `check?` (true: only check, write nothing), `expected_revision`; `idempotency_key?`
@@ -219,6 +219,20 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: `ref`, `expected_revision`, then any of `title`, `status`, `due` (null clears it), `body`; `idempotency_key?`
   - `data`: `EpicEdit`: `changes`, `previous_revision` and the new `revision`.
     Done and canceled are a person's call: an epic may be closed with open issues
+- `release_list`, as `shipfr release list` ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-07-releases-as-built-ship-3377))
+  - Arguments: `limit?`, `cursor?`
+  - `data`: `ReleaseList` with this page's `releases` (each with `version`, `status`: `planned`, `released` or `rolled_back`, `due`, `released_at`, `shipped_count`, `revision`, `diagnostics` and `progress` of the issues planned for it), `total`, `next_cursor`
+- `release_show`, as `shipfr release show`
+  - Arguments: `ref` (`release-1` in any case, a UID or the version; a version two releases have is `identity.ambiguous_id`)
+  - `data`: `ReleaseShow`: the `release` with its `body`, `source`, `tag`, `url` and roll back, its `issues` by state in workflow order, and `shipped`: each frozen UID with the issue it names now
+- `release_create`, as `shipfr release create`
+  - Arguments: `version`, `title?`, `due?`, `tag?`, `url?`, `body?`, `idempotency_key?`
+  - `data`: `ReleaseCreate`: the new planned release, `release-<n+1>`, with its `revision`. A version another release has is `release.version_taken`
+- `release_edit`, as `shipfr release edit`, `ship` and `rollback`
+  - Arguments: `ref`, `expected_revision`, then any of `version`, `title`, `due`, `tag`, `url` (each but `version` null clears it), `body`; or `status`:
+    `released` ships a planned release (with `commit?`, `repository?`, and `leave_out?` or `move_open_to?`), `rolled_back` rolls back a released one (with `reason`); `idempotency_key?`
+  - `data`: `ReleaseEdit`: `changes`, `previous_revision`, the new `revision` and, for a ship, `ship` (`shipped`, `canceled`, each open issue's edit in `open`, and `source_from`).
+    Open issues refuse a ship with `release.open_issues` (`details.issues`); another status move is `release.wrong_status`. Ship and roll back are a person's decision
 - `server_info` (no CLI command; `shipfr mcp doctor` checks the same from outside)
   - Arguments: none
   - `data`: `ServerInfo`: `shipfr_version`, `protocol_version` (agreed) and `protocol_versions` (pinned), `client` (from `initialize`), `session` (`id`, `agent`, `actor`, `via`; never a token), `cwd`,
@@ -475,7 +489,7 @@ Every step an agent takes is attributable to a named agent profile ([ADR 0014](.
   Reads and failures carry none.
 - **In the claim and the change events:** the claim keeps `agent` and `session` beside `actor` and `via` (`issue_show`'s `claim`, `shipfr issue show`, `conflict.claim_held`).
   The service's change event of every claim call and of every edit made under the session's holder (moves, blocks, criterion checks and other edits) carries `actor`, `agent` and `session`.
-  `issue_create`'s `issue.created` event, `doc_create`'s, `doc_update`'s, `doc_append`'s and `doc_rename`'s `document.changed`, and the `project.edited` of `doc_mount`, `doc_unmount`, `milestone_create`, `milestone_edit`, `epic_create` and `epic_edit` name the session's actor.
+  `issue_create`'s `issue.created` event, `doc_create`'s, `doc_update`'s, `doc_append`'s and `doc_rename`'s `document.changed`, and the `project.edited` of `doc_mount`, `doc_unmount`, `milestone_create`, `milestone_edit`, `epic_create`, `epic_edit`, `release_create` and `release_edit` name the session's actor.
 - **In the activity log:** the service keeps every one of those changes in this machine's activity log, with its actor and agent profile; `activity_list` reads it ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md)).
 
 ## The service
