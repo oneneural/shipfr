@@ -13,7 +13,7 @@ The `web` project covers the pure parts:
 
 - `src/state.ts`, `src/issues.ts`, `src/edits.ts`, `src/criteria.ts`, `src/checklist.ts`, `src/issue-view.ts`, `src/search.ts`, `src/comments.ts`, `src/docs.ts`, `src/milestones.ts`, `src/issue-refs.ts`, `src/theme.ts`, `src/sidebar-state.ts`, `src/hints.ts` and `src/places.ts`;
 - `src/palette.ts`, with the command registry `src/commands.ts`;
-- Home and My work's rules, `src/home.ts`, and the names you go by, `src/me.ts`;
+- Home and My work's rules, `src/home.ts`, the inbox's, `src/inbox.ts`, and the names you go by, `src/me.ts`;
 - the shortcut map's reading, `src/keys.ts`;
 - the first-paint script, `public/theme.js`;
 - the theme's text colours against every surface in both themes, and the highlight bar at 3:1, `src/styles.css` (`contrast.test.ts`);
@@ -37,6 +37,7 @@ They cover:
 - Done's completion gates: a drag to Done and the status picker refused with every reason in both themes, then let through by a person's approval and observation from the page (`web-done-gates`);
 - the command palette: opening, finding each kind, its issue edits, New issue, settings and focus (`web-palette`);
 - Home and My work: the sections across projects, an unavailable project, the keys, the names you go by and live changes from the CLI (`web-home`);
+- the inbox: requests from the CLI listed, a decision, a question and a withdrawal written as the local user from the web and read back by the CLI, a second page following live, For you and Resolved, an answer someone else beat, the plan to review, the issue's Requests panel, the sidebar's count, G then N and the palette, with axe in light, dark and at 820 px (`web-inbox`);
 - smaller windows: the list, the pane and the shortcut bar at 1280 and 768 px with nothing wrapped, overflowing or scrolling sideways, and the sidebar collapsed with `[` and kept across a reload (`web-responsive`);
 - the shortcut map: the reference, the G chords, ⌘⇧P, S, P and A on a selected issue and on an open one (the page loaded directly and the pane, in turn, with a task-list box focused), the priority menu's type-ahead, B, and keys never firing while typing or in a menu or dialog (`web-shortcuts`);
 - search, with its keys and the index's state;

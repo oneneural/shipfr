@@ -59,6 +59,7 @@ export type CommandName =
 	| "request.list"
 	| "request.answer"
 	| "request.withdraw"
+	| "inbox"
 	| "issue.claim"
 	| "issue.renew"
 	| "issue.release"

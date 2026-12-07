@@ -13,6 +13,7 @@ import {
 	FolderOpen,
 	History,
 	House,
+	Inbox,
 	Info,
 	Keyboard,
 	ListTodo,
@@ -24,11 +25,12 @@ import {
 	UserRound,
 } from "lucide-react";
 import { type ReactElement, type ReactNode, useMemo } from "react";
-import { issuesQuery } from "../api.ts";
+import { issuesQuery, projectsQuery } from "../api.ts";
 import {
 	ACTIVITY_HREF,
 	AGENTS_HREF,
 	HOME_HREF,
+	INBOX_HREF,
 	MY_WORK_HREF,
 	PROJECTS_HREF,
 	type ProjectView,
@@ -37,6 +39,7 @@ import {
 	shortcutWords,
 	viewHref,
 } from "../commands.ts";
+import { pendingCount } from "../inbox.ts";
 import { cn } from "../lib/cn.ts";
 import { focusSearchInput } from "../search.ts";
 import { keepFocus, newProject, reference, useShortcuts } from "../shortcuts.ts";
@@ -51,6 +54,7 @@ import {
 } from "../state.ts";
 import { viewStates } from "../statuses.ts";
 import { scopeCounts } from "../view.ts";
+import { useRequestReads } from "../workspace-reads.ts";
 import { Lockup } from "./brand.tsx";
 import { ThemeMenu } from "./theme-menu.tsx";
 import { Kbd } from "./ui/kbd.tsx";
@@ -108,6 +112,7 @@ export function Sidebar({
 						/>
 					}
 				/>
+				<InboxLink />
 				<WorkspaceLink
 					to={MY_WORK_HREF}
 					id="go.my-work"
@@ -524,7 +529,8 @@ function ViewCount({ n }: { n: number | undefined }): ReactElement | null {
 }
 
 /**
- * The G chords (the map's `go.*`): G then H opens Home and G then W My work (SHIP-299.4), G then P the projects page
+ * The G chords (the map's `go.*`): G then H opens Home and G then W My work (SHIP-299.4), G then N the inbox
+ * (SHIP-333.3), G then P the projects page
  * (SHIP-299.3); for the project in view, G then O, I, B, X, M, D or A opens its Overview, Issues,
  * Backlog, Blocked, Milestones, Docs or Agents (every project's agents outside one, SHIP-314.1); G then V its Activity
  * (every project's outside one, SHIP-314.3); G then S and `/` open search (on the search view, `/` selects what is typed).
@@ -546,6 +552,7 @@ function useGoKeys(current: ProjectListItem | undefined): void {
 	useShortcuts({
 		"go.home": open(HOME_HREF),
 		"go.my-work": open(MY_WORK_HREF),
+		"go.inbox": open(INBOX_HREF),
 		"go.projects": open(PROJECTS_HREF),
 		"go.overview": go("overview"),
 		"go.issues": go("issues"),
@@ -611,16 +618,45 @@ function SearchLink({ current }: { current: ProjectListItem | undefined }): Reac
 }
 
 /** Home or My work (SHIP-299.4), as wireframe 06's Inbox and My work: a workspace-wide view, with its G chord. */
+/**
+ * The inbox (SHIP-333.3), with how many requests wait across the projects: their reads are under each project's key,
+ * so a request asked or answered anywhere moves the count.
+ */
+function InboxLink(): ReactElement {
+	const { data } = useQuery(projectsQuery);
+	const projects = useMemo(() => data?.projects.filter((project) => !isArchived(project)), [data]);
+	const { reads } = useRequestReads(projects, false);
+	const waiting = pendingCount(reads);
+	return (
+		<WorkspaceLink
+			to={INBOX_HREF}
+			id="go.inbox"
+			label="Inbox"
+			count={waiting}
+			icon={
+				<Inbox
+					className="size-4 shrink-0 text-muted-foreground"
+					strokeWidth={1.5}
+					aria-hidden="true"
+				/>
+			}
+		/>
+	);
+}
+
 function WorkspaceLink({
 	to,
 	id,
 	label,
 	icon,
+	count = 0,
 }: {
 	to: string;
 	id: string;
 	label: string;
 	icon: ReactNode;
+	/** What waits there, shown beside the label when any does. */
+	count?: number;
 }): ReactElement {
 	const keys = shortcutOf(id);
 	return (
@@ -634,6 +670,15 @@ function WorkspaceLink({
 		>
 			{icon}
 			<span className="flex-1 rail:sr-only">{label}</span>
+			{count === 0 ? null : (
+				<span
+					data-workspace-count=""
+					className="text-muted-foreground text-xs tabular-nums group-hover:hidden rail:sr-only"
+				>
+					<span className="sr-only">, waiting: </span>
+					{count}
+				</span>
+			)}
 			{keys === null ? null : (
 				<Kbd
 					className="opacity-0 transition-opacity duration-100 group-hover:opacity-100 rail:hidden"

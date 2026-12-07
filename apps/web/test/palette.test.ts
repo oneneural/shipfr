@@ -185,6 +185,7 @@ describe("the command registry (SHIP-299.1)", () => {
 			"create.issue": ["C"],
 			"go.home": ["G", "H"],
 			"go.my-work": ["G", "W"],
+			"go.inbox": ["G", "N"],
 			"go.projects": ["G", "P"],
 			"go.overview": ["G", "O"],
 			"go.issues": ["G", "I"],

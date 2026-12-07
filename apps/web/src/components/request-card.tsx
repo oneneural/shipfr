@@ -1,0 +1,455 @@
+import { answerLost } from "@shipfr/client";
+import type {
+	AnswerRequestInput,
+	InboxExecution,
+	Outcome,
+	ProjectListItem,
+	RequestResolve,
+	RequestView,
+	WithdrawRequestInput,
+} from "@shipfr/contracts";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { AlertTriangle, CircleHelp, Ellipsis, ListChecks } from "lucide-react";
+import { type KeyboardEvent, type ReactElement, useId, useRef, useState } from "react";
+import { NO_FOLDER, service } from "../api.ts";
+import { newKey } from "../edits.ts";
+import { askedBy, EXECUTION_LABEL, preview, requestProblem, viaLabel } from "../inbox.ts";
+import { fullTime, relativeTime } from "../issues.ts";
+import { cn } from "../lib/cn.ts";
+import { projectRef } from "../state.ts";
+import { Button } from "./ui/button.tsx";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "./ui/menu.tsx";
+
+const FIELD =
+	"rounded-sm border border-input bg-background px-2 py-1 text-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid";
+
+/** What the card is doing: nothing, a decision's option chosen (Send shows), or a withdrawal being written. */
+type Step =
+	| { readonly kind: "idle" }
+	| { readonly kind: "chosen"; readonly option: string }
+	| { readonly kind: "withdrawing" };
+
+/** Typed answers not yet sent, by project and request, for as long as the page is open. */
+const drafts = new Map<string, string>();
+
+/**
+ * One request to a person (ADR 0029), as the inbox and an issue's Requests panel show it: its kind, title and the
+ * first lines of its context, its issue, who asked and since when, who it is for and where the asker is now. A pending
+ * one is answered here: a decision's options are buttons, choosing one shows Send, and Enter sends it; a question has a
+ * text box that grows with the answer; Withdraw, in the menu, takes a reason. The service writes it as the local user,
+ * from the web, and the first answer wins. A resolved one says who answered, how and when.
+ */
+export function RequestCard({
+	project,
+	request,
+	execution,
+	now,
+	writable,
+	showIssue,
+	onRefused,
+}: {
+	project: ProjectListItem;
+	request: RequestView;
+	execution: InboxExecution | null;
+	now: number;
+	/** Whether the page may answer (an archived project's requests are read, never written). */
+	writable: boolean;
+	/** Whether to name the request's issue and project: the inbox does, the issue's own panel doesn't. */
+	showIssue: boolean;
+	/**
+	 * Told when someone else answered or withdrew it first: the card then leaves its list, so the list can keep saying
+	 * why the answer wasn't recorded.
+	 */
+	onRefused?: (message: string) => void;
+}): ReactElement {
+	const queryClient = useQueryClient();
+	const [step, setStep] = useState<Step>({ kind: "idle" });
+	const draftKey = `${project.uid} ${request.uid ?? request.id}`;
+	const [answer, setAnswerState] = useState(() => drafts.get(draftKey) ?? "");
+	// The draft outlives the card, so closing the pane or leaving the page and coming back keeps what was typed.
+	const setAnswer = (text: string): void => {
+		if (text === "") drafts.delete(draftKey);
+		else drafts.set(draftKey, text);
+		setAnswerState(text);
+	};
+	const [reason, setReason] = useState("");
+	const [sending, setSending] = useState(false);
+	const [problem, setProblem] = useState<string | null>(null);
+	const send = useRef<HTMLButtonElement>(null);
+	const reasonField = useRef<HTMLInputElement>(null);
+	const titleId = useId();
+	const answerId = useId();
+	const reasonId = useId();
+	const pending = request.state === "pending";
+	const answerable = pending && writable && request.valid && request.revision !== null;
+	const ref = request.uid ?? request.id;
+
+	const resolve = async (
+		write: (input: {
+			scope: AnswerRequestInput["scope"];
+			id: string;
+			request_revision: string;
+			idempotency_key: string;
+		}) => Promise<Outcome<RequestResolve>>,
+	): Promise<void> => {
+		if (request.revision === null) return;
+		setSending(true);
+		setProblem(null);
+		const base = {
+			scope: { cwd: NO_FOLDER, project: project.uid },
+			id: ref,
+			request_revision: request.revision,
+			idempotency_key: newKey(),
+		};
+		let outcome = await write(base);
+		// The answer was lost, so it may have landed: the same key and input are safe to send once more.
+		if (answerLost(outcome)) outcome = await write(base);
+		setSending(false);
+		void queryClient.invalidateQueries({ queryKey: ["project", project.uid] });
+		void queryClient.invalidateQueries({ queryKey: ["requests", project.uid] });
+		if (!outcome.ok) {
+			const refused = requestProblem(outcome.error);
+			setProblem(refused.text);
+			if (refused.lost) onRefused?.(refused.text);
+			return;
+		}
+		setStep({ kind: "idle" });
+		setAnswer("");
+		setReason("");
+	};
+
+	const sendAnswer = (option: string | null): void => {
+		const body = answer.trim();
+		void resolve((base) => {
+			const input: AnswerRequestInput = {
+				...base,
+				...(option === null ? {} : { option }),
+				...(body === "" ? {} : { body }),
+			};
+			return service.answerRequest(input);
+		});
+	};
+
+	const sendWithdraw = (): void => {
+		const why = reason.trim();
+		void resolve((base) => {
+			const input: WithdrawRequestInput = { ...base, ...(why === "" ? {} : { reason: why }) };
+			return service.withdrawRequest(input);
+		});
+	};
+
+	const choose = (option: string): void => {
+		setStep({ kind: "chosen", option });
+		setProblem(null);
+		// Send takes the focus, so Enter confirms the choice.
+		requestAnimationFrame(() => send.current?.focus());
+	};
+
+	const cancelOnEscape = (event: KeyboardEvent): void => {
+		if (event.key !== "Escape") return;
+		if (step.kind === "idle") {
+			// A typed answer is never dropped by Escape: it leaves the field and stops here, so the pane stays open.
+			if (answer.trim() === "") return;
+			event.stopPropagation();
+			if (event.target instanceof HTMLElement) event.target.blur();
+			return;
+		}
+		event.stopPropagation();
+		setStep({ kind: "idle" });
+		setProblem(null);
+	};
+
+	const chosen = step.kind === "chosen" ? step.option : null;
+	const Icon = request.kind === "decision" ? ListChecks : CircleHelp;
+	const time = pending ? request.created_at : (request.resolution?.created_at ?? null);
+
+	return (
+		<li className="border-b border-border/60 last:border-b-0">
+			<article
+				aria-labelledby={titleId}
+				data-request={request.id}
+				data-request-state={request.state}
+				data-request-kind={request.kind ?? ""}
+				onKeyDown={cancelOnEscape}
+				// The inbox's rows reach the page's edges; the issue page's sit in its column.
+				className={cn("flex flex-col gap-2 py-3 text-sm", showIssue && "px-6")}
+			>
+				<div className="flex items-start gap-3">
+					<Icon
+						className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+						strokeWidth={1.5}
+						aria-hidden="true"
+					/>
+					<div className="flex min-w-0 flex-1 flex-col gap-1">
+						<p className="text-muted-foreground text-xs">
+							{request.kind === "decision"
+								? "Decision"
+								: request.kind === "question"
+									? "Question"
+									: "Request"}
+							{pending ? null : (
+								<span data-request-outcome="" className="ml-2">
+									{request.state === "answered" ? "Answered" : "Withdrawn"}
+								</span>
+							)}
+						</p>
+						<h3 id={titleId} className="font-medium">
+							{request.title ?? request.id}
+						</h3>
+						{request.body === null || request.body.trim() === "" ? null : (
+							<p
+								data-request-preview=""
+								className="line-clamp-2 text-muted-foreground"
+								title={request.body}
+							>
+								{preview(request.body)}
+							</p>
+						)}
+						<p
+							data-request-meta=""
+							className="flex flex-wrap items-center gap-x-1.5 text-muted-foreground text-xs"
+						>
+							{showIssue ? (
+								<>
+									<Link
+										to="/projects/$ref/issues/$issue"
+										params={{
+											ref: projectRef(project),
+											issue: request.issue.id ?? request.issue.uid ?? "",
+										}}
+										data-request-issue=""
+										className="rounded-sm font-mono text-foreground/85 hover:underline focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
+									>
+										{project.key ?? project.name} / {request.issue.id ?? request.issue.uid}
+									</Link>
+									<span aria-hidden="true">·</span>
+								</>
+							) : null}
+							<span data-request-asker="">{askedBy(request)}</span>
+							{time === null ? null : (
+								<>
+									<span aria-hidden="true">·</span>
+									<time dateTime={time} title={fullTime(time)}>
+										{relativeTime(time, now)}
+									</time>
+								</>
+							)}
+							{request.to === null ? null : (
+								<>
+									<span aria-hidden="true">·</span>
+									<span data-request-to="">for {request.to}</span>
+								</>
+							)}
+							{execution === null ? null : (
+								<>
+									<span aria-hidden="true">·</span>
+									<span data-request-execution={execution}>{EXECUTION_LABEL[execution]}</span>
+								</>
+							)}
+						</p>
+					</div>
+					{answerable ? (
+						<Menu>
+							<MenuTrigger
+								data-request-menu=""
+								aria-label={`More actions for ${request.title ?? request.id}`}
+								className="flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+							>
+								<Ellipsis className="size-4" strokeWidth={1.5} aria-hidden="true" />
+							</MenuTrigger>
+							<MenuContent align="end" className="min-w-40">
+								<MenuItem
+									data-request-withdraw=""
+									onClick={() => {
+										setStep({ kind: "withdrawing" });
+										setProblem(null);
+										requestAnimationFrame(() => reasonField.current?.focus());
+									}}
+								>
+									Withdraw…
+								</MenuItem>
+							</MenuContent>
+						</Menu>
+					) : null}
+				</div>
+				{pending ? null : <Resolution request={request} now={now} />}
+				{pending && !request.valid ? (
+					<p className="pl-7 text-muted-foreground text-xs">
+						This request can't be answered until its file is fixed ({request.file}).
+					</p>
+				) : null}
+				{answerable && step.kind === "withdrawing" ? (
+					<form
+						data-request-withdrawing=""
+						className="ml-7 flex flex-wrap items-end gap-2"
+						onSubmit={(event) => {
+							event.preventDefault();
+							sendWithdraw();
+						}}
+					>
+						<label htmlFor={reasonId} className="flex min-w-48 flex-1 flex-col gap-1">
+							<span className="text-muted-foreground text-xs">Why withdraw it</span>
+							<input
+								ref={reasonField}
+								id={reasonId}
+								data-request-reason=""
+								value={reason}
+								onChange={(event) => setReason(event.target.value)}
+								className={cn(FIELD, "h-8")}
+							/>
+						</label>
+						<Button size="sm" type="submit" data-request-withdraw-send="" disabled={sending}>
+							Withdraw
+						</Button>
+						<Button
+							size="sm"
+							variant="ghost"
+							type="button"
+							onClick={() => setStep({ kind: "idle" })}
+						>
+							Cancel
+						</Button>
+					</form>
+				) : answerable && request.kind === "decision" ? (
+					<div className="ml-7 flex flex-wrap items-center gap-2">
+						<fieldset className="flex flex-wrap gap-2">
+							<legend className="sr-only">Options</legend>
+							{request.options.map((option) => (
+								<Button
+									key={option.key}
+									size="sm"
+									variant={chosen === option.key ? "default" : "outline"}
+									aria-pressed={chosen === option.key}
+									data-request-option={option.key}
+									title={option.description ?? undefined}
+									disabled={sending}
+									onClick={() => choose(option.key)}
+								>
+									{option.label}
+								</Button>
+							))}
+						</fieldset>
+						{chosen === null ? null : (
+							<>
+								<Button
+									ref={send}
+									size="sm"
+									data-request-send=""
+									disabled={sending}
+									onClick={() => sendAnswer(chosen)}
+								>
+									Send
+								</Button>
+								<Button
+									size="sm"
+									variant="ghost"
+									onClick={() => {
+										setStep({ kind: "idle" });
+										setProblem(null);
+									}}
+								>
+									Cancel
+								</Button>
+							</>
+						)}
+					</div>
+				) : answerable && request.kind === "question" ? (
+					<form
+						className="ml-7 flex items-end gap-2"
+						onSubmit={(event) => {
+							event.preventDefault();
+							if (answer.trim() !== "") sendAnswer(null);
+						}}
+					>
+						<label htmlFor={answerId} className="sr-only">
+							Answer {request.title ?? request.id}
+						</label>
+						<textarea
+							id={answerId}
+							data-request-answer=""
+							rows={1}
+							value={answer}
+							placeholder="Write an answer"
+							onChange={(event) => setAnswer(event.target.value)}
+							onKeyDown={(event) => {
+								// ⌘ Enter or Ctrl Enter sends; Enter alone starts a new line.
+								if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+									event.preventDefault();
+									if (answer.trim() !== "") sendAnswer(null);
+								}
+							}}
+							className={cn(
+								FIELD,
+								"field-sizing-content max-h-64 min-h-8 min-w-0 flex-1 resize-none",
+							)}
+						/>
+						<Button
+							size="sm"
+							type="submit"
+							data-request-send=""
+							disabled={sending || answer.trim() === ""}
+						>
+							Send
+						</Button>
+					</form>
+				) : null}
+				{problem === null ? null : (
+					<div
+						role="alert"
+						data-request-problem=""
+						className="ml-7 flex items-start gap-2 rounded-sm border px-3 py-2"
+					>
+						<AlertTriangle
+							className="mt-0.5 size-4 shrink-0 text-destructive"
+							strokeWidth={1.5}
+							aria-hidden="true"
+						/>
+						<span className="min-w-0 flex-1">{problem}</span>
+					</div>
+				)}
+			</article>
+		</li>
+	);
+}
+
+/** Who answered or withdrew it, how and when, and the answer, the chosen option or the reason. */
+function Resolution({ request, now }: { request: RequestView; now: number }): ReactElement | null {
+	const resolution = request.resolution;
+	if (resolution === null) return null;
+	const who = resolution.actor ?? "Someone";
+	const how = viaLabel(resolution.via);
+	const what =
+		request.state === "answered"
+			? (resolution.option_label ?? resolution.option ?? resolution.body)
+			: resolution.body;
+	return (
+		<div data-request-resolution="" className="ml-7 flex flex-col gap-1">
+			<p className="text-muted-foreground text-xs">
+				{request.state === "answered" ? "Answered" : "Withdrawn"} by {who}
+				{how === "" ? "" : ` ${how}`}
+				{resolution.created_at === null ? null : (
+					<>
+						{", "}
+						<time dateTime={resolution.created_at} title={fullTime(resolution.created_at)}>
+							{relativeTime(resolution.created_at, now)}
+						</time>
+					</>
+				)}
+			</p>
+			{what === null || what === "" ? null : (
+				<p data-request-answered="" className="whitespace-pre-wrap">
+					{what}
+				</p>
+			)}
+			{request.state === "answered" && resolution.option !== null && resolution.body !== null ? (
+				<p className="whitespace-pre-wrap text-muted-foreground">{resolution.body}</p>
+			) : null}
+			{resolution.request_changed ? (
+				<p className="text-muted-foreground text-xs">
+					The request changed after it was answered: read the answer against what was asked then.
+				</p>
+			) : null}
+		</div>
+	);
+}

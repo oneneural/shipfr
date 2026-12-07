@@ -246,7 +246,7 @@ While the view is sorted by anything but the manual order, the web offers no mov
 
 ## 2026-12-07: the browser answers and withdraws requests (ADR 0029)
 
-`listRequests` and `showRequest` join the browser's list as reads, and `answerRequest` and `withdrawRequest` as writes, as [ADR 0029](0029-requests-to-people-and-the-agent-delegate.md#amendment-to-adr-0020-the-browser-answers-and-withdraws-requests) records: a page's answer is the local user's, with `via: web`, and a token call can never claim `via: web`. The methods join the list with the inbox (SHIP-333.3); until then they are token-only, and the service already refuses a token call that claims `via: web`.
+`listRequests` and `showRequest` join the browser's list as reads, and `answerRequest` and `withdrawRequest` as writes, as [ADR 0029](0029-requests-to-people-and-the-agent-delegate.md#amendment-to-adr-0020-the-browser-answers-and-withdraws-requests) records: a page's answer is the local user's, with `via: web`, and a token call can never claim `via: web`. The methods joined the list with the inbox (SHIP-333.3, [as built](0029-requests-to-people-and-the-agent-delegate.md#2026-12-07-the-inbox-as-built-ship-3333)); `askRequest` stays token-only, and the service still refuses a token call that claims `via: web`.
 
 ## 2026-12-07: the browser renames a document (SHIP-330.6)
 
