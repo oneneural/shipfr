@@ -50,6 +50,9 @@ const ProjectDocs = lazyScreen(() =>
 const ProjectIssues = lazyScreen(() =>
 	import("./screens/project-issues.tsx").then((m) => m.ProjectIssues),
 );
+const ProjectChangelog = lazyScreen(() =>
+	import("./screens/project-changelog.tsx").then((m) => m.ProjectChangelog),
+);
 const ProjectEpics = lazyScreen(() =>
 	import("./screens/project-epics.tsx").then((m) => m.ProjectEpics),
 );
@@ -125,6 +128,7 @@ function HomeScreen(): ReactElement | null {
  * `/projects/$ref/docs/links`: its broken and ambiguous document links (SHIP-330.3); no document's path is `links`.
  * `/projects/$ref/milestones` and `/projects/$ref/milestones/$milestone`: its milestones, or one (SHIP-282.11).
  * `/projects/$ref/epics` and `/projects/$ref/epics/$epic`: its epics, or one (ADR 0031).
+ * `/projects/$ref/changelog`: its released and rolled-back releases, newest first (ADR 0031).
  * `/projects/$ref/overview`: where it lives, its repositories and mounts (SHIP-282.11).
  * `/projects/$ref/agents` and `/projects/$ref/executions/$execution`: its agents, and one execution's record (SHIP-314.1).
  * `/projects/$ref/activity`: what changed in it and who changed it (SHIP-314.3).
@@ -142,6 +146,7 @@ function Project(): ReactElement | null {
 			| "docs"
 			| "milestones"
 			| "epics"
+			| "changelog"
 			| "overview"
 			| "agents"
 			| "activity"
@@ -155,6 +160,7 @@ function Project(): ReactElement | null {
 				return "docs";
 			if (ids.includes(milestonesRoute.id) || ids.includes(milestoneRoute.id)) return "milestones";
 			if (ids.includes(epicsRoute.id) || ids.includes(epicRoute.id)) return "epics";
+			if (ids.includes(changelogRoute.id)) return "changelog";
 			if (ids.includes(overviewRoute.id)) return "overview";
 			if (ids.includes(backlogRoute.id) || ids.includes(backlogIssueRoute.id)) return "backlog";
 			if (ids.includes(blockedRoute.id) || ids.includes(blockedIssueRoute.id)) return "blocked";
@@ -184,6 +190,7 @@ function Project(): ReactElement | null {
 	if (view === "epics") {
 		return <ProjectEpics key={project.uid} project={project} epic={epic ?? null} />;
 	}
+	if (view === "changelog") return <ProjectChangelog key={project.uid} project={project} />;
 	if (view === "overview") return <ProjectOverview key={project.uid} project={project} />;
 	if (view === "agents") return <AgentsView key={project.uid} project={project} />;
 	if (view === "activity") return <ProjectActivity project={project} />;
@@ -384,6 +391,13 @@ const epicRoute = createRoute({
 	loader: ProjectEpics.preload,
 });
 
+const changelogRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "changelog",
+	component: () => null,
+	loader: ProjectChangelog.preload,
+});
+
 // The Backlog and Blocked views (SHIP-289.6), each with the issues opened over it.
 const backlogRoute = createRoute({
 	getParentRoute: () => projectRoute,
@@ -468,6 +482,7 @@ export function createAppRouter(queryClient: QueryClient) {
 				milestoneRoute,
 				epicsRoute,
 				epicRoute,
+				changelogRoute,
 				overviewRoute,
 				backlogRoute,
 				backlogIssueRoute,

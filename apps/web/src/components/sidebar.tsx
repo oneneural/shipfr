@@ -22,6 +22,7 @@ import {
 	PanelLeftClose,
 	PanelLeftOpen,
 	Plus,
+	ScrollText,
 	Search,
 	UserRound,
 } from "lucide-react";
@@ -347,12 +348,12 @@ function LocationIcon({
 }
 
 /**
- * Which of a project's views a path shows: its docs, milestones, epics or overview, its Backlog or Blocked view (with an issue
+ * Which of a project's views a path shows: its docs, milestones, epics, changelog or overview, its Backlog or Blocked view (with an issue
  * open over it or not), its issues (the list or an issue), or none (search).
  */
 export function projectViewOf(pathname: string): ProjectView | null {
 	const view =
-		/^\/projects\/[^/]+\/(docs|milestones|epics|overview|backlog|blocked|agents|activity|executions)(?:\/|$)/.exec(
+		/^\/projects\/[^/]+\/(docs|milestones|epics|changelog|overview|backlog|blocked|agents|activity|executions)(?:\/|$)/.exec(
 			pathname,
 		)?.[1];
 	// An execution's page belongs to the agents view (SHIP-314.1).
@@ -361,6 +362,7 @@ export function projectViewOf(pathname: string): ProjectView | null {
 		view === "docs" ||
 		view === "milestones" ||
 		view === "epics" ||
+		view === "changelog" ||
 		view === "overview" ||
 		view === "backlog" ||
 		view === "blocked" ||
@@ -490,6 +492,24 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 			</li>
 			<li>
 				<Link
+					to="/projects/$ref/changelog"
+					params={{ ref }}
+					data-view="changelog"
+					aria-current={view === "changelog" ? "page" : undefined}
+					aria-keyshortcuts={ariaKeys("go.changelog")}
+					title={titled("Changelog", "go.changelog")}
+					className={style(view === "changelog")}
+				>
+					<ScrollText
+						className="size-4 text-muted-foreground"
+						strokeWidth={1.5}
+						aria-hidden="true"
+					/>
+					Changelog
+				</Link>
+			</li>
+			<li>
+				<Link
 					to="/projects/$ref/docs"
 					params={{ ref }}
 					data-view="docs"
@@ -576,6 +596,7 @@ function useGoKeys(current: ProjectListItem | undefined): void {
 		"go.blocked": go("blocked"),
 		"go.milestones": go("milestones"),
 		"go.epics": go("epics"),
+		"go.changelog": go("changelog"),
 		"go.docs": go("docs"),
 		"go.agents": current === undefined ? open(AGENTS_HREF) : go("agents"),
 		"go.activity": current === undefined ? open(ACTIVITY_HREF) : go("activity"),
