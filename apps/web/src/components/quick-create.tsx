@@ -3,7 +3,7 @@ import type { IssueCreate, Outcome, WorkflowState } from "@shipfr/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
 import { type ReactElement, useRef, useState } from "react";
-import { NO_FOLDER, service } from "../api.ts";
+import { docLinksQuery, NO_FOLDER, service } from "../api.ts";
 import { newKey, unreachableText } from "../edits.ts";
 import { beginSave } from "../saves.ts";
 import { statusLabel } from "../statuses.ts";
@@ -87,6 +87,8 @@ export function QuickCreate({
 		save.saved();
 		const { issue } = outcome.value;
 		await queryClient.invalidateQueries({ queryKey: ["project", projectUid] });
+		// The link report has its own key: a new issue can bring links.
+		void queryClient.invalidateQueries({ queryKey: docLinksQuery(projectUid).queryKey });
 		setTitle("");
 		onCreated(issue.id ?? issue.uid ?? "");
 	};

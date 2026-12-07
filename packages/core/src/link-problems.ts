@@ -12,11 +12,12 @@ import { isRecordTarget, resolveWikiTarget, type WikiIndex, wikiIndex } from "@s
 import { inBatches } from "./batches.ts";
 import { bodyDocumentLinks, bodyOffset, bodyWikiTargets, folderOf } from "./doc-links.ts";
 import { checkPathForm, isMarkdownName, isWithin, relativeTo } from "./doc-paths.ts";
-import { collectDocuments, readDocumentFile, readRecords, resolveMounts } from "./docs.ts";
+import { type DocumentWalk, documentWalk } from "./docs.ts";
 import { exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
 import { ISSUES_FOLDER, viewIssue } from "./issue-view.ts";
 import { refOf } from "./issues.ts";
 import { success } from "./outcome.ts";
+import { checkPage, type PageAsk, pageOf } from "./page.ts";
 import type { ContentReader, IndexedDocument, IndexedIssue, SearchIndex } from "./ports.ts";
 import { PortFailure } from "./ports.ts";
 import { checkProjectReadable } from "./writable.ts";
@@ -37,10 +38,11 @@ type LinkCheck =
 	| { readonly state: "not_document" };
 
 /**
- * The project's documents as the checks need them, built once per read: every listed path (the walk `doc list` makes,
- * opening no file), their case folds, the files that left their mount, the wiki lookups and, only when a target of a
- * record ID's form asks, the record IDs (which reads every document). A listed file is read at most once, to tell a
- * document from one too large or not text.
+ * The project's documents as the checks need them, built once per read from the call's walk: every listed path (the
+ * walk `doc list` makes, opening no file), their case folds, the files that left their mount, the wiki lookups and,
+ * only when a target of a record ID's form asks, the record IDs (which reads every document). A listed file is read at
+ * most once, to tell a document from one too large or not text, and each target is checked once however many links
+ * name it.
  */
 interface LinkCatalog {
 	check(form: "relative" | "wiki", target: string): Promise<LinkCheck>;
@@ -50,17 +52,16 @@ async function linkCatalog(
 	content: ContentReader,
 	project: ProjectDetail,
 	options: {
-		/** The record IDs, when the caller has read them already. */
-		readonly ids?: ReadonlyMap<string, readonly string[]>;
+		/** The call's walk: its documents, and its record IDs when a target asks. */
+		readonly walk: DocumentWalk;
 		/**
 		 * What is known of a listed file without reading it: null, a document (an index row of its stamp with a title,
 		 * or read already); a reason, not one (read already); undefined, read it.
 		 */
 		readonly known?: (path: string, stamp: string) => LinkProblemReason | null | undefined;
-	} = {},
+	},
 ): Promise<LinkCatalog> {
-	const resolved = await resolveMounts(content, project);
-	const { owner, skipped } = await collectDocuments(content, project, resolved);
+	const { owner, skipped } = await options.walk.documents();
 	const folds = new Map<string, string[]>();
 	for (const path of owner.keys()) {
 		const fold = path.toLowerCase();
@@ -70,12 +71,8 @@ async function linkCatalog(
 		skipped.filter((file) => file.reason === "outside_mount").map((file) => file.path),
 	);
 	const base: WikiIndex = wikiIndex([...owner.keys()].map((path) => ({ path, id: null })));
-	let ids: Promise<ReadonlyMap<string, readonly string[]>> | null =
-		options.ids === undefined ? null : Promise.resolve(options.ids);
-	const recordIds = (): Promise<ReadonlyMap<string, readonly string[]>> => {
-		ids ??= readRecords(content, project).then((records) => records.ids);
-		return ids;
-	};
+	const recordIds = async (): Promise<ReadonlyMap<string, readonly string[]>> =>
+		(await options.walk.records()).ids;
 	const reads = new Map<string, Promise<LinkProblemReason | null>>();
 	/** Why a listed file is not a document after all (too large, not text, gone meanwhile); null when it is one. */
 	const unreadable = (path: string): Promise<LinkProblemReason | null> => {
@@ -87,7 +84,9 @@ async function linkCatalog(
 				if (listed.file.size > MAX_DOCUMENT_BYTES) return "too_large";
 				const known = options.known?.(path, listed.file.stamp);
 				if (known !== undefined) return known;
-				const read = await readDocumentFile(content, project, listed.mount.mount, listed.file);
+				const noted = options.walk.noted(path);
+				if (noted !== undefined) return noted.kind === "read" ? null : noted.reason;
+				const read = await options.walk.read(path, listed.mount.mount, listed.file);
 				return read.kind === "read" ? null : read.reason;
 			})();
 			reads.set(path, found);
@@ -129,23 +128,33 @@ async function linkCatalog(
 			: { state: "unresolved", reason: why, listed_path: null };
 	};
 
+	const checked = new Map<string, Promise<LinkCheck>>();
+	const checkNow = async (form: "relative" | "wiki", target: string): Promise<LinkCheck> => {
+		if (form === "relative") {
+			if (owner.has(target)) return listedOrWhy(target);
+			return classify(target, false);
+		}
+		const record = isRecordTarget(target);
+		const found = resolveWikiTarget(target, record ? { ...base, ids: await recordIds() } : base);
+		if (found.kind === "document") return listedOrWhy(found.path);
+		if (found.kind === "ambiguous") return { state: "ambiguous", candidates: found.paths };
+		if (record) return { state: "unresolved", reason: "no_record", listed_path: null };
+		if (!target.includes("/")) {
+			return { state: "unresolved", reason: "missing", listed_path: null };
+		}
+		const form_ = checkPathForm(target);
+		if (!form_.ok) return { state: "unresolved", reason: "missing", listed_path: null };
+		return classify(form_.path, true);
+	};
 	return {
-		async check(form, target) {
-			if (form === "relative") {
-				if (owner.has(target)) return listedOrWhy(target);
-				return classify(target, false);
+		check(form, target) {
+			const key = `${form}\u0000${target}`;
+			let found = checked.get(key);
+			if (found === undefined) {
+				found = checkNow(form, target);
+				checked.set(key, found);
 			}
-			const record = isRecordTarget(target);
-			const found = resolveWikiTarget(target, record ? { ...base, ids: await recordIds() } : base);
-			if (found.kind === "document") return listedOrWhy(found.path);
-			if (found.kind === "ambiguous") return { state: "ambiguous", candidates: found.paths };
-			if (record) return { state: "unresolved", reason: "no_record", listed_path: null };
-			if (!target.includes("/")) {
-				return { state: "unresolved", reason: "missing", listed_path: null };
-			}
-			const form_ = checkPathForm(target);
-			if (!form_.ok) return { state: "unresolved", reason: "missing", listed_path: null };
-			return classify(form_.path, true);
+			return found;
 		},
 	};
 }
@@ -235,6 +244,7 @@ export async function bodyLinkWarnings(
 	base: string,
 	offset: number,
 	self: string | null = null,
+	walk: DocumentWalk = documentWalk(ports.content, project),
 ): Promise<Diagnostic[]> {
 	const links = bodyLinksOf(body, base, offset);
 	if (links.relative.length === 0 && links.wiki.length === 0) return [];
@@ -245,6 +255,7 @@ export async function bodyLinkWarnings(
 		if (!(error instanceof PortFailure)) throw error;
 	}
 	const catalog = await linkCatalog(ports.content, project, {
+		walk,
 		known: (path, stamp) => {
 			if (path === self) return null;
 			const row = rows?.get(path);
@@ -295,9 +306,12 @@ export async function listDocLinks(
 	ports: DocLinksPorts,
 	project: ProjectDetail,
 	problems: boolean,
+	ask: PageAsk = {},
 ): Promise<Outcome<DocLinks>> {
 	const readable = checkProjectReadable(project);
 	if (!readable.ok) return readable;
+	const asked = checkPage(ask);
+	if (!asked.ok) return asked;
 	const { content } = ports;
 	let documentRows: ReadonlyMap<string, IndexedDocument> | null = null;
 	let issueRows: ReadonlyMap<string, IndexedIssue> | null = null;
@@ -314,20 +328,17 @@ export async function listDocLinks(
 		const row = documentRows?.get(path);
 		return row !== undefined && row.stamp === stamp && row.title !== null ? row : undefined;
 	};
-	const { owner } = await collectDocuments(content, project, await resolveMounts(content, project));
-	// What the walk below found of each file it read (null, a document; else why not), so the checks don't read it again.
-	const readNow = new Map<string, LinkProblemReason | null>();
+	// One walk for the whole call: the files below and the checks share it (ADR 0027).
+	const walk = documentWalk(content, project);
+	const { owner } = await walk.documents();
+	// The files read below are noted on the walk, so neither the checks nor the record IDs read them again.
 	const documents = await inBatches([...owner], async ([path, { mount, file }]) => {
 		const row = current(path, file.stamp);
 		if (row !== undefined) {
 			return { file: path, source: "document", issue: null, links: fromRow(row) } as FileLinks;
 		}
-		const read = await readDocumentFile(content, project, mount.mount, file);
-		if (read.kind === "skipped") {
-			readNow.set(path, read.reason);
-			return null;
-		}
-		readNow.set(path, null);
+		const read = await walk.read(path, mount.mount, file);
+		if (read.kind === "skipped") return null;
 		const offset = bodyOffset(read.document.frontmatter_source);
 		return {
 			file: path,
@@ -360,7 +371,8 @@ export async function listDocLinks(
 	});
 	const files = [...documents, ...issues].filter((file): file is FileLinks => file !== null);
 	const catalog = await linkCatalog(content, project, {
-		known: (path, stamp) => (current(path, stamp) === undefined ? readNow.get(path) : null),
+		walk,
+		known: (path, stamp) => (current(path, stamp) === undefined ? undefined : null),
 	});
 	const links: DocLink[] = [];
 	for (const file of files) {
@@ -379,9 +391,15 @@ export async function listDocLinks(
 	);
 	const unresolved = links.filter((link) => link.state === "unresolved").length;
 	const ambiguous = links.filter((link) => link.state === "ambiguous").length;
+	const listed = problems ? links.filter((link) => link.state !== "resolved") : links;
+	// Paged by file and line; the cursor is bound to the project and `problems`. `checked` counts the whole project.
+	const page = pageOf(listed, JSON.stringify(["doc-links", project.uid, problems]), ask);
+	if (!page.ok) return page;
 	return success({
 		project: refOf(project),
-		links: problems ? links.filter((link) => link.state !== "resolved") : links,
+		links: page.value.rows,
+		total: listed.length,
+		next_cursor: page.value.next_cursor,
 		checked: {
 			documents: documents.filter((file) => file !== null).length,
 			issues: issues.filter((file) => file !== null).length,

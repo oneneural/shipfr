@@ -655,12 +655,12 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 			{ scope: { cwd: CWD, project: "ATL" }, lease_minutes: 30 },
 		],
 		["doc_show", { path: "docs/a.md" }, "showDoc", { scope: { cwd: CWD }, path: "docs/a.md" }],
-		["doc_links", {}, "listDocLinks", { scope: { cwd: CWD }, problems: true }],
+		["doc_links", {}, "listDocLinks", { scope: { cwd: CWD }, problems: true, limit: 50 }],
 		[
 			"doc_links",
-			{ project: "ATL", problems: false },
+			{ project: "ATL", problems: false, limit: 10, cursor: "c-1" },
 			"listDocLinks",
-			{ scope: { cwd: CWD, project: "ATL" }, problems: false },
+			{ scope: { cwd: CWD, project: "ATL" }, problems: false, limit: 10, cursor: "c-1" },
 		],
 		[
 			"doc_create",

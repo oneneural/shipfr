@@ -237,11 +237,13 @@ export const docsQuery = (projectUid: string) =>
 
 /**
  * A project's broken and ambiguous document links (`listDocLinks` with `problems`, SHIP-330.3): the docs view's
- * Broken links list and its count. Under the project's key, so any change in the project reads it again.
+ * Broken links list and its count. A scan of every document and issue body, so it has a key of its own, outside the
+ * project's: only a change that can move a link reads it again (`invalidationsFor`), never a claim, a comment or an
+ * issue's status.
  */
 export const docLinksQuery = (projectUid: string) =>
 	queryOptions({
-		queryKey: ["project", projectUid, "doc-links"],
+		queryKey: ["doc-links", projectUid],
 		queryFn: (): Promise<DocLinks> =>
 			unwrap(
 				service.listDocLinks({ scope: { cwd: NO_FOLDER, project: projectUid }, problems: true }),

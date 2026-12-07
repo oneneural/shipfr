@@ -573,7 +573,12 @@ const listDocs = exact<ListDocsInput>()(
 const showDoc = exact<ShowDocInput>()(z.strictObject({ scope: scope.readonly(), path: text }));
 
 const listDocLinks = exact<ListDocLinksInput>()(
-	z.strictObject({ scope: scope.readonly(), problems: z.boolean().exactOptional() }),
+	z.strictObject({
+		scope: scope.readonly(),
+		problems: z.boolean().exactOptional(),
+		limit: z.number().exactOptional(),
+		cursor: text.exactOptional(),
+	}),
 );
 
 const showImage = exact<ShowImageInput>()(

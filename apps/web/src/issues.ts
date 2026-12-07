@@ -434,7 +434,10 @@ export type QueryPrefix = readonly string[];
 /**
  * What an event makes stale: any change in a project, its issue list and open issues (all under `["project", uid]`),
  * every search, the index state and the Activity pages; a project change, the project list as well; a `resync`,
- * everything.
+ * everything. The project's link report (`["doc-links", uid]`) only for a change that can move a link: a document,
+ * the project (its mounts), an issue made, renamed or deleted, and an issue edit of anything but its `status` or
+ * `title` (or one made outside ShipFR, whose fields aren't known): a frontmatter key added or removed moves the body's
+ * lines.
  */
 export function invalidationsFor(event: ServiceEvent): readonly QueryPrefix[] | "all" {
 	if (event.type === "resync") return "all";
@@ -448,9 +451,50 @@ export function invalidationsFor(event: ServiceEvent): readonly QueryPrefix[] | 
 			? []
 			: [["activity"]]),
 	];
+	const links = movesLinks(event) ? [["doc-links", event.project.uid]] : [];
 	return event.kind.startsWith("project.")
-		? [["projects"], project, ...derived]
-		: [project, ...derived];
+		? [["projects"], project, ...links, ...derived]
+		: [project, ...links, ...derived];
+}
+
+/** Changes that never touch a body, a `documents` list, a document or a mount. */
+const NO_LINKS: ReadonlySet<string> = new Set([
+	"issue.claimed",
+	"issue.claim_renewed",
+	"issue.claim_released",
+	"issue.claim_revoked",
+	"project.claims_reset",
+	"execution.started",
+	"execution.updated",
+	"execution.ended",
+	"comment.added",
+	"comment.changed",
+	"git_link.added",
+	"git_link.changed",
+	"review.added",
+	"review.changed",
+	"evidence.added",
+	"evidence.changed",
+	"request.created",
+	"request.resolved",
+	"request.changed",
+]);
+
+/**
+ * The issue keys an edit can change without moving the body: always there, always one line. Any other key can be added
+ * or removed, or grow by lines (`labels`, `documents`), which moves the body's links to other lines of the file.
+ */
+const SAME_LINES: ReadonlySet<string> = new Set(["status", "title"]);
+
+/**
+ * Whether a change can add, drop, redirect or move a link to a document (`invalidationsFor`; the report shows each
+ * link at its line in the file): an issue edit unless it changed only `status` or `title`, or when its fields aren't
+ * known; none of `NO_LINKS`; any other kind, a newer one too.
+ */
+function movesLinks(event: Extract<ServiceEvent, { type: "change" }>): boolean {
+	if (NO_LINKS.has(event.kind)) return false;
+	if (event.kind !== "issue.edited" || event.fields === null) return true;
+	return event.fields.some((field) => !SAME_LINES.has(field));
 }
 
 /** The list never gets narrower than this beside the detail panel (wireframe 01's question). */

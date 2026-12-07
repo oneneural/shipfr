@@ -409,6 +409,7 @@ describe("invalidationsFor", () => {
 		for (const kind of ["issue.created", "issue.edited", "issue.renamed", "issue.deleted"]) {
 			expect(invalidationsFor(change(kind))).toStrictEqual([
 				["project", "p-1"],
+				["doc-links", "p-1"],
 				["search"],
 				["index"],
 				["activity"],
@@ -416,12 +417,51 @@ describe("invalidationsFor", () => {
 		}
 	});
 
+	it("reads the link report again only for a change that can move a link (SHIP-330.8)", () => {
+		const edited = (fields: readonly string[]): ServiceEvent =>
+			({ ...change("issue.edited"), origin: "shipfr", fields }) as ServiceEvent;
+		const keys = (event: ServiceEvent) => {
+			const stale = invalidationsFor(event);
+			return stale === "all" ? stale : stale.map((key) => key.join(" "));
+		};
+		// A status or title edit keeps every line of the file where it was.
+		for (const fields of [["status"], ["title"], ["status", "title"]]) {
+			expect(keys(edited(fields))).not.toContain("doc-links p-1");
+		}
+		// The body, or a key that can be added, removed or grow, which moves the body's links to other lines.
+		for (const fields of [
+			["body"],
+			["status", "documents"],
+			["assignee", "labels"],
+			["rank"],
+			["blocked"],
+		]) {
+			expect(keys(edited(fields))).toContain("doc-links p-1");
+		}
+		for (const kind of [
+			"issue.claimed",
+			"issue.claim_renewed",
+			"comment.added",
+			"execution.updated",
+			"request.created",
+		]) {
+			expect(keys(change(kind))).not.toContain("doc-links p-1");
+		}
+		expect(keys(change("project.edited", false))).toContain("doc-links p-1");
+	});
+
 	it("refreshes the project on a document change, and on any change of a kind it doesn't know", () => {
 		const documentChange = {
 			...change("document.changed", false),
 			document: { path: "docs/guide.md", mount: "docs", previous_path: null },
 		} as ServiceEvent;
-		const refreshed = [["project", "p-1"], ["search"], ["index"], ["activity"]];
+		const refreshed = [
+			["project", "p-1"],
+			["doc-links", "p-1"],
+			["search"],
+			["index"],
+			["activity"],
+		];
 		expect(invalidationsFor(documentChange)).toStrictEqual(refreshed);
 		expect(invalidationsFor(change("something.newer", false))).toStrictEqual(refreshed);
 	});
@@ -431,6 +471,7 @@ describe("invalidationsFor", () => {
 			expect(invalidationsFor(change(kind, false))).toStrictEqual([
 				["projects"],
 				["project", "p-1"],
+				["doc-links", "p-1"],
 				["search"],
 				["index"],
 				["activity"],

@@ -214,7 +214,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   A path outside a mount, excluded, not Markdown or over 1 MiB, an ID no document has, or one two documents share (both paths in `details.paths`), is `not_found.document` with its reason (exit 3).
   A body link that names no document, or several, is a warning with its line and reason or candidates.
   Writes nothing.
-- `shipfr doc links [--problems]`: every relative and wiki link to a document in the project's documents and issue bodies, by file and line, with the document it names or why it names none ([broken links](docs/output.md#broken-and-ambiguous-links)); `--problems` keeps the broken and ambiguous ones.
+- `shipfr doc links [--problems] [--limit <n>] [--cursor <c>]`: every relative and wiki link to a document in the project's documents and issue bodies, by file and line, with the document it names or why it names none ([broken links](docs/output.md#broken-and-ambiguous-links)); `--problems` keeps the broken and ambiguous ones.
   Always current, from the files where the index is behind. Writes nothing.
 - `shipfr doc create <path> [--body-file PATH|-] [--series S --title T [--status S]] [--actor NAME] [--idempotency-key K]`: writes a new Markdown document inside a writable mount ([ADR 0017](../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)),
   making its missing folders, the mount's own included, and never over an existing file (`conflict.document_exists`, exit 4).

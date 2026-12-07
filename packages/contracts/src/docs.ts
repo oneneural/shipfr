@@ -502,8 +502,15 @@ export interface DocLink {
 /** The links of a project's documents and issue bodies, checked against its documents now (ADR 0027). */
 export interface DocLinks {
 	readonly project: ProjectRef;
-	/** Every link checked, or with `problems` only the unresolved and ambiguous ones; by file, then line. */
+	/**
+	 * Every link checked, or with `problems` only the unresolved and ambiguous ones; by file, then line. This page's,
+	 * when a limit was asked (every one from the cursor on otherwise).
+	 */
 	readonly links: readonly DocLink[];
+	/** Every link the list holds (`problems` applied), before paging. */
+	readonly total: number;
+	/** The cursor for the next page, or null on the last. */
+	readonly next_cursor: string | null;
 	/** How many files and links were checked, and how many links are unresolved or ambiguous. */
 	readonly checked: {
 		readonly documents: number;
@@ -522,4 +529,8 @@ export interface ListDocLinksInput {
 	readonly scope: Scope;
 	/** Only the links that are unresolved or ambiguous. */
 	readonly problems?: boolean;
+	/** How many links to return, 1 to `LIST_PAGE_MAX`; every link from the cursor on when left out. */
+	readonly limit?: number;
+	/** `next_cursor` from the previous page of the same list (same project and `problems`); the start when left out. */
+	readonly cursor?: string;
 }
