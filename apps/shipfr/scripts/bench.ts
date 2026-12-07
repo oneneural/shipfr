@@ -13,7 +13,7 @@
 // stops its service and removes the folder, unless --keep. The machine should be quiet: it prints the load average at
 // the start and the end, and a load above the core count makes every number worse.
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, loadavg, platform, release, totalmem } from "node:os";
 import { join, relative, resolve } from "node:path";
 import process from "node:process";
@@ -63,6 +63,12 @@ const bin =
 const OPERATION_MS = 200;
 const BOARD_MS = 3000;
 const AFTER_START_MS = 100;
+/**
+ * The service's resident memory budget on the 19.7 fixture (decision-65): idle after a cold start and the board, and
+ * loaded, its peak while the benchmark's operations run (at the service and through the CLI).
+ */
+const IDLE_MB = 400;
+const LOADED_MB = 600;
 /** How long requests are sent after each start, every how many ms: covers the first looks and the first checks. */
 const AFTER_START_FOR_MS = 3000;
 const STATUS_EVERY_MS = 5;
@@ -72,7 +78,7 @@ interface Row {
 	readonly group: string;
 	readonly name: string;
 	readonly samples: readonly number[];
-	/** The budget p95 (or `judged`) is held to, in ms; none for a measure without one. */
+	/** The budget p95 (or `judged`) is held to, in the row's unit; none for a measure without one. */
 	readonly budget?: number;
 	/** Which sample the budget holds: p95 by default, or the worst of them. */
 	readonly judged?: "p95" | "max";
@@ -447,16 +453,45 @@ const operations: Operation[] = [
 	},
 ];
 
-async function measureService(): Promise<number> {
+/**
+ * The service's peak RSS in MB from now until `stop`. On Linux it is exact: the kernel's high-water mark (VmHWM), reset
+ * here through `/proc/<pid>/clear_refs`. Elsewhere it is sampled every 200 ms and on each `sample()`: the CLI's
+ * commands run with spawnSync, which holds this process, so the timer can't sample during them.
+ */
+function peakRss(pid: number): { sample: () => Promise<void>; stop: () => Promise<number> } {
+	let exact = false;
+	try {
+		writeFileSync(`/proc/${pid}/clear_refs`, "5");
+		exact = true;
+	} catch {
+		// Not Linux, or no such file: sampled.
+	}
 	let peak = 0;
-	const pid = running().pid;
-	let sampling = true;
+	let sampling = !exact;
+	const sample = async (): Promise<void> => {
+		if (!exact) peak = Math.max(peak, await rss(pid));
+	};
 	const sampler = (async () => {
 		while (sampling) {
-			peak = Math.max(peak, await rss(pid));
+			await sample();
 			await new Promise((resolve) => setTimeout(resolve, 200));
 		}
 	})();
+	return {
+		sample,
+		stop: async () => {
+			sampling = false;
+			await sampler;
+			if (exact) {
+				const hwm = /VmHWM:\s+(\d+) kB/.exec(readFileSync(`/proc/${pid}/status`, "utf8"));
+				if (hwm !== null) return Number(hwm[1]) / 1024;
+			}
+			return Math.max(peak, await rss(pid));
+		},
+	};
+}
+
+async function measureService(): Promise<void> {
 	for (const operation of operations) {
 		progress(`  service: ${operation.name}`);
 		for (let n = 0; n < 3; n++) await operation.service(10_000 + n); // warm-up, not counted
@@ -469,12 +504,9 @@ async function measureService(): Promise<number> {
 			budget: OPERATION_MS,
 		});
 	}
-	sampling = false;
-	await sampler;
-	return peak;
 }
 
-function measureCli(): void {
+async function measureCli(sample: () => Promise<void>): Promise<void> {
 	const floor: number[] = [];
 	for (let n = 0; n < cliRuns; n++) floor.push(shipfr(["--version"]).ms);
 	rows.push({
@@ -486,8 +518,10 @@ function measureCli(): void {
 		progress(`  cli: ${operation.name}`);
 		shipfr([...operation.cli(20_000), "--json"]); // warm-up
 		const samples: number[] = [];
-		for (let n = 0; n < cliRuns; n++)
+		for (let n = 0; n < cliRuns; n++) {
 			samples.push(shipfr([...operation.cli(1_000 + n), "--json"]).ms);
+			await sample(); // between the timed runs, for the memory peak where it is sampled
+		}
 		rows.push({
 			group: "Through the CLI (service running)",
 			name: operation.name,
@@ -507,21 +541,25 @@ try {
 	await start("cold", browser);
 	await new Promise((resolve) => setTimeout(resolve, 3000));
 	const idle = await rss(running().pid);
+	const loaded = peakRss(running().pid);
 	progress("Operations at the service...");
-	const peak = await measureService();
+	await measureService();
 	progress("Operations through the CLI...");
-	measureCli();
+	await measureCli(loaded.sample);
+	const peak = await loaded.stop();
 	const after = await rss(running().pid);
 	rows.push({
 		group: "Memory (service RSS)",
 		name: "idle, after a cold start and the board",
 		samples: [idle],
+		budget: IDLE_MB,
 		unit: "MB",
 	});
 	rows.push({
 		group: "Memory (service RSS)",
-		name: "loaded: peak during the operations",
+		name: "loaded: peak during the operations, at the service and through the CLI",
 		samples: [peak],
+		budget: LOADED_MB,
 		unit: "MB",
 	});
 	rows.push({
@@ -598,9 +636,11 @@ if (values.json) {
 		const verdict =
 			row.budget === undefined
 				? ""
-				: row.judged === "max"
-					? `${row.budget} ms, every request: ${s.max <= row.budget ? "met" : "missed"}`
-					: `${row.budget} ms: ${s.p95 <= row.budget ? "met" : s.p50 <= row.budget ? "p50 only" : "missed"}`;
+				: unit === "MB"
+					? `${row.budget} MB: ${s.max <= row.budget ? "met" : "over"}`
+					: row.judged === "max"
+						? `${row.budget} ms, every request: ${s.max <= row.budget ? "met" : "missed"}`
+						: `${row.budget} ms: ${s.p95 <= row.budget ? "met" : s.p50 <= row.budget ? "p50 only" : "missed"}`;
 		out.push(
 			row.samples.length === 1
 				? `| ${row.name} | ${show(s.p50)} | ${verdict} |`

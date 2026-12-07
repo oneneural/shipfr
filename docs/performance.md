@@ -12,7 +12,7 @@ The benchmark is `pnpm bench`. It is not part of `pnpm check`: it takes minutes,
 | A common issue operation: show, list, create, edit, move | 200 ms | The same |
 | A useful board | A few seconds (3 s) | From a stopped service to the first project's issue rows in the browser, cold (no search index) and warm |
 | Requests just after a start | About 100 ms, every request | The worst wait of `GET /v1/service`, sent every 5 ms for 3 s from the moment the service writes its record, over three starts |
-| Service memory | No budget yet: recorded idle and loaded | Resident memory of the service process |
+| Service memory | 400 MB idle, 600 MB loaded | Resident memory (RSS) of the service process: idle after a cold start and the board; loaded, its peak while the operations run, at the service and through the CLI |
 | The web app's first load | 900 kB of JavaScript, minified | The entry chunk and every chunk it imports statically; the build fails past it |
 
 Correctness and the user's bytes come first: no budget is met by skipping a check, a revision or a write's journal.
@@ -41,7 +41,7 @@ It writes the fixture, then, with its own service on `--port` (or the next free 
 1. **Cold start:** with no search index, starts the service, makes a sign-in link with `shipfr open`, and opens the board in the installed Google Chrome (playwright-core, a new profile each time) until the first issue rows show; then the first search in a project and across the workspace, which bring the index up to date.
 2. **At the service:** each search and operation `--runs` times over HTTP with the token, after a warm-up, in the first project: p50, p95 and max.
 3. **Through the CLI:** the same, `--cli-runs` times each, as `shipfr ... --json` processes reaching the running service; and `shipfr --version`, the cost of starting the process with no work.
-4. **Memory:** the service's resident memory idle (after the cold start and the board), at its peak during the operations, and after them.
+4. **Memory:** the service's resident memory idle (after the cold start and the board), at its peak during the operations at the service and through the CLI, and after them. On Linux the peak is exact, the kernel's high-water mark (`VmHWM`, reset through `/proc/<pid>/clear_refs` before the operations); elsewhere it is sampled every 200 ms and after each CLI command.
 5. **Warm start:** the same as the cold start, keeping the index.
 6. **Just after a start:** starts the service `--after-start-runs` times and, from the moment each writes its record, sends `GET /v1/service` every 5 ms and `listIssues` (the first page) every 100 ms for 3 s without waiting for the answers, while the watcher's first looks and checks run; each wait is from the request to its whole answer.
 
@@ -80,11 +80,13 @@ Measured 2026-12-06 on the maintainers' home server: Intel Core i7-12700H (20 th
 | `GET /v1/service`, every 5 ms | 1.5 ms | 12 ms | 35 ms | Met (100 ms) |
 | `listIssues`, the first page, every 100 ms | 24 ms | 30 ms | 57 ms | |
 
-| Service memory (RSS) | |
-| --- | ---: |
-| Idle, after a cold start and the board | 296 MB |
-| Peak during the operations | 338 MB |
-| After every operation | 401 MB |
+| Service memory (RSS), 2026-12-07, 0.11.0-pre.8 (load 0.2 at the start, 2.3 at the end) | | Budget |
+| --- | ---: | --- |
+| Idle, after a cold start and the board | 297 MB | Met (400 MB) |
+| Loaded: the peak during the operations, at the service and through the CLI | 400 MB | Met (600 MB) |
+| After every operation | 400 MB | |
+
+The memory figures come from a later run than the others: the run above measured the peak during the operations at the service only (338 MB), lower than what was left after the CLI's (401 MB). [Memory](#memory) has what holds it.
 
 ### Fixed with the benchmark
 
@@ -139,13 +141,31 @@ The start also takes the documents as seen before it writes its record, so a doc
 | `shipfr open --no-browser`, the first after the start, cold / warm | 494 / 496 ms | 118 / 123 ms |
 | A useful board from a stopped service, cold / warm | 2,360 / 2,341 ms | 2,136 / 2,058 ms |
 
+### Memory
+
+The budget is 400 MB idle and 600 MB loaded on this fixture, set by the maintainers on 2026-12-07 with about 30% headroom over what was measured.
+The first measurement, 514 MB idle on 2026-12-05, came before the issue reads and the start's turns above; on 0.11.0-pre.8 the service is under both budgets (297 and 400 MB, [above](#results)).
+
+A heap snapshot of the idle service on the full fixture (the release bundle, started with the inspector, after the cold start, the board and the first searches; load 1.0) shows where it goes:
+
+| When | RSS | V8 heap, total / used |
+| --- | ---: | ---: |
+| Idle, where `pnpm bench` measures it (3 s after the first searches) | 302 MB | 192 / 134 MB |
+| 30 s later, nothing done | 186 MB | 76 / 66 MB |
+| After a full garbage collection | 186 MB | 73 / 63 MB |
+
+- About 115 MB of the idle figure is garbage from the start (the watcher's first looks and the first index build), and V8 frees it on its own within 30 seconds; a forced collection frees nothing more.
+- The live heap, about 64 MB: about 16 MB of parsed issues and their views (10,000 issues, kept so a read checks only what changed, [Issue reads](#issue-reads)); 11.5 MB of issue file texts, which those parses keep alive because each field is a slice of its file's text; 8.6 MB of the bundle's own source, which V8 holds in two bytes a character because the bundle has non-ASCII characters (on 2,610 lines, 485 of them comments); 10 MB of compiled code; the rest Node's own.
+- The other 110 MB of the settled RSS is outside the V8 heap: Node and V8 themselves, native memory such as SQLite's, and 60 MB of mapped files (the Node binary and its libraries).
+
+Nothing is over the budget. Two savings are possible and are tasks of their own: an ASCII-only bundle (about 4 MB) and issue parses that don't keep their file's text (up to 11 MB here, growing with the issues).
+
 ### What misses
 
 Each is a task of its own, with these measurements.
 
 - **A workspace search through the CLI:** met in this run at 166 / 176 ms, but 187 / 203 ms in the run before (211 / 225 ms before the compile cache): close to the budget at p95. 64 / 71 ms of it is at the service, the rest the process start.
 - **The board:** met by about 0.9 s since the start's turns; the page still renders all 1,000 rows from a 739 KB list.
-- **Memory:** no budget yet; the maintainers set one from these numbers.
 
 ## The web app's first load
 
