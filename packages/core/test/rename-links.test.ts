@@ -164,6 +164,21 @@ describe("rewriteLinks", () => {
 		});
 		expect(same.unwritable).toStrictEqual([]);
 		expect(spliced(level, same.splices)).toBe(level);
+		// One above the root names another file above it from a folder at another depth (SHIP-336).
+		for (const [climb, newBase] of [
+			["[up](../../../x.md)\n", "notes"],
+			["[up](../../../../x.md)\n", "docs/guide/a"],
+		] as const) {
+			expect(
+				rewriteLinks(climb, { base: "docs/guide", newBase, moved, before, after }).unwritable,
+				newBase,
+			).toStrictEqual([
+				{
+					line: 1,
+					why: "it climbs above the project root, and from the new folder it would lead somewhere else above it",
+				},
+			]);
+		}
 		// A referrer that stays put never re-bases, so its root links are fine.
 		expect(
 			rewriteLinks("[repo](..) [up](../../x.md)\n", {

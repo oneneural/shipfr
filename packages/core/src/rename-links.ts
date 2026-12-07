@@ -252,26 +252,46 @@ export function rewriteLinks(text: string, links: RenameLinks): LinkRewrite {
 /**
  * Why a relative address in the moved document, which `resolveAddress` refuses, breaks with the move: it leads to the
  * project root (`..` from a folder one down) or climbs above it, and from the new folder it would lead elsewhere. Null
- * when it leads to the same place from both folders (`../..` from `docs/a` and from `docs/b`; above the root from
- * both, broken before as after), and for an address any folder reads the same (remote, absolute, a scheme, empty) or
- * that is refused for its form.
+ * when it leads to the same place from both folders (`../..` from `docs/a` and from `docs/b`; `../../../y.md` from
+ * both, the same file above the root), and for an address any folder reads the same (remote, absolute, a scheme,
+ * empty) or that is refused for its form.
  */
 function beyondFiles(address: string, base: string, newBase: string): string | null {
 	const before = leadsTo(address, base);
-	if (before === null || before === leadsTo(address, newBase)) return null;
-	return before === "root"
-		? "it leads to the project root, and from the new folder it would lead elsewhere"
+	if (before === null) return null;
+	const after = leadsTo(address, newBase);
+	if (before === after) return null;
+	if (before === "root")
+		return "it leads to the project root, and from the new folder it would lead elsewhere";
+	return after?.startsWith("above:") === true
+		? "it climbs above the project root, and from the new folder it would lead somewhere else above it"
 		: "it climbs above the project root, and from the new folder it would lead into the project";
 }
 
-/** Where a relative address leads from a folder: a file's path, the project root, above it, or null (no place). */
+/**
+ * Where a relative address leads from a folder: a file's path, the project root, a place above the root (how many
+ * folders above, and the path from there), or null (no place).
+ */
 function leadsTo(address: string, base: string): string | null {
 	const resolved = resolveAddress(address, base);
 	if (resolved.ok) return `path:${resolved.path}`;
-	if (resolved.reason === "outside_root") return "above";
+	if (resolved.reason === "outside_root") return aboveRoot(address, base);
 	if (resolved.reason !== "path_form" || address.trim() === "") return null;
 	const below = resolveAddress(`${address.replace(/\/+$/, "")}/x`, base);
 	return below.ok && below.path === "x" ? "root" : null;
+}
+
+/** Where an address that climbs above the project root leads from a folder: `above:<folders up>:<path from there>`. */
+function aboveRoot(address: string, base: string): string {
+	const folders = base === "" ? [] : base.split("/");
+	let up = 0;
+	for (const segment of address.split("/")) {
+		if (segment === "" || segment === ".") continue;
+		if (segment !== "..") folders.push(segment);
+		else if (folders.length > 0) folders.pop();
+		else up += 1;
+	}
+	return `above:${up}:${folders.join("/")}`;
 }
 
 /** A text with its splices made, in order; they never overlap. */
