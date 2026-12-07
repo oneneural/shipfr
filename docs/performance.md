@@ -143,10 +143,10 @@ The start also takes the documents as seen before it writes its record, so a doc
 
 ### Memory
 
-The budget is 400 MB idle and 600 MB loaded on this fixture, set by the maintainers on 2026-12-07 with about 30% headroom over what was measured.
+The budget is 400 MB idle and 600 MB loaded on this fixture, set by the maintainers on 2026-12-07 with headroom over the measurements then.
 The first measurement, 514 MB idle on 2026-12-05, came before the issue reads and the start's turns above; on 0.11.0-pre.8 the service is under both budgets (297 and 400 MB, [above](#results)).
 
-A heap snapshot of the idle service on the full fixture (the release bundle, started with the inspector, after the cold start, the board and the first searches; load 1.0) shows where it goes:
+A heap snapshot of the idle service on the full fixture (2026-12-07, the release bundle of 0.11.0-pre.8, started with the inspector, after the cold start, the board and the first searches; load 1.0) shows where it goes:
 
 | When | RSS | V8 heap, total / used |
 | --- | ---: | ---: |
