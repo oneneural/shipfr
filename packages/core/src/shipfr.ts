@@ -38,6 +38,7 @@ import {
 import { listComments } from "./comment-reads.ts";
 import { addComment } from "./comment-writes.ts";
 import { issueContext } from "./context.ts";
+import { controlNotices, withNotices } from "./control-notices.ts";
 import { listControls, showControl } from "./control-reads.ts";
 import { ackControl, cancelExecution, releaseControl, retryExecution } from "./control-writes.ts";
 import { createIssue } from "./create-issue.ts";
@@ -129,6 +130,23 @@ export function createShipfr(ports: Ports): Shipfr {
 		reader: ports.runtime,
 		clock: ports.clock,
 	};
+	/** A holder's call on an issue, with a warning for each unanswered control on its live attempt (ADR 0030). */
+	const noticed = async <T extends { readonly issue: { readonly uid: string | null } }>(
+		project: ProjectDetail,
+		holder: unknown,
+		outcome: Outcome<T>,
+	): Promise<Outcome<T>> =>
+		outcome.ok
+			? withNotices(
+					outcome,
+					await controlNotices(
+						{ content: reader.content, reader: claims.reader },
+						project,
+						outcome.value.issue.uid,
+						holder,
+					),
+				)
+			: outcome;
 	/**
 	 * A start's runner, place, dispatch key and `retry_of` (ADR 0030), before the project lock: each checked, and the
 	 * checkout read in `folder` (else the caller's folder) unless a workspace is told. Without `start` none of them may
@@ -311,12 +329,23 @@ export function createShipfr(ports: Ports): Shipfr {
 							? null
 							: await releaseControl(ports, project, target.value, request.control);
 					if (control !== null && !control.ok) return control;
-					return claimAndRecord(ports, project, operation, asked.value, target.value, {
-						start,
-						files,
-						...(opening === null ? {} : { opening }),
-						...(control === null ? {} : { control: control.value }),
-					});
+					const claimed = await claimAndRecord(
+						ports,
+						project,
+						operation,
+						asked.value,
+						target.value,
+						{
+							start,
+							files,
+							...(opening === null ? {} : { opening }),
+							...(control === null ? {} : { control: control.value }),
+						},
+					);
+					// A holder hears of a control on its attempt on its next claim or renewal (ADR 0030).
+					return operation === "claim" || operation === "renew"
+						? noticed(project, request.holder, claimed)
+						: claimed;
 				};
 				switch (operation) {
 					// Releasing only ends the caller's own claim, and a paused project allows it (ADR 0008); under the project
@@ -513,18 +542,22 @@ export function createShipfr(ports: Ports): Shipfr {
 		// through the lookup, as issue show's issues are.
 		issueContext: ({ scope, ...ask }) =>
 			guard(() =>
-				inProject(scope, "read", (project) =>
-					issueContext(
-						{
-							content: reader.content,
-							index: ports.index,
-							claims,
-							seals: ports.seals,
-							check: { git: reader.git },
-							registry: ports.registry,
-						},
+				inProject(scope, "read", async (project) =>
+					noticed(
 						project,
-						ask,
+						ask.holder,
+						await issueContext(
+							{
+								content: reader.content,
+								index: ports.index,
+								claims,
+								seals: ports.seals,
+								check: { git: reader.git },
+								registry: ports.registry,
+							},
+							project,
+							ask,
+						),
 					),
 				),
 			),
@@ -648,7 +681,17 @@ export function createShipfr(ports: Ports): Shipfr {
 		listControls: ({ scope, ...input }) =>
 			guard(() =>
 				inProject(scope, "read", (project) =>
-					listControls({ content: reader.content, claims }, project, input),
+					listControls(
+						{
+							content: reader.content,
+							claims,
+							// A runner's check-in is the one write a list makes, to the runtime store only (ADR 0030).
+							checkIn: (runner, instance, at) =>
+								ports.runtime.checkInRunner(project.uid, runner, instance, at),
+						},
+						project,
+						input,
+					),
 				),
 			),
 		ackControl: ({ scope, ...input }) =>
@@ -944,7 +987,11 @@ export function createShipfr(ports: Ports): Shipfr {
 					ports.locks.withProjectLock(project.uid, async () => {
 						const gate = await gateWrite(ports, project);
 						if (!gate.ok) return gate;
-						return decorate(await resumeExecution(ports, project, input), gate.value, undefined);
+						return noticed(
+							project,
+							input.holder,
+							decorate(await resumeExecution(ports, project, input), gate.value, undefined),
+						);
 					}),
 				),
 			),
@@ -957,10 +1004,14 @@ export function createShipfr(ports: Ports): Shipfr {
 					return ports.locks.withProjectLock(project.uid, async () => {
 						const gate = await gateWrite(ports, project);
 						if (!gate.ok) return gate;
-						return decorate(
-							await postProgress(ports, project, input, place.value),
-							[...gate.value, ...place.value.warnings],
-							undefined,
+						return noticed(
+							project,
+							input.holder,
+							decorate(
+								await postProgress(ports, project, input, place.value),
+								[...gate.value, ...place.value.warnings],
+								undefined,
+							),
 						);
 					});
 				}),
@@ -973,10 +1024,14 @@ export function createShipfr(ports: Ports): Shipfr {
 					return ports.locks.withProjectLock(project.uid, async () => {
 						const gate = await gateWrite(ports, project);
 						if (!gate.ok) return gate;
-						return decorate(
-							await postHandoff(ports, project, input, place.value),
-							[...gate.value, ...place.value.warnings],
-							undefined,
+						return noticed(
+							project,
+							input.holder,
+							decorate(
+								await postHandoff(ports, project, input, place.value),
+								[...gate.value, ...place.value.warnings],
+								undefined,
+							),
 						);
 					});
 				}),

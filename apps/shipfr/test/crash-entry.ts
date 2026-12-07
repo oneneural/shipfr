@@ -57,6 +57,9 @@ const runtime = (store: RuntimeStore): RuntimeStore => ({
 	readExecutions: (projectUid) => store.readExecutions(projectUid),
 	touchExecution: (uid, at) => store.touchExecution(uid, at),
 	placeExecution: (uid, place) => store.placeExecution(uid, place),
+	readRunnerCheckins: (projectUid) => store.readRunnerCheckins(projectUid),
+	checkInRunner: (projectUid, runner, instance, at) =>
+		store.checkInRunner(projectUid, runner, instance, at),
 	beginWrite: async (entry) => {
 		const id = await store.beginWrite(entry);
 		if (at === "journaled") die();

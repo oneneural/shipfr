@@ -24,6 +24,10 @@ import { decode, encode, pageOf } from "./page.ts";
 import {
 	type ActivityListArgs,
 	activityListSchema,
+	type ControlAckArgs,
+	type ControlListArgs,
+	controlAckSchema,
+	controlListSchema,
 	type DocAppendArgs,
 	type DocCreateArgs,
 	type DocLinksArgs,
@@ -46,19 +50,23 @@ import {
 	type EpicEditArgs,
 	type EpicListArgs,
 	type EpicShowArgs,
+	type ExecutionCancelArgs,
 	type ExecutionHandoffArgs,
 	type ExecutionListArgs,
 	type ExecutionProgressArgs,
 	type ExecutionResumeArgs,
+	type ExecutionRetryArgs,
 	type ExecutionShowArgs,
 	epicCreateSchema,
 	epicEditSchema,
 	epicListSchema,
 	epicShowSchema,
+	executionCancelSchema,
 	executionHandoffSchema,
 	executionListSchema,
 	executionProgressSchema,
 	executionResumeSchema,
+	executionRetrySchema,
 	executionShowSchema,
 	type IssueAskArgs,
 	type IssueBlockArgs,
@@ -708,6 +716,61 @@ export const TOOLS: readonly Tool[] = [
 			return api.withdrawRequest({ scope: scopeOf(cwd, project), ...withdraw, author });
 		},
 	}),
+	tool<ExecutionCancelArgs>({
+		name: "execution_cancel",
+		title: "Ask an attempt to stop",
+		description:
+			"Asks the runner of an agent's attempt to stop it (as `shipfr execution cancel --json`, ADR 0030): one new Markdown file in .shipfr/controls/, named <execution ID>-c<n>, attributed to this session, with your reason. ShipFR never stops a process: the attempt's runner reads the control, acknowledges it (control_ack) and ends the attempt, and the control is done once the attempt ends. Its state is pending while the runner can act on it, unsupported when the runner doesn't list cancel or the attempt names no runner (nothing will act: stop the agent yourself, or revoke its claim), and blocked with a reason when it waits too long. An agent session running the attempt hears of it on its next call on the issue (the warning execution.control_pending). Refused: execution.ended (nothing to cancel), conflict.control_pending (it has an open cancel already, named in details.id), not_found.execution. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+		schema: executionCancelSchema,
+		command: "execution.cancel",
+		readOnly: false,
+		call: (api, args, cwd, session) => {
+			const { token: _token, ...author } = session.holder();
+			const { project, ...cancel } = args;
+			return api.cancelExecution({ scope: scopeOf(cwd, project), ...cancel, author });
+		},
+	}),
+	tool<ExecutionRetryArgs>({
+		name: "execution_retry",
+		title: "Ask for an attempt to be started again",
+		description:
+			"Asks the runner of an agent's attempt to start it again (as `shipfr execution retry --json`, ADR 0030): one new Markdown file in .shipfr/controls/, named <execution ID>-c<n>, attributed to this session, with your reason. A live attempt may be retried: its runner ends it and starts the next. ShipFR never starts a process: the runner acknowledges it (control_ack) and starts the issue's next attempt with the control's ID as dispatch_key and the retried one as retry_of; the control is then done, every earlier attempt kept. States as for execution_cancel; a retry is blocked while the issue is closed or marked blocked, someone else holds its claim (claim_held) or another attempt runs on it (live_attempt). Refused: conflict.control_pending (an open retry already), not_found.execution. Pass a new idempotency_key (a UUID) so the call can be sent again safely.",
+		schema: executionRetrySchema,
+		command: "execution.retry",
+		readOnly: false,
+		call: (api, args, cwd, session) => {
+			const { token: _token, ...author } = session.holder();
+			const { project, ...retry } = args;
+			return api.retryExecution({ scope: scopeOf(cwd, project), ...retry, author });
+		},
+	}),
+	tool<ControlListArgs>({
+		name: "control_list",
+		title: "List controls, or check in as a runner",
+		description:
+			"A project's controls on agents' attempts, newest first (as `shipfr control list --json`, ADR 0030): each cancel or retry with its state (pending, unsupported, accepted, refused, withdrawn, done, or blocked with blocked_reason: issue_closed, issue_blocked, claim_held, live_attempt, stalled, runner_unseen), who asked and why, the attempt and its runner, and the runner's acknowledgement. Filter by issue, execution and state. A harness that runs agents passes runner (its name, and instance when its attempts name one): the list keeps to its attempts, and runner answers what to do now: to_answer (pending controls to accept or refuse with control_ack), to_start (accepted retries, each with the dispatch_key to start the next attempt with: issue_claim with start and dispatch_key; a resend returns the same attempt), to_stop (its attempts ShipFR no longer counts: revoked, expired or reset since since, or live on a closed issue) and blocked (a blocked control is also in to_answer or to_start). A list without issue or execution that succeeds records the check-in on this machine (recorded: true): the controls it was shown don't show runner_unseen, and the next to_stop counts from it. Pass since, the checked_in_at of the last answer you acted on, so an answer lost on a reconnect is given again; a stop may be listed twice, which is harmless. to_answer and to_start are worked out from the files each time, so after a restart nothing is lost or repeated. Not paged: a runner's own attempts only.",
+		schema: controlListSchema,
+		command: "control.list",
+		readOnly: false,
+		call: (api, args, cwd) => {
+			const { project, ...list } = args;
+			return api.listControls({ scope: scopeOf(cwd, project), ...list });
+		},
+	}),
+	tool<ControlAckArgs>({
+		name: "control_ack",
+		title: "Answer a control",
+		description:
+			"Answers a cancel or retry asked of an attempt you run (as `shipfr control ack --json`, ADR 0030): one acknowledgement file beside the control, attributed to this session. The first answer wins: a control answered already is control.acknowledged, naming who answered and how. accepted means you act on it: for a cancel, stop, then end your claim with issue_release (control: the control's ID) and the control is done; for a retry, end the attempt and start the next with issue_claim (start, dispatch_key: the control's ID). refused needs a reason. withdrawn takes back a control you asked yourself, before anyone answers (anyone else's withdrawal is control.person_required). Pass a new idempotency_key (a UUID) so the call can be sent again safely.",
+		schema: controlAckSchema,
+		command: "control.ack",
+		readOnly: false,
+		call: (api, args, cwd, session) => {
+			const { token: _token, ...author } = session.holder();
+			const { project, ...ack } = args;
+			return api.ackControl({ scope: scopeOf(cwd, project), ...ack, author });
+		},
+	}),
 	tool<IssueEditArgs>({
 		name: "issue_edit",
 		title: "Edit an issue",
@@ -938,7 +1001,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_release",
 		title: "Release a claim",
 		description:
-			"Ends this session's claim on an issue so others can take it (as `shipfr issue release --json`); change is none when you held no claim on it.",
+			"Ends this session's claim on an issue so others can take it (as `shipfr issue release --json`); change is none when you held no claim on it. With control, the cancel or retry you were asked (control_list, or the execution.control_pending warning) is recorded in the ended attempt's Ended entry.",
 		schema: issueReleaseSchema,
 		command: "issue.release",
 		readOnly: false,
@@ -950,6 +1013,7 @@ export const TOOLS: readonly Tool[] = [
 					scope: scopeOf(cwd, args.project),
 					ref: args.ref,
 					holder: session.holder(),
+					...(args.control === undefined ? {} : { control: args.control }),
 				}),
 			),
 	}),

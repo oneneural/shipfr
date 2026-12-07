@@ -15,6 +15,7 @@ import {
 import {
 	type AttemptFacts,
 	ackName,
+	blockedOnCreate,
 	type ControlContext,
 	type ControlRecord,
 	controlContext,
@@ -34,7 +35,7 @@ import { publish } from "./events.ts";
 import { parseExecutionRef } from "./executions.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import type { IssueFile } from "./issue-view.ts";
-import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
+import { findIssue, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts";
 import { journaledWrite } from "./journal.ts";
 import { failure, success } from "./outcome.ts";
 import type {
@@ -53,6 +54,7 @@ import { type Author, parseAuthor, parseBody } from "./request-writes.ts";
 import { characters, isPersonVia, sameAsker } from "./requests.ts";
 import { wholeSeconds } from "./time.ts";
 import { isSingleLine } from "./values.ts";
+import { statesOf } from "./workflow.ts";
 import { decorate, gateWrite } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
@@ -138,13 +140,15 @@ async function createControl(
 					const current = await viewProject(ports.content, entryOf(project));
 					const writable = checkProjectWritable(current);
 					if (!writable.ok) return writable;
-					const issues = await loadIssues(ports.content, current);
-					if (!issues.ok) return issues;
+					const loaded = await loadProjectIssues(ports.content, current);
+					if (!loaded.ok) return loaded;
+					const issues = { ok: true as const, value: loaded.value.files };
 					const { ids: issueIds, files: issueFiles } = issueMaps(issues.value);
 					const context = await controlContext(
 						{ content: ports.content, reader: ports.runtime, now: ports.clock.now() },
 						current,
 						issueIds,
+						{ issues: issues.value, states: statesOf(loaded.value.workflow) },
 					);
 					if (!context.ok) return context;
 					const found = findAttempt(issues.value, current, context.value, input.ref, kind);
@@ -225,7 +229,16 @@ async function createControl(
 							author: author.value,
 							createdAt,
 						});
-						const state = runner?.supports === true ? "pending" : "unsupported";
+						const blockedNow =
+							runner?.supports === true
+								? blockedOnCreate({ kind, issueUid, createdAt }, attempt, context.value)
+								: null;
+						const state =
+							blockedNow !== null
+								? "blocked"
+								: runner?.supports === true
+									? "pending"
+									: "unsupported";
 						const planned = (revision: string): ControlCreate => ({
 							project: refOf(current),
 							issue: { uid: issueUid, id: issueId },
@@ -243,6 +256,7 @@ async function createControl(
 								created_at: createdAt,
 								reason: reason.value === "" ? "" : reason.value.replace(/\n$/, ""),
 								state,
+								blocked_reason: blockedNow,
 								runner,
 								retried_by: null,
 								ack: null,
@@ -369,14 +383,17 @@ export async function ackControl(
 						details: { id: shownId },
 					});
 				}
-				const issues = await loadIssues(ports.content, current);
-				const { ids: issueIds, files: issueFiles } = issues.ok
-					? issueMaps(issues.value)
+				const loaded = await loadProjectIssues(ports.content, current);
+				const { ids: issueIds, files: issueFiles } = loaded.ok
+					? issueMaps(loaded.value.files)
 					: { ids: new Map<string, string | null>(), files: new Map<string, string>() };
 				const context = await controlContext(
 					{ content: ports.content, reader: ports.runtime, now: ports.clock.now() },
 					current,
 					issueIds,
+					loaded.ok
+						? { issues: loaded.value.files, states: statesOf(loaded.value.workflow) }
+						: undefined,
 				);
 				if (!context.ok) return context;
 				const control = record.control;

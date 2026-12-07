@@ -1,5 +1,6 @@
 import {
 	type ClaimView,
+	type ControlView,
 	type Diagnostic,
 	EXECUTION_ENTRIES_DEFAULT,
 	EXECUTION_ENTRIES_MAX,
@@ -19,6 +20,7 @@ import {
 } from "@shipfr/contracts";
 import { AGENT_NAME } from "./agents.ts";
 import { claimTime } from "./claims.ts";
+import { attemptControls } from "./control-reads.ts";
 import { overlapWarnings, projectSummaries, withOverlaps } from "./execution-overlap.ts";
 import {
 	attemptChain,
@@ -247,7 +249,7 @@ export async function showExecution(
 				summary,
 			])
 		: [summary];
-	return shownExecution(
+	const shown = shownExecution(
 		project,
 		file,
 		{ ...overlapped, diagnostics },
@@ -260,6 +262,16 @@ export async function showExecution(
 		requests.requests,
 		attempts,
 	);
+	return withControls(shown, await attemptControls({ content, claims }, project, file.uid));
+}
+
+/** An execution's controls (ADR 0030) on its result, when it has any. */
+export function withControls<T extends ExecutionShow>(
+	shown: Outcome<T>,
+	controls: readonly ControlView[] | null,
+): Outcome<T> {
+	if (!shown.ok || controls === null) return shown;
+	return { ...shown, value: { ...shown.value, controls } };
 }
 
 /**

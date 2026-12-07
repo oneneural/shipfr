@@ -1978,6 +1978,8 @@ try {
 		JSON.stringify(toolNames.sort()) ===
 			JSON.stringify([
 				"activity_list",
+				"control_ack",
+				"control_list",
 				"doc_append",
 				"doc_create",
 				"doc_links",
@@ -1991,10 +1993,12 @@ try {
 				"epic_edit",
 				"epic_list",
 				"epic_show",
+				"execution_cancel",
 				"execution_handoff",
 				"execution_list",
 				"execution_progress",
 				"execution_resume",
+				"execution_retry",
 				"execution_show",
 				"issue_ask",
 				"issue_block",
@@ -2035,7 +2039,7 @@ try {
 				"server_info",
 				"workflow_show",
 			]),
-		`tools/list gives the fifty-seven tools (${toolNames.join(", ")})`,
+		`tools/list gives the sixty-one tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

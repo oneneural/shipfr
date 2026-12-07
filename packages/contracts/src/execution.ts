@@ -1,5 +1,6 @@
 import type { Scope } from "./api.ts";
 import type { ClaimHolder, ClaimView } from "./claim.ts";
+import type { ControlView } from "./control.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { ProjectRef } from "./issue.ts";
 import type { RequestView } from "./request.ts";
@@ -506,6 +507,11 @@ export interface ExecutionShow {
 	 * be read (with a `requests.unreadable` warning).
 	 */
 	readonly requests?: readonly RequestView[];
+	/**
+	 * Its controls (ADR 0030), newest first, with their states and acknowledgements. Absent when none names it, and
+	 * from a service older than v0.12.
+	 */
+	readonly controls?: readonly ControlView[];
 }
 
 /** One attempt of a chain (ADR 0030). */

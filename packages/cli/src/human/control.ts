@@ -6,6 +6,7 @@ import type {
 	ControlShow,
 	ControlState,
 	ControlView,
+	RunnerControls,
 } from "@shipfr/contracts";
 import {
 	columns,
@@ -20,7 +21,9 @@ import {
 
 /** A control's state, coloured for what it means. */
 function stateText(state: ControlState, ctx: HumanContext): string {
-	if (state === "pending" || state === "accepted") return ctx.style.warning(state);
+	if (state === "pending" || state === "accepted" || state === "blocked") {
+		return ctx.style.warning(state);
+	}
 	if (state === "done") return ctx.style.ok("done");
 	if (state === "unsupported" || state === "refused") return ctx.style.error(state);
 	return ctx.style.dim(state);
@@ -57,6 +60,29 @@ function stateHint(control: ControlView): string {
 			return "Refused by the runner; its reason is below.";
 		case "withdrawn":
 			return "Withdrawn: nothing acts on it.";
+		case "blocked":
+			return blockedHint(control);
+	}
+}
+
+/** Why a blocked control waits, and what moves it on (ADR 0030). */
+function blockedHint(control: ControlView): string {
+	const runner = control.runner?.name ?? "the runner";
+	switch (control.blocked_reason) {
+		case "issue_closed":
+			return "Blocked: the issue is done or canceled, so nothing starts it again. Reopen it, or withdraw this.";
+		case "issue_blocked":
+			return "Blocked: the issue is marked blocked. Unblock it for the retry to start.";
+		case "claim_held":
+			return "Blocked: someone else holds the issue's claim. The retry starts once it is released.";
+		case "live_attempt":
+			return "Blocked: another attempt runs on the issue. The retry starts once it ends.";
+		case "stalled":
+			return `Blocked: ${runner} accepted it longer ago than the lease length and hasn't acted. Check on ${runner}, or end the attempt with shipfr issue revoke.`;
+		case "runner_unseen":
+			return `Blocked: ${runner} hasn't checked in since this was asked, for longer than the lease length. Check that it runs.`;
+		case null:
+			return "Blocked.";
 	}
 }
 
@@ -94,7 +120,7 @@ export function controlAck({ control }: ControlAck, ctx: HumanContext): string {
 function controlLines(control: ControlView, ctx: HumanContext): string[] {
 	const { style } = ctx;
 	const lines = [
-		`${style.bold(control.id)}  ${stateText(control.state, ctx)}  ${control.kind ?? "?"}`,
+		`${style.bold(control.id)}  ${stateText(control.state, ctx)}${control.blocked_reason === null ? "" : ` (${control.blocked_reason})`}  ${control.kind ?? "?"}`,
 		...labelled(
 			[
 				["Issue", control.issue.id ?? control.issue.uid ?? "?"],
@@ -145,20 +171,88 @@ function capitalized(text: string): string {
 	return `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`;
 }
 
-/** `control list`: one control a line, newest first. */
-export function controlList({ project, controls }: ControlList, ctx: HumanContext): string {
-	const { style } = ctx;
+/** `control list`: one control a line, newest first; with `--runner`, what that runner has to do. */
+export function controlList({ project, controls, runner }: ControlList, ctx: HumanContext): string {
+	if (runner !== undefined) return runnerGroupsText(runner, ctx);
 	if (controls.length === 0) return `No controls in ${project.key} match.\n`;
-	const rows = [
+	return `${controlRows(controls, ctx).join("\n")}\n`;
+}
+
+/** An attempt's controls in `execution show` and `execution resume`, newest first, with what each waits on. */
+export function controlSummaryLines(controls: readonly ControlView[], ctx: HumanContext): string[] {
+	return [
+		ctx.style.bold("Controls, newest first"),
+		...controlRows(controls, ctx).map((line) => `  ${line.trimEnd()}`),
+	];
+}
+
+function controlRows(controls: readonly ControlView[], ctx: HumanContext): string[] {
+	const { style } = ctx;
+	return columns([
 		["ID", "KIND", "STATE", "RUNNER", "ASKED BY", "ASKED AT"].map((head) => style.dim(head)),
 		...controls.map((control) => [
 			control.id,
 			control.kind ?? "?",
-			control.state,
+			control.blocked_reason === null ? control.state : `blocked (${control.blocked_reason})`,
 			control.runner?.name ?? "none",
 			control.agent ?? control.actor ?? "?",
 			control.created_at ?? "",
 		]),
+	]);
+}
+
+/** `control list --runner`: the check-in, then each group with what to do about it. */
+function runnerGroupsText(runner: RunnerControls, ctx: HumanContext): string {
+	const { style } = ctx;
+	const who = runner.instance === null ? runner.name : `${runner.name} (${runner.instance})`;
+	const lines = [
+		`${style.bold(runner.recorded ? `Checked in as ${who}` : `Looked as ${who}`)}  ${runner.checked_in_at}`,
+		style.dim(
+			runner.previous_check_in === null
+				? "First check-in on this machine."
+				: `Previous check-in: ${runner.previous_check_in}`,
+		),
 	];
-	return `${columns(rows).join("\n")}\n`;
+	if (!runner.recorded) {
+		lines.push(
+			style.dim("Not recorded: a list kept to an issue or an attempt doesn't move the check-in."),
+		);
+	}
+	if (runner.since !== null && runner.since !== runner.previous_check_in) {
+		lines.push(style.dim(`Stops counted from ${runner.since}`));
+	}
+	const group = (title: string, hint: string, body: string[]): void => {
+		lines.push(
+			"",
+			`${style.bold(title)}  ${style.dim(hint)}`,
+			...(body.length === 0 ? [style.dim("none")] : body),
+		);
+	};
+	group(
+		"To answer",
+		"shipfr control ack <id> --accept, or --refuse --reason <text>",
+		runner.to_answer.length === 0 ? [] : controlRows(runner.to_answer, ctx),
+	);
+	group(
+		"To start",
+		"start the next attempt with --dispatch-key <key>; a resend returns the same attempt",
+		runner.to_start.map(
+			({ control, dispatch_key }) =>
+				`${control.issue.id ?? control.issue.uid ?? "?"}  retry of ${control.execution.id ?? "?"}  dispatch key ${dispatch_key}`,
+		),
+	);
+	group(
+		"To stop",
+		"ShipFR no longer counts these attempts: stop them",
+		runner.to_stop.map(
+			(stop) =>
+				`${stop.execution.id}  ${stop.issue.id ?? stop.issue.uid ?? "?"}  ${stop.reason}${stop.ended_at === null ? "" : `  ${stop.ended_at}`}`,
+		),
+	);
+	group(
+		"Blocked",
+		"shipfr control show <id> says why",
+		runner.blocked.length === 0 ? [] : controlRows(runner.blocked, ctx),
+	);
+	return `${lines.join("\n")}\n`;
 }

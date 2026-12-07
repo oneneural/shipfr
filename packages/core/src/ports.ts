@@ -1504,7 +1504,23 @@ export interface ClaimReader {
 	readAllClaims(projectUids: readonly string[]): Promise<AllClaimsRead>;
 	/** Every execution of a project and the claims they run under, in one read. */
 	readExecutions(projectUid: string): Promise<ExecutionsRead>;
+	/**
+	 * Every runner check-in of a project (ADR 0030): when each runner, by name and instance, last listed its controls.
+	 * Read-only, as every read here; a store from before check-ins has none.
+	 */
+	readRunnerCheckins(projectUid: string): Promise<RunnerCheckinsRead>;
 }
+
+/** One runner's latest check-in (ADR 0030): `instance` is empty when the runner named none. */
+export interface RunnerCheckin {
+	readonly runner: string;
+	readonly instance: string;
+	readonly seenAt: string;
+}
+
+export type RunnerCheckinsRead =
+	| { readonly kind: "read"; readonly checkins: readonly RunnerCheckin[] }
+	| { readonly kind: "unavailable"; readonly message: string };
 
 /**
  * ShipFR's own operational records, which are not project content (doc-3's `runtime.sqlite`): the receipts of keyed
@@ -1576,6 +1592,16 @@ export interface RuntimeStore extends ClaimReader {
 	touchExecution(uid: string, at: string): Promise<void>;
 	/** Records where a live execution works on this machine (ADR 0030), or clears it for a told place. */
 	placeExecution(uid: string, place: ExecutionMachinePlace | null): Promise<void>;
+	/**
+	 * Records a runner's check-in (ADR 0030): it listed its controls at `at`. Returns its check-in before this one,
+	 * null on its first; `instance` is empty when the runner named none.
+	 */
+	checkInRunner(
+		projectUid: string,
+		runner: string,
+		instance: string,
+		at: string,
+	): Promise<string | null>;
 }
 
 /** One file as the search index keeps it (ADR 0011): what is searched, and what a hit shows. */

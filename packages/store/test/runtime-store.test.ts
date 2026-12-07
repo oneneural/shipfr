@@ -82,7 +82,9 @@ describe("the runtime store", () => {
 		expect(mode(`${path}-shm`)).toBe(0o600);
 		const db = new DatabaseSync(path, { readOnly: true });
 		try {
-			expect({ ...db.prepare("PRAGMA user_version").get() }).toStrictEqual({ user_version: 6 });
+			expect({ ...db.prepare("PRAGMA user_version").get() }).toStrictEqual({
+				user_version: RUNTIME_SCHEMA_VERSION,
+			});
 			expect({ ...db.prepare("PRAGMA application_id").get() }).toStrictEqual({
 				application_id: 0x53485052,
 			});
@@ -92,7 +94,7 @@ describe("the runtime store", () => {
 		} finally {
 			db.close();
 		}
-		expect(RUNTIME_SCHEMA_VERSION).toBe(6);
+		expect(RUNTIME_SCHEMA_VERSION).toBe(7);
 	});
 
 	it("answers new, pending, done and reused, and keeps receipts across a reopen", async () => {
@@ -167,7 +169,9 @@ describe("the runtime store", () => {
 				"a newer schema",
 				(path) => {
 					const db = new DatabaseSync(path);
-					db.exec("PRAGMA application_id = 1397248082; PRAGMA user_version = 7; CREATE TABLE t(x)");
+					db.exec(
+						`PRAGMA application_id = 1397248082; PRAGMA user_version = ${RUNTIME_SCHEMA_VERSION + 1}; CREATE TABLE t(x)`,
+					);
 					db.close();
 				},
 				"newer_schema",
@@ -357,7 +361,7 @@ describe("the runtime store", () => {
 			// Back to 1, as a file written by v0.3 would be, with the journal table gone.
 			const back = new DatabaseSync(path);
 			back.exec(
-				"DROP TABLE writes; DROP TABLE claims; DROP TABLE claim_clock; DROP TABLE claim_epochs; DROP TABLE claim_holders; DROP TABLE executions; PRAGMA user_version = 1;",
+				"DROP TABLE writes; DROP TABLE claims; DROP TABLE claim_clock; DROP TABLE claim_epochs; DROP TABLE claim_holders; DROP TABLE executions; DROP TABLE runner_checkins; PRAGMA user_version = 1;",
 			);
 			back.close();
 			const store = open(data);
@@ -369,7 +373,7 @@ describe("the runtime store", () => {
 			const check = new DatabaseSync(path, { readOnly: true });
 			try {
 				expect({ ...check.prepare("PRAGMA user_version").get() }).toStrictEqual({
-					user_version: 6,
+					user_version: RUNTIME_SCHEMA_VERSION,
 				});
 			} finally {
 				check.close();
