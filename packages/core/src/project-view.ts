@@ -10,13 +10,17 @@ export const DESCRIPTOR_FILE = ".shipfr/project.md";
 /** Ends every message about a registration whose folder no longer holds its project. */
 const RELOCATE_LINE = "If it moved, run `shipfr project relocate` in its new folder.";
 
-/** A registered project as it is on disk now: its registry entry joined with its descriptor and issue count. */
+/**
+ * A registered project as it is on disk now: its registry entry joined with its descriptor and issue count. With
+ * `count` false the issues folder isn't listed and the count is null, for a read that touches no issue (ADR 0031).
+ */
 export async function viewProject(
 	content: ContentReader,
 	entry: RegistryEntry,
+	count = true,
 ): Promise<ProjectDetail> {
 	const project = await readProject(content, entry);
-	if (project.state === "missing") return { ...project, issue_count: null };
+	if (project.state === "missing" || !count) return { ...project, issue_count: null };
 	// Counted from the folder listing, without reading the files: every issue file, valid or not.
 	const folder = await content.listIssueFiles(entry.path);
 	return { ...project, issue_count: folder.kind === "read" ? folder.names.length : null };

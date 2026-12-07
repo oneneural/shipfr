@@ -294,6 +294,9 @@ describe.skipIf(browser === null)("the status bar (SHIP-289.7)", () => {
 		expect(
 			await js<string>(page, `document.querySelector("footer [data-agents]").dataset.agents`),
 		).toBe("2");
+		// Neither the first count nor the one after the claim read a project's issues.
+		expect(asked.filter((path) => path === "/v1/listIssues")).toStrictEqual([]);
+		expect(asked.filter((path) => path === "/v1/listLiveClaims").length).toBeGreaterThanOrEqual(2);
 		await page.click("footer [data-agents]");
 		await page.waitForURL(`${address}/agents`);
 		await shows(

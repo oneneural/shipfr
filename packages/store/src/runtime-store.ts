@@ -753,14 +753,21 @@ export function createFileRuntimeStore(
 			const wanted = new Set(projectUids);
 			return readClaimTables((tables) => {
 				const projects = new Map<string, { records: Map<string, ClaimRecord>; epoch: number }>();
-				for (const uid of wanted) {
-					projects.set(uid, {
-						records: new Map(),
-						epoch: tables === null ? 1 : epochIn(tables, uid, path),
-					});
-				}
+				for (const uid of wanted) projects.set(uid, { records: new Map(), epoch: 1 });
 				if (tables === null) return { kind: "read", projects, highWater: null };
-				// One query for every project: only held claims can be live, and rows of unlisted projects are skipped.
+				// In one read transaction, a query each for every project: the epochs, then the held claims (only those
+				// can be live); rows of unlisted projects are skipped.
+				const epochs = tables.epochs
+					? (tables.db
+							.prepare(
+								"SELECT project_uid, epoch, rotated_at, reason, rotated_by FROM claim_epochs",
+							)
+							.all() as unknown as (EpochRow & { project_uid: string })[])
+					: [];
+				for (const row of epochs) {
+					const project = projects.get(row.project_uid);
+					if (project !== undefined) project.epoch = epochOf(row, path).epoch;
+				}
 				const rows = tables.db
 					.prepare("SELECT * FROM claims WHERE state = 'held'")
 					.all() as unknown as (ClaimRow & { project_uid: string; issue_uid: string })[];

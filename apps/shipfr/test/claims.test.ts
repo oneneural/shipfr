@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -592,44 +593,43 @@ describe("reads with claims present", () => {
 	});
 });
 
+/** Atlas and a second project, PLN, with claude-1 holding ATL-42 and PLN-1 and codex-1 holding ATL-43. */
+async function heldAcross(): Promise<{ m: M; atlas: string; plain: string }> {
+	const { m, atlas } = await registered();
+	const plain = m.project("plain");
+	data(json(["project", "add", "--init", "--key", "PLN"], plain, m));
+	data(json(["issue", "create", "--title", "Board polish"], plain, m));
+	data(json<IssueClaim>(["issue", "claim", "ATL-42"], atlas, m, "claude-1"));
+	data(json<IssueClaim>(["issue", "claim", "ATL-43"], atlas, m, "codex-1"));
+	data(json<IssueClaim>(["issue", "claim", "PLN-1"], plain, m, "claude-1"));
+	return { m, atlas, plain };
+}
+
+/** What `claim list --all` lists for `heldAcross`: each project's key and holders. */
+const ACROSS = [
+	["ATL", ["claude-1", "codex-1"]],
+	["PLN", ["claude-1"]],
+];
+
+const byProject = (list: LiveClaimList) =>
+	list.projects.map(({ project, claims }) => [project.key, claims.map(({ claim }) => claim.actor)]);
+
 describe("who is active across the projects (SHIP-337.3)", () => {
-	it("claim list --all prints every live holder, reads no issue file, and refuses --project with it", async () => {
-		const { m, atlas } = await registered();
-		const plain = m.project("plain");
-		data(json(["project", "add", "--init", "--key", "PLN"], plain, m));
-		data(json(["issue", "create", "--title", "Board polish"], plain, m));
-		data(json<IssueClaim>(["issue", "claim", "ATL-42"], atlas, m, "claude-1"));
-		data(json<IssueClaim>(["issue", "claim", "ATL-43"], atlas, m, "codex-1"));
-		data(json<IssueClaim>(["issue", "claim", "PLN-1"], plain, m, "claude-1"));
+	it("claim list --all prints every live holder, claim list the project's, and --all refuses --project", async () => {
+		const { m, atlas, plain } = await heldAcross();
+		const all = data(json<LiveClaimList>(["claim", "list", "--all"], m.home, m));
+		expect(all.holders).toStrictEqual(["claude-1", "codex-1"]);
+		expect(all.total).toBe(3);
+		expect(byProject(all)).toStrictEqual(ACROSS);
+		const text = shipfr(["claim", "list", "--all"], m.home, m);
+		seen.push(text.stdout);
+		expect(text.code).toBe(0);
+		expect(text.stdout).toContain("2 agents active, 3 claims, in 2 projects");
+		expect(text.stdout).toMatch(/\nPLN +[0-9a-f-]+ +claude-1 \(cli\) /);
 
-		// Every project's issues unreadable: the list comes from the runtime store alone.
-		const folders = [join(atlas, ".shipfr", "issues"), join(plain, ".shipfr", "issues")];
-		for (const folder of folders) chmodSync(folder, 0o000);
-		try {
-			const all = data(json<LiveClaimList>(["claim", "list", "--all"], m.home, m));
-			expect(all.holders).toStrictEqual(["claude-1", "codex-1"]);
-			expect(all.total).toBe(3);
-			expect(
-				all.projects.map(({ project, claims }) => [
-					project.key,
-					claims.map(({ claim }) => claim.actor),
-				]),
-			).toStrictEqual([
-				["ATL", ["claude-1", "codex-1"]],
-				["PLN", ["claude-1"]],
-			]);
-			const text = shipfr(["claim", "list", "--all"], m.home, m);
-			seen.push(text.stdout);
-			expect(text.code).toBe(0);
-			expect(text.stdout).toContain("2 agents active, 3 claims, in 2 projects");
-			expect(text.stdout).toMatch(/\nPLN +[0-9a-f-]+ +claude-1 \(cli\) /);
-
-			const here = data(json<LiveClaimList>(["claim", "list"], plain, m));
-			expect(here.holders).toStrictEqual(["claude-1"]);
-			expect(here.projects.map(({ project }) => project.key)).toStrictEqual(["PLN"]);
-		} finally {
-			for (const folder of folders) chmodSync(folder, 0o755);
-		}
+		const here = data(json<LiveClaimList>(["claim", "list"], plain, m));
+		expect(here.holders).toStrictEqual(["claude-1"]);
+		expect(here.projects.map(({ project }) => project.key)).toStrictEqual(["PLN"]);
 
 		const both = shipfr(["claim", "list", "--all", "--project", "ATL"], m.home, m);
 		expect(both.code).toBe(2);
@@ -644,4 +644,22 @@ describe("who is active across the projects (SHIP-337.3)", () => {
 		);
 		expectNoToken(m, seen);
 	});
+
+	// Skipped as root, where mode 000 doesn't stop a read and the test would pass whatever ShipFR read.
+	it.skipIf(process.getuid?.() === 0)(
+		"claim list --all reads no issue file: it answers the same with every issues folder at mode 000",
+		async () => {
+			const { m, atlas, plain } = await heldAcross();
+			const folders = [join(atlas, ".shipfr", "issues"), join(plain, ".shipfr", "issues")];
+			for (const folder of folders) chmodSync(folder, 0o000);
+			try {
+				const all = data(json<LiveClaimList>(["claim", "list", "--all"], m.home, m));
+				expect(all.holders).toStrictEqual(["claude-1", "codex-1"]);
+				expect(all.total).toBe(3);
+				expect(byProject(all)).toStrictEqual(ACROSS);
+			} finally {
+				for (const folder of folders) chmodSync(folder, 0o755);
+			}
+		},
+	);
 });

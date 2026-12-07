@@ -961,7 +961,7 @@ A claim whose lease ended, or that a reset ended, isn't listed. `--all` with `--
     {
       "project": { "uid": "019b...", "key": "ATL", "name": "Atlas", "path": "/Users/dana/dev/atlas", "state": "ok" },
       "claims": [
-        { "issue_uid": "019b...", "claim": { "actor": "claude-1", "via": "cli", "agent": null, "session": null, "generation": 1, "claimed_at": "...", "renewed_at": "...", "expires_at": "2026-12-02T11:40:00.000Z" } }
+        { "issue_uid": "019b...", "claim": { "actor": "claude-1", "via": "cli", "agent": null, "session": null, "generation": 1, "epoch": 1, "claimed_at": "...", "renewed_at": "...", "expires_at": "2026-12-02T11:40:00.000Z" } }
       ]
     }
   ],

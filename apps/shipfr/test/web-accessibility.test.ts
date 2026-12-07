@@ -18,7 +18,7 @@ import { browser, js, shows } from "./web-harness.ts";
 // reconnecting bar and the paused and archived notices.
 
 interface Opened {
-	readonly m: Machine;
+	readonly m: ReturnType<typeof machine>;
 	readonly atlas: string;
 	readonly origin: string;
 	readonly page: Page;
@@ -616,6 +616,55 @@ describe.skipIf(browser === null)("accessibility of the passing states (SHIP-149
 			await page.waitForSelector("[data-archived-notice]");
 			await page.waitForSelector('[data-issue="ATL-42"]');
 			await accessible(page, "archived notice");
+			expect(errors).toStrictEqual([]);
+		},
+	);
+
+	it.each(["light", "dark"] as const)(
+		"has no serious or critical axe violations in the status bar's agents outside a project, active or not known, in %s",
+		async (colorScheme) => {
+			const { m, atlas, page, origin, errors } = await openAtlas({ colorScheme });
+			const plain = m.project("plain");
+			for (const [args, cwd, actor] of [
+				[["project", "add", "--init", "--key", "PLN"], plain, undefined],
+				[["issue", "create", "--title", "Board polish"], plain, undefined],
+				[["issue", "claim", "ATL-42"], atlas, "agent-a"],
+				[["issue", "claim", "PLN-1"], plain, "agent-b"],
+			] as const) {
+				const out = shipfr(args, cwd, m, actor === undefined ? {} : { SHIPFR_ACTOR: actor });
+				if (out.code !== 0) throw new Error(`${args.join(" ")}: ${out.stdout}${out.stderr}`);
+			}
+			const label = `document.querySelector("footer [data-agents]")?.textContent`;
+			for (const path of ["/projects", "/activity"]) {
+				await page.goto(`${origin}${path}`);
+				await shows(page, `${label} === "2 agents active"`);
+				await accessible(page, `${path}, the bar's agents active`);
+			}
+
+			// A runtime store that can't be read answers an empty list with claims.unavailable: the bar says "Agents"
+			// with the reason on hover, never "No agents active".
+			await page.route("**/v1/listLiveClaims", (route) =>
+				route.fulfill({
+					json: {
+						ok: true,
+						value: { projects: [], holders: [], total: 0 },
+						warnings: [
+							{
+								code: "claims.unavailable",
+								severity: "warning",
+								message:
+									"Claims can't be read, so who is active is not shown: runtime.sqlite is locked.",
+							},
+						],
+					},
+				}),
+			);
+			await page.reload();
+			await shows(page, `${label} === "Agents"`);
+			expect(await page.getAttribute("footer [data-agents]", "title")).toBe(
+				"Who is active isn't known: Claims can't be read, so who is active is not shown: runtime.sqlite is locked.",
+			);
+			await accessible(page, "the bar's agents not known");
 			expect(errors).toStrictEqual([]);
 		},
 	);

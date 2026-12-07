@@ -408,11 +408,17 @@ export const agentsQuery = queryOptions({
 /**
  * The live claims across the registered projects (ADR 0031), for the status bar's "n agents active" outside a project:
  * one read of the runtime store, no issue file, so the projects page still reads a row's issues only near the view.
- * Under its own key, read again on a claim's, an execution's or a project's event (`invalidationsFor`).
+ * Under its own key, read again on a claim's, an execution's or a project's event (`invalidationsFor`). `unavailable`
+ * keeps the `claims.unavailable` warning's message: the empty list then means "not known", not "no one".
  */
 export const liveClaimsQuery = queryOptions({
 	queryKey: ["live-claims"],
-	queryFn: (): Promise<LiveClaimList> => unwrap(service.listLiveClaims({})),
+	queryFn: async (): Promise<LiveClaimList & { readonly unavailable: string | null }> => {
+		const outcome = await service.listLiveClaims({});
+		if (!outcome.ok) throw new ApiError(outcome.error);
+		const warning = outcome.warnings.find(({ code }) => code === "claims.unavailable");
+		return { ...outcome.value, unavailable: warning?.message ?? null };
+	},
 	retry: false,
 });
 

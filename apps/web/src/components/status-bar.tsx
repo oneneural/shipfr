@@ -316,16 +316,23 @@ function ProjectAgents({ project }: { project: ProjectSummary }): ReactElement {
 function WorkspaceAgents(): ReactElement {
 	const live = useQuery(liveClaimsQuery);
 	const now = useNow(15_000);
-	const holders = live.data === undefined ? 0 : activeHolders(live.data, now);
+	// Unknown when the read failed or the runtime store can't be read: the bar says "Agents", never "No agents active".
+	const unavailable = live.data?.unavailable ?? null;
+	const unknown = live.isError || unavailable !== null;
+	const holders = live.data === undefined || unknown ? null : activeHolders(live.data, now);
 	return (
 		<Link
 			to={AGENTS_HREF}
-			data-agents={holders}
-			title="Open every project's agents"
+			data-agents={holders ?? ""}
+			title={
+				unavailable === null
+					? "Open every project's agents"
+					: `Who is active isn't known: ${unavailable}`
+			}
 			className={BAR_BUTTON}
 		>
 			<UserRound className="size-3" strokeWidth={1.5} aria-hidden="true" />
-			{live.isError ? "Agents" : live.data === undefined ? "Agents…" : activeLabel(holders)}
+			{unknown ? "Agents" : holders === null ? "Agents…" : activeLabel(holders)}
 		</Link>
 	);
 }

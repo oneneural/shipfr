@@ -199,15 +199,18 @@ describe("live claims across projects", () => {
 		expect(t.ports.runtime.calls).toStrictEqual([`read all claims ${ATLAS_UID},${RESEARCH_UID}`]);
 	});
 
-	it("reads no issue file: it answers while every issue is unreadable", async () => {
+	it("reads no issue file and lists no issues folder across the projects", async () => {
 		const t = two();
 		value(await t.claim(A, ROOT, "ATL-42"));
 		value(await t.claim(B, WEB, "WEB-51"));
 		t.content.readIssueFile = () => {
 			throw new Error("an issue file was read");
 		};
-		t.content.unlistable.set(ROOT, "EACCES");
-		t.content.unlistable.set(WEB, "EACCES");
+		for (const method of ["listIssueFiles", "stampIssueFiles"] as const) {
+			t.content[method] = () => {
+				throw new Error(`an issues folder was listed (${method})`);
+			};
+		}
 		const list = value(await t.api.listLiveClaims({}));
 		expect(list.total).toBe(2);
 		expect(list.holders).toStrictEqual(["ship-cl", "ship-cx"]);
