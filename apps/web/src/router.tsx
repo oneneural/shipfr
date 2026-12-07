@@ -59,6 +59,9 @@ const ProjectEpics = lazyScreen(() =>
 const ProjectCycles = lazyScreen(() =>
 	import("./screens/project-cycles.tsx").then((m) => m.ProjectCycles),
 );
+const ProjectReleases = lazyScreen(() =>
+	import("./screens/project-releases.tsx").then((m) => m.ProjectReleases),
+);
 const ProjectMilestones = lazyScreen(() =>
 	import("./screens/project-milestones.tsx").then((m) => m.ProjectMilestones),
 );
@@ -132,6 +135,7 @@ function HomeScreen(): ReactElement | null {
  * `/projects/$ref/milestones` and `/projects/$ref/milestones/$milestone`: its milestones, or one (SHIP-282.11).
  * `/projects/$ref/epics` and `/projects/$ref/epics/$epic`: its epics, or one (ADR 0031).
  * `/projects/$ref/cycles` and `/projects/$ref/cycles/$cycle`: its cycles, or one (ADR 0031).
+ * `/projects/$ref/releases` and `/projects/$ref/releases/$release`: its releases, or one (ADR 0031).
  * `/projects/$ref/changelog`: its released and rolled-back releases, newest first (ADR 0031).
  * `/projects/$ref/overview`: where it lives, its repositories and mounts (SHIP-282.11).
  * `/projects/$ref/agents` and `/projects/$ref/executions/$execution`: its agents, and one execution's record (SHIP-314.1).
@@ -139,7 +143,9 @@ function HomeScreen(): ReactElement | null {
  */
 function Project(): ReactElement | null {
 	const { ref } = projectRoute.useParams();
-	const { issue, _splat, milestone, epic, cycle, execution } = useParams({ strict: false });
+	const { issue, _splat, milestone, epic, cycle, release, execution } = useParams({
+		strict: false,
+	});
 	const links = useRouterState({
 		select: (state) => state.matches.some((match) => match.routeId === docLinksRoute.id),
 	});
@@ -151,6 +157,7 @@ function Project(): ReactElement | null {
 			| "milestones"
 			| "epics"
 			| "cycles"
+			| "releases"
 			| "changelog"
 			| "overview"
 			| "agents"
@@ -166,6 +173,7 @@ function Project(): ReactElement | null {
 			if (ids.includes(milestonesRoute.id) || ids.includes(milestoneRoute.id)) return "milestones";
 			if (ids.includes(epicsRoute.id) || ids.includes(epicRoute.id)) return "epics";
 			if (ids.includes(cyclesRoute.id) || ids.includes(cycleRoute.id)) return "cycles";
+			if (ids.includes(releasesRoute.id) || ids.includes(releaseRoute.id)) return "releases";
 			if (ids.includes(changelogRoute.id)) return "changelog";
 			if (ids.includes(overviewRoute.id)) return "overview";
 			if (ids.includes(backlogRoute.id) || ids.includes(backlogIssueRoute.id)) return "backlog";
@@ -198,6 +206,9 @@ function Project(): ReactElement | null {
 	}
 	if (view === "cycles") {
 		return <ProjectCycles key={project.uid} project={project} cycle={cycle ?? null} />;
+	}
+	if (view === "releases") {
+		return <ProjectReleases key={project.uid} project={project} release={release ?? null} />;
 	}
 	if (view === "changelog") return <ProjectChangelog key={project.uid} project={project} />;
 	if (view === "overview") return <ProjectOverview key={project.uid} project={project} />;
@@ -414,6 +425,20 @@ const cycleRoute = createRoute({
 	loader: ProjectCycles.preload,
 });
 
+const releasesRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "releases",
+	component: () => null,
+	loader: ProjectReleases.preload,
+});
+
+const releaseRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "releases/$release",
+	component: () => null,
+	loader: ProjectReleases.preload,
+});
+
 const changelogRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "changelog",
@@ -507,6 +532,8 @@ export function createAppRouter(queryClient: QueryClient) {
 				epicRoute,
 				cyclesRoute,
 				cycleRoute,
+				releasesRoute,
+				releaseRoute,
 				changelogRoute,
 				overviewRoute,
 				backlogRoute,

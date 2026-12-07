@@ -138,6 +138,7 @@ describe("the view's URL", () => {
 			milestone: "m-2",
 			epic: "epic-1,none",
 			cycle: "cycle-3",
+			release: "release-4,none",
 			sort: "priority",
 			dir: "asc",
 		});
@@ -152,6 +153,7 @@ describe("the view's URL", () => {
 			milestones: ["m-2"],
 			epics: ["epic-1", null],
 			cycles: ["cycle-3"],
+			releases: ["release-4", null],
 		});
 		expect(sort).toStrictEqual({ key: "priority", direction: "asc" });
 	});
@@ -179,6 +181,7 @@ describe("the view's URL", () => {
 			milestones: ["m-1"],
 			epics: ["epic-2"],
 			cycles: [null],
+			releases: ["release-1"],
 		};
 		const params = paramsOf(filter, sortOn("updated"));
 		expect(params).toStrictEqual({
@@ -188,6 +191,7 @@ describe("the view's URL", () => {
 			milestone: "m-1",
 			epic: "epic-2",
 			cycle: "none",
+			release: "release-1",
 			sort: "updated",
 		});
 		expect(viewFromParams(params)).toStrictEqual({ filter, sort: sortOn("updated") });
