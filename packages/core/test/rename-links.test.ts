@@ -118,6 +118,49 @@ describe("rewriteLinks", () => {
 		);
 	});
 
+	it("keeps a folder link's trailing slash, and lists the moved document's links to the root or above as unwritable", () => {
+		const text = [
+			"[src](../../src/) [here](./) [repo](../..) [root](../../) [up](../../../x.md)",
+			"[web](https://example.com/) [mail](mailto:a@b.c) [abs](/docs/x.md) [top](#run)",
+			"",
+		].join("\n");
+		const { splices, unwritable } = rewriteLinks(text, {
+			base: "docs/guide",
+			newBase: "docs/guide/deep",
+			moved,
+			before,
+			after,
+		});
+		expect(spliced(text, splices)).toBe(
+			[
+				"[src](../../../src/) [here](../../guide/) [repo](../..) [root](../../) [up](../../../x.md)",
+				"[web](https://example.com/) [mail](mailto:a@b.c) [abs](/docs/x.md) [top](#run)",
+				"",
+			].join("\n"),
+		);
+		expect(unwritable).toStrictEqual([
+			{
+				line: 1,
+				why: "it leads to the project root, and ShipFR re-bases only links to files and folders under it",
+			},
+			{
+				line: 1,
+				why: "it leads to the project root, and ShipFR re-bases only links to files and folders under it",
+			},
+			{ line: 1, why: "it climbs above the project root" },
+		]);
+		// A referrer that stays put never re-bases, so its root links are fine.
+		expect(
+			rewriteLinks("[repo](..) [up](../../x.md)\n", {
+				base: "docs",
+				newBase: "docs",
+				moved,
+				before,
+				after,
+			}).unwritable,
+		).toStrictEqual([]);
+	});
+
 	it("finds the address after the link's text, not inside a title holding `](`", () => {
 		const text = '[a `]( `](guide/setup.md "x](y") [b [c]](guide/setup.md)\n';
 		expect(rewrite(text, "docs")).toBe('[a `]( `](install.md "x](y") [b [c]](install.md)\n');

@@ -167,7 +167,13 @@ export function rewriteLinks(text: string, links: RenameLinks): LinkRewrite {
 		const suffix = at < 0 ? "" : raw.slice(at);
 		if (!rebased && !MARKDOWN_NAME.test(address)) continue;
 		const resolved = resolveAddress(address, links.base);
-		if (!resolved.ok) continue;
+		if (!resolved.ok) {
+			// The moved document's link to the project root or above it would lead elsewhere from its new folder, and
+			// can't be written as a path to a file: it breaks, so the plan says so.
+			const why = rebased ? beyondFiles(address, links.base, resolved.reason) : null;
+			if (why !== null) unwritable.push({ line: link.line, why });
+			continue;
+		}
 		const target = links.moved(resolved.path);
 		if (target === resolved.path && !rebased) continue;
 		const source = text.slice(link.start, link.end);
@@ -187,6 +193,8 @@ export function rewriteLinks(text: string, links: RenameLinks): LinkRewrite {
 		const dotted = writtenPath.startsWith("./");
 		let relative = relativePath(links.newBase, target);
 		if (dotted && !relative.startsWith("../")) relative = `./${relative}`;
+		// A folder's link keeps its trailing slash.
+		if (writtenPath.endsWith("/") && !relative.endsWith("/")) relative = `${relative}/`;
 		const encode =
 			!destination.angled && (/%[0-9a-f]{2}/i.test(writtenPath) || NEEDS_ESCAPE.test(relative));
 		const next = `${addressOf(relative, encode)}${suffix === "" ? "" : writtenSuffix}`;
@@ -239,6 +247,20 @@ export function rewriteLinks(text: string, links: RenameLinks): LinkRewrite {
 	}
 	splices.sort((a, b) => a.start - b.start);
 	return { splices, unwritable };
+}
+
+/**
+ * Why a relative address in the moved document, which `resolveAddress` refuses, can't be re-based: it leads to the
+ * project root (`..` from a folder one down) or climbs above it. Null for an address that means the same from any
+ * folder (remote, absolute, a scheme, empty) or that is refused for its form.
+ */
+function beyondFiles(address: string, base: string, reason: string): string | null {
+	if (reason === "outside_root") return "it climbs above the project root";
+	if (reason !== "path_form" || address.trim() === "") return null;
+	const below = resolveAddress(`${address.replace(/\/+$/, "")}/x`, base);
+	return below.ok && below.path === "x"
+		? "it leads to the project root, and ShipFR re-bases only links to files and folders under it"
+		: null;
 }
 
 /** A text with its splices made, in order; they never overlap. */
