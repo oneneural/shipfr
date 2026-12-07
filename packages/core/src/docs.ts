@@ -23,7 +23,15 @@ import { refOf } from "./issues.ts";
 import { bodyLinkWarnings } from "./link-problems.ts";
 import { failure, success } from "./outcome.ts";
 import { checkPage, pageOf } from "./page.ts";
-import type { ContentReader, DocumentFile, MountFilter, MountRead, WatchMount } from "./ports.ts";
+import {
+	type ContentReader,
+	type DocumentFile,
+	type IndexedDocument,
+	type MountFilter,
+	type MountRead,
+	PortFailure,
+	type WatchMount,
+} from "./ports.ts";
 import { isSeries, parseRecordId, readRecordKeys } from "./record-ids.ts";
 import { checkProjectReadable } from "./writable.ts";
 
@@ -194,13 +202,7 @@ export async function showDoc(
 ): Promise<Outcome<DocShow>> {
 	const readable = checkProjectReadable(project);
 	if (!readable.ok) return readable;
-	// One walk for the whole call: the mounts walked, and the record IDs read, at most once (ADR 0027).
-	// It notes each read document's links too, so the backlinks never open one the record IDs read.
-	const walk = documentWalk(ports.content, project, { withLinks: true });
-	const found = await findDocumentOrRecord(ports.content, project, asked, walk);
-	if (found.kind === "refused") return refusedDocument(project, asked, found);
-	walk.note(found.document);
-	// The link warnings and the backlinks share one read of the index's document rows.
+	// The walk, the link warnings and the backlinks share one read of the index's document rows.
 	const given = ports.index;
 	let rows: ReturnType<BacklinkPorts["index"]["documentLinks"]> | null = null;
 	ports = {
@@ -213,6 +215,25 @@ export async function showDoc(
 			},
 		},
 	};
+	const index = ports.index;
+	// One walk for the whole call: the mounts walked, and the record IDs read, at most once (ADR 0027). A document it
+	// reads that has no current index row has its links noted, so the backlinks, which match it on its links, never
+	// open it again; one with a current row is matched on the row, and its body is never parsed for links.
+	const walk = documentWalk(ports.content, project, {
+		linksFor: async (path, file) => {
+			let indexed: ReadonlyMap<string, IndexedDocument> | null = null;
+			try {
+				indexed = await index.documentLinks(project.uid);
+			} catch (error) {
+				if (!(error instanceof PortFailure)) throw error;
+			}
+			const known = indexed?.get(path);
+			return known === undefined || known.stamp !== file.stamp || known.title === null;
+		},
+	});
+	const found = await findDocumentOrRecord(ports.content, project, asked, walk);
+	if (found.kind === "refused") return refusedDocument(project, asked, found);
+	walk.note(found.document);
 	const document = await withLinkWarnings(
 		ports,
 		project,
@@ -276,8 +297,8 @@ export interface Records {
  * asked for. One call shares one walk, so `doc show` and the link report walk the mounts, and read the record IDs, at
  * most once however many of their parts ask. A document the call reads through the walk is noted (its record keys, or
  * why it isn't one; never its text), so reading the record IDs opens only the documents the call hasn't, and a file
- * found not to be a document isn't opened again. A walk made `withLinks` also notes each read document's title and
- * link targets (paths and wiki targets, not the text), so the backlinks don't open a document the record IDs read.
+ * found not to be a document isn't opened again. A walk given `linksFor` also notes the title and link targets (paths
+ * and wiki targets, not the text) of each read document it names, so the backlinks don't open one the record IDs read.
  */
 export interface DocumentWalk {
 	mounts(): Promise<readonly ResolvedMount[]>;
@@ -292,7 +313,7 @@ export interface DocumentWalk {
 }
 
 /**
- * What a walk keeps of a document it read: the record keys (and, `withLinks`, its title and the targets of its body's
+ * What a walk keeps of a document it read: the record keys (and, `linksFor`, its title and the targets of its body's
  * relative and wiki links), or why the file isn't a document.
  */
 type NotedRead =
@@ -305,7 +326,7 @@ type NotedRead =
 	| Extract<ReadOne, { kind: "skipped" }>;
 
 /** A read document's title and link targets, as the backlinks match them (`linkedDocuments`). */
-interface NotedLinks {
+export interface NotedLinks {
 	readonly title: string;
 	/** The documents its relative links lead to, from the project root. */
 	readonly paths: readonly string[];
@@ -316,13 +337,19 @@ interface NotedLinks {
 export function documentWalk(
 	content: ContentReader,
 	project: ProjectDetail,
-	options: { readonly withLinks?: boolean } = {},
+	options: {
+		/**
+		 * Which read documents to note the links of (`NotedLinks`): `doc show` asks for those its backlinks will match
+		 * without a current index row. Parsed only for those, at the read.
+		 */
+		readonly linksFor?: (path: string, file: DocumentFile) => Promise<boolean>;
+	} = {},
 ): DocumentWalk {
 	let mounts: Promise<readonly ResolvedMount[]> | null = null;
 	let documents: Promise<CollectedDocuments> | null = null;
 	let records: Promise<Records> | null = null;
 	const notes = new Map<string, NotedRead>();
-	const noteRead = (path: string, read: ReadOne): void => {
+	const noteRead = (path: string, read: ReadOne, withLinks = false): void => {
 		notes.set(
 			path,
 			read.kind === "skipped"
@@ -331,23 +358,26 @@ export function documentWalk(
 						kind: "read",
 						id: read.document.id,
 						supersededBy: readRecordKeys(read.document.frontmatter).supersededBy,
-						links:
-							options.withLinks === true
-								? {
-										title: read.document.title,
-										paths: bodyDocumentLinks(read.document.body, folderOf(path)).map(
-											(link) => link.path,
-										),
-										wiki: bodyWikiTargets(read.document.body).map((link) => link.target),
-									}
-								: null,
+						links: withLinks
+							? {
+									title: read.document.title,
+									paths: bodyDocumentLinks(read.document.body, folderOf(path)).map(
+										(link) => link.path,
+									),
+									wiki: bodyWikiTargets(read.document.body).map((link) => link.target),
+								}
+							: null,
 					},
 		);
 	};
 	const walk: DocumentWalk = {
 		async read(path, mount, file) {
 			const read = await readDocumentFile(content, project, mount, file);
-			noteRead(path, read);
+			const withLinks =
+				read.kind === "read" &&
+				options.linksFor !== undefined &&
+				(await options.linksFor(path, file));
+			noteRead(path, read, withLinks);
 			return read;
 		},
 		note(document) {

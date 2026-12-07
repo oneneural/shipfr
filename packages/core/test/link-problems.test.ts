@@ -1,5 +1,5 @@
 import { type Diagnostic, MAX_DOCUMENT_BYTES, type Outcome } from "@shipfr/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createShipfr } from "../src/index.ts";
 import {
 	ATLAS_UID,
@@ -9,6 +9,19 @@ import {
 	MemoryRegistry,
 	memoryPorts,
 } from "./memory-ports.ts";
+
+/** Every body the link parser read for document paths, in order: doc show parses a body only when it needs its links. */
+const parsed = vi.hoisted(() => [] as string[]);
+vi.mock("../src/doc-links.ts", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../src/doc-links.ts")>();
+	return {
+		...actual,
+		bodyDocumentLinks: (...args: Parameters<typeof actual.bodyDocumentLinks>) => {
+			parsed.push(args[0]);
+			return actual.bodyDocumentLinks(...args);
+		},
+	};
+});
 
 // SHIP-330.3, ADR 0027: every body link to a document is checked against the documents the project lists now. One
 // that names none is link.document_unresolved with a reason; one that names several is link.document_ambiguous with
@@ -320,6 +333,25 @@ describe("link reports stay fast on large projects (SHIP-330.8)", () => {
 			expect(shown.ok ? shown.value.linked_documents : shown.error, path).toStrictEqual(linked);
 		}
 		expect(stale.get("docs/guide.md")).toMatchObject([{ path: "docs/a.md" }]);
+	});
+
+	it("doc show parses no other document's links on a current index, and each one's at most once without it", async () => {
+		const { api, content } = atlas();
+		const others = () => parsed.filter((body) => !body.startsWith("\n# X\n"));
+		parsed.length = 0;
+		value(await api.showDoc({ scope, path: "docs/x.md" }));
+		// No index: the backlinks need every document's links, parsed from the body the walk read.
+		const stale = others();
+		expect(stale.length).toBeGreaterThan(5);
+		expect(new Set(stale).size).toBe(stale.length);
+		value(await api.rebuildIndex({ scope }));
+		parsed.length = 0;
+		content.documentCalls.length = 0;
+		value(await api.showDoc({ scope, path: "docs/x.md" }));
+		// A current index holds every document's links: the walk reads every body for the record IDs (decision-7 is
+		// shared) and parses none of them.
+		expect(counted(content.documentCalls).reads.size).toBeGreaterThan(5);
+		expect(others()).toStrictEqual([]);
 	});
 
 	it("the report walks the mounts once and reads the record IDs once", async () => {

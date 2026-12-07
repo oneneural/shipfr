@@ -2,7 +2,7 @@ import type { DocumentBacklink, LinkedIssue, ProjectDetail } from "@shipfr/contr
 import { isRecordTarget, resolveWikiTarget, wikiIndex, wikiNameKey } from "@shipfr/markdown";
 import { inBatches } from "./batches.ts";
 import { bodyDocumentLinks, bodyWikiTargets, folderOf } from "./doc-links.ts";
-import { type DocumentWalk, documentWalk } from "./docs.ts";
+import { type DocumentWalk, documentWalk, type NotedLinks } from "./docs.ts";
 import { compareIssueIds, fileNameId } from "./issue-ids.ts";
 import { ISSUES_FOLDER, viewIssue } from "./issue-view.ts";
 import type { ContentReader, IndexedDocument, IndexedIssue, SearchIndex } from "./ports.ts";
@@ -148,20 +148,22 @@ export async function linkedDocuments(
 			// A file the call found is no document (not text, too large) has no links to follow.
 			const noted = walk.noted(from);
 			if (noted?.kind === "skipped") return null;
-			// One the call read already (for the record IDs, say): its links as noted, not a second read.
-			if (noted?.links != null) {
-				const { title, paths, wiki: targets } = noted.links;
-				return paths.includes(path) || (await wiki(targets))
-					? { path: from, mount: mount.mount.key, title }
-					: null;
+			// One the call read already (for the record IDs, say) has its links noted: not a second read. One it
+			// hasn't is read now, and a walk that notes links notes them at that read: not a second parse.
+			let links: NotedLinks | null = noted?.kind === "read" ? noted.links : null;
+			if (links === null) {
+				const read = await walk.read(from, mount.mount, file);
+				if (read.kind === "skipped") return null;
+				const now = walk.noted(from);
+				links = (now?.kind === "read" ? now.links : null) ?? {
+					title: read.document.title,
+					paths: bodyDocumentLinks(read.document.body, folderOf(from)).map((link) => link.path),
+					wiki: bodyWikiTargets(read.document.body).map((link) => link.target),
+				};
 			}
-			const read = await walk.read(from, mount.mount, file);
-			if (read.kind === "skipped") return null;
-			const { body } = read.document;
-			const links = bodyDocumentLinks(body, folderOf(from));
-			return links.some((link) => link.path === path) ||
-				(await wiki(bodyWikiTargets(body).map((link) => link.target)))
-				? { path: from, mount: mount.mount.key, title: read.document.title }
+			const { title, paths, wiki: targets } = links;
+			return paths.includes(path) || (await wiki(targets))
+				? { path: from, mount: mount.mount.key, title }
 				: null;
 		},
 	);
