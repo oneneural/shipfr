@@ -68,13 +68,15 @@ shipfr epic show epic-1               # one epic and its issues by state
 shipfr epic edit epic-1 --status done # done and canceled are your call
 ```
 
-Releases record what shipped: shipping one freezes its done issues, the time and the commit in one write.
+Releases record what shipped: shipping one freezes its done issues, the time and the commit in one write, and writes notes from those issues when it has none.
 
 ```bash
 shipfr release create 0.12.0 --due 2026-12-20   # release-1, planned
 shipfr issue edit MYP-1 --release 0.12.0        # --no-release takes it out; issue list --release release-1 filters
 shipfr release ship 0.12.0                      # refused while issues are open: --leave-out MYP-2 or --move-open-to 0.13.0
 shipfr release rollback 0.12.0 --reason "Broke sign in"   # records why; no issue changes
+shipfr release notes 0.12.0                     # the notes the ship wrote: Added, Fixed, Changed; edit them with release edit --body-file
+shipfr release changelog --output CHANGELOG.md  # every shipped release, newest first; replaces only a file ShipFR wrote
 ```
 
 ### Workflows, criteria and blocks
