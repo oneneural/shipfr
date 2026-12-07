@@ -6,6 +6,7 @@ import {
 	descriptorText,
 	issueText,
 	MemoryContent,
+	MemoryGit,
 	MemoryRegistry,
 	memoryPorts,
 	uid,
@@ -425,20 +426,175 @@ describe("refusals, lists and resends (SHIP-335.4)", () => {
 		);
 		expect(again.control.id).toBe(first.control.id);
 		expect(t.controls()).toStrictEqual(["ATL-42-e1-c1.md"]);
-		// Another program takes the name meanwhile: the retry is numbered c3.
+		// Another program takes c1's name while ShipFR creates it: the retry is numbered again, as c2.
 		const u = atlas();
 		value(await u.api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR }));
-		let once = true;
+		const tried: string[] = [];
 		u.content.duringControlCreate = (root, name) => {
-			if (once && name === "ATL-42-e1-c1.md") {
-				once = false;
-				u.content.controlFile(root, "ATL-42-e1-c2.md", "taken");
-			}
+			tried.push(name);
+			if (name === "ATL-42-e1-c1.md") u.content.controlFile(root, name, "taken");
 		};
 		const made = value(await u.api.retryExecution({ scope, ref: "ATL-42", author: ASKER }));
-		expect(made.control.id).toBe("ATL-42-e1-c1");
-		const next = value(await u.api.cancelExecution({ scope, ref: "ATL-42", author: ASKER }));
-		expect(next.control.id).toBe("ATL-42-e1-c3");
+		expect(tried).toStrictEqual(["ATL-42-e1-c1.md", "ATL-42-e1-c2.md"]);
+		expect(made.control).toMatchObject({ id: "ATL-42-e1-c2", kind: "retry" });
+		expect(u.control("ATL-42-e1-c1.md")).toBe("taken");
+		expect(u.control("ATL-42-e1-c2.md")).toContain('id: "ATL-42-e1-c2"');
+		expect(u.content.controlWrites.map((write) => write.name)).toStrictEqual(["ATL-42-e1-c2.md"]);
+	});
+
+	it("gives up with conflict.control_exists when every name it numbers is taken while it creates it", async () => {
+		const t = atlas();
+		value(await t.api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR }));
+		const tried: string[] = [];
+		t.content.duringControlCreate = (root, name) => {
+			tried.push(name);
+			t.content.controlFile(root, name, "taken");
+		};
+		const refused = error(await t.api.cancelExecution({ scope, ref: "ATL-42", author: ASKER }));
+		expect(refused).toMatchObject({
+			code: "conflict.control_exists",
+			details: { file: ".shipfr/controls/ATL-42-e1-c3.md" },
+		});
+		expect(tried).toStrictEqual(["ATL-42-e1-c1.md", "ATL-42-e1-c2.md", "ATL-42-e1-c3.md"]);
+		expect(t.content.controlWrites).toStrictEqual([]);
+		expect(t.ports.events.changes.some((change) => change.kind === "control.created")).toBe(false);
+	});
+
+	it("acknowledges a renamed control so that the answer counts, named from the control's id", async () => {
+		const t = atlas();
+		value(await t.api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR }));
+		value(await t.api.cancelExecution({ scope, ref: "ATL-42", author: ASKER }));
+		// Renamed by hand: the frontmatter id is still ATL-42-e1-c1.
+		const files = t.content.controls.get(ROOT);
+		const bytes = files?.get("ATL-42-e1-c1.md");
+		if (files === undefined || bytes === undefined) throw new Error("no control");
+		files.delete("ATL-42-e1-c1.md");
+		files.set("atl-42-e1-c1.md", bytes);
+		// Still the attempt's open cancel: a second is refused, naming it.
+		expect(
+			error(await t.api.cancelExecution({ scope, ref: "ATL-42", author: ASKER })),
+		).toMatchObject({ code: "conflict.control_pending", details: { id: "ATL-42-e1-c1" } });
+		const acked = value(
+			await t.api.ackControl({
+				scope,
+				id: "ATL-42-e1-c1",
+				outcome: "accepted",
+				runner: "herdr",
+				author: RUNNER,
+			}),
+		);
+		expect(acked.control).toMatchObject({
+			id: "ATL-42-e1-c1",
+			state: "accepted",
+			ack: { id: "ATL-42-e1-c1-ack", outcome: "accepted", counts: true },
+		});
+		expect(t.controls()).toStrictEqual(["atl-42-e1-c1-ack.md", "atl-42-e1-c1.md"]);
+		expect(t.control("atl-42-e1-c1-ack.md")).toContain('id: "ATL-42-e1-c1-ack"');
+		const shown = value(await t.api.showControl({ scope, id: "ATL-42-e1-c1" })).control;
+		expect(shown).toMatchObject({ state: "accepted", ack: { counts: true } });
+		expect(shown.ack?.diagnostics.map((d) => [d.code, d.severity])).toStrictEqual([
+			["identity.file_name_mismatch", "warning"],
+		]);
+		// The list reads the renamed file as show does, by the attempt too.
+		for (const filter of [{}, { execution: "ATL-42-e1" }, { issue: "ATL-42" }]) {
+			const listed = value(await t.api.listControls({ scope, ...filter })).controls;
+			expect(
+				listed.map((one) => [one.id, one.file, one.state]),
+				JSON.stringify(filter),
+			).toStrictEqual([["ATL-42-e1-c1", ".shipfr/controls/atl-42-e1-c1.md", "accepted"]]);
+		}
+		// A second answer names the first, which counts.
+		expect(
+			error(
+				await t.api.ackControl({
+					scope,
+					id: "ATL-42-e1-c1",
+					outcome: "refused",
+					reason: "No.",
+					author: RUNNER,
+				}),
+			),
+		).toMatchObject({ code: "control.acknowledged" });
+	});
+
+	it("refuses a release naming a control that was refused or withdrawn", async () => {
+		for (const outcome of ["refused", "withdrawn"] as const) {
+			const t = atlas();
+			value(await t.api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR }));
+			value(await t.api.cancelExecution({ scope, ref: "ATL-42", author: ASKER }));
+			value(
+				await t.api.ackControl({
+					scope,
+					id: "ATL-42-e1-c1",
+					outcome,
+					...(outcome === "refused" ? { reason: "Nearly done." } : {}),
+					author: outcome === "refused" ? RUNNER : ASKER,
+				}),
+			);
+			expect(
+				error(
+					await t.api.releaseClaim({ scope, ref: "ATL-42", holder: A, control: "ATL-42-e1-c1" }),
+				),
+				outcome,
+			).toMatchObject({
+				code: "invalid_input",
+				details: { field: "control", id: "ATL-42-e1-c1", outcome },
+			});
+			expect(value(await t.api.showIssue({ scope, ref: "ATL-42" })).claim, outcome).not.toBeNull();
+		}
+		// A retry still open is answered by a release, as a cancel is.
+		const u = atlas();
+		value(await u.api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR }));
+		value(await u.api.retryExecution({ scope, ref: "ATL-42", author: ASKER }));
+		value(await u.api.releaseClaim({ scope, ref: "ATL-42", holder: A, control: "ATL-42-e1-c1" }));
+		expect(u.execution("ATL-42-e1.md")).toContain("- Control: ATL-42-e1-c1\n");
+	});
+
+	it("refuses a release naming a control on a paused project, and releases without one", async () => {
+		const content = seeded();
+		const ports = memoryPorts(
+			content,
+			new MemoryRegistry().with({
+				uid: ATLAS_UID,
+				path: ROOT,
+				added_at: "2026-11-01T09:00:00Z",
+				git: { common_dir: `${ROOT}/.git`, branch: "refs/heads/main" },
+			}),
+		);
+		const main = ports.git.add(ROOT, `${ROOT}/.git`, "main");
+		const api = createShipfr(ports);
+		value(await api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR }));
+		value(await api.cancelExecution({ scope, ref: "ATL-42", author: ASKER }));
+		MemoryGit.switch(main, "feature-x");
+		const refused = error(
+			await api.releaseClaim({ scope, ref: "ATL-42", holder: A, control: "ATL-42-e1-c1" }),
+		);
+		expect(refused).toMatchObject({
+			code: "conflict.branch_switched",
+			details: { field: "control" },
+		});
+		expect(refused.message).toContain("can't name one now");
+		expect(value(await api.showIssue({ scope, ref: "ATL-42" })).claim).not.toBeNull();
+		value(await api.releaseClaim({ scope, ref: "ATL-42", holder: A }));
+		expect(value(await api.showIssue({ scope, ref: "ATL-42" })).claim).toBeNull();
+	});
+
+	it("refuses a cancel when the runtime store can't tell whether the attempt ended", async () => {
+		const t = atlas();
+		value(await t.api.startExecution({ scope, ref: "ATL-42", holder: A, runner: HERDR }));
+		t.ports.runtime.unreadable = "database is locked";
+		expect(
+			error(await t.api.cancelExecution({ scope, ref: "ATL-42-e1", author: ASKER })),
+		).toMatchObject({
+			code: "store.runtime_invalid",
+			details: { execution: "ATL-42-e1" },
+		});
+		expect(t.controls()).toStrictEqual([]);
+		// Once it can be read, the cancel is written.
+		t.ports.runtime.unreadable = undefined;
+		expect(
+			value(await t.api.cancelExecution({ scope, ref: "ATL-42-e1", author: ASKER })).control.id,
+		).toBe("ATL-42-e1-c1");
 	});
 
 	it("refuses a release naming a control of another attempt, or none", async () => {

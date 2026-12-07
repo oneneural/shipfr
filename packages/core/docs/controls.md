@@ -21,9 +21,9 @@ The execution file is never written, so ADR 0014's fence stays as it is.
 Then, under the project lock, after the pause check, inside `journaledWrite` (operation `control.create`):
 
 1. The project must be writable. The attempt is an execution ID (any case) or UID, or an issue: its live attempt, else (a retry) its latest. None is `not_found.execution`.
-2. A cancel of an attempt that has ended is `execution.ended`. A retry of a live attempt is allowed: the runner ends it and starts the next.
+2. A cancel of an attempt that has ended is `execution.ended`. A cancel is refused with `store.runtime_invalid` when the runtime store can't be read and the attempt's file records no end, since ShipFR can't tell whether it still runs: a cancel of an ended attempt would never be done and would block the next one. A retry of a live attempt is allowed: the runner ends it and starts the next.
 3. An open control of the same kind on the attempt (`pending`, `unsupported`, or `accepted` and not done) is `conflict.control_pending`, naming it in `details.id` and `details.state`. A withdrawn, refused or done one lets the attempt be asked again.
-4. The number is one more than the highest among the attempt's control names and IDs. If the name exists, the next number is tried, three times in all, then `conflict.control_exists`.
+4. The number is one more than the highest among the attempt's control names and the attempt's IDs in every control file's frontmatter, so a renamed file keeps its number. If the name exists, the next number is tried, three times in all, then `conflict.control_exists`.
 5. The fields are laid out in ADR 0030's order, with a new `uid` and `created_at` stamped now, and the reason as the body.
 
 ## Acknowledging
@@ -34,7 +34,7 @@ Under the project lock, inside `journaledWrite` (operation `control.ack`):
 1. An unknown control is `not_found.control`. A control with an acknowledgement file already is `control.acknowledged`, naming who answered and how, with the state and the acknowledgement in `details`, whether that file counts or not; ShipFR never removes it.
 2. An invalid control can't be acknowledged (`validation.failed`).
 3. A withdrawal by someone other than the asker (same actor, or same agent profile), from a surface that isn't a person's (`web`, `terminal`, `elicitation`), is `control.person_required`. The service refuses a token call that claims `web` or `elicitation`.
-4. The acknowledgement is created exclusively under its fixed name, `<control file name>-ack.md`, named from the control's file. If another writer's create won meanwhile, the answer is `control.acknowledged` with the winner: the first answer wins.
+4. The acknowledgement is created exclusively under its fixed name, `<control file name>-ack.md`, named from the control's file, as reads look for it. Its `id` is the control's own `id` and `-ack`, so the answer to a renamed control counts; the name mismatch is a warning on each file. If another writer's create won meanwhile, the answer is `control.acknowledged` with the winner: the first answer wins.
 
 ## States
 
@@ -50,18 +50,21 @@ Derived on read, never stored, in this order:
 
 An acknowledgement counts when it is valid, its `control_uid` is the control's, a refusal has a reason, and a withdrawal is the asker's or a person's.
 One that doesn't shows with `counts: false` and the note `control.ack_ignored`, and the control reads as unanswered.
-When the runtime store can't be read, no attempt counts as live or ended, so a cancel is never `done` for want of it.
+When the runtime store can't be read, no attempt counts as live or ended, so a cancel is never `done` for want of it, and a new cancel is refused (step 2 above).
 
 ## Releasing with a control
 
 `issue release --control <id>` (`control` on `releaseClaim`) runs `releaseControl` under the lock before the claim ends: the control must exist, be valid, and ask of the caller's live attempt at the issue, else `not_found.control`, `validation.failed` or `invalid_input` (`field: "control"`), and nothing is released.
+A control whose counting acknowledgement refused or withdrew it is closed: naming it is `invalid_input` (`details.outcome`).
+On a paused project (ADR 0008) a release still works, but it can't write the attempt's file, so one that names a control is refused with the pause's error and `details.field: "control"`; nothing is released, and a release without `--control` ends the claim.
 The ended attempt's `## Ended` entry then gets `- Control: <control ID>` after `Reason`.
 `control` on any other claim call is `invalid_input`.
 
 ## Reading
 
 `showControl` gives one control with its acknowledgement and state; a missing one is `not_found.control`.
-`listControls` lists the project's controls newest first, filtered by `issue`, by `execution` (only that attempt's files are read) and by `state` (any of `CONTROL_STATES`; all when omitted).
+`listControls` lists the project's controls newest first, filtered by `issue`, by `execution` and by `state` (any of `CONTROL_STATES`; all when omitted).
+List, show, numbering and the open-control check read the same files: every Markdown file in the folder but an acknowledgement (`-ack.md`, any case), so a renamed control is found by its frontmatter `id` everywhere.
 A malformed control is listed with its diagnostics; an unreadable folder is `io.failure`.
 
 ## Changes and events

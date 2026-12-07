@@ -61,6 +61,15 @@ export function controlNameId(name: string): string | null {
 	return CONTROL_ID.test(id) ? id : null;
 }
 
+/**
+ * Whether a file in `.shipfr/controls/` is read as a control: any Markdown file but an acknowledgement (`-ack.md`, in
+ * any case). A renamed control is found by its frontmatter `id`, so list, show, numbering and the open check all read
+ * the same files.
+ */
+export function isControlName(name: string): boolean {
+	return name.endsWith(".md") && !name.toLowerCase().endsWith(`${ACK_SUFFIX}.md`);
+}
+
 /** The file name of a control's acknowledgement. */
 export function ackName(controlId: string): string {
 	return `${controlId}${ACK_SUFFIX}.md`;
@@ -387,7 +396,7 @@ function viewAckFile(
  * Why an acknowledgement doesn't count (ADR 0030), or null when it does: it breaks the format or names another
  * control, it refuses without saying why, or it withdraws and is neither the asker's nor a person's.
  */
-function faultOf(control: ControlFile, ack: AckFile): string | null {
+export function faultOf(control: ControlFile, ack: AckFile): string | null {
 	if (!ack.valid || control.uid === null || ack.controlUid !== control.uid) {
 		return "The acknowledgement file breaks a rule or names another control, so it doesn't answer the control.";
 	}
@@ -412,6 +421,8 @@ export interface AttemptFacts {
 	readonly live: boolean;
 	/** It ended, as far as ShipFR can tell; false when the runtime store can't be read. */
 	readonly ended: boolean;
+	/** ShipFR can't tell whether it ended: its file records no end and the runtime store can't be read. */
+	readonly endUnknown: boolean;
 	/** When it ended; null while it runs, or when no one recorded it. */
 	readonly endedAt: string | null;
 }
@@ -456,6 +467,7 @@ export async function controlContext(
 				runner: file.runner,
 				live,
 				ended: !live && (summary.state !== "orphaned" || liveness.kind === "read"),
+				endUnknown: !live && summary.state === "orphaned" && liveness.kind !== "read",
 				endedAt: live ? null : summary.ended_at,
 			});
 		}
@@ -596,21 +608,20 @@ function folderFailure(root: string, message: string): Outcome<never> {
 }
 
 /**
- * Every control of the project in `.shipfr/controls/`, each read and checked with its acknowledgement file, newest
- * first. `keep` limits which control names are read. A file removed meanwhile is left out.
+ * Every control of the project in `.shipfr/controls/` (`isControlName`, so a renamed one too, as `findControl` finds
+ * it), each read and checked with its acknowledgement file, newest first. A file removed meanwhile is left out.
  */
 export async function loadControls(
 	content: ContentReader,
 	root: string,
 	projectUid: string,
-	keep: (name: string) => boolean = () => true,
 ): Promise<Outcome<ControlRecord[]>> {
 	const folder = await content.listControlFiles(root);
 	if (folder.kind === "unreadable") return folderFailure(root, folder.message);
 	const names = new Set(folder.names);
 	const records = await Promise.all(
 		folder.names
-			.filter((name) => controlNameId(name) !== null && keep(name))
+			.filter(isControlName)
 			.map((name) => loadRecord(content, root, projectUid, name, names)),
 	);
 	return success(sortNewestFirst(records.filter((record) => record !== null)));
@@ -674,7 +685,7 @@ export async function findControl(
 	}
 	// A control named otherwise, or asked for by UID: read each control file's frontmatter.
 	for (const name of folder.names) {
-		if (name.toLowerCase().endsWith(`${ACK_SUFFIX}.md`)) continue;
+		if (!isControlName(name)) continue;
 		const read = await content.readControlFile(root, name);
 		if (read.kind !== "read" || !read.source.ok) continue;
 		const data = read.source.data;
@@ -688,7 +699,7 @@ export async function findControl(
 }
 
 /** Whether a file name may hold one of an attempt's controls: its ID, `-c`, a number, in any case. */
-export function namesAttemptControl(executionId: string): (name: string) => boolean {
+function namesAttemptControl(executionId: string): (name: string) => boolean {
 	const prefix = `${executionId.toLowerCase()}-c`;
 	return (name) => {
 		const lower = name.toLowerCase();

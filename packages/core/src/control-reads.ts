@@ -12,7 +12,6 @@ import {
 	controlViewOf,
 	findControl,
 	loadControls,
-	namesAttemptControl,
 	parseControlRef,
 } from "./controls.ts";
 import { parseExecutionRef } from "./executions.ts";
@@ -88,7 +87,6 @@ export async function listControls(
 		if (issueUid === null) return success({ project: refOf(project), controls: [] });
 	}
 	let executionUid: string | null = null;
-	let keep: (name: string) => boolean = () => true;
 	if (input.execution !== undefined) {
 		const ref = parseExecutionRef(input.execution);
 		const attempts = [...context.value.attempts.values()];
@@ -112,9 +110,8 @@ export async function listControls(
 			});
 		}
 		executionUid = hit.uid;
-		keep = namesAttemptControl(hit.id);
 	}
-	const loaded = await loadControls(ports.content, project.path, project.uid, keep);
+	const loaded = await loadControls(ports.content, project.path, project.uid);
 	if (!loaded.ok) return loaded;
 	const controls = loaded.value
 		.filter(

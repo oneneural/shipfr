@@ -415,6 +415,65 @@ describe("dispatch keys after the PR 213 review (SHIP-335.4)", () => {
 		});
 	});
 
+	it("returns a found attempt when its issue file is ambiguous", async () => {
+		const { api, content } = atlas();
+		value(await api.startExecution({ scope, ref: "ATL-42", holder: A, dispatch_key: "twice" }));
+		value(await api.releaseClaim({ scope, ref: "ATL-42", holder: A }));
+		const issues = content.issues.get(ROOT);
+		const login = issues?.get("ATL-42-login.md");
+		if (issues === undefined || login === undefined) throw new Error("no ATL-42");
+		// A copy of the issue file: two files now have its ID and UID.
+		issues.set("ATL-42-login-copy.md", login);
+		const shown = await api.showIssue({ scope, ref: "ATL-42" });
+		expect(shown.ok ? null : shown.error.code).toBe("identity.ambiguous_id");
+		const started = value(
+			await api.startExecution({ scope, ref: "ATL-43", holder: A, dispatch_key: "twice" }),
+		);
+		expect(started).toMatchObject({
+			dispatched: true,
+			issue: { id: "ATL-42" },
+			execution: { id: "ATL-42-e1" },
+		});
+		const next = value(
+			await api.nextIssue({ scope, holder: A, claim: true, start: true, dispatch_key: "twice" }),
+		);
+		expect(next).toMatchObject({
+			execution: { dispatched: true, execution: { id: "ATL-42-e1" } },
+		});
+	});
+
+	it("reads the key from a file whose fences carry trailing blanks, as the parser does", async () => {
+		for (const [opening, closing] of [
+			["--- ", "---"],
+			["---\t", "---  "],
+			["---", "--- "],
+		] as const) {
+			const { api, content, file, files } = atlas();
+			value(await api.startExecution({ scope, ref: "ATL-42", holder: A, dispatch_key: "k" }));
+			value(await api.releaseClaim({ scope, ref: "ATL-42", holder: A }));
+			const text = file("ATL-42-e1.md");
+			const close = text.indexOf("\n---\n", 4);
+			content.execution(
+				ROOT,
+				"ATL-42-e1.md",
+				`${opening}\n${text.slice(4, close)}\n${closing}\n${text.slice(close + 5)}`,
+			);
+			const how = JSON.stringify([opening, closing]);
+			expect(
+				value(await api.startExecution({ scope, ref: "ATL-42", holder: A, dispatch_key: "k" })),
+				how,
+			).toMatchObject({ dispatched: true, execution: { id: "ATL-42-e1" } });
+			value(await api.releaseClaim({ scope, ref: "ATL-42", holder: A }));
+			expect(
+				value(
+					await api.nextIssue({ scope, holder: A, claim: true, start: true, dispatch_key: "k" }),
+				),
+				how,
+			).toMatchObject({ execution: { dispatched: true, execution: { id: "ATL-42-e1" } } });
+			expect(files(), how).toStrictEqual(["ATL-42-e1.md"]);
+		}
+	});
+
 	it("parses a file whose dispatch_key value is on the next line", async () => {
 		const { api, content, file } = atlas();
 		value(await api.startExecution({ scope, ref: "ATL-42", holder: A, dispatch_key: "ci:run-7" }));

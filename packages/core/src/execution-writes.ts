@@ -1466,16 +1466,17 @@ export interface Dispatched {
 }
 
 /**
- * Whether an execution file's text may hold `key` as its `dispatch_key`, so it must be parsed. Only its frontmatter
- * is looked at, so a short key that many files' text happens to contain still parses only the file that names it:
+ * Whether an execution file's text may hold `key` as its `dispatch_key`, so it must be parsed. A file without the
+ * fences the parser accepts is parsed anyway; otherwise only its frontmatter is looked at, so a short key that many
+ * files' text happens to contain still parses only the file that names it:
  * - its one top-level `dispatch_key:` line has a plain or simply quoted value: it may when that value is the key;
  * - that value is anything else (empty, so it is on the next lines; a block scalar, anchor, alias, tag or flow value;
  *   a YAML escape), the line is there twice, or the key is spelled otherwise (`"dispatch_key":`): it may. The parse
  *   decides.
  */
 function mayName(text: string, key: string): boolean {
-	const front = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)?.[1];
-	if (front === undefined) return false;
+	const front = frontmatterText(text);
+	if (front === null) return true;
 	const lines = [...front.matchAll(/^dispatch_key:(.*)$/gm)].map((match) =>
 		(match[1] ?? "").trim(),
 	);
@@ -1487,6 +1488,19 @@ function mayName(text: string, key: string): boolean {
 	const plain = raw.replace(/\s+#.*$/, "").trim();
 	if (plain === "" || plain.includes("\\") || /^["'|>&*!%@`[{]/.test(plain)) return true;
 	return plain === key;
+}
+
+/**
+ * A file's frontmatter text by the parser's own fences (`@shipfr/markdown`'s `findFrontmatter`): an opening `---` line
+ * after an optional BOM and the next `---` line, each with trailing blanks allowed. Null when there is none, so the
+ * caller parses the file and lets the parser decide.
+ */
+function frontmatterText(text: string): string | null {
+	const opening = /^\uFEFF?---[ \t]*\r?\n/.exec(text);
+	if (opening === null) return null;
+	const rest = text.slice(opening[0].length);
+	const closing = /^---[ \t]*\r?$/m.exec(rest);
+	return closing === null ? null : rest.slice(0, closing.index);
 }
 
 /** The issue ID an execution ID is made of (`ATL-42` of `ATL-42-e1`), or null. */

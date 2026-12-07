@@ -325,6 +325,18 @@ export function createShipfr(ports: Ports): Shipfr {
 						return inProject(scope, "read", (project) =>
 							ports.locks.withProjectLock(project.uid, async () => {
 								const gate = await gateWrite(ports, project);
+								// A control is answered in the ended attempt's file, which a paused project doesn't write: the release
+								// is refused rather than dropping the fact, and works without --control (ADR 0008, ADR 0030).
+								if (!gate.ok && request.control !== undefined) {
+									return failure(
+										gate.error.code,
+										`${gate.error.message} A release that names a control records it in the attempt's file, so it can't name one now; nothing was released.`,
+										{
+											hint: "Release without --control to end the claim now: a cancel is done once its attempt ends anyway.",
+											details: { ...gate.error.details, field: "control" },
+										},
+									);
+								}
 								return decorate(await run(project, gate.ok), gate.ok ? gate.value : [], undefined);
 							}),
 						);

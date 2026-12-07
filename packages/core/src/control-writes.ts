@@ -20,12 +20,13 @@ import {
 	controlContext,
 	controlNameId,
 	controlViewOf,
+	faultOf,
 	findControl,
+	isControlName,
 	isOpen,
 	judge,
 	loadControls,
 	loadRecord,
-	namesAttemptControl,
 	nextControlId,
 	parseControlRef,
 } from "./controls.ts";
@@ -157,6 +158,17 @@ async function createControl(
 						);
 					}
 					const issueUid = attempt.issueUid;
+					// A cancel that may name an ended attempt could never be done, and would block the next cancel.
+					if (kind === "cancel" && attempt.endUnknown) {
+						return failure(
+							"store.runtime_invalid",
+							`ShipFR can't tell whether ${attempt.id} is still running, because the runtime store can't be read, so it won't cancel it. Nothing was written.`,
+							{
+								hint: "Ask again once the runtime store can be read.",
+								details: { execution: attempt.id },
+							},
+						);
+					}
 					if (kind === "cancel" && attempt.ended) {
 						return failure(
 							"execution.ended",
@@ -199,7 +211,7 @@ async function createControl(
 						const id = nextControlId(
 							attempt.id,
 							listed.names,
-							await frontmatterIds(ports, current, attempt.id, listed.names),
+							await frontmatterIds(ports, current, listed.names),
 						);
 						name = `${id}.md`;
 						const file = `${CONTROLS_FOLDER}/${name}`;
@@ -397,9 +409,11 @@ export async function ackControl(
 				const issueUid = control.issueUid;
 				const uid = ports.ids.uuid();
 				const createdAt = wholeSeconds(ports.clock.now());
-				// Named from the control's file, as reads look for it, never into another control's acknowledgement.
+				// The file is named from the control's file, as reads look for it, never into another control's
+				// acknowledgement. Its `id` is the control's own valid `id` and -ack, so a renamed control's answer counts
+				// (the name mismatch stays a warning on both files).
 				const stem = control.name.slice(0, -".md".length);
-				const id = `${stem}-ack`;
+				const id = `${control.id ?? stem}-ack`;
 				const name = ackName(stem);
 				const file = `${CONTROLS_FOLDER}/${name}`;
 				const fields = ackFields({
@@ -610,12 +624,7 @@ async function openControl(
 	attempt: AttemptFacts,
 	kind: ControlKind,
 ): Promise<Outcome<{ id: string; state: string } | null>> {
-	const loaded = await loadControls(
-		ports.content,
-		project.path,
-		project.uid,
-		namesAttemptControl(attempt.id),
-	);
+	const loaded = await loadControls(ports.content, project.path, project.uid);
 	if (!loaded.ok) return loaded;
 	for (const record of loaded.value) {
 		if (record.control.kind !== kind || record.control.executionUid !== attempt.uid) continue;
@@ -625,17 +634,18 @@ async function openControl(
 	return success(null);
 }
 
-/** The `id`s in the frontmatter of the attempt's control files, read under the lock, so a renamed file keeps its number. */
+/**
+ * The `id`s in the frontmatter of the project's control files, read under the lock, so a renamed file keeps its
+ * number whatever it is named now (`nextControlId` counts only the attempt's).
+ */
 async function frontmatterIds(
 	ports: ControlPorts,
 	project: ProjectDetail,
-	executionId: string,
 	names: readonly string[],
 ): Promise<(string | null)[]> {
-	const keep = namesAttemptControl(executionId);
 	const ids: (string | null)[] = [];
 	for (const name of names) {
-		if (!keep(name)) continue;
+		if (!isControlName(name)) continue;
 		const read = await ports.content.readControlFile(project.path, name);
 		if (read.kind !== "read" || !read.source.ok) continue;
 		const id = read.source.data.id;
@@ -747,6 +757,22 @@ export async function releaseControl(
 			"validation.failed",
 			`${control.file} breaks the control format, so a release can't name it; nothing was written.`,
 			{ details: { file: control.file, field: "control", diagnostics: control.diagnostics } },
+		);
+	}
+	// A refusal or withdrawal that counts closed the control: a release doesn't answer it (ADR 0030).
+	const { ack } = found.value;
+	if (
+		ack !== null &&
+		faultOf(control, ack) === null &&
+		(ack.outcome === "refused" || ack.outcome === "withdrawn")
+	) {
+		return failure(
+			"invalid_input",
+			`${controlId} was ${ack.outcome}, so a release doesn't answer it; nothing was written.`,
+			{
+				hint: "Release without --control, or name the attempt's cancel or retry that is still open.",
+				details: { field: "control", id: controlId, outcome: ack.outcome },
+			},
 		);
 	}
 	const read = await ports.runtime.readClaim({ projectUid: project.uid, issueUid: issue.uid });
