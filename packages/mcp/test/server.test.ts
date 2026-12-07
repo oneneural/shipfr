@@ -190,7 +190,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the fifty-three tools with titles, annotations and object input schemas", async () => {
+	it("lists the fifty-seven tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -217,6 +217,10 @@ describe("tools/list", () => {
 			"request_list",
 			"request_answer",
 			"request_withdraw",
+			"execution_cancel",
+			"execution_retry",
+			"control_list",
+			"control_ack",
 			"issue_edit",
 			"issue_move",
 			"issue_rank",
@@ -429,7 +433,22 @@ describe("tools/list", () => {
 		expect(Object.keys(byName.issue_release?.inputSchema.properties ?? {})).toStrictEqual([
 			"project",
 			"ref",
+			"control",
 		]);
+		// ADR 0030: the control tools; a runner's control_list records its check-in, so none is read-only.
+		expect(Object.keys(byName.control_list?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"issue",
+			"execution",
+			"state",
+			"runner",
+			"instance",
+		]);
+		expect(byName.control_ack?.inputSchema.required).toStrictEqual(["id", "outcome"]);
+		expect(byName.execution_cancel?.inputSchema.required).toStrictEqual(["ref"]);
+		for (const name of ["execution_cancel", "execution_retry", "control_list", "control_ack"]) {
+			expect(byName[name]?.annotations?.readOnlyHint, name).toBe(false);
+		}
 		expect(byName.issue_block?.inputSchema.required).toStrictEqual([
 			"ref",
 			"expected_revision",
@@ -1150,6 +1169,43 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				id: "ATL-1-q1",
 				request_revision: "sha256:abc",
 				reason: "Not needed.",
+				author: { actor: "ship-cl", via: "mcp test" },
+			},
+		],
+		[
+			"execution_cancel",
+			{ ref: "ATL-1-e1", reason: "Wrong branch.", idempotency_key: "k-1" },
+			"cancelExecution",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-1-e1",
+				reason: "Wrong branch.",
+				idempotency_key: "k-1",
+				author: { actor: "ship-cl", via: "mcp test" },
+			},
+		],
+		[
+			"execution_retry",
+			{ ref: "ATL-1" },
+			"retryExecution",
+			{ scope: { cwd: CWD }, ref: "ATL-1", author: { actor: "ship-cl", via: "mcp test" } },
+		],
+		[
+			"control_list",
+			{ runner: "herdr", instance: "pane-2", state: ["pending", "blocked"] },
+			"listControls",
+			{ scope: { cwd: CWD }, runner: "herdr", instance: "pane-2", state: ["pending", "blocked"] },
+		],
+		[
+			"control_ack",
+			{ id: "ATL-1-e1-c1", outcome: "refused", reason: "Nearly done.", runner: "herdr" },
+			"ackControl",
+			{
+				scope: { cwd: CWD },
+				id: "ATL-1-e1-c1",
+				outcome: "refused",
+				reason: "Nearly done.",
+				runner: "herdr",
 				author: { actor: "ship-cl", via: "mcp test" },
 			},
 		],
@@ -2425,7 +2481,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(53);
+		expect(data.tools.count).toBe(57);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

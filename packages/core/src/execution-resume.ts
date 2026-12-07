@@ -7,8 +7,15 @@ import type {
 	ResumeExecutionInput,
 } from "@shipfr/contracts";
 import { attributionOf, decideResume, parseRequest } from "./claims.ts";
+import { attemptControls } from "./control-reads.ts";
 import { publish } from "./events.ts";
-import { attemptsOf, executionRequestsOf, sameName, shownExecution } from "./execution-reads.ts";
+import {
+	attemptsOf,
+	executionRequestsOf,
+	sameName,
+	shownExecution,
+	withControls,
+} from "./execution-reads.ts";
 import {
 	appendTo,
 	changeOf,
@@ -172,14 +179,21 @@ export async function resumeExecution(
 			await issueLiveness(ports, project, target.value),
 			target.value.id,
 		);
-		const shown = shownExecution(
-			project,
-			now.file,
-			now.summary,
-			{},
-			requests.warnings,
-			requests.requests,
-			attempts,
+		const shown = withControls(
+			shownExecution(
+				project,
+				now.file,
+				now.summary,
+				{},
+				requests.warnings,
+				requests.requests,
+				attempts,
+			),
+			await attemptControls(
+				{ content: ports.content, claims: { reader: ports.runtime, clock: ports.clock } },
+				project,
+				now.file.uid,
+			),
 		);
 		if (!shown.ok) return shown;
 		return success(

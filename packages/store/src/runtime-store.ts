@@ -22,6 +22,7 @@ import {
 	type KeyRequest,
 	type KeyState,
 	PortFailure,
+	type RunnerCheckinsRead,
 	type RuntimeStore,
 	type WriteEnd,
 	type WriteEntry,
@@ -140,6 +141,15 @@ const MIGRATIONS: readonly string[] = [
 	// common Git directory its latest Workspace entry was read from; null when told or never read.
 	`ALTER TABLE executions ADD COLUMN worktree_path TEXT;
 	ALTER TABLE executions ADD COLUMN common_dir TEXT;`,
+	// v7, runner check-ins (ADR 0030, SHIP-335.5): when each runner, by name and instance ('' when it named none), last
+	// listed a project's controls, so a control it hasn't seen can show blocked with runner_unseen.
+	`CREATE TABLE runner_checkins (
+		project_uid TEXT NOT NULL,
+		runner TEXT NOT NULL,
+		instance TEXT NOT NULL,
+		seen_at TEXT NOT NULL,
+		PRIMARY KEY (project_uid, runner, instance)
+	) STRICT;`,
 ];
 
 /** The first schema version with the write journal: an older file has no interrupted writes. */
@@ -153,6 +163,9 @@ const EPOCHS_SINCE = 4;
 
 /** The first schema version with executions (ADR 0014): an older file has none. */
 const EXECUTIONS_SINCE = 5;
+
+/** The first schema version with runner check-ins (ADR 0030): an older file has none. */
+const CHECKINS_SINCE = 7;
 
 /** The schema version this ShipFR writes; a newer file is never written. */
 export const RUNTIME_SCHEMA_VERSION = MIGRATIONS.length;
@@ -687,6 +700,53 @@ export function createFileRuntimeStore(
 			await use(({ statements }) =>
 				statements.placeExecution.run(place?.worktreePath ?? null, place?.commonDir ?? null, uid),
 			);
+		},
+		async readRunnerCheckins(projectUid: string): Promise<RunnerCheckinsRead> {
+			try {
+				return await peek<RunnerCheckinsRead>(
+					{ kind: "read", checkins: [] },
+					CHECKINS_SINCE,
+					(db) => ({
+						kind: "read",
+						checkins: (
+							db
+								.prepare(
+									"SELECT runner, instance, seen_at FROM runner_checkins WHERE project_uid = ? ORDER BY runner, instance",
+								)
+								.all(projectUid) as unknown as {
+								runner: string;
+								instance: string;
+								seen_at: string;
+							}[]
+						).map((row) => ({ runner: row.runner, instance: row.instance, seenAt: row.seen_at })),
+					}),
+				);
+			} catch (error) {
+				const failure = asPortFailure(error, path);
+				return {
+					kind: "unavailable",
+					message: failure.error.message.replace(/ Nothing was written\.$/, ""),
+				};
+			}
+		},
+		async checkInRunner(
+			projectUid: string,
+			runner: string,
+			instance: string,
+			at: string,
+		): Promise<string | null> {
+			return use(({ db }) => {
+				const before = db
+					.prepare(
+						"SELECT seen_at FROM runner_checkins WHERE project_uid = ? AND runner = ? AND instance = ?",
+					)
+					.get(projectUid, runner, instance) as { seen_at: string } | undefined;
+				db.prepare(
+					`INSERT INTO runner_checkins (project_uid, runner, instance, seen_at) VALUES (?, ?, ?, ?)
+						ON CONFLICT (project_uid, runner, instance) DO UPDATE SET seen_at = excluded.seen_at`,
+				).run(projectUid, runner, instance, at);
+				return before?.seen_at ?? null;
+			});
 		},
 		async readExecutions(projectUid: string): Promise<ExecutionsRead> {
 			return readClaimTables((tables): ExecutionsRead => {

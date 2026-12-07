@@ -127,7 +127,7 @@ It is authoritative and never disposable: back it up with the data folder.
   The first write creates the data folder (0700) and `runtime.sqlite` with mode 0600, before SQLite opens it; SQLite gives its `-wal` and `-shm` files the same mode.
   A looser mode on an existing file is set back to 0600 once the file is known to be ShipFR's.
 - **Format:** SQLite through Node's built-in `node:sqlite`, in WAL mode with `synchronous=FULL`.
-  `PRAGMA application_id` is `0x53485052` ("SHPR") and `PRAGMA user_version` is the schema version: 1 added the receipts, 2 the write journal, 3 the claims, 4 the claim epoch and the holders of earlier generations, 5 each claim's agent profile and session and the `executions` table, 6 each execution's worktree path and common Git directory
+  `PRAGMA application_id` is `0x53485052` ("SHPR") and `PRAGMA user_version` is the schema version: 1 added the receipts, 2 the write journal, 3 the claims, 4 the claim epoch and the holders of earlier generations, 5 each claim's agent profile and session and the `executions` table, 6 each execution's worktree path and common Git directory, 7 the runner check-ins
   ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-runtime-store-schema-5), [ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md); [executions](#executions)).
   Each version is one migration step applied in a transaction, so a file from v0.3 is brought up on its first use; a step already shipped never changes.
 - **Never recreated.** On first use in each process ShipFR checks that the file is a regular file (not a link), that this user can read and write it, that it is an SQLite database, ShipFR's (or empty), not newer than this ShipFR and sound (`PRAGMA quick_check`).
@@ -314,6 +314,13 @@ The files themselves are project content:
 `.shipfr/executions/<id>.md`, created by a hard link like a new issue (never replacing one) and appended to by an atomic replace guarded by the revision read under the lock, both journaled and settled like issue writes ([appending to an execution file](#appending-to-an-execution-file)).
 A rolled-forward execution write frees its key, except a keyed progress or handoff append, whose entry carries the answer planned before the write: its key gets that answer, so a resend never appends twice.
 A rolled-forward `issue.submit` entry frees its key too: the submit's status was its first step, and the same submit run again finishes the rest.
+
+### Runner check-ins
+
+Table `runner_checkins` (schema 7): one row per project, runner name and instance (`''` when the runner names none), with `seen_at`, the time it last checked in with `control list --runner` (MCP's `control_list` with `runner`) ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)).
+`checkInRunner` reads the previous time and writes the new one in one `BEGIN IMMEDIATE` transaction, and returns the previous one, which `to_stop` counts ends from.
+`readRunnerCheckins` reads them as claims are read: read-only, never creating or migrating the file; a file before schema 7 has none.
+A control's `runner_unseen` is judged against these rows.
 
 ### Holder tokens, `holders/`
 

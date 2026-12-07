@@ -284,7 +284,11 @@ export function claimTime(clock: Date, highWater: string | null): ClaimTime {
 }
 
 /** Whether a claim is held, from the project's current epoch, and its lease is still running at `time`. */
-function isLive(record: ClaimRecord | null, time: ClaimTime, epoch: number): record is ClaimRecord {
+export function isLive(
+	record: ClaimRecord | null,
+	time: ClaimTime,
+	epoch: number,
+): record is ClaimRecord {
 	return (
 		record !== null &&
 		record.state === "held" &&

@@ -86,6 +86,11 @@ export function registerControl(cli: Runner, program: Command): void {
 		.option("--execution <ref>", "only this attempt's controls (ATL-44-e1)")
 		.option("--pending", "only those waiting on a runner: pending")
 		.option("--state <states>", `${CONTROL_STATES.join(", ")} or all, comma-separated`)
+		.option(
+			"--runner <name>",
+			"check in as this runner: only its attempts' controls, with what it has to answer, start and stop",
+		)
+		.option("--instance <id>", "the runner's instance, as its attempts name it (needs --runner)")
 		.action(async (_options: unknown, command: Command) => {
 			cli.ran = "control.list";
 			const options = command.optsWithGlobals<{
@@ -94,7 +99,12 @@ export function registerControl(cli: Runner, program: Command): void {
 				execution?: string;
 				pending?: boolean;
 				state?: string;
+				runner?: string;
+				instance?: string;
 			}>();
+			if (options.instance !== undefined && options.runner === undefined) {
+				return cli.usage("--instance goes with --runner: give the runner's name too.");
+			}
 			if (options.pending === true && options.state !== undefined) {
 				return cli.usage("Give --pending or --state, not both.");
 			}
@@ -105,6 +115,8 @@ export function registerControl(cli: Runner, program: Command): void {
 				...(options.issue === undefined ? {} : { issue: options.issue }),
 				...(options.execution === undefined ? {} : { execution: options.execution }),
 				...(states === null ? {} : { state: states }),
+				...(options.runner === undefined ? {} : { runner: options.runner }),
+				...(options.instance === undefined ? {} : { instance: options.instance }),
 			});
 			cli.report("control.list", outcome, (value, here) => human.controlList(value, here));
 		});

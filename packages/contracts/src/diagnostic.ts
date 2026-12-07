@@ -92,7 +92,12 @@ export type ExecutionCode =
 	/** ADR 0030: another live attempt of the project, in the same repository, records a path this one does (a warning). */
 	| "execution.overlap"
 	/** ADR 0030: another live attempt on this machine works in the same work tree (a warning). */
-	| "execution.shared_worktree";
+	| "execution.shared_worktree"
+	/**
+	 * ADR 0030: someone asked the caller's live attempt to stop or start again, and no one has answered (a warning on
+	 * the holder's calls). `details` has the control's `id`, `kind`, `reason`, `actor`, `agent` and `via`.
+	 */
+	| "execution.control_pending";
 
 /** Why an import refuses a record (ADR 0017), and what `import check` finds in a bundle (ADR 0019). */
 export type ImportCode =
@@ -223,8 +228,23 @@ export interface Diagnostic {
 	/**
 	 * For a body's link to a document (ADR 0027): the target as written, why it doesn't resolve, and the candidates.
 	 * For `execution.overlap` and `execution.shared_worktree` (ADR 0030): the other attempt and the shared paths.
+	 * For `execution.control_pending` (ADR 0030): the control asked of the caller's attempt.
 	 */
-	readonly details?: LinkDiagnosticDetails | OverlapDiagnosticDetails;
+	readonly details?: LinkDiagnosticDetails | OverlapDiagnosticDetails | ControlPendingDetails;
+}
+
+/** The control an `execution.control_pending` warning names (ADR 0030). */
+export interface ControlPendingDetails {
+	/** The control's ID (`ATL-44-e1-c1`), to answer with `control_ack`. */
+	readonly id: string;
+	readonly kind: "cancel" | "retry";
+	/** The caller's attempt it asks of. */
+	readonly execution: string;
+	/** Why, as written; empty when no reason was given. */
+	readonly reason: string;
+	readonly actor: string | null;
+	readonly agent: string | null;
+	readonly via: string | null;
 }
 
 /** The other live attempt an overlap warning names (ADR 0030), as `ExecutionOverlap` gives it. */

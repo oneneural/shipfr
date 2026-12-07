@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 53 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 57 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
@@ -86,6 +86,18 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 - `request_withdraw`, as `shipfr request withdraw`
   - Arguments: `id`, `request_revision`, `reason?`, `idempotency_key?`
   - `data`: `RequestResolve`, as for an answer. Only for the session's own request
+- `execution_cancel`, as `shipfr execution cancel`
+  - Arguments: `ref` (an execution ID or UID, or an issue for its live attempt), `reason?`, `idempotency_key?`
+  - `data`: `ControlCreate`: `project`, `issue` and `control` (`ControlView`), attributed to the session. ShipFR never stops a process: the attempt's runner answers it
+- `execution_retry`, as `shipfr execution retry`
+  - Arguments: as for `execution_cancel`; an issue names its live attempt, else its latest
+  - `data`: `ControlCreate`; `blocked` at once when the issue is closed, blocked, or held by someone else
+- `control_list`, as `shipfr control list`
+  - Arguments: `issue?`, `execution?`, `state?` (any of `CONTROL_STATES`), `runner?` and `instance?` (a harness checking in: its name, and its instance, which needs `runner`)
+  - `data`: `ControlList`: `project` and `controls`, newest first; with `runner`, also `runner` (`RunnerControls`): the check-in and `to_answer`, `to_start` (each with its `dispatch_key`), `to_stop` and `blocked`. Not read-only: a check-in is recorded
+- `control_ack`, as `shipfr control ack`
+  - Arguments: `id`, `outcome` (`accepted`, `refused` or `withdrawn`), `reason?` (required to refuse), `runner?`, `idempotency_key?`
+  - `data`: `ControlAck`: the control as it stands after. The first acknowledgement wins; a second is `control.acknowledged`
 - `issue_comments`, as `shipfr issue comments`
   - Arguments: `ref`, `limit?` (1 to 200, default 50), `cursor?`
   - `data`: `CommentPage`: this page's `comments`, oldest first (each as above, with `reply_to` and `diagnostics`), `total`, `offset`, `limit` and `next_cursor`
@@ -137,7 +149,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: `ref`, `lease_minutes?` (default: the claim's own length)
   - `data`: `IssueClaim` with `change: "renewed"`
 - `issue_release`, as `shipfr issue release`
-  - Arguments: `ref`
+  - Arguments: `ref`, `control?` (the cancel or retry of the attempt this release answers, recorded in its Ended entry)
   - `data`: `IssueClaim` with `change: "released"`, or `none` when this session held no claim on it; `execution` (`change: "ended"`) when it ended the live execution
 - `execution_list`, as `shipfr execution list`
   - Arguments: `issue?`, `agent?` (a profile name), `live?` (true: running or waiting; false: the others), `limit?` (1 to 100, default 20), `cursor?`
@@ -388,6 +400,14 @@ To start agents on ready work, claim with `issue_next` and `claim: true` before 
   A session that crashes leaves its claims to expire.
   An agent that finished without submitting ends its execution with `issue_release`.
   Revoking someone else's claim is a person's, with `shipfr issue revoke`.
+
+## Controls
+
+Anyone can ask an agent's attempt to stop or start again with `execution_cancel` or `execution_retry` ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)).
+An agent session that is its own runner hears of each unanswered one on its next call on the issue (`issue_claim`, `issue_renew`, `execution_progress`, `execution_handoff`, `execution_resume`, `issue_context`): the warning `execution.control_pending` in `meta.warnings`, with the control's `id`, `kind` and `reason` and who asked.
+It answers with `control_ack` (`accepted`, or `refused` with a reason), then for a cancel stops and calls `issue_release` with `control`; the control shows `done` once the attempt ends.
+After a reconnect, `execution_resume` returns the attempt's `controls` with the warning, so nothing asked meanwhile is lost.
+A harness calls `control_list` with `runner` on each pass: `to_answer`, `to_start` (start each with `issue_claim`, `start: true`, its `dispatch_key` and `retry_of`; a resend returns the same attempt), `to_stop` and `blocked`, worked out from the files, so a service restart neither loses nor repeats work.
 
 ## Safe retries
 
