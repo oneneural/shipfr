@@ -225,7 +225,7 @@ describe("shipfr mcp doctor", () => {
 			path: atlas,
 			workflow: "simple",
 		});
-		expect(data.tools.count).toBe(61);
+		expect(data.tools.count).toBe(65);
 		expect(data.tools.names).toContain("server_info");
 		expect(data.protocol_versions).toContain(data.protocol_version);
 		// The shim on PATH is a wrapper that runs this binary, so it is this ShipFR; the client has no entry yet.
