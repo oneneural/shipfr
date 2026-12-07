@@ -6,7 +6,7 @@ import {
 	type Priority,
 	type WorkflowState,
 } from "@shipfr/contracts";
-import { AlertTriangle, Check, Info, Layers, Plus, X } from "lucide-react";
+import { AlertTriangle, Check, Info, Layers, Plus, Rocket, X } from "lucide-react";
 import {
 	type ElementType,
 	Fragment,
@@ -21,6 +21,7 @@ import type { FieldNotice } from "../editing.ts";
 import { allowedMoves, type EditField, FIELD_LABEL, valueText } from "../edits.ts";
 import type { EpicChoice } from "../epics.ts";
 import { cn } from "../lib/cn.ts";
+import type { ReleaseChoice } from "../releases.ts";
 import type { FieldConflict } from "../saves.ts";
 import { statusLabel } from "../statuses.ts";
 import { PriorityIcon } from "./priority-icon.tsx";
@@ -310,6 +311,92 @@ export function EpicPicker({
 						>
 							<span className="font-mono text-muted-foreground text-xs">{epic.id}</span>
 							<span className="truncate">{epic.title ?? ""}</span>
+						</MenuRadioItem>
+					))}
+				</MenuRadioGroup>
+			</MenuContent>
+		</Menu>
+	);
+}
+
+/** A release in words: its version (else its ID) and title. */
+const releaseText = (release: ReleaseChoice): string =>
+	release.title === null
+		? (release.version ?? release.id)
+		: `${release.version ?? release.id} ${release.title}`;
+
+/**
+ * The release an issue is planned for (ADR 0031), as a menu of no release and the project's releases. Only a planned
+ * release takes issues: a released or rolled-back one is shown with its status and can't be picked, and a release_uid
+ * that names none of them shows as such and can be cleared.
+ */
+export function ReleasePicker({
+	releaseUid,
+	releases,
+	onPick,
+}: {
+	releaseUid: string | null;
+	releases: readonly ReleaseChoice[];
+	/** The release's UID picked (null for none), and the one the person saw when the menu opened. */
+	onPick: (releaseUid: string | null, seen: string | null) => void;
+}): ReactElement {
+	const opened = useSeenAtOpen(releaseUid);
+	const current =
+		releaseUid === null ? undefined : releases.find((release) => release.uid === releaseUid);
+	const shown =
+		releaseUid === null
+			? "No release"
+			: current === undefined
+				? "Not a release of this project"
+				: releaseText(current);
+	return (
+		<Menu onOpenChange={opened.onOpenChange}>
+			<MenuTrigger
+				data-edit="release"
+				data-value={current?.id ?? releaseUid ?? ""}
+				aria-label={`Release: ${shown}`}
+				className={TRIGGER}
+			>
+				<Rocket
+					className="size-4 shrink-0 text-muted-foreground"
+					strokeWidth={1.5}
+					aria-hidden="true"
+				/>
+				<span
+					className={cn(
+						"truncate",
+						(releaseUid === null || current === undefined) && "text-muted-foreground",
+					)}
+				>
+					{shown}
+				</span>
+			</MenuTrigger>
+			<MenuContent className="max-h-80 min-w-56 overflow-y-auto">
+				<MenuRadioGroup
+					value={releaseUid ?? "none"}
+					onValueChange={(value: string) => {
+						const next = value === "none" ? null : value;
+						if (next !== opened.seen()) onPick(next, opened.seen());
+					}}
+				>
+					<MenuRadioItem value="none" label="No release" data-release-option="none">
+						No release
+					</MenuRadioItem>
+					{releases.map((release) => (
+						<MenuRadioItem
+							key={release.uid}
+							value={release.uid}
+							label={releaseText(release)}
+							disabled={release.unusable !== null && release.uid !== releaseUid}
+							data-release-option={release.id}
+							data-unusable={release.unusable === null ? undefined : ""}
+							className="data-disabled:opacity-60"
+						>
+							<span className="font-mono text-xs">{release.version ?? release.id}</span>
+							<span className="truncate">{release.title ?? ""}</span>
+							{release.unusable === null ? null : (
+								<span className="text-muted-foreground text-xs">{release.unusable}</span>
+							)}
 						</MenuRadioItem>
 					))}
 				</MenuRadioGroup>

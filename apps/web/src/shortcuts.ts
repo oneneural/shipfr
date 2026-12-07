@@ -195,6 +195,12 @@ export const newProject = store(false);
 export const newEpic = store<string | null>(null);
 
 /**
+ * The project whose new-release dialog is open (ADR 0031), or null: the Releases page's button and the palette open
+ * it.
+ */
+export const newRelease = store<string | null>(null);
+
+/**
  * A command the palette is asked to open at (S, P or A on the open or selected issue: its choices), with where focus
  * was to give it back; null when none waits.
  */

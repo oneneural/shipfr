@@ -28,6 +28,7 @@ import {
 	PanelLeft,
 	PanelRight,
 	Plus,
+	Rocket,
 	RotateCcw,
 	Search,
 	Square,
@@ -51,6 +52,7 @@ import {
 	issueExecutionQuery,
 	issueQuery,
 	issuesQuery,
+	releasesQuery,
 	searchQuery,
 } from "../api.ts";
 import {
@@ -76,7 +78,7 @@ import {
 } from "../commands.ts";
 import { attemptControls, controlsWritable } from "../controls.ts";
 import { useIssueEdits } from "../editing.ts";
-import { type EditField, epicUidOf, type FieldValue, suggestions } from "../edits.ts";
+import { type EditField, epicUidOf, type FieldValue, releaseUidOf, suggestions } from "../edits.ts";
 import { epicChoices } from "../epics.ts";
 import { type FocusedIssue, requestCreate, useFocusedIssue } from "../issue-focus.ts";
 import { chooseIssueView, opensAnIssue, useIssueView } from "../issue-view.ts";
@@ -89,12 +91,14 @@ import {
 	type PaletteSection,
 	paletteSections,
 } from "../palette.ts";
+import { releaseChoices } from "../releases.ts";
 import { beginProjectSave } from "../saves.ts";
 import { paletteHits, queryOf } from "../search.ts";
 import {
 	controlForm,
 	newEpic,
 	newProject,
+	newRelease,
 	paletteRequest,
 	reference,
 	useShortcuts,
@@ -120,6 +124,7 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	cancel: Square,
 	document: FileText,
 	epic: Layers,
+	release: Rocket,
 	home: House,
 	"my-work": UserRound,
 	inbox: Inbox,
@@ -144,6 +149,7 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	blocked: OctagonAlert,
 	milestones: Flag,
 	epics: Layers,
+	releases: Rocket,
 	docs: FileText,
 	agents: Bot,
 	activity: History,
@@ -186,6 +192,7 @@ function seenValue(issue: IssueInFocus, field: EditField): FieldValue {
 	if (field === "priority") return issue.priority;
 	if (field === "assignee") return issue.assignee;
 	if (field === "epic") return issue.epicUid;
+	if (field === "release") return issue.releaseUid ?? null;
 	return null;
 }
 
@@ -302,6 +309,16 @@ export function CommandPalette({
 		...epicsQuery(focused?.projectUid ?? ""),
 		enabled: (open || request !== null) && focused !== null,
 	});
+	const focusedReleases = useQuery({
+		...releasesQuery(focused?.projectUid ?? ""),
+		enabled: (open || request !== null) && focused !== null,
+	});
+	// Whether the project in view has a release, for Go to Releases (ADR 0031: they are optional).
+	const currentReleases = useQuery({
+		...releasesQuery(current?.uid ?? ""),
+		enabled: open && current !== undefined,
+	});
+	const hasReleases = (currentReleases.data?.releases.length ?? 0) > 0;
 	// Its full read, for its related issues and duplicate (ADR 0031): the one its open view keeps, when it is open.
 	const focusedShow = useQuery({
 		...issueQuery(focused?.projectUid ?? "", focused?.ref ?? ""),
@@ -329,6 +346,8 @@ export function CommandPalette({
 			assignee: row.assignee,
 			epicUid: epicUidOf(row),
 			epics: epicChoices(focusedEpics.data?.epics ?? []),
+			releaseUid: releaseUidOf(row),
+			releases: releaseChoices(focusedReleases.data?.releases ?? []),
 			states: viewStates(data.states),
 			assignees: suggestions(
 				data.issues,
@@ -384,6 +403,7 @@ export function CommandPalette({
 		issueOpen,
 		agents.data,
 		focusedEpics.data,
+		focusedReleases.data,
 		projects,
 	]);
 
@@ -409,8 +429,9 @@ export function CommandPalette({
 			issue,
 			theme,
 			issueView,
+			hasReleases,
 		}),
-		[projects, current, view, pathname, issueOpen, issue, theme, issueView],
+		[projects, current, view, pathname, issueOpen, issue, theme, issueView, hasReleases],
 	);
 
 	// S, P or A on the issue in focus, open or selected, and ⌘⇧P (SHIP-299.2, SHIP-299.7): opens straight at that
@@ -462,6 +483,11 @@ export function CommandPalette({
 				const href = viewHref(project, "epics");
 				if (router.state.location.pathname !== href) void router.navigate({ href });
 				newEpic.set(project.uid);
+			},
+			createRelease: (project) => {
+				const href = viewHref(project, "releases");
+				if (router.state.location.pathname !== href) void router.navigate({ href });
+				newRelease.set(project.uid);
 			},
 			control: (target, kind) => {
 				if (target.attempt === undefined) return;
