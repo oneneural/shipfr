@@ -171,6 +171,7 @@ const actions = () => ({
 	createProject: vi.fn<CommandActions["createProject"]>(),
 	createEpic: vi.fn<CommandActions["createEpic"]>(),
 	createCycle: vi.fn<CommandActions["createCycle"]>(),
+	createRelease: vi.fn<CommandActions["createRelease"]>(),
 	toggleSidebar: vi.fn<CommandActions["toggleSidebar"]>(),
 	control: vi.fn<CommandActions["control"]>(),
 });
@@ -201,6 +202,7 @@ describe("the command registry (SHIP-299.1)", () => {
 			"go.milestones": ["G", "M"],
 			"go.epics": ["G", "E"],
 			"go.cycles": ["G", "C"],
+			"go.releases": ["G", "R"],
 			"go.docs": ["G", "D"],
 			"go.agents": ["G", "A"],
 			"go.activity": ["G", "V"],
@@ -413,6 +415,59 @@ describe("the command registry (SHIP-299.1)", () => {
 		).toStrictEqual(["cycle-2 Sprint 2", "cycle-1", "cycle-3 Broken", "No cycle"]);
 		// An issue in a cycle can leave it, though the project's cycles are gone.
 		expect(ids(context({ issue: focus({ cycleUid: "c-9" }) }))).toContain("issue.cycle");
+	});
+
+	it("offers releases only once the project has one: Set release of planned ones, Go to Releases; New release always (ADR 0031)", () => {
+		expect(ids(context({ issue: focus() }))).not.toContain("issue.release");
+		const releases = [
+			{
+				uid: "r-1",
+				id: "release-1",
+				version: "0.11.0",
+				title: null,
+				status: "released" as const,
+				unusable: "Released",
+			},
+			{
+				uid: "r-2",
+				id: "release-2",
+				version: "0.12.0",
+				title: "Trips",
+				status: "planned" as const,
+				unusable: null,
+			},
+		];
+		const issue = focus({ releases });
+		expect(ids(context({ issue }))).toContain("issue.release");
+		const list = COMMANDS.find((c) => c.id === "issue.release")?.choose?.(context({ issue }));
+		// A released one takes no issue, so it isn't offered.
+		expect(list?.choices.map((c) => [c.title, c.current])).toStrictEqual([
+			["0.12.0 Trips", false],
+			["No release", true],
+		]);
+		const act = actions();
+		list?.choices[0]?.run(act);
+		expect(act.edit).toHaveBeenCalledWith(issue, "release", "r-2");
+		// The one an issue names stays offered, so it can be seen and left.
+		const shipped = focus({ releases, releaseUid: "r-1" });
+		const again = COMMANDS.find((c) => c.id === "issue.release")?.choose?.(
+			context({ issue: shipped }),
+		);
+		expect(again?.choices.map((c) => [c.title, c.current])).toStrictEqual([
+			["0.11.0", true],
+			["0.12.0 Trips", false],
+			["No release", false],
+		]);
+
+		expect(ids(context())).toContain("create.release");
+		expect(ids(context({ project: null, view: null }))).not.toContain("create.release");
+		COMMANDS.find((c) => c.id === "create.release")?.run?.(context(), act);
+		expect(act.createRelease).toHaveBeenCalledWith(atlas);
+		expect(ids(context())).not.toContain("go.releases");
+		expect(ids(context({ hasReleases: true }))).toContain("go.releases");
+		expect(ids(context({ hasReleases: true, view: "releases" }))).not.toContain("go.releases");
+		COMMANDS.find((c) => c.id === "go.releases")?.run?.(context({ hasReleases: true }), act);
+		expect(act.open).toHaveBeenCalledWith("/projects/ATL/releases");
 	});
 
 	it("relates, unrelates and marks a duplicate, by a listed issue or a typed ID (ADR 0031)", () => {

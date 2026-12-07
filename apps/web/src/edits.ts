@@ -11,8 +11,8 @@ import {
 import { statusLabel } from "./statuses.ts";
 
 /**
- * The fields the browser edits in place (ADR 0020); `epic` and `cycle` are the issue's `epic_uid` and `cycle_uid`
- * (ADR 0031).
+ * The fields the browser edits in place (ADR 0020); `epic`, `cycle` and `release` are the issue's `epic_uid`,
+ * `cycle_uid` and `release_uid` (ADR 0031).
  */
 export type EditField =
 	| "title"
@@ -22,7 +22,8 @@ export type EditField =
 	| "delegate"
 	| "labels"
 	| "epic"
-	| "cycle";
+	| "cycle"
+	| "release";
 
 /**
  * A field's value as the page holds it: a title or status, a priority, assignee or delegate (null for none), or the
@@ -39,12 +40,14 @@ export const FIELD_LABEL: Readonly<Record<EditField, string>> = {
 	labels: "Labels",
 	epic: "Epic",
 	cycle: "Cycle",
+	release: "Release",
 };
 
 export function fieldValue(issue: IssueSummary, field: EditField): FieldValue {
 	// An issue in no epic has no `epic_uid` key at all (ADR 0031).
 	if (field === "epic") return epicUidOf(issue);
 	if (field === "cycle") return cycleUidOf(issue);
+	if (field === "release") return releaseUidOf(issue);
 	return issue[field];
 }
 
@@ -56,6 +59,14 @@ export function epicUidOf(issue: IssueSummary): string | null {
 /** The UID of the cycle an issue is in, or null: absent from a list row and a full read when none (ADR 0031). */
 export function cycleUidOf(issue: IssueSummary): string | null {
 	return (issue as IssueSummary & { readonly cycle_uid?: string | null }).cycle_uid ?? null;
+}
+
+/**
+ * The UID of the release an issue is planned for, or null: a list row and a full read carry it, absent when none
+ * (ADR 0031).
+ */
+export function releaseUidOf(issue: IssueSummary): string | null {
+	return (issue as IssueSummary & { readonly release_uid?: string | null }).release_uid ?? null;
 }
 
 /** The issue as it reads with `field` set to `value`: what the page shows while the write is on its way. */
@@ -72,6 +83,10 @@ export function withField<T extends IssueSummary>(
 		const { cycle_uid: _left, ...rest } = issue as T & { readonly cycle_uid?: string | null };
 		return (value === null ? rest : { ...rest, cycle_uid: value }) as unknown as T;
 	}
+	if (field === "release") {
+		const { release_uid: _left, ...rest } = issue as T & { readonly release_uid?: string | null };
+		return (value === null ? rest : { ...rest, release_uid: value }) as unknown as T;
+	}
 	return { ...issue, [field]: value };
 }
 
@@ -84,8 +99,8 @@ export function sameValue(a: FieldValue, b: FieldValue): boolean {
 }
 
 /**
- * The edit's own key, as `editIssue` takes it: labels as the whole new list (ADR 0020), the epic by its UID or null
- * (ADR 0031).
+ * The edit's own key, as `editIssue` takes it: labels as the whole new list (ADR 0020), the epic and the release by
+ * their UID or null (ADR 0031).
  */
 export function editInput(field: EditField, value: FieldValue): Partial<EditIssueInput> {
 	return { [field]: value } as Partial<EditIssueInput>;
@@ -102,6 +117,7 @@ export function valueText(
 		if (field === "delegate") return "No delegate";
 		if (field === "epic") return "No epic";
 		if (field === "cycle") return "No cycle";
+		if (field === "release") return "No release";
 		return field === "priority" ? "No priority" : field === "assignee" ? "Unassigned" : "None";
 	}
 	const text = value as string;

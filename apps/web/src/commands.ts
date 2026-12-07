@@ -12,6 +12,7 @@ import { allowedMoves, type EditField, type FieldValue } from "./edits.ts";
 import type { EpicChoice } from "./epics.ts";
 import type { IssueView } from "./issue-view.ts";
 import type { LinkChange } from "./linking.ts";
+import type { ReleaseChoice } from "./releases.ts";
 import { isArchived, projectName, projectRef } from "./state.ts";
 import type { Theme } from "./theme.ts";
 
@@ -94,6 +95,13 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 	{ id: "go.epics", title: "Epics", group: "go", keys: [[["G"], ["E"]]] },
 	// Only once the project has a cycle (ADR 0031).
 	{ id: "go.cycles", title: "Cycles", group: "go", keys: [[["G"], ["C"]]] },
+	// Only once the project has a release (ADR 0031).
+	{
+		id: "go.releases",
+		title: "Releases, once there is one",
+		group: "go",
+		keys: [[["G"], ["R"]]],
+	},
 	{ id: "go.docs", title: "Docs", group: "go", keys: [[["G"], ["D"]]] },
 	// The design guide's G then A: the project's agents in a project, else every project's (SHIP-314.1).
 	{ id: "go.agents", title: "Agents", group: "go", keys: [[["G"], ["A"]]] },
@@ -218,6 +226,7 @@ export type ProjectView =
 	| "milestones"
 	| "epics"
 	| "cycles"
+	| "releases"
 	| "docs"
 	| "agents"
 	| "activity";
@@ -265,6 +274,10 @@ export interface IssueInFocus {
 	readonly cycleUid?: string | null;
 	/** Its project's cycles, which Set cycle offers; left out, none. */
 	readonly cycles?: readonly CycleChoice[];
+	/** The UID of the release it is planned for (ADR 0031), or null; left out, none. */
+	readonly releaseUid?: string | null;
+	/** Its project's releases, which Set release offers; left out, none. */
+	readonly releases?: readonly ReleaseChoice[];
 	/** Its project's workflow states, in order. */
 	readonly states: readonly WorkflowState[];
 	/** The names the assignee picker suggests: those the project uses and the agent profiles'. */
@@ -310,6 +323,8 @@ export interface CommandContext {
 	readonly issueView: IssueView;
 	/** Whether the project in view has a cycle (ADR 0031): Go to Cycles is offered only then. */
 	readonly hasCycles?: boolean;
+	/** Whether the project in view has a release (ADR 0031): Go to Releases is offered only then. */
+	readonly hasReleases?: boolean;
 }
 
 /** What a command can make the app do: each is something the web already does. */
@@ -332,6 +347,8 @@ export interface CommandActions {
 	readonly createEpic: (project: ProjectSummary) => void;
 	/** Opens the project's Cycles view with its new-cycle dialog (ADR 0031). */
 	readonly createCycle: (project: ProjectSummary) => void;
+	/** Opens the project's Releases view with its new-release dialog (ADR 0031). */
+	readonly createRelease: (project: ProjectSummary) => void;
 	/** Opens the open issue's Agent work form to cancel or retry its attempt (ADR 0030). */
 	readonly control: (issue: IssueInFocus, kind: "cancel" | "retry") => void;
 	/** Opens the new-project dialog (SHIP-299.3, ADR 0020's `createProject`). */
@@ -352,6 +369,7 @@ export type SymbolName =
 	| "document"
 	| "epic"
 	| "cycle"
+	| "release"
 	| "home"
 	| "my-work"
 	| "inbox"
@@ -555,6 +573,42 @@ function cycleChoicesOf(issue: IssueInFocus): ChoiceList {
 		choices: [
 			...(issue.cycles ?? [])
 				.filter((cycle) => cycle.unusable === null || cycle.uid === current)
+				.map(choose),
+			choose(null),
+		],
+	};
+}
+
+function releaseChoicesOf(issue: IssueInFocus): ChoiceList {
+	const current = issue.releaseUid ?? null;
+	const choose = (release: ReleaseChoice | null): Choice => {
+		const label =
+			release === null
+				? "No release"
+				: `${release.version ?? release.id} ${release.title ?? ""}`.trim();
+		const uid = release?.uid ?? null;
+		return {
+			id: `release:${release?.id ?? "none"}`,
+			title: label,
+			phrase: release === null ? "Take out of its release" : `Plan for release ${label}`,
+			keywords: [
+				"release",
+				...(release === null ? ["none", "remove"] : [release.id, release.version ?? ""]),
+			],
+			icon: symbol("release"),
+			current: uid === current,
+			run: (actions) => {
+				if (uid !== current) actions.edit(issue, "release", uid);
+			},
+		};
+	};
+	return {
+		title: `Set release of ${issueName(issue)}`,
+		placeholder: "Set release to…",
+		// Only a planned release takes issues (ADR 0031); the one the issue names stays, so it can be seen.
+		choices: [
+			...(issue.releases ?? [])
+				.filter((release) => release.unusable === null || release.uid === current)
 				.map(choose),
 			choose(null),
 		],
@@ -778,6 +832,22 @@ export const COMMANDS: readonly Command[] = [
 		choose: (context) => cycleChoicesOf(editable(context) as IssueInFocus),
 	},
 	{
+		id: "issue.release",
+		title: "Set release…",
+		group: "issue",
+		keywords: ["release", "version", "ship", "milestone"],
+		icon: symbol("release"),
+		shortcut: null,
+		// Only once the project has a release (or the issue names one): releases are optional.
+		when: (context) => {
+			const issue = editable(context);
+			return (
+				issue !== null && ((issue.releases ?? []).length > 0 || (issue.releaseUid ?? null) !== null)
+			);
+		},
+		choose: (context) => releaseChoicesOf(editable(context) as IssueInFocus),
+	},
+	{
 		id: "issue.relate",
 		title: "Relate to issue…",
 		group: "issue",
@@ -895,6 +965,19 @@ export const COMMANDS: readonly Command[] = [
 		},
 	},
 	{
+		id: "create.release",
+		title: "New release…",
+		group: "create",
+		keywords: ["create", "add", "release", "version", "ship"],
+		icon: symbol("new"),
+		shortcut: null,
+		when: (context) =>
+			context.project !== null && context.project.state === "ok" && !isArchived(context.project),
+		run: (context, actions) => {
+			if (context.project !== null) actions.createRelease(context.project);
+		},
+	},
+	{
 		id: "create.project",
 		title: "New project…",
 		group: "create",
@@ -961,6 +1044,14 @@ export const COMMANDS: readonly Command[] = [
 			context.project !== null &&
 			context.hasCycles === true &&
 			(context.view !== "cycles" || context.issueOpen),
+	},
+	{
+		...goTo({ view: "releases", label: "Releases", shortcut: shortcutOf("go.releases") }),
+		// Releases are optional: a project without one offers no way there but New release (ADR 0031).
+		when: (context) =>
+			context.project !== null &&
+			context.hasReleases === true &&
+			(context.view !== "releases" || context.issueOpen),
 	},
 	{
 		id: "go.agents.all",

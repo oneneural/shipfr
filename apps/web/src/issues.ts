@@ -44,9 +44,9 @@ export function groupIssues<T extends Pick<IssueSummary, "status"> = IssueListIt
  * What the list and the board keep (SHIP-289.5): issues in any of `states` (all when empty), blocked ones, others, or
  * both (null), those with a live claim, without one, or both (null, SHIP-299.5), and for each other field any of its
  * values (all when empty). `null` in a field's values is "none": no
- * label, no priority, no type, unassigned, no milestone, no epic, no cycle. The fields combine: an issue is kept when every one
- * keeps it. Labels, types and assignees compare ignoring case, as `issue list` does; milestones, epics and cycles are
- * named by ID (`m-2`, `epic-1`, `cycle-3`).
+ * label, no priority, no type, unassigned, no milestone, no epic, no cycle, no release. The fields combine: an issue is
+ * kept when every one keeps it. Labels, types and assignees compare ignoring case, as `issue list` does; milestones,
+ * epics, cycles and releases are named by ID (`m-2`, `epic-1`, `cycle-3`, `release-4`).
  */
 export interface IssueFilter {
 	readonly states: readonly IssueStatus[];
@@ -59,10 +59,6 @@ export interface IssueFilter {
 	readonly milestones: readonly (string | null)[];
 	readonly epics: readonly (string | null)[];
 	readonly cycles: readonly (string | null)[];
-	/**
-	 * Releases by ID, `null` for none, as `issue list --release` takes them (ADR 0031). No URL value or menu sets it
-	 * yet; the web's release filter comes with selecting many issues (SHIP-151).
-	 */
 	readonly releases: readonly (string | null)[];
 }
 
@@ -88,7 +84,8 @@ export type ValueField =
 	| "assignees"
 	| "milestones"
 	| "epics"
-	| "cycles";
+	| "cycles"
+	| "releases";
 
 const VALUE_FIELDS: readonly ValueField[] = [
 	"labels",
@@ -98,6 +95,7 @@ const VALUE_FIELDS: readonly ValueField[] = [
 	"milestones",
 	"epics",
 	"cycles",
+	"releases",
 ];
 
 export function isFiltered(filter: IssueFilter): boolean {
@@ -105,7 +103,6 @@ export function isFiltered(filter: IssueFilter): boolean {
 		filter.states.length > 0 ||
 		filter.blocked !== null ||
 		filter.claimed !== null ||
-		filter.releases.length > 0 ||
 		VALUE_FIELDS.some((field) => filter[field].length > 0)
 	);
 }
@@ -117,16 +114,30 @@ export type FilteredIssue = Pick<
 > &
 	Pick<IssueListItem, "type" | "milestone_uid" | "epic_uid" | "cycle_uid" | "release_uid">;
 
-/** A milestone as the filter names it (its ID) and as an issue stores it (its UID). */
+/**
+ * A milestone as the filter names it (its ID) and as an issue stores it (its UID). `names` are the other values that
+ * name it in a filter: a release's UID and version (ADR 0031, "One issue query").
+ */
 export interface MilestoneName {
 	readonly id: string;
 	readonly uid: string;
+	readonly names?: readonly (string | null)[];
+}
+
+/** Whether `value` names `each`: its ID, or one of its other names, ignoring case. */
+export function namesIt(each: MilestoneName, value: string): boolean {
+	const wanted = value.toLowerCase();
+	return (
+		each.id.toLowerCase() === wanted ||
+		(each.names ?? []).some((name) => name !== null && name.toLowerCase() === wanted)
+	);
 }
 
 /**
  * The issues a filter keeps, in their order. As `issue list` does, a file whose value can't be read is kept by that
  * field's filter (a status, or a key with a problem, or a file that can't be parsed), so a broken file never hides
- * behind one. `milestones` and `epics` map the filter's IDs to the UIDs issues store; an ID they lack matches nothing.
+ * behind one. `milestones`, `epics`, `cycles` and `releases` map the filter's IDs (a release's UID or version too) to the UIDs
+ * issues store; a value they lack matches nothing.
  * A claim counts while its lease runs by `now`, as the claim badges show it. An epic_uid that names no epic is no
  * reason to keep an issue under every epic: only a value that can't be read is.
  */
@@ -143,9 +154,7 @@ export function filterIssues<T extends FilteredIssue>(
 	const uidsOf = (ids: readonly (string | null)[], names: readonly MilestoneName[]) =>
 		new Set(
 			ids.map((id) =>
-				id === null
-					? null
-					: (names.find((each) => each.id.toLowerCase() === id.toLowerCase())?.uid ?? `?${id}`),
+				id === null ? null : (names.find((each) => namesIt(each, id))?.uid ?? `?${id}`),
 			),
 		);
 	const wantedMilestones = uidsOf(filter.milestones, milestones);

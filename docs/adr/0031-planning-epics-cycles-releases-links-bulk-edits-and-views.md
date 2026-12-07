@@ -378,7 +378,7 @@ The IDs don't clash with suffixes already in use (`-e1`, `-ev1`, `-r1`, `-c1`, `
 
 ### Without planning records, offline
 
-- **A project without epics, cycles, releases or views reads and writes as today.** No folder is created until its first record. New JSON fields are additive (null or absent when unset), so `--json` readers and the golden tests still pass. The web shows Epics and Releases as empty pages with a create action, and Cycles only once a cycle exists.
+- **A project without epics, cycles, releases or views reads and writes as today.** No folder is created until its first record. New JSON fields are additive (null or absent when unset), so `--json` readers and the golden tests still pass. The web shows Epics as an empty page with a create action, and Cycles and Releases only once the project has one (the palette's New release… is there either way, SHIP-337.13).
 - **Offline:** nothing uses the network. Git is only read, locally, through the store's reader.
 
 ### Versioning: `schema_version` stays 1
@@ -551,5 +551,5 @@ The first part of this record is built: cross-project `blocked_by`, as [ADR 0013
 - **`bulk.too_many`** (call 6) is `invalid_argument` (exit 2), with `details.count` and `details.max`, and nothing is written.
 - **The CLI.** `issue bulk <ref...>` or `issue bulk --where <field=values>`, repeated to combine: `--where` takes `issue list`'s filters as `field=values` (comma-separated, `none` for none; `blocked=yes|no`, `claimed=yes|no`), so they never collide with the change flags, which are `issue edit`'s. It always previews by a dry run first, then sends only the items the preview says would change, with the preview's project and revision: an issue a killed or lost run of the same bulk already changed is reported `unchanged` and never written twice. On a terminal it prints the preview and asks `Apply to N issues? [y/N]`; without one, or with `--json`, it needs `--yes` (or `--dry-run`), a usage error otherwise. Human output has a line per issue under its project, a count line per project and one in all; any failed item exits 1 with every line printed.
 - **The browser.** `bulkEditIssues` joins its list as the local user's write: the service drops the actor and the holder the page sent. `listIssues` gains the query's fields there as everywhere.
-- **The web** gains a release filter in its filter logic only (no URL value or control yet: SHIP-337.10), so the parity test can compare `release`. `apps/web/test/fixtures/issue-query-parity.json` is one table of filters run through `issue list --json` and through the web's `filterIssues` and `sortIssues` on the same issues.
+- **The web's filter is the reference.** `apps/web/test/fixtures/issue-query-parity.json` is one table of filters run through `issue list --json` and through the web's `filterIssues` and `sortIssues` on the same issues, its release filter (SHIP-337.13) included.
 - **MCP:** `issue_bulk_edit` makes 70 tools, counted from main after cycles (69). `issue_list` gains `priority`, `claimed`, `sort`, `direction` and lists for its references.

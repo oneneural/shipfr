@@ -16,13 +16,15 @@ import {
 	type LinkDisclosure,
 	type LinkedDocument,
 	type MilestoneLink,
+	type ReleaseLink,
 	type IssueReviews as Reviews,
+	type ShippedIn,
 	type UnreadProject,
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, CalendarRange, FileText, Flag, Layers, X } from "lucide-react";
+import { AlertTriangle, CalendarRange, FileText, Flag, Layers, Rocket, X } from "lucide-react";
 import { type ReactElement, type ReactNode, useMemo, useState } from "react";
 import {
 	agentsQuery,
@@ -31,6 +33,7 @@ import {
 	issueQuery,
 	issuesQuery,
 	projectsQuery,
+	releasesQuery,
 } from "../api.ts";
 import { lastChangeBy } from "../changes.ts";
 import { AgentWork } from "../components/agent-work.tsx";
@@ -43,6 +46,7 @@ import {
 	FieldNoticeView,
 	LabelsPicker,
 	PriorityPicker,
+	ReleasePicker,
 	StatusPicker,
 } from "../components/edit-fields.tsx";
 import { IssueComments } from "../components/issue-comments.tsx";
@@ -70,13 +74,27 @@ import { bodyCriteria } from "../criteria.ts";
 import { type CycleChoice, cycleChoices, datesText } from "../cycles.ts";
 import { REFUSAL_TEXT } from "../docs.ts";
 import { type IssueEdits, useIssueEdits } from "../editing.ts";
-import { cycleUidOf, type EditField, epicUidOf, fieldValue, suggestions } from "../edits.ts";
+import {
+	cycleUidOf,
+	type EditField,
+	epicUidOf,
+	fieldValue,
+	releaseUidOf,
+	suggestions,
+} from "../edits.ts";
 import { type EpicChoice, epicChoices } from "../epics.ts";
 import type { ImageSource } from "../images.ts";
 import { useIssueRefs } from "../issue-refs.ts";
 import { fileName, fullTime, holderVia, isFileRef, shortTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useNow } from "../lib/hooks.ts";
+import {
+	categoryOf,
+	RELEASE_STATUS_LABEL,
+	type ReleaseChoice,
+	releaseChoices,
+	shippedInText,
+} from "../releases.ts";
 import { ApiError, isArchived } from "../state.ts";
 import { StatesContext, statusLabel, useStates, viewStates } from "../statuses.ts";
 import { useTicking } from "../ticking.ts";
@@ -111,6 +129,10 @@ export type Shown =
 			readonly epic: EpicLink | null;
 			/** The cycle it is in (ADR 0031); null when none. */
 			readonly cycle: CycleLink | null;
+			/** The release it is planned for (ADR 0031); null when none. */
+			readonly release: ReleaseLink | null;
+			/** Each release that shipped it (ADR 0031), whatever happened to it since; empty when none. */
+			readonly shippedIn: readonly ShippedIn[];
 			/** Its comments (ADR 0021): the count and the latest; null from a service older than v0.11. */
 			readonly comments: Comments | null;
 			/** Why its comments can't be read, when they can't. */
@@ -182,6 +204,8 @@ export function useShownIssue(
 					milestone: query.data.milestone ?? null,
 					epic: query.data.epic ?? null,
 					cycle: query.data.cycle ?? null,
+					release: query.data.release ?? null,
+					shippedIn: query.data.shipped_in ?? [],
 					comments: query.data.comments ?? null,
 					commentsUnreadable: query.data.comments_unreadable,
 					reviews: query.data.reviews ?? null,
@@ -226,6 +250,8 @@ export interface Editing extends IssueEdits {
 	readonly epics: readonly EpicChoice[];
 	/** The project's cycles the Cycle picker offers (ADR 0031), current first. */
 	readonly cycles: readonly CycleChoice[];
+	/** The project's releases the Release picker offers (ADR 0031): only planned ones can be picked. */
+	readonly releases: readonly ReleaseChoice[];
 	/** Related issues and the duplicate (ADR 0031). */
 	readonly linking: Linking;
 }
@@ -248,6 +274,8 @@ export function useEditing(
 	const epics = useMemo(() => epicChoices(epicList ?? []), [epicList]);
 	const cycleList = useQuery(cyclesQuery(projectUid)).data?.cycles;
 	const cycles = useMemo(() => cycleChoices(cycleList ?? []), [cycleList]);
+	const releaseList = useQuery(releasesQuery(projectUid)).data?.releases;
+	const releases = useMemo(() => releaseChoices(releaseList ?? []), [releaseList]);
 	// An archived project's issues are read, never written (ADR 0013).
 	const archived = useQuery(projectsQuery).data?.projects.some(
 		(project) => project.uid === projectUid && isArchived(project),
@@ -284,7 +312,9 @@ export function useEditing(
 		issue.revision !== null &&
 		(issue.id ?? issue.uid) !== null &&
 		archived !== true;
-	return editable ? { ...edits, assignees, delegates, labels, epics, cycles, linking } : null;
+	return editable
+		? { ...edits, assignees, delegates, labels, epics, cycles, releases, linking }
+		: null;
 }
 
 /** Under an edited field: why its last edit didn't land, or its conflict to settle. */
@@ -879,6 +909,65 @@ export function Properties({
 					<CycleRow cycle={shown.cycle} project={project} />
 				</Property>
 			) : null}
+			{/* Releases are optional: a project without one shows no Release property (ADR 0031). */}
+			{editing !== null && (editing.releases.length > 0 || releaseUidOf(issue) !== null) ? (
+				<Property label="Release">
+					<ReleasePicker
+						releaseUid={releaseUidOf(issue)}
+						releases={editing.releases}
+						onPick={(release, seen) => editing.edit("release", release, seen)}
+					/>
+					{shown.kind === "full" &&
+					shown.release !== null &&
+					shown.release.resolved &&
+					shown.release.id !== null &&
+					shown.release.uid === releaseUidOf(issue) ? (
+						<Link
+							to="/projects/$ref/releases/$release"
+							params={{ ref: project, release: shown.release.uid }}
+							data-release-link={shown.release.id}
+							className="inline-flex h-6 items-center text-muted-foreground text-xs underline-offset-4 hover:text-foreground hover:underline"
+						>
+							Open {shown.release.version ?? shown.release.id}
+						</Link>
+					) : null}
+					<FieldExtras editing={editing} field="release" issue={issue} />
+				</Property>
+			) : editing === null && shown.kind === "full" && shown.release !== null ? (
+				<Property label="Release">
+					<ReleaseRow release={shown.release} project={project} />
+				</Property>
+			) : null}
+			{shown.kind === "full" && shown.shippedIn.length > 0 ? (
+				<Property label="Shipped">
+					<ul className="flex flex-col gap-1">
+						{shown.shippedIn.map((entry) => (
+							<li key={entry.uid}>
+								<Link
+									to="/projects/$ref/releases/$release"
+									params={{ ref: project, release: entry.uid }}
+									data-shipped-in={entry.id ?? entry.uid}
+									className="flex min-w-0 items-start gap-1.5 underline-offset-4 hover:underline"
+								>
+									<Rocket
+										className={cn(
+											"mt-0.5 size-3.5 shrink-0",
+											entry.status === "rolled_back"
+												? "text-status-progress"
+												: "text-muted-foreground",
+										)}
+										strokeWidth={1.5}
+										aria-hidden="true"
+									/>
+									<span className="min-w-0 break-words">
+										{shippedInText(entry, categoryOf(issue.status, states))}
+									</span>
+								</Link>
+							</li>
+						))}
+					</ul>
+				</Property>
+			) : null}
 			<Property label="Labels">
 				{editing !== null ? (
 					<LabelsPicker
@@ -1239,6 +1328,49 @@ function CycleRow({ cycle, project }: { cycle: CycleLink; project: string }): Re
 				{cycle.name ?? cycle.id}
 				<span className="ml-1.5 font-mono text-[12px] text-muted-foreground">{cycle.id}</span>
 				<span className="ml-1.5 text-muted-foreground text-xs">{datesText(cycle)}</span>
+			</span>
+		</Link>
+	);
+}
+
+/** The release the issue is planned for: its version opening its page, its ID and status; or that it names none. */
+function ReleaseRow({ release, project }: { release: ReleaseLink; project: string }): ReactElement {
+	if (!release.resolved || release.id === null) {
+		return (
+			<span
+				data-release=""
+				className="flex items-center gap-1.5 text-muted-foreground"
+				title={release.uid}
+			>
+				<AlertTriangle
+					className="size-3.5 shrink-0 text-status-progress"
+					strokeWidth={1.5}
+					aria-hidden="true"
+				/>
+				Not a release of this project
+			</span>
+		);
+	}
+	return (
+		<Link
+			to="/projects/$ref/releases/$release"
+			params={{ ref: project, release: release.uid }}
+			data-release={release.id}
+			className="flex min-w-0 items-start gap-1.5 underline-offset-4 hover:underline"
+		>
+			<Rocket
+				className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+				strokeWidth={1.5}
+				aria-hidden="true"
+			/>
+			<span className="min-w-0 break-words">
+				{release.version ?? release.id}
+				{release.title === null ? null : <span className="ml-1.5">{release.title}</span>}
+				{release.status !== "planned" && release.status !== null ? (
+					<span className="ml-1.5 text-muted-foreground text-xs">
+						{RELEASE_STATUS_LABEL[release.status]}
+					</span>
+				) : null}
 			</span>
 		</Link>
 	);

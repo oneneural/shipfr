@@ -15,7 +15,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { cyclesQuery, epicsQuery, issuesQuery, milestonesQuery } from "../api.ts";
+import { cyclesQuery, epicsQuery, issuesQuery, milestonesQuery, releasesQuery } from "../api.ts";
 import {
 	boardColumns,
 	boardStep,
@@ -70,6 +70,7 @@ import { useStatusMoves } from "../moving.ts";
 import { IssueDetailPanel, IssuePage } from "../open-issue.ts";
 import { keyTarget, movedText, placeInGroup } from "../order.ts";
 import { rankRef, useRanking } from "../ranking.ts";
+import { releaseChoices } from "../releases.ts";
 import { paletteRequest, useShortcuts } from "../shortcuts.ts";
 import { isArchived, issueCountLabel, projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { StatesContext, statusLabel, viewStates } from "../statuses.ts";
@@ -191,6 +192,17 @@ export function ProjectIssues({
 			})),
 		[cycleList.data],
 	);
+	const releaseList = useQuery(releasesQuery(project.uid));
+	const releases = useMemo<MilestoneChoice[]>(
+		() =>
+			releaseChoices(releaseList.data?.releases ?? []).map((each) => ({
+				id: each.id,
+				uid: each.uid,
+				title: each.version ?? each.title,
+				names: [each.uid, each.version],
+			})),
+		[releaseList.data],
+	);
 	/** The quick create row's status while it is open (C, New issue, or a group's +); null when closed. */
 	const [creating, setCreating] = useState<string | null>(null);
 	// An archived project is read, never written (ADR 0013).
@@ -208,8 +220,8 @@ export function ProjectIssues({
 	const now = useNow(30_000);
 	/** The issues the filter keeps, in the sort's order: what the list groups and the board puts in columns. */
 	const shown = useMemo(
-		() => sortIssues(filterIssues(scoped, filter, milestones, now, epics, cycles), sort),
-		[scoped, filter, milestones, now, epics, cycles, sort],
+		() => sortIssues(filterIssues(scoped, filter, milestones, now, epics, cycles, releases), sort),
+		[scoped, filter, milestones, now, epics, cycles, releases, sort],
 	);
 	const groups = useMemo(() => groupIssues(shown, states), [shown, states]);
 	const flat = useMemo(() => groups.flatMap((group) => group.issues.map(issueRef)), [groups]);
@@ -706,6 +718,7 @@ export function ProjectIssues({
 								milestones={milestones}
 								epics={epics}
 								cycles={cycles}
+								releases={releases}
 								filter={filter}
 								onChange={setFilter}
 								open={filterOpen}
