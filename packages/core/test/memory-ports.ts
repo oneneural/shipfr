@@ -100,6 +100,8 @@ import type {
 	RegistryEntry,
 	RegistrySnapshot,
 	ReviewSeals,
+	RunnerCheckin,
+	RunnerCheckinsRead,
 	RuntimeStore,
 	SealCheck,
 	SearchIndex,
@@ -2363,6 +2365,35 @@ export class MemoryRuntime implements RuntimeStore {
 				commonDir: place?.commonDir ?? null,
 			});
 		}
+	}
+
+	/** Runner check-ins by `<project uid> <runner> <instance>` (ADR 0030). */
+	readonly checkins = new Map<string, string>();
+
+	async readRunnerCheckins(projectUid: string): Promise<RunnerCheckinsRead> {
+		this.calls.push(`read checkins ${projectUid}`);
+		if (this.unreadable !== undefined) return { kind: "unavailable", message: this.unreadable };
+		const checkins: RunnerCheckin[] = [];
+		for (const [key, seenAt] of this.checkins) {
+			const [project, runner, instance] = key.split(" ");
+			if (project === projectUid && runner !== undefined) {
+				checkins.push({ runner, instance: instance ?? "", seenAt });
+			}
+		}
+		return { kind: "read", checkins };
+	}
+
+	async checkInRunner(
+		projectUid: string,
+		runner: string,
+		instance: string,
+		at: string,
+	): Promise<string | null> {
+		this.calls.push(`check in ${runner}`);
+		const key = `${projectUid} ${runner} ${instance}`;
+		const before = this.checkins.get(key) ?? null;
+		this.checkins.set(key, at);
+		return before;
 	}
 
 	async readClaims(projectUid: string): Promise<ClaimsRead> {

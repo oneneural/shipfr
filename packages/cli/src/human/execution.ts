@@ -11,6 +11,7 @@ import type {
 	IssueSubmit,
 } from "@shipfr/contracts";
 import { overlapText, runnerText, workspaceText } from "@shipfr/contracts";
+import { controlSummaryLines } from "./control.ts";
 import {
 	columns,
 	count,
@@ -192,7 +193,16 @@ export function executionList(
 
 /** `execution show`: the execution's facts, its last handoff, then its entries newest first. */
 export function executionShow(
-	{ project, execution, last_handoff, entries, next_cursor, requests, attempts }: ExecutionShow,
+	{
+		project,
+		execution,
+		last_handoff,
+		entries,
+		next_cursor,
+		requests,
+		attempts,
+		controls,
+	}: ExecutionShow,
 	ctx: HumanContext,
 ): string {
 	const { style } = ctx;
@@ -224,6 +234,10 @@ export function executionShow(
 	// Its issue's requests to people (ADR 0029): pending, and answered since it started.
 	if (requests !== undefined && requests.length > 0) {
 		lines.push("", ...requestSummaryLines(requests, ctx));
+	}
+	// Cancels and retries asked of this attempt (ADR 0030); absent when it has none.
+	if (controls !== undefined && controls.length > 0) {
+		lines.push("", ...controlSummaryLines(controls, ctx));
 	}
 	if (entries.length > 0) {
 		lines.push("", style.bold("Entries, newest first"));

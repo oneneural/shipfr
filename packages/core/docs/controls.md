@@ -13,7 +13,8 @@ The execution file is never written, so ADR 0014's fence stays as it is.
   `judge` decides whether an acknowledgement counts and the control's state; `controlViewOf` gives the result's `ControlView`.
   `loadControls` (newest first), `loadRecord`, `findControl` (by ID or UID) and `nextControlId` read the folder.
 - `control-writes.ts`: `cancelExecution`, `retryExecution`, `ackControl`, and `releaseControl`, the check `issue release --control` runs.
-- `control-reads.ts`: `showControl` and `listControls`.
+- `control-reads.ts`: `showControl`, `listControls` (with a runner's check-in and its groups) and `attemptControls`, an attempt's controls for `execution show` and `execution resume`.
+- `control-notices.ts`: `controlNotices`, the `execution.control_pending` warnings for a holder's call on an issue.
 
 ## Asking
 
@@ -22,9 +23,11 @@ Then, under the project lock, after the pause check, inside `journaledWrite` (op
 
 1. The project must be writable. The attempt is an execution ID (any case) or UID, or an issue: its live attempt, else (a retry) its latest. None is `not_found.execution`.
 2. A cancel of an attempt that has ended is `execution.ended`. A cancel is refused with `store.runtime_invalid` when the runtime store can't be read and the attempt's file records no end, since ShipFR can't tell whether it still runs: a cancel of an ended attempt would never be done and would block the next one. A retry of a live attempt is allowed: the runner ends it and starts the next.
-3. An open control of the same kind on the attempt (`pending`, `unsupported`, or `accepted` and not done) is `conflict.control_pending`, naming it in `details.id` and `details.state`. A withdrawn, refused or done one lets the attempt be asked again.
+3. An open control of the same kind on the attempt (`pending`, `unsupported`, `blocked`, or `accepted` and not done) is `conflict.control_pending`, naming it in `details.id` and `details.state`. A withdrawn, refused or done one lets the attempt be asked again.
 4. The number is one more than the highest among the attempt's control names and the attempt's IDs in every control file's frontmatter, so a renamed file keeps its number. If the name exists, the next number is tried, three times in all, then `conflict.control_exists`.
 5. The fields are laid out in ADR 0030's order, with a new `uid` and `created_at` stamped now, and the reason as the body.
+
+The answer's state is judged as a read would judge it then: `pending` or `unsupported`, or `blocked` when a retry's issue is closed, blocked or held by someone else (below).
 
 ## Acknowledging
 
@@ -47,10 +50,49 @@ Derived on read, never stored, in this order:
 | `accepted` | The acknowledgement counts and accepts |
 | `pending` | Otherwise, when the attempt's runner lists the control's kind |
 | `unsupported` | Otherwise: the runner doesn't list it, or the attempt has no runner |
+| `blocked` | A `pending` or `accepted` one for which a reason below holds, in `blocked_reason` |
+
+`blocked_reason` is the first of these that holds; it is judged only where the project's issues are read (show, list, ack and the answer to a new control), and null in every other state:
+
+| Reason | When |
+| --- | --- |
+| `issue_closed` | A retry whose issue's status is a done or canceled state |
+| `issue_blocked` | A retry whose issue has `blocked` set |
+| `claim_held` | A retry whose issue has a live claim other than the retried attempt's own, with no attempt running under it |
+| `live_attempt` | The same, with an attempt running under that claim |
+| `stalled` | Accepted longer ago than the lease length |
+| `runner_unseen` | Pending, made longer ago than the lease length, and the runner not seen since it was made |
+
+The lease length is the attempt's claim lease while that claim is live, else the default, 60 minutes.
+The runner is seen by a check-in (below) that would list the attempt: the same runner name, and the check-in or the attempt names no instance, or both name the same one (`seesAttempt`). The check-in being answered counts too, recorded or not, so a runner is never shown a control as `runner_unseen`.
+It is also seen when the attempt's own `last_update` in the runtime store is at or after the control (a claim, renew, progress or handoff by its holder).
+
+A `blocked` control is `pending` or `accepted` underneath (`underlyingState`): a `state` filter matches either, so `--pending` still lists the unanswered ones that are blocked.
 
 An acknowledgement counts when it is valid, its `control_uid` is the control's, a refusal has a reason, and a withdrawal is the asker's or a person's.
 One that doesn't shows with `counts: false` and the note `control.ack_ignored`, and the control reads as unanswered.
 When the runtime store can't be read, no attempt counts as live or ended, so a cancel is never `done` for want of it, and a new cancel is refused (step 2 above).
+
+## A runner's check-in
+
+`listControls` with `runner` (and `instance`, which needs it) keeps to that runner's attempts (`runner.name`, and `runner.instance` when given, or attempts that name none).
+It reads the previous check-in, works the answer out, and only then, for a list without `issue` or `execution` whose reads all succeeded, records the check-in: `checkInRunner` in the runtime store (schema 7, `runner_checkins`) keeps the time per project, runner and instance.
+A list kept to an issue or an attempt, or one that fails, records nothing, since its groups are partial.
+The answer's `runner` gives `checked_in_at`, `previous_check_in`, `since`, `recorded` and four groups, worked out from every state before the `state` filter:
+
+- `to_answer`: pending controls, blocked ones too;
+- `to_start`: accepted retries, blocked ones too, each with `dispatch_key`, its own ID. Stateless: listed on every check-in until an attempt takes the key, so a restart repeats nothing and loses nothing;
+- `to_stop`: attempts that ended `revoked`, `expired` or `reset` since `since`, and live attempts on a closed issue (`issue_closed`) with their own state (`running` or `waiting`). `since` is the one the runner passed (the `checked_in_at` of the last answer it acted on, so an answer lost on a reconnect is given again), else the previous recorded check-in; ends from five seconds before it count, to the second (`STOP_MARGIN_MS`), so a revoke stamped before a check-in but committed after its reads isn't lost, and a stop may come twice. Without either, every such attempt, and any whose end time is unknown. A superseded claim isn't listed: the attempt goes on under the session that resumed it;
+- `blocked`: blocked controls.
+
+The check-in is a write, which is why MCP's `control_list` isn't a read-only tool.
+`readRunnerCheckins` on the reader reads the rows without creating or migrating the store, so `control show` stays a read.
+
+## The pending-control warning
+
+`controlNotices` gives one `execution.control_pending` warning per control with no acknowledgement that counts (`faultOf`) on the caller's live attempt at the issue: `details` has the control's `id`, `kind`, the attempt, the `reason`, and who asked.
+Core adds them to `issue claim` and `issue renew` (the caller holds the claim after), `execution progress`, `execution handoff`, `execution resume` and `issue context` with a holder.
+It reads the claim by the caller's token, lists `controls/` once, and reads only the files named for the live attempt; a caller with no live attempt there costs one runtime read.
 
 ## Releasing with a control
 

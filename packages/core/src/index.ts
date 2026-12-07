@@ -121,6 +121,8 @@ export type {
 	RegistrySnapshot,
 	RegistryWriter,
 	ReviewSeals,
+	RunnerCheckin,
+	RunnerCheckinsRead,
 	RuntimeStore,
 	SealCheck,
 	SearchIndex,

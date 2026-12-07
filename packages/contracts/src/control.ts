@@ -1,6 +1,7 @@
 import type { Scope } from "./api.ts";
 import type { CommentAuthor } from "./comment.ts";
 import type { Diagnostic } from "./diagnostic.ts";
+import type { ExecutionState } from "./execution.ts";
 import type { ProjectRef } from "./issue.ts";
 
 // Controls (ADR 0030): a request that an attempt stop (`cancel`) or start again (`retry`), made by anyone and answered
@@ -29,8 +30,8 @@ export type ControlOutcome = (typeof CONTROL_OUTCOMES)[number];
  * - `pending`: no acknowledgement, and the attempt's runner lists the control's kind;
  * - `unsupported`: no acknowledgement, and the runner doesn't list it, or the attempt has no runner;
  * - `accepted`, `refused`, `withdrawn`: its acknowledgement's outcome, `accepted` until it is done;
- * - `done`: a cancel whose attempt ended after it was made, or a retry with an attempt whose `dispatch_key` is its ID.
- * `blocked` arrives with SHIP-335.5.
+ * - `done`: a cancel whose attempt ended after it was made, or a retry with an attempt whose `dispatch_key` is its ID;
+ * - `blocked`: pending or accepted and not done, with a reason in `blocked_reason` (`CONTROL_BLOCKED_REASONS`).
  */
 export const CONTROL_STATES = [
 	"pending",
@@ -39,8 +40,27 @@ export const CONTROL_STATES = [
 	"refused",
 	"withdrawn",
 	"done",
+	"blocked",
 ] as const;
 export type ControlState = (typeof CONTROL_STATES)[number];
+
+/**
+ * Why a pending or accepted control is blocked (ADR 0030), the first that holds in this order:
+ * - `issue_closed`, `issue_blocked`: a retry whose issue is in a done or canceled state, or marked blocked;
+ * - `claim_held`: a retry whose issue someone else claimed, with no attempt running under that claim;
+ * - `live_attempt`: a retry whose issue has another live attempt;
+ * - `stalled`: accepted longer ago than the lease length, and not done;
+ * - `runner_unseen`: pending, made longer ago than the lease length, and its runner not seen since.
+ */
+export const CONTROL_BLOCKED_REASONS = [
+	"issue_closed",
+	"issue_blocked",
+	"claim_held",
+	"live_attempt",
+	"stalled",
+	"runner_unseen",
+] as const;
+export type ControlBlockedReason = (typeof CONTROL_BLOCKED_REASONS)[number];
 
 /** Who makes or acknowledges a control: ADR 0021's attribution. A page's is set by the service. */
 export type ControlAuthor = CommentAuthor;
@@ -87,6 +107,8 @@ export interface ControlView {
 	/** Why it was made; empty when no reason was given; null when the file can't be parsed. */
 	readonly reason: string | null;
 	readonly state: ControlState;
+	/** Why it is `blocked`; null in every other state. */
+	readonly blocked_reason: ControlBlockedReason | null;
 	/** The attempt's runner by name, and whether it lists this kind; null when the attempt names none. */
 	readonly runner: { readonly name: string; readonly supports: boolean } | null;
 	/** For a done retry, the attempt started with this control's ID as its dispatch key; null otherwise. */
@@ -143,12 +165,67 @@ export interface ListControlsInput {
 	readonly execution?: string;
 	/** Only controls in these states; every state when left out. */
 	readonly state?: readonly ControlState[];
+	/**
+	 * A runner checking in (ADR 0030): only its attempts' controls, by its name (`herdr`), with the four groups in
+	 * `ControlList.runner`. A list without `issue` or `execution` that succeeds records the check-in on this machine,
+	 * so the controls it was shown don't show `runner_unseen`, and its next `to_stop` counts from it.
+	 */
+	readonly runner?: string;
+	/** The runner's instance (`pane-2`): only attempts that name it, or name none. Needs `runner`. */
+	readonly instance?: string;
+	/**
+	 * Count `to_stop` from this time, an ISO 8601 date-time: the `checked_in_at` of the last answer the runner acted on,
+	 * so an answer it lost is given again. Without it, the previous recorded check-in. Needs `runner`.
+	 */
+	readonly since?: string;
 }
 
 export interface ControlList {
 	readonly project: ProjectRef;
 	/** Newest first, by `created_at`, then by ID. */
 	readonly controls: readonly ControlView[];
+	/** With `runner`: its check-in and what it has to do. */
+	readonly runner?: RunnerControls;
+}
+
+/** What a runner has to do now (ADR 0030), worked out on its check-in. */
+export interface RunnerControls {
+	readonly name: string;
+	readonly instance: string | null;
+	/** This check-in, and the recorded one before it (null on its first). */
+	readonly checked_in_at: string;
+	readonly previous_check_in: string | null;
+	/**
+	 * What `to_stop` counted ends from: the `since` given, else `previous_check_in`; null for every such attempt. Ends
+	 * from a few seconds before it count too, so a stop is listed twice rather than lost.
+	 */
+	readonly since: string | null;
+	/** Whether this check-in was recorded: not for a list kept to an issue or an attempt, whose groups are partial. */
+	readonly recorded: boolean;
+	/** Pending controls on its attempts, to accept or refuse; a blocked one too, and in `blocked`. */
+	readonly to_answer: readonly ControlView[];
+	/**
+	 * Accepted retries no attempt has started yet, each with the dispatch key to start it with: its ID. A blocked one is
+	 * listed too, and in `blocked` with its reason: starting it may be refused until the reason clears.
+	 */
+	readonly to_start: readonly { readonly control: ControlView; readonly dispatch_key: string }[];
+	/**
+	 * Its attempts ShipFR no longer counts, to stop: ended revoked, expired or reset since `since` (every such attempt
+	 * without it), or still live on a closed issue.
+	 */
+	readonly to_stop: readonly RunnerStop[];
+	/** Controls on its attempts that are blocked, with their reasons. */
+	readonly blocked: readonly ControlView[];
+}
+
+/** An attempt a runner should stop. */
+export interface RunnerStop {
+	readonly issue: { readonly uid: string | null; readonly id: string | null };
+	readonly execution: { readonly uid: string; readonly id: string };
+	readonly state: ExecutionState;
+	/** Why: how it ended, or `issue_closed` for a live attempt on a closed issue. */
+	readonly reason: "revoked" | "expired" | "reset" | "issue_closed";
+	readonly ended_at: string | null;
 }
 
 /**

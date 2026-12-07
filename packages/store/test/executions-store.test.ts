@@ -357,6 +357,55 @@ describe("execution rows in runtime.sqlite", () => {
 		}
 	});
 
+	it("keeps each runner's latest check-in by name and instance, and reads a schema 6 file as having none (ADR 0030)", async () => {
+		const data = tempFolder();
+		// Nothing was ever written: reading creates nothing.
+		expect(await open(data).readRunnerCheckins(PROJECT)).toStrictEqual({
+			kind: "read",
+			checkins: [],
+		});
+		expect(existsSync(join(data, RUNTIME_FILE))).toBe(false);
+		const store = open(data);
+		expect(await store.checkInRunner(PROJECT, "herdr", "", AT)).toBeNull();
+		const later = "2026-12-03T10:05:00.000Z";
+		expect(await store.checkInRunner(PROJECT, "herdr", "", later)).toBe(AT);
+		expect(await store.checkInRunner(PROJECT, "herdr", "pane-2", later)).toBeNull();
+		expect(
+			await store.checkInRunner("019b3fa1-2ce8-7000-8000-000000000002", "herdr", "", AT),
+		).toBeNull();
+		store.close();
+		expect(await open(data).readRunnerCheckins(PROJECT)).toStrictEqual({
+			kind: "read",
+			checkins: [
+				{ runner: "herdr", instance: "", seenAt: later },
+				{ runner: "herdr", instance: "pane-2", seenAt: later },
+			],
+		});
+		// The file as a build before schema 7 left it: no check-ins, and a read never migrates it.
+		const path = join(data, RUNTIME_FILE);
+		const db = new DatabaseSync(path);
+		db.exec("DROP TABLE runner_checkins; PRAGMA user_version = 6;");
+		db.close();
+		expect(await open(data).readRunnerCheckins(PROJECT)).toStrictEqual({
+			kind: "read",
+			checkins: [],
+		});
+		const check = new DatabaseSync(path, { readOnly: true });
+		try {
+			expect({ ...check.prepare("PRAGMA user_version").get() }).toStrictEqual({ user_version: 6 });
+		} finally {
+			check.close();
+		}
+		// The first check-in brings it up to schema 7.
+		expect(await open(data).checkInRunner(PROJECT, "herdr", "", later)).toBeNull();
+		const after = new DatabaseSync(path, { readOnly: true });
+		try {
+			expect({ ...after.prepare("PRAGMA user_version").get() }).toStrictEqual({ user_version: 7 });
+		} finally {
+			after.close();
+		}
+	});
+
 	it("moves a live row with a resume's new grant, in one transaction, and never an ended one", async () => {
 		const data = tempFolder();
 		const store = open(data);

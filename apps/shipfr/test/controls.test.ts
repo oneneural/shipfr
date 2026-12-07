@@ -222,46 +222,46 @@ describe("cancel and retry from the CLI (AC-1, AC-2)", () => {
 	it("shows a retry done once a start takes its ID as the dispatch key, the earlier attempt kept", async () => {
 		const { m, atlas } = await registered();
 		data(
-			run<ExecutionStart>(["execution", "start", "ATL-42", ...HERDR], atlas, m, "claude-2")
+			run<ExecutionStart>(["execution", "start", "ATL-43", ...HERDR], atlas, m, "claude-2")
 				.envelope,
 		);
 		const retry = data(
 			run<ControlCreate>(
-				["execution", "retry", "ATL-42", "--reason", "Start from main."],
+				["execution", "retry", "ATL-43", "--reason", "Start from main."],
 				atlas,
 				m,
 				"dana",
 			).envelope,
 		).control;
-		expect(retry).toMatchObject({ id: "ATL-42-e1-c1", kind: "retry", state: "pending" });
+		expect(retry).toMatchObject({ id: "ATL-43-e1-c1", kind: "retry", state: "pending" });
 		data(
 			run(["control", "ack", retry.id, "--accept", "--runner", "herdr"], atlas, m, "herdr")
 				.envelope,
 		);
 		expect(
-			run(["issue", "release", "ATL-42", "--control", retry.id], atlas, m, "claude-2").code,
+			run(["issue", "release", "ATL-43", "--control", retry.id], atlas, m, "claude-2").code,
 		).toBe(0);
 		const next = data(
 			run<ExecutionStart>(
 				[
 					"execution",
 					"start",
-					"ATL-42",
+					"ATL-43",
 					...HERDR,
 					"--dispatch-key",
 					retry.id,
 					"--retry-of",
-					"ATL-42-e1",
+					"ATL-43-e1",
 				],
 				atlas,
 				m,
 				"claude-3",
 			).envelope,
 		);
-		expect(next.execution).toMatchObject({ id: "ATL-42-e2", retry_of: "ATL-42-e1" });
+		expect(next.execution).toMatchObject({ id: "ATL-43-e2", retry_of: "ATL-43-e1" });
 		const shown = data(run<ControlShow>(["control", "show", retry.id], atlas, m).envelope).control;
-		expect(shown).toMatchObject({ state: "done", retried_by: "ATL-42-e2" });
-		expect(executions(atlas)).toEqual(["ATL-42-e1.md", "ATL-42-e2.md"]);
+		expect(shown).toMatchObject({ state: "done", retried_by: "ATL-43-e2" });
+		expect(executions(atlas)).toEqual(["ATL-43-e1.md", "ATL-43-e2.md"]);
 	});
 
 	it("lets the asker withdraw, and refuses another's withdrawal outside a terminal", async () => {
@@ -396,17 +396,18 @@ describe("controls through the service (AC-3)", () => {
 });
 
 describe("controls across kills and races (AC-3)", () => {
+	// ATL-43, since the fixture's ATL-42 is marked blocked, and a retry on it would show blocked.
 	for (const point of POINTS) {
 		it(`gives at most one control after a cancel killed at ${point} and sent again with its key`, async () => {
 			const { m, atlas } = await registered();
 			data(
-				run<ExecutionStart>(["execution", "start", "ATL-42", ...HERDR], atlas, m, "claude-2")
+				run<ExecutionStart>(["execution", "start", "ATL-43", ...HERDR], atlas, m, "claude-2")
 					.envelope,
 			);
 			const args = [
 				"execution",
 				"cancel",
-				"ATL-42",
+				"ATL-43",
 				"--idempotency-key",
 				`kill-${point}`,
 				"--json",
@@ -422,12 +423,12 @@ describe("controls across kills and races (AC-3)", () => {
 				expect(controls(atlas)).toEqual([]);
 			} else {
 				// The resend gives the answer the write would have given; the attempt has ended since.
-				expect(data(resent).control).toMatchObject({ id: "ATL-42-e1-c1", state: "pending" });
-				const shown = run<ControlShow>(["control", "show", "ATL-42-e1-c1"], atlas, m);
+				expect(data(resent).control).toMatchObject({ id: "ATL-43-e1-c1", state: "pending" });
+				const shown = run<ControlShow>(["control", "show", "ATL-43-e1-c1"], atlas, m);
 				expect(data(shown.envelope).control.state).toBe("done");
-				expect(controls(atlas)).toEqual(["ATL-42-e1-c1.md"]);
+				expect(controls(atlas)).toEqual(["ATL-43-e1-c1.md"]);
 			}
-			const retry = ["execution", "retry", "ATL-42-e1", "--idempotency-key", `retry-${point}`];
+			const retry = ["execution", "retry", "ATL-43-e1", "--idempotency-key", `retry-${point}`];
 			const asked = data(run<ControlCreate>(retry, atlas, m, "dana").envelope).control.id;
 			const ack = [
 				"control",

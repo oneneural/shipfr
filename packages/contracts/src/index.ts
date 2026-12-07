@@ -119,6 +119,7 @@ export {
 export {
 	type AckControlInput,
 	type CancelExecutionInput,
+	CONTROL_BLOCKED_REASONS,
 	CONTROL_BODY_MAX,
 	CONTROL_KINDS,
 	CONTROL_OUTCOMES,
@@ -128,6 +129,7 @@ export {
 	type ControlAck,
 	type ControlAckView,
 	type ControlAuthor,
+	type ControlBlockedReason,
 	type ControlCreate,
 	type ControlKind,
 	type ControlList,
@@ -137,6 +139,8 @@ export {
 	type ControlView,
 	type ListControlsInput,
 	type RetryExecutionInput,
+	type RunnerControls,
+	type RunnerStop,
 	type ShowControlInput,
 } from "./control.ts";
 export {
@@ -163,6 +167,7 @@ export {
 	type ShowCycleInput,
 } from "./cycle.ts";
 export type {
+	ControlPendingDetails,
 	CriteriaCode,
 	Diagnostic,
 	DiagnosticCode,

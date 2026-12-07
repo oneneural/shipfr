@@ -2,15 +2,23 @@ import {
 	ACTIVITY_KINDS,
 	ACTIVITY_LIST_DEFAULT,
 	ACTIVITY_LIST_MAX,
+	type AckControlInput,
 	type ActivityKind,
 	type AddEvidenceInput,
 	type AddGitLinkInput,
 	type AnswerRequestInput,
 	type AppendDocInput,
 	type AskRequestInput,
+	type CancelExecutionInput,
 	COMMENT_BODY_MAX,
 	COMMENTS_LIMIT_DEFAULT,
 	COMMENTS_LIMIT_MAX,
+	CONTROL_BODY_MAX,
+	CONTROL_OUTCOMES,
+	CONTROL_RUNNER_MAX,
+	CONTROL_STATES,
+	type ControlOutcome,
+	type ControlState,
 	type CreateCycleInput,
 	type CreateDocInput,
 	type CreateEpicInput,
@@ -46,6 +54,7 @@ import {
 	GIT_LINK_PATHS_MAX,
 	LIST_PAGE_DEFAULT,
 	LIST_PAGE_MAX,
+	type ListControlsInput,
 	type ListDocsInput,
 	type ListIssuesInput,
 	type ListRequestsInput,
@@ -178,6 +187,11 @@ export type RequestShowArgs = Project & { readonly id: string; readonly wait_sec
 export type RequestListArgs = Project & Omit<ListRequestsInput, "scope">;
 export type RequestAnswerArgs = Project & Omit<AnswerRequestInput, "scope" | "author">;
 export type RequestWithdrawArgs = Project & Omit<WithdrawRequestInput, "scope" | "author">;
+/** Controls (ADR 0030): the author is always the session's, never an argument. */
+export type ExecutionCancelArgs = Project & Omit<CancelExecutionInput, "scope" | "author">;
+export type ExecutionRetryArgs = ExecutionCancelArgs;
+export type ControlListArgs = Project & Omit<ListControlsInput, "scope">;
+export type ControlAckArgs = Project & Omit<AckControlInput, "scope" | "author">;
 /** The author is always the session's, never an argument (ADR 0028). */
 export type IssueLinkArgs = Project & Omit<AddGitLinkInput, "scope" | "author">;
 export type IssueLinksArgs = Project & { readonly ref: string };
@@ -253,7 +267,7 @@ export type IssueSubmitArgs = Project &
 		readonly summary: string;
 		readonly expected_revision: string;
 	};
-export type IssueReleaseArgs = Project & { readonly ref: string };
+export type IssueReleaseArgs = Project & { readonly ref: string; readonly control?: string };
 /** Resumes an execution by its handle; the holder is this session's, never an argument. */
 export type ExecutionResumeArgs = Project & { readonly ref: string };
 /** Takes the next ready issue; with claim, for this session (the holder is the session's, never an argument). */
@@ -1491,7 +1505,17 @@ export const executionHandoffSchema = exact<ExecutionHandoffArgs>()(
 	}),
 );
 
-export const issueReleaseSchema = exact<IssueReleaseArgs>()(z.strictObject({ project, ref }));
+export const issueReleaseSchema = exact<IssueReleaseArgs>()(
+	z.strictObject({
+		project,
+		ref,
+		control: text
+			.describe(
+				"The cancel or retry this release answers (ATL-44-e1-c1), recorded in the attempt's Ended entry (ADR 0030); it must be a control of the attempt you end, not refused or withdrawn.",
+			)
+			.exactOptional(),
+	}),
+);
 
 export const executionResumeSchema = exact<ExecutionResumeArgs>()(
 	z.strictObject({
@@ -1783,6 +1807,88 @@ export const requestAnswerSchema = exact<RequestAnswerArgs>()(
 		body: text
 			.describe(
 				`A question's answer (required), or a note on a decision: Markdown, at most ${REQUEST_BODY_MAX} bytes.`,
+			)
+			.exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+const attemptRef = text.describe(
+	"The attempt: an execution ID (ATL-44-e1, any case) or UID, or an issue (ATL-44) for its live attempt (a retry: else its latest).",
+);
+const controlReason = text
+	.describe(
+		`Why, as Markdown: at most ${CONTROL_BODY_MAX} bytes. Shown to the runner and to people.`,
+	)
+	.exactOptional();
+
+export const executionCancelSchema = exact<ExecutionCancelArgs>()(
+	z.strictObject({
+		project,
+		ref: attemptRef,
+		reason: controlReason,
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const executionRetrySchema = exact<ExecutionRetryArgs>()(
+	z.strictObject({
+		project,
+		ref: attemptRef,
+		reason: controlReason,
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const controlListSchema = exact<ControlListArgs>()(
+	z.strictObject({
+		project,
+		issue: ref
+			.describe("Only this issue's controls: its readable ID (ATL-42, any case) or its UID.")
+			.exactOptional(),
+		execution: text
+			.describe("Only this attempt's controls: an execution ID (ATL-44-e1, any case) or UID.")
+			.exactOptional(),
+		state: z
+			.array(z.enum(CONTROL_STATES as unknown as [ControlState, ...ControlState[]]))
+			.readonly()
+			.describe(
+				"Only controls in these states: pending, unsupported, accepted, refused, withdrawn, done, blocked; all when left out.",
+			)
+			.exactOptional(),
+		runner: text
+			.describe(
+				"For a harness checking in: your runner's name (herdr), as your attempts name it. Lists only your attempts' controls and answers runner with to_answer, to_start, to_stop and blocked; without issue or execution, records the check-in once the list succeeds.",
+			)
+			.exactOptional(),
+		instance: text
+			.describe(
+				`Your runner's instance (a pane, a worker), as your attempts name it: one line, at most ${EXECUTION_RUNNER_INSTANCE_MAX} characters. Needs runner.`,
+			)
+			.exactOptional(),
+		since: text
+			.describe(
+				"Count to_stop from this ISO 8601 date-time with its zone: the checked_in_at of the last answer you acted on, so an answer lost on a reconnect is given again. Without it, your previous recorded check-in. Needs runner.",
+			)
+			.exactOptional(),
+	}),
+);
+
+export const controlAckSchema = exact<ControlAckArgs>()(
+	z.strictObject({
+		project,
+		id: text.describe("The control: its ID (ATL-44-e1-c1, any case) or its UID."),
+		outcome: z
+			.enum(CONTROL_OUTCOMES as unknown as [ControlOutcome, ...ControlOutcome[]])
+			.describe(
+				"accepted (you will act on it: a cancel, stop and release with control; a retry, end the attempt and start the next with the control's ID as dispatch_key), refused (with a reason), or withdrawn (your own control, taken back before anyone answers).",
+			),
+		reason: text
+			.describe(`Why, as Markdown: required for refused; at most ${CONTROL_BODY_MAX} bytes.`)
+			.exactOptional(),
+		runner: text
+			.describe(
+				`The runner answering, by name (herdr); one line, at most ${CONTROL_RUNNER_MAX} characters.`,
 			)
 			.exactOptional(),
 		idempotency_key: idempotencyKey,

@@ -1,20 +1,24 @@
 import {
+	CLAIM_LEASE_MINUTES,
 	CONTROL_KINDS,
 	CONTROL_OUTCOMES,
 	CONTROL_RUNNER_MAX,
 	CONTROLS_FOLDER,
 	type ControlAckView,
+	type ControlBlockedReason,
 	type ControlKind,
 	type ControlOutcome,
 	type ControlState,
 	type ControlView,
 	type Diagnostic,
 	type ExecutionRunner,
+	type ExecutionState,
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
 import { planText } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
+import { isLive } from "./claims.ts";
 import { livenessOf, loadExecutions, summarize } from "./executions.ts";
 import {
 	type FileRules,
@@ -24,8 +28,10 @@ import {
 	validateFrontmatter,
 } from "./frontmatter-rules.ts";
 import { ISSUE_ID_SOURCE, normalizeIssueId } from "./issue-ids.ts";
+import type { IssueFile } from "./issue-view.ts";
 import { failure, success } from "./outcome.ts";
-import type { ClaimReader, ContentReader, SourceRead } from "./ports.ts";
+import type { ClaimReader, ContentReader, RunnerCheckin, SourceRead } from "./ports.ts";
+import { isFinished } from "./prerequisites.ts";
 import { characters, isPersonVia, sameAsker } from "./requests.ts";
 import {
 	extensions,
@@ -425,6 +431,14 @@ export interface AttemptFacts {
 	readonly endUnknown: boolean;
 	/** When it ended; null while it runs, or when no one recorded it. */
 	readonly endedAt: string | null;
+	/** How it ended (its derived state), for a runner's `to_stop`; null while it runs or when it can't be told. */
+	readonly endState: "submitted" | "released" | "revoked" | "expired" | "reset" | null;
+	/** Its derived state now (`running`, `waiting`, or how it ended), for a runner's `to_stop`. */
+	readonly state: ExecutionState;
+	/** The claim generation its row holds on this machine; null without one. */
+	readonly generation: number | null;
+	/** Its holder's last call on the issue on this machine (`last_update`); null without a row. */
+	readonly lastSeenAt: string | null;
 }
 
 /** The project's attempts as controls need them: each by UID, and the dispatch keys taken, each to its attempt's ID. */
@@ -432,11 +446,32 @@ export interface ControlContext {
 	readonly attempts: ReadonlyMap<string, AttemptFacts>;
 	readonly dispatched: ReadonlyMap<string, string>;
 	readonly issueIds: ReadonlyMap<string, string | null>;
+	/** What `blocked` is judged by (ADR 0030); absent when the issues weren't given, so nothing shows blocked. */
+	readonly blocking?: BlockingFacts;
 }
+
+/** What a control's `blocked` reasons are judged by. */
+interface BlockingFacts {
+	/** Now, by the claim clock. */
+	readonly now: number;
+	/** Each issue by UID: whether it is in a done or canceled state, and whether it is marked blocked. */
+	readonly issues: ReadonlyMap<string, { readonly closed: boolean; readonly blocked: boolean }>;
+	/** Each issue's live claim by UID: its generation, its lease's length, and whether an attempt runs under it. */
+	readonly claims: ReadonlyMap<
+		string,
+		{ readonly generation: number; readonly leaseMs: number; readonly running: boolean }
+	>;
+	/** Runner check-ins (instance empty when none); none when the store can't be read. */
+	readonly checkins: readonly RunnerCheckin[];
+}
+
+/** The lease length a control is judged `stalled` or `runner_unseen` by when its attempt's claim doesn't say. */
+const DEFAULT_LEASE_MS = CLAIM_LEASE_MINUTES.default * 60_000;
 
 /**
  * The project's attempts, read from their files and the runtime store, for judging controls. An attempt whose state
- * can't be told (the runtime store can't be read) is neither live nor ended.
+ * can't be told (the runtime store can't be read) is neither live nor ended. With `blocking`, the project's issues and
+ * workflow states, it also gathers what `blocked` is judged by: the live claims and the runner check-ins.
  */
 export async function controlContext(
 	ports: {
@@ -446,6 +481,12 @@ export async function controlContext(
 	},
 	project: ProjectDetail,
 	issueIds: ReadonlyMap<string, string | null>,
+	blocking?: {
+		readonly issues: readonly IssueFile[];
+		readonly states: Parameters<typeof isFinished>[1];
+		/** A runner checking in now: seen by the controls it is shown, recorded or not. */
+		readonly seen?: RunnerCheckin;
+	},
 ): Promise<Outcome<ControlContext>> {
 	const files = await loadExecutions(ports.content, project.path, project.uid);
 	if (!files.ok) return files;
@@ -453,11 +494,31 @@ export async function controlContext(
 	const liveness = livenessOf(read, ports.now);
 	const attempts = new Map<string, AttemptFacts>();
 	const dispatched = new Map<string, string>();
+	// Each issue's live claim, and whether an attempt runs under it, for `claim_held` and `live_attempt`.
+	const claims = new Map<string, { generation: number; leaseMs: number; running: boolean }>();
+	if (liveness.kind === "read") {
+		for (const [issueUid, record] of liveness.claims) {
+			if (isLive(record, liveness.time, liveness.epoch.epoch)) {
+				claims.set(issueUid, {
+					generation: record.generation,
+					leaseMs: record.leaseMs,
+					running: false,
+				});
+			}
+		}
+	}
 	for (const file of files.value) {
 		const issueId = file.issueUid === null ? null : (issueIds.get(file.issueUid) ?? null);
 		const summary = summarize(file, liveness, issueId);
 		const live = summary.state === "running" || summary.state === "waiting";
+		const row =
+			liveness.kind === "read" && file.uid !== null ? liveness.rows.get(file.uid) : undefined;
+		if (live && file.issueUid !== null && row !== undefined) {
+			const claim = claims.get(file.issueUid);
+			if (claim !== undefined && claim.generation === row.generation) claim.running = true;
+		}
 		if (file.uid !== null && !attempts.has(file.uid)) {
+			const state = summary.state;
 			attempts.set(file.uid, {
 				id: summary.id,
 				uid: file.uid,
@@ -466,16 +527,126 @@ export async function controlContext(
 				issueId,
 				runner: file.runner,
 				live,
-				ended: !live && (summary.state !== "orphaned" || liveness.kind === "read"),
-				endUnknown: !live && summary.state === "orphaned" && liveness.kind !== "read",
+				ended: !live && (state !== "orphaned" || liveness.kind === "read"),
+				endUnknown: !live && state === "orphaned" && liveness.kind !== "read",
 				endedAt: live ? null : summary.ended_at,
+				endState:
+					state === "submitted" ||
+					state === "released" ||
+					state === "revoked" ||
+					state === "expired" ||
+					state === "reset"
+						? state
+						: null,
+				state,
+				generation: row?.generation ?? null,
+				lastSeenAt: row?.lastSeenAt ?? null,
 			});
 		}
 		if (file.dispatchKey !== null && !dispatched.has(file.dispatchKey)) {
 			dispatched.set(file.dispatchKey, summary.id);
 		}
 	}
-	return success({ attempts, dispatched, issueIds });
+	if (blocking === undefined) return success({ attempts, dispatched, issueIds });
+	const issues = new Map<string, { closed: boolean; blocked: boolean }>();
+	for (const { detail } of blocking.issues) {
+		if (detail.uid === null) continue;
+		issues.set(detail.uid, {
+			closed: isFinished(detail.status, blocking.states),
+			blocked: detail.blocked,
+		});
+	}
+	const checked = await ports.reader.readRunnerCheckins(project.uid);
+	// A runner checking in now counts as seen by what it is shown, whether or not its check-in is recorded.
+	const checkins: RunnerCheckin[] = [
+		...(checked.kind === "read" ? checked.checkins : []),
+		...(blocking.seen === undefined ? [] : [blocking.seen]),
+	];
+	const now = liveness.kind === "read" ? liveness.time.now : ports.now.getTime();
+	return success({ attempts, dispatched, issueIds, blocking: { now, issues, claims, checkins } });
+}
+
+/**
+ * Why a pending or accepted control that isn't done is blocked (ADR 0030), the first reason that holds; null when none
+ * does, or nothing to judge it by was gathered.
+ */
+function blockedReason(
+	control: Pick<ControlFile, "kind" | "issueUid" | "createdAt">,
+	attempt: AttemptFacts | undefined,
+	state: "pending" | "accepted",
+	ackAt: string | null,
+	blocking: BlockingFacts,
+): ControlBlockedReason | null {
+	const issueUid = control.issueUid ?? attempt?.issueUid ?? null;
+	if (control.kind === "retry" && issueUid !== null) {
+		const issue = blocking.issues.get(issueUid);
+		if (issue?.closed === true) return "issue_closed";
+		if (issue?.blocked === true) return "issue_blocked";
+		const claim = blocking.claims.get(issueUid);
+		// The retried attempt's own claim doesn't block: its runner ends it and starts the next (call 4).
+		if (claim !== undefined && claim.generation !== attempt?.generation) {
+			return claim.running ? "live_attempt" : "claim_held";
+		}
+	}
+	const claim = issueUid === null ? undefined : blocking.claims.get(issueUid);
+	const leaseMs =
+		claim !== undefined && claim.generation === attempt?.generation
+			? claim.leaseMs
+			: DEFAULT_LEASE_MS;
+	const longAgo = (at: string | null): boolean => {
+		const time = at === null ? Number.NaN : Date.parse(at);
+		return !Number.isNaN(time) && blocking.now - time > leaseMs;
+	};
+	if (state === "accepted") return longAgo(ackAt) ? "stalled" : null;
+	if (!longAgo(control.createdAt)) return null;
+	const runner = attempt?.runner ?? null;
+	if (runner === null) return null;
+	// Seen: a check-in that would list this attempt (its runner's name, and either no instance on one side or the same
+	// on both, as `control list --runner` matches), or the attempt's holder calling on the issue, as an agent session
+	// that is its own runner does.
+	const seen = [
+		...blocking.checkins.filter((one) => seesAttempt(one, runner)).map((one) => one.seenAt),
+		...(attempt?.lastSeenAt == null ? [] : [attempt.lastSeenAt]),
+	];
+	const since = Date.parse(control.createdAt ?? "");
+	return seen.some((at) => Date.parse(at) >= since) ? null : "runner_unseen";
+}
+
+/**
+ * Why a control just made is blocked: only the retry reasons can hold yet (closed, blocked, claim_held, live_attempt),
+ * and only for one its runner can act on. Null when none does, or nothing to judge it by was gathered.
+ */
+export function blockedOnCreate(
+	control: Pick<ControlFile, "kind" | "issueUid" | "createdAt">,
+	attempt: AttemptFacts,
+	context: ControlContext,
+): ControlBlockedReason | null {
+	if (context.blocking === undefined) return null;
+	return blockedReason(control, attempt, "pending", null, context.blocking);
+}
+
+/**
+ * Whether a runner checking in as `checkIn` (instance empty for none) runs an attempt that names `runner`: the same
+ * name, and the check-in or the attempt names no instance, or both name the same one. `control list --runner` lists
+ * the same attempts, so a runner is seen by every control it is shown.
+ */
+function seesAttempt(
+	checkIn: { readonly runner: string; readonly instance: string },
+	runner: { readonly name: string; readonly instance: string | null },
+): boolean {
+	if (checkIn.runner !== runner.name) return false;
+	return (
+		checkIn.instance === "" || runner.instance === null || checkIn.instance === runner.instance
+	);
+}
+
+/**
+ * The state a `blocked` control is in underneath: `accepted` when an acknowledgement that counts accepts it, else
+ * `pending`. A control in any other state is itself.
+ */
+export function underlyingState(view: ControlView): ControlState {
+	if (view.state !== "blocked") return view.state;
+	return view.ack?.counts === true && view.ack.outcome === "accepted" ? "accepted" : "pending";
 }
 
 /** Whether `at` is at or after `since`; true when either is unknown. */
@@ -497,6 +668,7 @@ export function judge(
 	readonly ack: ControlAckView | null;
 	readonly runner: { readonly name: string; readonly supports: boolean } | null;
 	readonly retriedBy: string | null;
+	readonly blockedReason: ControlBlockedReason | null;
 } {
 	const { control, ack } = record;
 	const attempt =
@@ -551,7 +723,7 @@ export function judge(
 				attempt !== undefined &&
 				attempt.ended &&
 				atOrAfter(attempt.endedAt, control.createdAt);
-	const state: ControlState =
+	const settled: ControlState =
 		outcome === "withdrawn"
 			? "withdrawn"
 			: outcome === "refused"
@@ -563,13 +735,18 @@ export function judge(
 						: runner?.supports === true
 							? "pending"
 							: "unsupported";
-	return { state, ack: view, runner, retriedBy };
+	const blockedReasonNow =
+		(settled === "pending" || settled === "accepted") && context.blocking !== undefined
+			? blockedReason(control, attempt, settled, ack?.createdAt ?? null, context.blocking)
+			: null;
+	const state: ControlState = blockedReasonNow === null ? settled : "blocked";
+	return { state, ack: view, runner, retriedBy, blockedReason: blockedReasonNow };
 }
 
 /** A control as results show it, with its issue's and attempt's readable IDs when the project has them. */
 export function controlViewOf(record: ControlRecord, context: ControlContext): ControlView {
 	const { control } = record;
-	const { state, ack, runner, retriedBy } = judge(record, context);
+	const { state, ack, runner, retriedBy, blockedReason: blocked } = judge(record, context);
 	const id = control.id ?? controlNameId(control.name) ?? control.name.replace(/\.md$/, "");
 	const attempt =
 		control.executionUid === null ? undefined : context.attempts.get(control.executionUid);
@@ -592,6 +769,7 @@ export function controlViewOf(record: ControlRecord, context: ControlContext): C
 		created_at: control.createdAt,
 		reason: control.body,
 		state,
+		blocked_reason: blocked,
 		runner,
 		retried_by: retriedBy,
 		ack,
@@ -699,7 +877,7 @@ export async function findControl(
 }
 
 /** Whether a file name may hold one of an attempt's controls: its ID, `-c`, a number, in any case. */
-function namesAttemptControl(executionId: string): (name: string) => boolean {
+export function namesAttemptControl(executionId: string): (name: string) => boolean {
 	const prefix = `${executionId.toLowerCase()}-c`;
 	return (name) => {
 		const lower = name.toLowerCase();
@@ -731,7 +909,9 @@ export function nextControlId(
 	return `${executionId}-c${highest + 1}`;
 }
 
-/** Whether a control still waits on its runner: pending, unsupported, or accepted and not yet done. */
+/** Whether a control still waits on its runner: pending, unsupported, blocked, or accepted and not yet done. */
 export function isOpen(state: ControlState): boolean {
-	return state === "pending" || state === "unsupported" || state === "accepted";
+	return (
+		state === "pending" || state === "unsupported" || state === "accepted" || state === "blocked"
+	);
 }
