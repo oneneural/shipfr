@@ -5,6 +5,7 @@ import {
 	type CommentAdd,
 	type CommentList,
 	type CommentView,
+	type CriterionEvidence,
 	type DocList,
 	ERROR_CATEGORY,
 	type ErrorCode,
@@ -5416,6 +5417,7 @@ describe("issue evidence (ADR 0026, SHIP-329.3)", () => {
 		artifact_sha256: null,
 		execution: null,
 		commit: null,
+		commit_check: null,
 		actor: "ci",
 		agent: null,
 		via: "cli",
@@ -5583,5 +5585,39 @@ describe("issue evidence (ADR 0026, SHIP-329.3)", () => {
 			command: "issue.evidence-list",
 			data: { criteria: [{ id: "AC-1" }, { id: "AC-2" }] },
 		});
+	});
+
+	it("shows a record's commit beside the head the issue's branch was linked at when they differ, informational", async () => {
+		const check = {
+			link: "ATL-1-g1",
+			against: "linked_head",
+			commit: "9d81b07c3e5f",
+			same: false,
+			text: "made at 4f1e2ab; branch atl-44 was linked at 9d81b07",
+		} as const;
+		const moved = record(2, { commit: "4f1e2ab", commit_check: check });
+		const api = fakeApi({
+			ok: true,
+			value: {
+				...list,
+				criteria: [
+					{
+						...(list.criteria[0] as CriterionEvidence),
+						current: { ...summary(moved), commit_check: check },
+					},
+				],
+				records: [moved],
+			},
+			warnings: [],
+		});
+		const out = await run(["issue", "evidence", "ATL-1"], api);
+		expect(out.code).toBe(0);
+		expect(out.stdout).toContain(
+			"passed, observed  ATL-1-ev2  ci: ci: run 812\n  made at 4f1e2ab; branch atl-44 was linked at 9d81b07\n",
+		);
+		expect(out.stdout).toContain(
+			"Commit    4f1e2ab (made at 4f1e2ab; branch atl-44 was linked at 9d81b07)",
+		);
+		expect(out.stdout).not.toContain("stale");
 	});
 });

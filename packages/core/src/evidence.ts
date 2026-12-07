@@ -3,12 +3,14 @@ import {
 	type Diagnostic,
 	EVIDENCE_CRITERIA_MAX,
 	EVIDENCE_FOLDER,
+	type EvidenceCommitCheck,
 	type EvidenceCriterion,
 	type EvidenceOutcome,
 	type EvidenceProvenance,
 	type EvidenceStaleReason,
 	type EvidenceSummary,
 	type EvidenceView,
+	type GitLinkView,
 	type IssueEvidence,
 	type Outcome,
 	type ProjectDetail,
@@ -23,6 +25,7 @@ import {
 	sortDiagnostics,
 	validateFrontmatter,
 } from "./frontmatter-rules.ts";
+import { currentGitLinks, gitLinkTarget, loadIssueGitLinks } from "./git-links.ts";
 import { ISSUE_ID_SOURCE } from "./issue-ids.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
@@ -449,6 +452,73 @@ export interface EvidenceBasis {
 	>;
 	/** When the issue was last reopened by a verified `reopened` review; null when never. */
 	readonly reopenedAt: string | null;
+	/** The issue's newest Git link commit, which each record's commit is shown beside; null when it has none. */
+	readonly gitCommit: GitCommit | null;
+}
+
+/** A Git link's commit that evidence is compared with (ADR 0028, call E). */
+export interface GitCommit {
+	readonly link: string;
+	/** How the link is named: `branch atl-44`, `PR #812`. */
+	readonly target: string;
+	readonly against: EvidenceCommitCheck["against"];
+	readonly commit: string;
+}
+
+/**
+ * The commit an issue's evidence is compared with (ADR 0028, call E): among its current Git links, newest first, the
+ * first merged pull request's merge commit or branch's linked head, whatever its repository (a record names none). A
+ * commit link names no branch, so it is passed over. A linked head is as recorded, never read again from Git.
+ */
+function newestGitCommit(links: readonly GitLinkView[]): GitCommit | null {
+	for (const link of [...links].reverse()) {
+		if (link.kind === "pull_request" && link.merge_commit !== null) {
+			return {
+				link: link.id,
+				target: gitLinkTarget(link),
+				against: "merge_commit",
+				commit: link.merge_commit,
+			};
+		}
+		if (link.kind === "branch" && link.head !== null) {
+			return {
+				link: link.id,
+				target: gitLinkTarget(link),
+				against: "linked_head",
+				commit: link.head,
+			};
+		}
+	}
+	return null;
+}
+
+/** How many hex digits a commit is shown with beside evidence: `4f1e2ab`. */
+const SHORT_COMMIT = 7;
+
+/**
+ * A record's commit beside the issue's newest Git link commit (ADR 0028, call E): the same when one ID is a prefix of
+ * the other, case ignored. Null when the record has no commit or the issue has no such link. Informational only, and
+ * worded without an order: a linked head is where the branch was when linked, not where it is now.
+ */
+export function commitCheckOf(
+	commit: string | null,
+	newest: GitCommit | null,
+): EvidenceCommitCheck | null {
+	if (commit === null || newest === null) return null;
+	const made = commit.toLowerCase();
+	const now = newest.commit.toLowerCase();
+	const same = made.startsWith(now) || now.startsWith(made);
+	const at = made.slice(0, SHORT_COMMIT);
+	const other = now.slice(0, SHORT_COMMIT);
+	const merged = newest.against === "merge_commit";
+	const text = same
+		? merged
+			? `made at ${at}, the merge commit of ${newest.target}`
+			: `made at ${at}, where ${newest.target} was linked`
+		: merged
+			? `made at ${at}; ${newest.target} was merged as ${other}`
+			: `made at ${at}; ${newest.target} was linked at ${other}`;
+	return { link: newest.link, against: newest.against, commit: newest.commit, same, text };
 }
 
 /** The basis of an issue's body and reviews: its plan, its acceptance criteria and its newest verified reopen. */
@@ -456,6 +526,7 @@ export function evidenceBasis(
 	body: string,
 	planRevision: string | null,
 	reviews: readonly ReviewFile[],
+	links: readonly GitLinkView[],
 ): EvidenceBasis {
 	const criteria = new Map<
 		string,
@@ -493,7 +564,7 @@ export function evidenceBasis(
 			reopenedAt = review.createdAt;
 		}
 	}
-	return { planRevision, criteria, reopenedAt };
+	return { planRevision, criteria, reopenedAt, gitCommit: newestGitCommit(links) };
 }
 
 /** Why a record is stale for one criterion it covers, in the ADR's order; empty while it stands. */
@@ -538,6 +609,7 @@ export function evidenceViewOf(file: EvidenceFile, basis: EvidenceBasis): Eviden
 		artifact_sha256: file.artifactSha256,
 		execution: file.execution,
 		commit: file.commit,
+		commit_check: commitCheckOf(file.commit, basis.gitCommit),
 		actor: file.actor,
 		agent: file.agent,
 		via: file.via,
@@ -558,6 +630,9 @@ function summaryOf(view: EvidenceView): EvidenceSummary {
 		source: view.source,
 		actor: view.actor,
 		created_at: view.created_at,
+		...(view.commit_check === null || view.commit_check.same
+			? {}
+			: { commit_check: view.commit_check }),
 	};
 }
 
@@ -619,7 +694,9 @@ function issueEvidenceOf(files: readonly EvidenceFile[], basis: EvidenceBasis): 
 
 /**
  * What `issue show` and `listEvidence` carry of an issue's evidence (ADR 0026): its evidence files, judged against the
- * issue's body, plan and verified reopens now. Reviews that can't be read count as no reopen.
+ * issue's body, plan and verified reopens now. Reviews that can't be read count as no reopen. Each record's commit is
+ * shown beside the issue's newest Git link commit (ADR 0028): `links` are its current links when the caller has them;
+ * otherwise they are read, and links that can't be read count as none.
  */
 export async function loadEvidenceOf(
 	ports: { readonly content: ContentReader; readonly seals: ReviewSeals },
@@ -631,6 +708,7 @@ export async function loadEvidenceOf(
 	},
 	planRevision: string | null,
 	reviews?: readonly ReviewFile[],
+	links?: readonly GitLinkView[],
 ): Promise<Outcome<IssueEvidence>> {
 	const loaded = await loadIssueEvidence(ports.content, project.path, project.uid, issue);
 	if (!loaded.ok) return loaded;
@@ -639,7 +717,18 @@ export async function loadEvidenceOf(
 		const read = await loadIssueReviews(ports, project.path, project.uid, issue);
 		known = read.ok ? read.value : [];
 	}
+	const current = links ?? (await readCurrentGitLinks(ports.content, project, issue));
 	return success(
-		issueEvidenceOf(loaded.value, evidenceBasis(issue.body ?? "", planRevision, known)),
+		issueEvidenceOf(loaded.value, evidenceBasis(issue.body ?? "", planRevision, known, current)),
 	);
+}
+
+/** An issue's current Git links, from their files alone; none when the folder can't be read. */
+export async function readCurrentGitLinks(
+	content: ContentReader,
+	project: ProjectDetail,
+	issue: { readonly uid: string | null; readonly id: string | null },
+): Promise<GitLinkView[]> {
+	const read = await loadIssueGitLinks(content, project.path, project.uid, issue);
+	return read.ok ? currentGitLinks(read.value) : [];
 }

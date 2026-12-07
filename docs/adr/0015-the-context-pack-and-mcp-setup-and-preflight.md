@@ -868,3 +868,7 @@ The reserved place for project instructions, deferred to M3 above (SHIP-96), is 
 ## 2026-12-06: The plan's revision (SHIP-329.1)
 
 The issue's facts end with one more line, `- Plan:`, the plan's revision as [ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md) defines it, or `none` when the issue has no plan; the JSON's issue section gains `plan_revision`. The two examples above gain `- Plan: none` (ATL-51 has no Plan section), so their sizes and pack revisions change; nothing else in them does.
+
+## 2026-12-06: Git links (SHIP-331.5)
+
+The pack gains a "Git links" section, shown after Repositories and filled after the comments (step 5c, before the documents' texts), so links never push out the body, the project instructions or a comment: the issue's current Git links, newest first, each line whole or left out, with the proof `issue show` gives. It is described in [ADR 0028](0028-git-links-are-one-markdown-file-each.md#2026-12-06-git-links-in-the-context-pack-and-beside-evidence-ship-3315), with the new source kind `git_link`, the omission section `git_links` and the line under a criterion's evidence that names its commit when it differs from the head the branch was linked at, or the merge commit. An issue without links has no section, so the examples above are unchanged.

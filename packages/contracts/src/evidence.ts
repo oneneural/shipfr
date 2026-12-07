@@ -64,8 +64,10 @@ export interface EvidenceView {
 	readonly artifact_sha256: string | null;
 	/** The recorder's live execution on the issue, by ID. */
 	readonly execution: string | null;
-	/** A Git commit it was produced on; recorded and shown, never compared yet. */
+	/** A Git commit it was produced on, as recorded. */
 	readonly commit: string | null;
+	/** That commit beside the newest Git link commit the issue recorded; informational, never makes it stale. */
+	readonly commit_check: EvidenceCommitCheck | null;
 	readonly actor: string | null;
 	readonly agent: string | null;
 	readonly via: string | null;
@@ -79,6 +81,28 @@ export interface EvidenceView {
 	readonly valid: boolean;
 }
 
+/**
+ * An evidence record's commit beside the newest Git link commit the issue recorded (ADR 0028), compared on every read
+ * from the link records, without Git: the newest current link that is a merged pull request with its merge commit, or
+ * a branch with the head it was linked at. A recorded head is never refreshed, so it says nothing of which commit came
+ * first or where the branch is now. Informational only: it never makes the record stale and no gate reads it.
+ */
+export interface EvidenceCommitCheck {
+	/** The Git link whose commit it is compared with, `<issue ID>-g<n>`. */
+	readonly link: string;
+	/** `linked_head`: the head a branch link recorded; `merge_commit`: the commit a pull request was merged as. */
+	readonly against: "linked_head" | "merge_commit";
+	/** That link's commit, as recorded. */
+	readonly commit: string;
+	/** True when one commit ID is a prefix of the other, case ignored. */
+	readonly same: boolean;
+	/**
+	 * For a person: `made at 4f1e2ab; branch atl-44 was linked at 9d81b07`, `made at 4f1e2ab; PR #812 was merged as
+	 * 3310adc`, or when the same, `made at 9d81b07, where branch atl-44 was linked`.
+	 */
+	readonly text: string;
+}
+
 /** A record as a criterion's line names it: enough to say what it showed and who produced it. */
 export interface EvidenceSummary {
 	readonly id: string;
@@ -87,6 +111,8 @@ export interface EvidenceSummary {
 	readonly source: string | null;
 	readonly actor: string | null;
 	readonly created_at: string | null;
+	/** Only when the commits differ: the record's commit beside the issue's newest one. */
+	readonly commit_check?: EvidenceCommitCheck;
 }
 
 /**

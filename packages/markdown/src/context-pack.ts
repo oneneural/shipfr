@@ -7,6 +7,7 @@ import {
 	type ContextCriterionEvidence,
 	type ContextCut,
 	type ContextDocument,
+	type ContextGitLink,
 	type ContextHandoffSection,
 	type ContextInstructionsState,
 	type ContextIssueSection,
@@ -102,6 +103,16 @@ export interface ContextPackParts {
 		readonly rows: readonly ContextRepository[];
 		readonly more: number;
 	} | null;
+	/**
+	 * The issue's current Git links (ADR 0028), newest first, at most `CONTEXT_ROW_LIMIT`, and how many more there are;
+	 * absent or null when it has none, so the pack keeps its bytes.
+	 */
+	readonly gitLinks?: {
+		readonly rows: readonly ContextGitLink[];
+		readonly more: number;
+		/** `issue_links ATL-44`. */
+		readonly readWith: string;
+	} | null;
 }
 
 /** What became of a text: in whole, cut (with the text as the pack holds it), left out, or there was none. */
@@ -136,6 +147,8 @@ export type ContextPackResult =
 			}[];
 			/** Whether the Repositories section is in; false when there is none. */
 			readonly repositories: boolean;
+			/** Whether each Git link row given (newest first) is in. */
+			readonly gitLinks: readonly boolean[];
 			/** Whether each comment row given (oldest first) is in. */
 			readonly comments: readonly boolean[];
 	  };
@@ -276,6 +289,26 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 		}
 	}
 
+	// 5c. The issue's current Git links (ADR 0028), newest first, each whole or not at all, after the comments so they never
+	// push out the body, the project instructions or a comment; the heading and the line that a branch is not proof of
+	// merge count with the first one in.
+	const gitLinksHead = [GIT_LINKS_HEADING, GIT_LINKS_LEAD];
+	const gitLinkRows = parts.gitLinks?.rows ?? [];
+	const gitLinkIn: boolean[] = [];
+	const gitLinkLines: string[] = [];
+	for (const link of gitLinkRows) {
+		const line = gitLinkLine(link);
+		const cost =
+			size(line) +
+			(gitLinkLines.length === 0 ? gitLinksHead.reduce((sum, part) => sum + size(part) + 1, 1) : 0);
+		const fits = cost <= room();
+		gitLinkIn.push(fits);
+		if (fits) {
+			used += cost;
+			gitLinkLines.push(line);
+		}
+	}
+
 	// 6. Each document's text, only for a document whose row is in.
 	const texts: Filled[] = parts.documents.map((entry, i) => {
 		if (entry.kind !== "row" || rows[i]?.row == null) return { state: "omitted" };
@@ -309,6 +342,7 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 	if (repositoriesIn && repositoriesPart !== null) {
 		content.push(repositoriesHeading, repositoriesPart);
 	}
+	if (gitLinkLines.length > 0) content.push(...gitLinksHead, gitLinkLines.join(""));
 	const text = content.join("\n");
 
 	// What was left out, in the order of the parts.
@@ -420,6 +454,32 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 			});
 		}
 	}
+	if (parts.gitLinks != null) {
+		const { more, readWith } = parts.gitLinks;
+		gitLinkRows.forEach((link, i) => {
+			if (gitLinkIn[i] === true) return;
+			omitted.push({
+				section: "git_links",
+				ref: link.id,
+				reason: "budget",
+				detail: null,
+				bytes: size(gitLinkLine(link)),
+				cut: null,
+				read_with: readWith,
+			});
+		});
+		if (more > 0) {
+			omitted.push({
+				section: "git_links",
+				ref: parts.ref,
+				reason: "limit",
+				detail: `${more} more`,
+				bytes: null,
+				cut: null,
+				read_with: readWith,
+			});
+		}
+	}
 
 	const bytes = size(text);
 	const packRevision = revisionOf(encoder.encode(text));
@@ -452,6 +512,7 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 			text: entry.kind === "row" ? outcomeOf(texts[i] as Filled) : { state: "omitted" },
 		})),
 		repositories: repositoriesIn,
+		gitLinks: gitLinkIn,
 		comments: commentIn,
 	};
 }
@@ -612,6 +673,7 @@ const SECTION_NAME: Readonly<Record<ContextOmission["section"], string>> = {
 	prerequisites: "prerequisite",
 	documents: "document",
 	repositories: "repositories",
+	git_links: "Git link",
 };
 
 /** One line under `Left out:`. */
@@ -731,6 +793,9 @@ function evidenceLines(evidence: ContextCriterionEvidence): string[] {
 			: [
 					`  - Evidence: ${current.id} ${current.outcome ?? "unknown"}, ${current.provenance === "observed" ? "observed" : "self-reported"} by ${current.actor ?? "unknown"}${current.source === null ? "" : ` (${current.source})`}`,
 				];
+	if (current?.commit_check !== undefined) {
+		lines.push(`  - Commit: ${current.commit_check.text} (informational)`);
+	}
 	for (const stale of evidence.stale) {
 		lines.push(
 			`  - Stale: ${stale.id} (${stale.reasons.map((r) => r.replace("_", " ")).join(", ")})`,
@@ -888,6 +953,19 @@ function repositoriesBlock({
 		),
 	];
 	return `${lines.join("\n")}\n`;
+}
+
+const GIT_LINKS_HEADING = "## Git links\n";
+const GIT_LINKS_LEAD =
+	"A branch is not proof of merge: each line says what is known of the link, and what was told is not checked against a Git host.\n";
+
+/** One Git link's line (ADR 0028): its ID, what it names and where, and its proof. */
+function gitLinkLine(link: ContextGitLink): string {
+	// A pull request's URL names its repository; it is shown when the target doesn't show it already.
+	const url =
+		link.kind === "pull_request" && !link.target.includes(link.url ?? "") ? link.url : null;
+	const where = link.repository ?? link.remote ?? url;
+	return `- ${link.id} ${link.target}${where === null ? "" : ` (${where})`}: ${link.proof}\n`;
 }
 
 /** A comment (ADR 0021): its ID, who and when, its source, then its text in a fence. */

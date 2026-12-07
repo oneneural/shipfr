@@ -5,8 +5,10 @@ import {
 	EVIDENCE_FOLDER,
 	EVIDENCE_SOURCE_MAX,
 	type EvidenceAdd,
+	type EvidenceCommitCheck,
 	type EvidenceOutcome,
 	type EvidenceProvenance,
+	type EvidenceView,
 	FORMAT_VERSION,
 	type Outcome,
 	type ProjectDetail,
@@ -17,6 +19,7 @@ import { shownClaim } from "./claims.ts";
 import { readCriteria } from "./criteria.ts";
 import { publish } from "./events.ts";
 import {
+	commitCheckOf,
 	criterionDigest,
 	criterionEvidenceOf,
 	evidenceBasis,
@@ -24,6 +27,7 @@ import {
 	isArtifact,
 	loadIssueEvidence,
 	nextEvidenceId,
+	readCurrentGitLinks,
 	viewEvidence,
 } from "./evidence.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
@@ -211,7 +215,16 @@ export async function addEvidence(
 							uid: issueUid,
 							id: issueId,
 						});
-						const basis = evidenceBasis(issueBody, planRevision, reviews.ok ? reviews.value : []);
+						const links = await readCurrentGitLinks(ports.content, current, {
+							uid: issueUid,
+							id: issueId,
+						});
+						const basis = evidenceBasis(
+							issueBody,
+							planRevision,
+							reviews.ok ? reviews.value : [],
+							links,
+						);
 						const view =
 							read.kind === "missing"
 								? null
@@ -222,13 +235,13 @@ export async function addEvidence(
 							project: refOf(current),
 							issue: { uid: issueUid, id: issueId },
 							evidence: {
-								...(view ?? plannedView()),
+								...(view ?? plannedView(commitCheckOf(commit.value, basis.gitCommit))),
 								revision,
 							},
 							criteria: criterionEvidenceOf(all, basis).filter((one) => ids.has(one.id)),
 						};
 					};
-					const plannedView = () => ({
+					const plannedView = (commitCheck: EvidenceCommitCheck | null = null): EvidenceView => ({
 						id,
 						uid,
 						file: evidenceFile,
@@ -241,6 +254,7 @@ export async function addEvidence(
 						artifact_sha256: null,
 						execution,
 						commit: commit.value,
+						commit_check: commitCheck,
 						actor: author.value.actor,
 						agent: author.value.agent ?? null,
 						via: author.value.via,

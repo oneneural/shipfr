@@ -28,6 +28,7 @@ export type ExportFileRole =
 	| "comment"
 	| "review"
 	| "evidence"
+	| "git_link"
 	| "execution"
 	| "import"
 	| "document"
@@ -42,6 +43,7 @@ export const EXPORT_FILE_ROLES: readonly ExportFileRole[] = [
 	"comment",
 	"review",
 	"evidence",
+	"git_link",
 	"execution",
 	"import",
 	"document",

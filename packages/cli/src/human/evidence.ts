@@ -1,6 +1,7 @@
 import type {
 	CriterionEvidence,
 	EvidenceAdd,
+	EvidenceCommitCheck,
 	EvidenceList,
 	EvidenceStaleReason,
 	EvidenceSummary,
@@ -64,7 +65,9 @@ export function evidenceAdd(
 				["Criteria", evidence.criteria.map((criterion) => criterion.id).join(", ")],
 				["Source", evidence.source ?? "?"],
 				...(evidence.artifact === null ? [] : ([["Artifact", evidence.artifact]] as const)),
-				...(evidence.commit === null ? [] : ([["Commit", evidence.commit]] as const)),
+				...(evidence.commit === null
+					? []
+					: ([["Commit", commitText(evidence.commit, evidence.commit_check)]] as const)),
 				...(evidence.execution === null ? [] : ([["Execution", evidence.execution]] as const)),
 				["Plan", evidence.plan_revision === null ? "none" : shortRevision(evidence.plan_revision)],
 				["By", byText(evidence)],
@@ -132,6 +135,7 @@ function criterionLines(criterion: CriterionEvidence, ctx: HumanContext): string
 				: `${outcomeText(current, ctx)}  ${current.id}  ${current.actor ?? "unknown"}${current.source === null ? "" : `: ${current.source}`}`,
 		),
 	);
+	if (current?.commit_check !== undefined) lines.push(indent(style.dim(current.commit_check.text)));
 	for (const stale of criterion.stale) {
 		lines.push(
 			indent(
@@ -161,11 +165,22 @@ function recordLines(record: EvidenceView, ctx: HumanContext): string[] {
 	}
 	if (record.source !== null) lines.push(indent(`Source    ${record.source}`));
 	if (record.artifact !== null) lines.push(indent(`Artifact  ${record.artifact}`));
+	if (record.commit !== null) {
+		lines.push(indent(`Commit    ${commitText(record.commit, record.commit_check)}`));
+	}
 	if (record.diagnostics.length > 0) lines.push(diagnosticLines(record.diagnostics, ctx));
 	if (record.body !== null && record.body.trim() !== "") {
 		lines.push(style.dim(indent(record.body.replace(/\n$/, ""))));
 	}
 	return lines;
+}
+
+/**
+ * A record's commit, and beside it the issue's newest linked head or merge commit when that differs (ADR 0028):
+ * "4f1e2ab9c0d1 (made at 4f1e2ab; branch atl-44 was linked at 9d81b07)". Informational: it never makes the record stale.
+ */
+function commitText(commit: string, check: EvidenceCommitCheck | null): string {
+	return check === null || check.same ? commit : `${commit} (${check.text})`;
 }
 
 /** Who recorded it, with the agent profile and surface: "dana (ship-cl, mcp claude-code)". */
@@ -188,7 +203,7 @@ export function issueEvidenceLines(
 		const stale = criterion.stale[0];
 		const what =
 			current !== null
-				? `${outcomeText(current, ctx)}  ${current.id}  ${current.actor ?? "unknown"}`
+				? `${outcomeText(current, ctx)}  ${current.id}  ${current.actor ?? "unknown"}${current.commit_check === undefined ? "" : `  ${style.dim(current.commit_check.text)}`}`
 				: stale !== undefined
 					? `${style.warning("stale")}  ${stale.id}: ${staleReasonsText(stale.reasons)}`
 					: style.dim("none");

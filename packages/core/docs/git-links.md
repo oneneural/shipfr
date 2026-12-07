@@ -46,10 +46,12 @@ No claim is checked and the issue file is never written.
 
 - **`issue show`** reads the issue's link files after its comments: `current` (the newest valid record of each target, not removed), `records` (how many files) and `invalid` (the files with errors). Each invalid file is a `git_links.invalid` warning; a folder that can't be listed gives none and `git_links.unreadable`.
 - **`listGitLinks`** gives `current` and every record, oldest first (by `created_at`, then number, then name), and `derived`.
-- **The local check** (`checkGitLinks`, both reads only; never lists, the board or search) gives each current link `local` and `proof`.
+- **The local check** (`checkGitLinks`: `issue show`, `issue links` and the context pack only; never lists, the board or search) gives each current link `local` and `proof`.
   The commits are a merged pull request's merge commit, a branch's head and a commit, then each execution's revision when it is a commit ID; the newest `GIT_LINK_LOCAL_CHECK_MAX` (20) are asked and the rest are `not_checked` with `past_newest`.
   `folderFor` picks each one's folder: the binding's checkout on this machine, else the project folder or the caller's folder whose `origin` is the link's remote; a link naming neither asks the project's only bound checkout, else the caller's folder. Each folder gets one `git.places` call.
   `none` and no folder are `no_repository`, `unavailable` is `git_unavailable` with Git's message; `proofOf` words the answer as ADR 0028's table says. A pull request's state is told by the first actor of the newest run of records with that state (`toldBy`); a branch is never worded merged.
+- **The context pack** reads them as `issue show` does, with the local check from the project folder instead of the caller's, and lists the current ones newest first in its Git links section ([the context pack](context.md)).
+- **Evidence** is compared with the newest current link's linked head or merge commit, from the files alone ([evidence](evidence.md#beside-the-issues-git-links)).
 - **Derived links** (`derivedLinks`): the issue's execution files, and in each its newest Handoff or Submitted entry with a `Branch` or `Revision` fact, newest execution first. An executions folder that can't be read gives none.
 
 ## Changes made outside ShipFR

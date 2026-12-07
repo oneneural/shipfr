@@ -80,6 +80,7 @@ const ROLE_NOUN: Readonly<Record<ExportFileRole, [string, string]>> = {
 	comment: ["comment", "comments"],
 	review: ["review", "reviews"],
 	evidence: ["evidence record", "evidence records"],
+	git_link: ["Git link", "Git links"],
 	execution: ["execution", "executions"],
 	import: ["import config", "import configs"],
 	document: ["document", "documents"],
