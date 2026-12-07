@@ -378,7 +378,7 @@ The IDs don't clash with suffixes already in use (`-e1`, `-ev1`, `-r1`, `-c1`, `
 
 ### Without planning records, offline
 
-- **A project without epics, cycles, releases or views reads and writes as today.** No folder is created until its first record. New JSON fields are additive (null or absent when unset), so `--json` readers and the golden tests still pass. The web shows Epics and Releases as empty pages with a create action, and Cycles only once a cycle exists.
+- **A project without epics, cycles, releases or views reads and writes as today.** No folder is created until its first record. New JSON fields are additive (null or absent when unset), so `--json` readers and the golden tests still pass. The web shows Epics as an empty page with a create action, and Cycles and Releases only once the project has one (the palette's New release… is there either way, SHIP-337.13).
 - **Offline:** nothing uses the network. Git is only read, locally, through the store's reader.
 
 ### Versioning: `schema_version` stays 1

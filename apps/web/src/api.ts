@@ -29,6 +29,8 @@ import {
 	type ProjectList,
 	type ProjectSummary,
 	type ReadyList,
+	type ReleaseList,
+	type ReleaseShow,
 	type RequestList,
 	type ReviewList,
 	type SearchInput,
@@ -401,6 +403,27 @@ export const cycleQuery = (projectUid: string, ref: string) =>
 		queryFn: (): Promise<CycleShow> =>
 			unwrap(service.showCycle({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
 		// A cycle that is gone stays gone: say so at once rather than after retries.
+		retry: false,
+	});
+
+/**
+ * A project's releases with their planned issues' progress and shipped counts (ADR 0031). Under the project's key, so
+ * an issue change and a release change (`project.edited` with `fields: ["releases"]`) both read them again.
+ */
+export const releasesQuery = (projectUid: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "releases"],
+		queryFn: (): Promise<ReleaseList> =>
+			unwrap(service.listReleases({ scope: { cwd: NO_FOLDER, project: projectUid } })),
+	});
+
+/** One release by ID, UID or version, with its planned issues and its frozen shipped list. */
+export const releaseQuery = (projectUid: string, ref: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "release", ref],
+		queryFn: (): Promise<ReleaseShow> =>
+			unwrap(service.showRelease({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
+		// A release that is gone stays gone: say so at once rather than after retries.
 		retry: false,
 	});
 
