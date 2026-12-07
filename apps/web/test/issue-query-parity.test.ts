@@ -30,7 +30,6 @@ interface Fixture {
 	readonly cases: readonly {
 		readonly name: string;
 		readonly web: ViewParams;
-		readonly releases?: readonly (string | null)[];
 		readonly expected: readonly string[];
 	}[];
 }
@@ -74,12 +73,16 @@ describe("the web's filter and issue list keep the same issues", () => {
 			const { filter, sort } = viewFromParams(each.web);
 			const kept = filterIssues(
 				issues,
-				{ ...filter, releases: each.releases ?? [] },
+				filter,
 				fixture.records.milestones,
 				NOW,
 				fixture.records.epics,
 				fixture.records.cycles,
-				fixture.records.releases,
+				// As the issues screen names a release: by ID, UID or version.
+				fixture.records.releases.map((each) => ({
+					...each,
+					names: [each.uid, (each as { version?: string }).version ?? null],
+				})),
 			);
 			expect(sortIssues(kept, sort).map((issue) => issue.id)).toEqual(each.expected);
 		});
