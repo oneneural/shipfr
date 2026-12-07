@@ -26,6 +26,7 @@ const READS = new Set([
 	"listComments",
 	"listMilestones",
 	"listEpics",
+	"listReleases",
 	"showWorkflow",
 	"listAgents",
 	"listLiveClaims",
