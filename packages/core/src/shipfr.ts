@@ -27,6 +27,7 @@ import {
 	unregisterProject,
 } from "./archive-project.ts";
 import { bindRepository, unbindRepository } from "./bind-repository.ts";
+import { bulkEditIssues } from "./bulk-edit.ts";
 import { checkImportBundle } from "./bundle-check.ts";
 import {
 	type ClaimOperation,
@@ -607,6 +608,27 @@ export function createShipfr(ports: Ports): Shipfr {
 		// The one write to issue files: it gets the writer and the project locks, and checks the branch under the lock.
 		editIssue: ({ scope, ...edit }) =>
 			guard(() => inProject(scope, "write", (project) => editIssue(ports, project, edit))),
+		// Each item is its own issue edit in its own project (ADR 0031), the registry and descriptors read once.
+		bulkEditIssues: ({ scope, ...input }) =>
+			guard(() => {
+				const git = onceEach(reader.git);
+				let all: Promise<ProjectDetail[]> | null = null;
+				const projects = (): Promise<ProjectDetail[]> => {
+					all ??= loadProjects(reader);
+					return all;
+				};
+				return bulkEditIssues(
+					{
+						content: reader.content,
+						projects,
+						resolve: async (itemScope) =>
+							resolveProject(itemScope, await projects(), reader.content, git),
+						edit: (project, edit) => editIssue(ports, project, edit),
+					},
+					scope,
+					input,
+				);
+			}),
 		// The one write that adds an issue file: the writer, the project locks, the clock and new UIDs.
 		// A move in the manual order (ADR 0018): the project lock, the branch gate and the journal, as for an edit.
 		rankIssue: ({ scope, ...input }) =>

@@ -541,6 +541,8 @@ const BROWSER_METHODS: readonly Method[] = [
 	"listActivity",
 	"createIssue",
 	"editIssue",
+	// ADR 0031's amendment to ADR 0020: the browser changes many issues at once, as the local user.
+	"bulkEditIssues",
 	"rankIssue",
 	"resetClaims",
 	"createProject",
@@ -725,6 +727,18 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 	if (method === "updateDoc" || method === "appendDoc" || method === "renameDoc") {
 		// Who saved a document, for the activity log (ADR 0024): the local user, never a name the page sent.
 		const { actor: _actor, ...rest } = input as { readonly actor?: string };
+		return user === undefined ? rest : { ...rest, actor: user };
+	}
+	if (method === "bulkEditIssues") {
+		// A page's bulk edit is the local user's (ADR 0031): it holds no claim, so a holder it sends is dropped.
+		const {
+			actor: _actor,
+			holder: _holder,
+			...rest
+		} = input as {
+			readonly actor?: string;
+			readonly holder?: unknown;
+		};
 		return user === undefined ? rest : { ...rest, actor: user };
 	}
 	if (method !== "editIssue" && method !== "rankIssue") return input;

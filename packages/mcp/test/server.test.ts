@@ -114,6 +114,7 @@ function fakeApi(
 		createCycle: answer("createCycle"),
 		editCycle: answer("editCycle"),
 		moveUnfinished: answer("moveUnfinished"),
+		bulkEditIssues: answer("bulkEditIssues"),
 		listReleases: answer("listReleases"),
 		showRelease: answer("showRelease"),
 		createRelease: answer("createRelease"),
@@ -203,7 +204,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the sixty-nine tools with titles, annotations and object input schemas", async () => {
+	it("lists the seventy tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -235,6 +236,7 @@ describe("tools/list", () => {
 			"control_list",
 			"control_ack",
 			"issue_edit",
+			"issue_bulk_edit",
 			"issue_move",
 			"issue_rank",
 			"issue_block",
@@ -2599,7 +2601,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(69);
+		expect(data.tools.count).toBe(70);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

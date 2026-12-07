@@ -13,6 +13,7 @@ import type {
 	BindRepositoryInput,
 	UnbindRepositoryInput,
 } from "./bindings.ts";
+import type { BulkEditIssuesInput, IssueBulkEdit } from "./bulk.ts";
 import type {
 	ClaimHolder,
 	ClaimIssueInput,
@@ -121,8 +122,10 @@ import type {
 	IssueEdit,
 	IssueList,
 	IssueShow,
+	IssueSortKey,
 	OverrideVia,
 	SectionEditInput,
+	SortDirection,
 	TaskItemInput,
 } from "./issue.ts";
 import type {
@@ -261,30 +264,35 @@ export interface ListIssuesInput {
 	/** True keeps only blocked issues, false only issues not blocked. */
 	readonly blocked?: boolean;
 	/**
+	 * Reference filters (`parent`, `milestone`, `epic`, `cycle`, `release`) each take one value or a list (ADR 0031's
+	 * issue query), each entry possibly comma-separated: an issue matching any of them is kept, and `none` keeps the
+	 * issues without the key (for `parent`, the top-level issues). The result's `*_filters` lists them as resolved;
+	 * its singular `*_filter` names the one value, as before, when only one is given.
+	 *
 	 * Keeps only the children of this issue (ADR 0017): its readable ID (any case) or UID, an issue of the project.
 	 * `parent_filter` in the result names it.
 	 */
-	readonly parent?: string;
+	readonly parent?: string | readonly string[];
 	/**
 	 * Keeps only the issues filed under this milestone (ADR 0017): its ID (`m-1`, any case) or UID, a milestone of the
 	 * project. `milestone_filter` in the result names it.
 	 */
-	readonly milestone?: string;
+	readonly milestone?: string | readonly string[];
 	/**
 	 * Keeps only the issues in this epic (ADR 0031): its ID (`epic-3`, any case) or UID, an epic of the project, or
 	 * `none` for the issues in no epic. `epic_filter` in the result names it.
 	 */
-	readonly epic?: string;
+	readonly epic?: string | readonly string[];
 	/**
 	 * Keeps only the issues in this cycle (ADR 0031): its ID (`cycle-12`, any case) or UID, `current` for the cycle
 	 * holding today, or `none` for the issues in no cycle. `cycle_filter` in the result names it.
 	 */
-	readonly cycle?: string;
+	readonly cycle?: string | readonly string[];
 	/**
 	 * Keeps only the issues planned for this release (ADR 0031): its ID (`release-4`, any case), UID or version, or
 	 * `none` for the issues in no release. `release_filter` in the result names it.
 	 */
-	readonly release?: string;
+	readonly release?: string | readonly string[];
 	/**
 	 * Labels to keep (SHIP-282.8): an issue with any of them, compared ignoring case; each value may hold several,
 	 * comma-separated. `label_filter` in the result names them.
@@ -296,6 +304,21 @@ export interface ListIssuesInput {
 	readonly delegate?: readonly string[];
 	/** Types to keep (ADR 0017): an issue of any of these type slugs, any case; comma-separated as for `label`. */
 	readonly type?: readonly string[];
+	/**
+	 * Priorities to keep (ADR 0031): `urgent`, `high`, `medium`, `low` or `none` (no priority), any case;
+	 * comma-separated as for `label`. `priority_filter` in the result names them.
+	 */
+	readonly priority?: readonly string[];
+	/** True keeps only issues with a live claim now, false only issues without one. */
+	readonly claimed?: boolean;
+	/**
+	 * The order (ADR 0031, as the web sorts): `manual` (the project's manual order, the default) or a field, `priority`,
+	 * `created`, `updated`, `title` or `id`. Issues without the field's value go last in either direction, and issues
+	 * with the same value keep the manual order.
+	 */
+	readonly sort?: IssueSortKey;
+	/** `asc` or `desc`; each field's first direction when left out (`priority`, `created`, `updated`: `desc`). */
+	readonly direction?: SortDirection;
 	/** How many issues to return, 1 to `LIST_PAGE_MAX`; every issue from the cursor on when left out. */
 	readonly limit?: number;
 	/** `next_cursor` from the previous page of the same list (same project and filters); the start when left out. */
@@ -661,6 +684,11 @@ export interface ShipfrApi {
 	 */
 	nextIssue(input: NextIssueInput): Promise<Outcome<NextIssue>>;
 	editIssue(input: EditIssueInput): Promise<Outcome<IssueEdit>>;
+	/**
+	 * One change to many issues (ADR 0031): each item its own revision-checked `editIssue` in its own project, with a
+	 * result per item and a count per project, and no rollback. More than `BULK_MAX_ITEMS` items is `bulk.too_many`.
+	 */
+	bulkEditIssues(input: BulkEditIssuesInput): Promise<Outcome<IssueBulkEdit>>;
 	/**
 	 * Moves an issue in its project's manual order (ADR 0018): to the top or bottom, before or after another issue, or
 	 * out of the order. Writes only its `rank`, but for a rebalance.

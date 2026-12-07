@@ -150,6 +150,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		showIssue: call("showIssue"),
 		issueContext: call("issueContext"),
 		editIssue: call("editIssue"),
+		bulkEditIssues: call("bulkEditIssues"),
 		createIssue: call("createIssue"),
 		addComment: call("addComment"),
 		listComments: call("listComments"),

@@ -221,6 +221,7 @@ export function viewFromParams(params: ViewParams): { filter: IssueFilter; sort:
 			milestones: valuesOf(params.milestone),
 			epics: valuesOf(params.epic),
 			cycles: valuesOf(params.cycle),
+			releases: [],
 		},
 		sort: key === "manual" ? MANUAL : { key, direction },
 	};

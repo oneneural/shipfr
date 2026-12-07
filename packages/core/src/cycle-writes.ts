@@ -17,7 +17,6 @@ import {
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
-import { revisionOf } from "@shipfr/markdown";
 import { slugOf } from "./create-issue.ts";
 import { createdCycle, readWithIssues } from "./cycle-views.ts";
 import {
@@ -38,7 +37,7 @@ import {
 import { parseExpectedRevision, short } from "./edit-issue.ts";
 import { parseBody, text } from "./edit-values.ts";
 import { publish } from "./events.ts";
-import { parseIdempotencyKey, takeKey } from "./idempotency.ts";
+import { itemKeyOf, parseIdempotencyKey, takeKey } from "./idempotency.ts";
 import { summarizeIssue } from "./issue-view.ts";
 import { refOf } from "./issues.ts";
 import { interrupted, isCycleWrite, journaledWrite, type WriteSession } from "./journal.ts";
@@ -651,15 +650,6 @@ export async function moveUnfinished(
 	return outcome;
 }
 
-/** Each issue's own key: the move's, or its digest when that is too long, a colon and the issue's UID. */
-function issueKeyOf(key: string, issueUid: string): string {
-	const prefix =
-		key.length <= 90
-			? key
-			: `h${revisionOf(new TextEncoder().encode(key)).slice("sha256:".length)}`;
-	return `${prefix}:${issueUid}`;
-}
-
 async function moveOnce(
 	ports: CyclePorts,
 	project: ProjectDetail,
@@ -744,7 +734,7 @@ async function moveOnce(
 			...(detail.revision === null ? {} : { expected_revision: detail.revision }),
 			...(key === null || detail.uid === null
 				? {}
-				: { idempotency_key: issueKeyOf(key, detail.uid) }),
+				: { idempotency_key: itemKeyOf(key, detail.uid) }),
 			...(dryRun ? { dry_run: true } : {}),
 			...(input.actor === undefined ? {} : { actor: input.actor }),
 		});

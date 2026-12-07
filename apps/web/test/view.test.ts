@@ -152,6 +152,7 @@ describe("the view's URL", () => {
 			milestones: ["m-2"],
 			epics: ["epic-1", null],
 			cycles: ["cycle-3"],
+			releases: [],
 		});
 		expect(sort).toStrictEqual({ key: "priority", direction: "asc" });
 	});

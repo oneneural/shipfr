@@ -3,6 +3,7 @@
 export * from "./human/activity.ts";
 export * from "./human/agent.ts";
 export { bindingResult } from "./human/binding.ts";
+export * from "./human/bulk.ts";
 export * from "./human/claim.ts";
 export * from "./human/comment.ts";
 export * from "./human/context.ts";

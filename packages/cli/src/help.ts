@@ -12,6 +12,9 @@ Start here:
   shipfr issue create --title "Add email sign-in" --priority high --labels backend
   shipfr issue list                     the project's issues, by number
   shipfr issue list --status in_progress,review
+  shipfr issue list --priority urgent,high --no-claimed --sort priority   unclaimed urgent work first
+  shipfr issue bulk ATL-42 ATL-43 --priority high      preview, confirm, then edit each, revision-checked
+  shipfr issue bulk --where status=todo --where label=web --add-label launch --yes
   shipfr issue ready                    what you can start: ready issues, in order, with what was left out
   shipfr next --claim --actor ship-cl   take the first ready issue and claim it in one step
   shipfr issue show ATL-42              one issue: fields, body and problems

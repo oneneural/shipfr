@@ -30,6 +30,7 @@ export type CommandName =
 	| "issue.edit"
 	| "issue.rank"
 	| "issue.move"
+	| "issue.bulk"
 	| "issue.block"
 	| "issue.unblock"
 	| "issue.dep.add"

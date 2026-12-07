@@ -2,6 +2,7 @@ import {
 	type IssueDeps,
 	type IssueShow,
 	LIST_PAGE_MAX,
+	type ListIssuesInput,
 	type Outcome,
 	READY_PAGE_DEFAULT,
 	READY_PAGE_MAX,
@@ -62,22 +63,43 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			[] as string[],
 		)
 		.option("--blocked", "keep only blocked issues")
-		.option("--parent <ref>", "keep only this issue's children (its readable ID or UID)")
+		.option("--claimed", "keep only issues with a live claim")
+		.option("--no-claimed", "keep only issues without a live claim")
+		.option(
+			"--parent <ref>",
+			"keep only these issues' children (readable IDs or UIDs), or none for top-level issues; repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
 		.option(
 			"--milestone <ref>",
-			"keep only the issues filed under this milestone (m-1, or its UID)",
+			"keep only the issues filed under these milestones (m-1, or a UID), or none for the issues in none; repeat or separate with commas",
+			collect,
+			[] as string[],
 		)
 		.option(
 			"--epic <ref>",
-			"keep only the issues in this epic (epic-1, or its UID), or none for the issues in no epic",
+			"keep only the issues in these epics (epic-1, or a UID), or none for the issues in no epic; repeat or separate with commas",
+			collect,
+			[] as string[],
 		)
 		.option(
 			"--cycle <ref>",
-			"keep only the issues in this cycle (cycle-1, its UID, current or next), or none for the issues in no cycle",
+			"keep only the issues in these cycles (cycle-1, a UID, current or next), or none for the issues in no cycle; repeat or separate with commas",
+			collect,
+			[] as string[],
 		)
 		.option(
 			"--release <ref>",
-			"keep only the issues planned for this release (release-1, its UID or version), or none for the issues in no release",
+			"keep only the issues planned for these releases (release-1, a UID or a version), or none for the issues in no release; repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--priority <priority>",
+			"keep issues with any of these priorities: urgent, high, medium, low or none; repeat or separate with commas",
+			collect,
+			[] as string[],
 		)
 		.option(
 			"--label <label>",
@@ -103,6 +125,14 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			collect,
 			[] as string[],
 		)
+		.option(
+			"--sort <field>",
+			"sort by priority, created, updated, title or id (default: manual, the project's order); issues without the value go last",
+		)
+		.option(
+			"--direction <direction>",
+			"asc or desc (default: each sort's first: priority, created and updated newest or highest first)",
+		)
 		.option("--limit <n>", `show at most this many issues (1 to ${LIST_PAGE_MAX}); default all`)
 		.option("--cursor <c>", "go on from an earlier page: its next cursor, with the same filters")
 		.action(async (_options: unknown, command: Command) => {
@@ -111,11 +141,15 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				project: chosen,
 				status,
 				blocked,
+				claimed,
 				parent,
 				milestone,
 				epic,
 				cycle,
 				release,
+				priority,
+				sort,
+				direction,
 				label,
 				assignee,
 				delegate,
@@ -125,11 +159,15 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				project?: string;
 				status: string[];
 				blocked?: true;
-				parent?: string;
-				milestone?: string;
-				epic?: string;
-				cycle?: string;
-				release?: string;
+				claimed?: boolean;
+				parent: string[];
+				milestone: string[];
+				epic: string[];
+				cycle: string[];
+				release: string[];
+				priority: string[];
+				sort?: string;
+				direction?: string;
 				label: string[];
 				assignee: string[];
 				delegate: string[];
@@ -143,11 +181,18 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				scope: scopeOf(cli.io.cwd, chosen),
 				...(status.length === 0 ? {} : { status }),
 				...(blocked === true ? { blocked: true } : {}),
-				...(parent === undefined ? {} : { parent }),
-				...(milestone === undefined ? {} : { milestone }),
-				...(epic === undefined ? {} : { epic }),
-				...(cycle === undefined ? {} : { cycle }),
-				...(release === undefined ? {} : { release }),
+				...(claimed === undefined ? {} : { claimed }),
+				...(parent.length === 0 ? {} : { parent }),
+				...(milestone.length === 0 ? {} : { milestone }),
+				...(epic.length === 0 ? {} : { epic }),
+				...(cycle.length === 0 ? {} : { cycle }),
+				...(release.length === 0 ? {} : { release }),
+				...(priority.length === 0 ? {} : { priority }),
+				// The values are core's to check, so every client gets the same answer for a wrong one.
+				...(sort === undefined ? {} : { sort: sort as ListIssuesInput["sort"] & string }),
+				...(direction === undefined
+					? {}
+					: { direction: direction as ListIssuesInput["direction"] & string }),
 				...(label.length === 0 ? {} : { label }),
 				...(assignee.length === 0 ? {} : { assignee }),
 				...(delegate.length === 0 ? {} : { delegate }),

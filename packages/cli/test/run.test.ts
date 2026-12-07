@@ -1,6 +1,8 @@
 import {
 	type AddEvidenceInput,
 	type ArchiveExport,
+	type BulkEditIssuesInput,
+	type BulkItem,
 	type BundleExport,
 	type CommentAdd,
 	type CommentList,
@@ -16,6 +18,7 @@ import {
 	type GitLinkAdd,
 	type GitLinkList,
 	type GitLinkView,
+	type IssueBulkEdit,
 	type IssueClaim,
 	type IssueCreate,
 	type IssueEdit,
@@ -119,6 +122,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		createCycle: answer,
 		editCycle: answer,
 		moveUnfinished: answer,
+		bulkEditIssues: answer,
 		listReleases: answer,
 		showRelease: answer,
 		createRelease: answer,
@@ -5950,5 +5954,138 @@ describe("issue evidence (ADR 0026, SHIP-329.3)", () => {
 			"Commit    4f1e2ab (made at 4f1e2ab; branch atl-44 was linked at 9d81b07)",
 		);
 		expect(out.stdout).not.toContain("stale");
+	});
+});
+
+describe("issue bulk (ADR 0031, SHIP-337.9)", () => {
+	const atl = {
+		uid: detail.uid,
+		key: "ATL",
+		name: "Atlas",
+		path: detail.path,
+		state: "ok" as const,
+	};
+	const item = (ref: string, result: BulkItem["result"], code?: string): BulkItem => ({
+		ref,
+		project: atl,
+		issue: null,
+		result,
+		revision: `sha256:${ref.toLowerCase()}`,
+		error: code === undefined ? null : { code: code as never, message: `${ref} is held` },
+	});
+	const answer = (dry: boolean, items: BulkItem[]): IssueBulkEdit => {
+		const counts = { changed: 0, unchanged: 0, failed: 0, not_reached: 0 };
+		for (const one of items) counts[one.result] += 1;
+		return {
+			dry_run: dry,
+			change: { priority: "high" },
+			items,
+			projects: [{ project: atl, ...counts }],
+			counts,
+		};
+	};
+	/** A fake API whose preview answers `preview` and whose apply changes every item sent unless `fail` names it. */
+	function bulkApi(preview: BulkItem[], fail: string[] = []) {
+		const inputs: BulkEditIssuesInput[] = [];
+		const api = fakeApi({ ok: true, value: null, warnings: [] });
+		api.bulkEditIssues = async (input) => {
+			inputs.push(input);
+			if (input.dry_run === true) return { ok: true, value: answer(true, preview), warnings: [] };
+			const items = input.items.map((one) =>
+				item(
+					one.ref,
+					fail.includes(one.ref) ? "failed" : "changed",
+					fail.includes(one.ref) ? "conflict.claim_held" : undefined,
+				),
+			);
+			return { ok: true, value: answer(false, items), warnings: [] };
+		};
+		return { api, inputs };
+	}
+	const terminal = (reply: string | null) => ({
+		tty: true,
+		stdinTTY: true,
+		readLine: async () => reply,
+		env: { SHIPFR_ACTOR: "dana", NO_COLOR: "1" },
+	});
+
+	it("asks at a terminal and applies only what the preview would change, with its revisions", async () => {
+		const { api, inputs } = bulkApi([
+			item("ATL-1", "changed"),
+			item("ATL-2", "unchanged"),
+			item("ATL-3", "changed"),
+		]);
+		const done = await run(
+			["issue", "bulk", "ATL-1", "ATL-2", "ATL-3", "--priority", "high"],
+			api,
+			terminal("y"),
+		);
+		expect(done.code, done.stderr).toBe(0);
+		expect(done.stdout).toContain("Would change: priority high");
+		expect(done.stdout).toContain("Apply to 2 issues? [y/N] ");
+		expect(done.stdout).toContain("In all: 2 changed, 1 already so, 0 failed.");
+		expect(inputs.map((input) => input.dry_run ?? false)).toStrictEqual([true, false]);
+		expect(inputs[1]?.items).toStrictEqual([
+			{ ref: "ATL-1", project: atl.uid, expected_revision: "sha256:atl-1" },
+			{ ref: "ATL-3", project: atl.uid, expected_revision: "sha256:atl-3" },
+		]);
+	});
+
+	it("changes nothing when the answer isn't yes, and without a terminal needs --yes", async () => {
+		const declined = bulkApi([item("ATL-1", "changed")]);
+		const no = await run(
+			["issue", "bulk", "ATL-1", "--priority", "high"],
+			declined.api,
+			terminal("n"),
+		);
+		expect(no.code).toBe(0);
+		expect(no.stdout).toContain("Nothing was changed.");
+		expect(declined.inputs.map((input) => input.dry_run)).toStrictEqual([true]);
+
+		const piped = bulkApi([item("ATL-1", "changed")]);
+		const refused = await run(["issue", "bulk", "ATL-1", "--priority", "high"], piped.api, {
+			env: { SHIPFR_ACTOR: "dana" },
+			readLine: async () => "y",
+		});
+		expect(refused.code).toBe(2);
+		expect(refused.stderr).toContain("needs --yes");
+		const json = await run(
+			["issue", "bulk", "ATL-1", "--priority", "high", "--json"],
+			piped.api,
+			terminal("y"),
+		);
+		expect(json.code).toBe(2);
+		expect(piped.inputs.every((input) => input.dry_run === true)).toBe(true);
+	});
+
+	it("exits 1 when an issue failed, printing every line", async () => {
+		const { api } = bulkApi([item("ATL-1", "changed"), item("ATL-2", "changed")], ["ATL-2"]);
+		const done = await run(
+			["issue", "bulk", "ATL-1", "ATL-2", "--priority", "high", "--yes"],
+			api,
+			{
+				env: { SHIPFR_ACTOR: "dana", NO_COLOR: "1" },
+			},
+		);
+		expect(done.code).toBe(1);
+		expect(done.stdout).toContain("ATL-1  changed");
+		expect(done.stdout).toContain("ATL-2  failed: conflict.claim_held: ATL-2 is held");
+		expect(done.stdout).toContain("ATL: 1 changed, 0 already so, 1 failed");
+	});
+
+	it.each([
+		[["ATL-1"], "needs a change"],
+		[["--priority", "high"], "needs the issues"],
+		[["ATL-1", "--where", "status=todo", "--priority", "high"], "not both"],
+		[["--where", "colour=red", "--priority", "high"], `can't filter by "colour"`],
+		[["--where", "claimed=maybe", "--priority", "high"], "takes yes or no"],
+	])("refuses %j as a usage error", async (args, message) => {
+		const { api, inputs } = bulkApi([]);
+		const refused = await run(["issue", "bulk", ...args, "--yes"], api, {
+			env: { SHIPFR_ACTOR: "dana" },
+		});
+		expect(refused.code).toBe(2);
+		expect(refused.stderr).toContain(message);
+		expect(inputs).toStrictEqual([]);
 	});
 });

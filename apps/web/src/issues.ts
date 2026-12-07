@@ -59,6 +59,11 @@ export interface IssueFilter {
 	readonly milestones: readonly (string | null)[];
 	readonly epics: readonly (string | null)[];
 	readonly cycles: readonly (string | null)[];
+	/**
+	 * Releases by ID, `null` for none, as `issue list --release` takes them (ADR 0031). No URL value or menu sets it
+	 * yet; the web's release filter comes with selecting many issues (SHIP-151).
+	 */
+	readonly releases: readonly (string | null)[];
 }
 
 export const NO_FILTER: IssueFilter = {
@@ -72,6 +77,7 @@ export const NO_FILTER: IssueFilter = {
 	milestones: [],
 	epics: [],
 	cycles: [],
+	releases: [],
 };
 
 /** The fields that hold a list of values, each with what the filter's chips and menus call it. */
@@ -99,6 +105,7 @@ export function isFiltered(filter: IssueFilter): boolean {
 		filter.states.length > 0 ||
 		filter.blocked !== null ||
 		filter.claimed !== null ||
+		filter.releases.length > 0 ||
 		VALUE_FIELDS.some((field) => filter[field].length > 0)
 	);
 }
@@ -108,7 +115,7 @@ export type FilteredIssue = Pick<
 	IssueListItem,
 	"status" | "blocked" | "labels" | "priority" | "assignee" | "diagnostics" | "revision" | "claim"
 > &
-	Pick<IssueListItem, "type" | "milestone_uid" | "epic_uid" | "cycle_uid">;
+	Pick<IssueListItem, "type" | "milestone_uid" | "epic_uid" | "cycle_uid" | "release_uid">;
 
 /** A milestone as the filter names it (its ID) and as an issue stores it (its UID). */
 export interface MilestoneName {
@@ -130,6 +137,7 @@ export function filterIssues<T extends FilteredIssue>(
 	now: number = Date.now(),
 	epics: readonly MilestoneName[] = [],
 	cycles: readonly MilestoneName[] = [],
+	releases: readonly MilestoneName[] = [],
 ): readonly T[] {
 	if (!isFiltered(filter)) return issues;
 	const uidsOf = (ids: readonly (string | null)[], names: readonly MilestoneName[]) =>
@@ -143,6 +151,7 @@ export function filterIssues<T extends FilteredIssue>(
 	const wantedMilestones = uidsOf(filter.milestones, milestones);
 	const wantedEpics = uidsOf(filter.epics, epics);
 	const wantedCycles = uidsOf(filter.cycles, cycles);
+	const wantedReleases = uidsOf(filter.releases, releases);
 	return issues.filter(
 		(issue) =>
 			(filter.states.length === 0 ||
@@ -162,7 +171,10 @@ export function filterIssues<T extends FilteredIssue>(
 				wantedEpics.has(issue.epic_uid ?? null)) &&
 			(filter.cycles.length === 0 ||
 				unreadable(issue, "cycle_uid", "link.cycle_unresolved") ||
-				wantedCycles.has(issue.cycle_uid ?? null)),
+				wantedCycles.has(issue.cycle_uid ?? null)) &&
+			(filter.releases.length === 0 ||
+				unreadable(issue, "release_uid", "link.release_unresolved") ||
+				wantedReleases.has(issue.release_uid ?? null)),
 	);
 }
 

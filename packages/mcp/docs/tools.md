@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 69 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 70 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
@@ -23,8 +23,8 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: none
   - `data`: `WorkflowView`: where the workflow comes from (`source`, `file` and its `revision`), its `states` in workflow order (`slug`, `label`, `category`, `order`, `next`, `requires`), `definition_of_done`, `valid` and `diagnostics`
 - `issue_list`, as `shipfr issue list`
-  - Arguments: `status?` (a list of slugs or labels), `blocked?` (true: only blocked issues; false: only the others), `parent?` (its children only), `milestone?` (a milestone's ID such as `m-1`, or UID: its issues only), `epic?` (an epic's ID such as `epic-1`, or UID: its issues only; `none`: the issues in no epic), `cycle?` (a cycle's ID such as `cycle-1`, UID, `current` or `next`: its issues only; `none`: the issues in no cycle), `release?` (a release's ID, UID or version: the issues planned for it; `none`: those in no release), `label?`, `assignee?`, `delegate?` and `type?` (lists: any of the values, ignoring case),
-    `limit?`, `cursor?`
+  - Arguments: `status?` (a list of slugs or labels), `blocked?` (true: only blocked issues; false: only the others), `claimed?` (true: only issues with a live claim; false: only the others), `parent?` (its children only), `milestone?` (a milestone's ID such as `m-1`, or UID: its issues only), `epic?` (an epic's ID such as `epic-1`, or UID: its issues only; `none`: the issues in no epic), `cycle?` (a cycle's ID such as `cycle-1`, UID, `current` or `next`: its issues only; `none`: the issues in no cycle), `release?` (a release's ID, UID or version: the issues planned for it; `none`: those in no release), each one reference or a list of them, any of which matches, `label?`, `assignee?`, `delegate?`, `type?` and `priority?` (lists: any of the values, ignoring case; `none` for no priority),
+    `sort?` (`manual`, the default, `priority`, `created`, `updated`, `title` or `id`, as the web sorts), `direction?` (`asc` or `desc`; each key has the web's default), `limit?`, `cursor?`
   - `data`: `IssueList` with this page's `issues` in the project's manual order (each with its `revision`, `updated_at`, `rank`, `type`, `milestone_uid`, `epic_uid`, `cycle_uid` and `release_uid` (each only when it is in one), `created_at`, block and live `claim`: who holds it and until when, or null), `total` (every issue file), `next_cursor`
 - `issue_ready`, as `shipfr issue ready`
   - Arguments: `limit?` (1 to 100, default 20), `cursor?`
@@ -111,6 +111,10 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 - `issue_edit`, as `shipfr issue edit`
   - Arguments: `ref`, `expected_revision`, then any of `title`, `type`, `parent`, `milestone` (ID or UID; null takes it out), `epic` (ID or UID; null takes it out), `cycle` (ID, UID, `current` or `next`; null takes it out), `release` (ID, UID or version of a planned release, else `release.wrong_status`; null takes it out, and a release that shipped it keeps it), `status`, `priority`, `assignee`, `delegate`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `estimate`, `body`; `idempotency_key?`
   - `data`: `IssueEdit`: `changes`, `previous_revision` and the new `revision`
+- `issue_bulk_edit`, as `shipfr issue bulk --yes`
+  - Arguments: `items` (1 to 500: each `ref`, `project?` (key, UID or path; default the readable ID's project, else this one) and `expected_revision`, which every item needs unless `dry_run`), `change` (any of `status`, `priority`, `assignee`, `delegate`, `labels`, `add_labels`, `remove_labels`, `type`, `milestone`, `epic`, `cycle` and `release`, as `issue_edit` takes them), `dry_run?`, `idempotency_key?`
+  - `data`: `IssueBulkEdit`: each item's `result` (`changed`, `unchanged`, `failed` with its `error`, or `not_reached`), its `project`, `issue` and `revision` (the current one in a dry run: send it back to apply), a count per project (`projects`) and in all (`counts`)
+  Each item is its own `issue_edit` under its project's lock, with no rollback: one that fails (a stale revision, someone else's claim, an archived or unavailable project) fails alone. More than 500 items is `bulk.too_many`. With a key, each item is keyed `<key>:<issue UID>`, so a resend applies each at most once ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#bulk-edits-ship-151-call-10)).
 - `issue_move`, as `shipfr issue move`
   - Arguments: `ref`, `to` (a state's slug or label), `check?` (true: only check, write nothing), `expected_revision`; `idempotency_key?`
   - `data`: `IssueEdit` with `move`: `from`, `to`, `check`; a refusal is `workflow.transition_refused` with every reason in `details.reasons`
@@ -336,7 +340,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   It writes only that issue's `rank`, unless the place has no room, when a rebalance also re-ranks the ranked issues around it (`rebalanced`).
   The anchor is found where it is now, so two agents moving at once each land as asked; an issue already in place is `change: "unchanged"`.
   The order isn't fenced by claims; `expected_revision` is optional ([the rules](../../core/docs/order.md)).
-- **List filters**: `issue_list` combines `status`, `blocked`, `parent`, `label`, `assignee`, `delegate` and `type`; each list keeps an issue with any of its values, ignoring case, and the result names it (`label_filter`, `assignee_filter`, `delegate_filter`, `type_filter`).
+- **List filters**: `issue_list` combines `status`, `blocked`, `claimed`, `parent`, `milestone`, `epic`, `cycle`, `release`, `label`, `assignee`, `delegate`, `type` and `priority`; each list keeps an issue with any of its values, ignoring case, and the result names it (`label_filter`, `assignee_filter`, `delegate_filter`, `type_filter`, `priority_filter`, `claimed_filter`). A reference filter is named in a `*_filters` list (`milestone_filters` and the rest, each `{ uid, id }` or `"none"`) whenever it is used, and in today's singular `*_filter` when one value is given; read the list. `sort` and `direction` order the rows as the web does, missing values last ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#one-issue-query-ship-151-call-10)).
 - **The delegate** ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md#the-agent-delegate-call-7)): `delegate` names the agent profile an issue's work is handed to, beside the `assignee`, the person accountable. Every issue row has it (null when none). A claim by another agent is allowed; `issue_context`'s pack says `not the delegate (X)` on its claim line.
 - **Labels** are real lists, so a label may contain a comma (the CLI can't name one).
 - **Documents** are read where they are ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)); mounting is a person's choice, with `shipfr doc mount`, and has no tool.
