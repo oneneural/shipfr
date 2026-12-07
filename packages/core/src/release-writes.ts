@@ -51,6 +51,7 @@ import type {
 	RuntimeStore,
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
+import { bodyIsEmpty, type NoteIssue, regeneratedNotes, releaseNotes } from "./release-notes.ts";
 import { createdRelease, readWithIssues } from "./release-views.ts";
 import {
 	FULL_COMMIT,
@@ -202,6 +203,8 @@ interface EditValues {
 	readonly moveOpenTo?: ReleaseRef;
 	/** A roll back's. */
 	readonly reason?: string;
+	/** Replace the body with the notes regenerated from what shipped (ADR 0031). */
+	readonly regenerate?: true;
 }
 
 /**
@@ -577,6 +580,17 @@ async function prepare(
 	}
 
 	const changes = changesOf(asked, before);
+	if (asked.regenerate === true) {
+		if (before.status !== "released" && before.status !== "rolled_back")
+			return notShipped(shown, before);
+		const notes = regeneratedNotes(
+			before.shipped,
+			issues.value.files.map((f) => f.detail),
+		);
+		if (notes !== (before.body ?? "")) {
+			changes.push({ field: "body", previous: before.body, value: notes });
+		}
+	}
 	let ship: Omit<ReleaseShip, "open"> | undefined;
 	const now = wholeSeconds(ports.clock.now());
 	// Ship moves a planned release to released, roll back a released one to rolled back; nothing goes back to planned.
@@ -607,6 +621,15 @@ async function prepare(
 				changes.push({ field: "source", previous: before.source, value: planned.value.source });
 			}
 			changes.push({ field: "shipped", previous: before.shipped, value: planned.value.shipped });
+			// The notes (ADR 0031): written into a body left empty, from what shipped; people's text is never replaced.
+			if (bodyIsEmpty(asked.body ?? before.body)) {
+				const notes = releaseNotes(planned.value.notes);
+				if (notes !== "") {
+					const at = changes.findIndex((change) => change.field === "body");
+					if (at !== -1) changes.splice(at, 1);
+					changes.push({ field: "body", previous: before.body, value: notes });
+				}
+			}
 		} else {
 			changes.push({ field: "rolled_back_at", previous: before.rolled_back_at, value: now });
 			changes.push({
@@ -730,6 +753,7 @@ async function shipPlan(
 	Outcome<{
 		readonly ship: Omit<ReleaseShip, "open">;
 		readonly shipped: readonly string[];
+		readonly notes: readonly NoteIssue[];
 		readonly source: ReleaseSource | null;
 	}>
 > {
@@ -759,6 +783,12 @@ async function shipPlan(
 			source_from: source.value.from,
 		},
 		shipped: done.map((detail) => detail.uid as string),
+		notes: done.map((detail) => ({
+			id: detail.id,
+			uid: detail.uid as string,
+			title: detail.title,
+			type: detail.type ?? null,
+		})),
 		source: source.value.source,
 	});
 }
@@ -862,6 +892,18 @@ function wrongStatus(shown: string, before: ReleaseDetail, asked: ReleaseStatus)
 		{
 			hint: `Run \`shipfr release show ${shown}\` to see it.`,
 			details: { ref: shown, status },
+		},
+	);
+}
+
+/** `release.wrong_status` for notes regenerated before the release shipped: a ship writes its first notes. */
+function notShipped(shown: string, before: ReleaseDetail): Outcome<never> {
+	return failure(
+		"release.wrong_status",
+		`${before.version ?? shown} (${shown}) is ${before.status ?? "not shipped"}: its notes are written when it ships and regenerated only after that, so nothing was written.`,
+		{
+			hint: `Ship it with \`shipfr release ship ${shown}\`, or edit its body with \`shipfr release edit ${shown} --body-file <path>\`.`,
+			details: { ref: shown, status: before.status, allowed: ["released", "rolled_back"] },
 		},
 	);
 }
@@ -1066,6 +1108,18 @@ function parseEditValues(input: Omit<EditReleaseInput, "scope">): Outcome<EditVa
 			hint: "Give --reason <text>.",
 			details: { field: "reason" },
 		});
+	}
+	if (input.regenerate_notes === true) {
+		const clash =
+			values.body !== undefined ? "body" : values.status !== undefined ? "status" : null;
+		if (clash !== null) {
+			return failure(
+				"invalid_input",
+				`Regenerate the notes or give a ${clash}, not both: regenerating replaces the body with the notes of what shipped.`,
+				{ details: { fields: ["regenerate_notes", clash] } },
+			);
+		}
+		values.regenerate = true;
 	}
 	const asked = Object.keys(values).filter((k) => k !== "leaveOut");
 	if (asked.length === 0 && input.expected_revision === undefined) {

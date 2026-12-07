@@ -2,18 +2,22 @@ import type {
 	IssueSummary,
 	Outcome,
 	ProjectDetail,
+	ReleaseChangelog,
 	ReleaseCreate,
 	ReleaseDetail,
 	ReleaseList,
+	ReleaseNotes,
 	ReleaseShow,
 	ShippedIssue,
 } from "@shipfr/contracts";
 import { RELEASES_FOLDER } from "@shipfr/contracts";
 import { summarizeIssue } from "./issue-view.ts";
 import { loadProjectIssues, refOf } from "./issues.ts";
+import { diffLines } from "./line-diff.ts";
 import { compareStatus, statusOrder } from "./milestones.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader } from "./ports.ts";
+import { changelogMarkdown, changelogReleases, regeneratedNotes } from "./release-notes.ts";
 import {
 	findRelease,
 	loadReleases,
@@ -96,6 +100,62 @@ export async function showRelease(
 		return { uid, issue: detail === undefined ? null : summarizeIssue(detail) };
 	});
 	return success({ project: refOf(project), release, issues: ordered, shipped, states });
+}
+
+/**
+ * A release's notes (ADR 0031): the body as written and, once it shipped, the notes regenerated from its frozen
+ * `shipped` list with the line diff between them, the preview `regenerate_notes` replaces the body with.
+ */
+export async function releaseNotes(
+	content: ContentReader,
+	project: ProjectDetail,
+	ref: string,
+): Promise<Outcome<ReleaseNotes>> {
+	const wanted = parseReleaseRef(ref);
+	if (!wanted.ok) return wanted;
+	const issues = await loadProjectIssues(content, project);
+	if (!issues.ok) return issues;
+	const releases = await loadReleases(content, project);
+	if (!releases.ok) return releases;
+	const found = findRelease(releases.value, wanted.value, project);
+	if (!found.ok) return found;
+	const release = releaseDetailOf(found.value, issues.value.files, statesOf(issues.value.workflow));
+	const notes = release.body ?? "";
+	const generated =
+		release.status === "released" || release.status === "rolled_back"
+			? regeneratedNotes(
+					release.shipped,
+					issues.value.files.map(({ detail }) => detail),
+				)
+			: null;
+	return success({
+		project: refOf(project),
+		release,
+		notes,
+		generated,
+		diff: generated === null ? [] : diffLines(notes.split("\n"), generated.split("\n")),
+	});
+}
+
+/** The project's changelog (ADR 0031): its released and rolled-back releases, newest first, as Markdown. */
+export async function releaseChangelog(
+	content: ContentReader,
+	project: ProjectDetail,
+): Promise<Outcome<ReleaseChangelog>> {
+	const read = await readWithIssues(content, project);
+	if (!read.ok) return read;
+	const details = read.value.releases.map((file) => read.value.detail(file));
+	return success({
+		project: refOf(project),
+		markdown: changelogMarkdown(details),
+		releases: changelogReleases(details).map(({ uid, id, version, status, released_at }) => ({
+			uid,
+			id,
+			version,
+			status,
+			released_at,
+		})),
+	});
 }
 
 /** The project's release files and issues, read together, and a release's detail over them. */

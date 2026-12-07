@@ -96,7 +96,7 @@ import type {
 import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
 import { rankIssue } from "./rank-issue.ts";
 import { readyIssues } from "./ready.ts";
-import { listReleases, showRelease } from "./release-views.ts";
+import { listReleases, releaseChangelog, releaseNotes, showRelease } from "./release-views.ts";
 import { createRelease, editRelease } from "./release-writes.ts";
 import { relocateProject } from "./relocate-project.ts";
 import { renameDoc } from "./rename-doc.ts";
@@ -750,6 +750,12 @@ export function createShipfr(ports: Ports): Shipfr {
 					),
 				),
 			),
+		releaseNotes: ({ scope, ref }) =>
+			guard(() =>
+				inProject(scope, "read", (project) => releaseNotes(reader.content, project, ref)),
+			),
+		releaseChangelog: ({ scope }) =>
+			guard(() => inProject(scope, "read", (project) => releaseChangelog(reader.content, project))),
 		// Claims change only the runtime store, in one transaction each; reads of them never write (SHIP-37).
 		claimIssue: claim("claim"),
 		renewClaim: claim("renew"),

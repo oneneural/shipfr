@@ -3,7 +3,6 @@ import {
 	type IssueReviews,
 	type Outcome,
 	type PlanDiff,
-	type PlanDiffLine,
 	type PlanState,
 	REVIEWS_FOLDER,
 	type ReviewDecision,
@@ -22,6 +21,7 @@ import {
 	validateFrontmatter,
 } from "./frontmatter-rules.ts";
 import { ISSUE_ID_SOURCE } from "./issue-ids.ts";
+import { diffLines } from "./line-diff.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
 import { extensions, oneOf, singleLine, timestamp, uid, type ValueCheck } from "./values.ts";
@@ -527,41 +527,4 @@ export function planDiffOf(
 		to_revision: plan?.revision ?? null,
 		lines: diffLines(before, after),
 	};
-}
-
-/** A line diff by the longest common subsequence: removed lines before added ones at each change. */
-function diffLines(before: readonly string[], after: readonly string[]): PlanDiffLine[] {
-	const n = before.length;
-	const m = after.length;
-	// lcs[i][j]: the longest common subsequence of before[i..] and after[j..]. Plans are short, so n×m is small.
-	const lcs: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-	for (let i = n - 1; i >= 0; i -= 1) {
-		const row = lcs[i] as number[];
-		const below = lcs[i + 1] as number[];
-		for (let j = m - 1; j >= 0; j -= 1) {
-			row[j] =
-				before[i] === after[j]
-					? (below[j + 1] as number) + 1
-					: Math.max(below[j] as number, row[j + 1] as number);
-		}
-	}
-	const lines: PlanDiffLine[] = [];
-	let i = 0;
-	let j = 0;
-	while (i < n && j < m) {
-		if (before[i] === after[j]) {
-			lines.push({ op: " ", text: before[i] as string });
-			i += 1;
-			j += 1;
-		} else if ((lcs[i + 1]?.[j] ?? 0) >= (lcs[i]?.[j + 1] ?? 0)) {
-			lines.push({ op: "-", text: before[i] as string });
-			i += 1;
-		} else {
-			lines.push({ op: "+", text: after[j] as string });
-			j += 1;
-		}
-	}
-	for (; i < n; i += 1) lines.push({ op: "-", text: before[i] as string });
-	for (; j < m; j += 1) lines.push({ op: "+", text: after[j] as string });
-	return lines;
 }

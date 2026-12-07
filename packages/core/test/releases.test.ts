@@ -251,6 +251,7 @@ describe("release ship (AC-1, AC-2, AC-5)", () => {
 			"released_at",
 			"source",
 			"shipped",
+			"body",
 		]);
 		expect(content.releaseWrites).toStrictEqual([
 			{ name: "release-1-0-12-0.md", kind: "edit", locked: true },
@@ -275,6 +276,11 @@ describe("release ship (AC-1, AC-2, AC-5)", () => {
 				`  - ${one?.uid}`,
 				`  - ${two?.uid}`,
 				"---",
+				"",
+				"### Changed",
+				"",
+				"- Issue 1 (ATL-1)",
+				"- Issue 2 (ATL-2)",
 				"",
 			].join("\n"),
 		);
@@ -671,6 +677,352 @@ describe("release ship (AC-1, AC-2, AC-5)", () => {
 		expect(again).toMatchObject({ change: "replaced", release: { status: "released" } });
 		expect([...ports.runtime.writes.values()]).toStrictEqual([]);
 		expect(content.releaseWrites).toHaveLength(1);
+	});
+});
+
+/** Issue `ATL-<n>` done in 0.12.0, of the type given (none when null). */
+function typed(n: number, type: string | null, status = "done"): string {
+	return issueText(n, {
+		status,
+		release_uid: `"${R1_UID}"`,
+		...(type === null ? {} : { type }),
+	});
+}
+
+describe("release notes at ship (ADR 0031, call 7)", () => {
+	it("groups what shipped under Added, Fixed and Changed by type, in readable-number order", async () => {
+		const { api, content } = atlas(
+			{
+				"ATL-1-one.md": typed(1, "feature"),
+				"ATL-2-two.md": typed(2, "bug"),
+				"ATL-3-three.md": typed(3, "chore"),
+				"ATL-4-four.md": typed(4, null),
+				"ATL-5-five.md": typed(5, "bug", "canceled"),
+				"ATL-10-ten.md": typed(10, "feature"),
+			},
+			{ "release-1-0-12-0.md": releaseText("release-1", R1_UID, "0.12.0") },
+		);
+		const shipped = value(await api.editRelease({ scope, ref: "0.12.0", status: "released" }));
+		const notes = [
+			"",
+			"### Added",
+			"",
+			"- Issue 1 (ATL-1)",
+			"- Issue 10 (ATL-10)",
+			"",
+			"### Fixed",
+			"",
+			"- Issue 2 (ATL-2)",
+			"",
+			"### Changed",
+			"",
+			"- Issue 3 (ATL-3)",
+			"- Issue 4 (ATL-4)",
+			"",
+		].join("\n");
+		expect(shipped.changes.find((c) => c.field === "body")).toStrictEqual({
+			field: "body",
+			previous: "",
+			value: notes,
+		});
+		expect(shipped.release.body).toBe(notes);
+		expect(content.releaseText(ROOT, "release-1-0-12-0.md").endsWith(`---\n${notes}`)).toBe(true);
+		expect(content.releaseWrites).toHaveLength(1);
+		expect(value(await api.showRelease({ scope, ref: "0.12.0" })).release.body).toBe(notes);
+	});
+
+	it("leaves out an empty group", async () => {
+		const { api } = atlas(
+			{ "ATL-1-one.md": typed(1, "bug"), "ATL-2-two.md": typed(2, "bug") },
+			{ "release-1-0-12-0.md": releaseText("release-1", R1_UID, "0.12.0") },
+		);
+		const shipped = value(await api.editRelease({ scope, ref: "0.12.0", status: "released" }));
+		expect(shipped.release.body).toBe("\n### Fixed\n\n- Issue 1 (ATL-1)\n- Issue 2 (ATL-2)\n");
+	});
+
+	it("keeps a body people wrote, before the ship or in it", async () => {
+		const written = atlas(
+			{ "ATL-1-one.md": typed(1, "feature") },
+			{
+				"release-1-0-12-0.md": releaseText("release-1", R1_UID, "0.12.0", {}, "\nOur own notes.\n"),
+			},
+		);
+		const kept = value(await written.api.editRelease({ scope, ref: "0.12.0", status: "released" }));
+		expect(kept.changes.map((c) => c.field)).not.toContain("body");
+		expect(kept.release.body).toBe("\nOur own notes.\n");
+		expect(
+			written.content.releaseText(ROOT, "release-1-0-12-0.md").endsWith("---\n\nOur own notes.\n"),
+		).toBe(true);
+
+		const given = atlas(
+			{ "ATL-1-one.md": typed(1, "feature") },
+			{ "release-1-0-12-0.md": releaseText("release-1", R1_UID, "0.12.0") },
+		);
+		const asked = value(
+			await given.api.editRelease({
+				scope,
+				ref: "0.12.0",
+				status: "released",
+				body: "Shipped by hand.\n",
+			}),
+		);
+		expect(asked.release.body).toBe("Shipped by hand.\n");
+	});
+
+	it("writes the notes over a body of blank lines, and none when nothing shipped", async () => {
+		const blank = atlas(
+			{ "ATL-1-one.md": typed(1, "feature") },
+			{ "release-1-0-12-0.md": releaseText("release-1", R1_UID, "0.12.0", {}, "\n  \n") },
+		);
+		const filled = value(await blank.api.editRelease({ scope, ref: "0.12.0", status: "released" }));
+		expect(filled.release.body).toBe("\n### Added\n\n- Issue 1 (ATL-1)\n");
+
+		const none = atlas(
+			{ "ATL-1-one.md": typed(1, "bug", "canceled") },
+			{ "release-1-0-12-0.md": releaseText("release-1", R1_UID, "0.12.0") },
+		);
+		const empty = value(await none.api.editRelease({ scope, ref: "0.12.0", status: "released" }));
+		expect(empty.changes.map((c) => c.field)).not.toContain("body");
+		expect(empty.release.body).toBe("");
+	});
+
+	it("rolls back without touching the notes", async () => {
+		const { api } = atlas(
+			{ "ATL-1-one.md": typed(1, "feature") },
+			{ "release-1-0-12-0.md": releaseText("release-1", R1_UID, "0.12.0") },
+		);
+		const shipped = value(await api.editRelease({ scope, ref: "0.12.0", status: "released" }));
+		const rolled = value(
+			await api.editRelease({
+				scope,
+				ref: "0.12.0",
+				status: "rolled_back",
+				reason: "Broke sign-in",
+			}),
+		);
+		expect(rolled.changes.map((c) => c.field)).not.toContain("body");
+		expect(rolled.release.body).toBe(shipped.release.body);
+	});
+});
+
+describe("release notes read and regenerated (ADR 0031, call 7)", () => {
+	/** 0.12.0 shipped with ATL-1 (feature) and ATL-2 (bug), then its notes edited by a person. */
+	async function edited() {
+		const made = atlas(
+			{ "ATL-1-one.md": typed(1, "feature"), "ATL-2-two.md": typed(2, "bug") },
+			{ "release-1-0-12-0.md": releaseText("release-1", R1_UID, "0.12.0") },
+		);
+		value(await made.api.editRelease({ scope, ref: "0.12.0", status: "released" }));
+		const generated = "\n### Added\n\n- Issue 1 (ATL-1)\n\n### Fixed\n\n- Issue 2 (ATL-2)\n";
+		const people =
+			"\n### Added\n\n- Shared trips, at last (ATL-1)\n\n### Fixed\n\n- Issue 2 (ATL-2)\n";
+		value(await made.api.editRelease({ scope, ref: "0.12.0", body: people }));
+		return { ...made, generated, people };
+	}
+
+	it("reads a planned release's body with nothing to regenerate", async () => {
+		const { api } = atlas(
+			{ "ATL-1-one.md": typed(1, "feature") },
+			{
+				"release-1-0-12-0.md": releaseText("release-1", R1_UID, "0.12.0", {}, "\nDraft.\n"),
+			},
+		);
+		const read = value(await api.releaseNotes({ scope, ref: "release-1" }));
+		expect(read).toMatchObject({ notes: "\nDraft.\n", generated: null, diff: [] });
+		expect(read.release.version).toBe("0.12.0");
+	});
+
+	it("keeps an edited body, and shows what regenerating would change line by line", async () => {
+		const { api, content, generated, people } = await edited();
+		const writes = content.releaseWrites.length;
+		const read = value(await api.releaseNotes({ scope, ref: "0.12.0" }));
+		expect(read.notes).toBe(people);
+		expect(read.generated).toBe(generated);
+		expect(read.diff.filter((line) => line.op !== " ")).toStrictEqual([
+			{ op: "-", text: "- Shared trips, at last (ATL-1)" },
+			{ op: "+", text: "- Issue 1 (ATL-1)" },
+		]);
+		expect(content.releaseWrites).toHaveLength(writes);
+		// A roll back keeps people's text too.
+		const rolled = value(
+			await api.editRelease({
+				scope,
+				ref: "0.12.0",
+				status: "rolled_back",
+				reason: "Broke sign-in",
+			}),
+		);
+		expect(rolled.release.body).toBe(people);
+	});
+
+	it("replaces the body with the regenerated notes only when asked, in one revision-checked write", async () => {
+		const { api, content, generated } = await edited();
+		const read = value(await api.releaseNotes({ scope, ref: "0.12.0" }));
+		const writes = content.releaseWrites.length;
+		const done = value(
+			await api.editRelease({
+				scope,
+				ref: "0.12.0",
+				regenerate_notes: true,
+				expected_revision: read.release.revision as string,
+			}),
+		);
+		expect(done.change).toBe("replaced");
+		expect(done.changes).toStrictEqual([{ field: "body", previous: read.notes, value: generated }]);
+		expect(done.release.body).toBe(generated);
+		expect(content.releaseWrites).toHaveLength(writes + 1);
+		const again = value(await api.editRelease({ scope, ref: "0.12.0", regenerate_notes: true }));
+		expect(again.change).toBe("unchanged");
+		expect(content.releaseWrites).toHaveLength(writes + 1);
+	});
+
+	it("refuses a stale revision, a planned release, and a body or status with it, writing nothing", async () => {
+		const { api, content } = await edited();
+		const writes = content.releaseWrites.length;
+		const read = value(await api.releaseNotes({ scope, ref: "0.12.0" }));
+		value(await api.editRelease({ scope, ref: "0.12.0", title: "Trips" }));
+		expect(
+			error(
+				await api.editRelease({
+					scope,
+					ref: "0.12.0",
+					regenerate_notes: true,
+					expected_revision: read.release.revision as string,
+				}),
+			).code,
+		).toBe("conflict.stale_revision");
+		expect(
+			error(await api.editRelease({ scope, ref: "0.12.0", regenerate_notes: true, body: "x" })),
+		).toMatchObject({ code: "invalid_input", details: { fields: ["regenerate_notes", "body"] } });
+		expect(
+			error(
+				await api.editRelease({
+					scope,
+					ref: "0.12.0",
+					regenerate_notes: true,
+					status: "rolled_back",
+					reason: "No",
+				}),
+			),
+		).toMatchObject({ code: "invalid_input", details: { fields: ["regenerate_notes", "status"] } });
+		expect(content.releaseWrites).toHaveLength(writes + 1);
+
+		const planned = atlas(
+			{ "ATL-1-one.md": typed(1, "feature") },
+			{ "release-1-0-12-0.md": releaseText("release-1", R1_UID, "0.12.0") },
+		);
+		expect(
+			error(await planned.api.editRelease({ scope, ref: "0.12.0", regenerate_notes: true })),
+		).toMatchObject({ code: "release.wrong_status", details: { status: "planned" } });
+		expect(planned.content.releaseWrites).toHaveLength(0);
+	});
+
+	it("regenerates from what shipped as it is now, naming an issue no longer there by its UID", async () => {
+		const { api, content } = await edited();
+		// ATL-1 is now a bug, retitled; ATL-2 is gone.
+		content.issue(
+			ROOT,
+			"ATL-1-one.md",
+			typed(1, "bug").replace('title: "Issue 1"', 'title: "Shared trips"'),
+		);
+		content.issues.get(ROOT)?.delete("ATL-2-two.md");
+		const read = value(await api.releaseNotes({ scope, ref: "0.12.0" }));
+		expect(read.generated).toBe(
+			`\n### Fixed\n\n- Shared trips (ATL-1)\n\n### Changed\n\n- ${shippedUid(read.release.shipped, 1)}\n`,
+		);
+	});
+});
+
+/** The shipped UID at index `at`. */
+function shippedUid(shipped: readonly string[], at: number): string {
+	return shipped[at] as string;
+}
+
+describe("release changelog (ADR 0031, call 7)", () => {
+	const MARKER = "<!-- shipfr release changelog -->";
+
+	it("is the marker and the heading alone when nothing shipped", async () => {
+		const { api } = shippable();
+		const changelog = value(await api.releaseChangelog({ scope }));
+		expect(changelog.markdown).toBe(`${MARKER}\n\n# Changelog\n`);
+		expect(changelog.releases).toStrictEqual([]);
+	});
+
+	it("lists released and rolled-back releases newest first, planned ones left out", async () => {
+		const at = (time: string) => `"${time}"`;
+		const R4_UID = "019b3fa1-2ce8-7000-8000-0000000000f4";
+		const R5_UID = "019b3fa1-2ce8-7000-8000-0000000000f5";
+		const { api, content } = atlas(
+			{},
+			{
+				"release-1-0-10-0.md": releaseText(
+					"release-1",
+					R1_UID,
+					"0.10.0",
+					{ status: "released" },
+					"\nBy hand, no date.\n",
+				),
+				"release-2-0-11-0.md": releaseText(
+					"release-2",
+					R2_UID,
+					"0.11.0",
+					{
+						status: "rolled_back",
+						released_at: at("2026-11-01T09:00:00Z"),
+						rolled_back_at: at("2026-11-02T09:00:00Z"),
+						rollback_reason: '"Broke sign-in"',
+					},
+					"\n\n### Fixed\n\n- Sign-in code email arrives once (ATL-42)\n\n\n",
+				),
+				"release-3-0-12-0.md": releaseText("release-3", R3_UID, "0.12.0", {
+					status: "released",
+					released_at: at("2026-11-21T04:30:00Z"),
+				}),
+				"release-4-0-12-1.md": releaseText(
+					"release-4",
+					R4_UID,
+					"0.12.1",
+					{ status: "released", released_at: at("2026-11-21T04:30:00Z") },
+					"\n### Added\n\n- Open a shared trip in the web app (ATL-46)\n",
+				),
+				"release-5-0-13-0.md": releaseText("release-5", R5_UID, "0.13.0", {}, "\nPlanned.\n"),
+			},
+		);
+		const writes = content.releaseWrites.length;
+		const changelog = value(await api.releaseChangelog({ scope }));
+		expect(changelog.markdown).toBe(
+			[
+				MARKER,
+				"",
+				"# Changelog",
+				"",
+				"## 0.12.1 (2026-11-21)",
+				"",
+				"### Added",
+				"",
+				"- Open a shared trip in the web app (ATL-46)",
+				"",
+				"## 0.12.0 (2026-11-21)",
+				"",
+				"## 0.11.0 (2026-11-01) (rolled back)",
+				"",
+				"### Fixed",
+				"",
+				"- Sign-in code email arrives once (ATL-42)",
+				"",
+				"## 0.10.0 (no date)",
+				"",
+				"By hand, no date.",
+				"",
+			].join("\n"),
+		);
+		expect(changelog.releases.map((r) => [r.version, r.status])).toStrictEqual([
+			["0.12.1", "released"],
+			["0.12.0", "released"],
+			["0.11.0", "rolled_back"],
+			["0.10.0", "released"],
+		]);
+		expect(content.releaseWrites).toHaveLength(writes);
 	});
 });
 
