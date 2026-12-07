@@ -409,6 +409,7 @@ describe("invalidationsFor", () => {
 		for (const kind of ["issue.created", "issue.edited", "issue.renamed", "issue.deleted"]) {
 			expect(invalidationsFor(change(kind))).toStrictEqual([
 				["project", "p-1"],
+				["doc-links", "p-1"],
 				["search"],
 				["index"],
 				["activity"],
@@ -416,12 +417,43 @@ describe("invalidationsFor", () => {
 		}
 	});
 
+	it("reads the link report again only for a change that can move a link (SHIP-330.8)", () => {
+		const edited = (fields: readonly string[]): ServiceEvent =>
+			({ ...change("issue.edited"), origin: "shipfr", fields }) as ServiceEvent;
+		const keys = (event: ServiceEvent) => {
+			const stale = invalidationsFor(event);
+			return stale === "all" ? stale : stale.map((key) => key.join(" "));
+		};
+		// An issue's status, assignee or rank never moves a link; its body or documents may.
+		for (const fields of [["status"], ["assignee", "labels"], ["rank"]]) {
+			expect(keys(edited(fields))).not.toContain("doc-links p-1");
+		}
+		for (const fields of [["body"], ["status", "documents"]]) {
+			expect(keys(edited(fields))).toContain("doc-links p-1");
+		}
+		for (const kind of [
+			"issue.claimed",
+			"issue.claim_renewed",
+			"comment.added",
+			"execution.updated",
+		]) {
+			expect(keys(change(kind))).not.toContain("doc-links p-1");
+		}
+		expect(keys(change("project.edited", false))).toContain("doc-links p-1");
+	});
+
 	it("refreshes the project on a document change, and on any change of a kind it doesn't know", () => {
 		const documentChange = {
 			...change("document.changed", false),
 			document: { path: "docs/guide.md", mount: "docs", previous_path: null },
 		} as ServiceEvent;
-		const refreshed = [["project", "p-1"], ["search"], ["index"], ["activity"]];
+		const refreshed = [
+			["project", "p-1"],
+			["doc-links", "p-1"],
+			["search"],
+			["index"],
+			["activity"],
+		];
 		expect(invalidationsFor(documentChange)).toStrictEqual(refreshed);
 		expect(invalidationsFor(change("something.newer", false))).toStrictEqual(refreshed);
 	});
@@ -431,6 +463,7 @@ describe("invalidationsFor", () => {
 			expect(invalidationsFor(change(kind, false))).toStrictEqual([
 				["projects"],
 				["project", "p-1"],
+				["doc-links", "p-1"],
 				["search"],
 				["index"],
 				["activity"],

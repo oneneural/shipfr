@@ -263,3 +263,88 @@ describe("doc links reports the project's broken and ambiguous links (SHIP-330.3
 		expect(value(await api.listDocLinks({ scope, problems: true }))).toStrictEqual(without);
 	});
 });
+
+describe("link reports stay fast on large projects (SHIP-330.8)", () => {
+	/** What one call asked of the files: the mount walks, each document's reads, and each path's existence checks. */
+	function counted(calls: readonly string[]) {
+		const walks = calls.filter((call) => call.startsWith("listMount")).length;
+		const reads = new Map<string, number>();
+		for (const call of calls.filter((c) => c.startsWith("readDocument "))) {
+			const path = call.slice("readDocument ".length);
+			reads.set(path, (reads.get(path) ?? 0) + 1);
+		}
+		const checks = (path: string): number =>
+			calls.filter((c) => c === `inspectMount ${path}`).length;
+		return { walks, most: Math.max(0, ...reads.values()), reads, checks };
+	}
+
+	it("doc show walks the mounts once and reads the record IDs once, however many of its parts ask", async () => {
+		const { api, content } = atlas();
+		value(await api.rebuildIndex({ scope }));
+		// docs/x.md has a record ID another document shares (record warnings), docs/a.md links it by that ID (a
+		// backlink found through the record IDs) and itself links record IDs (its link warnings): every part that
+		// needs the documents or their record IDs asks.
+		for (const path of ["docs/x.md", "docs/a.md", "decision-99"]) {
+			content.documentCalls.length = 0;
+			await api.showDoc({ scope, path });
+			const { walks, most } = counted(content.documentCalls);
+			expect(walks, `${path} walks`).toBe(1);
+			expect(
+				most,
+				`${path} reads ${JSON.stringify([...counted(content.documentCalls).reads].filter(([, n]) => n > 1))}`,
+			).toBe(1);
+		}
+		content.documentCalls.length = 0;
+		value(await api.showDoc({ scope, path: "docs/x.md" }));
+		// The record IDs: every listed document read once (the index holds the links, so no backlink reads one again).
+		expect(counted(content.documentCalls).reads.size).toBeGreaterThan(5);
+	});
+
+	it("the report walks the mounts once and reads the record IDs once", async () => {
+		const { api, content } = atlas();
+		value(await api.rebuildIndex({ scope }));
+		content.documentCalls.length = 0;
+		value(await api.listDocLinks({ scope, problems: true }));
+		const { walks, reads } = counted(content.documentCalls);
+		expect(walks).toBe(1);
+		expect(JSON.stringify([...reads].filter(([, n]) => n > 1))).toBe("[]");
+	});
+
+	it("pages the report like the other lists, counting the whole project in checked", async () => {
+		const { api } = atlas();
+		const whole = value(await api.listDocLinks({ scope, problems: true }));
+		expect(whole).toMatchObject({ total: 15, next_cursor: null });
+		const first = value(await api.listDocLinks({ scope, problems: true, limit: 10 }));
+		expect(first.links).toStrictEqual(whole.links.slice(0, 10));
+		expect(first).toMatchObject({ total: 15, checked: whole.checked });
+		if (first.next_cursor === null) throw new Error("no next page");
+		const second = value(
+			await api.listDocLinks({ scope, problems: true, limit: 10, cursor: first.next_cursor }),
+		);
+		expect(second.links).toStrictEqual(whole.links.slice(10));
+		expect(second.next_cursor).toBeNull();
+		// A cursor belongs to its list: another `problems` refuses it, and a bad limit is refused before any scan.
+		const other = await api.listDocLinks({ scope, limit: 10, cursor: first.next_cursor });
+		expect(other.ok).toBe(false);
+		const bad = await api.listDocLinks({ scope, limit: 0 });
+		expect(bad.ok).toBe(false);
+	});
+
+	it("checks a missing target once, however many files link it", async () => {
+		const { api, content } = atlas(NO_RECORDS);
+		for (let n = 0; n < 40; n += 1) {
+			content.document(
+				ROOT,
+				`docs/many/m${n}.md`,
+				`# M${n}\n\n[gone](../gone.md) and [[docs/nowhere.md]].\n`,
+			);
+		}
+		content.documentCalls.length = 0;
+		const report = value(await api.listDocLinks({ scope, problems: true }));
+		expect(report.links.filter((l) => l.target === "docs/gone.md")).toHaveLength(43);
+		const { checks, walks } = counted(content.documentCalls);
+		expect(checks("docs/gone.md")).toBe(1);
+		expect(checks("docs/nowhere.md")).toBe(1);
+		expect(walks).toBe(1);
+	});
+});

@@ -154,6 +154,21 @@ describe("broken and ambiguous links (SHIP-330.3)", () => {
 		if (!mcp.structuredContent.ok) throw new Error(JSON.stringify(mcp.structuredContent.error));
 		expect(mcp.structuredContent.command).toBe("doc.links");
 		expect(rows(mcp.structuredContent.data)).toStrictEqual(problems);
+		// Paged like the other list tools (SHIP-330.8): a page at a time, the cursor leading on, the same rows in all.
+		const paged: string[] = [];
+		let cursor: string | null | undefined;
+		do {
+			const page = (await mcpCall(m, root, "doc_links", {
+				limit: 2,
+				...(cursor === undefined || cursor === null ? {} : { cursor }),
+			})) as { structuredContent: Envelope<DocLinks> };
+			if (!page.structuredContent.ok) throw new Error(JSON.stringify(page.structuredContent.error));
+			expect(page.structuredContent.data.links.length).toBeLessThanOrEqual(2);
+			expect(page.structuredContent.data.total).toBe(problems.length);
+			paged.push(...rows(page.structuredContent.data));
+			cursor = page.structuredContent.data.next_cursor;
+		} while (cursor !== null);
+		expect(paged).toStrictEqual(problems);
 		const post = async (headers: Record<string, string>): Promise<Outcome<DocLinks>> => {
 			const response = await fetch(`${service.address}/v1/listDocLinks`, {
 				method: "POST",

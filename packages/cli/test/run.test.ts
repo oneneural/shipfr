@@ -3620,6 +3620,7 @@ describe("shipfr doc", () => {
 		await run(["doc", "show", "docs/guide.md"], api);
 		await run(["doc", "links"], api);
 		await run(["doc", "links", "--problems", "--project", "ATL"], api);
+		await run(["doc", "links", "--limit", "2", "--cursor", "abc"], api);
 		await run(
 			[
 				"doc",
@@ -3649,6 +3650,7 @@ describe("shipfr doc", () => {
 			["showDoc", { scope, path: "docs/guide.md" }],
 			["listDocLinks", { scope }],
 			["listDocLinks", { scope: { ...scope, project: "ATL" }, problems: true }],
+			["listDocLinks", { scope, limit: 2, cursor: "abc" }],
 			[
 				"mountDocs",
 				{
@@ -4260,6 +4262,8 @@ describe("shipfr doc", () => {
 				},
 			],
 			checked: { documents: 4, issues: 1, links: 7, unresolved: 2, ambiguous: 1 },
+			total: 3,
+			next_cursor: null,
 		} as const;
 		const shown = await run(
 			["doc", "links", "--problems"],
@@ -4285,6 +4289,25 @@ describe("shipfr doc", () => {
 		expect(none.stdout).toContain("7 links in 4 documents and 1 issue: none broken or ambiguous.");
 		const json = await run(["doc", "links", "--json"], fakeApi({ ok: true, value, warnings: [] }));
 		expect(JSON.parse(json.stdout)).toMatchObject({ ok: true, command: "doc.links", data: value });
+		expect(shown.stdout).not.toContain("For the next page");
+		const paged = await run(
+			["doc", "links", "--problems", "--limit", "2"],
+			fakeApi({
+				ok: true,
+				value: { ...value, links: value.links.slice(0, 2), next_cursor: "c2" },
+				warnings: [],
+			}),
+		);
+		expect(paged.stdout).toContain(
+			"2 shown. For the next page, run the same command with --cursor c2",
+		);
+		const badLimit = await run(["doc", "links", "--limit", "x", "--json"], fakeApi(null as never));
+		expect(badLimit.code).toBe(2);
+		expect(JSON.parse(badLimit.stdout)).toMatchObject({
+			ok: false,
+			command: "doc.links",
+			error: { code: "invalid_input" },
+		});
 	});
 
 	it("says what mount and unmount changed", async () => {
