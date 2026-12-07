@@ -22,18 +22,23 @@ async function accessible(page: Page, where: string): Promise<void> {
 }
 
 function data<T>(m: M, cwd: string, args: readonly string[]): T {
-	const run = shipfr([...args, "--json"], cwd, m);
+	const run = shipfr([...args, "--json"], cwd, m, IN_ZONE);
 	const envelope = JSON.parse(run.stdout) as Envelope<T>;
 	if (!envelope.ok) throw new Error(run.stdout);
 	return envelope.data;
 }
 
-/** The local date `days` from today, as the service reads today. */
+/**
+ * The time zone every process here runs in: the fixed `Etc/GMT` zone where it is about noon as the file loads, so
+ * today's date (the service derives each cycle's phase from it) can't change while the test runs.
+ */
+const OFFSET = 12 - new Date().getUTCHours();
+const ZONE = OFFSET >= 0 ? `Etc/GMT-${OFFSET}` : `Etc/GMT+${-OFFSET}`;
+const IN_ZONE = { TZ: ZONE };
+
+/** The date `days` from today in `ZONE`. */
 function localDate(days: number): string {
-	const today = new Date();
-	const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() + days);
-	const pad = (n: number): string => String(n).padStart(2, "0");
-	return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
+	return new Date(Date.now() + OFFSET * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
 }
 
 const row = (id: string): string => `document.querySelector('[data-cycle-row="${id}"]')`;
@@ -44,15 +49,16 @@ describe.skipIf(browser === null)("cycles in the browser (ADR 0031)", () => {
 		async (colorScheme) => {
 			const m = machine();
 			const atlas = m.project("atlas");
-			expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
-			const { address } = await startService(m);
+			expect(shipfr(["project", "add"], atlas, m, IN_ZONE).code).toBe(0);
+			const { address } = await startService(m, IN_ZONE);
 			const open = JSON.parse(
-				shipfr(["open", "--no-browser", "--json"], atlas, m).stdout,
+				shipfr(["open", "--no-browser", "--json"], atlas, m, IN_ZONE).stdout,
 			) as Envelope<WebOpen>;
 			if (!open.ok) throw new Error(JSON.stringify(open.error));
 			const context = await (browser as Browser).newContext({
 				viewport: { width: 1440, height: 900 },
 				colorScheme,
+				timezoneId: ZONE,
 			});
 			onTestFinished(() => context.close());
 			const page = await context.newPage();
@@ -89,10 +95,11 @@ describe.skipIf(browser === null)("cycles in the browser (ADR 0031)", () => {
 				],
 				atlas,
 				m,
+				IN_ZONE,
 			);
 			expect(made.code, made.stderr).toBe(0);
 			for (const ref of ["ATL-42", "ATL-41"]) {
-				const edit = shipfr(["issue", "edit", ref, "--cycle", "cycle-1"], atlas, m);
+				const edit = shipfr(["issue", "edit", ref, "--cycle", "cycle-1"], atlas, m, IN_ZONE);
 				expect(edit.code, edit.stderr).toBe(0);
 			}
 

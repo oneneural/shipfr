@@ -61,6 +61,8 @@ export type LinkCode =
 	| "link.cycle_unresolved"
 	/** Two cycle files' dates overlap, made by hand: on both (ADR 0031). */
 	| "cycle.overlap"
+	/** `cycle move-unfinished` moved issues into a cycle that has ended (ADR 0031). */
+	| "cycle.past"
 	/** A `related` entry that names no issue it can show, with its disclosure (ADR 0031). */
 	| "link.related_unresolved"
 	/** `duplicate_of` names no issue it can show, with its disclosure (ADR 0031). */

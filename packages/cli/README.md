@@ -125,7 +125,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   and `cycle move-unfinished <ref> [--to REF] [--dry-run] [--idempotency-key K]`:
   optional cycles in `.shipfr/cycles/cycle-<n>[-<slug>].md`, upcoming, current or past by today's local date, with progress and days left.
   A date left out follows the latest cycle; dates that overlap another cycle exit 4 with `cycle.overlap` and write nothing.
-  `move-unfinished` moves the cycle's issues not done or canceled to the next cycle (or `--to`), each its own issue edit, and reports each one
+  `move-unfinished` moves the cycle's issues not done or canceled to the next cycle (or `--to`), each its own issue edit, and reports each one; it exits 1 when any issue failed
   ([ADR 0031](../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#cycles-ship-157-call-4), [cycles](../core/docs/cycles.md), [output](docs/output.md#cycles)).
 - `shipfr issue move <ref> --to STATE [--check] [--override --reason TEXT | --reason TEXT] [--expected-revision R]
   [--idempotency-key K] [--actor NAME]`:

@@ -57,6 +57,18 @@ describe("cycles in the app", () => {
 			"cycle-2",
 			"cycle-1",
 		]);
+		// One the service would refuse says why.
+		expect(
+			cycleChoices([
+				cycle(1),
+				cycle(2, { valid: false, state: "invalid", phase: null, starts: null }),
+				cycle(3, { valid: false, state: "read_only", phase: "upcoming", starts: "2026-12-15" }),
+			]).map((c) => [c.id, c.unusable]),
+		).toStrictEqual([
+			["cycle-1", null],
+			["cycle-3", "Read-only: a newer ShipFR wrote it"],
+			["cycle-2", "Its file has problems to fix first"],
+		]);
 		expect(cycleSections([])).toStrictEqual([]);
 	});
 

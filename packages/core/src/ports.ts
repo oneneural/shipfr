@@ -1204,6 +1204,11 @@ export type KeyedOperation =
 	 */
 	| "issue.rank"
 	| "issue.next"
+	/**
+	 * Moving a cycle's unfinished issues (ADR 0031): its key only, whose receipt is the whole result. Each issue's move is
+	 * an `issue.edit` with a key and journal entry of its own.
+	 */
+	| "cycle.move-unfinished"
 	| "doc.mount"
 	| "doc.unmount"
 	/** A document created or updated (ADR 0017), or text appended under a heading (ADR 0027): its key, and the journal entry of its file. */

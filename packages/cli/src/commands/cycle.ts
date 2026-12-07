@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { EXIT_SOME_FAILED } from "../exit-codes.ts";
 import * as human from "../human.ts";
 import { byActor, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
 import { readBody } from "./issue-input.ts";
@@ -172,5 +173,7 @@ export function registerCycle(cli: Runner, program: Command): void {
 			cli.report("cycle.move-unfinished", keyedHint(outcome, options), (value, here) =>
 				human.cycleMoveUnfinished(value, here),
 			);
+			// ADR 0031's bulk rule: any issue that failed makes the run fail, with every result still printed.
+			if (outcome.ok && outcome.value.counts.failed > 0) cli.exitCode = EXIT_SOME_FAILED;
 		});
 }

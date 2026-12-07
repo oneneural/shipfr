@@ -79,15 +79,38 @@ export interface CycleChoice {
 	readonly id: string;
 	readonly title: string | null;
 	readonly phase: CyclePhase | null;
+	/**
+	 * Why no issue can be put in it, which the service would refuse: its file is invalid (unreadable dates too) or
+	 * read-only. Null when it takes issues. A filter still offers such a cycle; a picker shows it disabled.
+	 */
+	readonly unusable: string | null;
 }
 
-/** The cycles an issue can be put in: each with a UID and an ID, current first, then upcoming, then past. */
+/** Why a cycle can't take issues, or null when it can. */
+function unusableOf(cycle: CycleSummary): string | null {
+	if (cycle.state === "read_only") return "Read-only: a newer ShipFR wrote it";
+	if (!cycle.valid || cycle.phase === null) return "Its file has problems to fix first";
+	return null;
+}
+
+/**
+ * The cycles a picker or filter offers: each with a UID and an ID, current first, then upcoming, then past, and
+ * whether it can take issues.
+ */
 export function cycleChoices(cycles: readonly CycleSummary[]): readonly CycleChoice[] {
 	return cycleSections(cycles).flatMap((section) =>
 		section.cycles.flatMap((cycle) =>
 			cycle.uid === null || cycle.id === null
 				? []
-				: [{ uid: cycle.uid, id: cycle.id, title: cycle.name, phase: cycle.phase }],
+				: [
+						{
+							uid: cycle.uid,
+							id: cycle.id,
+							title: cycle.name,
+							phase: cycle.phase,
+							unusable: unusableOf(cycle),
+						},
+					],
 		),
 	);
 }

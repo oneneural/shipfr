@@ -35,14 +35,16 @@ There is no status key. A cycle with an error is listed with its diagnostics and
 - **A new sub-issue** is in no cycle unless its create names one: a cycle is planned issue by issue, so the parent's isn't copied.
 - **No cycle, no key:** an issue in no cycle has no `cycle_uid` in its JSON and `issue show` has no `cycle`.
 - **Links:** a `cycle_uid` that matches no cycle is the warning `link.cycle_unresolved` on the issue, which stays valid.
-- **Listing issues:** `issue list --cycle <ref>|current|next` keeps the issues in that cycle and `--cycle none` those in none; `data.cycle_filter` names it. `cycle show` lists them by state in workflow order, then by readable ID.
+- **Listing issues:** `issue list --cycle <ref>|current|next` keeps the issues in that cycle and `--cycle none` those in none; `data.cycle_filter` names it. A cycle file with problems still filters, as reads never refuse: its diagnostics come back as warnings naming the file (only one without a readable UID or ID is refused). Putting an issue in such a cycle is refused. `cycle show` lists them by state in workflow order, then by readable ID.
 - **A folder that can't be read** never fails a read of issues: `issue list` and `issue show` answer with each `cycle_uid` unresolved and the warning `cycles.unreadable`. Only `issue list --cycle <ref>`, which needs the cycles, fails.
 - **No carry-over:** a past cycle keeps its unfinished issues, shown as unfinished.
 
 ## Move unfinished
 
 `moveUnfinished` moves a cycle's issues in neither a `done` nor a `canceled` category to another cycle, by default the next one (the first starting after it ends).
-Each issue is its own `editIssue` of `cycle_uid`, checked against the revision read and keyed `<key>:<issue UID>`, so the gates, claims and revisions hold per issue and one that fails stays alone; nothing is rolled back.
+Each issue is its own `editIssue` of `cycle_uid`, checked against the revision read and keyed `<key>:<issue UID>` (a key longer than 90 characters gives its SHA-256 digest instead, so two keys never share an issue's key), so the gates, claims and revisions hold per issue and one that fails stays alone; nothing is rolled back.
+A cycle to move to that is invalid is refused once, before any issue (`validation.failed`). Moving into a cycle that has ended is allowed, with the warning `cycle.past`.
+With a key, the move as a whole is keyed too (`cycle.move-unfinished`, a key without a journal entry): a resend after a lost answer gets the first result again, every issue it moved included, with `idempotency.replayed`. A resend after a run that stopped part way goes on, each issue's own key moving it at most once.
 The answer lists each issue as `changed`, `unchanged` or `failed` (with its error), with the counts. `dry_run` answers what it would do and writes nothing.
 It is a cycle operation on the CLI (`cycle move-unfinished`), HTTP and the web, with no MCP tool.
 

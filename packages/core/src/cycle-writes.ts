@@ -7,6 +7,7 @@ import {
 	type CycleDetail,
 	type CycleEdit,
 	type CycleMoveUnfinished,
+	type Diagnostic,
 	type EditCycleInput,
 	type EditIssueInput,
 	FORMAT_VERSION,
@@ -16,6 +17,7 @@ import {
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
+import { revisionOf } from "@shipfr/markdown";
 import { slugOf } from "./create-issue.ts";
 import { createdCycle, readWithIssues } from "./cycle-views.ts";
 import {
@@ -36,7 +38,7 @@ import {
 import { parseExpectedRevision, short } from "./edit-issue.ts";
 import { parseBody, text } from "./edit-values.ts";
 import { publish } from "./events.ts";
-import { parseIdempotencyKey } from "./idempotency.ts";
+import { parseIdempotencyKey, takeKey } from "./idempotency.ts";
 import { summarizeIssue } from "./issue-view.ts";
 import { refOf } from "./issues.ts";
 import { interrupted, isCycleWrite, journaledWrite, type WriteSession } from "./journal.ts";
@@ -603,6 +605,10 @@ function stale(shown: string, file: string, expected: string, current: string): 
  * lock, journaled, checked against the revision read here, keyed `<key>:<issue UID>`), so the gates, claims and
  * revisions apply per issue and one that fails stays alone. `to` defaults to `next`: the first cycle starting after
  * `ref` ends. Nothing is rolled back.
+ *
+ * With an idempotency key the move as a whole is keyed too (`cycle.move-unfinished`): a resend after a lost answer
+ * gets the first run's result, every issue it moved included. A resend after a run that stopped part way finds the key
+ * pending and goes on: each issue's own key still moves it at most once.
  */
 export async function moveUnfinished(
 	ports: CyclePorts,
@@ -612,6 +618,55 @@ export async function moveUnfinished(
 ): Promise<Outcome<CycleMoveUnfinished>> {
 	const key = parseIdempotencyKey(input.idempotency_key);
 	if (!key.ok) return key;
+	// A dry run neither records nor replays a key, as an issue edit's doesn't.
+	const opKey = input.dry_run === true ? null : key.value;
+	if (opKey !== null) {
+		const taken = await ports.locks.withProjectLock(project.uid, () =>
+			takeKey<CycleMoveUnfinished>(ports.runtime, ports.clock, {
+				key: opKey,
+				operation: "cycle.move-unfinished",
+				projectUid: project.uid,
+				input: { ref: input.ref, to: input.to ?? "next" },
+			}),
+		);
+		if (taken !== null && !(!taken.ok && taken.error.code === "conflict.idempotency_pending")) {
+			return taken;
+		}
+	}
+	let outcome: Outcome<CycleMoveUnfinished>;
+	try {
+		outcome = await moveOnce(ports, project, input, key.value, editIssue);
+	} catch (error) {
+		if (opKey !== null) await ports.runtime.releaseKey(opKey).catch(() => undefined);
+		throw error;
+	}
+	if (opKey !== null) {
+		// A move that ran is the key's answer, issues that failed included; one refused before any issue frees it.
+		await ports.locks.withProjectLock(project.uid, () =>
+			outcome.ok
+				? ports.runtime.completeKey(opKey, outcome, ports.clock.now())
+				: ports.runtime.releaseKey(opKey),
+		);
+	}
+	return outcome;
+}
+
+/** Each issue's own key: the move's, or its digest when that is too long, a colon and the issue's UID. */
+function issueKeyOf(key: string, issueUid: string): string {
+	const prefix =
+		key.length <= 90
+			? key
+			: `h${revisionOf(new TextEncoder().encode(key)).slice("sha256:".length)}`;
+	return `${prefix}:${issueUid}`;
+}
+
+async function moveOnce(
+	ports: CyclePorts,
+	project: ProjectDetail,
+	input: Omit<MoveUnfinishedInput, "scope">,
+	key: string | null,
+	editIssue: (input: Omit<EditIssueInput, "scope">) => Promise<Outcome<IssueEdit>>,
+): Promise<Outcome<CycleMoveUnfinished>> {
 	const fromWhen = relativeCycle(input.ref);
 	const fromRef = fromWhen === null ? parseCycleRef(input.ref) : null;
 	if (fromRef !== null && !fromRef.ok) return fromRef;
@@ -654,6 +709,26 @@ export async function moveUnfinished(
 			{ details: { field: "to", ref: input.ref, to: toText } },
 		);
 	}
+	// A cycle no issue can be put in is refused once, rather than for each issue.
+	if (to.value.diagnostics.some((d) => d.severity === "error")) {
+		return failure(
+			"validation.failed",
+			`${shownOf(to.value)} (${to.value.fields.file}) is invalid, so no issue can be moved to it until the file is fixed. Nothing was written.`,
+			{ details: { file: to.value.fields.file, diagnostics: to.value.diagnostics } },
+		);
+	}
+	// Moving into a cycle that has ended is allowed, and said.
+	const toDates = datesOf(to.value);
+	const warnings: Diagnostic[] =
+		toDates !== null && toDates.ends < today
+			? [
+					{
+						code: "cycle.past",
+						severity: "warning",
+						message: `${shownOf(to.value)} ended on ${toDates.ends}: its issues are moved into a past cycle.`,
+					},
+				]
+			: [];
 	const unfinished = issues.filter(({ detail }) => {
 		if (detail.cycle_uid !== fromUid) return false;
 		const category = states.find((state) => state.slug === detail.status)?.category;
@@ -667,9 +742,9 @@ export async function moveUnfinished(
 			ref,
 			cycle: toUid,
 			...(detail.revision === null ? {} : { expected_revision: detail.revision }),
-			...(key.value === null || detail.uid === null
+			...(key === null || detail.uid === null
 				? {}
-				: { idempotency_key: `${key.value.slice(0, 90)}:${detail.uid}` }),
+				: { idempotency_key: issueKeyOf(key, detail.uid) }),
 			...(dryRun ? { dry_run: true } : {}),
 			...(input.actor === undefined ? {} : { actor: input.actor }),
 		});
@@ -694,12 +769,15 @@ export async function moveUnfinished(
 	const fromLink = cycleLinkOf(cycles, fromUid, today);
 	const toLink = cycleLinkOf(cycles, toUid, today);
 	if (fromLink === null || toLink === null) throw new Error("a cycle with a uid has no link");
-	return success({
-		project: refOf(project),
-		from: fromLink,
-		to: toLink,
-		dry_run: dryRun,
-		issues: moved,
-		counts: { changed: count("changed"), unchanged: count("unchanged"), failed: count("failed") },
-	});
+	return success(
+		{
+			project: refOf(project),
+			from: fromLink,
+			to: toLink,
+			dry_run: dryRun,
+			issues: moved,
+			counts: { changed: count("changed"), unchanged: count("unchanged"), failed: count("failed") },
+		},
+		warnings,
+	);
 }

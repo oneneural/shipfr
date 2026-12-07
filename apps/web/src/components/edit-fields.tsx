@@ -383,11 +383,17 @@ export function CyclePicker({
 							key={cycle.uid}
 							value={cycle.uid}
 							label={cycleText(cycle)}
+							// A cycle the service would refuse is shown, with why, but can't be picked.
+							disabled={cycle.unusable !== null && cycle.uid !== cycleUid}
 							data-cycle-option={cycle.id}
+							data-unusable={cycle.unusable === null ? undefined : ""}
+							className="data-disabled:opacity-60"
 						>
 							<span className="font-mono text-muted-foreground text-xs">{cycle.id}</span>
 							<span className="truncate">{cycle.title ?? ""}</span>
-							{cycle.phase === "current" ? (
+							{cycle.unusable !== null ? (
+								<span className="text-muted-foreground text-xs">{cycle.unusable}</span>
+							) : cycle.phase === "current" ? (
 								<span className="text-muted-foreground text-xs">Current</span>
 							) : null}
 						</MenuRadioItem>

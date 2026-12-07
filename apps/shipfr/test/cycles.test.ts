@@ -11,7 +11,7 @@ import type {
 	IssueList,
 	IssueShow,
 } from "@shipfr/contracts";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { failed, machine, success } from "./harness.ts";
 
 // ADR 0031, "Cycles": optional cycles from the command line, their phase from today's local date, overlaps refused,
@@ -31,10 +31,17 @@ async function atlas() {
 	return { m, project, json, text };
 }
 
-/**
- * The date `days` from the harness's today: its fixed clock reads 2026-11-29T12:00Z, which is 2026-11-29 in every time
- * zone from UTC-11 to UTC+11.
- */
+// Each test runs in UTC: the harness's fixed clock reads 2026-11-29T12:00Z, which is the 30th at UTC+12 or later.
+const MACHINE_ZONE = process.env.TZ;
+beforeEach(() => {
+	process.env.TZ = "UTC";
+});
+afterAll(() => {
+	if (MACHINE_ZONE === undefined) delete process.env.TZ;
+	else process.env.TZ = MACHINE_ZONE;
+});
+
+/** The date `days` from the harness's today, 2026-11-29 (in UTC, as each test runs). */
 function localDate(days: number): string {
 	return new Date(Date.parse("2026-11-29T00:00:00Z") + days * 86_400_000)
 		.toISOString()
@@ -259,5 +266,34 @@ describe("issues in cycles", () => {
 			"cycle-1.md",
 			"cycle-2.md",
 		]);
+	});
+
+	it("exits 1 when an issue couldn't move, printing every issue's result", async () => {
+		const { m, project, json } = await atlas();
+		await json<CycleCreate>("cycle", "create", "--starts", localDate(-13), "--ends", localDate(0));
+		await json<CycleCreate>("cycle", "create");
+		await json<IssueEdit>("issue", "edit", "ATL-42", "--cycle", "current");
+		await json<IssueEdit>("issue", "edit", "ATL-43", "--cycle", "current");
+		// ATL-43 broken by hand: an invalid issue is never written, so its move fails.
+		const folder = join(project, ".shipfr", "issues");
+		const name = readdirSync(folder).find((f) => f.startsWith("ATL-43-"));
+		if (name === undefined) throw new Error("no ATL-43");
+		const file = join(folder, name);
+		writeFileSync(
+			file,
+			readFileSync(file, "utf8").replace(/^status: todo$/m, "status: todo\npriority: huge"),
+		);
+		const run = await m.run(["cycle", "move-unfinished", "cycle-1", "--json"], project);
+		expect(run.code, run.stderr).toBe(1);
+		const moved = success<CycleMoveUnfinished>(run).data;
+		expect(moved.issues.map((i) => [i.issue.id, i.result, i.error?.code ?? null])).toStrictEqual([
+			["ATL-42", "changed", null],
+			["ATL-43", "failed", "validation.failed"],
+		]);
+		expect(moved.counts).toStrictEqual({ changed: 1, unchanged: 0, failed: 1 });
+		const text = await m.run(["cycle", "move-unfinished", "cycle-1"], project);
+		expect(text.code).toBe(1);
+		expect(text.stdout).toContain("ATL-43");
+		expect(text.stdout).toContain("1 failed.");
 	});
 });

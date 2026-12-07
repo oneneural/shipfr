@@ -1,5 +1,6 @@
 import type {
 	Blocker,
+	Diagnostic,
 	ExecutionView,
 	IssueDetail,
 	IssueList,
@@ -28,7 +29,7 @@ import {
 	localToday,
 	parseCycleAsk,
 	readCyclesForLinks,
-	resolveCycleAsk,
+	resolveCycleFilter,
 	withCycleLinks,
 } from "./cycles.ts";
 import { blockerOf, blocksOf, same, targetOf } from "./dependencies.ts";
@@ -171,13 +172,21 @@ export async function listIssues(
 		epic = { uid: found.value.uid, id: found.value.id };
 	}
 	// Only one cycle's issues (ADR 0031): the issues whose `cycle_uid` is its UID; or, for `none`, those without one.
+	// A cycle with problems still filters (reads report them as warnings; only writes refuse).
 	let cycle: { readonly uid: string; readonly id: string } | "none" | null = cycleNone
 		? "none"
 		: null;
+	let cycleWarnings: readonly Diagnostic[] = [];
 	if (cycleAsk !== null && cycleAsk.value !== null) {
-		const found = resolveCycleAsk(cycles.files, cycleAsk.value, localToday(claims.clock), project);
+		const found = resolveCycleFilter(
+			cycles.files,
+			cycleAsk.value,
+			localToday(claims.clock),
+			project,
+		);
 		if (!found.ok) return found;
-		cycle = found.value;
+		cycle = { uid: found.value.uid, id: found.value.id };
+		cycleWarnings = found.value.warnings;
 	}
 	// A file whose status can't be read is kept by every filter, so a problem never hides behind one. The order is the
 	// project's manual order (ADR 0018), the same in every view.
@@ -261,7 +270,7 @@ export async function listIssues(
 			next_cursor: page.value.next_cursor,
 			states,
 		},
-		[...epics.warnings, ...cycles.warnings, ...live.warnings],
+		[...epics.warnings, ...cycles.warnings, ...cycleWarnings, ...live.warnings],
 	);
 }
 

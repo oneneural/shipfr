@@ -1,6 +1,6 @@
 import type { Outcome, ShipfrError } from "@shipfr/contracts";
 import { parseSource } from "@shipfr/markdown";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CYCLE, localToday, parseCycleRef } from "../src/cycles.ts";
 import { createShipfr, PortFailure } from "../src/index.ts";
 import { nextRecordId, viewRecord } from "../src/planning-records.ts";
@@ -21,8 +21,17 @@ import {
 const ROOT = "/dev/atlas";
 const scope = { cwd: ROOT };
 const decoder = new TextDecoder();
-// The memory clock reads 2026-11-29T12:34:56Z: 2026-11-29 in every time zone from UTC-12 to UTC+11.
+// The memory clock reads 2026-11-29T12:34:56Z. Each test runs in UTC, so today is 2026-11-29 wherever it runs (a
+// machine at UTC+12 or later would be on the 30th); the local-date tests set their own zone.
 const TODAY = "2026-11-29";
+const MACHINE_ZONE = process.env.TZ;
+beforeEach(() => {
+	process.env.TZ = "UTC";
+});
+afterAll(() => {
+	if (MACHINE_ZONE === undefined) delete process.env.TZ;
+	else process.env.TZ = MACHINE_ZONE;
+});
 const C1_UID = "019b3fa1-2ce8-7000-8000-0000000000c1";
 const C2_UID = "019b3fa1-2ce8-7000-8000-0000000000c2";
 const C3_UID = "019b3fa1-2ce8-7000-8000-0000000000c3";
@@ -522,6 +531,36 @@ describe("issues and their cycle", () => {
 		expect(error(await api.listIssues({ scope, cycle: "cycle-9" })).code).toBe("not_found.cycle");
 	});
 
+	it("issue list --cycle still filters by a cycle with problems, giving them as warnings; writes refuse it", async () => {
+		const { api } = atlas(
+			{ "ATL-1-one.md": filed(1, "todo", C2_UID), "ATL-2-two.md": filed(2, "todo") },
+			{
+				"cycle-2.md": cycleText("cycle-2", C2_UID, "2026-11-29", "2026-12-12", {
+					title: '""',
+					created_at: "5",
+				}),
+			},
+		);
+		for (const asked of ["cycle-2", "current", C2_UID]) {
+			const listed = await api.listIssues({ scope, cycle: asked });
+			expect(value(listed).cycle_filter).toStrictEqual({ uid: C2_UID, id: "cycle-2" });
+			expect(value(listed).issues.map((i) => i.id)).toStrictEqual(["ATL-1"]);
+			if (!listed.ok) throw new Error("unreachable");
+			expect(listed.warnings.length).toBeGreaterThan(0);
+			for (const warning of listed.warnings) {
+				expect(warning.severity).toBe("warning");
+				expect(warning.message).toMatch(/^cycle-2 \(\.shipfr\/cycles\/cycle-2\.md\): /);
+			}
+		}
+		// Putting an issue in it is still refused.
+		expect(error(await api.editIssue({ scope, ref: "ATL-2", cycle: "cycle-2" })).code).toBe(
+			"validation.failed",
+		);
+		expect(error(await api.createIssue({ scope, title: "New", cycle: "current" })).code).toBe(
+			"validation.failed",
+		);
+	});
+
 	it("reads a project without cycles exactly as before", async () => {
 		const { api } = atlas({ "ATL-1-one.md": filed(1, "todo") });
 		const listed = value(await api.listIssues({ scope }));
@@ -587,9 +626,19 @@ describe("move unfinished", () => {
 		expect(ports.runtime.calls.filter((call) => call.startsWith("begin issue.edit"))).toHaveLength(
 			3,
 		);
-		// The same key again moves nothing more: each issue's edit answers from its key.
-		const again = value(await api.moveUnfinished({ scope, ref: "cycle-2", idempotency_key: KEY }));
-		expect(again.issues).toStrictEqual([]);
+		// The same key again (an answer lost) moves nothing more, and says what the first run did, issue by issue.
+		const again = await api.moveUnfinished({ scope, ref: "cycle-2", idempotency_key: KEY });
+		expect(warned(again)).toStrictEqual(["idempotency.replayed"]);
+		expect(value(again)).toStrictEqual(moved);
+		expect(ports.runtime.calls.filter((call) => call.startsWith("begin issue.edit"))).toHaveLength(
+			3,
+		);
+		// Another request with the key is a reuse.
+		expect(
+			error(
+				await api.moveUnfinished({ scope, ref: "cycle-2", to: "cycle-1", idempotency_key: KEY }),
+			).code,
+		).toBe("conflict.idempotency_reused");
 	});
 
 	it("previews a dry run without writing, and keeps going past an issue that can't move", async () => {
@@ -616,6 +665,74 @@ describe("move unfinished", () => {
 		]);
 		expect(moved.counts).toStrictEqual({ changed: 2, unchanged: 0, failed: 1 });
 		expect(issue("ATL-3-three.md")).toContain(`cycle_uid: "${C3_UID}"`);
+	});
+
+	it("fails an issue changed after it was read, alone, and moves the others", async () => {
+		const { api, content, issue } = planned();
+		// ATL-3 changes on disk right after move unfinished reads it: its edit meets a new revision.
+		const read = content.readIssueFile.bind(content);
+		let changed = false;
+		content.readIssueFile = async (root: string, name: string) => {
+			const source = await read(root, name);
+			if (name === "ATL-3-three.md" && !changed) {
+				changed = true;
+				content.issue(ROOT, name, filed(3, "in_progress", C2_UID, { priority: "high" }));
+			}
+			return source;
+		};
+		const moved = value(await api.moveUnfinished({ scope, ref: "cycle-2" }));
+		expect(moved.issues.map((i) => [i.issue.id, i.result, i.error?.code ?? null])).toStrictEqual([
+			["ATL-2", "changed", null],
+			["ATL-3", "failed", "conflict.stale_revision"],
+			["ATL-5", "changed", null],
+		]);
+		expect(moved.counts).toStrictEqual({ changed: 2, unchanged: 0, failed: 1 });
+		expect(issue("ATL-3-three.md")).toContain(`cycle_uid: "${C2_UID}"`);
+	});
+
+	it("refuses an invalid cycle to move to once, and warns when moving into a past one", async () => {
+		const { api, issue } = atlas(
+			{ "ATL-1-one.md": filed(1, "todo", C2_UID), "ATL-2-two.md": filed(2, "todo", C2_UID) },
+			{
+				"cycle-1.md": cycleText("cycle-1", C1_UID, "2026-11-15", "2026-11-28"),
+				"cycle-2.md": cycleText("cycle-2", C2_UID, "2026-11-29", "2026-12-12"),
+				"cycle-3.md": cycleText("cycle-3", C3_UID, "2026-12-13", "2026-12-26", {
+					project_uid: `"${uid(77)}"`,
+				}),
+			},
+		);
+		const refused = error(await api.moveUnfinished({ scope, ref: "cycle-2", to: "cycle-3" }));
+		expect(refused.code).toBe("validation.failed");
+		expect(refused.details).toMatchObject({ file: ".shipfr/cycles/cycle-3.md" });
+		expect(issue("ATL-1-one.md")).toContain(`cycle_uid: "${C2_UID}"`);
+		// The default, next, is the same invalid cycle-3: refused the same way.
+		expect(error(await api.moveUnfinished({ scope, ref: "cycle-2" })).code).toBe(
+			"validation.failed",
+		);
+		const past = await api.moveUnfinished({ scope, ref: "cycle-2", to: "cycle-1" });
+		expect(warned(past)).toStrictEqual(["cycle.past"]);
+		expect(value(past).counts).toStrictEqual({ changed: 2, unchanged: 0, failed: 0 });
+	});
+
+	it("keys each issue's move apart for two long keys that share their start", async () => {
+		const long = "k".repeat(100);
+		const { api, ports } = planned();
+		const first = value(
+			await api.moveUnfinished({ scope, ref: "cycle-2", idempotency_key: `${long}-a` }),
+		);
+		expect(first.counts.changed).toBe(3);
+		const keys = ports.runtime.calls.filter((call) => call.startsWith("begin issue.edit"));
+		expect(keys).toHaveLength(3);
+		// Back again, under a second key that starts as the first one: each move is its own, not a replay.
+		const back = value(
+			await api.moveUnfinished({
+				scope,
+				ref: "cycle-3",
+				to: "cycle-2",
+				idempotency_key: `${long}-b`,
+			}),
+		);
+		expect(back.counts).toStrictEqual({ changed: 3, unchanged: 0, failed: 0 });
 	});
 
 	it("needs a cycle to move to, and not the same one", async () => {

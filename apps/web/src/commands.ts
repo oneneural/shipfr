@@ -542,7 +542,13 @@ function cycleChoicesOf(issue: IssueInFocus): ChoiceList {
 	return {
 		title: `Set cycle of ${issueName(issue)}`,
 		placeholder: "Set cycle to…",
-		choices: [...(issue.cycles ?? []).map(choose), choose(null)],
+		// A cycle the service would refuse (an invalid file) isn't offered, but the one the issue is in stays.
+		choices: [
+			...(issue.cycles ?? [])
+				.filter((cycle) => cycle.unusable === null || cycle.uid === current)
+				.map(choose),
+			choose(null),
+		],
 	};
 }
 

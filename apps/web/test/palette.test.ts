@@ -379,8 +379,15 @@ describe("the command registry (SHIP-299.1)", () => {
 		expect(act.open).toHaveBeenCalledWith("/projects/ATL/cycles");
 
 		const cycles = [
-			{ uid: "c-2", id: "cycle-2", title: "Sprint 2", phase: "current" as const },
-			{ uid: "c-1", id: "cycle-1", title: null, phase: "past" as const },
+			{ uid: "c-2", id: "cycle-2", title: "Sprint 2", phase: "current" as const, unusable: null },
+			{ uid: "c-1", id: "cycle-1", title: null, phase: "past" as const, unusable: null },
+			{
+				uid: "c-3",
+				id: "cycle-3",
+				title: "Broken",
+				phase: null,
+				unusable: "Its file has problems to fix first",
+			},
 		];
 		const issue = focus({ cycles, cycleUid: "c-1" });
 		expect(ids(context({ issue }))).toContain("issue.cycle");
@@ -396,6 +403,13 @@ describe("the command registry (SHIP-299.1)", () => {
 		expect(act.edit).toHaveBeenCalledWith(issue, "cycle", "c-2");
 		list?.choices[2]?.run(act);
 		expect(act.edit).toHaveBeenLastCalledWith(issue, "cycle", null);
+		// A cycle that can't take issues isn't offered, unless the issue is in it.
+		const inBroken = focus({ cycles, cycleUid: "c-3" });
+		expect(
+			COMMANDS.find((c) => c.id === "issue.cycle")
+				?.choose?.(context({ issue: inBroken }))
+				?.choices.map((c) => c.title),
+		).toStrictEqual(["cycle-2 Sprint 2", "cycle-1", "cycle-3 Broken", "No cycle"]);
 		// An issue in a cycle can leave it, though the project's cycles are gone.
 		expect(ids(context({ issue: focus({ cycleUid: "c-9" }) }))).toContain("issue.cycle");
 	});

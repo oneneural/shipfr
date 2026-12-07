@@ -21,6 +21,7 @@ import {
 	recordIdCheck,
 	recordNameId,
 	resolveLinkTarget,
+	resolveRecord,
 	withRecordLinks,
 } from "./planning-records.ts";
 import type { Clock, ContentReader } from "./ports.ts";
@@ -378,6 +379,49 @@ export function parseCycleAsk(given: string | null): Outcome<CycleAsk | null> {
 	const when = relativeCycle(given);
 	if (when !== null) return success({ kind: "when", when, ref: given });
 	return parseCycleRef(given, "cycle");
+}
+
+/**
+ * The cycle `issue list --cycle` keeps the issues of: `current` or `next` from `today`, or the one a reference names.
+ * A read never refuses a cycle for its problems (only writes do): a file with a readable UID and ID is used, and its
+ * diagnostics come back as warnings naming the file. One without a readable UID or ID can't be matched, and is refused.
+ */
+export function resolveCycleFilter(
+	files: readonly CycleFile[],
+	asked: CycleAsk,
+	today: string,
+	project: ProjectDetail,
+): Outcome<{
+	readonly uid: string;
+	readonly id: string;
+	readonly warnings: readonly Diagnostic[];
+}> {
+	let file: CycleFile;
+	if (asked.kind === "when") {
+		const found = cycleWhen(files, asked.when, today, project, asked.ref);
+		if (!found.ok) return found;
+		file = found.value;
+	} else {
+		const found = resolveRecord(CYCLE, files, asked, project);
+		if (!found.ok) return found;
+		file = found.value.file;
+	}
+	const id = file.fields.id ?? recordNameId(CYCLE, file.name);
+	if (file.fields.uid === null || id === null) {
+		return failure(
+			"validation.failed",
+			`${id ?? asked.ref} (${file.fields.file}) has no readable ${file.fields.uid === null ? "uid" : "id"}, so its issues can't be found until the file is fixed.`,
+			{ details: { file: file.fields.file, diagnostics: file.diagnostics } },
+		);
+	}
+	const warnings = file.diagnostics
+		.filter((d) => d.severity !== "note")
+		.map((d) => ({
+			...d,
+			severity: "warning" as const,
+			message: `${id} (${file.fields.file}): ${d.message}`,
+		}));
+	return success({ uid: file.fields.uid, id, warnings });
 }
 
 /**
