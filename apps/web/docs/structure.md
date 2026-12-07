@@ -19,7 +19,7 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 | `src/criteria.ts` | Places an issue's acceptance criteria and Definition of Done (as core read them) on the body's lines, for the Markdown rendering |
 | `src/issue-refs.ts` | The issue IDs a body names, for the Markdown rendering: the registered projects' keys and each issue's state, from the projects' issue lists; and the record IDs of the project's documents (`decision-42`), from its docs list ([markdown.md](markdown.md#extras-as-on-github-and-linear)) |
 | `src/milestones.ts` | Pure helpers for milestones: progress in words and as a share, what a milestone marked done with open issues says, what a milestone goes by in a URL |
-| `src/epics.ts` | Epics: a status's label, what an epic closed with open issues says, what an epic goes by in a URL, the choices the pickers offer, and the two writes (`createEpic`, a status change through `editEpic`), each with its idempotency key |
+| `src/epics.ts` | Epics: a status's label, what an epic closed with open issues says, what an epic goes by in a URL and a write (its UID), the choices the pickers offer, and the two writes (`createEpic`, and `editEpicFields` for its title, status, due date or body through `editEpic`), each with its idempotency key |
 | `src/checklist.ts` | A ticked box as the page shows it at once (the body's character, the criterion and progress), and what a refused tick says |
 | `src/ticking.ts` | Ticking the body's boxes on an issue: the optimistic update, the write under the shown revision through the issue's write queue, and the refusal notice |
 | `src/edits.ts` | Pure helpers for editing an issue's fields (ADR 0020): a field's value and how it is sent, the moves a status menu offers, what a stale revision means, a refusal's words, idempotency keys, the pickers' suggestions |
@@ -349,7 +349,8 @@ ADR 0017's milestones (`src/screens/project-milestones.tsx`), over `listMileston
 ADR 0031's epics (`src/screens/project-epics.tsx`), over `listEpics`, `showEpic`, `createEpic` and `editEpic`. Epics sits under Milestones in the sidebar; G then E opens it.
 
 - **The list:** as the milestones', with stacked layers for the icon and Open, Done or Canceled for the status. New epic (the header's button, or the palette's New epic…) opens a dialog with a title and an optional due date; the service checks them, a refusal shows in the dialog, and once created the app opens the new epic.
-- **One epic** (`/projects/<ref>/epics/<id>`): as a milestone's page, with its status a menu of Open, Done and Canceled, written under the revision the page read (a refusal says why beside it; a stale revision says to pick again), and a note when it was closed with open issues.
+- **One epic** (`/projects/<ref>/epics/<uid>`; an ID opens it too): as a milestone's page. Its title edits in place, its status is a menu of Open, Done and Canceled, its due date opens a date field (Save or Enter, Clear, Esc), and Edit description opens its body's Markdown in a field (Save or Mod+Enter, Cancel or Esc). Each is written under the revision read when the control opened, so a change on disk since is refused, said under the title, and an unsaved body stays in its field. A note says when it was closed with open issues.
+- **By UID:** the app links, opens and writes an epic by its UID, which no two valid files share; two epics sharing an ID (a warning) both open.
 - **Writes** are the local user's (ADR 0031's amendment to ADR 0020): the service names the user and drops any the page sent.
 - **Live:** an issue change moves the progress; an epic created or edited by ShipFR, or its file changed outside it, sends `project.edited` with `fields: ["epics"]`, and the views read again.
 

@@ -29,12 +29,13 @@ An epic with an error is listed with its diagnostics and never written until fix
 - **No folder** until the first epic: `epic create` makes `.shipfr/epics/`.
 - **Progress is derived** on each read, never stored, as a milestone's: `done` (issues in the `done` category) out of `total` (its issues not `canceled`), with `open`, `canceled` and a count by status.
 - **Closing is a person's call.** Only `epic edit --status done|canceled` (or `epic_edit`) closes one; ShipFR never does because its issues are done.
-- **Putting an issue in an epic:** `issue edit --epic <ref>` resolves the epic under the project lock and writes its UID in `epic_uid`; `--no-epic` writes `null`. An unknown epic is `not_found.epic` and nothing is written.
-- **A new sub-issue** is in its parent's epic: `issue create --parent` copies the parent's `epic_uid` unless the create names an epic (`--epic`) or none (`--no-epic`, `epic: null`). Membership is only what the key says: moving a parent to another epic doesn't move its children.
+- **Putting an issue in an epic:** `issue edit --epic <ref>` resolves the epic under the project lock and writes its UID in `epic_uid`; `--no-epic` writes `null`. An unknown epic is `not_found.epic`, and an invalid one (a project mismatch, a UID another file shares) `validation.failed` with its diagnostics; nothing is written. Two epics sharing an ID (a warning) are named by UID.
+- **A new sub-issue** is in its parent's epic: `issue create --parent` copies the parent's `epic_uid` unless the create names an epic (`--epic`) or none (`--no-epic`, `epic: null`). A copied UID that names no epic is kept, with the warning `link.epic_unresolved` on the create. Membership is only what the key says: moving a parent to another epic doesn't move its children.
 - **No epic, no key:** an issue in no epic has no `epic_uid` in its JSON and `issue show` has no `epic`, so a project without epics answers as before.
 - **Links:** an `epic_uid` that matches no epic is the warning `link.epic_unresolved` on the issue, which stays valid.
 - **Listing issues:** `issue list --epic <ref>` keeps the issues in it and `--epic none` those in none; `data.epic_filter` names it. `epic show` lists them by state in workflow order, then by readable ID.
-- **The context pack** names the issue's epic. It reads the epics only when the issue has an `epic_uid`; a folder it can't read is the warning `epics.unreadable`, and the pack still answers.
+- **A folder that can't be read** (`.shipfr/epics` a plain file, say) never fails a read of issues: `issue list`, `issue show` and the context pack answer with each `epic_uid` unresolved and the warning `epics.unreadable`. Only `issue list --epic <ref>`, which needs the epics, fails.
+- **The context pack** names the issue's epic. It reads the epics only when the issue has an `epic_uid`.
 
 ## Writes
 

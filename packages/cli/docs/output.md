@@ -116,6 +116,7 @@ Failure:
   It is read, never written: anything that rewrites the file sets it, an editor or a `git checkout` as much as ShipFR, so it is not when the content was last decided.
 - Each row has `type`, `milestone_uid` and `created_at` as `issue show` gives them, each null when the file has none, so a client (the web's filters and sorts) needs no read per issue. Text output doesn't show them.
   A row of an issue in an [epic](#epics) has its `epic_uid` too; a row of one in none has no such key, so a project without epics answers as before.
+  When `.shipfr/epics` can't be read, `issue list` and `issue show` still answer, with `meta.warnings` `epics.unreadable` and each `epic_uid` unresolved; only `issue list --epic <ref>` fails.
 
 `issue show` (`IssueShow`) has `project`, `issue`, `blockers`, `blocks`, `documents`, `parent`, `children`, `children_progress`, `milestone` and `claim`, and `epic` when the issue is in one.
 `epic` is the epic `epic_uid` names, in the same form as `milestone` (`resolved: false` with a `link.epic_unresolved` warning when none has that UID); text output shows `Epic  epic-1  Sign in  (open)` ([epics](#epics)).

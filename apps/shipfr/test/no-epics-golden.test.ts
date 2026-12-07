@@ -5,9 +5,11 @@ import { describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
 
 // ADR 0031 ("Without planning records, offline"): a project without epics reads and writes as before. Each command's
-// `--json` on the Atlas fixture is compared with the bytes ShipFR printed before epics existed (recorded from main at
-// 3b6cf50), so a key added to an issue without an epic, or a changed order, shows here. Only the machine's folder and
-// the files' modification times differ from run to run, and are replaced. SHIPFR_GOLDEN_UPDATE=1 records them again.
+// `--json` on the Atlas fixture is compared with what ShipFR printed before epics existed (recorded from main at
+// 3b6cf50), parsed and printed again: a key added to an issue without an epic, a changed value or a changed order shows
+// here, a change of whitespace doesn't. Only the machine's folder and the files' modification times differ from run to
+// run, and are replaced. The CLI only: MCP and HTTP answer from the same core results. SHIPFR_GOLDEN_UPDATE=1 records
+// them again.
 
 const GOLDEN = fileURLToPath(new URL("./fixtures/golden/no-epics/", import.meta.url));
 
