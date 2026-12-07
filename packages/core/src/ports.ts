@@ -164,6 +164,12 @@ export interface ContentReader {
 	/** One entry of `.shipfr/issues/`, by name; symbolic links are not followed. */
 	readIssueFile(root: string, name: string): Promise<SourceRead>;
 	/**
+	 * The issue files whose bytes contain `needle` (ASCII), sorted, read without parsing, under `readIssueFile`'s rules
+	 * (regular files only, the size limit); one that can't be read is left out. A scan across projects (ADR 0013) reads
+	 * only these whole.
+	 */
+	findIssueFiles(root: string, needle: string): Promise<IssueFolderRead>;
+	/**
 	 * One file directly in `.shipfr/workflows/`, by name (`delivery.md`); symbolic links are not followed. Read as data
 	 * only: nothing it names is ever run, opened or fetched (ADR 0012).
 	 */

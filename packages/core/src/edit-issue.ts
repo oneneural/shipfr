@@ -40,6 +40,7 @@ import {
 	crossBlocker,
 	crossReader,
 	type LinkedSet,
+	loadNamed,
 	resolveCrossPrerequisite,
 } from "./cross-projects.ts";
 import { blockerOf, nextBlockedBy, splitLinks } from "./dependencies.ts";
@@ -487,8 +488,13 @@ export async function editIssue(
 						blockedBy === undefined
 							? { same: detail.blocked_by, cross: detail.cross_project_blocked_by ?? [] }
 							: splitLinks(blockedBy, current.uid);
-					await Promise.all(waits.cross.map((entry) => cross.linked(entry.project_uid)));
-					const linked = cross.loaded;
+					// After a dependency edit the projects it named are read already; otherwise only the named files are read.
+					const linked =
+						blockedBy === undefined
+							? await loadNamed(ports, current, waits.cross)
+							: await Promise.all(waits.cross.map((entry) => cross.linked(entry.project_uid))).then(
+									() => cross.loaded,
+								);
 					const reasons = moveReasons(
 						workflow.value,
 						previousStatus,

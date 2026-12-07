@@ -10,7 +10,7 @@ import {
 } from "@shipfr/contracts";
 import { type ClaimTarget, parseRequest, requireLiveClaim } from "./claims.ts";
 import { loadCompletionFiles } from "./completion-gates.ts";
-import { loadLinked, NO_LINKED } from "./cross-projects.ts";
+import { loadNamed, NO_LINKED } from "./cross-projects.ts";
 import { parseExpectedRevision, short } from "./edit-issue.ts";
 import { publish } from "./events.ts";
 import type { PlaceRead } from "./execution-places.ts";
@@ -190,11 +190,7 @@ export async function submitIssue(
 		const linked =
 			target.value.reason !== null || to === from
 				? NO_LINKED
-				: await loadLinked(
-						ports,
-						project,
-						crossBlockedBy.map((entry) => entry.project_uid),
-					);
+				: await loadNamed(ports, project, crossBlockedBy);
 		const reasons: MoveReason[] =
 			target.value.reason !== null
 				? [target.value.reason]

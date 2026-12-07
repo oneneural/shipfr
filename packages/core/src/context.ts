@@ -55,7 +55,7 @@ import { type CompletionFiles, loadCompletionFiles } from "./completion-gates.ts
 import {
 	crossShown,
 	type LinkedSet,
-	loadLinked,
+	loadNamed,
 	resolveCrossPrerequisite,
 } from "./cross-projects.ts";
 import { findDocument } from "./docs.ts";
@@ -330,10 +330,10 @@ async function packIssue(
 			}
 		}
 	}
-	const linked = await loadLinked(
+	const linked = await loadNamed(
 		{ content, registry },
 		project,
-		(detail.cross_project_blocked_by ?? []).map((entry) => entry.project_uid),
+		detail.cross_project_blocked_by ?? [],
 	);
 	const completion = completionOf(workflow, detail.status, {
 		blockedBy: detail.blocked_by,

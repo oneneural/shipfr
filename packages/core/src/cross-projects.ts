@@ -7,12 +7,12 @@ import type {
 	WorkflowCategory,
 	WorkflowState,
 } from "@shipfr/contracts";
-import type { IssueFile } from "./issue-view.ts";
-import { loadProjectIssues } from "./issues.ts";
+import { type IssueFile, viewIssue } from "./issue-view.ts";
+import { loadProjectIssues, sortByNumber } from "./issues.ts";
 import type { ContentReader, RegistryEntry, RegistryReader } from "./ports.ts";
 import { type IssuesByUid, issuesByUid } from "./prerequisites.ts";
 import { viewProject } from "./project-view.ts";
-import { statesOf } from "./workflow.ts";
+import { readWorkflow, statesOf } from "./workflow.ts";
 
 // ADR 0013, cross-project dependencies (SHIP-337.2): another project's issues, read only when an entry names its
 // project, each project at most once per read, and judged by that project's own workflow.
@@ -82,6 +82,84 @@ async function readLinked(
 }
 
 /**
+ * One registered project read only for the issues `issueUids` name (ADR 0013): its descriptor and workflow, and the
+ * issue files whose bytes hold one of the UIDs, so a read with a few entries never parses the whole project.
+ */
+async function readNamed(
+	content: ContentReader,
+	entry: RegistryEntry,
+	issueUids: readonly string[],
+	viewed?: ProjectDetail,
+): Promise<LinkedProject> {
+	const project = viewed ?? (await viewProject(content, entry));
+	const unavailable = (message: string): LinkedProject => ({
+		kind: "unavailable",
+		uid: entry.uid,
+		key: project.key,
+		path: entry.path,
+		message,
+	});
+	if (project.state === "missing") {
+		return unavailable(project.diagnostics[0]?.message ?? `${entry.path} can't be read.`);
+	}
+	const names = new Set<string>();
+	for (const uid of issueUids) {
+		const found = await content.findIssueFiles(entry.path, uid);
+		if (found.kind === "unreadable") return unavailable(found.message);
+		for (const name of found.names) names.add(name);
+	}
+	const workflow = await readWorkflow(content, project);
+	const states = statesOf(workflow);
+	const slugs = workflow.definition === null ? null : states.map((state) => state.slug);
+	const files: IssueFile[] = [];
+	for (const name of [...names].sort()) {
+		const read = await content.readIssueFile(entry.path, name);
+		if (read.kind !== "missing") files.push(viewIssue(name, read, slugs));
+	}
+	return {
+		kind: "read",
+		project,
+		archived: entry.archived_at !== undefined,
+		files,
+		issues: issuesByUid(files),
+		states,
+	};
+}
+
+/**
+ * The projects the entries name, other than `home`, each read once and only for the issues named there: what a read
+ * of one issue (show, the move gate, submit, the context pack) needs.
+ */
+export async function loadNamed(
+	ports: { readonly content: ContentReader; readonly registry?: RegistryReader | undefined },
+	home: Pick<ProjectDetail, "uid">,
+	entries: readonly CrossProjectEntry[],
+): Promise<LinkedSet> {
+	const wanted = new Map<string, string[]>();
+	for (const { project_uid, issue_uid } of entries) {
+		if (project_uid === home.uid) continue;
+		wanted.set(project_uid, [...(wanted.get(project_uid) ?? []), issue_uid]);
+	}
+	if (wanted.size === 0) return NO_LINKED;
+	const registered =
+		ports.registry === undefined
+			? []
+			: (await ports.registry.read()).entries.filter((entry) => entry.uid !== home.uid);
+	const found = await Promise.all(
+		[...wanted].map(async ([uid, issues]): Promise<[string, LinkedProject]> => {
+			const entry = registered.find((known) => known.uid === uid);
+			return [
+				uid,
+				entry === undefined
+					? { kind: "not_registered", uid }
+					: await readNamed(ports.content, entry, issues),
+			];
+		}),
+	);
+	return new Map(found);
+}
+
+/**
  * The projects named by `uids` other than `home`, each read once: read, unavailable (registered but its folder or
  * files can't be read) or not registered. Reads nothing, not even the registry, when no UID is named.
  */
@@ -114,6 +192,8 @@ export interface CrossReader {
 	linked(uid: string): Promise<LinkedProject>;
 	/** Every project read so far, by UID. */
 	readonly loaded: LinkedSet;
+	/** The files it reads them through. */
+	readonly content: ContentReader;
 }
 
 export function crossReader(
@@ -162,6 +242,7 @@ export function crossReader(
 			return found;
 		},
 		loaded,
+		content: ports.content,
 	};
 	return reader;
 }
@@ -279,39 +360,61 @@ export async function crossBlocks(
 	const blocks: Blocker[] = [];
 	const unread: UnreadProject[] = [];
 	if (uid === null) return { blocks, unread };
+	const { content } = reader;
 	const registered = await reader.registered();
-	const read = await Promise.all(registered.map(({ entry }) => reader.linked(entry.uid)));
-	for (const linked of read) {
-		if (linked.kind === "unavailable") {
-			unread.push({
-				uid: linked.uid,
-				key: linked.key,
-				path: linked.path,
+	const scanned = await Promise.all(
+		registered.map(async ({ entry, project }) => {
+			const gone = (message: string): UnreadProject => ({
+				uid: entry.uid,
+				key: project.key,
+				path: entry.path,
 				reason: "unavailable",
-				message: linked.message,
+				message,
 			});
-			continue;
-		}
-		if (linked.kind !== "read") continue;
-		const { project } = linked;
-		for (const { detail } of linked.files) {
-			const names = (detail.cross_project_blocked_by ?? []).some(
-				(entry) => entry.project_uid === home.uid && entry.issue_uid === uid,
+			if (project.state === "missing") {
+				return gone(project.diagnostics[0]?.message ?? `${entry.path} can't be read.`);
+			}
+			// Only the files that name the UID at all are read whole: a project with no such entry costs one pass over
+			// its bytes, never a parse.
+			const found = await content.findIssueFiles(entry.path, uid);
+			if (found.kind === "unreadable") return gone(found.message);
+			if (found.names.length === 0) return [];
+			const workflow = await readWorkflow(content, project);
+			const states = statesOf(workflow);
+			const slugs = workflow.definition === null ? null : states.map((state) => state.slug);
+			const files = await Promise.all(
+				found.names.map(async (name) => {
+					const read = await content.readIssueFile(entry.path, name);
+					return read.kind === "missing" ? null : viewIssue(name, read, slugs);
+				}),
 			);
-			if (!names || detail.uid === null) continue;
-			blocks.push({
-				uid: detail.uid,
-				resolved: true,
-				id: detail.id,
-				title: detail.title,
-				status: detail.status,
-				status_label: linked.states.find((s) => s.slug === detail.status)?.label ?? null,
-				project_uid: project.uid,
-				project_key: project.key,
-				project_name: project.name,
-				disclosure: linked.archived ? "archived" : null,
-			});
-		}
+			return sortByNumber(files.filter((file) => file !== null)).flatMap(
+				({ detail }): Blocker[] => {
+					const names = (detail.cross_project_blocked_by ?? []).some(
+						(other) => other.project_uid === home.uid && other.issue_uid === uid,
+					);
+					if (!names || detail.uid === null) return [];
+					return [
+						{
+							uid: detail.uid,
+							resolved: true,
+							id: detail.id,
+							title: detail.title,
+							status: detail.status,
+							status_label: states.find((s) => s.slug === detail.status)?.label ?? null,
+							project_uid: project.uid,
+							project_key: project.key,
+							project_name: project.name,
+							disclosure: entry.archived_at === undefined ? null : "archived",
+						},
+					];
+				},
+			);
+		}),
+	);
+	for (const result of scanned) {
+		if (Array.isArray(result)) blocks.push(...result);
+		else unread.push(result);
 	}
 	return { blocks, unread };
 }

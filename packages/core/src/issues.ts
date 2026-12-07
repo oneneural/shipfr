@@ -19,6 +19,7 @@ import {
 	crossBlocks,
 	crossReader,
 	type LinkedSet,
+	loadNamed,
 	resolveCrossPrerequisite,
 } from "./cross-projects.ts";
 import { blockerOf, blocksOf } from "./dependencies.ts";
@@ -331,13 +332,16 @@ async function showFound(
 	);
 	const match = withDiagnostics(found.value, [...links.warnings, ...bodyLinks]);
 
-	// Other projects (ADR 0013): every registered one is read once, for what this issue blocks there, and its
-	// prerequisites there are judged from the same reads.
+	// Other projects (ADR 0013): every registered one is scanned once for what this issue blocks there.
 	const cross = crossReader({ content, registry }, project);
 	const elsewhere = await crossBlocks(cross, project, match.detail.uid);
-	const crossEntries = match.detail.cross_project_blocked_by ?? [];
-	await Promise.all(crossEntries.map((entry) => cross.linked(entry.project_uid)));
-	const blockers = blockersOf(found.value.links, match.detail, project.uid, files, cross.loaded);
+	// Its prerequisites there: only the issue files they name are read (ADR 0013).
+	const linked = await loadNamed(
+		{ content, registry },
+		project,
+		match.detail.cross_project_blocked_by ?? [],
+	);
+	const blockers = blockersOf(found.value.links, match.detail, project.uid, files, linked);
 	const children = childrenOf(files, match.detail.uid);
 	const read =
 		match.detail.uid === null

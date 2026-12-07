@@ -112,11 +112,12 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: `ref`, `expected_revision`; `idempotency_key?`
   - `data`: `IssueEdit`; `change: "unchanged"` when it wasn't blocked
 - `issue_dep_add`, as `shipfr issue dep add`
-  - Arguments: `ref`, `on` (readable IDs or UIDs, at least one), `expected_revision`; `idempotency_key?`
-  - `data`: `IssueEdit` with `dependencies`: `changed`, `already` and the `blockers` after it
+  - Arguments: `ref`, `on` (readable IDs or UIDs, at least one; another registered project's readable ID, `WEB-7`, waits on its issue), `expected_revision`; `idempotency_key?`
+  - `data`: `IssueEdit` with `dependencies`: `changed`, `already` and the `blockers` after it; another project's issue carries `project_uid`, `project_key`, `project_name`, `status_label` and `disclosure`
+  - Errors: `dependency.cycle` (across projects with `details.path` and `details.unread`), `project.archived`, `project.unavailable`, `dependency.cross_project` (a key no registered project has)
 - `issue_dep_remove`, as `shipfr issue dep remove`
   - Arguments: `ref`, `on`, `expected_revision`; `idempotency_key?`
-  - `data`: `IssueEdit` with `dependencies`
+  - `data`: `IssueEdit` with `dependencies`; by UID an entry is matched as written, in any project
 - `issue_criteria`, as `shipfr issue ac` or `issue dod`, with the action
   - Arguments: `ref`, `section` (`acceptance_criteria` or `definition_of_done`), `action` (`add`, `check`, `uncheck` or `remove`), `ids` (check, uncheck, remove) or `texts` (add), `expected_revision`; `idempotency_key?`
   - `data`: `IssueEdit` with `criteria`: `changed`, `already` and the section's `list` after it; the `issue` row's `criteria_progress` agrees with it.
@@ -209,6 +210,8 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 - **Parents and children** ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md)): `issue_create` takes `parent` (a readable ID or UID) to create a child with a dotted ID (`ATL-42.3`) and `type` (a slug);
   `issue_edit` takes `parent` (null makes the issue top-level; only `parent_uid` changes, the ID stays) and `type` (null clears it); a parent that is the issue or below it is `invalid_input` with `details.reason` `cycle`.
   `issue_show` has `parent`, `children` (each with ID, title and status) and `children_progress`; `issue_list` takes `parent` to list only that issue's children.
+- **Dependencies across projects** ([ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#cross-project-entries-in-blocked_by)): `issue_dep_add` takes another registered project's readable ID and writes only the waiting issue's file.
+  `issue_show`'s `blockers` and `blocks` cover the other registered projects: such an issue carries `project_uid`, `project_key`, `project_name`, `status_label` and `disclosure` (`archived`, `unavailable`, `not_registered`, `unresolved`; the last three count as open), and `unread` lists the projects it couldn't read. There is no `issue_deps` tool. `issue_ready`, `issue_next`, `issue_move` and `issue_submit` judge such a prerequisite by its own project's workflow, and `issue_context` lists it with its project.
 - **The plan's revision** ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#the-plans-revision)): `issue_show` has `issue.plan` (`revision`, the heading as written, its line), null when the issue has no plan; `issue_section`'s answer has `section.plan_revision` after the write, and `issue_context` names it in the issue's facts.
   Any edit of the plan, an `issue_section` append included, gives a new revision; an approval names the revision it approved.
 - **Plan reviews** ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#reviews)): there is no tool to approve a plan or request changes to it. Only a person reviews, from the web app or `shipfr issue approve` in a terminal; the service refuses a call without the terminal mark (`review.person_required`), and this server never sends one.

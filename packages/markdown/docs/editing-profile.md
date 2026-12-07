@@ -23,7 +23,7 @@ Edits never parse the body: field edits don't touch it, and a body edit replaces
 `editSource(bytes, { fields: [{ key, value, quote? }], body?, expectedRevision })` edits several keys and the body in one call: all of them or none.
 
 1. Check the input: distinct keys of letters, digits, `_` and `-`;
-   each value `null` (clear), a string (a non-empty single line, without control characters, line separators or surrounding spaces), a finite number, a boolean, a list of at least one such string, or a mapping of such keys to strings or finite numbers; a body without NUL.
+   each value `null` (clear), a string (a non-empty single line, without control characters, line separators or surrounding spaces), a finite number, a boolean, a list of at least one such string (or, for a list such as `blocked_by`, a mix of such strings and flat mappings of such keys to such strings), or a mapping of such keys to strings or finite numbers; a body without NUL.
    Otherwise `invalid_input`.
 2. Compare the file's revision with the expected revision. A mismatch returns `conflict.stale_revision` with both revisions, before the file is even parsed.
 3. Decode and parse (below). A problem returns `malformed` or `refused` with diagnostics.
@@ -101,6 +101,11 @@ What ShipFR writes, by what the file has:
   a new item is plain when it reads back inside a flow list (no `,`, brackets, `#` and the like) and is not a YAML 1.1 boolean, otherwise double-quoted.
   A comment after `]` stays.
 - **No list (missing, `null`, `~`, no value, `[]`):** one flow line, `labels: [a, b]`, inserted before the closing `---` or in place of the null.
+- **A list with mappings (`blocked_by` naming another project's issue, ADR 0013):** the same item rules, an item matched by its value (a mapping by its keys and values, in any key order).
+  In a block list a new mapping is a block mapping: its first key after the first item's dash and indent, the next keys under it two columns in (`  - project_uid: …` then `    issue_uid: …`); a removed one loses all its lines.
+  In a flow list a new mapping is `{ project_uid: …, issue_uid: … }`, and a removed one loses its text.
+  With no list, a list holding a mapping starts as a block list (`blocked_by:` then its item lines).
+  A mapping item with a comment, a nested value or an anchor is refused (`edit.refused`), as for strings.
 - **A mapping (`estimate:` with `  value:` and `  unit:` lines, or `{value: 3, unit: points}`) with exactly the asked keys:** each entry's value spliced as a single value, keeping its style, so the form stays.
   Other keys, or keys missing, are `refused.value_shape`.
 - **No mapping (missing, `null`, no value):** one flow line, `estimate: { value: 3, unit: points }`, inserted or in place of the null.

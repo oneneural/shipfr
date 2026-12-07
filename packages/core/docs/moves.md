@@ -12,7 +12,7 @@ Every status change goes through `editIssue`: `issue move`, `issue edit --status
 | Gate | Holds when | A reason names |
 | --- | --- | --- |
 | `claim` | The caller holds the issue's live claim (`holdsLiveClaim` on the fence state read under the lock) | Nothing more |
-| `prerequisites` | Every `blocked_by` entry names an issue whose state is in the `done` or `canceled` category. An entry that names no issue counts as open | `uid`, `id`, `status`, `category` |
+| `prerequisites` | Every `blocked_by` entry names an issue whose state is in the `done` or `canceled` category (of its own project's workflow, for another project's issue). An entry that names no issue counts as open, as does one whose project is unavailable or not registered | `uid`, `id`, `status`, `category`; for another project's issue also `project_uid`, `project_key` and `disclosure` ([ready](ready.md#one-prerequisite-rule)) |
 | `acceptance_criteria` | Every acceptance criterion, removed ones aside, is checked. Items without an ID count by their box | `id` (null without one), `text` |
 | `definition_of_done` | The same for the Definition of Done | `id`, `text` |
 | `plan_approval` | The plan's state, read from verified reviews only, is Approved ([reviews](reviews.md)) | `problem` (`no_plan`, `no_approval`, `plan_changed`, `changes_requested`, `unverified`, `invalid`), the plan's `state`, the `review` and why it is `unverified` |

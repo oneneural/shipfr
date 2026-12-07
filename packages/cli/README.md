@@ -79,7 +79,8 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   `--input` takes the issue as one JSON object (a file, or `-` for standard input) and `--dry-run` shows the issue it would create, writing nothing ([JSON input and dry runs](docs/output.md#changes-from-a-json-file)).
   `--clear` and `--expected-revision` don't apply.
 - `shipfr issue show <ref>`: one issue by readable ID (`ATL-42` or `ATL-42.1`, any case) or UID:
-  its fields, its type, its parent, what it waits on and what it blocks, and its children with how many are done (`Children  1/2 done`; each with ID, title and status), revision, its acceptance criteria and Definition of Done with progress (`1/3 checked (self-reported)`), problems and body.
+  its fields, its type, its parent, what it waits on and what it blocks (in other registered projects too, with why any can't be read), and its children with how many are done (`Children  1/2 done`; each with ID, title and status), revision, its acceptance criteria and Definition of Done with progress (`1/3 checked (self-reported)`), problems and body.
+- `shipfr issue deps <ref>`: what one issue waits on and what it blocks, here and in the other registered projects, each with its project and disclosure, and the projects that couldn't be read ([across projects](docs/output.md#dependencies-across-projects)).
 - `shipfr issue edit <ref> [--title T] [--type TYPE|--no-type] [--parent REF|--no-parent]
   [--milestone REF|--no-milestone] [--status S] [--priority P] [--assignee A] [--delegate D|--no-delegate] [--add-label L[,L]]
   [--remove-label L[,L]] [--labels L[,L]] [--add-doc PATH] [--remove-doc PATH] [--estimate "N UNIT"]
@@ -132,11 +133,11 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   On a claimed issue only the holder may.
 - `shipfr issue unblock <ref> [--expected-revision R] [--idempotency-key K] [--actor NAME]`: clears the block, keeping the status: `blocked: false` and `null` in place of the type, note, owner and next action; no line is deleted.
   On a claimed issue only the holder may.
-- `shipfr issue dep add <ref> <on>... [--expected-revision R] [--idempotency-key K]`: records that the issue waits on each issue named (readable IDs or UIDs of the same project): adds their UIDs to `blocked_by` and changes nothing else.
+- `shipfr issue dep add <ref> <on>... [--expected-revision R] [--idempotency-key K]`: records that the issue waits on each issue named (readable IDs or UIDs of the same project, or another registered project's readable ID such as `WEB-7`): adds their UIDs to `blocked_by`, another project's as a mapping of `project_uid` and `issue_uid`, and changes nothing else.
   One already listed changes nothing and says so.
-  Waiting on itself, or closing a cycle, exits 4 with `dependency.cycle` and the path; another project's issue exits 2 with `dependency.cross_project`.
+  Waiting on itself, or closing a cycle (across projects too), exits 4 with `dependency.cycle` and the path; an archived target project exits 4 with `project.archived`; a key no registered project has exits 2 with `dependency.cross_project`.
   No claim is needed ([dependencies](docs/output.md#dependencies)).
-- `shipfr issue dep remove <ref> <on>... [--expected-revision R] [--idempotency-key K]`: removes those issues from `blocked_by` (a UID is matched as stored, so an entry that names no issue can go); the last one leaves `blocked_by: null`.
+- `shipfr issue dep remove <ref> <on>... [--expected-revision R] [--idempotency-key K]`: removes those issues from `blocked_by` (a UID is matched as stored, so an entry that names no issue, or one in a project that can't be read, can go); the last one leaves `blocked_by: null`.
 - `shipfr issue ac add <ref> <text>... [--expected-revision R] [--idempotency-key K]`: adds acceptance criteria to the body, one per argument, numbered after the highest `AC` ID (removed ones included), after the section's last item; the section is created when missing.
   `issue dod add` does the same for Definition of Done items (`DOD-1` up) ([criteria](docs/output.md#acceptance-criteria-and-definition-of-done)).
 - `shipfr issue ac check|uncheck <ref> <id>... [--expected-revision R] [--idempotency-key K] [--actor NAME]`: checks or unchecks items by ID (`AC-2`, or `2`), changing one character each; `issue dod` for `DOD` items.
