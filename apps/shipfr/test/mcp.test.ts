@@ -330,11 +330,15 @@ describe("shipfr mcp start (AC1)", () => {
 			expect(Date.now() - closing).toBeLessThan(2_000);
 			expect(stdout.split("\n").filter((line) => line !== "")).toHaveLength(3);
 			expect(stderr).toContain("started the ShipFR service");
-			// The service is the only process left, and it is no longer the MCP server's child.
+			// The service is the only process left, and it is no longer the MCP server's child. Its new parent is PID 1,
+			// or a subreaper that adopts orphans (systemd --user, some containers and CI runners), so only the server's
+			// PID is ruled out.
 			expect(alive(pid)).toBe(true);
-			expect(
+			const parent = Number(
 				execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).trim(),
-			).toBe("1");
+			);
+			expect(Number.isInteger(parent) && parent >= 1).toBe(true);
+			expect(parent).not.toBe(child.pid);
 			expect(cli<{ running: boolean }>(["service", "status"], m.home, m).data.running).toBe(true);
 		}));
 
