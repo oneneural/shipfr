@@ -6,7 +6,7 @@ import {
 	type Priority,
 	type WorkflowState,
 } from "@shipfr/contracts";
-import { AlertTriangle, Check, Plus, X } from "lucide-react";
+import { AlertTriangle, Check, Info, Plus, X } from "lucide-react";
 import {
 	type ElementType,
 	Fragment,
@@ -649,7 +649,10 @@ export function TextPicker({
 	);
 }
 
-/** Why the field's last edit didn't land: the message, and each reason a gate gave. */
+/**
+ * Why the field's last edit didn't land: the message, and each reason a gate gave; or what a move that reopened the
+ * issue did (ADR 0026), each consequence on a line.
+ */
 export function FieldNoticeView({
 	notice,
 	onDismiss,
@@ -664,14 +667,22 @@ export function FieldNoticeView({
 			data-field={notice.field}
 			className="mt-1 flex items-start gap-2 rounded-sm border px-2.5 py-2 text-[13px] animate-in fade-in [animation-duration:150ms]"
 		>
-			<AlertTriangle
-				className={cn(
-					"mt-0.5 size-3.5 shrink-0",
-					notice.kind === "failed" ? "text-destructive" : "text-muted-foreground",
-				)}
-				strokeWidth={1.5}
-				aria-hidden="true"
-			/>
+			{notice.kind === "reopened" ? (
+				<Info
+					className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+					strokeWidth={1.5}
+					aria-hidden="true"
+				/>
+			) : (
+				<AlertTriangle
+					className={cn(
+						"mt-0.5 size-3.5 shrink-0",
+						notice.kind === "failed" ? "text-destructive" : "text-muted-foreground",
+					)}
+					strokeWidth={1.5}
+					aria-hidden="true"
+				/>
+			)}
 			<span className="flex min-w-0 flex-1 flex-col gap-1">
 				{/* A message can name a long path (a paused project's checkout): it breaks anywhere rather than overflow. */}
 				<span className="wrap-anywhere">{notice.message}</span>

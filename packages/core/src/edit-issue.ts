@@ -1,5 +1,6 @@
 import {
 	type Blocker,
+	type ChangeReview,
 	CLAIM_PROTECTED_FIELDS,
 	type ClaimHolder,
 	type CriteriaEdit,
@@ -10,6 +11,7 @@ import {
 	type IssueDetail,
 	type IssueEdit,
 	type IssueMove,
+	type IssueReopen,
 	type IssueStatus,
 	type IssueSummary,
 	type MoveReason,
@@ -22,7 +24,14 @@ import {
 	type TextField,
 } from "@shipfr/contracts";
 import { applyBodyLines, type BodyLineEdit, readPlan } from "@shipfr/markdown";
-import { attributionOf, fenceCheck, holdsLiveClaim, parseActor, parseHolder } from "./claims.ts";
+import {
+	attributionOf,
+	fenceCheck,
+	holdsLiveClaim,
+	liveClaimOf,
+	parseActor,
+	parseHolder,
+} from "./claims.ts";
 import { loadCompletionFiles } from "./completion-gates.ts";
 import { criteriaEditOf, flipsABox, planCriteria, planHolds, readCriteria } from "./criteria.ts";
 import { blockerOf, nextBlockedBy } from "./dependencies.ts";
@@ -33,8 +42,10 @@ import {
 	nextLabels,
 	parseAskedValues,
 	statusWord,
+	text,
 } from "./edit-values.ts";
 import { publish } from "./events.ts";
+import { loadIssueEvidence } from "./evidence.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { fileNameId } from "./issue-ids.ts";
 import { type IssueFile, progressOfBody, summarizeIssue } from "./issue-view.ts";
@@ -60,9 +71,9 @@ import {
 } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import {
+	moveReviewFields,
 	nextReviewIdNow,
 	overrideNeedsPerson,
-	overrideReviewFields,
 	skippedOf,
 } from "./override-review.ts";
 import { parentCyclePath, resolveParent } from "./parents.ts";
@@ -77,6 +88,7 @@ import type {
 	IdGenerator,
 	InterruptedWrite,
 	IssueWrite,
+	NewIssueField,
 	ProjectLocks,
 	Registry,
 	ReviewSeals,
@@ -84,6 +96,8 @@ import type {
 	WriteJournal,
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
+import { isReopen, reopenConsequences } from "./reopen.ts";
+import { loadIssueReviews } from "./reviews.ts";
 import { planSectionWrite } from "./sections.ts";
 import { planTaskItem } from "./task-items.ts";
 import { wholeSeconds } from "./time.ts";
@@ -150,6 +164,9 @@ export async function editIssue(
 	const moving = parseMoveOptions(input);
 	if (!moving.ok) return moving;
 	const { check, override } = moving.value;
+	// A reopen's reason and how it was made (ADR 0026, Reopening): for a move out of Done, checked under the lock.
+	const reopenAsked = parseReopen(input);
+	if (!reopenAsked.ok) return reopenAsked;
 	// A dry run (SHIP-300.6): every check, nothing written.
 	const dry = parseDryRun(input.dry_run, check);
 	if (!dry.ok) return dry;
@@ -477,13 +494,58 @@ export async function editIssue(
 						override: overrideOf(override?.reason ?? null, holder?.actor ?? actor, skipped, null),
 					};
 				}
-				// The override's review: its ID and file, numbered under the lock, and its identity, made once.
-				let review: OverrideReviewPlan | null = null;
-				if (skipped.length > 0 && override !== null && move !== undefined && !check) {
+				// A reopen (ADR 0026, Reopening): out of a `done`-category state into one in neither `done` nor `canceled`.
+				const reopening = move !== undefined && isReopen(workflow.value, previousStatus, move.to);
+				const reopenReason = reopenAsked.value?.reason ?? null;
+				// A status that isn't changing (a move sent again once it landed) is unchanged, its reason with it.
+				if (reopenReason !== null && move !== undefined && !reopening) {
+					return failure(
+						"invalid_input",
+						`A reopen's reason is for a move out of Done, and ${shown}'s move to ${move.to} isn't one. Nothing was written.`,
+						{
+							hint: "Leave out the reason (--reason), or give it with --override when you override the workflow's rules.",
+							details: { field: "reopen.reason" },
+						},
+					);
+				}
+				// The moment a move's reviews are stamped with: one, so a reopen's answer and its review agree to the second.
+				const reviewedAt = wholeSeconds(ports.clock.now());
+				let reopen: IssueReopen | undefined;
+				if (reopening) {
+					// What the reopen does, read under the lock: every record from before goes stale, approvals of the plan as
+					// it stands still count, and the claim is left as it is.
+					const issue = { id: detail.id, uid: detail.uid };
+					const reviewed = await loadIssueReviews(ports, current.path, current.uid, issue);
+					if (!reviewed.ok) return reviewed;
+					const evidenced = await loadIssueEvidence(
+						ports.content,
+						current.path,
+						current.uid,
+						issue,
+					);
+					if (!evidenced.ok) return evidenced;
+					reopen = {
+						review: null,
+						reason: reopenReason ?? override?.reason ?? null,
+						...reopenConsequences({
+							reviews: reviewed.value,
+							evidence: evidenced.value,
+							plan: readPlan(bodyAfter())?.revision ?? null,
+							claim: fence === null ? null : liveClaimOf(fence, ports.clock.now()),
+							reopenedAt: reviewedAt,
+							would: check || dryRun,
+						}),
+					};
+				}
+				// The move's reviews, numbered under the lock, each with its identity made once: an override's when it skipped
+				// anything, then a reopen's (ADR 0026).
+				const plans: MoveReviewPlan[] = [];
+				const overriding = skipped.length > 0 && override !== null;
+				if (move !== undefined && !check && (overriding || reopen !== undefined)) {
 					if (detail.uid === null || detail.id === null) {
 						return failure(
 							"validation.failed",
-							`${detail.file} has no valid \`uid\` or \`id\`, so the override's review can't name it. Nothing was written.`,
+							`${detail.file} has no valid \`uid\` or \`id\`, so the ${overriding ? "override's" : "reopen's"} review can't name it. Nothing was written.`,
 							{
 								hint: `Fix ${detail.file} so \`shipfr issue show\` reads it, then move it again.`,
 								details: { file: detail.file },
@@ -492,34 +554,65 @@ export async function editIssue(
 					}
 					const who = holder?.actor ?? actor;
 					if (who === null) {
+						// A review must name who made it (ADR 0026), and nothing here may choose a name. A browser's move names the
+						// user the service runs as (ADR 0020); a service that can't name its user can't record a reopen, as it
+						// can't record a reset, so a terminal must make that move.
+						const fromWeb = reopenAsked.value?.via === "web";
 						return failure(
 							"invalid_input",
-							"An override's review names who overrode, and this move names no one. Nothing was written.",
+							fromWeb
+								? `This service can't tell which user it runs as, so it can't record who reopened ${shown}. Nothing was written.`
+								: `${overriding ? "An override's" : "A reopen's"} review names who moved the issue, and this move names no one. Nothing was written.`,
 							{
-								hint: "Send an actor (the CLI's --actor, SHIPFR_ACTOR or your user name) or a claim holder.",
+								hint: fromWeb
+									? `Run \`shipfr issue move ${shown} --to ${move.to}\` in a terminal instead.`
+									: "Send an actor (the CLI's --actor, SHIPFR_ACTOR or your user name) or a claim holder.",
 								details: { field: "actor" },
 							},
 						);
 					}
-					review = {
-						uid: ports.ids.uuid(),
+					const common = {
 						issueUid: detail.uid,
 						issueId: detail.id,
-						createdAt: wholeSeconds(ports.clock.now()),
+						createdAt: reviewedAt,
 						planRevision: readPlan(bodyAfter())?.revision ?? null,
 						from: move.from ?? "",
 						to: move.to,
-						reason: override.reason,
-						via: override.via,
 						actor: who,
 						agent: holder?.agent ?? null,
 						session: holder?.session ?? null,
 					};
+					if (overriding && override !== null) {
+						plans.push({
+							...common,
+							decision: "override",
+							uid: ports.ids.uuid(),
+							refused: skipped,
+							reason: override.reason,
+							via: override.via,
+						});
+					}
+					if (reopen !== undefined) {
+						plans.push({
+							...common,
+							decision: "reopened",
+							uid: ports.ids.uuid(),
+							refused: [],
+							reason: reopen.reason,
+							via: holder?.via ?? reopenAsked.value?.via ?? override?.via ?? "cli",
+						});
+					}
 				}
-				/** The move with the override's review named: what the result and the event say once it is written. */
-				const named = (id: string): void => {
-					if (move?.override == null) return;
-					move = { ...move, override: { ...move.override, review: id } };
+				/** The move with its reviews named: what the result and the event say once they are written. */
+				const named = (ids: readonly string[]): void => {
+					for (const [i, plan] of plans.entries()) {
+						const id = ids[i] ?? null;
+						if (plan.decision === "override" && move?.override != null) {
+							move = { ...move, override: { ...move.override, review: id } };
+						}
+						if (plan.decision === "reopened" && reopen !== undefined)
+							reopen = { ...reopen, review: id };
+					}
 				};
 				const result = (
 					changed: readonly FieldChange[],
@@ -541,18 +634,19 @@ export async function editIssue(
 						...(links.length === 0 ? {} : { links }),
 						...(sectionEdit === undefined ? {} : { section: sectionEdit }),
 						...(move === undefined ? {} : { move }),
+						...(reopen === undefined ? {} : { reopen }),
 						previous_status: previousStatus,
 						previous_revision: revision,
 						revision: now,
 					};
 				};
-				// A dry run answers what the write would: every check passed, and nothing is written. An override's review
-				// is named as the write would number it now.
+				// A dry run answers what the write would: every check passed, and nothing is written. The move's reviews are
+				// named as the write would number them now.
 				if (dryRun) {
-					if (review !== null) {
-						const next = await nextReviewIdNow(ports.content, current, review.issueId);
+					if (plans.length > 0) {
+						const next = await nextReviewIdNow(ports.content, current, plans[0]?.issueId ?? "");
 						if (!next.ok) return next;
-						named(next.value);
+						named(numbered(next.value, plans.length));
 					}
 					return success({ ...result(changes, revision), dry_run: true as const });
 				}
@@ -575,28 +669,33 @@ export async function editIssue(
 							result(writtenChanges(changes, plan.edited, plan.body), plan.newRevision, null),
 					});
 				let write: IssueWrite | null = null;
-				let reviewName: string | null = null;
-				if (review === null) {
+				let reviewNames: string[] = [];
+				if (plans.length === 0) {
 					write = await ports.content.editIssueFields(current.path, name, edit, attempt());
 				} else {
-					// The override's review goes with the move, in the same journaled write: both land or neither does.
+					// The move's reviews go with it, in the same journaled write: all land or none does.
 					for (let tried = 0; tried < REVIEW_ATTEMPTS; tried += 1) {
-						const next = await nextReviewIdNow(ports.content, current, review.issueId);
+						const next = await nextReviewIdNow(ports.content, current, plans[0]?.issueId ?? "");
 						if (!next.ok) return next;
-						const fields = await overrideReviewFields(ports.seals, {
-							...review,
-							id: next.value,
-							projectUid: current.uid,
-							move: { from: review.from, to: review.to },
-							refused: skipped,
-						});
-						if (!fields.ok) return fields;
-						named(next.value);
-						reviewName = `${next.value}.md`;
+						const ids = numbered(next.value, plans.length);
+						const reviews: { name: string; file: { fields: NewIssueField[]; body: string } }[] = [];
+						for (const [i, plan] of plans.entries()) {
+							const id = ids[i] ?? "";
+							const fields = await moveReviewFields(ports.seals, {
+								...plan,
+								id,
+								projectUid: current.uid,
+								move: { from: plan.from, to: plan.to },
+							});
+							if (!fields.ok) return fields;
+							reviews.push({ name: `${id}.md`, file: { fields: fields.value, body: "" } });
+						}
+						named(ids);
+						reviewNames = reviews.map((review) => review.name);
 						write = await ports.content.editIssueFields(
 							current.path,
 							name,
-							{ ...edit, review: { name: reviewName, file: { fields: fields.value, body: "" } } },
+							{ ...edit, reviews },
 							attempt(),
 						);
 						if (write.kind !== "review_exists") break;
@@ -604,12 +703,13 @@ export async function editIssue(
 					}
 				}
 				if (write === null || write.kind === "review_exists") {
+					const taken = reviewNames.map((review) => `${REVIEWS_FOLDER}/${review}`).join(" or ");
 					return failure(
 						"conflict.issue_exists",
-						`${REVIEWS_FOLDER}/${reviewName ?? ""} appeared while ShipFR was writing the override's review, ${REVIEW_ATTEMPTS} times; nothing was written.`,
+						`${taken} appeared while ShipFR was writing the move's review, ${REVIEW_ATTEMPTS} times; nothing was written.`,
 						{
 							hint: "Another program is writing review files here. Try again when it has finished.",
-							details: { file: `${REVIEWS_FOLDER}/${reviewName ?? ""}` },
+							details: { file: `${REVIEWS_FOLDER}/${reviewNames.at(-1) ?? ""}` },
 						},
 					);
 				}
@@ -635,18 +735,9 @@ export async function editIssue(
 							fields: edited.changes.map((change) => change.field),
 							...moveOf(edited.changes),
 							...(edited.move?.override == null ? {} : { override: edited.move.override }),
-							// The override's review, written with the move (ADR 0026), so the watcher counts it as seen.
-							...(review === null || reviewName === null || write.reviewRevision === undefined
-								? {}
-								: {
-										review: {
-											uid: review.uid,
-											id: reviewName.replace(/\.md$/, ""),
-											file: `${REVIEWS_FOLDER}/${reviewName}`,
-											decision: "override" as const,
-											revision: write.reviewRevision,
-										},
-									}),
+							// The move's reviews (ADR 0026), so the watcher counts them as seen: the last as `review`, a reopen's when
+							// there is one, and both in `reviews` when an override reopened the issue.
+							...reviewsOfEvent(plans, reviewNames, write.reviewRevisions),
 							...by,
 						});
 						return success(edited);
@@ -1002,8 +1093,9 @@ function moveOf(changes: readonly FieldChange[]): {
 	return { move: { from: status.previous, to: status.value } };
 }
 
-/** An override's review before it is numbered (ADR 0026): who, when, why and the move. */
-interface OverrideReviewPlan {
+/** A move's review before it is numbered (ADR 0026): an override's or a reopen's, with who, when, why and the move. */
+interface MoveReviewPlan {
+	readonly decision: "override" | "reopened";
 	readonly uid: string;
 	readonly issueUid: string;
 	readonly issueId: string;
@@ -1011,11 +1103,80 @@ interface OverrideReviewPlan {
 	readonly planRevision: string | null;
 	readonly from: string;
 	readonly to: string;
-	readonly reason: string;
-	readonly via: OverrideVia;
+	readonly refused: readonly SkippedReason[];
+	readonly reason: string | null;
+	readonly via: OverrideVia | string;
 	readonly actor: string;
 	readonly agent: string | null;
 	readonly session: string | null;
+}
+
+/** `count` review IDs from the issue's next one (`<issue ID>-r<n>`), each one more than the last. */
+function numbered(first: string, count: number): string[] {
+	const match = /^(.*-r)([0-9]+)$/.exec(first);
+	if (match === null) return [first];
+	const [, prefix, n] = match;
+	return Array.from({ length: count }, (_, i) => `${prefix}${Number(n) + i}`);
+}
+
+/** The event's `review` (the last written) and `reviews` (all, when more than one) for a move's reviews. */
+function reviewsOfEvent(
+	plans: readonly MoveReviewPlan[],
+	names: readonly string[],
+	revisions: readonly string[] | undefined,
+): { review?: ChangeReview; reviews?: ChangeReview[] } {
+	if (plans.length === 0 || revisions === undefined || revisions.length !== plans.length) return {};
+	const refs = plans.map(
+		(plan, i): ChangeReview => ({
+			uid: plan.uid,
+			id: (names[i] ?? "").replace(/\.md$/, ""),
+			file: `${REVIEWS_FOLDER}/${names[i] ?? ""}`,
+			decision: plan.decision,
+			revision: revisions[i] as string,
+		}),
+	);
+	return { review: refs.at(-1) as ChangeReview, ...(refs.length > 1 ? { reviews: refs } : {}) };
+}
+
+/** A reopen's input as given (ADR 0026): its reason (one line) and how it was made; null without one. */
+function parseReopen(
+	input: Pick<EditIssueInput, "reopen" | "status">,
+): Outcome<{ readonly reason: string | null; readonly via: string | null } | null> {
+	const { reopen } = input;
+	if (reopen === undefined) return success(null);
+	if (typeof reopen !== "object" || reopen === null) {
+		return failure("invalid_input", "reopen must be an object with reason and via.", {
+			details: { field: "reopen" },
+		});
+	}
+	if (input.status === undefined) {
+		return failure("invalid_input", "A reopen is a move: give the status to move to as well.", {
+			details: { field: "reopen" },
+		});
+	}
+	let reason: string | null = null;
+	if (reopen.reason !== undefined) {
+		const checked =
+			typeof reopen.reason === "string"
+				? text("reopen.reason", reopen.reason, "reopen reason")
+				: failure<string>("invalid_input", "A reopen's reason is one line of text.", {
+						details: { field: "reopen.reason" },
+					});
+		if (!checked.ok) return checked;
+		reason = checked.value;
+	}
+	let via: string | null = null;
+	if (reopen.via !== undefined) {
+		const checked =
+			typeof reopen.via === "string"
+				? text("reopen.via", reopen.via, "reopen via")
+				: failure<string>("invalid_input", "A reopen's via is one line of text.", {
+						details: { field: "reopen.via" },
+					});
+		if (!checked.ok) return checked;
+		via = checked.value;
+	}
+	return success({ reason, via });
 }
 
 /**

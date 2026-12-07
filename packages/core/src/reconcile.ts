@@ -979,25 +979,29 @@ export function createReconciler(
 					!OTHER_FILE_KINDS.has(change.kind);
 				// ShipFR's own comment (ADR 0021), review (ADR 0026), evidence (ADR 0026) or Git link (ADR 0028): seen with
 				// its revision, so the watcher doesn't report it again.
-				// An override's review comes with its move, as an `issue.edited` carrying the review's own revision.
-				const own =
+				// A move's reviews (an override's, a reopen's) come with it, as an `issue.edited` carrying each review's own
+				// revision: every one in `reviews` when it wrote two, else the one in `review`.
+				const owns =
 					change.kind === "comment.added"
-						? { kind: COMMENT_RECORDS, record: change.comment, revision: change.revision }
+						? [{ kind: COMMENT_RECORDS, record: change.comment, revision: change.revision }]
 						: change.kind === "review.added"
-							? { kind: REVIEW_RECORDS, record: change.review, revision: change.revision }
+							? [{ kind: REVIEW_RECORDS, record: change.review, revision: change.revision }]
 							: change.kind === "evidence.added"
-								? { kind: EVIDENCE_RECORDS, record: change.evidence, revision: change.revision }
+								? [{ kind: EVIDENCE_RECORDS, record: change.evidence, revision: change.revision }]
 								: change.kind === "git_link.added"
-									? { kind: GIT_LINK_RECORDS, record: change.git_link, revision: change.revision }
-									: change.kind === "issue.edited" && change.review?.revision !== undefined
-										? {
-												kind: REVIEW_RECORDS,
-												record: change.review,
-												revision: change.review.revision,
-											}
-										: null;
-				const ownSeen = own === null ? null : state?.[own.kind.state];
-				if (own !== null && own.record !== undefined && ownSeen != null) {
+									? [{ kind: GIT_LINK_RECORDS, record: change.git_link, revision: change.revision }]
+									: change.kind === "issue.edited"
+										? (
+												change.reviews ?? (change.review === undefined ? [] : [change.review])
+											).flatMap((review) =>
+												review.revision === undefined
+													? []
+													: [{ kind: REVIEW_RECORDS, record: review, revision: review.revision }],
+											)
+										: [];
+				for (const own of owns) {
+					const ownSeen = state?.[own.kind.state];
+					if (own.record === undefined || ownSeen == null) continue;
 					const name = own.record.file.slice(own.kind.folder.length + 1);
 					ownSeen.set(name, {
 						stamp: null,

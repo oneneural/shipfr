@@ -360,18 +360,15 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			"--override",
 			"with --status and --reason, skip the workflow's transition and gates (never the claim, the revision or the file's checks)",
 		)
-		.option("--reason <text>", "why you override, one line; recorded in the result and the event")
+		.option(
+			"--reason <text>",
+			"why you override, or why a move out of Done reopens the issue; one line, recorded in its review",
+		)
 		.action(async (ref: string, _options: unknown, command: Command) => {
 			cli.ran = "issue.edit";
 			const options = command.optsWithGlobals<EditOptions>();
 			const flags = editFields(options);
 			if (typeof flags === "string") return cli.usage(flags);
-			const moveOptions = moveOptionsOf(
-				options,
-				"issue edit ATL-42 --status review",
-				personAt(cli),
-			);
-			if (typeof moveOptions === "string") return cli.usage(moveOptions);
 			let json: EditJson = {};
 			if (options.input !== undefined) {
 				if (options.input === "-" && options.bodyFile === "-") return cli.usage(STDIN_TWICE);
@@ -387,6 +384,13 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			}
 			// The input's keys and the flags' are apart (a key given both ways is refused), so this is one edit.
 			const fields: EditJson = { ...json, ...flags };
+			const moveOptions = moveOptionsOf(
+				options,
+				"issue edit ATL-42 --status review",
+				personAt(cli),
+				fields.status !== undefined,
+			);
+			if (typeof moveOptions === "string") return cli.usage(moveOptions);
 			let body: string | undefined;
 			if (options.bodyFile !== undefined) {
 				const read = await readBody(cli.io, `issue edit ${ref}`, options.bodyFile);
@@ -429,7 +433,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				// A plain status change, or a dry run, prints as any edit; a check or an override says what it did.
 				value.dry_run === true ||
 				value.move === undefined ||
-				(!value.move.check && value.move.override === null)
+				(!value.move.check && value.move.override === null && value.reopen === undefined)
 					? human.issueEdit(value, here)
 					: human.issueMove(value, here),
 			);
@@ -453,7 +457,10 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			"--override",
 			"with --reason, skip the workflow's transition and gates (never the claim, the revision or the file's checks)",
 		)
-		.option("--reason <text>", "why you override, one line; recorded in the result and the event")
+		.option(
+			"--reason <text>",
+			"why you override, or why a move out of Done reopens the issue; one line, recorded in its review",
+		)
 		.option(
 			"--expected-revision <revision>",
 			"move only if the file still has this revision (as issue show prints it)",

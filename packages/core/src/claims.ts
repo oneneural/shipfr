@@ -1001,3 +1001,10 @@ export async function endSubmitted(
 	}
 	return decided;
 }
+
+/** The live claim of a fence state as anyone may see it (a reopen's answer, ADR 0026); null when there is none. */
+export function liveClaimOf(state: ClaimState, clock: Date): ClaimView | null {
+	return isLive(state.record, claimTime(clock, state.highWater), state.epoch.epoch)
+		? viewOf(state.record as ClaimRecord)
+		: null;
+}

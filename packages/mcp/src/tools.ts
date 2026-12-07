@@ -548,6 +548,7 @@ export const TOOLS: readonly Tool[] = [
 				status: args.to,
 				expected_revision: args.expected_revision,
 				...(args.check === undefined ? {} : { check: args.check }),
+				...(args.reopen_reason === undefined ? {} : { reopen: { reason: args.reopen_reason } }),
 				...(args.idempotency_key === undefined ? {} : { idempotency_key: args.idempotency_key }),
 				holder: session.holder(),
 			}),

@@ -11,7 +11,14 @@ import type {
 import { hashKey, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { issueQuery, issuesQuery, NO_FOLDER, service } from "./api.ts";
-import { afterStale, type EditRefusal, editRefusal, firstSend, newKey } from "./edits.ts";
+import {
+	afterStale,
+	type EditRefusal,
+	editRefusal,
+	firstSend,
+	newKey,
+	reopenNotice,
+} from "./edits.ts";
 import { issueRef } from "./issues.ts";
 import { beginSave } from "./saves.ts";
 import { statusLabel } from "./statuses.ts";
@@ -241,6 +248,11 @@ export function useStatusMoves(projectUid: string): StatusMoves {
 							server.current.set(key, { ...before, status, revision: written });
 						setRow(row, { revision: written });
 						save.saved();
+						// A move out of Done reopened it (ADR 0026): the notice says what that did.
+						const { reopen } = outcome.value;
+						if (reopen !== undefined) {
+							setNotice({ ref: issueRef(row), ...reopenNotice(reopen, label, target) });
+						}
 						return;
 					}
 					const { error } = outcome;

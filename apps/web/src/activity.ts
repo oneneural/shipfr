@@ -109,9 +109,11 @@ export function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] | 
 			};
 		case "issue.moved": {
 			const others = (entry.fields ?? []).filter((field) => field !== "status");
+			// A move out of Done reopened the issue (ADR 0026): it says so, with the review that records it.
+			const reopened = entry.review?.decision === "reopened" ? entry.review.id : null;
 			return {
-				verb: "moved",
-				after: `from ${label(entry.move?.from ?? null)} to ${label(entry.move?.to ?? null)}${overrideText(entry.move?.override ?? null)}${others.length === 0 ? "" : `, and edited ${fieldList(others.map(fieldLabel))}`}`,
+				verb: reopened === null ? "moved" : "reopened",
+				after: `${reopened === null ? "" : "moving it "}from ${label(entry.move?.from ?? null)} to ${label(entry.move?.to ?? null)}${reopened === null ? "" : ` (${reopened})`}${overrideText(entry.move?.override ?? null)}${others.length === 0 ? "" : `, and edited ${fieldList(others.map(fieldLabel))}`}`,
 			};
 		}
 		case "issue.renamed":

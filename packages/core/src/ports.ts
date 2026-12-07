@@ -269,12 +269,13 @@ export interface FieldsEdit {
 	readonly lines?: readonly BodyLineEdit[];
 	readonly expectedRevision: string;
 	/**
-	 * A new entry of `.shipfr/reviews/` written with the edit, in the same journaled write (an override's review,
-	 * ADR 0026): it is linked into place first, never over an existing file (`review_exists`, nothing written), and
-	 * the issue file's replace commits both. An issue changed meanwhile removes it again. The journal entry lists its
-	 * temporary files after the issue's, each as `reviews/<name>` (`REVIEW_TEMP_PREFIX`). Only for an issue.
+	 * New entries of `.shipfr/reviews/` written with the edit, in the same journaled write (an override's review, a
+	 * reopen's, or both in that order, ADR 0026): each is linked into place first, never over an existing file
+	 * (`review_exists`, nothing written), and the issue file's replace commits them all. An issue changed meanwhile
+	 * removes them again. The journal entry lists their temporary files after the issue's, each as `reviews/<name>`
+	 * (`REVIEW_TEMP_PREFIX`). Only for an issue.
 	 */
-	readonly review?: { readonly name: string; readonly file: NewIssueFile };
+	readonly reviews?: readonly { readonly name: string; readonly file: NewIssueFile }[];
 }
 
 /** How a journal entry of an issue edit names a temporary file of the review written with it (ADR 0026). */
@@ -291,14 +292,14 @@ export type IssueWrite =
 			readonly body: string | null;
 			/** The new file's modification time, ISO 8601 in UTC; null when the adapter can't tell. */
 			readonly modifiedAt: string | null;
-			/** The revision of the review written with the edit (`FieldsEdit.review`); absent without one. */
-			readonly reviewRevision?: string;
+			/** The revision of each review written with the edit (`FieldsEdit.reviews`), in order; absent without one. */
+			readonly reviewRevisions?: readonly string[];
 	  }
 	| { readonly kind: "unchanged" }
 	| { readonly kind: "stale"; readonly currentRevision: string }
 	| { readonly kind: "refused"; readonly diagnostics: readonly Diagnostic[] }
 	| { readonly kind: "missing" }
-	/** The review written with the edit (`FieldsEdit.review`) has a name another file holds: nothing was written. */
+	/** A review written with the edit (`FieldsEdit.reviews`) has a name another file holds: nothing was written. */
 	| { readonly kind: "review_exists" };
 
 /** One frontmatter key of a new issue file, in the order core chose. */
@@ -635,7 +636,7 @@ export interface ContentWriter {
 		direction: "back" | "forward",
 	): Promise<void>;
 	/**
-	 * Undoes the review written with an issue edit that never landed (`FieldsEdit.review`, ADR 0026): the review file
+	 * Undoes a review written with an issue edit that never landed (`FieldsEdit.reviews`, ADR 0026): the review file
 	 * is removed when one of the write's temporary files still holds its bytes, which proves ShipFR placed it, and the
 	 * temporary files go. Best effort, as settling is.
 	 */

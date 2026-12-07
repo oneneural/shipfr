@@ -616,9 +616,25 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 		actor: _actor,
 		holder: _holder,
 		override: _override,
+		reopen,
 		...rest
-	} = input as { readonly actor?: string; readonly holder?: unknown; readonly override?: unknown };
-	return user === undefined ? rest : { ...rest, actor: user };
+	} = input as {
+		readonly actor?: string;
+		readonly holder?: unknown;
+		readonly override?: unknown;
+		readonly reopen?: { readonly reason?: unknown };
+		readonly status?: unknown;
+	};
+	// A move out of Done from a page is a reopen made from the web (ADR 0026): its review says so, whatever the page sent.
+	const reason =
+		typeof reopen === "object" && reopen !== null && reopen.reason !== undefined
+			? { reason: reopen.reason }
+			: {};
+	const web =
+		method === "editIssue" && rest.status !== undefined
+			? { reopen: { ...reason, via: "web" } }
+			: {};
+	return user === undefined ? { ...rest, ...web } : { ...rest, ...web, actor: user };
 }
 
 /** Whether a `Content-Type` names JSON: `application/json`, with or without parameters. */

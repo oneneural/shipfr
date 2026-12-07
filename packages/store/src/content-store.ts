@@ -207,8 +207,9 @@ export function createFileContentStore({
 			throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
 		}
 
-		// The review written with the edit (an override's, ADR 0026), linked into place before the issue is replaced.
-		const review = edit.review === undefined ? null : plannedReview(reviewFolder, edit.review);
+		// The reviews written with the edit (an override's, a reopen's, ADR 0026), linked into place before the issue is
+		// replaced.
+		const reviews = (edit.reviews ?? []).map((review) => plannedReview(reviewFolder, review));
 		// Recorded before anything is written: a failure to record leaves the file untouched.
 		const temp = tempPath(path);
 		await journal?.begin({
@@ -216,14 +217,32 @@ export function createFileContentStore({
 			newRevision: result.revision,
 			temps: [
 				basename(temp),
-				...(review === null
-					? []
-					: review.temps.map((reviewTemp) => `${REVIEW_TEMP_PREFIX}${basename(reviewTemp)}`)),
+				...reviews.flatMap((review) =>
+					review.temps.map((reviewTemp) => `${REVIEW_TEMP_PREFIX}${basename(reviewTemp)}`),
+				),
 			],
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
 		});
-		if (review !== null && !(await placeReview(review))) return { kind: "review_exists" };
+		const placed: PlannedReview[] = [];
+		const unplace = async (): Promise<void> => {
+			for (const review of placed) await unplaceFile(review.path, fileOps, review.temps);
+		};
+		for (const review of reviews) {
+			let fits: boolean;
+			try {
+				fits = await placeReview(review);
+			} catch (error) {
+				await unplace();
+				throw error;
+			}
+			if (!fits) {
+				// Neither: the ones already placed go again.
+				await unplace();
+				return { kind: "review_exists" };
+			}
+			placed.push(review);
+		}
 		let latest = edit.expectedRevision;
 		let replaced: boolean;
 		try {
@@ -238,31 +257,31 @@ export function createFileContentStore({
 				},
 			});
 		} catch (error) {
-			// The issue file is as it was, so the review goes too: both land or neither does.
-			if (review !== null) await unplaceFile(review.path, fileOps, review.temps);
+			// The issue file is as it was, so the reviews go too: all land or none does.
+			await unplace();
 			if (error instanceof PortFailure) throw error;
 			throw ioFailure("write", path, error);
 		}
 		if (!replaced) {
-			if (review !== null) await unplaceFile(review.path, fileOps, review.temps);
+			await unplace();
 			return { kind: "stale", currentRevision: latest };
 		}
-		// The issue file's replace committed both; the review's create is finished, as `createFile` finishes one.
-		if (review !== null) await finishPlacedFile(review.path, fileOps, review.temps);
+		// The issue file's replace committed them all; each review's create is finished, as `createFile` finishes one.
+		for (const review of placed) await finishPlacedFile(review.path, fileOps, review.temps);
 		return {
 			kind: "written",
 			revision: result.revision,
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
 			modifiedAt: await modifiedAt(path),
-			...(review === null ? {} : { reviewRevision: review.revision }),
+			...(placed.length === 0 ? {} : { reviewRevisions: placed.map((review) => review.revision) }),
 		};
 	}
 
 	/** A review to write with an issue edit: where it goes, its bytes and revision, and its two temporary files. */
 	function plannedReview(
 		folder: string | null,
-		review: NonNullable<FieldsEdit["review"]>,
+		review: NonNullable<FieldsEdit["reviews"]>[number],
 	): PlannedReview {
 		const path = join(folder ?? "", review.name);
 		if (

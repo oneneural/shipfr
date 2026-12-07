@@ -687,6 +687,8 @@ describe("issue commands", () => {
 			ref: "ATL-42",
 			status: "In Progress",
 			expected_revision: "sha256:abc",
+			// Every move says how it was made, should it reopen the issue (ADR 0026).
+			reopen: { via: "cli" },
 		});
 		expect(result.code).toBe(4);
 		await run(["issue", "edit", "ATL-42", "--status", "done", "--project", "ATL"], api);
@@ -694,6 +696,7 @@ describe("issue commands", () => {
 			scope: { cwd: "/home/dana/dev/atlas", project: "ATL" },
 			ref: "ATL-42",
 			status: "done",
+			reopen: { via: "cli" },
 		});
 	});
 
@@ -803,14 +806,16 @@ describe("issue commands", () => {
 				status: "review",
 				expected_revision: "sha256:abcdefabcdef",
 				idempotency_key: "k-1",
+				reopen: { via: "cli" },
 			},
-			{ scope, ref: "ATL-42", holder, status: "In Progress", check: true },
+			{ scope, ref: "ATL-42", holder, status: "In Progress", check: true, reopen: { via: "cli" } },
 			{
 				scope,
 				ref: "ATL-42",
 				holder,
 				status: "done",
 				// No terminal on standard input and output here: the CLI says so, as ADR 0026's review records it.
+				reopen: { via: "cli" },
 				override: { reason: "Shipped by hand", via: "cli" },
 			},
 			{
@@ -819,6 +824,7 @@ describe("issue commands", () => {
 				holder,
 				status: "done",
 				check: true,
+				reopen: { via: "cli" },
 				override: { reason: "Shipped", via: "cli" },
 			},
 		]);
@@ -835,8 +841,8 @@ describe("issue commands", () => {
 			[["issue", "move", "ATL-42"], "issue move needs --to"],
 			[["issue", "move", "ATL-42", "--to", "done", "--override"], "--override needs --reason"],
 			[
-				["issue", "move", "ATL-42", "--to", "done", "--reason", "x"],
-				"--reason goes with --override",
+				["issue", "edit", "ATL-42", "--title", "Renamed", "--reason", "x"],
+				"--reason goes with --override, or with a move out of Done",
 			],
 			[["issue", "edit", "ATL-42", "--status", "done", "--override"], "--override needs --reason"],
 		] as const) {
@@ -1174,6 +1180,7 @@ describe("issue commands", () => {
 			priority: "High",
 			assignee: "dana",
 			due: "2026-12-15",
+			reopen: { via: "cli" },
 		});
 		await run(["issue", "edit", "ATL-42", "--clear", "Assignee, due", "--clear", "priority"], api);
 		expect(seen).toStrictEqual({
@@ -3257,6 +3264,7 @@ describe("shipfr issue edit under a claim, and project reset-claims", () => {
 					ref: "ATL-42",
 					holder: { token: tokenOf("ship-cl"), actor: "ship-cl", via: "cli" },
 					status: "done",
+					reopen: { via: "cli" },
 				},
 			],
 		]);

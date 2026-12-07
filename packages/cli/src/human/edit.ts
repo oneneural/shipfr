@@ -188,6 +188,28 @@ ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
 
 ${style.bold(`${name}  ${shown(issue.title, "(no title)")}`)}
 ${dry ? `${style.warning("Would change")} these values. Nothing was written (--dry-run).\n` : ""}${labelled(fields, style).join("\n")}
+${reopenText(result.reopen, dry ? "The reopen would write" : "", ctx)}`;
+}
+
+/**
+ * What a reopen does (ADR 0026, Reopening): its review, the reason, and each consequence on a line of its own, as every
+ * client states them. Empty for any other edit. `would` heads a check's or a dry run's.
+ */
+function reopenText(reopen: IssueEdit["reopen"], would: string, ctx: HumanContext): string {
+	if (reopen === undefined) return "";
+	const { style } = ctx;
+	const recorded =
+		reopen.review === null
+			? []
+			: [
+					`${would === "" ? "Recorded" : would}  ${reopen.review}  ${style.dim(`.shipfr/reviews/${reopen.review}.md`)}`,
+				];
+	return `${[
+		...recorded,
+		...(reopen.reason === null ? [] : [`Reason    ${reopen.reason}`]),
+		style.bold(would === "" ? "What the reopen does" : "What the reopen would do"),
+		...reopen.consequences.map((line) => `  - ${line}`),
+	].join("\n")}
 `;
 }
 
@@ -213,9 +235,9 @@ ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
 	if (move.check) {
 		return `${header}
 
-${name} can move from ${from} to ${style.ok(to)}. Nothing was written (--check).
+${name} can move from ${from} to ${style.ok(to)}${result.reopen === undefined ? "" : ", reopening it"}. Nothing was written (--check).
 ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
-`;
+${reopenText(result.reopen, "Would record", ctx)}`;
 	}
 	const others = result.changes.filter((change) => change.field !== "status");
 	const fields: [string, string][] = [
@@ -253,9 +275,9 @@ ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
 	return `${header}
 
 ${style.bold(`${name}  ${shown(issue.title, "(no title)")}`)}
-Moved from ${from} to ${style.ok(to)}${move.override === null ? "" : style.warning(", skipping the workflow's rules")}.
+${result.reopen === undefined ? "Moved" : "Reopened, moving it"} from ${from} to ${style.ok(to)}${move.override === null ? "" : style.warning(", skipping the workflow's rules")}.
 ${labelled(fields, style).join("\n")}
-`;
+${reopenText(result.reopen, "", ctx)}`;
 }
 
 /** `issue block` and `issue unblock`: what changed, as `issue edit` shows it, or why nothing was written. */

@@ -904,3 +904,38 @@ describe("the reconciler and Git link files (SHIP-331.4)", () => {
 		expect(external().map((c) => c.kind)).toStrictEqual(["git_link.changed"]);
 	});
 });
+
+// SHIP-329.6: an override that reopens the issue writes two reviews with its move; the move's change carries both.
+describe("the reconciler and a reopen's reviews (SHIP-329.6)", () => {
+	it("reports neither review an override that reopened wrote with its move", async () => {
+		const content = new MemoryContent()
+			.descriptor(ROOT, descriptorText(ATLAS_UID, "ATL", "Atlas", ["workflow: software"]))
+			.issue(ROOT, "ATL-1-one.md", issueText(1, { status: "done" }));
+		const ports = memoryPorts(content, new MemoryRegistry().with(ENTRY));
+		const reconciler = createReconciler(ports);
+		const api = createShipfr({ ...ports, events: reconciler.sink });
+		const external = (): Change[] => ports.events.changes.filter((c) => c.origin === "external");
+		await reconciler.reconcile(ENTRY, "all");
+		const moved = await api.editIssue({
+			scope: { cwd: ROOT },
+			ref: "ATL-1",
+			status: "in_progress",
+			override: { reason: "Back to work on it.", via: "terminal" },
+			actor: "dana",
+		});
+		expect(
+			moved.ok && [moved.value.move?.override?.review, moved.value.reopen?.review],
+		).toStrictEqual(["ATL-1-r1", "ATL-1-r2"]);
+		await reconciler.reconcile(ENTRY, [
+			"ATL-1-one.md",
+			"reviews/",
+			"reviews/ATL-1-r1.md",
+			"reviews/ATL-1-r2.md",
+		]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([]);
+		expect(ports.events.changes.map((c) => [c.kind, c.origin])).toStrictEqual([
+			["issue.edited", "shipfr"],
+		]);
+	});
+});

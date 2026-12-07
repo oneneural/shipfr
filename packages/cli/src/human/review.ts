@@ -138,8 +138,10 @@ export function issueReviewLines(
 	const lines = [style.bold(`Reviews  ${reviews.reviews.length}`)];
 	for (const review of reviews.reviews) {
 		lines.push(reviewLine(review, ctx, states));
-		// An override says why and what it skipped, on the issue itself (ADR 0026).
-		if (review.decision === "override") lines.push(...overrideLines(review));
+		// An override says why and what it skipped, and a reopen why, on the issue itself (ADR 0026).
+		if (review.decision === "override" || review.decision === "reopened") {
+			lines.push(...overrideLines(review));
+		}
 	}
 	lines.push(style.dim(`The plan and its reviews: shipfr issue reviews ${issueRef}`));
 	return lines;

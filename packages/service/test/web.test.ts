@@ -457,9 +457,13 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 				...edit,
 				holder: { token: "x".repeat(43), actor: "ship-cl1", via: "cli" },
 				override: { reason: "because" },
+				reopen: { reason: "It broke again.", via: "terminal" },
 			}),
 		});
-		expect(inputs).toStrictEqual([{ ...edit, actor: "dana" }]);
+		// A move says it was made from the web, should it reopen the issue (ADR 0026), keeping the page's reason.
+		expect(inputs).toStrictEqual([
+			{ ...edit, actor: "dana", reopen: { reason: "It broke again.", via: "web" } },
+		]);
 	});
 
 	it("moves an issue in the order as the local user, dropping a claim holder the page sends (SHIP-289.3)", async () => {

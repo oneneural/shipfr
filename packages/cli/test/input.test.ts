@@ -224,6 +224,8 @@ describe("issue edit --input", () => {
 			// The status and the blocked keys are the holder's on a claimed issue.
 			holder: { token: "tok_dana".padEnd(43, "x"), actor: "dana", via: "cli" },
 			...EVERY_EDIT_KEY,
+			// A status change says how it was made, should it reopen the issue (ADR 0026).
+			reopen: { via: "cli" },
 		});
 	});
 

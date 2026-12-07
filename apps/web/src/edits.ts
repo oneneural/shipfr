@@ -1,5 +1,6 @@
 import {
 	type EditIssueInput,
+	type IssueEdit,
 	type IssueStatus,
 	type IssueSummary,
 	PRIORITY_LABEL,
@@ -114,10 +115,24 @@ export function firstSend(
 
 /** A refused edit, as the page says it beside the field. */
 export interface EditRefusal {
-	readonly kind: "refused" | "claimed" | "failed";
+	/** Why an edit didn't land; or `reopened`, a move that landed and reopened the issue (ADR 0026), with what it did. */
+	readonly kind: "refused" | "claimed" | "failed" | "reopened";
 	readonly message: string;
-	/** Each reason a gate gave (`workflow.transition_refused`), for a list under the message. */
+	/** Each reason a gate gave (`workflow.transition_refused`), or each consequence of a reopen, for a list under the message. */
 	readonly reasons: readonly string[];
+}
+
+/** What a move that reopened `issue` (its ID) did (ADR 0026, Reopening): its review, then each consequence. */
+export function reopenNotice(
+	reopen: NonNullable<IssueEdit["reopen"]>,
+	issue: string,
+	target: string | null = null,
+): EditRefusal {
+	return {
+		kind: "reopened",
+		message: `Reopened ${issue}${target === null ? "" : `, moving it to ${target}`}${reopen.review === null ? "" : `: ${reopen.review} records it`}.`,
+		reasons: reopen.consequences,
+	};
 }
 
 /** The words for a refused edit of `issue` (its ID). */

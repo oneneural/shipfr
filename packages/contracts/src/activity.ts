@@ -118,7 +118,10 @@ export interface ActivityEntry {
 		readonly change: "added" | "changed" | "removed" | null;
 		readonly state: PullRequestState | null;
 	} | null;
-	/** The review a `review.*` entry is about (ADR 0026), with its decision for `review.added`. */
+	/**
+	 * The review a `review.*` entry is about (ADR 0026), with its decision for `review.added`; for an `issue.moved`, the
+	 * review written with the move (a reopen's `reopened` review, else an override's).
+	 */
 	readonly review: { readonly id: string; readonly decision: ReviewDecision | null } | null;
 	/**
 	 * The evidence an `evidence.*` entry is about (ADR 0026): its ID, and for `evidence.added` its outcome, provenance

@@ -252,6 +252,11 @@ const editIssue = exact<EditIssueInput>()(
 			.strictObject({ reason: text, via: z.enum(["terminal", "cli"]).exactOptional() })
 			.readonly()
 			.exactOptional(),
+		// A reopen's reason and how it was made (ADR 0026); a page's `via` is always `web`.
+		reopen: z
+			.strictObject({ reason: text.exactOptional(), via: text.exactOptional() })
+			.readonly()
+			.exactOptional(),
 		task_item: z
 			.strictObject({ line: z.number(), checked: z.boolean() })
 			.readonly()

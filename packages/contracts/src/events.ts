@@ -188,21 +188,15 @@ export interface RecordChange {
 		readonly state: PullRequestState | null;
 	};
 	/**
-	 * The review a `review.added` or `review.changed` is about (ADR 0026), or the `override` review an `issue.edited`
-	 * wrote with its move; absent otherwise.
+	 * The review a `review.added` or `review.changed` is about (ADR 0026), or the review an `issue.edited` wrote with its
+	 * move: a reopen's `reopened` review, else an override's; absent otherwise.
 	 */
-	readonly review?: {
-		/** Null only for a `review.changed` whose file has no valid `uid` (or had none when last read). */
-		readonly uid: string | null;
-		/** `<issue ID>-r<n>`, from the file name when the frontmatter has no valid one. */
-		readonly id: string;
-		/** Relative to the project root. */
-		readonly file: string;
-		/** What the review decides; null for a `review.changed` (read the review again). */
-		readonly decision: ReviewDecision | null;
-		/** The review file's revision, for an `issue.edited`'s override review (`revision` is the issue file's then). */
-		readonly revision?: string;
-	};
+	readonly review?: ChangeReview;
+	/**
+	 * Every review an `issue.edited` wrote with its move, in the order written, when it wrote two: an override's, then a
+	 * reopen's (ADR 0026). `review` is the last. Absent otherwise.
+	 */
+	readonly reviews?: readonly ChangeReview[];
 	/** The evidence an `evidence.added` or `evidence.changed` is about (ADR 0026); absent otherwise. */
 	readonly evidence?: {
 		/** Null only for an `evidence.changed` whose file has no valid `uid` (or had none when last read). */
@@ -282,3 +276,17 @@ export const SERVICE_EVENT_TYPES: readonly ServiceEventType[] = [
 
 /** `GET`: the event stream, `text/event-stream`; the SSE `event` is the event's `type` and `id` its cursor. */
 export const EVENTS_ROUTE = "/v1/events";
+
+/** A review as a change names it (ADR 0026). */
+export interface ChangeReview {
+	/** Null only for a `review.changed` whose file has no valid `uid` (or had none when last read). */
+	readonly uid: string | null;
+	/** `<issue ID>-r<n>`, from the file name when the frontmatter has no valid one. */
+	readonly id: string;
+	/** Relative to the project root. */
+	readonly file: string;
+	/** What the review decides; null for a `review.changed` (read the review again). */
+	readonly decision: ReviewDecision | null;
+	/** The review file's revision, for a review an `issue.edited` wrote with its move (`revision` is the issue file's then). */
+	readonly revision?: string;
+}

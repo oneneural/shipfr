@@ -403,7 +403,7 @@ Core decides every value, the number and the order ([comments](../../core/docs/c
 ## Review files and the review key, `review.key`
 
 `listReviewFiles`, `readReviewFile`, `stampReviewFiles`, `createReviewFile` and `settleReviewWrite` do for `.shipfr/reviews/<issue ID>-r<n>.md` what the comment functions do for `.shipfr/comments/` ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#reviews)).
-`editIssueFields` with `review` (an override's) writes the review with the issue edit: its temporary files are journaled with the issue's (as `reviews/<temp>`), it is linked into place first (`review_exists` when the name is taken, nothing written), and the issue file's replace commits both; a stale or failed replace takes it back, and `reviewRevision` is the review file's revision.
+`editIssueFields` with `reviews` (an override's, a reopen's, or both in that order) writes them with the issue edit: their temporary files are journaled with the issue's (as `reviews/<temp>`), each is linked into place in turn (`review_exists` when a name is taken, the ones already linked taken back, nothing written), and the issue file's replace commits them all; a stale or failed replace takes them back, and `reviewRevisions` are the review files' revisions, in order.
 `undoReviewWrite` takes back the review of a killed write whose issue never moved, only when a temporary file of the write is the same file or holds the same bytes ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-06-overrides-as-built-ship-3295)).
 There is no function to change or remove a review. Core decides every value and whether a review counts ([reviews](../../core/docs/reviews.md)).
 

@@ -603,6 +603,11 @@ export interface IssueEdit {
 	 * asked for or already had the value asked.
 	 */
 	readonly move?: IssueMove;
+	/**
+	 * What a reopen did (ADR 0026, Reopening): a move from a `done`-category state to one in neither `done` nor
+	 * `canceled`. Absent for any other edit.
+	 */
+	readonly reopen?: IssueReopen;
 	/** The status before the edit, whether or not it was edited. */
 	readonly previous_status: IssueStatus;
 	readonly previous_revision: string;
@@ -613,6 +618,26 @@ export interface IssueEdit {
 	 * written, so `revision` is still `previous_revision`. Absent for a write.
 	 */
 	readonly dry_run?: true;
+}
+
+/**
+ * A reopen and its consequences (ADR 0026, Reopening, call D): the `reopened` review written with the move, the
+ * evidence it makes stale, the approvals that still count, and the claim, which it leaves as it was. Nothing is edited
+ * or deleted.
+ */
+export interface IssueReopen {
+	/** The `reopened` review's ID (`<issue ID>-r<n>`): the one written, or a dry run's as it would be numbered now; null for a check. */
+	readonly review: string | null;
+	/** The reason given, as the review records it; null without one. */
+	readonly reason: string | null;
+	/** The issue's evidence records from before the reopen, oldest first: each is now stale (`reopened`) and no longer counts for a gate. */
+	readonly evidence: readonly string[];
+	/** The verified approvals of the plan as it stands, oldest first: they still count while the plan is unchanged. */
+	readonly approvals: readonly string[];
+	/** The issue's claim, unchanged by the reopen: null when it has none. */
+	readonly claim: ClaimView | null;
+	/** The consequences as sentences, the same in every client: evidence, approvals, the claim, and that no record was edited or deleted. */
+	readonly consequences: readonly string[];
 }
 
 /** How an override was made, as its review records it (ADR 0026): the CLI in a terminal, or the CLI without one. */

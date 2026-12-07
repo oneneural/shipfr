@@ -21,6 +21,7 @@ import {
 	fieldValue,
 	firstSend,
 	newKey,
+	reopenNotice,
 	sameValue,
 	withField,
 } from "./edits.ts";
@@ -259,6 +260,9 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 						if (base !== null) server.current = { ...withField(base, field, value), revision: now };
 						setBoth((issue) => ({ ...issue, revision: now }));
 						save.saved();
+						// A status out of Done reopened it (ADR 0026): the notice beside the status says what that did.
+						const { reopen } = outcome.value;
+						if (reopen !== undefined) setNotice({ field, ...reopenNotice(reopen, label) });
 						return;
 					}
 					const { error } = outcome;
