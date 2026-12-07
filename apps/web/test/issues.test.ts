@@ -424,7 +424,6 @@ describe("invalidationsFor", () => {
 			const stale = invalidationsFor(event);
 			return stale === "all" ? stale : stale.map((key) => key.join(" "));
 		};
-		// An issue's status, assignee or rank never moves a link; its body or documents may.
 		// A status or title edit keeps every line of the file where it was.
 		for (const fields of [["status"], ["title"], ["status", "title"]]) {
 			expect(keys(edited(fields))).not.toContain("doc-links p-1");
@@ -444,6 +443,7 @@ describe("invalidationsFor", () => {
 			"issue.claim_renewed",
 			"comment.added",
 			"execution.updated",
+			"request.created",
 		]) {
 			expect(keys(change(kind))).not.toContain("doc-links p-1");
 		}

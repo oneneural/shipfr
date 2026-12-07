@@ -475,6 +475,9 @@ const NO_LINKS: ReadonlySet<string> = new Set([
 	"review.changed",
 	"evidence.added",
 	"evidence.changed",
+	"request.created",
+	"request.resolved",
+	"request.changed",
 ]);
 
 /**
