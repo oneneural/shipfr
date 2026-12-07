@@ -797,6 +797,9 @@ export function summarize(
 		workspace: latestWorkspace(file),
 		dispatch_key: file.dispatchKey,
 		retry_of: file.retryOf,
+		worktree_path: row?.worktreePath ?? null,
+		// Filled in by `withOverlaps`, which reads the project's other live attempts.
+		overlaps: [],
 		revision: file.revision ?? "",
 		diagnostics: file.diagnostics,
 	};
@@ -903,6 +906,7 @@ export function viewOfLive(summary: ExecutionSummary): ExecutionView | null {
 		last_update: summary.last_update ?? summary.started_at ?? "",
 		runner: summary.runner,
 		workspace: summary.workspace,
+		overlaps: summary.overlaps,
 	};
 }
 

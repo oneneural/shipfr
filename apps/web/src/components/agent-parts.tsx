@@ -1,7 +1,9 @@
 import {
+	type ExecutionOverlap,
 	type ExecutionRunner,
 	type ExecutionState,
 	type ExecutionWorkspace,
+	overlapText,
 	runnerText,
 	workspaceText,
 } from "@shipfr/contracts";
@@ -109,6 +111,46 @@ export function ExecutionPlace({
 				</span>
 			)}
 		</span>
+	);
+}
+
+/**
+ * The other live attempts an execution overlaps (ADR 0030): one warning line each, naming the attempt and the shared
+ * paths (all of them on hover). Advisory: it never says the work is free of conflicts, so nothing shows when none.
+ */
+export function ExecutionOverlaps({
+	overlaps,
+	className,
+}: {
+	overlaps: readonly ExecutionOverlap[];
+	className?: string;
+}): ReactElement | null {
+	if (overlaps.length === 0) return null;
+	return (
+		<ul
+			className={cn("flex min-w-0 flex-col gap-0.5 text-xs", className)}
+			data-execution-overlaps=""
+		>
+			{overlaps.map((overlap) => (
+				<li
+					key={`${overlap.kind} ${overlap.execution.uid}`}
+					className="flex min-w-0 items-center gap-1.5"
+					data-execution-overlap={overlap.kind}
+					title={overlap.paths.length === 0 ? undefined : overlap.paths.join("\n")}
+				>
+					<AlertTriangle
+						className="size-3.5 shrink-0 text-status-progress"
+						strokeWidth={1.5}
+						aria-hidden="true"
+					/>
+					<span className="sr-only">Warning: </span>
+					<span className="truncate">
+						{overlap.kind === "shared_worktree" ? "Same worktree: " : "Overlap: "}
+						{overlapText(overlap)}
+					</span>
+				</li>
+			))}
+		</ul>
 	);
 }
 

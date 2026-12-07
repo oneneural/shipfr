@@ -918,14 +918,14 @@ async function captureCheckout(
 			},
 		);
 	}
-	// ADR 0028 records no partial checkout: a failed diff is Git failing, as it was before ADR 0030 kept the rest.
+	// ADR 0028 records no partial checkout: a failed diff is refused, with what to do about it.
 	if (read.kind === "checkout" && read.diffFailed !== undefined) {
 		return failure(
 			"git_link.no_checkout",
-			`Git can't read the checkout at ${folder}: ${read.diffFailed}; nothing was written.`,
+			`Git can't find what ${folder} changed since its base: ${read.diffFailed}; nothing was written.`,
 			{
-				hint: "Make `git` runnable (install it or fix PATH) and try again, or name the branch with --branch.",
-				details: { path: folder, reason: "git_unavailable" },
+				hint: "Pass --base with a branch or commit this clone has in its history (a shallow clone may need `git fetch --unshallow`), or name the branch with --branch.",
+				details: { path: folder, reason: "diff_failed" },
 			},
 		);
 	}

@@ -14,6 +14,7 @@ import { type LiveClaims, liveClaims, shownClaim } from "./claims.ts";
 import { issueCommentsOf } from "./comments.ts";
 import { blockerOf, blocksOf } from "./dependencies.ts";
 import { loadEvidenceOf } from "./evidence.ts";
+import { liveWithOverlaps, overlapWarnings } from "./execution-overlap.ts";
 import { liveExecutionOf } from "./execution-reads.ts";
 import { type GitLinkCheck, issueGitLinksOf } from "./git-link-checks.ts";
 import {
@@ -336,7 +337,7 @@ async function showFound(
 				},
 			];
 	// One execution file at most: the live one under the live claim (ADR 0014), waiting while a request it asked is.
-	const execution =
+	const bare =
 		read === null
 			? null
 			: await liveExecutionOf(
@@ -348,6 +349,8 @@ async function showFound(
 					now,
 					askingOf(requests.ok ? requests.value : []),
 				);
+	// The other live attempts it overlaps (ADR 0030), read only when it has a live execution.
+	const execution = bare === null ? null : await liveWithOverlaps(content, claims, project, bare);
 	// Only the issue's comment files (ADR 0021); a folder that can't be read is a warning, not a failed show.
 	const comments = await issueCommentsOf(content, project, match.detail);
 	const commentWarnings = comments.ok
@@ -451,6 +454,7 @@ async function showFound(
 		},
 		[
 			...shown.warnings,
+			...(execution === null ? [] : overlapWarnings(execution)),
 			...commentWarnings,
 			...gitLinkWarnings,
 			...reviewWarnings,

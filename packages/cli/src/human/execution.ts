@@ -10,7 +10,7 @@ import type {
 	ExecutionView,
 	IssueSubmit,
 } from "@shipfr/contracts";
-import { runnerText, workspaceText } from "@shipfr/contracts";
+import { overlapText, runnerText, workspaceText } from "@shipfr/contracts";
 import {
 	columns,
 	count,
@@ -96,7 +96,7 @@ export function executionPost(
 					: []),
 				["Claimed by", holderText(claim)],
 				["Until", leaseEnd(claim.expires_at, ctx)],
-				...placeFields(execution).filter(([label]) => label === "Workspace"),
+				...placeFields(execution).filter(([label]) => label === "Workspace" || label === "Overlap"),
 				["File", execution.file],
 			],
 			style,
@@ -132,7 +132,11 @@ export function executionChangeLine({
 /** `issue show`'s line about the live execution. */
 export function liveExecutionLine(execution: ExecutionView): string {
 	const where = execution.workspace === null ? "" : `, ${workspaceText(execution.workspace)}`;
-	return `${execution.id}  ${execution.state}${where}, last update ${execution.last_update}`;
+	const overlaps =
+		execution.overlaps.length === 0
+			? ""
+			: `, overlaps ${execution.overlaps.map((overlap) => overlap.execution.id).join(", ")}`;
+	return `${execution.id}  ${execution.state}${where}${overlaps}, last update ${execution.last_update}`;
 }
 
 /** `execution list`: one row per execution, newest first. */
@@ -151,12 +155,17 @@ export function executionList(
 	// WHERE only when a listed execution recorded where it works, RETRY OF when one retries another (ADR 0030).
 	const where = executions.some((e) => e.workspace !== null);
 	const retries = executions.some((e) => e.retry_of !== null);
+	// OVERLAPS only when a listed live execution overlaps another (ADR 0030): the other attempts' IDs.
+	const overlapping = executions.some((e) => e.overlaps.length > 0);
 	const rows = executions.map((e) => [
 		e.id,
 		...(retries ? [e.retry_of ?? "-"] : []),
 		e.state,
 		e.agent ?? e.actor ?? "-",
 		...(where ? [e.workspace === null ? "-" : workspaceText(e.workspace)] : []),
+		...(overlapping
+			? [e.overlaps.length === 0 ? "-" : e.overlaps.map((o) => o.execution.id).join(",")]
+			: []),
 		e.started_at ?? "-",
 		e.last_update ?? "-",
 		String(e.entries),
@@ -167,6 +176,7 @@ export function executionList(
 		"STATE",
 		"BY",
 		...(where ? ["WHERE"] : []),
+		...(overlapping ? ["OVERLAPS"] : []),
 		"STARTED",
 		"LAST UPDATE",
 		"ENTRIES",
@@ -265,13 +275,20 @@ function summaryFields(e: ExecutionSummary): [string, string][] {
 	];
 }
 
-/** What runs the execution and where it works (ADR 0030), when recorded. */
+/**
+ * What runs the execution and where it works (ADR 0030), when recorded: the work tree's path on this machine, and one
+ * line per live attempt it overlaps.
+ */
 function placeFields(e: ExecutionSummary): [string, string][] {
 	return [
 		...(e.runner === null ? [] : ([["Runner", runnerText(e.runner)]] as [string, string][])),
 		...(e.workspace === null
 			? []
 			: ([["Workspace", workspaceText(e.workspace)]] as [string, string][])),
+		...(e.worktree_path === null
+			? []
+			: ([["Worktree path", `${e.worktree_path} (this machine)`]] as [string, string][])),
+		...e.overlaps.map((overlap): [string, string] => ["Overlap", overlapText(overlap)]),
 	];
 }
 

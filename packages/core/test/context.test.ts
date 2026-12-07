@@ -95,6 +95,8 @@ function atlas(setup: Setup = {}) {
 			lastSeenAt: "2026-12-03T13:05:00Z",
 			endedAt: null,
 			outcome: null,
+			worktreePath: null,
+			commonDir: null,
 			projectUid: ATLAS_UID,
 		});
 	}

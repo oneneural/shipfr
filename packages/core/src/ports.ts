@@ -1298,6 +1298,18 @@ export interface ExecutionRecord {
 	readonly lastSeenAt: string;
 	readonly endedAt: string | null;
 	readonly outcome: ExecutionOutcome | null;
+	/**
+	 * Where it works on this machine (ADR 0030): the absolute path of the work tree its latest Workspace entry was read
+	 * from, and that tree's common Git directory. Null when told, never read, or recorded by an older ShipFR.
+	 */
+	readonly worktreePath: string | null;
+	readonly commonDir: string | null;
+}
+
+/** Where an execution works on this machine, as the runtime store keeps it (ADR 0030); never written to a file. */
+export interface ExecutionMachinePlace {
+	readonly worktreePath: string;
+	readonly commonDir: string;
 }
 
 /** What a claim call decided about the issue's executions, kept in the same transaction as the claim. */
@@ -1491,6 +1503,8 @@ export interface RuntimeStore extends ClaimReader {
 	): Promise<EpochRotation>;
 	/** Records the holding session's latest call on an execution's issue (ADR 0014's `last_update`). */
 	touchExecution(uid: string, at: string): Promise<void>;
+	/** Records where a live execution works on this machine (ADR 0030), or clears it for a told place. */
+	placeExecution(uid: string, place: ExecutionMachinePlace | null): Promise<void>;
 }
 
 /** One file as the search index keeps it (ADR 0011): what is searched, and what a hit shows. */

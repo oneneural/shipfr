@@ -57,6 +57,7 @@ export type {
 	EventSink,
 	ExecutionAppend,
 	ExecutionDecision,
+	ExecutionMachinePlace,
 	ExecutionRecord,
 	ExecutionsRead,
 	ExecutionTextsRead,
