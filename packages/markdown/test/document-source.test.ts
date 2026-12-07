@@ -80,6 +80,13 @@ describe("a document's source (SHIP-305.5)", () => {
 		expect(written(before, "One.\r\nFour.\n")).toBe("One.\r\nFour.\n");
 	});
 
+	it("keeps every line's own ending when the edit keeps the line count", () => {
+		const before = "One.\nTwo.\r\n\r\nThree.\r\nFour.\n";
+		expect(written(before, "One, edited.\nTwo.\n\nThree, edited.\nFour.\n")).toBe(
+			"One, edited.\nTwo.\r\n\r\nThree, edited.\r\nFour.\n",
+		);
+	});
+
 	it("keeps a missing final newline, or adds or drops one as typed", () => {
 		expect(written("One.\nTwo.", "One.\nTwo, more.")).toBe("One.\nTwo, more.");
 		expect(written("One.\nTwo.", "One.\nTwo.\n")).toBe("One.\nTwo.\n");

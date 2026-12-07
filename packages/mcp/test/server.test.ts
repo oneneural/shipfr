@@ -108,6 +108,7 @@ function fakeApi(
 		createDoc: answer("createDoc"),
 		updateDoc: answer("updateDoc"),
 		appendDoc: answer("appendDoc"),
+		renameDoc: answer("renameDoc"),
 		showDoc: answer("showDoc"),
 		listDocLinks: answer("listDocLinks"),
 		showImage: answer("showImage"),
@@ -182,7 +183,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the forty-seven tools with titles, annotations and object input schemas", async () => {
+	it("lists the forty-eight tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -226,6 +227,7 @@ describe("tools/list", () => {
 			"doc_create",
 			"doc_update",
 			"doc_append",
+			"doc_rename",
 			"doc_mount",
 			"doc_unmount",
 			"milestone_list",
@@ -732,6 +734,25 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				heading: "Notes",
 				heading_line: 9,
 				text: "More.",
+				actor: "ship-cl",
+			},
+		],
+		[
+			"doc_rename",
+			{ from: "docs/a.md", to: "docs/b.md" },
+			"renameDoc",
+			{ scope: { cwd: CWD }, from: "docs/a.md", to: "docs/b.md", dry_run: true, actor: "ship-cl" },
+		],
+		[
+			"doc_rename",
+			{ from: "docs/a.md", to: "docs/b.md", plan: "sha256:abc", allow_broken: true },
+			"renameDoc",
+			{
+				scope: { cwd: CWD },
+				from: "docs/a.md",
+				to: "docs/b.md",
+				plan: "sha256:abc",
+				allow_broken: true,
 				actor: "ship-cl",
 			},
 		],
@@ -2147,7 +2168,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(47);
+		expect(data.tools.count).toBe(48);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

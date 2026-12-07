@@ -22,6 +22,7 @@ import {
 	type DocLinksArgs,
 	type DocListArgs,
 	type DocMountArgs,
+	type DocRenameArgs,
 	type DocShowArgs,
 	type DocUnmountArgs,
 	type DocUpdateArgs,
@@ -30,6 +31,7 @@ import {
 	docLinksSchema,
 	docListSchema,
 	docMountSchema,
+	docRenameSchema,
 	docShowSchema,
 	docUnmountSchema,
 	docUpdateSchema,
@@ -919,6 +921,22 @@ export const TOOLS: readonly Tool[] = [
 			api.appendDoc({
 				scope: scopeOf(cwd, args.project),
 				...rest(args),
+				actor: session.holder().actor,
+			}),
+	}),
+	tool<DocRenameArgs>({
+		name: "doc_rename",
+		title: "Rename a document",
+		description:
+			"Renames a document and rewrites every link to it (as `shipfr doc rename --json`): relative links and reference definitions, wiki links by path and by a name that changes (written as the path when the new name is shared), issue documents entries, superseded_by paths, and the document's own relative links when its folder changes; record ID links need nothing. Without plan it only plans and writes nothing: change planned, with plan.files (path, kind document or issue, action move or edit, revision, new_revision, changes as line, before, after), plan.will_break and plan.digest. Call again with plan set to that digest to apply: any file changed since is conflict.stale_revision with details.plan (the plan now) and nothing is written. Links in a read-only mount, or written so they can't be rewritten in place, are will_break: applying is invalid_input with details.reason will_break unless allow_broken. A path a file has is conflict.document_exists. Each step is journaled and both paths exist until the last one, so every link resolves throughout; a rename stopped mid-way finishes on the project's next write. Answers change renamed and the document at its new path.",
+		schema: docRenameSchema,
+		command: "doc.rename",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.renameDoc({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				...(args.plan === undefined ? { dry_run: true } : {}),
 				actor: session.holder().actor,
 			}),
 	}),

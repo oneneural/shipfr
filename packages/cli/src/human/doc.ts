@@ -4,6 +4,7 @@ import type {
 	DocLinks,
 	DocList,
 	DocMountResult,
+	DocRenameResult,
 	DocShow,
 	DocumentSummary,
 	DocWriteResult,
@@ -271,6 +272,48 @@ export function docAppend(result: DocAppendResult, ctx: HumanContext): string {
 ${style.ok(what)}
 ${labelled(fields, style).join("\n")}
 `;
+}
+
+/**
+ * `doc rename`: the plan (every file, its revision and each changed line, and the links that will break), and for a
+ * dry run the command that applies it.
+ */
+export function docRename(result: DocRenameResult, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { plan } = result;
+	const lines: string[] = [];
+	for (const file of plan.files) {
+		const revision =
+			file.new_revision === null || file.new_revision === file.revision
+				? shortRevision(file.revision)
+				: `${shortRevision(file.revision)} -> ${shortRevision(file.new_revision)}`;
+		const where = file.action === "move" ? `${file.path} -> ${plan.to}` : file.path;
+		lines.push(
+			`${style.bold(file.action === "move" ? "move" : "edit")}  ${where}  ${style.dim(revision)}`,
+		);
+		for (const change of file.changes) {
+			lines.push(`  ${style.dim(`${change.line}`.padStart(4))}  - ${change.before}`);
+			lines.push(`        + ${change.after}`);
+		}
+	}
+	const broken = plan.will_break.map(
+		(link) => `  ${link.path}:${link.line}  ${style.dim(link.why)}`,
+	);
+	const what =
+		result.change === "planned"
+			? `Plan: rename ${plan.from} to ${plan.to}, ${count(plan.files.length, "file")}; nothing was written.`
+			: `Renamed ${plan.from} to ${plan.to}, ${count(plan.files.length, "file")} written.`;
+	const next =
+		result.change === "planned"
+			? `\nApply it: shipfr doc rename ${plan.from} ${plan.to} --plan ${plan.digest}${plan.will_break.length > 0 ? " --allow-broken" : ""}\n`
+			: "";
+	return `${style.bold(projectLine(result.project, ctx))}
+
+${style.ok(what)}
+${labelled([["Digest", plan.digest]], style).join("\n")}
+
+${lines.join("\n")}
+${broken.length === 0 ? "" : `\n${style.bold(`Will break (${broken.length}):`)}\n${broken.join("\n")}\n`}${next}`;
 }
 
 /** A document's lifecycle (ADR 0027) as labelled lines: only the keys it has. */

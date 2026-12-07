@@ -39,6 +39,7 @@ import {
 	READY_PAGE_DEFAULT,
 	READY_PAGE_MAX,
 	type ReadyIssuesInput,
+	type RenameDocInput,
 	SEARCH_LIMIT_DEFAULT,
 	SEARCH_LIMIT_MAX,
 	SEARCH_QUERY_MAX,
@@ -112,6 +113,7 @@ export type DocCreateArgs = Project & Omit<CreateDocInput, "scope" | "actor">;
 // A whole source (SHIP-305.5) is the browser's: the tool replaces a body or sets keys. The actor is the session's.
 export type DocUpdateArgs = Project & Omit<UpdateDocInput, "scope" | "source" | "actor">;
 export type DocAppendArgs = Project & Omit<AppendDocInput, "scope" | "actor">;
+export type DocRenameArgs = Project & Omit<RenameDocInput, "scope" | "actor" | "dry_run">;
 export type DocMountArgs = Project & Omit<MountDocsInput, "scope" | "actor">;
 export type DocUnmountArgs = Project & Omit<UnmountDocsInput, "scope" | "actor">;
 export type SearchArgs = Project & {
@@ -589,6 +591,27 @@ export const docAppendSchema = exact<DocAppendArgs>()(
 				"The Markdown to append at the end of the heading's section. No heading at the section's level or higher, no code fence left open; blank lines around it are dropped.",
 			),
 		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const docRenameSchema = exact<DocRenameArgs>()(
+	z.strictObject({
+		project,
+		from: text.describe("The document's path from doc_list, or its record ID (decision-42)."),
+		to: text.describe(
+			"Its new path from the project root: a .md or .markdown name inside a writable mount, where no file is yet.",
+		),
+		plan: text
+			.describe(
+				"The digest of the plan to apply, from a call without it. Without plan the call only plans and writes nothing.",
+			)
+			.exactOptional(),
+		allow_broken: z
+			.boolean()
+			.describe(
+				"Apply even though the plan's will_break lists links ShipFR can't update (in a read-only mount, or written so they can't be rewritten in place); they keep the old path.",
+			)
+			.exactOptional(),
 	}),
 );
 

@@ -40,6 +40,7 @@ import type {
 	DocumentFile,
 	DocumentLocation,
 	DocumentRead,
+	DocumentRemove,
 	DocumentRevisionRead,
 	DocumentTarget,
 	DocumentWrite,
@@ -513,7 +514,12 @@ export class MemoryContent implements ContentStore {
 		if (entry === undefined) return { kind: "missing" };
 		return typeof entry === "string"
 			? { kind: "unreadable", message: entry }
-			: { kind: "read", source: parseSource(entry), modifiedAt: this.mtimeOf(root, name) };
+			: {
+					kind: "read",
+					source: parseSource(entry),
+					modifiedAt: this.mtimeOf(root, name),
+					bytes: entry,
+				};
 	}
 
 	/** The bytes of an issue file, as written now. */
@@ -633,7 +639,8 @@ export class MemoryContent implements ContentStore {
 	}
 
 	/** Every document write, in order, with whether the project lock was held (ADR 0017). */
-	readonly documentWrites: { path: string; kind: "create" | "edit"; locked: boolean }[] = [];
+	readonly documentWrites: { path: string; kind: "create" | "edit" | "remove"; locked: boolean }[] =
+		[];
 	/** Runs just before a document edit reads the file, as if another program changed it in between. */
 	beforeDocumentWrite: ((root: string, path: string) => void) | undefined;
 	/** Every `settleDocumentWrite`, in order. */
@@ -714,6 +721,26 @@ export class MemoryContent implements ContentStore {
 		});
 		this.documents.set(absolute, result.bytes);
 		return { kind: "written", revision: result.revision };
+	}
+
+	async removeDocument(
+		root: string,
+		target: DocumentTarget,
+		expectedRevision: string,
+	): Promise<DocumentRemove> {
+		this.beforeDocumentWrite?.(root, target.path);
+		const absolute = posix.join(root, target.path);
+		const bytes = this.documents.get(absolute);
+		if (bytes === undefined || this.outsideMount.has(absolute)) return { kind: "missing" };
+		const current = revisionOf(bytes);
+		if (current !== expectedRevision) return { kind: "stale", currentRevision: current };
+		this.documentWrites.push({
+			path: target.path,
+			kind: "remove",
+			locked: (this.locks?.held.size ?? 0) > 0,
+		});
+		this.documents.delete(absolute);
+		return { kind: "removed" };
 	}
 
 	async documentRevision(root: string, path: string): Promise<DocumentRevisionRead> {

@@ -243,6 +243,56 @@ describe("editDocument", () => {
 	});
 });
 
+describe("removeDocument", () => {
+	it("removes a document that still has the revision read, and only that", async () => {
+		const root = project();
+		const store = createFileContentStore();
+		const path = join(root, "docs", "guide.md");
+		const revision = revisionOf(readFileSync(path));
+		const stale = await store.removeDocument(
+			root,
+			{ mount: "docs", path: "docs/guide.md" },
+			`sha256:${"0".repeat(64)}`,
+		);
+		expect(stale).toStrictEqual({ kind: "stale", currentRevision: revision });
+		expect(existsSync(path)).toBe(true);
+		expect(
+			await store.removeDocument(root, { mount: "docs", path: "docs/guide.md" }, revision),
+		).toStrictEqual({ kind: "removed" });
+		expect(existsSync(path)).toBe(false);
+		expect(readdirSync(join(root, "docs"))).toStrictEqual([]);
+		expect(
+			await store.removeDocument(root, { mount: "docs", path: "docs/guide.md" }, revision),
+		).toStrictEqual({ kind: "missing" });
+	});
+
+	it("never removes through a link: a document link, or a folder out of the mount", async () => {
+		const root = project();
+		const outside = tempFolder();
+		writeFileSync(join(outside, "secret.md"), "secret\n");
+		symlinkSync(outside, join(root, "docs", "away"));
+		symlinkSync(join(root, "docs", "guide.md"), join(root, "docs", "alias.md"));
+		const store = createFileContentStore();
+		expect(
+			await store.removeDocument(
+				root,
+				{ mount: "docs", path: "docs/away/secret.md" },
+				revisionOf(encoder.encode("secret\n")),
+			),
+		).toStrictEqual({ kind: "missing" });
+		await expect(
+			store.removeDocument(
+				root,
+				{ mount: "docs", path: "docs/alias.md" },
+				revisionOf(readFileSync(join(root, "docs", "guide.md"))),
+			),
+		).rejects.toThrow(/symbolic link/);
+		expect(read(join(outside, "secret.md"))).toBe("secret\n");
+		expect(lstatSync(join(root, "docs", "alias.md")).isSymbolicLink()).toBe(true);
+		expect(existsSync(join(root, "docs", "guide.md"))).toBe(true);
+	});
+});
+
 describe("settling a document write", () => {
 	it("reads the revision by path and removes only the write's own temporary files", async () => {
 		const root = project();

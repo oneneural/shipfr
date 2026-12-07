@@ -57,6 +57,7 @@ Start here:
   shipfr doc create decisions --series decision --title "Use SQLite"   the next decision-<n>, proposed
   shipfr doc update decision-3 --status accepted   a record by its ID; --body-file replaces the body
   shipfr doc append docs/guide.md --heading Notes --body-file -   add text at the end of a section
+  shipfr doc rename docs/a.md docs/b.md --dry-run   every link it would rewrite; --plan <digest> applies it
   shipfr doc update docs/spec.md --type spec --owner ada   a lifecycle; a document without frontmatter gets one
   shipfr doc review docs/spec.md        record a review; doc show says when the body changed since
   shipfr doc archive docs/old.md        archive it where it is; doc list --archived and search still find it

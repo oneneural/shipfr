@@ -46,6 +46,7 @@ import {
 	type ReleaseClaimInput,
 	type RelocateProjectInput,
 	type RemoveAgentInput,
+	type RenameDocInput,
 	type ResetClaimsInput,
 	type ResumeExecutionInput,
 	type ReviewPlanInput,
@@ -623,6 +624,19 @@ const appendDoc = exact<AppendDocInput>()(
 	}),
 );
 
+// A rename applies only the plan whose digest it names, when it names one (ADR 0027).
+const renameDoc = exact<RenameDocInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		from: text,
+		to: text,
+		plan: text.exactOptional(),
+		dry_run: z.boolean().exactOptional(),
+		allow_broken: z.boolean().exactOptional(),
+		actor: text.exactOptional(),
+	}),
+);
+
 const mountDocs = exact<MountDocsInput>()(
 	z.strictObject({
 		scope: scope.readonly(),
@@ -904,6 +918,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	createDoc,
 	updateDoc,
 	appendDoc,
+	renameDoc,
 	mountDocs,
 	unmountDocs,
 	search,

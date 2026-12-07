@@ -76,6 +76,9 @@ export interface ReconcilerPorts {
 	readonly pause?: () => Promise<void>;
 }
 
+/** What `ownDocuments` holds for a document ShipFR removed (a rename's old path): no revision is empty. */
+const REMOVED = "";
+
 /** How many issue files or documents a reconcile reads between two pauses: a few ms of work on a laptop. */
 export const READS_PER_TURN = 100;
 
@@ -195,7 +198,8 @@ interface Seen {
 	milestonesStale: boolean;
 	/**
 	 * Documents the service wrote since the mounts were last compared (ADR 0017), with the revision it wrote: a
-	 * document found with that revision is its own write, not reported again.
+	 * document found with that revision is its own write, not reported again. A rename's old path, which it removed,
+	 * holds `REMOVED`: found gone, it is not reported either.
 	 */
 	ownDocuments: Map<string, string>;
 	/** The comment files by name in `.shipfr/comments/` (SHIP-300.5); null until first stamped. */
@@ -606,6 +610,10 @@ export function createReconciler(
 		if (publishing && before !== null) {
 			for (const [path, was] of before.documents) {
 				if (owner.has(path) || was.revision === null) continue;
+				if (state.ownDocuments.get(path) === REMOVED) {
+					state.ownDocuments.delete(path);
+					continue;
+				}
 				// Left view by a mount change: no event.
 				if (remount && !stillMounted(project, path, was.mount)) continue;
 				deleted.set(path, was);
@@ -1061,6 +1069,10 @@ export function createReconciler(
 					change.revision !== null
 				) {
 					state.ownDocuments.set(change.document.path, change.revision);
+					// A rename's old path, which ShipFR removed (ADR 0027): gone by its own write, not reported either.
+					if (change.document.previous_path !== null) {
+						state.ownDocuments.set(change.document.previous_path, REMOVED);
+					}
 				}
 				if (state !== undefined && state.files !== null && change.issue !== null && wroteFile) {
 					state.files.set(change.issue.file, {

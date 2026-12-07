@@ -95,6 +95,29 @@ describe("the reconciler's documents", () => {
 		]);
 	});
 
+	it("reports a ShipFR rename once, as shipfr, never the old path's removal (ADR 0027)", async () => {
+		const { reconciler, api, documents, content } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		const renamed = await api.renameDoc({
+			scope: { cwd: ROOT },
+			from: "docs/api/http.md",
+			to: "docs/http.md",
+		});
+		if (!renamed.ok) throw new Error(JSON.stringify(renamed.error));
+		expect(content.documents.has(abs("docs/api/http.md"))).toBe(false);
+		expect(await reconciler.reconcile(ENTRY, "all")).toMatchObject({ published: 0 });
+		expect(
+			documents().map((c) => [
+				c.origin,
+				c.kind === "document.changed" && c.document.path,
+				c.kind === "document.changed" && c.document.previous_path,
+			]),
+		).toStrictEqual([["shipfr", "docs/http.md", "docs/api/http.md"]]);
+		// A file made at the old path later is reported, as any other.
+		content.document(ROOT, "docs/api/http.md", "# Back\n");
+		expect(await reconciler.reconcile(ENTRY, "all")).toMatchObject({ published: 1 });
+	});
+
 	it("publishes nothing for the baseline, and gives the mounts to watch with the walk's own filter", async () => {
 		const { reconciler, changes } = setup();
 		const result = await reconciler.reconcile(ENTRY, "all");

@@ -243,6 +243,13 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		text: "More.\n",
 		idempotency_key: "k-6a",
 	},
+	renameDoc: {
+		scope,
+		from: "docs/a.md",
+		to: "docs/b.md",
+		plan: `sha256:${"a".repeat(64)}`,
+		allow_broken: true,
+	},
 	mountDocs: {
 		scope,
 		path: "docs",

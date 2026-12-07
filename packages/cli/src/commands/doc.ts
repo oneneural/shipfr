@@ -293,6 +293,42 @@ export function registerDoc(cli: Runner, program: Command): void {
 			);
 		});
 
+	doc
+		.command("rename <from> <to>")
+		.description(
+			"move a document, by path or record ID, to a new path and rewrite every link to it, keeping every other byte",
+		)
+		.option(
+			"--dry-run",
+			"only plan: every file it touches, its revision and each changed line; nothing is written",
+		)
+		.option(
+			"--plan <digest>",
+			"apply only the plan a dry run gave: if any file changed since, nothing is written",
+		)
+		.option(
+			"--allow-broken",
+			"rename even though links ShipFR can't update (in a read-only mount) will lead nowhere",
+		)
+		.option(
+			"--actor <name>",
+			"who the activity log names as renaming it (default: SHIPFR_ACTOR, else your user name)",
+		)
+		.action(async (from: string, to: string, _options: unknown, command: Command) => {
+			cli.ran = "doc.rename";
+			const options = command.optsWithGlobals<RenameOptions>();
+			const outcome = await cli.io.api.renameDoc({
+				scope: scopeOf(cli.io.cwd, options.project),
+				from,
+				to,
+				...(options.dryRun === true ? { dry_run: true } : {}),
+				...(options.plan === undefined ? {} : { plan: options.plan }),
+				...(options.allowBroken === true ? { allow_broken: true } : {}),
+				...byActor(cli, options),
+			});
+			cli.report("doc.rename", outcome, (value, here) => human.docRename(value, here));
+		});
+
 	// `doc review`, `doc archive` and `doc unarchive` are `doc update` with one lifecycle change (ADR 0027).
 	const lifecycleCommand = (
 		name: "review" | "archive" | "unarchive",
@@ -452,6 +488,14 @@ interface AppendOptions {
 	readonly bodyFile: string;
 	readonly expectedRevision?: string;
 	readonly idempotencyKey?: string;
+	readonly actor?: string;
+}
+
+interface RenameOptions {
+	readonly project?: string;
+	readonly dryRun?: boolean;
+	readonly plan?: string;
+	readonly allowBroken?: boolean;
 	readonly actor?: string;
 }
 

@@ -9,7 +9,16 @@ import type {
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useLocation, useNavigate } from "@tanstack/react-router";
-import { Archive, ChevronRight, FileText, Folder, FolderOpen, Lock, Pencil } from "lucide-react";
+import {
+	Archive,
+	ChevronRight,
+	FilePen,
+	FileText,
+	Folder,
+	FolderOpen,
+	Lock,
+	Pencil,
+} from "lucide-react";
 import {
 	type ReactElement,
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -36,6 +45,7 @@ import {
 } from "../components/markdown.tsx";
 import { Problems } from "../components/problems.tsx";
 import { Property } from "../components/property.tsx";
+import { RenameDocDialog } from "../components/rename-doc.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
@@ -686,6 +696,7 @@ function DocumentView({
 
 	// Editing its source (SHIP-305.5): only in a writable mount of a writable project; otherwise the header says why.
 	const [editing, setEditing] = useState(false);
+	const [renaming, setRenaming] = useState(false);
 	const mount = mounts?.find((each) => each.key === shown?.document.mount);
 	const blocked = shown === undefined || mounts === undefined ? null : editBlock(project, mount);
 	const canEdit = shown !== undefined && mounts !== undefined && blocked === null;
@@ -767,6 +778,29 @@ function DocumentView({
 						{shown.document.revision.replace(/^sha256:/, "").slice(0, 12)}
 					</span>
 				)}
+				{canEdit && shown !== undefined ? (
+					<>
+						<Tooltip content="Move it to a new path, with every link to it">
+							<Button
+								variant="outline"
+								size="sm"
+								data-doc-rename=""
+								className="shrink-0 gap-1.5"
+								onClick={() => setRenaming(true)}
+							>
+								<FilePen className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+								Rename
+							</Button>
+						</Tooltip>
+						<RenameDocDialog
+							projectUid={project.uid}
+							projectRef={ref}
+							path={shown.document.path}
+							open={renaming}
+							onOpenChange={setRenaming}
+						/>
+					</>
+				) : null}
 				{canEdit ? (
 					<Tooltip content="Edit the source">
 						<Button

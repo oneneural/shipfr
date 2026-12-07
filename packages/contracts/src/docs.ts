@@ -346,6 +346,81 @@ export interface AppendDocInput {
 	readonly actor?: string;
 }
 
+/**
+ * Renames a document (ADR 0027) with a plan of every file it touches: the document moved, and the links to it
+ * rewritten. Without `plan` and `dry_run` it plans and applies in one call; with `dry_run` it only plans; with `plan` it
+ * applies only if planning again gives that digest.
+ */
+export interface RenameDocInput {
+	readonly scope: Scope;
+	/** The document's path relative to the project root, or its record ID. */
+	readonly from: string;
+	/** Its new path relative to the project root: a Markdown name in a writable mount, where no file is. */
+	readonly to: string;
+	/** The digest of the plan the caller saw (`DocRenamePlan.digest`): any file changed since refuses the rename. */
+	readonly plan?: string;
+	/** Plan only: nothing is written. */
+	readonly dry_run?: boolean;
+	/** Apply even though links in read-only files will break (`will_break`). */
+	readonly allow_broken?: boolean;
+	/** Who renames it, for the activity log (ADR 0024); a browser's is the local user. */
+	readonly actor?: string;
+}
+
+/** One line a rename changes in a file: its number in the file (from 1) and its text before and after. */
+export interface RenameLineChange {
+	readonly line: number;
+	readonly before: string;
+	readonly after: string;
+}
+
+/** A file a rename touches: the document it moves, or a document or issue whose links it rewrites. */
+export interface RenamePlanFile {
+	/** Relative to the project root: the document's path, or the issue file (`.shipfr/issues/<name>`). */
+	readonly path: string;
+	readonly kind: "document" | "issue";
+	/** `move`: the renamed document, written at `to` with its own links rewritten; `edit`: a file whose links change. */
+	readonly action: "move" | "edit";
+	/** An issue's readable ID; null for a document. */
+	readonly id: string | null;
+	/** Its revision now, which it must still have when the rename is applied. */
+	readonly revision: string;
+	/** Its revision after the rename: known ahead for a document, null for an issue (its file is edited in place). */
+	readonly new_revision: string | null;
+	/** Its changed lines; a moved document without link changes has none. */
+	readonly changes: readonly RenameLineChange[];
+}
+
+/** A link a rename can't update: in a read-only mount, or written so ShipFR can't rewrite it in place. */
+export interface RenameBrokenLink {
+	readonly path: string;
+	/** Its line in the file, from 1. */
+	readonly line: number;
+	readonly why: string;
+}
+
+/** What a rename will do (ADR 0027): every file, its revision and each changed line, and a digest of all of it. */
+export interface DocRenamePlan {
+	/** The document's path now, and its new path. */
+	readonly from: string;
+	readonly to: string;
+	/** `sha256:` of the plan: from, to, each file's path, revision and changed lines, and the links that will break. */
+	readonly digest: string;
+	/** The moved document first, then the files whose links change, by path. */
+	readonly files: readonly RenamePlanFile[];
+	/** Links the rename leaves pointing at the old path; applying needs `allow_broken` when there are any. */
+	readonly will_break: readonly RenameBrokenLink[];
+}
+
+/** What `doc rename` did: `planned` (a dry run) or `renamed`, with the plan, and the document read back at `to`. */
+export interface DocRenameResult {
+	readonly project: ProjectRef;
+	readonly change: "planned" | "renamed";
+	readonly plan: DocRenamePlan;
+	/** The document at its new path; null for a dry run. */
+	readonly document: DocumentDetail | null;
+}
+
 /** A heading of a document, as an append names it: in `not_found.heading` and an `ambiguous_heading` refusal. */
 export interface DocumentHeading {
 	/** Its line in the file, from 1, frontmatter counted. */

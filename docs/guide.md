@@ -140,6 +140,7 @@ shipfr doc create decisions --series decision --title "Keep notes in Markdown"  
 shipfr doc show decision-1            # a record by its ID; doc list --series decision --status proposed filters
 shipfr doc update decision-1 --status accepted   # refused if the file changed since it was read
 echo "Ran it on Linux." | shipfr doc append docs/setup.md --heading Notes --body-file -   # at the end of that section
+shipfr doc rename docs/setup.md docs/install.md --dry-run   # every link it would rewrite; --plan <digest> applies it
 shipfr doc update docs/spec.md --type spec --owner dana   # a lifecycle; --clear owner removes it
 shipfr doc review docs/spec.md        # reviewed today; doc show says "changed since review" after a body edit
 shipfr doc archive docs/old-spec.md   # archived_at today, the file stays put; doc list --archived shows it, search ranks it last

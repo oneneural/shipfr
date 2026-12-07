@@ -274,7 +274,7 @@ One shortcut map for the whole app (Linear's shortcuts as the reference): `SHORT
 
 ## Docs
 
-Over `listDocs`, `showDoc` and `listDocLinks` (`src/screens/project-docs.tsx`, `src/components/broken-links.tsx`), `showImage` and `GET /v1/image` for its images ([markdown.md](markdown.md#local-images)), `updateDoc` to save a document's source ([editing a document](#editing-a-document)) and `appendDoc` to append under a heading ([appending](#appending-under-a-heading)). Docs sits under Issues in the sidebar for the project in view.
+Over `listDocs`, `showDoc` and `listDocLinks` (`src/screens/project-docs.tsx`, `src/components/broken-links.tsx`), `showImage` and `GET /v1/image` for its images ([markdown.md](markdown.md#local-images)), `updateDoc` to save a document's source ([editing a document](#editing-a-document)) `appendDoc` to append under a heading ([appending](#appending-under-a-heading)) and `renameDoc` to rename one ([renaming](#renaming-a-document)). Docs sits under Issues in the sidebar for the project in view.
 
 - **The URL:** `/projects/<ref>/docs/<stored path>`, the path relative to the project root with each segment URL-encoded (`docHref`), shared with search, and `#<slug>` for a section ([markdown.md](markdown.md#documents)). `/projects/<ref>/docs` opens the first mount's landing page (ADR 0010), else its `README.md` or `index.md`, replacing the history entry; else the tree and "Pick a document". With nothing mounted it says so, with `shipfr doc mount docs` to copy.
 - **Broken links:** above the tree, an entry with the count of the project's broken and ambiguous document links (`listDocLinks` with `problems`, ADR 0027), shown once known and also at zero, opening `/projects/<ref>/docs/links` (no document's path is `links`). The list: a summary of what was checked, then each file (its issue ID and file, or its path, opening the issue or the document) with its links by line: the link as written (`[[guide]]`, or a relative link's path from the project root), and why it names no document (`LINK_PROBLEM_TEXT`), with the listed path for a case mismatch, or every candidate, each opening its document. It follows the project live, like the rest of the view.
@@ -311,6 +311,14 @@ The Markdown component marks the body's top-level headings with their body line 
 - **The popover:** "Append to “Setup”", a line saying where the text goes, a Markdown text field (Geist Mono 13 px, focused on open), Cancel and Append (⌘↵ or Ctrl+↵). The text stays until it lands.
 - **Appending:** `appendDoc` with the revision the page shows, the heading as its own line names it (`headingQuery`) and its file line (`bodyLineOf` plus the body line), so two headings with one text are told apart, and a key; a lost answer is sent once more with the same key. On success the popover closes and the page takes the document from the answer.
 - **A refusal** shows in the popover, the text kept: a file changed since (the page reads it again; append again), a heading in the text that would end the section, a fence left open. The status bar's save state follows it.
+
+## Renaming a document
+
+Rename in the document bar, beside Edit, in a writable mount (`src/components/rename-doc.tsx`, [ADR 0027](../../../docs/adr/0027-connected-documents.md#2026-12-07-rename-as-built-ship-3306)).
+
+- **The dialog** (an alert dialog, 40 rem): the new path, focused and filled with the current one; Enter or "Show the changes" plans it (`renameDoc` with `dry_run`).
+- **The plan:** each file it writes, Move first, with its revision, and each changed line as `- before` and `+ after` on the diff tints; then the links that can't be updated, with why. Those need "Rename anyway" ticked before "Rename and update n files" is enabled.
+- **Renaming:** `renameDoc` with the plan's digest and the local user; on success the page opens the document at its new path, then the project's reads refresh. A file changed since the plan shows the plan as it is now, to check again; any other refusal shows in the dialog. The open page reads its old path once as the rename's change arrives, which shows as a 404 in the console.
 
 ## Milestones
 

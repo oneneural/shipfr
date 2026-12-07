@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 47 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 48 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
@@ -148,6 +148,9 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 - `doc_append`, as `shipfr doc append`
   - Arguments: `path` (or a record ID), `expected_revision`, `heading` (`## Notes` also fixes the level), `heading_line?` (from an `ambiguous_heading` refusal's `candidates`), `text`, `idempotency_key?`
   - `data`: `DocAppendResult`: as `doc_update`'s, plus the `heading` (`line`, `level`, `text`, `parents`) and the text's first `line`
+- `doc_rename`, as `shipfr doc rename`
+  - Arguments: `from` (a path or a record ID), `to`, `plan?` (the digest to apply; without it the call only plans), `allow_broken?`
+  - `data`: `DocRenameResult`: `change` `planned` or `renamed`, the `plan` (`from`, `to`, `digest`, `files` with each file's revision and changed lines, `will_break`), and the `document` at its new path once renamed ([ADR 0027](../../../docs/adr/0027-connected-documents.md#2026-12-07-rename-as-built-ship-3306))
 - `doc_mount`, as `shipfr doc mount`
   - Arguments: `path` (a folder, `.` or one Markdown file, relative to the project root), `key?` (made from the path when left out), `exclude?` (patterns relative to the mount), `landing?`, `expected_revision?` (the descriptor's, from `project_show`), `idempotency_key?`
   - `data`: `DocMountResult`: `change` `mounted`, the `mount`, the descriptor's `previous_revision` and `revision`.
@@ -250,7 +253,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 - **List filters**: `issue_list` combines `status`, `blocked`, `parent`, `label`, `assignee` and `type`; each list keeps an issue with any of its values, ignoring case, and the result names it (`label_filter`, `assignee_filter`, `type_filter`).
 - **Labels** are real lists, so a label may contain a comma (the CLI can't name one).
 - **Documents** are read where they are ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)); mounting is a person's choice, with `shipfr doc mount`, and has no tool.
-  `doc_create`, `doc_update` and `doc_append` ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents), [ADR 0027](../../../docs/adr/0027-connected-documents.md#append-under-a-heading)) write only inside a mount that isn't `editable: false`, never over a file and never through a link out of the mount;
+  `doc_create`, `doc_update`, `doc_append` and `doc_rename` ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents), [ADR 0027](../../../docs/adr/0027-connected-documents.md#append-under-a-heading)) write only inside a mount that isn't `editable: false`, never over a file and never through a link out of the mount;
   an update or an append needs the `expected_revision` it read, so a change made since by a person or another agent is `conflict.stale_revision` and never overwritten.
   A `path` outside the mounts, excluded, not Markdown, larger than 1 MiB or leading out through a link is `not_found.document` with `details.reason`, and ShipFR never reads that file ([documents](../../core/docs/documents.md)).
 - **Links**: `issue_edit` with `add_documents` links documents by their `doc_list` path, `remove_documents` removes links (one that no longer resolves too), `documents` replaces the list.
@@ -405,7 +408,7 @@ Every step an agent takes is attributable to a named agent profile ([ADR 0014](.
   Reads and failures carry none.
 - **In the claim and the change events:** the claim keeps `agent` and `session` beside `actor` and `via` (`issue_show`'s `claim`, `shipfr issue show`, `conflict.claim_held`).
   The service's change event of every claim call and of every edit made under the session's holder (moves, blocks, criterion checks and other edits) carries `actor`, `agent` and `session`.
-  `issue_create`'s `issue.created` event, `doc_create`'s, `doc_update`'s and `doc_append`'s `document.changed`, and the `project.edited` of `doc_mount`, `doc_unmount`, `milestone_create` and `milestone_edit` name the session's actor.
+  `issue_create`'s `issue.created` event, `doc_create`'s, `doc_update`'s, `doc_append`'s and `doc_rename`'s `document.changed`, and the `project.edited` of `doc_mount`, `doc_unmount`, `milestone_create` and `milestone_edit` name the session's actor.
 - **In the activity log:** the service keeps every one of those changes in this machine's activity log, with its actor and agent profile; `activity_list` reads it ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md)).
 
 ## The service

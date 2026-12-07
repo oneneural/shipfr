@@ -1,5 +1,6 @@
 import {
 	COMMENTS_FOLDER,
+	type Diagnostic,
 	EVIDENCE_FOLDER,
 	EXECUTIONS_FOLDER,
 	GIT_LINKS_FOLDER,
@@ -33,6 +34,7 @@ import {
 	type WritePlan,
 } from "./ports.ts";
 import { DESCRIPTOR_FILE, entryOf, viewProject } from "./project-view.ts";
+import { settleRename } from "./rename-plan.ts";
 import { gateWrite } from "./worktree.ts";
 
 interface JournalPorts {
@@ -120,7 +122,7 @@ export async function journaledWrite<T>(
 	run: (session: WriteSession) => Promise<Outcome<T>>,
 ): Promise<Outcome<T>> {
 	const { runtime, clock } = ports;
-	const { blocked } = await settleInterrupted(ports, project);
+	const { blocked, warnings } = await settleInterrupted(ports, project);
 	const key = keyed?.key ?? null;
 	if (keyed !== null) {
 		const taken = await takeKey<T>(runtime, clock, keyed);
@@ -130,7 +132,7 @@ export async function journaledWrite<T>(
 				!taken.ok && taken.error.code === "conflict.idempotency_pending"
 					? blocked.find((entry) => entry.key === keyed.key)
 					: undefined;
-			if (block === undefined) return taken;
+			if (block === undefined) return withWarnings(taken, warnings);
 			return interrupted(
 				isDescriptorWrite(block) ? (project.key ?? project.path) : (block.issueId ?? block.file),
 				journaledFile(block),
@@ -202,7 +204,17 @@ export async function journaledWrite<T>(
 		if (receipt !== null) await runtime.completeKey(key, receipt, clock.now());
 		else await runtime.releaseKey(key);
 	}
-	return outcome;
+	// After the receipt: a call run again with its key isn't told again of a rename this one finished.
+	return withWarnings(outcome, warnings);
+}
+
+/**
+ * A write's outcome with the warnings of the interrupted writes settled before it (a rename finished part way, ADR
+ * 0027): the write that settled them is the one to tell. A failure has no warnings to carry.
+ */
+function withWarnings<T>(outcome: Outcome<T>, warnings: readonly Diagnostic[]): Outcome<T> {
+	if (warnings.length === 0 || !outcome.ok) return outcome;
+	return { ...outcome, warnings: [...warnings, ...outcome.warnings] };
 }
 
 /** What settling at the service's start did in one project. */
@@ -216,6 +228,8 @@ export type StartSettle =
 			readonly settled: number;
 			/** Entries of the project now blocked, waiting for someone to see the file. */
 			readonly blocked: number;
+			/** What a settled write left to tell (a rename finished part way, ADR 0027), by message. */
+			readonly warnings: readonly string[];
 	  }
 	| {
 			readonly kind: "skipped";
@@ -265,8 +279,15 @@ export async function settleOnStart(ports: Ports): Promise<readonly StartSettle[
 					// A paused project writes nothing and settles nothing (ADR 0008).
 					const gate = await gateWrite(ports, project);
 					if (!gate.ok) return { ...skipped(gate.error.message), project: shown };
-					const { settled, blocked } = await settleInterrupted(ports, project);
-					return { kind: "settled", project: shown, uid, settled, blocked: blocked.length };
+					const { settled, blocked, warnings } = await settleInterrupted(ports, project);
+					return {
+						kind: "settled",
+						project: shown,
+						uid,
+						settled,
+						blocked: blocked.length,
+						warnings: warnings.map((warning) => warning.message),
+					};
 				}),
 			);
 		} catch (error) {
@@ -282,6 +303,8 @@ interface Settled {
 	readonly settled: number;
 	/** Every blocked entry of the project, new or old. */
 	readonly blocked: readonly InterruptedWrite[];
+	/** What the writes settled now left to tell: a rename finished part way (ADR 0027). */
+	readonly warnings: readonly Diagnostic[];
 }
 
 /**
@@ -294,7 +317,8 @@ interface Settled {
  * - anything else: the file changed meanwhile, so ShipFR can't tell what happened. The file is left as it is, the
  *   temporary files go, the key stays pending, and the entry is `blocked` until someone has seen the file.
  * Nothing is published for the files: a rolled-forward file has the bytes it had, and temporary files are never
- * listed.
+ * listed. A rename's own entry is the exception (`settleRename`): finishing it writes the files it hadn't reached, so
+ * it publishes those changes and returns its warnings, as the rename would have.
  *
  * Finding any entry to settle first moves the project to its next claim epoch (SHIP-40), so every claim from before
  * the crash is over and its holder claims again with the issue as it is now. It goes first, so a process killed while
@@ -313,11 +337,14 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 	}
 	const blocked: InterruptedWrite[] = [];
 	let settled = 0;
+	// A rename's own entry goes last: its steps' entries are settled first, so it finishes from the files they left.
+	const renames = entries.filter((entry) => entry.operation === "doc.rename");
 	for (const entry of entries) {
 		if (entry.state === "blocked") {
 			blocked.push(entry);
 			continue;
 		}
+		if (entry.operation === "doc.rename") continue;
 		settled += 1;
 		if (isDocumentWrite(entry)) {
 			// A document write (ADR 0017): the file is the path relative to the root.
@@ -449,7 +476,15 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 			});
 		}
 	}
-	return { settled, blocked };
+	const warnings: Diagnostic[] = [];
+	for (const entry of renames) {
+		if (entry.state === "blocked") continue;
+		settled += 1;
+		const done = await settleRename(ports, project, entry);
+		warnings.push(...done.warnings);
+		if (done.block !== null) blocked.push({ ...entry, state: "blocked", ...done.block });
+	}
+	return { settled, blocked, warnings };
 }
 
 /**
@@ -552,34 +587,36 @@ export function interrupted<T>(
 					? "reviewing the plan of"
 					: entry.operation === "evidence.add"
 						? "recording evidence on"
-						: entry.operation === "request.ask"
-							? "asking on"
-							: entry.operation === "request.resolve"
-								? "resolving a request on"
-								: entry.operation === "issue.create" ||
-										entry.operation === "doc.create" ||
-										entry.operation === "milestone.create" ||
-										entry.operation === "workflow.create"
-									? "creating"
-									: entry.operation === "import.backlog"
-										? "importing Backlog.md into"
-										: isImportConfigWrite(entry)
-											? "writing the import config of"
-											: entry.operation === "doc.mount"
-												? "mounting documents in"
-												: entry.operation === "doc.unmount"
-													? "unmounting documents from"
-													: entry.operation === "workflow.use"
-														? "choosing the workflow of"
-														: entry.operation === "project.bind"
-															? "binding a repository to"
-															: entry.operation === "project.unbind"
-																? "unbinding a repository from"
-																: isExecutionWrite(entry)
-																	? "writing the execution of"
-																	: entry.operation === "issue.submit"
-																		? "submitting"
-																		: "editing";
+						: entry.operation === "doc.rename"
+							? "renaming"
+							: entry.operation === "request.ask"
+								? "asking on"
+								: entry.operation === "request.resolve"
+									? "resolving a request on"
+									: entry.operation === "issue.create" ||
+											entry.operation === "doc.create" ||
+											entry.operation === "milestone.create" ||
+											entry.operation === "workflow.create"
+										? "creating"
+										: entry.operation === "import.backlog"
+											? "importing Backlog.md into"
+											: isImportConfigWrite(entry)
+												? "writing the import config of"
+												: entry.operation === "doc.mount"
+													? "mounting documents in"
+													: entry.operation === "doc.unmount"
+														? "unmounting documents from"
+														: entry.operation === "workflow.use"
+															? "choosing the workflow of"
+															: entry.operation === "project.bind"
+																? "binding a repository to"
+																: entry.operation === "project.unbind"
+																	? "unbinding a repository from"
+																	: isExecutionWrite(entry)
+																		? "writing the execution of"
+																		: entry.operation === "issue.submit"
+																			? "submitting"
+																			: "editing";
 	const revisions =
 		entry.expectedRevision === null
 			? `it now holds other bytes than ShipFR was writing (${short(entry.newRevision)})`
@@ -590,17 +627,19 @@ export function interrupted<T>(
 		{
 			hint: isImportConfigWrite(entry)
 				? `Look at ${file}, then run \`shipfr import bundle <bundle> --dry-run\` again: it reads the file as it is.`
-				: isDocumentWrite(entry)
-					? current === null
-						? `Look at ${file}, then run the write again.`
-						: `Check it with \`shipfr doc show ${file}\`, then run \`shipfr doc update ${file} --expected-revision ${short(current)}\` with the change you want.`
-					: isDescriptorWrite(entry)
+				: entry.operation === "doc.rename"
+					? `Look at ${file} and the path it was going to, and remove the one you don't want: until then a wiki link by a name they share, or their record ID, names both. Rename again with \`shipfr doc rename\` if you kept ${file}.`
+					: isDocumentWrite(entry)
 						? current === null
-							? `Fix ${file} in an editor so \`shipfr project show\` reads it, then ${entry.operation === "workflow.use" ? "choose the workflow" : "mount or unmount"} again with \`--expected-revision\` set to the revision it shows.`
-							: `Check it with \`shipfr project show\`, then run ${entry.operation === "workflow.use" ? "`shipfr workflow use`" : "`shipfr doc mount` or `shipfr doc unmount`"} again with \`--expected-revision ${short(current)}\` to go on from the file as it is.`
-						: current === null
-							? `Fix ${file} in an editor so \`shipfr ${noun(entry)} show ${shown}\` reads it, then edit it with \`--expected-revision\` set to the revision it shows.`
-							: `Check it with \`shipfr ${noun(entry)} show ${shown}\`, then run \`shipfr ${noun(entry)} edit ${shown} --expected-revision ${short(current)}\` (with the change you want, or none) to go on from the file as it is.`,
+							? `Look at ${file}, then run the write again.`
+							: `Check it with \`shipfr doc show ${file}\`, then run \`shipfr doc update ${file} --expected-revision ${short(current)}\` with the change you want.`
+						: isDescriptorWrite(entry)
+							? current === null
+								? `Fix ${file} in an editor so \`shipfr project show\` reads it, then ${entry.operation === "workflow.use" ? "choose the workflow" : "mount or unmount"} again with \`--expected-revision\` set to the revision it shows.`
+								: `Check it with \`shipfr project show\`, then run ${entry.operation === "workflow.use" ? "`shipfr workflow use`" : "`shipfr doc mount` or `shipfr doc unmount`"} again with \`--expected-revision ${short(current)}\` to go on from the file as it is.`
+							: current === null
+								? `Fix ${file} in an editor so \`shipfr ${noun(entry)} show ${shown}\` reads it, then edit it with \`--expected-revision\` set to the revision it shows.`
+								: `Check it with \`shipfr ${noun(entry)} show ${shown}\`, then run \`shipfr ${noun(entry)} edit ${shown} --expected-revision ${short(current)}\` (with the change you want, or none) to go on from the file as it is.`,
 			details: {
 				file,
 				issue_uid: entry.issueUid,
@@ -687,7 +726,7 @@ function noun(entry: Pick<WriteEntry, "operation">): "issue" | "milestone" {
 /** The file an entry writes, relative to the project root. */
 function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
 	if (isDescriptorWrite(entry)) return DESCRIPTOR_FILE;
-	if (isDocumentWrite(entry)) return entry.file;
+	if (isDocumentWrite(entry) || entry.operation === "doc.rename") return entry.file;
 	const folder = isCommentWrite(entry)
 		? COMMENTS_FOLDER
 		: isGitLinkWrite(entry)

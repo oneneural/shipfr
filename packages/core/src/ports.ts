@@ -31,6 +31,8 @@ export type SourceRead =
 			readonly source: ParsedSource;
 			/** The file's modification time when it was read, ISO 8601 in UTC; null when the adapter can't tell. */
 			readonly modifiedAt: string | null;
+			/** The bytes read, when the adapter gives them: what a pure edit (`editSource`) works from, as a plan does. */
+			readonly bytes?: Uint8Array;
 	  };
 
 /** The entries of `.shipfr/issues/` that v1 reads, or why the folder can't be listed. A missing folder is empty. */
@@ -427,6 +429,13 @@ export type DocumentWrite =
 	| { readonly kind: "missing" }
 	| { readonly kind: "too_large"; readonly size: number };
 
+/** What happened to a document the writer was asked to remove. Nothing is removed unless it is `removed`. */
+export type DocumentRemove =
+	| { readonly kind: "removed" }
+	| { readonly kind: "stale"; readonly currentRevision: string }
+	/** Not a regular file inside its mount any more: gone, or a link out of it. */
+	| { readonly kind: "missing" };
+
 /** A document's revision now, for settling a write to it that stopped mid-way. */
 export type DocumentRevisionRead =
 	| { readonly kind: "read"; readonly revision: string }
@@ -683,6 +692,16 @@ export interface ContentWriter {
 		edit: DocumentEdit,
 		journal?: WriteJournal,
 	): Promise<DocumentWrite>;
+	/**
+	 * Removes a document (a rename's last step, ADR 0027), only if its real path is still inside its mount and its bytes
+	 * still have `expectedRevision`: a regular file, never a link, read again just before it goes. One unlink, so there
+	 * is nothing to settle: the file is there or it is gone.
+	 */
+	removeDocument(
+		root: string,
+		target: DocumentTarget,
+		expectedRevision: string,
+	): Promise<DocumentRemove>;
 	/** The revision of the document at `path` (relative to the root) now; links are not followed. */
 	documentRevision(root: string, path: string): Promise<DocumentRevisionRead>;
 	/** `settleWrite` for a write to a document: `write.file` is its path relative to the root. */
@@ -1071,6 +1090,11 @@ export type KeyedOperation =
 	| "doc.create"
 	| "doc.update"
 	| "doc.append"
+	/**
+	 * A document renamed with its links (ADR 0027): the rename's own journal entry, for `from`, whose new revision is
+	 * the moved document's at `to`; each step is a `doc.create`, `doc.update` or `issue.edit` entry of its own.
+	 */
+	| "doc.rename"
 	| "workflow.use"
 	/** The descriptor's half of a repository binding (ADR 0016): added, or removed. Journal entries only. */
 	| "project.bind"

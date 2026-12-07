@@ -47,6 +47,7 @@ export type {
 	DocumentFile,
 	DocumentLocation,
 	DocumentRead,
+	DocumentRemove,
 	DocumentRevisionRead,
 	DocumentTarget,
 	DocumentWrite,

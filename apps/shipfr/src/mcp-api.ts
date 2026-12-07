@@ -211,6 +211,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			createDoc: through("createDoc"),
 			updateDoc: through("updateDoc"),
 			appendDoc: through("appendDoc"),
+			renameDoc: through("renameDoc"),
 			mountDocs: through("mountDocs"),
 			unmountDocs: through("unmountDocs"),
 			search: through("search"),
@@ -264,6 +265,7 @@ function isKeyedWrite(method: keyof ShipfrApi, input: unknown): boolean {
 			method === "createDoc" ||
 			method === "updateDoc" ||
 			method === "appendDoc" ||
+			method === "renameDoc" ||
 			method === "mountDocs" ||
 			method === "unmountDocs" ||
 			method === "useWorkflow" ||
