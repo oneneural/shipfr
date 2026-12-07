@@ -1,6 +1,6 @@
 import type { ClaimHolder, Outcome, ShipfrApi, ShipfrError } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { createShipfr } from "../src/index.ts";
+import { createShipfr, settleOnStart } from "../src/index.ts";
 import {
 	ATLAS_UID,
 	descriptorText,
@@ -318,6 +318,68 @@ describe("project unregister", () => {
 		const added = value(await t.api.addProject({ cwd: ATLAS }));
 		expect(added.project.uid).toBe(ATLAS_UID);
 		expect(value(await t.api.listIssues({ scope: { cwd: ATLAS } })).issues).toHaveLength(2);
+	});
+
+	it("tells a settled rename's waiting warnings on its answer, so no later start reports them (SHIP-339)", async () => {
+		for (const missing of [false, true]) {
+			const t = workspace();
+			const warning = {
+				code: "document.rename_incomplete",
+				severity: "warning",
+				message: "docs/spec.md still links docs/a.md",
+			} as const;
+			t.ports.runtime.interrupted({
+				projectUid: ATLAS_UID,
+				operation: "doc.rename",
+				key: null,
+				issueUid: null,
+				issueId: null,
+				file: "docs/a.md",
+				expectedRevision: null,
+				newRevision: "",
+				temps: [],
+				planned: { to: "docs/b.md", warnings: [warning] },
+				startedAt: "2026-12-07T10:00:00Z",
+			});
+			// Its folder gone, it is unregistered all the same, and the warnings still told.
+			if (missing) t.content.descriptors.delete(ATLAS);
+			const done = await t.api.unregisterProject({ cwd: "/", ref: missing ? ATLAS_UID : "ATL" });
+			expect(done.ok && done.warnings, missing ? "missing" : "readable").toStrictEqual([warning]);
+			expect(await t.ports.runtime.projectsWithOpenWrites()).toStrictEqual([]);
+			expect(await settleOnStart(t.ports)).toStrictEqual([]);
+		}
+	});
+
+	it("lets a start end the waiting warnings of a project no longer registered, and still name its other writes (SHIP-339)", async () => {
+		const t = workspace();
+		const gone = uid(0x991);
+		const other = uid(0x992);
+		const entry = (projectUid: string, planned: unknown) =>
+			t.ports.runtime.interrupted({
+				projectUid,
+				operation: "doc.rename",
+				key: null,
+				issueUid: null,
+				issueId: null,
+				file: "docs/a.md",
+				expectedRevision: null,
+				newRevision: "",
+				temps: [],
+				planned: planned as { to: string },
+				startedAt: "2026-12-07T10:00:00Z",
+			});
+		// Left by a kill between the registry's delete and the answer, or by an earlier build.
+		entry(gone, {
+			to: "docs/b.md",
+			warnings: [{ code: "document.rename_incomplete", severity: "warning", message: "kept" }],
+		});
+		// A rename left open in a project that isn't registered waits for it to come back.
+		entry(other, { to: "docs/b.md" });
+		expect(await settleOnStart(t.ports)).toStrictEqual([
+			{ kind: "skipped", project: other, uid: other, reason: "not registered" },
+		]);
+		expect(await t.ports.runtime.projectsWithOpenWrites()).toStrictEqual([other]);
+		expect(await settleOnStart(t.ports)).toHaveLength(1);
 	});
 
 	it("quotes a path that needs it in the undo", async () => {
