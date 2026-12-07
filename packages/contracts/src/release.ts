@@ -2,6 +2,7 @@ import type { Scope } from "./api.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { IssueState, IssueSummary, ProjectRef } from "./issue.ts";
 import type { MilestoneProgress } from "./milestone.ts";
+import type { PlanDiffLine } from "./review.ts";
 import type { WorkflowState } from "./workflow.ts";
 
 /** The folder of release files, relative to the project root (ADR 0001 reserved it, ADR 0031 defines it). */
@@ -265,6 +266,12 @@ export interface EditReleaseInput {
 	readonly move_open_to?: string;
 	/** Roll back: why, one line. Required with `status: rolled_back`. */
 	readonly reason?: string;
+	/**
+	 * Replace the body with the notes regenerated from the frozen `shipped` list (ADR 0031): only on a released or
+	 * rolled-back release (else `release.wrong_status`), and not with `body` or `status`. Show `releaseNotes`' diff
+	 * first, and pass its revision as `expected_revision`.
+	 */
+	readonly regenerate_notes?: boolean;
 	/** As for `EditIssueInput.expected_revision`. */
 	readonly expected_revision?: string;
 	/** As for `EditIssueInput.idempotency_key`. */
@@ -274,4 +281,51 @@ export interface EditReleaseInput {
 	 * part of the idempotency comparison.
 	 */
 	readonly actor?: string;
+}
+
+export interface ReleaseNotesInput {
+	readonly scope: Scope;
+	/** The release's ID (`release-4`, any case), UID or version as written. */
+	readonly ref: string;
+}
+
+/**
+ * A release's notes (ADR 0031): its body as written, and what `regenerate_notes` would write in its place, from the
+ * issues it froze as shipped, grouped under Added, Fixed and Changed by their type as it is now.
+ */
+export interface ReleaseNotes {
+	readonly project: ProjectRef;
+	readonly release: ReleaseDetail;
+	/** The body as written, people's text once the ship wrote it; empty when there is none. */
+	readonly notes: string;
+	/** The regenerated notes; null for a planned release, which has shipped nothing yet. */
+	readonly generated: string | null;
+	/** Line by line from `notes` to `generated`; empty when `generated` is null. */
+	readonly diff: readonly PlanDiffLine[];
+}
+
+export interface ReleaseChangelogInput {
+	readonly scope: Scope;
+}
+
+/** One release a changelog lists. */
+export interface ChangelogEntry {
+	readonly uid: string | null;
+	readonly id: string | null;
+	readonly version: string | null;
+	readonly status: ReleaseStatus | null;
+	readonly released_at: string | null;
+}
+
+/**
+ * The project's changelog (ADR 0031), derived on every read: ShipFR's marker line, `# Changelog`, then each released
+ * or rolled-back release newest first, `## <version> (<date>)`, ` (rolled back)` after a rolled-back one, and its
+ * notes. Planned releases are left out.
+ */
+export interface ReleaseChangelog {
+	readonly project: ProjectRef;
+	/** The changelog as Markdown; its first line is `<!-- shipfr release changelog -->`. */
+	readonly markdown: string;
+	/** The releases it lists, in its order. */
+	readonly releases: readonly ChangelogEntry[];
 }
