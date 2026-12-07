@@ -500,10 +500,18 @@ export function createShipfr(ports: Ports): Shipfr {
 				),
 			),
 		// Every link to a document, checked now (ADR 0027): reads the files and the index's rows, never writes.
-		listDocLinks: ({ scope, problems }) =>
+		listDocLinks: ({ scope, problems, limit, cursor }) =>
 			guard(() =>
 				inProject(scope, "read", (project) =>
-					listDocLinks({ content: reader.content, index: ports.index }, project, problems === true),
+					listDocLinks(
+						{ content: reader.content, index: ports.index },
+						project,
+						problems === true,
+						{
+							limit,
+							cursor,
+						},
+					),
 				),
 			),
 		// Images are read through the reader only, by the document path rules (SHIP-305.3); never written.

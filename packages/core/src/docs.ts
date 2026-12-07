@@ -194,8 +194,11 @@ export async function showDoc(
 ): Promise<Outcome<DocShow>> {
 	const readable = checkProjectReadable(project);
 	if (!readable.ok) return readable;
-	const found = await findDocumentOrRecord(ports.content, project, asked);
+	// One walk for the whole call: the mounts walked, and the record IDs read, at most once (ADR 0027).
+	const walk = documentWalk(ports.content, project);
+	const found = await findDocumentOrRecord(ports.content, project, asked, walk);
 	if (found.kind === "refused") return refusedDocument(project, asked, found);
+	walk.note(found.document);
 	// The link warnings and the backlinks share one read of the index's document rows.
 	const given = ports.index;
 	let rows: ReturnType<BacklinkPorts["index"]["documentLinks"]> | null = null;
@@ -212,13 +215,14 @@ export async function showDoc(
 	const document = await withLinkWarnings(
 		ports,
 		project,
-		await withRecordWarnings(ports.content, project, found.document),
+		await withRecordWarnings(ports.content, project, found.document, walk),
+		walk,
 	);
-	// One matcher for both, so the documents are walked, and their record IDs read, at most once (ADR 0027).
-	const wiki = wikiMatcher(ports, project, document);
+	// One matcher for both, on the call's walk, so each wiki target is decided once.
+	const wiki = wikiMatcher(ports, project, document, walk);
 	const [linked, documents] = await Promise.all([
 		linkedIssues(ports, project, document.path, wiki),
-		linkedDocuments(ports, project, document.path, wiki),
+		linkedDocuments(ports, project, document.path, wiki, walk),
 	]);
 	return success({
 		project: refOf(project),
@@ -236,9 +240,10 @@ export async function findDocumentOrRecord(
 	content: ContentReader,
 	project: ProjectDetail,
 	asked: string,
+	walk?: DocumentWalk,
 ): Promise<FoundDocument> {
 	if (parseRecordId(asked) === null) return findDocument(content, project, asked);
-	const records = await readRecords(content, project);
+	const records = await readRecords(content, project, walk);
 	const paths = records.ids.get(asked) ?? [];
 	if (paths.length === 0) {
 		return { kind: "refused", reason: "no_record", why: "no document has that record ID" };
@@ -265,26 +270,104 @@ export interface Records {
 }
 
 /**
- * Reads the record keys of every document the project's mounts list (the walk `doc list` makes), each read as
- * `doc list` reads it.
+ * The project's documents for one call (ADR 0027): its mounts resolved, the documents they list (the walk `doc list`
+ * makes, no file opened) and their record IDs (every document read), each found at most once and only when first
+ * asked for. One call shares one walk, so `doc show` and the link report walk the mounts, and read the record IDs, at
+ * most once however many of their parts ask. A document the call reads through the walk is noted (its record keys, or
+ * why it isn't one; never its text), so reading the record IDs opens only the documents the call hasn't, and a file
+ * found not to be a document isn't opened again.
  */
-export async function readRecords(
+export interface DocumentWalk {
+	mounts(): Promise<readonly ResolvedMount[]>;
+	documents(): Promise<CollectedDocuments>;
+	records(): Promise<Records>;
+	/** Reads one listed document, as `readDocumentFile` does, and notes what it found. */
+	read(path: string, mount: DocMount, file: DocumentFile): Promise<ReadOne>;
+	/** Notes a document the call read another way (`doc show`'s own). */
+	note(document: DocumentDetail): void;
+	/** What the call found of a listed path already: its record keys, or why it isn't a document; undefined, not read. */
+	noted(path: string): NotedRead | undefined;
+}
+
+/** What a walk keeps of a document it read: the record keys, or why the file isn't a document. */
+type NotedRead =
+	| { readonly kind: "read"; readonly id: string | null; readonly supersededBy: string | null }
+	| Extract<ReadOne, { kind: "skipped" }>;
+
+export function documentWalk(content: ContentReader, project: ProjectDetail): DocumentWalk {
+	let mounts: Promise<readonly ResolvedMount[]> | null = null;
+	let documents: Promise<CollectedDocuments> | null = null;
+	let records: Promise<Records> | null = null;
+	const notes = new Map<string, NotedRead>();
+	const noteRead = (path: string, read: ReadOne): void => {
+		notes.set(
+			path,
+			read.kind === "skipped"
+				? read
+				: {
+						kind: "read",
+						id: read.document.id,
+						supersededBy: readRecordKeys(read.document.frontmatter).supersededBy,
+					},
+		);
+	};
+	const walk: DocumentWalk = {
+		async read(path, mount, file) {
+			const read = await readDocumentFile(content, project, mount, file);
+			noteRead(path, read);
+			return read;
+		},
+		note(document) {
+			noteRead(document.path, { kind: "read", document });
+		},
+		noted: (path) => notes.get(path),
+		mounts() {
+			if (mounts === null) mounts = resolveMounts(content, project);
+			return mounts;
+		},
+		documents() {
+			if (documents === null) {
+				documents = walk.mounts().then((resolved) => collectDocuments(content, project, resolved));
+			}
+			return documents;
+		},
+		records() {
+			if (records === null) {
+				records = walk.documents().then(({ owner }) => recordsOf(walk, owner));
+			}
+			return records;
+		},
+	};
+	return walk;
+}
+
+/**
+ * Reads the record keys of every document the project's mounts list (the walk `doc list` makes), each read as
+ * `doc list` reads it: the walk's, when the call has one.
+ */
+export function readRecords(
 	content: ContentReader,
 	project: ProjectDetail,
+	walk: DocumentWalk = documentWalk(content, project),
 ): Promise<Records> {
-	const resolved = await resolveMounts(content, project);
-	const { owner } = await collectDocuments(content, project, resolved);
+	return walk.records();
+}
+
+/** The record keys of every listed document: what the walk noted already, else read now. */
+async function recordsOf(walk: DocumentWalk, owner: CollectedDocuments["owner"]): Promise<Records> {
 	const ids = new Map<string, string[]>();
 	const supersededBy: [string, string][] = [];
 	const paths: string[] = [];
 	for (const [path, { mount, file }] of owner) {
 		paths.push(path);
-		const read = await readDocumentFile(content, project, mount.mount, file);
-		if (read.kind === "skipped") continue;
-		const { id } = read.document;
-		if (id !== null) ids.set(id, [...(ids.get(id) ?? []), path]);
-		const later = readRecordKeys(read.document.frontmatter).supersededBy;
-		if (later !== null) supersededBy.push([path, later]);
+		let found = walk.noted(path);
+		if (found === undefined) {
+			await walk.read(path, mount.mount, file);
+			found = walk.noted(path);
+		}
+		if (found === undefined || found.kind === "skipped") continue;
+		if (found.id !== null) ids.set(found.id, [...(ids.get(found.id) ?? []), path]);
+		if (found.supersededBy !== null) supersededBy.push([path, found.supersededBy]);
 	}
 	for (const list of ids.values()) list.sort(compare);
 	return { ids, supersededBy, paths };
@@ -295,6 +378,7 @@ async function withLinkWarnings(
 	ports: BacklinkPorts,
 	project: ProjectDetail,
 	document: DocumentDetail,
+	walk: DocumentWalk,
 ): Promise<DocumentDetail> {
 	const found = await bodyLinkWarnings(
 		ports,
@@ -303,6 +387,7 @@ async function withLinkWarnings(
 		folderOf(document.path),
 		bodyOffset(document.frontmatter_source),
 		document.path,
+		walk,
 	);
 	return found.length === 0
 		? document
@@ -314,10 +399,11 @@ async function withRecordWarnings(
 	content: ContentReader,
 	project: ProjectDetail,
 	document: DocumentDetail,
+	walk: DocumentWalk,
 ): Promise<DocumentDetail> {
 	const later = readRecordKeys(document.frontmatter).supersededBy;
 	if (document.id === null && later === null) return document;
-	const records = await readRecords(content, project);
+	const records = await readRecords(content, project, walk);
 	const found = recordWarnings(
 		records.ids,
 		later === null ? [] : [[document.path, later]],

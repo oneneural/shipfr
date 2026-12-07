@@ -83,15 +83,26 @@ export function registerDoc(cli: Runner, program: Command): void {
 			"every link to a document in the project's documents and issue bodies, checked now: broken and ambiguous ones with why",
 		)
 		.option("--problems", "only the broken and ambiguous links")
+		.option("--limit <n>", `show at most this many links (1 to ${LIST_PAGE_MAX}); default all`)
+		.option("--cursor <c>", "go on from an earlier page: its next cursor, with the same --problems")
 		.action(async (_options: unknown, command: Command) => {
 			cli.ran = "doc.links";
-			const { project: chosen, problems } = command.optsWithGlobals<{
+			const {
+				project: chosen,
+				problems,
+				...paging
+			} = command.optsWithGlobals<{
 				project?: string;
 				problems?: boolean;
+				limit?: string;
+				cursor?: string;
 			}>();
+			const page = cli.pageOf(paging);
+			if (page === null) return;
 			const outcome = await cli.io.api.listDocLinks({
 				scope: scopeOf(cli.io.cwd, chosen),
 				...(problems === true ? { problems: true } : {}),
+				...page,
 			});
 			cli.report("doc.links", outcome, (value, here) => human.docLinks(value, here));
 		});

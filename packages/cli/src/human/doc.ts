@@ -191,6 +191,9 @@ export function docLinks(result: DocLinks, ctx: HumanContext): string {
 	const any = result.links.some((link) => link.issue !== null);
 	const cells = any ? [head, ...rows] : [head.slice(0, 3), ...rows.map((row) => row.slice(0, 3))];
 	lines.push(...columns(cells).map((line, i) => (i === 0 ? style.dim(line) : line)), "", summary);
+	if (result.next_cursor !== null) {
+		lines.push("", ...moreLines(result.next_cursor, result.links.length, ctx));
+	}
 	return `${lines.join("\n")}\n`;
 }
 

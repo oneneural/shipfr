@@ -401,7 +401,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "doc_links",
 		title: "Check document links",
 		description:
-			"The broken and ambiguous links to documents in the project's documents and issue bodies, by file and line (as `shipfr doc links --problems --json`): relative Markdown links and wiki links, each target once per file at the first line naming it. An unresolved link has a reason: missing, outside_mount, excluded, not_markdown, too_large, case_mismatch (with listed_path, the path that differs only in case) or no_record (a record ID no document has); an ambiguous one (a wiki name or record ID several documents share) lists every candidate. checked counts the documents, issues and links read and the problems among them. Always current, read from the files where the index is behind, and it writes nothing. Pass problems: false for every link, the resolved ones with the document they name. A link to a section is checked only for its document.",
+			"The broken and ambiguous links to documents in the project's documents and issue bodies, by file and line (as `shipfr doc links --problems --json`): relative Markdown links and wiki links, each target once per file at the first line naming it. An unresolved link has a reason: missing, outside_mount, excluded, not_markdown, too_large, case_mismatch (with listed_path, the path that differs only in case) or no_record (a record ID no document has); an ambiguous one (a wiki name or record ID several documents share) lists every candidate. checked counts the documents, issues and links read and the problems among them. Always current, read from the files where the index is behind, and it writes nothing. Pass problems: false for every link, the resolved ones with the document they name. A link to a section is checked only for its document. Paged: pass next_cursor back as cursor; total counts every link listed, checked the whole project.",
 		schema: docLinksSchema,
 		command: "doc.links",
 		readOnly: true,
@@ -409,6 +409,8 @@ export const TOOLS: readonly Tool[] = [
 			api.listDocLinks({
 				scope: scopeOf(cwd, args.project),
 				problems: args.problems ?? true,
+				limit: args.limit ?? LIST_PAGE_DEFAULT,
+				...(args.cursor === undefined ? {} : { cursor: args.cursor }),
 			}),
 	}),
 	tool<SearchArgs>({

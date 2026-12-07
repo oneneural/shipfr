@@ -2,7 +2,7 @@ import type { DocumentBacklink, LinkedIssue, ProjectDetail } from "@shipfr/contr
 import { isRecordTarget, resolveWikiTarget, wikiIndex, wikiNameKey } from "@shipfr/markdown";
 import { inBatches } from "./batches.ts";
 import { bodyDocumentLinks, bodyWikiTargets, folderOf } from "./doc-links.ts";
-import { collectDocuments, readDocumentFile, readRecords, resolveMounts } from "./docs.ts";
+import { type DocumentWalk, documentWalk } from "./docs.ts";
 import { compareIssueIds, fileNameId } from "./issue-ids.ts";
 import { ISSUES_FOLDER, viewIssue } from "./issue-view.ts";
 import type { ContentReader, IndexedDocument, IndexedIssue, SearchIndex } from "./ports.ts";
@@ -37,21 +37,13 @@ export function wikiMatcher(
 	ports: Pick<BacklinkPorts, "content">,
 	project: ProjectDetail,
 	target: LinkedTarget,
+	walk: DocumentWalk = documentWalk(ports.content, project),
 ): WikiMatch {
 	const key = wikiNameKey(target.path);
-	let listed: Promise<string[]> | null = null;
-	let ids: Promise<ReadonlyMap<string, readonly string[]>> | null = null;
 	const decided = new Map<string, Promise<boolean>>();
-	const listing = (): Promise<string[]> => {
-		listed ??= resolveMounts(ports.content, project).then(async (mounts) => [
-			...(await collectDocuments(ports.content, project, mounts)).owner.keys(),
-		]);
-		return listed;
-	};
-	const recordIds = (): Promise<ReadonlyMap<string, readonly string[]>> => {
-		ids ??= readRecords(ports.content, project).then((records) => records.ids);
-		return ids;
-	};
+	const listing = async (): Promise<string[]> => [...(await walk.documents()).owner.keys()];
+	const recordIds = async (): Promise<ReadonlyMap<string, readonly string[]>> =>
+		(await walk.records()).ids;
 	const decide = async (wiki: string): Promise<boolean> => {
 		if (wiki === target.path) return true;
 		const record = isRecordTarget(wiki);
@@ -134,12 +126,9 @@ export async function linkedDocuments(
 	project: ProjectDetail,
 	path: string,
 	wiki: WikiMatch,
+	walk: DocumentWalk = documentWalk(ports.content, project),
 ): Promise<readonly DocumentBacklink[]> {
-	const { owner } = await collectDocuments(
-		ports.content,
-		project,
-		await resolveMounts(ports.content, project),
-	);
+	const { owner } = await walk.documents();
 	let indexed: ReadonlyMap<string, IndexedDocument> | null = null;
 	try {
 		indexed = await ports.index.documentLinks(project.uid);
@@ -156,7 +145,9 @@ export async function linkedDocuments(
 					? { path: from, mount: mount.mount.key, title: known.title }
 					: null;
 			}
-			const read = await readDocumentFile(ports.content, project, mount.mount, file);
+			// A file the call found is no document (not text, too large) has no links to follow.
+			if (walk.noted(from)?.kind === "skipped") return null;
+			const read = await walk.read(from, mount.mount, file);
 			if (read.kind === "skipped") return null;
 			const { body } = read.document;
 			const links = bodyDocumentLinks(body, folderOf(from));
