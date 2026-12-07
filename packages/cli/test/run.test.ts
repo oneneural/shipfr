@@ -6039,6 +6039,20 @@ describe("shipfr release notes --regenerate on a terminal (ADR 0031, call 7)", (
 		expect(edits).toStrictEqual([]);
 	});
 
+	it("says a planned release has nothing to regenerate on a dry run", async () => {
+		const planned = {
+			...notes(false),
+			release: { ...release, status: "planned", shipped: [] },
+			generated: null,
+			diff: [],
+		} as unknown as ReleaseNotes;
+		const api = fakeApi({ ok: true, value: planned, warnings: [] });
+		const dry = await run(["release", "notes", "0.13.0", "--regenerate", "--dry-run"], api);
+		expect(dry.code).toBe(0);
+		expect(dry.stdout).toContain("It is planned: its notes are written when it ships");
+		expect(dry.stdout).not.toContain("already match");
+	});
+
 	it("asks nothing when the notes already match", async () => {
 		const { api, edits } = recording(false);
 		const same = await run(["release", "notes", "0.12.0", "--regenerate"], api, terminal(null));

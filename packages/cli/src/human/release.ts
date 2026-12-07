@@ -301,8 +301,14 @@ export function releaseNotesText(
 }
 
 /** `release notes --regenerate`: what regenerating would change, line by line as `diff -u` shows them. */
-export function releaseNotesDiff({ release, diff }: ReleaseNotes, ctx: HumanContext): string {
+export function releaseNotesDiff(
+	{ release, diff, generated }: ReleaseNotes,
+	ctx: HumanContext,
+): string {
 	const { style } = ctx;
+	if (generated === null) {
+		return `${style.bold(`${name(release)}  ${heading(release)}`)}\n${style.dim(`It is ${statusText(release.status)}: its notes are written when it ships, and regenerated only after that.`)}\n`;
+	}
 	const changed = diff.some((line) => line.op !== " ");
 	const lines = changed
 		? diff.map((line) =>
