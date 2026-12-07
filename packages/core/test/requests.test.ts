@@ -262,6 +262,16 @@ describe("asking", () => {
 		expect(value(await api.askRequest(question())).request.id).toBe("ATL-1-q2");
 	});
 
+	it("gives up with conflict.request_exists when every number it tries appears first", async () => {
+		const { api, content } = atlas();
+		content.duringRequestCreate = (root, name) => {
+			content.requestFile(root, name, requestText(name.slice(0, -3)));
+		};
+		const lost = error(await api.askRequest(question()));
+		expect(lost.code).toBe("conflict.request_exists");
+		expect(lost.details).toMatchObject({ file: ".shipfr/requests/ATL-1-q3.md" });
+	});
+
 	it("answers a resend with the same idempotency key with the first request, writing once", async () => {
 		const { api, content } = atlas();
 		const key = "0b5c2f4e-7a1d-4c3b-9e8f-1122334455aa";
@@ -352,6 +362,71 @@ describe("answering", () => {
 			await api.showRequest({ scope, id: "019B3FA1-2CE8-7000-8000-0000000F0001" }),
 		);
 		expect(shown.request.state).toBe("answered");
+	});
+
+	it("answers a copied request beside its own file, never into the request its id names", async () => {
+		const { api, content } = atlas();
+		content.requestFile(ROOT, "ATL-1-q1.md", requestText("ATL-1-q1"));
+		// A copy of q1 saved as q2, with a new uid but q1's id: a warning, not an error.
+		content.requestFile(ROOT, "ATL-1-q2.md", requestText("ATL-1-q1", { uid: uid(752) }));
+		const copy = value(await api.showRequest({ scope, id: uid(752) })).request;
+		expect(copy.diagnostics.map((d) => d.code)).toContain("identity.file_name_mismatch");
+		const answered = value(
+			await api.answerRequest({
+				scope,
+				id: uid(752),
+				request_revision: copy.revision ?? "",
+				body: "The copy's answer.",
+				author: JO_TERMINAL,
+			}),
+		);
+		expect(answered.request.resolution).toMatchObject({
+			id: "ATL-1-q2-resolution",
+			file: ".shipfr/requests/ATL-1-q2-resolution.md",
+			counts: true,
+		});
+		expect([...(content.requests.get(ROOT)?.keys() ?? [])].sort()).toStrictEqual([
+			"ATL-1-q1.md",
+			"ATL-1-q2-resolution.md",
+			"ATL-1-q2.md",
+		]);
+		expect(value(await api.showRequest({ scope, id: uid(752) })).request.state).toBe("answered");
+		expect(value(await api.showRequest({ scope, id: uid(701) })).request.state).toBe("pending");
+	});
+
+	it("keeps an answer whose request changed since, flagged, with the key chosen and no edited label", async () => {
+		const { api, content, revision } = await asked();
+		value(
+			await api.answerRequest({
+				scope,
+				id: "ATL-1-q1",
+				request_revision: revision,
+				option: "5m",
+				author: JO_TERMINAL,
+			}),
+		);
+		const before = value(await api.showRequest({ scope, id: "ATL-1-q1" })).request;
+		expect(before.resolution).toMatchObject({
+			option: "5m",
+			option_label: "After 5 minutes",
+			request_changed: false,
+		});
+		// Someone edits the request by hand after the answer: the option the person chose now reads differently.
+		const text = content.requestText(ROOT, "ATL-1-q1.md");
+		content.requestFile(ROOT, "ATL-1-q1.md", text.replace("After 5 minutes", "After 50 minutes"));
+		const after = value(await api.showRequest({ scope, id: "ATL-1-q1" })).request;
+		expect(after.state).toBe("answered");
+		expect(after.resolution).toMatchObject({
+			option: "5m",
+			option_label: null,
+			request_revision: revision,
+			request_changed: true,
+			counts: true,
+		});
+		expect(after.resolution?.diagnostics).toMatchObject([
+			{ code: "request.changed_since_answer", severity: "warning" },
+		]);
+		expect(after.resolution?.diagnostics[0]?.message).toContain("`5m`");
 	});
 
 	it("lets the first answer win: a second is request.resolved naming the first, and writes nothing", async () => {

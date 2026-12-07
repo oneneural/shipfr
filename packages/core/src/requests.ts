@@ -598,18 +598,43 @@ export function judge(record: RequestRecord): {
 	const { request, resolution } = record;
 	if (resolution === null) return { state: "pending", resolution: null };
 	const fault = faultOf(request, resolution);
-	const notes: Diagnostic[] =
-		fault === null || fault === "invalid"
+	// The seal covers \`request_revision\`, so it is what the person was shown; a request edited after it (requests
+	// aren't sealed) keeps the answer, flagged, and never shows an edited option label as the one chosen.
+	const changed =
+		resolution.requestRevision !== null &&
+		request.revision !== null &&
+		resolution.requestRevision !== request.revision;
+	const notes: Diagnostic[] = [
+		...(fault === null || fault === "invalid"
 			? []
-			: [{ code: "request.resolution_ignored", severity: "note", message: FAULT_MESSAGE[fault] }];
+			: [
+					{
+						code: "request.resolution_ignored" as const,
+						severity: "note" as const,
+						message: FAULT_MESSAGE[fault],
+					},
+				]),
+		...(changed
+			? [
+					{
+						code: "request.changed_since_answer" as const,
+						severity: "warning" as const,
+						message: `The request changed since it was ${resolution.outcome === "withdrawn" ? "withdrawn" : "answered"}: it was ${shortRevision(resolution.requestRevision)} then and is ${shortRevision(request.revision)} now. Read the ${resolution.outcome === "withdrawn" ? "withdrawal" : "answer"} against what was asked then${resolution.option === null ? "" : `: the option chosen was \`${resolution.option}\``}.`,
+					},
+				]
+			: []),
+	];
 	const view: ResolutionView = {
 		id: resolution.id ?? resolution.name.replace(/\.md$/, ""),
 		uid: resolution.uid,
 		file: resolution.file,
 		outcome: resolution.outcome,
 		option: resolution.option,
-		option_label: request.options.find((option) => option.key === resolution.option)?.label ?? null,
+		option_label: changed
+			? null
+			: (request.options.find((option) => option.key === resolution.option)?.label ?? null),
 		request_revision: resolution.requestRevision,
+		request_changed: changed,
 		actor: resolution.actor,
 		agent: resolution.agent,
 		via: resolution.via,
@@ -806,4 +831,9 @@ export function nextRequestId(
 		}
 	}
 	return `${issueId}-q${highest + 1}`;
+}
+
+/** `sha256:` and the first 12 hex digits, as messages show a revision. */
+function shortRevision(revision: string | null): string {
+	return revision === null ? "unknown" : revision.slice(0, "sha256:".length + 12);
 }

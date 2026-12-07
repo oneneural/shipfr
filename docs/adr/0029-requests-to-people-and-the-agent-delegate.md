@@ -40,6 +40,8 @@ What already exists:
 | `<project>/.shipfr/requests/<issue ID>-q<n>.md` | One request |
 | `<project>/.shipfr/requests/<issue ID>-q<n>-resolution.md` | That request's resolution, if any |
 
+- **A resolution is named from its request's file name,** never from the request's `id` key: a copied request whose `id` names another is answered beside itself, and reads look for it there.
+
 - **Flat folder.** Files sit directly in the folder; subfolders are reserved.
 - **The request's ID** is the issue's readable ID (dotted for a child, `ATL-1.2-q1`), then `-q` and a number one more than the highest among that issue's requests. The highest is found by file name and by frontmatter `id`, under the project lock. Resolution files don't count.
 - **The resolution's ID** is the request's ID and `-resolution`.
@@ -151,6 +153,8 @@ A resolution counts when all of these hold:
 3. It follows the rule for its outcome:
    - **An answer:** its actor is not the request's actor, and its agent is not the request's agent when both have one. For `answer_by: person`, its `via` is a person's surface. A decision's answer names one of the request's options, and a question's answer has a body.
    - **A withdrawal:** it is made by the request's actor or agent profile, or its `via` is a person's surface.
+
+**A request changed since it was resolved.** Requests aren't sealed, but the seal covers `request_revision`, the request as the person was shown it. When the request file's revision is another now, the resolution still counts, with `request_changed: true` and the warning `request.changed_since_answer`, shown wherever the request is. Its `option` stays the key the person chose, and `option_label` is null, so an edited label is never shown as their choice.
 
 A resolution that doesn't count is listed with the request, with why (`no_seal`, `bad_seal`, `no_key`, or the rule it breaks), and the request stays `pending`. Its name is still taken, so a new answer is refused with `request.resolved`. The hint says to remove the file by hand to answer again: ShipFR never removes a file it can't vouch for.
 

@@ -71,10 +71,18 @@ export interface ResolutionView {
 	readonly outcome: ResolutionOutcome | null;
 	/** A decision's chosen option key; null otherwise. */
 	readonly option: string | null;
-	/** The chosen option's label, when the request has that option. */
+	/**
+	 * The chosen option's label, when the request has that option and hasn't changed since it was answered: an edited
+	 * label is never shown as what the person chose (`option` keeps the key they chose).
+	 */
 	readonly option_label: string | null;
 	/** The request's revision the answerer was shown. */
 	readonly request_revision: string | null;
+	/**
+	 * The request file changed since it was answered or withdrawn: its revision isn't `request_revision`. The answer
+	 * still counts, with the warning `request.changed_since_answer`; read it against what was asked then.
+	 */
+	readonly request_changed: boolean;
 	readonly actor: string | null;
 	readonly agent: string | null;
 	readonly via: string | null;

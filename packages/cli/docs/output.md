@@ -432,7 +432,8 @@ A request is its own file, `.shipfr/requests/<issue ID>-q<n>.md`, and its answer
 - **`request list`** (`request.list`, `RequestList`): one line a request, newest first: `ID  STATE  KIND  ASKED BY  ASKED AT  TITLE`. `--state` is `pending` (the default), `answered`, `withdrawn` or `all`; `--issue` keeps one issue's.
 - **`request answer`, `request withdraw`** (`request.answer`, `request.withdraw`, `RequestResolve`): the request as it stands after, with its resolution.
 - **`RequestView`:** `id`, `uid`, `file`, `issue` (`id`, `uid`), `kind`, `title`, `body`, `options` (each `key`, `label`, `description`), `answer_by`, `to`, `execution`, `actor`, `agent`, `via`, `session`, `created_at`, `state` (`pending`, `answered` or `withdrawn`), `resolution`, `valid`, `revision` and `diagnostics`.
-  `resolution` (`ResolutionView`, or null) has `id`, `uid`, `file`, `outcome` (`answered` or `withdrawn`), `option`, `option_label`, `request_revision`, `actor`, `agent`, `via`, `session`, `created_at`, `body`, `counts`, `fault`, `revision` and `diagnostics`.
+  `resolution` (`ResolutionView`, or null) has `id`, `uid`, `file`, `outcome` (`answered` or `withdrawn`), `option`, `option_label`, `request_revision`, `request_changed`, `actor`, `agent`, `via`, `session`, `created_at`, `body`, `counts`, `fault`, `revision` and `diagnostics`.
+  A request edited after its resolution keeps it, with `request_changed: true`, `option_label` null (the `option` key stays) and the warning `request.changed_since_answer`, which `request show` prints under the answer.
   A resolution that doesn't count (`fault` `invalid`, `no_seal`, `bad_seal`, `no_key`, `own_request`, `not_a_person` or `bad_answer`) leaves the request `pending`, with the note `request.resolution_ignored`; ShipFR never removes it, so a later answer is `request.resolved` until a person removes the file by hand.
 
 ## Milestones
@@ -1314,6 +1315,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   `details.project` names the holder.
   Nothing was written.
 - `conflict.issue_exists` (`conflict`): `issue create`: a file kept appearing with the chosen name while ShipFR numbered it (3 tries); nothing was written.
+- `conflict.request_exists` (`conflict`): `issue ask`: a request file kept appearing with the chosen name while ShipFR numbered it (3 tries); `details.file`; nothing was written.
   Retry once the other program has finished.
 - `conflict.document_exists` (`conflict`): `doc create`: a file or link already has the path (`details.path`).
   Nothing was written.
@@ -1406,7 +1408,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
 
 ## Changes by version
 
-**New after v0.11.0-pre.8, requests to people:** `issue ask`, `request show`, `request list`, `request answer` and `request withdraw` ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md), [above](#requests)), with the commands `issue.ask`, `request.show`, `request.list`, `request.answer` and `request.withdraw`; `AskRequestInput`, `ShowRequestInput`, `ListRequestsInput`, `AnswerRequestInput`, `WithdrawRequestInput`, `RequestAsk`, `RequestShow`, `RequestList`, `RequestResolve`, `RequestView`, `ResolutionView` and their constants; the error codes `not_found.request`, `request.resolved`, `request.person_required` and `request.own_request`; and the diagnostic `request.resolution_ignored`. Checks that branch on the command or error code need these.
+**New after v0.11.0-pre.8, requests to people:** `issue ask`, `request show`, `request list`, `request answer` and `request withdraw` ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md), [above](#requests)), with the commands `issue.ask`, `request.show`, `request.list`, `request.answer` and `request.withdraw`; `AskRequestInput`, `ShowRequestInput`, `ListRequestsInput`, `AnswerRequestInput`, `WithdrawRequestInput`, `RequestAsk`, `RequestShow`, `RequestList`, `RequestResolve`, `RequestView`, `ResolutionView` and their constants; the error codes `not_found.request`, `request.resolved`, `request.person_required`, `request.own_request` and `conflict.request_exists`; `request_changed` on `ResolutionView`; and the diagnostics `request.resolution_ignored` and `request.changed_since_answer`. Checks that branch on the command or error code need these.
 
 **New after v0.11.0-pre.8, completion gates:** a workflow state's `requires` takes `plan_approval`, `evidence` and `observed_evidence` ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-06-gates-as-built-ship-3294)): `WORKFLOW_GATES`, the `MoveReason` codes of the same names (`PlanApprovalProblem`, `EvidenceGateProblem`), and `done` on the context pack's completion section with its `Done:` line. v0.11.0-pre.8 refuses a workflow that names them (`validation.bad_value`), and every issue write in a project that uses one (`workflow.invalid`).
 

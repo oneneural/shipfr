@@ -41,7 +41,10 @@ file doesn't change. With --option it is a decision, answered by choosing one; w
 By default only a person answers (--answer-by person): in the web inbox, with \`shipfr request answer\` in a
 terminal, or inline in an agent's client that supports MCP elicitation. --answer-by anyone lets any actor answer from
 any surface, such as a coordinating agent. You can't answer your own request; withdraw it instead. Answering never
-starts or restarts a process: read the answer with \`shipfr request show <id>\`.`;
+starts or restarts a process: read the answer with \`shipfr request show <id>\`.
+
+The asker is --actor, else SHIPFR_ACTOR, else your OS user name. An agent that asks without either asks as you, and
+then you can't answer it yourself (request.own_request): set SHIPFR_ACTOR to the agent's name first.`;
 
 /** What `request answer --help` and `request withdraw --help` say about a person's answer (ADR 0029). */
 const PERSON_HELP = `

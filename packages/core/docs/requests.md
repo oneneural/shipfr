@@ -22,7 +22,7 @@ Then, under the project lock, inside `journaledWrite` (operation `request.ask`):
 
 1. The project must be writable, and the issue is found as `issue show` finds it, with a valid `uid` and `id`.
 2. `execution` is the issue's live execution when the asker is its worker (its actor is the claim's, or its agent profile is the claim's or the execution's), otherwise null, as it is when the claims can't be read: a question is never lost for want of its context.
-3. The number is one more than the highest among the issue's request names and IDs. If the name exists, the next number is tried, three times in all.
+3. The number is one more than the highest among the issue's request names and IDs. If the name exists, the next number is tried, three times in all, then `conflict.request_exists`.
 4. The fields are laid out in ADR 0029's order, with a new `uid` and `created_at` stamped now.
 
 The issue file is never written, so a request can't make an edit stale.
@@ -38,12 +38,14 @@ Under the project lock, inside `journaledWrite` (operation `request.resolve`):
 4. An answer by the asker (same actor, or same agent profile) is `request.own_request`.
 5. A `person` request answered, or anyone's request withdrawn by someone other than its asker, from a surface that isn't a person's is `request.person_required`. A person's surfaces are `web`, `terminal` and `elicitation [<client>]`.
 6. A decision's answer names one of its options; a question's answer has text (`invalid_input` otherwise).
-7. The resolution is sealed with the data folder's review key (`shipfr-request-resolution-seal-v1`) and created exclusively under its fixed name. If another writer's create won meanwhile, the answer is `request.resolved` with the winner: the first answer wins.
+7. The resolution is sealed with the data folder's review key (`shipfr-request-resolution-seal-v1`) and created exclusively under its fixed name, `<request file name>-resolution.md`: named from the request's file, as reads look for it, never from its `id` key, so a copied request whose `id` names another is answered beside itself. If another writer's create won meanwhile, the answer is `request.resolved` with the winner: the first answer wins.
 
 ## When a resolution counts
 
 A resolution resolves its request only when it is valid, its `request_uid` is the request's, its seal verifies on this machine, and its rule holds: an answer isn't the asker's, a `person` request's answer came from a person's surface, and the answer fits; a withdrawal is the asker's or a person's.
 Otherwise the request stays `pending`, and the resolution shows with `counts: false`, its `fault` (`invalid`, `no_seal`, `bad_seal`, `no_key`, `own_request`, `not_a_person` or `bad_answer`) and a `request.resolution_ignored` note.
+
+A resolution whose `request_revision` isn't the request file's revision now (the request was edited after it) still counts, with `request_changed: true` and the warning `request.changed_since_answer`, which names the option key chosen; its `option_label` is null, so an edited label is never shown as the person's choice.
 
 ## Reading
 

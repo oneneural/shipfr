@@ -33,6 +33,7 @@ export type ErrorCode =
 	| "conflict.project_present"
 	| "conflict.stale_revision"
 	| "conflict.issue_exists"
+	| "conflict.request_exists"
 	| "conflict.idempotency_reused"
 	| "conflict.idempotency_pending"
 	| "conflict.write_interrupted"
@@ -141,6 +142,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"conflict.project_present": "recovery_required",
 	"conflict.stale_revision": "conflict",
 	"conflict.issue_exists": "conflict",
+	"conflict.request_exists": "conflict",
 	"conflict.idempotency_reused": "conflict",
 	"conflict.idempotency_pending": "recovery_required",
 	"conflict.write_interrupted": "recovery_required",

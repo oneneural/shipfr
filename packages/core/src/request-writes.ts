@@ -250,7 +250,7 @@ export async function askRequest(
 					return success(planned(write.revision));
 				}
 				return failure(
-					"conflict.issue_exists",
+					"conflict.request_exists",
 					`${REQUESTS_FOLDER}/${name} appeared while ShipFR was creating it, ${ATTEMPTS} times; nothing was written.`,
 					{
 						hint: "Another program is writing request files here. Try again when it has finished.",
@@ -440,8 +440,11 @@ async function resolveRequest(
 					}
 					const uid = ports.ids.uuid();
 					const createdAt = wholeSeconds(ports.clock.now());
-					const id = `${requestId}-resolution`;
-					const name = resolutionName(requestId);
+					// Named from the request's file, as reads look for it: a copied file whose \`id\` names another request
+					// is answered beside itself, never into the other's resolution.
+					const stem = request.name.slice(0, -".md".length);
+					const id = `${stem}-resolution`;
+					const name = resolutionName(stem);
 					const unsealed = resolutionFields({
 						uid,
 						id,
@@ -483,6 +486,7 @@ async function resolveRequest(
 								option,
 								option_label: request.options.find((one) => one.key === option)?.label ?? null,
 								request_revision: shown,
+								request_changed: false,
 								actor: author.value.actor,
 								agent: author.value.agent ?? null,
 								via: author.value.via,

@@ -499,6 +499,27 @@ describe("the service's API routes", () => {
 	);
 
 	it.each([
+		["answerRequest", "elicitation claude-code"],
+		["withdrawRequest", "elicitation"],
+	] as const)(
+		"refuses a token call to %s that claims an elicited answer, until the MCP server asks inline (ADR 0029)",
+		async (method, via) => {
+			const { api, calls } = recordingApi();
+			const { send } = setup(api);
+			const input = validInputs[method] as { author: object };
+			const response = await send(API_ROUTES[method], {
+				body: { ...input, author: { ...input.author, via } },
+			});
+			expect(response.status).toBe(400);
+			expect(await response.json()).toMatchObject({
+				ok: false,
+				error: { code: "invalid_input", details: { field: "author.via" } },
+			});
+			expect(calls).toStrictEqual([]);
+		},
+	);
+
+	it.each([
 		["not_found.request", 404],
 		["request.resolved", 409],
 		["request.person_required", 422],

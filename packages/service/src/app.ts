@@ -254,6 +254,22 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 					),
 				);
 			}
+			// An elicited answer comes only from ShipFR's own MCP server once it asks inline (ADR 0029, call 3); until
+			// then a token call can't claim it, to pass for a person's answer.
+			const via = viaOf(body);
+			if (
+				REQUEST_WRITES.has(method) &&
+				(via === "elicitation" || via?.startsWith("elicitation ") === true)
+			) {
+				return answer(
+					c,
+					fail(
+						"invalid_input",
+						"An answer through MCP elicitation comes only from ShipFR's MCP server, which doesn't ask inline yet; a program names its own surface (`cli`, `terminal`, `mcp <client>`). Nothing was written.",
+						{ field: "author.via" },
+					),
+				);
+			}
 			const parsed = INPUT_SCHEMAS[method].safeParse(body);
 			if (!parsed.success) {
 				return answer(
