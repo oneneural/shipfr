@@ -130,6 +130,7 @@ Text output of a blocked issue shows `Blocked` (the type, `Type unspecified` for
 An issue of another project adds `status_label`, `project_uid`, `project_key`, `project_name` and `disclosure` (and `done` in `blockers`); the issue gains `cross_project_blocked_by` (its entries that name another project), and `unread` lists the registered projects that couldn't be read (`uid`, `key`, `path`, `reason`, `message`). Each is absent when there is none, so an issue of a project without cross-project entries reads exactly as before ([across projects](#dependencies-across-projects)).
 Text output lists them under `Waits on`, `Blocks` and `Not read`; an entry that names no issue says `(no such issue in this project)`, and a hand-made cycle is a `link.cycle` warning under `Problems`.
 `issue deps <ref>` (`command` `issue.deps`) gives only this part: `project`, `issue` (`uid`, `id`, `title`, `status`, `revision`), `blockers`, `blocks` and `unread` when any.
+`related`, `duplicate_of` and `duplicates` list its [related issues and duplicates](#related-issues-and-duplicates), in the same form, each absent when empty; text output shows them under `Related`, `Duplicate of` and `Duplicates`.
 `documents` has one entry per linked path: `{ "path", "resolved", "mount", "title", "reason" }`;
 a path that is not a document of the project now has `resolved: false`, nulls, a `reason` as for `not_found.document`, and a `link.document_unresolved` warning in `issue.diagnostics` (the issue stays valid and writable).
 Text output lists them under `Documents`.
@@ -291,10 +292,33 @@ blocked_by:
 ```
 
 - The target project must be readable and not archived: an archived one is `project.archived` (exit 4), one that can't be read `project.unavailable` (exit 6), an issue it doesn't have `not_found.issue`. Nothing is written.
-- Cycles are checked through every readable project an entry leads to. A cycle that reaches another project adds `details.path` (each step's `project_uid`, `project_key`, `uid` and `id`) and `details.unread` (the projects it couldn't read) to `details.cycle`.
+- Cycles are checked through every readable project an entry leads to. A cycle whose path crosses a project adds `details.path` (each step's `project_uid`, `project_key`, `uid` and `id`) and `details.unread` (the projects it couldn't read) beside `details.cycle`.
+  An add whose search couldn't read some registered projects is written, with the warning `dependency.unread_projects` naming them in `details.unread`: a cycle through them isn't ruled out.
 - `issue dep remove` takes the readable ID (`WEB-7`) or the UID; by UID the entry is matched as written, so one whose project is unavailable, archived or not registered can always go.
 - A prerequisite in another project is done only when its project is registered and readable, the issue is found there, and its state is in the `done` or `canceled` category of that project's workflow. Each carries a `disclosure`: `archived` (judged by its state), `unavailable`, `not_registered` or `unresolved` (all three count as open). `issue ready`, `issue next` and the move gate use the same rule; a move gate reason names the project (`WEB-7 is In Progress`, `<uid>'s project is unavailable, so it counts as open`) with `project_uid`, `project_key` and `disclosure`.
 - Text output names the issue with its project, `WEB-7 (Atlas web)`, and an open target with why: `(project WEB is unavailable, so it counts as open)`.
+
+### Related issues and duplicates
+
+`issue relate <ref> <to>...` relates an issue to others, and `issue unrelate <ref> <from>...` removes the links; `issue duplicate <ref> --of <issue>` marks it a duplicate, and `issue duplicate <ref> --clear` unmarks it ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#related-and-duplicate-links-ship-150-calls-8-9)).
+Each takes readable IDs (another registered project's by its key, `WEB-7`) or UIDs, and is one `issue edit` (`command` `issue.relate`, `issue.unrelate` or `issue.duplicate`): revision-checked (`--expected-revision`), journaled, with `--idempotency-key`.
+A link is written once, on the issue it was made on, as a UID or another project's mapping, as `blocked_by` is; `issue show` shows it on both issues.
+
+```yaml
+related:
+  - 019b3fa1-2ce8-7000-8000-000000000031
+  - project_uid: 019b3fa1-2ce8-7000-8000-000000000200
+    issue_uid: 019b3fa1-2ce8-7000-8000-000000000207
+duplicate_of: "019b3fa1-2ce8-7000-8000-000000000031"
+```
+
+- The result adds `related` (`changed`, `already`, and `related`, the list as written after it) or `duplicate` (the issue it duplicates, null when cleared). An issue already related from either side is in `already` and nothing is written (`ATL-42 is already related to WEB-7 (Atlas web); nothing to change.`). Relating an issue to itself is `invalid_input`.
+- The target must be readable to add: an archived project is `project.archived`, one that can't be read `project.unavailable`, an issue it doesn't have `not_found.issue`. Removing always works: a UID is matched as written.
+- `unrelate` finds the link on either side. When the other issue holds it, that issue gets its own write, after this one, in its own project, reported in `other_sides` (`Removed from ATL-7, which held the link (.shipfr/issues/ATL-7-login-page.md).`); if that write fails, the warning `link.other_side_unwritten` says so, and running `unrelate` again finishes it.
+- `duplicate --of` moves an open issue to the workflow's first `canceled`-category state in the same write (`Moved to Canceled.`), with the move's gates and its claim: on a claimed issue only the holder may, with `--actor`. `--keep-status` only marks it, needing no claim; `--clear` never moves it. A workflow with no canceled state refuses the move with `invalid_input` (`details.reason` `no_canceled_state`).
+- An issue that duplicates itself, or one whose `duplicate_of` chain leads back here (across projects too), is refused with `dependency.cycle` and `details.reason` `duplicate` (exit 4); one made by hand is the warning `link.duplicate_cycle` on `issue show`. A project the chain search couldn't read gives `dependency.unread_projects`.
+- `issue show` warns of an entry it can't show: `link.related_unresolved` and `link.duplicate_unresolved`, with `details.entry` (as written) and `details.disclosure` (`unavailable`, `not_registered` or `unresolved`).
+- Over HTTP and in `EditIssueInput` the keys are `add_related`, `remove_related`, `duplicate_of` (null clears) and `keep_status`; `issue edit` has no flags for them.
 
 ### Acceptance criteria and Definition of Done
 
@@ -1344,7 +1368,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   It also gives `heading_in_text` (the text holds a heading at the section's level or higher, which would end the section), `unclosed_fence` (a code fence left open, in the text or, with `details.where` `document`, in the section's last lines), `heading`, `heading_line`, `text` (a NUL), `blank`, `too_large` and `read_only`.
 - `binding.not_a_repository` (`invalid_argument`): `project bind` on a folder outside a Git work tree.
 - `git_link.no_checkout` (`invalid_argument`): `issue link --checkout` outside a Git work tree, or where `git` can't be run or took too long (`details.reason` `not_a_work_tree`, `git_unavailable` or `diff_failed`, `details.path`); nothing was written.
-- `dependency.cross_project` (`invalid_argument`): `issue dep add` named an issue of another project (a readable ID with another key); cross-project dependencies arrive in a later version.
+- `dependency.cross_project` (`invalid_argument`): `issue dep add`, `issue relate` or `issue duplicate` named a readable ID whose key no registered project has; `details.unavailable` names the projects that couldn't be read, since their keys are unknown.
   Nothing was written.
 - `context.budget_too_small` (`invalid_argument`): `context`: the issue's facts, criteria and completion policy alone take more than `--budget`; `details.required_bytes` is the smallest budget that works.
 - `project.already_initialized` (`invalid_argument`): `--init` where `.shipfr/project.md` already exists.
@@ -1396,6 +1420,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   Nothing was written.
 - `dependency.cycle` (`conflict`): `issue dep add`: the issue would wait on itself, or on an issue that already waits on it directly or through others; nothing was written.
   `details.cycle` is the path, each step with `uid` and `id`.
+  `issue duplicate`: the issue would duplicate itself, or an issue whose duplicates lead back to it; `details.reason` is `duplicate` and `details.path` the chain, each step with `project_uid`, `project_key`, `uid` and `id`.
 - `execution.ended` (`conflict`): a write to, or a resume of, an execution that ended (`details.outcome`, `details.ended_at`); start a new one.
   Nothing was written but the end of one whose lease ran out.
 - `execution.wrong_agent` (`conflict`): `execution resume` of an execution under another profile, or started without one by another actor (`details.agent`, `details.actor`).
@@ -1510,6 +1535,9 @@ Lists that contain broken projects or issues still succeed and show them; so doe
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**New after v0.11.0-pre.8, related issues and duplicates** ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-07-related-and-duplicate-links-as-built-ship-3374), [above](#related-issues-and-duplicates)): `issue relate`, `issue unrelate` and `issue duplicate` (`issue.relate`, `issue.unrelate`, `issue.duplicate`); the issue keys `related` and `duplicate_of` (no longer `metadata.unknown_key` notes); `add_related`, `remove_related`, `duplicate_of` and `keep_status` on `EditIssueInput` (MCP's `issue_edit`); `related` and `duplicate_of` on `IssueDetail` and in `EDITABLE_FIELDS` and `changes`; `related`, `duplicate_of` and `duplicates` on `IssueShow`; `related` (`RelatedEdit`), `duplicate` and `other_sides` on `IssueEdit`; `details.reason` `duplicate` on `dependency.cycle`; the warnings `link.related_unresolved` and `link.duplicate_unresolved` (`EntryDiagnosticDetails`), `link.duplicate_cycle`, `link.other_side_unwritten` (`OtherSideDiagnosticDetails`) and `dependency.unread_projects` (`UnreadDiagnosticDetails`), which a cross-project `issue dep add` gives too. A cross-project cycle's `details.path` and `details.unread` now come only when its path crosses a project.
+v0.11.0-pre.8 reads a file with `related` or `duplicate_of` with `metadata.unknown_key` notes and leaves it unchanged.
 
 **New after v0.11.0-pre.8, overlap and the worktree path** ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md), [above](#executions)): `worktree_path` and `overlaps` (`ExecutionOverlap`: `kind` `overlap` or `shared_worktree`, `execution`, `issue`, `paths`, `count`) on `ExecutionSummary`, `overlaps` on `ExecutionView` and the context pack's `ContextHandoffSection`; the warnings `execution.overlap` and `execution.shared_worktree` (`OverlapDiagnosticDetails`) and `execution.diff_unavailable`; `EXECUTION_OVERLAP_PATHS_MAX`, `overlapText` and `isSingleLine`; `git_link.no_checkout`'s reason `diff_failed`; `execution list`'s OVERLAPS column and `execution show`'s `Worktree path` and `Overlap` lines. `runtime.sqlite` schema 6; an older build refuses the newer file as it does any newer schema.
 
