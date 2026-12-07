@@ -34,6 +34,7 @@ import { addComment } from "./comment-writes.ts";
 import { issueContext } from "./context.ts";
 import { createIssue } from "./create-issue.ts";
 import { createProject } from "./create-project.ts";
+import { type DispatchAsk, parseDispatch } from "./dispatch.ts";
 import { listDocs, resolveMounts, showDoc } from "./docs.ts";
 import { editIssue } from "./edit-issue.ts";
 import { attributed } from "./events.ts";
@@ -98,6 +99,13 @@ import { createDoc, updateDoc } from "./write-docs.ts";
 export type Shipfr = ShipfrApi & ImageReader & ArchiveExporter;
 
 /** ShipFR in-process: every operation over the given ports, with the same results a remote client will return. */
+/** A start's checked runner, place and dispatch (ADR 0030), before the project lock. */
+interface Prepared {
+	readonly runner: ExecutionRunner | null;
+	readonly place: PlaceRead;
+	readonly dispatch: DispatchAsk;
+}
+
 export function createShipfr(ports: Ports): Shipfr {
 	// Read operations get only the reading half of each port, so they can't write (SHIP-45).
 	const reader: Readers = { content: ports.content, registry: ports.registry, git: ports.git };
@@ -106,20 +114,23 @@ export function createShipfr(ports: Ports): Shipfr {
 		clock: ports.clock,
 	};
 	/**
-	 * A start's runner and place (ADR 0030), before the project lock: the runner checked, and the checkout read in
-	 * `folder` (else the caller's folder) unless a workspace is told. Without `start` none of them may be given.
+	 * A start's runner, place, dispatch key and `retry_of` (ADR 0030), before the project lock: each checked, and the
+	 * checkout read in `folder` (else the caller's folder) unless a workspace is told. Without `start` none of them may
+	 * be given.
 	 */
 	const prepareStart = async (
 		input: {
 			readonly runner?: unknown;
 			readonly workspace?: unknown;
 			readonly folder?: unknown;
+			readonly dispatch_key?: unknown;
+			readonly retry_of?: unknown;
 		},
 		cwd: string,
 		start: boolean,
-	): Promise<Outcome<{ readonly runner: ExecutionRunner | null; readonly place: PlaceRead }>> => {
+	): Promise<Outcome<Prepared>> => {
 		if (!start) {
-			for (const field of ["runner", "workspace", "folder"] as const) {
+			for (const field of ["runner", "workspace", "folder", "dispatch_key", "retry_of"] as const) {
 				if (input[field] !== undefined) {
 					return failure(
 						"invalid_input",
@@ -130,27 +141,35 @@ export function createShipfr(ports: Ports): Shipfr {
 					);
 				}
 			}
-			return success({ runner: null, place: { kind: "none", warnings: [] } });
+			return success({
+				runner: null,
+				place: { kind: "none", warnings: [] },
+				dispatch: { dispatchKey: null, retryOf: null },
+			});
 		}
 		const runner = parseRunner(input.runner);
 		if (!runner.ok) return runner;
+		const dispatch = parseDispatch(input);
+		if (!dispatch.ok) return dispatch;
 		const place = await readPlace(ports.git, cwd, {
 			workspace: input.workspace as ExecutionWorkspaceInput | undefined,
 			folder: input.folder as string | undefined,
 			read: "always",
 		});
 		if (!place.ok) return place;
-		return success({ runner: runner.value, place: place.value });
+		return success({ runner: runner.value, place: place.value, dispatch: dispatch.value });
 	};
 	/** The opening a prepared start gives, under the project lock: its Workspace 1 entry built against the project. */
-	const openingOf = (
-		project: ProjectDetail,
-		prepared: { readonly runner: ExecutionRunner | null; readonly place: PlaceRead },
-	): Outcome<Opening> => {
+	const openingOf = (project: ProjectDetail, prepared: Prepared): Outcome<Opening> => {
 		const workspace = workspaceEntry(prepared.place, project, 1, wholeSeconds(ports.clock.now()));
 		if (!workspace.ok) return workspace;
 		return success(
-			{ runner: prepared.runner, workspace: workspace.value },
+			{
+				runner: prepared.runner,
+				workspace: workspace.value,
+				dispatchKey: prepared.dispatch.dispatchKey,
+				retryOf: prepared.dispatch.retryOf,
+			},
 			prepared.place.warnings,
 		);
 	};
@@ -219,6 +238,8 @@ export function createShipfr(ports: Ports): Shipfr {
 			readonly runner?: unknown;
 			readonly workspace?: unknown;
 			readonly folder?: unknown;
+			readonly dispatch_key?: unknown;
+			readonly retry_of?: unknown;
 		}): Promise<Outcome<IssueClaim>> =>
 			guard(() => {
 				if (request.start !== undefined && typeof request.start !== "boolean") {
@@ -246,7 +267,14 @@ export function createShipfr(ports: Ports): Shipfr {
 					files: boolean,
 					opening: Opening | null = null,
 				): Promise<Outcome<IssueClaim>> => {
-					const { runner: _runner, workspace: _workspace, folder: _folder, ...rest } = request;
+					const {
+						runner: _runner,
+						workspace: _workspace,
+						folder: _folder,
+						dispatch_key: _key,
+						retry_of: _retry,
+						...rest
+					} = request;
 					const asked = parseRequest(operation, rest);
 					if (!asked.ok) return asked;
 					const target = await findTarget(ports.content, project, request.ref, "Claim");
@@ -466,7 +494,14 @@ export function createShipfr(ports: Ports): Shipfr {
 					? inProject(scope, "write", async (project) => {
 							const prepared = await prepareStart(ask, scope.cwd, ask.start === true);
 							if (!prepared.ok) return prepared;
-							const { runner: _runner, workspace: _workspace, folder: _folder, ...rest } = ask;
+							const {
+								runner: _runner,
+								workspace: _workspace,
+								folder: _folder,
+								dispatch_key: _key,
+								retry_of: _retry,
+								...rest
+							} = ask;
 							return ports.locks.withProjectLock(project.uid, async () => {
 								const gate = await gateWrite(ports, project);
 								if (!gate.ok) return gate;
@@ -727,10 +762,14 @@ export function createShipfr(ports: Ports): Shipfr {
 		addAgent: (input) => guard(() => addAgent(ports, input)),
 		removeAgent: (input) => guard(() => removeAgent(ports.agents, input)),
 		// Claims (or renews) and opens an execution under the project lock, like `issue claim` (ADR 0014).
-		startExecution: ({ scope, runner, workspace, folder, ...input }) =>
+		startExecution: ({ scope, runner, workspace, folder, dispatch_key, retry_of, ...input }) =>
 			guard(() =>
 				inProject(scope, "write", async (project) => {
-					const prepared = await prepareStart({ runner, workspace, folder }, scope.cwd, true);
+					const prepared = await prepareStart(
+						{ runner, workspace, folder, dispatch_key, retry_of },
+						scope.cwd,
+						true,
+					);
 					if (!prepared.ok) return prepared;
 					return ports.locks.withProjectLock(project.uid, async () => {
 						const gate = await gateWrite(ports, project);

@@ -65,6 +65,25 @@ describe("execution files on disk", () => {
 		});
 	});
 
+	it("reads every file's text unparsed, and none through a symbolic link (ADR 0030)", async () => {
+		const root = project();
+		const store = createFileContentStore();
+		expect(await store.readExecutionTexts(root)).toStrictEqual({ kind: "read", files: [] });
+		await store.createExecutionFile(root, NAME, FILE);
+		writeFileSync(join(folder(root), "ATL-44-e2.md"), "not frontmatter at all");
+		writeFileSync(join(folder(root), ".ATL-44-e1.md.swp"), "x");
+		writeFileSync(join(root, "elsewhere.md"), CREATED);
+		symlinkSync(join(root, "elsewhere.md"), join(folder(root), "ATL-44-e3.md"));
+		expect(await store.readExecutionTexts(root)).toStrictEqual({
+			kind: "read",
+			files: [
+				{ name: NAME, text: CREATED },
+				{ name: "ATL-44-e2.md", text: "not frontmatter at all" },
+				{ name: "ATL-44-e3.md", text: null },
+			],
+		});
+	});
+
 	it("doesn't follow a symbolic link", async () => {
 		const root = project();
 		mkdirSync(folder(root));

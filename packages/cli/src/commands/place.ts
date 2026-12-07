@@ -20,6 +20,11 @@ export interface RunnerOptions {
 	readonly controls?: string;
 }
 
+export interface DispatchOptions {
+	readonly dispatchKey?: string;
+	readonly retryOf?: string;
+}
+
 export interface PlaceOptions {
 	readonly folder?: string;
 	readonly isolation?: string;
@@ -44,6 +49,27 @@ export function runnerOptions(command: Command): Command {
 			"--controls <list>",
 			`the controls the runner acts on: ${EXECUTION_CONTROLS.join(", ")} or none, comma-separated (default: SHIPFR_RUNNER_CONTROLS, else none)`,
 		);
+}
+
+/** `--dispatch-key` and `--retry-of`, on a command that starts an attempt (ADR 0030). */
+export function dispatchOptions(command: Command): Command {
+	return command
+		.option(
+			"--dispatch-key <key>",
+			"name the attempt for good: a start with a key an attempt has returns that attempt and starts nothing (with --start)",
+		)
+		.option(
+			"--retry-of <execution>",
+			"the attempt this one retries, such as ATL-44-e1: an earlier attempt at the same issue (with --start)",
+		);
+}
+
+/** The dispatch key and `retry_of` to send; core checks them. */
+export function dispatchOf(options: DispatchOptions): { dispatch_key?: string; retry_of?: string } {
+	return {
+		...(options.dispatchKey === undefined ? {} : { dispatch_key: options.dispatchKey }),
+		...(options.retryOf === undefined ? {} : { retry_of: options.retryOf }),
+	};
 }
 
 /**

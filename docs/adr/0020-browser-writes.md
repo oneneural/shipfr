@@ -251,3 +251,7 @@ While the view is sorted by anything but the manual order, the web offers no mov
 ## 2026-12-07: the browser renames a document (SHIP-330.6)
 
 `renameDoc` joins the browser's list: Rename in a document's bar renames it and rewrites the links to it, as `shipfr doc rename` does ([ADR 0027](0027-connected-documents.md#2026-12-07-rename-as-built-ship-3306)). It has `updateDoc`'s rules: a writable mount of a writable project and the local user as its `actor`, replacing any the page sent. In place of a revision, the page applies the plan it showed by its digest, so a file changed since is refused with nothing written. It takes no key: a lost answer is not sent again. Nothing else is added.
+
+## 2026-12-07: the browser plans: epics, cycles, releases, views, links and bulk edits (ADR 0031)
+
+The browser may create and edit epics, cycles and releases, ship and roll back releases, run bulk edits, save, edit and remove views, add and remove cross-project dependencies and related and duplicate links, and read `listLiveClaims` and `releaseChangelog`, as [ADR 0031](0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#amendment-to-adr-0020-the-browser-plans-call-13) records: each write is the local user's, with `via: web`, and a token call can never claim `via: web`. Each method joins the list with the subtask that builds it (SHIP-337.2 to SHIP-337.12); until then it is token-only.

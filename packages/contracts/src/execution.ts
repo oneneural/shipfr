@@ -235,6 +235,25 @@ export interface ExecutionPlaceInput {
 	readonly folder?: string;
 }
 
+/**
+ * What a start may add to the attempt it opens (ADR 0030, SHIP-335.3), written in its frontmatter and never changed.
+ */
+export interface ExecutionDispatchInput {
+	/**
+	 * Names the attempt for good, per project: a start with a key an attempt already has returns that attempt, in any
+	 * state, and starts nothing (`dispatched: true`). 1 to `DISPATCH_KEY_MAX` characters of `A-Z a-z 0-9 . _ : / -`.
+	 */
+	readonly dispatch_key?: string;
+	/** The attempt this one retries, by ID (`ATL-44-e1`): an execution of the same issue. */
+	readonly retry_of?: string;
+}
+
+/** At most this many characters in a dispatch key. */
+export const DISPATCH_KEY_MAX = 200;
+
+/** A dispatch key's form (ADR 0030): 1 to 200 characters of `A-Z a-z 0-9 . _ : / -`. */
+export const DISPATCH_KEY = /^[A-Za-z0-9._:/-]{1,200}$/;
+
 /** An execution as lists show it: its frontmatter, its state now, and no entry text. */
 export interface ExecutionSummary {
 	/** The execution's UID; null when its file has no valid one. */
@@ -270,6 +289,10 @@ export interface ExecutionSummary {
 	readonly runner: ExecutionRunner | null;
 	/** Its latest Workspace entry (ADR 0030); null before the first. */
 	readonly workspace: ExecutionWorkspace | null;
+	/** The dispatch key its frontmatter names (ADR 0030); null without one. */
+	readonly dispatch_key: string | null;
+	/** The attempt it retries, by ID, as its frontmatter names it (ADR 0030); null without one. */
+	readonly retry_of: string | null;
 	/** The SHA-256 of the file's bytes. */
 	readonly revision: string;
 	/** The file's problems (ADR 0001's and ADR 0014's diagnostics); an error makes it invalid, never written. */
@@ -323,13 +346,18 @@ export interface ExecutionEntry {
 
 /** An execution a claim call opened, returned as it was, or ended (ADR 0014). */
 export interface ExecutionChange {
-	/** `started`: opened now; `unchanged`: the caller's live one; `ended`: a release or revoke ended it. */
+	/**
+	 * `started`: opened now; `unchanged`: the caller's live one, or the attempt the dispatch key names (`dispatched`);
+	 * `ended`: a release or revoke ended it.
+	 */
 	readonly change: "started" | "unchanged" | "ended";
+	/** The attempt the start's dispatch key already names, returned in any state with nothing written (ADR 0030). */
+	readonly dispatched?: true;
 	readonly execution: ExecutionSummary;
 }
 
 /** Starts work: claims the issue (or renews the caller's live claim) and opens an execution under it. */
-export interface StartExecutionInput extends ExecutionPlaceInput {
+export interface StartExecutionInput extends ExecutionPlaceInput, ExecutionDispatchInput {
 	readonly scope: Scope;
 	/** The issue: a readable ID (`ATL-42`, any case) or a UID. */
 	readonly ref: string;
@@ -355,10 +383,15 @@ export interface ExecutionStart {
 		/** Relative to the project root. */
 		readonly file: string;
 	};
-	/** `started`: a new execution; `unchanged`: the caller's live one, returned as it is. */
+	/**
+	 * `started`: a new execution; `unchanged`: the caller's live one, returned as it is, or the attempt the dispatch
+	 * key names (`dispatched`).
+	 */
 	readonly change: "started" | "unchanged";
-	/** The caller's claim now. */
-	readonly claim: ClaimView;
+	/** The attempt the dispatch key already names, returned in any state with nothing claimed or written (ADR 0030). */
+	readonly dispatched?: true;
+	/** The caller's claim now; null only for a dispatched attempt whose issue the caller holds no live claim on. */
+	readonly claim: ClaimView | null;
 	readonly execution: ExecutionSummary;
 }
 
@@ -412,11 +445,26 @@ export interface ExecutionShow {
 	readonly entries: readonly ExecutionEntry[];
 	readonly next_cursor: string | null;
 	/**
+	 * The attempts chain it belongs to (ADR 0030): its issue's executions joined to it by `retry_of`, itself included,
+	 * oldest first. Just itself when nothing retries it and it retries nothing.
+	 */
+	readonly attempts: readonly ExecutionAttempt[];
+	/**
 	 * Its issue's requests to people (ADR 0029), newest first: every pending one, and those resolved since this
 	 * execution started, with their answers. Absent from a service older than v0.12, and when `.shipfr/requests/` can't
 	 * be read (with a `requests.unreadable` warning).
 	 */
 	readonly requests?: readonly RequestView[];
+}
+
+/** One attempt of a chain (ADR 0030). */
+export interface ExecutionAttempt {
+	readonly id: string;
+	readonly state: ExecutionState;
+	readonly started_at: string | null;
+	readonly ended_at: string | null;
+	/** The attempt it retries, by ID; null for the first. */
+	readonly retry_of: string | null;
 }
 
 /**

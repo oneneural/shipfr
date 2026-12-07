@@ -558,6 +558,8 @@ const claimIssue = exact<ClaimIssueInput>()(
 		runner: runner.exactOptional(),
 		workspace: workspace.exactOptional(),
 		folder: text.exactOptional(),
+		dispatch_key: text.exactOptional(),
+		retry_of: text.exactOptional(),
 	}),
 );
 
@@ -571,6 +573,8 @@ const nextIssue = exact<NextIssueInput>()(
 		runner: runner.exactOptional(),
 		workspace: workspace.exactOptional(),
 		folder: text.exactOptional(),
+		dispatch_key: text.exactOptional(),
+		retry_of: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
 		agent: text.exactOptional(),
 	}),
@@ -759,6 +763,8 @@ const startExecution = exact<StartExecutionInput>()(
 		runner: runner.exactOptional(),
 		workspace: workspace.exactOptional(),
 		folder: text.exactOptional(),
+		dispatch_key: text.exactOptional(),
+		retry_of: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
 	}),
 );

@@ -1,6 +1,6 @@
 # ADR 0030: Runs: runners, workspaces, dispatch keys and controls
 
-- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-335 (calls 1 to 11 accepted as proposed, option A each). Runner and workspace built 2026-12-07 (SHIP-335.1).
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-335 (calls 1 to 11 accepted as proposed, option A each). Runner and workspace built 2026-12-07 (SHIP-335.1); dispatch keys and `retry_of` built 2026-12-07 (SHIP-335.3).
 - **Date:** 2026-12-07
 - **Task:** SHIP-335.1, in M4 (slice 5, SHIP-335); the format for SHIP-335.2 to SHIP-335.6 and catalog items SHIP-184, SHIP-186 and SHIP-187
 - **Deciders:** the maintainers
@@ -147,10 +147,14 @@ Advisory and derived on read; nothing is stored or blocked.
 
 ### The dispatch key (SHIP-335.3)
 
-- `dispatch_key` on every start: `execution start`, `issue claim --start`, `issue next --claim --start`, and MCP `issue_claim` and `issue_next` with `start: true`. 1 to 200 characters of `A-Z a-z 0-9 . _ : / -`; anything else is `invalid_input`.
-- **Under the project lock,** before claiming, ShipFR looks for an execution of the project whose frontmatter `dispatch_key` equals the key. The files are the authority; a `runtime.sqlite` cache of the keys may speed the scan, kept within the performance budget on the 19.7 fixture.
-  - **Found:** that attempt is returned in whatever state it is, ended included, with `change: "unchanged"` and `details.dispatched: true`. Nothing is claimed or written.
+- `dispatch_key` on every start: `execution start`, `issue claim --start`, `issue next --claim --start`, MCP `issue_claim` and `issue_next` with `start: true`, and the HTTP API's `startExecution`, `claimIssue` and `nextIssue`. 1 to 200 characters of `A-Z a-z 0-9 . _ : / -`; anything else is `invalid_input`, and so is a key or `retry_of` without a start.
+- **Under the project lock,** before claiming, ShipFR looks for an execution of the project whose frontmatter `dispatch_key` equals the key. The files are the authority, with no cache: it reads every execution file's bytes and parses only those whose text could name the key (it has the key, or its `dispatch_key` line has a YAML escape). At 2,000 execution files this adds 20 to 30 ms to a start at the service, against 150 ms for parsing them all (built).
+  - **Found:** that attempt is returned in whatever state it is, ended included, with `change: "unchanged"` and `dispatched: true` beside it (built: a field of the answer, not `details`). Nothing is claimed or written. `claim` is the caller's live claim on that attempt's issue, or null when it holds none; `issue next` returns that issue as it is now, even if it isn't ready.
   - **Not found:** the start runs and writes the key into the new file.
+- **A keyed start over the caller's own live attempt** at the issue, started without this key, is `invalid_input` (`reason: "live_execution"`, built): returning that attempt would leave the key naming nothing. When that attempt's file is missing (a start killed before its file landed), the start makes the file again, with the key.
+- **A start killed at any step** leaves at most one attempt with its key: a resend finds the file, or makes it (the next number, when the write was settled before the resend).
+- A key or `retry_of` in a file that isn't of this form is read as absent, with an `execution.dispatch_ignored` warning; the file stays valid.
+- **`retry_of`** must name an execution of the same issue, else `invalid_input` (`field: "retry_of"`). `execution show` lists the attempts chained to the shown one, oldest first, and `execution list` shows each one's `retry_of`.
 - One key names one attempt for good: across a service restart, a lost `runtime.sqlite` and another machine. Another attempt needs a retry, which carries a new key.
 - **A retry's dispatch key is its control's ID** (`ATL-44-e1-c1`), so a runner that sees one accepted retry twice starts it once.
 - `idempotency_key` keeps its meaning (a resend of the same call within 7 days). Both may be given.

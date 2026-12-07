@@ -16,6 +16,7 @@ import {
 	type CreateMilestoneInput,
 	type CriteriaAction,
 	type CriteriaSection,
+	DISPATCH_KEY_MAX,
 	type EditIssueInput,
 	type EditMilestoneInput,
 	EVIDENCE_BODY_MAX,
@@ -192,6 +193,8 @@ export type IssueClaimArgs = Project & {
 	readonly runner?: ExecutionRunnerInput;
 	readonly workspace?: ExecutionWorkspaceInput;
 	readonly folder?: string;
+	readonly dispatch_key?: string;
+	readonly retry_of?: string;
 };
 export type IssueRenewArgs = Project & { readonly ref: string; readonly lease_minutes?: number };
 export type ExecutionListArgs = Project & {
@@ -240,6 +243,8 @@ export type IssueNextArgs = Project & {
 	readonly runner?: ExecutionRunnerInput;
 	readonly workspace?: ExecutionWorkspaceInput;
 	readonly folder?: string;
+	readonly dispatch_key?: string;
+	readonly retry_of?: string;
 	readonly idempotency_key?: string;
 };
 /** The keys `issue_block` and `issue_unblock` set: `issue_edit` leaves them to those tools. */
@@ -1212,8 +1217,32 @@ const folder = text
 	)
 	.exactOptional();
 
+/** ADR 0030: the key a runner names an attempt by, for good. */
+const dispatchKey = text
+	.describe(
+		`With start: names the attempt for good in this project, 1 to ${DISPATCH_KEY_MAX} characters of A-Z a-z 0-9 . _ : / -. A start with a key an attempt already has returns that attempt (dispatched: true), ended or not, and starts and claims nothing; another attempt needs another key.`,
+	)
+	.exactOptional();
+
+/** ADR 0030: the attempt a start retries. */
+const retryOf = text
+	.describe(
+		"With start: the attempt this one retries, by ID (ATL-44-e1), an earlier attempt at the same issue. execution_show lists the chain.",
+	)
+	.exactOptional();
+
 export const issueClaimSchema = exact<IssueClaimArgs>()(
-	z.strictObject({ project, ref, lease_minutes: leaseMinutes, start, runner, workspace, folder }),
+	z.strictObject({
+		project,
+		ref,
+		lease_minutes: leaseMinutes,
+		start,
+		runner,
+		workspace,
+		folder,
+		dispatch_key: dispatchKey,
+		retry_of: retryOf,
+	}),
 );
 
 export const issueRenewSchema = exact<IssueRenewArgs>()(
@@ -1416,6 +1445,8 @@ export const issueNextSchema = exact<IssueNextArgs>()(
 		runner,
 		workspace,
 		folder,
+		dispatch_key: dispatchKey,
+		retry_of: retryOf,
 		idempotency_key: text
 			.describe(
 				"Optional, with claim. A new value for each pick, such as a UUID (1 to 128 letters, digits, . _ : -). If the answer is lost, send the same call with the same key: it returns the same issue and claim, claims nothing more, and warns idempotency.replayed. The same key with other values fails with conflict.idempotency_reused.",

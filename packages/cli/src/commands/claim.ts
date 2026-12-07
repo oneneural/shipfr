@@ -11,6 +11,9 @@ import {
 	scopeOf,
 } from "../runner.ts";
 import {
+	type DispatchOptions,
+	dispatchOf,
+	dispatchOptions,
 	type PlaceOptions,
 	placeOf,
 	placeOptions,
@@ -37,12 +40,14 @@ export function registerClaims(cli: Runner, issue: Command): void {
 			)
 			.option(...LEASE_OPTION)
 			.option(...ACTOR_OPTION);
-		if (asked === "claim") placeOptions(runnerOptions(command.option(...START_OPTION)), "told");
+		if (asked === "claim") {
+			placeOptions(dispatchOptions(runnerOptions(command.option(...START_OPTION))), "told");
+		}
 		command.action(async (ref: string, _options: unknown, command: Command) => {
 			const name: CommandName = asked === "claim" ? "issue.claim" : "issue.renew";
 			cli.ran = name;
 			const options = command.optsWithGlobals<
-				ClaimOptions & RunnerOptions & PlaceOptions & { start?: true }
+				ClaimOptions & RunnerOptions & DispatchOptions & PlaceOptions & { start?: true }
 			>();
 			const lease = cli.leaseOf(options);
 			if (typeof lease === "string") return cli.usage(lease);
@@ -116,7 +121,7 @@ export function registerNext(cli: Runner, parent: Command, name: string): void {
 		)
 		.option("--claim", "claim it for you in the same step (the status is unchanged)")
 		.option(...START_OPTION);
-	placeOptions(runnerOptions(next), "told")
+	placeOptions(dispatchOptions(runnerOptions(next)), "told")
 		.option(...LEASE_OPTION)
 		.option(...ACTOR_OPTION)
 		.option(
@@ -128,6 +133,7 @@ export function registerNext(cli: Runner, parent: Command, name: string): void {
 			const options = command.optsWithGlobals<
 				ClaimOptions &
 					RunnerOptions &
+					DispatchOptions &
 					PlaceOptions & { claim?: boolean; start?: true; idempotencyKey?: string }
 			>();
 			const lease = cli.leaseOf(options);
@@ -154,12 +160,12 @@ export function registerNext(cli: Runner, parent: Command, name: string): void {
 }
 
 /**
- * The runner and place of the attempt `--start` opens (ADR 0030). The flags without `--start` go to core, which
- * refuses them; the environment's runner is sent only with `--start`. A string is a usage error.
+ * The runner, place and dispatch of the attempt `--start` opens (ADR 0030). The flags without `--start` go to core,
+ * which refuses them; the environment's runner is sent only with `--start`. A string is a usage error.
  */
 function openingOf(
 	cli: Runner,
-	options: RunnerOptions & PlaceOptions & { start?: true },
+	options: RunnerOptions & DispatchOptions & PlaceOptions & { start?: true },
 ): Record<string, unknown> | string {
 	const place = placeOf(options, "told");
 	if (typeof place === "string") return place;
@@ -167,13 +173,15 @@ function openingOf(
 		const given =
 			options.runner !== undefined ||
 			options.runnerInstance !== undefined ||
-			options.controls !== undefined;
+			options.controls !== undefined ||
+			options.dispatchKey !== undefined ||
+			options.retryOf !== undefined;
 		if (given || place.workspace !== undefined || place.folder !== undefined) {
-			return "--runner, --runner-instance, --controls and the place flags go with --start.";
+			return "--runner, --runner-instance, --controls, --dispatch-key, --retry-of and the place flags go with --start.";
 		}
 		return {};
 	}
 	const runner = runnerOf(cli, options);
 	if (typeof runner === "string") return runner;
-	return { ...runner, ...place };
+	return { ...runner, ...place, ...dispatchOf(options) };
 }

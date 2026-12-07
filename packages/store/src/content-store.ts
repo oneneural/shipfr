@@ -29,6 +29,7 @@ import {
 	type DocumentTarget,
 	type DocumentWrite,
 	type ExecutionAppend,
+	type ExecutionTextsRead,
 	type ExecutionWrite,
 	type FieldsEdit,
 	type IssueCreateWrite,
@@ -600,6 +601,21 @@ export function createFileContentStore({
 				return Promise.resolve({ kind: "unreadable", message: "it is not an execution file name" });
 			}
 			return readRegular(join(executionsPath(root), name));
+		},
+
+		async readExecutionTexts(root): Promise<ExecutionTextsRead> {
+			const listed = await this.listExecutionFiles(root);
+			if (listed.kind !== "read") return listed;
+			const folder = executionsPath(root);
+			const decoder = new TextDecoder();
+			// Reading 2,000 files takes a few milliseconds; parsing them takes about 150 ms (SHIP-335.3).
+			const files = await Promise.all(
+				listed.names.map(async (name) => {
+					const file = await regularFile(join(folder, name));
+					return { name, text: file === null ? null : decoder.decode(file.bytes) };
+				}),
+			);
+			return { kind: "read", files };
 		},
 
 		async readImportConfig(root, name): Promise<SourceRead> {

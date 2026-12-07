@@ -50,6 +50,7 @@ import type {
 	ExecutionAppend,
 	ExecutionRecord,
 	ExecutionsRead,
+	ExecutionTextsRead,
 	ExecutionWrite,
 	FieldEdit,
 	FieldsEdit,
@@ -784,6 +785,18 @@ export class MemoryContent implements ContentStore {
 
 	async listExecutionFiles(root: string): Promise<IssueFolderRead> {
 		return { kind: "read", names: [...(this.executions.get(root)?.keys() ?? [])].sort() };
+	}
+
+	async readExecutionTexts(root: string): Promise<ExecutionTextsRead> {
+		const files = this.executions.get(root) ?? new Map<string, Uint8Array>();
+		const decoder = new TextDecoder();
+		return {
+			kind: "read",
+			files: [...files.keys()].sort().map((name) => ({
+				name,
+				text: decoder.decode(files.get(name) as Uint8Array),
+			})),
+		};
 	}
 
 	async readExecutionFile(root: string, name: string): Promise<SourceRead> {

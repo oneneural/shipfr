@@ -25,6 +25,7 @@ import {
 	attributionOf,
 	type ClaimOperation,
 	type ClaimTarget,
+	callerClaimOf,
 	claimTime,
 	claimWithExecutions,
 	type EndedExecution,
@@ -33,6 +34,7 @@ import {
 	type NewExecution,
 	parseRequest,
 } from "./claims.ts";
+import { checkRetryOf } from "./dispatch.ts";
 import { publish } from "./events.ts";
 import { type PlaceRead, runnerMapping, workspaceEntry } from "./execution-places.ts";
 import {
@@ -50,7 +52,7 @@ import {
 	workspaceOf,
 } from "./executions.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
-import { findIssue, loadIssues, parseIssueRef } from "./issues.ts";
+import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
 import { isExecutionWrite, journaledWrite, type WriteSession } from "./journal.ts";
 import { failure, success } from "./outcome.ts";
 import type {
@@ -61,6 +63,7 @@ import type {
 	IdGenerator,
 	ReviewSeals,
 	RuntimeStore,
+	SourceRead,
 } from "./ports.ts";
 import { askingExecutions } from "./requests.ts";
 import { wholeSeconds } from "./time.ts";
@@ -83,6 +86,10 @@ export interface ExecutionPorts {
 export interface Opening {
 	readonly runner: ExecutionRunner | null;
 	readonly workspace: NewExecutionEntry | null;
+	/** The start's dispatch key (ADR 0030): looked for first, and written into the file a start creates. */
+	readonly dispatchKey?: string | null;
+	/** The attempt this one retries, by ID, checked against the issue's executions under the lock. */
+	readonly retryOf?: string | null;
 }
 
 /** How often an append is tried again when a person's editor changed the file between ShipFR's read and write. */
@@ -145,35 +152,59 @@ export async function startExecution(
 					operation: "execution.start" as const,
 					projectUid: project.uid,
 					// The holder is left out, as for edits: a resend after a reconnect has a new token.
-					input: { ref: input.ref, lease_minutes: input.lease_minutes },
+					input: {
+						ref: input.ref,
+						lease_minutes: input.lease_minutes,
+						...(opening.dispatchKey == null ? {} : { dispatch_key: opening.dispatchKey }),
+						...(opening.retryOf == null ? {} : { retry_of: opening.retryOf }),
+					},
 				};
-	return journaledWrite(ports, project, "execution.start", keyed, async (session) => {
-		const target = await findTarget(ports.content, project, input.ref, "Start");
-		if (!target.ok) return target;
-		const opened = await openExecution(
-			ports,
-			project,
-			session,
-			asked.value,
-			target.value,
-			undefined,
-			opening,
-		);
-		if (!opened.ok) return opened;
-		const { claim, execution } = opened.value;
-		if (claim.claim === null || execution === null)
-			throw new Error("a started execution has no claim");
-		return success(
-			{
-				project: claim.project,
-				issue: claim.issue,
-				change: execution.change === "started" ? "started" : "unchanged",
-				claim: claim.claim,
-				execution: execution.execution,
-			},
-			opened.warnings,
-		);
-	});
+	return journaledWrite<ExecutionStart>(
+		ports,
+		project,
+		"execution.start",
+		keyed,
+		async (session) => {
+			const dispatched = await dispatchedFirst(ports, project, opening, asked.value);
+			if (!dispatched.ok) return dispatched;
+			if (dispatched.value !== null) {
+				const { target, claim, execution } = dispatched.value;
+				return success({
+					project: refOf(project),
+					issue: { uid: target.uid, id: target.id, title: target.title, file: target.file },
+					change: "unchanged",
+					dispatched: true,
+					claim,
+					execution,
+				});
+			}
+			const target = await findTarget(ports.content, project, input.ref, "Start");
+			if (!target.ok) return target;
+			const opened = await openExecution(
+				ports,
+				project,
+				session,
+				asked.value,
+				target.value,
+				undefined,
+				opening,
+			);
+			if (!opened.ok) return opened;
+			const { claim, execution } = opened.value;
+			if (claim.claim === null || execution === null)
+				throw new Error("a started execution has no claim");
+			return success(
+				{
+					project: claim.project,
+					issue: claim.issue,
+					change: execution.change === "started" ? "started" : "unchanged",
+					claim: claim.claim,
+					execution: execution.execution,
+				},
+				opened.warnings,
+			);
+		},
+	);
 }
 
 /**
@@ -220,12 +251,20 @@ async function openExecution(
 		target.id === null ? () => false : namesIssue(target.id),
 	);
 	if (!files.ok) return files;
+	if (opening?.retryOf != null) {
+		const retry = checkRetryOf(opening.retryOf, target, files.value);
+		if (!retry.ok) return retry;
+	}
 	const before = await ports.runtime.readClaim({ projectUid: project.uid, issueUid: target.uid });
 	const rows = before.kind === "read" ? before.executions : [];
 	let start: NewExecution | null = null;
 	if (how.start && target.id !== null) {
 		const id = `${target.id}-e${nextNumber(target.id, files.value, rows)}`;
 		start = { uid: ports.ids.uuid(), id, file: `${EXECUTIONS_FOLDER}/${id}.md` };
+	}
+	if (opening?.dispatchKey != null) {
+		const live = await liveUnkeyed(ports, project, target, asked, files.value, opening.dispatchKey);
+		if (live !== null) return live;
 	}
 
 	const applied = await claimWithExecutions(ports, project, how.operation, asked, target, start);
@@ -269,6 +308,40 @@ async function openExecution(
 	);
 }
 
+/**
+ * A keyed start's refusal when the caller already holds a live attempt at the issue whose file has no such key (ADR
+ * 0030): the start would return that attempt, so the key would name nothing for good. Null to go on, also when the
+ * live attempt's file is missing (a start killed before it landed): the start makes it again, with the key.
+ */
+async function liveUnkeyed(
+	ports: ExecutionPorts,
+	project: ProjectDetail,
+	target: ClaimTarget,
+	asked: Asked,
+	files: readonly ExecutionFile[],
+	key: string,
+): Promise<Outcome<never> | null> {
+	const read = await ports.runtime.readClaim(
+		{ projectUid: project.uid, issueUid: target.uid },
+		asked.holder?.token,
+	);
+	const claim = callerClaimOf(read, ports.clock.now());
+	if (read.kind !== "read" || claim === null) return null;
+	const row = read.executions.find(
+		(candidate) => candidate.endedAt === null && candidate.generation === claim.generation,
+	);
+	const file = row === undefined ? undefined : files.find((one) => one.uid === row.uid);
+	if (row === undefined || file === undefined || file.dispatchKey === key) return null;
+	return failure(
+		"invalid_input",
+		`You hold ${row.id}, a live attempt started without dispatch key ${key}, so a start with that key would name no attempt of its own.`,
+		{
+			hint: `Release ${row.id} first (\`shipfr issue release\`), or start without the dispatch key to go on with it.`,
+			details: { field: "dispatch_key", reason: "live_execution", execution: row.id },
+		},
+	);
+}
+
 /** One more than the highest number among the issue's executions: in its file names, their IDs and this machine's rows. */
 function nextNumber(
 	issueId: string,
@@ -303,6 +376,18 @@ export async function claimAndRecord(
 ): Promise<Outcome<IssueClaim>> {
 	const run = async (session: WriteSession | null): Promise<Outcome<IssueClaim>> => {
 		if (options.start && session !== null) {
+			const dispatched = await dispatchedFirst(ports, project, options.opening ?? null, asked);
+			if (!dispatched.ok) return dispatched;
+			if (dispatched.value !== null) {
+				const { target: named, claim, execution } = dispatched.value;
+				return success({
+					project: refOf(project),
+					issue: { uid: named.uid, id: named.id, title: named.title, file: named.file },
+					change: "none",
+					claim,
+					execution: { change: "unchanged", dispatched: true, execution },
+				});
+			}
 			const opened = await openExecution(
 				ports,
 				project,
@@ -418,8 +503,18 @@ export async function writeExecutions(
 			opened,
 			holder,
 			knownFile(known, opened),
-			// Only a file made now takes the start's runner and workspace; a live one's file made again doesn't.
-			changes.started !== null ? opening : null,
+			// Only a file made now takes the start's runner and workspace; a live one's file made again doesn't, but a
+			// keyed start making it again names it by its key (ADR 0030: the start was killed before the file landed).
+			changes.started !== null
+				? opening
+				: opening?.dispatchKey == null
+					? null
+					: {
+							runner: null,
+							workspace: null,
+							dispatchKey: opening.dispatchKey,
+							retryOf: opening.retryOf ?? null,
+						},
 		);
 		if (!created.ok) return created;
 		const summary = created.value.summary;
@@ -519,6 +614,12 @@ async function createFile(
 				...(opening?.runner == null
 					? []
 					: [{ key: "runner", value: runnerMapping(opening.runner), quote: true }]),
+				...(opening?.dispatchKey == null
+					? []
+					: [{ key: "dispatch_key", value: opening.dispatchKey, quote: true }]),
+				...(opening?.retryOf == null
+					? []
+					: [{ key: "retry_of", value: opening.retryOf, quote: true }]),
 			],
 			// Workspace 1 after one blank line, as an append would write it, at the start's own time (ADR 0030).
 			body:
@@ -744,19 +845,26 @@ export async function summaryNow(
 	file: ExecutionFile,
 	target: Pick<ClaimTarget, "uid" | "id">,
 ): Promise<ExecutionSummary> {
+	return summarize(file, await issueLiveness(ports, project, target), target.id);
+}
+
+/** Where one issue's executions stand now (ADR 0014), from its claim record in the runtime store. */
+export async function issueLiveness(
+	ports: Pick<ExecutionPorts, "runtime" | "clock" | "content" | "seals">,
+	project: ProjectDetail,
+	target: Pick<ClaimTarget, "uid">,
+): Promise<Liveness> {
 	const read = await ports.runtime.readClaim({ projectUid: project.uid, issueUid: target.uid });
-	const liveness: Liveness =
-		read.kind === "unavailable"
-			? { kind: "unavailable" }
-			: {
-					kind: "read",
-					rows: new Map(read.executions.map((row) => [row.uid, row])),
-					claims: new Map(read.record === null ? [] : [[target.uid, read.record]]),
-					time: claimTime(ports.clock.now(), read.highWater),
-					epoch: { epoch: read.epoch, rotatedAt: null, reason: null, by: null },
-					asking: await askingExecutions(ports, project),
-				};
-	return summarize(file, liveness, target.id);
+	return read.kind === "unavailable"
+		? { kind: "unavailable" }
+		: {
+				kind: "read",
+				rows: new Map(read.executions.map((row) => [row.uid, row])),
+				claims: new Map(read.record === null ? [] : [[target.uid, read.record]]),
+				time: claimTime(ports.clock.now(), read.highWater),
+				epoch: { epoch: read.epoch, rotatedAt: null, reason: null, by: null },
+				asking: await askingExecutions(ports, project),
+			};
 }
 
 /** An entry an agent posts under its claim: its kind, facts after `At`, text and fields (ADR 0014), checked. */
@@ -1187,4 +1295,92 @@ function startedAt(entry: NewExecutionEntry, at: string): NewExecutionEntry {
 		...entry,
 		facts: entry.facts.map((fact) => (fact[0] === "At" ? (["At", at] as const) : fact)),
 	};
+}
+
+/**
+ * A start's dispatch key looked for first, under the project lock (ADR 0030): the attempt it names, or null to start
+ * as usual (no key, or no attempt has it).
+ */
+export async function dispatchedFirst(
+	ports: ExecutionPorts,
+	project: ProjectDetail,
+	opening: Opening | null,
+	asked: Asked,
+): Promise<Outcome<Dispatched | null>> {
+	if (opening?.dispatchKey == null) return success(null);
+	return findDispatched(ports, project, opening.dispatchKey, asked.holder);
+}
+
+/** The attempt a dispatch key already names (ADR 0030), as a start returns it. */
+export interface Dispatched {
+	readonly target: ClaimTarget;
+	/** The caller's live claim on its issue now; null when it holds none. Never another holder's. */
+	readonly claim: ClaimView | null;
+	readonly execution: ExecutionSummary;
+}
+
+/**
+ * Whether an execution file's text may hold `key` as its `dispatch_key`: it has the key's characters, or its
+ * `dispatch_key` line has a YAML escape, which can spell them otherwise. The parse decides.
+ */
+function mayName(text: string, key: string): boolean {
+	return text.includes(key) || /^dispatch_key:[^\n]*\\/m.test(text);
+}
+
+/**
+ * The attempt of the project whose frontmatter `dispatch_key` is `key`, under the project lock (ADR 0030); null when
+ * none has it. The execution files are the authority: every one is read, and only one naming the key is checked in
+ * full, so the scan costs one read per file. Two files with the key (a copy) give the first by name.
+ */
+async function findDispatched(
+	ports: ExecutionPorts,
+	project: ProjectDetail,
+	key: string,
+	holder: ClaimHolder | null,
+): Promise<Outcome<Dispatched | null>> {
+	const texts = await ports.content.readExecutionTexts(project.path);
+	if (texts.kind === "unreadable") {
+		return failure(
+			"io.failure",
+			`${EXECUTIONS_FOLDER} at ${project.path} can't be read to look for dispatch key ${key}: ${texts.message}.`,
+			{ details: { path: project.path } },
+		);
+	}
+	// Only a file whose bytes may name the key is parsed: parsing every one costs about 150 ms at 2,000 files.
+	const candidates = texts.files
+		.filter((file) => file.text === null || mayName(file.text, key))
+		.map((file) => file.name)
+		.sort();
+	const reads = await Promise.all(
+		candidates.map(
+			async (name): Promise<[string, SourceRead]> => [
+				name,
+				await ports.content.readExecutionFile(project.path, name),
+			],
+		),
+	);
+	let found: ExecutionFile | null = null;
+	for (const [name, read] of reads) {
+		if (read.kind !== "read" || !read.source.ok || read.source.data.dispatch_key !== key) continue;
+		const file = viewExecution(name, read, project.uid);
+		if (file.dispatchKey === key && file.issueUid !== null) {
+			found = file;
+			break;
+		}
+	}
+	if (found === null) return success(null);
+	const target = await findTarget(ports.content, project, found.issueUid as string, "Start");
+	if (!target.ok) return target;
+	const claim = callerClaimOf(
+		await ports.runtime.readClaim(
+			{ projectUid: project.uid, issueUid: target.value.uid },
+			holder?.token,
+		),
+		ports.clock.now(),
+	);
+	return success({
+		target: target.value,
+		claim,
+		execution: await summaryNow(ports, project, found, target.value),
+	});
 }
