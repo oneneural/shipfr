@@ -662,6 +662,7 @@ export function createFileContentStore({
 			if (before !== append.expectedRevision) return { kind: "stale", currentRevision: before };
 			const result = appendExecutionEntry(current.bytes, {
 				entry: append.entry,
+				...(append.before === undefined ? {} : { before: append.before }),
 				...(append.end === undefined ? {} : { end: append.end }),
 			});
 			if (!result.ok) return { kind: "refused", message: result.message };

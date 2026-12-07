@@ -87,6 +87,8 @@ function execution(n: number, fields: Partial<ExecutionSummary> = {}): Execution
 		phase: "build",
 		latest: { kind: "progress", n: 1, at: at(12_000), text: "Built it." },
 		blocker: null,
+		runner: null,
+		workspace: null,
 		revision: "sha256:00",
 		diagnostics: [],
 		...fields,

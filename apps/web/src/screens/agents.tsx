@@ -5,7 +5,12 @@ import { AlertTriangle, ArrowRightLeft, Send } from "lucide-react";
 import { type ReactElement, type ReactNode, useEffect, useMemo, useState } from "react";
 import { type AgentRow, agentRows, quietFor, type RecentRow, recentRows } from "../agents.ts";
 import { agentsQuery, endedExecutionsQuery, liveExecutionsQuery } from "../api.ts";
-import { AgentDot, HeartbeatAgo, WaitingBadge } from "../components/agent-parts.tsx";
+import {
+	AgentDot,
+	ExecutionPlace,
+	HeartbeatAgo,
+	WaitingBadge,
+} from "../components/agent-parts.tsx";
 import { ResetClaimsDialog } from "../components/reset-claims.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
@@ -223,6 +228,9 @@ function AgentLine({
 						{execution.latest.text}
 					</p>
 				)}
+				{execution === null ? null : (
+					<ExecutionPlace runner={execution.runner} workspace={execution.workspace} />
+				)}
 				<span
 					className="text-muted-foreground text-xs"
 					title={fullTime(claim.expires_at)}
@@ -351,6 +359,7 @@ function RecentLine({
 				{execution.latest === null ? null : (
 					<p className="line-clamp-2 text-muted-foreground">{execution.latest.text}</p>
 				)}
+				<ExecutionPlace runner={execution.runner} workspace={execution.workspace} />
 			</div>
 			<span
 				className="shrink-0 text-muted-foreground text-xs tabular-nums"

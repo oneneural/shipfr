@@ -70,6 +70,7 @@ function checkout(
 	return {
 		kind: "checkout",
 		commonDir: CODE_GIT,
+		gitDir: CODE_GIT,
 		root: CODE,
 		branch: "atl-44-share-links",
 		head: HEAD,

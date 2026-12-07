@@ -92,6 +92,8 @@ describe("a checkout capture", spawns, () => {
 		expect(await s.reader.checkout(wt, null)).toStrictEqual({
 			kind: "checkout",
 			commonDir: join(repo, ".git"),
+			// A linked worktree's own Git directory names it (ADR 0030).
+			gitDir: join(repo, ".git", "worktrees", "wt"),
 			root: wt,
 			branch: "atl-44-share-links",
 			head,
@@ -103,6 +105,7 @@ describe("a checkout capture", spawns, () => {
 		expect(s.calls()).toStrictEqual([
 			"rev-parse --path-format=absolute --git-common-dir --show-toplevel --symbolic-full-name HEAD",
 			"rev-parse --verify -q HEAD",
+			"rev-parse --path-format=absolute --git-dir",
 			"config --get remote.origin.url",
 			"status --porcelain -z --untracked-files=normal",
 			"symbolic-ref -q --short refs/remotes/origin/HEAD",
@@ -119,6 +122,8 @@ describe("a checkout capture", spawns, () => {
 		writeFileSync(join(repo, "untracked.txt"), "u");
 		const read = await s.reader.checkout(repo, "main");
 		expect(read).toMatchObject({
+			// The main work tree's Git directory is the common one.
+			gitDir: join(repo, ".git"),
 			branch: "feat",
 			base: "main",
 			paths: ["b.txt"],
@@ -128,6 +133,7 @@ describe("a checkout capture", spawns, () => {
 		expect(s.calls()).toStrictEqual([
 			"rev-parse --path-format=absolute --git-common-dir --show-toplevel --symbolic-full-name HEAD",
 			"rev-parse --verify -q HEAD",
+			"rev-parse --path-format=absolute --git-dir",
 			"config --get remote.origin.url",
 			"status --porcelain -z --untracked-files=normal",
 			"rev-parse --verify -q --end-of-options main^{commit}",
@@ -168,6 +174,7 @@ describe("a checkout capture", spawns, () => {
 		expect(s.calls()).toStrictEqual([
 			"rev-parse --path-format=absolute --git-common-dir --show-toplevel --symbolic-full-name HEAD",
 			"rev-parse --verify -q HEAD",
+			"rev-parse --path-format=absolute --git-dir",
 			"config --get remote.origin.url",
 			"status --porcelain -z --untracked-files=normal",
 		]);

@@ -4,11 +4,16 @@ import type { ReactElement } from "react";
 import { issueExecutionQuery } from "../api.ts";
 import { fullTime, relativeTime } from "../issues.ts";
 import { useNow } from "../lib/hooks.ts";
-import { EXECUTION_STATE_LABEL, HeartbeatAgo, WaitingBadge } from "./agent-parts.tsx";
+import {
+	EXECUTION_STATE_LABEL,
+	ExecutionPlace,
+	HeartbeatAgo,
+	WaitingBadge,
+} from "./agent-parts.tsx";
 
 /**
- * An issue's agent work (SHIP-314.1), under its body: the live execution (agent, phase, last heard from, its latest
- * word and what it waits on), else how the latest one ended; then its last handoff's summary, next step and open
+ * An issue's agent work (SHIP-314.1), under its body: the live execution (agent, phase, last heard from, where it
+ * works and what runs it, its latest word and what it waits on), else how the latest one ended; then its last handoff's summary, next step and open
  * input; and a link to the full record. Nothing when the issue has never had an execution. Read-only, and live under
  * the project's key.
  */
@@ -69,6 +74,7 @@ export function AgentWork({
 					</span>
 				)}
 			</div>
+			<ExecutionPlace runner={execution.runner} workspace={execution.workspace} />
 			{execution.blocker === null ? null : (
 				<div className="flex flex-col items-start gap-1.5" data-agent-work-blocker="">
 					<WaitingBadge />

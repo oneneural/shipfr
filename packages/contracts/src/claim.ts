@@ -1,5 +1,9 @@
 import type { Scope } from "./api.ts";
-import type { ExecutionChange } from "./execution.ts";
+import type {
+	ExecutionChange,
+	ExecutionRunnerInput,
+	ExecutionWorkspaceInput,
+} from "./execution.ts";
 import type { ProjectRef } from "./issue.ts";
 
 /**
@@ -33,6 +37,12 @@ export interface ClaimIssueInput {
 	readonly lease_minutes?: number;
 	/** Also open an execution under the claim, as `execution start` does (ADR 0014). Only on a claim, not a renewal. */
 	readonly start?: boolean;
+	/** With `start`: the attempt's runner (ADR 0030). */
+	readonly runner?: ExecutionRunnerInput;
+	/** With `start`: the workspace as told, instead of the checkout read in the caller's folder (ADR 0030). */
+	readonly workspace?: ExecutionWorkspaceInput;
+	/** With `start`: the folder to read the checkout in, instead of the caller's (ADR 0030). */
+	readonly folder?: string;
 }
 
 /** Renews the caller's live claim for its length (or `lease_minutes`) from now. */

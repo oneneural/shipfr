@@ -27,7 +27,7 @@ export interface McpControlDeps {
 /** `shipfr mcp start`: MCP on stdio until the client closes it or a signal stops it. */
 export function createMcpControl(deps: McpControlDeps): McpControl {
 	return {
-		async serve({ actor, agent }) {
+		async serve({ actor, agent, runner }) {
 			if (deps.stdio === undefined) {
 				return {
 					ok: false,
@@ -47,6 +47,7 @@ export function createMcpControl(deps: McpControlDeps): McpControl {
 				cwd: deps.cwd,
 				version: deps.version,
 				holder: { token, actor, session, ...(agent === undefined ? {} : { agent }) },
+				...(runner === undefined ? {} : { runner }),
 				serviceVersion,
 				log: deps.log,
 				transport: stdioTransport(deps.stdio.input, deps.stdio.output),

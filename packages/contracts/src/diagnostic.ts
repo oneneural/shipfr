@@ -78,7 +78,9 @@ export type ExecutionCode =
 	| "execution.entry_order"
 	| "execution.end_mismatch"
 	/** A submit for review without the changed source revision (ADR 0014): a warning in its result. */
-	| "execution.no_revision";
+	| "execution.no_revision"
+	/** ADR 0030: an explicit checkout found no work tree to read, so no Workspace entry was written. */
+	| "execution.no_checkout";
 
 /** Why an import refuses a record (ADR 0017), and what `import check` finds in a bundle (ADR 0019). */
 export type ImportCode =

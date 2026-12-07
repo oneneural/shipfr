@@ -10,6 +10,14 @@ import {
 	type Runner,
 	scopeOf,
 } from "../runner.ts";
+import {
+	type PlaceOptions,
+	placeOf,
+	placeOptions,
+	type RunnerOptions,
+	runnerOf,
+	runnerOptions,
+} from "./place.ts";
 
 /** `--start`: also open an execution under the claim (ADR 0014), as `execution start` does. */
 const START_OPTION = [
@@ -29,13 +37,17 @@ export function registerClaims(cli: Runner, issue: Command): void {
 			)
 			.option(...LEASE_OPTION)
 			.option(...ACTOR_OPTION);
-		if (asked === "claim") command.option(...START_OPTION);
+		if (asked === "claim") placeOptions(runnerOptions(command.option(...START_OPTION)), "told");
 		command.action(async (ref: string, _options: unknown, command: Command) => {
 			const name: CommandName = asked === "claim" ? "issue.claim" : "issue.renew";
 			cli.ran = name;
-			const options = command.optsWithGlobals<ClaimOptions & { start?: true }>();
+			const options = command.optsWithGlobals<
+				ClaimOptions & RunnerOptions & PlaceOptions & { start?: true }
+			>();
 			const lease = cli.leaseOf(options);
 			if (typeof lease === "string") return cli.usage(lease);
+			const opening = openingOf(cli, options);
+			if (typeof opening === "string") return cli.usage(opening);
 			const holder = await cli.holderOf(name, options);
 			if (holder === null) return;
 			const input = {
@@ -44,6 +56,7 @@ export function registerClaims(cli: Runner, issue: Command): void {
 				holder,
 				...lease,
 				...(options.start === true ? { start: true } : {}),
+				...opening,
 			};
 			const outcome =
 				asked === "claim" ? await cli.io.api.claimIssue(input) : await cli.io.api.renewClaim(input);
@@ -96,13 +109,14 @@ export function registerClaims(cli: Runner, issue: Command): void {
 // Next (ADR 0013): the first ready issue; with --claim, picked and claimed in one step, so two agents never get
 // the same one. `shipfr next` is the same command.
 export function registerNext(cli: Runner, parent: Command, name: string): void {
-	parent
+	const next = parent
 		.command(name)
 		.description(
 			"the next issue to start: the first of issue ready; with --claim, claim it in the same step so no one else gets it",
 		)
 		.option("--claim", "claim it for you in the same step (the status is unchanged)")
-		.option(...START_OPTION)
+		.option(...START_OPTION);
+	placeOptions(runnerOptions(next), "told")
 		.option(...LEASE_OPTION)
 		.option(...ACTOR_OPTION)
 		.option(
@@ -112,10 +126,14 @@ export function registerNext(cli: Runner, parent: Command, name: string): void {
 		.action(async (_options: unknown, command: Command) => {
 			cli.ran = "issue.next";
 			const options = command.optsWithGlobals<
-				ClaimOptions & { claim?: boolean; start?: true; idempotencyKey?: string }
+				ClaimOptions &
+					RunnerOptions &
+					PlaceOptions & { claim?: boolean; start?: true; idempotencyKey?: string }
 			>();
 			const lease = cli.leaseOf(options);
 			if (typeof lease === "string") return cli.usage(lease);
+			const opening = openingOf(cli, options);
+			if (typeof opening === "string") return cli.usage(opening);
 			let holder: ClaimHolder | undefined;
 			if (options.claim === true) {
 				const made = await cli.holderOf("issue.next", options);
@@ -128,8 +146,34 @@ export function registerNext(cli: Runner, parent: Command, name: string): void {
 				...(options.start === true ? { start: true } : {}),
 				...(holder === undefined ? {} : { holder }),
 				...lease,
+				...opening,
 				...keyOf(options),
 			});
 			cli.report("issue.next", outcome, (value, here) => human.nextIssue(value, here));
 		});
+}
+
+/**
+ * The runner and place of the attempt `--start` opens (ADR 0030). The flags without `--start` go to core, which
+ * refuses them; the environment's runner is sent only with `--start`. A string is a usage error.
+ */
+function openingOf(
+	cli: Runner,
+	options: RunnerOptions & PlaceOptions & { start?: true },
+): Record<string, unknown> | string {
+	const place = placeOf(options, "told");
+	if (typeof place === "string") return place;
+	if (options.start !== true) {
+		const given =
+			options.runner !== undefined ||
+			options.runnerInstance !== undefined ||
+			options.controls !== undefined;
+		if (given || place.workspace !== undefined || place.folder !== undefined) {
+			return "--runner, --runner-instance, --controls and the place flags go with --start.";
+		}
+		return {};
+	}
+	const runner = runnerOf(cli, options);
+	if (typeof runner === "string") return runner;
+	return { ...runner, ...place };
 }

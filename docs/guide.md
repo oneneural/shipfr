@@ -106,7 +106,8 @@ shipfr issue ready                    # what can start now: unclaimed, unblocked
 shipfr next --claim --actor claude-1  # take the first of them and claim it in one step (exit 3 when nothing is ready)
 shipfr issue claim MYP-1 --actor dana # a 60-minute lease: anyone else claiming it is told who holds it and until when
 shipfr issue edit MYP-1 --status done --actor dana   # on a claimed issue only the holder changes the status
-shipfr execution start MYP-2 --actor dana   # claim it and open an execution: the record of this claim's work
+shipfr execution start MYP-2 --actor dana   # claim it and open an execution: the record of this claim's work, and where it works
+shipfr execution progress MYP-2 --summary "Moved to a worktree" --checkout --actor dana   # record where the work is now
 shipfr context MYP-2                  # everything an agent needs for MYP-2 in one bounded read
 shipfr execution list                 # each execution's state, newest first; execution show MYP-2-e1 reads one
 shipfr issue submit MYP-2 --summary "Shared trips open by link" --revision 4f2a9c1 --actor dana   # to review; releases the claim
@@ -115,6 +116,8 @@ shipfr project reset-claims --actor dana   # ends every live claim in the projec
 shipfr activity                       # who changed what in this project, newest first; --all for every project
 shipfr activity --actor claude-1 --kind issue.moved   # one person or agent, one kind of change
 ```
+
+An execution records what runs it and where it works ([ADR 0030](adr/0030-runs-runners-workspaces-dispatch-and-controls.md)). Started in a Git work tree, it notes the repository, branch, the worktree's name (never its path), how the work is kept apart (`shared` in the registered checkout, `worktree`, or `clone`) and the changed paths; outside Git it notes nothing. A harness names itself with `SHIPFR_RUNNER` (or `--runner`); an MCP session is its own runner. `issue show`, `execution show` and `list`, the context pack and the web app's agents views show both.
 
 Every change is kept in this machine's activity log for 90 days (at most 100,000 entries), whether it was made in the terminal, by an agent over MCP, in the web app or, while the service runs, in an editor. It is never written to your project ([ADR 0024](adr/0024-activity-is-a-machine-local-log.md)).
 

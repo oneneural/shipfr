@@ -6,6 +6,7 @@ import {
 	type ExecutionEntry,
 	type ExecutionOutcome,
 	type ExecutionPost,
+	type ExecutionRunner,
 	type ExecutionStart,
 	type ExecutionSummary,
 	FORMAT_VERSION,
@@ -14,7 +15,11 @@ import {
 	type ProjectDetail,
 	type StartExecutionInput,
 } from "@shipfr/contracts";
-import type { NewExecutionEntry } from "@shipfr/markdown";
+import {
+	type ExecutionEntrySource,
+	formatExecutionEntry,
+	type NewExecutionEntry,
+} from "@shipfr/markdown";
 import {
 	type Asked,
 	attributionOf,
@@ -29,6 +34,7 @@ import {
 	parseRequest,
 } from "./claims.ts";
 import { publish } from "./events.ts";
+import { type PlaceRead, runnerMapping, workspaceEntry } from "./execution-places.ts";
 import {
 	afterEntry,
 	type ExecutionFile,
@@ -40,6 +46,7 @@ import {
 	splitExecutionId,
 	summarize,
 	viewExecution,
+	workspaceOf,
 } from "./executions.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { findIssue, loadIssues, parseIssueRef } from "./issues.ts";
@@ -66,6 +73,15 @@ export interface ExecutionPorts {
 	readonly events?: EventSink;
 	/** The review key's seals, for judging the pending requests that make an execution `waiting` (ADR 0029). */
 	readonly seals: ReviewSeals;
+}
+
+/**
+ * What a new execution file starts with besides ADR 0014's keys (ADR 0030): the runner in its frontmatter, and the
+ * Workspace 1 entry the start's place gives, already checked.
+ */
+export interface Opening {
+	readonly runner: ExecutionRunner | null;
+	readonly workspace: NewExecutionEntry | null;
 }
 
 /** How often an append is tried again when a person's editor changed the file between ShipFR's read and write. */
@@ -110,7 +126,8 @@ export async function findTarget(
 export async function startExecution(
 	ports: ExecutionPorts,
 	project: ProjectDetail,
-	input: Omit<StartExecutionInput, "scope">,
+	input: Omit<StartExecutionInput, "scope" | "runner" | "workspace" | "folder">,
+	opening: Opening = { runner: null, workspace: null },
 ): Promise<Outcome<ExecutionStart>> {
 	const asked = parseRequest("claim", {
 		holder: input.holder,
@@ -132,7 +149,15 @@ export async function startExecution(
 	return journaledWrite(ports, project, "execution.start", keyed, async (session) => {
 		const target = await findTarget(ports.content, project, input.ref, "Start");
 		if (!target.ok) return target;
-		const opened = await openExecution(ports, project, session, asked.value, target.value);
+		const opened = await openExecution(
+			ports,
+			project,
+			session,
+			asked.value,
+			target.value,
+			undefined,
+			opening,
+		);
 		if (!opened.ok) return opened;
 		const { claim, execution } = opened.value;
 		if (claim.claim === null || execution === null)
@@ -166,6 +191,7 @@ async function openExecution(
 		operation: "claim",
 		start: true,
 	},
+	opening: Opening | null = null,
 ): Promise<
 	Outcome<{
 		readonly claim: IssueClaim;
@@ -220,6 +246,7 @@ async function openExecution(
 		{ ...executions, ended: [...earlier, ...executions.ended] },
 		null,
 		files.value,
+		opening,
 	);
 	if (!written.ok) return written;
 	const opened = written.value.started ?? written.value.live;
@@ -271,11 +298,19 @@ export async function claimAndRecord(
 	operation: ClaimOperation,
 	asked: Asked,
 	target: ClaimTarget,
-	options: { readonly start: boolean; readonly files: boolean },
+	options: { readonly start: boolean; readonly files: boolean; readonly opening?: Opening },
 ): Promise<Outcome<IssueClaim>> {
 	const run = async (session: WriteSession | null): Promise<Outcome<IssueClaim>> => {
 		if (options.start && session !== null) {
-			const opened = await openExecution(ports, project, session, asked, target);
+			const opened = await openExecution(
+				ports,
+				project,
+				session,
+				asked,
+				target,
+				undefined,
+				options.opening ?? null,
+			);
 			if (!opened.ok) return opened;
 			const { claim, execution } = opened.value;
 			return success(execution === null ? claim : { ...claim, execution }, opened.warnings);
@@ -329,6 +364,8 @@ export async function writeExecutions(
 	by: { readonly actor: string } | null = null,
 	/** Files already read and parsed under this lock, so the same revision isn't parsed again. */
 	known: readonly ExecutionFile[] = [],
+	/** What a file this call creates starts with (ADR 0030). */
+	opening: Opening | null = null,
 ): Promise<
 	Outcome<{
 		readonly started: ExecutionSummary | null;
@@ -380,6 +417,8 @@ export async function writeExecutions(
 			opened,
 			holder,
 			knownFile(known, opened),
+			// Only a file made now takes the start's runner and workspace; a live one's file made again doesn't.
+			changes.started !== null ? opening : null,
 		);
 		if (!created.ok) return created;
 		const summary = created.value.summary;
@@ -431,6 +470,7 @@ async function createFile(
 	record: ExecutionRecord,
 	holder: ClaimHolder,
 	known: ExecutionFile | null,
+	opening: Opening | null,
 ): Promise<
 	Outcome<{
 		readonly summary: ExecutionSummary;
@@ -475,8 +515,15 @@ async function createFile(
 					: [{ key: "session", value: holder.session, quote: true }]),
 				{ key: "generation", value: record.generation },
 				{ key: "started_at", value: wholeSeconds(new Date(record.startedAt)), quote: true },
+				...(opening?.runner == null
+					? []
+					: [{ key: "runner", value: runnerMapping(opening.runner), quote: true }]),
 			],
-			body: "",
+			// Workspace 1 after one blank line, as an append would write it, at the start's own time (ADR 0030).
+			body:
+				opening?.workspace == null
+					? ""
+					: `\n${formatExecutionEntry(startedAt(opening.workspace, wholeSeconds(new Date(record.startedAt))))}`,
 		},
 		journal,
 	);
@@ -514,6 +561,8 @@ async function createFile(
 /** What an append gives the file: the entry, the end keys with the last one, or `skip` to write nothing. */
 export interface Appending {
 	readonly entry: NewExecutionEntry;
+	/** Entries written just before `entry` in the same write (ADR 0030: a Workspace entry). */
+	readonly before?: readonly NewExecutionEntry[];
 	readonly end?: { readonly ended_at: string; readonly outcome: ExecutionOutcome };
 	readonly skip?: boolean;
 }
@@ -608,6 +657,9 @@ export async function appendTo(
 			name,
 			{
 				entry: appending.entry,
+				...(appending.before === undefined || appending.before.length === 0
+					? {}
+					: { before: appending.before }),
 				...(appending.end === undefined ? {} : { end: appending.end }),
 				expectedRevision: file.revision,
 			},
@@ -733,10 +785,18 @@ export async function appendEntry(
 		readonly entry: PostedEntry;
 		/** The idempotency key and the input it stands for, compared on a resend. */
 		readonly key?: { readonly key: string; readonly input: Readonly<Record<string, unknown>> };
+		/** A workspace read or told before the lock (ADR 0030): its entry goes just before this one. */
+		readonly place?: PlaceRead;
 	},
 ): Promise<Outcome<ExecutionPost>> {
 	const asked = parseRequest("renew", { holder: input.holder });
 	if (!asked.ok) return asked;
+	const place = input.place ?? null;
+	// A told repository the project doesn't have is refused before anything is claimed or written.
+	if (place !== null) {
+		const checked = workspaceEntry(place, project, 1, wholeSeconds(ports.clock.now()));
+		if (!checked.ok) return checked;
+	}
 	const keyed =
 		input.key === undefined
 			? null
@@ -781,6 +841,8 @@ export async function appendEntry(
 		const renewed = claim.claim;
 		const at = wholeSeconds(ports.clock.now());
 		let written: ExecutionEntry | null = null;
+		let workspace: ExecutionSummary["workspace"] = live.workspace;
+		let placed = false;
 		// The answer, from the file as read before the entry and the revision written: also what a resend gets when
 		// the process stops after the entry is in place, before it answers, so the file is never read again for it.
 		const answerOf = (file: ExecutionFile, revision: string): ExecutionPost => {
@@ -793,7 +855,8 @@ export async function appendEntry(
 				execution: {
 					...live,
 					revision,
-					entries: (file.body?.entries.length ?? 0) + 1,
+					entries: (file.body?.entries.length ?? 0) + (placed ? 2 : 1),
+					workspace,
 					last_update: at,
 					state: asksForAnswer(input.entry) ? "waiting" : "running",
 					...afterEntry(live, written),
@@ -810,6 +873,9 @@ export async function appendEntry(
 			(file) => {
 				const n =
 					(file.body?.entries.filter((entry) => entry.kind === input.entry.kind).length ?? 0) + 1;
+				const before = placeEntry(place, project, file, at);
+				placed = before !== null;
+				if (before !== null) workspace = workspaceOf({ ...before.source, line: 0 });
 				written = entryOf({
 					kind: input.entry.kind,
 					n,
@@ -825,6 +891,7 @@ export async function appendEntry(
 						...(input.entry.text === undefined ? {} : { text: input.entry.text }),
 						...(input.entry.fields === undefined ? {} : { fields: input.entry.fields }),
 					},
+					...(before === null ? {} : { before: [before.entry] }),
 				};
 			},
 			{ planned: answerOf, known: knownFile(files, live) },
@@ -845,6 +912,37 @@ export async function appendEntry(
 		});
 		return success(answerOf(appended.value.file, appended.value.revision), opened.warnings);
 	});
+}
+
+/**
+ * The Workspace entry a place gives a file as it is now (ADR 0030), numbered after its Workspace entries; null when
+ * there is none. The place was checked against the project before the lock, so building it can't fail here.
+ */
+function placeEntry(
+	place: PlaceRead | null,
+	project: ProjectDetail,
+	file: ExecutionFile,
+	at: string,
+): {
+	readonly entry: NewExecutionEntry;
+	readonly source: Omit<ExecutionEntrySource, "line">;
+} | null {
+	if (place === null) return null;
+	const n = (file.body?.entries.filter((entry) => entry.kind === "Workspace").length ?? 0) + 1;
+	const built = workspaceEntry(place, project, n, at);
+	if (!built.ok) throw new Error(`a checked workspace failed: ${built.error.message}`);
+	if (built.value === null) return null;
+	const entry = built.value;
+	return {
+		entry,
+		source: {
+			kind: "Workspace",
+			n,
+			facts: entry.facts,
+			text: "",
+			fields: entry.fields ?? [],
+		},
+	};
 }
 
 /** A Progress with a Blocker, or a Handoff with Open input: the execution then waits for an answer. */
@@ -975,6 +1073,8 @@ export async function recordSubmit(
 	asked: Asked,
 	target: ClaimTarget,
 	submitted: SubmittedEntry,
+	/** The submitting folder's workspace (ADR 0030), read before the lock: its entry goes just before Submitted. */
+	place: PlaceRead | null = null,
 ): Promise<
 	Outcome<{
 		readonly opened: boolean;
@@ -1017,8 +1117,10 @@ export async function recordSubmit(
 		(file) => {
 			read.file = file;
 			if (file.outcome !== "submitted") {
+				const before = placeEntry(place, project, file, at);
 				return {
 					entry: { heading: "Submitted", facts, text: submitted.text },
+					...(before === null ? {} : { before: [before.entry] }),
 					end: { ended_at: at, outcome: "submitted" },
 				};
 			}
@@ -1058,4 +1160,12 @@ export async function recordSubmit(
 		},
 		opened.warnings,
 	);
+}
+
+/** The opening's Workspace entry with the start's time as its `At`: it was built before the start's own clock read. */
+function startedAt(entry: NewExecutionEntry, at: string): NewExecutionEntry {
+	return {
+		...entry,
+		facts: entry.facts.map((fact) => (fact[0] === "At" ? (["At", at] as const) : fact)),
+	};
 }

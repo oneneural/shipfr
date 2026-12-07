@@ -10,6 +10,7 @@ import type {
 	ExecutionView,
 	IssueSubmit,
 } from "@shipfr/contracts";
+import { runnerText, workspaceText } from "@shipfr/contracts";
 import {
 	columns,
 	count,
@@ -49,6 +50,7 @@ export function executionStart(
 				["Claimed by", holderText(claim)],
 				["Until", leaseEnd(claim.expires_at, ctx)],
 				["Generation", String(claim.generation)],
+				...placeFields(execution),
 				["File", execution.file],
 			],
 			style,
@@ -82,6 +84,7 @@ export function executionPost(
 					: []),
 				["Claimed by", holderText(claim)],
 				["Until", leaseEnd(claim.expires_at, ctx)],
+				...placeFields(execution).filter(([label]) => label === "Workspace"),
 				["File", execution.file],
 			],
 			style,
@@ -108,7 +111,8 @@ export function executionChangeLine({ change, execution }: ExecutionChange): [st
 
 /** `issue show`'s line about the live execution. */
 export function liveExecutionLine(execution: ExecutionView): string {
-	return `${execution.id}  ${execution.state}, last update ${execution.last_update}`;
+	const where = execution.workspace === null ? "" : `, ${workspaceText(execution.workspace)}`;
+	return `${execution.id}  ${execution.state}${where}, last update ${execution.last_update}`;
 }
 
 /** `execution list`: one row per execution, newest first. */
@@ -124,19 +128,31 @@ export function executionList(
 			"No executions match. Start one with `shipfr execution start <issue>`.",
 		].join("\n")}\n`;
 	}
+	// WHERE only when a listed execution recorded where it works (ADR 0030).
+	const where = executions.some((e) => e.workspace !== null);
 	const rows = executions.map((e) => [
 		e.id,
 		e.state,
 		e.agent ?? e.actor ?? "-",
+		...(where ? [e.workspace === null ? "-" : workspaceText(e.workspace)] : []),
 		e.started_at ?? "-",
 		e.last_update ?? "-",
 		String(e.entries),
 	]);
+	const head = [
+		"ID",
+		"STATE",
+		"BY",
+		...(where ? ["WHERE"] : []),
+		"STARTED",
+		"LAST UPDATE",
+		"ENTRIES",
+	];
 	return `${[
 		style.bold(projectLine(project, ctx)),
 		"",
 		style.bold(count(total, "execution")),
-		...columns([["ID", "STATE", "BY", "STARTED", "LAST UPDATE", "ENTRIES"], ...rows]),
+		...columns([head, ...rows]),
 		...moreLines(next_cursor, executions.length, ctx),
 	].join("\n")}\n`;
 }
@@ -202,11 +218,22 @@ function summaryFields(e: ExecutionSummary): [string, string][] {
 				? shown(e.agent, "-")
 				: holderText({ actor: e.actor, via: e.via, agent: e.agent }),
 		],
+		...placeFields(e),
 		["Started", e.started_at ?? "-"],
 		...(e.ended_at === null ? [] : ([["Ended", e.ended_at]] as [string, string][])),
 		["Last update", e.last_update ?? "-"],
 		["Entries", String(e.entries)],
 		["File", e.file],
+	];
+}
+
+/** What runs the execution and where it works (ADR 0030), when recorded. */
+function placeFields(e: ExecutionSummary): [string, string][] {
+	return [
+		...(e.runner === null ? [] : ([["Runner", runnerText(e.runner)]] as [string, string][])),
+		...(e.workspace === null
+			? []
+			: ([["Workspace", workspaceText(e.workspace)]] as [string, string][])),
 	];
 }
 

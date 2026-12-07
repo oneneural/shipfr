@@ -2,6 +2,7 @@ import type { Outcome, Scope } from "./api.ts";
 import type { BindingRoute, ProjectRoute } from "./bindings.ts";
 import type { CommentList } from "./comment.ts";
 import type { ErrorCode } from "./errors.ts";
+import type { ExecutionRunnerInput } from "./execution.ts";
 import type { MilestoneList } from "./milestone.ts";
 import type { ProjectList, ProjectSummary } from "./records.ts";
 import type { SearchResult } from "./search.ts";
@@ -38,6 +39,8 @@ export interface McpControl {
 		readonly actor: string;
 		/** The agent profile the session works under (`--agent`, ADR 0014), already looked up; none without it. */
 		readonly agent?: string;
+		/** The runner the environment names (`SHIPFR_RUNNER`, ADR 0030), recorded on attempts the session starts. */
+		readonly runner?: ExecutionRunnerInput;
 	}): Promise<Outcome<null>>;
 	/** `shipfr mcp setup`: prints a client's configuration, and with `write` adds ShipFR's entry to its file. */
 	setup(input: McpSetupInput): Promise<Outcome<McpSetup>>;

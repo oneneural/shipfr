@@ -12,6 +12,28 @@ import {
 	scopeOf,
 } from "../runner.ts";
 import { readBody } from "./issue-input.ts";
+import {
+	type PlaceOptions,
+	placeOf,
+	placeOptions,
+	type RunnerOptions,
+	runnerOf,
+	runnerOptions,
+} from "./place.ts";
+
+/** `--checkout`: record where the work is, read from Git, before the entry (ADR 0030). */
+const CHECKOUT_OPTION = [
+	"--checkout",
+	"also record where the work is now, read from Git: branch, worktree and changed paths",
+] as const;
+
+const FOLDER_OPTION = [
+	"--folder <path>",
+	"record where the work is from the Git of this folder, an absolute path (default: the current folder)",
+] as const;
+
+const TOLD_OR_READ =
+	"Give --checkout or tell the place (--isolation, --worktree-name, --repository, --path), not both.";
 
 // `execution` (ADR 0014): a record of one claim's work on an issue, a file in .shipfr/executions/. `start` claims
 // the issue and opens one; `progress` and `handoff` append to it under the claim; `resume` takes over a live one by
@@ -23,22 +45,29 @@ export function registerExecution(cli: Runner, program: Command): void {
 			"executions: the record of one claim's work on an issue, in .shipfr/executions/ (ADR 0014)",
 		);
 
-	execution
+	const start = execution
 		.command("start <issue>")
 		.description(
-			"claim an issue and open an execution under the claim (your live one is shown as it is, and the claim renewed)",
+			"claim an issue and open an execution under the claim, recording what runs it and where it works (your live one is shown as it is, and the claim renewed)",
 		)
 		.option(...LEASE_OPTION)
-		.option(...ACTOR_OPTION)
+		.option(...ACTOR_OPTION);
+	placeOptions(runnerOptions(start), "told")
 		.option(
 			"--idempotency-key <key>",
 			"start at most once: running it again with the same key returns the same claim and execution",
 		)
 		.action(async (ref: string, _options: unknown, command: Command) => {
 			cli.ran = "execution.start";
-			const options = command.optsWithGlobals<ClaimOptions & { idempotencyKey?: string }>();
+			const options = command.optsWithGlobals<
+				ClaimOptions & RunnerOptions & PlaceOptions & { idempotencyKey?: string }
+			>();
 			const lease = cli.leaseOf(options);
 			if (typeof lease === "string") return cli.usage(lease);
+			const runner = runnerOf(cli, options);
+			if (typeof runner === "string") return cli.usage(runner);
+			const place = placeOf(options, "told");
+			if (typeof place === "string") return cli.usage(place);
 			const holder = await cli.holderOf("execution.start", options);
 			if (holder === null) return;
 			const outcome = await cli.io.api.startExecution({
@@ -46,6 +75,8 @@ export function registerExecution(cli: Runner, program: Command): void {
 				ref,
 				holder,
 				...lease,
+				...runner,
+				...place,
 				...keyOf(options),
 			});
 			cli.report("execution.start", outcome, (value, here) => human.executionStart(value, here));
@@ -130,7 +161,7 @@ export function registerExecution(cli: Runner, program: Command): void {
 			cli.report("execution.resume", outcome, (value, here) => human.executionResume(value, here));
 		});
 
-	execution
+	const progress = execution
 		.command("progress <ref>")
 		.description(
 			"post a progress report to your live execution (its ID, or the issue): needs your live claim and renews it; opens an execution if none is live",
@@ -147,6 +178,8 @@ export function registerExecution(cli: Runner, program: Command): void {
 			"a question you wait on: the execution is waiting until your next entry",
 		)
 		.option(...ACTOR_OPTION)
+		.option(...CHECKOUT_OPTION);
+	placeOptions(progress, "told")
 		.option(
 			"--idempotency-key <key>",
 			"post at most once: running it again with the same key prints the first result",
@@ -160,11 +193,17 @@ export function registerExecution(cli: Runner, program: Command): void {
 					bodyFile?: string;
 					link: string[];
 					blocker?: string;
+					checkout?: true;
 					idempotencyKey?: string;
-				}
+				} & PlaceOptions
 			>();
 			if (options.summary !== undefined && options.bodyFile !== undefined) {
 				return cli.usage("Give --summary or --body-file, not both.");
+			}
+			const place = placeOf(options, "told");
+			if (typeof place === "string") return cli.usage(place);
+			if (options.checkout === true && place.workspace !== undefined) {
+				return cli.usage(TOLD_OR_READ);
 			}
 			let body: string | undefined;
 			if (options.bodyFile !== undefined) {
@@ -183,6 +222,8 @@ export function registerExecution(cli: Runner, program: Command): void {
 				...(body === undefined ? {} : { body }),
 				...(options.link.length === 0 ? {} : { links: options.link }),
 				...(options.blocker === undefined ? {} : { blocker: options.blocker }),
+				...(options.checkout === true ? { checkout: true } : {}),
+				...place,
 				...keyOf(options),
 			});
 			cli.report("execution.progress", keyedHint(outcome, options), (value, here) =>
@@ -190,7 +231,7 @@ export function registerExecution(cli: Runner, program: Command): void {
 			);
 		});
 
-	execution
+	const handoff = execution
 		.command("handoff <ref>")
 		.description(
 			"hand off your live execution for the next session (its ID, or the issue): the summary and sections from --body-file; needs your live claim and renews it",
@@ -202,6 +243,8 @@ export function registerExecution(cli: Runner, program: Command): void {
 		.option("--branch <name>", "the branch the work is on")
 		.option("--revision <rev>", "the source revision it reached, such as a commit")
 		.option(...ACTOR_OPTION)
+		.option(...CHECKOUT_OPTION);
+	placeOptions(handoff, "own")
 		.option(
 			"--idempotency-key <key>",
 			"hand off at most once: running it again with the same key prints the first result",
@@ -213,9 +256,15 @@ export function registerExecution(cli: Runner, program: Command): void {
 					bodyFile?: string;
 					branch?: string;
 					revision?: string;
+					checkout?: true;
 					idempotencyKey?: string;
-				}
+				} & PlaceOptions
 			>();
+			const place = placeOf(options, "own");
+			if (typeof place === "string") return cli.usage(place);
+			if (options.checkout === true && place.workspace !== undefined) {
+				return cli.usage(TOLD_OR_READ);
+			}
 			if (options.bodyFile === undefined) {
 				return cli.usage(
 					`execution handoff needs --body-file: a file, or - for standard input, such as shipfr execution handoff ${ref} --body-file - < handoff.md`,
@@ -232,6 +281,8 @@ export function registerExecution(cli: Runner, program: Command): void {
 				body: read.body,
 				...(options.branch === undefined ? {} : { branch: options.branch }),
 				...(options.revision === undefined ? {} : { revision: options.revision }),
+				...(options.checkout === true ? { checkout: true } : {}),
+				...place,
 				...keyOf(options),
 			});
 			cli.report("execution.handoff", keyedHint(outcome, options), (value, here) =>
@@ -264,6 +315,7 @@ export function registerSubmit(cli: Runner, issue: Command): void {
 			"--expected-revision <revision>",
 			"submit only if the issue's file still has this revision (as issue show prints it)",
 		)
+		.option(...FOLDER_OPTION)
 		.option(...ACTOR_OPTION)
 		.option(
 			"--idempotency-key <key>",
@@ -281,6 +333,7 @@ export function registerSubmit(cli: Runner, issue: Command): void {
 					keepClaim?: true;
 					check?: true;
 					expectedRevision?: string;
+					folder?: string;
 					idempotencyKey?: string;
 				}
 			>();
@@ -317,6 +370,7 @@ export function registerSubmit(cli: Runner, issue: Command): void {
 				...(options.expectedRevision === undefined
 					? {}
 					: { expected_revision: options.expectedRevision }),
+				...(options.folder === undefined ? {} : { folder: options.folder }),
 				...keyOf(options),
 			});
 			cli.report("issue.submit", keyedHint(outcome, options), (value, here) =>

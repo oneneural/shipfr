@@ -199,7 +199,7 @@ export const extensions: ValueCheck = (value) => {
 	return null;
 };
 
-function isPlainMapping(value: unknown): value is Record<string, unknown> {
+export function isPlainMapping(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 

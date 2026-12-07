@@ -1,0 +1,253 @@
+# ADR 0030: Runs: runners, workspaces, dispatch keys and controls
+
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-335 (calls 1 to 11 accepted as proposed, option A each). Runner and workspace built 2026-12-07 (SHIP-335.1).
+- **Date:** 2026-12-07
+- **Task:** SHIP-335.1, in M4 (slice 5, SHIP-335); the format for SHIP-335.2 to SHIP-335.6 and catalog items SHIP-184, SHIP-186 and SHIP-187
+- **Deciders:** the maintainers
+- **Amends:** [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md) (three frontmatter keys and one entry kind on an execution) and [ADR 0020](0020-browser-writes.md) (the browser may write cancel, retry and withdraw, from SHIP-335.6)
+
+## Summary
+
+An agent's attempt at an issue says what runs it and where it works, can be started once by a key a runner keeps, and can be asked to stop or start again by anyone, with the runner's answer on record. As decided:
+
+- **An attempt is an execution** ([ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)). A retry is the issue's next execution, with `retry_of` naming the one it retries. No new attempt record (call 1).
+- **A runner** is the program that runs the agent and can act on a control: a harness such as Herdr, an orchestrator, or the agent session itself. The attempt names it in a `runner` frontmatter mapping, written at start (call 3).
+- **Where the attempt works** is a `## Workspace <n>` entry, appended by the claim holder; the latest one wins. The worktree is Git's name for it, never a path (calls 7, 8).
+- **Overlap** between live attempts that share paths is a warning, derived on read; nothing is reserved or blocked (call 9).
+- **A dispatch key** names one attempt for good, per project, in its frontmatter: a resend returns that attempt in any state (call 6).
+- **Cancel and retry are controls:** a file in `.shipfr/controls/`, answered by an acknowledgement file beside it, first answer winning by name. ShipFR never starts, signals or kills a process (calls 2, 4, 5, 10).
+- **Format v1 holds.** `schema_version` stays 1, no `outcome` value is added, and older builds read every new file with notes only.
+
+| Part | Built by |
+| --- | --- |
+| `runner` frontmatter, `## Workspace <n>` entries, the place on every surface | SHIP-335.1 |
+| Overlap warnings, the worktree's absolute path in `runtime.sqlite` | SHIP-335.2 |
+| `dispatch_key` and `retry_of` | SHIP-335.3 |
+| `.shipfr/controls/`, cancel and retry from the CLI, derived states | SHIP-335.4 |
+| MCP control tools, the pending-control warning, runner check-ins, `blocked` | SHIP-335.5 |
+| Cancel and retry from the web | SHIP-335.6 |
+
+## Context
+
+ADR 0014 made each claim's work on an issue an execution: one file per attempt, numbered per issue and kept after it ends, appended to only by the live claim holder at its generation, its frontmatter changed once (`ended_at` and `outcome`). Liveness lives in `runtime.sqlite`. What it lacks is the link between attempts, any way for someone other than the holder to ask something of an attempt, and where the work happens. ADR 0014 bans machine paths in the file.
+
+Older builds read new things in three ways: an unknown frontmatter key is kept and noted as `metadata.unknown_key`; an unknown level-2 heading is kept and noted as `execution.unknown_entry`; an `outcome` outside ADR 0014's list makes the file invalid, and ShipFR never writes an invalid file. So new keys and entries are safe, and a new outcome value is not.
+
+ADR 0028's checkout capture already reads a folder's repository, branch, head, `origin` and changed paths through the store's Git reader (5 seconds, no `GIT_*` variables), matching the binding by the common Git directory. `idempotency_key` receipts live in `runtime.sqlite` for 7 days, so they can't serve as a durable dispatch key. ADR 0029 gives an ask and an answer as two files created exclusively, the first answer winning by name.
+
+Brief 12.6: fencing protects ShipFR's state and cannot stop a stale agent editing its own checkout. Brief 12.10: path reservations and overlap detection are advisory.
+
+## Decision
+
+### The attempt's frontmatter: runner, dispatch key, retry of
+
+Three optional keys, written when the execution file is created and never changed, after `started_at`:
+
+```yaml
+---
+schema_version: 1
+uid: "01a24f00-0000-7000-8000-000000000002"
+id: "ATL-44-e2"
+project_uid: "019a0000-0000-7000-8000-000000000000"
+issue_uid: "01a24ec2-c36b-7a0f-9984-0fe663c0e951"
+agent: "claude-1"
+actor: "claude-1"
+via: "mcp claude-code"
+session: "019aa1c2-0000-7000-8000-00000000abcd"
+generation: 3
+started_at: "2026-12-07T11:00:00Z"
+runner:
+  name: "herdr"
+  instance: "claude-1"
+  controls:
+    - "cancel"
+    - "retry"
+dispatch_key: "ATL-44-e1-c1"
+retry_of: "ATL-44-e1"
+---
+```
+
+| Key | Meaning |
+| --- | --- |
+| `runner.name` | The runner, by the agent profile name rule: a lowercase letter, then up to 31 lowercase letters, digits and `-` (`herdr`, `symphony`, `claude-code`) |
+| `runner.instance` | Optional: which instance of the runner (a pane, a worker, a job), one line of at most 100 characters. Gives a runner back its own attempts after it reconnects |
+| `runner.controls` | The controls the runner acts on, written in the order `cancel`, `retry`; left out when none. A control the runner doesn't list is `unsupported` the moment it is asked |
+| `dispatch_key` | Optional, SHIP-335.3. A start with this key returns this attempt and never starts another |
+| `retry_of` | Optional, SHIP-335.3. The attempt this one retries, by ID: an issue's attempts form a chain |
+
+A `runner` with another key, a bad name, a multi-line or long instance, or a control outside the list is `invalid_input` at start and writes nothing; read from a file, it is `validation.bad_value` and the attempt has no runner.
+
+**Where the runner comes from,** at `execution start`, `issue claim --start` and `issue next --claim --start` (MCP `issue_claim` and `issue_next` with `start: true`):
+
+1. the CLI's `--runner <name>`, `--runner-instance <id>` and `--controls cancel,retry` (or `none`), or MCP's `runner` argument;
+2. else `SHIPFR_RUNNER`, `SHIPFR_RUNNER_INSTANCE` and `SHIPFR_RUNNER_CONTROLS` (comma-separated), which a harness sets in the agent's environment. `shipfr mcp start` reads them when it starts;
+3. else, for an MCP session, the session itself: its client's name, lower-cased with other characters as `-` (`Claude Code` is `claude-code`; `mcp` when nothing is left), with `controls: [cancel]`, since it hears of a cancel on its next call;
+4. else, from the CLI, no `runner` key: the attempt supports no controls and is shown as one ShipFR can't cancel or retry.
+
+A runner without a start is `invalid_input`: only a start writes it.
+
+### Where the attempt works: Workspace entries
+
+A new entry kind, appended like Progress and only by the claim holder at its generation. The latest one is the attempt's place.
+
+```markdown
+## Workspace 1
+
+- At: 2026-12-07T11:00:05Z
+- Repository: atlas
+- Branch: atl-44-share-links
+- Head: 6b5c4d1d0f3e9a1c2b7d8e4f5a6b7c8d9e0f1a2b
+- Base: origin/main
+- Worktree: wt17
+- Isolation: worktree
+- Source: checkout
+
+### Paths
+
+- apps/web/src/share.ts
+- packages/core/src/share-token.ts
+```
+
+| Fact or field | Meaning |
+| --- | --- |
+| `Repository` | A key of the descriptor's `repositories`. Read from Git: matched by the common Git directory (this machine's binding), else by the normalized `origin` remote. Left out when none matches |
+| `Branch`, `Head`, `Base` | As a checkout capture's `branch` record (ADR 0028). `Head` is left out on an unborn branch; without a base there are no paths |
+| `Worktree` | `main` for a repository's main work tree, else Git's name for the linked worktree (the last part of its Git directory, `<common dir>/worktrees/<name>`). Never a path. Told: letters, digits, `.`, `_` and `-`, at most 100 |
+| `Isolation` | `shared`, `worktree` or `clone` when read; `container`, `vm` or `remote` only when told. Left out when unknown |
+| `Source` | `checkout` (read from Git) or `told` |
+| `Paths truncated` | How many changed paths were left out past 500 |
+| `### Paths` | Changed paths from `diff --name-only <base>...HEAD`, relative to the repository, at most 500 |
+
+Facts are written in this order, each only when known. At least one of repository, branch, worktree, isolation or paths is present.
+
+- **Isolation read from Git:**
+  - `shared`: the folder is the bound repository's registered checkout on this machine (its binding's `path`), which [ADR 0008](0008-worktrees-share-the-registered-checkouts-queue.md) shares with the queue;
+  - `worktree`: another work tree of the bound repository (the same common Git directory);
+  - `clone`: another clone, matched only by its `origin` remote.
+- **Read automatically:** when the attempt opens (Workspace 1 goes in the new file, one write) and when it submits (just before `Submitted`, the same append), if the folder is a work tree; and on `execution progress` and `execution handoff` with `--checkout` (MCP `checkout: true`), just before the posted entry in the same append.
+- **The folder** is the caller's: the CLI's current folder, or `--folder <absolute path>`; MCP's server folder, or its `folder` argument, since an MCP server runs where the client was launched. A relative folder is `invalid_input`. The folder is never written.
+- **Git is read before the project lock,** as ADR 0028's capture does; the binding is matched under it. A folder outside a work tree, or no Git, writes no Workspace entry and fails nothing. Only an asked `checkout` then warns, `execution.no_checkout`.
+- **Told:** `--isolation`, `--worktree-name`, `--repository`, `--path` (repeatable) and `--branch` (MCP `workspace`), with `Source: told`, for a sandbox ShipFR can't read. On `execution handoff`, whose `--branch` is the handoff's own, `--branch` joins the told place only beside another of these. A told repository must be one of the project's. A told place and `--checkout` together are `invalid_input`.
+- **Idempotency:** a post's `checkout` and told place are part of its `idempotency_key` input; the folder, a machine path, is not.
+
+The place is said the same way everywhere, each part only when known: "on `<branch>` in worktree `<name>` of `<repository>` (`<isolation>`)". It appears in `issue show`'s Execution line, `execution show` (with the runner, "herdr pane-3, acts on cancel and retry"), `execution list` (a WHERE column, only when a listed attempt has a place), the context pack's last handoff, MCP results (`runner` and `workspace` on every execution summary), and the web's Agent work panel, agents views and record page (with the changed paths).
+
+The absolute path of the worktree is kept in `runtime.sqlite` and shown only on this machine, from SHIP-335.2, which is the subtask that uses it.
+
+### Overlap (SHIP-335.2)
+
+Advisory and derived on read; nothing is stored or blocked.
+
+- **A live attempt's known paths:** its latest Workspace entry's paths, its latest Handoff's `Files`, and the paths of the issue's Git link records for its branch (ADR 0028).
+- **`execution.overlap`:** two live attempts (`running` or `waiting`) of one project, in the same repository (the binding, else the normalized remote), share a path. `details` names the other attempt, its issue, the first 20 shared paths and the count.
+- **`execution.shared_worktree`:** two live attempts on this machine record the same worktree path in `runtime.sqlite`, whatever their paths.
+- **Shown** in `execution show`, `execution list`, `issue show`, the context pack, MCP, the Agent work panel and agents views, and in the result of the write that recorded the paths.
+- Paths are compared exactly, relative to the repository. Overlap never claims work is conflict-free.
+
+### The dispatch key (SHIP-335.3)
+
+- `dispatch_key` on every start: `execution start`, `issue claim --start`, `issue next --claim --start`, and MCP `issue_claim` and `issue_next` with `start: true`. 1 to 200 characters of `A-Z a-z 0-9 . _ : / -`; anything else is `invalid_input`.
+- **Under the project lock,** before claiming, ShipFR looks for an execution of the project whose frontmatter `dispatch_key` equals the key. The files are the authority; a `runtime.sqlite` cache of the keys may speed the scan, kept within the performance budget on the 19.7 fixture.
+  - **Found:** that attempt is returned in whatever state it is, ended included, with `change: "unchanged"` and `details.dispatched: true`. Nothing is claimed or written.
+  - **Not found:** the start runs and writes the key into the new file.
+- One key names one attempt for good: across a service restart, a lost `runtime.sqlite` and another machine. Another attempt needs a retry, which carries a new key.
+- **A retry's dispatch key is its control's ID** (`ATL-44-e1-c1`), so a runner that sees one accepted retry twice starts it once.
+- `idempotency_key` keeps its meaning (a resend of the same call within 7 days). Both may be given.
+
+### Controls and acknowledgements (SHIP-335.4 to SHIP-335.6)
+
+Two files per control, written as ADR 0029's request and resolution are: under the project lock, after the pause check and with the write journal; created exclusively through a temporary file hard-linked to its name; never edited or deleted by ShipFR; with an `idempotency_key`. The execution file is never touched, so ADR 0014's fence stays as it is.
+
+| Path | Holds |
+| --- | --- |
+| `.shipfr/controls/<execution ID>-c<n>.md` | One control on the attempt; `n` is one more than the highest of the attempt's controls, found under the lock and numbered again on a lost race up to three times |
+| `.shipfr/controls/<control ID>-ack.md` | Its acknowledgement. The first one wins by name; a second is `control.acknowledged`, naming the first |
+
+```yaml
+---
+schema_version: 1
+uid: "01a24f10-0000-7000-8000-000000000003"
+id: "ATL-44-e1-c1"
+project_uid: "019a0000-0000-7000-8000-000000000000"
+issue_uid: "01a24ec2-c36b-7a0f-9984-0fe663c0e951"
+execution_uid: "01a24ec2-d000-7000-8000-000000000001"
+kind: retry
+actor: "dana"
+via: "web"
+created_at: "2026-12-07T10:40:00Z"
+---
+The tests hang on the port clash; start again from main.
+```
+
+```yaml
+---
+schema_version: 1
+uid: "01a24f11-0000-7000-8000-000000000004"
+id: "ATL-44-e1-c1-ack"
+project_uid: "019a0000-0000-7000-8000-000000000000"
+issue_uid: "01a24ec2-c36b-7a0f-9984-0fe663c0e951"
+control_uid: "01a24f10-0000-7000-8000-000000000003"
+outcome: accepted
+runner: "herdr"
+actor: "claude-2"
+via: "mcp claude-code"
+created_at: "2026-12-07T10:41:12Z"
+---
+```
+
+- **A control:** `kind` is `cancel` or `retry`; the body is the reason, optional Markdown of at most 16 KiB; `agent`, `via` and `session` attribute it as [ADR 0021](0021-comments-are-one-markdown-file-each.md) does.
+- **An acknowledgement:** `outcome` is `accepted`, `refused` or `withdrawn` (the asker's or a person's taking back of a control not yet acknowledged). The body says why: required for `refused`.
+- **Refused at write:** a cancel of an ended attempt (`execution.ended`); a second pending control of the same kind on one attempt (`conflict.control_pending`, naming it); an unknown attempt (`not_found.execution`).
+- **Who:** anyone, through any surface, attributed and shown (call 10).
+- **Retry of a live attempt is allowed:** the runner ends it (released) and starts the next with `retry_of` (call 4).
+- **A cancelled attempt ends as ADR 0014 has it:** `released` by `issue release`, or `revoked`. "Cancelled" is derived from the acknowledged cancel, and the `Ended` entry gets a `Control: <control ID>` fact when the release names it (call 5).
+
+States, derived on read and never stored:
+
+| State | When |
+| --- | --- |
+| `pending` | No acknowledgement, and the attempt's runner lists the control |
+| `unsupported` | No acknowledgement, and the runner doesn't list it, or there is no runner |
+| `accepted` | Acknowledged `accepted`, not yet done |
+| `refused` | Acknowledged `refused` |
+| `withdrawn` | Acknowledged `withdrawn` |
+| `done` | Cancel: the attempt ended after the control was made. Retry: an execution exists whose `dispatch_key` is the control's ID |
+| `blocked` | Pending or accepted, not done, with a reason: `claim_held`, `live_attempt`, `issue_blocked` or `issue_closed` (a retry), `stalled` (accepted longer ago than the lease length), `runner_unseen` (pending, and the runner hasn't checked in since, for longer than the lease length) |
+
+**How a runner learns** (SHIP-335.5):
+
+- An agent session that is its own runner hears of a control on its next call on the issue: the warning `execution.control_pending`, with the control's ID, kind, reason and who asked. `execution_show`, `execution_resume` and `issue_context` carry the attempt's controls.
+- A harness calls `control_list` (CLI `shipfr control list --runner <name> [--instance <id>]`), which records its check-in in `runtime.sqlite` and answers in four groups: `to_answer` (pending controls on its attempts), `to_start` (accepted retries with no attempt yet, each with its dispatch key), `to_stop` (its attempts ShipFR no longer counts: claim revoked, superseded, expired or reset, or the issue closed) and `blocked`.
+- After a service restart the journal settles a cut-off control write, and every state is recomputed from the files and `runtime.sqlite`. After a client reconnect, ADR 0014's handle carries the attempt and `execution_resume` returns its pending controls.
+- Events: `control.created` and `control.acknowledged`. The watcher arms `controls/` as it does `git-links/`.
+
+**Surfaces:**
+
+| Surface | Adds |
+| --- | --- |
+| CLI | `execution cancel <ref> [--reason]`, `execution retry <ref> [--reason]`, `control list`, `control show <id>`, `control ack <id> --accept\|--refuse --reason \| --withdraw`; `--dispatch-key` on starts |
+| MCP | `execution_cancel`, `execution_retry`, `control_list` and `control_ack` (four tools); `dispatch_key` on `issue_claim` and `issue_next`. Tool counts are taken from main when each subtask lands |
+| HTTP | `cancelExecution`, `retryExecution`, `listControls`, `showControl` and `ackControl`, as `POST /v1/<method>`. The browser may write cancel, retry and withdraw as the local user, with `via: web` |
+| Web | Cancel and Retry in the Agent work panel and the palette; the control's state and acknowledgement, the attempts chain, the place and overlap warnings; pending controls and overlaps in the agents views; controls in the record page's timeline |
+
+## Consequences
+
+- An attempt's history stays in one place: the issue's executions, chained by `retry_of`. Every reader, the fence and the handle stay as ADR 0014 built them.
+- A runner needs no setup: a harness sets three environment variables, and an MCP session is its own runner.
+- Where work happens is visible on every surface without putting any machine's folder layout in the project. The worktree name is unique within one clone only, so two machines may both show `wt17`; the repository and branch tell them apart.
+- A Workspace entry costs one Git read before the lock on each start and submit, within ADR 0028's limits; outside Git it costs nothing.
+- ShipFR still never controls a process: a runner that ignores a control leaves it pending, then `blocked` with a reason. `issue revoke` ends ShipFR's side.
+- Older builds (v0.11.0-pre.8 and earlier) read a file with a `runner` key and Workspace entries as valid, with `metadata.unknown_key` and `execution.unknown_entry` notes, and leave it unchanged. They append to it as before.
+
+## Alternatives considered
+
+- **A new run record grouping executions** (call 1 B): a second record for the same thing, with its own numbering.
+- **Controls as entries in the execution file** (call 2 B): needs an exception to "only the live claim holder writes an execution". **Controls in `runtime.sqlite` only** (call 2 C): lost with the store, never seen on another machine.
+- **Runner profiles registered per project** (call 3 B): one more setup step before anything works.
+- **A new `cancelled` outcome** (call 5 B): older builds would read every cancelled attempt as invalid and stop writing the project's executions.
+- **A dispatch key per issue** (call 6 B) can't serve `issue next`; **in receipts** (call 6 C) it is machine-local and gone after 7 days.
+- **The place in frontmatter at open only** (call 7 B): often wrong, since agents create the branch or worktree after they start.
+- **The worktree's relative or absolute path in the file** (call 8 B, C): puts a machine's layout in the project, against ADR 0014.
+- **Declared path reservations** (call 9 B) and **overlap across projects** (call 9 C): more to build and explain than brief 12.10 asks.
+- **Cancel and retry only by a person** (call 10 B): the coordinator agent couldn't stop or restart an executor.
+- **One `execution_control` tool with an action** (call 11 B): a tool whose arguments change meaning with its action.

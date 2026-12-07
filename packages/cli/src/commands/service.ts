@@ -1,3 +1,4 @@
+import { runnerFromEnvironment } from "@shipfr/contracts";
 import type { Command } from "commander";
 import { wantsJson } from "../argv.ts";
 import { EXIT_OK } from "../exit-codes.ts";
@@ -191,9 +192,12 @@ export function registerService(cli: Runner, program: Command): void {
 					});
 				}
 			}
+			// A harness names the runner in the environment (ADR 0030); the session records it on what it starts.
+			const runner = runnerFromEnvironment(cli.io.env);
 			const outcome = await cli.io.mcp.serve({
 				actor,
 				...(agent === undefined ? {} : { agent }),
+				...(runner === null ? {} : { runner }),
 			});
 			if (!outcome.ok) return cli.fail(cli.ran, outcome.error);
 			cli.exitCode = EXIT_OK;

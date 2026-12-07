@@ -1,13 +1,19 @@
 import { editSource } from "./edit-source.ts";
 import { revisionOf } from "./revision.ts";
 
-/** The kinds of entry an execution file holds (ADR 0014). */
-export type ExecutionEntryKind = "Progress" | "Handoff" | "Resumed" | "Submitted" | "Ended";
+/** The kinds of entry an execution file holds (ADR 0014; `Workspace`, ADR 0030). */
+export type ExecutionEntryKind =
+	| "Progress"
+	| "Handoff"
+	| "Workspace"
+	| "Resumed"
+	| "Submitted"
+	| "Ended";
 
 /** One entry as written: its heading, its facts, its text and its level-3 fields, read without judging them. */
 export interface ExecutionEntrySource {
 	readonly kind: ExecutionEntryKind;
-	/** The number after `Progress`, `Handoff` or `Resumed`; null for `Submitted` and `Ended`. */
+	/** The number after `Progress`, `Handoff`, `Workspace` or `Resumed`; null for `Submitted` and `Ended`. */
 	readonly n: number | null;
 	/** The heading's 1-based line in the body. */
 	readonly line: number;
@@ -29,7 +35,7 @@ export interface ExecutionBody {
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const ATX = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
-const ENTRY = /^(?:(Progress|Handoff|Resumed) ([1-9]\d*)|(Submitted|Ended))$/;
+const ENTRY = /^(?:(Progress|Handoff|Workspace|Resumed) ([1-9]\d*)|(Submitted|Ended))$/;
 const FACT = /^- ([A-Z][A-Za-z]*(?: [A-Za-z]+)*): (.*)$/;
 
 interface Line {
@@ -205,7 +211,8 @@ const encoder = new TextEncoder();
 
 /**
  * Appends one entry after the file's last byte: a newline first when the file doesn't end with one, then a blank
- * line, then the entry in the file's newline (the one ending its first line). With `end`, `ended_at` and `outcome`
+ * line, then the entry in the file's newline (the one ending its first line). Entries in `before` go first, each
+ * after a blank line, in the same bytes (ADR 0030: a Workspace entry with the entry it goes with). With `end`, `ended_at` and `outcome`
  * are first inserted before the closing `---` (ADR 0014: the frontmatter changes once). Every other byte is kept.
  * Pure: returns new bytes and never writes.
  */
@@ -213,6 +220,7 @@ export function appendExecutionEntry(
 	bytes: Uint8Array,
 	input: {
 		readonly entry: NewExecutionEntry;
+		readonly before?: readonly NewExecutionEntry[];
 		readonly end?: { readonly ended_at: string; readonly outcome: string };
 	},
 ): AppendEntryResult {
@@ -242,7 +250,10 @@ export function appendExecutionEntry(
 	const newline = newlineOf(base);
 	const LF = 0x0a;
 	const ends = base.length === 0 || base[base.length - 1] === LF;
-	const tail = `${ends ? "" : newline}${newline}${formatExecutionEntry(input.entry).replaceAll("\n", newline)}`;
+	const entries = [...(input.before ?? []), input.entry]
+		.map((entry) => formatExecutionEntry(entry).replaceAll("\n", newline))
+		.join(newline);
+	const tail = `${ends ? "" : newline}${newline}${entries}`;
 	const added = encoder.encode(tail);
 	const out = new Uint8Array(base.length + added.length);
 	out.set(base, 0);

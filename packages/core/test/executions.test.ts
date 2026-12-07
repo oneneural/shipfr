@@ -315,7 +315,13 @@ describe("ending an execution with its claim", () => {
 		MemoryGit.switch(tree, "main");
 		const next = value(await t.start(B));
 		expect(next.execution.id).toBe("ATL-42-e2");
-		expect(t.file()).toContain("outcome: released\n---\n\n## Ended\n\n");
+		// The start ran in a work tree of no bound repository: a Workspace entry with no repository or isolation (ADR 0030).
+		expect(t.file()).toContain(
+			"outcome: released\n---\n\n## Workspace 1\n\n- At: 2026-12-03T10:00:00Z\n- Branch: main\n",
+		);
+		expect(t.file()).not.toContain("- Repository:");
+		expect(t.file()).not.toContain("- Isolation:");
+		expect(t.file()).toContain("- Source: checkout\n\n## Ended\n\n");
 	});
 });
 
@@ -333,6 +339,8 @@ describe("reading executions", () => {
 			actor: "dana",
 			session: SESSION,
 			last_update: new Date(START).toISOString(),
+			runner: null,
+			workspace: null,
 		});
 		const other = value(await t.api.showIssue({ scope: t.scope, ref: "ATL-43" }));
 		expect(other.execution).toBeNull();

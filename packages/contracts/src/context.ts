@@ -6,6 +6,7 @@ import type {
 	EvidenceProvenance,
 	EvidenceStaleReason,
 } from "./evidence.ts";
+import type { ExecutionRunner, ExecutionWorkspace } from "./execution.ts";
 import type { GitLinkKind } from "./git-link.ts";
 import type { Estimate, MoveReason, Priority } from "./issue.ts";
 
@@ -264,6 +265,10 @@ export interface ContextHandoffSection {
 	readonly agent: string | null;
 	readonly actor: string | null;
 	readonly via: string | null;
+	/** What ran the execution, from its frontmatter (ADR 0030); null when none is recorded. */
+	readonly runner: ExecutionRunner | null;
+	/** Where it worked: its latest Workspace entry (ADR 0030); null before the first. */
+	readonly workspace: ExecutionWorkspace | null;
 	readonly text: string;
 	readonly cut: ContextCut | null;
 }

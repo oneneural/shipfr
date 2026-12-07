@@ -262,6 +262,9 @@ describe("tools/list", () => {
 			"claim",
 			"lease_minutes",
 			"start",
+			"runner",
+			"workspace",
+			"folder",
 			"idempotency_key",
 		]);
 		expect(byName.workflow_show?.annotations?.readOnlyHint).toBe(true);
@@ -351,6 +354,9 @@ describe("tools/list", () => {
 			"ref",
 			"lease_minutes",
 			"start",
+			"runner",
+			"workspace",
+			"folder",
 		]);
 		expect(Object.keys(byName.issue_renew?.inputSchema.properties ?? {})).toStrictEqual([
 			"project",
@@ -372,6 +378,9 @@ describe("tools/list", () => {
 			"summary",
 			"links",
 			"blocker",
+			"checkout",
+			"workspace",
+			"folder",
 			"idempotency_key",
 		]);
 		expect(byName.execution_handoff?.inputSchema.required).toStrictEqual([
@@ -394,6 +403,9 @@ describe("tools/list", () => {
 			"problems",
 			"next_step",
 			"open_input",
+			"checkout",
+			"workspace",
+			"folder",
 			"idempotency_key",
 		]);
 		expect(Object.keys(byName.execution_list?.inputSchema.properties ?? {})).toStrictEqual([
@@ -444,6 +456,7 @@ describe("tools/list", () => {
 			"to",
 			"keep_claim",
 			"check",
+			"folder",
 			"expected_revision",
 			"idempotency_key",
 		]);
@@ -2052,11 +2065,52 @@ describe("claims", () => {
 					ref: "ATL-1",
 					holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
 					start: true,
+					// No runner given and none in the environment: the client's name, which can cancel (ADR 0030).
+					runner: { name: "test", controls: ["cancel"] },
 				},
 			],
 		]);
 		const renewed = await call(client, "issue_renew", { ref: "ATL-1", start: true });
 		expect(renewed.isError).toBe(true);
+	});
+
+	it("passes a given runner, the told workspace and the folder through, and no runner without start", async () => {
+		const calls: Calls = [];
+		const client = await connect(fakeApi({ claimIssue: held("u1", "claimed", view) }, calls));
+		const runner = { name: "ci-runner", instance: "job 7", controls: ["cancel", "retry"] };
+		const workspace = { isolation: "container", branch: "feat/x" };
+		const started = await call(client, "issue_claim", {
+			ref: "ATL-1",
+			start: true,
+			runner,
+			workspace,
+			folder: "/srv/work/atlas",
+		});
+		expect(started.isError).toBeFalsy();
+		const plain = await call(client, "issue_claim", { ref: "ATL-2" });
+		expect(plain.isError).toBeFalsy();
+		expect(calls.map(([, input]) => input)).toStrictEqual([
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-1",
+				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+				start: true,
+				runner,
+				workspace,
+				folder: "/srv/work/atlas",
+			},
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-2",
+				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+			},
+		]);
+		const bad = await call(client, "issue_claim", {
+			ref: "ATL-1",
+			start: true,
+			runner: { name: "x", controls: ["pause"] },
+		});
+		expect(bad.isError).toBe(true);
 	});
 
 	it("issue_next with claim takes it with the session's holder, and the session releases it at the end", async () => {

@@ -33,6 +33,157 @@ export const EXECUTION_OUTCOMES: readonly ExecutionOutcome[] = [
 /** The folder of execution files, relative to the project root (ADR 0001 reserved it). */
 export const EXECUTIONS_FOLDER = ".shipfr/executions";
 
+/** A control a runner can act on (ADR 0030): a request to cancel an attempt, or to retry it. */
+export type ExecutionControl = "cancel" | "retry";
+
+export const EXECUTION_CONTROLS: readonly ExecutionControl[] = ["cancel", "retry"];
+
+/**
+ * The program that runs an attempt (ADR 0030): a harness, an orchestrator, or the agent session itself. Written in
+ * the execution's frontmatter when it starts and never changed.
+ */
+export interface ExecutionRunner {
+	/** In the form of an agent profile name (`herdr`, `claude-code`). */
+	readonly name: string;
+	/** Which instance of it (a pane, a worker, a job); null when not given. */
+	readonly instance: string | null;
+	/** The controls it acts on; a control it doesn't list can't reach it. Empty: it can't be controlled. */
+	readonly controls: readonly ExecutionControl[];
+}
+
+/** A runner as a start names it; `controls` empty when left out. */
+export interface ExecutionRunnerInput {
+	readonly name: string;
+	readonly instance?: string;
+	readonly controls?: readonly ExecutionControl[];
+}
+
+/**
+ * The runner a harness names in the agent's environment (ADR 0030): `SHIPFR_RUNNER`, with `SHIPFR_RUNNER_INSTANCE`
+ * and `SHIPFR_RUNNER_CONTROLS` (comma-separated, `none` or empty for none). Null without `SHIPFR_RUNNER`. Values are
+ * passed on as given: the start checks them.
+ */
+export function runnerFromEnvironment(
+	env: Readonly<Record<string, string | undefined>>,
+): ExecutionRunnerInput | null {
+	const name = env.SHIPFR_RUNNER?.trim();
+	if (name === undefined || name === "") return null;
+	const instance = env.SHIPFR_RUNNER_INSTANCE?.trim();
+	const controls = (env.SHIPFR_RUNNER_CONTROLS ?? "")
+		.split(",")
+		.map((word) => word.trim())
+		.filter((word) => word !== "" && word !== "none");
+	return {
+		name,
+		...(instance === undefined || instance === "" ? {} : { instance }),
+		controls: controls as ExecutionControl[],
+	};
+}
+
+/** At most this many characters in a runner's `instance`. */
+export const EXECUTION_RUNNER_INSTANCE_MAX = 100;
+
+/**
+ * How an attempt is kept apart from other work (ADR 0030). Read from Git: `shared` (the repository's bound checkout
+ * itself), `worktree` (another work tree of a bound repository), `clone` (another clone, known by its remote). Only
+ * told: `container`, `vm`, `remote`.
+ */
+export type ExecutionIsolation = "shared" | "worktree" | "clone" | "container" | "vm" | "remote";
+
+export const EXECUTION_ISOLATIONS: readonly ExecutionIsolation[] = [
+	"shared",
+	"worktree",
+	"clone",
+	"container",
+	"vm",
+	"remote",
+];
+
+/** The isolations only a runner can tell: Git can't see them. */
+export const TOLD_ISOLATIONS: readonly ExecutionIsolation[] = ["container", "vm", "remote"];
+
+/**
+ * Where an attempt works (ADR 0030): a `## Workspace <n>` entry of its file. The latest one is the attempt's place.
+ * Never a machine path: the worktree is Git's name for it.
+ */
+export interface ExecutionWorkspace {
+	/** The entry's number. */
+	readonly n: number | null;
+	readonly at: string | null;
+	/** A key of the descriptor's `repositories`; null when none matched. */
+	readonly repository: string | null;
+	readonly branch: string | null;
+	/** The branch's commit when recorded. */
+	readonly head: string | null;
+	/** What `paths` were compared with. */
+	readonly base: string | null;
+	/** `main` for a repository's main work tree, else Git's name for the linked worktree. */
+	readonly worktree: string | null;
+	/** As written; null when unknown. */
+	readonly isolation: string | null;
+	/** `checkout`: read from Git; `told`: given by the runner or agent. */
+	readonly source: string | null;
+	/** Changed paths since the base, relative to the repository's root. */
+	readonly paths: readonly string[];
+	/** How many changed paths were left out past `EXECUTION_WORKSPACE_PATHS_MAX`. */
+	readonly paths_truncated: number;
+}
+
+/**
+ * Where an attempt works, as every surface says it (ADR 0030): "on <branch> in worktree <name> of <repository>
+ * (<isolation>)", each part only when known, the isolation bare when it is the only one; "-" when nothing is.
+ */
+export function workspaceText(workspace: ExecutionWorkspace): string {
+	const words = [
+		...(workspace.branch === null ? [] : [`on ${workspace.branch}`]),
+		...(workspace.worktree === null ? [] : [`in worktree ${workspace.worktree}`]),
+		...(workspace.repository === null ? [] : [`of ${workspace.repository}`]),
+	];
+	// The isolation in brackets after the rest, or alone when it is all that is known (a told container).
+	if (workspace.isolation !== null) {
+		words.push(words.length === 0 ? workspace.isolation : `(${workspace.isolation})`);
+	}
+	return words.length === 0 ? "-" : words.join(" ");
+}
+
+/** What runs an attempt, as every surface says it (ADR 0030): "herdr pane-3, acts on cancel and retry". */
+export function runnerText(runner: ExecutionRunner): string {
+	const name = runner.instance === null ? runner.name : `${runner.name} ${runner.instance}`;
+	if (runner.controls.length === 0) return name;
+	return `${name}, acts on ${runner.controls.join(" and ")}`;
+}
+
+/**
+ * A post's workspace (ADR 0030): with `checkout` the caller's folder (or `folder`) is read and a Workspace entry goes
+ * before the posted one; a told `workspace` is written as told.
+ */
+export interface ExecutionPostPlace extends ExecutionPlaceInput {
+	readonly checkout?: boolean;
+}
+
+/** At most this many changed paths in one Workspace entry, as for a Git link (ADR 0028). */
+export const EXECUTION_WORKSPACE_PATHS_MAX = 500;
+
+/** A workspace as a runner or agent tells it, for a place ShipFR can't read (a container, a remote sandbox). */
+export interface ExecutionWorkspaceInput {
+	readonly repository?: string;
+	readonly branch?: string;
+	readonly worktree?: string;
+	readonly isolation?: ExecutionIsolation;
+	readonly paths?: readonly string[];
+}
+
+/**
+ * Where a start or a post reads or takes the attempt's workspace (ADR 0030). A start reads its folder's checkout
+ * unless a workspace is told; a post reads it only with `checkout`.
+ */
+export interface ExecutionPlaceInput {
+	/** The workspace as told; then nothing is read from Git. */
+	readonly workspace?: ExecutionWorkspaceInput;
+	/** An absolute folder on this machine to read the checkout in, instead of the caller's own (MCP: where the agent works). Never written. */
+	readonly folder?: string;
+}
+
 /** An execution as lists show it: its frontmatter, its state now, and no entry text. */
 export interface ExecutionSummary {
 	/** The execution's UID; null when its file has no valid one. */
@@ -64,6 +215,10 @@ export interface ExecutionSummary {
 	readonly latest: ExecutionLatest | null;
 	/** While it waits: the question it waits on (the last entry's `Blocker` or `Open input`), plain and short. */
 	readonly blocker: string | null;
+	/** The runner its frontmatter names (ADR 0030); null without one. */
+	readonly runner: ExecutionRunner | null;
+	/** Its latest Workspace entry (ADR 0030); null before the first. */
+	readonly workspace: ExecutionWorkspace | null;
 	/** The SHA-256 of the file's bytes. */
 	readonly revision: string;
 	/** The file's problems (ADR 0001's and ADR 0014's diagnostics); an error makes it invalid, never written. */
@@ -95,12 +250,16 @@ export interface ExecutionView {
 	readonly actor: string;
 	readonly session: string | null;
 	readonly last_update: string;
+	/** The runner (ADR 0030); null without one. */
+	readonly runner: ExecutionRunner | null;
+	/** Where it works: its latest Workspace entry (ADR 0030); null before the first. */
+	readonly workspace: ExecutionWorkspace | null;
 }
 
 /** One entry as read: its kind and number, the facts, the text and the fields, as written. */
 export interface ExecutionEntry {
-	readonly kind: "progress" | "handoff" | "resumed" | "submitted" | "ended";
-	/** The number after Progress, Handoff or Resumed; null for Submitted and Ended. */
+	readonly kind: "progress" | "handoff" | "workspace" | "resumed" | "submitted" | "ended";
+	/** The number after Progress, Handoff, Workspace or Resumed; null for Submitted and Ended. */
 	readonly n: number | null;
 	/** The `At` fact; null when it is missing. */
 	readonly at: string | null;
@@ -119,13 +278,15 @@ export interface ExecutionChange {
 }
 
 /** Starts work: claims the issue (or renews the caller's live claim) and opens an execution under it. */
-export interface StartExecutionInput {
+export interface StartExecutionInput extends ExecutionPlaceInput {
 	readonly scope: Scope;
 	/** The issue: a readable ID (`ATL-42`, any case) or a UID. */
 	readonly ref: string;
 	readonly holder: ClaimHolder;
 	/** How long the lease lasts from now: 1 to 1440 minutes; 60 when left out. */
 	readonly lease_minutes?: number;
+	/** The runner of the attempt (ADR 0030), written in its frontmatter; none when left out. */
+	readonly runner?: ExecutionRunnerInput;
 	/**
 	 * A key that makes the call safe to send again: a second call with the same key and input returns the first call's
 	 * claim and execution; with other input it fails with `conflict.idempotency_reused`.
@@ -248,7 +409,7 @@ export const EXECUTION_ENTRY_MAX_BYTES = 64 * 1024;
  * on the issue, renews its lease, and opens an execution first when none is live under it. Give the summary as
  * `summary`, or `body`: Markdown in the entry's own shape (the summary, then `### Links` and `### Blocker`).
  */
-export interface PostProgressInput {
+export interface PostProgressInput extends ExecutionPostPlace {
 	readonly scope: Scope;
 	/** The execution's ID (`ATL-44-e1`, any case) or UID; or an issue (readable ID or UID), for its live execution. */
 	readonly ref: string;
@@ -274,7 +435,7 @@ export interface PostProgressInput {
  * `### Done`, `### Remaining`, `### Files`, `### Decisions`, `### Checks run`, `### Problems`, `### Next step` and
  * `### Open input`).
  */
-export interface PostHandoffInput {
+export interface PostHandoffInput extends ExecutionPostPlace {
 	readonly scope: Scope;
 	/** The execution's ID or UID, or an issue, as for progress. */
 	readonly ref: string;
@@ -327,7 +488,7 @@ export interface ExecutionPost {
  * the target's gates), then records the summary and the changed source revision on the execution, which ends as
  * `submitted`, and releases the claim unless `keep_claim`. Give the summary as `summary`, or `body` (Markdown).
  */
-export interface SubmitIssueInput {
+export interface SubmitIssueInput extends Pick<ExecutionPlaceInput, "folder"> {
 	readonly scope: Scope;
 	/** The issue: a readable ID (`ATL-42`, any case) or a UID. */
 	readonly ref: string;

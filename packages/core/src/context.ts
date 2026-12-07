@@ -56,6 +56,7 @@ import { loadEvidenceOf } from "./evidence.ts";
 import {
 	type ExecutionFile,
 	type Liveness,
+	latestWorkspace,
 	loadExecutions,
 	namesIssue,
 	splitExecutionId,
@@ -1057,6 +1058,8 @@ async function lastHandoff(
 			agent: file.agent,
 			actor: file.actor,
 			via: file.via,
+			runner: file.runner,
+			workspace: latestWorkspace(file),
 			text: "",
 			cut: null,
 		},

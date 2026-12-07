@@ -1,14 +1,18 @@
 import {
 	type Diagnostic,
+	EXECUTION_CONTROLS,
 	EXECUTION_OUTCOMES,
+	EXECUTION_RUNNER_INSTANCE_MAX,
 	EXECUTION_SUMMARY_CHARS,
 	EXECUTIONS_FOLDER,
 	type ExecutionEntry,
 	type ExecutionLatest,
 	type ExecutionOutcome,
+	type ExecutionRunner,
 	type ExecutionState,
 	type ExecutionSummary,
 	type ExecutionView,
+	type ExecutionWorkspace,
 	type Outcome,
 	type ParsedSource,
 } from "@shipfr/contracts";
@@ -37,7 +41,15 @@ import type {
 	ExecutionsRead,
 	SourceRead,
 } from "./ports.ts";
-import { extensions, singleLine, timestamp, uid, type ValueCheck } from "./values.ts";
+import {
+	extensions,
+	isPlainMapping,
+	isSingleLine,
+	singleLine,
+	timestamp,
+	uid,
+	type ValueCheck,
+} from "./values.ts";
 
 /**
  * An execution's ID as ShipFR writes it: the issue's readable ID (dotted for a child, ADR 0017), `-e`, and a number
@@ -110,7 +122,49 @@ const outcome: ValueCheck = (value) =>
 			? null
 			: { code: "validation.bad_value", expected: `one of ${EXECUTION_OUTCOMES.join(", ")}` };
 
-/** ADR 0014's frontmatter of an execution file. */
+/**
+ * The attempt's runner (ADR 0030): `name` in the form of a profile name, an optional one-line `instance`, and
+ * `controls` drawn from cancel and retry, each once. Other keys in the mapping are kept and not read.
+ */
+const runner: ValueCheck = (value) => {
+	const expected =
+		"a mapping with name (a profile name), an optional instance (one line) and controls (cancel, retry)";
+	if (!isPlainMapping(value)) return { code: "validation.wrong_type", expected };
+	const { name, instance, controls } = value as Record<string, unknown>;
+	if (typeof name !== "string" || !AGENT_NAME.test(name)) {
+		return {
+			code: "validation.bad_value",
+			expected: `${expected}; name is missing or not a profile name`,
+		};
+	}
+	if (
+		instance !== undefined &&
+		(typeof instance !== "string" ||
+			!isSingleLine(instance) ||
+			instance.length > EXECUTION_RUNNER_INSTANCE_MAX)
+	) {
+		return {
+			code: "validation.bad_value",
+			expected: `${expected}; instance is one line of at most ${EXECUTION_RUNNER_INSTANCE_MAX} characters`,
+		};
+	}
+	if (controls !== undefined) {
+		const list = Array.isArray(controls) ? controls : null;
+		if (
+			list === null ||
+			list.some((item) => !(EXECUTION_CONTROLS as readonly unknown[]).includes(item)) ||
+			new Set(list).size !== list.length
+		) {
+			return {
+				code: "validation.bad_value",
+				expected: `${expected}; controls is a list of ${EXECUTION_CONTROLS.join(" and ")}, each once`,
+			};
+		}
+	}
+	return null;
+};
+
+/** ADR 0014's frontmatter of an execution file, with ADR 0030's runner. */
 const EXECUTION_RULES: FileRules = {
 	noun: "The execution",
 	keys: {
@@ -126,6 +180,7 @@ const EXECUTION_RULES: FileRules = {
 		started_at: { required: true, check: timestamp },
 		ended_at: { required: false, check: timestamp },
 		outcome: { required: false, check: outcome },
+		runner: { required: false, check: runner },
 		extensions: { required: false, check: extensions },
 	},
 	reserved: new Set(["evidence", "approvals", "requested_by"]),
@@ -148,6 +203,20 @@ const ENTRY_SHAPES: Readonly<
 			"Next step",
 			"Open input",
 		],
+	},
+	Workspace: {
+		facts: [
+			"At",
+			"Repository",
+			"Branch",
+			"Head",
+			"Base",
+			"Worktree",
+			"Isolation",
+			"Source",
+			"Paths truncated",
+		],
+		fields: ["Paths"],
 	},
 	Resumed: { facts: ["At", "Session", "Actor", "Via", "Generation"], fields: [] },
 	Submitted: { facts: ["At", "Branch", "Revision", "To"], fields: [] },
@@ -173,6 +242,8 @@ export interface ExecutionFile {
 	readonly startedAt: string | null;
 	readonly endedAt: string | null;
 	readonly outcome: ExecutionOutcome | null;
+	/** The runner its frontmatter names (ADR 0030), when the key follows its rule. */
+	readonly runner: ExecutionRunner | null;
 	/** The body's entries; null when the file can't be parsed. */
 	readonly body: ExecutionBody | null;
 	/** The body's text as read, for an entry's own text (ADR 0015); absent when the file can't be parsed. */
@@ -205,6 +276,7 @@ export function viewExecution(
 		startedAt: null,
 		endedAt: null,
 		outcome: null,
+		runner: null,
 		body: null,
 		valid: false,
 		newerSchema: false,
@@ -278,12 +350,59 @@ export function viewExecution(
 		startedAt: value("started_at"),
 		endedAt,
 		outcome: ended,
+		runner: runnerOf(value<Record<string, unknown>>("runner")),
 		body,
 		text: source.body,
 		diagnostics: ordered,
 		valid: !hasError(ordered),
 		newerSchema: validation.newerSchema,
 	};
+}
+
+/** A `runner` mapping that follows its rule, as contracts give it. */
+function runnerOf(value: Record<string, unknown> | null): ExecutionRunner | null {
+	if (value === null) return null;
+	return {
+		name: value.name as string,
+		instance: typeof value.instance === "string" ? value.instance : null,
+		controls: Array.isArray(value.controls) ? (value.controls as ExecutionRunner["controls"]) : [],
+	};
+}
+
+/** A Workspace entry as contracts give it (ADR 0030): its facts, and its `Paths` list. */
+export function workspaceOf(entry: ExecutionEntrySource): ExecutionWorkspace {
+	const fact = (label: string): string | null => {
+		const value = entry.facts.find(([name]) => name === label)?.[1];
+		return value === undefined || value === "" ? null : value;
+	};
+	const paths = entry.fields.find(([name]) => name === "Paths")?.[1] ?? "";
+	const truncated = Number(fact("Paths truncated") ?? "0");
+	return {
+		n: entry.n,
+		at: fact("At"),
+		repository: fact("Repository"),
+		branch: fact("Branch"),
+		head: fact("Head"),
+		base: fact("Base"),
+		worktree: fact("Worktree"),
+		isolation: fact("Isolation"),
+		source: fact("Source"),
+		paths: paths
+			.split("\n")
+			.map((line) => /^[-*+] (.*)$/.exec(line.trim())?.[1]?.trim() ?? "")
+			.filter((path) => path !== ""),
+		paths_truncated: Number.isInteger(truncated) && truncated > 0 ? truncated : 0,
+	};
+}
+
+/** The latest Workspace entry of a file (ADR 0030), or null before the first. */
+export function latestWorkspace(file: ExecutionFile): ExecutionWorkspace | null {
+	const entries = file.body?.entries ?? [];
+	for (let i = entries.length - 1; i >= 0; i--) {
+		const entry = entries[i] as ExecutionEntrySource;
+		if (entry.kind === "Workspace") return workspaceOf(entry);
+	}
+	return null;
 }
 
 /** ADR 0014's reading rules for entries: notes and warnings that never block anything. */
@@ -548,6 +667,8 @@ export function summarize(
 		last_update: lastUpdate,
 		entries: file.body?.entries.length ?? 0,
 		...whereItIs(file, state, askedOf(file, liveness)),
+		runner: file.runner,
+		workspace: latestWorkspace(file),
 		revision: file.revision ?? "",
 		diagnostics: file.diagnostics,
 	};
@@ -652,6 +773,8 @@ export function viewOfLive(summary: ExecutionSummary): ExecutionView | null {
 		actor: summary.actor,
 		session: summary.session,
 		last_update: summary.last_update ?? summary.started_at ?? "",
+		runner: summary.runner,
+		workspace: summary.workspace,
 	};
 }
 

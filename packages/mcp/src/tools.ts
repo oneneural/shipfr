@@ -2,6 +2,7 @@ import {
 	type ClaimHolder,
 	type CommandName,
 	type CommentPage,
+	type ExecutionRunnerInput,
 	type IssueClaim,
 	LIST_PAGE_DEFAULT,
 	type MilestonePage,
@@ -127,6 +128,27 @@ import {
 import { MCP_PROTOCOL_VERSIONS } from "./versions.ts";
 
 /**
+ * The runner of an attempt this session starts (ADR 0030): the one given, else the one the server's environment
+ * names (`SHIPFR_RUNNER`, set by a harness), else the session itself, named after its client, which acts on cancel:
+ * it hears of one on its next call.
+ */
+function runnerOf(
+	given: ExecutionRunnerInput | undefined,
+	session: McpSession,
+): ExecutionRunnerInput {
+	if (given !== undefined) return given;
+	if (session.runner !== null) return session.runner;
+	const client = session.connection().client?.name ?? "";
+	const name = client
+		.toLowerCase()
+		.replace(/[^a-z0-9-]+/g, "-")
+		.replace(/^[^a-z]+/, "")
+		.slice(0, 32)
+		.replace(/-+$/, "");
+	return { name: name === "" ? "mcp" : name, controls: ["cancel"] };
+}
+
+/**
  * One MCP connection's claims (SHIP-49): the holder it claims as, with a token the agent never sees, and the issues
  * it holds, released when the connection ends.
  */
@@ -142,6 +164,8 @@ export interface McpSession {
 	};
 	/** This ShipFR's version. */
 	readonly version: string;
+	/** The runner the server's environment names (ADR 0030); null when none does. */
+	readonly runner: ExecutionRunnerInput | null;
 	/** The version of the service the session's calls go through; null when none answers. */
 	serviceVersion(): Promise<string | null>;
 }
@@ -330,6 +354,9 @@ export const TOOLS: readonly Tool[] = [
 				...(args.claim === true ? { holder: session.holder() } : {}),
 				// A session with a profile skips issues delegated to another (ADR 0029).
 				...(agent === undefined ? {} : { agent }),
+				...(args.claim === true && args.start === true
+					? { runner: runnerOf(args.runner, session) }
+					: {}),
 			});
 			// A claim taken here is this session's, released with the others when it ends.
 			if (outcome.ok && outcome.value.claim) {
@@ -852,6 +879,9 @@ export const TOOLS: readonly Tool[] = [
 					holder: session.holder(),
 					...(args.lease_minutes === undefined ? {} : { lease_minutes: args.lease_minutes }),
 					...(args.start === undefined ? {} : { start: args.start }),
+					...(args.start === true ? { runner: runnerOf(args.runner, session) } : {}),
+					...(args.workspace === undefined ? {} : { workspace: args.workspace }),
+					...(args.folder === undefined ? {} : { folder: args.folder }),
 				}),
 			),
 	}),

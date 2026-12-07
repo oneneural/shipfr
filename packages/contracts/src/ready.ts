@@ -1,6 +1,10 @@
 import type { Scope } from "./api.ts";
 import type { ClaimHolder, ClaimView } from "./claim.ts";
-import type { ExecutionChange } from "./execution.ts";
+import type {
+	ExecutionChange,
+	ExecutionRunnerInput,
+	ExecutionWorkspaceInput,
+} from "./execution.ts";
 import type { CriteriaProgress, IssueStatus, Priority, ProjectRef } from "./issue.ts";
 import type { WorkflowState } from "./workflow.ts";
 
@@ -97,6 +101,12 @@ export interface NextIssueInput {
 	 * `delegated`. Without one nothing is skipped for its delegate. With `claim`, `holder.agent` is used when this is absent.
 	 */
 	readonly agent?: string;
+	/** With `start`: the attempt's runner (ADR 0030). */
+	readonly runner?: ExecutionRunnerInput;
+	/** With `start`: the workspace as told, instead of the checkout read in the caller's folder (ADR 0030). */
+	readonly workspace?: ExecutionWorkspaceInput;
+	/** With `start`: the folder to read the checkout in, instead of the caller's (ADR 0030). */
+	readonly folder?: string;
 }
 
 /** The next ready issue: its row as `issue ready` gives it, and the claim taken on it (null without `claim`). */

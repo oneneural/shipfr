@@ -1,5 +1,11 @@
-import type { ExecutionState } from "@shipfr/contracts";
-import { AlertTriangle, Clock } from "lucide-react";
+import {
+	type ExecutionRunner,
+	type ExecutionState,
+	type ExecutionWorkspace,
+	runnerText,
+	workspaceText,
+} from "@shipfr/contracts";
+import { AlertTriangle, Clock, GitBranch } from "lucide-react";
 import type { ReactElement } from "react";
 import { heartbeatAgo } from "../agents.ts";
 import { fullTime } from "../issues.ts";
@@ -63,6 +69,46 @@ export function AgentDot({ quiet }: { quiet: boolean }): ReactElement {
 					: "bg-status-done motion-safe:animate-pulse [animation-duration:2s]",
 			)}
 		/>
+	);
+}
+
+/**
+ * What runs an execution and where it works (ADR 0030), in the words the CLI uses: "Run by herdr pane-3" and the
+ * branch, worktree and isolation of its latest Workspace entry. Nothing when neither is recorded.
+ */
+export function ExecutionPlace({
+	runner,
+	workspace,
+	className,
+}: {
+	runner: ExecutionRunner | null;
+	workspace: ExecutionWorkspace | null;
+	className?: string;
+}): ReactElement | null {
+	if (runner === null && workspace === null) return null;
+	return (
+		<span
+			className={cn(
+				"flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-muted-foreground text-xs",
+				className,
+			)}
+		>
+			{workspace === null ? null : (
+				<span
+					className="inline-flex min-w-0 items-center gap-1.5"
+					data-execution-workspace=""
+					title={workspace.source === "told" ? "As the runner told it" : "Read from Git"}
+				>
+					<GitBranch className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+					<span className="truncate font-mono">{workspaceText(workspace)}</span>
+				</span>
+			)}
+			{runner === null ? null : (
+				<span className="truncate" data-execution-runner="">
+					Run by {runnerText(runner)}
+				</span>
+			)}
+		</span>
 	);
 }
 
