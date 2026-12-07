@@ -1376,6 +1376,21 @@ export type ClaimsRead =
 	| { readonly kind: "unavailable"; readonly message: string };
 
 /**
+ * Every held claim of several projects, read in one snapshot (ADR 0031, active agents across projects): by project UID
+ * each project's held claims by issue UID and its epoch, and the latest time seen; or why the store can't say.
+ */
+export type AllClaimsRead =
+	| {
+			readonly kind: "read";
+			readonly projects: ReadonlyMap<
+				string,
+				{ readonly records: ReadonlyMap<string, ClaimRecord>; readonly epoch: number }
+			>;
+			readonly highWater: string | null;
+	  }
+	| { readonly kind: "unavailable"; readonly message: string };
+
+/**
  * What reading a project's executions found (ADR 0014): every execution row and every claim row (any state) of the
  * project, the latest time seen and the project's epoch, read in one snapshot; or why the store can't say.
  */
@@ -1399,6 +1414,11 @@ export interface ClaimReader {
 	readClaim(key: ClaimKey, token?: string): Promise<ClaimRead>;
 	/** Every held claim of a project in one read (SHIP-273.2): one transaction, on one handle. */
 	readClaims(projectUid: string): Promise<ClaimsRead>;
+	/**
+	 * Every held claim of these projects in one read (ADR 0031): one transaction, on one handle, whatever the number of
+	 * projects. A project with none is in the answer with no records.
+	 */
+	readAllClaims(projectUids: readonly string[]): Promise<AllClaimsRead>;
 	/** Every execution of a project and the claims they run under, in one read. */
 	readExecutions(projectUid: string): Promise<ExecutionsRead>;
 }

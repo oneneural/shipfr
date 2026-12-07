@@ -466,8 +466,9 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
  * creating a project in the home (SHIP-299.3), saving a document in a writable mount (SHIP-305.5), archiving or
  * unarchiving a project (SHIP-301), a person's review of an issue's plan with its reviews (ADR 0026: a token call
  * needs the CLI's terminal mark for that), a person's observation recorded as evidence, with an issue's evidence
- * (ADR 0026), an issue's Git links with their history, adding one as told (ADR 0028), and the requests to people
- * with a person's answer or withdrawal from the inbox and the issue page (ADR 0029; asking one needs the token).
+ * (ADR 0026), an issue's Git links with their history, adding one as told (ADR 0028), the requests to people
+ * with a person's answer or withdrawal from the inbox and the issue page (ADR 0029; asking one needs the token), and
+ * the live claims across the projects for the status bar (ADR 0031).
  * Everything else, adding an existing folder, unregistering a project, the home,
  * binding, mount, import, workflow, document create, milestone, agent and execution writes, every other claim write
  * and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
@@ -490,6 +491,8 @@ const BROWSER_METHODS: readonly Method[] = [
 	"indexStatus",
 	"showWorkflow",
 	"listAgents",
+	// ADR 0031: the status bar's active agents outside a project.
+	"listLiveClaims",
 	"readyIssues",
 	"listExecutions",
 	"showExecution",

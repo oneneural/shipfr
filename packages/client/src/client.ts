@@ -173,6 +173,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		releaseClaim: call("releaseClaim"),
 		revokeClaim: call("revokeClaim"),
 		resetClaims: call("resetClaims"),
+		listLiveClaims: call("listLiveClaims"),
 		listDocs: call("listDocs"),
 		showDoc: call("showDoc"),
 		listDocLinks: call("listDocLinks"),

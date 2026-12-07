@@ -330,6 +330,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"indexStatus",
 			"showWorkflow",
 			"listAgents",
+			"listLiveClaims",
 			"readyIssues",
 			"listExecutions",
 			"showExecution",

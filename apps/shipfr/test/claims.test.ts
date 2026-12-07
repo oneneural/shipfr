@@ -1,12 +1,19 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createServiceClient } from "@shipfr/client";
-import type { Envelope, IssueClaim, IssueList, IssueShow, ServiceEvent } from "@shipfr/contracts";
+import type {
+	Envelope,
+	IssueClaim,
+	IssueList,
+	IssueShow,
+	LiveClaimList,
+	ServiceEvent,
+} from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { main } from "../src/compose.ts";
 import { machine, snapshot } from "./harness.ts";
@@ -582,5 +589,59 @@ describe("reads with claims present", () => {
 			),
 		);
 		expect(existsSync(runtime)).toBe(true);
+	});
+});
+
+describe("who is active across the projects (SHIP-337.3)", () => {
+	it("claim list --all prints every live holder, reads no issue file, and refuses --project with it", async () => {
+		const { m, atlas } = await registered();
+		const plain = m.project("plain");
+		data(json(["project", "add", "--init", "--key", "PLN"], plain, m));
+		data(json(["issue", "create", "--title", "Board polish"], plain, m));
+		data(json<IssueClaim>(["issue", "claim", "ATL-42"], atlas, m, "claude-1"));
+		data(json<IssueClaim>(["issue", "claim", "ATL-43"], atlas, m, "codex-1"));
+		data(json<IssueClaim>(["issue", "claim", "PLN-1"], plain, m, "claude-1"));
+
+		// Every project's issues unreadable: the list comes from the runtime store alone.
+		const folders = [join(atlas, ".shipfr", "issues"), join(plain, ".shipfr", "issues")];
+		for (const folder of folders) chmodSync(folder, 0o000);
+		try {
+			const all = data(json<LiveClaimList>(["claim", "list", "--all"], m.home, m));
+			expect(all.holders).toStrictEqual(["claude-1", "codex-1"]);
+			expect(all.total).toBe(3);
+			expect(
+				all.projects.map(({ project, claims }) => [
+					project.key,
+					claims.map(({ claim }) => claim.actor),
+				]),
+			).toStrictEqual([
+				["ATL", ["claude-1", "codex-1"]],
+				["PLN", ["claude-1"]],
+			]);
+			const text = shipfr(["claim", "list", "--all"], m.home, m);
+			seen.push(text.stdout);
+			expect(text.code).toBe(0);
+			expect(text.stdout).toContain("2 agents active, 3 claims, in 2 projects");
+			expect(text.stdout).toMatch(/\nPLN +[0-9a-f-]+ +claude-1 \(cli\) /);
+
+			const here = data(json<LiveClaimList>(["claim", "list"], plain, m));
+			expect(here.holders).toStrictEqual(["claude-1"]);
+			expect(here.projects.map(({ project }) => project.key)).toStrictEqual(["PLN"]);
+		} finally {
+			for (const folder of folders) chmodSync(folder, 0o755);
+		}
+
+		const both = shipfr(["claim", "list", "--all", "--project", "ATL"], m.home, m);
+		expect(both.code).toBe(2);
+		expect(both.stderr).toContain("Give either --all or --project, not both.");
+
+		data(json<IssueClaim>(["issue", "release", "ATL-42"], atlas, m, "claude-1"));
+		data(json<IssueClaim>(["issue", "release", "PLN-1"], plain, m, "claude-1"));
+		data(json<IssueClaim>(["issue", "release", "ATL-43"], atlas, m, "codex-1"));
+		const none = shipfr(["claim", "list", "--all"], m.home, m);
+		expect(none.stdout).toContain(
+			"No agents active: no one holds a claim in any registered project.",
+		);
+		expectNoToken(m, seen);
 	});
 });

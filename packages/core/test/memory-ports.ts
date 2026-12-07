@@ -14,6 +14,7 @@ import type {
 	AgentStore,
 	AgentsDecision,
 	AgentsSnapshot,
+	AllClaimsRead,
 	BacklogFile,
 	BacklogFolderRead,
 	BacklogReader,
@@ -2070,6 +2071,21 @@ export class MemoryRuntime implements RuntimeStore {
 			highWater: this.highWater,
 			epoch: this.epochOf(projectUid).epoch,
 		};
+	}
+
+	async readAllClaims(projectUids: readonly string[]): Promise<AllClaimsRead> {
+		this.calls.push(`read all claims ${projectUids.join(",")}`);
+		if (this.unreadable !== undefined) return { kind: "unavailable", message: this.unreadable };
+		const projects = new Map<string, { records: Map<string, ClaimRecord>; epoch: number }>();
+		for (const uid of projectUids) {
+			projects.set(uid, { records: new Map(), epoch: this.epochOf(uid).epoch });
+		}
+		for (const [key, row] of this.claims) {
+			const [project, issue] = key.split(" ");
+			if (project === undefined || issue === undefined || row.record.state !== "held") continue;
+			projects.get(project)?.records.set(issue, structuredClone(row.record));
+		}
+		return { kind: "read", projects, highWater: this.highWater };
 	}
 
 	private epochOf(projectUid: string): ClaimEpoch {

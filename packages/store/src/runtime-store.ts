@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { EXECUTION_OUTCOMES } from "@shipfr/contracts";
 import {
+	type AllClaimsRead,
 	type ClaimDecision,
 	type ClaimEpoch,
 	type ClaimKey,
@@ -746,6 +747,27 @@ export function createFileRuntimeStore(
 					highWater: highWaterIn(tables.db),
 					epoch: epochIn(tables, projectUid, path),
 				};
+			});
+		},
+		async readAllClaims(projectUids: readonly string[]): Promise<AllClaimsRead> {
+			const wanted = new Set(projectUids);
+			return readClaimTables((tables) => {
+				const projects = new Map<string, { records: Map<string, ClaimRecord>; epoch: number }>();
+				for (const uid of wanted) {
+					projects.set(uid, {
+						records: new Map(),
+						epoch: tables === null ? 1 : epochIn(tables, uid, path),
+					});
+				}
+				if (tables === null) return { kind: "read", projects, highWater: null };
+				// One query for every project: only held claims can be live, and rows of unlisted projects are skipped.
+				const rows = tables.db
+					.prepare("SELECT * FROM claims WHERE state = 'held'")
+					.all() as unknown as (ClaimRow & { project_uid: string; issue_uid: string })[];
+				for (const row of rows) {
+					projects.get(row.project_uid)?.records.set(row.issue_uid, claimOf(row, path));
+				}
+				return { kind: "read", projects, highWater: highWaterIn(tables.db) };
 			});
 		},
 		close() {

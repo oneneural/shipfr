@@ -18,6 +18,7 @@ import {
 	type IndexStatus,
 	type IssueList,
 	type IssueShow,
+	type LiveClaimList,
 	type MilestoneList,
 	type MilestoneShow,
 	type ProjectDetail,
@@ -401,6 +402,17 @@ export const searchQuery = (
 export const agentsQuery = queryOptions({
 	queryKey: ["agents"],
 	queryFn: (): Promise<AgentList> => unwrap(service.listAgents()),
+	retry: false,
+});
+
+/**
+ * The live claims across the registered projects (ADR 0031), for the status bar's "n agents active" outside a project:
+ * one read of the runtime store, no issue file, so the projects page still reads a row's issues only near the view.
+ * Under its own key, read again on a claim's, an execution's or a project's event (`invalidationsFor`).
+ */
+export const liveClaimsQuery = queryOptions({
+	queryKey: ["live-claims"],
+	queryFn: (): Promise<LiveClaimList> => unwrap(service.listLiveClaims({})),
 	retry: false,
 });
 

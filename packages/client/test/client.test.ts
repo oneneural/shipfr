@@ -156,6 +156,7 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	useWorkflow: [{ scope: { cwd: "/a" }, workflow: "software", map: { todo: "ready" } }],
 	validateWorkflow: [{ scope: { cwd: "/a" }, workflow: "delivery.md" }],
 	listAgents: [],
+	listLiveClaims: [{}],
 	addAgent: [{ name: "ship-cl", client: "claude-code" }],
 	showAgent: [{ name: "ship-cl" }],
 	removeAgent: [{ name: "ship-cl" }],

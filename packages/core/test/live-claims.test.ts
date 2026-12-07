@@ -9,6 +9,7 @@ import {
 	MemoryContent,
 	MemoryRegistry,
 	memoryPorts,
+	RESEARCH_UID,
 	uid,
 } from "./memory-ports.ts";
 
@@ -134,5 +135,112 @@ describe("a project's live claims", () => {
 					"Claims can't be read, so who holds each issue is not shown: runtime.sqlite is locked",
 			},
 		]);
+	});
+});
+
+// ADR 0031 (SHIP-337.3): the live claims of every registered project in one read of the runtime store, for the status
+// bar outside a project and `claim list --all`. No issue file is read.
+describe("live claims across projects", () => {
+	const WEB = "/dev/web";
+	const issueOfWeb = (n: number) =>
+		issueText(n, { id: `"WEB-${n}"`, project_uid: `"${RESEARCH_UID}"` });
+
+	function two() {
+		const content = new MemoryContent()
+			.descriptor(ROOT, descriptorText(ATLAS_UID, "ATL", "Atlas"))
+			.descriptor(WEB, descriptorText(RESEARCH_UID, "WEB", "Web"));
+		for (const n of [41, 42]) content.issue(ROOT, `ATL-${n}-i.md`, issueText(n));
+		content.issue(WEB, "WEB-51-i.md", issueOfWeb(51));
+		const ports = memoryPorts(
+			content,
+			new MemoryRegistry()
+				.with({ uid: ATLAS_UID, path: ROOT, added_at: "2026-11-01T09:00:00Z" })
+				.with({ uid: RESEARCH_UID, path: WEB, added_at: "2026-11-02T09:00:00Z" }),
+		);
+		let now = START;
+		const clock = { now: () => new Date(now) };
+		const api: ShipfrApi = createShipfr({ ...ports, clock });
+		return {
+			api,
+			content,
+			ports,
+			tick: (ms: number) => {
+				now += ms;
+			},
+			claim: (holder: ClaimHolder, cwd: string, ref: string, lease_minutes = 60) =>
+				api.claimIssue({ scope: { cwd }, ref, holder, lease_minutes }),
+		};
+	}
+
+	it("lists each project's live claims, the distinct holders and the total, from one runtime read", async () => {
+		const t = two();
+		value(await t.claim(A, ROOT, "ATL-42"));
+		value(await t.claim(B, ROOT, "ATL-41", 30));
+		value(await t.claim(A, WEB, "WEB-51"));
+		t.ports.runtime.calls.splice(0);
+		const list = value(await t.api.listLiveClaims({}));
+		expect(list.holders).toStrictEqual(["ship-cl", "ship-cx"]);
+		expect(list.total).toBe(3);
+		expect(
+			list.projects.map(({ project, claims }) => [
+				project.key,
+				claims.map(({ issue_uid, claim }) => [issue_uid, claim.actor]),
+			]),
+		).toStrictEqual([
+			[
+				"ATL",
+				[
+					[uid(42), "ship-cl"],
+					[uid(41), "ship-cx"],
+				],
+			],
+			["WEB", [[uid(51), "ship-cl"]]],
+		]);
+		expect(t.ports.runtime.calls).toStrictEqual([`read all claims ${ATLAS_UID},${RESEARCH_UID}`]);
+	});
+
+	it("reads no issue file: it answers while every issue is unreadable", async () => {
+		const t = two();
+		value(await t.claim(A, ROOT, "ATL-42"));
+		value(await t.claim(B, WEB, "WEB-51"));
+		t.content.readIssueFile = () => {
+			throw new Error("an issue file was read");
+		};
+		t.content.unlistable.set(ROOT, "EACCES");
+		t.content.unlistable.set(WEB, "EACCES");
+		const list = value(await t.api.listLiveClaims({}));
+		expect(list.total).toBe(2);
+		expect(list.holders).toStrictEqual(["ship-cl", "ship-cx"]);
+	});
+
+	it("leaves out ended leases, claims from before a reset and projects with none", async () => {
+		const t = two();
+		value(await t.claim(A, ROOT, "ATL-42"));
+		value(await t.claim(B, WEB, "WEB-51", 30));
+		t.tick(30 * MINUTE);
+		let list = value(await t.api.listLiveClaims({}));
+		expect(list.projects.map(({ project }) => project.key)).toStrictEqual(["ATL"]);
+		expect(list.holders).toStrictEqual(["ship-cl"]);
+		value(await t.api.resetClaims({ scope: { cwd: ROOT }, actor: "dana" }));
+		list = value(await t.api.listLiveClaims({}));
+		expect(list).toStrictEqual({ projects: [], holders: [], total: 0 });
+	});
+
+	it("gives one project's with a scope", async () => {
+		const t = two();
+		value(await t.claim(A, ROOT, "ATL-42"));
+		value(await t.claim(B, WEB, "WEB-51"));
+		const list = value(await t.api.listLiveClaims({ scope: { cwd: WEB } }));
+		expect(list.holders).toStrictEqual(["ship-cx"]);
+		expect(list.projects.map(({ project }) => project.key)).toStrictEqual(["WEB"]);
+	});
+
+	it("says so when the runtime store can't be read, and lists none", async () => {
+		const t = two();
+		t.ports.runtime.unreadable = "runtime.sqlite is not ShipFR's";
+		const outcome = await t.api.listLiveClaims({});
+		if (!outcome.ok) throw new Error(outcome.error.message);
+		expect(outcome.value).toStrictEqual({ projects: [], holders: [], total: 0 });
+		expect(outcome.warnings.map(({ code }) => code)).toStrictEqual(["claims.unavailable"]);
 	});
 });

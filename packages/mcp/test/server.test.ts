@@ -122,6 +122,7 @@ function fakeApi(
 		useWorkflow: answer("useWorkflow"),
 		validateWorkflow: answer("validateWorkflow"),
 		listAgents: answer("listAgents"),
+		listLiveClaims: answer("listLiveClaims"),
 		addAgent: answer("addAgent"),
 		showAgent: answer("showAgent"),
 		removeAgent: answer("removeAgent"),

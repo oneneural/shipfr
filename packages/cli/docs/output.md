@@ -948,6 +948,32 @@ Claims live in `runtime.sqlite` in the data folder, never in project files.
   with nothing to do, `ATL-42  Add email sign-in is not claimed; nothing to release`.
 - `claim` has `epoch`, the project's claim epoch when it was granted (below).
 
+### Who holds what
+
+`claim list` lists the project's live claims, and `claim list --all` every registered project's: who is active, from one read of `runtime.sqlite` that reads no issue file ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#active-agents-across-projects-ship-327-call-15)).
+A claim whose lease ended, or that a reset ended, isn't listed. `--all` with `--project` is a usage error (exit 2).
+
+`claim list` (`LiveClaimList`, command `claim.list`):
+
+```json
+{
+  "projects": [
+    {
+      "project": { "uid": "019b...", "key": "ATL", "name": "Atlas", "path": "/Users/dana/dev/atlas", "state": "ok" },
+      "claims": [
+        { "issue_uid": "019b...", "claim": { "actor": "claude-1", "via": "cli", "agent": null, "session": null, "generation": 1, "claimed_at": "...", "renewed_at": "...", "expires_at": "2026-12-02T11:40:00.000Z" } }
+      ]
+    }
+  ],
+  "holders": ["claude-1", "codex-1"],
+  "total": 3
+}
+```
+
+- `projects` lists only projects with a live claim, as `project list` orders them; each project's claims by holder, then lease end. `holders` are the distinct actors, and `total` counts the claims.
+- A `runtime.sqlite` that can't be read gives empty lists and the warning `claims.unavailable`.
+- Text output: `2 agents active, 3 claims, in 2 projects`, then `PROJECT`, `ISSUE` (the UID), `HOLDER` and `UNTIL` (in [local time](#text-and-json)), and the command that shows an issue by its UID; with none, `No agents active: no one holds a claim in any registered project.` (`in this project.` without `--all`).
+
 ### Changing the status of a claimed issue
 
 Only the holder of a live claim changes a claimed issue's `status` or blocks and unblocks it (all five blocked keys, `CLAIM_PROTECTED_FIELDS`).

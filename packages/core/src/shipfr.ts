@@ -28,7 +28,13 @@ import {
 } from "./archive-project.ts";
 import { bindRepository, unbindRepository } from "./bind-repository.ts";
 import { checkImportBundle } from "./bundle-check.ts";
-import { type ClaimOperation, type ClaimRequest, parseRequest, resetClaims } from "./claims.ts";
+import {
+	type ClaimOperation,
+	type ClaimRequest,
+	liveClaimsAcross,
+	parseRequest,
+	resetClaims,
+} from "./claims.ts";
 import { listComments } from "./comment-reads.ts";
 import { addComment } from "./comment-writes.ts";
 import { issueContext } from "./context.ts";
@@ -613,6 +619,18 @@ export function createShipfr(ports: Ports): Shipfr {
 				inProject(scope, "read", (project) =>
 					ports.locks.withProjectLock(project.uid, () => resetClaims(ports, project, { actor })),
 				),
+			),
+		// One read-only pass over the runtime store for every project (ADR 0031): the registry and descriptors are read,
+		// never an issue file, so a page that shows the count everywhere costs one query.
+		listLiveClaims: ({ scope }) =>
+			guard(() =>
+				scope === undefined
+					? loadProjects(reader).then((projects) =>
+							liveClaimsAcross(ports.runtime, ports.clock, projects),
+						)
+					: inProject(scope, "read", (project) =>
+							liveClaimsAcross(ports.runtime, ports.clock, [project]),
+						),
 			),
 		// Documents are read through the reader only: listing and showing never write (SHIP-45, ADR 0010).
 		listDocs: ({ scope, ...ask }) =>

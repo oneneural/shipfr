@@ -212,6 +212,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	releaseClaim: { scope, ref: "ATL-42", holder: HOLDER },
 	revokeClaim: { scope, ref: "ATL-42", actor: "dana" },
 	resetClaims: { scope, actor: "dana" },
+	listLiveClaims: {},
 	listDocs: { scope, mount: "docs" },
 	showDoc: { scope, path: "docs/guide.md" },
 	listDocLinks: { scope, problems: true },

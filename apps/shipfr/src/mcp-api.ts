@@ -204,6 +204,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			releaseClaim: through("releaseClaim"),
 			revokeClaim: through("revokeClaim"),
 			resetClaims: through("resetClaims"),
+			listLiveClaims: through("listLiveClaims"),
 			listDocs: through("listDocs"),
 			showDoc: through("showDoc"),
 			listDocLinks: through("listDocLinks"),

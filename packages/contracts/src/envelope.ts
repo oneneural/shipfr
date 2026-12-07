@@ -64,6 +64,7 @@ export type CommandName =
 	| "issue.renew"
 	| "issue.release"
 	| "issue.revoke"
+	| "claim.list"
 	| "milestone.create"
 	| "milestone.list"
 	| "milestone.show"

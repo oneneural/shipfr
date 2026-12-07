@@ -3,9 +3,9 @@ import { useIsFetching, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, Check, Circle, UserRound, X } from "lucide-react";
 import { type ReactElement, useEffect, useState } from "react";
-import { agentsQuery, indexStatusQuery, issuesQuery } from "../api.ts";
+import { indexStatusQuery, issuesQuery, liveClaimsQuery } from "../api.ts";
 import { AGENTS_HREF } from "../commands.ts";
-import { agentsLabel, heldIssues, profilesLabel } from "../issues.ts";
+import { activeHolders, activeLabel, agentsLabel, heldIssues } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useNow } from "../lib/hooks.ts";
 import {
@@ -286,9 +286,9 @@ function ConflictItem({
 /**
  * Who works in the project in view (wireframe 04's "2 agents active"): the holders of its live claims, from the issue
  * list the views read too, so it comes and goes live with the claim events, and a lease that ends goes by this browser's
- * clock. Outside a project, the workspace's agent profiles (`listAgents`): counting every project's live claims would
- * read every project's issues on every page, and the projects page reads a row's issues only once it comes near the
- * view. A link to the agents view (SHIP-314.1), which lists who is active with their work and heartbeats, and holds
+ * clock. Outside a project, the distinct holders of every registered project's live claims, from one read of the
+ * runtime store that reads no issue file (`listLiveClaims`, ADR 0031), so the projects page still reads a row's issues
+ * only once it comes near the view. A link to the agents view (SHIP-314.1), which lists who is active with their work and heartbeats, and holds
  * Reset claims…; it reads nothing more and writes nothing.
  */
 function Agents({ project }: { project: ProjectSummary | undefined }): ReactElement {
@@ -314,16 +314,18 @@ function ProjectAgents({ project }: { project: ProjectSummary }): ReactElement {
 }
 
 function WorkspaceAgents(): ReactElement {
-	const profiles = useQuery(agentsQuery).data?.agents;
+	const live = useQuery(liveClaimsQuery);
+	const now = useNow(15_000);
+	const holders = live.data === undefined ? 0 : activeHolders(live.data, now);
 	return (
 		<Link
 			to={AGENTS_HREF}
-			data-agents={profiles?.length ?? 0}
+			data-agents={holders}
 			title="Open every project's agents"
 			className={BAR_BUTTON}
 		>
 			<UserRound className="size-3" strokeWidth={1.5} aria-hidden="true" />
-			{profiles === undefined ? "Agents…" : profilesLabel(profiles.length)}
+			{live.isError ? "Agents" : live.data === undefined ? "Agents…" : activeLabel(holders)}
 		</Link>
 	);
 }
