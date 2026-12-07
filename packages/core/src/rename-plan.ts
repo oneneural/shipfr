@@ -164,9 +164,9 @@ export async function planRename(
 
 	const { owner } = await collectDocuments(content, project, await resolveMounts(content, project));
 	const listed = [...owner.keys()];
-	const before = wikiIndex(
-		listed.filter((path) => path !== to).map((path) => ({ path, id: null })),
-	);
+	// A settle's `from` may be gone already: wiki links still name it as they did before the move.
+	const named = listed.includes(from) ? listed : [...listed, from];
+	const before = wikiIndex(named.filter((path) => path !== to).map((path) => ({ path, id: null })));
 	const after = wikiIndex(
 		[...listed.filter((path) => path !== from && path !== to), to].map((path) => ({
 			path,

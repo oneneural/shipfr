@@ -751,6 +751,35 @@ describe("renameDoc", () => {
 			expect(ports.runtime.writes.size).toBe(0);
 		});
 
+		it("counts a referrer that names the deleted file only by a wiki link", async () => {
+			const from = "docs/old/solo.md";
+			const to = "docs/new/solo.md";
+			const { api, content, text, ports } = atlas({
+				[from]: "# Solo\n",
+				"docs/wiki.md": "See [[solo]] and [[docs/old/solo.md|it]].\n",
+			});
+			let writes = 0;
+			content.beforeDocumentWrite = () => {
+				writes += 1;
+				// The first document write after the new file is docs/wiki.md: the process dies before it.
+				if (writes === 1) throw new Error("killed");
+			};
+			expect((await api.renameDoc({ scope, from, to })).ok).toBe(false);
+			content.beforeDocumentWrite = undefined;
+			content.documents.delete(`${ROOT}/${from}`);
+			const seen = ports.events.changes.length;
+			value(await api.createDoc({ scope, path: "docs/new.md", body: "# New\n" }));
+			const told = ports.events.changes
+				.slice(seen)
+				.flatMap((change) =>
+					change.kind === "document.changed" && change.document.path === to
+						? [change.document]
+						: [],
+				);
+			expect(told).toStrictEqual([{ path: to, mount: "docs", previous_path: null }]);
+			expect(text("docs/wiki.md")).toBe("See [[solo]] and [[docs/old/solo.md|it]].\n");
+		});
+
 		it("never guesses the new path's mount: one no mount shows as a document is told by no event", async () => {
 			const { api, content, ports } = await finishedButOpen();
 			content.descriptor(
