@@ -230,16 +230,16 @@ describe.skipIf(browser === null)("epics in the browser (ADR 0031)", () => {
 				`document.querySelector('[data-edit="epic-due"]')?.textContent === "2027-01-15"`,
 			);
 			await page.click("[data-epic-edit-body]");
-			await page.fill('[data-edit="epic-body"]', "Sign in with a passkey, then **ATL-42**.");
+			await page.fill('[data-edit="epic-body"]', "Sign in with a **passkey**.");
 			await page.click("[data-epic-body-save]");
 			await shows(
 				page,
-				`document.querySelector("[data-epic-page] strong")?.textContent === "ATL-42"`,
+				`document.querySelector("[data-epic-page] strong")?.textContent === "passkey"`,
 			);
 			await accessible(page, "an edited epic's page");
 			const edited = data<EpicShow>(m, atlas, ["epic", "show", uid]).epic;
 			expect(edited).toMatchObject({ title: "Passkey sign-in", due: "2027-01-15" });
-			expect(edited.body).toBe("\nSign in with a passkey, then **ATL-42**.\n");
+			expect(edited.body).toBe("\nSign in with a **passkey**.\n");
 
 			// A body changed from the CLI while the field is open is refused, and the text stays.
 			await page.click("[data-epic-edit-body]");

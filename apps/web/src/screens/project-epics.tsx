@@ -551,7 +551,7 @@ function EpicDue({ epic, edit }: { epic: EpicDetail; edit: EpicEditing }): React
 			<button
 				type="button"
 				data-edit="epic-due"
-				aria-label={epic.due === null ? "Due date: none" : `Due date: ${epic.due}`}
+				aria-label={`Due date: ${epic.due ?? "No due date"}`}
 				onClick={() => {
 					revision.current = epic.revision;
 					setDraft(epic.due ?? "");
