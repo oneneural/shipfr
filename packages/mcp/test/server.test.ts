@@ -36,6 +36,7 @@ function docs(n: number): DocList {
 		reviewed_at: null,
 		review_state: null,
 		superseded_by: null,
+		archived_at: null,
 	}));
 	return {
 		project: { uid: "u", key: "ATL", name: "Atlas", path: CWD, state: "ok" },
@@ -44,6 +45,7 @@ function docs(n: number): DocList {
 		],
 		documents,
 		total: n,
+		archived_left_out: 0,
 		next_cursor: null,
 		skipped: [{ path: "docs/big.md", mount: "docs", reason: "too_large" }],
 	};

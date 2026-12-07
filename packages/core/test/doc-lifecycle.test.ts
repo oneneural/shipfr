@@ -401,3 +401,180 @@ describe("reviewing a document", () => {
 		expect(value(await api.showDoc({ scope, path })).document.review_state).toBe("current");
 	});
 });
+
+describe("archiving a document", () => {
+	it("writes only archived_at, keeps the file where it is, and keeps the first day on a repeat", async () => {
+		const { api, text, content } = atlas();
+		const path = "docs/spec.md";
+		const before = [...content.documents.keys()].sort();
+		let read = value(await api.showDoc({ scope, path })).document;
+		const archived = value(
+			await api.updateDoc({ scope, path, expected_revision: read.revision, archived: true }),
+		);
+		expect(archived.change).toBe("updated");
+		expect(text(path)).toBe(
+			SPEC.replace(
+				"superseded_by: docs/search-v2.md\n",
+				'superseded_by: docs/search-v2.md\narchived_at: "2026-11-29"\n',
+			),
+		);
+		expect(archived.document.archived_at).toBe("2026-11-29");
+		expect([...content.documents.keys()].sort()).toStrictEqual(before);
+
+		// Archived, it is still read and written; archiving it again keeps its day and writes nothing.
+		read = value(await api.showDoc({ scope, path })).document;
+		expect(read).toMatchObject({ archived_at: "2026-11-29", diagnostics: [] });
+		const again = value(
+			await api.updateDoc({ scope, path, expected_revision: read.revision, archived: true }),
+		);
+		expect(again.change).toBe("unchanged");
+		value(
+			await api.updateDoc({
+				scope,
+				path,
+				expected_revision: read.revision,
+				body: "\nStill here.\n",
+			}),
+		);
+		read = value(await api.showDoc({ scope, path })).document;
+		expect(read).toMatchObject({ archived_at: "2026-11-29", body: "\nStill here.\n" });
+
+		// Unarchiving clears it in place.
+		const restored = value(
+			await api.updateDoc({ scope, path, expected_revision: read.revision, archived: false }),
+		);
+		expect(restored.document.archived_at).toBeNull();
+		expect(text(path)).toContain("archived_at: null\n");
+		expect([...content.documents.keys()].sort()).toStrictEqual(before);
+	});
+
+	it("refuses to archive or unarchive in a read-only mount, writing nothing", async () => {
+		const { api, text, content } = atlas();
+		content
+			.descriptor(
+				ROOT,
+				descriptorText(ATLAS_UID, "ATL", "Atlas", [
+					...MOUNTS,
+					"  - key: shelf",
+					"    path: shelf",
+					"    editable: false",
+				]),
+			)
+			.document(ROOT, "shelf/old.md", "---\ntitle: Old\n---\nKept.\n")
+			.document(ROOT, "shelf/gone.md", '---\narchived_at: "2026-11-01"\n---\nGone.\n');
+		for (const [path, archived] of [
+			["shelf/old.md", true],
+			["shelf/gone.md", false],
+		] as const) {
+			const before = text(path);
+			const read = value(await api.showDoc({ scope, path })).document;
+			const refused = error(
+				await api.updateDoc({ scope, path, expected_revision: read.revision, archived }),
+			);
+			expect(refused.details?.reason).toBe("read_only");
+			expect(text(path)).toBe(before);
+		}
+		expect(content.documentWrites).toHaveLength(0);
+	});
+
+	it("gives a document with no frontmatter a new block, keeping its BOM and every byte", async () => {
+		const { api, text } = atlas();
+		const path = "docs/plain.md";
+		const read = value(await api.showDoc({ scope, path })).document;
+		value(await api.updateDoc({ scope, path, expected_revision: read.revision, archived: true }));
+		expect(text(path)).toBe(
+			'﻿---\r\narchived_at: "2026-11-29"\r\n---\r\nNo frontmatter.\r\nSecond line.\r\n',
+		);
+	});
+
+	it("is left out of doc list unless asked, and counted", async () => {
+		const { api } = atlas();
+		const allOutcome = await api.listDocs({ scope });
+		const all = value(allOutcome);
+		const read = value(await api.showDoc({ scope, path: "docs/search-v2.md" })).document;
+		value(
+			await api.updateDoc({
+				scope,
+				path: "docs/search-v2.md",
+				expected_revision: read.revision,
+				archived: true,
+			}),
+		);
+		const listedOutcome = await api.listDocs({ scope });
+		const listed = value(listedOutcome);
+		expect(listed.documents.map((d) => d.path)).toStrictEqual(
+			all.documents.map((d) => d.path).filter((p) => p !== "docs/search-v2.md"),
+		);
+		expect(listed).toMatchObject({ total: all.total - 1, archived_left_out: 1 });
+		// The superseded_by that names it still resolves: the warnings see every document.
+		expect(listedOutcome.ok && listedOutcome.warnings).toStrictEqual(
+			allOutcome.ok && allOutcome.warnings,
+		);
+		expect(allOutcome.ok && allOutcome.warnings.length).toBeGreaterThan(0);
+		expect(listed.mounts).toStrictEqual(all.mounts);
+
+		const asked = value(await api.listDocs({ scope, archived: true }));
+		expect(asked.documents.map((d) => d.path)).toStrictEqual(all.documents.map((d) => d.path));
+		expect(asked).toMatchObject({ total: all.total, archived_left_out: 0 });
+		expect(asked.documents.find((d) => d.path === "docs/search-v2.md")?.archived_at).toBe(
+			"2026-11-29",
+		);
+		// The filters apply first: only archived documents they keep are counted.
+		expect(value(await api.listDocs({ scope, series: "decision" })).archived_left_out).toBe(0);
+	});
+
+	it("reads an archived_at of the wrong form as not archived, with a warning", async () => {
+		const { api, content } = atlas();
+		content.document(ROOT, "docs/when.md", "---\narchived_at: last week\n---\nText.\n");
+		const shown = value(await api.showDoc({ scope, path: "docs/when.md" })).document;
+		expect(shown.archived_at).toBeNull();
+		expect(shown.diagnostics).toMatchObject([{ code: "document.bad_value", key: "archived_at" }]);
+		expect(value(await api.listDocs({ scope })).documents.map((d) => d.path)).toContain(
+			"docs/when.md",
+		);
+	});
+
+	it("refuses an archived that is not true or false, writing nothing", async () => {
+		const { api, text } = atlas();
+		const path = "docs/spec.md";
+		const read = value(await api.showDoc({ scope, path })).document;
+		const refused = error(
+			await api.updateDoc({
+				scope,
+				path,
+				expected_revision: read.revision,
+				archived: "yes" as unknown as boolean,
+			}),
+		);
+		expect(refused).toMatchObject({ code: "invalid_input", details: { reason: "archived" } });
+		expect(text(path)).toBe(SPEC);
+		expect(
+			error(await api.listDocs({ scope, archived: 1 as unknown as boolean })).details,
+		).toMatchObject({ field: "archived" });
+	});
+
+	it("is still found by search, marked, and ranked after the active hits of its band", async () => {
+		const { api } = atlas();
+		const titles = async (): Promise<[string, string | null][]> =>
+			value(await api.search({ scope, query: "search" })).hits.flatMap((hit) =>
+				hit.kind === "document" ? [[hit.path, hit.archived_at] as [string, string | null]] : [],
+			);
+		expect(await titles()).toStrictEqual([
+			["docs/search-v2.md", null],
+			["docs/spec.md", null],
+		]);
+		const read = value(await api.showDoc({ scope, path: "docs/search-v2.md" })).document;
+		value(
+			await api.updateDoc({
+				scope,
+				path: "docs/search-v2.md",
+				expected_revision: read.revision,
+				archived: true,
+			}),
+		);
+		expect(await titles()).toStrictEqual([
+			["docs/spec.md", null],
+			["docs/search-v2.md", "2026-11-29"],
+		]);
+	});
+});

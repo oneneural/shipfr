@@ -552,6 +552,7 @@ function hitOf(
 		match: exact ? "path" : "text",
 		path: row.path,
 		mount: row.mount ?? "",
+		archived_at: row.archivedAt,
 	};
 }
 

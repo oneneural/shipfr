@@ -41,6 +41,7 @@ function doc(path: string, title = path): DocumentSummary {
 		reviewed_at: null,
 		review_state: null,
 		superseded_by: null,
+		archived_at: null,
 	};
 }
 
@@ -62,6 +63,7 @@ function list(mounts: MountView[], paths: string[]): DocList {
 		mounts,
 		documents: paths.map((path) => doc(path)),
 		total: paths.length,
+		archived_left_out: 0,
 		next_cursor: null,
 		skipped: [],
 	};

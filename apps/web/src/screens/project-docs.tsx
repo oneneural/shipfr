@@ -9,7 +9,7 @@ import type {
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useLocation, useNavigate } from "@tanstack/react-router";
-import { ChevronRight, FileText, Folder, FolderOpen, Lock, Pencil } from "lucide-react";
+import { Archive, ChevronRight, FileText, Folder, FolderOpen, Lock, Pencil } from "lucide-react";
 import {
 	type ReactElement,
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -190,7 +190,8 @@ export function ProjectDocs({
 
 /**
  * The project's decision records, grouped above the tree (SHIP-282.11): each by its ID and title with its status, by
- * number, opening its page. The group folds; nothing shows when the project has none.
+ * number, opening its page. The group folds; nothing shows when the project has none. An archived record is left out
+ * (ADR 0027), as `doc list --series decision` leaves it out: it shows only under the tree's Archived toggle.
  */
 function Decisions({
 	projectRef: ref,
@@ -201,7 +202,10 @@ function Decisions({
 	list: DocList;
 	open: string | null;
 }): ReactElement | null {
-	const records = useMemo(() => decisionRecords(list.documents), [list.documents]);
+	const records = useMemo(
+		() => decisionRecords(list.documents.filter((document) => document.archived_at === null)),
+		[list.documents],
+	);
 	const [folded, setFolded] = useState(false);
 	if (records.length === 0) return null;
 	return (
@@ -331,7 +335,8 @@ function MountProblems({ list }: { list: DocList }): ReactElement | null {
 /**
  * The mounted files as a tree: folders open and close, documents are links. ↑ ↓ move between rows, ← closes a folder
  * (or goes to the one holding the row), → opens one, Home and End go to the ends; Enter and Space work as on any link
- * or button. The open document is marked, and the folders holding it are open.
+ * or button. The open document is marked, and the folders holding it are open. Archived documents (ADR 0027) are
+ * left out of the tree and listed by path under an Archived toggle at its end, closed unless one of them is open.
  */
 function DocTree({
 	projectRef: ref,
@@ -342,7 +347,19 @@ function DocTree({
 	list: DocList;
 	open: string | null;
 }): ReactElement {
-	const tree = useMemo(() => docTree(list.documents), [list.documents]);
+	const tree = useMemo(
+		() => docTree(list.documents.filter((document) => document.archived_at === null)),
+		[list.documents],
+	);
+	const archived = useMemo(
+		() => list.documents.filter((document) => document.archived_at !== null),
+		[list.documents],
+	);
+	const openArchived = archived.some((document) => document.path === open);
+	const [showArchived, setShowArchived] = useState(openArchived);
+	useEffect(() => {
+		if (openArchived) setShowArchived(true);
+	}, [openArchived]);
 	const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
 	// Opening a document opens the folders that hold it.
 	useEffect(() => {
@@ -390,11 +407,26 @@ function DocTree({
 				focus(rows.length - 1);
 				break;
 			case "ArrowRight":
+				if (target?.dataset.archivedToggle !== undefined) {
+					if (!showArchived) setShowArchived(true);
+					else focus(at + 1);
+					break;
+				}
 				if (folder === undefined) return;
 				if (closed.has(folder)) toggle(folder, true);
 				else focus(at + 1);
 				break;
 			case "ArrowLeft": {
+				if (target?.dataset.archivedToggle !== undefined) {
+					if (!showArchived) return;
+					setShowArchived(false);
+					break;
+				}
+				// An archived document's row goes to the toggle above it.
+				if (target?.dataset.archivedDoc !== undefined) {
+					rows.find((row) => row.dataset.archivedToggle !== undefined)?.focus();
+					break;
+				}
 				if (folder !== undefined && !closed.has(folder)) {
 					toggle(folder, false);
 					break;
@@ -411,7 +443,7 @@ function DocTree({
 		event.preventDefault();
 	};
 
-	if (tree.length === 0) {
+	if (tree.length === 0 && archived.length === 0) {
 		return <p className="px-2 text-muted-foreground text-xs">No Markdown documents yet.</p>;
 	}
 	return (
@@ -426,6 +458,61 @@ function DocTree({
 					toggle={toggle}
 				/>
 			))}
+			{archived.length === 0 ? null : (
+				<li className={cn(tree.length > 0 && "mt-2 border-t pt-2")}>
+					<button
+						type="button"
+						data-tree-row=""
+						data-archived-toggle=""
+						aria-expanded={showArchived}
+						onClick={() => setShowArchived((was) => !was)}
+						className={cn(ROW, "text-muted-foreground")}
+					>
+						<ChevronRight
+							className={cn(
+								"-ml-1 size-3.5 shrink-0 transition-transform duration-100",
+								showArchived && "rotate-90",
+							)}
+							strokeWidth={1.5}
+							aria-hidden="true"
+						/>
+						<Archive className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+						<span className="truncate">Archived</span>
+						<span className="ml-auto tabular-nums text-xs">{archived.length}</span>
+					</button>
+					{showArchived ? (
+						<ul aria-label="Archived documents" className="flex flex-col gap-px pl-3">
+							{archived.map((document) => {
+								const current = document.path === open;
+								return (
+									<li key={document.path}>
+										<Link
+											to="/projects/$ref/docs/$"
+											params={{ ref, _splat: document.path }}
+											data-tree-row=""
+											data-doc={document.path}
+											data-archived-doc=""
+											aria-current={current ? "page" : undefined}
+											title={`${document.title}\n${document.path}\nArchived ${document.archived_at}`}
+											className={cn(
+												ROW,
+												current ? "bg-muted font-medium text-foreground" : "text-muted-foreground",
+											)}
+										>
+											<FileText
+												className="size-3.5 shrink-0"
+												strokeWidth={1.5}
+												aria-hidden="true"
+											/>
+											<span className="truncate font-mono">{document.path}</span>
+										</Link>
+									</li>
+								);
+							})}
+						</ul>
+					) : null}
+				</li>
+			)}
 		</ul>
 	);
 }

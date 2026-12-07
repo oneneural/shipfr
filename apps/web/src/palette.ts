@@ -207,7 +207,8 @@ function hitItem(hit: PaletteHit): PaletteItem {
 		group: "documents",
 		title: hit.title ?? hit.path,
 		hint: hit.path,
-		detail,
+		// An archived document (ADR 0027) says so where its project's key goes.
+		detail: hit.archived_at === null ? detail : `${detail} · archived`,
 		keywords: [],
 		icon: { kind: "symbol", name: "document" },
 		select: { kind: "open", href: hitHref(hit) },

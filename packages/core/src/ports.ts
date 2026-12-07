@@ -1430,6 +1430,8 @@ export interface IndexEntry {
 	/** A comment's `actor` and `created_at` (ADR 0021); absent for an issue or a document. */
 	readonly actor?: string | null;
 	readonly createdAt?: string | null;
+	/** A document's `archived_at` (ADR 0027), read as `doc show` reads it; absent or null for anything else. */
+	readonly archivedAt?: string | null;
 	/**
 	 * The searched text: the ID or the path, the title, the labels, the body's headings (one per line) and the body, all
 	 * plain text (SHIP-311.1): the body without its Markdown syntax, in NFC, each block on its own line.
@@ -1575,6 +1577,8 @@ export interface IndexRow {
 	readonly status: string | null;
 	readonly mount: string | null;
 	readonly title: string | null;
+	/** A document's `archived_at` (ADR 0027); null for one not archived, an issue or a comment. */
+	readonly archivedAt: string | null;
 	/**
 	 * For a comment (ADR 0021): its `issue_uid`, its `actor` and `created_at`, and the ID and title of the indexed issue
 	 * with that UID now; absent for an issue or a document.

@@ -114,6 +114,7 @@ describe("listDocs", () => {
 			reviewed_at: null,
 			review_state: null,
 			superseded_by: null,
+			archived_at: null,
 		});
 		expect(list.skipped).toStrictEqual([]);
 		expect(content.descriptorWrites).toStrictEqual([]);
@@ -219,6 +220,7 @@ describe("showDoc", () => {
 			reviewed_at: null,
 			review_state: null,
 			superseded_by: null,
+			archived_at: null,
 			frontmatter: { title: "The guide" },
 			frontmatter_source: "---\ntitle: The guide\n---\n",
 			body: "Body.\n",

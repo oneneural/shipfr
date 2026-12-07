@@ -24,8 +24,9 @@ const LABEL: Readonly<Record<LifecycleKey, string>> = {
 };
 
 /**
- * A document's lifecycle in its rail (ADR 0027): type, status, owner, what supersedes it, and its review. Where the
- * document can be written, each is a picker and the review has "Mark reviewed"; each change is one write of that key
+ * A document's lifecycle in its rail (ADR 0027): type, status, owner, what supersedes it, whether it is archived, and
+ * its review. Where the document can be written, each is a picker, the archive has "Archive" or "Unarchive", and the
+ * review has "Mark reviewed"; each change is one write of that key
  * under the revision the page shows, so a file changed since is refused, never written over. Elsewhere only the keys
  * it has show, as text. A save that didn't land says why under the review, the group's last row.
  */
@@ -186,10 +187,36 @@ export function DocLifecycle({
 		),
 	];
 	const reviewed = document.review_state !== null;
-	if (!editable && rows.every((each) => each === null) && !reviewed) return null;
+	const archived = document.archived_at !== null;
+	if (!editable && rows.every((each) => each === null) && !reviewed && !archived) return null;
 	return (
 		<>
 			{rows}
+			{editable || archived ? (
+				<Property label="Archived" data="lifecycle:archived">
+					<div className="flex flex-col items-start gap-1.5">
+						<span
+							data-archived={document.archived_at ?? "none"}
+							className={cn(!archived && "text-muted-foreground")}
+						>
+							{archived ? `Since ${document.archived_at}` : "No"}
+						</span>
+						{editable ? (
+							<Button
+								size="sm"
+								variant="outline"
+								disabled={saving}
+								data-archive-document={archived ? "unarchive" : "archive"}
+								onClick={() =>
+									void save({ archived: !archived }, archived ? "unarchive" : "archive")
+								}
+							>
+								{archived ? "Unarchive" : "Archive"}
+							</Button>
+						) : null}
+					</div>
+				</Property>
+			) : null}
 			{editable || reviewed ? (
 				<Property label="Review" data="lifecycle:review">
 					<div className="flex flex-col items-start gap-1.5">

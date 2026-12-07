@@ -67,6 +67,7 @@ Nothing is mounted. Mount a folder or a Markdown file with \`shipfr doc mount <p
 			["STATUS", (document) => document.status],
 			["OWNER", (document) => document.owner],
 			["REVIEWED", (document) => reviewLabel(document)],
+			["ARCHIVED", (document) => document.archived_at],
 		];
 		const picked = shownColumns.filter(([, pick]) => has(pick));
 		const cells = list.documents.map((document) => [
@@ -82,6 +83,14 @@ Nothing is mounted. Mount a folder or a Markdown file with \`shipfr doc mount <p
 		if (list.next_cursor !== null) {
 			lines.push("", ...moreLines(list.next_cursor, list.documents.length, ctx));
 		}
+	}
+	if (list.archived_left_out > 0) {
+		lines.push(
+			"",
+			style.dim(
+				`${count(list.archived_left_out, "archived document")} not shown; --archived lists ${list.archived_left_out === 1 ? "it" : "them"}.`,
+			),
+		);
 	}
 	if (list.skipped.length > 0) {
 		lines.push(
@@ -272,6 +281,7 @@ function lifecycleFields(document: DocumentSummary): [string, string][] {
 		...optional("Owner", document.owner),
 		...optional("Reviewed", reviewLabel(document)),
 		...optional("Superseded by", document.superseded_by),
+		...optional("Archived", document.archived_at),
 	];
 }
 

@@ -194,7 +194,7 @@ export async function createDoc(
 
 /**
  * Updates a document (ADR 0017): replaces its body, keeping its frontmatter byte for byte, and sets or clears `title`,
- * `status`, `date`, `superseded_by`, `type`, `owner` and a review (`reviewed_at` and `reviewed_revision`, ADR 0027),
+ * `status`, `date`, `superseded_by`, `type`, `owner`, a review (`reviewed_at` and `reviewed_revision`) and `archived_at` (ADR 0027),
  * one value splice each, giving a document with no frontmatter a new block when only lifecycle keys are set; or replaces its whole text with `source`, as typed, its
  * byte order mark and the line endings of the lines it leaves alone kept (SHIP-305.5). Only if the document still has
  * the revision the caller read: a change since, by ShipFR or anything else, is `conflict.stale_revision`, and nothing
@@ -278,7 +278,25 @@ export async function updateDoc(
 						{ status: changes.value.status },
 					);
 				}
-				const fields = fieldsOf(changes.value, ports.clock.now(), document.body);
+				const fields = fieldsOf(
+					changes.value,
+					ports.clock.now(),
+					document.body,
+					document.archived_at,
+				);
+				// Archiving an archived document leaves nothing to write.
+				if (
+					fields.length === 0 &&
+					changes.value.body === undefined &&
+					changes.value.source === undefined
+				) {
+					return success({
+						project: refOf(current),
+						change: "unchanged",
+						document,
+						previous_revision: revision,
+					});
+				}
 				const edit: DocumentEdit = {
 					fields,
 					...(changes.value.body === undefined ? {} : { body: changes.value.body }),
@@ -329,7 +347,7 @@ export async function updateDoc(
 							"edit.refused",
 							`${document.path} has no frontmatter ShipFR can edit key by key, so it was not edited.`,
 							{
-								hint: "ShipFR adds a frontmatter only for lifecycle keys (status, type, owner, superseded_by, a review) and never fixes one: edit it by hand, or replace only the body.",
+								hint: "ShipFR adds a frontmatter only for lifecycle keys (status, type, owner, superseded_by, a review, archived_at) and never fixes one: edit it by hand, or replace only the body.",
 								details: { path: document.path, diagnostics: write.diagnostics },
 							},
 						);
@@ -494,6 +512,8 @@ interface UpdateValues {
 	readonly owner?: string | null;
 	/** True records a review of the body as it is; false clears it. */
 	readonly review?: boolean;
+	/** True archives the document today; false clears it. */
+	readonly archived?: boolean;
 }
 
 /** The keys a document's lifecycle has (ADR 0027): setting only these gives a document with no frontmatter a new block. */
@@ -504,10 +524,11 @@ const LIFECYCLE_KEYS: ReadonlySet<string> = new Set([
 	"superseded_by",
 	"reviewed_at",
 	"reviewed_revision",
+	"archived_at",
 ]);
 
 function checkUpdate(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues> {
-	const { body, title, status, date, superseded_by, type, owner, review } = input;
+	const { body, title, status, date, superseded_by, type, owner, review, archived } = input;
 	if (input.source !== undefined) return checkSource(input);
 	if (
 		body === undefined &&
@@ -517,16 +538,24 @@ function checkUpdate(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues
 		superseded_by === undefined &&
 		type === undefined &&
 		owner === undefined &&
-		review === undefined
+		review === undefined &&
+		archived === undefined
 	) {
 		return invalid(
-			"Give a new body, or a key to set or clear (title, status, date, superseded_by, type, owner, review).",
+			"Give a new body, or a key to set or clear (title, status, date, superseded_by, type, owner, review, archived).",
 			"empty",
 			{},
 		);
 	}
 	if (review !== undefined && typeof review !== "boolean") {
 		return invalid("`review` is true, to record a review, or false, to clear it.", "review", {});
+	}
+	if (archived !== undefined && typeof archived !== "boolean") {
+		return invalid(
+			"`archived` is true, to archive the document, or false, to unarchive it.",
+			"archived",
+			{},
+		);
 	}
 	if (review === true && body !== undefined) {
 		return invalid(
@@ -596,6 +625,7 @@ function checkUpdate(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues
 		...(type === undefined ? {} : { type }),
 		...(owner === undefined ? {} : { owner }),
 		...(review === undefined ? {} : { review }),
+		...(archived === undefined ? {} : { archived }),
 	});
 }
 
@@ -610,7 +640,8 @@ function checkSource(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues
 		input.superseded_by !== undefined ||
 		input.type !== undefined ||
 		input.owner !== undefined ||
-		input.review !== undefined
+		input.review !== undefined ||
+		input.archived !== undefined
 	) {
 		return invalid(
 			"A whole source replaces the document alone: send it without a body or a key.",
@@ -628,9 +659,15 @@ function checkSource(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues
 
 /**
  * The frontmatter values an update splices, in the order a missing one is inserted. A review records today's date in
- * UTC, as a new record's `date`, and the revision of `body`, the body as it is now.
+ * UTC, as a new record's `date`, and the revision of `body`, the body as it is now. An archive records today's date,
+ * except on a document archived already (`archivedAt`), which keeps its day.
  */
-function fieldsOf(values: UpdateValues, now: Date, body: string): DocumentEdit["fields"] {
+function fieldsOf(
+	values: UpdateValues,
+	now: Date,
+	body: string,
+	archivedAt: string | null,
+): DocumentEdit["fields"] {
 	const fields: { key: string; value: string | null; quote?: boolean }[] = [];
 	if (values.title !== undefined) fields.push({ key: "title", value: values.title, quote: true });
 	if (values.date !== undefined) fields.push({ key: "date", value: values.date, quote: true });
@@ -648,6 +685,14 @@ function fieldsOf(values: UpdateValues, now: Date, body: string): DocumentEdit["
 			quote: true,
 		});
 		fields.push({ key: "reviewed_revision", value: reviewed ? bodyRevision(body) : null });
+	}
+	// Archiving an archived document keeps the day it was archived, so a repeat is `unchanged`.
+	if (values.archived !== undefined && !(values.archived && archivedAt !== null)) {
+		fields.push({
+			key: "archived_at",
+			value: values.archived ? now.toISOString().slice(0, 10) : null,
+			quote: true,
+		});
 	}
 	return fields;
 }

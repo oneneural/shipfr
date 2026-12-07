@@ -20,7 +20,7 @@ Each change carries the stamp it expects to replace, so the store applies it onl
 
 An issue contributes its ID, title, labels (joined by spaces) and body, and is indexed with its UID, status (checked for its form only, as `viewIssue` reads it with no workflow), `idKey` (`ATL-42`, upper case, no leading zeros), its `documents` in NFC as `links` (schema 2),
 which `doc show` reads for its linked issues ([documents](documents.md#links)), and its `blocked_by` and `parent_uid` (schema 4), which the lookup below reads.
-A document contributes its path, title and body, and its mount key.
+A document contributes its path, title and body, its mount key, and its `archived_at` as `doc show` reads it (schema 11; [documents](documents.md#archive)).
 An issue's and a document's body links to document paths (`bodyDocumentLinks`, [documents](documents.md#links-between-documents)) are kept too, each with its kind (`documents` or `body`) and a body link's first line (schema 8), and so are its wiki links' targets, raw, of kind `wiki` (`bodyWikiTargets`, schema 9). Since schema 10 a link's line is the file's, frontmatter counted, so `doc links` and the warnings name the line an editor shows.
 Every body is indexed as plain text (`plainText` from `@shipfr/markdown`, in NFC): no Markdown syntax, each line of text a line, with its headings as a column of their own and their places in the body (schema 6).
 A file that can't be read or is too large is kept with its stamp and no text, so it isn't read again until it changes.
@@ -29,6 +29,7 @@ A comment file ([comments](comments.md)) is an entry of kind `comment`, listed a
 It contributes its body, with its ID as the reference, and keeps its issue's UID as `parentUid`, its `actor` and `created_at`.
 It is never an exact hit.
 Its row comes back with its issue's ID and title, and `hitOf` makes it a `CommentHit` whose title is the issue's.
+A document's row comes back with its `archived_at`, which `hitOf` gives the `DocumentHit`; the hit's `archived` stays its project's.
 `countKeys` counts issues and documents only.
 
 ## The query
@@ -47,7 +48,7 @@ The exact hits come first (`match` `id` or `path`), then the text hits in the st
 2. every word in the headings or the labels;
 3. the rest (the words anywhere, the body included).
 
-In each, the more linked item first: for an issue, the documents it links (its `documents` and, since schema 8, its body's links; since 9, its wiki links), its `blocked_by` and the issues of its project it blocks; for a document, the issues and documents of its project that link it (a wiki link only when its target is the document's path); a comment has none.
+In each, an archived document after the active hits (since schema 11), then the more linked item first: for an issue, the documents it links (its `documents` and, since schema 8, its body's links; since 9, its wiki links), its `blocked_by` and the issues of its project it blocks; for a document, the issues and documents of its project that link it (a wiki link only when its target is the document's path); a comment has none.
 Then bm25 (ID or path 5, title 10, labels 3, headings 4, body 1), then the project and the path.
 The store pages the whole answer (`limit` and `offset`, exact rows first), so `total` counts both and only the rows shown have their matches marked.
 Tested on fixed fixtures in `packages/store/test/index-store.test.ts` and `apps/shipfr/test/search-snippets.test.ts`.

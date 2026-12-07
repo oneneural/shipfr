@@ -19,7 +19,7 @@ import {
 
 /**
  * `search`: one line per hit (its ID or path, its title, the heading the match is under, an issue's status, whether its
- * project is archived), the plain snippet under it with the matched words in bold, and how many there are.
+ * project is archived, or the document and since when), the plain snippet under it with the matched words in bold, and how many there are.
  */
 export function searchResult(result: SearchResult, ctx: HumanContext): string {
 	const { style } = ctx;
@@ -56,7 +56,12 @@ export function searchResult(result: SearchResult, ctx: HumanContext): string {
 			hit.kind === "issue"
 				? `  ${style.dim(`(${hit.status_label ?? statusLabel(hit.status)})`)}`
 				: "";
-		const archived = hit.archived ? `  ${style.warning("archived")}` : "";
+		// Its project archived (ADR 0013), or the document itself, with the day (ADR 0027).
+		const archived = hit.archived
+			? `  ${style.warning("archived")}`
+			: hit.kind === "document" && hit.archived_at !== null
+				? `  ${style.warning(`archived ${hit.archived_at}`)}`
+				: "";
 		const tag =
 			hit.match === "text" ? "" : `  ${style.dim(hit.match === "id" ? "(the ID)" : "(the path)")}`;
 		lines.push(`${style.bold(where)}  ${title}${heading}${status}${archived}${tag}`);

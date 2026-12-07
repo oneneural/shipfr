@@ -3420,6 +3420,7 @@ describe("shipfr doc", () => {
 				reviewed_at: null,
 				review_state: null,
 				superseded_by: null,
+				archived_at: null,
 			},
 			{
 				path: "docs/guide.md",
@@ -3436,9 +3437,11 @@ describe("shipfr doc", () => {
 				reviewed_at: null,
 				review_state: null,
 				superseded_by: null,
+				archived_at: null,
 			},
 		],
 		total: 2,
+		archived_left_out: 0,
 		next_cursor: null,
 		skipped: [{ path: "docs/big.md", mount: "docs", reason: "too_large" }],
 	};

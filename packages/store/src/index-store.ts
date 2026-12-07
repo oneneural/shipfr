@@ -46,9 +46,10 @@ import { errorCode } from "./io-failure.ts";
  * `documents` entry or a link written in an issue's or a document's body, and that body link's `line`. 9 (SHIP-330.2):
  * wiki links, raw, as rows of kind `wiki` (their target in `path`), so an index built before them is built again. 10
  * (SHIP-330.3): a body link's `line` counts the file's lines, frontmatter included, so a broken link is reported where
- * a person finds it; an index whose lines counted from the body is built again.
+ * a person finds it; an index whose lines counted from the body is built again. 11 (SHIP-330.5): a document's
+ * `archived_at`, so an archived document ranks after active hits and is marked.
  */
-export const INDEX_SCHEMA_VERSION = 10;
+export const INDEX_SCHEMA_VERSION = 11;
 
 /** `PRAGMA application_id`, "SHPI": tells the index from the runtime store ("SHPR") and any other database. */
 const APPLICATION_ID = 0x53485049;
@@ -572,8 +573,8 @@ function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
 		entry: db.prepare(
 			`INSERT INTO entries (project_uid, key, kind, path, stamp, ref_id, id_key, uid, status, mount, title, blocked_by,
 			parent_uid, actor, created_at, path_fold, path_nfc, searchable, head, headings, issue_type, assignee,
-			assignee_fold, labels_fold, place, unread)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			assignee_fold, labels_fold, place, unread, archived_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 		),
 		text: db.prepare(
 			"INSERT INTO texts (rowid, ref, title, labels, headings, body) VALUES (?, ?, ?, ?, ?, ?)",
@@ -644,6 +645,7 @@ function put(insert: Inserts, projectUid: string, key: IndexKey, entry: IndexEnt
 		JSON.stringify([...new Set(entry.labels.map((label) => label.toLowerCase()))]),
 		entry.place,
 		entry.unread.length === 0 ? "" : `,${entry.unread.join(",")},`,
+		entry.archivedAt ?? null,
 	) as { id: number };
 	for (const link of entry.links) insert.link.run(id, "documents", link.normalize("NFC"), null);
 	for (const link of entry.bodyLinks) {
@@ -678,6 +680,7 @@ interface RowData {
 	readonly parent_uid: string | null;
 	readonly actor: string | null;
 	readonly created_at: string | null;
+	readonly archived_at: string | null;
 	readonly issue_id: string | null;
 	readonly issue_title: string | null;
 	readonly headings: string;
@@ -691,7 +694,7 @@ const COMMENT_ISSUE = (column: string): string =>
 		AND i.kind = 'issue' AND i.uid = e.parent_uid ORDER BY i.path LIMIT 1) END`;
 
 const COLUMNS = `e.id, e.project_uid, e.kind, e.path, e.ref_id, e.uid, e.status, e.mount, e.title, e.head,
-	e.headings, e.parent_uid, e.actor, e.created_at, ${COMMENT_ISSUE("ref_id")} AS issue_id,
+	e.headings, e.parent_uid, e.actor, e.created_at, e.archived_at, ${COMMENT_ISSUE("ref_id")} AS issue_id,
 	${COMMENT_ISSUE("title")} AS issue_title`;
 
 /**
@@ -945,7 +948,7 @@ function answer(db: DatabaseSync, query: IndexQuery): IndexAnswer {
 				.prepare(
 					`SELECT ${COLUMNS} FROM entries e WHERE ${textWhere} AND ${where.sql}
 					ORDER BY CASE e.kind WHEN 'issue' THEN 0 WHEN 'document' THEN 1 ELSE 2 END, e.project_uid,
-						e.place IS NULL, e.place, e.path LIMIT ? OFFSET ?`,
+						e.archived_at IS NOT NULL, e.place IS NULL, e.place, e.path LIMIT ? OFFSET ?`,
 				)
 				.all(...textParams, ...where.params, limit, offset) as unknown as RowData[]
 		).map(rowOf);
@@ -955,7 +958,8 @@ function answer(db: DatabaseSync, query: IndexQuery): IndexAnswer {
 		db
 			.prepare(
 				`SELECT e.id FROM texts JOIN entries e ON e.id = texts.rowid WHERE ${textWhere} AND ${where.sql}
-				ORDER BY ${TIER}, ${LINKS} DESC, bm25(texts, ${WEIGHTS}), e.project_uid, e.path LIMIT ? OFFSET ?`,
+				ORDER BY ${TIER}, e.archived_at IS NOT NULL, ${LINKS} DESC, bm25(texts, ${WEIGHTS}), e.project_uid, e.path
+				LIMIT ? OFFSET ?`,
 			)
 			.all(
 				...textParams,
@@ -997,6 +1001,7 @@ function rowOf(row: RowData): IndexRow {
 		status: row.status,
 		mount: row.mount,
 		title: row.title,
+		archivedAt: row.archived_at,
 		...(row.kind === "comment"
 			? {
 					comment: {
@@ -1268,6 +1273,7 @@ function createSchema(db: DatabaseSync): void {
 			labels_fold TEXT NOT NULL DEFAULT '[]',
 			place TEXT,
 			unread TEXT NOT NULL DEFAULT '',
+			archived_at TEXT,
 			UNIQUE (project_uid, key)
 		);
 		CREATE INDEX entries_id_key ON entries (id_key);

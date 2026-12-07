@@ -61,7 +61,8 @@ export interface SearchInput {
 /**
  * Why a hit is where it is: the query is its readable ID or UID (`id`), its document path (`path`), or its text
  * matched (`text`). `id` and `path` hits come first; then text hits whose every word is in the ID, path or title, then
- * those whose every word is in the headings or labels, then the rest, more linked items first in each (SHIP-311.1).
+ * those whose every word is in the headings or labels, then the rest, more linked items first in each (SHIP-311.1),
+ * archived documents after the active hits of each (ADR 0027).
  */
 export type SearchMatch = "id" | "path" | "text";
 
@@ -108,6 +109,11 @@ export interface DocumentHit extends HitBase {
 	readonly path: string;
 	/** The key of the mount it is listed under. */
 	readonly mount: string;
+	/**
+	 * When the document was archived (ADR 0027), null when it is not: an archived document is still found, marked, and
+	 * ranked after the active hits of its band. `archived` is its project's.
+	 */
+	readonly archived_at: string | null;
 }
 
 /** A comment whose text matched (ADR 0021); `title` is its issue's. */

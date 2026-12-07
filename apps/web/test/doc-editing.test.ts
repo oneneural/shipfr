@@ -33,6 +33,7 @@ const detail = (
 	reviewed_at: null,
 	review_state: null,
 	superseded_by: null,
+	archived_at: null,
 	frontmatter: null,
 	frontmatter_source,
 	body,

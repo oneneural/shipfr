@@ -199,7 +199,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   adds one item to `documentation` in `.shipfr/project.md` and touches nothing else ([ADR 0010](../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)).
   `--exclude` leaves out matching paths (`*`, `?`, `**`; repeat for more).
 - `shipfr doc unmount <key> [--expected-revision R]`: removes that mount's item from `documentation`, and the key itself with the last mount; its files are not touched.
-- `shipfr doc list [--mount KEY] [--series S] [--status S] [--limit N] [--cursor C]`: the project's mounts and every document under them by path, with its title (frontmatter `title`, the first H1, or the file name), its record ID and status when it has them, and any mount problems.
+- `shipfr doc list [--mount KEY] [--series S] [--status S] [--archived] [--limit N] [--cursor C]`: the project's mounts and every document under them by path, with its title (frontmatter `title`, the first H1, or the file name), its record ID and status when it has them, and any mount problems; archived documents only with `--archived`.
   `--series decision` keeps the records of that series, `--status proposed` those with that status; `--limit` and `--cursor` page it.
   A record ID two documents share is a `document.duplicate_id` warning naming both paths.
   Writes nothing.
@@ -221,6 +221,8 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   A document changed since that read is `conflict.stale_revision` (exit 4), nothing written.
 - `shipfr doc review <path|id> [--expected-revision R] [--actor NAME] [--idempotency-key K]`: records a review, `reviewed_at` (today) and the body's revision, in one write;
   `doc show` and `doc list` then say "changed since review" after the body changes. `doc update --clear review` removes it.
+- `shipfr doc archive <path|id>` and `shipfr doc unarchive <path|id>`, with the same options: write `archived_at` (today) or clear it, the file staying where it is ([ADR 0027](../../docs/adr/0027-connected-documents.md#2026-12-07-archive-as-built-ship-3305));
+  `doc list` then leaves the document out unless `--archived`, and `search` marks it and ranks it after active hits.
 - `shipfr doc append <path|id> --heading TEXT [--heading-line N] --body-file PATH|- [--expected-revision R] [--actor NAME] [--idempotency-key K]`:
   appends text at the end of a heading's section, after its last non-blank line, keeping every other byte ([ADR 0027](../../docs/adr/0027-connected-documents.md#append-under-a-heading)).
   Several headings with that text is `invalid_input` listing them with their lines (exit 2): repeat with `--heading-line`; none is `not_found.heading` listing the document's headings (exit 3).

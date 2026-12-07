@@ -76,7 +76,7 @@ describe("wiki links as backlinks", () => {
 		expect(await show("docs/releasing.md")).toStrictEqual(without);
 		expect((await m.run(["search", "releasing", "--json"], atlas)).code).toBe(0);
 		const check = new DatabaseSync(index, { readOnly: true });
-		expect(check.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 10 });
+		expect(check.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 11 });
 		expect(
 			check
 				.prepare("SELECT path, line FROM links WHERE kind = 'wiki' ORDER BY path")
