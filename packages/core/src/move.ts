@@ -1,4 +1,5 @@
 import {
+	type CrossProjectEntry,
 	type MoveOverride,
 	type MoveReason,
 	type Outcome,
@@ -15,6 +16,12 @@ import {
 	planApprovalReasons,
 } from "./completion-gates.ts";
 import { readCriteria } from "./criteria.ts";
+import {
+	crossShown,
+	type LinkedSet,
+	NO_LINKED,
+	resolveCrossPrerequisite,
+} from "./cross-projects.ts";
 import { text } from "./edit-values.ts";
 import type { IssueFile } from "./issue-view.ts";
 import { failure, success } from "./outcome.ts";
@@ -23,6 +30,8 @@ import { type IssuesByUid, issuesByUid, resolvePrerequisite } from "./prerequisi
 /** The issue a move is judged on: as the write would leave it, so one edit can't uncheck an item and enter Review. */
 export interface MoveSubject {
 	readonly blockedBy: readonly string[];
+	/** Its `blocked_by` entries naming another project's issues (ADR 0013); none when absent. */
+	readonly crossBlockedBy?: readonly CrossProjectEntry[];
 	readonly body: string;
 }
 
@@ -36,6 +45,8 @@ export interface MoveContext {
 	/** The issue's readable ID, for "ATL-44 has no plan"; null or absent for a new issue. */
 	readonly shown?: string | null;
 	readonly completion?: CompletionFiles;
+	/** The projects the issue's cross-project entries name (`loadLinked`); none read when absent. */
+	readonly linked?: LinkedSet;
 }
 
 /**
@@ -84,6 +95,10 @@ export function moveReasons(
 				const issues = issuesByUid(context.files);
 				for (const entry of subject.blockedBy) {
 					const reason = openPrerequisite(entry, issues, states);
+					if (reason !== null) reasons.push(reason);
+				}
+				for (const entry of subject.crossBlockedBy ?? []) {
+					const reason = openCrossPrerequisite(entry, context.linked ?? NO_LINKED);
 					if (reason !== null) reasons.push(reason);
 				}
 				break;
@@ -171,6 +186,51 @@ function openPrerequisite(
 		id: detail.id,
 		status: detail.status,
 		category: judged.category,
+	};
+}
+
+/**
+ * An entry naming another project's issue that isn't done by ADR 0013's rule: its state in its own project's
+ * workflow, or why its project can't tell ("WEB-7's project is unavailable").
+ */
+function openCrossPrerequisite(entry: CrossProjectEntry, linked: LinkedSet): MoveReason | null {
+	const judged = resolveCrossPrerequisite(entry, linked);
+	if (judged.done) return null;
+	const project = judged.linked;
+	const key =
+		project?.kind === "read"
+			? project.project.key
+			: project?.kind === "unavailable"
+				? project.key
+				: null;
+	const shown = crossShown(judged);
+	const detail = judged.file?.detail ?? null;
+	let message: string;
+	if (judged.disclosure === "not_registered") {
+		message = `${entry.issue_uid} is in a project not registered here (${entry.project_uid}), so it counts as open`;
+	} else if (judged.disclosure === "unavailable") {
+		message = `${shown}'s project${key === null ? "" : ` ${key}`} is unavailable, so it counts as open`;
+	} else if (judged.disclosure === "unresolved") {
+		message = `${entry.issue_uid} names no issue in ${key ?? entry.project_uid}, so it counts as open`;
+	} else if (judged.workflowInvalid) {
+		message = `${shown}'s project has an invalid workflow, so it counts as open`;
+	} else {
+		const states = project?.kind === "read" ? project.states : [];
+		message =
+			detail?.status == null
+				? `${shown} has no valid status`
+				: `${shown} is ${stateLabel(states, detail.status)}${judged.disclosure === "archived" ? " (archived project)" : ""}`;
+	}
+	return {
+		code: "prerequisites",
+		message,
+		uid: entry.issue_uid,
+		id: detail?.id ?? null,
+		status: detail?.status ?? null,
+		category: judged.category,
+		project_uid: entry.project_uid,
+		project_key: key,
+		disclosure: judged.disclosure,
 	};
 }
 

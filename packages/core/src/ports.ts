@@ -274,6 +274,8 @@ export interface FieldEdit {
 		| string
 		| boolean
 		| readonly string[]
+		/** `blocked_by` with another project's entry (ADR 0013): UIDs and mappings of `project_uid` and `issue_uid`. */
+		| readonly (string | Readonly<Record<string, string>>)[]
 		| Readonly<Record<string, string | number>>
 		| null;
 	/** Double-quote the value where the key is inserted or replaces a null (dates, ADR 0001). */

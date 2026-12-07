@@ -240,6 +240,10 @@ export async function exportBundle(
 		for (const blocker of detail.blocked_by) {
 			relations.push({ type: "blocked_by", target: linkTo(issueOfUid, blocker, id) });
 		}
+		// Another project's issue isn't in the bundle (ADR 0013): its UID is kept as written, noted unresolved.
+		for (const entry of detail.cross_project_blocked_by ?? []) {
+			relations.push({ type: "blocked_by", target: linkTo(issueOfUid, entry.issue_uid, id) });
+		}
 		for (const path of detail.documents) {
 			const target = documentIds.get(path);
 			if (target === undefined) note("unresolved_link", id);

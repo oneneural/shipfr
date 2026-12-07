@@ -4,6 +4,7 @@ import {
 	CLAIM_PROTECTED_FIELDS,
 	type ClaimHolder,
 	type CriteriaEdit,
+	type CrossProjectEntry,
 	type DependencyEdit,
 	type EditIssueInput,
 	type Estimate,
@@ -14,6 +15,7 @@ import {
 	type IssueReopen,
 	type IssueStatus,
 	type IssueSummary,
+	type LinkEntry,
 	type MoveReason,
 	type Outcome,
 	type OverrideVia,
@@ -34,7 +36,13 @@ import {
 } from "./claims.ts";
 import { loadCompletionFiles } from "./completion-gates.ts";
 import { criteriaEditOf, flipsABox, planCriteria, planHolds, readCriteria } from "./criteria.ts";
-import { blockerOf, nextBlockedBy } from "./dependencies.ts";
+import {
+	crossBlocker,
+	crossReader,
+	type LinkedSet,
+	resolveCrossPrerequisite,
+} from "./cross-projects.ts";
+import { blockerOf, nextBlockedBy, splitLinks } from "./dependencies.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
 import {
 	type AskedValues,
@@ -378,10 +386,19 @@ export async function editIssue(
 					}
 					values = { ...values, text: new Map(values.text).set("milestone_uid", uid) };
 				}
-				let blockedBy: readonly string[] | undefined;
+				let blockedBy: readonly LinkEntry[] | undefined;
 				let dependencies: DependencyEdit | undefined;
+				// Other projects are read only for an entry or reference that names one, each once (ADR 0013).
+				const cross = crossReader(ports, current);
 				if (values.blockedBy !== undefined) {
-					const next = nextBlockedBy(loaded.value, found.value, current, values.blockedBy, shown);
+					const next = await nextBlockedBy(
+						loaded.value,
+						found.value,
+						current,
+						values.blockedBy,
+						shown,
+						cross,
+					);
 					if (!next.ok) return next;
 					blockedBy = next.value.list;
 					dependencies = next.value.dependencies;
@@ -441,7 +458,14 @@ export async function editIssue(
 					criteriaBody = planned.body;
 					sectionEdit = planned.edit;
 				}
-				const changes = changesOf(values, detail, documents, blockedBy, criteriaBody);
+				const changes = changesOf(
+					values,
+					detail,
+					documents,
+					blockedBy,
+					found.value.links ?? detail.blocked_by,
+					criteriaBody,
+				);
 				// A status change is a move: the workflow's one rule, judged on the issue as this write would leave it.
 				let move: IssueMove | undefined;
 				// What an override skipped (ADR 0026): written as an `override` review with the move, when anything was.
@@ -459,12 +483,19 @@ export async function editIssue(
 						: undefined;
 					if (completion !== undefined && !completion.ok) return completion;
 					// Judged for an override too, so its review can say what it skipped.
+					const waits =
+						blockedBy === undefined
+							? { same: detail.blocked_by, cross: detail.cross_project_blocked_by ?? [] }
+							: splitLinks(blockedBy, current.uid);
+					await Promise.all(waits.cross.map((entry) => cross.linked(entry.project_uid)));
+					const linked = cross.loaded;
 					const reasons = moveReasons(
 						workflow.value,
 						previousStatus,
 						to,
-						{ blockedBy: blockedBy ?? detail.blocked_by, body: bodyAfter() },
+						{ blockedBy: waits.same, crossBlockedBy: waits.cross, body: bodyAfter() },
 						{
+							linked,
 							holdsClaim: fence !== null && holdsLiveClaim(fence, ports.clock.now()),
 							files: loaded.value,
 							shown,
@@ -619,7 +650,7 @@ export async function editIssue(
 					now: string,
 					updatedAt: string | null = detail.updated_at,
 				): IssueEdit => {
-					const links = linksOf(changed, loaded.value);
+					const links = linksOf(changed, loaded.value, cross.loaded);
 					return {
 						project: refOf(current),
 						issue: {
@@ -853,7 +884,9 @@ function changesOf(
 	asked: AskedValues,
 	detail: IssueDetail,
 	documents: readonly string[] | undefined,
-	blockedBy: readonly string[] | undefined,
+	blockedBy: readonly LinkEntry[] | undefined,
+	/** `blocked_by` as written before the edit. */
+	links: readonly LinkEntry[],
 	criteriaBody: string | undefined,
 ): FieldChange[] {
 	const changes: FieldChange[] = [];
@@ -887,8 +920,8 @@ function changesOf(
 		changes.push({ field: "estimate", previous: detail.estimate, value: asked.estimate });
 	}
 	text("due");
-	if (blockedBy !== undefined && !sameList(blockedBy, detail.blocked_by)) {
-		changes.push({ field: "blocked_by", previous: detail.blocked_by, value: blockedBy });
+	if (blockedBy !== undefined && !sameLinks(blockedBy, links)) {
+		changes.push({ field: "blocked_by", previous: links, value: blockedBy });
 	}
 	if (documents !== undefined && !sameList(documents, detail.documents)) {
 		changes.push({ field: "documents", previous: detail.documents, value: documents });
@@ -935,6 +968,12 @@ function sameList(a: readonly string[], b: readonly string[]): boolean {
 	return a.length === b.length && a.every((entry, i) => entry === b[i]);
 }
 
+function sameLinks(a: readonly LinkEntry[], b: readonly LinkEntry[]): boolean {
+	const text = (entry: LinkEntry): string =>
+		typeof entry === "string" ? entry : `${entry.project_uid}/${entry.issue_uid}`;
+	return a.length === b.length && a.every((entry, i) => text(entry) === text(b[i] as LinkEntry));
+}
+
 function sameEstimate(a: Estimate | null, b: Estimate | null): boolean {
 	return a === null || b === null ? a === b : a.value === b.value && a.unit === b.unit;
 }
@@ -946,8 +985,22 @@ function fieldEdit(change: FieldChange): FieldEdit[] {
 			return [];
 		case "labels":
 		case "documents":
-		case "blocked_by":
 			return [{ key: change.field, value: change.value.length === 0 ? null : change.value }];
+		case "blocked_by":
+			// Another project's entry is a mapping of its two UIDs (ADR 0013), in the list's own style.
+			return [
+				{
+					key: change.field,
+					value:
+						change.value.length === 0
+							? null
+							: change.value.map((entry) =>
+									typeof entry === "string"
+										? entry
+										: { project_uid: entry.project_uid, issue_uid: entry.issue_uid },
+								),
+				},
+			];
 		case "estimate":
 			return [
 				{
@@ -1077,8 +1130,14 @@ export function short(revision: string): string {
  * The issues the changes' UIDs name (`parent_uid` and `blocked_by`, before and after), each once, from the files read
  * under the lock, so the answer can show them by ID and title (SHIP-300.6).
  */
-function linksOf(changes: readonly FieldChange[], files: readonly IssueFile[]): Blocker[] {
+function linksOf(
+	changes: readonly FieldChange[],
+	files: readonly IssueFile[],
+	/** The other projects the edit read, for an entry naming one (ADR 0013). */
+	linked: LinkedSet,
+): Blocker[] {
 	const uids: string[] = [];
+	const cross: CrossProjectEntry[] = [];
 	const add = (uid: string | null): void => {
 		if (uid !== null && !uids.includes(uid)) uids.push(uid);
 	};
@@ -1087,10 +1146,23 @@ function linksOf(changes: readonly FieldChange[], files: readonly IssueFile[]): 
 			add(change.previous);
 			add(change.value);
 		} else if (change.field === "blocked_by") {
-			for (const uid of [...change.previous, ...change.value]) add(uid);
+			for (const entry of [...change.previous, ...change.value]) {
+				if (typeof entry === "string") add(entry);
+				else if (
+					!cross.some(
+						(other) =>
+							other.project_uid === entry.project_uid && other.issue_uid === entry.issue_uid,
+					)
+				) {
+					cross.push(entry);
+				}
+			}
 		}
 	}
-	return uids.map((uid) => blockerOf(files, uid));
+	return [
+		...uids.map((uid) => blockerOf(files, uid)),
+		...cross.map((entry) => crossBlocker(resolveCrossPrerequisite(entry, linked))),
+	];
 }
 
 /** The status an edit moved the issue from and to, for its change event (ADR 0024); nothing when it kept its status. */

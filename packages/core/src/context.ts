@@ -24,6 +24,7 @@ import {
 	type ContextSource,
 	type CriteriaList,
 	type CriterionEvidence,
+	type CrossProjectEntry,
 	type Diagnostic,
 	EVIDENCE_FOLDER,
 	type GitLinkView,
@@ -51,6 +52,12 @@ import {
 import { claimTime, shownClaim } from "./claims.ts";
 import { commentViewOf, loadIssueComments } from "./comments.ts";
 import { type CompletionFiles, loadCompletionFiles } from "./completion-gates.ts";
+import {
+	crossShown,
+	type LinkedSet,
+	loadLinked,
+	resolveCrossPrerequisite,
+} from "./cross-projects.ts";
 import { findDocument } from "./docs.ts";
 import { loadEvidenceOf } from "./evidence.ts";
 import { overlapsNow } from "./execution-overlap.ts";
@@ -76,6 +83,7 @@ import type {
 	ClaimReader,
 	Clock,
 	ContentReader,
+	RegistryReader,
 	ReviewSeals,
 	SearchIndex,
 } from "./ports.ts";
@@ -93,6 +101,8 @@ interface ContextPorts {
 	readonly claims: { readonly reader: ClaimReader; readonly clock: Clock };
 	/** Local Git, to check the issue's Git links as `issue show` does (ADR 0028). */
 	readonly check: Pick<GitLinkCheck, "git">;
+	/** Where other projects are, for cross-project prerequisites (ADR 0013); read only when an entry names one. */
+	readonly registry?: RegistryReader;
 }
 
 /**
@@ -117,7 +127,7 @@ export async function issueContext(
 }
 
 async function packIssue(
-	{ content, index, claims, seals, check }: ContextPorts,
+	{ content, index, claims, seals, check, registry }: ContextPorts,
 	project: ProjectDetail,
 	input: Omit<IssueContextInput, "scope">,
 	held: { lookup: IssueLookup | null },
@@ -320,8 +330,15 @@ async function packIssue(
 			}
 		}
 	}
+	const linked = await loadLinked(
+		{ content, registry },
+		project,
+		(detail.cross_project_blocked_by ?? []).map((entry) => entry.project_uid),
+	);
 	const completion = completionOf(workflow, detail.status, {
 		blockedBy: detail.blocked_by,
+		crossBlockedBy: detail.cross_project_blocked_by ?? [],
+		linked,
 		body: detail.body ?? "",
 		holds,
 		files: prerequisiteFiles,
@@ -459,10 +476,79 @@ async function packIssue(
 			},
 		});
 	}
-	if (entries.length > CONTEXT_ROW_LIMIT) {
+	// Another project's prerequisites (ADR 0013) after this project's, each project read once, within the same limit.
+	const crossEntries = (detail.cross_project_blocked_by ?? []).slice(
+		0,
+		Math.max(0, CONTEXT_ROW_LIMIT - entries.length),
+	);
+	for (const judged of crossEntries.map((entry) => resolveCrossPrerequisite(entry, linked))) {
+		const { file, linked: other } = judged;
+		const shownAs = crossShown(judged);
+		const where = {
+			project_uid: judged.entry.project_uid,
+			project_key: other?.kind === "read" ? other.project.key : null,
+			disclosure: judged.disclosure,
+		};
+		if (file === null || file.detail.body === null || other?.kind !== "read") {
+			prerequisites.push({
+				kind: "omitted",
+				omission: {
+					section: "prerequisites",
+					ref: shownAs,
+					reason: "unreadable",
+					detail: judged.disclosure ?? file?.detail.diagnostics[0]?.code ?? "unreadable",
+					bytes: null,
+					cut: null,
+					read_with: file === null ? null : `issue_show ${shownAs}`,
+				},
+			});
+			continue;
+		}
+		const its = other.states.find((s) => s.slug === file.detail.status) ?? null;
+		const theirs =
+			file.detail.id === null || file.detail.uid === null
+				? null
+				: await lastHandoff(content, other.project, file.detail.id, file.detail.uid, null, false);
+		const summary = theirs?.ok === true ? theirs.value : null;
+		prerequisites.push({
+			kind: "row",
+			prerequisite: {
+				source: {
+					kind: "issue",
+					path: file.detail.file,
+					uid: file.detail.uid,
+					revision: file.detail.revision,
+					included: "whole",
+				},
+				...where,
+				id: file.detail.id,
+				uid: file.detail.uid ?? judged.entry.issue_uid,
+				title: file.detail.title,
+				status: file.detail.status,
+				status_label: its?.label ?? null,
+				category: its?.category ?? null,
+				done: judged.done,
+				last_handoff:
+					summary === null
+						? null
+						: (() => {
+								const capped = capText(summary.summary, CONTEXT_PREREQUISITE_HANDOFF_BYTES);
+								return {
+									source: { ...summary.section.source, included: capped.cut ? "cut" : "whole" },
+									execution: summary.section.execution,
+									entry: summary.section.entry,
+									summary: capped.text,
+									cut: capped.cut,
+								};
+							})(),
+			},
+		});
+	}
+	const allEntries = entries.length + (detail.cross_project_blocked_by?.length ?? 0);
+	if (allEntries > CONTEXT_ROW_LIMIT) {
 		prerequisites.push({
 			kind: "omitted",
-			omission: limitOf("prerequisites", entries.length, ref),
+			omission: limitOf("prerequisites", allEntries, ref),
 		});
 	}
 
@@ -1092,6 +1178,8 @@ function completionOf(
 	status: string | null,
 	subject: {
 		readonly blockedBy: readonly string[];
+		readonly crossBlockedBy: readonly CrossProjectEntry[];
+		readonly linked: LinkedSet;
 		readonly body: string;
 		readonly holds: boolean;
 		readonly files: readonly IssueFile[];
@@ -1139,8 +1227,9 @@ function completionOf(
 			definition,
 			current.slug,
 			to,
-			{ blockedBy: subject.blockedBy, body: subject.body },
+			{ blockedBy: subject.blockedBy, crossBlockedBy: subject.crossBlockedBy, body: subject.body },
 			{
+				linked: subject.linked,
 				holdsClaim: subject.holds,
 				files: subject.files,
 				shown: subject.shown,

@@ -8,7 +8,7 @@ import type {
 } from "./evidence.ts";
 import type { ExecutionOverlap, ExecutionRunner, ExecutionWorkspace } from "./execution.ts";
 import type { GitLinkKind } from "./git-link.ts";
-import type { Estimate, MoveReason, Priority } from "./issue.ts";
+import type { Estimate, LinkDisclosure, MoveReason, Priority } from "./issue.ts";
 
 /** The context pack's byte budget when the call gives none (ADR 0015, call 3): 48 KiB, about 12,000 tokens. */
 export const CONTEXT_BUDGET_DEFAULT = 49_152;
@@ -277,6 +277,10 @@ export interface ContextHandoffSection {
 
 export interface ContextPrerequisite {
 	readonly source: ContextSource;
+	/** For an issue in another project (ADR 0013): its project, and why it can't be judged by its state. */
+	readonly project_uid?: string;
+	readonly project_key?: string | null;
+	readonly disclosure?: LinkDisclosure | null;
 	readonly id: string | null;
 	readonly uid: string;
 	readonly title: string | null;

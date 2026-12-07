@@ -9,6 +9,7 @@ import {
 	claimedPastDelegate,
 	type DocumentRefusal,
 	type IssueCreate,
+	type IssueDeps,
 	type IssueDetail,
 	type IssueList,
 	type IssuePlan,
@@ -224,6 +225,7 @@ export function issueShow(
 		reviews,
 		evidence,
 		requests,
+		unread = [],
 	}: IssueShow,
 	ctx: HumanContext,
 ): string {
@@ -255,6 +257,11 @@ export function issueShow(
 		...blocks.map((b, i): [string, string] => [
 			i === 0 ? "Blocks" : "",
 			blockerText(b, ctx, states),
+		]),
+		// Projects a read across projects couldn't use (ADR 0013): what they wait on or block there isn't known.
+		...unread.map((u, i): [string, string] => [
+			i === 0 ? "Not read" : "",
+			`${u.key ?? u.uid}  ${style.dim(`(unavailable: ${u.path})`)}`,
 		]),
 		// The children (ADR 0017), with how many are done: `Children  3/12 done` and one line each.
 		...(children.length === 0
@@ -361,15 +368,69 @@ function criterionText(item: Criterion, width: number, { style }: HumanContext):
 	return `${item.checked ? style.ok(box) : box} ${id}  ${text}`;
 }
 
+/** `issue deps`: what the issue waits on and blocks, one line each, and the projects that couldn't be read. */
+export function issueDeps(
+	{ project, issue, blockers, blocks, unread = [] }: IssueDeps,
+	ctx: HumanContext,
+): string {
+	const { style } = ctx;
+	const name = shown(issue.id, issue.uid ?? "");
+	const fields: [string, string][] = [
+		...(blockers.length === 0
+			? ([["Waits on", "(nothing)"]] as [string, string][])
+			: blockers.map((b, i): [string, string] => [i === 0 ? "Waits on" : "", blockerText(b, ctx)])),
+		...(blocks.length === 0
+			? ([["Blocks", "(nothing)"]] as [string, string][])
+			: blocks.map((b, i): [string, string] => [i === 0 ? "Blocks" : "", blockerText(b, ctx)])),
+		...unread.map((u, i): [string, string] => [
+			i === 0 ? "Not read" : "",
+			`${u.key ?? u.uid}  ${style.dim(`(unavailable: ${u.path})`)}`,
+		]),
+	];
+	return `${style.bold(projectLine(project, ctx))}
+
+${style.bold(name)}  ${shown(issue.title, "(no title)")}
+
+${labelled(fields, style).join("\n")}
+`;
+}
+
 /** One issue an issue waits on or blocks: its ID, title and status, or its UID when it matches no issue. */
 export function blockerText(
 	b: Blocker,
 	{ style }: HumanContext,
 	states: readonly WorkflowState[] = [],
 ): string {
+	if (b.project_uid !== undefined) return crossBlockerText(b, { style });
 	return b.resolved
 		? `${shown(b.id, b.uid)}  ${shown(b.title, "(no title)")}  ${style.dim(`(${statusLabel(b.status, states)})`)}`
 		: `${b.uid}  ${style.dim("(no such issue in this project)")}`;
+}
+
+/** An issue in another project (ADR 0013): `WEB-7 (Atlas web)`, its title and status, and its disclosure. */
+function crossBlockerText(b: Blocker, { style }: Pick<HumanContext, "style">): string {
+	const where = b.project_name ?? b.project_key ?? b.project_uid ?? "";
+	if (b.resolved) {
+		const status = b.status_label ?? b.status ?? "-";
+		const archived = b.disclosure === "archived" ? ", archived project" : "";
+		return `${shown(b.id, b.uid)} (${where})  ${shown(b.title, "(no title)")}  ${style.dim(`(${status}${archived})`)}`;
+	}
+	const why =
+		b.disclosure === "unavailable"
+			? `project ${b.project_key ?? b.project_uid} is unavailable, so it counts as open`
+			: b.disclosure === "not_registered"
+				? `in project ${b.project_uid}, not registered here, so it counts as open`
+				: `no such issue in ${b.project_key ?? b.project_uid}, so it counts as open`;
+	return `${b.uid}  ${style.dim(`(${why})`)}`;
+}
+
+/** How a dependency edit names an issue: its ID, `WEB-7 (Atlas web)` in another project, or its UID. */
+export function blockerName(b: Blocker): string {
+	if (!b.resolved) return b.uid;
+	const name = shown(b.id, b.uid);
+	return b.project_uid === undefined
+		? name
+		: `${name} (${b.project_name ?? b.project_key ?? b.project_uid})`;
 }
 
 /** Why a link is not a document, in a few words. */

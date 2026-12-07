@@ -1,9 +1,11 @@
 import type {
+	Blocker,
 	ExecutionView,
 	IssueDetail,
 	IssueList,
 	IssueShow,
 	IssueStatus,
+	LinkEntry,
 	ListIssuesInput,
 	Outcome,
 	ProjectDetail,
@@ -12,6 +14,13 @@ import type {
 } from "@shipfr/contracts";
 import { type LiveClaims, liveClaims, shownClaim } from "./claims.ts";
 import { issueCommentsOf } from "./comments.ts";
+import {
+	crossBlocker,
+	crossBlocks,
+	crossReader,
+	type LinkedSet,
+	resolveCrossPrerequisite,
+} from "./cross-projects.ts";
 import { blockerOf, blocksOf } from "./dependencies.ts";
 import { loadEvidenceOf } from "./evidence.ts";
 import { liveWithOverlaps, overlapWarnings } from "./execution-overlap.ts";
@@ -50,6 +59,7 @@ import type {
 	ClaimReader,
 	Clock,
 	ContentReader,
+	RegistryReader,
 	ReviewSeals,
 	SourceRead,
 } from "./ports.ts";
@@ -250,7 +260,12 @@ function blockedUnknown(detail: IssueDetail): boolean {
  * file gives. The index's rows for files read here are then brought up to date.
  */
 export async function showIssue(
-	ports: LookupPorts & { readonly seals: ReviewSeals; readonly check: GitLinkCheck },
+	ports: LookupPorts & {
+		readonly seals: ReviewSeals;
+		readonly check: GitLinkCheck;
+		/** Where other projects are (ADR 0013): for cross-project prerequisites and what the issue blocks there. */
+		readonly registry?: RegistryReader;
+	},
 	claims: { readonly reader: ClaimReader; readonly clock: Clock },
 	project: ProjectDetail,
 	ref: string,
@@ -278,7 +293,12 @@ async function showFound(
 		index,
 		seals,
 		check,
-	}: LookupPorts & { readonly seals: ReviewSeals; readonly check: GitLinkCheck },
+		registry,
+	}: LookupPorts & {
+		readonly seals: ReviewSeals;
+		readonly check: GitLinkCheck;
+		readonly registry?: RegistryReader;
+	},
 	claims: { readonly reader: ClaimReader; readonly clock: Clock },
 	project: ProjectDetail,
 	wanted: IssueRef,
@@ -311,7 +331,13 @@ async function showFound(
 	);
 	const match = withDiagnostics(found.value, [...links.warnings, ...bodyLinks]);
 
-	const blockers = match.detail.blocked_by.map((uid) => blockerOf(files, uid));
+	// Other projects (ADR 0013): every registered one is read once, for what this issue blocks there, and its
+	// prerequisites there are judged from the same reads.
+	const cross = crossReader({ content, registry }, project);
+	const elsewhere = await crossBlocks(cross, project, match.detail.uid);
+	const crossEntries = match.detail.cross_project_blocked_by ?? [];
+	await Promise.all(crossEntries.map((entry) => cross.linked(entry.project_uid)));
+	const blockers = blockersOf(found.value.links, match.detail, project.uid, files, cross.loaded);
 	const children = childrenOf(files, match.detail.uid);
 	const read =
 		match.detail.uid === null
@@ -421,7 +447,8 @@ async function showFound(
 			project: refOf(project),
 			issue: match.detail,
 			blockers,
-			blocks: blocksOf(files, match.detail.uid),
+			blocks: [...blocksOf(files, match.detail.uid), ...elsewhere.blocks],
+			...(elsewhere.unread.length === 0 ? {} : { unread: elsewhere.unread }),
 			documents: links.documents,
 			parent: parentOf(files, match.detail.parent_uid ?? null),
 			children,
@@ -691,4 +718,38 @@ function parseStatusFilter(
 
 export function refOf({ uid, key, name, path, state }: ProjectDetail): ProjectRef {
 	return { uid, key, name, path, state };
+}
+
+/**
+ * One blocker per `blocked_by` entry, in file order (ADR 0013): a UID by the issue it names here, another project's
+ * entry by its issue there, with its project and disclosure. A mapping naming this project reads as its UID, and an
+ * entry naming an issue already listed by a mapping counts once.
+ */
+function blockersOf(
+	links: readonly LinkEntry[] | undefined,
+	detail: IssueDetail,
+	home: string,
+	files: readonly IssueFile[],
+	linked: LinkedSet,
+): Blocker[] {
+	if (links === undefined) return detail.blocked_by.map((uid) => blockerOf(files, uid));
+	const blockers: Blocker[] = [];
+	const here = new Set<string>();
+	const there = new Set<string>();
+	for (const entry of links) {
+		if (typeof entry === "string") {
+			here.add(entry);
+			blockers.push(blockerOf(files, entry));
+		} else if (entry.project_uid === home) {
+			if (here.has(entry.issue_uid)) continue;
+			here.add(entry.issue_uid);
+			blockers.push(blockerOf(files, entry.issue_uid));
+		} else {
+			const key = `${entry.project_uid}/${entry.issue_uid}`;
+			if (there.has(key)) continue;
+			there.add(key);
+			blockers.push(crossBlocker(resolveCrossPrerequisite(entry, linked)));
+		}
+	}
+	return blockers;
 }
