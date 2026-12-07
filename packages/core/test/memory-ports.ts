@@ -49,6 +49,7 @@ import type {
 	EpochRotation,
 	EventSink,
 	ExecutionAppend,
+	ExecutionMachinePlace,
 	ExecutionRecord,
 	ExecutionsRead,
 	ExecutionTextsRead,
@@ -2053,6 +2054,18 @@ export class MemoryRuntime implements RuntimeStore {
 		this.calls.push(`touch ${uid}`);
 		const row = this.executions.get(uid);
 		if (row !== undefined) this.executions.set(uid, { ...row, lastSeenAt: at });
+	}
+
+	async placeExecution(uid: string, place: ExecutionMachinePlace | null): Promise<void> {
+		this.calls.push(`place ${uid}`);
+		const row = this.executions.get(uid);
+		if (row !== undefined && row.endedAt === null) {
+			this.executions.set(uid, {
+				...row,
+				worktreePath: place?.worktreePath ?? null,
+				commonDir: place?.commonDir ?? null,
+			});
+		}
 	}
 
 	async readClaims(projectUid: string): Promise<ClaimsRead> {

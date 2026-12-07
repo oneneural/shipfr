@@ -58,6 +58,14 @@ export interface ExecutionRunnerInput {
 	readonly controls?: readonly ExecutionControl[];
 }
 
+/** Every line break a one-line value may not hold: CR, LF, NEL, and the Unicode line and paragraph separators. */
+const LINE_BREAK = /[\n\r\u0085\u2028\u2029]/;
+
+/** Whether a value is one line with something on it: the rule core applies to every one-line field, here shared. */
+export function isSingleLine(value: string): boolean {
+	return value.trim() !== "" && !LINE_BREAK.test(value);
+}
+
 /**
  * The controls a runner acts on, as one comma-separated text (ADR 0030): `none`, or nothing, for none; else each a
  * known control. The flag `--controls` and `SHIPFR_RUNNER_CONTROLS` read it the same way. Null when a word is
@@ -101,7 +109,8 @@ export function runnerFromEnvironment(
 	const instance = env.SHIPFR_RUNNER_INSTANCE?.trim();
 	if (
 		instance !== undefined &&
-		(/[\r\n\u2028\u2029]/.test(instance) || instance.length > EXECUTION_RUNNER_INSTANCE_MAX)
+		instance !== "" &&
+		(!isSingleLine(instance) || instance.length > EXECUTION_RUNNER_INSTANCE_MAX)
 	) {
 		return {
 			ok: false,
@@ -293,6 +302,13 @@ export interface ExecutionSummary {
 	readonly dispatch_key: string | null;
 	/** The attempt it retries, by ID, as its frontmatter names it (ADR 0030); null without one. */
 	readonly retry_of: string | null;
+	/**
+	 * The absolute path of the work tree this machine last read its place from (ADR 0030): from the runtime store,
+	 * never a file; null when told, never read, or started on another machine.
+	 */
+	readonly worktree_path: string | null;
+	/** The other live attempts it overlaps (ADR 0030), derived on read; empty for an ended one. Advisory only. */
+	readonly overlaps: readonly ExecutionOverlap[];
 	/** The SHA-256 of the file's bytes. */
 	readonly revision: string;
 	/** The file's problems (ADR 0001's and ADR 0014's diagnostics); an error makes it invalid, never written. */
@@ -328,6 +344,41 @@ export interface ExecutionView {
 	readonly runner: ExecutionRunner | null;
 	/** Where it works: its latest Workspace entry (ADR 0030); null before the first. */
 	readonly workspace: ExecutionWorkspace | null;
+	/** The other live attempts it overlaps (ADR 0030). */
+	readonly overlaps: readonly ExecutionOverlap[];
+}
+
+/** At most this many shared paths are named in an overlap; `count` counts them all. */
+export const EXECUTION_OVERLAP_PATHS_MAX = 20;
+
+/**
+ * Another live attempt this one overlaps (ADR 0030), derived on read and never stored. `overlap`: the same project
+ * and repository, sharing a known path (its latest Workspace paths, its latest Handoff's Files, and its issue's Git
+ * link paths for its branch). `shared_worktree`: the same work tree on this machine, whatever the paths. Overlap never
+ * says work is free of conflicts.
+ */
+export interface ExecutionOverlap {
+	readonly kind: "overlap" | "shared_worktree";
+	/** The other attempt. */
+	readonly execution: { readonly uid: string; readonly id: string };
+	readonly issue: { readonly uid: string | null; readonly id: string | null };
+	/** The shared paths, sorted, the first `EXECUTION_OVERLAP_PATHS_MAX`. */
+	readonly paths: readonly string[];
+	/** How many paths they share. */
+	readonly count: number;
+}
+
+/** How an overlap reads: "shares src/auth.ts and 2 more paths with ATL-43-e1 (ATL-43)". */
+export function overlapText(overlap: ExecutionOverlap): string {
+	const other = `${overlap.execution.id}${overlap.issue.id === null ? "" : ` (${overlap.issue.id})`}`;
+	const shared =
+		overlap.count === 0
+			? ""
+			: `${overlap.paths[0]}${overlap.count > 1 ? ` and ${overlap.count - 1} more path${overlap.count === 2 ? "" : "s"}` : ""}`;
+	if (overlap.kind === "shared_worktree") {
+		return `works in the same worktree as ${other}${shared === "" ? "" : `, sharing ${shared}`}`;
+	}
+	return `shares ${shared} with ${other}`;
 }
 
 /** One entry as read: its kind and number, the facts, the text and the fields, as written. */

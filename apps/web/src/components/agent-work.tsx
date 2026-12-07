@@ -6,6 +6,7 @@ import { fullTime, relativeTime } from "../issues.ts";
 import { useNow } from "../lib/hooks.ts";
 import {
 	EXECUTION_STATE_LABEL,
+	ExecutionOverlaps,
 	ExecutionPlace,
 	HeartbeatAgo,
 	WaitingBadge,
@@ -75,6 +76,7 @@ export function AgentWork({
 				)}
 			</div>
 			<ExecutionPlace runner={execution.runner} workspace={execution.workspace} />
+			<ExecutionOverlaps overlaps={execution.overlaps} />
 			{execution.blocker === null ? null : (
 				<div className="flex flex-col items-start gap-1.5" data-agent-work-blocker="">
 					<WaitingBadge />

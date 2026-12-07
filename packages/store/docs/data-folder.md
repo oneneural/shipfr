@@ -127,8 +127,8 @@ It is authoritative and never disposable: back it up with the data folder.
   The first write creates the data folder (0700) and `runtime.sqlite` with mode 0600, before SQLite opens it; SQLite gives its `-wal` and `-shm` files the same mode.
   A looser mode on an existing file is set back to 0600 once the file is known to be ShipFR's.
 - **Format:** SQLite through Node's built-in `node:sqlite`, in WAL mode with `synchronous=FULL`.
-  `PRAGMA application_id` is `0x53485052` ("SHPR") and `PRAGMA user_version` is the schema version: 1 added the receipts, 2 the write journal, 3 the claims, 4 the claim epoch and the holders of earlier generations, 5 each claim's agent profile and session and the `executions` table
-  ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-runtime-store-schema-5); [executions](#executions)).
+  `PRAGMA application_id` is `0x53485052` ("SHPR") and `PRAGMA user_version` is the schema version: 1 added the receipts, 2 the write journal, 3 the claims, 4 the claim epoch and the holders of earlier generations, 5 each claim's agent profile and session and the `executions` table, 6 each execution's worktree path and common Git directory
+  ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-runtime-store-schema-5), [ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md); [executions](#executions)).
   Each version is one migration step applied in a transaction, so a file from v0.3 is brought up on its first use; a step already shipped never changes.
 - **Never recreated.** On first use in each process ShipFR checks that the file is a regular file (not a link), that this user can read and write it, that it is an SQLite database, ShipFR's (or empty), not newer than this ShipFR and sound (`PRAGMA quick_check`).
   Otherwise every write to an issue stops with `store.runtime_invalid` (`details.reason`: `unreadable`, `not_a_file`, `not_a_database`, `foreign`, `newer_schema` or `damaged`), and the file is left exactly as it was: not recreated, moved, migrated or written.
@@ -296,6 +296,7 @@ after the journal is settled and before the file is touched (`readFence`), and c
 
 Table `executions` (schema 5): one row per execution started on this machine, kept after it ends:
 its `uid`, `project_uid`, `issue_uid`, `id` (`ATL-42-e1`), `file` (relative to the project root), the claim `generation` it holds, `agent` and `session`, `started_at`, `last_seen_at` (the holding session's last call on the issue), and `ended_at` and `outcome` once it ends.
+Schema 6 adds `worktree_path` and `common_dir`: the absolute work tree and common Git directory of its latest place read from Git on this machine, null when told or unknown ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)). They are set with the row on open, and by `placeExecution` on a row with no end; they never reach a file.
 Whether an execution is live is read from here and the claim, never from its file ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#states-and-liveness)).
 
 - **In the claim's transaction.** Opening one inserts its row, and a release, revoke or claim that ends one sets its end, in the same `BEGIN IMMEDIATE` as the claim change (`updateClaim`'s decision carries them).

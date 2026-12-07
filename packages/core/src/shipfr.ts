@@ -46,7 +46,13 @@ import { editIssue } from "./edit-issue.ts";
 import { attributed } from "./events.ts";
 import { listEvidence } from "./evidence-reads.ts";
 import { addEvidence } from "./evidence-writes.ts";
-import { type PlaceRead, parseRunner, readPlace, workspaceEntry } from "./execution-places.ts";
+import {
+	machinePlaceOf,
+	type PlaceRead,
+	parseRunner,
+	readPlace,
+	workspaceEntry,
+} from "./execution-places.ts";
 import { postHandoff, postProgress } from "./execution-posts.ts";
 import { listExecutions, showExecution } from "./execution-reads.ts";
 import { resumeExecution } from "./execution-resume.ts";
@@ -175,6 +181,7 @@ export function createShipfr(ports: Ports): Shipfr {
 				workspace: workspace.value,
 				dispatchKey: prepared.dispatch.dispatchKey,
 				retryOf: prepared.dispatch.retryOf,
+				machine: workspace.value === null ? null : machinePlaceOf(prepared.place),
 			},
 			prepared.place.warnings,
 		);

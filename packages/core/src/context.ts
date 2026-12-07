@@ -53,6 +53,7 @@ import { commentViewOf, loadIssueComments } from "./comments.ts";
 import { type CompletionFiles, loadCompletionFiles } from "./completion-gates.ts";
 import { findDocument } from "./docs.ts";
 import { loadEvidenceOf } from "./evidence.ts";
+import { overlapsNow } from "./execution-overlap.ts";
 import {
 	type ExecutionFile,
 	type Liveness,
@@ -354,7 +355,7 @@ async function packIssue(
 	const handoff =
 		detail.uid === null || detail.id === null
 			? null
-			: await lastHandoff(content, project, detail.id, detail.uid, liveness, true);
+			: await lastHandoff(content, claims, project, detail.id, detail.uid, liveness, true);
 	if (handoff !== null && !handoff.ok) return handoff;
 
 	// The issue's latest comments (ADR 0021): only its comment files, the latest that can be read.
@@ -422,7 +423,7 @@ async function packIssue(
 		const theirs =
 			file.detail.id === null || file.detail.uid === null
 				? null
-				: await lastHandoff(content, project, file.detail.id, file.detail.uid, null, false);
+				: await lastHandoff(content, claims, project, file.detail.id, file.detail.uid, null, false);
 		if (theirs !== null && !theirs.ok) return theirs;
 		const summary = theirs?.value ?? null;
 		prerequisites.push({
@@ -1010,6 +1011,7 @@ function contextRequestOf(view: RequestView): ContextRequest {
  */
 async function lastHandoff(
 	content: ContentReader,
+	claims: { readonly reader: ClaimReader; readonly clock: Clock },
 	project: ProjectDetail,
 	issueId: string,
 	issueUid: string,
@@ -1042,6 +1044,12 @@ async function lastHandoff(
 			return row !== null && (row.state === "running" || row.state === "waiting");
 		}) ?? files[0];
 	const readWith = `execution_show ${shownByIssue === file ? issueId : id}`;
+	// A live attempt's overlaps with the project's other live attempts (ADR 0030): the claim read above holds only
+	// this issue's rows, so the project's are read once more.
+	const overlaps =
+		summary === null || (summary.state !== "running" && summary.state !== "waiting")
+			? []
+			: (await overlapsNow(content, claims, project, summary)).overlaps;
 	const text = whole ? contextText(entrySource(file.text ?? "", entry.line)) : "";
 	return success({
 		section: {
@@ -1060,6 +1068,7 @@ async function lastHandoff(
 			via: file.via,
 			runner: file.runner,
 			workspace: latestWorkspace(file),
+			overlaps,
 			text: "",
 			cut: null,
 		},

@@ -19,6 +19,7 @@ import {
 } from "@shipfr/contracts";
 import { AGENT_NAME } from "./agents.ts";
 import { claimTime } from "./claims.ts";
+import { overlapWarnings, projectSummaries, withOverlaps } from "./execution-overlap.ts";
 import {
 	attemptChain,
 	type ExecutionFile,
@@ -97,12 +98,27 @@ export async function listExecutions(
 		claims.clock.now(),
 		await askingExecutions({ content, seals }, project),
 	);
-	const rows = files.value
+	const kept = files.value
 		.filter((file) => issue === null || file.issueUid === issue.uid)
 		.map((file) => summarize(file, liveness, issueIdOf(file)))
 		.filter((row) => ask.agent === undefined || row.agent === ask.agent)
 		.filter((row) => ask.live === undefined || isLive(row) === ask.live)
 		.sort(newestFirst);
+	// The overlaps of the live rows, against every live attempt of the project (ADR 0030).
+	const rows = kept.some(isLive)
+		? await withOverlaps(
+				content,
+				project,
+				issue === null && ask.agent === undefined
+					? files.value.map((file, i) => ({
+							file,
+							summary: summarize(file, liveness, issueIdOf(file)),
+							commonDir: commonDirOf(liveness, files.value[i]?.uid ?? null),
+						}))
+					: await projectSummaries(content, project, liveness),
+				kept,
+			)
+		: kept;
 	const page = pageOf(
 		rows,
 		JSON.stringify([
@@ -226,14 +242,20 @@ export async function showExecution(
 			: [...summary.diagnostics];
 	const requests = await executionRequestsOf({ content, seals }, project, summary);
 	const attempts = await attemptsOf(content, project, file, liveness, summary.issue.id);
+	const [overlapped = summary] = isLive(summary)
+		? await withOverlaps(content, project, await projectSummaries(content, project, liveness), [
+				summary,
+			])
+		: [summary];
 	return shownExecution(
 		project,
 		file,
-		{ ...summary, diagnostics },
+		{ ...overlapped, diagnostics },
 		{ limit: limit.value, cursor: ask.cursor },
 		[
 			...unavailableWarning(read.kind === "unavailable" ? read.message : null),
 			...requests.warnings,
+			...overlapWarnings(overlapped),
 		],
 		requests.requests,
 		attempts,
@@ -373,6 +395,13 @@ export async function liveExecutionOf(
 		asking,
 	};
 	return viewOfLive(summarize(file, liveness, issueId));
+}
+
+/** The common Git directory this machine recorded for an execution (ADR 0030); null when none. */
+function commonDirOf(liveness: Liveness, uid: string | null): string | null {
+	return liveness.kind === "read" && uid !== null
+		? (liveness.rows.get(uid)?.commonDir ?? null)
+		: null;
 }
 
 function isLive(row: ExecutionSummary): boolean {

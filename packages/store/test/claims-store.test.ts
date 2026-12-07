@@ -621,7 +621,7 @@ describe("fencing in runtime.sqlite", () => {
 			executions: [],
 		});
 		writer.close();
-		expect(version()).toStrictEqual({ user_version: 5 });
+		expect(version()).toStrictEqual({ user_version: 6 });
 	});
 
 	it("keeps a claim's agent profile and session, and reads a schema 4 file's claims without them (ADR 0014)", async () => {
@@ -660,7 +660,7 @@ describe("fencing in runtime.sqlite", () => {
 		writer.close();
 		const check = new DatabaseSync(path, { readOnly: true });
 		try {
-			expect({ ...check.prepare("PRAGMA user_version").get() }).toStrictEqual({ user_version: 5 });
+			expect({ ...check.prepare("PRAGMA user_version").get() }).toStrictEqual({ user_version: 6 });
 			expect(
 				check
 					.prepare("SELECT name FROM pragma_table_info('executions') ORDER BY cid")
@@ -679,6 +679,8 @@ describe("fencing in runtime.sqlite", () => {
 				"last_seen_at",
 				"ended_at",
 				"outcome",
+				"worktree_path",
+				"common_dir",
 			]);
 		} finally {
 			check.close();

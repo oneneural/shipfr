@@ -18,6 +18,7 @@ import {
 	type ContextSource,
 	claimedPastDelegate,
 	type MoveReason,
+	overlapText,
 	runnerText,
 	workspaceText,
 } from "@shipfr/contracts";
@@ -1027,6 +1028,7 @@ function handoffHead(section: ContextHandoffSection): string {
 	);
 	if (section.runner !== null) lines.push(`- Runner: ${runnerText(section.runner)}`);
 	if (section.workspace !== null) lines.push(`- Workspace: ${workspaceText(section.workspace)}`);
+	for (const overlap of section.overlaps ?? []) lines.push(`- Overlap: ${overlapText(overlap)}`);
 	return `${lines.join("\n")}\n\n`;
 }
 

@@ -21,7 +21,7 @@ The idempotency key covers every value but the author.
 Then local Git, still before the lock, through the `GitReader` port on the caller's folder (`scope.cwd`):
 
 - **`checkout: true`** takes no kind, target, remote or paths (each is `invalid_input`), and a `base` that is a ref name. `git.checkout(folder, base)` answers:
-  - `none` or `unavailable`, or a checkout whose diff failed (`diffFailed`): `git_link.no_checkout` (`details.reason` `not_a_work_tree` or `git_unavailable`), nothing written; `no_such_base`: `invalid_input` (field `base`).
+  - `none` or `unavailable`, or a checkout whose diff failed (`diffFailed`): `git_link.no_checkout` (`details.reason` `not_a_work_tree`, `git_unavailable` or `diff_failed`), nothing written; `no_such_base`: `invalid_input` (field `base`).
   - a branch: a `branch` record with `source: checkout`, `head`, `base` and the paths (the first 500 valid ones; the rest counted in `paths_truncated`), and `remote` from `origin`. With a head but no base: the warning `git_link.no_base`.
   - a detached HEAD: a `commit` record, with `subject` and paths from `git.commit`.
   - a dirty work tree adds the warning `git_link.dirty`. The warnings come back on the outcome.

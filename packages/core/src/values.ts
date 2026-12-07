@@ -2,6 +2,7 @@ import {
 	BLOCKED_TYPES,
 	ESTIMATE_UNITS,
 	EXECUTION_RUNNER_NAME,
+	isSingleLine as isOneLine,
 	PRIORITIES,
 	type ValidationCode,
 } from "@shipfr/contracts";
@@ -15,7 +16,6 @@ interface ValueProblem {
 
 export type ValueCheck = (value: unknown) => ValueProblem | null;
 
-const LINE_BREAK = /[\n\r\u0085\u2028\u2029]/;
 const UID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PROJECT_KEY = /^[A-Z][A-Z0-9]{1,9}$/;
 const TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?Z$/;
@@ -28,9 +28,8 @@ const badValue = (expected: string): ValueProblem => ({ code: "validation.bad_va
 const isUid = (value: string): boolean => UID.test(value);
 export const isProjectKey = (value: string): boolean => PROJECT_KEY.test(value);
 
-export function isSingleLine(value: string): boolean {
-	return value.trim() !== "" && !LINE_BREAK.test(value);
-}
+/** One line with something on it (contracts' rule, which the environment's runner check shares). */
+export const isSingleLine = isOneLine;
 
 export const string: ValueCheck = (value) =>
 	typeof value === "string" ? null : wrongType("a string");

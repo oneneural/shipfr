@@ -107,6 +107,8 @@ function execution(
 		workspace: null,
 		dispatch_key: null,
 		retry_of: null,
+		worktree_path: null,
+		overlaps: [],
 		revision: "sha256:00",
 		diagnostics: [],
 		...fields,

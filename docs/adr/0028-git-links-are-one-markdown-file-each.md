@@ -270,7 +270,7 @@ The Context's "nothing runs `git log`, `diff` or `cat-file`" was true of `inspec
   - On an unborn branch: the branch alone, with no `head` and no paths.
   - On a detached HEAD: `kind: commit` with its `subject` and paths from the commit read below. The base doesn't apply there.
 - **Dirty.** Any `status` output, untracked files included, is the warning `git_link.dirty`. The record is still written: it records committed work only.
-- **Refusals.** Outside a work tree it is `git_link.no_checkout` (exit 2, `details.reason: not_a_work_tree`). Without `git`, or when a command fails or takes too long, it is the same code with `details.reason: git_unavailable`. Nothing is written, and told links are untouched by any of this.
+- **Refusals.** Outside a work tree it is `git_link.no_checkout` (exit 2, `details.reason: not_a_work_tree`). Without `git`, or when a command fails or takes too long, it is the same code with `details.reason: git_unavailable`; a diff with the base that fails without timing out (no merge base, a stale `origin/HEAD`) is `details.reason: diff_failed` (amended by SHIP-335.2). Nothing is written, and told links are untouched by any of this.
 - **A told commit** is completed from the caller's repository: `rev-parse --verify -q --end-of-options <id>^{commit}`, `cat-file commit` and `diff-tree -r --no-commit-id --name-only -z --no-renames --root --diff-merges=first-parent`.
   - When the repository has exactly that commit, the record stores the full ID, `subject` (the message's first line) and the paths, a merge's against its first parent; paths given are kept instead.
   - Only when the link names no repository or remote, or the caller's `origin` is the link's remote: a short ID may name another commit elsewhere.

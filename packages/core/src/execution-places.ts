@@ -16,7 +16,7 @@ import {
 import type { NestedMapping, NewExecutionEntry } from "@shipfr/markdown";
 import { branchProblem, pathProblem } from "./git-links.ts";
 import { failure, success } from "./outcome.ts";
-import type { CheckoutRead, GitReader } from "./ports.ts";
+import type { CheckoutRead, ExecutionMachinePlace, GitReader } from "./ports.ts";
 import { normalizeRemote } from "./repositories.ts";
 import { isSingleLine, RUNNER_NAME } from "./values.ts";
 
@@ -176,7 +176,18 @@ export async function readPlace(
 	const folder = input.folder ?? callerFolder;
 	const read = await git.checkout(folder, null);
 	if (read.kind === "checkout") {
-		return success({ kind: "checkout", read, named: input.folder !== undefined, warnings: [] });
+		// A diff that failed leaves the entry without Base and Paths: the caller hears why.
+		const warnings: Diagnostic[] =
+			read.diffFailed === undefined
+				? []
+				: [
+						{
+							code: "execution.diff_unavailable",
+							severity: "warning",
+							message: `Git couldn't compare ${read.root} with its base (${read.diffFailed}), so its Workspace entry has no Base and no changed paths.`,
+						},
+					];
+		return success({ kind: "checkout", read, named: input.folder !== undefined, warnings });
 	}
 	if (!explicit) return success(NOTHING);
 	return success({
@@ -192,6 +203,16 @@ export async function readPlace(
 			},
 		],
 	});
+}
+
+/**
+ * Where a place says the attempt works on this machine (ADR 0030), for the runtime store: the work tree's absolute
+ * path and common Git directory when read from Git, null when told (it works somewhere this machine can't name).
+ */
+export function machinePlaceOf(place: PlaceRead): ExecutionMachinePlace | null {
+	return place.kind === "checkout"
+		? { worktreePath: place.read.root, commonDir: place.read.commonDir }
+		: null;
 }
 
 /** A told workspace's values, each checked (ADR 0030). */
