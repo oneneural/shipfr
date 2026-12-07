@@ -508,7 +508,15 @@ async function packIssue(
 		const theirs =
 			file.detail.id === null || file.detail.uid === null
 				? null
-				: await lastHandoff(content, other.project, file.detail.id, file.detail.uid, null, false);
+				: await lastHandoff(
+						content,
+						claims,
+						other.project,
+						file.detail.id,
+						file.detail.uid,
+						null,
+						false,
+					);
 		const summary = theirs?.ok === true ? theirs.value : null;
 		prerequisites.push({
 			kind: "row",
