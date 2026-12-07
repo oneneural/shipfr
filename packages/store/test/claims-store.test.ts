@@ -587,7 +587,7 @@ describe("fencing in runtime.sqlite", () => {
 		// Back to schema 3, as v0.4 pre-releases before fencing wrote it.
 		const back = new DatabaseSync(path);
 		back.exec(
-			"DROP TABLE executions; ALTER TABLE claims DROP COLUMN agent; ALTER TABLE claims DROP COLUMN session; DROP TABLE claim_epochs; DROP TABLE claim_holders; ALTER TABLE claims DROP COLUMN epoch; PRAGMA user_version = 3;",
+			"DROP TABLE executions; DROP TABLE runner_checkins; ALTER TABLE claims DROP COLUMN agent; ALTER TABLE claims DROP COLUMN session; DROP TABLE claim_epochs; DROP TABLE claim_holders; ALTER TABLE claims DROP COLUMN epoch; PRAGMA user_version = 3;",
 		);
 		back.close();
 
@@ -621,7 +621,7 @@ describe("fencing in runtime.sqlite", () => {
 			executions: [],
 		});
 		writer.close();
-		expect(version()).toStrictEqual({ user_version: 6 });
+		expect(version()).toStrictEqual({ user_version: 7 });
 	});
 
 	it("keeps a claim's agent profile and session, and reads a schema 4 file's claims without them (ADR 0014)", async () => {
@@ -646,7 +646,7 @@ describe("fencing in runtime.sqlite", () => {
 		// Back to schema 4, as v0.7 wrote it: a read neither migrates it nor fails on the missing columns.
 		const back = new DatabaseSync(path);
 		back.exec(
-			"DROP TABLE executions; ALTER TABLE claims DROP COLUMN agent; ALTER TABLE claims DROP COLUMN session; PRAGMA user_version = 4;",
+			"DROP TABLE executions; DROP TABLE runner_checkins; ALTER TABLE claims DROP COLUMN agent; ALTER TABLE claims DROP COLUMN session; PRAGMA user_version = 4;",
 		);
 		back.close();
 		const reader = open(data);
@@ -660,7 +660,7 @@ describe("fencing in runtime.sqlite", () => {
 		writer.close();
 		const check = new DatabaseSync(path, { readOnly: true });
 		try {
-			expect({ ...check.prepare("PRAGMA user_version").get() }).toStrictEqual({ user_version: 6 });
+			expect({ ...check.prepare("PRAGMA user_version").get() }).toStrictEqual({ user_version: 7 });
 			expect(
 				check
 					.prepare("SELECT name FROM pragma_table_info('executions') ORDER BY cid")
