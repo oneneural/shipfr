@@ -31,6 +31,8 @@ export type SourceRead =
 			readonly source: ParsedSource;
 			/** The file's modification time when it was read, ISO 8601 in UTC; null when the adapter can't tell. */
 			readonly modifiedAt: string | null;
+			/** The bytes read, when the adapter gives them: what a pure edit (`editSource`) works from, as a plan does. */
+			readonly bytes?: Uint8Array;
 	  };
 
 /** The entries of `.shipfr/issues/` that v1 reads, or why the folder can't be listed. A missing folder is empty. */

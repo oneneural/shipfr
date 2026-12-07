@@ -1201,11 +1201,8 @@ function readSourceNow(path: string, flags: number, parse: Parse): SourceRead {
 		if (info.size > MAX_FILE_BYTES) {
 			return { kind: "unreadable", message: `it is larger than ${MAX_FILE_BYTES} bytes` };
 		}
-		return {
-			kind: "read",
-			source: parse(new Uint8Array(readFileSync(fd))),
-			modifiedAt: info.mtime.toISOString(),
-		};
+		const bytes = new Uint8Array(readFileSync(fd));
+		return { kind: "read", source: parse(bytes), modifiedAt: info.mtime.toISOString(), bytes };
 	} catch (error) {
 		return { kind: "unreadable", message: reason(error) };
 	} finally {

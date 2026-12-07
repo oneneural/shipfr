@@ -514,7 +514,12 @@ export class MemoryContent implements ContentStore {
 		if (entry === undefined) return { kind: "missing" };
 		return typeof entry === "string"
 			? { kind: "unreadable", message: entry }
-			: { kind: "read", source: parseSource(entry), modifiedAt: this.mtimeOf(root, name) };
+			: {
+					kind: "read",
+					source: parseSource(entry),
+					modifiedAt: this.mtimeOf(root, name),
+					bytes: entry,
+				};
 	}
 
 	/** The bytes of an issue file, as written now. */

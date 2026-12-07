@@ -1,4 +1,11 @@
-import type { DocRenameResult, Outcome, ProjectDetail, RenameDocInput } from "@shipfr/contracts";
+import type {
+	DocRenamePlan,
+	DocRenameResult,
+	Outcome,
+	ProjectDetail,
+	RenameDocInput,
+} from "@shipfr/contracts";
+import { wikiNameKey } from "@shipfr/markdown";
 import { checkActor } from "./archive-project.ts";
 import { findDocument } from "./docs.ts";
 import { publish } from "./events.ts";
@@ -230,13 +237,11 @@ export async function renameDoc(
 				}
 
 				const shown = await findDocument(ports.content, current, plan.to);
+				const recordId = shown.kind === "found" ? shown.document.id : null;
 				const warnings = done.skipped.map((skip) => ({
 					code: "document.rename_incomplete" as const,
 					severity: "warning" as const,
-					message:
-						skip.path === plan.from
-							? `${plan.from} was kept: ${skip.why}.`
-							: `${skip.path} still links ${plan.from}: ${skip.why}, so ${plan.from} was kept and every link still resolves.`,
+					message: incomplete(plan, skip, done.removed, recordId),
 				}));
 				const result: DocRenameResult = {
 					project: refOf(current),
@@ -249,4 +254,32 @@ export async function renameDoc(
 		);
 		return decorate(written, gate.value, undefined);
 	});
+}
+
+/**
+ * What a skipped step of a rename left (ADR 0027), for its `document.rename_incomplete` warning: a referrer whose links
+ * now lead nowhere (or still to `from`, when it was kept), or `from` kept beside `to`, naming what then names both:
+ * a shared file name, or the moved document's record ID `id`.
+ */
+function incomplete(
+	plan: DocRenamePlan,
+	skip: { readonly path: string; readonly why: string },
+	removed: boolean,
+	id: string | null,
+): string {
+	if (skip.path !== plan.from) {
+		return removed
+			? `${skip.path} still links ${plan.from}: ${skip.why}. Those links lead nowhere now; \`shipfr doc links --problems\` lists them.`
+			: `${skip.path} still links ${plan.from}: ${skip.why}. ${plan.from} was kept, so they still lead to it.`;
+	}
+	const name = plan.to.slice(plan.to.lastIndexOf("/") + 1).replace(/\.(md|markdown)$/i, "");
+	const both = [
+		wikiNameKey(plan.from) === wikiNameKey(plan.to)
+			? `a wiki link by its name ([[${name}]])`
+			: null,
+		id === null ? null : `its record ID ${id}`,
+	].filter((part): part is string => part !== null);
+	return `${plan.from} was kept: ${skip.why}. It and ${plan.to} both exist now${
+		both.length === 0 ? "" : `, so ${both.join(" and ")} ${both.length > 1 ? "name" : "names"} both`
+	}: compare them and remove one.`;
 }

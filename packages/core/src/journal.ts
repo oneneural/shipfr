@@ -603,7 +603,7 @@ export function interrupted<T>(
 			hint: isImportConfigWrite(entry)
 				? `Look at ${file}, then run \`shipfr import bundle <bundle> --dry-run\` again: it reads the file as it is.`
 				: entry.operation === "doc.rename"
-					? `Look at ${file} and the path it was going to, keep the one you want, then rename again with \`shipfr doc rename\`.`
+					? `Look at ${file} and the path it was going to, and remove the one you don't want: until then a wiki link by a name they share, or their record ID, names both. Rename again with \`shipfr doc rename\` if you kept ${file}.`
 					: isDocumentWrite(entry)
 						? current === null
 							? `Look at ${file}, then run the write again.`

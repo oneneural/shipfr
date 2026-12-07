@@ -13,6 +13,7 @@ import {
 	type BodyLineEdit,
 	bodyLines,
 	editDocument,
+	editSource,
 	parseDocument,
 	revisionOf,
 	type WikiIndex,
@@ -222,7 +223,7 @@ export async function planRename(
 		for (const name of issues.names) {
 			const read = await content.readIssueFile(project.path, name);
 			if (read.kind !== "read" || !read.source.ok) continue;
-			const planned = planIssue(read.source, { from, to, moved, before, after });
+			const planned = planIssue(read.source, read.bytes, { from, to, moved, before, after });
 			const path = `${ISSUES_FOLDER}/${name}`;
 			for (const link of planned.unwritable)
 				willBreak.push({ path, line: link.line, why: link.why });
@@ -341,9 +342,50 @@ function planDocument(
 	};
 }
 
+const textOf = new TextDecoder("utf-8", { ignoreBOM: true });
+
+/**
+ * The frontmatter lines an issue's `documents` edit changes, as the file has them (a block list's entry line, a flow
+ * list's whole line), from the edit the write will make. Without the bytes, or when the edit adds or drops lines, the
+ * key's line with the list written flow-style.
+ */
+function documentsLines(
+	source: Extract<ParsedSource, { ok: true }>,
+	bytes: Uint8Array | undefined,
+	next: readonly string[],
+	documents: readonly string[],
+): RenameLineChange[] {
+	const line = source.keyLines.get("documents") ?? 1;
+	const flow: RenameLineChange[] = [
+		{
+			line,
+			before: `documents: [${documents.join(", ")}]`,
+			after: `documents: [${next.join(", ")}]`,
+		},
+	];
+	if (bytes === undefined) return flow;
+	const edited = editSource(bytes, {
+		fields: [{ key: "documents", value: next }],
+		expectedRevision: source.revision,
+	});
+	if (!edited.ok) return flow;
+	const head = (text: string): string[] => text.split("\n").slice(0, source.bodyLine - 1);
+	const was = head(textOf.decode(bytes));
+	const now = head(textOf.decode(edited.bytes));
+	if (was.length !== now.length) return flow;
+	const changed: RenameLineChange[] = [];
+	for (let index = 0; index < was.length; index += 1) {
+		const before = (was[index] as string).replace(/\r$/, "");
+		const after = (now[index] as string).replace(/\r$/, "");
+		if (before !== after) changed.push({ line: index + 1, before, after });
+	}
+	return changed.length === 0 ? flow : changed;
+}
+
 /** One issue's side of a rename: its `documents` entries and body links, as field and body line edits. */
 function planIssue(
 	source: Extract<ParsedSource, { ok: true }>,
+	bytes: Uint8Array | undefined,
 	rename: {
 		readonly from: string;
 		readonly to: string;
@@ -370,11 +412,7 @@ function planIssue(
 			entry.normalize("NFC") === rename.from ? rename.to : entry,
 		);
 		fields.push({ key: "documents", value: next });
-		changes.push({
-			line: source.keyLines.get("documents") ?? 1,
-			before: `documents: [${documents.join(", ")}]`,
-			after: `documents: [${next.join(", ")}]`,
-		});
+		changes.push(...documentsLines(source, bytes, next, documents));
 	}
 	const { body } = source;
 	const rewrite = rewriteLinks(body, { base: "", newBase: "", ...rename });
@@ -457,7 +495,10 @@ export interface CarriedOut {
 		readonly revision: string;
 		readonly edited: readonly string[];
 	}[];
-	/** Files that changed or went while the rename ran, so their links still lead to `from`. */
+	/**
+	 * Files skipped (changed, gone or refused while the rename ran), so their links still lead to `from`; and `from`
+	 * itself when it was kept.
+	 */
 	readonly skipped: readonly { readonly path: string; readonly why: string }[];
 	/** Whether `from` was removed (or was gone already). */
 	readonly removed: boolean;
@@ -508,7 +549,10 @@ function stepJournal(
 /**
  * Writes a planned rename's referrers, then removes `from` (ADR 0027), each step under its own journal entry. `to` is
  * already in place, so every link resolves at every step: one not yet rewritten still leads to `from`. A file that
- * changed or went since the plan is skipped, and then `from` stays, so its links keep resolving.
+ * changed, went or is refused since the plan is skipped, and its links to `from` break once `from` is removed: `from`
+ * is still removed, so the document is never left at two paths (a same-name move would make every wiki link by its
+ * name ambiguous, and a record ID would name two documents). `from` stays only when it changed itself or can't be
+ * removed.
  */
 export async function carryOut(
 	ports: RenamePorts,
@@ -576,25 +620,22 @@ export async function carryOut(
 		if (write.kind === "written") documents.push({ path: plan.path, revision: write.revision });
 		else if (write.kind !== "unchanged") skipped.push({ path: plan.path, why: whyNot(write.kind) });
 	}
-	let removed = false;
-	if (skipped.length === 0) {
-		const gone = await refusedAs(
-			ports.content.removeDocument(
-				project.path,
-				{ mount: planned.fromMount.path, path: planned.plan.from },
-				planned.fromRevision,
-			),
-		);
-		removed = gone.kind === "removed" || gone.kind === "missing";
-		if (!removed) {
-			skipped.push({
-				path: planned.plan.from,
-				why:
-					gone.kind === "refused"
-						? `ShipFR can't remove it (${gone.message}), so it was kept`
-						: "it changed while the rename ran, so it was kept",
-			});
-		}
+	const gone = await refusedAs(
+		ports.content.removeDocument(
+			project.path,
+			{ mount: planned.fromMount.path, path: planned.plan.from },
+			planned.fromRevision,
+		),
+	);
+	const removed = gone.kind === "removed" || gone.kind === "missing";
+	if (!removed) {
+		skipped.push({
+			path: planned.plan.from,
+			why:
+				gone.kind === "refused"
+					? `ShipFR can't remove it (${gone.message})`
+					: "it changed while the rename ran",
+		});
 	}
 	return { documents, issues, skipped, removed };
 }
@@ -637,7 +678,8 @@ export interface RenameEntryPlan {
  * - `to` has the revision written: the rename is finished from the files as they are now, planned again: each link
  *   still leading to `from` is rewritten, then `from` is removed if it still has its revision;
  * - anything else: `to` was changed or made by someone else meanwhile, so ShipFR can't tell what to remove. Nothing is
- *   written and the entry is `blocked`: both files stay, so every link still resolves.
+ *   written and the entry is `blocked`: both files stay, so no link breaks, but a wiki link by a name they share, or
+ *   a record ID, names both until one is removed.
  * Returns null when settled, else what the blocked entry records.
  */
 export async function settleRename(

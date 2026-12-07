@@ -93,7 +93,7 @@ const RENAMED_SPEC = SPEC.replace(`superseded_by: ${FROM}`, `superseded_by: ${TO
 
 describe("renameDoc", () => {
 	it("plans every file, its revision and each changed line, writing nothing", async () => {
-		const { plan, content, ports } = atlas();
+		const { plan, content, ports, issue } = atlas();
 		const done = await plan();
 		expect(done.change).toBe("planned");
 		expect(done.document).toBeNull();
@@ -137,7 +137,12 @@ describe("renameDoc", () => {
 			id: "ATL-1",
 			new_revision: null,
 			changes: [
-				{ before: `documents: [${FROM}, docs/spec.md]`, after: `documents: [${TO}, docs/spec.md]` },
+				// The block list's entry line as the file has it, not the key's line.
+				{
+					line: issue().split("\n").indexOf(`  - ${FROM}`) + 1,
+					before: `  - ${FROM}`,
+					after: `  - ${TO}`,
+				},
 				{ before: ISSUE_BODY, after: "Follow [setup](docs/install.md) and [[install]]." },
 			],
 		});
@@ -274,7 +279,7 @@ describe("renameDoc", () => {
 		expect(issue()).toContain("Follow [setup](docs/install.md) and [[install]].");
 	});
 
-	it("skips a referrer the store refuses, keeping the old path so its links resolve, and ends the journal", async () => {
+	it("skips a referrer the store refuses: its links break, the old path still goes, and the journal ends", async () => {
 		const { api, has, text, issue, ports, content } = atlas();
 		content.beforeDocumentWrite = (_root, path) => {
 			if (path === "docs/spec.md") {
@@ -287,18 +292,50 @@ describe("renameDoc", () => {
 		const done = await api.renameDoc({ scope, from: FROM, to: TO });
 		content.beforeDocumentWrite = undefined;
 		if (!done.ok) throw new Error(JSON.stringify(done.error));
-		expect(done.warnings.map((warning) => warning.code)).toStrictEqual([
-			"document.rename_incomplete",
+		expect(done.warnings.map((warning) => warning.message)).toStrictEqual([
+			"docs/spec.md still links docs/guide/setup.md: ShipFR can't edit it in place (a link, hard links, read-only, or a frontmatter it can't splice). Those links lead nowhere now; `shipfr doc links --problems` lists them.",
 		]);
-		expect(done.warnings[0]?.message).toContain("docs/spec.md still links docs/guide/setup.md");
-		expect(has(FROM) && has(TO)).toBe(true);
+		expect(done.warnings[0]?.code).toBe("document.rename_incomplete");
+		expect(has(FROM)).toBe(false);
+		expect(has(TO)).toBe(true);
 		expect(text("docs/spec.md")).toBe(SPEC);
 		expect(issue()).toContain("Follow [setup](docs/install.md) and [[install]].");
 		expect(ports.runtime.writes.size).toBe(0);
 		expect(ports.events.changes[0]).toMatchObject({
 			kind: "document.changed",
-			document: { path: TO, previous_path: null },
+			document: { path: TO, previous_path: FROM },
 		});
+	});
+
+	it("keeps the old path only when it changed meanwhile, and says what then names both: its name and record ID", async () => {
+		const from = "docs/old/keep.md";
+		const to = "docs/new/keep.md";
+		const { api, has, content } = atlas({
+			[from]: "---\nid: decision-1\ntitle: Keep\n---\nKeep it.\n",
+			"docs/new/other.md": "# Other\n",
+		});
+		const planned = value(await api.renameDoc({ scope, from, to, dry_run: true }));
+		content.beforeDocumentWrite = (root, path) => {
+			// An editor saves the old file just before ShipFR removes it.
+			if (path === from) {
+				content.documents.set(
+					`${root}/${path}`,
+					encoder.encode("---\nid: decision-1\ntitle: Keep\n---\nKeep it, edited.\n"),
+				);
+			}
+		};
+		const done = await api.renameDoc({ scope, from, to, plan: planned.plan.digest });
+		content.beforeDocumentWrite = undefined;
+		if (!done.ok) throw new Error(JSON.stringify(done.error));
+		expect(done.warnings.map((warning) => warning.message)).toStrictEqual([
+			"docs/old/keep.md was kept: it changed while the rename ran. It and docs/new/keep.md both exist now, so a wiki link by its name ([[keep]]) and its record ID decision-1 name both: compare them and remove one.",
+		]);
+		expect(has(from) && has(to)).toBe(true);
+		// What the warning says holds: the record ID now names two documents.
+		expect(error(await api.showDoc({ scope, path: "decision-1" })).details).toMatchObject({
+			reason: "duplicate",
+		});
+		expect(done.ok && done.value.document?.path).toBe(to);
 	});
 
 	it("settles back a rename killed before the new file was made, and blocks one whose new file someone else made", async () => {
