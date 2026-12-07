@@ -144,11 +144,15 @@ describe("archiving a document", () => {
 		expect((await list({})).archived_left_out).toBe(1);
 		expect(paths(await list({ archived: true }))).toHaveLength(3);
 
+		// Unarchiving with the revision from before the archive is refused, and the file keeps its bytes.
+		const archived = readFileSync(join(root, "docs", "c-recovery.md"), "utf8");
 		const stale = (await mcpCall(m, root, "doc_update", {
 			path: "docs/c-recovery.md",
 			expected_revision: shown.structuredContent.data.document.revision,
 			archived: false,
 		})) as { structuredContent: Envelope<DocWriteResult> };
-		expect(stale.structuredContent.ok).toBe(false);
+		if (stale.structuredContent.ok) throw new Error(JSON.stringify(stale));
+		expect(stale.structuredContent.error.code).toBe("conflict.stale_revision");
+		expect(readFileSync(join(root, "docs", "c-recovery.md"), "utf8")).toBe(archived);
 	});
 });

@@ -448,6 +448,35 @@ describe("archiving a document", () => {
 		expect([...content.documents.keys()].sort()).toStrictEqual(before);
 	});
 
+	it("refuses to archive or unarchive in a read-only mount, writing nothing", async () => {
+		const { api, text, content } = atlas();
+		content
+			.descriptor(
+				ROOT,
+				descriptorText(ATLAS_UID, "ATL", "Atlas", [
+					...MOUNTS,
+					"  - key: shelf",
+					"    path: shelf",
+					"    editable: false",
+				]),
+			)
+			.document(ROOT, "shelf/old.md", "---\ntitle: Old\n---\nKept.\n")
+			.document(ROOT, "shelf/gone.md", '---\narchived_at: "2026-11-01"\n---\nGone.\n');
+		for (const [path, archived] of [
+			["shelf/old.md", true],
+			["shelf/gone.md", false],
+		] as const) {
+			const before = text(path);
+			const read = value(await api.showDoc({ scope, path })).document;
+			const refused = error(
+				await api.updateDoc({ scope, path, expected_revision: read.revision, archived }),
+			);
+			expect(refused.details?.reason).toBe("read_only");
+			expect(text(path)).toBe(before);
+		}
+		expect(content.documentWrites).toHaveLength(0);
+	});
+
 	it("gives a document with no frontmatter a new block, keeping its BOM and every byte", async () => {
 		const { api, text } = atlas();
 		const path = "docs/plain.md";

@@ -10,12 +10,18 @@ import { browser, js, shows } from "./web-harness.ts";
 
 // SHIP-330.5: archiving a document in the browser (ADR 0027). The rail archives and unarchives it, writing only
 // `archived_at`; the tree lists archived documents under an Archived toggle, closed unless one of them is open; search
-// marks them and ranks them after the active hits. In light and dark, with axe on the document page.
+// marks them and ranks them after the active hits. An archived decision record leaves the Decisions group for the
+// toggle. In light and dark, with axe on the document page.
 
 const PLAIN = "# Recovery plan\r\n\r\nNo frontmatter.";
 const OLD = '---\ntitle: Recovery runbook\narchived_at: "2026-12-01"\n---\nOld steps.\n';
 
+const KEPT = "---\nid: decision-1\ntitle: Keep the files\nstatus: accepted\n---\nWe keep them.\n";
+const DROPPED =
+	'---\nid: decision-2\ntitle: Drop the cache\nstatus: accepted\narchived_at: "2026-11-30"\n---\nWe dropped it.\n';
+
 const toggle = `document.querySelector("[data-archived-toggle]")`;
+const decisions = `[...document.querySelectorAll("[data-decision]")].map((row) => row.dataset.decision)`;
 const archivedRows = `[...document.querySelectorAll("[data-archived-doc]")].map((row) => row.dataset.doc)`;
 
 describe.skipIf(browser === null)("archiving a document in the browser (SHIP-330.5)", () => {
@@ -27,6 +33,8 @@ describe.skipIf(browser === null)("archiving a document in the browser (SHIP-330
 		writeFileSync(plain, PLAIN);
 		writeFileSync(join(atlas, "docs", "old.md"), OLD);
 		writeFileSync(join(atlas, "docs", "guide.md"), "# Guide\n\nRead me.\n");
+		writeFileSync(join(atlas, "docs", "decision-1-keep-the-files.md"), KEPT);
+		writeFileSync(join(atlas, "docs", "decision-2-drop-the-cache.md"), DROPPED);
 		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
 		expect(shipfr(["doc", "mount", "docs"], atlas, m).code).toBe(0);
 		await startService(m);
@@ -44,13 +52,18 @@ describe.skipIf(browser === null)("archiving a document in the browser (SHIP-330
 		await page.waitForSelector('[data-issue="ATL-42"]');
 		const url = (path: string): string => new URL(path, page.url()).href;
 
-		// Light: the archived document is out of the tree, under a closed toggle that counts it.
+		// Light: the archived documents are out of the tree and the Decisions group, under a closed toggle that counts them.
 		await page.emulateMedia({ colorScheme: "light" });
 		await page.goto(url("/projects/ATL/docs/docs/plain.md"));
 		await page.waitForSelector('[data-property="lifecycle:archived"]');
 		await page.waitForSelector("[data-archived-toggle]");
 		expect(await js(page, `${toggle}.getAttribute("aria-expanded")`)).toBe("false");
-		expect(await js(page, `${toggle}.textContent.trim()`)).toBe("Archived1");
+		expect(await js(page, `${toggle}.textContent.trim()`)).toBe("Archived2");
+		await shows(page, `document.querySelector("[data-decisions]") !== null`);
+		expect(await js(page, decisions)).toStrictEqual(["decision-1"]);
+		expect(await js(page, `document.querySelector("[data-decisions] h2").textContent.trim()`)).toBe(
+			"Decisions1",
+		);
 		expect(await js(page, `document.querySelector('[data-doc="docs/old.md"]') === null`)).toBe(
 			true,
 		);
@@ -70,7 +83,10 @@ describe.skipIf(browser === null)("archiving a document in the browser (SHIP-330
 		expect(day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 		expect(readFileSync(plain, "utf8")).toBe(`---\r\narchived_at: "${day}"\r\n---\r\n${PLAIN}`);
 		await shows(page, `${toggle}.getAttribute("aria-expanded") === "true"`);
-		await shows(page, `JSON.stringify(${archivedRows}) === '["docs/old.md","docs/plain.md"]'`);
+		await shows(
+			page,
+			`JSON.stringify(${archivedRows}) === '["docs/decision-2-drop-the-cache.md","docs/old.md","docs/plain.md"]'`,
+		);
 		expect(
 			await js(
 				page,
@@ -92,7 +108,10 @@ describe.skipIf(browser === null)("archiving a document in the browser (SHIP-330
 		await page.click('[data-archive-document="unarchive"]');
 		await shows(page, `document.querySelector('[data-archive-document="archive"]') !== null`);
 		expect(readFileSync(plain, "utf8")).toBe(`---\r\narchived_at: null\r\n---\r\n${PLAIN}`);
-		await shows(page, `JSON.stringify(${archivedRows}) === '["docs/old.md"]'`);
+		await shows(
+			page,
+			`JSON.stringify(${archivedRows}) === '["docs/decision-2-drop-the-cache.md","docs/old.md"]'`,
+		);
 		expect(
 			await js(
 				page,

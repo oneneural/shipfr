@@ -190,7 +190,8 @@ export function ProjectDocs({
 
 /**
  * The project's decision records, grouped above the tree (SHIP-282.11): each by its ID and title with its status, by
- * number, opening its page. The group folds; nothing shows when the project has none.
+ * number, opening its page. The group folds; nothing shows when the project has none. An archived record is left out
+ * (ADR 0027), as `doc list --series decision` leaves it out: it shows only under the tree's Archived toggle.
  */
 function Decisions({
 	projectRef: ref,
@@ -201,7 +202,10 @@ function Decisions({
 	list: DocList;
 	open: string | null;
 }): ReactElement | null {
-	const records = useMemo(() => decisionRecords(list.documents), [list.documents]);
+	const records = useMemo(
+		() => decisionRecords(list.documents.filter((document) => document.archived_at === null)),
+		[list.documents],
+	);
 	const [folded, setFolded] = useState(false);
 	if (records.length === 0) return null;
 	return (
