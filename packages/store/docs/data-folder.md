@@ -383,6 +383,7 @@ Bytes past 1 MiB are `too_large` and nothing is written.
 Then the plan is journaled and the file replaced atomically, looking once more just before the rename, as for an issue.
 `createExecutionFile` creates `.shipfr/executions/` when missing and a new file as [creating an issue file](#creating-an-issue-file) does; `settleExecutionWrite` settles an interrupted one there.
 `listExecutionFiles` and `readExecutionFile` read as for issues: `.md` names not starting with `.`, no symbolic links followed.
+`readExecutionTexts` gives every listed file's bytes as text, unparsed (null for one that isn't a regular file), so a dispatch key is looked for without parsing every file ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)).
 
 ## Milestone files
 

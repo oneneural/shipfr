@@ -43,6 +43,10 @@ export interface ClaimIssueInput {
 	readonly workspace?: ExecutionWorkspaceInput;
 	/** With `start`: the folder to read the checkout in, instead of the caller's (ADR 0030). */
 	readonly folder?: string;
+	/** With `start`: names the attempt for good; a start with a key an attempt has returns it (ADR 0030). */
+	readonly dispatch_key?: string;
+	/** With `start`: the attempt this one retries, by ID, an execution of the same issue (ADR 0030). */
+	readonly retry_of?: string;
 }
 
 /** Renews the caller's live claim for its length (or `lease_minutes`) from now. */

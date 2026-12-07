@@ -8,12 +8,13 @@ import type {
 } from "@shipfr/contracts";
 import { attributionOf, decideResume, parseRequest } from "./claims.ts";
 import { publish } from "./events.ts";
-import { executionRequestsOf, sameName, shownExecution } from "./execution-reads.ts";
+import { attemptsOf, executionRequestsOf, sameName, shownExecution } from "./execution-reads.ts";
 import {
 	appendTo,
 	changeOf,
 	type ExecutionPorts,
 	findTarget,
+	issueLiveness,
 	readAfter,
 	summaryNow,
 	writeExecutions,
@@ -164,6 +165,13 @@ export async function resumeExecution(
 		}
 		now ??= { file, summary: await summaryNow(ports, project, file, target.value) };
 		const requests = await executionRequestsOf(ports, project, now.summary);
+		const attempts = await attemptsOf(
+			ports.content,
+			project,
+			now.file,
+			await issueLiveness(ports, project, target.value),
+			target.value.id,
+		);
 		const shown = shownExecution(
 			project,
 			now.file,
@@ -171,6 +179,7 @@ export async function resumeExecution(
 			{},
 			requests.warnings,
 			requests.requests,
+			attempts,
 		);
 		if (!shown.ok) return shown;
 		return success(

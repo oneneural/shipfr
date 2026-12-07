@@ -31,7 +31,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - `data`: `ReadyList`: this page's `issues` (bounded rows: `uid`, `id`, `title`, `status`, `status_label`, `priority`, `labels`, `criteria_progress`, `revision`, `prerequisites`, `rank`; no body), `ready` (every ready issue),
     `excluded` (the others by first reason: `invalid`, `state`, `blocked`, `waiting`, `sub_issues`, `claimed`), `next_cursor`
 - `issue_next`, as `shipfr issue next`
-  - Arguments: `claim?` (true: claim it for this session in the same step), `lease_minutes?` (with `claim`; 1 to 1440, default 60), `start?` (with `claim`: open an execution too), `runner?`, `workspace?` and `folder?` (with `start`, as `issue_claim`), `idempotency_key?` (with `claim`)
+  - Arguments: `claim?` (true: claim it for this session in the same step), `lease_minutes?` (with `claim`; 1 to 1440, default 60), `start?` (with `claim`: open an execution too), `runner?`, `workspace?`, `folder?`, `dispatch_key?` and `retry_of?` (with `start`, as `issue_claim`), `idempotency_key?` (with `claim`)
   - `data`: `NextIssue`: `issue` (the `issue_ready` row of the first ready issue, with its `revision`) and `claim` (this session's, or null without `claim`).
     Nothing ready is `ready.none` with `details.excluded`
   - From a session started with `--agent`, issues delegated to another agent profile are skipped, and `ready.none` adds `details.delegated` ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md#the-agent-delegate-call-7)); without a profile nothing is skipped
@@ -128,8 +128,10 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 - `issue_claim`, as `shipfr issue claim`
   - Arguments: `ref`, `lease_minutes?` (1 to 1440, default 60), `start?` (true: open an execution under the claim), and with `start` ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)):
     `runner?` (`name`, `instance?`, `controls?` from `cancel` and `retry`: what runs the attempt; default the server's `SHIPFR_RUNNER`, `SHIPFR_RUNNER_INSTANCE` and `SHIPFR_RUNNER_CONTROLS` (checked when `mcp start` runs), else this session, named after its client with `controls: ["cancel"]`),
-    `folder?` (an absolute folder on this machine whose Git says where the work is, when it isn't the server's folder; never written) and `workspace?` (`repository?`, `branch?`, `worktree?`, `isolation?`, `paths?`: the place as told, for a sandbox ShipFR can't read)
-  - `data`: `IssueClaim`: `change` (`claimed`, or `renewed` when this session already held it) and the `claim`; with `start`, `execution` (`change` `started`, or `unchanged` for this session's live one, and the `ExecutionSummary`)
+    `folder?` (an absolute folder on this machine whose Git says where the work is, when it isn't the server's folder; never written), `workspace?` (`repository?`, `branch?`, `worktree?`, `isolation?`, `paths?`: the place as told, for a sandbox ShipFR can't read),
+    `dispatch_key?` (1 to 200 characters of `A-Z a-z 0-9 . _ : / -`: names the attempt for good, so a call sent again with it returns that attempt in any state and starts nothing) and `retry_of?` (the execution ID this attempt retries, of the same issue)
+  - `data`: `IssueClaim`: `change` (`claimed`, or `renewed` when this session already held it) and the `claim`; with `start`, `execution` (`change` `started`, or `unchanged` for this session's live one, and the `ExecutionSummary`).
+    An attempt found by its `dispatch_key` is `change: "none"` with `execution.dispatched: true`: nothing was claimed or written, and `claim` is this session's live claim on its issue, or null
 - `issue_renew`, as `shipfr issue renew`
   - Arguments: `ref`, `lease_minutes?` (default: the claim's own length)
   - `data`: `IssueClaim` with `change: "renewed"`
@@ -144,7 +146,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - `data`: `ActivityList`: this page's `entries`, newest first (each with `cursor`, `at`, `kind`, `origin`, `project`, `actor`, `agent`, `issue` with its current `title`, `document`, `comment`, `execution`, `fields` and `move`), `workflow_states` (each named project's workflow states by UID, to show a move's statuses by label), `next_cursor`, and `retention` (90 days, 100,000 entries); the same entries as `shipfr activity --json` ([activity](../../cli/docs/output.md#activity), [ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md))
 - `execution_show`, as `shipfr execution show`
   - Arguments: `ref` (an execution's ID such as `ATL-44-e1` or UID; or an issue, for its live execution, else its latest), `limit?` (1 to 50 entries, default 10), `cursor?`
-  - `data`: `ExecutionShow`: the `execution` summary, `preamble`, `last_handoff` in full, and a page of `entries`, newest first
+  - `data`: `ExecutionShow`: the `execution` summary, `preamble`, `last_handoff` in full, `attempts` (the issue's executions chained to it by `retry_of`, oldest first) and a page of `entries`, newest first
 - `execution_progress`, as `shipfr execution progress`
   - Arguments: `ref` (the live execution's ID or UID, or the issue), `summary`, `phase?`, `links?` (up to 100, one line each), `blocker?`, `checkout?` (true: also record where the work is, read from Git in the server's folder or `folder`, as a `Workspace` entry in the same write; outside a work tree it warns `execution.no_checkout`), `workspace?` (the place as told, not with `checkout`), `folder?`, `idempotency_key?`
   - `data`: `ExecutionPost`: `opened` (true when no execution was live, so one was opened first), the renewed `claim`, the `execution` after the entry and the `entry` as written

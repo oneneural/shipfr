@@ -6,6 +6,7 @@ import {
 	EXECUTION_LIST_DEFAULT,
 	EXECUTION_LIST_MAX,
 	EXECUTIONS_FOLDER,
+	type ExecutionAttempt,
 	type ExecutionList,
 	type ExecutionShow,
 	type ExecutionSummary,
@@ -19,6 +20,7 @@ import {
 import { AGENT_NAME } from "./agents.ts";
 import { claimTime } from "./claims.ts";
 import {
+	attemptChain,
 	type ExecutionFile,
 	entryOf,
 	type Liveness,
@@ -223,6 +225,7 @@ export async function showExecution(
 				]
 			: [...summary.diagnostics];
 	const requests = await executionRequestsOf({ content, seals }, project, summary);
+	const attempts = await attemptsOf(content, project, file, liveness, summary.issue.id);
 	return shownExecution(
 		project,
 		file,
@@ -233,7 +236,33 @@ export async function showExecution(
 			...requests.warnings,
 		],
 		requests.requests,
+		attempts,
 	);
+}
+
+/**
+ * The attempts chain an execution belongs to (ADR 0030), from its issue's executions; just itself when they can't be
+ * read, or it names no issue.
+ */
+export async function attemptsOf(
+	content: ContentReader,
+	project: ProjectDetail,
+	file: ExecutionFile,
+	liveness: Liveness,
+	issueId: string | null,
+): Promise<ExecutionAttempt[]> {
+	const loaded =
+		file.issueUid === null
+			? null
+			: await loadExecutions(
+					content,
+					project.path,
+					project.uid,
+					issueId === null ? undefined : namesIssue(issueId),
+				);
+	const files =
+		loaded?.ok === true ? loaded.value.filter((one) => one.issueUid === file.issueUid) : [];
+	return attemptChain(file, files, liveness, issueId);
 }
 
 /**
@@ -288,6 +317,7 @@ export function shownExecution(
 	ask: { readonly limit?: number | undefined; readonly cursor?: string | undefined },
 	warnings: readonly Diagnostic[],
 	requests: readonly RequestView[] | null,
+	attempts: readonly ExecutionAttempt[],
 ): Outcome<ExecutionShow> {
 	const entries = (file.body?.entries ?? []).map(entryOf).reverse();
 	const lastHandoff = entries.find((entry) => entry.kind === "handoff") ?? null;
@@ -304,6 +334,7 @@ export function shownExecution(
 			last_handoff: lastHandoff,
 			entries: page.value.rows,
 			next_cursor: page.value.next_cursor,
+			attempts,
 			...(requests === null ? {} : { requests }),
 		},
 		warnings,

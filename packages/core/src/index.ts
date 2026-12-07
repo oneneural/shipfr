@@ -58,6 +58,7 @@ export type {
 	ExecutionDecision,
 	ExecutionRecord,
 	ExecutionsRead,
+	ExecutionTextsRead,
 	ExecutionWrite,
 	FieldEdit,
 	FieldsEdit,

@@ -220,6 +220,8 @@ export {
 	type ListEvidenceInput,
 } from "./evidence.ts";
 export {
+	DISPATCH_KEY,
+	DISPATCH_KEY_MAX,
 	EXECUTION_CONTROLS,
 	EXECUTION_ENTRIES_DEFAULT,
 	EXECUTION_ENTRIES_MAX,
@@ -237,8 +239,10 @@ export {
 	EXECUTION_SUMMARY_CHARS,
 	EXECUTION_WORKSPACE_PATHS_MAX,
 	EXECUTIONS_FOLDER,
+	type ExecutionAttempt,
 	type ExecutionChange,
 	type ExecutionControl,
+	type ExecutionDispatchInput,
 	type ExecutionEntry,
 	type ExecutionIsolation,
 	type ExecutionLatest,

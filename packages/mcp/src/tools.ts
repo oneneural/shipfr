@@ -369,7 +369,9 @@ export const TOOLS: readonly Tool[] = [
 			if (outcome.ok && outcome.value.claim) {
 				const { project, issue } = outcome.value;
 				session.held.set(issue.uid, { project: project.uid, ref: issue.uid });
-				if (args.start === true) startedIn(session, issue, args.folder);
+				if (args.start === true && outcome.value.execution?.dispatched !== true) {
+					startedIn(session, issue, args.folder);
+				}
 			}
 			return outcome;
 		},
@@ -873,7 +875,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_claim",
 		title: "Claim an issue",
 		description:
-			"Claims an issue for this session before you work on it (as `shipfr issue claim --json`): a lease of lease_minutes (default 60) that tells other agents and people you hold it. Claiming one you already hold renews it. If someone else holds it, conflict.claim_held names them and details.expires_at says when the lease ends: pick other work. With start: true it also opens an execution under the claim (as `shipfr execution start --json`), named like ATL-42-e1, and the answer's execution says started, or unchanged for your live one; execution_show reads it. Renew with issue_renew before expires_at; release with issue_release when done, which ends the execution as released. When this session ends, a claim with a live execution is kept until its lease ends, so a new session can take it over with execution_resume; other claims are released.",
+			"Claims an issue for this session before you work on it (as `shipfr issue claim --json`): a lease of lease_minutes (default 60) that tells other agents and people you hold it. Claiming one you already hold renews it. If someone else holds it, conflict.claim_held names them and details.expires_at says when the lease ends: pick other work. With start: true it also opens an execution under the claim (as `shipfr execution start --json`), named like ATL-42-e1, and the answer's execution says started, or unchanged for your live one; execution_show reads it. A runner passes dispatch_key so a resent start returns the same attempt (dispatched: true) instead of a second one. Renew with issue_renew before expires_at; release with issue_release when done, which ends the execution as released. When this session ends, a claim with a live execution is kept until its lease ends, so a new session can take it over with execution_resume; other claims are released.",
 		schema: issueClaimSchema,
 		command: "issue.claim",
 		readOnly: false,
@@ -890,9 +892,14 @@ export const TOOLS: readonly Tool[] = [
 					...(args.start === true ? { runner: runnerOf(args.runner, session) } : {}),
 					...(args.workspace === undefined ? {} : { workspace: args.workspace }),
 					...(args.folder === undefined ? {} : { folder: args.folder }),
+					...(args.dispatch_key === undefined ? {} : { dispatch_key: args.dispatch_key }),
+					...(args.retry_of === undefined ? {} : { retry_of: args.retry_of }),
 				}),
 			);
-			if (outcome.ok && args.start === true) startedIn(session, outcome.value.issue, args.folder);
+			// An attempt the dispatch key already names (ADR 0030) started nothing here.
+			if (outcome.ok && args.start === true && outcome.value.execution?.dispatched !== true) {
+				startedIn(session, outcome.value.issue, args.folder);
+			}
 			return outcome;
 		},
 	}),

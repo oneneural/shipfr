@@ -42,7 +42,7 @@ const runtime = (store: RuntimeStore): RuntimeStore => ({
 	peekInterruptedWrites: (projectUid) => store.peekInterruptedWrites(projectUid),
 	blockWrite: (id, revision, now) => store.blockWrite(id, revision, now),
 	dropWrite: (id) => store.dropWrite(id),
-	readClaim: (key) => store.readClaim(key),
+	readClaim: (key, token) => store.readClaim(key, token),
 	readClaims: (projectUid) => store.readClaims(projectUid),
 	updateClaim: (key, token, decide) => store.updateClaim(key, token, decide),
 	readFence: (key, token) => store.readFence(key, token),

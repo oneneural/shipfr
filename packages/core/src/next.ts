@@ -7,12 +7,17 @@ import type {
 } from "@shipfr/contracts";
 import { AGENT_NAME } from "./agents.ts";
 import { type Asked, parseRequest } from "./claims.ts";
-import { claimAndRecord, type ExecutionPorts, type Opening } from "./execution-writes.ts";
+import {
+	claimAndRecord,
+	dispatchedFirst,
+	type ExecutionPorts,
+	type Opening,
+} from "./execution-writes.ts";
 import { parseIdempotencyKey, takeKey } from "./idempotency.ts";
 import { refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import type { ClaimReader, Clock, ContentReader } from "./ports.ts";
-import { type ReadyEntry, type ReadyWork, readyWork } from "./ready.ts";
+import { issueRow, type ReadyEntry, type ReadyWork, readyWork } from "./ready.ts";
 import { archivedError } from "./writable.ts";
 
 /** What `issue next` asks, without its scope. */
@@ -90,6 +95,22 @@ async function pickAndClaim(
 	agent: string | undefined,
 	opening: Opening | null,
 ): Promise<Outcome<NextIssue>> {
+	// A start with a dispatch key an attempt already has returns that attempt, wherever it is (ADR 0030).
+	if (start) {
+		const dispatched = await dispatchedFirst(ports, project, opening, asked);
+		if (!dispatched.ok) return dispatched;
+		if (dispatched.value !== null) {
+			const { target, claim, execution } = dispatched.value;
+			const row = await issueRow(ports.content, project, target.uid);
+			if (!row.ok) return row;
+			return success({
+				project: refOf(project),
+				issue: row.value,
+				claim,
+				execution: { change: "unchanged", dispatched: true, execution },
+			});
+		}
+	}
 	const work = await readyWork(
 		ports.content,
 		{ reader: ports.runtime, clock: ports.clock },

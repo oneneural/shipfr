@@ -265,6 +265,8 @@ describe("tools/list", () => {
 			"runner",
 			"workspace",
 			"folder",
+			"dispatch_key",
+			"retry_of",
 			"idempotency_key",
 		]);
 		expect(byName.workflow_show?.annotations?.readOnlyHint).toBe(true);
@@ -357,6 +359,8 @@ describe("tools/list", () => {
 			"runner",
 			"workspace",
 			"folder",
+			"dispatch_key",
+			"retry_of",
 		]);
 		expect(Object.keys(byName.issue_renew?.inputSchema.properties ?? {})).toStrictEqual([
 			"project",
