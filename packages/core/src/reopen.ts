@@ -34,7 +34,13 @@ export function reopenConsequences(input: {
 	const ids = (files: readonly EvidenceFile[]) =>
 		files.flatMap((file) => (file.id === null ? [] : [file.id]));
 	const evidence = ids(input.evidence.filter((file) => staleByReopen(file, input.reopenedAt)));
-	const standing = ids(input.evidence.filter((file) => !staleByReopen(file, input.reopenedAt)));
+	// Still counting: valid records from the reopen's second or later. An invalid file (no readable created_at) counts
+	// for nothing, so it is in neither list.
+	const standing = ids(
+		input.evidence.filter(
+			(file) => file.createdAt !== null && !staleByReopen(file, input.reopenedAt),
+		),
+	);
 	const approvals = issueReviewsOf(input.reviews, input.plan)
 		.reviews.filter(
 			(view) =>

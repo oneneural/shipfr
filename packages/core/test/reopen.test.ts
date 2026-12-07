@@ -423,6 +423,27 @@ describe("a reopen and the evidence gates (SHIP-329.6, AC-2)", () => {
 });
 
 describe("a reopen's answer agrees with staleness to the second (SHIP-329.6)", () => {
+	it("lists an invalid evidence file neither as stale nor as still counting", async () => {
+		const t = await atlas();
+		// ATL-1-ev1 copied as ATL-1-ev3 without its created_at: invalid, so it counts for nothing either way.
+		const records = t.content.evidence.get(ROOT);
+		const ev1 = records?.get("ATL-1-ev1.md");
+		if (!(ev1 instanceof Uint8Array)) throw new Error("ATL-1-ev1 isn't stored as bytes");
+		records?.set(
+			"ATL-1-ev3.md",
+			new TextEncoder().encode(
+				new TextDecoder()
+					.decode(ev1)
+					.replace('id: "ATL-1-ev1"', 'id: "ATL-1-ev3"')
+					.replace(/^uid: .*\n/m, `uid: "${uid(903)}"\n`)
+					.replace(/^created_at: .*\n/m, ""),
+			),
+		);
+		const moved = value(await t.edit({ status: "ready", actor: "dana" }));
+		expect(moved.reopen?.evidence).toStrictEqual(["ATL-1-ev1"]);
+		expect(moved.reopen?.consequences.join("\n")).not.toContain("ATL-1-ev3");
+	});
+
 	it("names as stale only evidence recorded before the reopen's second, as the issue then shows", async () => {
 		const t = await atlas();
 		// Recorded in the same second the reopen is about to be stamped with.
@@ -472,10 +493,13 @@ describe("a reopen sent again, and one nobody can be named for (SHIP-329.6)", ()
 			hint: "Run `shipfr issue move ATL-1 --to ready` in a terminal instead.",
 			details: { field: "actor" },
 		});
-		// A move that isn't a reopen needs no name, as before.
-		expect(value(await t.edit({ status: "triage", reopen: { via: "web" } }, "ATL-2")).change).toBe(
-			"unchanged",
-		);
+		// A move that isn't a reopen needs no name, as before: triage to specification is written, with no review.
+		const moved = value(await t.edit({ status: "specification", reopen: { via: "web" } }, "ATL-2"));
+		expect(moved.reopen).toBeUndefined();
+		expect(moved.changes).toStrictEqual([
+			{ field: "status", previous: "triage", value: "specification" },
+		]);
+		expect(t.text("ATL-2-two.md")).toContain("status: specification\n");
 		expect(t.text()).toBe(before);
 		expect(t.reviews()).toStrictEqual(["ATL-1-r1.md"]);
 	});
