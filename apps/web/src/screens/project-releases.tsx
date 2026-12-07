@@ -35,6 +35,7 @@ import { Problems } from "../components/problems.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
+import { useFormRevision } from "../form-revision.ts";
 import { useIssueRefs } from "../issue-refs.ts";
 import { fileName, fullTime, groupIssues } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
@@ -869,44 +870,6 @@ function useReleaseEdit(release: ReleaseDetail, project: ProjectSummary): Releas
 		return outcome;
 	};
 	return { editable, sending, refusal, save, send, refuse: setRefusal };
-}
-
-/** The revision a form writes under, and how it moves on. */
-interface FormRevision {
-	/** The revision the person saw: the one shown when the form opened, or the newer one shown after a refusal. */
-	readonly current: string | null;
-	/** Takes the revision shown now, as the form opens. */
-	readonly open: () => void;
-	/** After a write the service refused: a stale revision lets the form take the next one the page shows. */
-	readonly refused: (error: ShipfrError) => void;
-}
-
-/**
- * The revision a form sends (ADR 0020): the one read when it opened, so a change on disk since is refused, never
- * written unseen. Once refused as stale, the page reads the release again and shows the change, and the form takes
- * that revision, keeping what was typed, so the next try can land rather than being refused again and again.
- */
-function useFormRevision(shown: string | null): FormRevision {
-	const [current, setCurrent] = useState(shown);
-	/** The revision a stale refusal named, until the page shows a newer one. */
-	const [stale, setStale] = useState<string | null>(null);
-	if (stale !== null && shown !== null && shown !== stale) {
-		setCurrent(shown);
-		setStale(null);
-	}
-	return {
-		current,
-		open: () => {
-			setCurrent(shown);
-			setStale(null);
-		},
-		refused: (error) => {
-			if (error.code === "conflict.stale_revision" && current !== null) {
-				if (shown !== null && shown !== current) setCurrent(shown);
-				else setStale(current);
-			}
-		},
-	};
 }
 
 /**

@@ -1,9 +1,11 @@
 import { Dialog } from "@base-ui/react/dialog";
 import type {
 	EpicDetail,
+	EpicEdit,
 	EpicStatus,
 	EpicSummary,
 	IssueSummary,
+	Outcome,
 	ProjectSummary,
 	ShipfrError,
 } from "@shipfr/contracts";
@@ -11,15 +13,7 @@ import { EPIC_STATUSES } from "@shipfr/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import { AlertTriangle, Layers, Pencil, Plus, X } from "lucide-react";
-import {
-	type FormEvent,
-	type ReactElement,
-	useEffect,
-	useId,
-	useMemo,
-	useRef,
-	useState,
-} from "react";
+import { type FormEvent, type ReactElement, useEffect, useId, useMemo, useState } from "react";
 import { epicQuery, epicsQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { EditableTitle } from "../components/edit-fields.tsx";
@@ -45,6 +39,7 @@ import {
 	editEpicFields,
 	epicRef,
 } from "../epics.ts";
+import { useFormRevision } from "../form-revision.ts";
 import { useIssueRefs } from "../issue-refs.ts";
 import { fileName, fullTime, groupIssues } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
@@ -467,8 +462,11 @@ interface EpicEditing {
 	readonly editable: boolean;
 	readonly sending: boolean;
 	readonly refusal: string | null;
-	/** Saves a change under `revision` (by default the one shown); true once written. */
-	readonly save: (change: EpicChange, revision?: string | null) => Promise<boolean>;
+	/** Saves a change under `revision` (by default the one shown); its outcome, a refusal also shown on the page. */
+	readonly save: (
+		change: EpicChange,
+		revision?: string | null,
+	) => Promise<Outcome<EpicEdit> | null>;
 	readonly refuse: (text: string) => void;
 }
 
@@ -478,16 +476,19 @@ function useEpicEdit(epic: EpicDetail, project: ProjectSummary): EpicEditing {
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const target = epicRef(epic);
 	const editable = writable(project) && epic.valid && epic.revision !== null && target !== null;
-	const save = async (change: EpicChange, revision?: string | null): Promise<boolean> => {
+	const save = async (
+		change: EpicChange,
+		revision?: string | null,
+	): Promise<Outcome<EpicEdit> | null> => {
 		const at = revision ?? epic.revision;
-		if (!editable || target === null || at === null || sending) return false;
+		if (!editable || target === null || at === null || sending) return null;
 		setSending(true);
 		setRefusal(null);
 		const outcome = await editEpicFields(project.uid, target, change, at);
 		await queryClient.invalidateQueries({ queryKey: ["project", project.uid] });
 		setSending(false);
 		if (!outcome.ok) setRefusal(refusalText(outcome.error));
-		return outcome.ok;
+		return outcome;
 	};
 	return { editable, sending, refusal, save, refuse: setRefusal };
 }
@@ -537,11 +538,12 @@ function EpicStatusControl({ epic, edit }: { epic: EpicDetail; edit: EpicEditing
 
 /**
  * The epic's due date: the date, opening a date field to change it (Save, or Enter) or clear it, under the revision
- * read when it opened; Esc closes it. Plain text when ShipFR wouldn't write the file.
+ * read when it opened (after a stale refusal, the one the page shows next); Esc closes it. Plain text when ShipFR
+ * wouldn't write the file.
  */
 function EpicDue({ epic, edit }: { epic: EpicDetail; edit: EpicEditing }): ReactElement {
 	const [draft, setDraft] = useState<string | null>(null);
-	const revision = useRef<string | null>(null);
+	const revision = useFormRevision(epic.revision);
 	const id = useId();
 	if (!edit.editable) {
 		return <span className="font-mono text-[13px]">{epic.due ?? "None"}</span>;
@@ -553,7 +555,7 @@ function EpicDue({ epic, edit }: { epic: EpicDetail; edit: EpicEditing }): React
 				data-edit="epic-due"
 				aria-label={`Due date: ${epic.due ?? "No due date"}`}
 				onClick={() => {
-					revision.current = epic.revision;
+					revision.open();
 					setDraft(epic.due ?? "");
 				}}
 				className={cn(
@@ -566,7 +568,9 @@ function EpicDue({ epic, edit }: { epic: EpicDetail; edit: EpicEditing }): React
 		);
 	}
 	const save = async (due: string | null): Promise<void> => {
-		if (await edit.save({ due }, revision.current)) setDraft(null);
+		const outcome = await edit.save({ due }, revision.current);
+		if (outcome?.ok === true) setDraft(null);
+		else if (outcome !== null) revision.refused(outcome.error);
 	};
 	return (
 		<form
@@ -621,7 +625,8 @@ const leadOf = (body: string): string => /^\n*/.exec(body)?.[0] ?? "";
 
 /**
  * The epic's body as Markdown, with Edit description opening its source in a field, saved (Save, or Mod+Enter) under
- * the revision read when it opened, so a change on disk since is refused and the text stays. Esc or Cancel closes it.
+ * the revision read when it opened, so a change on disk since is refused and the text stays; the next save, under the
+ * revision the page then shows, can land. Esc or Cancel closes it.
  */
 function EpicBody({
 	epic,
@@ -633,7 +638,7 @@ function EpicBody({
 	issueRefs: IssueRefs;
 }): ReactElement | null {
 	const [draft, setDraft] = useState<string | null>(null);
-	const revision = useRef<string | null>(null);
+	const revision = useFormRevision(epic.revision);
 	const body = epic.body ?? "";
 	const lead = leadOf(body);
 	if (draft !== null) {
@@ -643,7 +648,9 @@ function EpicBody({
 				setDraft(null);
 				return;
 			}
-			if (await edit.save({ body: text }, revision.current)) setDraft(null);
+			const outcome = await edit.save({ body: text }, revision.current);
+			if (outcome?.ok === true) setDraft(null);
+			else if (outcome !== null) revision.refused(outcome.error);
 		};
 		return (
 			<div data-epic-body-editor="" className="flex flex-col gap-2">
@@ -694,7 +701,7 @@ function EpicBody({
 					className="self-start text-muted-foreground"
 					data-epic-edit-body=""
 					onClick={() => {
-						revision.current = epic.revision;
+						revision.open();
 						setDraft(body.slice(lead.length));
 					}}
 				>
@@ -709,7 +716,7 @@ function EpicBody({
 /** A refused write in one sentence, for the person: a stale revision says to look again. */
 function refusalText(error: ShipfrError): string {
 	if (error.code === "conflict.stale_revision") {
-		return "The epic changed since this page read it: it now shows the new version, so pick again.";
+		return "The epic changed since this page read it: it now shows the new version, so check it and try again.";
 	}
 	return error.message;
 }
