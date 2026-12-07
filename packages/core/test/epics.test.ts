@@ -337,6 +337,29 @@ describe("epic edit", () => {
 		expect(content.epicWrites).toStrictEqual([]);
 	});
 
+	it("settles an edit that landed before its process stopped, and answers its key from the file", async () => {
+		const { api, ports, content } = planned();
+		const before = content.epicText(ROOT, "epic-1-sign-in.md");
+		ports.runtime.endFailure = new PortFailure({ code: "store.locked", message: "stopped here" });
+		expect(
+			error(await api.editEpic({ scope, ref: "epic-1", status: "done", idempotency_key: KEY }))
+				.code,
+		).toBe("store.locked");
+		ports.runtime.endFailure = undefined;
+		expect([...ports.runtime.writes.values()]).toMatchObject([
+			{ operation: "epic.edit", file: "epic-1-sign-in.md", state: "open" },
+		]);
+		const again = value(
+			await api.editEpic({ scope, ref: "epic-1", status: "done", idempotency_key: KEY }),
+		);
+		expect(again).toMatchObject({ change: "replaced", epic: { status: "done" } });
+		expect([...ports.runtime.writes.values()]).toStrictEqual([]);
+		expect(content.epicText(ROOT, "epic-1-sign-in.md")).toBe(
+			before.replace("status: open", "status: done"),
+		);
+		expect(content.epicWrites).toHaveLength(1);
+	});
+
 	it("journals the write under the lock and says the epics changed", async () => {
 		const { api, ports } = planned();
 		value(await api.editEpic({ scope, ref: "epic-1", status: "done", idempotency_key: KEY }));
