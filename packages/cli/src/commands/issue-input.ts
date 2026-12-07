@@ -9,6 +9,8 @@ export interface CreateOptions {
 	readonly parent?: string;
 	/** An epic's ID or UID, or false for `--no-epic`. */
 	readonly epic?: string | false;
+	/** A cycle's ID or UID, current or next, or false for `--no-cycle`. */
+	readonly cycle?: string | false;
 	readonly type?: string;
 	readonly status?: string;
 	readonly priority?: string;
@@ -36,6 +38,8 @@ export interface EditOptions extends MoveFlags {
 	readonly milestone?: string | false;
 	/** An epic's ID or UID, or false for `--no-epic`. */
 	readonly epic?: string | false;
+	/** A cycle's ID or UID, current or next, or false for `--no-cycle`. */
+	readonly cycle?: string | false;
 	readonly status?: string;
 	readonly priority?: string;
 	readonly assignee?: string;
@@ -125,8 +129,8 @@ export type EditFields = Omit<EditIssueInput, "scope" | "ref" | "expected_revisi
 /**
  * The fields `--clear` may name. The title and status are required, so they can only be changed; the blocked keys
  * change only with `issue block` and `unblock`, dependencies only with `issue dep`, related issues and duplicates
- * only with `issue relate`, `unrelate` and `duplicate`, and the type, parent, milestone and epic with `--no-type`,
- * `--no-parent`, `--no-milestone` and `--no-epic`.
+ * only with `issue relate`, `unrelate` and `duplicate`, and the type, parent, milestone, epic and cycle with
+ * `--no-type`, `--no-parent`, `--no-milestone`, `--no-epic` and `--no-cycle`.
  */
 type Clearable = Exclude<
 	EditableField,
@@ -135,6 +139,7 @@ type Clearable = Exclude<
 	| "parent_uid"
 	| "milestone_uid"
 	| "epic_uid"
+	| "cycle_uid"
 	| "status"
 	| "body"
 	| "blocked_by"
@@ -212,6 +217,8 @@ export function editFields(options: EditOptions): EditFields | string {
 		fields.milestone = options.milestone === false ? null : options.milestone;
 	// `--no-epic` takes the issue out of its epic (ADR 0031).
 	if (options.epic !== undefined) fields.epic = options.epic === false ? null : options.epic;
+	// `--no-cycle` takes it out of its cycle (ADR 0031).
+	if (options.cycle !== undefined) fields.cycle = options.cycle === false ? null : options.cycle;
 	if (options.status !== undefined) fields.status = options.status;
 	if (options.priority !== undefined) fields.priority = options.priority;
 	if (options.assignee !== undefined) fields.assignee = options.assignee;

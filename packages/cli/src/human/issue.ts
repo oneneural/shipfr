@@ -22,6 +22,7 @@ import {
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { issueCommentLines } from "./comment.ts";
+import { cycleText } from "./cycle.ts";
 import { epicText } from "./epic.ts";
 import { issueEvidenceLines } from "./evidence.ts";
 import { liveExecutionLine } from "./execution.ts";
@@ -68,6 +69,11 @@ export function issueList(list: IssueList, ctx: HumanContext): string {
 			: list.epic_filter === "none"
 				? " (in no epic)"
 				: ` (epic ${list.epic_filter.id})`,
+		list.cycle_filter === undefined
+			? ""
+			: list.cycle_filter === "none"
+				? " (in no cycle)"
+				: ` (cycle ${list.cycle_filter.id})`,
 		list.label_filter === undefined ? "" : ` (labelled ${list.label_filter.join(" or ")})`,
 		list.assignee_filter === undefined ? "" : ` (assigned to ${list.assignee_filter.join(" or ")})`,
 		list.delegate_filter === undefined
@@ -227,6 +233,7 @@ export function issueShow(
 		children_progress: progress,
 		milestone = null,
 		epic,
+		cycle,
 		comments,
 		git_links: gitLinks,
 		reviews,
@@ -246,6 +253,7 @@ export function issueShow(
 		...optional("Parent", parent === null ? null : blockerText(parent, ctx, states)),
 		...optional("Milestone", milestone === null ? null : milestoneText(milestone, ctx)),
 		...optional("Epic", epic === undefined ? null : epicText(epic, ctx)),
+		...optional("Cycle", cycle === undefined ? null : cycleText(cycle, ctx)),
 		...optional("Priority", issue.priority === null ? null : priorityLabel(issue.priority)),
 		...blockedFields(issue),
 		...optional("Assignee", issue.assignee),

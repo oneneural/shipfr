@@ -208,6 +208,10 @@ interface Seen {
 	epics: string | null;
 	/** The service wrote an epic since: take the epic files as they are now as seen, unreported. */
 	epicsStale: boolean;
+	/** The cycle files and their revisions when last seen (`cyclesStamp`, ADR 0031); null until first read. */
+	cycles: string | null;
+	/** The service wrote a cycle since: take the cycle files as they are now as seen, unreported. */
+	cyclesStale: boolean;
 	/**
 	 * Documents the service wrote since the mounts were last compared (ADR 0017), with the revision it wrote: a
 	 * document found with that revision is its own write, not reported again. A rename's old path, which it removed,
@@ -547,6 +551,19 @@ export function createReconciler(
 		return reads.sort().join("\n");
 	};
 
+	/** Each cycle file's name and revision (ADR 0031), likewise for `.shipfr/cycles/`. */
+	const cyclesStamp = async (root: string): Promise<string> => {
+		const listing = await content.listCycleFiles(root);
+		if (listing.kind !== "read") return "unreadable";
+		const reads = await Promise.all(
+			listing.names.map(async (name) => {
+				const read = await content.readCycleFile(root, name);
+				return `${name}=${read.kind === "read" ? read.source.revision : read.kind}`;
+			}),
+		);
+		return reads.sort().join("\n");
+	};
+
 	/** Reads the files, `READS_PER_TURN` at a time, with a pause before each batch. */
 	const readAll = async (root: string, names: Iterable<string>): Promise<Map<string, Read>> => {
 		const list = [...names];
@@ -575,6 +592,8 @@ export function createReconciler(
 			milestonesStale: false,
 			epics: null,
 			epicsStale: false,
+			cycles: null,
+			cyclesStale: false,
 			ownDocuments: new Map(),
 			comments: null,
 			reviews: null,
@@ -596,6 +615,7 @@ export function createReconciler(
 			state.workflow = await workflowStamp(entry);
 			state.milestones = await milestonesStamp(entry.path);
 			state.epics = await epicsStamp(entry.path);
+			state.cycles = await cyclesStamp(entry.path);
 			// Only stamped: a start opens no comment or review file (SHIP-300.5).
 			for (const kind of RECORD_FOLDERS) {
 				const stamps = await recordStamps(kind, entry.path);
@@ -781,13 +801,14 @@ export function createReconciler(
 			const workflow = await workflowStamp(entry);
 			const milestones = await milestonesStamp(entry.path);
 			const epics = await epicsStamp(entry.path);
+			const cycles = await cyclesStamp(entry.path);
 			if (back || project.descriptor.revision !== state.descriptor) {
 				state.present = true;
 				state.descriptor = project.descriptor.revision;
 				state.key = project.key;
 				changes.push(projectChange(entry, state, state.descriptor));
 			} else {
-				const fields: ("workflow" | "milestones" | "epics")[] = [];
+				const fields: ("workflow" | "milestones" | "epics" | "cycles")[] = [];
 				// Only the workflow file changed: the project's states may have, so clients read it again.
 				if (workflow !== state.workflow && !state.workflowStale) fields.push("workflow");
 				// A milestone file changed outside ShipFR: its title, status or due date may have (SHIP-282.11).
@@ -802,6 +823,10 @@ export function createReconciler(
 				if (state.epics !== null && epics !== state.epics && !state.epicsStale) {
 					fields.push("epics");
 				}
+				// A cycle file changed outside ShipFR (ADR 0031), likewise.
+				if (state.cycles !== null && cycles !== state.cycles && !state.cyclesStale) {
+					fields.push("cycles");
+				}
 				if (fields.length > 0) changes.push(projectChange(entry, state, state.descriptor, fields));
 			}
 			state.workflow = workflow;
@@ -810,6 +835,8 @@ export function createReconciler(
 			state.milestonesStale = false;
 			state.epics = epics;
 			state.epicsStale = false;
+			state.cycles = cycles;
+			state.cyclesStale = false;
 			const listing = await content.listIssueFiles(entry.path);
 			if (listing.kind !== "read") return send(changes);
 			const listed = new Set(listing.names);
@@ -1021,7 +1048,8 @@ export function createReconciler(
 				project.descriptor.revision !== state.descriptor ||
 				(await workflowStamp(entry)) !== state.workflow ||
 				(await milestonesStamp(entry.path)) !== state.milestones ||
-				(await epicsStamp(entry.path)) !== state.epics;
+				(await epicsStamp(entry.path)) !== state.epics ||
+				(await cyclesStamp(entry.path)) !== state.cycles;
 			const listing = await content.listIssueFiles(entry.path);
 			const records = new Map<
 				RecordFolder,
@@ -1141,6 +1169,12 @@ export function createReconciler(
 					change.fields?.length === 1 &&
 					change.fields[0] === "epics";
 				if (state !== undefined && epicsOnly) state.epicsStale = true;
+				// A cycle write (ADR 0031) likewise: only the cycle files are seen.
+				const cyclesOnly =
+					change.kind === "project.edited" &&
+					change.fields?.length === 1 &&
+					change.fields[0] === "cycles";
+				if (state !== undefined && cyclesOnly) state.cyclesStale = true;
 				// The service's own Backlog.md import (ADR 0017): hundreds of files in one change. What is there now is
 				// taken as seen, in place, so a reconcile already waiting for the lock reports none of them: the issue
 				// files are read again as a new baseline, the workflow and milestones are taken as they are, and the
@@ -1160,6 +1194,7 @@ export function createReconciler(
 					state.workflowStale = true;
 					state.milestonesStale = true;
 					state.epicsStale = true;
+					state.cyclesStale = true;
 					state.mountsStale = true;
 					if (state.mounts !== null) state.mounts = { ...state.mounts, signature: "" };
 					state.ownDocuments.clear();
@@ -1169,6 +1204,7 @@ export function createReconciler(
 					state !== undefined &&
 					!milestonesOnly &&
 					!epicsOnly &&
+					!cyclesOnly &&
 					change.kind === "project.edited" &&
 					change.issue === null &&
 					change.revision !== null &&

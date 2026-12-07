@@ -15,6 +15,7 @@ import {
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { type CriteriaAsk, parseCriteriaAsk } from "./criteria.ts";
+import { type CycleAsk, parseCycleAsk } from "./cycles.ts";
 import { parseEpicRef } from "./epics.ts";
 import { type IssueRef, parseIssueRef } from "./issues.ts";
 import { type MilestoneRef, parseMilestoneRef } from "./milestones.ts";
@@ -89,11 +90,19 @@ export interface AskedValues {
 	 * issue out of its epic.
 	 */
 	readonly epic?: RecordRef | null;
+	/**
+	 * The new cycle (ADR 0031): a reference, `current` or `next`, resolved under the lock, where its UID is set as
+	 * `cycle_uid`; null takes the issue out of its cycle.
+	 */
+	readonly cycle?: CycleAsk | null;
 }
 
 type FieldInput = Omit<EditIssueInput, "scope" | "ref" | "expected_revision">;
 
-const TEXT_FIELDS: readonly Exclude<TextField, "parent_uid" | "milestone_uid" | "epic_uid">[] = [
+const TEXT_FIELDS: readonly Exclude<
+	TextField,
+	"parent_uid" | "milestone_uid" | "epic_uid" | "cycle_uid"
+>[] = [
 	"title",
 	"type",
 	"status",
@@ -159,6 +168,8 @@ export function parseAskedValues(
 	if (milestone !== undefined && !milestone.ok) return milestone;
 	const epic = input.epic === undefined ? undefined : parseEpic(input.epic);
 	if (epic !== undefined && !epic.ok) return epic;
+	const cycle = input.cycle === undefined ? undefined : parseCycleAsk(input.cycle);
+	if (cycle !== undefined && !cycle.ok) return cycle;
 	const labels = parseLabels(input);
 	if (!labels.ok) return labels;
 	const estimate = input.estimate === undefined ? undefined : parseEstimate(input.estimate);
@@ -233,7 +244,8 @@ export function parseAskedValues(
 		parent === undefined &&
 		section === undefined &&
 		milestone === undefined &&
-		epic === undefined;
+		epic === undefined &&
+		cycle === undefined;
 	if (none && !noneAllowed) {
 		return failure(
 			"invalid_input",
@@ -256,6 +268,7 @@ export function parseAskedValues(
 		...(parent === undefined ? {} : { parent: parent.value }),
 		...(milestone === undefined ? {} : { milestone: milestone.value }),
 		...(epic === undefined ? {} : { epic: epic.value }),
+		...(cycle === undefined ? {} : { cycle: cycle.value }),
 	});
 }
 
@@ -449,6 +462,8 @@ export interface NewIssueValues {
 	 * parent's `epic_uid` (call 3).
 	 */
 	readonly epic?: RecordRef | null;
+	/** The cycle to put the issue in (ADR 0031), resolved under the lock; null or left out for none. */
+	readonly cycle?: CycleAsk | null;
 	readonly type?: string;
 	/** The slug, or the word as given while the workflow isn't known; undefined for the workflow's first state. */
 	readonly status?: IssueStatus;
@@ -489,6 +504,8 @@ export function parseNewIssueValues(
 	if (parent !== undefined && !parent.ok) return parent;
 	const epic = input.epic === undefined ? undefined : parseEpic(input.epic);
 	if (epic !== undefined && !epic.ok) return epic;
+	const cycle = input.cycle === undefined ? undefined : parseCycleAsk(input.cycle);
+	if (cycle !== undefined && !cycle.ok) return cycle;
 	const type = input.type === undefined ? undefined : parseType(input.type);
 	if (type !== undefined && !type.ok) return type;
 	const status = input.status === undefined ? undefined : statusWord(input.status, states);
@@ -538,6 +555,7 @@ export function parseNewIssueValues(
 		title: title.value,
 		...(parent === undefined || parent.value === null ? {} : { parent: parent.value }),
 		...(epic === undefined ? {} : { epic: epic.value }),
+		...(cycle === undefined ? {} : { cycle: cycle.value }),
 		...(type === undefined ? {} : { type: type.value }),
 		...(status === undefined ? {} : { status: status.value }),
 		...(priority === undefined ? {} : { priority: priority.value }),
@@ -587,7 +605,8 @@ function parseField(
 		case "parent_uid":
 		case "milestone_uid":
 		case "epic_uid":
-			// Set from a resolved parent, milestone or epic under the lock, never asked for as text.
+		case "cycle_uid":
+			// Set from a resolved parent, milestone, epic or cycle under the lock, never asked for as text.
 			return success(given);
 		case "priority":
 			return given === null ? success(null) : parsePriority(given);

@@ -194,7 +194,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the fifty-seven tools with titles, annotations and object input schemas", async () => {
+	it("lists the sixty-one tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -254,6 +254,10 @@ describe("tools/list", () => {
 			"epic_show",
 			"epic_create",
 			"epic_edit",
+			"cycle_list",
+			"cycle_show",
+			"cycle_create",
+			"cycle_edit",
 			"server_info",
 		]);
 		for (const t of tools) {
@@ -324,6 +328,7 @@ describe("tools/list", () => {
 			"parent",
 			"milestone",
 			"epic",
+			"cycle",
 			"status",
 			"priority",
 			"assignee",
@@ -2505,7 +2510,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(57);
+		expect(data.tools.count).toBe(61);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

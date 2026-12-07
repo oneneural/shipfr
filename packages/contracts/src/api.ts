@@ -38,6 +38,18 @@ import type {
 	RetryExecutionInput,
 	ShowControlInput,
 } from "./control.ts";
+import type {
+	CreateCycleInput,
+	CycleCreate,
+	CycleEdit,
+	CycleList,
+	CycleMoveUnfinished,
+	CycleShow,
+	EditCycleInput,
+	ListCyclesInput,
+	MoveUnfinishedInput,
+	ShowCycleInput,
+} from "./cycle.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type {
 	AppendDocInput,
@@ -254,6 +266,11 @@ export interface ListIssuesInput {
 	 */
 	readonly epic?: string;
 	/**
+	 * Keeps only the issues in this cycle (ADR 0031): its ID (`cycle-12`, any case) or UID, `current` for the cycle
+	 * holding today, or `none` for the issues in no cycle. `cycle_filter` in the result names it.
+	 */
+	readonly cycle?: string;
+	/**
 	 * Labels to keep (SHIP-282.8): an issue with any of them, compared ignoring case; each value may hold several,
 	 * comma-separated. `label_filter` in the result names them.
 	 */
@@ -308,6 +325,12 @@ export interface EditIssueInput {
 	 * in `epic_uid`. Null takes it out of its epic. A done or canceled epic still takes issues.
 	 */
 	readonly epic?: string | null;
+	/**
+	 * Puts the issue in a cycle of the project (ADR 0031): its ID (`cycle-12`, any case) or UID, `current` (the cycle
+	 * holding today) or `next` (the first one starting after today); the file gets its UID in `cycle_uid`. Null takes
+	 * it out of its cycle.
+	 */
+	readonly cycle?: string | null;
 	/**
 	 * The new status: a state of the project's workflow (ADR 0012), by slug (`in_progress`) or label (`In Progress`),
 	 * any case. The file gets the slug.
@@ -504,6 +527,11 @@ export interface CreateIssueInput {
 	 * Left out, a child gets its parent's `epic_uid` (call 3), and a top-level issue none.
 	 */
 	readonly epic?: string | null;
+	/**
+	 * Puts the new issue in a cycle of the project (ADR 0031), as `EditIssueInput.cycle`; left out or null, none. A
+	 * child doesn't take its parent's cycle.
+	 */
+	readonly cycle?: string | null;
 	/** A slug, as for `EditIssueInput.type` (ADR 0017). */
 	readonly type?: string;
 	/** A state of the project's workflow, by slug or label, any case; the workflow's first state when left out. */
@@ -695,6 +723,16 @@ export interface ShipfrApi {
 	createEpic(input: CreateEpicInput): Promise<Outcome<EpicCreate>>;
 	/** Changes an epic's title, status, due date or body, checked against the revision read. */
 	editEpic(input: EditEpicInput): Promise<Outcome<EpicEdit>>;
+	/** The project's cycles (ADR 0031), each with its phase from today and its progress; reads only. */
+	listCycles(input: ListCyclesInput): Promise<Outcome<CycleList>>;
+	/** One cycle by ID, UID or `current`, with its issues by state; reads only. */
+	showCycle(input: ShowCycleInput): Promise<Outcome<CycleShow>>;
+	/** Creates a cycle file in `.shipfr/cycles/` with the next ID; overlapping dates are refused. */
+	createCycle(input: CreateCycleInput): Promise<Outcome<CycleCreate>>;
+	/** Changes a cycle's title, dates or body, checked against the revision read; overlapping dates are refused. */
+	editCycle(input: EditCycleInput): Promise<Outcome<CycleEdit>>;
+	/** Moves a cycle's unfinished issues to another cycle, each issue its own edit, reported one by one. */
+	moveUnfinished(input: MoveUnfinishedInput): Promise<Outcome<CycleMoveUnfinished>>;
 	/** Claims an issue for the holder, or renews the holder's own live claim (SHIP-37). */
 	claimIssue(input: ClaimIssueInput): Promise<Outcome<IssueClaim>>;
 	/** Renews the holder's live claim; an expired one is `conflict.claim_lost` (SHIP-38). */

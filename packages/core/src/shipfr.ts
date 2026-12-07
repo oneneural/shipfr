@@ -42,6 +42,8 @@ import { listControls, showControl } from "./control-reads.ts";
 import { ackControl, cancelExecution, releaseControl, retryExecution } from "./control-writes.ts";
 import { createIssue } from "./create-issue.ts";
 import { createProject } from "./create-project.ts";
+import { listCycles, showCycle } from "./cycle-views.ts";
+import { createCycle, editCycle, moveUnfinished } from "./cycle-writes.ts";
 import { type DispatchAsk, parseDispatch } from "./dispatch.ts";
 import { listDocs, resolveMounts, showDoc } from "./docs.ts";
 import { editIssue } from "./edit-issue.ts";
@@ -685,6 +687,30 @@ export function createShipfr(ports: Ports): Shipfr {
 		editEpic: ({ scope, actor, ...input }) =>
 			guard(() =>
 				inProject(scope, "write", (project) => as(actor, (by) => editEpic(by, project, input))),
+			),
+		// Cycle files (ADR 0031), read and written as epic files are; a cycle's phase comes from the clock's local date.
+		listCycles: ({ scope }) =>
+			guard(() =>
+				inProject(scope, "read", (project) => listCycles(reader.content, project, ports.clock)),
+			),
+		showCycle: ({ scope, ref }) =>
+			guard(() =>
+				inProject(scope, "read", (project) => showCycle(reader.content, project, ref, ports.clock)),
+			),
+		createCycle: ({ scope, actor, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) => as(actor, (by) => createCycle(by, project, input))),
+			),
+		editCycle: ({ scope, actor, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) => as(actor, (by) => editCycle(by, project, input))),
+			),
+		// Each unfinished issue is its own issue edit, with its own lock, gates and journal entry (ADR 0031).
+		moveUnfinished: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) =>
+					moveUnfinished(ports, project, input, (edit) => editIssue(ports, project, edit)),
+				),
 			),
 		// Claims change only the runtime store, in one transaction each; reads of them never write (SHIP-37).
 		claimIssue: claim("claim"),

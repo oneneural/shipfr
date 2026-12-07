@@ -848,7 +848,7 @@ describe("issue commands", () => {
 			error: {
 				code: "invalid_input",
 				message:
-					"issue edit needs a change: --title, --milestone, --no-milestone, --epic, --no-epic, --status, --priority, --assignee, --delegate, --no-delegate, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file, --clear or --input, such as --status in_progress; or only --expected-revision to check it.",
+					"issue edit needs a change: --title, --milestone, --no-milestone, --epic, --no-epic, --cycle, --no-cycle, --status, --priority, --assignee, --delegate, --no-delegate, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file, --clear or --input, such as --status in_progress; or only --expected-revision to check it.",
 			},
 		});
 		const unknown = await run(

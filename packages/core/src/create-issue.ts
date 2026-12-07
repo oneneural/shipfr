@@ -9,6 +9,7 @@ import {
 import { formatNewFile, parseSource } from "@shipfr/markdown";
 import { attributionOf, parseActor } from "./claims.ts";
 import { newIssueBody } from "./criteria.ts";
+import { loadCycles, localToday, resolveCycleAsk } from "./cycles.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
 import { type NewIssueValues, parseNewIssueValues, statusWord } from "./edit-values.ts";
 import { EPIC, loadEpics, readEpicsForLinks } from "./epics.ts";
@@ -206,6 +207,16 @@ async function create(
 				epicWarnings = [...epics.warnings, ...unresolvedLink(EPIC, epics.files, epicUid)];
 			}
 		}
+		// Its cycle (ADR 0031): the one asked for (a valid file, or the current or next by today's local date); a
+		// child's parent's cycle is not copied, as a cycle is planned issue by issue.
+		let cycleUid: string | null = null;
+		if (values.cycle !== undefined && values.cycle !== null) {
+			const cycles = await loadCycles(ports.content, current);
+			if (!cycles.ok) return cycles;
+			const found = resolveCycleAsk(cycles.value, values.cycle, localToday(ports.clock), current);
+			if (!found.ok) return found;
+			cycleUid = found.value.uid;
+		}
 		const id =
 			parent === null
 				? `${projectKey}-${nextNumber(loaded.value, projectKey)}`
@@ -218,6 +229,7 @@ async function create(
 			createdAt,
 			parentUid: parent?.uid ?? null,
 			epicUid,
+			cycleUid,
 		});
 		if (dryRun) {
 			// The issue as the file would read: the bytes the writer would make, read as `issue show` reads a file.
@@ -362,6 +374,7 @@ function newIssueFields(
 		readonly createdAt: string;
 		readonly parentUid: string | null;
 		readonly epicUid: string | null;
+		readonly cycleUid: string | null;
 	},
 ): NewIssueField[] {
 	const fields: NewIssueField[] = [
@@ -373,13 +386,16 @@ function newIssueFields(
 		{ key: "status", value: values.status },
 		{ key: "created_at", value: identity.createdAt, quote: true },
 	];
-	// ADR 0017's order: `type` and `parent_uid` after `created_at`; then the epic's UID (ADR 0031).
+	// ADR 0017's order: `type` and `parent_uid` after `created_at`; then the epic's and the cycle's UIDs (ADR 0031).
 	if (values.type !== undefined) fields.push({ key: "type", value: values.type });
 	if (identity.parentUid !== null) {
 		fields.push({ key: "parent_uid", value: identity.parentUid, quote: true });
 	}
 	if (identity.epicUid !== null) {
 		fields.push({ key: "epic_uid", value: identity.epicUid, quote: true });
+	}
+	if (identity.cycleUid !== null) {
+		fields.push({ key: "cycle_uid", value: identity.cycleUid, quote: true });
 	}
 	if (values.priority !== undefined) fields.push({ key: "priority", value: values.priority });
 	if (values.assignee !== undefined) {

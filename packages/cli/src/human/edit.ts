@@ -384,6 +384,7 @@ const FIELD_LABEL: Readonly<Record<EditableField, string>> = {
 	parent_uid: "Parent",
 	milestone_uid: "Milestone",
 	epic_uid: "Epic",
+	cycle_uid: "Cycle",
 	status: "Status",
 	blocked: "Blocked",
 	blocked_type: "Blocked type",

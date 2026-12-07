@@ -274,6 +274,10 @@ export interface ContentReader {
 	listEpicFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/epics/`, by name; symbolic links are not followed. */
 	readEpicFile(root: string, name: string): Promise<SourceRead>;
+	/** The names of the `*.md` entries directly in `.shipfr/cycles/`, except names starting with `.` (ADR 0031). */
+	listCycleFiles(root: string): Promise<IssueFolderRead>;
+	/** One entry of `.shipfr/cycles/`, by name; symbolic links are not followed. */
+	readCycleFile(root: string, name: string): Promise<SourceRead>;
 }
 
 /** One frontmatter key of a new descriptor, in the order core chose. */
@@ -289,8 +293,11 @@ export interface DescriptorField {
  * and unit, or null to clear it.
  */
 export interface FieldEdit {
-	/** A field `issue edit` changes, or the manual order's `rank` (ADR 0018), which only `issue rank` writes. */
-	readonly key: Exclude<EditableField, "body"> | "rank";
+	/**
+	 * A field `issue edit` changes, the manual order's `rank` (ADR 0018), which only `issue rank` writes, or a cycle's
+	 * `starts` and `ends` (ADR 0031).
+	 */
+	readonly key: Exclude<EditableField, "body"> | "rank" | "starts" | "ends";
 	readonly value:
 		| string
 		| boolean
@@ -752,6 +759,26 @@ export interface ContentWriter {
 	): Promise<IssueWrite>;
 	/** `settleWrite` for a write to `.shipfr/epics/`. */
 	settleEpicWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
+	/** Writes a new entry of `.shipfr/cycles/` (ADR 0031) as `createIssueFile` writes an issue; makes the folder first. */
+	createCycleFile(
+		root: string,
+		name: string,
+		file: NewIssueFile | PreparedFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite>;
+	/** Edits an entry of `.shipfr/cycles/` as `editIssueFields` edits an issue. */
+	editCycleFields(
+		root: string,
+		name: string,
+		edit: FieldsEdit,
+		journal?: WriteJournal,
+	): Promise<IssueWrite>;
+	/** `settleWrite` for a write to `.shipfr/cycles/`. */
+	settleCycleWrite(
 		root: string,
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
@@ -1223,6 +1250,9 @@ export type KeyedOperation =
 	/** An epic file made or edited (ADR 0031): its key, and the journal entry of the file. */
 	| "epic.create"
 	| "epic.edit"
+	/** A cycle file made or edited (ADR 0031): its key, and the journal entry of the file. */
+	| "cycle.create"
+	| "cycle.edit"
 	/** The Backlog.md import's writes to the descriptor (its origin, ADR 0017): journal entries only. */
 	| "import.backlog"
 	/** `import bundle --apply` (SHIP-293.5): a journal entry only; each of its writes names its own operation. */

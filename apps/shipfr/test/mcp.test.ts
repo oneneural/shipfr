@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type {
+	CycleCreate,
+	CycleEdit,
+	CyclePage,
+	CycleShow,
 	Envelope,
 	EpicCreate,
 	EpicEdit,
@@ -181,7 +185,7 @@ function registered(fixture = "atlas"): { m: M; project: string } {
 }
 
 describe("shipfr mcp start (AC1)", () => {
-	it("initializes, lists the fifty-seven tools and answers a call, starting the service", () =>
+	it("initializes, lists the sixty-one tools and answers a call, starting the service", () =>
 		retriedIfPortTaken(async () => {
 			const { m, project } = registered();
 			const agent = await connect(m, project);
@@ -189,6 +193,10 @@ describe("shipfr mcp start (AC1)", () => {
 			const { tools } = await agent.client.listTools();
 			expect(tools.map((t) => t.name).sort()).toStrictEqual([
 				"activity_list",
+				"cycle_create",
+				"cycle_edit",
+				"cycle_list",
+				"cycle_show",
 				"doc_append",
 				"doc_create",
 				"doc_links",
@@ -1038,3 +1046,71 @@ describe("epics over MCP (ADR 0031)", () => {
 		expect(shown.issues.map((i) => i.id)).toStrictEqual(["ATL-42", "ATL-42.1"]);
 	});
 });
+
+describe("cycles over MCP (ADR 0031)", () => {
+	it("creates cycles, puts an issue in the current one, lists phases and edits one, as the CLI sees it", async () => {
+		const { m, project } = await running();
+		const agent = await connect(m, project);
+		await servicePid(m);
+		const today = localDate(0);
+		const created = data(
+			await call<CycleCreate>(agent, "cycle_create", {
+				starts: localDate(-3),
+				ends: localDate(10),
+				title: "Launch",
+			}),
+		).cycle;
+		expect(created).toMatchObject({ id: "cycle-1", phase: "current", days: 14, days_left: 11 });
+		const next = data(await call<CycleCreate>(agent, "cycle_create", {})).cycle;
+		expect(next).toMatchObject({ id: "cycle-2", starts: localDate(11), ends: localDate(24) });
+		const clash = await call<CycleCreate>(agent, "cycle_create", {
+			starts: localDate(20),
+			ends: localDate(30),
+		});
+		expect(clash.ok).toBe(false);
+		expect(clash.ok ? null : clash.error.code).toBe("cycle.overlap");
+		expect(readdirSync(join(project, ".shipfr", "cycles")).sort()).toStrictEqual([
+			"cycle-1-launch.md",
+			"cycle-2.md",
+		]);
+
+		const issue = data(await call<IssueShow>(agent, "issue_show", { ref: "ATL-42" })).issue;
+		const put = data(
+			await call<IssueEdit>(agent, "issue_edit", {
+				ref: "ATL-42",
+				expected_revision: issue.revision,
+				cycle: "current",
+			}),
+		);
+		expect(put.changes).toStrictEqual([{ field: "cycle_uid", previous: null, value: created.uid }]);
+		const listed = data(await call<IssueList>(agent, "issue_list", { cycle: "current" }));
+		expect(listed.issues.map((i) => i.id)).toStrictEqual(["ATL-42"]);
+		expect(listed.cycle_filter).toStrictEqual({ uid: created.uid, id: "cycle-1" });
+
+		const page = data(await call<CyclePage>(agent, "cycle_list"));
+		expect(page.today).toBe(today);
+		expect(page.cycles.map((c) => [c.id, c.phase, c.progress.total])).toStrictEqual([
+			["cycle-1", "current", 1],
+			["cycle-2", "upcoming", 0],
+		]);
+		const edited = data(
+			await call<CycleEdit>(agent, "cycle_edit", {
+				ref: "cycle-2",
+				expected_revision: next.revision,
+				title: "Polish",
+			}),
+		);
+		expect(edited.changes).toStrictEqual([{ field: "title", previous: null, value: "Polish" }]);
+		const shown = data(await call<CycleShow>(agent, "cycle_show", { ref: "current" }));
+		expect(shown).toStrictEqual(cli<CycleShow>(["cycle", "show", "current"], project, m).data);
+		expect(shown.issues.map((i) => i.id)).toStrictEqual(["ATL-42"]);
+	});
+});
+
+/** The local date `days` from today, YYYY-MM-DD: what a cycle's phase is derived from. */
+function localDate(days: number): string {
+	const at = new Date();
+	at.setDate(at.getDate() + days);
+	const pad = (n: number): string => String(n).padStart(2, "0");
+	return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+}

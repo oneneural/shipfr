@@ -35,12 +35,14 @@ export interface RecordKind<Status extends string> {
 	readonly noun: string;
 	readonly statuses: readonly Status[];
 	/** The issue key that points to one: `epic_uid`. */
-	readonly issueKey: "epic_uid";
+	readonly issueKey: "epic_uid" | "cycle_uid";
 	/** The warning for an issue whose key names no record. */
 	readonly unresolved: DiagnosticCode;
 	readonly notFound: ErrorCode;
 	/** The command that lists them, for hints: `shipfr epic list`. */
 	readonly listCommand: string;
+	/** The kind's own keys, when they aren't an epic's (title and status required, due optional). */
+	readonly rules?: FileRules;
 }
 
 /** A record file's values where they follow their rule, without its state and progress. */
@@ -68,6 +70,8 @@ export interface RecordFile<Status extends string> {
 	readonly newerSchema: boolean;
 	/** The frontmatter `id` as written, even when it breaks its rule; numbering new records counts it. */
 	readonly rawId: string | number | null;
+	/** Every frontmatter value that follows its rule, by key, so a kind reads its own keys; empty when unparsed. */
+	readonly values?: Readonly<Record<string, unknown>>;
 }
 
 /** A record as it is shown: its values, its state and its progress over the issues pointing to it. */
@@ -104,16 +108,8 @@ function patterns(kind: RecordKind<string>) {
 
 /** ADR 0031's keys of a record file of the kind. */
 function rulesOf(kind: RecordKind<string>): FileRules {
-	const { written } = patterns(kind);
-	const idCheck: ValueCheck = (value) =>
-		typeof value !== "string"
-			? { code: "validation.wrong_type", expected: `a string such as ${kind.prefix}-1` }
-			: written.test(value)
-				? null
-				: {
-						code: "validation.bad_value",
-						expected: `${kind.prefix}- and a positive number without leading zeros, in lowercase (${kind.prefix}-1, ${kind.prefix}-12)`,
-					};
+	if (kind.rules !== undefined) return kind.rules;
+	const idCheck = recordIdCheck(kind);
 	return {
 		noun: `The ${kind.noun}`,
 		keys: {
@@ -128,6 +124,20 @@ function rulesOf(kind: RecordKind<string>): FileRules {
 		},
 		reserved: new Set(),
 	};
+}
+
+/** The check of a kind's `id`, for a kind that gives its own rules. */
+export function recordIdCheck(kind: RecordKind<string>): ValueCheck {
+	const { written } = patterns(kind);
+	return (value) =>
+		typeof value !== "string"
+			? { code: "validation.wrong_type", expected: `a string such as ${kind.prefix}-1` }
+			: written.test(value)
+				? null
+				: {
+						code: "validation.bad_value",
+						expected: `${kind.prefix}- and a positive number without leading zeros, in lowercase (${kind.prefix}-1, ${kind.prefix}-12)`,
+					};
 }
 
 /** The ID a record file name starts with (`epic-3` for `epic-3-sign-in.md`), or null. */
@@ -181,8 +191,13 @@ export function viewRecord<Status extends string>(
 	const value = (key: string): unknown =>
 		validation.brokenKeys.has(key) ? null : (source.data[key] ?? null);
 	const rawId = source.data.id;
+	const values: Record<string, unknown> = {};
+	for (const key of Object.keys(source.data)) {
+		if (!validation.brokenKeys.has(key)) values[key] = source.data[key];
+	}
 	return {
 		name,
+		values,
 		keyLines: source.keyLines,
 		newerSchema: validation.newerSchema,
 		rawId: typeof rawId === "string" || typeof rawId === "number" ? rawId : null,

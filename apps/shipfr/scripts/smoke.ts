@@ -1978,6 +1978,10 @@ try {
 		JSON.stringify(toolNames.sort()) ===
 			JSON.stringify([
 				"activity_list",
+				"cycle_create",
+				"cycle_edit",
+				"cycle_list",
+				"cycle_show",
 				"doc_append",
 				"doc_create",
 				"doc_links",

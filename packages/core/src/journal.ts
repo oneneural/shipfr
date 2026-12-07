@@ -1,6 +1,8 @@
 import {
 	COMMENTS_FOLDER,
 	CONTROLS_FOLDER,
+	CYCLES_FOLDER,
+	type CycleEdit,
 	type Diagnostic,
 	EPICS_FOLDER,
 	type EpicEdit,
@@ -16,6 +18,7 @@ import {
 	REVIEWS_FOLDER,
 } from "@shipfr/contracts";
 import { claimsReset } from "./claims.ts";
+import { createdCycle } from "./cycle-views.ts";
 import { findDocument } from "./docs.ts";
 import { createdEpic } from "./epic-views.ts";
 import { type KeyedWrite, takeKey } from "./idempotency.ts";
@@ -456,6 +459,7 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		const execution = isExecutionWrite(entry);
 		const milestone = isMilestoneWrite(entry);
 		const epic = isEpicWrite(entry);
+		const cycle = isCycleWrite(entry);
 		const workflow = entry.operation === "workflow.create";
 		const comment = isCommentWrite(entry);
 		const gitLink = isGitLinkWrite(entry);
@@ -486,9 +490,11 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 												? await content.readMilestoneFile(project.path, entry.file)
 												: epic
 													? await content.readEpicFile(project.path, entry.file)
-													: workflow
-														? await content.readWorkflowFile(project.path, entry.file)
-														: await content.readIssueFile(project.path, entry.file);
+													: cycle
+														? await content.readCycleFile(project.path, entry.file)
+														: workflow
+															? await content.readWorkflowFile(project.path, entry.file)
+															: await content.readIssueFile(project.path, entry.file);
 		// Only temporary files remain to settle for a descriptor write: it replaces the file by one rename.
 		const settle = (direction: "back" | "forward"): Promise<void> =>
 			descriptor
@@ -513,9 +519,11 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 													? content.settleMilestoneWrite(project.path, entry, direction)
 													: epic
 														? content.settleEpicWrite(project.path, entry, direction)
-														: workflow
-															? content.settleWorkflowWrite(project.path, entry, direction)
-															: content.settleWrite(project.path, entry, direction);
+														: cycle
+															? content.settleCycleWrite(project.path, entry, direction)
+															: workflow
+																? content.settleWorkflowWrite(project.path, entry, direction)
+																: content.settleWrite(project.path, entry, direction);
 		const now =
 			read.kind === "read" ? read.source.revision : read.kind === "missing" ? null : undefined;
 		const before =
@@ -599,7 +607,7 @@ const REVIEW_TEMP = /^\.(.+\.md)\.\d+\.[0-9a-f]{8}\.tmp$/;
 
 /** The result a write that landed would have returned, for its key. */
 async function receiptOf(
-	{ content }: JournalPorts,
+	{ content, clock }: JournalPorts,
 	project: ProjectDetail,
 	entry: InterruptedWrite,
 	modifiedAt: string | null,
@@ -629,6 +637,14 @@ async function receiptOf(
 	// An epic create: read back as `epic create` does.
 	if (entry.operation === "epic.create") {
 		return createdEpic(content, await viewProject(content, entryOf(project)), entry.file);
+	}
+	if (entry.operation === "cycle.edit" && entry.planned !== null) {
+		const planned = entry.planned as CycleEdit;
+		return success({ ...planned, cycle: { ...planned.cycle, updated_at: modifiedAt } });
+	}
+	// A cycle create: read back as `cycle create` does.
+	if (entry.operation === "cycle.create") {
+		return createdCycle(content, await viewProject(content, entryOf(project)), entry.file, clock);
 	}
 	// A create: read back as `issue create` does.
 	const current = await viewProject(content, entryOf(project));
@@ -700,6 +716,7 @@ export function interrupted<T>(
 													entry.operation === "doc.create" ||
 													entry.operation === "milestone.create" ||
 													entry.operation === "epic.create" ||
+													entry.operation === "cycle.create" ||
 													entry.operation === "workflow.create"
 												? "creating"
 												: entry.operation === "import.backlog"
@@ -832,9 +849,20 @@ export function isEpicWrite(entry: Pick<WriteEntry, "operation">): boolean {
 	return entry.operation === "epic.create" || entry.operation === "epic.edit";
 }
 
+/** True for an entry of a write to a cycle file in `.shipfr/cycles/` (ADR 0031). */
+export function isCycleWrite(entry: Pick<WriteEntry, "operation">): boolean {
+	return entry.operation === "cycle.create" || entry.operation === "cycle.edit";
+}
+
 /** The command noun that shows and edits what an entry writes. */
-function noun(entry: Pick<WriteEntry, "operation">): "issue" | "milestone" | "epic" {
-	return isMilestoneWrite(entry) ? "milestone" : isEpicWrite(entry) ? "epic" : "issue";
+function noun(entry: Pick<WriteEntry, "operation">): "issue" | "milestone" | "epic" | "cycle" {
+	return isMilestoneWrite(entry)
+		? "milestone"
+		: isEpicWrite(entry)
+			? "epic"
+			: isCycleWrite(entry)
+				? "cycle"
+				: "issue";
 }
 
 /** The file an entry writes, relative to the project root. */
@@ -859,11 +887,13 @@ function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
 									? MILESTONES_FOLDER
 									: isEpicWrite(entry)
 										? EPICS_FOLDER
-										: entry.operation === "workflow.create"
-											? WORKFLOWS_FOLDER
-											: isImportConfigWrite(entry)
-												? IMPORTS_FOLDER
-												: ISSUES_FOLDER;
+										: isCycleWrite(entry)
+											? CYCLES_FOLDER
+											: entry.operation === "workflow.create"
+												? WORKFLOWS_FOLDER
+												: isImportConfigWrite(entry)
+													? IMPORTS_FOLDER
+													: ISSUES_FOLDER;
 	return `${folder}/${entry.file}`;
 }
 

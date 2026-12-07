@@ -220,6 +220,7 @@ function checkIssue(
 		parent_uid: value("parent_uid") as string | null,
 		milestone_uid: value("milestone_uid") as string | null,
 		epic_uid: value("epic_uid") as string | null,
+		cycle_uid: value("cycle_uid") as string | null,
 		estimate: value("estimate") as { value: number; unit: EstimateUnit } | null,
 		due: value("due") as string | null,
 		blocked_by: links.same,
@@ -519,6 +520,7 @@ function complete(
 		parent_uid,
 		milestone_uid,
 		epic_uid,
+		cycle_uid,
 		estimate,
 		due,
 		blocked_by,
@@ -561,6 +563,8 @@ function complete(
 		milestone_uid: milestone_uid ?? null,
 		// Absent when the issue is in no epic, so a project without epics reads as before (ADR 0031).
 		...(epic_uid == null ? {} : { epic_uid }),
+		// Absent when the issue is in no cycle, likewise.
+		...(cycle_uid == null ? {} : { cycle_uid }),
 		estimate,
 		due,
 		blocked_by,

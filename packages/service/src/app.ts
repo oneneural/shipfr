@@ -474,7 +474,8 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
  * needs the CLI's terminal mark for that), a person's observation recorded as evidence, with an issue's evidence
  * (ADR 0026), an issue's Git links with their history, adding one as told (ADR 0028), the requests to people
  * with a person's answer or withdrawal from the inbox and the issue page (ADR 0029; asking one needs the token), and
- * the live claims across the projects for the status bar, and the epics, created and edited as the local user (ADR 0031).
+ * the live claims across the projects for the status bar, and the epics and cycles, created and edited as the local
+ * user, with a cycle's unfinished issues moved on (ADR 0031).
  * Everything else, adding an existing folder, unregistering a project, the home,
  * binding, mount, import, workflow, document create, milestone, agent and execution writes, every other claim write
  * and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
@@ -504,6 +505,12 @@ const BROWSER_METHODS: readonly Method[] = [
 	"showEpic",
 	"createEpic",
 	"editEpic",
+	// And cycles, with moving a cycle's unfinished issues on.
+	"listCycles",
+	"showCycle",
+	"createCycle",
+	"editCycle",
+	"moveUnfinished",
 	"readyIssues",
 	"listExecutions",
 	"showExecution",
@@ -544,6 +551,9 @@ const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly comman
 	withdrawRequest: { who: "who withdrew it", command: "shipfr request withdraw" },
 	createEpic: { who: "who created the epic", command: "shipfr epic create" },
 	editEpic: { who: "who edited the epic", command: "shipfr epic edit" },
+	createCycle: { who: "who created the cycle", command: "shipfr cycle create" },
+	editCycle: { who: "who edited the cycle", command: "shipfr cycle edit" },
+	moveUnfinished: { who: "who moved the issues", command: "shipfr cycle move-unfinished" },
 };
 
 /**
@@ -625,7 +635,10 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 		method === "archiveProject" ||
 		method === "unarchiveProject" ||
 		method === "createEpic" ||
-		method === "editEpic"
+		method === "editEpic" ||
+		method === "createCycle" ||
+		method === "editCycle" ||
+		method === "moveUnfinished"
 	) {
 		const { actor: _actor, ...rest } = input as { readonly actor?: string };
 		return user === undefined ? rest : { ...rest, actor: user };

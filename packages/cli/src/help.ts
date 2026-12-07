@@ -53,6 +53,10 @@ Start here:
   shipfr epic create --title "Sign in"  the next ID, epic-1 in a new project
   shipfr epic list                      each epic's status and done out of the issues not canceled
   shipfr issue edit ATL-42 --epic epic-1   or --no-epic; a new child takes its parent's epic
+  shipfr cycle create --starts 2026-12-01 --ends 2026-12-14   optional; later ones follow the latest
+  shipfr cycle list                     upcoming, current or past, with days left and progress
+  shipfr issue edit ATL-42 --cycle current   or next, cycle-2, --no-cycle; issue list --cycle current
+  shipfr cycle move-unfinished current  the issues not done to the next cycle, reported one by one
   shipfr workflow show                  the project's workflow: its states, transitions and gates
   shipfr workflow use software          switch workflow (or simple, or a file in .shipfr/workflows/)
   shipfr workflow use software --map todo=ready   moving issues in states it lacks
