@@ -8,6 +8,7 @@ export * from "./human/comment.ts";
 export * from "./human/context.ts";
 export * from "./human/doc.ts";
 export * from "./human/edit.ts";
+export * from "./human/epic.ts";
 export * from "./human/evidence.ts";
 export * from "./human/execution.ts";
 export * from "./human/export.ts";

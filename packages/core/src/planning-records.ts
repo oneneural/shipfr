@@ -44,7 +44,7 @@ export interface RecordKind<Status extends string> {
 }
 
 /** A record file's values where they follow their rule, without its state and progress. */
-export interface RecordFields<Status extends string> {
+interface RecordFields<Status extends string> {
 	readonly uid: string | null;
 	readonly id: string | null;
 	readonly title: string | null;
@@ -204,7 +204,7 @@ export function viewRecord<Status extends string>(
 }
 
 /** The rules that compare record files of a kind: each against its project, and identity across files. */
-export function checkRecordSet<Status extends string>(
+function checkRecordSet<Status extends string>(
 	kind: RecordKind<Status>,
 	projectUid: string,
 	files: readonly RecordFile<Status>[],

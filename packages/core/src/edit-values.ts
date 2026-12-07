@@ -239,7 +239,7 @@ export function parseAskedValues(
 }
 
 /** An epic as a reference (ADR 0031): its ID (`epic-3`) or UID; null takes the issue out of its epic. */
-export function parseEpic(given: string | null): Outcome<RecordRef | null> {
+function parseEpic(given: string | null): Outcome<RecordRef | null> {
 	if (given === null) return success(null);
 	if (typeof given !== "string") {
 		return failure("invalid_input", "An epic must be its ID, such as epic-1, or its UID.", {
