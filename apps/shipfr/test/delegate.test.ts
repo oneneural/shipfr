@@ -174,17 +174,17 @@ describe("the delegate over MCP (ADR 0029)", () => {
 			]),
 		).issue.id;
 		// Urgent, codex's issue comes first in the ready work: without a profile, the CLI's issue next gives it.
-		expect(data(cli<NextIssue>(w, ["issue", "next"])).issue.id).toBe(codexWork);
+		expect(data(cli<NextIssue>(w, ["issue", "next"])).issue?.id).toBe(codexWork);
 		const call = await session(w, "ship-cl");
 		const peek = data(await call<NextIssue>("issue_next", {}));
-		expect(peek.issue.id).not.toBe(codexWork);
+		expect(peek.issue?.id).not.toBe(codexWork);
 		const taken = data(
 			await call<NextIssue>("issue_next", { claim: true, idempotency_key: "n-1" }),
 		);
-		expect(taken.issue.id).toBe(peek.issue.id);
+		expect(taken.issue?.id).toBe(peek.issue?.id);
 		// A session started as codex takes it.
 		const codex = await session(w, "codex");
-		expect(data(await codex<NextIssue>("issue_next", {})).issue.id).toBe(codexWork);
+		expect(data(await codex<NextIssue>("issue_next", {})).issue?.id).toBe(codexWork);
 
 		// ship-cl claims codex's issue anyway: show and the list say it is not the delegate.
 		data(await call("issue_claim", { ref: codexWork }));
@@ -272,9 +272,9 @@ describe("the delegate in a bundle (ADR 0029)", () => {
 		// Urgent, it comes first in the imported project's ready work: a session started as ship-cl skips it, and one
 		// started as codex takes it.
 		const call = await session({ ...w, atlas: ops }, "ship-cl");
-		expect(data(await call<NextIssue>("issue_next", {})).issue.id).not.toBe(id);
+		expect(data(await call<NextIssue>("issue_next", {})).issue?.id).not.toBe(id);
 		const codex = await session({ ...w, atlas: ops }, "codex");
-		expect(data(await codex<NextIssue>("issue_next", {})).issue.id).toBe(id);
+		expect(data(await codex<NextIssue>("issue_next", {})).issue?.id).toBe(id);
 	});
 
 	it("keeps a delegate that isn't an agent profile's name in the extension, and a bundle without one imports as before", async () => {

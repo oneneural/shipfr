@@ -11,7 +11,9 @@ import {
 	claimAndRecord,
 	dispatchedFirst,
 	type ExecutionPorts,
+	findTarget,
 	type Opening,
+	orphanedStart,
 } from "./execution-writes.ts";
 import { parseIdempotencyKey, takeKey } from "./idempotency.ts";
 import { refOf } from "./issues.ts";
@@ -70,7 +72,14 @@ export async function claimNext(
 			key,
 			operation: "issue.next",
 			projectUid: project.uid,
-			input: { claim: true, lease_minutes: ask.lease_minutes, start: ask.start },
+			// The dispatch key and retry_of are part of what was asked: another key with this idempotency key is a reuse.
+			input: {
+				claim: true,
+				lease_minutes: ask.lease_minutes,
+				start: ask.start,
+				dispatch_key: opening?.dispatchKey ?? undefined,
+				retry_of: opening?.retryOf ?? undefined,
+			},
 		});
 		if (taken !== null) return taken;
 	}
@@ -103,14 +112,41 @@ async function pickAndClaim(
 		if (!dispatched.ok) return dispatched;
 		if (dispatched.value !== null) {
 			const { target, claim, execution } = dispatched.value;
+			// The attempt is the answer even when its issue can't be listed now: its summary names the issue.
 			const row = await issueRow(ports.content, project, target.uid);
-			if (!row.ok) return row;
 			return success({
 				project: refOf(project),
-				issue: row.value,
+				issue: row.ok ? row.value : null,
 				claim,
 				execution: { change: "unchanged", dispatched: true, execution },
 			});
+		}
+	}
+	// A keyed start killed before its file landed left the caller's claim and live row on an issue: the resend goes
+	// on there, making the file with its key, instead of picking another issue (ADR 0030).
+	if (start && opening?.dispatchKey != null) {
+		const orphan = await orphanedStart(ports, project, asked);
+		if (orphan !== null) {
+			const target = await findTarget(ports.content, project, orphan, "Start");
+			if (!target.ok) return target;
+			const row = await issueRow(ports.content, project, orphan);
+			const claimed = await claimAndRecord(ports, project, "claim", asked, target.value, {
+				start,
+				files: true,
+				opening,
+				looked: true,
+			});
+			if (!claimed.ok) return claimed;
+			const { claim, execution } = claimed.value;
+			return success(
+				{
+					project: refOf(project),
+					issue: row.ok ? row.value : null,
+					claim,
+					...(execution === undefined ? {} : { execution }),
+				},
+				claimed.warnings,
+			);
 		}
 	}
 	const work = await readyWork(
@@ -129,7 +165,8 @@ async function pickAndClaim(
 			"claim",
 			asked,
 			{ uid: row.uid, id: row.id, title: row.title, file: entry.file, name: entry.name },
-			{ start, files: true, ...(start && opening !== null ? { opening } : {}) },
+			// The dispatch key was looked for above, under this lock: each claim tried doesn't look again.
+			{ start, files: true, ...(start && opening !== null ? { opening, looked: true } : {}) },
 		);
 		if (claimed.ok) {
 			const { claim, execution } = claimed.value;
@@ -219,6 +256,16 @@ function checkPeek(ask: NextAsk): Outcome<string | undefined> {
 			"start goes with --claim (MCP: claim: true): without it, next only looks and opens nothing.",
 			{ hint: "Add --claim to take the issue, or leave start out.", details: { field: "start" } },
 		);
+	}
+	// What a start opens (ADR 0030): without a claim nothing is opened, so these would be ignored.
+	for (const field of ["runner", "workspace", "folder", "dispatch_key", "retry_of"] as const) {
+		if (ask[field] !== undefined) {
+			return failure(
+				"invalid_input",
+				`${field} goes with --claim and --start (MCP: claim: true, start: true): without them, next only looks and opens nothing.`,
+				{ hint: "Add --claim and --start, or leave the option out.", details: { field } },
+			);
+		}
 	}
 	for (const field of ["lease_minutes", "idempotency_key"] as const) {
 		if (ask[field] !== undefined) {

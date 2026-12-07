@@ -138,10 +138,10 @@ describe("issue next with an agent profile (ADR 0029, call 8)", () => {
 
 	it("skips issues delegated to another profile, and skips nothing without one", async () => {
 		const t = queue();
-		expect(value(await t.api.nextIssue({ scope })).issue.id).toBe("ATL-1");
-		expect(value(await t.api.nextIssue({ scope, agent: "codex" })).issue.id).toBe("ATL-1");
-		expect(value(await t.api.nextIssue({ scope, agent: "ship-cl" })).issue.id).toBe("ATL-2");
-		expect(value(await t.api.nextIssue({ scope, agent: "ship-cx" })).issue.id).toBe("ATL-3");
+		expect(value(await t.api.nextIssue({ scope })).issue?.id).toBe("ATL-1");
+		expect(value(await t.api.nextIssue({ scope, agent: "codex" })).issue?.id).toBe("ATL-1");
+		expect(value(await t.api.nextIssue({ scope, agent: "ship-cl" })).issue?.id).toBe("ATL-2");
+		expect(value(await t.api.nextIssue({ scope, agent: "ship-cx" })).issue?.id).toBe("ATL-3");
 		// The ready work itself is unchanged: issue ready lists every issue.
 		const ready = value(await t.api.readyIssues({ scope }));
 		expect(ready.issues.map((i) => i.id)).toStrictEqual(["ATL-1", "ATL-2", "ATL-3"]);
@@ -150,7 +150,7 @@ describe("issue next with an agent profile (ADR 0029, call 8)", () => {
 	it("claims for the holder's profile, and says how many it skipped when nothing is left", async () => {
 		const t = queue();
 		const taken = value(await t.api.nextIssue({ scope, claim: true, holder: SHIP_CL }));
-		expect(taken.issue.id).toBe("ATL-2");
+		expect(taken.issue?.id).toBe("ATL-2");
 		value(await t.api.nextIssue({ scope, claim: true, holder: SHIP_CL }));
 		const none = error(await t.api.nextIssue({ scope, claim: true, holder: SHIP_CL }));
 		expect(none).toMatchObject({ code: "ready.none", details: { delegated: 1 } });

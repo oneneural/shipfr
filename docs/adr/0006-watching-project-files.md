@@ -294,3 +294,11 @@ Requests to people and their resolutions are one Markdown file each in `.shipfr/
 - **The hints:** an event for a `.md` name there is `requests/<name>`; an unnamed event, or the folder coming or going, is `requests/`, every request and resolution file. The stat check compares their stats too.
 - **The event:** a request or resolution file created, edited or removed outside ShipFR gives one `request.changed` with `origin: "external"`, naming the request (a resolution by its request's ID and `request_uid`, with its own file) and its issue, `state` null: whether a resolution counts is decided where the request is shown, from its seal. ShipFR's own `request.created` and `request.resolved` are recorded as seen and not reported again.
 - **Cost:** one more watcher per project that has a requests folder, as for comments.
+
+## 2026-12-07: Control files (SHIP-335.4)
+
+Controls on attempts and their acknowledgements are one Markdown file each in `.shipfr/controls/` ([ADR 0030](0030-runs-runners-workspaces-dispatch-and-controls.md)), and runners and the agents views read them, so the folder is watched as `requests/` is.
+
+- **The hints:** an event for a `.md` name there is `controls/<name>`; an unnamed event, or the folder coming or going, is `controls/`, every control and acknowledgement file. The stat check compares their stats too.
+- **The event:** a control or acknowledgement file created, edited or removed outside ShipFR gives one `control.changed` with `origin: "external"`, naming the control (an acknowledgement by its control's ID and `control_uid`, with its own file) and its issue, `state` null: the state is worked out where the control is shown. ShipFR's own `control.created` and `control.acknowledged` are recorded as seen and not reported again.
+- **Cost:** one more watcher per project that has a controls folder, as for requests.

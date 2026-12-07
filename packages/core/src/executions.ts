@@ -194,7 +194,7 @@ const ENTRY_SHAPES: Readonly<
 	},
 	Resumed: { facts: ["At", "Session", "Actor", "Via", "Generation"], fields: [] },
 	Submitted: { facts: ["At", "Branch", "Revision", "To"], fields: [] },
-	Ended: { facts: ["At", "Reason", "By"], fields: [] },
+	Ended: { facts: ["At", "Reason", "By", "Control"], fields: [] },
 };
 
 /** One execution file as read and checked on its own. */

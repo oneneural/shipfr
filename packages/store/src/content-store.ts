@@ -575,6 +575,34 @@ export function createFileContentStore({
 			return settleIn(requestsPath(root), write, direction);
 		},
 
+		listControlFiles(root): Promise<IssueFolderRead> {
+			return listMarkdown(controlsPath(root));
+		},
+
+		stampControlFiles(root): Promise<IssueStampsRead> {
+			return stampMarkdown(controlsPath(root));
+		},
+
+		readControlFile(root, name): Promise<SourceRead> {
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
+				return Promise.resolve({ kind: "unreadable", message: "it is not a control file name" });
+			}
+			return readRegular(join(controlsPath(root), name));
+		},
+
+		createControlFile(
+			root,
+			name,
+			file: NewIssueFile,
+			journal?: WriteJournal,
+		): Promise<IssueCreateWrite> {
+			return createIn(controlsPath(root), name, "a control", file, journal);
+		},
+
+		settleControlWrite(root, write, direction): Promise<void> {
+			return settleIn(controlsPath(root), write, direction);
+		},
+
 		async undoReviewWrite(root, write): Promise<void> {
 			const folder = reviewsPath(root);
 			const { file } = write;
@@ -1495,6 +1523,11 @@ function commentsPath(root: string): string {
 
 function gitLinksPath(root: string): string {
 	return join(root, ".shipfr", "git-links");
+}
+
+/** `.shipfr/controls/` of a project (ADR 0030). */
+function controlsPath(root: string): string {
+	return join(root, ".shipfr", "controls");
 }
 
 /** `.shipfr/requests/` of a project (ADR 0029). */

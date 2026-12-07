@@ -137,6 +137,10 @@ function kindOf(change: Exclude<Change, { kind: "document.changed" }>): Activity
 		case "request.created":
 		case "request.resolved":
 		case "request.changed":
+		// Nor are controls (ADR 0030) yet.
+		case "control.created":
+		case "control.acknowledged":
+		case "control.changed":
 			return null;
 		default:
 			return change.kind;

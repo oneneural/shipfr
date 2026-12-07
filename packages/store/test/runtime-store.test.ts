@@ -290,6 +290,20 @@ describe("the runtime store", () => {
 			expect(await reopened.interruptedWrites(OTHER)).toHaveLength(1);
 		});
 
+		it.each([
+			"git_link.add",
+			"review.add",
+			"evidence.add",
+			"request.ask",
+			"request.resolve",
+			"control.create",
+			"control.ack",
+		] as const)("reads back a %s entry left by a killed write", async (operation) => {
+			const store = open(tempFolder());
+			const id = await store.beginWrite(entry({ operation }));
+			expect(await store.interruptedWrites(PROJECT)).toMatchObject([{ id, operation }]);
+		});
+
 		it("completes the key with the receipt, or frees it, as it removes the entry", async () => {
 			const store = open(tempFolder());
 			await store.reserveKey(request("k1"));

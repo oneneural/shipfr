@@ -173,7 +173,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   Someone else's live claim exits 4 naming them and when it ends.
   CLI commands by one actor share its claims, so give each agent its own actor ([claims](docs/output.md#claiming-an-issue)).
 - `shipfr issue renew <ref> [--for 30m|2h] [--actor NAME]`: extends the actor's live claim from now (default: its own length); a lease that already ended exits 4 with `conflict.claim_lost`.
-- `shipfr issue release <ref> [--actor NAME]`: ends the actor's claim, and the execution under it as `released`; nothing to release is exit 0.
+- `shipfr issue release <ref> [--control ID] [--actor NAME]`: ends the actor's claim, and the execution under it as `released`; nothing to release is exit 0. `--control` names the cancel or retry it answers, in the attempt's `## Ended` entry.
 - `shipfr issue revoke <ref> [--actor NAME]`: takes back an issue someone else holds, recording who did; its execution ends as `revoked`.
 - `shipfr claim list [--all]`: who holds what: the project's live claims, or with `--all` every registered project's, with how many agents are active, from `runtime.sqlite` alone ([who holds what](docs/output.md#who-holds-what)).
 - `shipfr execution start <issue> [--for 30m|2h] [--actor NAME] [--runner NAME [--runner-instance ID] [--controls cancel,retry|none]]
@@ -190,6 +190,10 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   Writes nothing.
 - `shipfr execution show <ref> [--limit N] [--cursor C]`: one execution by ID (`ATL-44-e1`, any case) or UID, or an issue's live one (else its latest): its state, runner, where it works (with the worktree's absolute path on this machine), overlaps with other live attempts (warning `execution.overlap` or `execution.shared_worktree`, [output](docs/output.md#executions)), the attempts chained to it by `--retry-of`, last handoff and entries, newest first, 10 a page.
   Writes nothing.
+- `shipfr execution cancel <ref> [--reason TEXT]` and `shipfr execution retry <ref> [--reason TEXT]` (`[--idempotency-key K] [--actor NAME]`): ask the attempt's runner to stop it, or to start it again, as a control file `.shipfr/controls/<execution ID>-c<n>.md` ([controls](docs/output.md#controls), [ADR 0030](../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)).
+  ShipFR never touches a process: the runner acknowledges it, and a runner that doesn't list the kind shows it `unsupported` at once.
+- `shipfr control list [--issue REF] [--execution REF] [--pending | --state STATES]`, `shipfr control show <id>`: the project's controls, newest first, and one with its acknowledgement and state.
+- `shipfr control ack <id> (--accept | --refuse --reason TEXT | --withdraw) [--runner NAME] [--idempotency-key K] [--actor NAME]`: the control's one acknowledgement; the first wins. A withdrawal is the asker's, or a person's in a terminal.
 - `shipfr activity [--all] [--actor NAME] [--kind KIND]... [--limit N] [--cursor C]`: who changed what, newest first, from this machine's activity log ([ADR 0024](../../docs/adr/0024-activity-is-a-machine-local-log.md)): when, who (and their agent profile), what and which item. This project's, or every project's with `--all`; 50 a page by default; kept 90 days.
   Writes nothing ([activity](docs/output.md#activity)).
 - `shipfr context <ref> [--budget BYTES] [--format markdown|json] [--actor NAME]` (also `shipfr issue context`): the context pack (ADR 0015):

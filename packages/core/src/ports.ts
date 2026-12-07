@@ -81,6 +81,8 @@ export const EVIDENCE_SCOPE = "evidence/";
 export const GIT_LINKS_SCOPE = "git-links/";
 /** As `COMMENTS_SCOPE`, for a request or resolution file in `.shipfr/requests/` (ADR 0029): `requests/<name>`, or `requests/` for all. */
 export const REQUESTS_SCOPE = "requests/";
+/** As `COMMENTS_SCOPE`, for a control or acknowledgement file in `.shipfr/controls/` (ADR 0030): `controls/<name>`, or `controls/` for all. */
+export const CONTROLS_SCOPE = "controls/";
 
 /** A mount as the service's watching of its folders is given it: its path relative to the root, and its walk's filter. */
 export interface WatchMount {
@@ -253,6 +255,15 @@ export interface ContentReader {
 	readRequestFile(root: string, name: string): Promise<SourceRead>;
 	/** The same entries as `listRequestFiles`, each with its stamp; nothing is opened (for the watcher's reconcile). */
 	stampRequestFiles(root: string): Promise<IssueStampsRead>;
+	/**
+	 * The names of the `*.md` entries directly in `.shipfr/controls/`, except names starting with `.` (ADR 0030):
+	 * controls and their acknowledgements alike.
+	 */
+	listControlFiles(root: string): Promise<IssueFolderRead>;
+	/** One entry of `.shipfr/controls/`, by name; symbolic links are not followed. */
+	readControlFile(root: string, name: string): Promise<SourceRead>;
+	/** The same entries as `listControlFiles`, each with its stamp; nothing is opened (for the watcher's reconcile). */
+	stampControlFiles(root: string): Promise<IssueStampsRead>;
 	/** The same entries as `listEvidenceFiles`, each with its stamp; nothing is opened (for the watcher's reconcile). */
 	stampEvidenceFiles(root: string): Promise<IssueStampsRead>;
 	/** The names of the `*.md` entries directly in `.shipfr/milestones/`, except names starting with `.` (ADR 0017). */
@@ -652,6 +663,23 @@ export interface ContentWriter {
 	): Promise<IssueCreateWrite>;
 	/** `settleWrite` for a write to `.shipfr/requests/`. */
 	settleRequestWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
+	/**
+	 * Writes a new entry of `.shipfr/controls/` (creating the folder when missing), a control or an acknowledgement, as
+	 * `createRequestFile` writes a request: atomically, never over an existing file (ADR 0030). For an acknowledgement,
+	 * the name taken is the first answer winning.
+	 */
+	createControlFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite>;
+	/** `settleWrite` for a write to `.shipfr/controls/`. */
+	settleControlWrite(
 		root: string,
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
@@ -1157,6 +1185,10 @@ export type KeyedOperation =
 	| "request.ask"
 	/** A request's resolution file made, an answer or a withdrawal (ADR 0029): its key, and the journal entry. */
 	| "request.resolve"
+	/** A control file made, a cancel or a retry (ADR 0030): its key, and the journal entry of the new file. */
+	| "control.create"
+	/** A control's acknowledgement file made (ADR 0030): its key, and the journal entry of the new file. */
+	| "control.ack"
 	/** A milestone file made or edited (ADR 0017): its key, and the journal entry of the file. */
 	| "milestone.create"
 	| "milestone.edit"

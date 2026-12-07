@@ -539,11 +539,18 @@ const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly comman
 	withdrawRequest: { who: "who withdrew it", command: "shipfr request withdraw" },
 };
 
-/** The request writes whose author a token call names, never as `web` (ADR 0029). */
+/**
+ * The request writes (ADR 0029) and control writes (ADR 0030) whose author a token call names, never as `web` or
+ * through elicitation: a person's surface withdraws a control it didn't ask, as it answers a request. The browser
+ * writes controls from SHIP-335.6.
+ */
 const REQUEST_WRITES: ReadonlySet<Method> = new Set([
 	"askRequest",
 	"answerRequest",
 	"withdrawRequest",
+	"cancelExecution",
+	"retryExecution",
+	"ackControl",
 ]);
 
 /** Whether a token call's review carries the CLI's terminal mark (ADR 0026): its author's `via` is `terminal`. */
