@@ -15,14 +15,29 @@ import {
 } from "./plan-collection.ts";
 import { planScalar } from "./plan-scalar.ts";
 import { revisionOf } from "./revision.ts";
-import { renderFlowList, renderFlowMapping, renderNumber, renderScalar } from "./scalar.ts";
+import {
+	renderBlockList,
+	renderFlowList,
+	renderFlowMapping,
+	renderNumber,
+	renderScalar,
+} from "./scalar.ts";
 
-/** A value to write: a string, a number, a boolean, a list of strings (at least one), or a mapping of scalars. */
+/**
+ * A list item to write: a string, or a flat mapping of strings (ADR 0013's cross-project `blocked_by` entry,
+ * `{ project_uid, issue_uid }`).
+ */
+export type ListItem = string | Readonly<Record<string, string>>;
+
+/**
+ * A value to write: a string, a number, a boolean, a list (at least one item) of strings and flat mappings, or a
+ * mapping of scalars.
+ */
 export type FieldData =
 	| string
 	| number
 	| boolean
-	| readonly string[]
+	| readonly ListItem[]
 	| Readonly<Record<string, string | number>>;
 
 /** One top-level key to set, or to clear with `null`. */
@@ -178,7 +193,10 @@ export function editSource(bytes: Uint8Array, input: EditSourceInput): EditSourc
 
 	const { block } = source;
 	if (inserted.length > 0) {
-		const insert = inserted.map((line) => `${line}${block.newlineBeforeEnd}`).join("");
+		// An inserted key may span lines (a block list): each line ends with the file's newline.
+		const insert = inserted
+			.map((line) => `${line.split("\n").join(block.newlineBeforeEnd)}${block.newlineBeforeEnd}`)
+			.join("");
 		splices.push({ start: block.end, end: block.end, insert });
 	}
 	const next = spliceBytes(bytes, source.text, splices);
@@ -234,9 +252,11 @@ function checkValue(value: FieldData | null): string | null {
 	if (typeof value === "boolean") return null;
 	if (isList(value)) {
 		if (value.length === 0) return "must list at least one item (null clears it)";
-		return value.every((item) => typeof item === "string" && isSafeString(item))
+		return value.every((item) =>
+			typeof item === "string" ? isSafeString(item) : isFlatMapping(item),
+		)
 			? null
-			: "must list non-empty single lines without control characters or surrounding spaces";
+			: "must list non-empty single lines without control characters or surrounding spaces, or mappings of them";
 	}
 	const entries = Object.entries(value);
 	if (entries.length === 0) return "must have at least one entry (null clears it)";
@@ -253,8 +273,20 @@ export function isSafeString(value: string): boolean {
 	return value !== "" && value === value.trim() && !UNSAFE_VALUE.test(value);
 }
 
-function isList(value: FieldData): value is readonly string[] {
+function isList(value: FieldData): value is readonly ListItem[] {
 	return Array.isArray(value);
+}
+
+/** A list item that is a mapping: at least one entry, each a simple key and a safe single-line string. */
+function isFlatMapping(item: unknown): boolean {
+	if (typeof item !== "object" || item === null || Array.isArray(item)) return false;
+	const entries = Object.entries(item);
+	return (
+		entries.length > 0 &&
+		entries.every(
+			([name, entry]) => SIMPLE_KEY.test(name) && typeof entry === "string" && isSafeString(entry),
+		)
+	);
 }
 
 function plan(source: IssueSource, field: FieldValue): Planned {
@@ -264,6 +296,10 @@ function plan(source: IssueSource, field: FieldValue): Planned {
 	if (pair === undefined) {
 		// Omitted means no value (ADR 0001), so clearing a missing key changes nothing and adds no line.
 		if (next === null) return { kind: "unchanged" };
+		// A list holding a mapping starts as a block list (ADR 0013): the mapping's keys one per line.
+		if (isList(next) && next.some((item) => typeof item !== "string")) {
+			return { kind: "insert", line: [`${key}:`, ...renderBlockList(next)].join("\n") };
+		}
 		return { kind: "insert", line: `${key}: ${renderNew(next, quote)}` };
 	}
 

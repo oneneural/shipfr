@@ -171,13 +171,28 @@ export const documentPaths: ValueCheck = (value) => {
 	return null;
 };
 
-/** A list of UIDs in lowercase canonical form. */
-export const uidList: ValueCheck = (value) => {
-	const expected = "a list of issue UIDs in lowercase canonical form";
+/**
+ * `blocked_by` (ADR 0013): each entry a UID in lowercase canonical form (an issue of this project), or a mapping of
+ * exactly `project_uid` and `issue_uid`, each such a UID (an issue in another project).
+ */
+export const linkEntries: ValueCheck = (value) => {
+	const expected = "a list of issue UIDs, or mappings of project_uid and issue_uid";
 	if (!Array.isArray(value)) return wrongType(expected);
 	for (const entry of value) {
-		if (typeof entry !== "string") return wrongType(expected);
-		if (!isUid(entry)) return badValue(expected);
+		if (typeof entry === "string") {
+			if (!isUid(entry)) return badValue(expected);
+			continue;
+		}
+		if (!isPlainMapping(entry)) return wrongType(expected);
+		const keys = Object.keys(entry);
+		const { project_uid: project, issue_uid: issue } = entry;
+		const ok =
+			keys.length === 2 &&
+			typeof project === "string" &&
+			isUid(project) &&
+			typeof issue === "string" &&
+			isUid(issue);
+		if (!ok) return badValue(expected);
 	}
 	return null;
 };

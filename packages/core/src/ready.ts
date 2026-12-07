@@ -14,10 +14,16 @@ import {
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { liveClaims } from "./claims.ts";
+import {
+	type LinkedSet,
+	linkedProjectsOf,
+	loadLinked,
+	resolveCrossPrerequisite,
+} from "./cross-projects.ts";
 import { compareNumbers, isNumberPath, numbersOfId } from "./issue-ids.ts";
 import { loadProjectIssues, refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
-import type { ClaimReader, Clock, ContentReader } from "./ports.ts";
+import type { ClaimReader, Clock, ContentReader, RegistryReader } from "./ports.ts";
 import { type IssuesByUid, isFinished, issuesByUid, resolvePrerequisite } from "./prerequisites.ts";
 import { isRank, numberKey } from "./rank.ts";
 import { checkWorkflowValid, statesOf } from "./workflow.ts";
@@ -40,6 +46,8 @@ export async function readyIssues(
 	claims: { readonly reader: ClaimReader; readonly clock: Clock },
 	project: ProjectDetail,
 	ask: Omit<ReadyIssuesInput, "scope">,
+	/** Where other projects are, for cross-project prerequisites (ADR 0013); read only when an entry names one. */
+	registry?: RegistryReader,
 ): Promise<Outcome<ReadyList>> {
 	const limit = ask.limit ?? READY_PAGE_DEFAULT;
 	if (!(Number.isSafeInteger(limit) && limit >= 1 && limit <= READY_PAGE_MAX)) {
@@ -60,7 +68,7 @@ export async function readyIssues(
 		}
 	}
 
-	const work = await readyWork(content, claims, project);
+	const work = await readyWork(content, claims, project, registry);
 	if (!work.ok) return work;
 	const { excluded, states } = work.value;
 	// An archived project offers no work (ADR 0013): no rows, and a warning that says why.
@@ -117,6 +125,8 @@ export async function readyWork(
 	content: ContentReader,
 	claims: { readonly reader: ClaimReader; readonly clock: Clock },
 	project: ProjectDetail,
+	/** Where other projects are (ADR 0013): each project an entry names is read once; none is read without one. */
+	registry?: RegistryReader,
 ): Promise<Outcome<ReadyWork>> {
 	const loaded = await loadProjectIssues(content, project);
 	if (!loaded.ok) return loaded;
@@ -128,6 +138,7 @@ export async function readyWork(
 	const live = await liveClaims(claims.reader, claims.clock, project.uid);
 	const issues = issuesByUid(files);
 	const parents = withOpenSubIssues(files, states);
+	const linked = await loadLinked({ content, registry }, project, linkedProjectsOf(files));
 
 	const excluded: Record<ReadyExclusion, number> = {
 		invalid: 0,
@@ -139,7 +150,7 @@ export async function readyWork(
 	};
 	const ready: ReadyEntry[] = [];
 	for (const { name, detail } of files) {
-		const judged = judge(detail, states, issues, parents, live.claims);
+		const judged = judge(detail, states, issues, linked, parents, live.claims);
 		if (judged.ok) {
 			ready.push({
 				key: judged.key,
@@ -163,6 +174,7 @@ function judge(
 	detail: IssueDetail,
 	states: readonly WorkflowState[],
 	issues: IssuesByUid,
+	linked: LinkedSet,
 	parents: ReadonlySet<string>,
 	claims: ReadonlyMap<string, unknown>,
 ): Judged {
@@ -180,7 +192,12 @@ function judge(
 	const state = states.find((s) => s.slug === status);
 	if (state?.category !== "unstarted") return { ok: false, reason: "state" };
 	if (detail.blocked) return { ok: false, reason: "blocked" };
-	if (detail.blocked_by.some((entry) => !resolvePrerequisite(entry, issues, states).done)) {
+	if (
+		detail.blocked_by.some((entry) => !resolvePrerequisite(entry, issues, states).done) ||
+		(detail.cross_project_blocked_by ?? []).some(
+			(entry) => !resolveCrossPrerequisite(entry, linked).done,
+		)
+	) {
 		return { ok: false, reason: "waiting" };
 	}
 	if (parents.has(uid.toLowerCase())) return { ok: false, reason: "sub_issues" };
@@ -215,7 +232,7 @@ function rowOf(
 		labels: detail.labels,
 		criteria_progress: detail.criteria_progress,
 		revision: detail.revision,
-		prerequisites: detail.blocked_by.length,
+		prerequisites: detail.blocked_by.length + (detail.cross_project_blocked_by?.length ?? 0),
 		rank: detail.rank ?? null,
 	};
 }

@@ -11,9 +11,11 @@ import {
 	type IssueGitLinks as GitLinks,
 	type IssueEvidence,
 	type IssueSummary,
+	type LinkDisclosure,
 	type LinkedDocument,
 	type MilestoneLink,
 	type IssueReviews as Reviews,
+	type UnreadProject,
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
@@ -65,6 +67,8 @@ export type Shown =
 			readonly blockers: readonly Blocker[];
 			/** The issues whose `blocked_by` names this one: what it blocks (derived, never stored). */
 			readonly blocks: readonly Blocker[];
+			/** Registered projects the read across projects couldn't use (ADR 0013). */
+			readonly unread: readonly UnreadProject[];
 			readonly claim: ClaimView | null;
 			/** The issue's links to documents, each with whether it resolves (SHIP-13.4). */
 			readonly documents: readonly LinkedDocument[];
@@ -132,6 +136,7 @@ export function useShownIssue(
 					issue: query.data.issue,
 					blockers: query.data.blockers,
 					blocks: query.data.blocks,
+					unread: query.data.unread ?? [],
 					claim: query.data.claim,
 					documents: query.data.documents,
 					// Absent only from a service older than v0.10.
@@ -425,12 +430,12 @@ export function IssueBody({
 	);
 	const issueRefs = useIssueRefs(full?.body ?? "", projectUid);
 	// A review is a write (ADR 0026): an archived project's issues are read, never written (ADR 0013).
-	const writable =
-		useQuery(projectsQuery).data?.projects.some(
-			(project) => project.uid === projectUid && isArchived(project),
-		) !== true &&
-		full !== null &&
-		full.valid;
+	const listed = useQuery(projectsQuery).data?.projects.find(
+		(project) => project.uid === projectUid,
+	);
+	const writable = (listed === undefined || !isArchived(listed)) && full !== null && full.valid;
+	// A request's answer or withdrawal also needs a project ShipFR writes (as the inbox): not a read-only one.
+	const requestsWritable = writable && listed?.state === "ok";
 	// An issue body's images resolve against the project root (SHIP-305.3).
 	const images = useMemo((): ImageSource => ({ projectUid }), [projectUid]);
 	return (
@@ -487,7 +492,7 @@ export function IssueBody({
 				<AgentWork projectUid={projectUid} project={project} issueRef={issueRef} />
 			) : null}
 			{shown.kind === "full" ? (
-				<IssueRequests projectUid={projectUid} issueRef={issueRef} writable={writable} />
+				<IssueRequests projectUid={projectUid} issueRef={issueRef} writable={requestsWritable} />
 			) : null}
 			{shown.kind === "full" && shown.children.length > 0 ? (
 				<SubIssues issues={shown.children} progress={shown.childrenProgress} project={project} />
@@ -793,6 +798,28 @@ export function Properties({
 					<IssueLinks issues={shown.blocks} project={project} kind="blocks" />
 				</Property>
 			) : null}
+			{shown.kind === "full" && shown.unread.length > 0 ? (
+				<Property label="Not read">
+					<ul data-unread-projects="" className="flex flex-col gap-1">
+						{shown.unread.map((u) => (
+							<li
+								key={u.uid}
+								className="flex min-w-0 items-center gap-1.5 text-muted-foreground"
+								title={`${u.path}: ${u.message}`}
+							>
+								<AlertTriangle
+									className="size-3.5 shrink-0 text-status-progress"
+									strokeWidth={1.5}
+									aria-hidden="true"
+								/>
+								<span className="truncate">
+									{u.key ?? u.path} is unavailable, so what waits on this issue there isn't known
+								</span>
+							</li>
+						))}
+					</ul>
+				</Property>
+			) : null}
 			{shown.kind === "full" ? (
 				<Property label="Linked docs">
 					{shown.documents.length === 0 ? (
@@ -849,8 +876,13 @@ function IssueLinks({
 	return (
 		<ul data-issue-links={kind} className="flex flex-col gap-1">
 			{issues.map((b) => (
-				<li key={b.uid} className="flex min-w-0 flex-wrap items-center gap-x-1.5">
-					{b.resolved && b.id !== null ? (
+				<li
+					key={`${b.project_uid ?? ""}/${b.uid}`}
+					className="flex min-w-0 flex-wrap items-center gap-x-1.5"
+				>
+					{b.project_uid !== undefined ? (
+						<CrossLink issue={b} />
+					) : b.resolved && b.id !== null ? (
 						<>
 							<StatusIcon status={b.status} />
 							<Link
@@ -878,6 +910,81 @@ function IssueLinks({
 				</li>
 			))}
 		</ul>
+	);
+}
+
+/** What a disclosure says about another project's issue (ADR 0013), as a badge. */
+const DISCLOSURE_TEXT: Readonly<Record<LinkDisclosure, string>> = {
+	archived: "Archived project",
+	unavailable: "Project unavailable",
+	not_registered: "Project not registered",
+	unresolved: "Not found",
+};
+
+/**
+ * An issue in another project (ADR 0013): its project's key, its ID opening it there, and its state's label in that
+ * project's workflow; a badge says what can't be used, and an open one counts as not done.
+ */
+function CrossLink({ issue: b }: { issue: Blocker }): ReactElement {
+	const key = b.project_key ?? null;
+	const where = b.project_name ?? key ?? b.project_uid ?? "";
+	const disclosure = b.disclosure ?? null;
+	return (
+		<span
+			data-cross-project={key ?? b.project_uid}
+			className="flex min-w-0 flex-wrap items-center gap-x-1.5"
+		>
+			<span
+				className="rounded-sm border border-border px-1 font-mono text-[11px] text-muted-foreground leading-4"
+				title={where}
+			>
+				{key ?? "Other project"}
+			</span>
+			{b.resolved && b.id !== null && b.project_uid !== undefined ? (
+				<>
+					<Link
+						to="/projects/$ref/issues/$issue"
+						search
+						params={{ ref: b.project_uid, issue: b.id }}
+						className="font-mono text-[13px] underline-offset-4 hover:underline"
+						title={b.title === null ? where : `${b.title} (${where})`}
+					>
+						{b.id}
+					</Link>
+					<span className="truncate text-muted-foreground text-xs">
+						{b.status_label ?? b.status ?? "No status"}
+					</span>
+				</>
+			) : (
+				<span
+					className="truncate font-mono text-[12px] text-muted-foreground"
+					title={b.project_uid}
+				>
+					{b.uid}
+				</span>
+			)}
+			{disclosure === null ? null : (
+				<span
+					data-disclosure={disclosure}
+					className={cn(
+						"inline-flex shrink-0 items-center gap-1 rounded-sm border px-1.5 text-xs leading-5",
+						disclosure === "archived"
+							? "border-border text-muted-foreground"
+							: "border-status-progress/50 text-foreground",
+					)}
+					title={disclosure === "archived" ? undefined : "Counts as not done"}
+				>
+					{disclosure === "archived" ? null : (
+						<AlertTriangle
+							className="size-3 shrink-0 text-status-progress"
+							strokeWidth={1.5}
+							aria-hidden="true"
+						/>
+					)}
+					{DISCLOSURE_TEXT[disclosure]}
+				</span>
+			)}
+		</span>
 	);
 }
 

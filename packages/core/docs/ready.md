@@ -22,8 +22,10 @@ A project whose workflow is invalid has no categories to judge: `workflow.invali
 
 `resolvePrerequisite(entry, issues, states)` is the one rule for whether a `blocked_by` entry is done, used by ready work and by the In progress gate (`move.ts`): done only when an issue with that UID is found and its state is in the `done` or `canceled` category;
 an entry that names no issue is open.
-Today every entry is in the issue's own project.
-Cross-project dependencies extend this function with the other projects and their disclosures (`archived`, `unavailable`, `not_registered`, `unresolved`), so both callers change together.
+An entry naming another project's issue is judged by `resolveCrossPrerequisite(entry, linked)` (`src/cross-projects.ts`, ADR 0013): done only when its project is registered and readable, the issue is found there, and its state is in the `done` or `canceled` category of **that project's** workflow.
+Each carries a disclosure: `archived` (judged by its state), `unavailable`, `not_registered` or `unresolved` (all three open); a project whose workflow is invalid counts its issues as open.
+Ready work reads each project its entries name once (`loadLinked`), and none when no entry names one, so a project without cross-project entries reads only its own files.
+The move gate, `issue next`, `issue show` and the context pack use the same rule; a read of one issue reads only the files the entries name there (`loadNamed`).
 
 ## Order and pages
 

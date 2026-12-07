@@ -538,10 +538,10 @@ describe("the service's API routes", () => {
 	);
 
 	it.each([
-		["answerRequest", "elicitation claude-code"],
+		["askRequest", "elicitation claude-code"],
 		["withdrawRequest", "elicitation"],
 	] as const)(
-		"refuses a token call to %s that claims an elicited answer, until the MCP server asks inline (ADR 0029)",
+		"refuses a token call to %s that claims elicitation: only an answer is elicited (ADR 0029)",
 		async (method, via) => {
 			const { api, calls } = recordingApi();
 			const { send } = setup(api);

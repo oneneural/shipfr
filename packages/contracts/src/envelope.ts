@@ -23,6 +23,7 @@ export type CommandName =
 	| "project.unregister"
 	| "issue.list"
 	| "issue.show"
+	| "issue.deps"
 	| "issue.context"
 	| "issue.ready"
 	| "issue.next"

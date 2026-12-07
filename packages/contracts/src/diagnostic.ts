@@ -190,6 +190,8 @@ export type DiagnosticCode =
 	 */
 	| "request.resolution_ignored"
 	| "request.changed_since_answer"
+	| "request.waits_in_inbox"
+	| "request.inline_answer_not_recorded"
 	/**
 	 * A control's acknowledgement doesn't count (ADR 0030): it breaks the format, names another control, is a refusal
 	 * without a reason, or a withdrawal by someone other than the asker or a person. The control stays as if unanswered.

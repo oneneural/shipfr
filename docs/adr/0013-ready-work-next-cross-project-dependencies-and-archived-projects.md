@@ -1,6 +1,6 @@
 # ADR 0013: Ready work, next, cross-project dependencies and archived projects
 
-- **Status:** Accepted, 2026-12-03. Cross-project dependencies and archiving are built in M4 and M3 respectively; their rules here hold until then
+- **Status:** Accepted, 2026-12-03. Archiving is built (2026-12-05) and cross-project dependencies are built (2026-12-07), as the dated sections at the end say
 - **Date:** 2026-12-03
 - **Task:** SHIP-273.1, in the Pick up ready work slice (SHIP-273); the format and rules for SHIP-72, SHIP-76 to SHIP-78, SHIP-85 to SHIP-88, SHIP-98, SHIP-100 and SHIP-108
 - **Deciders:** the maintainers
@@ -402,3 +402,34 @@ Also settled while building:
 ## 2026-12-07: Link entries also serve related and duplicate links (ADR 0031)
 
 [ADR 0031](0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#related-and-duplicate-links-ship-150-calls-8-9) builds this record's cross-project dependencies as decided (SHIP-337.2), and uses its two entry forms, a UID or a mapping of `project_uid` and `issue_uid`, for two new issue keys: `related` (a list) and `duplicate_of` (one entry). They take this record's write rules (the target must be readable to add; removing always works), its disclosures and its scan for the derived side. Nothing here changes.
+
+## 2026-12-07: Cross-project dependencies as built (SHIP-337.2)
+
+[Cross-project entries](#cross-project-entries-in-blocked_by), [writes and cycle checks](#writing-and-checking-dependencies-across-projects), [the done rule](#when-a-prerequisite-is-done), [derived "blocks"](#what-an-issue-blocks-across-projects) and the disclosures are built as written, with [ADR 0031](0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#cross-project-dependencies-ship-78-built-as-adr-0013-decided). Settled while building:
+
+- **One entry, two views.** `IssueDetail.blocked_by` stays the same-project UIDs, so every reader of it is unchanged; the entries naming another project are `cross_project_blocked_by`, absent when there are none. A `Blocker` from another project adds `project_uid`, `project_key`, `project_name`, `status_label`, `disclosure` and, as a prerequisite, `done`; `IssueShow.unread` lists the projects a read couldn't use. Each is absent when unused, so a project without cross-project entries gives the same `--json` as before (a test compares `issue show`, `list`, `ready` and `next` before and after another project is registered).
+- **Writes keep the file's order and forms.** A dependency edit starts from the entries as written, keeps each in its own form (a mapping naming the issue's own project stays a mapping), appends a new same-project entry as a UID and another project's as a mapping, and `@shipfr/markdown` writes the mixed list in its own style.
+- **The target's key** is matched against the registered projects' descriptors. Two projects with the key are `scope.ambiguous`; none is `dependency.cross_project`, whose `details.unavailable` names the unavailable projects, since their keys can't be read.
+- **The cycle error** keeps its same-project form. Once the search reaches another project it adds `details.path` (each step's `project_uid`, `project_key`, `uid` and `id`) and `details.unread` to `details.cycle`.
+- **`issue deps <ref>`** is the dependency part of `issue show` (`IssueDeps`: `project`, `issue`, `blockers`, `blocks`, `unread`), with no service method of its own.
+- **Reads.** Ready work and `issue next` read each project their entries name once, whole, and nothing more when none names one. A read of one issue (`issue show`, the move gate, `issue submit`, the context pack) reads only the issue files its entries name there, found by their bytes holding the UID (`ContentReader.findIssueFiles`). "Blocks" scans every other registered project's bytes for the issue's UID and parses only the files that hold it.
+- **The web's link** into the other project uses its UID (`/projects/<uid>/issues/WEB-7`), since keys may repeat.
+
+Not built here: the warning `link.cycle` for a hand-made cycle across projects, and `link.unresolved` for an entry no issue of its project has (the disclosure `unresolved` says it on the blocker); adding or removing a cross-project dependency from the browser.
+
+### Measured: cross-project reads, 2026-12-07
+
+On the 19.7 fixture (`bench-fixture.ts`, seed 148, 10 projects of 1,000 issues, its documented digest), Linux, each command its own process from the Atlas folder with the tsc build, no service, 15 runs after 2 warm-ups, p50 / p95, under the shared check lock (load 2 to 15 from other work). Main at the branch point beside this build, first on the fixture as written, then with 100 Atlas issues given an entry naming a Boreal or Cedar issue (50 each):
+
+| Command | Main | This build | This build, 100 entries |
+| --- | ---: | ---: | ---: |
+| `issue ready` | 324 / 332 ms | 335 / 360 ms | 544 / 585 ms |
+| `issue next` | 319 / 327 ms | 333 / 339 ms | 546 / 561 ms |
+| `issue show` (no entry) | 209 / 213 ms | 258 / 273 ms | 255 / 279 ms |
+| `issue show` (one entry) | | | 266 / 279 ms |
+| `issue show` of the Boreal issue (blocks ATL-1000) | | | 257 / 268 ms |
+| `issue list --limit 50` | 319 / 333 ms | 335 / 360 ms | 366 / 381 ms (main 323 / 335 ms on the same files) |
+
+- **Ready work** reads each named project once, whole: with entries naming two other projects it costs about two project reads more (about 105 ms each in a fresh process, where nothing is cached); without entries it reads only its own project.
+- **`issue show`** pays about 45 ms for "blocks" across projects: one pass over the other nine projects' bytes (9,000 files) for the issue's UID, parsing none here. Parsing every file instead took 1,066 ms; reading the whole named project for a prerequisite took 383 ms, and reading only its named files 266 ms.
+- `issue list` reads no other project; its gap with entries was measured once, not interleaved with main, and isn't explained here.

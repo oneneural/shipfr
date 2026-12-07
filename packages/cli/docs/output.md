@@ -125,9 +125,11 @@ Text output of a blocked issue shows `Blocked` (the type, `Type unspecified` for
 `issue` adds to the summary fields `project_uid`, `created_at`, `type` and `parent_uid` (null when absent), `estimate` (`{ "value": 3, "unit": "points" }` or null), `due`, `blocked_by` (UIDs as stored), `documents` (linked document paths as stored, `[]` for none),
 `body` (as written, null when the file can't be parsed) and `revision` (`sha256:...` of the exact bytes, null when they can't be read).
 `updated_at` is in the summary fields, as in `issue list`.
-`blockers` has one entry per `blocked_by` UID, what the issue waits on: `{ "uid", "resolved", "id", "title", "status" }`, with nulls and `resolved: false` when no issue has that UID.
-`blocks` lists, in the same form and by readable number, the issues whose `blocked_by` names this one: what it blocks, derived from the project's files on each read, never stored ([dependencies](#dependencies)).
-Text output lists them under `Waits on` and `Blocks`; an entry that names no issue says `(no such issue in this project)`, and a hand-made cycle is a `link.cycle` warning under `Problems`.
+`blockers` has one entry per `blocked_by` entry, in file order, what the issue waits on: `{ "uid", "resolved", "id", "title", "status" }`, with nulls and `resolved: false` when no issue has that UID.
+`blocks` lists, in the same form and by readable number, the issues whose `blocked_by` names this one: what it blocks, derived from the project's files on each read, never stored ([dependencies](#dependencies)); then those of the other registered projects (archived ones included), by project.
+An issue of another project adds `status_label`, `project_uid`, `project_key`, `project_name` and `disclosure` (and `done` in `blockers`); the issue gains `cross_project_blocked_by` (its entries that name another project), and `unread` lists the registered projects that couldn't be read (`uid`, `key`, `path`, `reason`, `message`). Each is absent when there is none, so an issue of a project without cross-project entries reads exactly as before ([across projects](#dependencies-across-projects)).
+Text output lists them under `Waits on`, `Blocks` and `Not read`; an entry that names no issue says `(no such issue in this project)`, and a hand-made cycle is a `link.cycle` warning under `Problems`.
+`issue deps <ref>` (`command` `issue.deps`) gives only this part: `project`, `issue` (`uid`, `id`, `title`, `status`, `revision`), `blockers`, `blocks` and `unread` when any.
 `documents` has one entry per linked path: `{ "path", "resolved", "mount", "title", "reason" }`;
 a path that is not a document of the project now has `resolved: false`, nulls, a `reason` as for `not_found.document`, and a `link.document_unresolved` warning in `issue.diagnostics` (the issue stays valid and writable).
 Text output lists them under `Documents`.
@@ -183,7 +185,7 @@ An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads 
 
 - `changes` lists only the fields whose value changed, in the order title, status, blocked, blocked_type, blocked_reason, blocked_owner, blocked_next_action, priority, assignee, delegate, labels, estimate, due, blocked_by, documents, body.
   `blocked` is a boolean.
-  For a text field and the estimate, `null` means no value (a cleared field, or one the issue didn't have); labels, documents and blocked_by (UIDs) are lists, `[]` for none; the body is its full text, `value` as written (its line breaks in the file's newline).
+  For a text field and the estimate, `null` means no value (a cleared field, or one the issue didn't have); labels, documents and blocked_by (as written: UIDs, and another project's entries as `{ "project_uid", "issue_uid" }`) are lists, `[]` for none; the body is its full text, `value` as written (its line breaks in the file's newline).
   A field asked for that already had the value is not listed, and neither is a body that differed only in its line breaks.
 - `change` is `unchanged` when the issue already had every value asked for: `changes` is empty, nothing was written and `revision` equals `previous_revision`. Clearing a field that has no value is unchanged too.
 - `links` (absent when none) lists the issues the UIDs in `changes` name, the `parent_uid` and `blocked_by` values before and after, each once, as `{ "uid", "resolved", "id", "title", "status" }`.
@@ -262,18 +264,37 @@ Both keep the status and write only the blocked keys, as an `issue edit` does: r
 
 ### Dependencies
 
-`issue dep add <ref> <on>...` records that an issue waits on other issues of the same project, and `issue dep remove <ref> <on>...` takes them off ([ADR 0001](../../../docs/adr/0001-file-format-v1.md#dependencies)).
+`issue dep add <ref> <on>...` records that an issue waits on other issues, of the same project or of another registered project, and `issue dep remove <ref> <on>...` takes them off ([ADR 0001](../../../docs/adr/0001-file-format-v1.md#dependencies), [ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#writing-and-checking-dependencies-across-projects)).
 Both change only `blocked_by` on the waiting issue, as an `issue edit` does: revision-checked (`--expected-revision`), journaled, with `--idempotency-key`, and the same `IssueEdit` result (`command` `issue.dep.add` or `issue.dep.remove`) with `dependencies` added:
-`changed` (the issues added or removed), `already` (already listed, or not listed: nothing to do for them) and `blockers` (what the issue waits on after it), each `{ "uid", "resolved", "id", "title", "status" }`.
+`changed` (the issues added or removed), `already` (already listed, or not listed: nothing to do for them) and `blockers` (what the issue waits on after it, in file order), each `{ "uid", "resolved", "id", "title", "status" }`.
+An issue of another project adds `status_label` (in its own project's workflow), `project_uid`, `project_key`, `project_name`, `disclosure` and, in `blockers`, `done` ([across projects](#dependencies-across-projects)).
 
 - `<on>` takes readable IDs (any case) or UIDs; the file gets UIDs.
   New entries go after the last one; a missing `blocked_by` is inserted before the closing `---` as `blocked_by: [<uid>]`, and new items are plain like labels.
   One already listed changes nothing and says so (`ATL-42 already waits on ATL-31; nothing to change.`); when none changes, nothing is written (`change: "unchanged"`, exit 0).
 - An issue waiting on itself, or an entry that would close a cycle through other issues' `blocked_by` (hand-made entries included), is refused with `dependency.cycle` (exit 4) and nothing is written.
   The message gives the path (`ATL-31 → ATL-43 → ATL-42 → ATL-31`), and `details.cycle` lists each step's `uid` and `id`.
-- A readable ID with another project's key is `dependency.cross_project` (exit 2): cross-project dependencies arrive in a later version. A UID that matches no issue in the project is `not_found.issue` (exit 3), saying the same.
+- A readable ID with another key names an issue of the registered project with that key ([below](#dependencies-across-projects)); a key no registered project has is `dependency.cross_project` (exit 2), with a hint to register it. A UID that matches no issue in the project is `not_found.issue` (exit 3).
 - `issue dep remove` matches a UID as stored without looking it up, so an entry that names no issue (`link.unresolved`) can always be removed; a readable ID is looked up first. Removing the last entry writes `blocked_by: null`; no other line changes.
 - Dependencies aren't fenced by a claim: anyone may change them under the revision check. `issue edit` doesn't take them; over HTTP and in `EditIssueInput` the keys are `add_blocked_by` and `remove_blocked_by`, never both in one edit.
+
+#### Dependencies across projects
+
+`issue dep add ATL-46 WEB-7` finds `WEB` among the registered projects and writes only ATL-46's file, under ATL's lock; WEB's files are read, never written ([ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#cross-project-entries-in-blocked_by)).
+The entry is a mapping of the two UIDs, in the list's own style: in a block list, a block mapping at the first item's dash indent; in a flow list, `{ project_uid: <uid>, issue_uid: <uid> }`; with no list, it starts a block list:
+
+```yaml
+blocked_by:
+  - 019b3fa1-2ce8-7000-8000-000000000031
+  - project_uid: 019b3fa1-2ce8-7000-8000-000000000200
+    issue_uid: 019b3fa1-2ce8-7000-8000-000000000207
+```
+
+- The target project must be readable and not archived: an archived one is `project.archived` (exit 4), one that can't be read `project.unavailable` (exit 6), an issue it doesn't have `not_found.issue`. Nothing is written.
+- Cycles are checked through every readable project an entry leads to. A cycle that reaches another project adds `details.path` (each step's `project_uid`, `project_key`, `uid` and `id`) and `details.unread` (the projects it couldn't read) to `details.cycle`.
+- `issue dep remove` takes the readable ID (`WEB-7`) or the UID; by UID the entry is matched as written, so one whose project is unavailable, archived or not registered can always go.
+- A prerequisite in another project is done only when its project is registered and readable, the issue is found there, and its state is in the `done` or `canceled` category of that project's workflow. Each carries a `disclosure`: `archived` (judged by its state), `unavailable`, `not_registered` or `unresolved` (all three count as open). `issue ready`, `issue next` and the move gate use the same rule; a move gate reason names the project (`WEB-7 is In Progress`, `<uid>'s project is unavailable, so it counts as open`) with `project_uid`, `project_key` and `disclosure`.
+- Text output names the issue with its project, `WEB-7 (Atlas web)`, and an open target with why: `(project WEB is unavailable, so it counts as open)`.
 
 ### Acceptance criteria and Definition of Done
 
@@ -1524,7 +1545,7 @@ v0.11.0-pre.8 reads a file with a `runner` key and Workspace entries with `metad
 
 **New after v0.11.0-pre.8, reopening:** a move out of Done writes a `reopened` review with it ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-07-reopening-as-built-ship-3296), [above](#moving-an-issue)): `reopen` on `EditIssueInput` (`{ reason, via }`) and on `IssueEdit` (`IssueReopen`), `--reason` without `--override` on a move, `reopen_reason` on MCP's `issue_move`, and `reviews` on an `issue.edited` event (`ChangeReview`, also now the type of its `review`).
 
-**New after v0.11.0-pre.8, requests to people:** `issue ask`, `request show`, `request list`, `request answer` and `request withdraw` ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md), [above](#requests)), with the commands `issue.ask`, `request.show`, `request.list`, `request.answer` and `request.withdraw`; `AskRequestInput`, `ShowRequestInput`, `ListRequestsInput`, `AnswerRequestInput`, `WithdrawRequestInput`, `RequestAsk`, `RequestShow`, `RequestList`, `RequestResolve`, `RequestView`, `ResolutionView` and their constants; the error codes `not_found.request`, `request.resolved`, `request.person_required`, `request.own_request` and `conflict.request_exists`; `request_changed` on `ResolutionView`; and the diagnostics `request.resolution_ignored` and `request.changed_since_answer`. Checks that branch on the command or error code need these.
+**New after v0.11.0-pre.8, requests to people:** `issue ask`, `request show`, `request list`, `request answer` and `request withdraw` ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md), [above](#requests)), with the commands `issue.ask`, `request.show`, `request.list`, `request.answer` and `request.withdraw`; `AskRequestInput`, `ShowRequestInput`, `ListRequestsInput`, `AnswerRequestInput`, `WithdrawRequestInput`, `RequestAsk`, `RequestShow`, `RequestList`, `RequestResolve`, `RequestView`, `ResolutionView` and their constants; the error codes `not_found.request`, `request.resolved`, `request.person_required`, `request.own_request` and `conflict.request_exists`; `request_changed` on `ResolutionView`; and the diagnostics `request.resolution_ignored` and `request.changed_since_answer`; and MCP's `issue_ask` warnings `request.waits_in_inbox` and `request.inline_answer_not_recorded`, when a client's elicitation form leaves the request pending. Checks that branch on the command or error code need these.
 
 **New after v0.11.0-pre.8, completion gates:** a workflow state's `requires` takes `plan_approval`, `evidence` and `observed_evidence` ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-06-gates-as-built-ship-3294)): `WORKFLOW_GATES`, the `MoveReason` codes of the same names (`PlanApprovalProblem`, `EvidenceGateProblem`), and `done` on the context pack's completion section with its `Done:` line. v0.11.0-pre.8 refuses a workflow that names them (`validation.bad_value`), and every issue write in a project that uses one (`workflow.invalid`).
 

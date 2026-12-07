@@ -3,6 +3,7 @@ import {
 	type EditableField,
 	type FieldChange,
 	type IssueEdit,
+	type LinkEntry,
 	SECTION_SHORT_NAMES,
 } from "@shipfr/contracts";
 import {
@@ -17,7 +18,7 @@ import {
 	shown,
 	statusLabel,
 } from "./format.ts";
-import { blockerText, criteriaLines } from "./issue.ts";
+import { blockerName, blockerText, criteriaLines } from "./issue.ts";
 
 // Human output of changing an issue: edit, move, block, dependencies, acceptance criteria and Definition of Done.
 
@@ -125,7 +126,7 @@ export function issueDep(result: IssueEdit, adding: boolean, ctx: HumanContext):
 	const { issue } = result;
 	const name = shown(issue.id, issue.uid ?? fileName(issue.file));
 	const deps = result.dependencies ?? { changed: [], already: [], blockers: [] };
-	const label = (b: Blocker): string => (b.resolved ? shown(b.id, b.uid) : b.uid);
+	const label = blockerName;
 	const lines: string[] = [
 		...deps.changed.map(
 			(b) => `${name} ${adding ? "now waits on" : "no longer waits on"} ${label(b)}.`,
@@ -323,11 +324,13 @@ const FIELD_LABEL: Readonly<Record<EditableField, string>> = {
  * (the parent, what it waits on) by its ID and title, as `issue show` does.
  */
 function changeValues(change: FieldChange, links: readonly Blocker[] = []): [string, string] {
-	const issue = (uid: string): string => {
-		const link = links.find((l) => l.uid === uid);
+	const issue = (entry: LinkEntry): string => {
+		const uid = typeof entry === "string" ? entry : entry.issue_uid;
+		const project = typeof entry === "string" ? undefined : entry.project_uid;
+		const link = links.find((l) => l.uid === uid && l.project_uid === project);
 		return link === undefined || !link.resolved
 			? uid
-			: `${shown(link.id, link.uid)}  ${shown(link.title, "(no title)")}`;
+			: `${blockerName(link)}  ${shown(link.title, "(no title)")}`;
 	};
 	switch (change.field) {
 		case "labels":

@@ -1,7 +1,7 @@
 import { isAlias, isMap, isScalar, isSeq, type Scalar, type YAMLMap, type YAMLSeq } from "yaml";
 import { type KeyPlan, type Planned, type Splice, UNCHANGED } from "./plan.ts";
 import { planScalar, scalarProblem } from "./plan-scalar.ts";
-import { renderScalar } from "./scalar.ts";
+import { renderBlockItem, renderFlowMapping, renderScalar } from "./scalar.ts";
 
 /** A list or a mapping, block or flow, at the top level of the frontmatter. */
 type Collection = YAMLSeq | YAMLMap;
@@ -27,8 +27,17 @@ export function collectionProblem(plan: KeyPlan, node: Collection): Planned | nu
 		return plan.refuse("refused.value_shape", `\`${key}\` has no value ShipFR can locate.`);
 	}
 	const scalars: Scalar[] = [];
+	// A list's item may be a flat mapping (ADR 0013's cross-project entry): its keys and values are checked as scalars.
 	const entries = isSeq(node)
-		? node.items.map((item) => ({ entry: item, name: `an item of \`${key}\`` }))
+		? node.items.flatMap((item) => {
+				const name = `an item of \`${key}\``;
+				if (!isMap(item)) return [{ entry: item, name }];
+				if (item.anchor !== undefined || item.tag !== undefined) return [{ entry: item, name }];
+				return item.items.flatMap((pair) => [
+					{ entry: pair.key, name },
+					{ entry: pair.value, name },
+				]);
+			})
 		: node.items.flatMap((pair) => [
 				{ entry: pair.key, name: `a key of \`${key}\`` },
 				{ entry: pair.value, name: `a value of \`${key}\`` },
@@ -71,35 +80,53 @@ export function collectionProblem(plan: KeyPlan, node: Collection): Planned | nu
 	return null;
 }
 
+/** A list item as written: a scalar, or a flat mapping of scalars (ADR 0013). */
+type Item = Scalar | YAMLMap;
+
+/** A list item to write: a string, or a flat mapping of strings. */
+type NextItem = string | Readonly<Record<string, string>>;
+
+/** One key for an item's value, so a mapping matches whatever its key order or style. */
+function keyOf(value: unknown): string {
+	if (typeof value !== "object" || value === null) return JSON.stringify(value);
+	return JSON.stringify(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
+function itemValue(item: Item): unknown {
+	return isMap(item) ? item.toJSON() : item.value;
+}
+
 /**
- * Sets a list to `next` (at least one item). A block list keeps every line of an item that stays, deletes the line of
- * an item that goes, and adds a line per new item after its last item; a flow list keeps its items' text, separator
+ * Sets a list to `next` (at least one item). A block list keeps every line of an item that stays, deletes the lines of
+ * an item that goes, and adds lines per new item after its last item; a flow list keeps its items' text, separator
  * and padding. New items reuse the text of an old item with the same value, else are plain when they read back the
- * same, otherwise double-quoted.
+ * same, otherwise double-quoted. A mapping item (ADR 0013) is added as a block mapping, the dash at the first item's
+ * indent and each later key under the first, or as `{ key: value, ... }` in a flow list.
  */
-export function planList(plan: KeyPlan, node: YAMLSeq, next: readonly string[]): Planned {
-	const items = node.items as Scalar[];
-	const values = items.map((item) => item.value);
-	if (values.length === next.length && values.every((value, i) => value === next[i])) {
+export function planList(plan: KeyPlan, node: YAMLSeq, next: readonly NextItem[]): Planned {
+	const items = node.items as Item[];
+	const keys = items.map((item) => keyOf(itemValue(item)));
+	const wanted = next.map(keyOf);
+	if (keys.length === wanted.length && keys.every((key, i) => key === wanted[i])) {
 		return UNCHANGED;
 	}
 	// Keep the old items that are, in order, a prefix of the new list; delete the rest; append the remainder.
 	const kept: boolean[] = [];
 	let matched = 0;
-	for (const item of items) {
-		const keep = matched < next.length && item.value === next[matched];
+	for (const key of keys) {
+		const keep = matched < wanted.length && key === wanted[matched];
 		kept.push(keep);
 		if (keep) matched += 1;
 	}
 	const appended = next.slice(matched);
 	const { text } = plan.source;
-	const sourceOf = (item: Scalar): string => {
+	const sourceOf = (item: Item): string => {
 		const [from, to] = item.range ?? [0, 0];
-		return text.slice(plan.at(from), plan.at(to));
+		return text.slice(plan.at(from), plan.at(to)).replace(/[\r\n]+$/, "");
 	};
-	const reuse = (value: string, context: "list" | "flow"): string => {
-		const old = items.find((item) => item.value === value);
-		return old === undefined ? renderScalar(value, undefined, context) : sourceOf(old);
+	const old = (value: NextItem): Item | undefined => {
+		const key = keyOf(value);
+		return items.find((item) => keyOf(itemValue(item)) === key && !isMap(item));
 	};
 	return node.flow === true
 		? planFlowList(
@@ -107,22 +134,31 @@ export function planList(plan: KeyPlan, node: YAMLSeq, next: readonly string[]):
 				node,
 				items,
 				kept,
-				appended.map((v) => reuse(v, "flow")),
+				appended.map((value) => {
+					const same = old(value);
+					if (same !== undefined) return sourceOf(same);
+					return typeof value === "string"
+						? renderScalar(value, undefined, "flow")
+						: renderFlowMapping(value);
+				}),
 				sourceOf,
 			)
 		: planBlockList(
 				plan,
 				items,
 				kept,
-				appended.map((v) => reuse(v, "list")),
+				appended.map((value) => {
+					const same = old(value);
+					return same !== undefined ? [sourceOf(same)] : renderBlockItem(value);
+				}),
 			);
 }
 
 function planBlockList(
 	plan: KeyPlan,
-	items: readonly Scalar[],
+	items: readonly Item[],
 	kept: readonly boolean[],
-	appended: readonly string[],
+	appended: readonly (readonly string[])[],
 ): Planned {
 	const { text } = plan.source;
 	const first = items[0];
@@ -130,14 +166,18 @@ function planBlockList(
 	if (first === undefined || last === undefined) {
 		return plan.refuse("refused.value_shape", `\`${plan.key}\` is an empty block list.`);
 	}
-	const lineOf = (item: Scalar): { start: number; end: number; newline: string } => {
+	/** The lines an item takes: from its first line's start to its last line's end, newline included. */
+	const linesOf = (item: Item): { start: number; end: number; newline: string } => {
 		const at = plan.at(item.range?.[0] ?? 0);
 		const start = text.lastIndexOf("\n", at - 1) + 1;
-		const newlineAt = text.indexOf("\n", at);
+		// A block mapping's range may run past its last line's newline: its last character is before that.
+		let last = plan.at(item.range?.[1] ?? 0);
+		while (last > at && (text[last - 1] === "\n" || text[last - 1] === "\r")) last -= 1;
+		const newlineAt = text.indexOf("\n", Math.max(at, last - 1));
 		const end = newlineAt === -1 ? text.length : newlineAt + 1;
 		return { start, end, newline: text[newlineAt - 1] === "\r" ? "\r\n" : "\n" };
 	};
-	const firstLine = lineOf(first);
+	const firstLine = linesOf(first);
 	const prefix = text.slice(firstLine.start, plan.at(first.range?.[0] ?? 0));
 	if (!/^[ \t]*-[ \t]+$/.test(prefix)) {
 		return plan.refuse(
@@ -145,16 +185,22 @@ function planBlockList(
 			`\`${plan.key}\` is a block list ShipFR can't extend line by line.`,
 		);
 	}
+	// A mapping's later keys line up under its first: the dash and its spacing become spaces.
+	const under = prefix.replace("-", " ").replace(/\t/g, " ");
 	const splices: Splice[] = [];
 	items.forEach((item, i) => {
 		if (kept[i] === true) return;
-		const line = lineOf(item);
-		splices.push({ start: line.start, end: line.end, insert: "" });
+		const lines = linesOf(item);
+		splices.push({ start: lines.start, end: lines.end, insert: "" });
 	});
 	if (appended.length > 0) {
-		const lastLine = lineOf(last);
-		const insert = appended.map((item) => `${prefix}${item}${lastLine.newline}`).join("");
-		splices.push({ start: lastLine.end, end: lastLine.end, insert });
+		const lastLines = linesOf(last);
+		const insert = appended
+			.flatMap((lines) =>
+				lines.map((line, i) => `${i === 0 ? prefix : under}${line}${lastLines.newline}`),
+			)
+			.join("");
+		splices.push({ start: lastLines.end, end: lastLines.end, insert });
 	}
 	return { kind: "replace", splices };
 }
@@ -162,10 +208,10 @@ function planBlockList(
 function planFlowList(
 	plan: KeyPlan,
 	node: YAMLSeq,
-	items: readonly Scalar[],
+	items: readonly Item[],
 	kept: readonly boolean[],
 	appended: readonly string[],
-	sourceOf: (item: Scalar) => string,
+	sourceOf: (item: Item) => string,
 ): Planned {
 	const { text } = plan.source;
 	const [from, to] = node.range ?? [0, 0];

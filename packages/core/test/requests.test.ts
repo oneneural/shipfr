@@ -541,14 +541,15 @@ describe("answering", () => {
 		);
 		expect(own.code).toBe("request.own_request");
 		expect(content.requestWrites).toHaveLength(1);
-		// MCP elicitation is a person's surface.
+		// MCP elicitation is a person's surface: the person at the asking agent's client, never the asker's own answer,
+		// even under the asker's name (an agent run without SHIPFR_ACTOR acts as the OS user).
 		const inline = value(
 			await api.answerRequest({
 				scope,
 				id: "ATL-1-q1",
 				request_revision: revision,
 				option: "1m",
-				author: { actor: "jo", via: "elicitation claude-code" },
+				author: { actor: ASKER.actor, via: "elicitation claude-code" },
 			}),
 		);
 		expect(inline.request.state).toBe("answered");

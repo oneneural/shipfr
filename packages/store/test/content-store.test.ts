@@ -157,6 +157,34 @@ describe("reading issue files", () => {
 		});
 	});
 
+	it("finds the issue files whose bytes hold a string, without following links or reading other entries", async () => {
+		const root = withIssues();
+		const file = join(root, "src", "real.md");
+		writeFileSync(file, ISSUE);
+		symlinkSync(file, join(root, ".shipfr", "issues", "ATL-5-file-link.md"));
+		writeFileSync(
+			join(root, ".shipfr", "issues", "ATL-6-six.md"),
+			`${ISSUE}\nNames 019b3fa1-2ce8.\n`,
+		);
+		writeFileSync(join(root, "src", "other.md"), "Names 019b3fa1-2ce8.");
+		symlinkSync(join(root, "src", "other.md"), join(root, ".shipfr", "issues", "ATL-7-link.md"));
+		expect(await store.findIssueFiles(root, "019b3fa1-2ce8")).toStrictEqual({
+			kind: "read",
+			names: ["ATL-6-six.md"],
+		});
+		const all = await store.findIssueFiles(root, "Body.");
+		expect(all.kind === "read" && all.names).not.toContain("ATL-5-file-link.md");
+		expect(all.kind === "read" && all.names).not.toContain("ATL-4-folder.md");
+		expect(await store.findIssueFiles(root, "no such text")).toStrictEqual({
+			kind: "read",
+			names: [],
+		});
+		expect(await store.findIssueFiles(project(), "Body.")).toStrictEqual({
+			kind: "read",
+			names: [],
+		});
+	});
+
 	it("reports a file over 1 MiB, or one it may not read, as unreadable", async () => {
 		const root = withIssues();
 		const issues = join(root, ".shipfr", "issues");

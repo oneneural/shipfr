@@ -42,6 +42,7 @@ export {
 	editSource,
 	type FieldData,
 	type FieldValue,
+	type ListItem,
 	type StaleRevisionConflict,
 } from "./edit-source.ts";
 export {

@@ -414,6 +414,19 @@ export function createFileContentStore({
 			return { kind: "read", files: stamped.filter((file) => file !== null) };
 		},
 
+		async findIssueFiles(root, needle): Promise<IssueFolderRead> {
+			const folder = issuesPath(root);
+			const listed = await listMarkdown(folder);
+			if (listed.kind !== "read") return listed;
+			const wanted = Buffer.from(needle, "utf8");
+			// Synchronous reads, as for issue lists (ADR 0006): nothing is parsed, so a scan of thousands of files stays cheap.
+			const names = listed.names.filter((name) => {
+				const bytes = regularFileNow(join(folder, name));
+				return bytes !== null && bytes.indexOf(wanted) !== -1;
+			});
+			return { kind: "read", names };
+		},
+
 		readIssueFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not an issue file name" });
@@ -1390,6 +1403,25 @@ async function revisionNow(path: string): Promise<string> {
 function isTempOf(file: string, temp: string): boolean {
 	if (!temp.startsWith(`.${file}.`)) return false;
 	return /^\d+\.[0-9a-f]{8}\.tmp$/.test(temp.slice(file.length + 2));
+}
+
+/** A regular file's bytes (at most 1 MiB), read synchronously without following a link; null when it can't be. */
+function regularFileNow(path: string): Buffer | null {
+	let fd: number;
+	try {
+		fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | NON_BLOCK);
+	} catch {
+		return null;
+	}
+	try {
+		const info = fstatSync(fd);
+		if (!info.isFile() || info.size > MAX_FILE_BYTES) return null;
+		return readFileSync(fd);
+	} catch {
+		return null;
+	} finally {
+		closeSync(fd);
+	}
 }
 
 /** A regular file's inode and bytes (at most 1 MiB), or null when there is none or it can't be read. */

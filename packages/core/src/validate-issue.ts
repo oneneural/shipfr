@@ -15,6 +15,7 @@ import {
 	extensions,
 	issueType,
 	labels,
+	linkEntries,
 	oneOf,
 	priority,
 	readableId,
@@ -23,7 +24,6 @@ import {
 	string,
 	timestamp,
 	uid,
-	uidList,
 	type ValueCheck,
 } from "./values.ts";
 
@@ -58,7 +58,8 @@ const issueRules = (status: ValueCheck): FileRules => ({
 		labels: { required: false, check: labels },
 		estimate: { required: false, check: estimate },
 		due: { required: false, check: date },
-		blocked_by: { required: false, check: uidList },
+		// ADR 0013: UIDs of this project, or mappings of project_uid and issue_uid for another project's issues.
+		blocked_by: { required: false, check: linkEntries },
 		// Only its shape is an error; an entry that is not a document is a warning where links are resolved (ADR 0010).
 		documents: { required: false, check: documentPaths },
 		extensions: { required: false, check: extensions },

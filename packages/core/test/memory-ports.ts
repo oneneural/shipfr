@@ -511,6 +511,19 @@ export class MemoryContent implements ContentStore {
 	/** Every issue file read, by name, in order. */
 	readonly issueReads: string[] = [];
 
+	async findIssueFiles(root: string, needle: string): Promise<IssueFolderRead> {
+		const reason = this.unlistable.get(root);
+		if (reason !== undefined) return { kind: "unreadable", message: reason };
+		const names = [...(this.issues.get(root) ?? new Map<string, Uint8Array | string>())]
+			.filter(
+				([, bytes]) =>
+					typeof bytes !== "string" && new TextDecoder().decode(bytes).includes(needle),
+			)
+			.map(([name]) => name)
+			.sort();
+		return { kind: "read", names };
+	}
+
 	async readIssueFile(root: string, name: string): Promise<SourceRead> {
 		this.issueReads.push(name);
 		const entry = this.issues.get(root)?.get(name);

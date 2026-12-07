@@ -176,17 +176,17 @@ describe("adding a dependency", () => {
 		);
 	});
 
-	it("refuses an issue of another project, saying cross-project dependencies arrive later", async () => {
+	it("refuses a key no registered project has, and a UID no issue here has", async () => {
 		const t = atlas();
 		const other = error(await t.edit("ATL-1", { add_blocked_by: ["WEB-4"] }));
 		expect(other).toMatchObject({
 			code: "dependency.cross_project",
 			details: { ref: "WEB-4", project_key: "ATL" },
 		});
-		expect(other.message).toContain("in a later version");
+		expect(other.message).toBe("ATL-1 can't wait on WEB-4: no registered project has the key WEB.");
+		expect(other.hint).toContain("shipfr project add");
 		const unknown = error(await t.edit("ATL-1", { add_blocked_by: [uid(77)] }));
 		expect(unknown.code).toBe("not_found.issue");
-		expect(unknown.message).toContain("in a later version");
 		expect(error(await t.edit("ATL-1", { add_blocked_by: ["ATL-9"] })).code).toBe(
 			"not_found.issue",
 		);

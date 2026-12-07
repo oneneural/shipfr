@@ -144,8 +144,16 @@ export interface IssueDetail extends IssueSummary {
 	readonly estimate: Estimate | null;
 	/** A `YYYY-MM-DD` date. */
 	readonly due: string | null;
-	/** Issue UIDs, as stored. */
+	/**
+	 * Issue UIDs of this project, as stored; a mapping entry that names the issue's own project is read as its plain UID
+	 * (ADR 0013).
+	 */
 	readonly blocked_by: readonly string[];
+	/**
+	 * The `blocked_by` entries that name an issue in another project (ADR 0013), in file order. Absent when there are
+	 * none, so an issue without one reads as before.
+	 */
+	readonly cross_project_blocked_by?: readonly CrossProjectEntry[];
 	/**
 	 * Linked documents (ADR 0010, decision-31): paths relative to the project root, as stored, in file order. Stored on
 	 * the issue only; the document is never written.
@@ -403,9 +411,32 @@ export interface ChildrenProgress {
 	readonly total: number;
 }
 
+/** A `blocked_by` entry as written: a UID (this project) or a mapping naming an issue in another project (ADR 0013). */
+export type LinkEntry = string | CrossProjectEntry;
+
+/** A `blocked_by` entry that names an issue in another project (ADR 0013): both UIDs in lowercase canonical form. */
+export interface CrossProjectEntry {
+	readonly project_uid: string;
+	readonly issue_uid: string;
+}
+
 /**
- * A link to another issue of the project, with the issue it names when there is one: a `blocked_by` entry, an issue
- * this one blocks, its parent or one of its children.
+ * Why an issue in another project can't be used as it stands (ADR 0013): read in an archived project (it still counts
+ * by its state), a registered project whose folder can't be read, a project no registry entry names, or a project
+ * read with no issue of that UID. All but `archived` count as open.
+ */
+export type LinkDisclosure = "archived" | "unavailable" | "not_registered" | "unresolved";
+
+export const LINK_DISCLOSURES: readonly LinkDisclosure[] = [
+	"archived",
+	"unavailable",
+	"not_registered",
+	"unresolved",
+];
+
+/**
+ * A link to another issue, with the issue it names when there is one: a `blocked_by` entry, an issue this one blocks,
+ * its parent or one of its children. In the issue's own project unless `project_uid` is set (ADR 0013).
  */
 export interface Blocker {
 	readonly uid: string;
@@ -413,6 +444,47 @@ export interface Blocker {
 	readonly id: string | null;
 	readonly title: string | null;
 	readonly status: IssueStatus | null;
+	/** The other project's UID, for an issue in another project; absent in the issue's own project. */
+	readonly project_uid?: string;
+	/** The other project's key; null when it has none or isn't read. Set with `project_uid`. */
+	readonly project_key?: string | null;
+	/** The other project's name; null when it isn't read. Set with `project_uid`. */
+	readonly project_name?: string | null;
+	/** Why the other project's issue can't be used as it stands; null when it can. Set with `project_uid`. */
+	readonly disclosure?: LinkDisclosure | null;
+	/** Its status's label in its own project's workflow; null when unknown. Set with `project_uid`. */
+	readonly status_label?: string | null;
+	/** Whether it counts as done (ADR 0013's rule). Set with `project_uid` on a prerequisite. */
+	readonly done?: boolean;
+}
+
+/**
+ * `issue deps <ref>` (ADR 0013): what an issue waits on and what it blocks, in its own project and across the
+ * registered projects, from the read `issue show` makes.
+ */
+export interface IssueDeps {
+	readonly project: ProjectRef;
+	readonly issue: {
+		readonly uid: string | null;
+		readonly id: string | null;
+		readonly title: string | null;
+		readonly status: IssueStatus | null;
+		readonly revision: string | null;
+	};
+	readonly blockers: readonly Blocker[];
+	readonly blocks: readonly Blocker[];
+	/** Projects that couldn't be read; absent when every registered project was read. */
+	readonly unread?: readonly UnreadProject[];
+}
+
+/** A registered project a read across projects couldn't use (ADR 0013): left out, and said so. */
+export interface UnreadProject {
+	readonly uid: string;
+	readonly key: string | null;
+	readonly path: string;
+	/** Why: its folder, workflow or issues can't be read. */
+	readonly reason: "unavailable";
+	readonly message: string;
 }
 
 /**
@@ -442,6 +514,11 @@ export interface IssueShow {
 	 * stored). Read from the same scan of the project's issue files, so always current.
 	 */
 	readonly blocks: readonly Blocker[];
+	/**
+	 * The registered projects the scan for what it blocks across projects couldn't read (ADR 0013). Absent when every
+	 * project was read.
+	 */
+	readonly unread?: readonly UnreadProject[];
 	/** One per `documents` entry, in file order. */
 	readonly documents: readonly LinkedDocument[];
 	/**
@@ -570,9 +647,15 @@ export type FieldChange =
 	| { readonly field: TextField; readonly previous: string | null; readonly value: string | null }
 	| { readonly field: "blocked"; readonly previous: boolean; readonly value: boolean }
 	| {
-			readonly field: "labels" | "documents" | "blocked_by";
+			readonly field: "labels" | "documents";
 			readonly previous: readonly string[];
 			readonly value: readonly string[];
+	  }
+	| {
+			/** As written: a UID for this project, a mapping for another project (ADR 0013). */
+			readonly field: "blocked_by";
+			readonly previous: readonly LinkEntry[];
+			readonly value: readonly LinkEntry[];
 	  }
 	| {
 			readonly field: "estimate";
@@ -755,6 +838,12 @@ export type MoveReason =
 			readonly status: string | null;
 			/** Its state's category; null when the entry names no issue or its state isn't one of the workflow's. */
 			readonly category: string | null;
+			/** For an issue in another project (ADR 0013): that project's UID; absent in the issue's own project. */
+			readonly project_uid?: string;
+			/** That project's key; null when it has none or isn't read. Set with `project_uid`. */
+			readonly project_key?: string | null;
+			/** Why that project's issue can't be used as it stands; null when it can. Set with `project_uid`. */
+			readonly disclosure?: LinkDisclosure | null;
 	  }
 	| {
 			readonly code: "acceptance_criteria" | "definition_of_done";

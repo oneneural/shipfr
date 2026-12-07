@@ -18,7 +18,7 @@ import {
 import { parseIdempotencyKey, takeKey } from "./idempotency.ts";
 import { refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
-import type { ClaimReader, Clock, ContentReader } from "./ports.ts";
+import type { ClaimReader, Clock, ContentReader, RegistryReader } from "./ports.ts";
 import { issueRow, type ReadyEntry, type ReadyWork, readyWork } from "./ready.ts";
 import { archivedError } from "./writable.ts";
 
@@ -34,10 +34,12 @@ export async function peekNext(
 	claims: { readonly reader: ClaimReader; readonly clock: Clock },
 	project: ProjectDetail,
 	ask: NextAsk,
+	/** Where other projects are, for cross-project prerequisites (ADR 0013). */
+	registry?: RegistryReader,
 ): Promise<Outcome<NextIssue>> {
 	const checked = checkPeek(ask);
 	if (!checked.ok) return checked;
-	const work = await readyWork(content, claims, project);
+	const work = await readyWork(content, claims, project, registry);
 	if (!work.ok) return work;
 	// An archived project offers no work (ADR 0013); claiming is refused before this by the write gate.
 	if (project.archived_at !== null) return { ok: false, error: archivedError(project) };
@@ -151,6 +153,7 @@ async function pickAndClaim(
 		ports.content,
 		{ reader: ports.runtime, clock: ports.clock },
 		project,
+		ports.registry,
 	);
 	if (!work.ok) return work;
 	const offered = forProfile(work.value.ready, agent);

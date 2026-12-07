@@ -46,6 +46,7 @@ import { entryOf, viewProject } from "./project-view.ts";
 import {
 	characters,
 	findRequest,
+	isElicitedVia,
 	isPersonVia,
 	issueIdOf,
 	judge,
@@ -428,10 +429,14 @@ async function resolveRequest(
 							},
 						);
 					}
-					const asker = sameAsker(request, {
-						actor: author.value.actor,
-						agent: author.value.agent ?? null,
-					});
+					// An elicited answer is the person at the asking agent's client, shown the form instead of the agent,
+					// even when both run under one name (ADR 0029, call 3): never the asker's own.
+					const asker =
+						!isElicitedVia(author.value.via) &&
+						sameAsker(request, {
+							actor: author.value.actor,
+							agent: author.value.agent ?? null,
+						});
 					const person = isPersonVia(author.value.via);
 					if (outcome === "answered") {
 						if (asker) {

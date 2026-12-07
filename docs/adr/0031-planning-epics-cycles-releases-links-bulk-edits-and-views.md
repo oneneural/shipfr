@@ -479,3 +479,7 @@ All accepted as recommended (A), for the reasons below.
 - **`shipfr claim list`** prints the project's live claims, and `--all` every registered project's (`claim.list` in the envelope). `--all` with `--project` is a usage error.
 - **The status bar** outside a project shows "n agents active" from `["live-claims"]`, counting holders whose lease is still running by the browser's clock, and reads it again on a claim, execution or project event. With `claims.unavailable`, or a failed read, it says "Agents" (the reason on hover), never "No agents active". Inside a project it still counts from the project's issue list.
 - **No MCP tool**: call 14 adds none for it; an agent sees who holds what with `issue_list`.
+
+## 2026-12-07: Cross-project dependencies as built (SHIP-337.2)
+
+The first part of this record is built: cross-project `blocked_by`, as [ADR 0013](0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#2026-12-07-cross-project-dependencies-as-built-ship-3372) says, with `@shipfr/markdown`'s mixed-list edit (strings and mappings, block and flow style) and `shipfr issue deps`. Each other part is built by its own subtask, as its dated section says. Adding or removing a cross-project dependency from the browser waits for the subtask that adds the issue page's dependency editing.

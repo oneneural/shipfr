@@ -499,6 +499,7 @@ export function createShipfr(ports: Ports): Shipfr {
 							clock: ports.clock,
 							seals: ports.seals,
 							check: { git: reader.git, folder: scope.cwd },
+							registry: ports.registry,
 						},
 						claims,
 						project,
@@ -518,6 +519,7 @@ export function createShipfr(ports: Ports): Shipfr {
 							claims,
 							seals: ports.seals,
 							check: { git: reader.git },
+							registry: ports.registry,
 						},
 						project,
 						ask,
@@ -527,7 +529,9 @@ export function createShipfr(ports: Ports): Shipfr {
 		// Reads the issue files and the live claims in one read-only pass: never a project file or the runtime store.
 		readyIssues: ({ scope, ...ask }) =>
 			guard(() =>
-				inProject(scope, "read", (project) => readyIssues(reader.content, claims, project, ask)),
+				inProject(scope, "read", (project) =>
+					readyIssues(reader.content, claims, project, ask, ports.registry),
+				),
 			),
 		// Without claim, reads as readyIssues does. With it, the pick and the claim happen under the project lock, like
 		// `issue claim`, so a paused project refuses it and two callers never get the same issue (ADR 0013).
@@ -557,7 +561,9 @@ export function createShipfr(ports: Ports): Shipfr {
 								);
 							});
 						})
-					: inProject(scope, "read", (project) => peekNext(reader.content, claims, project, ask)),
+					: inProject(scope, "read", (project) =>
+							peekNext(reader.content, claims, project, ask, ports.registry),
+						),
 			),
 		// The one write to issue files: it gets the writer and the project locks, and checks the branch under the lock.
 		editIssue: ({ scope, ...edit }) =>

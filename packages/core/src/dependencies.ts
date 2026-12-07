@@ -1,33 +1,86 @@
-import type { Blocker, DependencyEdit, Outcome, ProjectDetail } from "@shipfr/contracts";
+import type {
+	Blocker,
+	CrossProjectEntry,
+	DependencyEdit,
+	LinkEntry,
+	Outcome,
+	ProjectDetail,
+	UnreadProject,
+} from "@shipfr/contracts";
+import {
+	type CrossReader,
+	crossBlocker,
+	type LinkedSet,
+	resolveCrossPrerequisite,
+} from "./cross-projects.ts";
 import type { BlockedByEdit } from "./edit-values.ts";
 import type { IssueFile } from "./issue-view.ts";
 import { findIssue, type IssueRef } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 
-const LATER = "Dependencies on issues in other projects arrive in a later version.";
-
 /** An issue's `blocked_by` after an edit, and what happened to each issue the edit named. */
 export interface NextBlockedBy {
-	readonly list: readonly string[];
+	/** As it will be written, in file order: entries kept as written, new ones appended (ADR 0013). */
+	readonly list: readonly LinkEntry[];
 	readonly dependencies: DependencyEdit;
+	/** The other projects the edit read, for showing their issues. */
+	readonly linked: LinkedSet;
+}
+
+/** A `blocked_by` entry's target: the project and issue UIDs, a same-project entry under the home project's UID. */
+interface Target {
+	readonly project: string;
+	readonly issue: string;
+}
+
+const same = (a: Target, b: Target): boolean => a.project === b.project && a.issue === b.issue;
+
+/** An entry as written, as the target it names; a mapping naming the home project is the plain UID (ADR 0013). */
+function targetOf(entry: LinkEntry, home: string | null): Target {
+	return typeof entry === "string"
+		? { project: home ?? "", issue: entry.toLowerCase() }
+		: { project: entry.project_uid, issue: entry.issue_uid };
+}
+
+/** Splits entries as written into the plain UIDs of the home project and the other projects' entries, each once. */
+export function splitLinks(
+	list: readonly LinkEntry[],
+	home: string | null,
+): { readonly same: string[]; readonly cross: CrossProjectEntry[] } {
+	const plain: string[] = [];
+	const cross: CrossProjectEntry[] = [];
+	for (const entry of list) {
+		const target = targetOf(entry, home);
+		if (typeof entry === "string" || target.project === home) {
+			const uid = typeof entry === "string" ? entry : target.issue;
+			if (!plain.includes(uid)) plain.push(uid);
+		} else if (!cross.some((other) => same(targetOf(other, home), target))) {
+			cross.push({ project_uid: target.project, issue_uid: target.issue });
+		}
+	}
+	return { same: plain, cross };
 }
 
 /**
- * The issue's `blocked_by` after adding or removing dependencies (ADR 0001), from the files core read under the
- * project lock. Added references must name one issue of this project with a UID; one already listed is left where
- * it is. An issue waiting on itself, or an entry that would close a cycle through the others' `blocked_by` (hand-made
- * entries included), is `dependency.cycle` with the path in readable IDs. A readable ID with another project's key is
- * `dependency.cross_project`. A removed UID is matched as written, so an entry that names no issue can always go; a
- * removed readable ID is looked up first.
+ * The issue's `blocked_by` after adding or removing dependencies (ADR 0001, ADR 0013), from the files core read under
+ * the project lock. An added reference names one issue with a UID: in this project, or, by a readable ID with another
+ * key, in the registered project with that key, which must be readable and not archived; its files are read, never
+ * written. One already listed is left where it is. An issue waiting on itself, or an entry that would close a cycle
+ * through every readable project's `blocked_by` (hand-made entries included), is `dependency.cycle` with the path in
+ * readable IDs. A key no registered project has is `dependency.cross_project`. A removed UID is matched as written,
+ * so an entry that names no issue, or one in a project that can't be read, can always go; a removed readable ID is
+ * looked up first.
  */
-export function nextBlockedBy(
+export async function nextBlockedBy(
 	files: readonly IssueFile[],
 	issue: IssueFile,
 	project: ProjectDetail,
 	edit: BlockedByEdit,
 	/** How the issue is named in messages. */
 	shown: string,
-): Outcome<NextBlockedBy> {
+	/** Reads other projects, each at most once. */
+	cross: CrossReader,
+): Promise<Outcome<NextBlockedBy>> {
 	const self = issue.detail.uid;
 	if (self === null) {
 		return failure(
@@ -36,63 +89,60 @@ export function nextBlockedBy(
 			{ details: { file: issue.detail.file } },
 		);
 	}
-	const current = issue.detail.blocked_by;
-	const changed: string[] = [];
-	const already: string[] = [];
+	const home = project.uid;
+	const current: readonly LinkEntry[] = issue.links ?? issue.detail.blocked_by;
+	const changed: Target[] = [];
+	const already: Target[] = [];
+	const listed = (list: readonly LinkEntry[], target: Target): boolean =>
+		list.some((entry) => same(targetOf(entry, home), target));
 
 	if (edit.kind === "add") {
 		let list = [...current];
 		for (const ref of edit.refs) {
-			const target = resolve(files, ref, project, shown);
-			if (!target.ok) return target;
-			const uid = target.value;
-			const cycle = uid === self ? [self, self] : cyclePath(files, self, uid);
-			if (cycle !== null) {
-				const path = cycle.map((entry) => readableOf(files, entry));
-				return failure(
-					"dependency.cycle",
-					`${shown} can't wait on ${readableOf(files, uid)}: that would make a cycle, ${path.join(" → ")}. Nothing was written.`,
-					{
-						hint:
-							uid === self
-								? "An issue can't wait on itself."
-								: `Remove one of these dependencies first, with \`shipfr issue dep remove\`.`,
-						details: {
-							ref: ref.ref,
-							cycle: cycle.map((entry) => ({ uid: entry, id: idOf(files, entry) })),
-						},
-					},
-				);
-			}
-			if (list.includes(uid)) {
-				already.push(uid);
+			const resolved = await resolveTarget(files, ref, project, shown, cross, "add");
+			if (!resolved.ok) return resolved;
+			const target = resolved.value;
+			const refused = await cycleRefusal(files, project, self, target, shown, ref.ref, cross);
+			if (refused !== null) return refused;
+			if (listed(list, target)) {
+				already.push(target);
 			} else {
-				list = [...list, uid];
-				changed.push(uid);
+				list = [
+					...list,
+					target.project === home
+						? target.issue
+						: { project_uid: target.project, issue_uid: target.issue },
+				];
+				changed.push(target);
 			}
 		}
-		return success(result(files, list, changed, already));
+		return success(await result(files, project, list, changed, already, cross));
 	}
 
-	const remove = new Set<string>();
+	const remove: Target[] = [];
 	for (const ref of edit.refs) {
-		let uid: string;
+		let found: Target[];
 		if (ref.kind === "uid") {
-			uid = ref.uid;
+			// Matched as written, in any project: an entry whose project can't be read can always go.
+			const uid = ref.uid.toLowerCase();
+			found = current.map((entry) => targetOf(entry, home)).filter((t) => t.issue === uid);
 		} else {
-			const target = resolve(files, ref, project, shown);
-			if (!target.ok) return target;
-			uid = target.value;
+			const resolved = await resolveTarget(files, ref, project, shown, cross, "remove");
+			if (!resolved.ok) return resolved;
+			found = [resolved.value];
 		}
-		if (current.some((entry) => entry.toLowerCase() === uid)) {
-			remove.add(uid);
-			changed.push(uid);
+		const hits = found.filter((target) => listed(current, target));
+		if (hits.length > 0) {
+			for (const hit of hits) if (!remove.some((t) => same(t, hit))) remove.push(hit);
+			changed.push(...hits.filter((hit) => !changed.some((t) => same(t, hit))));
 		} else {
-			already.push(uid);
+			already.push(found[0] ?? { project: home, issue: ref.kind === "uid" ? ref.uid : ref.ref });
 		}
 	}
-	const list = current.filter((entry) => !remove.has(entry.toLowerCase()));
-	return success(result(files, list, changed, already));
+	const list = current.filter(
+		(entry) => !remove.some((target) => same(targetOf(entry, home), target)),
+	);
+	return success(await result(files, project, list, changed, already, cross));
 }
 
 /** What the issue `uid` blocks: the issues whose `blocked_by` names it, in the files' order (by readable number). */
@@ -117,17 +167,135 @@ export function blockerOf(files: readonly IssueFile[], uid: string): Blocker {
 		: { uid, resolved: true, id: blocker.id, title: blocker.title, status: blocker.status };
 }
 
-function result(
+async function result(
 	files: readonly IssueFile[],
-	list: readonly string[],
-	changed: readonly string[],
-	already: readonly string[],
-): NextBlockedBy {
-	const of = (uids: readonly string[]): Blocker[] => uids.map((uid) => blockerOf(files, uid));
+	project: ProjectDetail,
+	list: readonly LinkEntry[],
+	changed: readonly Target[],
+	already: readonly Target[],
+	cross: CrossReader,
+): Promise<NextBlockedBy> {
+	const home = project.uid;
+	const targets = [...list.map((entry) => targetOf(entry, home)), ...changed, ...already];
+	await Promise.all(
+		[...new Set(targets.map((t) => t.project))]
+			.filter((uid) => uid !== home)
+			.map((uid) => cross.linked(uid)),
+	);
+	const of = (items: readonly Target[]): Blocker[] =>
+		items.map((target) =>
+			target.project === home
+				? blockerOf(files, target.issue)
+				: crossBlocker(
+						resolveCrossPrerequisite(
+							{ project_uid: target.project, issue_uid: target.issue },
+							cross.loaded,
+						),
+					),
+		);
+	const blockers = of(list.map((entry) => targetOf(entry, home)));
 	return {
 		list,
-		dependencies: { changed: of(changed), already: of(already), blockers: of(list) },
+		dependencies: { changed: of(changed), already: of(already), blockers },
+		linked: cross.loaded,
 	};
+}
+
+/**
+ * The issue a reference names: in this project, or, for a readable ID with another key, in the registered project
+ * with that key. Adding needs that project readable and not archived, and the issue found there.
+ */
+async function resolveTarget(
+	files: readonly IssueFile[],
+	ref: IssueRef,
+	project: ProjectDetail,
+	shown: string,
+	cross: CrossReader,
+	verb: "add" | "remove",
+): Promise<Outcome<Target>> {
+	const key = ref.kind === "id" ? ref.id.slice(0, ref.id.lastIndexOf("-")) : null;
+	if (ref.kind !== "id" || key === null || project.key === null || key === project.key) {
+		const local = resolve(files, ref, project);
+		return local.ok ? success({ project: project.uid, issue: local.value }) : local;
+	}
+	const registered = await cross.registered();
+	const matches = registered.filter(({ project: other }) => other.key === key);
+	if (matches.length > 1) {
+		return failure(
+			"scope.ambiguous",
+			`${matches.length} registered projects use the key ${key}: ${matches.map((m) => m.entry.path).join(", ")}, so ${ref.ref} names no one issue.`,
+			{
+				hint: "Name the issue by its UID instead.",
+				details: {
+					ref: ref.ref,
+					candidates: matches.map(({ project: p }) => ({
+						uid: p.uid,
+						key: p.key,
+						name: p.name,
+						path: p.path,
+					})),
+				},
+			},
+		);
+	}
+	const match = matches[0];
+	if (match === undefined) {
+		const unavailable = registered
+			.filter(({ project: other }) => other.state === "missing")
+			.map(({ entry }) => ({ uid: entry.uid, path: entry.path }));
+		return failure(
+			"dependency.cross_project",
+			`${shown} can't wait on ${ref.id}: no registered project has the key ${key}.`,
+			{
+				hint:
+					unavailable.length > 0
+						? `An unavailable project's key can't be read (${unavailable.map((u) => u.path).join(", ")}); otherwise register the project with \`shipfr project add\` in its folder.`
+						: "Register the project with `shipfr project add` in its folder, then add the dependency again.",
+				details: {
+					ref: ref.ref,
+					project_key: project.key,
+					...(unavailable.length > 0 ? { unavailable } : {}),
+				},
+			},
+		);
+	}
+	const { entry } = match;
+	if (verb === "add" && entry.archived_at !== undefined) {
+		return failure(
+			"project.archived",
+			`${shown} can't wait on ${ref.id}: ${key} is archived, so nothing new can wait on its work.`,
+			{
+				hint: `Unarchive it first with \`shipfr project unarchive ${key}\`.`,
+				details: { ref: ref.ref, uid: entry.uid, path: entry.path, archived_at: entry.archived_at },
+			},
+		);
+	}
+	const linked = await cross.linked(entry.uid);
+	if (linked.kind !== "read") {
+		const message = linked.kind === "unavailable" ? linked.message : "";
+		return failure(
+			"project.unavailable",
+			`${ref.id} can't be read: ${key}'s folder ${entry.path} is unavailable${message === "" ? "" : ` (${message})`}.`,
+			{
+				hint:
+					verb === "add"
+						? "Make the folder readable again, then add the dependency."
+						: "Remove the entry by the issue's UID instead: it is matched as written.",
+				details: { ref: ref.ref, uid: entry.uid, path: entry.path },
+			},
+		);
+	}
+	const found = findIssue(linked.files, ref, linked.project, "Name");
+	if (!found.ok) return found;
+	const uid = found.value.detail.uid;
+	if (uid === null) {
+		return failure(
+			"validation.failed",
+			`${ref.id} (${found.value.detail.file} in ${key}) has no readable uid, so nothing can wait on it until the file is fixed.`,
+			{ details: { file: found.value.detail.file, project_uid: entry.uid } },
+		);
+	}
+	return success({ project: entry.uid, issue: uid });
 }
 
 /** The UID of the one issue of this project a reference names. */
@@ -135,30 +303,9 @@ function resolve(
 	files: readonly IssueFile[],
 	ref: IssueRef,
 	project: ProjectDetail,
-	shown: string,
 ): Outcome<string> {
-	if (ref.kind === "id") {
-		const key = ref.id.slice(0, ref.id.lastIndexOf("-"));
-		if (project.key !== null && key !== project.key) {
-			return failure(
-				"dependency.cross_project",
-				`${shown} can't wait on ${ref.id}: ${key} is not this project's key (${project.key}). ${LATER}`,
-				{ details: { ref: ref.ref, project_key: project.key } },
-			);
-		}
-	}
 	const found = findIssue(files, ref, project, "Name");
-	if (!found.ok) {
-		if (found.error.code !== "not_found.issue" || ref.kind !== "uid") return found;
-		return failure(
-			"not_found.issue",
-			`No issue in ${project.key ?? project.path} has the uid ${ref.uid}. ${LATER}`,
-			{
-				hint: "Run `shipfr issue list` to see the project's issues.",
-				details: { ref: ref.ref },
-			},
-		);
-	}
+	if (!found.ok) return found;
 	const { detail } = found.value;
 	if (detail.uid === null) {
 		return failure(
@@ -170,40 +317,115 @@ function resolve(
 	return success(detail.uid);
 }
 
+/** One node of the cycle search: an issue in a project, with its readable ID when found. */
+interface Node extends Target {
+	readonly id: string | null;
+	readonly key: string | null;
+}
+
 /**
- * The cycle that `from` waiting on `to` would close: `from`, `to`, and the shortest chain of `blocked_by` entries
- * from `to` back to `from`; null when there is none. Searches breadth first, in file order, so the path is stable.
+ * `dependency.cycle` when `self` waiting on `target` would close a cycle, else null. Searches breadth first from the
+ * target through `blocked_by` entries, in file order, in this project and every readable project an entry leads to
+ * (each read once). Same-project only, the error is as before; once the search reaches another project it also gives
+ * `details.path`, the IDs with their project keys, and `details.unread`, the projects it couldn't read.
  */
-function cyclePath(files: readonly IssueFile[], from: string, to: string): string[] | null {
-	const edges = new Map<string, string[]>();
-	for (const { detail } of files) {
-		if (detail.uid === null || detail.uid === from) continue;
-		edges.set(detail.uid, [...(edges.get(detail.uid) ?? []), ...detail.blocked_by]);
-	}
-	const previous = new Map<string, string>([[to, from]]);
-	const queue = [to];
-	for (let node = queue.shift(); node !== undefined; node = queue.shift()) {
-		for (const next of edges.get(node) ?? []) {
-			if (next === from) {
-				const chain = [node];
-				for (let at = node; at !== to; ) {
-					at = previous.get(at) as string;
-					chain.unshift(at);
+async function cycleRefusal(
+	files: readonly IssueFile[],
+	project: ProjectDetail,
+	self: string,
+	target: Target,
+	shown: string,
+	ref: string,
+	cross: CrossReader,
+): Promise<Outcome<never> | null> {
+	const home = project.uid;
+	const unread: UnreadProject[] = [];
+	let crossed = target.project !== home;
+	const filesOf = async (
+		uid: string,
+	): Promise<{ files: readonly IssueFile[]; key: string | null } | null> => {
+		if (uid === home) return { files, key: project.key };
+		crossed = true;
+		const linked = await cross.linked(uid);
+		if (linked.kind === "read") return { files: linked.files, key: linked.project.key };
+		if (linked.kind === "unavailable" && !unread.some((u) => u.uid === uid)) {
+			unread.push({
+				uid,
+				key: linked.key,
+				path: linked.path,
+				reason: "unavailable",
+				message: linked.message,
+			});
+		}
+		return null;
+	};
+	const nodeOf = async (t: Target): Promise<Node> => {
+		const read = await filesOf(t.project);
+		const id = read?.files.find(({ detail }) => detail.uid === t.issue)?.detail.id ?? null;
+		return { ...t, id, key: read?.key ?? null };
+	};
+	const edgesOf = async (t: Target): Promise<Target[]> => {
+		if (t.project === home && t.issue === self) return [];
+		const read = await filesOf(t.project);
+		if (read === null) return [];
+		const out: Target[] = [];
+		for (const { detail, links } of read.files) {
+			if (detail.uid !== t.issue) continue;
+			for (const entry of links ?? detail.blocked_by) out.push(targetOf(entry, t.project));
+		}
+		return out;
+	};
+	const start: Target = { project: home, issue: self };
+	let cycle: Target[] | null = null;
+	if (same(target, start)) cycle = [start, start];
+	else {
+		const keyOf = (t: Target): string => `${t.project}/${t.issue}`;
+		const previous = new Map<string, Target>([[keyOf(target), start]]);
+		const queue: Target[] = [target];
+		search: for (let node = queue.shift(); node !== undefined; node = queue.shift()) {
+			for (const next of await edgesOf(node)) {
+				if (same(next, start)) {
+					const chain = [node];
+					for (let at = node; !same(at, target); ) {
+						at = previous.get(keyOf(at)) as Target;
+						chain.unshift(at);
+					}
+					cycle = [start, ...chain, start];
+					break search;
 				}
-				return [from, ...chain, from];
+				if (previous.has(keyOf(next))) continue;
+				previous.set(keyOf(next), node);
+				queue.push(next);
 			}
-			if (previous.has(next)) continue;
-			previous.set(next, node);
-			queue.push(next);
 		}
 	}
-	return null;
-}
-
-function idOf(files: readonly IssueFile[], uid: string): string | null {
-	return files.find(({ detail }) => detail.uid === uid)?.detail.id ?? null;
-}
-
-function readableOf(files: readonly IssueFile[], uid: string): string {
-	return idOf(files, uid) ?? uid;
+	if (cycle === null) return null;
+	const nodes = await Promise.all(cycle.map(nodeOf));
+	const shownOf = (node: Node): string => node.id ?? node.issue;
+	const path = nodes.map(shownOf);
+	const targetNode = nodes[1] as Node;
+	return failure(
+		"dependency.cycle",
+		`${shown} can't wait on ${shownOf(targetNode)}: that would make a cycle, ${path.join(" → ")}. Nothing was written.`,
+		{
+			hint: same(target, start)
+				? "An issue can't wait on itself."
+				: "Remove one of these dependencies first, with `shipfr issue dep remove`.",
+			details: {
+				ref,
+				cycle: nodes.map((node) => ({ uid: node.issue, id: node.id })),
+				...(crossed
+					? {
+							path: nodes.map((node) => ({
+								project_uid: node.project,
+								project_key: node.key,
+								uid: node.issue,
+								id: node.id,
+							})),
+							unread,
+						}
+					: {}),
+			},
+		},
+	);
 }

@@ -261,6 +261,7 @@ export function main(io: AppIo): Promise<number> {
 			version: VERSION,
 			api: () => mcpApi({ files, version: VERSION, control: service, log }),
 			log,
+			...(io.user === undefined ? {} : { user: io.user }),
 			...(io.stdio === undefined ? {} : { stdio: io.stdio }),
 			...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
 			setup: (input) => mcpSetup({ api, env: io.env, home: io.home }, input),

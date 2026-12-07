@@ -1,4 +1,11 @@
-import { LIST_PAGE_MAX, READY_PAGE_DEFAULT, READY_PAGE_MAX } from "@shipfr/contracts";
+import {
+	type IssueDeps,
+	type IssueShow,
+	LIST_PAGE_MAX,
+	type Outcome,
+	READY_PAGE_DEFAULT,
+	READY_PAGE_MAX,
+} from "@shipfr/contracts";
 import type { Command } from "commander";
 import * as human from "../human.ts";
 import { collect, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
@@ -162,6 +169,21 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			const { project: chosen } = command.optsWithGlobals<{ project?: string }>();
 			const outcome = await cli.io.api.showIssue({ scope: scopeOf(cli.io.cwd, chosen), ref });
 			cli.report("issue.show", outcome, (value, here) => human.issueShow(value, here));
+		});
+
+	issue
+		.command("deps <ref>")
+		.description(
+			"what one issue waits on and what it blocks, here and in the other registered projects, with why any can't be read",
+		)
+		.action(async (ref: string, _options: unknown, command: Command) => {
+			cli.ran = "issue.deps";
+			const { project: chosen } = command.optsWithGlobals<{ project?: string }>();
+			const outcome = await cli.io.api.showIssue({ scope: scopeOf(cli.io.cwd, chosen), ref });
+			const deps: Outcome<IssueDeps> = outcome.ok
+				? { ...outcome, value: depsOf(outcome.value) }
+				: outcome;
+			cli.report("issue.deps", deps, (value, here) => human.issueDeps(value, here));
 		});
 
 	issue
@@ -598,4 +620,16 @@ function createFlagged(options: CreateOptions): string[] {
 /** Whether a person runs this command (ADR 0026): a terminal on standard input and output, and no `--json`. */
 function personAt(cli: Runner): boolean {
 	return !cli.json && cli.io.stdin.isTTY === true && cli.io.stdout.isTTY === true;
+}
+
+/** `issue deps`: the part of `issue show` about dependencies (ADR 0013). */
+function depsOf(shown: IssueShow): IssueDeps {
+	const { uid, id, title, status, revision } = shown.issue;
+	return {
+		project: shown.project,
+		issue: { uid, id, title, status, revision },
+		blockers: shown.blockers,
+		blocks: shown.blocks,
+		...(shown.unread === undefined ? {} : { unread: shown.unread }),
+	};
 }
