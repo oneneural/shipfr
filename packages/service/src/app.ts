@@ -535,6 +535,9 @@ const BROWSER_METHODS: readonly Method[] = [
 	"showRelease",
 	"createRelease",
 	"editRelease",
+	// ADR 0031: the changelog view, and the notes the browser shows before it regenerates them.
+	"releaseNotes",
+	"releaseChangelog",
 	"readyIssues",
 	"listExecutions",
 	"showExecution",

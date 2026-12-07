@@ -150,9 +150,13 @@ import type {
 	CreateReleaseInput,
 	EditReleaseInput,
 	ListReleasesInput,
+	ReleaseChangelog,
+	ReleaseChangelogInput,
 	ReleaseCreate,
 	ReleaseEdit,
 	ReleaseList,
+	ReleaseNotes,
+	ReleaseNotesInput,
 	ReleaseShow,
 	ShowReleaseInput,
 } from "./release.ts";
@@ -770,6 +774,10 @@ export interface ShipfrApi {
 	 * released one, each in one write of the release file.
 	 */
 	editRelease(input: EditReleaseInput): Promise<Outcome<ReleaseEdit>>;
+	/** A release's notes and what regenerating them from what it shipped would write, with the diff; reads only. */
+	releaseNotes(input: ReleaseNotesInput): Promise<Outcome<ReleaseNotes>>;
+	/** The project's changelog from its released and rolled-back releases, newest first; reads only. */
+	releaseChangelog(input: ReleaseChangelogInput): Promise<Outcome<ReleaseChangelog>>;
 	/** Claims an issue for the holder, or renews the holder's own live claim (SHIP-37). */
 	claimIssue(input: ClaimIssueInput): Promise<Outcome<IssueClaim>>;
 	/** Renews the holder's live claim; an expired one is `conflict.claim_lost` (SHIP-38). */

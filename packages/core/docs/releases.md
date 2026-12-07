@@ -7,7 +7,7 @@ Core owns every rule here; the store only lists, reads, creates and splices the 
 
 ## The file
 
-YAML frontmatter, then a Markdown body: the release notes, which ShipFR shows and never parses.
+YAML frontmatter, then a Markdown body: the release notes, which a ship writes when the body is empty and ShipFR otherwise shows and never parses ([notes](#notes-and-the-changelog)).
 
 | Key | Required | Rule |
 | --- | --- | --- |
@@ -52,6 +52,7 @@ A release with an error is listed with its diagnostics and never written until f
 - `shipped`: the UIDs of the issues planned for it in a `done`-category state, in readable-number order. With none, no `shipped` key is written.
 - A `shipped` list or `source` written by hand on the planned release is replaced, or set to `null` when this ship has none, so the file says what this ship froze.
 - Written one entry per line (block style), as the ADR shows them.
+- The notes, when the body is empty (or blank lines only), from the issues in `shipped` ([below](#notes-and-the-changelog)). A body people wrote, before the ship or in it, is kept.
 
 No issue file is written by the ship. An issue planned for it in neither a `done` nor a `canceled` state refuses it (`release.open_issues`, `details.issues`), unless:
 
@@ -66,6 +67,17 @@ A release that isn't planned is `release.wrong_status`. A release is never moved
 
 `status: rolled_back` with a `reason` (CLI `release rollback --reason`) on a released release writes `status`, `rolled_back_at` and `rollback_reason`, and touches no issue. A release that isn't released is `release.wrong_status`. Shipping again is a new release.
 
+## Notes and the changelog
+
+The notes are the body ([ADR 0031, call 7](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#release-notes-and-the-changelog-ship-159-call-7)). `release-notes.ts` holds the pure parts.
+
+- **At ship,** an empty body gets the shipped issues grouped by their `type`: `feature` under `### Added`, `bug` under `### Fixed`, any other type and none under `### Changed`; in each group `- <title> (<ID>)` in the `shipped` order (readable number), the title on one line; empty groups left out. The body starts with a blank line after `---`. A ship with no done issue writes no notes. The notes are part of the ship's one write.
+- **After that** the body is people's text: a roll back or any other edit leaves it alone.
+- **`releaseNotes`** (CLI `release notes`) reads the body as `notes` and, for a released or rolled-back release, `generated`: the notes regenerated from `shipped`, each issue as it is now (an issue no longer in the project is named by its UID under Changed), with `diff`, the line diff from `notes` to `generated`. A planned release, or one that shipped no issue, has `generated: null`. It writes nothing.
+- **`regenerate_notes`** on `editRelease` replaces the body with `generated`, as one revision-checked, journaled write; `unchanged` when they already match. A planned release is `release.wrong_status` (`details.allowed`), one that shipped no issue is `invalid_input` with its body kept, and with `body` or `status` it is `invalid_input`. Its `expected_revision` is a precondition left out of the idempotency key, so a keyed resend after a lost answer replays the first result.
+- **`releaseChangelog`** (CLI `release changelog`, MCP `release_list` with `format: "changelog"`) derives the changelog on each read: the marker line `<!-- shipfr release changelog -->` (`CHANGELOG_MARKER` in `@shipfr/contracts`), `# Changelog`, then for each released and rolled-back release `## <version> (<UTC date of released_at>)`, with ` (rolled back)` after a rolled-back one, and its notes with their surrounding blank lines trimmed. Newest first by `released_at`, a tie by the higher release number; a hand-written release without a readable `released_at` comes last as `(no date)`. Planned releases are left out. `releases` lists the ones shown, in order.
+- **`--output`** is the CLI's: it writes a new file, or replaces one whose first line is the marker (`isGeneratedChangelog`); any other file is `changelog.not_generated` (conflict) and left as it is.
+
 ## Reopening a shipped issue
 
 A reopened issue stays in the `shipped` list of every release that holds it and keeps its `release_uid`; no release file is edited. The reopen's consequences add "It shipped in 0.12.0; the release keeps it" for each, and `issue show` lists them in `shipped_in` (text: `Shipped in  0.12.0, reopened`). Filing it into a later release moves only its `release_uid`.
@@ -79,5 +91,7 @@ A release write that wrote something publishes `project.edited` with `fields: ["
 | File | Holds |
 | --- | --- |
 | `releases.ts` | The release kind on `planning-records.ts`: its keys, refs by version, duplicates, links and `shipped_in` |
-| `release-views.ts` | `release list` and `show`, with the issues |
-| `release-writes.ts` | `release create`, `edit`, ship and roll back |
+| `release-views.ts` | `release list` and `show`, with the issues, the notes read and the changelog |
+| `release-writes.ts` | `release create`, `edit`, ship (with its notes), roll back and `regenerate_notes` |
+| `release-notes.ts` | The notes' groups, regenerated notes, and the changelog's order and Markdown |
+| `line-diff.ts` | The line diff shared with plan reviews; past a million cells it shows every line removed, then added |

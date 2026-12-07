@@ -186,6 +186,8 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		showRelease: call("showRelease"),
 		createRelease: call("createRelease"),
 		editRelease: call("editRelease"),
+		releaseNotes: call("releaseNotes"),
+		releaseChangelog: call("releaseChangelog"),
 		claimIssue: call("claimIssue"),
 		renewClaim: call("renewClaim"),
 		releaseClaim: call("releaseClaim"),

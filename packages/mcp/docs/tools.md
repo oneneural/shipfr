@@ -234,8 +234,9 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - `data`: `CycleEdit`: `changes`, `previous_revision` and the new `revision`; an overlap is refused as on create.
     Moving a cycle's unfinished issues on has no tool: `issue_edit` each one's `cycle`, or ask a person to run `shipfr cycle move-unfinished`
 - `release_list`, as `shipfr release list` ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-07-releases-as-built-ship-3377))
-  - Arguments: `limit?`, `cursor?`
+  - Arguments: `limit?`, `cursor?`, `format?` (`releases`, the default, or `changelog`)
   - `data`: `ReleaseList` with this page's `releases` (each with `version`, `status`: `planned`, `released` or `rolled_back`, `due`, `released_at`, `shipped_count`, `revision`, `diagnostics` and `progress` of the issues planned for it), `total`, `next_cursor`
+  - With `format: "changelog"`, as `shipfr release changelog --json`: `ReleaseChangelog`, the `markdown` (the marker line, `# Changelog`, then each released and rolled-back release newest first with its notes) and its `releases` in order. Not paged: `limit` or `cursor` with it is `invalid_input`
 - `release_show`, as `shipfr release show`
   - Arguments: `ref` (`release-1` in any case, a UID or the version; a version two releases have is `identity.ambiguous_id`)
   - `data`: `ReleaseShow`: the `release` with its `body`, `source`, `tag`, `url` and roll back, its `issues` by state in workflow order, and `shipped`: each frozen UID with the issue it names now
@@ -244,9 +245,10 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - `data`: `ReleaseCreate`: the new planned release, `release-<n+1>`, with its `revision`. A version another release has is `release.version_taken`
 - `release_edit`, as `shipfr release edit`, `ship` and `rollback`
   - Arguments: `ref`, `expected_revision`, then any of `version` (only while planned), `title`, `due`, `tag`, `url` (each but `version` null clears it), `body`; or `status`:
-    `released` ships a planned release (with `commit?`, `repository?`, and `leave_out?` or `move_open_to?`), `rolled_back` rolls back a released one (with `reason`); `idempotency_key?`
+    `released` ships a planned release (with `commit?`, `repository?`, and `leave_out?` or `move_open_to?`), `rolled_back` rolls back a released one (with `reason`); or `regenerate_notes: true` alone; `idempotency_key?`
   - `data`: `ReleaseEdit`: `changes`, `previous_revision`, the new `revision` and, for a ship, `ship` (`shipped`, `canceled`, each open issue's edit in `open`, and `source_from`).
     Open issues refuse a ship with `release.open_issues` (`details.issues`); another status move is `release.wrong_status`. Ship and roll back are a person's decision
+    A ship writes the notes into an empty body from the issues it shipped (Added, Fixed, Changed by type). `regenerate_notes` replaces the body with notes regenerated from them, over what people wrote, so it too is done only when asked; on a planned release it is `release.wrong_status`, on one that shipped no issue `invalid_input` (the body is kept), and with `body` or `status` `invalid_input`; a resend with the same `idempotency_key` replays the first result even though the release's revision moved
 - `server_info` (no CLI command; `shipfr mcp doctor` checks the same from outside)
   - Arguments: none
   - `data`: `ServerInfo`: `shipfr_version`, `protocol_version` (agreed) and `protocol_versions` (pinned), `client` (from `initialize`), `session` (`id`, `agent`, `actor`, `via`; never a token), `cwd`,

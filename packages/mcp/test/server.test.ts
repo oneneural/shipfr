@@ -118,6 +118,8 @@ function fakeApi(
 		showRelease: answer("showRelease"),
 		createRelease: answer("createRelease"),
 		editRelease: answer("editRelease"),
+		releaseNotes: answer("releaseNotes"),
+		releaseChangelog: answer("releaseChangelog"),
 		claimIssue: answer("claimIssue"),
 		renewClaim: answer("renewClaim"),
 		releaseClaim: answer("releaseClaim"),
@@ -947,6 +949,24 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				expected_revision: "sha256:abcdefabcdef",
 				actor: "ship-cl",
 			},
+		],
+		[
+			"release_edit",
+			{ ref: "0.12.0", regenerate_notes: true, expected_revision: "sha256:abcdefabcdef" },
+			"editRelease",
+			{
+				scope: { cwd: CWD },
+				ref: "0.12.0",
+				regenerate_notes: true,
+				expected_revision: "sha256:abcdefabcdef",
+				actor: "ship-cl",
+			},
+		],
+		[
+			"release_list",
+			{ project: "ATL", format: "changelog" },
+			"releaseChangelog",
+			{ scope: { cwd: CWD, project: "ATL" } },
 		],
 		[
 			"issue_edit",
@@ -1792,6 +1812,12 @@ describe("a wrong shape is invalid_input with its paths, and the API isn't calle
 		["issue_edit", { ref: "ATL-1", expected_revision: "x", blocked: true }, ""],
 		["issue_block", { ref: "ATL-1", expected_revision: "x", type: "decision" }, "reason"],
 		["issue_unblock", { ref: "ATL-1" }, "expected_revision"],
+		["release_list", { format: "markdown" }, "format"],
+		[
+			"release_edit",
+			{ ref: "0.12.0", expected_revision: "x", regenerate_notes: "yes" },
+			"regenerate_notes",
+		],
 		// Dependencies go through issue_dep_add and issue_dep_remove only.
 		["issue_edit", { ref: "ATL-1", expected_revision: "x", add_blocked_by: ["ATL-2"] }, ""],
 		["issue_dep_add", { ref: "ATL-1", on: [], expected_revision: "x" }, "on"],
@@ -2762,5 +2788,24 @@ describe("issue_comments (SHIP-300.4, ADR 0021)", () => {
 				error: { code: "invalid_input" },
 			});
 		}
+	});
+});
+
+describe("release_list's changelog (ADR 0031, call 7)", () => {
+	it("is not paged: limit or cursor with format changelog is invalid_input, and the API isn't called", async () => {
+		const calls: Calls = [];
+		const client = await connect(fakeApi({}, calls));
+		for (const extra of [{ limit: 5 }, { cursor: "c1" }]) {
+			const { envelope, isError } = await call(client, "release_list", {
+				format: "changelog",
+				...extra,
+			});
+			expect(isError).toBe(true);
+			expect(envelope.error).toMatchObject({
+				code: "invalid_input",
+				details: { field: Object.keys(extra)[0] },
+			});
+		}
+		expect(calls).toStrictEqual([]);
 	});
 });

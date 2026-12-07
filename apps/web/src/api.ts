@@ -29,6 +29,7 @@ import {
 	type ProjectList,
 	type ProjectSummary,
 	type ReadyList,
+	type ReleaseChangelog,
 	type ReleaseList,
 	type ReleaseShow,
 	type RequestList,
@@ -362,6 +363,17 @@ export const milestoneQuery = (projectUid: string, ref: string) =>
 			unwrap(service.showMilestone({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
 		// A milestone that is gone stays gone: say so at once rather than after retries.
 		retry: false,
+	});
+
+/**
+ * A project's changelog (ADR 0031): its released and rolled-back releases newest first, as Markdown. Under the
+ * project's key, so a release change (`project.edited` with `fields: ["releases"]`) reads it again.
+ */
+export const changelogQuery = (projectUid: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "changelog"],
+		queryFn: (): Promise<ReleaseChangelog> =>
+			unwrap(service.releaseChangelog({ scope: { cwd: NO_FOLDER, project: projectUid } })),
 	});
 
 /**
