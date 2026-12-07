@@ -19,6 +19,10 @@ import { parseIdempotencyKey, takeKey } from "./idempotency.ts";
 import { refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import type { ClaimReader, Clock, ContentReader, RegistryReader } from "./ports.ts";
+
+/** An execution write's ports, and where other projects are, for cross-project prerequisites (ADR 0013). */
+type NextPorts = ExecutionPorts & { readonly registry?: RegistryReader };
+
 import { issueRow, type ReadyEntry, type ReadyWork, readyWork } from "./ready.ts";
 import { archivedError } from "./writable.ts";
 
@@ -57,7 +61,7 @@ export async function peekNext(
  * the next. The status never changes. With an idempotency key, a repeat returns the first call's issue and claim.
  */
 export async function claimNext(
-	ports: ExecutionPorts,
+	ports: NextPorts,
 	project: ProjectDetail,
 	ask: Omit<NextAsk, "runner" | "workspace" | "folder">,
 	/** What a started execution's file begins with (ADR 0030). */
@@ -99,7 +103,7 @@ export async function claimNext(
 }
 
 async function pickAndClaim(
-	ports: ExecutionPorts,
+	ports: NextPorts,
 	project: ProjectDetail,
 	asked: Asked,
 	start: boolean,

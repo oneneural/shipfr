@@ -41,6 +41,10 @@ export interface IssueFile {
 	 * order and forms are kept. Absent for a stand-in, and empty when the key is missing or breaks its rule.
 	 */
 	readonly links?: readonly LinkEntry[];
+	/** The `related` entries as written, in file order (ADR 0031): what a related edit starts from. */
+	readonly related?: readonly LinkEntry[];
+	/** `duplicate_of` as written (ADR 0031); null when it has none or it breaks its rule. */
+	readonly duplicate?: LinkEntry | null;
 }
 
 /** A frozen parse's views, each for the file name and workflow states it was checked with. */
@@ -187,6 +191,13 @@ function checkIssue(
 		value("project_uid") as string | null,
 		value("uid") as string | null,
 	);
+	const home = value("project_uid") as string | null;
+	const self = value("uid") as string | null;
+	const relatedShown = shownLinks(writtenLinks(value("related")), home);
+	const duplicate = writtenLink(value("duplicate_of"));
+	const duplicateShown = duplicate === null ? [] : shownLinks([duplicate], home);
+	// A `related` entry naming the issue itself, in either form, makes the file invalid, as for `blocked_by` (ADR 0031).
+	const relatedSelf = self !== null && relatedShown.includes(self);
 	const detail = {
 		uid: value("uid") as string | null,
 		id: value("id") as string | null,
@@ -212,6 +223,8 @@ function checkIssue(
 		due: value("due") as string | null,
 		blocked_by: links.same,
 		...(links.cross.length === 0 ? {} : { cross_project_blocked_by: links.cross }),
+		...(relatedShown.length === 0 ? {} : { related: relatedShown }),
+		...(duplicateShown[0] === undefined ? {} : { duplicate_of: duplicateShown[0] }),
 		documents: (value("documents") as string[] | null) ?? [],
 		body: source.body,
 		body_line: source.bodyLine,
@@ -229,12 +242,15 @@ function checkIssue(
 		rawId: typeof rawId === "string" || typeof rawId === "number" ? rawId : null,
 		bodyLine: source.bodyLine,
 		links: writtenLinks(value("blocked_by")),
+		related: writtenLinks(value("related")),
+		duplicate,
 		detail: complete(
 			detail,
 			[
 				...validation.diagnostics,
 				...rankDiagnostics(source),
 				...(links.self ? [selfEntryDiagnostic(source)] : []),
+				...(relatedSelf ? [selfEntryDiagnostic(source, "related")] : []),
 				...criteriaDiagnostics(criteria, source.bodyLine),
 			],
 			validation.newerSchema,
@@ -350,25 +366,50 @@ function linkEntriesOf(
 	return { same, cross, self };
 }
 
-/** A valid `blocked_by` as written: each UID string, and each mapping with only its two keys. */
+/** A valid `blocked_by` or `related` as written: each UID string, and each mapping with only its two keys. */
 function writtenLinks(raw: unknown): LinkEntry[] {
 	if (!Array.isArray(raw)) return [];
-	return raw.map((entry): LinkEntry => {
-		if (typeof entry === "string") return entry;
-		const { project_uid, issue_uid } = entry as CrossProjectEntry;
-		return { project_uid, issue_uid };
-	});
+	return raw.map((entry): LinkEntry => writtenLink(entry) as LinkEntry);
+}
+
+/** A valid link entry as written (`duplicate_of`, ADR 0031): the UID, or the mapping with only its two keys. */
+function writtenLink(raw: unknown): LinkEntry | null {
+	if (typeof raw === "string") return raw;
+	if (raw === null || typeof raw !== "object") return null;
+	const { project_uid, issue_uid } = raw as CrossProjectEntry;
+	return { project_uid, issue_uid };
+}
+
+/**
+ * Entries as `IssueDetail` shows them (ADR 0031), in file order, each issue once: a mapping naming the issue's own
+ * project as its plain UID.
+ */
+function shownLinks(written: readonly LinkEntry[], home: string | null): LinkEntry[] {
+	const shown: LinkEntry[] = [];
+	const seen = new Set<string>();
+	for (const entry of written) {
+		const plain = typeof entry === "string" || entry.project_uid === home;
+		const target = plain ? (typeof entry === "string" ? entry : entry.issue_uid) : entry;
+		const key = typeof target === "string" ? target : `${target.project_uid}/${target.issue_uid}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		shown.push(target);
+	}
+	return shown;
 }
 
 function selfEntryDiagnostic(
 	source: Parameters<typeof locate>[0] & { data: Readonly<Record<string, unknown>> },
+	key: "blocked_by" | "related" = "blocked_by",
 ): Diagnostic {
 	return {
 		code: "validation.bad_value",
 		severity: "error",
 		message:
-			"`blocked_by` must be a list of issue UIDs, or mappings of project_uid and issue_uid; one mapping names the issue itself.",
-		...locate(source)("blocked_by"),
+			key === "related"
+				? "`related` must be a list of issue UIDs, or mappings of project_uid and issue_uid; one names the issue itself."
+				: "`blocked_by` must be a list of issue UIDs, or mappings of project_uid and issue_uid; one mapping names the issue itself.",
+		...locate(source)(key),
 	};
 }
 
@@ -480,6 +521,8 @@ function complete(
 		due,
 		blocked_by,
 		cross_project_blocked_by,
+		related,
+		duplicate_of,
 		documents,
 		body,
 		body_line,
@@ -520,6 +563,8 @@ function complete(
 		...(cross_project_blocked_by === undefined || cross_project_blocked_by.length === 0
 			? {}
 			: { cross_project_blocked_by }),
+		...(related === undefined || related.length === 0 ? {} : { related }),
+		...(duplicate_of === undefined ? {} : { duplicate_of }),
 		documents,
 		body,
 		body_line,

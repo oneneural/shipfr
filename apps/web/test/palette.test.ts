@@ -161,6 +161,7 @@ const actions = () => ({
 	search: vi.fn<CommandActions["search"]>(),
 	createIssue: vi.fn<CommandActions["createIssue"]>(),
 	edit: vi.fn<CommandActions["edit"]>(),
+	link: vi.fn<CommandActions["link"]>(),
 	setTheme: vi.fn<CommandActions["setTheme"]>(),
 	setIssueView: vi.fn<CommandActions["setIssueView"]>(),
 	showShortcuts: vi.fn<CommandActions["showShortcuts"]>(),
@@ -317,6 +318,76 @@ describe("the command registry (SHIP-299.1)", () => {
 		expect(typed?.title).toBe("Assign to “kim”");
 		typed?.run(act);
 		expect(act.edit).toHaveBeenLastCalledWith(issue, "assignee", "kim");
+	});
+
+	it("relates, unrelates and marks a duplicate, by a listed issue or a typed ID (ADR 0031)", () => {
+		const web7 = {
+			uid: "u-web-7",
+			resolved: true,
+			id: "WEB-7",
+			title: "Share a trip",
+			status: "todo",
+			project_uid: "uid-WEB",
+			project_key: "WEB",
+		};
+		const others = [
+			{ id: "ATL-42", title: "Add email sign-in", status: "ready" },
+			{ id: "ATL-9", title: "Write the README", status: "done" },
+			{ id: "ATL-7", title: "Old sign-in", status: "todo" },
+		];
+		const bare = focus({ others });
+		expect(ids(context({ issue: bare }))).toEqual(
+			expect.arrayContaining(["issue.relate", "issue.duplicate", "issue.duplicate.keep"]),
+		);
+		// Remove related and Not a duplicate need its links, and one of them there.
+		expect(ids(context({ issue: bare }))).not.toContain("issue.unrelate");
+		expect(ids(context({ issue: bare }))).not.toContain("issue.duplicate.clear");
+		const issue = focus({ others, links: { related: [web7], duplicateOf: null } });
+		expect(ids(context({ issue }))).toContain("issue.unrelate");
+
+		const act = actions();
+		const relate = COMMANDS.find((c) => c.id === "issue.relate")?.choose?.(context({ issue }));
+		// Not itself; another project's issue is typed by its ID.
+		expect(relate?.choices.map((c) => c.id)).toStrictEqual(["relate:ATL-9", "relate:ATL-7"]);
+		expect(relate?.typed?.("atl-9")).toBeNull();
+		const typed = relate?.typed?.(" WEB-8 ");
+		expect(typed?.title).toBe("Relate to “WEB-8”");
+		typed?.run(act);
+		expect(act.link).toHaveBeenLastCalledWith(issue, { kind: "relate", ref: "WEB-8" });
+
+		const unrelate = COMMANDS.find((c) => c.id === "issue.unrelate")?.choose?.(context({ issue }));
+		unrelate?.choices[0]?.run(act);
+		expect(act.link).toHaveBeenLastCalledWith(issue, { kind: "unrelate", ref: "WEB-7" });
+
+		const duplicate = COMMANDS.find((c) => c.id === "issue.duplicate")?.choose?.(
+			context({ issue }),
+		);
+		duplicate?.choices.find((c) => c.id === "duplicate:ATL-7")?.run(act);
+		expect(act.link).toHaveBeenLastCalledWith(issue, { kind: "duplicate", ref: "ATL-7" });
+		// The same, keeping its status, as the issue page's Keep status box does.
+		const keep = COMMANDS.find((c) => c.id === "issue.duplicate.keep")?.choose?.(
+			context({ issue }),
+		);
+		expect(keep?.placeholder).toContain("keeps its status");
+		keep?.choices.find((c) => c.id === "duplicate-keep:ATL-7")?.run(act);
+		expect(act.link).toHaveBeenLastCalledWith(issue, {
+			kind: "duplicate",
+			ref: "ATL-7",
+			keepStatus: true,
+		});
+		keep?.typed?.("WEB-8")?.run(act);
+		expect(act.link).toHaveBeenLastCalledWith(issue, {
+			kind: "duplicate",
+			ref: "WEB-8",
+			keepStatus: true,
+		});
+
+		const marked = focus({ others, links: { related: [], duplicateOf: { ...web7 } } });
+		COMMANDS.find((c) => c.id === "issue.duplicate.clear")?.run?.(context({ issue: marked }), act);
+		expect(act.link).toHaveBeenLastCalledWith(marked, { kind: "duplicate", ref: null });
+		expect(ids(context({ issue: { ...marked, editable: false } }))).not.toContain(
+			"issue.duplicate.clear",
+		);
 	});
 
 	it("goes to a project's views by their paths", () => {

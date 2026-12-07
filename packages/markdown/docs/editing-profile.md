@@ -104,15 +104,17 @@ What ShipFR writes, by what the file has:
 - **A list with mappings (`blocked_by` naming another project's issue, ADR 0013):** the same item rules, an item matched by its value (a mapping by its keys and values, in any key order).
   In a block list a new mapping is a block mapping: its first key after the first item's dash and indent, the next keys under it two columns in (`  - project_uid: …` then `    issue_uid: …`); a removed one loses all its lines.
   In a flow list a new mapping is `{ project_uid: …, issue_uid: … }`, and a removed one loses its text.
-  With no list, a list holding a mapping starts as a block list (`blocked_by:` then its item lines).
+  With no key at all, a list holding a mapping starts as a block list (`blocked_by:` then its item lines); a key that is there with no list (`null`, `~`, no value, `[]`) gets one flow line in place of its value, `blocked_by: [{ project_uid: …, issue_uid: … }]`, which reads the same.
   A mapping item with a comment, a nested value or an anchor is refused (`edit.refused`), as for strings.
 - **A mapping (`estimate:` with `  value:` and `  unit:` lines, or `{value: 3, unit: points}`) with exactly the asked keys:** each entry's value spliced as a single value, keeping its style, so the form stays.
   Other keys, or keys missing, are `refused.value_shape`.
 - **No mapping (missing, `null`, no value):** one flow line, `estimate: { value: 3, unit: points }`, inserted or in place of the null.
+- **A mapping where the file has a single value, with `replaceScalar` (only `duplicate_of`, ADR 0031, when it changes from a UID to another project's issue):** the flow mapping in place of the value's text, on its line; a comment after it stays.
+  Without `replaceScalar` it is `refused.value_shape`. The other way, a UID in place of a mapping, is `replaceCollection`'s.
 - **A clear of a list or mapping:** `null` in place of the whole value: for a block value that means in place of its entry lines, which are the value; the key's line stays and nothing else moves.
   An empty or missing one is left as it is.
   Callers clear rather than write an empty list.
-- **A single value where the file has a list or mapping, with `replaceCollection` (only `workflow use`, for a `workflow` written that way):** the value in place of the whole list or mapping, as a clear puts `null`:
+- **A single value where the file has a list or mapping, with `replaceCollection` (`workflow use`, for a `workflow` written that way, and `duplicate_of` changing from a mapping to a UID):** the value in place of the whole list or mapping, as a clear puts `null`:
   a flow one where it stands, a block one in place of its entry lines, the key's line kept.
   Without `replaceCollection` it is `refused.value_not_scalar`, and either way a list or mapping with a comment inside, an anchor, a tag or a nested value is refused as for any edit of it.
 - **A body:** the text after the closing `---` line is replaced; every frontmatter byte stays.
