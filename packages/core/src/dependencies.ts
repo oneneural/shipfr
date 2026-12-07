@@ -36,7 +36,7 @@ interface Target {
 const same = (a: Target, b: Target): boolean => a.project === b.project && a.issue === b.issue;
 
 /** An entry as written, as the target it names; a mapping naming the home project is the plain UID (ADR 0013). */
-export function targetOf(entry: LinkEntry, home: string | null): Target {
+function targetOf(entry: LinkEntry, home: string | null): Target {
 	return typeof entry === "string"
 		? { project: home ?? "", issue: entry.toLowerCase() }
 		: { project: entry.project_uid, issue: entry.issue_uid };

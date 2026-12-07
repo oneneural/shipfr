@@ -18,7 +18,7 @@ import { readWorkflow, statesOf } from "./workflow.ts";
 // project, each project at most once per read, and judged by that project's own workflow.
 
 /** A project a cross-project entry names, as one read found it. */
-export type LinkedProject =
+type LinkedProject =
 	| {
 			readonly kind: "read";
 			readonly project: ProjectDetail;
@@ -41,12 +41,6 @@ export type LinkedProject =
 export type LinkedSet = ReadonlyMap<string, LinkedProject>;
 
 export const NO_LINKED: LinkedSet = new Map();
-
-/** What reading other projects needs: their files, and the registry that says where they are. */
-export interface CrossPorts {
-	readonly content: ContentReader;
-	readonly registry: RegistryReader;
-}
 
 /** Reads one registered project for a cross-project read: its descriptor (unless viewed already), workflow and issues. */
 async function readLinked(
@@ -176,7 +170,7 @@ export async function loadLinked(
 }
 
 /** A registered project other than the home one, with its descriptor read (its issues aren't). */
-export interface Registered {
+interface Registered {
 	readonly entry: RegistryEntry;
 	readonly project: ProjectDetail;
 }
