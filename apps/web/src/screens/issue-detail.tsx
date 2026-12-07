@@ -1048,7 +1048,7 @@ function EpicRow({ epic, project }: { epic: EpicLink; project: string }): ReactE
 	return (
 		<Link
 			to="/projects/$ref/epics/$epic"
-			params={{ ref: project, epic: epic.id }}
+			params={{ ref: project, epic: epic.uid }}
 			data-epic={epic.id}
 			className="flex min-w-0 items-start gap-1.5 underline-offset-4 hover:underline"
 		>

@@ -1,4 +1,6 @@
-import type { Envelope, EpicShow, IssueShow, WebOpen } from "@shipfr/contracts";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Envelope, EpicList, EpicShow, IssueShow, WebOpen } from "@shipfr/contracts";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
@@ -9,7 +11,7 @@ import { browser, js, shows, showsLive } from "./web-harness.ts";
 
 // ADR 0031: epics in a real browser (web-harness.ts) against the built binary and web build. G then E opens the Epics
 // view with each epic's progress (done out of the issues not canceled); New epic creates one as the local user and
-// opens it; its page changes its status; an issue's Epic property puts it in an epic; the list filters by epic; the
+// opens it (by UID, so two epics sharing an ID both open); its page changes its title, status, due date and body; an issue's Epic property puts it in an epic; the list filters by epic; the
 // palette offers New epic and Set epic; an epic changed from the CLI shows live; and axe finds nothing in light and
 // dark. Every wait is an arrival check (`shows`) except the CLI's change, which is the live budget (`showsLive`).
 
@@ -88,10 +90,11 @@ describe.skipIf(browser === null)("epics in the browser (ADR 0031)", () => {
 			await accessible(page, "the new-epic dialog");
 			await page.fill("[data-new-epic-dialog] input[name=title]", "Trip sharing");
 			await page.click("[data-new-epic-submit]");
-			await page.waitForURL(`${address}/projects/ATL/epics/epic-2`);
 			await shows(page, `document.querySelector('[data-epic-page="epic-2"]') !== null`);
 			const created = data<EpicShow>(m, atlas, ["epic", "show", "epic-2"]).epic;
 			expect(created).toMatchObject({ title: "Trip sharing", status: "open" });
+			// The app names an epic by its UID, which no two valid files share.
+			expect(page.url()).toBe(`${address}/projects/ATL/epics/${created.uid}`);
 			await accessible(page, "an epic's page");
 
 			// Its status, from the menu: done, written to the file.
@@ -169,6 +172,99 @@ describe.skipIf(browser === null)("epics in the browser (ADR 0031)", () => {
 			expect(await js<boolean>(page, "window.__sameDocument === true")).toBe(true);
 		},
 		// One long walk through the views, light and dark, each with four axe runs.
+		2 * PROCESS_TIMEOUT,
+	);
+
+	it(
+		"edits an epic's title, due date and body, and opens each of two epics sharing an ID",
+		async () => {
+			const { m, atlas, address, page } = await setup("light");
+			// A copy of epic-1's file under a new UID: the same ID is only a warning, so both stay valid.
+			const folder = join(atlas, ".shipfr", "epics");
+			const [original] = readdirSync(folder);
+			if (original === undefined) throw new Error("no epic file");
+			const source = readFileSync(join(folder, original), "utf8");
+			const uid = /^uid: "([^"]+)"$/m.exec(source)?.[1];
+			if (uid === undefined) throw new Error("no uid");
+			const twinUid = `${uid.slice(0, -4)}${uid.endsWith("0000") ? "1111" : "0000"}`;
+			writeFileSync(
+				join(folder, "epic-1-twin.md"),
+				source
+					.replace(`uid: "${uid}"`, `uid: "${twinUid}"`)
+					.replace('title: "Sign in"', 'title: "Twin"'),
+			);
+			const listed = data<EpicList>(m, atlas, ["epic", "list"]).epics;
+			expect(listed.map((e) => [e.id, e.valid])).toStrictEqual([
+				["epic-1", true],
+				["epic-1", true],
+			]);
+
+			// The twin opens by its UID and takes a status, which the first keeps.
+			await page.goto(`${address}/projects/ATL/epics`);
+			await shows(page, `document.querySelectorAll('[data-epic-row="epic-1"]').length === 2`);
+			await page.click(`a[href$="/epics/${twinUid}"]`);
+			await shows(page, `document.querySelector("[data-epic-page] h1")?.textContent === "Twin"`);
+			await page.click('[data-edit="epic-status"]');
+			await page.click('[data-epic-status-option="canceled"]');
+			await shows(
+				page,
+				`document.querySelector('[data-edit="epic-status"] [data-epic-status]')?.dataset.epicStatus === "canceled"`,
+			);
+			expect(data<EpicShow>(m, atlas, ["epic", "show", twinUid]).epic.status).toBe("canceled");
+			expect(data<EpicShow>(m, atlas, ["epic", "show", uid]).epic.status).toBe("open");
+
+			// epic-1's page: its title in place, then a due date, then its body.
+			await page.goto(`${address}/projects/ATL/epics/${uid}`);
+			await page.click("[data-epic-page] [data-edit-title-text]");
+			await page.fill("[data-epic-page] [data-edit-title]", "Passkey sign-in");
+			await page.keyboard.press("Enter");
+			await shows(
+				page,
+				`document.querySelector("[data-epic-page] [data-edit-title-text]")?.textContent === "Passkey sign-in"`,
+			);
+			await page.click('[data-edit="epic-due"]');
+			await page.fill("[data-epic-due-input]", "2027-01-15");
+			await page.click("[data-epic-due-save]");
+			await shows(
+				page,
+				`document.querySelector('[data-edit="epic-due"]')?.textContent === "2027-01-15"`,
+			);
+			await page.click("[data-epic-edit-body]");
+			await page.fill('[data-edit="epic-body"]', "Sign in with a passkey, then **ATL-42**.");
+			await page.click("[data-epic-body-save]");
+			await shows(
+				page,
+				`document.querySelector("[data-epic-page] strong")?.textContent === "ATL-42"`,
+			);
+			await accessible(page, "an edited epic's page");
+			const edited = data<EpicShow>(m, atlas, ["epic", "show", uid]).epic;
+			expect(edited).toMatchObject({ title: "Passkey sign-in", due: "2027-01-15" });
+			expect(edited.body).toBe("\nSign in with a passkey, then **ATL-42**.\n");
+
+			// A body changed from the CLI while the field is open is refused, and the text stays.
+			await page.click("[data-epic-edit-body]");
+			await page.fill('[data-edit="epic-body"]', "Mine");
+			const theirsFile = join(atlas, "..", "theirs.md");
+			writeFileSync(theirsFile, "\nTheirs\n");
+			const theirs = shipfr(["epic", "edit", uid, "--body-file", theirsFile], atlas, m);
+			expect(theirs.code, theirs.stderr).toBe(0);
+			await page.click("[data-epic-body-save]");
+			await shows(page, `document.querySelector("[data-epic-refusal]") !== null`);
+			expect(await js(page, `document.querySelector('[data-edit="epic-body"]')?.value`)).toBe(
+				"Mine",
+			);
+			expect(data<EpicShow>(m, atlas, ["epic", "show", uid]).epic.body).toBe("\nTheirs\n");
+
+			// The due date clears.
+			await page.keyboard.press("Escape");
+			await page.click('[data-edit="epic-due"]');
+			await page.click("[data-epic-due-clear]");
+			await shows(
+				page,
+				`document.querySelector('[data-edit="epic-due"]')?.textContent === "No due date"`,
+			);
+			expect(data<EpicShow>(m, atlas, ["epic", "show", uid]).epic.due).toBeNull();
+		},
 		2 * PROCESS_TIMEOUT,
 	);
 });

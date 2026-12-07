@@ -10,11 +10,20 @@ import type {
 import { EPIC_STATUSES } from "@shipfr/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
-import { AlertTriangle, Layers, Plus, X } from "lucide-react";
-import { type FormEvent, type ReactElement, useEffect, useId, useMemo, useState } from "react";
+import { AlertTriangle, Layers, Pencil, Plus, X } from "lucide-react";
+import {
+	type FormEvent,
+	type ReactElement,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { epicQuery, epicsQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
-import { Markdown } from "../components/markdown.tsx";
+import { EditableTitle } from "../components/edit-fields.tsx";
+import { type IssueRefs, Markdown } from "../components/markdown.tsx";
 import { MilestoneProgressBar } from "../components/milestone-progress.tsx";
 import { PriorityIcon } from "../components/priority-icon.tsx";
 import { Problems } from "../components/problems.tsx";
@@ -28,7 +37,14 @@ import {
 	MenuTrigger,
 } from "../components/ui/menu.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
-import { closedWithOpen, createEpic, EPIC_STATUS_LABEL, epicRef, setEpicStatus } from "../epics.ts";
+import {
+	closedWithOpen,
+	createEpic,
+	EPIC_STATUS_LABEL,
+	type EpicChange,
+	editEpicFields,
+	epicRef,
+} from "../epics.ts";
 import { useIssueRefs } from "../issue-refs.ts";
 import { fileName, fullTime, groupIssues } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
@@ -43,7 +59,8 @@ const APP_TITLE = "ShipFR";
 
 /**
  * A project's epics (ADR 0031): each with its status, progress and due date, opening its page; or, with `epic`, that
- * one with its issues by state. New epic creates one, and the epic's page changes its status, as the local user. Live:
+ * one with its issues by state. New epic creates one, and the epic's page changes its title, status, due date and
+ * body, as the local user. Live:
  * an issue change moves the progress, and an epic file changed by ShipFR or outside it (`project.edited` with
  * `fields: ["epics"]`) reads them again.
  */
@@ -182,7 +199,7 @@ function EpicRow({ epic, project }: { epic: EpicSummary; project: string }): Rea
 		<Link
 			to="/projects/$ref/epics/$epic"
 			params={{ ref: project, epic: target }}
-			data-epic-row={target}
+			data-epic-row={epic.id ?? target}
 			className={cn(
 				GRID,
 				row,
@@ -325,6 +342,7 @@ function EpicContent({
 	const groups = useMemo(() => groupIssues(issues, viewStates(states)), [issues, states]);
 	const issueRefs = useIssueRefs(epic.body ?? "", project.uid);
 	const caveat = closedWithOpen(epic);
+	const edit = useEpicEdit(epic, project);
 	return (
 		<article
 			data-epic-page={epic.id ?? epic.uid ?? epic.file}
@@ -335,25 +353,39 @@ function EpicContent({
 					<EpicIcon status={epic.status} />
 					{epic.id ?? fileName(epic.file)}
 				</span>
-				<h1
-					className={cn(
-						"font-semibold text-xl leading-7",
-						epic.title === null && "text-muted-foreground",
-					)}
-				>
-					{epic.title ?? fileName(epic.file)}
-				</h1>
+				{edit.editable && epic.title !== null ? (
+					<EditableTitle
+						as="h1"
+						value={epic.title}
+						onSave={(title, seen) => {
+							if (seen !== epic.title) edit.refuse(CHANGED);
+							else void edit.save({ title });
+						}}
+						className="font-semibold text-xl leading-7"
+					/>
+				) : (
+					<h1
+						className={cn(
+							"font-semibold text-xl leading-7",
+							epic.title === null && "text-muted-foreground",
+						)}
+					>
+						{epic.title ?? fileName(epic.file)}
+					</h1>
+				)}
 				<dl className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
 					<div className="flex items-center gap-2">
 						<dt className="text-muted-foreground">Status</dt>
 						<dd>
-							<EpicStatusControl epic={epic} project={project} />
+							<EpicStatusControl epic={epic} edit={edit} />
 						</dd>
 					</div>
-					{epic.due === null ? null : (
+					{epic.due === null && !edit.editable ? null : (
 						<div className="flex items-center gap-2">
 							<dt className="text-muted-foreground">Due</dt>
-							<dd className="font-mono text-[13px]">{epic.due}</dd>
+							<dd>
+								<EpicDue epic={epic} edit={edit} />
+							</dd>
 						</div>
 					)}
 					<div className="flex min-w-64 flex-1 items-center gap-2">
@@ -366,6 +398,11 @@ function EpicContent({
 						</dd>
 					</div>
 				</dl>
+				{edit.refusal === null ? null : (
+					<p role="alert" data-epic-refusal="" className="text-destructive text-sm">
+						{edit.refusal}
+					</p>
+				)}
 				{caveat === null ? null : (
 					<p
 						data-closed-with-open=""
@@ -377,9 +414,7 @@ function EpicContent({
 				)}
 			</header>
 			<Problems diagnostics={epic.diagnostics} />
-			{epic.body === null || epic.body.trim() === "" ? null : (
-				<Markdown text={epic.body} issueRefs={issueRefs} />
-			)}
+			<EpicBody epic={epic} edit={edit} issueRefs={issueRefs} />
 			<section aria-label="Issues" className="flex flex-col">
 				{groups.length === 0 ? (
 					<p className="text-muted-foreground">
@@ -422,68 +457,252 @@ function EpicContent({
 	);
 }
 
-/**
- * The epic's status: a menu of open, done and canceled (ADR 0031: a person's call, whatever its issues' states),
- * written under the revision the page read; plain text when ShipFR wouldn't write the file. A refusal says why beside it.
- */
-function EpicStatusControl({
-	epic,
-	project,
-}: {
-	epic: EpicDetail;
-	project: ProjectSummary;
-}): ReactElement {
+/** A save refused before it was sent: the field changed on disk while the person edited it. */
+const CHANGED =
+	"The epic changed while you edited it: it now shows the new version, so edit again.";
+
+/** The epic page's writes, each as the local user under a revision the page read; a refusal says why on the page. */
+interface EpicEditing {
+	/** Whether ShipFR would write the file: a valid epic of a writable project, with a revision and a ref. */
+	readonly editable: boolean;
+	readonly sending: boolean;
+	readonly refusal: string | null;
+	/** Saves a change under `revision` (by default the one shown); true once written. */
+	readonly save: (change: EpicChange, revision?: string | null) => Promise<boolean>;
+	readonly refuse: (text: string) => void;
+}
+
+function useEpicEdit(epic: EpicDetail, project: ProjectSummary): EpicEditing {
 	const queryClient = useQueryClient();
-	const [sending, setSending] = useState<EpicStatus | null>(null);
+	const [sending, setSending] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const target = epicRef(epic);
-	if (!writable(project) || !epic.valid || epic.revision === null || target === null) {
-		return <StatusText status={epic.status} />;
-	}
-	const revision = epic.revision;
+	const editable = writable(project) && epic.valid && epic.revision !== null && target !== null;
+	const save = async (change: EpicChange, revision?: string | null): Promise<boolean> => {
+		const at = revision ?? epic.revision;
+		if (!editable || target === null || at === null || sending) return false;
+		setSending(true);
+		setRefusal(null);
+		const outcome = await editEpicFields(project.uid, target, change, at);
+		await queryClient.invalidateQueries({ queryKey: ["project", project.uid] });
+		setSending(false);
+		if (!outcome.ok) setRefusal(refusalText(outcome.error));
+		return outcome.ok;
+	};
+	return { editable, sending, refusal, save, refuse: setRefusal };
+}
+
+/**
+ * The epic's status: a menu of open, done and canceled (ADR 0031: a person's call, whatever its issues' states),
+ * written under the revision the page read; plain text when ShipFR wouldn't write the file.
+ */
+function EpicStatusControl({ epic, edit }: { epic: EpicDetail; edit: EpicEditing }): ReactElement {
+	const [sending, setSending] = useState<EpicStatus | null>(null);
+	if (!edit.editable) return <StatusText status={epic.status} />;
 	const shownStatus = sending ?? epic.status;
 	const pick = async (value: string): Promise<void> => {
 		const status = value as EpicStatus;
 		if (status === epic.status || sending !== null) return;
 		setSending(status);
-		setRefusal(null);
-		const outcome = await setEpicStatus(project.uid, target, status, revision);
-		await queryClient.invalidateQueries({ queryKey: ["project", project.uid] });
+		await edit.save({ status });
 		setSending(null);
-		if (!outcome.ok) setRefusal(refusalText(outcome.error));
 	};
 	return (
-		<span className="flex items-center gap-2">
-			<Menu>
-				<MenuTrigger
-					data-edit="epic-status"
-					data-value={shownStatus ?? ""}
-					aria-label={`Status: ${shownStatus === null ? "None" : EPIC_STATUS_LABEL[shownStatus]}`}
-					className="inline-flex h-7 items-center gap-1.5 rounded-sm px-1.5 text-sm outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-muted"
+		<Menu>
+			<MenuTrigger
+				data-edit="epic-status"
+				data-value={shownStatus ?? ""}
+				aria-label={`Status: ${shownStatus === null ? "None" : EPIC_STATUS_LABEL[shownStatus]}`}
+				className="inline-flex h-7 items-center gap-1.5 rounded-sm px-1.5 text-sm outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-muted"
+			>
+				<StatusText status={shownStatus} />
+			</MenuTrigger>
+			<MenuContent className="min-w-36">
+				<MenuRadioGroup value={shownStatus ?? ""} onValueChange={(value) => void pick(value)}>
+					{EPIC_STATUSES.map((status) => (
+						<MenuRadioItem
+							key={status}
+							value={status}
+							label={EPIC_STATUS_LABEL[status]}
+							data-epic-status-option={status}
+						>
+							{EPIC_STATUS_LABEL[status]}
+						</MenuRadioItem>
+					))}
+				</MenuRadioGroup>
+			</MenuContent>
+		</Menu>
+	);
+}
+
+/**
+ * The epic's due date: the date, opening a date field to change it (Save, or Enter) or clear it, under the revision
+ * read when it opened; Esc closes it. Plain text when ShipFR wouldn't write the file.
+ */
+function EpicDue({ epic, edit }: { epic: EpicDetail; edit: EpicEditing }): ReactElement {
+	const [draft, setDraft] = useState<string | null>(null);
+	const revision = useRef<string | null>(null);
+	const id = useId();
+	if (!edit.editable) {
+		return <span className="font-mono text-[13px]">{epic.due ?? "None"}</span>;
+	}
+	if (draft === null) {
+		return (
+			<button
+				type="button"
+				data-edit="epic-due"
+				aria-label={epic.due === null ? "Due date: none" : `Due date: ${epic.due}`}
+				onClick={() => {
+					revision.current = epic.revision;
+					setDraft(epic.due ?? "");
+				}}
+				className={cn(
+					"inline-flex h-7 items-center rounded-sm px-1.5 font-mono text-[13px] outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+					epic.due === null && "font-sans text-muted-foreground",
+				)}
+			>
+				{epic.due ?? "No due date"}
+			</button>
+		);
+	}
+	const save = async (due: string | null): Promise<void> => {
+		if (await edit.save({ due }, revision.current)) setDraft(null);
+	};
+	return (
+		<form
+			noValidate
+			data-epic-due-form=""
+			onSubmit={(event) => {
+				event.preventDefault();
+				if (draft === (epic.due ?? "")) setDraft(null);
+				else void save(draft === "" ? null : draft);
+			}}
+			className="flex items-center gap-1.5"
+		>
+			<label htmlFor={`${id}-due`} className="sr-only">
+				Due date
+			</label>
+			<input
+				id={`${id}-due`}
+				type="date"
+				data-epic-due-input=""
+				value={draft}
+				// biome-ignore lint/a11y/noAutofocus: opened by a person to type the date
+				autoFocus
+				onChange={(event) => setDraft(event.target.value)}
+				onKeyDown={(event) => {
+					if (event.key !== "Escape") return;
+					event.preventDefault();
+					event.stopPropagation();
+					setDraft(null);
+				}}
+				className={cn(INPUT, "h-7 w-40 font-mono")}
+			/>
+			<Button type="submit" size="sm" disabled={edit.sending} data-epic-due-save="">
+				Save
+			</Button>
+			{epic.due === null ? null : (
+				<Button
+					variant="ghost"
+					size="sm"
+					disabled={edit.sending}
+					data-epic-due-clear=""
+					onClick={() => void save(null)}
 				>
-					<StatusText status={shownStatus} />
-				</MenuTrigger>
-				<MenuContent className="min-w-36">
-					<MenuRadioGroup value={shownStatus ?? ""} onValueChange={(value) => void pick(value)}>
-						{EPIC_STATUSES.map((status) => (
-							<MenuRadioItem
-								key={status}
-								value={status}
-								label={EPIC_STATUS_LABEL[status]}
-								data-epic-status-option={status}
-							>
-								{EPIC_STATUS_LABEL[status]}
-							</MenuRadioItem>
-						))}
-					</MenuRadioGroup>
-				</MenuContent>
-			</Menu>
-			{refusal === null ? null : (
-				<span role="alert" data-epic-refusal="" className="text-destructive text-xs">
-					{refusal}
-				</span>
+					Clear
+				</Button>
 			)}
-		</span>
+		</form>
+	);
+}
+
+/** The body's blank lines after the frontmatter, kept as they are when the body is saved. */
+const leadOf = (body: string): string => /^\n*/.exec(body)?.[0] ?? "";
+
+/**
+ * The epic's body as Markdown, with Edit description opening its source in a field, saved (Save, or Mod+Enter) under
+ * the revision read when it opened, so a change on disk since is refused and the text stays. Esc or Cancel closes it.
+ */
+function EpicBody({
+	epic,
+	edit,
+	issueRefs,
+}: {
+	epic: EpicDetail;
+	edit: EpicEditing;
+	issueRefs: IssueRefs;
+}): ReactElement | null {
+	const [draft, setDraft] = useState<string | null>(null);
+	const revision = useRef<string | null>(null);
+	const body = epic.body ?? "";
+	const lead = leadOf(body);
+	if (draft !== null) {
+		const save = async (): Promise<void> => {
+			const text = draft.trim() === "" ? "" : `${lead === "" ? "\n" : lead}${draft.trimEnd()}\n`;
+			if (text === body) {
+				setDraft(null);
+				return;
+			}
+			if (await edit.save({ body: text }, revision.current)) setDraft(null);
+		};
+		return (
+			<div data-epic-body-editor="" className="flex flex-col gap-2">
+				<textarea
+					aria-label="Description"
+					data-edit="epic-body"
+					value={draft}
+					// biome-ignore lint/a11y/noAutofocus: opened by a person to write in it
+					autoFocus
+					rows={12}
+					onChange={(event) => setDraft(event.target.value)}
+					onKeyDown={(event) => {
+						if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+							event.preventDefault();
+							void save();
+						} else if (event.key === "Escape") {
+							event.preventDefault();
+							event.stopPropagation();
+							setDraft(null);
+						}
+					}}
+					className="min-h-40 w-full resize-y rounded-sm border border-input bg-background p-2.5 font-mono text-[13px] leading-5 outline-none focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring/40"
+				/>
+				<div className="flex items-center justify-end gap-2">
+					<Button variant="ghost" size="sm" onClick={() => setDraft(null)}>
+						Cancel
+					</Button>
+					<Button
+						size="sm"
+						disabled={edit.sending}
+						data-epic-body-save=""
+						onClick={() => void save()}
+					>
+						{edit.sending ? "Saving…" : "Save"}
+					</Button>
+				</div>
+			</div>
+		);
+	}
+	const empty = body.trim() === "";
+	return (
+		<div className="flex flex-col gap-2">
+			{empty ? null : <Markdown text={body} issueRefs={issueRefs} />}
+			{edit.editable && epic.body !== null ? (
+				<Button
+					variant="ghost"
+					size="sm"
+					className="self-start text-muted-foreground"
+					data-epic-edit-body=""
+					onClick={() => {
+						revision.current = epic.revision;
+						setDraft(body.slice(lead.length));
+					}}
+				>
+					<Pencil strokeWidth={1.5} aria-hidden="true" />
+					{empty ? "Add a description" : "Edit description"}
+				</Button>
+			) : null}
+		</div>
 	);
 }
 

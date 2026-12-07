@@ -29,9 +29,12 @@ export function closedWithOpen(epic: Pick<EpicSummary, "status" | "progress">): 
 	return epic.status === "done" ? `Marked done with ${issues}` : `Canceled with ${issues}`;
 }
 
-/** What an epic goes by in a URL: its ID, else its UID; null for a file with neither, which can't be opened. */
+/**
+ * What the app names an epic by in a URL and a write: its UID, which two files never share in a valid project (an ID
+ * may: a warning only), else its ID; null for a file with neither, which can't be opened.
+ */
 export function epicRef(epic: Pick<EpicSummary, "id" | "uid">): string | null {
-	return epic.id ?? epic.uid;
+	return epic.uid ?? epic.id;
 }
 
 /** An epic as a picker or filter offers it: its UID (what an issue stores), its ID and its title. */
@@ -68,17 +71,23 @@ export async function createEpic(
 	return answerLost(outcome) ? service.createEpic(input) : outcome;
 }
 
-/** Changes an epic's status, under the revision the page read; a lost answer goes once more with the same key. */
-export async function setEpicStatus(
+/** What the epic page changes: its status, title, due date (null clears it) or body. */
+export type EpicChange = Pick<EditEpicInput, "status" | "title" | "due" | "body">;
+
+/**
+ * Changes an epic's fields, under the revision the page read (ADR 0020: a change since is a conflict, never
+ * overwritten); a lost answer goes once more with the same key.
+ */
+export async function editEpicFields(
 	projectUid: string,
 	ref: string,
-	status: EpicStatus,
+	change: EpicChange,
 	revision: string,
 ): Promise<Outcome<EpicEdit>> {
 	const input: EditEpicInput = {
 		scope: { cwd: NO_FOLDER, project: projectUid },
 		ref,
-		status,
+		...change,
 		expected_revision: revision,
 		idempotency_key: newKey(),
 	};
