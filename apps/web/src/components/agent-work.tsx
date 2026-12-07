@@ -11,22 +11,27 @@ import {
 	HeartbeatAgo,
 	WaitingBadge,
 } from "./agent-parts.tsx";
+import { AttemptControls } from "./attempt-controls.tsx";
 
 /**
  * An issue's agent work (SHIP-314.1), under its body: the live execution (agent, phase, last heard from, where it
  * works and what runs it, its latest word and what it waits on), else how the latest one ended; then its last handoff's summary, next step and open
- * input; and a link to the full record. Nothing when the issue has never had an execution. Read-only, and live under
- * the project's key.
+ * input; a link to the full record; and the attempt's controls (ADR 0030): Cancel and Retry, the controls asked
+ * with their runner's acknowledgements, and the attempts chain. Nothing when the issue has never had an execution.
+ * Live under the project's key.
  */
 export function AgentWork({
 	projectUid,
 	project,
 	issueRef,
+	writable,
 }: {
 	projectUid: string;
 	/** The project's ref in URLs. */
 	project: string;
 	issueRef: string;
+	/** Whether the page may cancel or retry: a project ShipFR writes, not archived. */
+	writable: boolean;
 }): ReactElement | null {
 	const { data } = useQuery(issueExecutionQuery(projectUid, issueRef));
 	const now = useNow(30_000);
@@ -107,6 +112,13 @@ export function AgentWork({
 					})}
 				</div>
 			)}
+			<AttemptControls
+				projectUid={projectUid}
+				project={project}
+				show={data}
+				writable={writable}
+				now={now}
+			/>
 		</section>
 	);
 }

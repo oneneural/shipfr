@@ -170,6 +170,7 @@ const actions = () => ({
 	createProject: vi.fn<CommandActions["createProject"]>(),
 	createEpic: vi.fn<CommandActions["createEpic"]>(),
 	toggleSidebar: vi.fn<CommandActions["toggleSidebar"]>(),
+	control: vi.fn<CommandActions["control"]>(),
 });
 
 describe("the command registry (SHIP-299.1)", () => {
@@ -424,6 +425,34 @@ describe("the command registry (SHIP-299.1)", () => {
 		expect(ids(context({ issue: { ...marked, editable: false } }))).not.toContain(
 			"issue.duplicate.clear",
 		);
+	});
+
+	it("cancels or retries the open issue's attempt only when its runner takes it (ADR 0030)", () => {
+		const both = focus({ attempt: { id: "ATL-31-e1", cancel: true, retry: true } });
+		expect(ids(context({ issueOpen: true, issue: both }))).toEqual(
+			expect.arrayContaining(["issue.cancel-attempt", "issue.retry-attempt"]),
+		);
+		// A selected issue, not open: its Agent work panel isn't in view to take the reason.
+		expect(ids(context({ issueOpen: false, issue: both }))).not.toContain("issue.cancel-attempt");
+		// A runner that takes a cancel only: no Retry.
+		const cancelOnly = focus({ attempt: { id: "ATL-31-e1", cancel: true, retry: false } });
+		expect(ids(context({ issueOpen: true, issue: cancelOnly }))).toContain("issue.cancel-attempt");
+		expect(ids(context({ issueOpen: true, issue: cancelOnly }))).not.toContain(
+			"issue.retry-attempt",
+		);
+		// No attempt read: neither.
+		expect(ids(context({ issueOpen: true, issue: focus() }))).not.toContain("issue.retry-attempt");
+		const act = actions();
+		COMMANDS.find((c) => c.id === "issue.retry-attempt")?.run?.(
+			context({ issueOpen: true, issue: both }),
+			act,
+		);
+		expect(act.control).toHaveBeenLastCalledWith(both, "retry");
+		COMMANDS.find((c) => c.id === "issue.cancel-attempt")?.run?.(
+			context({ issueOpen: true, issue: both }),
+			act,
+		);
+		expect(act.control).toHaveBeenLastCalledWith(both, "cancel");
 	});
 
 	it("goes to a project's views by their paths", () => {

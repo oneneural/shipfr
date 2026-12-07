@@ -10,10 +10,11 @@ import { Link } from "@tanstack/react-router";
 import type { ReactElement, ReactNode } from "react";
 import { executionQuery } from "../api.ts";
 import { EXECUTION_STATE_LABEL, HeartbeatAgo, WaitingBadge } from "../components/agent-parts.tsx";
+import { AttemptControls } from "../components/attempt-controls.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import { fullTime } from "../issues.ts";
-import { useDelayed } from "../lib/hooks.ts";
+import { useDelayed, useNow } from "../lib/hooks.ts";
 import { projectName, projectRef } from "../state.ts";
 
 /** An entry's heading in words: `Progress 3`, `Handoff 1`, `Submitted`. */
@@ -40,7 +41,8 @@ const HANDOFF_FIELDS = [
 
 /**
  * `/projects/$ref/executions/$execution` (SHIP-314.1): one execution's full record, read-only. Its facts, what it waits
- * on, its last handoff in full, then every entry, newest first, a page at a time. Live under the project's key.
+ * on, its last handoff in full, its controls and attempts chain (ADR 0030; Cancel and Retry are asked from the issue's
+ * Agent work), then every entry, newest first, a page at a time. Live under the project's key.
  */
 export function ExecutionPage({
 	project,
@@ -52,6 +54,7 @@ export function ExecutionPage({
 	const query = useInfiniteQuery(executionQuery(project.uid, ref));
 	const loading = useDelayed(query.isPending, 150);
 	const first = query.data?.pages[0];
+	const now = useNow(30_000);
 	const trail = ["Workspace", projectName(project), "Agents", first?.execution.id ?? ref];
 	if (query.isError) {
 		return (
@@ -115,6 +118,20 @@ export function ExecutionPage({
 								</span>
 							</h2>
 							<Handoff entry={first.last_handoff} />
+						</section>
+					)}
+					{(first.controls?.length ?? 0) === 0 && first.attempts.length < 2 ? null : (
+						<section aria-labelledby="controls" data-execution-controls="">
+							<h2 id="controls" className="mb-2 font-medium text-sm">
+								Controls and attempts
+							</h2>
+							<AttemptControls
+								projectUid={project.uid}
+								project={projectRef(project)}
+								show={first}
+								writable={false}
+								now={now}
+							/>
 						</section>
 					)}
 					<section aria-labelledby="entries">

@@ -28,7 +28,9 @@ import {
 	PanelLeft,
 	PanelRight,
 	Plus,
+	RotateCcw,
 	Search,
+	Square,
 	Sun,
 	UserRound,
 } from "lucide-react";
@@ -43,7 +45,14 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { agentsQuery, epicsQuery, issueQuery, issuesQuery, searchQuery } from "../api.ts";
+import {
+	agentsQuery,
+	epicsQuery,
+	issueExecutionQuery,
+	issueQuery,
+	issuesQuery,
+	searchQuery,
+} from "../api.ts";
 import {
 	ACTIVITY_HREF,
 	AGENTS_HREF,
@@ -65,6 +74,7 @@ import {
 	shortcutWords,
 	viewHref,
 } from "../commands.ts";
+import { attemptControls } from "../controls.ts";
 import { useIssueEdits } from "../editing.ts";
 import { type EditField, epicUidOf, type FieldValue, suggestions } from "../edits.ts";
 import { epicChoices } from "../epics.ts";
@@ -80,7 +90,14 @@ import {
 	paletteSections,
 } from "../palette.ts";
 import { paletteHits, queryOf } from "../search.ts";
-import { newEpic, newProject, paletteRequest, reference, useShortcuts } from "../shortcuts.ts";
+import {
+	controlForm,
+	newEpic,
+	newProject,
+	paletteRequest,
+	reference,
+	useShortcuts,
+} from "../shortcuts.ts";
 import { toggleSidebar } from "../sidebar-state.ts";
 import { isArchived, projectName, projectRef } from "../state.ts";
 import { StatesContext, viewStates } from "../statuses.ts";
@@ -97,6 +114,7 @@ const SEARCH_FROM = 2;
 
 const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	assignee: UserRound,
+	cancel: Square,
 	document: FileText,
 	epic: Layers,
 	home: House,
@@ -110,6 +128,7 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	page: Maximize2,
 	pane: PanelRight,
 	project: Folder,
+	retry: RotateCcw,
 	search: Search,
 	sidebar: PanelLeft,
 	switch: ArrowLeftRight,
@@ -285,6 +304,12 @@ export function CommandPalette({
 		...issueQuery(focused?.projectUid ?? "", focused?.ref ?? ""),
 		enabled: focused !== null && (open || request !== null) && !isFileRef(focused.ref),
 	});
+	// Its latest attempt while it is open, for Cancel and Retry (ADR 0030): the read its Agent work panel keeps.
+	const issueOpen = opensAnIssue(pathname);
+	const focusedAttempt = useQuery({
+		...issueExecutionQuery(focused?.projectUid ?? "", focused?.ref ?? ""),
+		enabled: focused !== null && issueOpen && open && !isFileRef(focused.ref),
+	});
 	const issue = useMemo((): IssueInFocus | null => {
 		const data = focusedList.data;
 		if (focused === null || data === undefined) return null;
@@ -317,6 +342,21 @@ export function CommandPalette({
 			others: data.issues.flatMap((other) =>
 				other.id === null ? [] : [{ id: other.id, title: other.title, status: other.status }],
 			),
+			...(focusedAttempt.data == null || !issueOpen
+				? {}
+				: (() => {
+						const abilities = attemptControls(
+							focusedAttempt.data,
+							project?.state === "ok" && !isArchived(project),
+						);
+						return {
+							attempt: {
+								id: focusedAttempt.data.execution.id,
+								cancel: abilities.cancel.ok,
+								retry: abilities.retry.ok,
+							},
+						};
+					})()),
 			...(focusedShow.data === undefined
 				? {}
 				: {
@@ -326,14 +366,23 @@ export function CommandPalette({
 						},
 					}),
 		};
-	}, [focused, focusedList.data, focusedShow.data, agents.data, focusedEpics.data, projects]);
+	}, [
+		focused,
+		focusedList.data,
+		focusedShow.data,
+		focusedAttempt.data,
+		issueOpen,
+		agents.data,
+		focusedEpics.data,
+		projects,
+	]);
 
 	const context = useMemo(
 		(): CommandContext => ({
 			projects,
 			project: current ?? null,
 			view,
-			issueOpen: opensAnIssue(pathname),
+			issueOpen,
 			projectsPage: pathname === PROJECTS_HREF,
 			workspacePage:
 				pathname === HOME_HREF
@@ -351,7 +400,7 @@ export function CommandPalette({
 			theme,
 			issueView,
 		}),
-		[projects, current, view, pathname, issue, theme, issueView],
+		[projects, current, view, pathname, issueOpen, issue, theme, issueView],
 	);
 
 	// S, P or A on the issue in focus, open or selected, and ⌘⇧P (SHIP-299.2, SHIP-299.7): opens straight at that
@@ -403,6 +452,10 @@ export function CommandPalette({
 				const href = viewHref(project, "epics");
 				if (router.state.location.pathname !== href) void router.navigate({ href });
 				newEpic.set(project.uid);
+			},
+			control: (target, kind) => {
+				if (target.attempt === undefined) return;
+				controlForm.set({ projectUid: target.projectUid, execution: target.attempt.id, kind });
 			},
 			toggleSidebar,
 		}),

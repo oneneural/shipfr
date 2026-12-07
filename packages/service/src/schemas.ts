@@ -475,13 +475,14 @@ const withdrawRequest = exact<WithdrawRequestInput>()(
 	}),
 );
 
-// Controls (ADR 0030): token calls only until SHIP-335.6; who asks or acknowledges is named as a request's author.
+// Controls (ADR 0030): who asks or acknowledges is named as a request's author; a page leaves it out (the service
+// makes it the local user, with `web`).
 const cancelExecution = exact<CancelExecutionInput>()(
 	z.strictObject({
 		scope: scope.readonly(),
 		ref: text,
 		reason: text.exactOptional(),
-		author: requestAuthor,
+		author: requestAuthor.exactOptional(),
 		idempotency_key: text.exactOptional(),
 	}),
 );
@@ -491,7 +492,7 @@ const retryExecution = exact<RetryExecutionInput>()(
 		scope: scope.readonly(),
 		ref: text,
 		reason: text.exactOptional(),
-		author: requestAuthor,
+		author: requestAuthor.exactOptional(),
 		idempotency_key: text.exactOptional(),
 	}),
 );
@@ -519,7 +520,7 @@ const ackControl = exact<AckControlInput>()(
 		outcome: z.enum(CONTROL_OUTCOMES),
 		reason: text.exactOptional(),
 		runner: text.exactOptional(),
-		author: requestAuthor,
+		author: requestAuthor.exactOptional(),
 		idempotency_key: text.exactOptional(),
 	}),
 );

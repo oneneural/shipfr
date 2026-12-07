@@ -465,7 +465,8 @@ export function IssueBody({
 		(project) => project.uid === projectUid,
 	);
 	const writable = (listed === undefined || !isArchived(listed)) && full !== null && full.valid;
-	// A request's answer or withdrawal also needs a project ShipFR writes (as the inbox): not a read-only one.
+	// A request's answer or withdrawal, and a cancel or retry (ADR 0030), also need a project ShipFR writes (as the
+	// inbox): not a read-only one.
 	const requestsWritable = writable && listed?.state === "ok";
 	// An issue body's images resolve against the project root (SHIP-305.3).
 	const images = useMemo((): ImageSource => ({ projectUid }), [projectUid]);
@@ -520,7 +521,12 @@ export function IssueBody({
 				/>
 			)}
 			{shown.kind === "full" ? (
-				<AgentWork projectUid={projectUid} project={project} issueRef={issueRef} />
+				<AgentWork
+					projectUid={projectUid}
+					project={project}
+					issueRef={issueRef}
+					writable={requestsWritable}
+				/>
 			) : null}
 			{shown.kind === "full" ? (
 				<IssueRequests projectUid={projectUid} issueRef={issueRef} writable={requestsWritable} />
