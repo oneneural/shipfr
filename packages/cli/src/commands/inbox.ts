@@ -1,6 +1,7 @@
 import {
 	byInboxTime,
 	EXECUTION_LIST_MAX,
+	type ExecutionSummary,
 	INBOX_RESOLVED_DAYS,
 	type Inbox,
 	type InboxExecution,
@@ -9,6 +10,7 @@ import {
 	type ProjectRef,
 	requestIsFor,
 	resolvedRecently,
+	type Scope,
 } from "@shipfr/contracts";
 import type { Command } from "commander";
 import * as human from "../human.ts";
@@ -101,7 +103,7 @@ async function readInbox(
 			// The asker's execution matters only while the request waits.
 			const live =
 				requests.ok && !resolved && requests.value.requests.some((r) => r.execution !== null)
-					? await cli.io.api.listExecutions({ scope, live: true, limit: EXECUTION_LIST_MAX })
+					? await liveExecutions(cli, scope)
 					: null;
 			return { ref, requests, live };
 		}),
@@ -137,4 +139,28 @@ async function readInbox(
 		value: { items, resolved, for: name, unavailable },
 		warnings,
 	};
+}
+
+/**
+ * A project's live executions, every page: an asker past the first page would otherwise read as ended while it still
+ * works. A failed page fails the read, and the inbox then shows no execution state rather than a wrong one.
+ */
+async function liveExecutions(
+	cli: Runner,
+	scope: Scope,
+): Promise<Outcome<{ readonly executions: readonly ExecutionSummary[] }>> {
+	const executions: ExecutionSummary[] = [];
+	let cursor: string | undefined;
+	do {
+		const page = await cli.io.api.listExecutions({
+			scope,
+			live: true,
+			limit: EXECUTION_LIST_MAX,
+			...(cursor === undefined ? {} : { cursor }),
+		});
+		if (!page.ok) return page;
+		executions.push(...page.value.executions);
+		cursor = page.value.next_cursor ?? undefined;
+	} while (cursor !== undefined);
+	return { ok: true, value: { executions }, warnings: [] };
 }

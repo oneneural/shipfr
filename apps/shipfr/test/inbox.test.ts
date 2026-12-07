@@ -1,4 +1,5 @@
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Inbox, IssueCreate, RequestAsk } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { failed, machine, success } from "./harness.ts";
@@ -131,5 +132,61 @@ describe("shipfr inbox (ADR 0029, call 9)", () => {
 		expect(partialText.stdout).toContain(`${lists} isn't listed: ShipFR can't read it (missing).`);
 		// The one `--project` names failing is the command's failure.
 		expect((await m.run(["inbox", "--project", "LST", "--json"])).code).not.toBe(0);
+	});
+
+	it("names a readable project whose requests can't be read, and lists the others", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		const lists = m.project("lists");
+		expect((await m.run(["project", "add"], atlas)).code).toBe(0);
+		expect((await m.run(["project", "add"], lists)).code).toBe(0);
+		const atl = await issueIn(m, atlas, "Pick the service port");
+		const asked = await ask(m, atlas, [atl, "Is 4660 free on CI?", "--answer-by", "anyone"]);
+		// Lists stays readable (its descriptor is fine), but its requests folder is a file.
+		writeFileSync(join(lists, ".shipfr", "requests"), "not a folder\n");
+
+		const inbox = success<Inbox>(await m.run(["inbox", "--json"])).data;
+		expect(inbox.items.map((item) => item.request.id)).toStrictEqual([asked.request.id]);
+		expect(inbox.unavailable).toHaveLength(1);
+		expect(inbox.unavailable[0]?.project.key).toBe("LST");
+		expect(inbox.unavailable[0]?.message).toContain("can't be read");
+		const text = await m.run(["inbox"]);
+		expect(text.code, text.stderr).toBe(0);
+		expect(text.stdout).toContain("Is 4660 free on CI?");
+		expect(text.stdout).toMatch(/LST.*isn't listed: .*can't be read/);
+		// Named alone with --project, it is the command's failure.
+		expect(failed(await m.run(["inbox", "--project", "LST", "--json"])).error.code).toBe(
+			"io.failure",
+		);
+	});
+
+	it("shows where the asker is: waiting while its execution waits on the answer, ended once it ends", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		expect((await m.run(["project", "add"], atlas)).code).toBe(0);
+		const atl = await issueIn(m, atlas, "Pick the service port");
+		const started = await m.runWith(
+			{ SHIPFR_ACTOR: "claude-1" },
+			["issue", "claim", atl, "--start", "--json"],
+			atlas,
+		);
+		expect(started.code, started.stderr).toBe(0);
+		const asked = await ask(m, atlas, [atl, "Which port should the service use?"]);
+		expect(asked.request.execution).not.toBeNull();
+
+		const waiting = success<Inbox>(await m.run(["inbox", "--json"])).data;
+		expect(waiting.items.map((item) => [item.request.id, item.execution])).toStrictEqual([
+			[asked.request.id, "waiting"],
+		]);
+		expect((await m.run(["inbox"])).stdout).toMatch(/ATL-\d+-q1\s.*\swaiting\s+Which port/);
+
+		const released = await m.runWith(
+			{ SHIPFR_ACTOR: "claude-1" },
+			["issue", "release", atl],
+			atlas,
+		);
+		expect(released.code, released.stderr).toBe(0);
+		const ended = success<Inbox>(await m.run(["inbox", "--json"])).data;
+		expect(ended.items.map((item) => item.execution)).toStrictEqual(["ended"]);
 	});
 });

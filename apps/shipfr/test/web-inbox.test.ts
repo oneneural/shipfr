@@ -270,6 +270,13 @@ describe.skipIf(browser === null)("the inbox (SHIP-333.3)", () => {
 		await page.click('[data-request="ATL-42-q1"] [data-request-option="1m"]');
 		await accessible(page, "a decision's option chosen at 820 px");
 
+		// For you, with no names chosen: it says so, and "show all requests" shows them.
+		await page.goto(`${address}/inbox?for=me`);
+		await shows(page, `document.querySelector('[data-inbox-empty="names"]')`);
+		await page.click("[data-inbox-show-all]");
+		await page.waitForURL(`${address}/inbox`);
+		await shows(page, request$("ATL-31-q1"));
+
 		// The issue page: pending first, with the same actions.
 		await page.goto(`${address}/projects/ATL/issues/ATL-42`);
 		await shows(
@@ -291,5 +298,58 @@ describe.skipIf(browser === null)("the inbox (SHIP-333.3)", () => {
 			via: "web",
 		});
 		await accessible(page, "an answered request on the issue page");
+
+		// Where the asker is: a request asked from a claimed start shows its execution waiting on the answer.
+		const started = shipfr(["issue", "claim", "ATL-31", "--start", "--json"], atlas, m, {
+			SHIPFR_ACTOR: "claude-1",
+		});
+		expect(started.code, started.stdout).toBe(0);
+		const asked = ask(m, atlas, ["ATL-31", "Which session length should the docs give?"]);
+		expect(asked.request.execution).not.toBeNull();
+		await page.goto(`${address}/projects/ATL/issues/ATL-31`);
+		const q2 = `[data-issue-requests] [data-request="${asked.request.id}"]`;
+		await shows(
+			page,
+			`document.querySelector('${q2} [data-request-execution="waiting"]')?.textContent === "Agent waiting"`,
+		);
+
+		// Escape keeps a typed answer: it leaves the field, and the issue page stays open.
+		await page.fill(`${q2} [data-request-answer]`, "A week, as now.");
+		await page.focus(`${q2} [data-request-answer]`);
+		await page.keyboard.press("Escape");
+		expect(page.url()).toBe(`${address}/projects/ATL/issues/ATL-31`);
+		expect(await page.inputValue(`${q2} [data-request-answer]`)).toBe("A week, as now.");
+		expect(
+			await js(page, `document.activeElement?.matches("[data-request-answer]") ?? false`),
+		).toBe(false);
+
+		// The request edited by hand after the page read it: the answer is refused as stale, the card says so inline
+		// and reads the request again, and nothing is written.
+		const file = join(atlas, ".shipfr", "requests", `${asked.request.id}.md`);
+		await page.route("**/v1/answerRequest", async (route) => {
+			writeFileSync(file, `${readFileSync(file, "utf8")}\nAlso say how to change it.\n`);
+			await route.continue();
+		});
+		await page.click(`${q2} [data-request-send]`);
+		await shows(
+			page,
+			`document.querySelector('${q2}')?.textContent.includes("The request changed since this page showed it, so nothing was written.")`,
+		);
+		await page.unroute("**/v1/answerRequest");
+		await shows(
+			page,
+			`document.querySelector('${q2}')?.textContent.includes("Also say how to change it.")`,
+		);
+		expect(await page.inputValue(`${q2} [data-request-answer]`)).toBe("A week, as now.");
+		expect(shown(m, atlas, asked.request.id).request.state).toBe("pending");
+		await accessible(page, "an answer refused as stale");
+
+		// Read again, the same answer goes through.
+		await page.click(`${q2} [data-request-send]`);
+		await shows(page, `document.querySelector('${q2}')?.dataset.requestState === "answered"`);
+		expect(shown(m, atlas, asked.request.id).request.resolution).toMatchObject({
+			body: "A week, as now.",
+			via: "web",
+		});
 	});
 });

@@ -14,7 +14,7 @@ import { AlertTriangle, CircleHelp, Ellipsis, ListChecks } from "lucide-react";
 import { type KeyboardEvent, type ReactElement, useId, useRef, useState } from "react";
 import { NO_FOLDER, service } from "../api.ts";
 import { newKey } from "../edits.ts";
-import { askedBy, EXECUTION_LABEL, preview, viaLabel } from "../inbox.ts";
+import { askedBy, EXECUTION_LABEL, preview, requestProblem, viaLabel } from "../inbox.ts";
 import { fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { projectRef } from "../state.ts";
@@ -29,6 +29,9 @@ type Step =
 	| { readonly kind: "idle" }
 	| { readonly kind: "chosen"; readonly option: string }
 	| { readonly kind: "withdrawing" };
+
+/** Typed answers not yet sent, by project and request, for as long as the page is open. */
+const drafts = new Map<string, string>();
 
 /**
  * One request to a person (ADR 0029), as the inbox and an issue's Requests panel show it: its kind, title and the
@@ -62,7 +65,14 @@ export function RequestCard({
 }): ReactElement {
 	const queryClient = useQueryClient();
 	const [step, setStep] = useState<Step>({ kind: "idle" });
-	const [answer, setAnswer] = useState("");
+	const draftKey = `${project.uid} ${request.uid ?? request.id}`;
+	const [answer, setAnswerState] = useState(() => drafts.get(draftKey) ?? "");
+	// The draft outlives the card, so closing the pane or leaving the page and coming back keeps what was typed.
+	const setAnswer = (text: string): void => {
+		if (text === "") drafts.delete(draftKey);
+		else drafts.set(draftKey, text);
+		setAnswerState(text);
+	};
 	const [reason, setReason] = useState("");
 	const [sending, setSending] = useState(false);
 	const [problem, setProblem] = useState<string | null>(null);
@@ -97,10 +107,11 @@ export function RequestCard({
 		if (answerLost(outcome)) outcome = await write(base);
 		setSending(false);
 		void queryClient.invalidateQueries({ queryKey: ["project", project.uid] });
+		void queryClient.invalidateQueries({ queryKey: ["requests", project.uid] });
 		if (!outcome.ok) {
-			const message = problemText(outcome.error.code, outcome.error.message, outcome.error.details);
-			setProblem(message);
-			if (outcome.error.code === "request.resolved") onRefused?.(message);
+			const refused = requestProblem(outcome.error);
+			setProblem(refused.text);
+			if (refused.lost) onRefused?.(refused.text);
 			return;
 		}
 		setStep({ kind: "idle" });
@@ -136,7 +147,14 @@ export function RequestCard({
 	};
 
 	const cancelOnEscape = (event: KeyboardEvent): void => {
-		if (event.key !== "Escape" || step.kind === "idle") return;
+		if (event.key !== "Escape") return;
+		if (step.kind === "idle") {
+			// A typed answer is never dropped by Escape: it leaves the field and stops here, so the pane stays open.
+			if (answer.trim() === "") return;
+			event.stopPropagation();
+			if (event.target instanceof HTMLElement) event.target.blur();
+			return;
+		}
 		event.stopPropagation();
 		setStep({ kind: "idle" });
 		setProblem(null);
@@ -434,23 +452,4 @@ function Resolution({ request, now }: { request: RequestView; now: number }): Re
 			) : null}
 		</div>
 	);
-}
-
-/** What a refused answer or withdrawal says on the card: nothing was written, and why. */
-function problemText(
-	code: string,
-	message: string,
-	details: Readonly<Record<string, unknown>> | undefined,
-): string {
-	if (code === "conflict.stale_revision") {
-		return "The request changed since this page showed it, so nothing was written. Read it as it is now, then answer.";
-	}
-	if (code === "request.resolved") {
-		// The details name the resolution that won (ADR 0029): who, and whether it was an answer or a withdrawal.
-		const resolution = details?.resolution as { actor?: unknown } | null | undefined;
-		const who = typeof resolution?.actor === "string" ? resolution.actor : "Someone";
-		const verb = details?.state === "withdrawn" ? "withdrew" : "answered";
-		return `${who} ${verb} it first, so yours wasn't recorded.`;
-	}
-	return message;
 }

@@ -1,5 +1,6 @@
 import {
 	byInboxTime,
+	type ExecutionSummary,
 	type InboxExecution,
 	type IssueListItem,
 	type PlanState,
@@ -10,7 +11,7 @@ import {
 	resolvedRecently,
 	type WorkflowState,
 } from "@shipfr/contracts";
-import type { ProjectIssues } from "./home.ts";
+import type { ProjectIssues, UnavailableProject } from "./home.ts";
 import { statusCategory, viewStates } from "./statuses.ts";
 
 /**
@@ -53,14 +54,36 @@ export function requestRows(
 			if (tab === "pending" ? request.state !== "pending" : !resolvedRecently(request, now))
 				continue;
 			if (scope === "mine" && !requestIsFor(request, me)) continue;
-			const execution =
-				tab === "resolved" || request.execution === null || live === undefined
-					? null
-					: (live.get(request.execution) ?? "ended");
+			const execution = tab === "resolved" ? null : askerExecution(request, live);
 			rows.push({ project, request, execution });
 		}
 	}
 	return rows.sort(byInboxTime);
+}
+
+/** The live executions' states by ID, from a project's live executions read. */
+export function liveStates(
+	executions: readonly Pick<ExecutionSummary, "id" | "state">[],
+): ReadonlyMap<string, "running" | "waiting"> {
+	return new Map(
+		executions.flatMap((execution) =>
+			execution.state === "running" || execution.state === "waiting"
+				? [[execution.id, execution.state] as const]
+				: [],
+		),
+	);
+}
+
+/**
+ * Where a pending request's asker is: its execution running, waiting or ended. Null for a resolved request, one asked
+ * outside an execution, or while the live executions aren't read (so it is never called ended early).
+ */
+export function askerExecution(
+	request: Pick<RequestView, "state" | "execution">,
+	live: ReadonlyMap<string, "running" | "waiting"> | undefined,
+): InboxExecution | null {
+	if (request.state !== "pending" || request.execution === null || live === undefined) return null;
+	return live.get(request.execution) ?? "ended";
 }
 
 /** How many requests wait across the projects: the sidebar's count. */
@@ -150,4 +173,76 @@ export function inboxParams(raw: Record<string, unknown>): InboxParams {
 		...(raw.tab === "resolved" ? { tab: "resolved" as const } : {}),
 		...(raw.for === "me" ? { for: "me" as const } : {}),
 	};
+}
+
+/** What a refused answer or withdrawal says, and whether someone else's resolution won the race. */
+export interface RequestProblem {
+	readonly text: string;
+	/**
+	 * True when another resolution counts, so the request is no longer pending and the card gives way to a notice.
+	 * False for every other refusal, an ignored resolution file included: the request is still pending.
+	 */
+	readonly lost: boolean;
+}
+
+/**
+ * The words for a refused answer or withdrawal (ADR 0029). A stale revision asks for a fresh read. A `request.resolved`
+ * whose winner counts names who answered or withdrew it first; one whose resolution file doesn't count (it can't be
+ * vouched for, so the request is still pending) gives core's message and hint, which say to remove the file by hand.
+ */
+export function requestProblem(error: {
+	readonly code: string;
+	readonly message: string;
+	readonly hint?: string | undefined;
+	readonly details?: Readonly<Record<string, unknown>> | undefined;
+}): RequestProblem {
+	const { code, message, hint, details } = error;
+	if (code === "conflict.stale_revision") {
+		return {
+			text: "The request changed since this page showed it, so nothing was written. Read it as it is now, then answer.",
+			lost: false,
+		};
+	}
+	if (code === "request.resolved") {
+		// The details name the resolution that won: who, and whether it counts.
+		const resolution = details?.resolution as
+			| { actor?: unknown; counts?: unknown }
+			| null
+			| undefined;
+		if (resolution?.counts === false) {
+			return { text: hint === undefined ? message : `${message} ${hint}`, lost: false };
+		}
+		const who = typeof resolution?.actor === "string" ? resolution.actor : "Someone";
+		const verb = details?.state === "withdrawn" ? "withdrew" : "answered";
+		return { text: `${who} ${verb} it first, so yours wasn't recorded.`, lost: true };
+	}
+	return { text: message, lost: false };
+}
+
+/**
+ * What the inbox can't list, and why, so its warnings say only what is true. A project whose descriptor ShipFR can't
+ * read, or whose requests failed to read, leaves out its requests. A readable project whose issues failed to read still
+ * lists its requests (a separate read), but not its plans waiting for review, which come from its issues.
+ */
+export function inboxGaps(
+	/** The workspace's unavailable projects: unreadable ones, and readable ones whose issues failed to read. */
+	unavailable: readonly UnavailableProject[],
+	/** Readable projects whose requests failed to read. */
+	failed: readonly UnavailableProject[],
+): {
+	readonly requests: readonly UnavailableProject[];
+	readonly reviews: readonly UnavailableProject[];
+} {
+	const readable = (gap: UnavailableProject) =>
+		gap.project.state === "ok" || gap.project.state === "read_only";
+	const requests = [
+		...unavailable.filter((gap) => !readable(gap)),
+		...failed.filter(
+			(gap) => !unavailable.some((each) => !readable(each) && each.project.uid === gap.project.uid),
+		),
+	];
+	const reviews = unavailable.filter(
+		(gap) => readable(gap) && !requests.some((each) => each.project.uid === gap.project.uid),
+	);
+	return { requests, reviews };
 }

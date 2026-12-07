@@ -10,6 +10,7 @@ import {
 	type InboxParams,
 	type InboxScope,
 	type InboxTab,
+	inboxGaps,
 	type ReviewCandidate,
 	requestRows,
 	reviewCandidates,
@@ -47,12 +48,7 @@ export function InboxView({ params }: { params: InboxParams }): ReactElement | n
 		reviews[candidates.indexOf(candidate)]?.data?.state;
 	if (across.projects === undefined) return null;
 	const settled = requests.pending === 0 && across.pending === 0;
-	const unavailable: readonly UnavailableProject[] = [
-		...across.unavailable,
-		...requests.failed.filter(
-			({ project }) => !across.unavailable.some((each) => each.project.uid === project.uid),
-		),
-	];
+	const gaps = inboxGaps(across.unavailable, requests.failed);
 	const total = rows.length + waiting.length;
 	const noNames = scope === "mine" && me.length === 0;
 
@@ -96,7 +92,12 @@ export function InboxView({ params }: { params: InboxParams }): ReactElement | n
 				/>
 			</ViewHeader>
 			<div className="min-h-0 flex-1 overflow-y-auto pt-2" data-inbox={tab}>
-				{unavailable.length === 0 ? null : <Unavailable projects={unavailable} />}
+				{gaps.requests.length === 0 ? null : (
+					<Unavailable projects={gaps.requests} what="requests" />
+				)}
+				{tab === "pending" && gaps.reviews.length > 0 ? (
+					<Unavailable projects={gaps.reviews} what="reviews" />
+				) : null}
 				{noNames ? (
 					<p data-inbox-empty="names" className="px-6 py-4 text-muted-foreground text-sm">
 						You haven't said who you are yet, so ShipFR can't tell which requests are for you.
@@ -104,7 +105,16 @@ export function InboxView({ params }: { params: InboxParams }): ReactElement | n
 						<Link to="/my-work" className="text-foreground underline-offset-2 hover:underline">
 							My work
 						</Link>
-						, or show all requests.
+						, or{" "}
+						<Link
+							to="/inbox"
+							search={withParams(params, { for: null })}
+							data-inbox-show-all=""
+							className="text-foreground underline-offset-2 hover:underline"
+						>
+							show all requests
+						</Link>
+						.
 					</p>
 				) : (
 					<>
@@ -152,7 +162,7 @@ export function InboxView({ params }: { params: InboxParams }): ReactElement | n
 									request={request}
 									execution={execution}
 									now={across.now}
-									writable={project.archived_at == null}
+									writable={project.state === "ok" && project.archived_at == null}
 									showIssue
 								/>
 							))}
@@ -315,11 +325,18 @@ function ReviewRow({
 	);
 }
 
-function Unavailable({ projects }: { projects: readonly UnavailableProject[] }): ReactElement {
+function Unavailable({
+	projects,
+	what,
+}: {
+	projects: readonly UnavailableProject[];
+	/** What is left out: every request of the project, or only its plans waiting for review (its issues failed). */
+	what: "requests" | "reviews";
+}): ReactElement {
 	return (
 		<div
 			role="note"
-			data-unavailable=""
+			data-unavailable={what}
 			className="mx-6 mb-4 flex items-start gap-2 rounded-md border border-destructive/40 px-3 py-2 text-sm"
 		>
 			<AlertTriangle
@@ -329,8 +346,18 @@ function Unavailable({ projects }: { projects: readonly UnavailableProject[] }):
 			/>
 			<div>
 				<p>
-					{projects.length === 1 ? "A project is" : `${projects.length} projects are`} unavailable,
-					so any requests in {projects.length === 1 ? "it" : "them"} aren't listed:
+					{what === "requests" ? (
+						<>
+							{projects.length === 1 ? "A project is" : `${projects.length} projects are`}{" "}
+							unavailable, so any requests in {projects.length === 1 ? "it" : "them"} aren't listed:
+						</>
+					) : (
+						<>
+							{projects.length === 1 ? "A project's" : `${projects.length} projects'`} issues can't
+							be read, so {projects.length === 1 ? "its" : "their"} requests are listed but plans
+							waiting for review aren't:
+						</>
+					)}
 				</p>
 				<ul className="text-muted-foreground">
 					{projects.map(({ project, message }) => (

@@ -103,20 +103,22 @@ export const reviewsQuery = (projectUid: string, ref: string) =>
 	});
 
 /**
- * A project's requests to people, every state, newest first (ADR 0029), for the inbox (SHIP-333.3). Under the project's
- * key, so a request asked, answered, withdrawn or edited by hand (its change event) reads them again.
+ * A project's requests to people, every state, newest first (ADR 0029), for the inbox and the sidebar's count
+ * (SHIP-333.3). Under its own `["requests", uid]` key, not the project's: the sidebar reads it on every page, so only a
+ * request's events (asked, answered, withdrawn, edited by hand), a project change and an issue's new ID read it again,
+ * never a claim renewal or a progress report (`invalidationsFor`).
  */
 export const requestsQuery = (projectUid: string) =>
 	queryOptions({
-		queryKey: ["project", projectUid, "requests"],
+		queryKey: ["requests", projectUid],
 		queryFn: (): Promise<RequestList> =>
 			unwrap(service.listRequests({ scope: { cwd: NO_FOLDER, project: projectUid } })),
 	});
 
-/** One issue's requests, every state, newest first (ADR 0029), for its Requests panel. Under the issue's key. */
+/** One issue's requests, every state, newest first (ADR 0029), for its Requests panel. Under the project's requests key. */
 export const issueRequestsQuery = (projectUid: string, ref: string) =>
 	queryOptions({
-		queryKey: ["project", projectUid, "issue", ref, "requests"],
+		queryKey: ["requests", projectUid, "issue", ref],
 		queryFn: (): Promise<RequestList> =>
 			unwrap(service.listRequests({ scope: { cwd: NO_FOLDER, project: projectUid }, issue: ref })),
 	});
@@ -200,14 +202,21 @@ export const endedExecutionsQuery = (projectUid: string) =>
 export const liveExecutionsQuery = (projectUid: string) =>
 	queryOptions({
 		queryKey: ["project", projectUid, "executions", "live"],
-		queryFn: (): Promise<ExecutionList> =>
-			unwrap(
-				service.listExecutions({
-					scope: { cwd: NO_FOLDER, project: projectUid },
-					live: true,
-					limit: EXECUTION_LIST_MAX,
-				}),
-			),
+		// Every page: an asker past the first page would otherwise read as ended while it still works (SHIP-333.3).
+		queryFn: async (): Promise<ExecutionList> => {
+			const ask = {
+				scope: { cwd: NO_FOLDER, project: projectUid },
+				live: true,
+				limit: EXECUTION_LIST_MAX,
+			};
+			let page = await unwrap(service.listExecutions(ask));
+			const executions = [...page.executions];
+			while (page.next_cursor !== null) {
+				page = await unwrap(service.listExecutions({ ...ask, cursor: page.next_cursor }));
+				executions.push(...page.executions);
+			}
+			return { ...page, executions, next_cursor: null };
+		},
 	});
 
 /**

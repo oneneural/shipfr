@@ -406,14 +406,51 @@ describe("invalidationsFor", () => {
 		}) as ServiceEvent;
 
 	it("refreshes the project's issues, open details, searches and index state on any issue change", () => {
-		for (const kind of ["issue.created", "issue.edited", "issue.renamed", "issue.deleted"]) {
+		expect(invalidationsFor(change("issue.edited"))).toStrictEqual([
+			["project", "p-1"],
+			["doc-links", "p-1"],
+			["search"],
+			["index"],
+			["activity"],
+		]);
+		// A request names its issue by ID, so a new, renamed or deleted issue reads the project's requests too.
+		for (const kind of ["issue.created", "issue.renamed", "issue.deleted"]) {
 			expect(invalidationsFor(change(kind))).toStrictEqual([
 				["project", "p-1"],
+				["requests", "p-1"],
 				["doc-links", "p-1"],
 				["search"],
 				["index"],
 				["activity"],
 			]);
+		}
+	});
+
+	it("reads a project's requests again only for a request, project or issue ID change (SHIP-333.3)", () => {
+		const keys = (kind: string) => {
+			const stale = invalidationsFor(change(kind));
+			return stale === "all" ? stale : stale.map((key) => key.join(" "));
+		};
+		for (const kind of [
+			"request.created",
+			"request.resolved",
+			"request.changed",
+			"project.edited",
+		]) {
+			expect(keys(kind)).toContain("requests p-1");
+		}
+		for (const kind of ["issue.created", "issue.renamed", "issue.deleted"]) {
+			expect(keys(kind)).toContain("requests p-1");
+		}
+		// The sidebar reads them on every page: a renewal, a progress report or an edit leaves them be.
+		for (const kind of [
+			"issue.claim_renewed",
+			"execution.updated",
+			"issue.claimed",
+			"issue.edited",
+			"comment.added",
+		]) {
+			expect(keys(kind)).not.toContain("requests p-1");
 		}
 	});
 
@@ -471,6 +508,7 @@ describe("invalidationsFor", () => {
 			expect(invalidationsFor(change(kind, false))).toStrictEqual([
 				["projects"],
 				["project", "p-1"],
+				["requests", "p-1"],
 				["doc-links", "p-1"],
 				["search"],
 				["index"],

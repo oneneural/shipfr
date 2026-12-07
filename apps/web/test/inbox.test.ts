@@ -12,10 +12,14 @@ import {
 import { describe, expect, it } from "vitest";
 import {
 	askedBy,
+	askerExecution,
+	inboxGaps,
 	inboxParams,
+	liveStates,
 	type ProjectRequests,
 	pendingCount,
 	preview,
+	requestProblem,
 	requestRows,
 	reviewCandidates,
 	viaLabel,
@@ -262,5 +266,93 @@ describe("how a row says it", () => {
 			for: "me",
 		});
 		expect(inboxParams({ tab: "nope", for: "dana" })).toStrictEqual({});
+	});
+});
+
+describe("a refused answer", () => {
+	it("names who won when the winning resolution counts, and gives way to a notice", () => {
+		expect(
+			requestProblem({
+				code: "request.resolved",
+				message: "ATL-42-q1 was already answered by codex-1 (terminal) at 2026-12-07T11:00:00Z.",
+				details: { state: "answered", resolution: { actor: "codex-1", counts: true } },
+			}),
+		).toStrictEqual({ text: "codex-1 answered it first, so yours wasn't recorded.", lost: true });
+		expect(
+			requestProblem({
+				code: "request.resolved",
+				message: "x",
+				details: { state: "withdrawn", resolution: { actor: null, counts: true } },
+			}),
+		).toStrictEqual({ text: "Someone withdrew it first, so yours wasn't recorded.", lost: true });
+	});
+
+	it("gives core's words when the resolution file doesn't count, and keeps the request pending", () => {
+		const message =
+			"ATL-42-q1 already has a resolution file, .shipfr/requests/ATL-42-q1-resolution.md, which doesn't count (no seal). Nothing was written.";
+		const hint =
+			"ShipFR never removes a file it can't vouch for: remove .shipfr/requests/ATL-42-q1-resolution.md by hand to answer here.";
+		const problem = requestProblem({
+			code: "request.resolved",
+			message,
+			hint,
+			details: { state: "pending", resolution: { actor: "dana", counts: false } },
+		});
+		expect(problem).toStrictEqual({ text: `${message} ${hint}`, lost: false });
+		expect(problem.text).not.toContain("first");
+	});
+
+	it("asks for a fresh read on a stale revision, and passes anything else through", () => {
+		expect(requestProblem({ code: "conflict.stale_revision", message: "x" })).toStrictEqual({
+			text: "The request changed since this page showed it, so nothing was written. Read it as it is now, then answer.",
+			lost: false,
+		});
+		expect(
+			requestProblem({ code: "project.archived", message: "Atlas is archived." }),
+		).toStrictEqual({ text: "Atlas is archived.", lost: false });
+	});
+});
+
+describe("what the inbox can't list", () => {
+	const gap = (key: string, state: ProjectListItem["state"], message = "x") => ({
+		project: { ...project(key), state },
+		message,
+	});
+
+	it("leaves out the requests of an unreadable project or one whose requests failed, once each", () => {
+		const gaps = inboxGaps([gap("GONE", "missing")], [gap("ATL", "ok"), gap("GONE", "missing")]);
+		expect(gaps.requests.map(({ project }) => project.key)).toStrictEqual(["GONE", "ATL"]);
+		expect(gaps.reviews).toStrictEqual([]);
+	});
+
+	it("still lists the requests of a project whose issues failed, and says only its reviews are left out", () => {
+		const gaps = inboxGaps([gap("WEB", "ok"), gap("OLD", "read_only")], []);
+		expect(gaps.requests).toStrictEqual([]);
+		expect(gaps.reviews.map(({ project }) => project.key)).toStrictEqual(["WEB", "OLD"]);
+		// Both reads failed: its requests are what the warning names.
+		const both = inboxGaps([gap("WEB", "ok")], [gap("WEB", "ok")]);
+		expect(both.requests.map(({ project }) => project.key)).toStrictEqual(["WEB"]);
+		expect(both.reviews).toStrictEqual([]);
+	});
+});
+
+describe("where the asker is", () => {
+	it("is running or waiting while its execution is live, ended after, and unknown until read", () => {
+		const live = liveStates([
+			{ id: "ATL-1-e1", state: "running" },
+			{ id: "ATL-2-e1", state: "waiting" },
+			{ id: "ATL-3-e1", state: "submitted" },
+		]);
+		expect([...live]).toStrictEqual([
+			["ATL-1-e1", "running"],
+			["ATL-2-e1", "waiting"],
+		]);
+		const pending = (execution: string | null) => ({ state: "pending" as const, execution });
+		expect(askerExecution(pending("ATL-1-e1"), live)).toBe("running");
+		expect(askerExecution(pending("ATL-2-e1"), live)).toBe("waiting");
+		expect(askerExecution(pending("ATL-3-e1"), live)).toBe("ended");
+		expect(askerExecution(pending("ATL-1-e1"), undefined)).toBeNull();
+		expect(askerExecution(pending(null), live)).toBeNull();
+		expect(askerExecution({ state: "answered", execution: "ATL-1-e1" }, live)).toBeNull();
 	});
 });

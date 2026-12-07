@@ -15,7 +15,7 @@ import {
 	soonestExpiry,
 	type UnavailableProject,
 } from "./home.ts";
-import type { ProjectRequests } from "./inbox.ts";
+import { liveStates, type ProjectRequests } from "./inbox.ts";
 import { projectProblem } from "./projects.ts";
 import { isArchived } from "./state.ts";
 
@@ -176,16 +176,7 @@ export function useRequestReads(
 		const read = requests[index];
 		if (read?.data !== undefined) {
 			const running = live[index]?.data?.executions;
-			const states =
-				running === undefined
-					? undefined
-					: new Map(
-							running.flatMap((execution) =>
-								execution.state === "running" || execution.state === "waiting"
-									? [[execution.id, execution.state] as const]
-									: [],
-							),
-						);
+			const states = running === undefined ? undefined : liveStates(running);
 			reads.push({ project, list: read.data, live: states });
 		} else if (read?.isError === true) failed.push({ project, message: read.error.message });
 		else pending += 1;

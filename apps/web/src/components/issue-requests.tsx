@@ -1,7 +1,8 @@
 import { byInboxTime } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactElement } from "react";
-import { issueRequestsQuery, projectsQuery } from "../api.ts";
+import { issueRequestsQuery, liveExecutionsQuery, projectsQuery } from "../api.ts";
+import { askerExecution, liveStates } from "../inbox.ts";
 import { useNow } from "../lib/hooks.ts";
 import { RequestCard } from "./request-card.tsx";
 
@@ -25,6 +26,13 @@ export function IssueRequests({
 	writable: boolean;
 }): ReactElement | null {
 	const requests = useQuery(issueRequestsQuery(projectUid, issueRef));
+	const list = requests.data?.requests ?? [];
+	// Where each pending request's asker is, as the inbox shows it; read only when one names an execution.
+	const live = useQuery({
+		...liveExecutionsQuery(projectUid),
+		enabled: list.some((request) => request.state === "pending" && request.execution !== null),
+	}).data?.executions;
+	const states = live === undefined ? undefined : liveStates(live);
 	const project = useQuery(projectsQuery).data?.projects.find((each) => each.uid === projectUid);
 	const now = useNow(TICK_MS);
 	if (project === undefined) return null;
@@ -44,7 +52,6 @@ export function IssueRequests({
 			</section>
 		);
 	}
-	const list = requests.data?.requests ?? [];
 	if (list.length === 0) return null;
 	const rows = list.map((request) => ({ request }));
 	const pending = rows.filter(({ request }) => request.state === "pending").sort(byInboxTime);
@@ -65,7 +72,7 @@ export function IssueRequests({
 						key={request.uid ?? request.id}
 						project={project}
 						request={request}
-						execution={null}
+						execution={askerExecution(request, states)}
 						now={now}
 						writable={writable}
 						showIssue={false}
