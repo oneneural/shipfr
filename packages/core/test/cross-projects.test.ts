@@ -648,6 +648,28 @@ describe("related issues (ADR 0031)", () => {
 		expect((await t.show("WEB-7", WEB)).related).toBeUndefined();
 	});
 
+	it("writes each other side for two long keys alike in their first 118 characters", async () => {
+		const t = workspace({
+			atl: {
+				"ATL-1-one.md": atlIssue(1, "todo", ["related:", ...mapping(WEB_UID, webUid(7))]),
+				"ATL-2-two.md": atlIssue(2, "todo", ["related:", ...mapping(WEB_UID, webUid(7))]),
+			},
+		});
+		const shared = "k".repeat(118);
+		for (const [ref, key] of [
+			["ATL-1", `${shared}-one`],
+			["ATL-2", `${shared}-two`],
+		] as const) {
+			const removed = await t.editWeb("WEB-7", { remove_related: [ref], idempotency_key: key });
+			expect(value(removed).other_sides?.map((side) => [side.issue.id, side.change])).toStrictEqual(
+				[[ref, "replaced"]],
+			);
+			expect(removed.ok && removed.warnings).toStrictEqual([]);
+		}
+		expect(t.text(ATL, "ATL-1-one.md")).not.toContain(WEB_UID);
+		expect(t.text(ATL, "ATL-2-two.md")).not.toContain(WEB_UID);
+	});
+
 	it("warns of each entry it can't show, with its disclosure", async () => {
 		const t = workspace({
 			gone: true,
