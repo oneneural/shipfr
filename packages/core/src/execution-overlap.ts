@@ -64,29 +64,33 @@ export async function withOverlaps(
 }
 
 /**
- * Every execution of the project with its summary, for `withOverlaps`: the files loaded once, summarized by the same
- * liveness the caller read. Empty when the folder can't be read.
+ * The project's attempts that may be live, with their summaries, for `withOverlaps`: only the files of runtime rows
+ * with no end are read, and none when fewer than two have none, so a write or read never walks every past attempt.
+ * Summarized by the same liveness the caller read. Empty when the runtime store or the folder can't be read.
  */
 export async function projectSummaries(
 	content: ContentReader,
 	project: ProjectDetail,
 	liveness: Liveness,
 ): Promise<SummaryOf[]> {
-	const files = await loadExecutions(content, project.path, project.uid);
+	if (liveness.kind !== "read") return [];
+	const open = new Set<string>();
+	for (const row of liveness.rows.values()) {
+		if (row.endedAt === null) open.add(row.file.slice(row.file.lastIndexOf("/") + 1));
+	}
+	if (open.size < 2) return [];
+	const files = await loadExecutions(content, project.path, project.uid, (name) => open.has(name));
 	if (!files.ok) return [];
 	return files.value.map((file) => ({
 		file,
 		summary: summarize(file, liveness, issueIdOf(file)),
-		commonDir:
-			liveness.kind === "read" && file.uid !== null
-				? (liveness.rows.get(file.uid)?.commonDir ?? null)
-				: null,
+		commonDir: file.uid === null ? null : (liveness.rows.get(file.uid)?.commonDir ?? null),
 	}));
 }
 
 /**
- * An issue's live execution (`issue show`) with its overlaps: the project's executions read once more with one
- * read-only pass over the runtime store. Unchanged when nothing else is live.
+ * A write's execution with its overlaps, read after the write: one read-only pass over the runtime store, then the
+ * files of the attempts that may be live (`projectSummaries`). Unchanged when nothing else is live.
  */
 export async function overlapsNow(
 	content: ContentReader,
@@ -182,7 +186,7 @@ async function attemptOf(
 	const workspace = summary.workspace;
 	const paths = new Set<string>(workspace?.paths ?? []);
 	const handoff = latest(file, "Handoff");
-	for (const path of listOf(handoff, "Files")) paths.add(path);
+	for (const path of listOf(handoff, "Files")) paths.add(filePath(path));
 	const branch =
 		workspace?.branch ?? handoff?.facts.find(([name]) => name === "Branch")?.[1] ?? null;
 	if (branch !== null && branch !== "" && summary.issue.id !== null) {
@@ -232,6 +236,14 @@ function listOf(entry: ExecutionEntrySource | null, field: string): string[] {
 			return (/^[-*+] (.*)$/.exec(trimmed)?.[1] ?? trimmed).replace(/^`(.*)`$/, "$1").trim();
 		})
 		.filter((path) => path !== "");
+}
+
+/** A handoff's `Files` item as a path: no leading `./`, trailing `/` or trailing note in parentheses (` (new)`). */
+function filePath(item: string): string {
+	return item
+		.replace(/\s+\([^()]*\)$/, "")
+		.replace(/^(?:\.\/)+/, "")
+		.replace(/\/+$/, "");
 }
 
 function isLive(summary: ExecutionSummary): boolean {

@@ -54,6 +54,7 @@ Release now takes the project lock, since it may write the `## Ended` entry.
 `execution-overlap.ts` derives overlap between live attempts on each read ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)); nothing is stored.
 
 - An attempt's known paths are its latest Workspace entry's paths, its latest Handoff's `Files` and its issue's Git link paths for its branch (`branch` and `pull_request` links in its repository). Its repository is the Workspace entry's, else its runtime common directory.
+- `projectSummaries` reads only the files of runtime rows with no end, and none when fewer than two have none, so a post or a read never walks every past attempt. A handoff's `Files` item loses a leading `./`, a trailing `/` and a trailing note in parentheses.
 - `withOverlaps` fills `overlaps` on the live summaries of a list (`listExecutions`, `showExecution`); `liveWithOverlaps` on `issue show`'s live execution; the context pack's last handoff reads them for a live attempt.
 - `startExecution`, `claimAndRecord` (with start) and `appendEntry` wrap their write: `overlapsNow` reads the project again after it, so the answer names attempts as they are, and `overlapWarnings` turns each overlap into `execution.overlap` or `execution.shared_worktree`.
 - Same worktree path wins over shared paths for a pair; at most `EXECUTION_OVERLAP_PATHS_MAX` paths are named, with the `count`.

@@ -8,6 +8,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { ClaimDecision, ClaimRecord, ClaimState, NewIssueFile, WritePlan } from "@shipfr/core";
 import { PortFailure } from "@shipfr/core";
 import { revisionOf } from "@shipfr/markdown";
@@ -16,6 +17,7 @@ import {
 	createFileContentStore,
 	createFileRuntimeStore,
 	type FileRuntimeStore,
+	RUNTIME_FILE,
 } from "../src/index.ts";
 import { snapshot, tempFolder } from "./temp.ts";
 
@@ -321,6 +323,38 @@ describe("execution rows in runtime.sqlite", () => {
 		expect(await open(data).readExecutions(PROJECT)).toMatchObject({
 			executions: [{ ...place, endedAt: end.endedAt }],
 		});
+	});
+
+	it("reads a schema 5 file's executions without where they work, and never migrates it (ADR 0030)", async () => {
+		const data = tempFolder();
+		const writer = open(data);
+		await writer.updateClaim(KEY, TOKEN, decide({ start: row, end: [], touch: [] }));
+		writer.close();
+		// The file as a build before schema 6 left it: no worktree_path or common_dir.
+		const path = join(data, RUNTIME_FILE);
+		const db = new DatabaseSync(path);
+		db.exec(
+			"ALTER TABLE executions DROP COLUMN worktree_path; ALTER TABLE executions DROP COLUMN common_dir; PRAGMA user_version = 5;",
+		);
+		db.close();
+		const reader = open(data);
+		expect(await reader.readExecutions(PROJECT)).toMatchObject({
+			kind: "read",
+			executions: [{ ...row, worktreePath: null, commonDir: null }],
+		});
+		reader.close();
+		// Still schema 5, its columns as they were: a read never migrates.
+		const check = new DatabaseSync(path, { readOnly: true });
+		try {
+			expect({ ...check.prepare("PRAGMA user_version").get() }).toStrictEqual({ user_version: 5 });
+			const columns = check
+				.prepare("SELECT name FROM pragma_table_info('executions')")
+				.all()
+				.map((column) => column.name);
+			expect(columns).not.toContain("worktree_path");
+		} finally {
+			check.close();
+		}
 	});
 
 	it("moves a live row with a resume's new grant, in one transaction, and never an ended one", async () => {

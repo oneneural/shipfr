@@ -170,7 +170,8 @@ describe("overlap (ADR 0030)", () => {
 			done: "D",
 			remaining: "R",
 			next_step: "N",
-			files: ["docs/plan.md"],
+			// Read as paths: `./`, a trailing `/` and a note in parentheses are left out.
+			files: ["./docs/plan.md (new)", "src/"],
 		});
 		expect(warningsOf(handoff)).toStrictEqual([]);
 		const linked = await t.api.addGitLink({
@@ -179,7 +180,7 @@ describe("overlap (ADR 0030)", () => {
 			kind: "branch",
 			branch: "b-wt18",
 			repository: "atlas",
-			paths: ["docs/plan.md", "README.md"],
+			paths: ["docs/plan.md", "README.md", "src"],
 			author: {
 				actor: "eli",
 				via: "cli",
@@ -190,7 +191,7 @@ describe("overlap (ADR 0030)", () => {
 		value(linked);
 		const shown = await t.api.showExecution({ scope: { cwd: ROOT }, ref: "ATL-42" });
 		expect(value(shown).execution.overlaps).toMatchObject([
-			{ kind: "overlap", execution: { id: "ATL-43-e1" }, paths: ["docs/plan.md"], count: 1 },
+			{ kind: "overlap", execution: { id: "ATL-43-e1" }, paths: ["docs/plan.md", "src"], count: 2 },
 		]);
 		// A link for another branch counts for nothing.
 		value(
@@ -211,7 +212,7 @@ describe("overlap (ADR 0030)", () => {
 		);
 		expect(
 			value(await t.api.showExecution({ scope: { cwd: ROOT }, ref: "ATL-43" })).execution.overlaps,
-		).toMatchObject([{ paths: ["docs/plan.md"] }]);
+		).toMatchObject([{ paths: ["docs/plan.md", "src"] }]);
 	});
 
 	it("warns two live attempts in one work tree, whatever their paths, and never an ended one", async () => {
@@ -317,6 +318,12 @@ describe("the submit's place, told apart by this machine's path (ADR 0030)", () 
 			);
 		}
 		value(await t.start("ATL-42", A, "/x/one"));
+		// A row with no recorded work tree (an older build, or a place told since): only the repositories can be
+		// compared, and two unknown ones never match, though both read as worktree main.
+		const [row] = [...t.ports.runtime.executions.values()];
+		if (row === undefined) throw new Error("no row");
+		await t.ports.runtime.placeExecution(row.uid, null);
+		expect([...t.ports.runtime.executions.values()][0]?.worktreePath).toBeNull();
 		value(
 			await t.api.submitIssue({
 				scope: { cwd: "/x/two", project: "ATL" },
@@ -369,5 +376,43 @@ describe("a failed diff (ADR 0030)", () => {
 		const started = await t.start("ATL-42", A, "/work/shallow");
 		expect(warningsOf(started).map((w) => w.code)).toStrictEqual(["execution.diff_unavailable"]);
 		expect(t.content.executionText(ROOT, "ATL-42-e1.md")).not.toContain("- Base:");
+	});
+});
+
+describe("what overlap reads (SHIP-335.2 r2)", () => {
+	it("reads only the files of attempts that may be live, and none with one live among many ended", async () => {
+		const t = atlas();
+		const C: ClaimHolder = { token: "c".repeat(43), actor: "frank", via: "cli" };
+		const past = t.tree("wt-past", ["src/shared.ts"]);
+		for (let n = 0; n < 30; n++) {
+			value(await t.start("ATL-44", C, past));
+			value(await t.api.releaseClaim({ scope: { cwd: ROOT }, ref: "ATL-44", holder: C }));
+		}
+		const reads: string[] = [];
+		const read = t.content.readExecutionFile.bind(t.content);
+		t.content.readExecutionFile = async (root, name) => {
+			reads.push(name);
+			return read(root, name);
+		};
+		const one = t.tree("wt17", ["src/shared.ts"]);
+		value(await t.start("ATL-42", A, one));
+		const scope = { cwd: ROOT };
+		const progress = { scope, ref: "ATL-42", holder: A, summary: "On it.", checkout: true };
+		value(await t.api.postProgress({ ...progress, folder: one }));
+		value(await t.api.showIssue({ scope, ref: "ATL-42" }));
+		value(await t.api.showExecution({ scope, ref: "ATL-42-e1" }));
+		value(await t.api.issueContext({ scope, ref: "ATL-42" }));
+		const pastReads = () => reads.filter((name) => name.startsWith("ATL-44-"));
+		// One live attempt: no past attempt's file is read by any of them.
+		expect(pastReads()).toStrictEqual([]);
+
+		// Two live: the other one's file is read, still never a past one.
+		const two = t.tree("wt18", ["src/shared.ts"]);
+		reads.length = 0;
+		const second = await t.start("ATL-43", B, two);
+		expect(warningsOf(second).map((w) => w.code)).toStrictEqual(["execution.overlap"]);
+		value(await t.api.postProgress({ ...progress, summary: "Still on it.", folder: one }));
+		expect(reads).toContain("ATL-42-e1.md");
+		expect(pastReads()).toStrictEqual([]);
 	});
 });
