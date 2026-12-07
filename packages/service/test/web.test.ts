@@ -224,7 +224,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(calls).not.toContain("rebuildIndex");
 	});
 
-	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's list (SHIP-299.4, SHIP-305.5, SHIP-301, ADR 0026, SHIP-330.7, ADR 0028, ADR 0029)", async () => {
+	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's list (SHIP-299.4, SHIP-305.5, SHIP-301, ADR 0026, SHIP-330.7, ADR 0028, ADR 0029, ADR 0030)", async () => {
 		const { request, fromPage, calls } = setup("dana");
 		const read = (path: string) =>
 			request(path, {
@@ -259,6 +259,9 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"editEpic",
 			"createRelease",
 			"editRelease",
+			"cancelExecution",
+			"retryExecution",
+			"ackControl",
 		];
 		const refused = (Object.keys(API_ROUTES) as (keyof typeof API_ROUTES)[]).filter(
 			(method) =>
@@ -336,7 +339,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, listEvidence, listDocLinks, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, appendDoc, renameDoc, archiveProject, unarchiveProject, reviewPlan, addEvidence, listGitLinks, addGitLink, showRequest, listRequests, answerRequest, withdrawRequest, the epics' four and the releases' four (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7, ADR 0028, SHIP-330.3, SHIP-330.6, SHIP-333.3, ADR 0031)", async () => {
+	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, listEvidence, listDocLinks, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, appendDoc, renameDoc, archiveProject, unarchiveProject, reviewPlan, addEvidence, listGitLinks, addGitLink, showRequest, listRequests, answerRequest, withdrawRequest, the epics' four, the releases' four and a person's cancel, retry and withdrawal of a control (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7, ADR 0028, SHIP-330.3, SHIP-330.6, SHIP-333.3, ADR 0031, ADR 0030)", async () => {
 		const { fromPage, calls } = setup("dana");
 		const allowed = [
 			"listProjects",
@@ -387,6 +390,9 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"listRequests",
 			"answerRequest",
 			"withdrawRequest",
+			"cancelExecution",
+			"retryExecution",
+			"ackControl",
 		] as const;
 		for (const method of allowed) {
 			expect([401, 403], method).not.toContain((await fromPage(API_ROUTES[method])).status);
@@ -423,12 +429,10 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 				"submitIssue",
 				// The inbox answers and withdraws requests (ADR 0029, SHIP-333.3), but only a token call asks one.
 				"askRequest",
-				// Controls reach the page with SHIP-335.6; until then only a token call writes or reads them.
-				"cancelExecution",
-				"retryExecution",
+				// A page cancels, retries and withdraws controls (ADR 0030) and reads them on the attempt (showExecution);
+				// a runner's list and one control's read stay token calls.
 				"showControl",
 				"listControls",
-				"ackControl",
 			]),
 		);
 		for (const method of others) {
@@ -1190,4 +1194,82 @@ describe("a request answered or withdrawn from a page (ADR 0029, SHIP-333.3)", (
 			expect(context.calls).toStrictEqual([]);
 		},
 	);
+});
+
+describe("a control asked or withdrawn from a page (ADR 0030, SHIP-335.6)", () => {
+	const scope = { cwd: "/", project: "ATL" };
+	const cancel = { scope, ref: "ATL-1-e1", reason: "Wrong branch" };
+	const retry = { scope, ref: "ATL-1-e1" };
+	const withdraw = { scope, id: "ATL-1-e1-c1", outcome: "withdrawn" };
+	const post = (
+		context: ReturnType<typeof setup>,
+		route: string,
+		body: unknown,
+		headers: Record<string, string>,
+	) =>
+		context.request(route, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...headers },
+			body: JSON.stringify(body),
+		});
+	const page = { origin: BASE, "sec-fetch-site": "same-origin" };
+	const token = { authorization: `Bearer ${TOKEN}` };
+
+	it("makes a page's cancel, retry and withdrawal the local user's, from the web, whatever author or runner it sent", async () => {
+		const context = setup("dana");
+		const sent = { ...cancel, author: { actor: "mallory", via: "mcp x", agent: "claude-1" } };
+		expect((await post(context, API_ROUTES.cancelExecution, sent, page)).status).toBe(200);
+		expect((await post(context, API_ROUTES.retryExecution, retry, page)).status).toBe(200);
+		expect(
+			(await post(context, API_ROUTES.ackControl, { ...withdraw, runner: "herdr" }, page)).status,
+		).toBe(200);
+		expect(context.inputs).toStrictEqual([
+			{ ...cancel, author: { actor: "dana", via: "web" } },
+			{ ...retry, author: { actor: "dana", via: "web" } },
+			{ ...withdraw, author: { actor: "dana", via: "web" } },
+		]);
+	});
+
+	it.each(["accepted", "refused"] as const)(
+		"refuses a page's acknowledgement %s: only the runner answers",
+		async (outcome) => {
+			const context = setup("dana");
+			const response = await post(
+				context,
+				API_ROUTES.ackControl,
+				{ scope, id: "ATL-1-e1-c1", outcome, reason: "Busy" },
+				page,
+			);
+			expect(response.status).toBe(400);
+			expect(await response.json()).toMatchObject({
+				error: { code: "invalid_input", details: { field: "outcome" } },
+			});
+			expect(context.calls).toStrictEqual([]);
+		},
+	);
+
+	it.each([
+		["cancelExecution", cancel, "shipfr execution cancel"],
+		["retryExecution", retry, "shipfr execution retry"],
+		["ackControl", withdraw, "shipfr control ack --withdraw"],
+	] as const)(
+		"refuses a page's %s when the service can't name the local user",
+		async (method, body, command) => {
+			const context = setup();
+			const response = await post(context, API_ROUTES[method], body, page);
+			expect(response.status).toBe(400);
+			expect(await response.json()).toMatchObject({
+				error: { code: "invalid_input", hint: expect.stringContaining(command) },
+			});
+			expect(context.calls).toStrictEqual([]);
+		},
+	);
+
+	it("passes a token call's author as sent, and its accept", async () => {
+		const context = setup("dana");
+		const author = { actor: "claude-2", via: "mcp claude-code" };
+		const accept = { scope, id: "ATL-1-e1-c1", outcome: "accepted", runner: "herdr", author };
+		expect((await post(context, API_ROUTES.ackControl, accept, token)).status).toBe(200);
+		expect(context.inputs).toStrictEqual([accept]);
+	});
 });
