@@ -238,7 +238,7 @@ describe.skipIf(browser === null)("the status bar (SHIP-289.7)", () => {
 		expect(errors().filter((line) => !refusedStatus(line))).toStrictEqual([]);
 	});
 
-	it("counts the agents holding claims in the project, links to its agents view, and follows them live; outside one, the profiles", async () => {
+	it("counts the agents holding claims in the project, links to its agents view, and follows them live; outside one, across the projects", async () => {
 		const { atlas, m, address, open, errors } = await openAtlas();
 		const page = await open("/projects/ATL");
 		await shows(page, `${agents} === "No agents active"`);
@@ -276,19 +276,32 @@ describe.skipIf(browser === null)("the status bar (SHIP-289.7)", () => {
 		);
 		await shows(page, `${agents} === "1 agent active"`);
 
-		// Outside a project the bar counts the workspace's agent profiles (listAgents), so no page reads every project's
-		// issues for it (the projects page reads a row's only near the view); the agents view it opens lists who is active.
+		// Outside a project the bar counts the distinct live holders across the registered projects, from one
+		// request that reads no issue file (ADR 0031), and follows them live.
+		const asked: string[] = [];
+		page.on("request", (request) => {
+			const path = new URL(request.url()).pathname;
+			if (path.startsWith("/v1/")) asked.push(path);
+		});
 		await page.goto(`${address}/search?q=trip`);
 		await page.waitForSelector("footer [data-save-state]");
-		await shows(page, `${agents} === "No agent profiles"`);
-		expect(shipfr(["agent", "add", "agent-a"], atlas, m).code).toBe(0);
-		await page.reload();
-		await shows(page, `${agents} === "1 agent profile"`);
+		await shows(page, `${agents} === "1 agent active"`);
+		expect(asked).toContain("/v1/listLiveClaims");
+		expect(shipfr(["issue", "claim", "ATL-43"], atlas, m, { SHIPFR_ACTOR: "agent-c" }).code).toBe(
+			0,
+		);
+		await shows(page, `${agents} === "2 agents active"`);
+		expect(
+			await js<string>(page, `document.querySelector("footer [data-agents]").dataset.agents`),
+		).toBe("2");
+		// Neither the first count nor the one after the claim read a project's issues.
+		expect(asked.filter((path) => path === "/v1/listIssues")).toStrictEqual([]);
+		expect(asked.filter((path) => path === "/v1/listLiveClaims").length).toBeGreaterThanOrEqual(2);
 		await page.click("footer [data-agents]");
 		await page.waitForURL(`${address}/agents`);
 		await shows(
 			page,
-			`document.querySelector("[data-agents-count]")?.textContent === "1 agent active"`,
+			`document.querySelector("[data-agents-count]")?.textContent === "2 agents active"`,
 		);
 		expect(errors()).toStrictEqual([]);
 	});

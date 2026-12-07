@@ -1,6 +1,8 @@
-import type { ClaimsReset, IssueClaim, NextIssue } from "@shipfr/contracts";
+import type { ClaimsReset, IssueClaim, LiveClaimList, NextIssue } from "@shipfr/contracts";
 import { executionChangeLine } from "./execution.ts";
 import {
+	columns,
+	count,
 	type HumanContext,
 	holderText,
 	labelled,
@@ -101,5 +103,38 @@ export function claimsReset(
 			style,
 		),
 		"Agents that held one claim it again before changing an issue's status.",
+	].join("\n")}\n`;
+}
+
+/**
+ * `claim list` (ADR 0031): how many agents are active, then one row per live claim, by project, holder and lease end.
+ * A claim names its issue by UID, since no issue file is read.
+ */
+export function liveClaimList(
+	{ projects, holders, total }: LiveClaimList,
+	all: boolean,
+	ctx: HumanContext,
+): string {
+	const { style } = ctx;
+	if (total === 0) {
+		return all
+			? "No agents active: no one holds a claim in any registered project.\n"
+			: "No agents active: no one holds a claim in this project.\n";
+	}
+	const agents = holders.length === 1 ? "1 agent active" : `${holders.length} agents active`;
+	const where = all ? `, in ${count(projects.length, "project")}` : "";
+	const rows = projects.flatMap(({ project, claims }) =>
+		claims.map(({ issue_uid, claim }) => [
+			project.key ?? project.path,
+			issue_uid,
+			holderText(claim),
+			leaseEnd(claim.expires_at, ctx),
+		]),
+	);
+	return `${[
+		style.bold(`${agents}, ${count(total, "claim")}${where}`),
+		...columns([["PROJECT", "ISSUE", "HOLDER", "UNTIL"], ...rows]),
+		"",
+		"`shipfr issue show <uid> --project <key>` shows an issue.",
 	].join("\n")}\n`;
 }

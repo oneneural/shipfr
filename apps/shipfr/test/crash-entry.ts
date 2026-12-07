@@ -44,6 +44,7 @@ const runtime = (store: RuntimeStore): RuntimeStore => ({
 	dropWrite: (id) => store.dropWrite(id),
 	readClaim: (key, token) => store.readClaim(key, token),
 	readClaims: (projectUid) => store.readClaims(projectUid),
+	readAllClaims: (projectUids) => store.readAllClaims(projectUids),
 	updateClaim: (key, token, decide) => store.updateClaim(key, token, decide),
 	readFence: (key, token) => store.readFence(key, token),
 	peekFence: (key, token) => store.peekFence(key, token),

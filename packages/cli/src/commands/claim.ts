@@ -185,3 +185,30 @@ function openingOf(
 	if (typeof runner === "string") return runner;
 	return { ...runner, ...place, ...dispatchOf(options) };
 }
+
+/**
+ * `claim list` (ADR 0031): the live claims of the project, or with `--all` of every registered project, from one read
+ * of the runtime store and no issue file: who holds what, and how many agents are active.
+ */
+export function registerClaimList(cli: Runner, program: Command): void {
+	const claim = program.command("claim").description("who holds which issues, across projects");
+	claim
+		.command("list")
+		.description(
+			"the project's live claims (--all: every registered project's), with holder, agent and lease end; reads no issue file",
+		)
+		.option("--all", "every registered project")
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "claim.list";
+			const { project, all } = command.optsWithGlobals<{ project?: string; all?: boolean }>();
+			if (all === true && project !== undefined) {
+				return cli.usage("Give either --all or --project, not both.");
+			}
+			const outcome = await cli.io.api.listLiveClaims(
+				all === true ? {} : { scope: scopeOf(cli.io.cwd, project) },
+			);
+			cli.report("claim.list", outcome, (value, here) =>
+				human.liveClaimList(value, all === true, here),
+			);
+		});
+}

@@ -127,6 +127,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		useWorkflow: answer,
 		validateWorkflow: answer,
 		listAgents: answer,
+		listLiveClaims: answer,
 		addAgent: answer,
 		showAgent: answer,
 		removeAgent: answer,

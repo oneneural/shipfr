@@ -18,6 +18,8 @@ import type {
 	ClaimIssueInput,
 	ClaimsReset,
 	IssueClaim,
+	ListLiveClaimsInput,
+	LiveClaimList,
 	ReleaseClaimInput,
 	RenewClaimInput,
 	ResetClaimsInput,
@@ -618,6 +620,11 @@ export interface ShipfrApi {
 	revokeClaim(input: RevokeClaimInput): Promise<Outcome<IssueClaim>>;
 	/** Ends every claim in a project by moving it to the next claim epoch (SHIP-40). */
 	resetClaims(input: ResetClaimsInput): Promise<Outcome<ClaimsReset>>;
+	/**
+	 * The live claims across the registered projects, or one project's with `scope` (ADR 0031): one read of the runtime
+	 * store, never an issue file. A store that can't be read gives none, with the warning `claims.unavailable`.
+	 */
+	listLiveClaims(input: ListLiveClaimsInput): Promise<Outcome<LiveClaimList>>;
 	/** The documents of the project's mounts (ADR 0010); reads only, never writes (SHIP-45). */
 	listDocs(input: ListDocsInput): Promise<Outcome<DocList>>;
 	/**

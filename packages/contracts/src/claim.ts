@@ -158,5 +158,34 @@ export interface ClaimsReset {
 	readonly reset_at: string;
 }
 
+/**
+ * Live claims across the registered projects (ADR 0031, active agents across projects): `claim list`, and the status
+ * bar's count outside a project. With `scope`, one project's; without, every registered project's.
+ */
+export interface ListLiveClaimsInput {
+	readonly scope?: Scope;
+}
+
+/** One live claim: the issue it holds, by UID (no issue file is read), and the claim. */
+export interface LiveClaim {
+	readonly issue_uid: string;
+	readonly claim: ClaimView;
+}
+
+/**
+ * The live claims of the registered projects, from one read of the runtime store and no issue file. Each project with
+ * one or more live claims, in the project list's order, its claims by holder, then by the lease's end.
+ */
+export interface LiveClaimList {
+	readonly projects: readonly {
+		readonly project: ProjectRef;
+		readonly claims: readonly LiveClaim[];
+	}[];
+	/** The distinct holders (actors) across them, sorted: the status bar's "n agents active". */
+	readonly holders: readonly string[];
+	/** How many live claims in all. */
+	readonly total: number;
+}
+
 /** Default and bounds of a lease. */
 export const CLAIM_LEASE_MINUTES = { default: 60, min: 1, max: 1440 } as const;

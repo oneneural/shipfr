@@ -1,12 +1,16 @@
 import {
+	type ClaimView,
 	type IssueListItem,
 	type IssueStatus,
+	type LiveClaimList,
 	type ServiceEvent,
 	SOFTWARE_WORKFLOW,
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import {
+	activeHolders,
+	activeLabel,
 	agentsLabel,
 	countByStatus,
 	filterIssues,
@@ -20,7 +24,6 @@ import {
 	moveSelection,
 	NO_FILTER,
 	panelLayout,
-	profilesLabel,
 	progressText,
 	relativeTime,
 	toggleState,
@@ -509,6 +512,7 @@ describe("invalidationsFor", () => {
 				["projects"],
 				["project", "p-1"],
 				["requests", "p-1"],
+				["live-claims"],
 				["doc-links", "p-1"],
 				["search"],
 				["index"],
@@ -521,6 +525,8 @@ describe("invalidationsFor", () => {
 		for (const kind of ["issue.claimed", "issue.claim_released", "issue.claim_revoked"]) {
 			expect(invalidationsFor(change(kind))).toStrictEqual([
 				["project", "p-1"],
+				// The status bar's count across projects (ADR 0031): one runtime read, no issue file.
+				["live-claims"],
 				["search"],
 				["index"],
 				["activity"],
@@ -532,9 +538,28 @@ describe("invalidationsFor", () => {
 		for (const kind of ["issue.claim_renewed", "execution.updated"]) {
 			expect(invalidationsFor(change(kind))).toStrictEqual([
 				["project", "p-1"],
+				["live-claims"],
 				["search"],
 				["index"],
 			]);
+		}
+	});
+
+	it("reads the live claims across projects again only for a claim, execution or project change (ADR 0031)", () => {
+		const keys = (kind: string) => {
+			const stale = invalidationsFor(change(kind));
+			return stale === "all" ? stale : stale.map((key) => key.join(" "));
+		};
+		for (const kind of [
+			"issue.claimed",
+			"execution.ended",
+			"project.claims_reset",
+			"project.unregistered",
+		]) {
+			expect(keys(kind)).toContain("live-claims");
+		}
+		for (const kind of ["issue.edited", "issue.created", "comment.added", "document.changed"]) {
+			expect(keys(kind)).not.toContain("live-claims");
 		}
 	});
 
@@ -600,11 +625,54 @@ describe("heldIssues and agentsLabel", () => {
 	});
 });
 
-describe("profilesLabel", () => {
-	it("counts the workspace's agent profiles in words, without saying they are active", () => {
-		expect(profilesLabel(0)).toBe("No agent profiles");
-		expect(profilesLabel(1)).toBe("1 agent profile");
-		expect(profilesLabel(3)).toBe("3 agent profiles");
+describe("activeHolders (ADR 0031)", () => {
+	const claim = (actor: string, expires_at: string): ClaimView => ({
+		actor,
+		via: "cli",
+		agent: null,
+		session: null,
+		generation: 1,
+		epoch: 1,
+		claimed_at: "2026-12-07T10:00:00.000Z",
+		renewed_at: "2026-12-07T10:00:00.000Z",
+		expires_at,
+	});
+	const project = (key: string) => ({
+		uid: `uid-${key}`,
+		key,
+		name: key,
+		path: `/dev/${key}`,
+		state: "ok" as const,
+	});
+	const list: LiveClaimList = {
+		projects: [
+			{
+				project: project("ATL"),
+				claims: [
+					{ issue_uid: "a1", claim: claim("claude-1", "2026-12-07T12:00:00.000Z") },
+					{ issue_uid: "a2", claim: claim("codex-1", "2026-12-07T11:00:00.000Z") },
+				],
+			},
+			{
+				project: project("WEB"),
+				claims: [{ issue_uid: "w1", claim: claim("claude-1", "2026-12-07T12:00:00.000Z") }],
+			},
+		],
+		holders: ["claude-1", "codex-1"],
+		total: 3,
+	};
+
+	it("counts each holder once across the projects, and drops a lease that ended by this browser's clock", () => {
+		expect(activeHolders(list, Date.parse("2026-12-07T10:30:00.000Z"))).toBe(2);
+		expect(activeHolders(list, Date.parse("2026-12-07T11:30:00.000Z"))).toBe(1);
+		expect(activeHolders(list, Date.parse("2026-12-07T12:00:00.000Z"))).toBe(0);
+		expect(activeHolders({ projects: [], holders: [], total: 0 }, 0)).toBe(0);
+	});
+
+	it("says it in words", () => {
+		expect(activeLabel(0)).toBe("No agents active");
+		expect(activeLabel(1)).toBe("1 agent active");
+		expect(activeLabel(3)).toBe("3 agents active");
 	});
 });
 
