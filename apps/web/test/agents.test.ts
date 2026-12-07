@@ -89,6 +89,8 @@ function execution(n: number, fields: Partial<ExecutionSummary> = {}): Execution
 		blocker: null,
 		runner: null,
 		workspace: null,
+		dispatch_key: null,
+		retry_of: null,
 		revision: "sha256:00",
 		diagnostics: [],
 		...fields,

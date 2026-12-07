@@ -82,7 +82,7 @@ describe("starting an execution", () => {
 		const t = atlas();
 		const started = value(await t.start(A));
 		expect(started.change).toBe("started");
-		expect(started.claim.generation).toBe(1);
+		expect(started.claim?.generation).toBe(1);
 		expect(started.execution).toMatchObject({
 			uid: uid(0x501),
 			id: "ATL-42-e1",
@@ -147,7 +147,7 @@ describe("starting an execution", () => {
 		const again = value(await t.start(A));
 		expect(again.change).toBe("unchanged");
 		expect(again.execution.id).toBe("ATL-42-e1");
-		expect(again.claim.renewed_at).toBe(new Date(START + 10 * MINUTE).toISOString());
+		expect(again.claim?.renewed_at).toBe(new Date(START + 10 * MINUTE).toISOString());
 		expect(again.execution.last_update).toBe(new Date(START + 10 * MINUTE).toISOString());
 		expect(t.ports.content.executionWrites).toHaveLength(1);
 	});
@@ -286,7 +286,7 @@ describe("ending an execution with its claim", () => {
 		expect(t.file()).not.toContain("outcome:");
 		const started = value(await t.start(B));
 		expect(started.execution.id).toBe("ATL-42-e2");
-		expect(started.claim.generation).toBe(2);
+		expect(started.claim?.generation).toBe(2);
 		expect(t.file()).toContain(`ended_at: "${at(30 * MINUTE)}"\noutcome: expired\n`);
 		expect(t.file()).toContain("- Reason: expired\n");
 	});

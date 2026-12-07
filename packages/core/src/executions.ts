@@ -1,4 +1,5 @@
 import {
+	DISPATCH_KEY,
 	type Diagnostic,
 	EXECUTION_CONTROLS,
 	EXECUTION_OUTCOMES,
@@ -6,6 +7,7 @@ import {
 	EXECUTION_RUNNER_NAME_MAX,
 	EXECUTION_SUMMARY_CHARS,
 	EXECUTIONS_FOLDER,
+	type ExecutionAttempt,
 	type ExecutionControl,
 	type ExecutionEntry,
 	type ExecutionLatest,
@@ -131,6 +133,9 @@ const outcome: ValueCheck = (value) =>
  */
 const runner: ValueCheck = () => null;
 
+/** Nor is its dispatch key or `retry_of` (ADR 0030): one that breaks its rule is read as absent (`readDispatch`). */
+const dispatch: ValueCheck = () => null;
+
 /** ADR 0014's frontmatter of an execution file, with ADR 0030's runner. */
 const EXECUTION_RULES: FileRules = {
 	noun: "The execution",
@@ -148,6 +153,8 @@ const EXECUTION_RULES: FileRules = {
 		ended_at: { required: false, check: timestamp },
 		outcome: { required: false, check: outcome },
 		runner: { required: false, check: runner },
+		dispatch_key: { required: false, check: dispatch },
+		retry_of: { required: false, check: dispatch },
 		extensions: { required: false, check: extensions },
 	},
 	reserved: new Set(["evidence", "approvals", "requested_by"]),
@@ -211,6 +218,10 @@ export interface ExecutionFile {
 	readonly outcome: ExecutionOutcome | null;
 	/** The runner its frontmatter names (ADR 0030), when the key follows its rule. */
 	readonly runner: ExecutionRunner | null;
+	/** The dispatch key its frontmatter names (ADR 0030), when it follows its rule. */
+	readonly dispatchKey: string | null;
+	/** The attempt it retries, by ID (ADR 0030), when the key follows its rule. */
+	readonly retryOf: string | null;
 	/** The body's entries; null when the file can't be parsed. */
 	readonly body: ExecutionBody | null;
 	/** The body's text as read, for an entry's own text (ADR 0015); absent when the file can't be parsed. */
@@ -244,6 +255,8 @@ export function viewExecution(
 		endedAt: null,
 		outcome: null,
 		runner: null,
+		dispatchKey: null,
+		retryOf: null,
 		body: null,
 		valid: false,
 		newerSchema: false,
@@ -302,6 +315,21 @@ export function viewExecution(
 	diagnostics.push(...entryDiagnostics(body, source, ended));
 	const ran = readRunner(source.data.runner, at("runner"));
 	diagnostics.push(...ran.diagnostics);
+	const dispatchKey = readDispatch(
+		source.data.dispatch_key,
+		"dispatch_key",
+		DISPATCH_KEY,
+		"1 to 200 characters of A-Z a-z 0-9 . _ : / -",
+		at("dispatch_key"),
+	);
+	const retryOf = readDispatch(
+		source.data.retry_of,
+		"retry_of",
+		EXECUTION_ID,
+		"an execution's ID (ATL-44-e1)",
+		at("retry_of"),
+	);
+	diagnostics.push(...dispatchKey.diagnostics, ...retryOf.diagnostics);
 
 	const ordered = sortDiagnostics(diagnostics);
 	return {
@@ -320,6 +348,8 @@ export function viewExecution(
 		endedAt,
 		outcome: ended,
 		runner: ran.runner,
+		dispatchKey: dispatchKey.value,
+		retryOf: retryOf.value,
 		body,
 		text: source.body,
 		diagnostics: ordered,
@@ -392,6 +422,32 @@ function readRunner(
 			controls: EXECUTION_CONTROLS.filter((control) => known.includes(control)),
 		},
 		diagnostics,
+	};
+}
+
+/**
+ * A dispatch key or `retry_of` a file names (ADR 0030): a string of its form, else read as absent with a warning, so
+ * the file stays valid and writable for its holder.
+ */
+function readDispatch(
+	value: unknown,
+	key: "dispatch_key" | "retry_of",
+	form: RegExp,
+	expected: string,
+	at: { readonly line?: number },
+): { readonly value: string | null; readonly diagnostics: readonly Diagnostic[] } {
+	if (value === undefined || value === null) return { value: null, diagnostics: [] };
+	if (typeof value === "string" && form.test(value)) return { value, diagnostics: [] };
+	return {
+		value: null,
+		diagnostics: [
+			{
+				code: "execution.dispatch_ignored",
+				severity: "warning",
+				message: `\`${key}\` is ignored: it is not ${expected}. The attempt is read without it.`,
+				...at,
+			},
+		],
 	};
 }
 
@@ -539,6 +595,50 @@ export async function loadExecutions(
 		if (read.kind !== "missing") files.push(viewExecution(name, read, projectUid));
 	}
 	return success(files);
+}
+
+/**
+ * The attempts chain `file` belongs to (ADR 0030): of its issue's executions (`files`, itself among them or not), those
+ * joined to it by `retry_of` either way, itself included, oldest first by number.
+ */
+export function attemptChain(
+	file: ExecutionFile,
+	files: readonly ExecutionFile[],
+	liveness: Liveness,
+	issueId: string | null,
+): ExecutionAttempt[] {
+	const idOf = (one: ExecutionFile): string =>
+		one.id ?? executionNameId(one.name) ?? one.name.replace(/\.md$/, "");
+	const all = files.some((one) => one.name === file.name) ? [...files] : [...files, file];
+	const chain = new Set<string>([idOf(file)]);
+	for (let grew = true; grew; ) {
+		grew = false;
+		for (const one of all) {
+			const id = idOf(one);
+			const joined =
+				!chain.has(id) &&
+				((one.retryOf !== null && chain.has(one.retryOf)) ||
+					all.some((other) => chain.has(idOf(other)) && other.retryOf === id));
+			if (joined) {
+				chain.add(id);
+				grew = true;
+			}
+		}
+	}
+	const number = (id: string): number => splitExecutionId(id)?.n ?? Number.MAX_SAFE_INTEGER;
+	return all
+		.filter((one) => chain.has(idOf(one)))
+		.map((one) => {
+			const summary = summarize(one, liveness, issueId);
+			return {
+				id: summary.id,
+				state: summary.state,
+				started_at: summary.started_at,
+				ended_at: summary.ended_at,
+				retry_of: one.retryOf,
+			};
+		})
+		.sort((a, b) => number(a.id) - number(b.id) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 /** Whether a file name may hold one of the issue's executions: its ID, `-e`, a number, in any case. */
@@ -695,6 +795,8 @@ export function summarize(
 		...whereItIs(file, state, askedOf(file, liveness)),
 		runner: file.runner,
 		workspace: latestWorkspace(file),
+		dispatch_key: file.dispatchKey,
+		retry_of: file.retryOf,
 		revision: file.revision ?? "",
 		diagnostics: file.diagnostics,
 	};

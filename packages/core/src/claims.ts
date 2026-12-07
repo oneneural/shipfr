@@ -1002,6 +1002,14 @@ export async function endSubmitted(
 	return decided;
 }
 
+/** The caller's live claim in a claim read made with its token (ADR 0030's dispatched start); null when it holds none. */
+export function callerClaimOf(read: ClaimRead, clock: Date): ClaimView | null {
+	if (read.kind !== "read" || read.holds !== true) return null;
+	return isLive(read.record, claimTime(clock, read.highWater), read.epoch)
+		? viewOf(read.record as ClaimRecord)
+		: null;
+}
+
 /** The live claim of a fence state as anyone may see it (a reopen's answer, ADR 0026); null when there is none. */
 export function liveClaimOf(state: ClaimState, clock: Date): ClaimView | null {
 	return isLive(state.record, claimTime(clock, state.highWater), state.epoch.epoch)

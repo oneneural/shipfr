@@ -84,7 +84,9 @@ export type ExecutionCode =
 	/** ADR 0030: a `runner` mapping that breaks its rule; the attempt is read as having no runner (a warning). */
 	| "execution.runner_ignored"
 	/** ADR 0030: a control this build doesn't know in a runner's `controls`, ignored; the known ones are kept (a note). */
-	| "execution.unknown_control";
+	| "execution.unknown_control"
+	/** ADR 0030: a `dispatch_key` or `retry_of` that breaks its rule; the attempt is read without it (a warning). */
+	| "execution.dispatch_ignored";
 
 /** Why an import refuses a record (ADR 0017), and what `import check` finds in a bundle (ADR 0019). */
 export type ImportCode =

@@ -13,6 +13,9 @@ import {
 } from "../runner.ts";
 import { readBody } from "./issue-input.ts";
 import {
+	type DispatchOptions,
+	dispatchOf,
+	dispatchOptions,
 	type PlaceOptions,
 	placeOf,
 	placeOptions,
@@ -52,7 +55,7 @@ export function registerExecution(cli: Runner, program: Command): void {
 		)
 		.option(...LEASE_OPTION)
 		.option(...ACTOR_OPTION);
-	placeOptions(runnerOptions(start), "told")
+	placeOptions(dispatchOptions(runnerOptions(start)), "told")
 		.option(
 			"--idempotency-key <key>",
 			"start at most once: running it again with the same key returns the same claim and execution",
@@ -60,7 +63,7 @@ export function registerExecution(cli: Runner, program: Command): void {
 		.action(async (ref: string, _options: unknown, command: Command) => {
 			cli.ran = "execution.start";
 			const options = command.optsWithGlobals<
-				ClaimOptions & RunnerOptions & PlaceOptions & { idempotencyKey?: string }
+				ClaimOptions & RunnerOptions & DispatchOptions & PlaceOptions & { idempotencyKey?: string }
 			>();
 			const lease = cli.leaseOf(options);
 			if (typeof lease === "string") return cli.usage(lease);
@@ -77,6 +80,7 @@ export function registerExecution(cli: Runner, program: Command): void {
 				...lease,
 				...runner,
 				...place,
+				...dispatchOf(options),
 				...keyOf(options),
 			});
 			cli.report("execution.start", outcome, (value, here) => human.executionStart(value, here));

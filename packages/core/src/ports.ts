@@ -40,6 +40,14 @@ export type IssueFolderRead =
 	| { readonly kind: "read"; readonly names: readonly string[] }
 	| { readonly kind: "unreadable"; readonly message: string };
 
+/** The unparsed texts of a project's execution files (ADR 0030), or why its folder can't be listed. */
+export type ExecutionTextsRead =
+	| {
+			readonly kind: "read";
+			readonly files: readonly { readonly name: string; readonly text: string | null }[];
+	  }
+	| { readonly kind: "unreadable"; readonly message: string };
+
 /** What a mount's path holds on disk now (ADR 0010): a folder or a file inside the project root, or neither. */
 export type MountRead =
 	| { readonly kind: "folder" }
@@ -202,6 +210,12 @@ export interface ContentReader {
 	listExecutionFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/executions/`, by name; symbolic links are not followed. */
 	readExecutionFile(root: string, name: string): Promise<SourceRead>;
+	/**
+	 * Every entry `listExecutionFiles` names, as UTF-8 text and unparsed, for a quick look through them all (a dispatch
+	 * key, ADR 0030); null for one that isn't a regular file it can read. A hint only: what a file holds is what
+	 * `readExecutionFile` parses.
+	 */
+	readExecutionTexts(root: string): Promise<ExecutionTextsRead>;
 	/** The names of the `*.md` entries directly in `.shipfr/comments/`, except names starting with `.` (ADR 0021). */
 	listCommentFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/comments/`, by name; symbolic links are not followed. */

@@ -141,6 +141,20 @@ The start also takes the documents as seen before it writes its record, so a doc
 | `shipfr open --no-browser`, the first after the start, cold / warm | 494 / 496 ms | 118 / 123 ms |
 | A useful board from a stopped service, cold / warm | 2,360 / 2,341 ms | 2,136 / 2,058 ms |
 
+### Dispatch keys
+
+A start with a dispatch key first looks through every execution file of the project for the key, under the project lock, with no cache: the files are the authority ([ADR 0030](adr/0030-runs-runners-workspaces-dispatch-and-controls.md)).
+Parsing them all cost about 150 ms at 2,000 files, so the look reads their bytes (a few milliseconds) and parses only the files whose text could name the key.
+`execution start` through the CLI with the service running, the tsc build, in a project of 2,000 execution files, four runs each (2026-12-07, load 1.4 to 2.3):
+
+| Start | Through the CLI |
+| --- | ---: |
+| Without a key | 233 to 257 ms |
+| With a key, parsing every file | 376 to 427 ms |
+| With a key, parsing only the files that could name it | 240 to 279 ms |
+
+The fixture has no executions, so `pnpm bench` doesn't measure this.
+
 ### Memory
 
 The budget is 400 MB idle and 600 MB loaded on this fixture, set by the maintainers on 2026-12-07 with headroom over the measurements then.

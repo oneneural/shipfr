@@ -190,20 +190,73 @@ function judge(
 	return {
 		ok: true,
 		key: [priority, detail.rank ?? numberKey(id), numbersOfId(id).join("."), uid],
-		row: {
-			uid,
-			id,
-			title,
-			status,
-			status_label: stateLabel(states, status),
-			priority: detail.priority,
-			labels: detail.labels,
-			criteria_progress: detail.criteria_progress,
-			revision,
-			prerequisites: detail.blocked_by.length,
-			rank: detail.rank ?? null,
-		},
+		row: rowOf({ ...detail, uid, id, title, status, revision }, states),
 	};
+}
+
+/** An issue's row as `issue ready` gives it, for an issue whose values are all there, ready or not. */
+function rowOf(
+	detail: IssueDetail & {
+		readonly uid: string;
+		readonly id: string;
+		readonly title: string;
+		readonly status: string;
+		readonly revision: string;
+	},
+	states: readonly WorkflowState[],
+): ReadyIssue {
+	return {
+		uid: detail.uid,
+		id: detail.id,
+		title: detail.title,
+		status: detail.status,
+		status_label: stateLabel(states, detail.status),
+		priority: detail.priority,
+		labels: detail.labels,
+		criteria_progress: detail.criteria_progress,
+		revision: detail.revision,
+		prerequisites: detail.blocked_by.length,
+		rank: detail.rank ?? null,
+	};
+}
+
+/**
+ * An issue's row as it is now, ready or not (ADR 0030: `issue next` returning the attempt a dispatch key names). A
+ * file missing a value it needs is `validation.failed`.
+ */
+export async function issueRow(
+	content: ContentReader,
+	project: ProjectDetail,
+	uid: string,
+): Promise<Outcome<ReadyIssue>> {
+	const loaded = await loadProjectIssues(content, project);
+	if (!loaded.ok) return loaded;
+	const detail = loaded.value.files.find((file) => file.detail.uid === uid)?.detail;
+	if (
+		detail?.id == null ||
+		detail.title === null ||
+		detail.status === null ||
+		detail.revision === null
+	) {
+		return failure(
+			"validation.failed",
+			`The issue ${detail?.id ?? uid} that the dispatch key's attempt is at has no valid id, title or status now, so it can't be listed.`,
+			{ details: { uid } },
+		);
+	}
+	return success(
+		rowOf(
+			{
+				...detail,
+				uid,
+				id: detail.id,
+				title: detail.title,
+				status: detail.status,
+				revision: detail.revision,
+			},
+			statesOf(loaded.value.workflow),
+		),
+	);
 }
 
 /**

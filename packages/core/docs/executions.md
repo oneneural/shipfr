@@ -48,6 +48,15 @@ Release now takes the project lock, since it may write the `## Ended` entry.
 - `workspaceEntry`, under the lock, builds the `## Workspace <n>` entry: the repository by the binding's common Git directory, else by `origin`; the isolation (`shared` for the binding's own checkout, `worktree` for another work tree, `clone` for a remote match, as told otherwise); the worktree's name (`main`, else the last part of the Git directory, left out when it breaks the told rule); at most 500 paths, with `Paths truncated`. A told repository must be one of the project's. No folder is ever written.
 - A post's entry goes in the same append as the posted one (`appendExecutionEntry`'s `before`), and a submit's just before `Submitted`. A submit that names no folder (`PlaceRead`'s `named`) writes none when the latest place was told, or another repository or worktree (`submitPlace`). A checkout whose diff failed without timing out (`diffFailed`) gives an entry without `Base` and paths. `summarize` gives `runner` and the latest `workspace` to every summary, `issue show`'s live execution and the context pack's last handoff.
 
+## Dispatch keys and retries
+
+`dispatch.ts` and `execution-writes.ts` make a start idempotent for whoever dispatches the work ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)):
+
+- `parseDispatch` checks a start's `dispatch_key` (`DISPATCH_KEY`, 1 to 200 characters of `A-Z a-z 0-9 . _ : / -`) and `retry_of` (an execution ID); either without a start is `invalid_input` (`shipfr.ts`'s `prepareStart`).
+- `dispatchedFirst`, under the project lock and before any claim, runs `findDispatched`: it reads every execution file's text (`readExecutionTexts`) and parses only those that could name the key, so the files stay the authority without a cache. A match is returned as it is (`dispatched: true`, `change: "unchanged"`), with the caller's live claim on its issue or null, and nothing is written; `startExecution`, `claimIssue` and `nextIssue` each check it first.
+- `openExecution` refuses a keyed start over the caller's live attempt whose file lacks the key (`liveUnkeyed`, `reason: "live_execution"`), unless that file is missing: `writeExecutions` then makes it again with the key. `checkRetryOf` checks `retry_of` against the issue's executions under the lock.
+- Reading a file, `readDispatch` takes a key or `retry_of` that breaks the form as absent with the warning `execution.dispatch_ignored`. `attemptChain` gives `execution show` its `attempts`: the executions linked to the shown one through `retry_of`, oldest first.
+
 ## Progress and handoffs
 
 `postProgress` and `postHandoff` check the input before anything is read (ADR 0014's text that agents send):
