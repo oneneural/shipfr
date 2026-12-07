@@ -236,6 +236,9 @@ export async function editRelease(
 	const key = parseIdempotencyKey(input.idempotency_key);
 	if (!key.ok) return key;
 	const { idempotency_key: _key, actor: _actor, ...submitted } = input;
+	// A regenerate's revision is the one its diff was read at: a precondition, not part of what it asks. A resend after a
+	// lost answer reads the file again, at the revision the first write left, and still replays the first result.
+	const { expected_revision: _revision, ...request } = submitted;
 	const keyed =
 		key.value === null
 			? null
@@ -243,7 +246,10 @@ export async function editRelease(
 					key: key.value,
 					operation: "release.edit" as const,
 					projectUid: project.uid,
-					input: { ...submitted, idempotency_key: key.value },
+					input: {
+						...(asked.value.regenerate === true ? request : submitted),
+						idempotency_key: key.value,
+					},
 				};
 
 	// The open issues first, each in its own write and outside the release's lock, which an issue edit takes itself;
@@ -583,6 +589,7 @@ async function prepare(
 	if (asked.regenerate === true) {
 		if (before.status !== "released" && before.status !== "rolled_back")
 			return notShipped(shown, before);
+		if (before.shipped.length === 0) return nothingShipped(shown, before);
 		const notes = regeneratedNotes(
 			before.shipped,
 			issues.value.files.map((f) => f.detail),
@@ -904,6 +911,18 @@ function notShipped(shown: string, before: ReleaseDetail): Outcome<never> {
 		{
 			hint: `Ship it with \`shipfr release ship ${shown}\`, or edit its body with \`shipfr release edit ${shown} --body-file <path>\`.`,
 			details: { ref: shown, status: before.status, allowed: ["released", "rolled_back"] },
+		},
+	);
+}
+
+/** `invalid_input` for notes regenerated from a ship that froze no issue: they would be empty, so people's text stays. */
+function nothingShipped(shown: string, before: ReleaseDetail): Outcome<never> {
+	return failure(
+		"invalid_input",
+		`${before.version ?? shown} (${shown}) shipped no issue, so it has no notes to regenerate and its body was kept.`,
+		{
+			hint: `Edit its body with \`shipfr release edit ${shown} --body-file <path>\`.`,
+			details: { field: "regenerate_notes", ref: shown },
 		},
 	);
 }

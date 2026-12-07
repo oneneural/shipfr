@@ -122,7 +122,8 @@ export async function releaseNotes(
 	const release = releaseDetailOf(found.value, issues.value.files, statesOf(issues.value.workflow));
 	const notes = release.body ?? "";
 	const generated =
-		release.status === "released" || release.status === "rolled_back"
+		(release.status === "released" || release.status === "rolled_back") &&
+		release.shipped.length > 0
 			? regeneratedNotes(
 					release.shipped,
 					issues.value.files.map(({ detail }) => detail),

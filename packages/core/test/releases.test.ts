@@ -917,6 +917,76 @@ describe("release notes read and regenerated (ADR 0031, call 7)", () => {
 		expect(planned.content.releaseWrites).toHaveLength(0);
 	});
 
+	it("replays a keyed regenerate resent after a lost answer, read again at the revision it left", async () => {
+		const { api, content, generated } = await edited();
+		const read = value(await api.releaseNotes({ scope, ref: "0.12.0" }));
+		const first = await api.editRelease({
+			scope,
+			ref: "0.12.0",
+			regenerate_notes: true,
+			expected_revision: read.release.revision as string,
+			idempotency_key: "regen-1",
+		});
+		// The answer is lost: the caller reads the notes again, now at the revision the first write left, and resends.
+		const writes = content.releaseWrites.length;
+		const again = value(await api.releaseNotes({ scope, ref: "0.12.0" }));
+		expect(again.release.revision).not.toBe(read.release.revision);
+		const resent = await api.editRelease({
+			scope,
+			ref: "0.12.0",
+			regenerate_notes: true,
+			expected_revision: again.release.revision as string,
+			idempotency_key: "regen-1",
+		});
+		expect(warned(resent)).toContain("idempotency.replayed");
+		expect(value(resent)).toStrictEqual(value(first));
+		expect(value(resent).release.body).toBe(generated);
+		expect(content.releaseWrites).toHaveLength(writes);
+		// Another request under the key is still refused.
+		expect(
+			error(
+				await api.editRelease({
+					scope,
+					ref: "0.12.0",
+					title: "Trips",
+					expected_revision: again.release.revision as string,
+					idempotency_key: "regen-1",
+				}),
+			).code,
+		).toBe("conflict.idempotency_reused");
+		// A first run still checks the revision its diff was read at.
+		expect(
+			error(
+				await api.editRelease({
+					scope,
+					ref: "0.12.0",
+					regenerate_notes: true,
+					expected_revision: read.release.revision as string,
+					idempotency_key: "regen-2",
+				}),
+			).code,
+		).toBe("conflict.stale_revision");
+	});
+
+	it("keeps people's text on a release that shipped no issue: nothing to regenerate", async () => {
+		const { api, content } = atlas(
+			{ "ATL-1-one.md": typed(1, "bug", "canceled") },
+			{ "release-1-0-12-0.md": releaseText("release-1", R1_UID, "0.12.0") },
+		);
+		value(await api.editRelease({ scope, ref: "0.12.0", status: "released" }));
+		value(await api.editRelease({ scope, ref: "0.12.0", body: "\nBy hand.\n" }));
+		const read = value(await api.releaseNotes({ scope, ref: "0.12.0" }));
+		expect(read).toMatchObject({ notes: "\nBy hand.\n", generated: null, diff: [] });
+		const writes = content.releaseWrites.length;
+		expect(
+			error(await api.editRelease({ scope, ref: "0.12.0", regenerate_notes: true })),
+		).toMatchObject({ code: "invalid_input", details: { field: "regenerate_notes" } });
+		expect(content.releaseWrites).toHaveLength(writes);
+		expect(value(await api.showRelease({ scope, ref: "0.12.0" })).release.body).toBe(
+			"\nBy hand.\n",
+		);
+	});
+
 	it("regenerates from what shipped as it is now, naming an issue no longer there by its UID", async () => {
 		const { api, content } = await edited();
 		// ATL-1 is now a bug, retitled; ATL-2 is gone.

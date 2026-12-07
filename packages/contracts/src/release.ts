@@ -298,7 +298,7 @@ export interface ReleaseNotes {
 	readonly release: ReleaseDetail;
 	/** The body as written, people's text once the ship wrote it; empty when there is none. */
 	readonly notes: string;
-	/** The regenerated notes; null for a planned release, which has shipped nothing yet. */
+	/** The regenerated notes; null for a planned release, or one that shipped no issue: there is nothing to regenerate. */
 	readonly generated: string | null;
 	/** Line by line from `notes` to `generated`; empty when `generated` is null. */
 	readonly diff: readonly PlanDiffLine[];

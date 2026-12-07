@@ -334,6 +334,26 @@ describe("shipfr release notes (ADR 0031, call 7)", () => {
 			details: { status: "planned" },
 		});
 	});
+
+	it("prints the first result when a keyed --regenerate is run again after a lost answer", async () => {
+		const { json, release } = await edited();
+		const args = [
+			"release",
+			"notes",
+			"0.12.0",
+			"--regenerate",
+			"--yes",
+			"--idempotency-key",
+			"regen-k",
+		];
+		const first = await json<ReleaseEdit>(...args);
+		expect(first.change).toBe("replaced");
+		const written = release();
+		// The answer was lost: the same command again reads the file at the revision the first run left.
+		const again = await json<ReleaseEdit>(...args);
+		expect(again).toStrictEqual(first);
+		expect(release()).toBe(written);
+	});
 });
 
 describe("shipfr release changelog (ADR 0031, call 7)", () => {

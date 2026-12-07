@@ -307,7 +307,11 @@ export function releaseNotesDiff(
 ): string {
 	const { style } = ctx;
 	if (generated === null) {
-		return `${style.bold(`${name(release)}  ${heading(release)}`)}\n${style.dim(`It is ${statusText(release.status)}: its notes are written when it ships, and regenerated only after that.`)}\n`;
+		const why =
+			release.status === "planned"
+				? `It is ${statusText(release.status)}: its notes are written when it ships, and regenerated only after that.`
+				: "It shipped no issue, so it has no notes to regenerate.";
+		return `${style.bold(`${name(release)}  ${heading(release)}`)}\n${style.dim(why)}\n`;
 	}
 	const changed = diff.some((line) => line.op !== " ");
 	const lines = changed
