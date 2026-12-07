@@ -43,6 +43,8 @@ import { createProject } from "./create-project.ts";
 import { type DispatchAsk, parseDispatch } from "./dispatch.ts";
 import { listDocs, resolveMounts, showDoc } from "./docs.ts";
 import { editIssue } from "./edit-issue.ts";
+import { listEpics, showEpic } from "./epic-views.ts";
+import { createEpic, editEpic } from "./epic-writes.ts";
 import { attributed } from "./events.ts";
 import { listEvidence } from "./evidence-reads.ts";
 import { addEvidence } from "./evidence-writes.ts";
@@ -620,6 +622,19 @@ export function createShipfr(ports: Ports): Shipfr {
 				inProject(scope, "write", (project) =>
 					as(actor, (by) => editMilestone(by, project, input)),
 				),
+			),
+		// Epic files (ADR 0031), read and written as milestone files are.
+		listEpics: ({ scope }) =>
+			guard(() => inProject(scope, "read", (project) => listEpics(reader.content, project))),
+		showEpic: ({ scope, ref }) =>
+			guard(() => inProject(scope, "read", (project) => showEpic(reader.content, project, ref))),
+		createEpic: ({ scope, actor, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) => as(actor, (by) => createEpic(by, project, input))),
+			),
+		editEpic: ({ scope, actor, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) => as(actor, (by) => editEpic(by, project, input))),
 			),
 		// Claims change only the runtime store, in one transaction each; reads of them never write (SHIP-37).
 		claimIssue: claim("claim"),

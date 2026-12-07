@@ -1,6 +1,7 @@
 import type { Outcome, Scope } from "./api.ts";
 import type { BindingRoute, ProjectRoute } from "./bindings.ts";
 import type { CommentList } from "./comment.ts";
+import type { EpicList } from "./epic.ts";
 import type { ErrorCode } from "./errors.ts";
 import type { ExecutionRunnerInput } from "./execution.ts";
 import type { MilestoneList } from "./milestone.ts";
@@ -16,6 +17,11 @@ export interface ProjectPage extends ProjectList {
 
 /** `MilestoneList` a page at a time, for `milestone_list`; `total` counts every milestone file. */
 export interface MilestonePage extends MilestoneList {
+	readonly next_cursor: string | null;
+}
+
+/** `EpicList` a page at a time, for `epic_list`; `total` counts every epic file. */
+export interface EpicPage extends EpicList {
 	readonly next_cursor: string | null;
 }
 

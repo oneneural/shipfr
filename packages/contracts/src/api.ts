@@ -46,6 +46,16 @@ import type {
 	UnmountDocsInput,
 	UpdateDocInput,
 } from "./docs.ts";
+import type {
+	CreateEpicInput,
+	EditEpicInput,
+	EpicCreate,
+	EpicEdit,
+	EpicList,
+	EpicShow,
+	ListEpicsInput,
+	ShowEpicInput,
+} from "./epic.ts";
 import type { ShipfrError } from "./errors.ts";
 import type { AddEvidenceInput, EvidenceAdd, EvidenceList, ListEvidenceInput } from "./evidence.ts";
 import type {
@@ -228,6 +238,11 @@ export interface ListIssuesInput {
 	 */
 	readonly milestone?: string;
 	/**
+	 * Keeps only the issues in this epic (ADR 0031): its ID (`epic-3`, any case) or UID, an epic of the project, or
+	 * `none` for the issues in no epic. `epic_filter` in the result names it.
+	 */
+	readonly epic?: string;
+	/**
 	 * Labels to keep (SHIP-282.8): an issue with any of them, compared ignoring case; each value may hold several,
 	 * comma-separated. `label_filter` in the result names them.
 	 */
@@ -277,6 +292,11 @@ export interface EditIssueInput {
 	 * UID in `milestone_uid`. Null clears it. A done milestone still takes issues.
 	 */
 	readonly milestone?: string | null;
+	/**
+	 * Puts the issue in an epic of the project (ADR 0031), by its ID (`epic-3`, any case) or UID; the file gets its UID
+	 * in `epic_uid`. Null takes it out of its epic. A done or canceled epic still takes issues.
+	 */
+	readonly epic?: string | null;
 	/**
 	 * The new status: a state of the project's workflow (ADR 0012), by slug (`in_progress`) or label (`In Progress`),
 	 * any case. The file gets the slug.
@@ -444,6 +464,11 @@ export interface CreateIssueInput {
 	 * gets the parent's UID in `parent_uid`.
 	 */
 	readonly parent?: string;
+	/**
+	 * Puts the new issue in an epic of the project (ADR 0031), by its ID (`epic-3`, any case) or UID; null for none.
+	 * Left out, a child gets its parent's `epic_uid` (call 3), and a top-level issue none.
+	 */
+	readonly epic?: string | null;
 	/** A slug, as for `EditIssueInput.type` (ADR 0017). */
 	readonly type?: string;
 	/** A state of the project's workflow, by slug or label, any case; the workflow's first state when left out. */
@@ -610,6 +635,14 @@ export interface ShipfrApi {
 	createMilestone(input: CreateMilestoneInput): Promise<Outcome<MilestoneCreate>>;
 	/** Changes a milestone's title, status, due date or body, checked against the revision read. */
 	editMilestone(input: EditMilestoneInput): Promise<Outcome<MilestoneEdit>>;
+	/** The project's epics (ADR 0031), each with its progress derived from its issues; reads only. */
+	listEpics(input: ListEpicsInput): Promise<Outcome<EpicList>>;
+	/** One epic by ID or UID, with its issues by state; reads only. */
+	showEpic(input: ShowEpicInput): Promise<Outcome<EpicShow>>;
+	/** Creates an epic file in `.shipfr/epics/` with the next ID. */
+	createEpic(input: CreateEpicInput): Promise<Outcome<EpicCreate>>;
+	/** Changes an epic's title, status, due date or body, checked against the revision read. */
+	editEpic(input: EditEpicInput): Promise<Outcome<EpicEdit>>;
 	/** Claims an issue for the holder, or renews the holder's own live claim (SHIP-37). */
 	claimIssue(input: ClaimIssueInput): Promise<Outcome<IssueClaim>>;
 	/** Renews the holder's live claim; an expired one is `conflict.claim_lost` (SHIP-38). */

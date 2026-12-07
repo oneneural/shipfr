@@ -2,6 +2,7 @@ import type { ClaimView } from "./claim.ts";
 import type { IssueComments } from "./comment.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { DocumentRefusal } from "./docs.ts";
+import type { EpicLink } from "./epic.ts";
 import type { EvidenceStaleReason, IssueEvidence } from "./evidence.ts";
 import type { ExecutionView } from "./execution.ts";
 import type { IssueGitLinks } from "./git-link.ts";
@@ -141,6 +142,11 @@ export interface IssueDetail extends IssueSummary {
 	 * a service older than v0.10.
 	 */
 	readonly milestone_uid?: string | null;
+	/**
+	 * The UID of the epic the issue is in (ADR 0031), as stored. Absent when it has none, so a project without epics
+	 * reads as before.
+	 */
+	readonly epic_uid?: string | null;
 	readonly estimate: Estimate | null;
 	/** A `YYYY-MM-DD` date. */
 	readonly due: string | null;
@@ -361,6 +367,8 @@ export interface IssueListItem extends IssueSummary {
 	readonly type?: string | null;
 	/** The UID of the milestone the issue is filed under, as stored; null when it has none. Absent as for `type`. */
 	readonly milestone_uid?: string | null;
+	/** The UID of the epic the issue is in, as stored. Absent when it has none (ADR 0031). */
+	readonly epic_uid?: string | null;
 	/** When the issue was created, as stored (ISO 8601); null when the file has none. Absent as for `type`. */
 	readonly created_at?: string | null;
 	/**
@@ -380,6 +388,11 @@ export interface IssueList {
 	readonly parent_filter?: { readonly uid: string; readonly id: string };
 	/** The milestone asked for (`milestone`), with its UID and ID: only its issues are listed. Absent when not asked. */
 	readonly milestone_filter?: { readonly uid: string; readonly id: string };
+	/**
+	 * The epic asked for (`epic`), with its UID and ID: only its issues are listed; `none` when only issues in no epic
+	 * are. Absent when not asked.
+	 */
+	readonly epic_filter?: { readonly uid: string; readonly id: string } | "none";
 	/** The labels asked for (`label`), trimmed, each once, in the order given. Absent when not asked. */
 	readonly label_filter?: readonly string[];
 	/** The assignees asked for (`assignee`), as for `label_filter`. Absent when not asked. */
@@ -539,6 +552,11 @@ export interface IssueShow {
 	 */
 	readonly milestone?: MilestoneLink | null;
 	/**
+	 * The epic its `epic_uid` names (ADR 0031), with its ID, title and status; `resolved` false when it names no epic.
+	 * Absent when the issue has none.
+	 */
+	readonly epic?: EpicLink;
+	/**
 	 * The issue's live claim, from the runtime store; null when no one holds it, its lease has ended, or the runtime
 	 * store can't be read (then with a `claims.unavailable` warning).
 	 */
@@ -585,6 +603,7 @@ export type EditableField =
 	| "type"
 	| "parent_uid"
 	| "milestone_uid"
+	| "epic_uid"
 	| "status"
 	| "blocked"
 	| "blocked_type"
@@ -606,6 +625,7 @@ export const EDITABLE_FIELDS: readonly EditableField[] = [
 	"type",
 	"parent_uid",
 	"milestone_uid",
+	"epic_uid",
 	"status",
 	"blocked",
 	"blocked_type",
@@ -629,6 +649,7 @@ export type TextField =
 	| "type"
 	| "parent_uid"
 	| "milestone_uid"
+	| "epic_uid"
 	| "status"
 	| "blocked_type"
 	| "blocked_reason"

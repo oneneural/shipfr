@@ -53,6 +53,7 @@ import {
 	statusWord,
 	text,
 } from "./edit-values.ts";
+import { EPIC, loadEpics } from "./epics.ts";
 import { publish } from "./events.ts";
 import { loadIssueEvidence } from "./evidence.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
@@ -63,6 +64,7 @@ import {
 	dryRunWrite,
 	interrupted,
 	isDescriptorWrite,
+	isEpicWrite,
 	isExecutionWrite,
 	isMilestoneWrite,
 	journaledWrite,
@@ -86,6 +88,7 @@ import {
 	skippedOf,
 } from "./override-review.ts";
 import { parentCyclePath, resolveParent } from "./parents.ts";
+import { resolveRecord } from "./planning-records.ts";
 import type {
 	ClaimState,
 	Clock,
@@ -318,6 +321,7 @@ export async function editIssue(
 						!isDescriptorWrite(entry) &&
 						!isExecutionWrite(entry) &&
 						!isMilestoneWrite(entry) &&
+						!isEpicWrite(entry) &&
 						(entry.file === name || (entry.issueUid !== null && entry.issueUid === detail.uid)),
 				);
 				if (blocks.length > 0) {
@@ -386,6 +390,18 @@ export async function editIssue(
 						uid = milestone.value.uid;
 					}
 					values = { ...values, text: new Map(values.text).set("milestone_uid", uid) };
+				}
+				// An epic (ADR 0031): one of this project's, in any status; the file gets its UID.
+				if (values.epic !== undefined) {
+					let uid: string | null = null;
+					if (values.epic !== null) {
+						const epics = await loadEpics(ports.content, current);
+						if (!epics.ok) return epics;
+						const epic = resolveRecord(EPIC, epics.value, values.epic, current);
+						if (!epic.ok) return epic;
+						uid = epic.value.uid;
+					}
+					values = { ...values, text: new Map(values.text).set("epic_uid", uid) };
 				}
 				let blockedBy: readonly LinkEntry[] | undefined;
 				let dependencies: DependencyEdit | undefined;
@@ -905,6 +921,7 @@ function changesOf(
 	text("type");
 	text("parent_uid");
 	text("milestone_uid");
+	text("epic_uid");
 	text("status");
 	if (asked.blocked !== undefined && asked.blocked !== detail.blocked) {
 		changes.push({ field: "blocked", previous: detail.blocked, value: asked.blocked });
@@ -949,6 +966,8 @@ function textValue(detail: IssueDetail, field: TextField): string | null {
 			return detail.parent_uid ?? null;
 		case "milestone_uid":
 			return detail.milestone_uid ?? null;
+		case "epic_uid":
+			return detail.epic_uid ?? null;
 		case "status":
 			return detail.status;
 		case "blocked_type":
@@ -1020,6 +1039,7 @@ function fieldEdit(change: FieldChange): FieldEdit[] {
 		// A UID is double-quoted, as ADR 0017's example has it.
 		case "parent_uid":
 		case "milestone_uid":
+		case "epic_uid":
 		// Free text is double-quoted where it is written new, as ADR 0012's example has it.
 		case "blocked_reason":
 		case "blocked_owner":

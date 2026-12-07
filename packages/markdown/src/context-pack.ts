@@ -783,6 +783,13 @@ function who(agent: string | null, actor: string | null, via: string | null): st
 	return `${actor ?? "unknown"}${via === null ? "" : ` (${via})`}`;
 }
 
+/** `epic-3 Sign in (open)`, or the UID it names when no epic has it (ADR 0031). */
+function epicText(epic: NonNullable<ContextIssueSection["epic"]>): string {
+	if (!epic.resolved) return `${epic.uid} (names no epic of the project)`;
+	const name = [epic.id, epic.title].filter((part) => part !== null).join(" ");
+	return epic.status === null ? name : `${name} (${epic.status})`;
+}
+
 function issueFacts(issue: ContextIssueSection): string {
 	const lines = ["## Issue", "", `- Source: ${issue.source.path}`];
 	if (issue.uid !== null) lines.push(`- UID: ${issue.uid}`);
@@ -792,6 +799,7 @@ function issueFacts(issue: ContextIssueSection): string {
 	if (issue.priority !== null) lines.push(`- Priority: ${issue.priority}`);
 	if (issue.assignee !== null) lines.push(`- Assignee: ${issue.assignee}`);
 	if (issue.delegate !== null) lines.push(`- Delegate: ${issue.delegate}`);
+	if (issue.epic !== undefined) lines.push(`- Epic: ${epicText(issue.epic)}`);
 	if (issue.labels.length > 0) lines.push(`- Labels: ${issue.labels.join(", ")}`);
 	if (issue.estimate !== null)
 		lines.push(`- Estimate: ${issue.estimate.value} ${issue.estimate.unit}`);

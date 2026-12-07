@@ -609,6 +609,17 @@ export function createFileContentStore({
 			return readRegular(join(milestonesPath(root), name));
 		},
 
+		listEpicFiles(root): Promise<IssueFolderRead> {
+			return listMarkdown(epicsPath(root));
+		},
+
+		readEpicFile(root, name): Promise<SourceRead> {
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
+				return Promise.resolve({ kind: "unreadable", message: "it is not an epic file name" });
+			}
+			return readRegular(join(epicsPath(root), name));
+		},
+
 		readExecutionFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not an execution file name" });
@@ -746,6 +757,23 @@ export function createFileContentStore({
 
 		settleMilestoneWrite(root, write, direction): Promise<void> {
 			return settleIn(milestonesPath(root), write, direction);
+		},
+
+		createEpicFile(
+			root,
+			name,
+			file: NewIssueFile | PreparedFile,
+			journal?: WriteJournal,
+		): Promise<IssueCreateWrite> {
+			return createIn(epicsPath(root), name, "an epic", file, journal);
+		},
+
+		editEpicFields(root, name, edit: FieldsEdit, journal?: WriteJournal): Promise<IssueWrite> {
+			return editFieldsIn(epicsPath(root), name, "an epic", edit, journal);
+		},
+
+		settleEpicWrite(root, write, direction): Promise<void> {
+			return settleIn(epicsPath(root), write, direction);
 		},
 
 		async createDocument(
@@ -1514,6 +1542,10 @@ function reviewsPath(root: string): string {
 
 function milestonesPath(root: string): string {
 	return join(root, ".shipfr", "milestones");
+}
+
+function epicsPath(root: string): string {
+	return join(root, ".shipfr", "epics");
 }
 
 function importsPath(root: string): string {

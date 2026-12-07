@@ -259,6 +259,10 @@ export interface ContentReader {
 	listMilestoneFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/milestones/`, by name; symbolic links are not followed. */
 	readMilestoneFile(root: string, name: string): Promise<SourceRead>;
+	/** The names of the `*.md` entries directly in `.shipfr/epics/`, except names starting with `.` (ADR 0031). */
+	listEpicFiles(root: string): Promise<IssueFolderRead>;
+	/** One entry of `.shipfr/epics/`, by name; symbolic links are not followed. */
+	readEpicFile(root: string, name: string): Promise<SourceRead>;
 }
 
 /** One frontmatter key of a new descriptor, in the order core chose. */
@@ -696,6 +700,26 @@ export interface ContentWriter {
 	): Promise<IssueWrite>;
 	/** `settleWrite` for a write to `.shipfr/milestones/`. */
 	settleMilestoneWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
+	/** Writes a new entry of `.shipfr/epics/` (ADR 0031) as `createIssueFile` writes an issue; makes the folder first. */
+	createEpicFile(
+		root: string,
+		name: string,
+		file: NewIssueFile | PreparedFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite>;
+	/** Edits an entry of `.shipfr/epics/` as `editIssueFields` edits an issue. */
+	editEpicFields(
+		root: string,
+		name: string,
+		edit: FieldsEdit,
+		journal?: WriteJournal,
+	): Promise<IssueWrite>;
+	/** `settleWrite` for a write to `.shipfr/epics/`. */
+	settleEpicWrite(
 		root: string,
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
@@ -1160,6 +1184,9 @@ export type KeyedOperation =
 	/** A milestone file made or edited (ADR 0017): its key, and the journal entry of the file. */
 	| "milestone.create"
 	| "milestone.edit"
+	/** An epic file made or edited (ADR 0031): its key, and the journal entry of the file. */
+	| "epic.create"
+	| "epic.edit"
 	/** The Backlog.md import's writes to the descriptor (its origin, ADR 0017): journal entries only. */
 	| "import.backlog"
 	/** `import bundle --apply` (SHIP-293.5): a journal entry only; each of its writes names its own operation. */

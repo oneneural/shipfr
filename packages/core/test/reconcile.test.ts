@@ -31,6 +31,10 @@ const flow = (label: string): string =>
 const milestone = (id: string, title: string): string =>
 	`---\nschema_version: 1\nuid: "${uid(Number(id.slice(2)) + 900)}"\nid: "${id}"\nproject_uid: "${ATLAS_UID}"\ntitle: "${title}"\nstatus: open\n---\n`;
 
+/** An epic file as a person writes it (ADR 0031). */
+const epic = (id: string, title: string): string =>
+	`---\nschema_version: 1\nuid: "${uid(Number(id.slice(5)) + 950)}"\nid: "${id}"\nproject_uid: "${ATLAS_UID}"\ntitle: "${title}"\nstatus: open\n---\n`;
+
 function setup(files: Record<string, string> = { "ATL-1-one.md": issueText(1) }) {
 	const content = new MemoryContent().descriptor(ROOT, ATLAS);
 	for (const [name, text] of Object.entries(files)) content.issue(ROOT, name, text);
@@ -259,6 +263,31 @@ describe("the reconciler", () => {
 		await reconciler.reconcile(ENTRY, []);
 		expect(external().map((c) => [c.kind, c.fields])).toStrictEqual([
 			["project.edited", ["milestones"]],
+		]);
+	});
+
+	it("reports an outside change to an epic file as project.edited with fields epics, and never the service's own epic writes (ADR 0031)", async () => {
+		const { api, content, reconciler, changes, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		const created = await api.createEpic({ scope: { cwd: ROOT }, title: "Sign in" });
+		expect(created.ok).toBe(true);
+		await reconciler.reconcile(ENTRY, []);
+		const edited = await api.editEpic({ scope: { cwd: ROOT }, ref: "epic-1", status: "done" });
+		expect(edited.ok).toBe(true);
+		await reconciler.reconcile(ENTRY, []);
+		expect(external()).toStrictEqual([]);
+		expect(changes.map((c) => [c.kind, c.origin, c.fields])).toStrictEqual([
+			["project.edited", "shipfr", ["epics"]],
+			["project.edited", "shipfr", ["epics"]],
+		]);
+		const [name] = [...(content.epics.get(ROOT)?.keys() ?? [])];
+		content.epic(ROOT, name ?? "", epic("epic-1", "Changed in an editor"));
+		await reconciler.reconcile(ENTRY, []);
+		content.epic(ROOT, "epic-2-two.md", epic("epic-2", "Billing"));
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external().map((c) => [c.kind, c.origin, c.issue, c.fields])).toStrictEqual([
+			["project.edited", "external", null, ["epics"]],
+			["project.edited", "external", null, ["epics"]],
 		]);
 	});
 

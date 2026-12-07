@@ -29,7 +29,7 @@ import {
 
 /**
  * The issue keys of file format v1 (ADR 0001), in the order the ADR lists them, with the blocked keys ADR 0012 adds
- * beside `blocked` and `blocked_reason`, and `type`, `parent_uid` and `milestone_uid`, which ADR 0017 gives a meaning.
+ * beside `blocked` and `blocked_reason`, `type`, `parent_uid` and `milestone_uid`, which ADR 0017 gives a meaning, and `epic_uid` (ADR 0031).
  */
 const issueRules = (status: ValueCheck): FileRules => ({
 	noun: "The issue",
@@ -46,6 +46,8 @@ const issueRules = (status: ValueCheck): FileRules => ({
 		parent_uid: { required: false, check: uid },
 		// ADR 0017: the milestone's UID; one that matches no milestone is a warning where the milestones are read.
 		milestone_uid: { required: false, check: uid },
+		// ADR 0031: the epic's UID; one that matches no epic is a warning where the epics are read.
+		epic_uid: { required: false, check: uid },
 		blocked: { required: false, check: boolean },
 		blocked_type: { required: false, check: blockedType },
 		blocked_reason: { required: false, check: string },

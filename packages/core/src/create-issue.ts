@@ -10,6 +10,7 @@ import { attributionOf, parseActor } from "./claims.ts";
 import { newIssueBody } from "./criteria.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
 import { type NewIssueValues, parseNewIssueValues, statusWord } from "./edit-values.ts";
+import { EPIC, loadEpics } from "./epics.ts";
 import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { heldNumbers, numbersOfId } from "./issue-ids.ts";
@@ -19,6 +20,7 @@ import { dryRunWrite, journaledWrite, unlocked, type WriteSession } from "./jour
 import { moveReasons, parseDryRun, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import { resolveParent } from "./parents.ts";
+import { resolveRecord } from "./planning-records.ts";
 import type {
 	Clock,
 	ContentStore,
@@ -183,6 +185,19 @@ async function create(
 			if (!found.ok) return found;
 			parent = found.value;
 		}
+		// Its epic (ADR 0031): the one asked for, none for null, and else a child's parent's, copied as a stored key
+		// (call 3), as written in the parent's file.
+		let epicUid: string | null = null;
+		if (values.epic !== undefined && values.epic !== null) {
+			const epics = await loadEpics(ports.content, current);
+			if (!epics.ok) return epics;
+			const found = resolveRecord(EPIC, epics.value, values.epic, current);
+			if (!found.ok) return found;
+			epicUid = found.value.uid;
+		} else if (values.epic === undefined && parent !== null) {
+			const uid = parent.uid;
+			epicUid = loaded.value.find(({ detail }) => detail.uid === uid)?.detail.epic_uid ?? null;
+		}
 		const id =
 			parent === null
 				? `${projectKey}-${nextNumber(loaded.value, projectKey)}`
@@ -194,6 +209,7 @@ async function create(
 			projectUid: current.uid,
 			createdAt,
 			parentUid: parent?.uid ?? null,
+			epicUid,
 		});
 		if (dryRun) {
 			// The issue as the file would read: the bytes the writer would make, read as `issue show` reads a file.
@@ -334,6 +350,7 @@ function newIssueFields(
 		readonly projectUid: string;
 		readonly createdAt: string;
 		readonly parentUid: string | null;
+		readonly epicUid: string | null;
 	},
 ): NewIssueField[] {
 	const fields: NewIssueField[] = [
@@ -345,10 +362,13 @@ function newIssueFields(
 		{ key: "status", value: values.status },
 		{ key: "created_at", value: identity.createdAt, quote: true },
 	];
-	// ADR 0017's order: `type` and `parent_uid` after `created_at`.
+	// ADR 0017's order: `type` and `parent_uid` after `created_at`; then the epic's UID (ADR 0031).
 	if (values.type !== undefined) fields.push({ key: "type", value: values.type });
 	if (identity.parentUid !== null) {
 		fields.push({ key: "parent_uid", value: identity.parentUid, quote: true });
+	}
+	if (identity.epicUid !== null) {
+		fields.push({ key: "epic_uid", value: identity.epicUid, quote: true });
 	}
 	if (values.priority !== undefined) fields.push({ key: "priority", value: values.priority });
 	if (values.assignee !== undefined) {

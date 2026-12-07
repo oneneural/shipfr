@@ -1,6 +1,8 @@
 import {
 	COMMENTS_FOLDER,
 	type Diagnostic,
+	EPICS_FOLDER,
+	type EpicEdit,
 	EVIDENCE_FOLDER,
 	EXECUTIONS_FOLDER,
 	GIT_LINKS_FOLDER,
@@ -14,6 +16,7 @@ import {
 } from "@shipfr/contracts";
 import { claimsReset } from "./claims.ts";
 import { findDocument } from "./docs.ts";
+import { createdEpic } from "./epic-views.ts";
 import { type KeyedWrite, takeKey } from "./idempotency.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
@@ -451,6 +454,7 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		const descriptor = isDescriptorWrite(entry);
 		const execution = isExecutionWrite(entry);
 		const milestone = isMilestoneWrite(entry);
+		const epic = isEpicWrite(entry);
 		const workflow = entry.operation === "workflow.create";
 		const comment = isCommentWrite(entry);
 		const gitLink = isGitLinkWrite(entry);
@@ -476,9 +480,11 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 										? await content.readExecutionFile(project.path, entry.file)
 										: milestone
 											? await content.readMilestoneFile(project.path, entry.file)
-											: workflow
-												? await content.readWorkflowFile(project.path, entry.file)
-												: await content.readIssueFile(project.path, entry.file);
+											: epic
+												? await content.readEpicFile(project.path, entry.file)
+												: workflow
+													? await content.readWorkflowFile(project.path, entry.file)
+													: await content.readIssueFile(project.path, entry.file);
 		// Only temporary files remain to settle for a descriptor write: it replaces the file by one rename.
 		const settle = (direction: "back" | "forward"): Promise<void> =>
 			descriptor
@@ -499,9 +505,11 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 											? content.settleExecutionWrite(project.path, entry, direction)
 											: milestone
 												? content.settleMilestoneWrite(project.path, entry, direction)
-												: workflow
-													? content.settleWorkflowWrite(project.path, entry, direction)
-													: content.settleWrite(project.path, entry, direction);
+												: epic
+													? content.settleEpicWrite(project.path, entry, direction)
+													: workflow
+														? content.settleWorkflowWrite(project.path, entry, direction)
+														: content.settleWrite(project.path, entry, direction);
 		const now =
 			read.kind === "read" ? read.source.revision : read.kind === "missing" ? null : undefined;
 		const before =
@@ -608,6 +616,14 @@ async function receiptOf(
 	if (entry.operation === "milestone.create") {
 		return createdResult(content, await viewProject(content, entryOf(project)), entry.file);
 	}
+	if (entry.operation === "epic.edit" && entry.planned !== null) {
+		const planned = entry.planned as EpicEdit;
+		return success({ ...planned, epic: { ...planned.epic, updated_at: modifiedAt } });
+	}
+	// An epic create: read back as `epic create` does.
+	if (entry.operation === "epic.create") {
+		return createdEpic(content, await viewProject(content, entryOf(project)), entry.file);
+	}
 	// A create: read back as `issue create` does.
 	const current = await viewProject(content, entryOf(project));
 	const loaded = await loadIssues(content, current);
@@ -673,6 +689,7 @@ export function interrupted<T>(
 									: entry.operation === "issue.create" ||
 											entry.operation === "doc.create" ||
 											entry.operation === "milestone.create" ||
+											entry.operation === "epic.create" ||
 											entry.operation === "workflow.create"
 										? "creating"
 										: entry.operation === "import.backlog"
@@ -795,9 +812,14 @@ export function isMilestoneWrite(entry: Pick<WriteEntry, "operation">): boolean 
 	return entry.operation === "milestone.create" || entry.operation === "milestone.edit";
 }
 
+/** True for an entry of a write to an epic file in `.shipfr/epics/` (ADR 0031). */
+export function isEpicWrite(entry: Pick<WriteEntry, "operation">): boolean {
+	return entry.operation === "epic.create" || entry.operation === "epic.edit";
+}
+
 /** The command noun that shows and edits what an entry writes. */
-function noun(entry: Pick<WriteEntry, "operation">): "issue" | "milestone" {
-	return isMilestoneWrite(entry) ? "milestone" : "issue";
+function noun(entry: Pick<WriteEntry, "operation">): "issue" | "milestone" | "epic" {
+	return isMilestoneWrite(entry) ? "milestone" : isEpicWrite(entry) ? "epic" : "issue";
 }
 
 /** The file an entry writes, relative to the project root. */
@@ -818,11 +840,13 @@ function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
 							? EXECUTIONS_FOLDER
 							: isMilestoneWrite(entry)
 								? MILESTONES_FOLDER
-								: entry.operation === "workflow.create"
-									? WORKFLOWS_FOLDER
-									: isImportConfigWrite(entry)
-										? IMPORTS_FOLDER
-										: ISSUES_FOLDER;
+								: isEpicWrite(entry)
+									? EPICS_FOLDER
+									: entry.operation === "workflow.create"
+										? WORKFLOWS_FOLDER
+										: isImportConfigWrite(entry)
+											? IMPORTS_FOLDER
+											: ISSUES_FOLDER;
 	return `${folder}/${entry.file}`;
 }
 

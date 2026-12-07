@@ -15,6 +15,7 @@ export type ErrorCode =
 	| "not_found.agent"
 	| "not_found.execution"
 	| "not_found.milestone"
+	| "not_found.epic"
 	| "not_found.heading"
 	| "not_found.request"
 	| "scope.no_project"
@@ -124,6 +125,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"not_found.agent": "not_found",
 	"not_found.execution": "not_found",
 	"not_found.milestone": "not_found",
+	"not_found.epic": "not_found",
 	"not_found.heading": "not_found",
 	"not_found.request": "not_found",
 	"scope.no_project": "not_found",

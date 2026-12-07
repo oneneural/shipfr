@@ -1427,6 +1427,103 @@ export class MemoryContent implements ContentStore {
 		this.settled.push({ root, file: write.file, temps: write.temps, direction });
 	}
 
+	/** Epic files by project root, then name (ADR 0031). */
+	readonly epics = new Map<string, Map<string, Uint8Array>>();
+	readonly epicWrites: { name: string; kind: "create" | "edit"; locked: boolean }[] = [];
+
+	/** Puts an epic file in place, as a person would. */
+	epic(root: string, name: string, text: string | Uint8Array): this {
+		let files = this.epics.get(root);
+		if (files === undefined) {
+			files = new Map();
+			this.epics.set(root, files);
+		}
+		files.set(name, typeof text === "string" ? encoder.encode(text) : text);
+		return this;
+	}
+
+	/** The bytes of an epic file, as written now. */
+	epicText(root: string, name: string): string {
+		const bytes = this.epics.get(root)?.get(name);
+		if (bytes === undefined) throw new Error(`no epic file ${name}`);
+		return new TextDecoder().decode(bytes);
+	}
+
+	async listEpicFiles(root: string): Promise<IssueFolderRead> {
+		return { kind: "read", names: [...(this.epics.get(root)?.keys() ?? [])].sort() };
+	}
+
+	async readEpicFile(root: string, name: string): Promise<SourceRead> {
+		const bytes = this.epics.get(root)?.get(name);
+		if (bytes === undefined) return { kind: "missing" };
+		return { kind: "read", source: parseSource(bytes), modifiedAt: MEMORY_MTIME };
+	}
+
+	async createEpicFile(
+		root: string,
+		name: string,
+		file: NewIssueFile | PreparedFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite> {
+		const bytes = bytesOf(file);
+		await this.begin(journal, {
+			file: name,
+			newRevision: revisionOf(bytes),
+			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
+			edited: keysOf(file),
+			body: null,
+		});
+		this.beforeCreate?.(`.shipfr/epics/${name}`);
+		if (this.epics.get(root)?.has(name) === true) return { kind: "exists" };
+		this.epicWrites.push({ name, kind: "create", locked: (this.locks?.held.size ?? 0) > 0 });
+		this.epic(root, name, bytes);
+		return { kind: "created", revision: revisionOf(bytes) };
+	}
+
+	async editEpicFields(
+		root: string,
+		name: string,
+		edit: FieldsEdit,
+		journal?: WriteJournal,
+	): Promise<IssueWrite> {
+		const current = this.epics.get(root)?.get(name);
+		if (current === undefined) return { kind: "missing" };
+		const result = editSource(current, edit);
+		if (!result.ok) {
+			const { error } = result;
+			if (error.code === "conflict.stale_revision") {
+				return { kind: "stale", currentRevision: error.currentRevision };
+			}
+			if (error.code === "invalid_input") throw new Error(error.message);
+			return { kind: "refused", diagnostics: error.diagnostics };
+		}
+		if (result.change === "unchanged") return { kind: "unchanged" };
+		await this.begin(journal, {
+			file: name,
+			newRevision: result.revision,
+			temps: [`.${name}.1.0000000a.tmp`],
+			edited: result.edited.map(({ key }) => key),
+			body: result.body,
+		});
+		this.epicWrites.push({ name, kind: "edit", locked: (this.locks?.held.size ?? 0) > 0 });
+		this.epic(root, name, result.bytes);
+		return {
+			kind: "written",
+			revision: result.revision,
+			edited: result.edited.map(({ key }) => key),
+			body: result.body,
+			modifiedAt: MEMORY_WRITTEN_MTIME,
+		};
+	}
+
+	async settleEpicWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void> {
+		this.settled.push({ root, file: write.file, temps: write.temps, direction });
+	}
+
 	async createWorkflowFile(
 		root: string,
 		name: string,
@@ -1504,11 +1601,13 @@ export class MemoryContent implements ContentStore {
 					? this.issues.get(root)
 					: folder === ".shipfr/milestones"
 						? this.milestones.get(root)
-						: folder === ".shipfr/workflows"
-							? this.workflows.get(root)
-							: folder === ".shipfr/comments"
-								? this.comments.get(root)
-								: undefined;
+						: folder === ".shipfr/epics"
+							? this.epics.get(root)
+							: folder === ".shipfr/workflows"
+								? this.workflows.get(root)
+								: folder === ".shipfr/comments"
+									? this.comments.get(root)
+									: undefined;
 			const key = store === undefined ? posix.join(root, path) : name;
 			const now = store === undefined ? this.documents.get(key) : store.get(key);
 			if (now === undefined) continue;
