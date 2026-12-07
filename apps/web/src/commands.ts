@@ -8,6 +8,7 @@ import {
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { allowedMoves, type EditField, type FieldValue } from "./edits.ts";
+import type { EpicChoice } from "./epics.ts";
 import type { IssueView } from "./issue-view.ts";
 import type { LinkChange } from "./linking.ts";
 import { isArchived, projectName, projectRef } from "./state.ts";
@@ -89,6 +90,7 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 	// X, the blocked mark: B is the Backlog's.
 	{ id: "go.blocked", title: "Blocked", group: "go", keys: [[["G"], ["X"]]] },
 	{ id: "go.milestones", title: "Milestones", group: "go", keys: [[["G"], ["M"]]] },
+	{ id: "go.epics", title: "Epics", group: "go", keys: [[["G"], ["E"]]] },
 	{ id: "go.docs", title: "Docs", group: "go", keys: [[["G"], ["D"]]] },
 	// The design guide's G then A: the project's agents in a project, else every project's (SHIP-314.1).
 	{ id: "go.agents", title: "Agents", group: "go", keys: [[["G"], ["A"]]] },
@@ -211,6 +213,7 @@ export type ProjectView =
 	| "backlog"
 	| "blocked"
 	| "milestones"
+	| "epics"
 	| "docs"
 	| "agents"
 	| "activity";
@@ -228,6 +231,7 @@ export const PROJECT_VIEWS: readonly ViewEntry[] = [
 	{ view: "backlog", label: "Backlog", shortcut: shortcutOf("go.backlog") },
 	{ view: "blocked", label: "Blocked", shortcut: shortcutOf("go.blocked") },
 	{ view: "milestones", label: "Milestones", shortcut: shortcutOf("go.milestones") },
+	{ view: "epics", label: "Epics", shortcut: shortcutOf("go.epics") },
 	{ view: "docs", label: "Docs", shortcut: shortcutOf("go.docs") },
 	{ view: "agents", label: "Agents", shortcut: shortcutOf("go.agents") },
 	{ view: "activity", label: "Activity", shortcut: shortcutOf("go.activity") },
@@ -249,6 +253,10 @@ export interface IssueInFocus {
 	readonly status: IssueStatus | null;
 	readonly priority: Priority | null;
 	readonly assignee: string | null;
+	/** The UID of the epic it is in (ADR 0031), or null. */
+	readonly epicUid: string | null;
+	/** Its project's epics, which Set epic offers. */
+	readonly epics: readonly EpicChoice[];
 	/** Its project's workflow states, in order. */
 	readonly states: readonly WorkflowState[];
 	/** The names the assignee picker suggests: those the project uses and the agent profiles'. */
@@ -305,6 +313,8 @@ export interface CommandActions {
 	readonly setIssueView: (view: IssueView) => void;
 	/** Opens the shortcut reference (SHIP-299.2). */
 	readonly showShortcuts: () => void;
+	/** Opens the project's Epics view with its new-epic dialog (ADR 0031). */
+	readonly createEpic: (project: ProjectSummary) => void;
 	/** Opens the new-project dialog (SHIP-299.3, ADR 0020's `createProject`). */
 	readonly createProject: () => void;
 	/** Collapses the sidebar to its rail or opens it again, and keeps the choice (SHIP-299.6). */
@@ -320,6 +330,7 @@ export type ItemIcon =
 export type SymbolName =
 	| "assignee"
 	| "document"
+	| "epic"
 	| "home"
 	| "my-work"
 	| "inbox"
@@ -472,6 +483,29 @@ function assigneeChoices(issue: IssueInFocus): ChoiceList {
 			);
 			return known ? null : { ...assigneeChoice(issue, name), title: `Assign to “${name}”` };
 		},
+	};
+}
+
+function epicChoices(issue: IssueInFocus): ChoiceList {
+	const choose = (epic: EpicChoice | null): Choice => {
+		const label = epic === null ? "No epic" : `${epic.id} ${epic.title ?? ""}`.trim();
+		const uid = epic?.uid ?? null;
+		return {
+			id: `epic:${epic?.id ?? "none"}`,
+			title: label,
+			phrase: epic === null ? "Remove from its epic" : `Set epic to ${label}`,
+			keywords: ["epic", ...(epic === null ? ["none", "remove"] : [epic.id])],
+			icon: symbol("epic"),
+			current: uid === issue.epicUid,
+			run: (actions) => {
+				if (uid !== issue.epicUid) actions.edit(issue, "epic", uid);
+			},
+		};
+	};
+	return {
+		title: `Set epic of ${issueName(issue)}`,
+		placeholder: "Set epic to…",
+		choices: [...issue.epics.map(choose), choose(null)],
 	};
 }
 
@@ -662,6 +696,20 @@ export const COMMANDS: readonly Command[] = [
 		choose: (context) => assigneeChoices(editable(context) as IssueInFocus),
 	},
 	{
+		id: "issue.epic",
+		title: "Set epic…",
+		group: "issue",
+		keywords: ["epic", "group", "project"],
+		icon: symbol("epic"),
+		shortcut: null,
+		// Only once the project has an epic (or the issue names one), so a project without epics reads as before.
+		when: (context) => {
+			const issue = editable(context);
+			return issue !== null && (issue.epics.length > 0 || issue.epicUid !== null);
+		},
+		choose: (context) => epicChoices(editable(context) as IssueInFocus),
+	},
+	{
 		id: "issue.relate",
 		title: "Relate to issue…",
 		group: "issue",
@@ -725,6 +773,19 @@ export const COMMANDS: readonly Command[] = [
 			context.project !== null && context.project.state === "ok" && !isArchived(context.project),
 		run: (context, actions) => {
 			if (context.project !== null) actions.createIssue(context.project);
+		},
+	},
+	{
+		id: "create.epic",
+		title: "New epic…",
+		group: "create",
+		keywords: ["create", "add", "epic"],
+		icon: symbol("new"),
+		shortcut: null,
+		when: (context) =>
+			context.project !== null && context.project.state === "ok" && !isArchived(context.project),
+		run: (context, actions) => {
+			if (context.project !== null) actions.createEpic(context.project);
 		},
 	},
 	{

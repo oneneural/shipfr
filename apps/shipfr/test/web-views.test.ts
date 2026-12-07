@@ -146,6 +146,7 @@ describe.skipIf(browser === null)(
 				"Backlog3",
 				"Blocked3",
 				"Milestones -",
+				"Epics -",
 				"Docs -",
 				"Agents -",
 				"Activity -",

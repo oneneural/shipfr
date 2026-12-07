@@ -20,12 +20,14 @@ import {
 	type ControlOutcome,
 	type ControlState,
 	type CreateDocInput,
+	type CreateEpicInput,
 	type CreateIssueInput,
 	type CreateMilestoneInput,
 	type CriteriaAction,
 	type CriteriaSection,
 	DISPATCH_KEY,
 	DISPATCH_KEY_MAX,
+	type EditEpicInput,
 	type EditIssueInput,
 	type EditMilestoneInput,
 	EVIDENCE_BODY_MAX,
@@ -198,6 +200,14 @@ export type MilestoneCreateArgs = Project & Omit<CreateMilestoneInput, "scope" |
 /** As `EditMilestoneInput`, but the revision the agent read is required, as for issue_edit. */
 export type MilestoneEditArgs = Project &
 	Omit<EditMilestoneInput, "scope" | "expected_revision" | "actor"> & {
+		readonly expected_revision: string;
+	};
+export type EpicListArgs = Project & Paging;
+export type EpicShowArgs = Project & { readonly ref: string };
+export type EpicCreateArgs = Project & Omit<CreateEpicInput, "scope" | "actor">;
+/** As `EditEpicInput`, but the revision the agent read is required, as for issue_edit. */
+export type EpicEditArgs = Project &
+	Omit<EditEpicInput, "scope" | "expected_revision" | "actor"> & {
 		readonly expected_revision: string;
 	};
 /** The holder and actor come from the server's session, never from the agent. */
@@ -400,6 +410,7 @@ const issueType = text.describe(
 	"A free type slug (1 to 32 characters: a letter, then letters, digits and hyphens), such as feature or bug; written in lowercase.",
 );
 const milestoneRef = text.describe("A milestone: its ID (m-1, any case) or its UID.");
+const epicRef = text.describe("An epic: its ID (epic-1, any case) or its UID.");
 const estimate = z
 	.strictObject({
 		value: z.number().describe("A positive number."),
@@ -438,6 +449,11 @@ export const issueListSchema = exact<IssueListArgs>()(
 		milestone: milestoneRef
 			.describe(
 				"Keep only the issues filed under this milestone: its ID (m-1) or UID. data.milestone_filter names it.",
+			)
+			.exactOptional(),
+		epic: text
+			.describe(
+				"Keep only the issues in this epic: its ID (epic-1) or UID, or none for the issues in no epic. data.epic_filter names it.",
 			)
 			.exactOptional(),
 		label: list
@@ -789,6 +805,12 @@ export const issueCreateSchema = exact<IssueCreateArgs>()(
 				"Create it as a child of this issue of the project, by readable ID (ATL-42) or UID: its ID is the parent's, a dot and the next number under it (ATL-42.3).",
 			)
 			.exactOptional(),
+		epic: epicRef
+			.nullable()
+			.describe(
+				"Put it in this epic of the project, by ID (epic-1) or UID; null for none. Left out, a child gets its parent's epic and a top-level issue none.",
+			)
+			.exactOptional(),
 		type: issueType.exactOptional(),
 		status: status.describe("The status; todo when left out.").exactOptional(),
 		priority: priority.exactOptional(),
@@ -965,6 +987,12 @@ export const issueEditSchema = exact<IssueEditArgs>()(
 			.nullable()
 			.describe(
 				"File it under this milestone of the project, by ID (m-1) or UID, done or not; null takes it out of its milestone. One that doesn't exist is not_found.milestone.",
+			)
+			.exactOptional(),
+		epic: epicRef
+			.nullable()
+			.describe(
+				"Put it in this epic of the project, by ID (epic-1) or UID, in any status; null takes it out of its epic. One that doesn't exist is not_found.epic.",
 			)
 			.exactOptional(),
 		status: status.exactOptional(),
@@ -1575,6 +1603,42 @@ export const milestoneEditSchema = exact<MilestoneEditArgs>()(
 		),
 		title: title.exactOptional(),
 		status: milestoneStatus.exactOptional(),
+		due: due.nullable().describe("YYYY-MM-DD; null clears it.").exactOptional(),
+		body: body.describe("The whole new body.").exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const epicListSchema = exact<EpicListArgs>()(z.strictObject({ project, limit, cursor }));
+
+export const epicShowSchema = exact<EpicShowArgs>()(z.strictObject({ project, ref: epicRef }));
+
+const epicStatus = text.describe(
+	"open, done or canceled, any case. It is a person's call: ShipFR never closes an epic because its issues are done.",
+);
+
+export const epicCreateSchema = exact<EpicCreateArgs>()(
+	z.strictObject({
+		project,
+		title,
+		status: epicStatus.describe("open (the default), done or canceled.").exactOptional(),
+		due: due.exactOptional(),
+		body: body
+			.describe("What the epic delivers, in Markdown; ShipFR never parses it.")
+			.exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const epicEditSchema = exact<EpicEditArgs>()(
+	z.strictObject({
+		project,
+		ref: epicRef,
+		expected_revision: text.describe(
+			"The revision you read (from epic_show or epic_list): sha256: and the hex digest, or at least its first 12 digits. The edit applies only if the file still has it.",
+		),
+		title: title.exactOptional(),
+		status: epicStatus.exactOptional(),
 		due: due.nullable().describe("YYYY-MM-DD; null clears it.").exactOptional(),
 		body: body.describe("The whole new body.").exactOptional(),
 		idempotency_key: idempotencyKey,

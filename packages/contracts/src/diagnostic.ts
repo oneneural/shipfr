@@ -55,6 +55,8 @@ export type LinkCode =
 	| "link.parent_cycle"
 	/** `milestone_uid` matches no milestone of the project (ADR 0017). */
 	| "link.milestone_unresolved"
+	/** `epic_uid` matches no epic of the project (ADR 0031). */
+	| "link.epic_unresolved"
 	/** A `related` entry that names no issue it can show, with its disclosure (ADR 0031). */
 	| "link.related_unresolved"
 	/** `duplicate_of` names no issue it can show, with its disclosure (ADR 0031). */
@@ -228,6 +230,8 @@ export type DiagnosticCode =
 	| "evidence.unreadable"
 	/** `.shipfr/requests/` can't be read: an issue, execution or context pack is shown without its requests (ADR 0029). */
 	| "requests.unreadable"
+	/** `.shipfr/epics/` can't be read: a context pack names the issue's epic by UID only (ADR 0031). */
+	| "epics.unreadable"
 	/** `activity.sqlite` can't be read (ADR 0024): the activity answer is empty; `message` says why. */
 	| "activity.unavailable";
 

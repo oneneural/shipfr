@@ -105,6 +105,10 @@ function fakeApi(
 		showMilestone: answer("showMilestone"),
 		createMilestone: answer("createMilestone"),
 		editMilestone: answer("editMilestone"),
+		listEpics: answer("listEpics"),
+		showEpic: answer("showEpic"),
+		createEpic: answer("createEpic"),
+		editEpic: answer("editEpic"),
 		claimIssue: answer("claimIssue"),
 		renewClaim: answer("renewClaim"),
 		releaseClaim: answer("releaseClaim"),
@@ -190,7 +194,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the fifty-seven tools with titles, annotations and object input schemas", async () => {
+	it("lists the sixty-one tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -250,6 +254,10 @@ describe("tools/list", () => {
 			"milestone_show",
 			"milestone_create",
 			"milestone_edit",
+			"epic_list",
+			"epic_show",
+			"epic_create",
+			"epic_edit",
 			"server_info",
 		]);
 		for (const t of tools) {
@@ -319,6 +327,7 @@ describe("tools/list", () => {
 			"type",
 			"parent",
 			"milestone",
+			"epic",
 			"status",
 			"priority",
 			"assignee",
@@ -869,6 +878,50 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 			{ milestone: "m-1" },
 			"listIssues",
 			{ scope: { cwd: CWD }, milestone: "m-1", limit: 50 },
+		],
+		[
+			"issue_list",
+			{ epic: "none" },
+			"listIssues",
+			{ scope: { cwd: CWD }, epic: "none", limit: 50 },
+		],
+		["epic_show", { ref: "epic-1" }, "showEpic", { scope: { cwd: CWD }, ref: "epic-1" }],
+		[
+			"epic_create",
+			{ project: "ATL", title: "Sign in", due: "2027-01-15", idempotency_key: "k-e" },
+			"createEpic",
+			{
+				scope: { cwd: CWD, project: "ATL" },
+				title: "Sign in",
+				due: "2027-01-15",
+				idempotency_key: "k-e",
+				actor: "ship-cl",
+			},
+		],
+		[
+			"epic_edit",
+			{ ref: "epic-1", status: "canceled", due: null, expected_revision: "sha256:abcdefabcdef" },
+			"editEpic",
+			{
+				scope: { cwd: CWD },
+				ref: "epic-1",
+				status: "canceled",
+				due: null,
+				expected_revision: "sha256:abcdefabcdef",
+				actor: "ship-cl",
+			},
+		],
+		[
+			"issue_edit",
+			{ ref: "ATL-1", epic: "epic-1", expected_revision: "sha256:abcdefabcdef" },
+			"editIssue",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-1",
+				epic: "epic-1",
+				expected_revision: "sha256:abcdefabcdef",
+				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+			},
 		],
 		["milestone_show", { ref: "m-1" }, "showMilestone", { scope: { cwd: CWD }, ref: "m-1" }],
 		[
@@ -2509,7 +2562,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(57);
+		expect(data.tools.count).toBe(61);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

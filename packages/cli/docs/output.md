@@ -115,8 +115,11 @@ Failure:
 - Each row has `updated_at`: when the file last changed on this machine (its modification time, ISO 8601 in UTC; null when it can't be read).
   It is read, never written: anything that rewrites the file sets it, an editor or a `git checkout` as much as ShipFR, so it is not when the content was last decided.
 - Each row has `type`, `milestone_uid` and `created_at` as `issue show` gives them, each null when the file has none, so a client (the web's filters and sorts) needs no read per issue. Text output doesn't show them.
+  A row of an issue in an [epic](#epics) has its `epic_uid` too; a row of one in none has no such key, so a project without epics answers as before.
+  When `.shipfr/epics` can't be read, `issue list` and `issue show` still answer, with `meta.warnings` `epics.unreadable` and each `epic_uid` unresolved; only `issue list --epic <ref>` fails.
 
-`issue show` (`IssueShow`) has `project`, `issue`, `blockers`, `blocks`, `documents`, `parent`, `children`, `children_progress`, `milestone` and `claim`.
+`issue show` (`IssueShow`) has `project`, `issue`, `blockers`, `blocks`, `documents`, `parent`, `children`, `children_progress`, `milestone` and `claim`, and `epic` when the issue is in one.
+`epic` is the epic `epic_uid` names, in the same form as `milestone` (`resolved: false` with a `link.epic_unresolved` warning when none has that UID); text output shows `Epic  epic-1  Sign in  (open)` ([epics](#epics)).
 `milestone` is the milestone `milestone_uid` names (`{ "uid", "resolved", "id", "title", "status" }`, `resolved: false` with a `link.milestone_unresolved` warning when none has that UID), or null; text output shows `Milestone  m-1  Email sign-in  (open)` ([milestones](#milestones)).
 `parent` is the issue `parent_uid` names, in the same form as a blocker (null for a top-level issue); `children` lists, by readable ID, the issues whose `parent_uid` names this one, derived on each read;
 `children_progress` is `{ "done", "total" }`, those in a `done` state out of those not `canceled` (ADR 0017).
@@ -221,8 +224,8 @@ JSON
 ```
 
 - **The keys** are the API's own (`CreateIssueInput`, `EditIssueInput`), with the same values and rules as the flags:
-  - `issue create`: `title`, `parent`, `type`, `status`, `priority`, `assignee`, `delegate`, `labels`, `estimate`, `due`, `documents`, `body`, `acceptance_criteria`. No nulls: a new issue has nothing to clear. The title may come from `--title` instead.
-  - `issue edit`: `title`, `type`, `parent`, `milestone`, `status`, `priority`, `assignee`, `delegate`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `add_blocked_by`, `remove_blocked_by`, `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`,
+  - `issue create`: `title`, `parent`, `epic` (null: no epic), `type`, `status`, `priority`, `assignee`, `delegate`, `labels`, `estimate`, `due`, `documents`, `body`, `acceptance_criteria`. No nulls: a new issue has nothing to clear. The title may come from `--title` instead.
+  - `issue edit`: `title`, `type`, `parent`, `milestone`, `epic`, `status`, `priority`, `assignee`, `delegate`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `add_blocked_by`, `remove_blocked_by`, `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`,
     `blocked_next_action`, `estimate`, `body`, `criteria`.
     `null` clears an optional field, as `--clear` does.
   - Text values are strings, lists are lists of strings, `blocked` is `true` or `false`, `estimate` is `{ "value": 3, "unit": "points" }` and `criteria` is `{ "section", "action", "ids" | "texts" }` (one action per edit, not with `body`).
@@ -230,7 +233,7 @@ JSON
   - What says who, where or how stays a flag: the ref, `--project`, `--expected-revision`, `--idempotency-key`, `--actor`, `--check`, `--override`, `--reason` and `--dry-run`. A section entry is `issue note`'s.
 - **Mixing** the input with flags for other keys is one edit (`--input change.json --assignee lee`).
   A key given both ways is refused, naming the flag:
-  `Give each value once: "priority" (--priority or --clear priority) is in change.json and in a flag too.` This covers `--clear` against a key, `--no-type`, `--no-parent` and `--no-milestone` against theirs, `--body-file` against `body` and `--ac` against `acceptance_criteria`.
+  `Give each value once: "priority" (--priority or --clear priority) is in change.json and in a flag too.` This covers `--clear` against a key, `--no-type`, `--no-parent`, `--no-milestone` and `--no-epic` against theirs, `--body-file` against `body` and `--ac` against `acceptance_criteria`.
   `--input -` and `--body-file -` together are refused: standard input is read once.
 - **Refusals** are `invalid_input` (exit 2) and write nothing, with `details.field: "input"` and `details.path`:
   a file that can't be read, standard input that is a terminal, not UTF-8 or over 4 MiB, text that isn't JSON (the parser's message), JSON that isn't one object, and a shape that doesn't fit.
@@ -518,6 +521,20 @@ Milestones group a project's issues (ADR 0017): files in `.shipfr/milestones/`, 
 - `milestone edit` (`MilestoneEdit`): `project`, `milestone` after it, `change` (`replaced` or `unchanged`), `changes` (`{ "field", "previous", "value" }` for `title`, `status`, `due` and `body`), `previous_revision` and `revision`.
 - `issue list --milestone m-1` keeps the issues filed under it, and `data.milestone_filter` is `{ "uid", "id" }`; `issues` holds the issues kept and `total` every issue file, so text output ends with `2 of 5 issues (milestone m-1)`, as `--parent` does.
   `issue edit --milestone` and `--no-milestone` change `milestone_uid`, shown in `changes` as that field.
+
+## Epics
+
+Epics group the issues of one larger piece of work ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#epics-ship-156-calls-1-to-3)): files in `.shipfr/epics/`, which an issue names with `epic_uid` ([rules](../../core/docs/epics.md)).
+
+- `epic list` (`EpicList`): `project`, `epics`, `total` and the workflow's `states`.
+  Each row (`EpicSummary`) has `uid`, `id`, `title`, `status` (`open`, `done` or `canceled`), `due`, `file`, `state`, `valid`, `diagnostics`, `revision`, `updated_at` and `progress`, as a milestone's: `done` out of `total`, the issues not canceled.
+  Text output: `epic-1  open  1/3 done  2026-12-20  Sign in`; a done or canceled epic with open issues adds the count (`0/1 done, 1 open issue`), since closing it is a person's call. An invalid file shows `(invalid)` after its title, and `epic show` lists its problems.
+- `epic show` (`EpicShow`): `project`, `epic` (the summary with `project_uid`, `created_at` and `body`), `issues` (`issue list` rows, by state in workflow order, then readable ID) and `states`.
+- `epic create` (`EpicCreate`): `project` and the new `epic`, `epic-<n+1>`. `--status`, `--due`, `--body-file` and `--idempotency-key` as for milestones.
+- `epic edit` (`EpicEdit`): `project`, `epic` after it, `change` (`replaced` or `unchanged`), `changes` (`{ "field", "previous", "value" }` for `title`, `status`, `due` and `body`), `previous_revision` and `revision`. `--no-due` clears the due date. An invalid file is `validation.failed` and is not written.
+- `issue list --epic epic-1` keeps the issues in it, with `data.epic_filter` `{ "uid", "id" }`; `--epic none` keeps the issues in no epic, with `epic_filter: "none"`. Text output ends with `(epic epic-1)` or `(in no epic)`.
+- `issue edit --epic` and `--no-epic` change `epic_uid`, shown in `changes` as that field. `issue create --epic <ref>` puts the new issue in an epic and `--no-epic` in none; with neither, a child is in its parent's epic.
+- `context <ref>` names the issue's epic: `- Epic: epic-1 Sign in (open)` in the issue section, and `epic` in `sections.issue`.
 
 ## Workflows
 
@@ -1410,6 +1427,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
 - `not_found.git_link` (`not_found`): `issue unlink`, or `issue link` with `removed` or a link ID, named a link the issue never had (`details.link` or `details.target`); nothing was written.
 - `not_found.heading` (`not_found`): `doc append`: the document has no heading with that text (or none at `--heading-line`); `details.headings` lists every heading, as `ambiguous_heading`'s candidates, and the human output shows them. Nothing was written.
 - `not_found.binding` (`not_found`): `project unbind` with a key the project doesn't list (or, with `--local`, this machine doesn't bind); `details.repositories` lists its keys.
+- `not_found.epic` (`not_found`): `epic show` or `edit`, `issue create|edit --epic` or `issue list --epic` named no epic of the project, by ID or UID; nothing was written.
 - `not_found.milestone` (`not_found`): `milestone show` or `edit`, `issue edit --milestone` or `issue list --milestone` named no milestone of the project, by ID or UID; nothing was written.
 - `project.not_initialized` (`not_found`): `project add` or `project relocate` found no `.shipfr/project.md` at or above the folder.
 - `ready.none` (`not_found`): `issue next`: nothing in the project is ready to start, looking or with `--claim`; nothing was claimed.
@@ -1553,12 +1571,16 @@ Not an error: `issue ask --wait` or `request show --wait` ran out of time with t
 
 ## Changes by version
 
-**New after v0.11.0-pre.8, runners and agents act on controls** ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md), [above](#controls)): the state `blocked` with `blocked_reason` on `ControlView` (`CONTROL_BLOCKED_REASONS`); `runner` and `instance` on `ListControlsInput` and `runner` on `ControlList` (`RunnerControls`, `RunnerStop`), `control list --runner` and `--instance`; the warning `execution.control_pending` (`ControlPendingDetails`); `controls` on `ExecutionShow` and so `ExecutionResume`; MCP's `execution_cancel`, `execution_retry`, `control_list` and `control_ack`, and `control` on `issue_release`. `runtime.sqlite` schema 7 (runner check-ins); an older build refuses the newer file as it does any newer schema.
+**New after v0.11.0-pre.8, runners and agents act on controls** ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md), [above](#controls)): the state `blocked` with `blocked_reason` on `ControlView` (`CONTROL_BLOCKED_REASONS`); `runner` and `instance` on `ListControlsInput` and `runner` on `ControlList` (`RunnerControls`, `RunnerStop`), `control list --runner` and `--instance`; the warning `execution.control_pending` (`ControlPendingDetails`); `controls` on `ExecutionShow` and so `ExecutionResume`; MCP's `execution_cancel`, `execution_retry`, `control_list` and `control_ack` (61 tools with epics' four), and `control` on `issue_release`. `runtime.sqlite` schema 7 (runner check-ins); an older build refuses the newer file as it does any newer schema.
 
 **New after v0.11.0-pre.8, related issues and duplicates** ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-07-related-and-duplicate-links-as-built-ship-3374), [above](#related-issues-and-duplicates)): `issue relate`, `issue unrelate` and `issue duplicate` (`issue.relate`, `issue.unrelate`, `issue.duplicate`); the issue keys `related` and `duplicate_of` (no longer `metadata.unknown_key` notes); `add_related`, `remove_related`, `duplicate_of` and `keep_status` on `EditIssueInput` (MCP's `issue_edit`); `related` and `duplicate_of` on `IssueDetail` and in `EDITABLE_FIELDS` and `changes`; `related`, `duplicate_of` and `duplicates` on `IssueShow`; `related` (`RelatedEdit`), `duplicate` and `other_sides` on `IssueEdit`; `details.reason` `duplicate` on `dependency.cycle`; the warnings `link.related_unresolved` and `link.duplicate_unresolved` (`EntryDiagnosticDetails`), `link.duplicate_cycle`, `link.other_side_unwritten` (`OtherSideDiagnosticDetails`) and `dependency.unread_projects` (`UnreadDiagnosticDetails`), which a cross-project `issue dep add` gives too. A cross-project cycle's `details.path` and `details.unread` now come only when its path crosses a project.
 v0.11.0-pre.8 reads a file with `related` or `duplicate_of` with `metadata.unknown_key` notes and leaves it unchanged.
 
 **New after v0.11.0-pre.8, overlap and the worktree path** ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md), [above](#executions)): `worktree_path` and `overlaps` (`ExecutionOverlap`: `kind` `overlap` or `shared_worktree`, `execution`, `issue`, `paths`, `count`) on `ExecutionSummary`, `overlaps` on `ExecutionView` and the context pack's `ContextHandoffSection`; the warnings `execution.overlap` and `execution.shared_worktree` (`OverlapDiagnosticDetails`) and `execution.diff_unavailable`; `EXECUTION_OVERLAP_PATHS_MAX`, `overlapText` and `isSingleLine`; `git_link.no_checkout`'s reason `diff_failed`; `execution list`'s OVERLAPS column and `execution show`'s `Worktree path` and `Overlap` lines. `runtime.sqlite` schema 6; an older build refuses the newer file as it does any newer schema.
+
+**New after v0.11.0-pre.8, epics** ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-07-epics-as-built-ship-3375), [above](#epics)): `epic list`, `show`, `create` and `edit` (`epic.list`, `epic.show`, `epic.create`, `epic.edit`; `listEpics`, `showEpic`, `createEpic`, `editEpic` on `ShipfrApi` and over HTTP, the browser's too; MCP's `epic_list`, `epic_show`, `epic_create` and `epic_edit`, for 57 tools), `EPICS_FOLDER`, `EpicStatus`, `EPIC_STATUSES`, `EpicSummary`, `EpicDetail`, `EpicLink`, `EpicList`, `EpicShow`, `EpicCreate`, `EpicEdit` and their inputs;
+`epic` on `CreateIssueInput`, `EditIssueInput` and `ListIssuesInput` (`--epic`, `--no-epic`, `issue list --epic <ref>|none`), `epic_uid` on `IssueDetail` and `IssueListItem` and in `changes` (absent when an issue is in no epic), `epic` on `IssueShow` and on the context pack's issue section, `epic_filter` on `IssueList`;
+the error code `not_found.epic` and the warnings `link.epic_unresolved` and `epics.unreadable`. An epic written by ShipFR or changed in `.shipfr/epics/` outside it gives a `project.edited` event with `fields: ["epics"]`.
 
 **New after v0.11.0-pre.8, the inbox:** `inbox` ([above](#requests)) with the command `inbox`, `Inbox`, `InboxItem`, `InboxExecution`, `INBOX_RESOLVED_DAYS` and the helpers `requestIsFor`, `resolvedRecently`, `inboxTime` and `byInboxTime`; the browser may call `showRequest`, `listRequests`, `answerRequest` and `withdrawRequest` ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md#2026-12-07-the-inbox-as-built-ship-3333)).
 

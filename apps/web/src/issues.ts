@@ -44,8 +44,9 @@ export function groupIssues<T extends Pick<IssueSummary, "status"> = IssueListIt
  * What the list and the board keep (SHIP-289.5): issues in any of `states` (all when empty), blocked ones, others, or
  * both (null), those with a live claim, without one, or both (null, SHIP-299.5), and for each other field any of its
  * values (all when empty). `null` in a field's values is "none": no
- * label, no priority, no type, unassigned, no milestone. The fields combine: an issue is kept when every one keeps it.
- * Labels, types and assignees compare ignoring case, as `issue list` does; milestones are named by ID (`m-2`).
+ * label, no priority, no type, unassigned, no milestone, no epic. The fields combine: an issue is kept when every one
+ * keeps it. Labels, types and assignees compare ignoring case, as `issue list` does; milestones and epics are named by
+ * ID (`m-2`, `epic-1`).
  */
 export interface IssueFilter {
 	readonly states: readonly IssueStatus[];
@@ -56,6 +57,7 @@ export interface IssueFilter {
 	readonly types: readonly (string | null)[];
 	readonly assignees: readonly (string | null)[];
 	readonly milestones: readonly (string | null)[];
+	readonly epics: readonly (string | null)[];
 }
 
 export const NO_FILTER: IssueFilter = {
@@ -67,10 +69,11 @@ export const NO_FILTER: IssueFilter = {
 	types: [],
 	assignees: [],
 	milestones: [],
+	epics: [],
 };
 
 /** The fields that hold a list of values, each with what the filter's chips and menus call it. */
-export type ValueField = "labels" | "priorities" | "types" | "assignees" | "milestones";
+export type ValueField = "labels" | "priorities" | "types" | "assignees" | "milestones" | "epics";
 
 const VALUE_FIELDS: readonly ValueField[] = [
 	"labels",
@@ -78,6 +81,7 @@ const VALUE_FIELDS: readonly ValueField[] = [
 	"types",
 	"assignees",
 	"milestones",
+	"epics",
 ];
 
 export function isFiltered(filter: IssueFilter): boolean {
@@ -94,7 +98,7 @@ export type FilteredIssue = Pick<
 	IssueListItem,
 	"status" | "blocked" | "labels" | "priority" | "assignee" | "diagnostics" | "revision" | "claim"
 > &
-	Pick<IssueListItem, "type" | "milestone_uid">;
+	Pick<IssueListItem, "type" | "milestone_uid" | "epic_uid">;
 
 /** A milestone as the filter names it (its ID) and as an issue stores it (its UID). */
 export interface MilestoneName {
@@ -105,23 +109,28 @@ export interface MilestoneName {
 /**
  * The issues a filter keeps, in their order. As `issue list` does, a file whose value can't be read is kept by that
  * field's filter (a status, or a key with a problem, or a file that can't be parsed), so a broken file never hides
- * behind one. `milestones` maps the filter's milestone IDs to the UIDs issues store; an ID it lacks matches nothing.
- * A claim counts while its lease runs by `now`, as the claim badges show it.
+ * behind one. `milestones` and `epics` map the filter's IDs to the UIDs issues store; an ID they lack matches nothing.
+ * A claim counts while its lease runs by `now`, as the claim badges show it. An epic_uid that names no epic is no
+ * reason to keep an issue under every epic: only a value that can't be read is.
  */
 export function filterIssues<T extends FilteredIssue>(
 	issues: readonly T[],
 	filter: IssueFilter,
 	milestones: readonly MilestoneName[] = [],
 	now: number = Date.now(),
+	epics: readonly MilestoneName[] = [],
 ): readonly T[] {
 	if (!isFiltered(filter)) return issues;
-	const wantedMilestones = new Set(
-		filter.milestones.map((id) =>
-			id === null
-				? null
-				: (milestones.find((each) => each.id.toLowerCase() === id.toLowerCase())?.uid ?? `?${id}`),
-		),
-	);
+	const uidsOf = (ids: readonly (string | null)[], names: readonly MilestoneName[]) =>
+		new Set(
+			ids.map((id) =>
+				id === null
+					? null
+					: (names.find((each) => each.id.toLowerCase() === id.toLowerCase())?.uid ?? `?${id}`),
+			),
+		);
+	const wantedMilestones = uidsOf(filter.milestones, milestones);
+	const wantedEpics = uidsOf(filter.epics, epics);
 	return issues.filter(
 		(issue) =>
 			(filter.states.length === 0 ||
@@ -135,7 +144,10 @@ export function filterIssues<T extends FilteredIssue>(
 			keeps(filter.assignees, [issue.assignee], unreadable(issue, "assignee")) &&
 			(filter.milestones.length === 0 ||
 				unreadable(issue, "milestone_uid") ||
-				wantedMilestones.has(issue.milestone_uid ?? null)),
+				wantedMilestones.has(issue.milestone_uid ?? null)) &&
+			(filter.epics.length === 0 ||
+				unreadable(issue, "epic_uid", "link.epic_unresolved") ||
+				wantedEpics.has(issue.epic_uid ?? null)),
 	);
 }
 
@@ -153,12 +165,14 @@ function keeps(
 }
 
 /** The file can't be read or parsed, or its `key` breaks its rule: a filter on that key keeps it. */
-function unreadable(issue: FilteredIssue, key: string): boolean {
+function unreadable(issue: FilteredIssue, key: string, notCode?: string): boolean {
 	return (
 		issue.revision === null ||
 		issue.diagnostics.some(
 			(d) =>
-				d.key === key || d.code.startsWith("malformed.") || d.code === "refused.no_frontmatter",
+				(d.key === key && d.code !== notCode) ||
+				d.code.startsWith("malformed.") ||
+				d.code === "refused.no_frontmatter",
 		)
 	);
 }

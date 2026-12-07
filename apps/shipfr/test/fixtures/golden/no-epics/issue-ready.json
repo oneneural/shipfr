@@ -1,0 +1,93 @@
+{
+	"schema_version": 1,
+	"ok": true,
+	"command": "issue.ready",
+	"data": {
+		"project": {
+			"uid": "019b3fa1-2ce8-7000-8000-000000000001",
+			"key": "ATL",
+			"name": "Atlas",
+			"path": "<root>/home/dev/atlas",
+			"state": "ok"
+		},
+		"issues": [
+			{
+				"uid": "019b3fa1-2ce8-7000-8000-000000000043",
+				"id": "ATL-43",
+				"title": "Show trip dates in the header",
+				"status": "todo",
+				"status_label": "To Do",
+				"priority": null,
+				"labels": [],
+				"criteria_progress": {
+					"acceptance_criteria": {
+						"checked": 0,
+						"total": 0
+					},
+					"definition_of_done": {
+						"checked": 0,
+						"total": 0
+					}
+				},
+				"revision": "sha256:cba526509116e4b65824dc5c78a06ef4c6e5ba2af31c90bdc9d430dfba7c9836",
+				"prerequisites": 0,
+				"rank": null
+			}
+		],
+		"ready": 1,
+		"excluded": {
+			"invalid": 0,
+			"state": 3,
+			"blocked": 1,
+			"waiting": 0,
+			"sub_issues": 0,
+			"claimed": 0
+		},
+		"next_cursor": null,
+		"states": [
+			{
+				"slug": "todo",
+				"label": "To Do",
+				"category": "unstarted",
+				"order": 1,
+				"next": "any",
+				"requires": []
+			},
+			{
+				"slug": "in_progress",
+				"label": "In Progress",
+				"category": "started",
+				"order": 2,
+				"next": "any",
+				"requires": []
+			},
+			{
+				"slug": "review",
+				"label": "Review",
+				"category": "review",
+				"order": 3,
+				"next": "any",
+				"requires": []
+			},
+			{
+				"slug": "done",
+				"label": "Done",
+				"category": "done",
+				"order": 4,
+				"next": "any",
+				"requires": []
+			},
+			{
+				"slug": "canceled",
+				"label": "Canceled",
+				"category": "canceled",
+				"order": 5,
+				"next": "any",
+				"requires": []
+			}
+		]
+	},
+	"meta": {
+		"warnings": []
+	}
+}

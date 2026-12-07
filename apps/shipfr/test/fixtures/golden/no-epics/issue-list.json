@@ -1,0 +1,270 @@
+{
+	"schema_version": 1,
+	"ok": true,
+	"command": "issue.list",
+	"data": {
+		"project": {
+			"uid": "019b3fa1-2ce8-7000-8000-000000000001",
+			"key": "ATL",
+			"name": "Atlas",
+			"path": "<root>/home/dev/atlas",
+			"state": "ok"
+		},
+		"status_filter": null,
+		"blocked_filter": null,
+		"issues": [
+			{
+				"uid": "019b3fa1-2ce8-7000-8000-000000000009",
+				"id": "ATL-9",
+				"title": "Write the README",
+				"status": "review",
+				"priority": null,
+				"blocked": false,
+				"blocked_type": null,
+				"blocked_reason": null,
+				"blocked_owner": null,
+				"blocked_next_action": null,
+				"assignee": null,
+				"delegate": null,
+				"labels": [
+					"docs"
+				],
+				"criteria_progress": {
+					"acceptance_criteria": {
+						"checked": 0,
+						"total": 0
+					},
+					"definition_of_done": {
+						"checked": 0,
+						"total": 0
+					}
+				},
+				"file": ".shipfr/issues/ATL-9-write-the-readme.md",
+				"state": "ok",
+				"valid": true,
+				"diagnostics": [],
+				"revision": "sha256:05692c76aed7f5af3aa6366692f0337ddb88ad823a9ac645a897953949533021",
+				"updated_at": "<mtime>",
+				"rank": null,
+				"type": null,
+				"milestone_uid": null,
+				"created_at": "2026-11-02T08:00:00Z",
+				"claim": null
+			},
+			{
+				"uid": "019b3fa1-2ce8-7000-8000-000000000031",
+				"id": "ATL-31",
+				"title": "Design the session flow",
+				"status": "in_progress",
+				"priority": "urgent",
+				"blocked": false,
+				"blocked_type": null,
+				"blocked_reason": null,
+				"blocked_owner": null,
+				"blocked_next_action": null,
+				"assignee": "dana",
+				"delegate": null,
+				"labels": [],
+				"criteria_progress": {
+					"acceptance_criteria": {
+						"checked": 0,
+						"total": 0
+					},
+					"definition_of_done": {
+						"checked": 0,
+						"total": 0
+					}
+				},
+				"file": ".shipfr/issues/ATL-31-design-the-session-flow.md",
+				"state": "ok",
+				"valid": true,
+				"diagnostics": [],
+				"revision": "sha256:1b611af7979f74a83f7241fa47d5187785401b8a780a44bbccddcda7fd4a60fa",
+				"updated_at": "<mtime>",
+				"rank": null,
+				"type": null,
+				"milestone_uid": null,
+				"created_at": "2026-11-20T09:00:00Z",
+				"claim": null
+			},
+			{
+				"uid": "019b3fa1-2ce8-7000-8000-000000000041",
+				"id": "ATL-41",
+				"title": "Plan the trip page",
+				"status": "done",
+				"priority": "medium",
+				"blocked": false,
+				"blocked_type": null,
+				"blocked_reason": null,
+				"blocked_owner": null,
+				"blocked_next_action": null,
+				"assignee": null,
+				"delegate": null,
+				"labels": [],
+				"criteria_progress": {
+					"acceptance_criteria": {
+						"checked": 0,
+						"total": 0
+					},
+					"definition_of_done": {
+						"checked": 0,
+						"total": 0
+					}
+				},
+				"file": ".shipfr/issues/ATL-41-plan-the-trip-page.md",
+				"state": "ok",
+				"valid": true,
+				"diagnostics": [],
+				"revision": "sha256:531308d18117166a594acce32b291f1a8034cfc510050dc79c02109de7ff1c25",
+				"updated_at": "<mtime>",
+				"rank": null,
+				"type": null,
+				"milestone_uid": null,
+				"created_at": "2026-11-25T14:30:00Z",
+				"claim": null
+			},
+			{
+				"uid": "019b3fa1-2ce8-7000-8000-000000000042",
+				"id": "ATL-42",
+				"title": "Add email sign-in",
+				"status": "todo",
+				"priority": "high",
+				"blocked": true,
+				"blocked_type": null,
+				"blocked_reason": "Waiting for the session design review",
+				"blocked_owner": null,
+				"blocked_next_action": null,
+				"assignee": "ship-cl",
+				"delegate": null,
+				"labels": [
+					"backend",
+					"security"
+				],
+				"criteria_progress": {
+					"acceptance_criteria": {
+						"checked": 0,
+						"total": 2
+					},
+					"definition_of_done": {
+						"checked": 0,
+						"total": 0
+					}
+				},
+				"file": ".shipfr/issues/ATL-42-add-email-sign-in.md",
+				"state": "ok",
+				"valid": true,
+				"diagnostics": [
+					{
+						"code": "metadata.unknown_key",
+						"severity": "note",
+						"message": "`reviewer` is not a ShipFR key; it is kept as written. Third-party data belongs under `extensions`.",
+						"key": "reviewer",
+						"line": 23
+					},
+					{
+						"code": "criteria.missing_id",
+						"severity": "note",
+						"message": "An item under Acceptance criteria has no ID such as AC-1, so commands can't name it; it still counts by its box.",
+						"line": 35
+					},
+					{
+						"code": "criteria.missing_id",
+						"severity": "note",
+						"message": "An item under Acceptance criteria has no ID such as AC-1, so commands can't name it; it still counts by its box.",
+						"line": 36
+					}
+				],
+				"revision": "sha256:3f1b95444a1e8f4dbce755d7f3aec82c95b8add2b4a8ad1ce1e5843fe10856e4",
+				"updated_at": "<mtime>",
+				"rank": null,
+				"type": null,
+				"milestone_uid": null,
+				"created_at": "2026-11-29T10:05:00Z",
+				"claim": null
+			},
+			{
+				"uid": "019b3fa1-2ce8-7000-8000-000000000043",
+				"id": "ATL-43",
+				"title": "Show trip dates in the header",
+				"status": "todo",
+				"priority": null,
+				"blocked": false,
+				"blocked_type": null,
+				"blocked_reason": null,
+				"blocked_owner": null,
+				"blocked_next_action": null,
+				"assignee": null,
+				"delegate": null,
+				"labels": [],
+				"criteria_progress": {
+					"acceptance_criteria": {
+						"checked": 0,
+						"total": 0
+					},
+					"definition_of_done": {
+						"checked": 0,
+						"total": 0
+					}
+				},
+				"file": ".shipfr/issues/ATL-43-show-trip-dates-in-the-header.md",
+				"state": "ok",
+				"valid": true,
+				"diagnostics": [],
+				"revision": "sha256:cba526509116e4b65824dc5c78a06ef4c6e5ba2af31c90bdc9d430dfba7c9836",
+				"updated_at": "<mtime>",
+				"rank": null,
+				"type": null,
+				"milestone_uid": null,
+				"created_at": "2026-11-29T10:06:00Z",
+				"claim": null
+			}
+		],
+		"total": 5,
+		"next_cursor": null,
+		"states": [
+			{
+				"slug": "todo",
+				"label": "To Do",
+				"category": "unstarted",
+				"order": 1,
+				"next": "any",
+				"requires": []
+			},
+			{
+				"slug": "in_progress",
+				"label": "In Progress",
+				"category": "started",
+				"order": 2,
+				"next": "any",
+				"requires": []
+			},
+			{
+				"slug": "review",
+				"label": "Review",
+				"category": "review",
+				"order": 3,
+				"next": "any",
+				"requires": []
+			},
+			{
+				"slug": "done",
+				"label": "Done",
+				"category": "done",
+				"order": 4,
+				"next": "any",
+				"requires": []
+			},
+			{
+				"slug": "canceled",
+				"label": "Canceled",
+				"category": "canceled",
+				"order": 5,
+				"next": "any",
+				"requires": []
+			}
+		]
+	},
+	"meta": {
+		"warnings": []
+	}
+}

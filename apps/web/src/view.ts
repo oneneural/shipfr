@@ -126,9 +126,9 @@ export function sortIssues<T extends Sorted>(issues: readonly T[], sort: IssueSo
 
 /**
  * The view's part of a project's URL (SHIP-289.5): the filter and the sort as plain text, each list comma-separated,
- * each left out when empty or the default. `none` is a field's "none" choice; milestones go by ID.
+ * each left out when empty or the default. `none` is a field's "none" choice; milestones and epics go by ID.
  *
- * `?state=todo,in_progress&blocked=yes&claimed=yes&label=web,none&priority=urgent,high&type=bug&assignee=dana&milestone=m-2&sort=priority&dir=asc`
+ * `?state=todo,in_progress&blocked=yes&claimed=yes&label=web,none&priority=urgent,high&type=bug&assignee=dana&milestone=m-2&epic=epic-1&sort=priority&dir=asc`
  */
 export interface ViewParams {
 	readonly state?: string;
@@ -139,6 +139,7 @@ export interface ViewParams {
 	readonly type?: string;
 	readonly assignee?: string;
 	readonly milestone?: string;
+	readonly epic?: string;
 	readonly sort?: string;
 	readonly dir?: string;
 }
@@ -152,6 +153,7 @@ const PARAM_KEYS = [
 	"type",
 	"assignee",
 	"milestone",
+	"epic",
 	"sort",
 	"dir",
 ] as const;
@@ -215,6 +217,7 @@ export function viewFromParams(params: ViewParams): { filter: IssueFilter; sort:
 			types: valuesOf(params.type),
 			assignees: valuesOf(params.assignee),
 			milestones: valuesOf(params.milestone),
+			epics: valuesOf(params.epic),
 		},
 		sort: key === "manual" ? MANUAL : { key, direction },
 	};
@@ -236,6 +239,7 @@ export function paramsOf(filter: IssueFilter, sort: IssueSort): ViewParams {
 		["type", textOf(filter.types)],
 		["assignee", textOf(filter.assignees)],
 		["milestone", textOf(filter.milestones)],
+		["epic", textOf(filter.epics)],
 		["sort", sort.key === "manual" ? undefined : sort.key],
 		[
 			"dir",

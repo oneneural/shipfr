@@ -6,7 +6,7 @@ import {
 	type Priority,
 	type WorkflowState,
 } from "@shipfr/contracts";
-import { AlertTriangle, Check, Info, Plus, X } from "lucide-react";
+import { AlertTriangle, Check, Info, Layers, Plus, X } from "lucide-react";
 import {
 	type ElementType,
 	Fragment,
@@ -19,6 +19,7 @@ import {
 } from "react";
 import type { FieldNotice } from "../editing.ts";
 import { allowedMoves, type EditField, FIELD_LABEL, valueText } from "../edits.ts";
+import type { EpicChoice } from "../epics.ts";
 import { cn } from "../lib/cn.ts";
 import type { FieldConflict } from "../saves.ts";
 import { statusLabel } from "../statuses.ts";
@@ -233,6 +234,82 @@ export function PriorityPicker({
 						<MenuRadioItem key={p} value={p} label={PRIORITY_LABEL[p]} data-priority-option={p}>
 							<PriorityIcon priority={p} />
 							{PRIORITY_LABEL[p]}
+						</MenuRadioItem>
+					))}
+				</MenuRadioGroup>
+			</MenuContent>
+		</Menu>
+	);
+}
+
+/** An epic in words: its ID and title. */
+const epicText = (epic: EpicChoice): string =>
+	epic.title === null ? epic.id : `${epic.id} ${epic.title}`;
+
+/**
+ * The epic (ADR 0031), as a menu of no epic and the project's epics; an epic_uid that names none of them shows as such
+ * and can be cleared.
+ */
+export function EpicPicker({
+	epicUid,
+	epics,
+	onPick,
+}: {
+	epicUid: string | null;
+	epics: readonly EpicChoice[];
+	/** The epic's UID picked (null for none), and the one the person saw when the menu opened. */
+	onPick: (epicUid: string | null, seen: string | null) => void;
+}): ReactElement {
+	const opened = useSeenAtOpen(epicUid);
+	const current = epicUid === null ? undefined : epics.find((epic) => epic.uid === epicUid);
+	const shown =
+		epicUid === null
+			? "No epic"
+			: current === undefined
+				? "Not an epic of this project"
+				: epicText(current);
+	return (
+		<Menu onOpenChange={opened.onOpenChange}>
+			<MenuTrigger
+				data-edit="epic"
+				data-value={current?.id ?? epicUid ?? ""}
+				aria-label={`Epic: ${shown}`}
+				className={TRIGGER}
+			>
+				<Layers
+					className="size-4 shrink-0 text-muted-foreground"
+					strokeWidth={1.5}
+					aria-hidden="true"
+				/>
+				<span
+					className={cn(
+						"truncate",
+						(epicUid === null || current === undefined) && "text-muted-foreground",
+					)}
+				>
+					{shown}
+				</span>
+			</MenuTrigger>
+			<MenuContent className="max-h-80 min-w-56 overflow-y-auto">
+				<MenuRadioGroup
+					value={epicUid ?? "none"}
+					onValueChange={(value: string) => {
+						const next = value === "none" ? null : value;
+						if (next !== opened.seen()) onPick(next, opened.seen());
+					}}
+				>
+					<MenuRadioItem value="none" label="No epic" data-epic-option="none">
+						No epic
+					</MenuRadioItem>
+					{epics.map((epic) => (
+						<MenuRadioItem
+							key={epic.uid}
+							value={epic.uid}
+							label={epicText(epic)}
+							data-epic-option={epic.id}
+						>
+							<span className="font-mono text-muted-foreground text-xs">{epic.id}</span>
+							<span className="truncate">{epic.title ?? ""}</span>
 						</MenuRadioItem>
 					))}
 				</MenuRadioGroup>

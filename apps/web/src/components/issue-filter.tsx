@@ -94,9 +94,10 @@ const FIELD: Readonly<Record<ValueField, { label: string; none: string }>> = {
 	types: { label: "Type", none: "No type" },
 	assignees: { label: "Assignee", none: "Unassigned" },
 	milestones: { label: "Milestone", none: "No milestone" },
+	epics: { label: "Epic", none: "No epic" },
 };
 
-/** A milestone the filter can offer: its ID, UID and title. */
+/** A milestone or an epic the filter can offer: its ID, UID and title. */
 export interface MilestoneChoice extends MilestoneName {
 	readonly title: string | null;
 }
@@ -105,7 +106,8 @@ export const FILTER_TRIGGER =
 	"flex h-7 items-center gap-1.5 rounded-md border px-2 text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 data-popup-open:bg-muted data-popup-open:text-foreground";
 
 /**
- * The filter (F, SHIP-289.5): a menu of fields (State, Blocked, Claimed, Label, Priority, Type, Assignee, Milestone), each
+ * The filter (F, SHIP-289.5): a menu of fields (State, Blocked, Claimed, Label, Priority, Type, Assignee, Milestone, and
+ * Epic once the project has one, ADR 0031), each
  * opening its values with their counts (→ or Enter, or hover; type a letter to jump). Values of one field add up;
  * fields narrow each other. What is on shows beside it as chips that each take one field away, and Clear takes all.
  */
@@ -113,6 +115,7 @@ export function IssueFilterMenu({
 	states,
 	issues,
 	milestones,
+	epics = [],
 	filter,
 	onChange,
 	open,
@@ -124,6 +127,8 @@ export function IssueFilterMenu({
 	/** Every issue of the view (the project's on Issues), for the values each field offers and their counts. */
 	issues: readonly IssueListItem[];
 	milestones: readonly MilestoneChoice[];
+	/** The project's epics; with none, the menu has no Epic field. */
+	epics?: readonly MilestoneChoice[];
 	filter: IssueFilter;
 	onChange: (filter: IssueFilter) => void;
 	open: boolean;
@@ -155,8 +160,16 @@ export function IssueFilterMenu({
 			...milestones.map((each) => ({ value: each.id, count: count(each.uid), title: each.title })),
 		];
 	}, [issues, milestones]);
-	const milestoneTitle = (id: string): string => {
-		const found = milestones.find((each) => each.id.toLowerCase() === id.toLowerCase());
+	const epicCounts = useMemo(() => {
+		const count = (uid: string | null): number =>
+			issues.filter((issue) => (issue.epic_uid ?? null) === uid).length;
+		return [
+			{ value: null, count: count(null), title: null },
+			...epics.map((each) => ({ value: each.id, count: count(each.uid), title: each.title })),
+		];
+	}, [issues, epics]);
+	const titleIn = (choices: readonly MilestoneChoice[], id: string): string => {
+		const found = choices.find((each) => each.id.toLowerCase() === id.toLowerCase());
 		return found?.title == null ? id : `${found.id} ${found.title}`;
 	};
 	const valueText = (field: ValueField, value: string | null): string =>
@@ -165,8 +178,10 @@ export function IssueFilterMenu({
 			: field === "priorities"
 				? (PRIORITY_LABEL[value as Priority] ?? value)
 				: field === "milestones"
-					? milestoneTitle(value)
-					: value;
+					? titleIn(milestones, value)
+					: field === "epics"
+						? titleIn(epics, value)
+						: value;
 
 	/** One chip per field that is on, in the menu's order, each with what removing it clears. */
 	const chips: readonly { key: string; label: string; cleared: Partial<IssueFilter> }[] = [
@@ -191,16 +206,17 @@ export function IssueFilterMenu({
 						},
 					];
 		}),
-		...(["labels", "priorities", "types", "assignees", "milestones"] as const).flatMap((field) =>
-			filter[field].length === 0
-				? []
-				: [
-						{
-							key: field,
-							label: `${FIELD[field].label}: ${filter[field].map((value) => valueText(field, value)).join(", ")}`,
-							cleared: { [field]: [] },
-						},
-					],
+		...(["labels", "priorities", "types", "assignees", "milestones", "epics"] as const).flatMap(
+			(field) =>
+				filter[field].length === 0
+					? []
+					: [
+							{
+								key: field,
+								label: `${FIELD[field].label}: ${filter[field].map((value) => valueText(field, value)).join(", ")}`,
+								cleared: { [field]: [] },
+							},
+						],
 		),
 	];
 
@@ -324,6 +340,17 @@ export function IssueFilterMenu({
 							onToggle={(value) => onChange(toggleValue(filter, "milestones", value))}
 						/>
 					</FieldMenu>
+					{epics.length === 0 && filter.epics.length === 0 ? null : (
+						<FieldMenu field="epics" label="Epic">
+							<Values
+								field="epics"
+								values={epicCounts}
+								chosen={filter.epics}
+								text={(value) => valueText("epics", value)}
+								onToggle={(value) => onChange(toggleValue(filter, "epics", value))}
+							/>
+						</FieldMenu>
+					)}
 				</MenuContent>
 			</Menu>
 			{chips.map((chip, index) => (

@@ -115,6 +115,12 @@ export function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "show") return "milestone.show";
 		if (words[1] === "edit") return "milestone.edit";
 	}
+	if (words[0] === "epic") {
+		if (words[1] === "create") return "epic.create";
+		if (words[1] === "list") return "epic.list";
+		if (words[1] === "show") return "epic.show";
+		if (words[1] === "edit") return "epic.edit";
+	}
 	if (words[0] === "import" && (words[1] === "backlog-md" || words[1] === "backlog"))
 		return "import.backlog-md";
 	if (words[0] === "import" && words[1] === "schema") return "import.schema";

@@ -56,6 +56,8 @@ const focus = (over: Partial<IssueInFocus> = {}): IssueInFocus => ({
 	status: "ready",
 	priority: null,
 	assignee: null,
+	epicUid: null,
+	epics: [],
 	states: SOFTWARE_WORKFLOW.states,
 	assignees: ["dana", "ship-cl1"],
 	editable: true,
@@ -166,6 +168,7 @@ const actions = () => ({
 	setIssueView: vi.fn<CommandActions["setIssueView"]>(),
 	showShortcuts: vi.fn<CommandActions["showShortcuts"]>(),
 	createProject: vi.fn<CommandActions["createProject"]>(),
+	createEpic: vi.fn<CommandActions["createEpic"]>(),
 	toggleSidebar: vi.fn<CommandActions["toggleSidebar"]>(),
 });
 
@@ -193,6 +196,7 @@ describe("the command registry (SHIP-299.1)", () => {
 			"go.backlog": ["G", "B"],
 			"go.blocked": ["G", "X"],
 			"go.milestones": ["G", "M"],
+			"go.epics": ["G", "E"],
 			"go.docs": ["G", "D"],
 			"go.agents": ["G", "A"],
 			"go.activity": ["G", "V"],
@@ -318,6 +322,38 @@ describe("the command registry (SHIP-299.1)", () => {
 		expect(typed?.title).toBe("Assign to “kim”");
 		typed?.run(act);
 		expect(act.edit).toHaveBeenLastCalledWith(issue, "assignee", "kim");
+	});
+
+	it("offers Set epic only once the project has an epic, and New epic in a project that is ok (ADR 0031)", () => {
+		expect(ids(context({ issue: focus() }))).not.toContain("issue.epic");
+		const epics = [
+			{ uid: "e-1", id: "epic-1", title: "Sign in", status: "open" as const },
+			{ uid: "e-2", id: "epic-2", title: null, status: "done" as const },
+		];
+		const issue = focus({ epics, epicUid: "e-2" });
+		expect(ids(context({ issue }))).toContain("issue.epic");
+		const list = COMMANDS.find((c) => c.id === "issue.epic")?.choose?.(context({ issue }));
+		expect(list?.choices.map((c) => [c.title, c.current])).toStrictEqual([
+			["epic-1 Sign in", false],
+			["epic-2", true],
+			["No epic", false],
+		]);
+		const act = actions();
+		list?.choices[1]?.run(act);
+		expect(act.edit).not.toHaveBeenCalled();
+		list?.choices[0]?.run(act);
+		expect(act.edit).toHaveBeenCalledWith(issue, "epic", "e-1");
+		list?.choices[2]?.run(act);
+		expect(act.edit).toHaveBeenLastCalledWith(issue, "epic", null);
+		// An issue that names an epic can still leave it, in a project whose epics are gone.
+		expect(ids(context({ issue: focus({ epicUid: "e-9" }) }))).toContain("issue.epic");
+
+		expect(ids(context())).toContain("create.epic");
+		expect(ids(context({ project: null, view: null }))).not.toContain("create.epic");
+		COMMANDS.find((c) => c.id === "create.epic")?.run?.(context(), act);
+		expect(act.createEpic).toHaveBeenCalledWith(atlas);
+		COMMANDS.find((c) => c.id === "go.epics")?.run?.(context(), act);
+		expect(act.open).toHaveBeenCalledWith("/projects/ATL/epics");
 	});
 
 	it("relates, unrelates and marks a duplicate, by a listed issue or a typed ID (ADR 0031)", () => {

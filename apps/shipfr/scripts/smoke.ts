@@ -1989,6 +1989,10 @@ try {
 				"doc_show",
 				"doc_unmount",
 				"doc_update",
+				"epic_create",
+				"epic_edit",
+				"epic_list",
+				"epic_show",
 				"execution_cancel",
 				"execution_handoff",
 				"execution_list",
@@ -2035,7 +2039,7 @@ try {
 				"server_info",
 				"workflow_show",
 			]),
-		`tools/list gives the fifty-seven tools (${toolNames.join(", ")})`,
+		`tools/list gives the sixty-one tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

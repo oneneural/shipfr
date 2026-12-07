@@ -1109,6 +1109,8 @@ const OPERATIONS: ReadonlySet<string> = new Set<KeyedOperation>([
 	"issue.submit",
 	"milestone.create",
 	"milestone.edit",
+	"epic.create",
+	"epic.edit",
 	"comment.add",
 	"git_link.add",
 	"review.add",

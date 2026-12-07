@@ -2,6 +2,7 @@ import {
 	type ClaimHolder,
 	type CommandName,
 	type CommentPage,
+	type EpicPage,
 	EXECUTION_RUNNER_NAME_MAX,
 	type ExecutionRunnerInput,
 	type IssueClaim,
@@ -45,6 +46,10 @@ import {
 	docShowSchema,
 	docUnmountSchema,
 	docUpdateSchema,
+	type EpicCreateArgs,
+	type EpicEditArgs,
+	type EpicListArgs,
+	type EpicShowArgs,
 	type ExecutionCancelArgs,
 	type ExecutionHandoffArgs,
 	type ExecutionListArgs,
@@ -52,6 +57,10 @@ import {
 	type ExecutionResumeArgs,
 	type ExecutionRetryArgs,
 	type ExecutionShowArgs,
+	epicCreateSchema,
+	epicEditSchema,
+	epicListSchema,
+	epicShowSchema,
 	executionCancelSchema,
 	executionHandoffSchema,
 	executionListSchema,
@@ -1287,6 +1296,67 @@ export const TOOLS: readonly Tool[] = [
 		readOnly: false,
 		call: (api, args, cwd, session) =>
 			api.editMilestone({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				actor: session.holder().actor,
+			}),
+	}),
+	tool<EpicListArgs>({
+		name: "epic_list",
+		title: "List epics",
+		description:
+			"The project's epics by ID (epic-1, epic-2), each with its status (open, done or canceled, a person's call), due date, revision and progress derived from its issues: done (issues in a done state) out of total (every one of its issues not canceled), open, canceled and a count by status (as `shipfr epic list --json`). An epic is a planning record, not an issue: it is never ready work or claimed. Paged: pass next_cursor back as cursor; total counts every epic file.",
+		schema: epicListSchema,
+		command: "epic.list",
+		readOnly: true,
+		async call(api, args, cwd) {
+			const listed = await api.listEpics({ scope: scopeOf(cwd, args.project) });
+			if (!listed.ok) return listed;
+			const page = pageOf(listed.value.epics, "epic_list", args.limit, args.cursor);
+			if (!page.ok) return page;
+			const value: EpicPage = {
+				...listed.value,
+				epics: page.value.rows,
+				next_cursor: page.value.next_cursor,
+			};
+			return { ...listed, value };
+		},
+	}),
+	tool<EpicShowArgs>({
+		name: "epic_show",
+		title: "Show an epic",
+		description:
+			"One epic by ID (epic-1) or UID (as `shipfr epic show --json`): its title, status, due date, body, revision and progress, and its issues by state in workflow order, then readable ID. An unknown epic is not_found.epic.",
+		schema: epicShowSchema,
+		command: "epic.show",
+		readOnly: true,
+		call: (api, args, cwd) => api.showEpic({ scope: scopeOf(cwd, args.project), ref: args.ref }),
+	}),
+	tool<EpicCreateArgs>({
+		name: "epic_create",
+		title: "Create an epic",
+		description:
+			"Creates an epic file in .shipfr/epics/ with the next ID (epic-1 in a project without one) and status open unless given (as `shipfr epic create --json`). Put issues in it with issue_edit's or issue_create's epic; a new child gets its parent's epic. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+		schema: epicCreateSchema,
+		command: "epic.create",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.createEpic({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				actor: session.holder().actor,
+			}),
+	}),
+	tool<EpicEditArgs>({
+		name: "epic_edit",
+		title: "Edit an epic",
+		description:
+			"Changes an epic's title, status (open, done or canceled), due date (null clears it) or body in one write, rewriting only those values (as `shipfr epic edit --json`). expected_revision is required: the revision from epic_show or epic_list; a stale one is conflict.stale_revision with details.current_revision. Done and canceled are a person's decision: change the status only when asked. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+		schema: epicEditSchema,
+		command: "epic.edit",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.editEpic({
 				scope: scopeOf(cwd, args.project),
 				...rest(args),
 				actor: session.holder().actor,

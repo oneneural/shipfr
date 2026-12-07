@@ -68,6 +68,10 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			"keep only the issues filed under this milestone (m-1, or its UID)",
 		)
 		.option(
+			"--epic <ref>",
+			"keep only the issues in this epic (epic-1, or its UID), or none for the issues in no epic",
+		)
+		.option(
 			"--label <label>",
 			"keep issues with any of these labels, any case; repeat or separate with commas",
 			collect,
@@ -101,6 +105,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				blocked,
 				parent,
 				milestone,
+				epic,
 				label,
 				assignee,
 				delegate,
@@ -112,6 +117,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				blocked?: true;
 				parent?: string;
 				milestone?: string;
+				epic?: string;
 				label: string[];
 				assignee: string[];
 				delegate: string[];
@@ -127,6 +133,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				...(blocked === true ? { blocked: true } : {}),
 				...(parent === undefined ? {} : { parent }),
 				...(milestone === undefined ? {} : { milestone }),
+				...(epic === undefined ? {} : { epic }),
 				...(label.length === 0 ? {} : { label }),
 				...(assignee.length === 0 ? {} : { assignee }),
 				...(delegate.length === 0 ? {} : { delegate }),
@@ -196,6 +203,11 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			"--parent <ref>",
 			"create it as a child of this issue (readable ID or UID): its ID is the parent's, a dot and the next number (ATL-42.3)",
 		)
+		.option(
+			"--epic <ref>",
+			"put it in this epic (epic-1, or its UID); a child is in its parent's epic unless given",
+		)
+		.option("--no-epic", "put it in no epic, even as the child of an issue in one")
 		.option("--type <type>", "a type slug, such as feature, bug, chore or docs")
 		.option(
 			"--status <status>",
@@ -287,6 +299,10 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				// Who creates, for the change and the activity log (ADR 0024); never written to the file.
 				...(actor === null ? {} : { actor }),
 				...(options.parent === undefined ? {} : { parent: options.parent }),
+				// `--no-epic` puts it in no epic; left out, a child takes its parent's (ADR 0031).
+				...(options.epic === undefined
+					? {}
+					: { epic: options.epic === false ? null : options.epic }),
 				...(options.type === undefined ? {} : { type: options.type }),
 				...(options.status === undefined ? {} : { status: options.status }),
 				...(options.priority === undefined ? {} : { priority: options.priority }),
@@ -322,6 +338,8 @@ export function registerIssue(cli: Runner, program: Command): Command {
 		.option("--no-parent", "make it a top-level issue; the ID stays")
 		.option("--milestone <ref>", "file it under this milestone (m-1, or its UID), open or done")
 		.option("--no-milestone", "take it out of its milestone")
+		.option("--epic <ref>", "put it in this epic (epic-1, or its UID), open, done or canceled")
+		.option("--no-epic", "take it out of its epic")
 		.option(
 			"--status <status>",
 			"the new status: a state of the project's workflow (shipfr workflow show), by slug or label",
@@ -444,7 +462,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			if (none && options.expectedRevision === undefined) {
 				return cli.usage(
 					options.input === undefined
-						? "issue edit needs a change: --title, --milestone, --no-milestone, --status, --priority, --assignee, --delegate, --no-delegate, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file, --clear or --input, such as --status in_progress; or only --expected-revision to check it."
+						? "issue edit needs a change: --title, --milestone, --no-milestone, --epic, --no-epic, --status, --priority, --assignee, --delegate, --no-delegate, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file, --clear or --input, such as --status in_progress; or only --expected-revision to check it."
 						: 'The input has no change: give at least one key, such as {"status": "in_progress"}; or only --expected-revision to check it.',
 				);
 			}
@@ -602,6 +620,7 @@ function createFlagged(options: CreateOptions): string[] {
 	const set: [string, boolean][] = [
 		["title", options.title !== undefined],
 		["parent", options.parent !== undefined],
+		["epic", options.epic !== undefined],
 		["type", options.type !== undefined],
 		["status", options.status !== undefined],
 		["priority", options.priority !== undefined],

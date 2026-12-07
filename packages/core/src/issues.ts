@@ -24,6 +24,7 @@ import {
 	resolveCrossPrerequisite,
 } from "./cross-projects.ts";
 import { blockerOf, blocksOf, same, targetOf } from "./dependencies.ts";
+import { EPIC, epicLinkOf, parseEpicRef, readEpicsForLinks, withEpicLinks } from "./epics.ts";
 import { loadEvidenceOf } from "./evidence.ts";
 import { liveWithOverlaps, overlapWarnings } from "./execution-overlap.ts";
 import { liveExecutionOf } from "./execution-reads.ts";
@@ -56,6 +57,7 @@ import {
 import { failure, success } from "./outcome.ts";
 import { checkPage, pageOf } from "./page.ts";
 import { childrenOf, childrenProgress, parentOf, resolveParent } from "./parents.ts";
+import { resolveRecord } from "./planning-records.ts";
 import type {
 	ClaimRead,
 	ClaimReader,
@@ -102,6 +104,10 @@ export async function listIssues(
 	const milestoneRef =
 		ask.milestone === undefined ? null : parseMilestoneRef(ask.milestone, "milestone");
 	if (milestoneRef !== null && !milestoneRef.ok) return milestoneRef;
+	// `none` keeps the issues in no epic (ADR 0031); any other value names one epic.
+	const epicNone = typeof ask.epic === "string" && ask.epic.trim().toLowerCase() === "none";
+	const epicRef = ask.epic === undefined || epicNone ? null : parseEpicRef(ask.epic, "epic");
+	if (epicRef !== null && !epicRef.ok) return epicRef;
 	const labels = parseValueFilter("label", ask.label);
 	if (!labels.ok) return labels;
 	const assignees = parseValueFilter("assignee", ask.assignee);
@@ -114,8 +120,11 @@ export async function listIssues(
 	if (!read.ok) return read;
 	const milestones = await loadMilestones(content, project);
 	if (!milestones.ok) return milestones;
+	// A folder of epics that can't be read is a warning (ADR 0031); only a filter naming an epic needs it.
+	const epics = await readEpicsForLinks(content, project);
+	if (epicRef !== null && !epics.epics.ok) return epics.epics;
 	const { workflow } = read.value;
-	const files = withMilestoneLinks(read.value.files, milestones.value);
+	const files = withEpicLinks(withMilestoneLinks(read.value.files, milestones.value), epics.files);
 	const states = statesOf(workflow);
 	const filter = parseStatusFilter(status, workflow);
 	if (!filter.ok) return filter;
@@ -134,6 +143,15 @@ export async function listIssues(
 		if (!found.ok) return found;
 		milestone = { uid: found.value.uid, id: found.value.id };
 	}
+	// Only one epic's issues (ADR 0031): the issues whose `epic_uid` is its UID; or, for `none`, those without one.
+	let epic: { readonly uid: string; readonly id: string } | "none" | null = epicNone
+		? "none"
+		: null;
+	if (epicRef !== null) {
+		const found = resolveRecord(EPIC, epics.files, epicRef.value, project);
+		if (!found.ok) return found;
+		epic = { uid: found.value.uid, id: found.value.id };
+	}
 	// A file whose status can't be read is kept by every filter, so a problem never hides behind one. The order is the
 	// project's manual order (ADR 0018), the same in every view.
 	const kept = [...files]
@@ -144,6 +162,8 @@ export async function listIssues(
 				(blocked === undefined || detail.blocked === blocked || blockedUnknown(detail)) &&
 				(parent === null || (detail.parent_uid === parent.uid && detail.uid !== parent.uid)) &&
 				(milestone === null || detail.milestone_uid === milestone.uid) &&
+				(epic === null ||
+					(epic === "none" ? (detail.epic_uid ?? null) === null : detail.epic_uid === epic.uid)) &&
 				matches(labels.value, detail.labels, unreadable(detail, "labels")) &&
 				matches(
 					assignees.value,
@@ -167,6 +187,7 @@ export async function listIssues(
 			blocked ?? null,
 			...(parent === null ? [] : [parent.uid]),
 			...(milestone === null ? [] : [`milestone:${milestone.uid}`]),
+			...(epic === null ? [] : [`epic:${epic === "none" ? "none" : epic.uid}`]),
 			...(labels.value === null && assignees.value === null && types.value === null
 				? []
 				: [{ label: labels.value, assignee: assignees.value, type: types.value }]),
@@ -187,6 +208,7 @@ export async function listIssues(
 			blocked_filter: blocked ?? null,
 			...(parent === null ? {} : { parent_filter: parent }),
 			...(milestone === null ? {} : { milestone_filter: milestone }),
+			...(epic === null ? {} : { epic_filter: epic }),
 			...(labels.value === null ? {} : { label_filter: labels.value }),
 			...(assignees.value === null ? {} : { assignee_filter: assignees.value }),
 			...(delegates.value === null ? {} : { delegate_filter: delegates.value }),
@@ -197,6 +219,7 @@ export async function listIssues(
 				...summarizeIssue(detail),
 				type: detail.type ?? null,
 				milestone_uid: detail.milestone_uid ?? null,
+				...(detail.epic_uid == null ? {} : { epic_uid: detail.epic_uid }),
 				created_at: detail.created_at,
 				claim: (detail.uid === null ? undefined : live.claims.get(detail.uid)) ?? null,
 			})),
@@ -204,7 +227,7 @@ export async function listIssues(
 			next_cursor: page.value.next_cursor,
 			states,
 		},
-		live.warnings,
+		[...epics.warnings, ...live.warnings],
 	);
 }
 
@@ -324,7 +347,8 @@ async function showFound(
 	if (!completed.ok) return completed;
 	const milestones = await loadMilestones(content, project);
 	if (!milestones.ok) return milestones;
-	const files = withMilestoneLinks(completed.value, milestones.value);
+	const epics = await readEpicsForLinks(content, project);
+	const files = withEpicLinks(withMilestoneLinks(completed.value, milestones.value), epics.files);
 	const found = findIssue(files, wanted, project);
 	if (!found.ok) return found;
 	const links = await resolveLinks(
@@ -473,6 +497,7 @@ async function showFound(
 					message: evidence.error.message,
 				},
 			];
+	const epic = epicLinkOf(epics.files, match.detail.epic_uid ?? null);
 	return success(
 		{
 			project: refOf(project),
@@ -488,6 +513,7 @@ async function showFound(
 			children,
 			children_progress: childrenProgress(children, statesOf(workflow)),
 			milestone: milestoneLinkOf(milestones.value, match.detail.milestone_uid ?? null),
+			...(epic === null ? {} : { epic }),
 			claim: shown.claim,
 			execution,
 			comments: comments.ok ? comments.value : { total: 0, latest: [] },
@@ -514,6 +540,7 @@ async function showFound(
 			states: statesOf(workflow),
 		},
 		[
+			...epics.warnings,
 			...linkWarnings(
 				relatedLinks.own,
 				ownRelated,

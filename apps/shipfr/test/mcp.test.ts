@@ -6,6 +6,10 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type {
 	Envelope,
+	EpicCreate,
+	EpicEdit,
+	EpicPage,
+	EpicShow,
 	IssueCreate,
 	IssueEdit,
 	IssueList,
@@ -177,7 +181,7 @@ function registered(fixture = "atlas"): { m: M; project: string } {
 }
 
 describe("shipfr mcp start (AC1)", () => {
-	it("initializes, lists the fifty-seven tools and answers a call, starting the service", () =>
+	it("initializes, lists the sixty-one tools and answers a call, starting the service", () =>
 		retriedIfPortTaken(async () => {
 			const { m, project } = registered();
 			const agent = await connect(m, project);
@@ -196,6 +200,10 @@ describe("shipfr mcp start (AC1)", () => {
 				"doc_show",
 				"doc_unmount",
 				"doc_update",
+				"epic_create",
+				"epic_edit",
+				"epic_list",
+				"epic_show",
 				"execution_cancel",
 				"execution_handoff",
 				"execution_list",
@@ -971,5 +979,66 @@ describe("milestones over MCP (SHIP-282.6)", () => {
 		const shown = data(await call<MilestoneShow>(agent, "milestone_show", { ref: "m-1" }));
 		expect(shown).toStrictEqual(cli<MilestoneShow>(["milestone", "show", "m-1"], project, m).data);
 		expect(shown.issues.map((i) => i.id)).toStrictEqual(["ATL-42"]);
+	});
+});
+
+describe("epics over MCP (ADR 0031)", () => {
+	it("creates an epic, puts an issue in it, gives a new child its epic, lists progress and cancels it, as the CLI sees it", async () => {
+		const { m, project } = await running();
+		const agent = await connect(m, project);
+		await servicePid(m);
+		const created = data(
+			await call<EpicCreate>(agent, "epic_create", { title: "Sign in", due: "2026-12-20" }),
+		).epic;
+		expect(created).toMatchObject({ id: "epic-1", status: "open", due: "2026-12-20", valid: true });
+		expect(readdirSync(join(project, ".shipfr", "epics"))).toStrictEqual(["epic-1-sign-in.md"]);
+
+		const issue = data(await call<IssueShow>(agent, "issue_show", { ref: "ATL-42" })).issue;
+		const filed = data(
+			await call<IssueEdit>(agent, "issue_edit", {
+				ref: "ATL-42",
+				expected_revision: issue.revision,
+				epic: "epic-1",
+			}),
+		);
+		expect(filed.changes).toStrictEqual([
+			{ field: "epic_uid", previous: null, value: created.uid },
+		]);
+		const child = data(
+			await call<IssueCreate>(agent, "issue_create", { title: "Send the code", parent: "ATL-42" }),
+		).issue;
+		expect(child).toMatchObject({ id: "ATL-42.1", epic_uid: created.uid });
+		const loose = data(
+			await call<IssueCreate>(agent, "issue_create", {
+				title: "Resend the code",
+				parent: "ATL-42",
+				epic: null,
+			}),
+		).issue;
+		expect(loose).not.toHaveProperty("epic_uid");
+
+		const listed = data(await call<IssueList>(agent, "issue_list", { epic: "EPIC-1" }));
+		expect(listed.issues.map((i) => i.id)).toStrictEqual(["ATL-42", "ATL-42.1"]);
+		expect(listed.epic_filter).toStrictEqual({ uid: created.uid, id: "epic-1" });
+
+		const page = data(await call<EpicPage>(agent, "epic_list"));
+		expect(
+			page.epics.map((x) => [x.id, x.status, x.progress.done, x.progress.total]),
+		).toStrictEqual([["epic-1", "open", 0, 2]]);
+		expect(page.next_cursor).toBeNull();
+
+		const canceled = data(
+			await call<EpicEdit>(agent, "epic_edit", {
+				ref: "epic-1",
+				expected_revision: created.revision,
+				status: "canceled",
+			}),
+		);
+		expect(canceled.changes).toStrictEqual([
+			{ field: "status", previous: "open", value: "canceled" },
+		]);
+		const shown = data(await call<EpicShow>(agent, "epic_show", { ref: "epic-1" }));
+		expect(shown).toStrictEqual(cli<EpicShow>(["epic", "show", "epic-1"], project, m).data);
+		expect(shown.issues.map((i) => i.id)).toStrictEqual(["ATL-42", "ATL-42.1"]);
 	});
 });

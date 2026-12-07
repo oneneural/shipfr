@@ -15,7 +15,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { issuesQuery, milestonesQuery } from "../api.ts";
+import { epicsQuery, issuesQuery, milestonesQuery } from "../api.ts";
 import {
 	boardColumns,
 	boardStep,
@@ -170,6 +170,16 @@ export function ProjectIssues({
 			),
 		[milestoneList.data],
 	);
+	const epicList = useQuery(epicsQuery(project.uid));
+	const epics = useMemo<MilestoneChoice[]>(
+		() =>
+			(epicList.data?.epics ?? []).flatMap((each) =>
+				each.id === null || each.uid === null
+					? []
+					: [{ id: each.id, uid: each.uid, title: each.title }],
+			),
+		[epicList.data],
+	);
 	/** The quick create row's status while it is open (C, New issue, or a group's +); null when closed. */
 	const [creating, setCreating] = useState<string | null>(null);
 	// An archived project is read, never written (ADR 0013).
@@ -187,8 +197,8 @@ export function ProjectIssues({
 	const now = useNow(30_000);
 	/** The issues the filter keeps, in the sort's order: what the list groups and the board puts in columns. */
 	const shown = useMemo(
-		() => sortIssues(filterIssues(scoped, filter, milestones, now), sort),
-		[scoped, filter, milestones, now, sort],
+		() => sortIssues(filterIssues(scoped, filter, milestones, now, epics), sort),
+		[scoped, filter, milestones, now, epics, sort],
 	);
 	const groups = useMemo(() => groupIssues(shown, states), [shown, states]);
 	const flat = useMemo(() => groups.flatMap((group) => group.issues.map(issueRef)), [groups]);
@@ -683,6 +693,7 @@ export function ProjectIssues({
 								states={scope === "backlog" ? backlog : states}
 								issues={scoped}
 								milestones={milestones}
+								epics={epics}
 								filter={filter}
 								onChange={setFilter}
 								open={filterOpen}

@@ -15,9 +15,11 @@ import {
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { type CriteriaAsk, parseCriteriaAsk } from "./criteria.ts";
+import { parseEpicRef } from "./epics.ts";
 import { type IssueRef, parseIssueRef } from "./issues.ts";
 import { type MilestoneRef, parseMilestoneRef } from "./milestones.ts";
 import { failure, success } from "./outcome.ts";
+import type { RecordRef } from "./planning-records.ts";
 import { parseSectionAsk, type SectionAsk } from "./sections.ts";
 import { parseTaskItemAsk, type TaskItemAsk } from "./task-items.ts";
 import { AGENT_NAME, date, isIssueType, isSingleLine } from "./values.ts";
@@ -82,11 +84,16 @@ export interface AskedValues {
 	 * clears it.
 	 */
 	readonly milestone?: MilestoneRef | null;
+	/**
+	 * The new epic (ADR 0031), as a reference resolved under the lock, where its UID is set as `epic_uid`; null takes the
+	 * issue out of its epic.
+	 */
+	readonly epic?: RecordRef | null;
 }
 
 type FieldInput = Omit<EditIssueInput, "scope" | "ref" | "expected_revision">;
 
-const TEXT_FIELDS: readonly Exclude<TextField, "parent_uid" | "milestone_uid">[] = [
+const TEXT_FIELDS: readonly Exclude<TextField, "parent_uid" | "milestone_uid" | "epic_uid">[] = [
 	"title",
 	"type",
 	"status",
@@ -150,6 +157,8 @@ export function parseAskedValues(
 	if (parent !== undefined && !parent.ok) return parent;
 	const milestone = input.milestone === undefined ? undefined : parseMilestone(input.milestone);
 	if (milestone !== undefined && !milestone.ok) return milestone;
+	const epic = input.epic === undefined ? undefined : parseEpic(input.epic);
+	if (epic !== undefined && !epic.ok) return epic;
 	const labels = parseLabels(input);
 	if (!labels.ok) return labels;
 	const estimate = input.estimate === undefined ? undefined : parseEstimate(input.estimate);
@@ -223,7 +232,8 @@ export function parseAskedValues(
 		taskItem === undefined &&
 		parent === undefined &&
 		section === undefined &&
-		milestone === undefined;
+		milestone === undefined &&
+		epic === undefined;
 	if (none && !noneAllowed) {
 		return failure(
 			"invalid_input",
@@ -245,7 +255,19 @@ export function parseAskedValues(
 		...(section === undefined ? {} : { section: section.value }),
 		...(parent === undefined ? {} : { parent: parent.value }),
 		...(milestone === undefined ? {} : { milestone: milestone.value }),
+		...(epic === undefined ? {} : { epic: epic.value }),
 	});
+}
+
+/** An epic as a reference (ADR 0031): its ID (`epic-3`) or UID; null takes the issue out of its epic. */
+function parseEpic(given: string | null): Outcome<RecordRef | null> {
+	if (given === null) return success(null);
+	if (typeof given !== "string") {
+		return failure("invalid_input", "An epic must be its ID, such as epic-1, or its UID.", {
+			details: { field: "epic", value: given },
+		});
+	}
+	return parseEpicRef(given, "epic");
 }
 
 /** A milestone as a reference (ADR 0017): its ID (`m-1`) or UID; null clears it. */
@@ -422,6 +444,11 @@ export interface NewIssueValues {
 	readonly title: string;
 	/** The parent to create the issue under (ADR 0017), resolved under the lock. */
 	readonly parent?: IssueRef;
+	/**
+	 * The epic to put the issue in (ADR 0031), resolved under the lock; null for none. Left out, a child gets its
+	 * parent's `epic_uid` (call 3).
+	 */
+	readonly epic?: RecordRef | null;
 	readonly type?: string;
 	/** The slug, or the word as given while the workflow isn't known; undefined for the workflow's first state. */
 	readonly status?: IssueStatus;
@@ -460,6 +487,8 @@ export function parseNewIssueValues(
 	if (!title.ok) return title;
 	const parent = input.parent === undefined ? undefined : parseParent(input.parent, false);
 	if (parent !== undefined && !parent.ok) return parent;
+	const epic = input.epic === undefined ? undefined : parseEpic(input.epic);
+	if (epic !== undefined && !epic.ok) return epic;
 	const type = input.type === undefined ? undefined : parseType(input.type);
 	if (type !== undefined && !type.ok) return type;
 	const status = input.status === undefined ? undefined : statusWord(input.status, states);
@@ -508,6 +537,7 @@ export function parseNewIssueValues(
 	return success({
 		title: title.value,
 		...(parent === undefined || parent.value === null ? {} : { parent: parent.value }),
+		...(epic === undefined ? {} : { epic: epic.value }),
 		...(type === undefined ? {} : { type: type.value }),
 		...(status === undefined ? {} : { status: status.value }),
 		...(priority === undefined ? {} : { priority: priority.value }),
@@ -556,7 +586,8 @@ function parseField(
 			return given === null ? success(null) : parseType(given);
 		case "parent_uid":
 		case "milestone_uid":
-			// Set from a resolved parent or milestone under the lock, never asked for as text.
+		case "epic_uid":
+			// Set from a resolved parent, milestone or epic under the lock, never asked for as text.
 			return success(given);
 		case "priority":
 			return given === null ? success(null) : parsePriority(given);

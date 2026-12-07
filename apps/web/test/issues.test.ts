@@ -242,6 +242,25 @@ describe("filterIssues", () => {
 			expect(keep({ assignees: [null] })).toStrictEqual(["ATL-2", "ATL-5"]);
 		});
 
+		it("names epics by ID, none for no epic; an epic_uid that names no epic keeps only to its own UID (ADR 0031)", () => {
+			const e1 = { id: "epic-1", uid: "eu-1" };
+			const epicked = [
+				issue(1, "todo", { epic_uid: "eu-1" }),
+				issue(2, "todo"),
+				issue(3, "todo", {
+					epic_uid: "eu-9",
+					diagnostics: [
+						{ code: "link.epic_unresolved", severity: "warning", message: "x", key: "epic_uid" },
+					],
+				}),
+			];
+			const by = (epics: (string | null)[]) =>
+				ids(filterIssues(epicked, { ...NO_FILTER, epics }, [], Date.now(), [e1]));
+			expect(by(["EPIC-1"])).toStrictEqual(["ATL-1"]);
+			expect(by([null])).toStrictEqual(["ATL-2"]);
+			expect(by(["epic-7"])).toStrictEqual([]);
+		});
+
 		it("names milestones by ID in any case; an ID no milestone has keeps nothing", () => {
 			expect(keep({ milestones: ["M-1"] })).toStrictEqual(["ATL-2", "ATL-4"]);
 			expect(keep({ milestones: ["m-2", null] })).toStrictEqual(["ATL-1", "ATL-3", "ATL-5"]);

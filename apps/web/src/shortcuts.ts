@@ -191,6 +191,9 @@ export const reference = store(false);
 /** Whether the new-project dialog is open (SHIP-299.3): the projects page's and the sidebar's buttons and the palette open it. */
 export const newProject = store(false);
 
+/** The project whose new-epic dialog is open (ADR 0031), or null: the Epics page's button and the palette open it. */
+export const newEpic = store<string | null>(null);
+
 /**
  * A command the palette is asked to open at (S, P or A on the open or selected issue: its choices), with where focus
  * was to give it back; null when none waits.
