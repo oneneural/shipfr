@@ -1,0 +1,471 @@
+# ADR 0031: Planning: epics, cycles, releases, links across projects, bulk edits and saved views
+
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-337's plan (calls 1-A to 15-A, as recommended). Nothing is built yet: each part names the subtask that builds it.
+- **Date:** 2026-12-07
+- **Task:** SHIP-337.1, the first subtask of M4 slice 6, planning (SHIP-337); the format for SHIP-337.2 to SHIP-337.12 and catalog items SHIP-78, SHIP-150, SHIP-151, SHIP-156, SHIP-157, SHIP-158, SHIP-159, SHIP-175, SHIP-178 and SHIP-327
+- **Deciders:** the maintainers
+- **Amends:** [ADR 0001](0001-file-format-v1.md) (gives meaning to the reserved keys `cycle_uid` and `release_uid` and the reserved folders `epics/`, `cycles/`, `releases/` and `views/`), [ADR 0013](0013-ready-work-next-cross-project-dependencies-and-archived-projects.md) (its link entries also serve `related` and `duplicate_of`), [ADR 0020](0020-browser-writes.md) (the browser may write everything this record adds) and [ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md) (closes its open release-links row)
+
+## Summary
+
+A person or an agent groups issues into epics with their progress, optionally plans work in cycles, records a release with the issues it shipped and produces its notes and a changelog from them, links issues across projects as dependencies, related issues or duplicates, changes many issues at once, and saves views and finds them again. As decided:
+
+- **Epics, cycles and releases are planning records:** optional, one Markdown file each in a folder ADR 0001 reserved, built on the milestone's rules ([ADR 0017](0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#milestones)). An issue points to at most one of each with one key (calls 1 to 4).
+- **A release freezes what it shipped** in its own file at ship. A reopen or a later release never edits it (calls 5, 6).
+- **Release notes are the release file's body**, written once at ship from the shipped issues. The changelog is derived from the releases and never overwrites a hand-written file (call 7).
+- **Links across projects** use ADR 0013's two entry forms. `blocked_by` is built as ADR 0013 decided. `related` and `duplicate_of` are stored once, where the link was made, and the other side is derived (calls 8, 9).
+- **One issue query** serves the CLI, HTTP, MCP, the web and saved views. **A bulk edit** applies one change to at most 500 issues, each its own revision-checked write, with a result per issue and no rollback (call 10).
+- **A saved view is a query** in a project file, the same in every client (call 11). Where you were in a project is kept in one browser cookie (call 12).
+- **The status bar counts active agents across projects** from one read of `runtime.sqlite` (call 15).
+- **Format v1 holds.** `schema_version` stays 1. The current release keeps every new key, ignores every new folder, and reads a cross-project `blocked_by` entry as invalid without writing it, as measured [below](#what-the-current-release-does-with-these-files).
+
+| Part | Built by |
+| --- | --- |
+| Cross-project `blocked_by` (ADR 0013 as decided) | SHIP-337.2 |
+| `listLiveClaims` and the status bar's active agents | SHIP-337.3 |
+| `related` and `duplicate_of` | SHIP-337.4 |
+| Epics and `epic_uid` | SHIP-337.5 |
+| Cycles and `cycle_uid` | SHIP-337.6 |
+| Releases and `release_uid`, ship and roll back, the reopen's release facts | SHIP-337.7 |
+| Release notes and the changelog | SHIP-337.8 |
+| The shared issue query and bulk edits (core, CLI, MCP, HTTP) | SHIP-337.9 |
+| Selecting and changing many issues in the web | SHIP-337.10 |
+| Saved views | SHIP-337.11 |
+| View recovery per project | SHIP-337.12 |
+
+## Context
+
+ADR 0001 reserved most of what this slice needs: the issue keys `cycle_uid` and `release_uid` (kept, not interpreted) and the folders `.shipfr/epics/`, `cycles/` and `releases/`, with every other name under `.shipfr/` reserved too (`views/`). An unknown top-level issue key is kept byte for byte and noted as `metadata.unknown_key`. ADR 0017 built milestones on that model: one file per milestone, `m-<n>` IDs, `status` set by a person, progress derived, an issue pointing to one milestone with one key, an unresolved UID a warning.
+
+ADR 0013 decided cross-project dependencies and none of it is built. On main, `blocked_by` takes UIDs only, `issue dep add` refuses another project's key with `dependency.cross_project` ("Dependencies on issues in other projects arrive in a later version"), and a prerequisite is resolved in one project. ADR 0026 left one row open: "Release links: None exist yet; M4's releases (slice 6) add what a reopen does to them."
+
+The filters differ by surface. The CLI's and HTTP's `listIssues` filter by status, blocked, parent, milestone, label, assignee, delegate and type. The web filters in the page by state, blocked, claimed, label, priority, type, assignee and milestone, plus sort, as URL search values. The web keeps its preferences in cookies, because the service picks a new port at each start and localStorage belongs to one origin. The list and board have one selected row and no multi-select. Outside a project, the status bar shows "n agent profiles" from `listAgents`; live claims are rows in `runtime.sqlite`, read one project at a time.
+
+Brief 7.5 and 14.7: a bulk action keeps per-issue revision checks and reports each failure, without a rollback. Brief 8.5: store one authoritative direction of a link and derive the other. Brief 9.5: never quietly erase the history of a previously shipped result. Brief 27.3: cycles are optional.
+
+## Decision
+
+### Words
+
+- **Planning records** are epics, cycles and releases.
+- **Link entries** are ADR 0013's two forms: a UID in lowercase canonical form for an issue in the same project, or a mapping of exactly `project_uid` and `issue_uid` for an issue in another project. `blocked_by`, `related` and `duplicate_of` use them.
+- **The disclosures** of an entry whose project can't be used are ADR 0013's: `archived`, `unavailable`, `not_registered` and `unresolved`.
+
+### Cross-project dependencies (SHIP-78, built as ADR 0013 decided)
+
+No format choice is open: ADR 0013's [entries](0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#cross-project-entries-in-blocked_by), [writes and cycle checks](0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#writing-and-checking-dependencies-across-projects), done rule, derived "blocks" and disclosures are built as written.
+
+- `issue dep add ATL-46 WEB-7` resolves `WEB` across the registered projects and writes only ATL-46's file, under ATL's lock. `@shipfr/markdown` gains the mixed-list edit (strings and mappings) with golden tests in block and flow style.
+- A cycle across projects is `dependency.cycle` with `details.path` (IDs with their project keys) and `details.unread`. `dependency.cross_project` stays only for a key that names no registered project.
+- Each read loads a project an entry names at most once (its issues and workflow), and only those, so a project without cross-project entries reads exactly as today.
+- **Shown in every client:** the CLI prints the target as `WEB-7 (Atlas web)` with its disclosure; MCP gives `project_key`, `project_uid` and `disclosure` for each blocker; the web's issue page lists "Waits on" and "Blocks" with the project key, a badge for each disclosure and a link into the other project; cards keep the blocked marker.
+
+### Related and duplicate links (SHIP-150; calls 8, 9)
+
+Two optional issue keys:
+
+```yaml
+related:
+  - "019b3fa1-2ce8-7000-8000-000000000044"
+  - project_uid: "019b3fa1-2ce8-7000-8000-000000000200"
+    issue_uid: "019b3fa1-2ce8-7000-8000-000000000207"
+duplicate_of: "019b3fa1-2ce8-7000-8000-000000000031"
+```
+
+| Key | Type | Means |
+| --- | --- | --- |
+| `related` | A list of link entries, block or flow style | Issues related to this one. Order means nothing and a repeat counts once. An entry naming the issue itself makes the file invalid, as for `blocked_by` |
+| `duplicate_of` | One link entry, or null | The canonical issue this one duplicates |
+
+- **Stored once,** on the issue where the link was made (call 8). The other side is derived on read, by the same scan as ADR 0013's "blocks": ATL-44 shows "Related: ATL-46", and the canonical issue shows "Duplicates: ATL-46".
+- **Writes:** `issue relate A B`, `issue unrelate A B`, `issue duplicate A --of B` and `issue duplicate A --clear`, and the same fields on MCP's `issue_edit`. Each is one revision-checked, journaled, idempotent write to the issue that holds the entry, in that issue's project. `unrelate` finds the entry on either side; when both sides hold one (made by hand), it is two writes, one per issue and perhaps in two projects, each reported.
+- **A target must be readable to add,** as in ADR 0013: `project.unavailable`, `project.archived` and `not_found.issue` refuse it and nothing is written. Removing always works, matching the entry as written.
+- **A duplicate never loops:** an issue that duplicates itself, or a chain that comes back to itself, is refused with `dependency.cycle` and `details.reason: "duplicate"`. A loop made by hand is the warning `link.duplicate_cycle`.
+- **Marking a duplicate moves it** (call 9): an open issue moves to the workflow's first `canceled`-category state in the same write, through the move's gates and claim rules. `--keep-status` (MCP `keep_status`) only links it. Clearing `duplicate_of` moves nothing.
+- **Unresolved entries** are the warnings `link.related_unresolved` and `link.duplicate_unresolved`, with the entry's disclosure. Neither key affects readiness: related is information, and a duplicate leaves ready work through its status.
+
+### Planning records: the shared rules
+
+Epics, cycles and releases (and views, below) follow ADR 0017's milestone rules unless their section says otherwise:
+
+- **One file per record** in its folder, created exclusively, named `<id>.md` or `<id>-<slug>.md` with the slug from the title (or version, or name) at creation, never renamed. YAML frontmatter, then a free Markdown body that ShipFR shows and never parses (a release's body is its notes).
+- **IDs** are `<kind>-<n>`, `n` a positive integer without leading zeros, lowercase, unique in the project: a new record gets one more than the highest number in any record's `id` or file name of its kind (call 2). Commands take the ID or the UID.
+- **Rules break as in ADR 0001:** a missing key, a wrong type or a bad value makes the record invalid. It is listed with its diagnostics and never written by ShipFR until fixed. Duplicate IDs and UIDs are `identity.duplicate_id` and `identity.duplicate_uid`; a file whose name doesn't start with its ID is `identity.file_name_mismatch`. Unknown keys are kept and noted (`metadata.unknown_key`). Third-party data goes under `extensions`.
+- **`project_uid`** must equal the descriptor's `uid`. A record and the issues pointing to it are in the same project: initiatives across projects stay deferred (brief 8.1).
+- **An issue points to one record of each kind** with one key holding the record's UID, or null. A UID that matches no record is a warning (`link.<kind>_unresolved`); the issue stays valid.
+- **Progress is derived,** never stored: the issues pointing to the record, by state, and `done` as done-category issues out of the non-canceled ones.
+- **Every write** is an exclusive create or a revision-checked edit under the project lock and the write journal, and takes an `idempotency_key`.
+- **No folder is created** until the first record of its kind.
+- **Read from the registered checkout,** as issues are ([ADR 0008](0008-worktrees-share-the-registered-checkouts-queue.md)).
+
+### Epics (SHIP-156; calls 1 to 3)
+
+`.shipfr/epics/epic-3-sign-in.md`:
+
+```markdown
+---
+schema_version: 1
+uid: "019b3fa1-2ce8-7000-8000-0000000000e3"
+id: "epic-3"
+project_uid: "019b3fa1-2ce8-7000-8000-000000000001"
+title: "Sign in"
+status: open
+created_at: "2026-12-08T10:00:00Z"
+due: 2027-01-15
+---
+
+People sign in with an email code or Google.
+```
+
+| Key | Required | Type and allowed values |
+| --- | --- | --- |
+| `schema_version` | yes | Integer, `1` |
+| `uid` | yes | UID of the epic |
+| `id` | yes | `epic-<n>` |
+| `project_uid` | yes | The descriptor's `uid` |
+| `title` | yes | Non-empty string without line breaks |
+| `status` | yes | `open`, `done` or `canceled`, set by a person: ShipFR never closes an epic because its issues are done |
+| `created_at` | no | Timestamp, written at creation |
+| `due` | no | Date |
+| `extensions` | no | Mapping of namespaces |
+
+- **An epic is a record, not an issue** (call 1): it stays off the board, out of ready work and out of claims, and an issue in an epic can still have its own parent and sub-issues.
+- **An issue points to one epic** with **`epic_uid`**. An unresolved UID is `link.epic_unresolved`.
+- **A new sub-issue copies its parent's `epic_uid`** when it is created, as a stored key (call 3). Membership is only what the key says: moving a parent to another epic doesn't move its children.
+- **Surfaces:** CLI `epic list|show|create|edit`, `issue create|edit --epic <ref>|--no-epic` and `issue list --epic <ref>|none`; MCP `epic_list`, `epic_show`, `epic_create` and `epic_edit`, and `epic` on `issue_create` and `issue_edit`; the web's Epics page with progress, an epic page with its issues by status, an Epic property and filter and palette commands. The context pack names the issue's epic.
+
+### Cycles (SHIP-157; call 4)
+
+`.shipfr/cycles/cycle-12.md`:
+
+```markdown
+---
+schema_version: 1
+uid: "019b3fa1-2ce8-7000-8000-0000000000c1"
+id: "cycle-12"
+project_uid: "019b3fa1-2ce8-7000-8000-000000000001"
+starts: 2026-12-07
+ends: 2026-12-20
+created_at: "2026-12-06T09:00:00Z"
+---
+```
+
+| Key | Required | Type and allowed values |
+| --- | --- | --- |
+| `schema_version`, `uid`, `project_uid` | yes | As for every record |
+| `id` | yes | `cycle-<n>` |
+| `starts`, `ends` | yes | Dates, both inclusive; `ends` not before `starts`, else `validation.bad_value` and the file is invalid |
+| `title` | no | Non-empty string without line breaks; shown as "Cycle 12" when absent |
+| `created_at` | no | Timestamp |
+| `extensions` | no | Mapping of namespaces |
+
+- **The file** is `cycle-<n>.md`, or `cycle-<n>-<slug>.md` when it has a title.
+- **No status key:** upcoming, current and past are derived from the local date.
+- **No overlap:** a create or edit whose dates overlap another cycle is refused with `cycle.overlap` (`details.cycle`, the other one), and nothing is written. An overlap made by hand is a warning of the same code on both cycles. So `current` names at most one cycle.
+- **An issue points to one cycle** with the reserved key **`cycle_uid`**. An unresolved UID is `link.cycle_unresolved`.
+- **Optional with no switch** (call 4): a project has cycles once it has a cycle file. The web shows Cycles in a project's navigation only then; "Create cycle" stays in the palette and the project menu. A new cycle defaults to starting the day after the latest one ends, with the same length.
+- **No automatic carry-over:** a past cycle keeps its unfinished issues, shown as unfinished. "Move unfinished to the next cycle" is a [bulk edit](#bulk-edits-ship-151-call-10) with a result per issue.
+- **Surfaces:** CLI `cycle list|show|create|edit`, `issue create|edit --cycle <ref>|current|next|--no-cycle` and `issue list --cycle <ref>|current|none`; MCP `cycle_list`, `cycle_show`, `cycle_create` and `cycle_edit`; the web's Cycles page (current first, with progress and days left), a Cycle property and filter.
+
+### Releases (SHIP-158; calls 5, 6)
+
+A planned release, `.shipfr/releases/release-4-0-12-0.md`:
+
+```markdown
+---
+schema_version: 1
+uid: "019b3fa1-2ce8-7000-8000-0000000000f4"
+id: "release-4"
+project_uid: "019b3fa1-2ce8-7000-8000-000000000001"
+version: "0.12.0"
+status: planned
+created_at: "2026-12-08T10:00:00Z"
+due: 2026-12-20
+---
+```
+
+The same file after `release ship`:
+
+```markdown
+---
+schema_version: 1
+uid: "019b3fa1-2ce8-7000-8000-0000000000f4"
+id: "release-4"
+project_uid: "019b3fa1-2ce8-7000-8000-000000000001"
+version: "0.12.0"
+status: released
+created_at: "2026-12-08T10:00:00Z"
+due: 2026-12-20
+released_at: "2026-12-19T16:20:00Z"
+source:
+  repository: app
+  commit: "9f2c4e1d0a7b3c5e8f6a1b2c3d4e5f6a7b8c9d0e"
+shipped:
+  - "019b3fa1-2ce8-7000-8000-000000000042"
+  - "019b3fa1-2ce8-7000-8000-000000000046"
+---
+
+### Added
+
+- Open a shared trip in the web app (ATL-46)
+
+### Fixed
+
+- Sign-in code email arrives once (ATL-42)
+```
+
+| Key | Required | Type and allowed values |
+| --- | --- | --- |
+| `schema_version`, `uid`, `project_uid` | yes | As for every record |
+| `id` | yes | `release-<n>` |
+| `version` | yes | One line, unique in the project, compared as written. Commands take it beside the ID and UID |
+| `status` | yes | `planned`, `released` or `rolled_back` |
+| `title` | no | Non-empty string without line breaks |
+| `created_at` | no | Timestamp |
+| `due` | no | Date |
+| `released_at` | no | Timestamp, written at ship |
+| `source` | no | Mapping of `repository` (a key of the descriptor's `repositories`) and `commit` (a full commit hash), written at ship |
+| `tag` | no | A Git tag name, recorded and never created |
+| `url` | no | A URL, recorded |
+| `shipped` | no | A list of issue UIDs, written at ship |
+| `rolled_back_at` | no | Timestamp, written at roll back |
+| `rollback_reason` | no | One line, written at roll back |
+| `extensions` | no | Mapping of namespaces |
+
+- **The file** is named from the ID and the version (`release-4-0-12-0.md`).
+- **Two releases with one version,** made by hand, are each listed with the warning `release.duplicate_version`, and the version names neither: commands take the ID or UID. A create or edit with a version another release has is refused with `release.version_taken` and nothing is written.
+- **The four release states of brief 9.5,** derived for each issue: unscheduled (no `release_uid`), planned (`release_uid` names a planned release), released (its UID is in a released release's `shipped`) and rolled back (in a rolled-back release's `shipped`).
+- **Planned membership is the issue's key,** the reserved **`release_uid`**; an unresolved UID is `link.release_unresolved`. **What shipped is frozen in the release** (call 5).
+- **`release ship <ref>`** writes `status: released`, `released_at`, `source` and `shipped`, and the notes when the body is empty ([below](#release-notes-and-the-changelog-ship-159-call-7)). It is one revision-checked, journaled write of the release file under the project lock. No issue file is written. A release that isn't `planned` is refused with `release.wrong_status` (`details.status`).
+- **`source`** is captured from the bound repository's checkout through the store's Git reader (ADR 0028's capture: HEAD, read locally). `--commit <sha> [--repository <key>]` gives it instead. A project with no repository binding ships without `source`.
+- **Open issues refuse the ship** (call 6): an issue pointing to the release that is in neither the `done` nor the `canceled` category is listed in `release.open_issues` (`details.issues`), and nothing is written. `--leave-out` first clears `release_uid` on each open issue, and `--move-open-to <ref>` moves them to another planned release, each as a [bulk edit](#bulk-edits-ship-151-call-10) with a result per issue. Canceled-category issues are left out of `shipped` and named in the answer.
+- **`release rollback <ref> --reason <text>`** writes `status: rolled_back`, `rolled_back_at` and `rollback_reason`. A release that isn't `released` is `release.wrong_status`. Issues are untouched. Shipping again is a new release.
+- **Reopening** a shipped issue edits no release (the [amendment to ADR 0026](#amendment-to-adr-0026-release-links)).
+- **Evidence:** a release shows its shipped issues' evidence and Git links (ADRs 0026, 0028), derived. It has no evidence of its own.
+- **Surfaces:** CLI `release list|show|create|edit|ship|rollback`, `issue create|edit --release <ref>|--no-release` and `issue list --release <ref>|none`; MCP `release_list`, `release_show`, `release_create` and `release_edit` (ship and roll back are its `status` moves, with the same rules and fields); the web's Releases page, a release page (notes, shipped issues, source, evidence), Ship with a confirmation that lists the open issues and what happens to them, Roll back with a reason, and a Release property and filter.
+
+### Release notes and the changelog (SHIP-159; call 7)
+
+- **Notes are the release file's body.** When it is empty at ship, ShipFR writes the shipped issues grouped by `type`: `feature` under `### Added`, `bug` under `### Fixed`, every other type and none under `### Changed`; in each group, `- <title> (<ID>)` in readable-number order; empty groups left out.
+- **After that the body is people's text.** ShipFR never rewrites it. `release notes <ref>` prints it; `release notes <ref> --regenerate` replaces it on request after showing the diff, as one revision-checked write.
+- **The changelog is derived, newest first:** `# Changelog`, then for each released or rolled-back release `## <version> (<date of released_at>)`, a rolled-back one marked "(rolled back)", and its body. Planned releases are left out.
+- **Where it goes:** `release changelog` prints it; HTTP `releaseChangelog` and MCP `release_list` with `format: changelog` return it. `release changelog --output <file>` writes a new file, or replaces one whose first line is ShipFR's marker, `<!-- shipfr release changelog -->`. Any other existing file is refused with `changelog.not_generated` and left untouched, so a hand-written `CHANGELOG.md` is never overwritten.
+
+### One issue query (SHIP-151; call 10)
+
+`IssueQuery`, defined once in `@shipfr/contracts`, is the filter of HTTP's `listIssues`, MCP's `issue_list`, the CLI's `issue list` flags, the web's URL values and saved views:
+
+| Field | Values |
+| --- | --- |
+| `status`, `label`, `priority`, `assignee`, `delegate`, `type` | Lists of values, any of which matches, ignoring case as today |
+| `blocked`, `claimed` | Booleans |
+| `parent`, `milestone`, `epic`, `release` | Lists of references (ID or UID; for a release, also its version) |
+| `cycle` | Lists of references, or `current` |
+| `sort`, `direction` | The web's sort keys and `asc` or `desc`; `manual` by default |
+
+- **`none`** in a reference list matches issues without the key.
+- **Additive:** the CLI gains `--priority`, `--claimed`, `--epic`, `--cycle`, `--release`, `--sort` and `--view`, HTTP and MCP the same fields, and the web's filter epic, cycle and release. Every existing field keeps its meaning.
+
+### Bulk edits (SHIP-151; call 10)
+
+A bulk edit applies one change to a list of issues:
+
+```json
+{ "items": [{ "ref": "ATL-42", "expected_revision": "sha256:..." }], "change": { "status": "done" }, "idempotency_key": "...", "dry_run": false }
+```
+
+- **The change** is any of `issue_edit`'s fields: status, priority, assignee, delegate, labels (set, add, remove), type, milestone, epic, cycle and release.
+- **Each item is its own write** in its own project, under that project's lock, journaled and revision-checked: the same code as `issue edit` and `issue move`, so gates, claims and reopen rules apply per item. Items are grouped by project; each project's items apply in the given order, one project after another. There is no rollback (brief 14.7).
+- **Revisions come from the scope.** A preview (`dry_run: true`, or the scope the CLI and the web show) returns each item's revision; the apply sends them back, so an issue changed in between fails alone with `conflict.stale_revision`. A dry run writes nothing.
+- **The result** lists every item as `changed`, `unchanged`, `failed` (with its code, message and reasons) or `not_reached` (the bulk stopped first), with a count per project. An unavailable or archived project fails its items with its code (`project.unavailable`, `project.archived`), and the other projects still apply. The CLI exits non-zero when any item failed.
+- **A resend** with the same `idempotency_key` gives each item the key `<key>:<issue UID>`, so each applies at most once and a lost answer is safe to send again.
+- **At most 500 items a call;** more is refused with `bulk.too_many` and nothing is written.
+- **Surfaces:**
+  - CLI `issue bulk <ref...>` or `issue bulk --where` with the list flags, and `issue edit`'s change flags. On a terminal it prints the scope (the issues by project and what changes) and asks to confirm; without one it needs `--yes`, or `--dry-run` to only show the scope.
+  - MCP `issue_bulk_edit`, and HTTP `bulkEditIssues`.
+  - The web's list and board: `X` toggles the focused row, Shift-click selects a range, Mod+A selects every visible issue and Esc clears. A bar shows "N selected" with Status, Priority, Assignee, Labels, Milestone, Epic, Cycle and Release, and the palette's commands act on the selection. It applies at once, since the selection is the visible scope, then a notice lists each failure with its reason and "Retry failed".
+
+### Saved views (SHIP-175; call 11)
+
+`.shipfr/views/view-2-open-bugs-in-this-cycle.md`:
+
+```markdown
+---
+schema_version: 1
+uid: "019b3fa1-2ce8-7000-8000-0000000000d2"
+id: "view-2"
+project_uid: "019b3fa1-2ce8-7000-8000-000000000001"
+name: "Open bugs in this cycle"
+query:
+  type: [bug]
+  status: [todo, in_progress]
+  cycle: [current]
+sort: priority
+direction: desc
+layout: list
+created_at: "2026-12-08T10:00:00Z"
+---
+```
+
+| Key | Required | Type and allowed values |
+| --- | --- | --- |
+| `schema_version`, `uid`, `project_uid` | yes | As for every record |
+| `id` | yes | `view-<n>` |
+| `name` | yes | Non-empty string without line breaks; the slug comes from it |
+| `query` | no | A mapping of `IssueQuery` fields, values as written, `none` allowed |
+| `sort`, `direction` | no | As in `IssueQuery` |
+| `layout` | no | `list` or `board` |
+| `created_at` | no | Timestamp |
+| `extensions` | no | Mapping of namespaces |
+
+- **A view is a query, never data:** it names no issue. A value no issue has filters to nothing and is shown as written. A `query` key ShipFR doesn't know is the warning `view.unknown_query_key`, and the view still runs without it.
+- **Surfaces:** CLI `view list|show|save|edit|remove` and `issue list --view <ref>` (flags narrow it further); MCP `view_list` and `issue_list` with `view`; the web's "Save view" in the filter bar, saved views under the project in the sidebar and palette at `/projects/$ref/views/$view`, and "Save changes" or "Save as new view" for an edited one.
+- **`view remove`** deletes the view's file under the lock and the journal: the only delete in this slice, since a view is a setting and Git keeps its history. The built-in Backlog and Blocked views stay as they are.
+
+### View recovery (SHIP-178; call 12)
+
+- **Kept per project and per view route, in this browser:** the last issues URL (filters, sort, open issue), the selected row and the list's scroll position. Going to the project from the sidebar, switcher or palette restores it. An explicit link (an issue URL, a saved view) wins over it. "Clear filters" and Esc reset it.
+- **One cookie, `shipfr_recent_views`:** the last 20 project and route states, compact, at most 3 KB, oldest out first. It survives a service restart on a new port, which localStorage would not.
+- **No service call and no file:** two browsers recover independently, as Linear does per device.
+
+### Active agents across projects (SHIP-327; call 15)
+
+- **A new read, `listLiveClaims`,** answers from one `runtime.sqlite` query: held claims with an unexpired lease, in registered projects, by project, each with its holder, agent and issue UID. It reads no issue file. The browser may call it; `claim list --all` prints it.
+- **The status bar outside a project** shows "n agents active", the distinct holders, linking to `/agents`.
+- The projects page still reads a row's issues only when it comes into view.
+
+### MCP tools (call 14)
+
+`epic_*`, `cycle_*` and `release_*`, each `list`, `show`, `create` and `edit` (twelve; ship and roll back are `release_edit` status moves), plus `issue_bulk_edit` and `view_list`: fourteen new tools, from 53 to 67 as counted on main when the plan was made. Each subtask counts the tools from main when it lands, and says in its PR if the tool list costs agents real context instead of adding tools silently.
+
+### Diagnostics and errors
+
+Codes this record names, final once their subtask adds them to `@shipfr/contracts`. The plan named most of them. Five are named here for cases the plan describes without a code: `link.release_unresolved`, `release.duplicate_version`, `release.version_taken`, `release.wrong_status`, and `view.unknown_query_key` for "a query key ShipFR doesn't know is a warning".
+
+**Errors from operations:**
+
+| Code | Category | When |
+| --- | --- | --- |
+| `dependency.cycle` | `conflict` | A `blocked_by` cycle, now across projects (`details.path` with project keys, `details.unread`); a duplicate loop, with `details.reason: "duplicate"` |
+| `dependency.cross_project` | `invalid_argument` | Only a reference whose key names no registered project |
+| `project.unavailable`, `project.archived`, `not_found.issue` | as today | A new dependency, related or duplicate link to an issue that can't be used; a bulk item in such a project |
+| `cycle.overlap` | `conflict` | A cycle create or edit whose dates overlap another cycle |
+| `release.open_issues` | `conflict` | A ship with issues in neither `done` nor `canceled`; `details.issues` |
+| `release.wrong_status` | `conflict` | A ship of a release that isn't `planned`, or a roll back of one that isn't `released`; `details.status` |
+| `release.version_taken` | `conflict` | A create or edit with another release's version |
+| `changelog.not_generated` | `conflict` | `release changelog --output` on an existing file without ShipFR's marker |
+| `bulk.too_many` | `invalid_argument` | A bulk edit of more than 500 items |
+| `conflict.stale_revision` | `conflict` | As today, for one bulk item, which fails alone |
+
+**Warnings on read:** `link.related_unresolved`, `link.duplicate_unresolved`, `link.duplicate_cycle`, `link.epic_unresolved`, `link.cycle_unresolved`, `link.release_unresolved`, `cycle.overlap` (made by hand), `release.duplicate_version` and `view.unknown_query_key`. A record's rule breaks use ADR 0001's codes (`validation.*`, `identity.*`, `metadata.unknown_key`).
+
+**Disclosures** on each cross-project entry: `archived`, `unavailable`, `not_registered`, `unresolved`.
+
+### IDs, files and keys at a glance
+
+| What | Where | ID | Issue key |
+| --- | --- | --- | --- |
+| Epic | `.shipfr/epics/epic-<n>-<slug>.md` | `epic-<n>` | `epic_uid` (new) |
+| Cycle | `.shipfr/cycles/cycle-<n>[-<slug>].md` | `cycle-<n>` | `cycle_uid` (reserved by ADR 0001) |
+| Release | `.shipfr/releases/release-<n>-<version slug>.md` | `release-<n>`, or its `version` | `release_uid` (reserved by ADR 0001) |
+| Saved view | `.shipfr/views/view-<n>-<slug>.md` | `view-<n>` | none |
+| Related, duplicate | On the issue | | `related`, `duplicate_of` (new) |
+| Recovered views | The browser's `shipfr_recent_views` cookie | | none |
+
+The IDs don't clash with suffixes already in use (`-e1`, `-ev1`, `-r1`, `-c1`, `-g1`, `-q1`) or with `m-<n>` (call 2).
+
+### Without planning records, offline
+
+- **A project without epics, cycles, releases or views reads and writes as today.** No folder is created until its first record. New JSON fields are additive (null or absent when unset), so `--json` readers and the golden tests still pass. The web shows Epics and Releases as empty pages with a create action, and Cycles only once a cycle exists.
+- **Offline:** nothing uses the network. Git is only read, locally, through the store's reader.
+
+### Versioning: `schema_version` stays 1
+
+ADR 0001 lets a later version give meaning to a reserved key or folder without a new `schema_version` when a v1 reader that ignores it can't misread or damage the file.
+
+- **`cycle_uid`, `release_uid` and the four folders** were reserved for this; a reader that ignores them keeps every byte.
+- **`epic_uid`, `related` and `duplicate_of`** are new keys: an older reader keeps them byte for byte and notes them (`metadata.unknown_key`). It can't act on them, which only loses the link's meaning, not the link.
+- **A cross-project `blocked_by` entry** is read as invalid by an older reader, which then never writes the file (ADR 0013). It can't misread it as "no dependency" or damage it.
+
+### What the current release does with these files
+
+Main at `cd878f0`, which reports 0.11.0-pre.8 (`node apps/shipfr/dist/bin.js`), was run on 2026-12-07 in a new temporary folder with its own `HOME`, `SHIPFR_HOME` and `TMPDIR`. Two projects were registered: Atlas (the CLI tests' fixture, ATL-9 to ATL-43) and Atlas web (UID `...0200`, with WEB-7). By hand: ATL-9 got `epic_uid`, ATL-31 `related` with a UID and a cross-project mapping, ATL-41 `duplicate_of`, ATL-43 `cycle_uid` and `release_uid`, and the four folders got the examples of this record (a released release, a view with flow-style lists). The folder was removed afterwards.
+
+| What | What main did |
+| --- | --- |
+| `issue list --json`, `issue show` | ATL-9, ATL-31 and ATL-41 valid, each with one note, `metadata.unknown_key`: "`epic_uid` is not a ShipFR key; it is kept as written" (and the same for `related` and `duplicate_of`). ATL-43 valid with no diagnostic: `cycle_uid` and `release_uid` are reserved |
+| `issue edit <id> --priority low` on each | Exit 0. The only change in each file was the priority line: every new key, the mapping entry included, kept byte for byte |
+| `.shipfr/epics/`, `cycles/`, `releases/`, `views/` | Ignored: `issue list`, `project show` (no warning or diagnostic), `milestone list` ("No milestones yet") and `issue create` (ATL-44) as without them. The SHA-256 of every record file was the same after every command |
+| `search Zanzibarword`, a word only in the epic's and the release's bodies | No match: the records aren't indexed |
+| `export bundle` | Each new issue key carried as written under the issue's `fields` (the mapping as a JSON object). No record: the bundle has no epics, cycles, releases or views |
+| `export archive` | The four folders and their files in the zip, as every file under `.shipfr/` is |
+| The service running, an epic file edited | `issue list` through it as before, no warning; nothing about the folders in its log |
+| ATL-44 with a cross-project `blocked_by` mapping | Invalid: `validation.wrong_type` at line 9, "`blocked_by` must be a list of issue UIDs in lowercase canonical form; found a list". `issue edit ATL-44 --priority low` refused with `validation.failed`; the file's SHA-256 the same before and after |
+| `issue dep add ATL-43 WEB-7` | `dependency.cross_project`: "Dependencies on issues in other projects arrive in a later version" |
+
+So the current release never damages a file this record adds. It loses the meaning of the new keys (no epic, no related or duplicate shown, nothing derived), ignores the records, and refuses to write an issue with a cross-project dependency, as v0.6 did in ADR 0013. As there, the remedy is to upgrade every copy; a service of another version already warns (`service.version_mismatch`).
+
+## Amendment to ADR 0020: the browser plans (call 13)
+
+The browser may create and edit epics, cycles and releases, ship and roll back releases, run bulk edits (`bulkEditIssues`), save, edit and remove views, add and remove cross-project dependencies and related and duplicate links, and read `listLiveClaims` and `releaseChangelog`. Each write is the local user's, with `via: web`: the service drops any author the page sent, and a service that can't name its user refuses the write. A token call can never claim `via: web`. Each method joins the browser's list with the subtask that builds it; until then it is token-only. [ADR 0020](0020-browser-writes.md) links here.
+
+## Amendment to ADR 0026: release links
+
+This closes [ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#reopening)'s open row, "Release links: None exist yet":
+
+- **A reopened issue stays shipped:** it stays in the `shipped` list of every release that holds it, and keeps its `release_uid`. No release file is edited.
+- **The reopen's consequences gain a sentence** naming each such release: "It shipped in 0.12.0; the release keeps it". Its issue page shows "Shipped in 0.12.0, reopened".
+- **Filing it into a later release** moves its `release_uid` and never edits the earlier release.
+
+Built by SHIP-337.7.
+
+## Calls
+
+All accepted as recommended (A), for the reasons below.
+
+| Call | Chosen (A) | Why | Not chosen |
+| --- | --- | --- | --- |
+| 1. Epics | Records in `.shipfr/epics/`, with `epic_uid` on the issue | An epic stays off the board, out of ready work and claims; an issue keeps its own parent; Linear's project and issue split; reuses the milestone code | B: an issue with `type: epic` and children by `parent_uid` |
+| 2. Record IDs | `epic-<n>`, `cycle-<n>`, `release-<n>`, `view-<n>`, and a release's version | Readable, and no clash with `-e1`, `-ev1`, `-r1`, `-c1`, `-g1` or `m-<n>` | B: `e-<n>`, `c-<n>`, `r-<n>`, `v-<n>` |
+| 3. A sub-issue's epic | Copied from its parent at creation and stored | One explicit rule; the file says the truth; progress is a plain count | B: derived through the parent chain |
+| 4. Cycles | Off until the first cycle, no switch; dated, state derived, no overlap, no carry-over | Answers brief 27.3 without a setting; nothing changes files behind a person's back | B: a descriptor key that schedules cycles and carries work over |
+| 5. What a release records | `release_uid` while planned; `shipped`, `released_at` and `source` frozen at ship | Brief 9.5: never quietly erase what shipped; one write of one file | B: derived only from issues' `release_uid` |
+| 6. Shipping with open issues | Refused, listing them, with `--leave-out` or `--move-open-to` per issue; canceled ones dropped and named | A release says exactly what shipped, and the person chooses | B: ship anyway and record them as shipped |
+| 7. Notes and changelog | Notes written into the body at ship, people's text after; the changelog derived, `--output` only to a new or marked file | Notes stay editable Markdown beside the record; no hand-written CHANGELOG.md is overwritten | B: generate into the repository's CHANGELOG.md between markers on each ship |
+| 8. Related and duplicate | `related` and `duplicate_of`, stored once with ADR 0013's entries, the other side derived | Brief 8.5's one authoritative direction; the same entry and scan as `blocked_by` | B: stored on both issues |
+| 9. Marking a duplicate | Moves an open duplicate to the first canceled-category state, `--keep-status` to opt out | A duplicate leaves ready work and the board at once, as in Linear | B: the link only |
+| 10. Bulk semantics | Per-issue writes, revisions from the scope, no rollback, per-item and per-project results, per-item keys, at most 500, confirmation or `--yes` | Brief 7.5 and 14.7; reuses `issue edit` and `issue move` unchanged | B: all or nothing in one project through a journal over many files |
+| 11. Saved views | `.shipfr/views/` files, shared through Git | Brief 7.5: a view is a query definition; agents and every machine see the same views; export includes them | B: machine-local, personal; C: both |
+| 12. View recovery | One bounded cookie (20 states, 3 KB) | The web's preference store; survives the new port at each start; no new format or service call | B: a file in the ShipFR home through HTTP; C: localStorage |
+| 13. Browser writes | Every write this slice adds, as the local user | AC-1 to AC-4 say every client; these are a person's actions | B: shipping and rolling back stay in the CLI |
+| 14. MCP tools | `epic_*`, `cycle_*`, `release_*` (12), `issue_bulk_edit`, `view_list` | The milestone tools' shape, which agents already use correctly | B: generic `record_*` tools with a `kind` (59 tools) |
+| 15. Workspace claims | `listLiveClaims`, browser-allowed | One SQLite query, no issue file; the agents view can use it | B: widen `listAgents` with live holders |
+
+## Consequences
+
+- A project that uses none of this sees nothing new: no folder, no key, the same `--json`.
+- Epics, cycles and releases cost about one milestone each to build, and they share its rules, so a person who knows milestones knows them.
+- What shipped stays true after reopens and refiling, at the price of two places to look: the issue's `release_uid` for plans and the release's `shipped` for history. The derived release state joins them.
+- A link is one write to one file, and the other side costs a scan. The scan reads only projects an entry names, once per read.
+- A bulk edit can partly apply. Its result says exactly what did, and a resend with the same key finishes it without applying anything twice.
+- Views travel with the project through Git and `export archive`. `export bundle` carries none of the records, only the issues' keys; a later task may add them.
+- MCP grows to about 67 tools, watched by each subtask.
+- Older builds keep every new key and ignore every new folder, as measured. They show no epics, links or releases, and refuse to write an issue that waits on another project.
+
+## Alternatives considered
+
+- **Epics as issues** (call 1 B): agents would see epics as ready work, an issue couldn't have a parent outside its epic, and "type is free" (ADR 0017) would gain a meaning.
+- **Short record IDs** (call 2 B): `e-1`, `c-1` and `r-1` are easy to confuse with execution, comment and review IDs.
+- **A derived epic for sub-issues** (call 3 B): every read walks parents, and moving a parent silently moves its children's progress.
+- **Scheduled cycles with carry-over** (call 4 B): a new descriptor key and automatic writes.
+- **Release contents derived from issues alone** (call 5 B): reopening or refiling an issue would rewrite what an old release shipped.
+- **Shipping open issues** (call 6 B): the record would say something untrue.
+- **Writing the repository's CHANGELOG.md** (call 7 B): ShipFR would write a code repository file on each ship.
+- **Links stored on both issues** (call 8 B): two files, perhaps in two projects, per link, which can't be atomic and can disagree.
+- **A duplicate link that moves nothing** (call 9 B): the duplicate would stay on the board and in ready work until someone moves it.
+- **All-or-nothing bulk edits** (call 10 B): a new journal form, still partial across projects.
+- **Personal views** (call 11 B, C): agents on another machine couldn't use them; both kinds is twice the work, and can come later on top of A.
+- **View recovery in the ShipFR home or localStorage** (call 12 B, C): a new machine-local format, or lost at every restart.
+- **Web without ship and roll back** (call 13 B): the web couldn't finish the release loop.
+- **Generic record tools** (call 14 B): arguments that change meaning with `kind`, beside separate milestone tools.
+- **Live holders in `listAgents`** (call 15 B): mixes profiles, which are files, with claims, which are runtime state.
