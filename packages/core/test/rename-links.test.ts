@@ -94,6 +94,35 @@ describe("rewriteLinks", () => {
 		);
 	});
 
+	it("re-bases the moved document's images and links to files of any kind, and only .md targets elsewhere", () => {
+		const text = [
+			"![shot](../../assets/shot.png) [code](../../src/a.ts#L3) [![badge](img/b.svg)](intro.md)",
+			"[web](https://example.com/x.png) [top](#run) ![remote](https://example.com/y.png)",
+			"",
+			"[def]: ../../assets/table.csv",
+			"",
+		].join("\n");
+		expect(rewrite(text, "docs/guide", "docs/guide/deep")).toBe(
+			[
+				"![shot](../../../assets/shot.png) [code](../../../src/a.ts#L3) [![badge](../img/b.svg)](../intro.md)",
+				"[web](https://example.com/x.png) [top](#run) ![remote](https://example.com/y.png)",
+				"",
+				"[def]: ../../../assets/table.csv",
+				"",
+			].join("\n"),
+		);
+		// A referrer that stays put: its image and non-Markdown links are none of the rename's business.
+		const referrer = "![shot](guide/setup.png) [code](guide/setup.ts) [doc](guide/setup.md)\n";
+		expect(rewrite(referrer, "docs")).toBe(
+			"![shot](guide/setup.png) [code](guide/setup.ts) [doc](install.md)\n",
+		);
+	});
+
+	it("finds the address after the link's text, not inside a title holding `](`", () => {
+		const text = '[a `]( `](guide/setup.md "x](y") [b [c]](guide/setup.md)\n';
+		expect(rewrite(text, "docs")).toBe('[a `]( `](install.md "x](y") [b [c]](install.md)\n');
+	});
+
 	it("keeps every other byte, and leaves a text without links to it alone", () => {
 		const text = "﻿# Title\n\nNo [link](spec.md) to it.\n";
 		expect(

@@ -65,18 +65,53 @@ function addressOf(path: string, encode: boolean): string {
 /** Characters a bare (not `<...>`) link address can't hold as they are. */
 const NEEDS_ESCAPE = /[\s()<>]/;
 
-/** The raw destination of an inline link or a definition in its source: where it is and whether it is `<...>`. */
+/**
+ * Where an inline link's or image's text ends in its source (`[text]` or `![alt]`): the `]` that closes the first `[`,
+ * counting nested brackets and skipping backslash escapes and code spans, as CommonMark reads link text. Scanning
+ * forward, a title holding `](` is never taken for the text's end.
+ */
+function labelClose(source: string): number | null {
+	let at = source.startsWith("![") ? 2 : 1;
+	let depth = 0;
+	while (at < source.length) {
+		const char = source[at] as string;
+		if (char === "\\") {
+			at += 2;
+			continue;
+		}
+		if (char === "`") {
+			let run = 1;
+			while (source[at + run] === "`") run += 1;
+			const fence = "`".repeat(run);
+			let close = source.indexOf(fence, at + run);
+			while (close >= 0 && source[close + run] === "`") {
+				let past = close;
+				while (source[past] === "`") past += 1;
+				close = source.indexOf(fence, past);
+			}
+			at = close < 0 ? at + run : close + run;
+			continue;
+		}
+		if (char === "[") depth += 1;
+		if (char === "]") {
+			if (depth === 0) return at;
+			depth -= 1;
+		}
+		at += 1;
+	}
+	return null;
+}
+
+/** The raw destination of an inline link, an image or a definition in its source: where it is and whether `<...>`. */
 function destinationOf(
 	source: string,
-	kind: "inline" | "definition",
+	kind: "inline" | "definition" | "image",
 ): { start: number; end: number; angled: boolean } | null {
 	let at: number;
-	if (kind === "inline") {
-		// The destination follows the last `](` that opens the link's parenthesis: the text may hold `](` of its own only
-		// inside code, which CommonMark has ended before.
-		at = source.lastIndexOf("](");
-		if (at < 0) return null;
-		at += 2;
+	if (kind !== "definition") {
+		const close = labelClose(source);
+		if (close === null || source[close + 1] !== "(") return null;
+		at = close + 2;
 	} else {
 		at = source.indexOf("]:");
 		if (at < 0) return null;
@@ -115,8 +150,8 @@ function destinationOf(
  * The splices that point a text's relative links and wiki links at where their documents are after the rename
  * (`RenameLinks`), keeping each address's style (`<...>`, percent escapes, a leading `./`), its `?` and `#` part, a
  * wiki link's section and label, and every other byte.
- * - A relative link or definition is rewritten when the document it leads to moves, or when the text itself moves
- *   folder (the moved document's own links).
+ * - A relative link or definition is rewritten when the document it leads to moves. In the moved document itself
+ *   (`newBase` differs from `base`), every relative link, definition and image is re-based, whatever it leads to.
  * - A wiki link by path is rewritten when its document moves; by name when its document moves and the name changes,
  *   or when the name would lead elsewhere after the rename (written as the new name when that is unique, else as the
  *   path). A record ID link is left alone.
@@ -124,16 +159,17 @@ function destinationOf(
 export function rewriteLinks(text: string, links: RenameLinks): LinkRewrite {
 	const splices: TextSplice[] = [];
 	const unwritable: UnwritableLink[] = [];
-	for (const link of readLinks(text)) {
+	const rebased = links.newBase !== links.base;
+	for (const link of readLinks(text, { images: rebased })) {
 		const raw = link.url.trim();
 		const at = raw.search(/[?#]/);
 		const address = at < 0 ? raw : raw.slice(0, at);
 		const suffix = at < 0 ? "" : raw.slice(at);
-		if (!MARKDOWN_NAME.test(address)) continue;
+		if (!rebased && !MARKDOWN_NAME.test(address)) continue;
 		const resolved = resolveAddress(address, links.base);
 		if (!resolved.ok) continue;
 		const target = links.moved(resolved.path);
-		if (target === resolved.path && links.newBase === links.base) continue;
+		if (target === resolved.path && !rebased) continue;
 		const source = text.slice(link.start, link.end);
 		const destination = destinationOf(source, link.kind);
 		if (destination === null) {

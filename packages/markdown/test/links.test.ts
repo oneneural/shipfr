@@ -27,6 +27,24 @@ describe("readLinks", () => {
 		]);
 	});
 
+	it("gives images only when asked, inside a link too, never in code", () => {
+		const body = '[![shot](img/a.png)](guide.md) and ![b](<my b.svg> "T") `![c](c.png)`\n';
+		expect(found(body)).toStrictEqual([
+			["inline", "guide.md", "[![shot](img/a.png)](guide.md)", 1],
+		]);
+		expect(
+			readLinks(body, { images: true }).map((link) => [
+				link.kind,
+				link.url,
+				body.slice(link.start, link.end),
+			]),
+		).toStrictEqual([
+			["inline", "guide.md", "[![shot](img/a.png)](guide.md)"],
+			["image", "img/a.png", "![shot](img/a.png)"],
+			["image", "my b.svg", '![b](<my b.svg> "T")'],
+		]);
+	});
+
 	it("skips code spans, fenced and indented code, images and HTML", () => {
 		const body = [
 			"Inline `[no](span.md)` code.",
