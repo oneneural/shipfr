@@ -26,6 +26,7 @@ import {
 	type WebApp,
 } from "@shipfr/service";
 import {
+	createBrowserKey,
 	isProcessAlive,
 	type ServiceFiles,
 	type ServiceFilesState,
@@ -281,6 +282,11 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 					...(deps.web === undefined ? {} : { web: deps.web }),
 					...(deps.user === undefined ? {} : { user: deps.user }),
 					...(deps.ownerUid === undefined ? {} : { ownerUid: deps.ownerUid }),
+					// The key the web app seals its private cookies with, in the data folder (ADR 0033).
+					browserKey: createBrowserKey(
+						files.dataFolder,
+						deps.ownerUid === undefined ? {} : { ownerUid: deps.ownerUid },
+					),
 					...(deps.onShutdownSignal === undefined
 						? {}
 						: { onShutdownSignal: deps.onShutdownSignal }),

@@ -132,9 +132,12 @@ describe.skipIf(browser === null)("the inbox (SHIP-333.3)", () => {
 			await accessible(page, "the inbox");
 
 			// For you: only what is addressed to your names.
+			// The names you go by, as a build before ADR 0033 kept them in a plain cookie: the next load seals them.
 			await context.addCookies([
 				{ name: "shipfr_me", value: "dana", domain: "127.0.0.1", path: "/" },
 			]);
+			await page.reload();
+			await shows(page, request$("ATL-43-q1"));
 			await page.click('[data-inbox-choice="for:mine"]');
 			await page.waitForURL(`${address}/inbox?for=me`);
 			await shows(page, `${request$("ATL-42-q1")} && !${request$("ATL-43-q1")}`);

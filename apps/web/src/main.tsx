@@ -4,7 +4,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { service } from "./api.ts";
 import { TooltipProvider } from "./components/ui/tooltip.tsx";
+import { loadPrivateCookies } from "./private-cookies.ts";
 import { createAppRouter } from "./router.tsx";
 import { retries } from "./state.ts";
 import { followSystemTheme } from "./theme.ts";
@@ -26,15 +28,19 @@ followSystemTheme();
 const root = document.getElementById("root");
 if (root === null) throw new Error("The page has no #root element.");
 
-createRoot(root).render(
-	<StrictMode>
-		{/* The page's CSP allows no inline styles, so Base UI writes none. */}
-		<CSPProvider disableStyleElements>
-			<QueryClientProvider client={queryClient}>
-				<TooltipProvider delay={400}>
-					<RouterProvider router={router} />
-				</TooltipProvider>
-			</QueryClientProvider>
-		</CSPProvider>
-	</StrictMode>,
-);
+// The private preferences (where you were in each project, the names you go by) are opened first, so the first
+// screen can go back to where you were (ADR 0033). Without the key they live in memory, and the page still opens.
+void loadPrivateCookies(() => service.webKey()).finally(() => {
+	createRoot(root).render(
+		<StrictMode>
+			{/* The page's CSP allows no inline styles, so Base UI writes none. */}
+			<CSPProvider disableStyleElements>
+				<QueryClientProvider client={queryClient}>
+					<TooltipProvider delay={400}>
+						<RouterProvider router={router} />
+					</TooltipProvider>
+				</QueryClientProvider>
+			</CSPProvider>
+		</StrictMode>,
+	);
+});

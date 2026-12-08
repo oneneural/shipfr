@@ -1,7 +1,9 @@
 /**
  * The page's own preferences live in cookies, not localStorage: the service picks a new port at each start
  * (ADR 0003), and localStorage belongs to one origin, port included, so it would be lost at every restart. A cookie
- * belongs to the host, so every port on 127.0.0.1 shares it. Values here are plain preferences, never secrets.
+ * belongs to the host, so every port on 127.0.0.1 shares it, and so does every other server there, another user's
+ * included. Values written plainly here say nothing private (the theme, the layout); the names you go by and where you
+ * were in each project are sealed first (`private-cookies.ts`, ADR 0033).
  */
 
 /** 400 days, the longest a browser keeps a cookie. */

@@ -14,7 +14,9 @@ import {
 	type ServiceStop,
 	type ShipfrApi,
 	type ShipfrError,
+	WEB_KEY_ROUTE,
 } from "@shipfr/contracts";
+import type { BrowserKey } from "@shipfr/store";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -60,6 +62,8 @@ export interface ServiceAppOptions {
 	readonly web?: WebApp;
 	/** Reads the images documents and issue bodies show, by core's rules, for `GET /v1/image`. None: no images. */
 	readonly images?: ImageReader;
+	/** The key the web app seals its private cookies with, for `GET /v1/web/key` (ADR 0033). None: no such route. */
+	readonly browserKey?: BrowserKey;
 	/**
 	 * The local user the service runs as. A browser's request (one without the token) is made as them: its `actor` is
 	 * this name, whatever the request said (SHIP-271.8, ADR 0023). None: no actor.
@@ -487,6 +491,18 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		});
 	});
 
+	// The key the page seals its private cookies with (ADR 0033): the owner check above keeps it to the owner, and no
+	// cache keeps a copy.
+	app.get(WEB_KEY_ROUTE, async (c) => {
+		const { browserKey } = options;
+		const response =
+			browserKey === undefined
+				? answer(c, fail("invalid_input", `No route GET ${WEB_KEY_ROUTE}.`), 404)
+				: answer(c, await browserKey.read());
+		response.headers.set("cache-control", "no-store");
+		return response;
+	});
+
 	app.get(SERVICE_STATUS_ROUTE, (c) =>
 		answer(c, { ok: true, value: options.status(requests), warnings: [] }),
 	);
@@ -763,12 +779,16 @@ const IMAGE_HEADERS: Readonly<Record<string, string>> = {
 	"cache-control": "no-store",
 };
 
-/** The routes a browser may call without the token: ADR 0020's methods, the images, the event stream and the status. */
+/**
+ * The routes a browser may call without the token: ADR 0020's methods, the images, the event stream, the status and the
+ * key the page seals its private cookies with (ADR 0033).
+ */
 const BROWSER_ROUTES: ReadonlySet<string> = new Set([
 	...BROWSER_METHODS.map((method) => `POST ${API_ROUTES[method]}`),
 	`GET ${IMAGE_ROUTE}`,
 	`GET ${EVENTS_ROUTE}`,
 	`GET ${SERVICE_STATUS_ROUTE}`,
+	`GET ${WEB_KEY_ROUTE}`,
 ]);
 
 /**

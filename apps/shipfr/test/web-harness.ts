@@ -1,5 +1,8 @@
 import { spawn } from "node:child_process";
-import { type Browser, chromium, type Page } from "playwright-core";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
 import { afterAll } from "vitest";
 import { ARRIVAL_MS, diagnosed, type Witness } from "../../../test/file-events.ts";
 import { bin, droppedMs, liveChange, liveMs, type Machine } from "./service-harness.ts";
@@ -45,13 +48,56 @@ export const PANE_COOKIE = {
 } as const;
 
 /**
- * Forgets where this browser was in each project (the `shipfr_recent_views` cookie, SHIP-337.12), so a project's plain
- * address loaded next shows its issues afresh rather than going back to where the test left it. A scroll the page
- * still holds back (300 ms) is kept first, as leaving the page would keep it, so it can't come back after the clear.
+ * Forgets where this browser was in each project (the sealed `shipfr_recent_views_sealed` cookie, SHIP-337.12, ADR
+ * 0033), so a project's plain address loaded next shows its issues afresh rather than going back to where the test
+ * left it. The page is left first (as a person leaving it would keep a scroll it still holds back), so no write it was
+ * sealing can land after the clear; the caller loads the next address.
  */
 export async function forgetPlaces(page: Page): Promise<void> {
-	await js(page, `window.dispatchEvent(new Event("pagehide"))`);
-	await page.context().clearCookies({ name: "shipfr_recent_views" });
+	await page.goto("about:blank");
+	await page.context().clearCookies({ name: "shipfr_recent_views_sealed" });
+}
+
+/** The web app's private cookies, by their plain names (ADR 0033): each is kept sealed under `<name>_sealed`. */
+export type PrivateCookie = "shipfr_me" | "shipfr_recent_views";
+
+/** The browser key in a data folder, as `GET /v1/web/key` gives it to the page. */
+function browserKey(data: string): Buffer {
+	return readFileSync(join(data, "browser.key"));
+}
+
+/** A private cookie's value sealed as the page seals it: `v1.<iv>.<ciphertext and tag>`, AES-256-GCM, the name as AAD. */
+export function sealCookie(
+	data: string,
+	name: PrivateCookie,
+	text: string,
+	key = browserKey(data),
+): string {
+	const iv = randomBytes(12);
+	const cipher = createCipheriv("aes-256-gcm", key, iv);
+	cipher.setAAD(Buffer.from(`${name}_sealed`));
+	const sealed = Buffer.concat([cipher.update(text, "utf8"), cipher.final(), cipher.getAuthTag()]);
+	return `v1.${iv.toString("base64url")}.${sealed.toString("base64url")}`;
+}
+
+/** The text a private cookie holds, opened with the data folder's key; undefined when there is none. */
+export async function privateCookie(
+	context: BrowserContext,
+	data: string,
+	name: PrivateCookie,
+): Promise<string | undefined> {
+	const value = (await context.cookies()).find((cookie) => cookie.name === `${name}_sealed`)?.value;
+	if (value === undefined) return undefined;
+	const [version, iv = "", sealed = ""] = value.split(".");
+	if (version !== "v1") throw new Error(`${name}_sealed isn't sealed: ${value}`);
+	const bytes = Buffer.from(sealed, "base64url");
+	const decipher = createDecipheriv("aes-256-gcm", browserKey(data), Buffer.from(iv, "base64url"));
+	decipher.setAAD(Buffer.from(`${name}_sealed`));
+	decipher.setAuthTag(bytes.subarray(bytes.length - 16));
+	return Buffer.concat([
+		decipher.update(bytes.subarray(0, bytes.length - 16)),
+		decipher.final(),
+	]).toString("utf8");
 }
 
 /** Runs a script in the page and returns its value (the tests compile without the DOM's types). */

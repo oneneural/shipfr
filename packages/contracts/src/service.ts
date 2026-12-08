@@ -248,6 +248,20 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
  */
 export const IMAGE_ROUTE = "/v1/image";
 
+/**
+ * `GET`: `Outcome<WebKey>`, the key the web app seals its private cookies with (ADR 0033), answered with
+ * `Cache-Control: no-store`. A damaged `browser.key` is `store.browser_key_invalid` (503).
+ */
+export const WEB_KEY_ROUTE = "/v1/web/key";
+
+/** The browser key: 32 bytes, base64url. The page keeps it in memory only. */
+export interface WebKey {
+	readonly key: string;
+}
+
+/** Why `browser.key` can't be used: it is never repaired or replaced (`store.browser_key_invalid`). */
+export type BrowserKeyInvalidReason = "not_a_file" | "wrong_size" | "not_owned" | "unreadable";
+
 /** `GET`: the service's `Outcome<ServiceStatus>`. */
 export const SERVICE_STATUS_ROUTE = "/v1/service";
 

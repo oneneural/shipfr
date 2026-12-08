@@ -1,0 +1,247 @@
+import type { Outcome, WebKey } from "@shipfr/contracts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { importSealKey, openValue, sealValue } from "../src/lib/sealed.ts";
+import {
+	decodeRecentViews,
+	MAX_RECENT_VIEWS,
+	type RecentView,
+	recentViewsValue,
+} from "../src/recent-views.ts";
+
+// ADR 0033: the names you go by and where you were in each project are sealed with the browser key before they go in
+// a cookie, which every server on 127.0.0.1 receives. Another server learns nothing; a value that doesn't open reads
+// as absent.
+
+const KEY = Buffer.alloc(32, 7).toString("base64url");
+const OTHER_KEY = Buffer.alloc(32, 9).toString("base64url");
+const keyAnswer =
+	(key = KEY) =>
+	async (): Promise<Outcome<WebKey>> => ({
+		ok: true,
+		value: { key },
+		warnings: [],
+	});
+
+/** `document.cookie` as a browser keeps it for one host: `name=value` pairs, cleared by `Max-Age=0`. */
+function cookieJar(initial: Record<string, string> = {}) {
+	const jar = new Map(Object.entries(initial));
+	return {
+		jar,
+		document: {
+			get cookie(): string {
+				return [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
+			},
+			set cookie(text: string) {
+				const [pair = "", ...attributes] = text.split(";");
+				const at = pair.indexOf("=");
+				const name = pair.slice(0, at).trim();
+				if (attributes.some((attribute) => attribute.trim() === "Max-Age=0")) jar.delete(name);
+				else jar.set(name, pair.slice(at + 1).trim());
+			},
+			visibilityState: "visible",
+			addEventListener: () => undefined,
+		},
+	};
+}
+
+/** A page: a fresh copy of the modules, as a new tab loads them, over the browser's cookies. */
+async function page(document: ReturnType<typeof cookieJar>["document"]) {
+	vi.stubGlobal("document", document);
+	vi.resetModules();
+	const { loadPrivateCookies, privateMode, privateValue, privateWritten, refreshPrivate } =
+		await import("../src/private-cookies.ts");
+	const { setMe } = await import("../src/me.ts");
+	const { readRecentViews, recordView } = await import("../src/recent-views.ts");
+	return {
+		cookies: { loadPrivateCookies, privateMode, privateValue, privateWritten, refreshPrivate },
+		me: { setMe },
+		recent: { readRecentViews, recordView },
+	};
+}
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+const ATLAS_TAG = "a483c3e84f1851d1";
+const view = (overrides: Partial<RecentView> = {}): RecentView => ({
+	project: ATLAS_TAG,
+	list: "",
+	search: "state=todo&assignee=dana",
+	open: "ATL-42",
+	selected: "ATL-42",
+	scroll: 120,
+	...overrides,
+});
+
+describe("sealed values", () => {
+	it("open with the key and the cookie's name they were sealed for, and with nothing else", async () => {
+		const key = await importSealKey(KEY);
+		const sealed = await sealValue(key, "shipfr_me_sealed", "Dana%0Aship-cl");
+		expect(sealed).toMatch(/^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/);
+		expect(sealed).not.toContain("Dana");
+		expect(await openValue(key, "shipfr_me_sealed", sealed)).toBe("Dana%0Aship-cl");
+		// Each sealing has its own IV.
+		expect(await sealValue(key, "shipfr_me_sealed", "Dana%0Aship-cl")).not.toBe(sealed);
+
+		// Another key, another cookie's name, a damaged value or another version: absent.
+		expect(await openValue(await importSealKey(OTHER_KEY), "shipfr_me_sealed", sealed)).toBeNull();
+		expect(await openValue(key, "shipfr_recent_views_sealed", sealed)).toBeNull();
+		const last = sealed.at(-2) === "A" ? "B" : "A";
+		expect(
+			await openValue(key, "shipfr_me_sealed", `${sealed.slice(0, -2)}${last}${sealed.at(-1)}`),
+		).toBeNull();
+		expect(await openValue(key, "shipfr_me_sealed", sealed.replace(/^v1/, "v2"))).toBeNull();
+		for (const broken of ["", "v1", "v1..", "v1.%%.%%", `v1.${"A".repeat(8)}.${"A".repeat(40)}`]) {
+			expect(await openValue(key, "shipfr_me_sealed", broken)).toBeNull();
+		}
+		await expect(importSealKey("c2hvcnQ")).rejects.toThrow("32 bytes");
+	});
+
+	it("keep the recent lists' cookie under 4,000 bytes at its budget", async () => {
+		const key = await importSealKey(KEY);
+		const many = Array.from({ length: MAX_RECENT_VIEWS }, (_, n) =>
+			view({ project: `${n}`.padStart(16, "a"), search: `label=${"x".repeat(300)}&n=${n}` }),
+		);
+		const text = recentViewsValue(many) ?? "";
+		expect(decodeRecentViews(text).length).toBeGreaterThan(3);
+		const cookie = `shipfr_recent_views_sealed=${await sealValue(key, "shipfr_recent_views_sealed", text)}`;
+		expect(cookie.length).toBeLessThan(4000);
+	});
+});
+
+describe("the private cookies", () => {
+	it("seal the old plain cookies under their new names once, and clear the old ones", async () => {
+		const { jar, document } = cookieJar({
+			shipfr_theme: "dark",
+			shipfr_me: encodeURIComponent("Dana\nship-cl"),
+			shipfr_recent_views: recentViewsValue([view()]) ?? "",
+		});
+		const { cookies, recent } = await page(document);
+		await cookies.loadPrivateCookies(keyAnswer());
+		expect([...jar.keys()].sort()).toStrictEqual([
+			"shipfr_me_sealed",
+			"shipfr_recent_views_sealed",
+			"shipfr_theme",
+		]);
+		expect(jar.get("shipfr_theme")).toBe("dark");
+		const all = document.cookie;
+		for (const text of ["Dana", "ship-cl", ATLAS_TAG, "ATL-42", "assignee"])
+			expect(all).not.toContain(text);
+		expect(cookies.privateMode()).toStrictEqual({ kind: "sealed" });
+		expect(recent.readRecentViews()).toEqual([view()]);
+
+		// The next page opens them.
+		const next = await page(document);
+		await next.cookies.loadPrivateCookies(keyAnswer());
+		expect(next.recent.readRecentViews()).toEqual([view()]);
+		expect(next.cookies.privateValue("shipfr_me")).toBe(encodeURIComponent("Dana\nship-cl"));
+	});
+
+	it("write each change sealed, and read nothing private from the cookies themselves", async () => {
+		const { jar, document } = cookieJar();
+		const { cookies, me, recent } = await page(document);
+		await cookies.loadPrivateCookies(keyAnswer());
+		me.setMe(["Kim Lee", "ship-cl"]);
+		recent.recordView(view({ open: "WEB-7", selected: "WEB-7" }));
+		await cookies.privateWritten();
+		expect(jar.get("shipfr_me_sealed")).toMatch(/^v1\./);
+		expect(jar.get("shipfr_recent_views_sealed")).toMatch(/^v1\./);
+		for (const text of ["Kim", "ship-cl", "WEB-7", ATLAS_TAG])
+			expect(document.cookie).not.toContain(text);
+		const key = await importSealKey(KEY);
+		expect(await openValue(key, "shipfr_me_sealed", jar.get("shipfr_me_sealed") ?? "")).toBe(
+			encodeURIComponent("Kim Lee\nship-cl"),
+		);
+
+		// Clearing the names clears the cookie.
+		me.setMe([]);
+		await cookies.privateWritten();
+		expect(jar.has("shipfr_me_sealed")).toBe(false);
+	});
+
+	it("read a cookie sealed with another key, or damaged, as absent, and clear it (AC-3)", async () => {
+		const other = await importSealKey(OTHER_KEY);
+		const { jar, document } = cookieJar({
+			shipfr_me_sealed: await sealValue(other, "shipfr_me_sealed", "Dana"),
+			shipfr_recent_views_sealed: "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		});
+		const { cookies, recent } = await page(document);
+		await cookies.loadPrivateCookies(keyAnswer());
+		expect(cookies.privateValue("shipfr_me")).toBeUndefined();
+		expect(recent.readRecentViews()).toEqual([]);
+		expect(jar.size).toBe(0);
+	});
+
+	it("prefer the sealed cookie to an old plain one left beside it, and clear the plain one", async () => {
+		const key = await importSealKey(KEY);
+		const { jar, document } = cookieJar({
+			shipfr_me_sealed: await sealValue(key, "shipfr_me_sealed", "Lee"),
+			shipfr_me: "Dana",
+		});
+		const { cookies } = await page(document);
+		await cookies.loadPrivateCookies(keyAnswer());
+		expect(cookies.privateValue("shipfr_me")).toBe("Lee");
+		expect(jar.has("shipfr_me")).toBe(false);
+	});
+
+	it("keep two tabs' changes: each change goes on the other tab's newest", async () => {
+		const { document } = cookieJar();
+		const first = await page(document);
+		await first.cookies.loadPrivateCookies(keyAnswer());
+		const second = await page(document);
+		await second.cookies.loadPrivateCookies(keyAnswer());
+
+		first.recent.recordView(view({ list: "backlog" }));
+		await first.cookies.privateWritten();
+		second.recent.recordView(view({ list: "blocked" }));
+		await second.cookies.privateWritten();
+
+		const third = await page(document);
+		await third.cookies.loadPrivateCookies(keyAnswer());
+		expect(third.recent.readRecentViews().map((each) => each.list)).toStrictEqual([
+			"blocked",
+			"backlog",
+		]);
+		// The first tab sees the second's change once it is back in view.
+		await first.cookies.refreshPrivate();
+		expect(first.recent.readRecentViews().map((each) => each.list)).toStrictEqual([
+			"blocked",
+			"backlog",
+		]);
+	});
+
+	it("live in memory only without the key, write no cookie, and say why", async () => {
+		const { jar, document } = cookieJar({ shipfr_me: "Dana" });
+		const { cookies, me } = await page(document);
+		const refused = async (): Promise<Outcome<WebKey>> => ({
+			ok: false,
+			error: {
+				code: "store.browser_key_invalid",
+				message: "/data/browser.key is not a regular file.",
+				details: { reason: "not_a_file" },
+			},
+		});
+		await cookies.loadPrivateCookies(refused);
+		expect(cookies.privateMode()).toStrictEqual({
+			kind: "memory",
+			why: "/data/browser.key is not a regular file.",
+		});
+		expect(cookies.privateValue("shipfr_me")).toBe("Dana");
+		me.setMe(["Kim"]);
+		await cookies.privateWritten();
+		expect(cookies.privateValue("shipfr_me")).toBe("Kim");
+		expect([...jar]).toStrictEqual([["shipfr_me", "Dana"]]);
+
+		// A service that doesn't answer is the same.
+		const lost = await page(cookieJar().document);
+		await lost.cookies.loadPrivateCookies(async () => {
+			throw new Error("Nothing is listening.");
+		});
+		expect(lost.cookies.privateValue("shipfr_me")).toBeUndefined();
+		expect(lost.cookies.privateMode()).toStrictEqual({
+			kind: "memory",
+			why: "Nothing is listening.",
+		});
+	});
+});

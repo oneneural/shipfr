@@ -253,7 +253,7 @@ The app shell is a sidebar, a main view and a status bar.
 - **Main view:** a header with the breadcrumb, the list or board switch, filters and display options, then the issue list, the board, the document tree or a page.
 - **Opening an issue shows it as a full page** over the list, which keeps its place: Esc, the breadcrumb or the browser's Back return with the issue selected and the scroll where it was. The page's properties rail stays pinned while the body scrolls; under 840 px the properties sit above the body.
 - **The detail panel** beside the list is the alternative view: it opens at 44% of the main view, can be dragged or moved 16 px with the arrow keys on its edge, and keeps the list at least 480 px and itself at least 360 px. Under 840 px it covers the whole list, which stays mounted under it; Esc returns.
-- **The status bar** is the home of "is everything OK?": local mode, active agents, index state and save state.
+- **The status bar** is the home of "is everything OK?": local mode, active agents, index state and save state, and an amber notice when the browser's private preferences can only be kept for the page.
 - **Spacing** is a 4 px grid (Tailwind's scale only). Rows are 36 px (32 px compact); toolbar controls are 28 px; hit targets are at least 24 × 24 px even when the icon is 14 px.
 
 ### Smaller windows

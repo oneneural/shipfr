@@ -8,13 +8,13 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "./axe.ts";
 import { machine } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
-import { browser, js, shows, showsLive } from "./web-harness.ts";
+import { browser, js, privateCookie, sealCookie, shows, showsLive } from "./web-harness.ts";
 
 // SHIP-337.12 (ADR 0031, call 12): going back to a project puts back where you were in it, from this browser's
-// `shipfr_recent_views` cookie, in a real browser (web-harness.ts) against the built binary and web build. Atlas,
+// `shipfr_recent_views` cookie (sealed since ADR 0033), in a real browser (web-harness.ts) against the built binary and web build. Atlas,
 // filtered to its to-do issues, scrolled, with ATL-125 open, comes back by the sidebar, the switcher and the palette;
 // an issue's URL and a filtered URL win over it; Clear filters and Esc are kept as they are; it survives a service
-// restart on a new port through `shipfr open`; the cookie stays within 3 KB with 20 projects; two browsers keep their
+// restart on a new port through `shipfr open`; the cookie stays within its budget with 20 projects; two browsers keep their
 // own; and axe finds nothing in light, dark and at 820 px. Every wait is an arrival check (`shows`).
 
 type M = ReturnType<typeof machine>;
@@ -104,8 +104,24 @@ const selectedRow = (page: Page): Promise<string | null> =>
 	);
 const sidebarProject = (key: string): string =>
 	`nav[aria-label="Workspace"] a[href="/projects/${key}"][data-location]`;
-const recentCookie = async (context: BrowserContext): Promise<string> =>
-	(await context.cookies()).find((cookie) => cookie.name === "shipfr_recent_views")?.value ?? "";
+/** The places the browser keeps, opened with the data folder's key (the cookie is sealed, ADR 0033). */
+const recentCookie = async (context: BrowserContext, m: M): Promise<string> =>
+	(await privateCookie(context, m.data, "shipfr_recent_views")) ?? "";
+/** Waits until the sealed places say what `holds` wants: the page seals each change a moment after it. */
+async function recentShows(
+	context: BrowserContext,
+	m: M,
+	holds: (places: string) => boolean,
+): Promise<string> {
+	let places = "";
+	await expect
+		.poll(async () => {
+			places = await recentCookie(context, m);
+			return holds(places);
+		})
+		.toBe(true);
+	return places;
+}
 
 /** The row across the middle of the list as it is scrolled. */
 const MIDDLE_ROW = `(() => {
@@ -241,16 +257,20 @@ describe.skipIf(browser === null)(
 			},
 		);
 
-		it("survives a restart on a new port, stays within 3 KB with 20 projects, and is kept per browser", async () => {
+		it("survives a restart on a new port, stays within its budget with 20 projects, and is kept per browser", async () => {
 			const { m, atlas, port, context, page } = await setup("light");
 			const origin = new URL(page.url()).origin;
 
-			// Nineteen other projects' places, as old as can be, ahead of Atlas's.
+			// Nineteen other projects' places, as old as can be, ahead of Atlas's: in the plain cookie of a build before ADR
+			// 0033, which the next page seals and clears.
 			const others = Array.from(
 				{ length: 19 },
 				(_, n) =>
 					`${n.toString(16).padStart(16, "0")}:b:PRJ${n}-128:PRJ${n}-131:12480:${encodeURIComponent("state=todo,in_progress&label=web,api&priority=urgent,high&sort=updated")}`,
 			);
+			// A browser from before then has no sealed cookie yet: this page's is cleared, with no page open to write it again.
+			await page.goto("about:blank");
+			await context.clearCookies({ name: "shipfr_recent_views_sealed" });
 			await context.addCookies([
 				{
 					name: "shipfr_recent_views",
@@ -260,11 +280,16 @@ describe.skipIf(browser === null)(
 			]);
 			const left = await leaveAtlas(page, origin);
 			await toWeb(page, origin);
-			// AC-4: twenty projects' places (Atlas web's, Atlas's and eighteen of the others), all of them within 3 KB.
-			const value = await recentCookie(context);
-			expect(`shipfr_recent_views=${value}`.length).toBeLessThanOrEqual(3072);
-			expect(value.split("|")).toHaveLength(21);
+			// AC-4: twenty projects' places (Atlas web's, Atlas's and eighteen of the others), all within the budget
+			// before sealing (2,800 bytes), and the sealed cookie under 4,000.
+			const value = await recentShows(context, m, (places) => places.split("|").length === 21);
+			expect(`shipfr_recent_views=${value}`.length).toBeLessThanOrEqual(2800);
 			expect(value).not.toContain("0000000000000012:");
+			const cookies = await context.cookies();
+			expect(cookies.map((cookie) => cookie.name)).not.toContain("shipfr_recent_views");
+			const sealed = cookies.find((cookie) => cookie.name === "shipfr_recent_views_sealed");
+			expect(`${sealed?.name}=${sealed?.value}`.length).toBeLessThan(4000);
+			expect(sealed?.value).not.toContain("PRJ");
 
 			// AC-3: the service restarts on another port (the old one held), and `shipfr open` opens Atlas's plain address
 			// in the same browser: a new origin, the same place.
@@ -311,13 +336,18 @@ describe.skipIf(browser === null)(
 
 			// An issue no longer in the project, left open over the to-do list: the plain address lands on it once, and
 			// the list is kept without it; the next plain load shows the list.
+			await page.goto("about:blank");
 			await context.addCookies([
-				{ name: "shipfr_recent_views", value: `1|${TAG}::ATL-999:::state=todo`, url: origin },
+				{
+					name: "shipfr_recent_views_sealed",
+					value: sealCookie(m.data, "shipfr_recent_views", `1|${TAG}::ATL-999:::state=todo`),
+					url: origin,
+				},
 			]);
 			await page.goto(`${origin}/projects/ATL`);
 			await page.waitForURL(`${origin}/projects/ATL/issues/ATL-999?state=todo`);
-			await shows(page, `!document.cookie.includes("ATL-999")`);
-			expect(await js<string>(page, "document.cookie")).toContain(`${TAG}::::`);
+			const places = await recentShows(context, m, (text) => !text.includes("ATL-999"));
+			expect(places).toContain(`${TAG}::::`);
 			await page.goto(`${origin}/projects/ATL`);
 			await page.waitForURL(`${origin}/projects/ATL?state=todo`);
 			await page.waitForSelector('[data-issue="ATL-125"]');
@@ -333,7 +363,7 @@ describe.skipIf(browser === null)(
 			await page.goto(`${origin}/projects/ATL`);
 			await page.waitForURL(`${origin}/projects/ATL/views/view-1`);
 			await page.waitForSelector("[data-no-such-view]");
-			await shows(page, `!document.cookie.includes(":vview-1:")`);
+			await recentShows(context, m, (text) => text !== "" && !text.includes(":vview-1:"));
 			await page.goto(`${origin}/projects/ATL`);
 			await page.waitForURL(`${origin}/projects/ATL?state=todo`);
 
@@ -350,7 +380,7 @@ describe.skipIf(browser === null)(
 			await page.waitForSelector('[data-issue="ATL-31"]');
 			run(["view", "remove", later]);
 			await showsLive(page, `document.querySelector("[data-no-such-view]") !== null`);
-			await shows(page, `!document.cookie.includes(":v${later}:")`);
+			await recentShows(context, m, (text) => text !== "" && !text.includes(`:v${later}:`));
 			await page.goto(`${origin}/projects/ATL`);
 			await page.waitForURL(`${origin}/projects/ATL?state=todo`);
 			await accessible(page, "Atlas after its saved view went");

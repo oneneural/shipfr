@@ -1,18 +1,23 @@
 import type { ProjectSummary } from "@shipfr/contracts";
-import { cookieText, cookieValue, writeCookie } from "./lib/cookies.ts";
+import { privateValue, updatePrivate } from "./private-cookies.ts";
 import { projectRef } from "./state.ts";
 
 /**
  * Where you were in each project (SHIP-337.12, ADR 0031 call 12): per project and per list, the list's URL (its
- * filters, sort and open issue), its selected row and its scroll. Kept in this browser only, in one cookie, so it
- * survives the new port at each service start (`lib/cookies.ts`) and needs no service call or file. Two browsers keep
- * their own, as Linear does per device.
+ * filters, sort and open issue), its selected row and its scroll. Kept in this browser only, in one cookie sealed with
+ * the browser key (`private-cookies.ts`, ADR 0033), so it survives the new port at each service start
+ * (`lib/cookies.ts`) and no other server on 127.0.0.1 can read it. Two browsers keep their own, as Linear does per
+ * device.
  */
+/** The cookie that kept the states before ADR 0033; now sealed as `shipfr_recent_views_sealed`, the same text. */
 export const RECENT_VIEWS_COOKIE = "shipfr_recent_views";
 /** How many project and list states the cookie keeps, newest first. */
 export const MAX_RECENT_VIEWS = 20;
-/** The most the whole cookie (`name=value`) may take: older states go first to stay under it. */
-export const MAX_RECENT_BYTES = 3072;
+/**
+ * The most the cookie's text may take with its old name (`shipfr_recent_views=<text>`): older states go first to stay
+ * under it. Sealed, the cookie then stays under 4,000 bytes (ADR 0033).
+ */
+export const MAX_RECENT_BYTES = 2800;
 /** The format's version, first in the value: a value of another version is ignored. */
 const VERSION = "1";
 
@@ -125,7 +130,7 @@ export function decodeRecentViews(value: string | undefined): RecentView[] {
 
 /**
  * The cookie value for these states, newest first: at most 20, and as many of the newest as keep the whole cookie
- * within 3 KB. A state too big to fit alone is left out.
+ * within `MAX_RECENT_BYTES`. A state too big to fit alone is left out.
  */
 export function encodeRecentViews(views: readonly RecentView[]): string {
 	let value = VERSION;
@@ -140,15 +145,10 @@ export function encodeRecentViews(views: readonly RecentView[]): string {
 	return value;
 }
 
-/** The states in a page's `document.cookie`. */
-export function recentViewsFromCookie(cookies: string): RecentView[] {
-	return decodeRecentViews(cookieValue(cookies, RECENT_VIEWS_COOKIE));
-}
-
-/** The cookie that keeps these states, or clears it when there are none. */
-export function recentViewsCookie(views: readonly RecentView[]): string {
+/** The text that keeps these states; null when there are none. */
+export function recentViewsValue(views: readonly RecentView[]): string | null {
 	const value = encodeRecentViews(views);
-	return cookieText(RECENT_VIEWS_COOKIE, value === VERSION ? null : value);
+	return value === VERSION ? null : value;
 }
 
 function sameList(
@@ -224,12 +224,13 @@ export function recoveredTarget(
 	};
 }
 
-// The page's own copy: the cookie, read again before each change so two tabs don't undo each other's.
+// A scroll waiting to settle before it is kept. Each change is applied to the newest states, another tab's too
+// (`updatePrivate`), so two tabs don't undo each other's.
 let pendingScroll: { view: RecentView; timer: ReturnType<typeof setTimeout> } | null = null;
 
 /** The states this browser keeps. */
 export function readRecentViews(): RecentView[] {
-	return recentViewsFromCookie(document.cookie);
+	return decodeRecentViews(privateValue(RECENT_VIEWS_COOKIE));
 }
 
 /** Keeps a list's state as the newest. A scroll alone is kept a moment later, once it settles. */
@@ -262,11 +263,15 @@ export function flushRecentViews(): void {
 /** Forgets a project's list in this browser: a saved view that was removed. */
 export function forgetRecentView(projectUid: string, list: ListRoute): void {
 	flushRecentViews();
-	writeCookie(recentViewsCookie(forgetView(readRecentViews(), projectUid, list)));
+	void updatePrivate(RECENT_VIEWS_COOKIE, (text) =>
+		recentViewsValue(forgetView(decodeRecentViews(text), projectUid, list)),
+	);
 }
 
 function write(view: RecentView): void {
-	writeCookie(recentViewsCookie(rememberView(readRecentViews(), view)));
+	void updatePrivate(RECENT_VIEWS_COOKIE, (text) =>
+		recentViewsValue(rememberView(decodeRecentViews(text), view)),
+	);
 }
 
 if (typeof window !== "undefined") window.addEventListener("pagehide", flushRecentViews);
