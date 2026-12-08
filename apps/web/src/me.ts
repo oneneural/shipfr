@@ -14,6 +14,8 @@ const ME_COOKIE = "shipfr_me";
 /** The most names kept, and the longest one. */
 const MAX_NAMES = 20;
 const MAX_NAME = 100;
+/** The most bytes the kept text may take before sealing, so the sealed cookie stays under 4,000 (as the recent lists'). */
+export const MAX_ME_BYTES = 2800;
 
 /** The names a cookie's text keeps: each once (ignoring case), trimmed, in the order chosen. */
 export function meFromValue(raw: string | undefined): readonly string[] {
@@ -42,9 +44,16 @@ export function cleanNames(names: readonly string[]): readonly string[] {
 	return kept;
 }
 
-/** The text that keeps these names (only characters a cookie value may hold); null when there are none. */
+/**
+ * The text that keeps these names (only characters a cookie value may hold), at most `MAX_ME_BYTES`: the first names
+ * that fit, in the order chosen. Null when there are none.
+ */
 export function meValue(names: readonly string[]): string | null {
-	const kept = cleanNames(names);
+	const kept: string[] = [];
+	for (const name of cleanNames(names)) {
+		if (encodeURIComponent([...kept, name].join("\n")).length > MAX_ME_BYTES) break;
+		kept.push(name);
+	}
 	return kept.length === 0 ? null : encodeURIComponent(kept.join("\n"));
 }
 

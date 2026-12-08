@@ -47,12 +47,19 @@ function inTurn(work: () => Promise<void>): Promise<void> {
 	return turn;
 }
 
+/** How long the first render waits for the key before the page goes on with its preferences in memory. */
+const KEY_WAIT_MS = 2500;
+
 /**
  * Opens the private cookies with the browser key, before the app's first render. The old plain cookies (from before
  * ADR 0033) are read once, sealed under the new names and cleared. A sealed value that doesn't open reads as absent
- * and is cleared. Without a key the preferences live in memory only, and the status bar says so.
+ * and is cleared. Without a key (refused, not given within `waitMs`, or opening the cookies failed) the preferences
+ * live in memory only, and the status bar says so.
  */
-export async function loadPrivateCookies(fetchKey: () => Promise<Outcome<WebKey>>): Promise<void> {
+export async function loadPrivateCookies(
+	fetchKey: () => Promise<Outcome<WebKey>>,
+	waitMs = KEY_WAIT_MS,
+): Promise<void> {
 	if (!canSeal()) {
 		keepInMemory(
 			"This address isn't one where the browser can seal cookies, so the names you go by and your recent lists last only while this page is open.",
@@ -61,29 +68,61 @@ export async function loadPrivateCookies(fetchKey: () => Promise<Outcome<WebKey>
 	}
 	let why: string;
 	try {
-		const answer = await fetchKey();
-		if (answer.ok) {
+		const answer = await withinTime(fetchKey(), waitMs);
+		if (answer === undefined) {
+			why = `ShipFR didn't give this page its browser key within ${waitMs / 1000} s, so the names you go by and your recent lists last only while this page is open.`;
+		} else if (answer.ok) {
 			key = await importSealKey(answer.value.key);
+			// The queue swallows a failure, so it is kept here: a page that couldn't open its cookies isn't sealed.
+			const opened: { failure?: { readonly error: unknown } } = {};
 			await inTurn(async () => {
-				for (const name of NAMES) await adopt(name);
+				try {
+					for (const name of NAMES) await adopt(name);
+				} catch (error) {
+					opened.failure = { error };
+				}
 			});
-			mode = { kind: "sealed" };
-			changed();
-			return;
+			if (opened.failure === undefined) {
+				mode = { kind: "sealed" };
+				changed();
+				return;
+			}
+			why = messageOf(opened.failure.error);
+		} else {
+			why = answer.error.message;
 		}
-		why = answer.error.message;
 	} catch (error) {
-		why = error instanceof Error ? error.message : String(error);
+		why = messageOf(error);
 	}
 	keepInMemory(why);
 }
 
+/** The work's answer, or undefined when it doesn't come within `ms`. */
+async function withinTime<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<undefined>((resolve) => {
+		timer = setTimeout(() => resolve(undefined), ms);
+	});
+	try {
+		return await Promise.race([work, late]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+function messageOf(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
 function keepInMemory(why: string): void {
 	key = null;
-	// The old plain cookies are read, and left as they are: there is no key to seal them with.
+	// The old plain cookies are read into memory and cleared: every server on this host receives them, and without a
+	// key they can't be sealed. A sealed cookie is left as it is, for when the key comes back.
 	for (const name of NAMES) {
 		const plain = cookieValue(document.cookie, name);
-		if (plain !== undefined && plain !== "") values.set(name, plain);
+		if (plain === undefined) continue;
+		if (plain !== "") values.set(name, plain);
+		writeCookie(cookieText(name, null));
 	}
 	mode = { kind: "memory", why };
 	changed();

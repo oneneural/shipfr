@@ -121,7 +121,8 @@ The body of every answer is an `Outcome`; clients read it and not the status.
 `GET /v1/web/key` gives the web app the key it seals its two private cookies with ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#the-browsers-private-preferences-are-sealed-call-3)), so another server on 127.0.0.1, which receives every cookie of the host, learns nothing from them.
 
 - **The answer:** `{ ok: true, data: { key } }`, the 32 bytes of `browser.key` in base64url, made with the first request ([data folder](../../store/docs/data-folder.md#the-browser-key-browserkey)). It is on the browser list, so the owner check, Host, Origin and `Sec-Fetch-Site` guard it; a token call may use it too.
-- **Never cached:** every answer, a refusal included, has `Cache-Control: no-store`. The page keeps the key in memory only.
+- **Never cached:** every answer, the checks' refusals included, has `Cache-Control: no-store`. The page keeps the key in memory only.
+- **On the network** ([below](#on-the-local-network)): a browser gets the key only from a loopback peer (127.0.0.1); from another machine it is `401 service.refused`, `reason: "token"`, while a token call works from anywhere. A page there has no WebCrypto over plain HTTP anyway.
 - **A damaged key:** `503 store.browser_key_invalid` (`store_unavailable`), `details: { path, reason }`, `reason` one of `not_a_file`, `wrong_size`, `not_owned` or `unreadable`, with the hint to remove the file. The file is never repaired or replaced; the page then keeps the two preferences in memory only.
 - A service started without a key (`browserKey` unset in `ServiceAppOptions`) answers it as an unknown route (404).
 

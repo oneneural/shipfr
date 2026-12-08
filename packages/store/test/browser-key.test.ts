@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
 	chmodSync,
 	lstatSync,
@@ -89,6 +90,29 @@ describe("browser.key", () => {
 		if (!read.ok) expect(read.error.hint).toContain(`Remove ${path}`);
 		expect(readdirSync(data).sort()).toStrictEqual(before);
 	});
+
+	it("never follows a link: the file it points to keeps its mode", async () => {
+		const { data, path } = dataFolder();
+		mkdirSync(data);
+		writeFileSync(`${path}.real`, Buffer.alloc(32, 5), { mode: 0o644 });
+		chmodSync(`${path}.real`, 0o644);
+		symlinkSync(`${path}.real`, path);
+		const read = await createBrowserKey(data).read();
+		expect(read).toMatchObject({ ok: false, error: { details: { reason: "not_a_file" } } });
+		expect(lstatSync(`${path}.real`).mode & 0o777).toBe(0o644);
+	});
+
+	it.skipIf(process.platform === "win32")(
+		"refuses a FIFO at once, without waiting on it",
+		async () => {
+			const { data, path } = dataFolder();
+			mkdirSync(data);
+			execFileSync("mkfifo", ["-m", "600", path]);
+			const read = await createBrowserKey(data).read();
+			expect(read).toMatchObject({ ok: false, error: { details: { reason: "not_a_file" } } });
+			expect(lstatSync(path).isFIFO()).toBe(true);
+		},
+	);
 
 	it("refuses a key another user owns", async () => {
 		const { data, path } = dataFolder();

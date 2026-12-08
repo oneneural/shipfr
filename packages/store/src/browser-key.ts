@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { chmod, link, lstat, mkdir, open, readFile, unlink } from "node:fs/promises";
+import { constants } from "node:fs";
+import { link, mkdir, open, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { BrowserKeyInvalidReason, Outcome, WebKey } from "@shipfr/contracts";
 import { syncFolder, tempPath } from "./atomic.ts";
@@ -59,26 +60,42 @@ const WHAT: Readonly<Record<BrowserKeyInvalidReason, string>> = {
 	unreadable: "can't be read",
 };
 
+/**
+ * Opens without following a link (`O_NOFOLLOW`) or waiting on a FIFO (`O_NONBLOCK`), so what is checked, read and
+ * set back to 0600 is the one file the descriptor holds, never a file a link swapped in between.
+ */
+const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+
 /** The key; null when there is no file; the reason when the file can't be used. */
 async function readKey(
 	path: string,
 	ownerUid: number | undefined,
 ): Promise<Buffer | BrowserKeyInvalidReason | null> {
-	let info: Awaited<ReturnType<typeof lstat>>;
+	let handle: Awaited<ReturnType<typeof open>>;
 	try {
-		info = await lstat(path);
+		handle = await open(path, OPEN_FLAGS);
 	} catch (error) {
-		if (errorCode(error) === "ENOENT") return null;
+		const code = errorCode(error);
+		if (code === "ENOENT") return null;
+		// A link (`O_NOFOLLOW`) or a folder.
+		if (code === "ELOOP" || code === "EISDIR" || code === "EMLINK") return "not_a_file";
 		throw error;
 	}
-	if (!info.isFile()) return "not_a_file";
-	if (ownerUid !== undefined && info.uid !== ownerUid) return "not_owned";
-	if (info.size !== KEY_BYTES) return "wrong_size";
-	const key = await readFile(path);
-	if (key.length !== KEY_BYTES) return "wrong_size";
-	// Only now that it is known to be a key: a looser mode is set back to 0600.
-	if ((info.mode & 0o077) !== 0) await chmod(path, 0o600);
-	return key;
+	try {
+		const info = await handle.stat();
+		if (!info.isFile()) return "not_a_file";
+		if (ownerUid !== undefined && info.uid !== ownerUid) return "not_owned";
+		if (info.size !== KEY_BYTES) return "wrong_size";
+		// One byte more than a key, so a file that grew since the stat is caught.
+		const buffer = Buffer.alloc(KEY_BYTES + 1);
+		const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+		if (bytesRead !== KEY_BYTES) return "wrong_size";
+		// Only now that it is known to be a key: a looser mode is set back to 0600, on this file.
+		if ((info.mode & 0o077) !== 0) await handle.chmod(0o600);
+		return buffer.subarray(0, KEY_BYTES);
+	} finally {
+		await handle.close();
+	}
 }
 
 /** Makes a new key at `path`; null when another writer made one first. */

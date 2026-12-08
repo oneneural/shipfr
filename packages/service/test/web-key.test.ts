@@ -39,7 +39,13 @@ const api = Object.fromEntries(
 	]),
 ) as unknown as ShipfrApi;
 
-function setup(read: BrowserKey["read"] | null, owner: OwnerAnswer = { kind: "owner" }) {
+const LAN = "192.168.1.20";
+
+function setup(
+	read: BrowserKey["read"] | null,
+	owner: OwnerAnswer = { kind: "owner" },
+	{ network = false, peer = "127.0.0.1" }: { network?: boolean; peer?: string } = {},
+) {
 	let reads = 0;
 	const app = createServiceApp({
 		api,
@@ -48,6 +54,7 @@ function setup(read: BrowserKey["read"] | null, owner: OwnerAnswer = { kind: "ow
 		status,
 		onStop: () => undefined,
 		ownerCheck: async () => owner,
+		...(network ? { network: { addresses: () => [LAN] } } : {}),
 		...(read === null
 			? {}
 			: {
@@ -59,14 +66,16 @@ function setup(read: BrowserKey["read"] | null, owner: OwnerAnswer = { kind: "ow
 					},
 				}),
 	});
+	const loopback = peer === "127.0.0.1";
 	const socket = {
-		remoteAddress: "127.0.0.1",
+		remoteAddress: peer,
 		remotePort: 51234,
-		localAddress: "127.0.0.1",
+		localAddress: loopback ? "127.0.0.1" : LAN,
 		localPort: PORT,
 	};
+	const base = loopback ? BASE : `http://${LAN}:${PORT}`;
 	const get = (headers: Record<string, string> = {}) =>
-		app.request(`${BASE}/v1/web/key`, { headers }, { incoming: { socket } });
+		app.request(`${base}/v1/web/key`, { headers }, { incoming: { socket } });
 	return { get, reads: () => reads };
 }
 
@@ -107,13 +116,39 @@ describe("GET /v1/web/key", () => {
 		const other = setup(async () => ({ ok: true, value: KEY, warnings: [] }), { kind: "other" });
 		const refused = await other.get(page);
 		expect(refused.status).toBe(403);
+		expect(refused.headers.get("cache-control")).toBe("no-store");
 		expect(await refused.json()).toMatchObject({ error: { details: { reason: "owner" } } });
 		expect(other.reads()).toBe(0);
 
 		const { get, reads } = setup(async () => ({ ok: true, value: KEY, warnings: [] }));
-		expect((await get({ "sec-fetch-site": "cross-site" })).status).toBe(403);
-		expect((await get({ authorization: "Bearer wrong" })).status).toBe(401);
+		for (const [headers, code] of [
+			[{ "sec-fetch-site": "cross-site" }, 403],
+			[{ authorization: "Bearer wrong" }, 401],
+		] as const) {
+			const response = await get(headers);
+			expect(response.status).toBe(code);
+			// A refusal is never cached either.
+			expect(response.headers.get("cache-control")).toBe("no-store");
+		}
 		expect(reads()).toBe(0);
+	});
+
+	it("on the network, gives a browser the key on loopback only, and a token call anywhere", async () => {
+		const key = async (): Promise<Outcome<WebKey>> => ({ ok: true, value: KEY, warnings: [] });
+		const elsewhere = setup(key, { kind: "owner" }, { network: true, peer: "192.168.1.30" });
+		const refused = await elsewhere.get(page);
+		expect(refused.status).toBe(401);
+		expect(refused.headers.get("cache-control")).toBe("no-store");
+		expect(await refused.json()).toMatchObject({
+			error: { code: "service.refused", details: { reason: "token" } },
+		});
+		expect(elsewhere.reads()).toBe(0);
+		const token = await elsewhere.get({ authorization: `Bearer ${TOKEN}` });
+		expect(token.status).toBe(200);
+		expect(elsewhere.reads()).toBe(1);
+
+		const here = setup(key, { kind: "owner" }, { network: true });
+		expect((await here.get(page)).status).toBe(200);
 	});
 
 	it("is no route when the service has no key to give", async () => {

@@ -1,6 +1,7 @@
 import type { Outcome, WebKey } from "@shipfr/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { importSealKey, openValue, sealValue } from "../src/lib/sealed.ts";
+import { MAX_ME_BYTES, meFromValue, meValue } from "../src/me.ts";
 import {
 	decodeRecentViews,
 	MAX_RECENT_VIEWS,
@@ -108,6 +109,21 @@ describe("sealed values", () => {
 		const cookie = `shipfr_recent_views_sealed=${await sealValue(key, "shipfr_recent_views_sealed", text)}`;
 		expect(cookie.length).toBeLessThan(4000);
 	});
+
+	it("keep the names' cookie under 4,000 bytes, the first names chosen first", async () => {
+		const key = await importSealKey(KEY);
+		// Twenty names of 100 characters that each take 9 bytes encoded: far over the budget.
+		const names = Array.from({ length: 20 }, (_, n) => `${n}${"漢".repeat(99)}`);
+		const text = meValue(names) ?? "";
+		expect(text.length).toBeLessThanOrEqual(MAX_ME_BYTES);
+		const kept = meFromValue(text);
+		expect(kept.length).toBeGreaterThan(0);
+		expect(kept).toStrictEqual(names.slice(0, kept.length));
+		const cookie = `shipfr_me_sealed=${await sealValue(key, "shipfr_me_sealed", text)}`;
+		expect(cookie.length).toBeLessThan(4000);
+		// Names that fit are all kept.
+		expect(meFromValue(meValue(["Dana", "dana-bot"]) ?? "")).toStrictEqual(["Dana", "dana-bot"]);
+	});
 });
 
 describe("the private cookies", () => {
@@ -211,7 +227,7 @@ describe("the private cookies", () => {
 		]);
 	});
 
-	it("live in memory only without the key, write no cookie, and say why", async () => {
+	it("live in memory only without the key, clear the old plain cookies, write none, and say why", async () => {
 		const { jar, document } = cookieJar({ shipfr_me: "Dana" });
 		const { cookies, me } = await page(document);
 		const refused = async (): Promise<Outcome<WebKey>> => ({
@@ -231,7 +247,8 @@ describe("the private cookies", () => {
 		me.setMe(["Kim"]);
 		await cookies.privateWritten();
 		expect(cookies.privateValue("shipfr_me")).toBe("Kim");
-		expect([...jar]).toStrictEqual([["shipfr_me", "Dana"]]);
+		// Every server on the host receives a plain cookie: it is read into memory and cleared.
+		expect([...jar]).toStrictEqual([]);
 
 		// A service that doesn't answer is the same.
 		const lost = await page(cookieJar().document);
@@ -243,5 +260,44 @@ describe("the private cookies", () => {
 			kind: "memory",
 			why: "Nothing is listening.",
 		});
+	});
+
+	it("go on in memory when the key doesn't come in time, so the page still opens", async () => {
+		vi.useFakeTimers();
+		try {
+			const { jar, document } = cookieJar({ shipfr_recent_views: "1|abc::::" });
+			const { cookies } = await page(document);
+			const loading = cookies.loadPrivateCookies(
+				() => new Promise<Outcome<WebKey>>(() => undefined),
+			);
+			await vi.advanceTimersByTimeAsync(2500);
+			await loading;
+			expect(cookies.privateMode()).toMatchObject({ kind: "memory" });
+			const mode = cookies.privateMode();
+			if (mode.kind === "memory") expect(mode.why).toContain("within 2.5 s");
+			expect(cookies.privateValue("shipfr_recent_views")).toBe("1|abc::::");
+			expect([...jar]).toStrictEqual([]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("go on in memory, not sealed, when opening the cookies fails", async () => {
+		const { jar, document } = cookieJar({ shipfr_me: "Dana" });
+		const { cookies } = await page(document);
+		const encrypt = vi
+			.spyOn(globalThis.crypto.subtle, "encrypt")
+			.mockRejectedValue(new Error("The browser couldn't seal."));
+		try {
+			await cookies.loadPrivateCookies(keyAnswer());
+		} finally {
+			encrypt.mockRestore();
+		}
+		expect(cookies.privateMode()).toStrictEqual({
+			kind: "memory",
+			why: "The browser couldn't seal.",
+		});
+		expect(cookies.privateValue("shipfr_me")).toBe("Dana");
+		expect([...jar.keys()].filter((name) => !name.endsWith("_sealed"))).toStrictEqual([]);
 	});
 });

@@ -208,6 +208,12 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		return "browser";
 	};
 
+	// The key the page seals its private cookies with is never cached: not its answer, nor any refusal of it.
+	app.use(WEB_KEY_ROUTE, async (c, next) => {
+		await next();
+		c.res.headers.set("cache-control", "no-store");
+	});
+
 	app.use(async (_c, next) => {
 		activity?.begin();
 		try {
@@ -492,15 +498,25 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	});
 
 	// The key the page seals its private cookies with (ADR 0033): the owner check above keeps it to the owner, and no
-	// cache keeps a copy.
+	// cache keeps a copy (the middleware above). On the network (ADR 0022) a browser gets it only from this machine's
+	// loopback: a page on another machine has no WebCrypto over plain HTTP, and its peer is no one the key protects.
 	app.get(WEB_KEY_ROUTE, async (c) => {
-		const { browserKey } = options;
-		const response =
-			browserKey === undefined
-				? answer(c, fail("invalid_input", `No route GET ${WEB_KEY_ROUTE}.`), 404)
-				: answer(c, await browserKey.read());
-		response.headers.set("cache-control", "no-store");
-		return response;
+		const { browserKey, network } = options;
+		if (browserKey === undefined) {
+			return answer(c, fail("invalid_input", `No route GET ${WEB_KEY_ROUTE}.`), 404);
+		}
+		if (network !== undefined && vias.get(c) === "browser") {
+			const socket = (c.env as NodeBindings | undefined)?.incoming?.socket;
+			if (!isLoopbackPeer(socket === undefined ? undefined : endsOf(socket).remoteAddress)) {
+				return refuse(
+					c,
+					401,
+					"token",
+					`GET ${WEB_KEY_ROUTE} needs the service token from a network address; a browser gets it on 127.0.0.1 only.`,
+				);
+			}
+		}
+		return answer(c, await browserKey.read());
 	});
 
 	app.get(SERVICE_STATUS_ROUTE, (c) =>

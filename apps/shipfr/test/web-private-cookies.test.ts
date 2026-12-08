@@ -150,10 +150,11 @@ describe.skipIf(browser === null)("the web app's private cookies (ADR 0033)", ()
 		expect(
 			await js<string>(page, `document.querySelector("[data-private-memory]").title`),
 		).toContain("browser.key is not a regular file");
-		// No sealed cookie is written, and the old plain one is left as it was.
-		expect((await context.cookies()).map((cookie) => cookie.name)).toStrictEqual([
-			"shipfr_recent_views",
-		]);
+		// The old plain cookie was read (the page went back to the list as left) and cleared, so no server on the host
+		// receives it; no sealed cookie is written.
+		await expect
+			.poll(async () => (await context.cookies()).map((cookie) => cookie.name))
+			.toStrictEqual([]);
 	});
 
 	const secondUser = noSecondUser();
