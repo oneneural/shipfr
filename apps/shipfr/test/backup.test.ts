@@ -1,0 +1,366 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+	appendFileSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import type {
+	BackupCreated,
+	BackupList,
+	BackupManifest,
+	BackupRuntime,
+	Envelope,
+	ExportManifest,
+} from "@shipfr/contracts";
+import { afterEach, describe, expect, it } from "vitest";
+import { failed, machine, snapshot, success } from "./harness.ts";
+import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
+
+// SHIP-345.3, ADR 0032: `shipfr backup create` and `backup list` from a project folder, through the service's HTTP API
+// and over MCP. A backup is the content part as `export archive` writes it and shipfr-backup/ beside it, written only
+// into the data folder's backups/ (0700, the file 0600) unless the CLI's own --output names a file; it never replaces
+// one, a dry run writes nothing, and the review key's bytes are in no output, log or event.
+
+type M = ReturnType<typeof machine>;
+
+const UNZIP = spawnSync("unzip", ["-v"], { stdio: "ignore" }).error === undefined;
+
+/** A review key whose encodings no other test value holds. */
+const KEY = Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 59 + 3) & 0xff));
+const KEY_ID = createHash("sha256").update(KEY).digest("hex").slice(0, 16);
+const KEY_FORMS = [KEY.toString("hex"), KEY.toString("base64"), KEY.toString("base64url")];
+
+function expectNoKey(text: string, where: string): void {
+	for (const form of KEY_FORMS) expect(text.includes(form), `${where} holds the key`).toBe(false);
+}
+
+/** Every file of the data folder but the key and the backups: none may hold the key in any form. */
+function expectNoKeyInDataFolder(m: M): void {
+	const walk = (folder: string): void => {
+		for (const entry of readdirSync(folder, { withFileTypes: true })) {
+			const path = join(folder, entry.name);
+			if (entry.isDirectory()) {
+				if (entry.name !== "backups") walk(path);
+			} else if (entry.isFile() && entry.name !== "review.key") {
+				const bytes = readFileSync(path);
+				expect(bytes.includes(KEY), `${path} holds the key's bytes`).toBe(false);
+				expectNoKey(bytes.toString("latin1"), path);
+			}
+		}
+	};
+	walk(m.data);
+}
+
+/** The atlas fixture registered, with an issue body naming a local image, a claim and the review key. */
+async function atlas(m: M): Promise<string> {
+	const root = m.project("atlas");
+	expect((await m.run(["project", "add", "--actor", "dana"], root)).code).toBe(0);
+	mkdirSync(join(root, "assets"));
+	writeFileSync(join(root, "assets", "shot.png"), Buffer.from("89504e470d0a1a0a0000000d", "hex"));
+	appendFileSync(
+		join(root, ".shipfr", "issues", "ATL-9-write-the-readme.md"),
+		"\n![shot](assets/shot.png)\n",
+	);
+	const claimed = await m.run(["issue", "claim", "ATL-43", "--actor", "ship-cl"], root);
+	expect(claimed.code, claimed.stderr).toBe(0);
+	writeFileSync(join(m.data, "review.key"), KEY, { mode: 0o600 });
+	return root;
+}
+
+/** One entry's bytes, through unzip. */
+const unzipped = (zip: string, entry: string): Buffer =>
+	execFileSync("unzip", ["-p", zip, entry], { maxBuffer: 64 * 1024 * 1024 });
+
+const agents: Client[] = [];
+afterEach(async () => {
+	for (const agent of agents.splice(0)) await agent.close().catch(() => undefined);
+});
+
+describe("shipfr backup create and backup list", () => {
+	it.skipIf(!UNZIP)(
+		"backs the project up into backups/ with its runtime state and key, and lists it (AC-1, AC-2, AC-4)",
+		async () => {
+			const m = machine();
+			const root = await atlas(m);
+			const before = snapshot(root);
+
+			const run = await m.run(["backup", "create", "--json"], root);
+			expect(run.code, run.stderr).toBe(0);
+			expectNoKey(run.stdout + run.stderr, "backup create --json");
+			expect(snapshot(root)).toStrictEqual(before);
+			const envelope = success<BackupCreated>(run);
+			const result = envelope.data;
+			const backups = join(m.data, "backups");
+			expect(result.path).toBe(join(backups, "ATL-20261129T123456Z.zip"));
+			expect(envelope.meta.warnings.map((w) => w.code)).toContain("backup.holds_review_key");
+			const zip = result.path as string;
+			expect(statSync(backups).mode & 0o777).toBe(0o700);
+			expect(statSync(zip).mode & 0o777).toBe(0o600);
+			expect(result.size).toBe(statSync(zip).size);
+			expect(result.review_key).toEqual({ included: true, key_id: KEY_ID });
+
+			// Two top folders: the project's, which is export archive's, and shipfr-backup/.
+			expect(execFileSync("unzip", ["-tq", zip], { encoding: "utf8" })).toContain(
+				"No errors detected",
+			);
+			const names = execFileSync("unzip", ["-Z1", zip], { encoding: "utf8" }).trim().split("\n");
+			expect(new Set(names.map((name) => name.split("/")[0]))).toEqual(
+				new Set(["atlas", "shipfr-backup"]),
+			);
+			expect(names).toContain("atlas/assets/shot.png");
+			expect(names.slice(-3)).toEqual([
+				"shipfr-backup/backup.json",
+				"shipfr-backup/runtime.json",
+				"shipfr-backup/review.key",
+			]);
+			expect(unzipped(zip, "shipfr-backup/review.key")).toEqual(KEY);
+
+			// The content part checks against its manifest, file by file.
+			const content = JSON.parse(
+				unzipped(zip, "atlas/shipfr-export.json").toString("utf8"),
+			) as ExportManifest;
+			for (const file of content.files) {
+				const bytes = unzipped(zip, `atlas/${file.path}`);
+				expect(createHash("sha256").update(bytes).digest("hex"), file.path).toBe(file.sha256);
+				expect(bytes).toEqual(readFileSync(join(root, file.path)));
+			}
+			expect(content.files.find((f) => f.path === "assets/shot.png")?.role).toBe("image");
+
+			const manifest = JSON.parse(
+				unzipped(zip, "shipfr-backup/backup.json").toString("utf8"),
+			) as BackupManifest;
+			const runtimeBytes = unzipped(zip, "shipfr-backup/runtime.json");
+			expect(manifest).toMatchObject({
+				shipfr_backup: 1,
+				project: { key: "ATL", name: "Atlas" },
+				root: "atlas",
+				content_revision: content.revision,
+				runtime: {
+					sha256: createHash("sha256").update(runtimeBytes).digest("hex"),
+					schema: 7,
+					counts: { claims: 1, executions: 0 },
+				},
+				review_key: { included: true, key_id: KEY_ID },
+			});
+			expect(manifest.left_out.map((item) => item.what)).toContain("browser_key");
+
+			// The claim's row, with the holder's digest and never the CLI's token for it.
+			const runtime = JSON.parse(runtimeBytes.toString("utf8")) as BackupRuntime;
+			expect(runtime.claims).toHaveLength(1);
+			expect(runtime.claims[0]).toMatchObject({ actor: "ship-cl", state: "held" });
+			expect(String(runtime.claims[0]?.holder)).toMatch(/^[0-9a-f]{64}$/);
+			const holders = join(m.data, "holders");
+			for (const name of existsSync(holders) ? readdirSync(holders) : []) {
+				const token = readFileSync(join(holders, name), "utf8").trim();
+				expect(runtimeBytes.toString("utf8")).not.toContain(token);
+			}
+
+			// The human answer and the list name the key only by its ID.
+			const human = await m.run(["backup", "create"], root);
+			expect(human.code, human.stderr).toBe(0);
+			expectNoKey(human.stdout + human.stderr, "backup create");
+			expect(human.stdout).toContain(`included, key ID ${KEY_ID}`);
+			expect(human.stdout).toContain("ATL-20261129T123456Z-2.zip");
+			expect(human.stderr).toContain("keep it like a password");
+
+			const list = success<BackupList>(await m.run(["backup", "list", "--json"], root)).data;
+			expect(list.folder).toBe(backups);
+			expect(list.backups.map((b) => [b.name, b.review_key, b.problem])).toEqual([
+				["ATL-20261129T123456Z-2.zip", true, null],
+				["ATL-20261129T123456Z.zip", true, null],
+			]);
+			const listed = await m.run(["backup", "list"], root);
+			expect(listed.stdout).toContain("2 backups in");
+			expectNoKey(listed.stdout + listed.stderr, "backup list");
+			expectNoKeyInDataFolder(m);
+		},
+	);
+
+	it("writes --output in this process, never over a file, and leaves the key out with --no-review-key (AC-2)", async () => {
+		const m = machine();
+		const root = await atlas(m);
+		const out = m.folder("out");
+		const run = await m.run(
+			["backup", "create", "--output", "../out/atlas.zip", "--no-review-key", "--json"],
+			join(root, "docs"),
+		);
+		expect(run.code, run.stderr).toBe(0);
+		const result = success<BackupCreated>(run).data;
+		const target = join(out, "atlas.zip");
+		expect(result.path).toBe(target);
+		expect(result.review_key).toEqual({ included: false, key_id: null });
+		expect(statSync(target).mode & 0o777).toBe(0o600);
+		expect(success<BackupCreated>(run).meta.warnings.map((w) => w.code)).not.toContain(
+			"backup.holds_review_key",
+		);
+		expect(existsSync(join(m.data, "backups"))).toBe(false);
+		const bytes = readFileSync(target);
+		expect(bytes.includes(KEY)).toBe(false);
+
+		const again = await m.run(["backup", "create", "--output", target, "--json"], root);
+		expect(again.code).toBe(4);
+		expect(failed(again).error).toMatchObject({ code: "export.exists", details: { path: target } });
+		expect(readFileSync(target)).toEqual(bytes);
+		expect(readdirSync(out)).toEqual(["atlas.zip"]);
+		const inside = await m.run(
+			["backup", "create", "--output", join(root, ".shipfr", "b.zip"), "--json"],
+			root,
+		);
+		expect(failed(inside).error.code).toBe("invalid_input");
+		expect(existsSync(join(root, ".shipfr", "b.zip"))).toBe(false);
+	});
+
+	it("lists what a backup would hold and every link leaving it with --dry-run, and writes nothing (AC-3)", async () => {
+		const m = machine();
+		const root = await atlas(m);
+		appendFileSync(
+			join(root, ".shipfr", "issues", "ATL-9-write-the-readme.md"),
+			"![up](../outside.png)\n",
+		);
+		const project = snapshot(root);
+		const data = snapshot(m.data);
+		const run = await m.run(["backup", "create", "--dry-run", "--json"], root);
+		expect(run.code, run.stderr).toBe(0);
+		expect(snapshot(root)).toStrictEqual(project);
+		expect(snapshot(m.data)).toStrictEqual(data);
+		expectNoKey(run.stdout + run.stderr, "backup create --dry-run");
+		const result = success<BackupCreated>(run).data;
+		expect(result).toMatchObject({
+			dry_run: true,
+			path: null,
+			size: null,
+			review_key: { included: true, key_id: KEY_ID },
+			runtime: { claims: 1 },
+		});
+		expect(result.links_leaving).toContainEqual({
+			kind: "image",
+			from: ".shipfr/issues/ATL-9-write-the-readme.md",
+			to: "../outside.png",
+			at_source: "unresolved",
+			why: "outside_root",
+		});
+		expect(result.left_out.map((item) => item.what)).toEqual([
+			"claim_holders",
+			"holder_tokens",
+			"receipts",
+			"journal",
+			"runner_checkins",
+			"activity",
+			"search_index",
+			"machine_paths",
+			"browser_key",
+			"service",
+			"git",
+			"other_mount_files",
+			"bound_repository_documents",
+		]);
+		const human = await m.run(["backup", "create", "--dry-run"], root);
+		expect(human.stdout).toContain("A backup of ATL  Atlas would hold");
+		expect(human.stdout).toContain("Links leaving the backup (1)");
+		expect(human.stdout).toContain("Nothing was written.");
+		expect(snapshot(m.data)).toStrictEqual(data);
+	});
+
+	it.skipIf(!UNZIP)(
+		"writes only into backups/ through the service's HTTP API and MCP, and no answer, log or event holds the key (AC-2, AC-4)",
+		async () => {
+			const m = machine();
+			const root = await atlas(m);
+			const service = await startService(m);
+			const record = serviceFiles(m).read();
+			if (record === null) throw new Error("no service record");
+			const post = async (method: string, body: unknown) => {
+				const response = await fetch(`${service.address}/v1/${method}`, {
+					method: "POST",
+					headers: { authorization: `Bearer ${record.token}`, "content-type": "application/json" },
+					body: JSON.stringify(body),
+				});
+				const text = await response.text();
+				expectNoKey(text, `POST /v1/${method}`);
+				return {
+					status: response.status,
+					body: JSON.parse(text) as Envelope<unknown> & { ok: boolean },
+				};
+			};
+
+			const made = await post("createBackup", { scope: { cwd: root } });
+			expect(made.status).toBe(200);
+			const created = (made.body as unknown as { value: BackupCreated }).value;
+			expect(created.path?.startsWith(join(m.data, "backups", "ATL-"))).toBe(true);
+			expect(statSync(created.path as string).mode & 0o777).toBe(0o600);
+			expect(unzipped(created.path as string, "shipfr-backup/review.key")).toEqual(KEY);
+
+			// No route writes a path its caller names.
+			const named = await post("createBackup", {
+				scope: { cwd: root },
+				output: join(m.home, "elsewhere.zip"),
+			});
+			expect(named.status).toBe(400);
+			expect(existsSync(join(m.home, "elsewhere.zip"))).toBe(false);
+			// A page can't make or list a backup.
+			const fromPage = await fetch(`${service.address}/v1/listBackups`, {
+				method: "POST",
+				headers: { "content-type": "application/json", origin: service.address },
+				body: "{}",
+			});
+			expect(fromPage.status).toBe(401);
+
+			// The CLI goes through the running service for backups/, as MCP does.
+			const viaCli = shipfr(["backup", "create", "--json"], root, m);
+			expect(viaCli.code, viaCli.stderr).toBe(0);
+			expectNoKey(viaCli.stdout + viaCli.stderr, "backup create through the service");
+
+			const transport = new StdioClientTransport({
+				command: process.execPath,
+				args: [bin, "mcp", "start", "--actor", "dana"],
+				cwd: root,
+				env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+				stderr: "pipe",
+			});
+			let mcpStderr = "";
+			transport.stderr?.on("data", (chunk: Buffer) => {
+				mcpStderr += chunk.toString("utf8");
+			});
+			const client = new Client({ name: "claude-code", version: "0" });
+			await client.connect(transport);
+			agents.push(client);
+			const tool = async <T>(name: string, args: Record<string, unknown>): Promise<T> => {
+				const result = await client.callTool({ name, arguments: args });
+				const text = (result.content as { type: string; text: string }[])[0]?.text ?? "";
+				expectNoKey(text, name);
+				const envelope = result.structuredContent as unknown as Envelope<T>;
+				if (!envelope.ok) throw new Error(JSON.stringify(envelope.error));
+				return envelope.data;
+			};
+			const dry = await tool<BackupCreated>("backup_create", { dry_run: true });
+			expect(dry).toMatchObject({ dry_run: true, path: null, review_key: { key_id: KEY_ID } });
+			const viaMcp = await tool<BackupCreated>("backup_create", { review_key: false });
+			expect(viaMcp.path?.startsWith(join(m.data, "backups"))).toBe(true);
+			expect(viaMcp.review_key.included).toBe(false);
+			const list = await tool<BackupList>("backup_list", {});
+			expect(list.backups).toHaveLength(3);
+			expect(list.backups.filter((b) => b.review_key === false)).toHaveLength(1);
+			const refused = await client.callTool({
+				name: "backup_create",
+				arguments: { output: join(m.home, "x.zip") },
+			});
+			expect(refused.isError).toBe(true);
+			expect(existsSync(join(m.home, "x.zip"))).toBe(false);
+			await client.close();
+			agents.splice(0);
+			expectNoKey(mcpStderr, "mcp start's standard error");
+
+			// The service's log and event files, and every other file of the data folder.
+			shipfr(["service", "stop"], root, m);
+			expectNoKeyInDataFolder(m);
+		},
+	);
+});

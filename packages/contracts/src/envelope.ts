@@ -119,6 +119,8 @@ export type CommandName =
 	| "import.bundle"
 	| "export.bundle"
 	| "export.archive"
+	| "backup.create"
+	| "backup.list"
 	| "import.csv"
 	| "import.json"
 	| "workflow.show"

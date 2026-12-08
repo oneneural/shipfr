@@ -175,6 +175,8 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		importBacklog: answer,
 		checkImportBundle: answer,
 		exportBundle: answer,
+		createBackup: answer,
+		listBackups: answer,
 		importBundle: answer,
 		importFile: answer,
 		bindRepository: answer,
@@ -216,6 +218,10 @@ async function run(
 			ok: false,
 			error: { code: "internal", message: "export archive is not used here." },
 		}),
+		backup = async () => ({
+			ok: false,
+			error: { code: "internal", message: "backup --output is not used here." },
+		}),
 	}: {
 		tty?: boolean;
 		env?: object;
@@ -231,6 +237,7 @@ async function run(
 		user?: string;
 		written?: Map<string, Uint8Array>;
 		archive?: CliIo["exportArchive"];
+		backup?: CliIo["writeBackup"];
 	} = {},
 ) {
 	let stdout = "";
@@ -268,6 +275,7 @@ async function run(
 		stderr: { write: (t: string) => (stderr += t), isTTY: tty },
 		api,
 		exportArchive: archive,
+		writeBackup: backup,
 		service,
 		mcp,
 		browser,

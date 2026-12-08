@@ -27,6 +27,8 @@ import {
 } from "@shipfr/service";
 import {
 	createBacklogReader,
+	createBackupFolder,
+	createBackupKeyReader,
 	createBundleReader,
 	createFileActivityStore,
 	createFileAgents,
@@ -132,6 +134,15 @@ function realPorts(
 		},
 		content: createFileContentStore(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
 		seals: createReviewSeals(dataFolder),
+		// Backups (ADR 0032): the service writes them only into `backups/`; `--output` is the CLI's own process's.
+		backup: {
+			files: createShipfrFilesReader(),
+			writer: createZipWriter(),
+			folder: createBackupFolder(dataFolder),
+			rows: runtime,
+			key: createBackupKeyReader(dataFolder),
+			version: VERSION,
+		},
 		registry: createFileRegistry(dataFolder),
 		agents: createFileAgents(dataFolder),
 		backlog: createBacklogReader(),
@@ -251,6 +262,11 @@ export function main(io: AppIo): Promise<number> {
 		writeFile: (path, bytes) => writeWhole(resolve(io.cwd, path), bytes),
 		exportArchive: ({ output, ...input }) =>
 			inProcess.exportArchive({
+				...input,
+				...(output === undefined ? {} : { output: resolve(io.cwd, output) }),
+			}),
+		writeBackup: ({ output, ...input }) =>
+			inProcess.writeBackup({
 				...input,
 				...(output === undefined ? {} : { output: resolve(io.cwd, output) }),
 			}),

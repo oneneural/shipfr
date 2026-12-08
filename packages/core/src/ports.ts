@@ -2,6 +2,7 @@ import type {
 	ActivityEntry,
 	ActivityKind,
 	AgentProfile,
+	BackupRow,
 	Change,
 	ChangeOrigin,
 	Diagnostic,
@@ -2314,6 +2315,8 @@ export interface Ports {
 	readonly activity?: ActivityStore;
 	/** Writing archives (ADR 0025): only the CLI's in-process ShipFR has it; `export archive` needs it. */
 	readonly archive?: ArchivePorts;
+	/** Backups (ADR 0032): the service's and the CLI's ShipFR have it; `createBackup` and `listBackups` need it. */
+	readonly backup?: BackupPorts;
 }
 
 /**
@@ -2356,6 +2359,8 @@ export interface ArchiveEntry {
 	readonly bytes: Uint8Array | null;
 	/** ISO 8601 in UTC: the entry's modification time. */
 	readonly modifiedAt: string;
+	/** A file's Unix mode; 0644 when omitted. A backup's `review.key` is 0600. */
+	readonly mode?: number;
 }
 
 /** An archive being written to a temporary file; nothing is at the target until `commit`. */
@@ -2380,7 +2385,7 @@ export type ArchiveOpen =
 
 /** Writes zip archives (ADR 0025): a folder that can't be written throws `io.failure`. */
 export interface ArchiveWriter {
-	open(target: string): Promise<ArchiveOpen>;
+	open(target: string, options?: ArchiveOpenOptions): Promise<ArchiveOpen>;
 }
 
 /** What `export archive` needs beyond the content reader; only the process that asked has it, never the service. */
@@ -2388,6 +2393,76 @@ export interface ArchivePorts {
 	readonly files: ShipfrFilesReader;
 	readonly writer: ArchiveWriter;
 	/** The ShipFR version the manifest names. */
+	readonly version: string;
+}
+
+/** How an archive's file is created. */
+export interface ArchiveOpenOptions {
+	/** Creates the file at mode 0600 instead of 0644: a backup, which may hold the review key. */
+	readonly private?: boolean;
+}
+
+/**
+ * A project's runtime rows for a backup (ADR 0032), read in one read transaction, as `runtime.sqlite` stores them,
+ * sorted by primary key; `worktree_path` and `common_dir` already null. Never creates or migrates the store: without
+ * one there are no rows, at this ShipFR's schema.
+ */
+export type BackupRowsRead =
+	| {
+			readonly kind: "read";
+			/** The store's `user_version`. */
+			readonly schema: number;
+			readonly claimEpochs: readonly BackupRow[];
+			readonly claims: readonly BackupRow[];
+			readonly executions: readonly BackupRow[];
+	  }
+	| { readonly kind: "unavailable"; readonly message: string };
+
+export interface BackupRowsReader {
+	readBackupRows(projectUid: string): Promise<BackupRowsRead>;
+}
+
+/**
+ * The review key for a backup (ADR 0032): its bytes go only into the backup's `review.key` entry, and only its
+ * fingerprint anywhere else. No file is `none`; one that isn't a 32-byte regular file throws `PortFailure`, whose
+ * message never holds the bytes.
+ */
+export interface BackupKeyReader {
+	readKey(): Promise<
+		| { readonly kind: "none" }
+		| { readonly kind: "read"; readonly bytes: Uint8Array; readonly keyId: string }
+	>;
+}
+
+/** A file of `backups/`, as `backup list` reads it. */
+export interface BackupFileRead {
+	readonly name: string;
+	readonly path: string;
+	readonly size: number;
+	/** `backup.json`'s bytes, or why they can't be read. */
+	readonly manifest:
+		| { readonly kind: "read"; readonly bytes: Uint8Array }
+		| { readonly kind: "unreadable"; readonly why: string };
+}
+
+/** The data folder's `backups/` (ADR 0032). */
+export interface BackupFolder {
+	/** The folder, absolute, whether or not it exists. */
+	readonly path: string;
+	/** Makes the folder at mode 0700 when it is missing; throws `io.failure` when it can't. */
+	ensure(): Promise<void>;
+	/** Every `*.zip` regular file in it with its `backup.json`; a missing folder lists as none. Reads only. */
+	list(): Promise<readonly BackupFileRead[]>;
+}
+
+/** What backups need beyond the usual ports. */
+export interface BackupPorts {
+	readonly files: ShipfrFilesReader;
+	readonly writer: ArchiveWriter;
+	readonly folder: BackupFolder;
+	readonly rows: BackupRowsReader;
+	readonly key: BackupKeyReader;
+	/** The ShipFR version the manifests name. */
 	readonly version: string;
 }
 

@@ -27,6 +27,10 @@ import { decode, encode, pageOf } from "./page.ts";
 import {
 	type ActivityListArgs,
 	activityListSchema,
+	type BackupCreateArgs,
+	type BackupListArgs,
+	backupCreateSchema,
+	backupListSchema,
 	type ControlAckArgs,
 	type ControlListArgs,
 	type CycleCreateArgs,
@@ -1557,6 +1561,31 @@ export const TOOLS: readonly Tool[] = [
 			};
 			return { ...listed, value };
 		},
+	}),
+	tool<BackupCreateArgs>({
+		name: "backup_create",
+		title: "Back up a project",
+		description:
+			"Backs up the project and its runtime state (as `shipfr backup create --json`, ADR 0032): one zip in the data folder's backups/ (mode 0700, the file 0600) holding the project's files as export archive writes them, with shipfr-export.json, and shipfr-backup/ with backup.json, runtime.json (claims, the claim epoch, executions with machine paths null, the agent profiles they name; never a holder token) and the review key unless review_key is false. Never writes into the project or over a file; a file changed while it runs is export.changed, and nothing is left. The answer names the file, counts by role and runtime table, the key's fingerprint (key_id, never the key), what was skipped and left out, and every link leaving the backup. dry_run lists the same and writes nothing. Only the CLI writes elsewhere (--output).",
+		schema: backupCreateSchema,
+		command: "backup.create",
+		readOnly: false,
+		call: (api, args, cwd) =>
+			api.createBackup({
+				scope: scopeOf(cwd, args.project),
+				...(args.review_key === undefined ? {} : { review_key: args.review_key }),
+				...(args.dry_run === undefined ? {} : { dry_run: args.dry_run }),
+			}),
+	}),
+	tool<BackupListArgs>({
+		name: "backup_list",
+		title: "List backups",
+		description:
+			"The backups in the data folder's backups/, newest first (as `shipfr backup list --json`, ADR 0032): each file's name, path, size, project, created_at and whether it holds the review key, read from its backup.json; a file that isn't a readable backup is listed with problem saying why. Reads only; no backups/ lists as none.",
+		schema: backupListSchema,
+		command: "backup.list",
+		readOnly: true,
+		call: (api) => api.listBackups(),
 	}),
 	tool<ServerInfoArgs>({
 		name: "server_info",

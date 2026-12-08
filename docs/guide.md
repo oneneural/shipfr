@@ -251,7 +251,18 @@ shipfr export archive --output ~/out/atlas.zip --json
 unzip atlas.zip && cd atlas && shipfr project add # on another machine: the same project
 ```
 
-It holds everything under `.shipfr/`, the mounts' documents and the images in them; claims, activity, the index and this machine's paths stay out, and `shipfr-export.json` lists every file with its SHA-256 and says what is left out.
+It holds everything under `.shipfr/`, the mounts' documents, the images in them and the images issues show; claims, activity, the index and this machine's paths stay out, and `shipfr-export.json` lists every file with its SHA-256 and says what is left out.
+
+`shipfr backup create` keeps a recovery copy: the same archive, plus the project's claims and executions from this machine and the review key, so approvals still verify after a restore ([ADR 0032](adr/0032-backup-restore-and-format-upgrades.md)):
+
+```bash
+shipfr backup create --dry-run           # what it would hold, every link that leaves it and what it leaves out; writes nothing
+shipfr backup create                     # into the data folder's backups/, as ATL-20261208T101500Z.zip
+shipfr backup create --output ~/safe/atlas.zip --no-review-key
+shipfr backup list                       # the backups in backups/, newest first
+```
+
+A backup file is readable only by you (0600) and holds the review key unless `--no-review-key`: keep it as you keep the data folder. It never replaces a file, and a project file that changes while it runs stops it with `export.changed`. MCP's `backup_create` and `backup_list` and the HTTP API write only into `backups/`.
 
 ## Keep projects in the ShipFR home
 

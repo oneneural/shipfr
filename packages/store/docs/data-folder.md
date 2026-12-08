@@ -442,6 +442,7 @@ There is no function to change or remove a review. Core decides every value and 
 - **Read on every call,** never kept in memory, never printed, logged, sent or put in a project or an answer. A check never makes it.
 - **Never used or replaced** when `review.key` isn't a regular file of 32 bytes (a link, a folder, the wrong length): a seal is refused (`io.failure`, nothing written) and a check answers `no_key`. A looser mode is set back to 0600.
 - **Deleting it** makes every review this machine sealed unverified (`no_key`, then `bad_seal` once a new key is made with the next review). Copying it to another machine makes that machine trust these reviews.
+- **A backup carries it** as `shipfr-backup/review.key` (mode 0600 in a 0600 zip) unless `--no-review-key`, read through `createBackupKeyReader` ([backups](#backups-backups)); answers name it by `key_id` only.
 
 ## Evidence files
 
@@ -583,7 +584,20 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
   `commit` writes the central directory, fsyncs and closes the file, hard-links it to the target (EEXIST: the target appeared, `exists`), removes the temporary name and fsyncs the folder.
   Where the volume can't hard-link (`EPERM`, `ENOTSUP` and the like) it copies with `COPYFILE_EXCL` and fsyncs the copy, removing a copy that failed part way.
   A failed write (a full disk is `io.failure` with `details.errno` `ENOSPC`), a too large archive (`export.too_large`) and `abort` remove the temporary file.
-- **Entries:** deflate (`deflateRawSync`), or stored when that is not smaller; CRC-32 from `node:zlib`; UTF-8 names (flag bit 11); DOS time in UTC and the extended timestamp field (0x5455) in UTC seconds; made by Unix, files 0644 and folders 0755. No ZIP64, data descriptors, comments or encryption.
+- **Entries:** deflate (`deflateRawSync`), or stored when that is not smaller; CRC-32 from `node:zlib`; UTF-8 names (flag bit 11); DOS time in UTC and the extended timestamp field (0x5455) in UTC seconds; made by Unix, files 0644 (or the entry's own `mode`, as `review.key`'s 0600) and folders 0755. No ZIP64, data descriptors, comments or encryption.
+- **Private:** `open(target, { private: true })`, as a backup opens, creates the temporary file and the target at 0600 instead of 0644.
+
+## Backups, `backups/`
+
+`shipfr backup create` ([ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md)) writes a private zip with the writer above: the project's archive, then `shipfr-backup/` with `backup.json`, `runtime.json` and `review.key`.
+Without `--output` (and always from MCP and HTTP) it goes into the data folder's `backups/`, as `<KEY>-<YYYYMMDDTHHMMSSZ>.zip`, then `-2`, `-3` when the name is taken.
+
+- **`createBackupFolder(dataFolder)`** is core's `BackupFolder`. `ensure()` makes `backups/` at 0700 (and sets the mode when it made it); a `backups/` that isn't a folder is `io.failure`. Reads never make it.
+- **`list()`** reads each `*.zip` regular file in `backups/` (not a `.`-led name, never through a link): its size and `shipfr-backup/backup.json` alone, found through the zip's central directory and inflated with a cap of 16 MiB. A file it can't read is listed with why (`it is not a zip file`, `it has no shipfr-backup/backup.json`); nothing is written.
+- **`createBackupKeyReader(dataFolder)`** reads `review.key` for the backup: none when it isn't there, else its 32 bytes and `key_id`, the first 16 hex digits of their SHA-256. It never makes the key, and an error never holds its bytes.
+- **`readBackupRows(projectUid)`** on the runtime store reads the project's claim epoch and earlier holders, its claims and its executions in one read transaction, as plain rows; the executions' worktree path and common Git directory are null, as machine paths. With no `runtime.sqlite` it answers empty rows. It never creates, migrates or writes the store.
+
+## Reading a Backlog.md folder
 
 ## Reading a Backlog.md folder
 

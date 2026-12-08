@@ -103,7 +103,7 @@ export const EXPORT_LEFT_OUT: Readonly<Record<ExportLeftOutItem, string>> = {
 	service: "The local service's address, token and settings are this machine's.",
 	git: "Git history and metadata are not project files; the archive holds the files as they are on disk.",
 	other_mount_files:
-		"Files in documentation mounts that are neither documents nor images (.png, .jpg, .jpeg, .gif, .webp) are left out, as are images an issue body names outside every mount.",
+		"Files in documentation mounts that are neither documents nor images (.png, .jpg, .jpeg, .gif, .webp) are left out.",
 	bound_repository_documents:
 		"Documents in bound repositories are referenced, not mounted, so they stay in those repositories.",
 };

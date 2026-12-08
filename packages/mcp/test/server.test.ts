@@ -164,6 +164,8 @@ function fakeApi(
 		importBacklog: answer("importBacklog"),
 		checkImportBundle: answer("checkImportBundle"),
 		exportBundle: answer("exportBundle"),
+		createBackup: answer("createBackup"),
+		listBackups: answer("listBackups"),
 		importBundle: answer("importBundle"),
 		importFile: answer("importFile"),
 		bindRepository: answer("bindRepository"),
@@ -211,7 +213,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the seventy tools with titles, annotations and object input schemas", async () => {
+	it("lists the seventy-three tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -285,6 +287,8 @@ describe("tools/list", () => {
 			"release_create",
 			"release_edit",
 			"view_list",
+			"backup_create",
+			"backup_list",
 			"server_info",
 		]);
 		for (const t of tools) {
@@ -316,6 +320,15 @@ describe("tools/list", () => {
 		]);
 		expect(byName.workflow_show?.annotations?.readOnlyHint).toBe(true);
 		expect(byName.server_info?.annotations?.readOnlyHint).toBe(true);
+		// A backup writes only into the data folder's backups/, never a path the caller names (ADR 0032).
+		expect(byName.backup_create?.annotations?.readOnlyHint).toBe(false);
+		expect(Object.keys(byName.backup_create?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"review_key",
+			"dry_run",
+		]);
+		expect(byName.backup_list?.annotations?.readOnlyHint).toBe(true);
+		expect(Object.keys(byName.backup_list?.inputSchema.properties ?? {})).toStrictEqual([]);
 		expect(Object.keys(byName.server_info?.inputSchema.properties ?? {})).toStrictEqual([
 			"project",
 		]);
@@ -2680,7 +2693,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(71);
+		expect(data.tools.count).toBe(73);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

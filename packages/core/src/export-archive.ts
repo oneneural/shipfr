@@ -16,8 +16,9 @@ import {
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
-import { revisionOf } from "@shipfr/markdown";
+import { parseSource, readLinks, revisionOf } from "@shipfr/markdown";
 import { collectDocuments, resolveMounts } from "./docs.ts";
+import { exclusionsOf } from "./exclusions.ts";
 import { isImageName } from "./images.ts";
 import { failure, success } from "./outcome.ts";
 import {
@@ -26,13 +27,16 @@ import {
 	type ContentReader,
 	type DocumentFile,
 	PortFailure,
+	type ShipfrFilesReader,
 } from "./ports.ts";
+import { resolveAddress } from "./relative-address.ts";
 import { checkProjectReadable } from "./writable.ts";
 
 /**
  * `shipfr export archive` (SHIP-315.2, ADR 0025): the project's files as they are on disk, in one zip under a top
- * folder, with the manifest `shipfr-export.json`. Every file under `.shipfr/`, the mounts' documents and the images in
- * folder mounts go in byte for byte; nothing in the project is written.
+ * folder, with the manifest `shipfr-export.json`. Every file under `.shipfr/`, the mounts' documents, the images in
+ * folder mounts and the local images issue bodies name (ADR 0032's amendment) go in byte for byte; nothing in the
+ * project is written. A backup (ADR 0032) writes the same content part through `planContent` and `writeContent`.
  *
  * A file changed while exporting is caught: pass 1 hashes every file (the manifest), pass 2 reads each again and
  * writes it only when its digest is the same, and the files are listed again at the end. Every pass-1 read ends before
@@ -55,7 +59,7 @@ const SHIPFR_ROLES: Readonly<Record<string, ExportFileRole>> = {
 };
 
 /** Bytes a zip entry costs beyond its name and data: local header, central header and the timestamp fields. */
-const ENTRY_OVERHEAD = 30 + 46 + 2 * 9;
+export const ENTRY_OVERHEAD = 30 + 46 + 2 * 9;
 /** The end of central directory record. */
 const END_BYTES = 22;
 
@@ -69,9 +73,34 @@ type Source =
 			readonly limit: number;
 	  };
 
-interface Planned extends ExportManifestFile {
+export interface Planned extends ExportManifestFile {
 	readonly modifiedAt: string;
 	readonly source: Source;
+	/** Pass 1's bytes of a Markdown file, kept when asked (a backup's link audit reads them); null otherwise. */
+	readonly bytes: Uint8Array | null;
+}
+
+/** What became of an image an issue body names (ADR 0032's amendment of ADR 0025). */
+export interface BodyImage {
+	/** The issue file, relative to the project root. */
+	readonly from: string;
+	/** The address as written. */
+	readonly address: string;
+	/** The path it names, relative to the project root; null when it names none (outside the root, a bad form). */
+	readonly path: string | null;
+	/**
+	 * `taken` (in the archive), `already` (in it through a mount), `too_large` and `symlink` (skipped), `outside_root`,
+	 * `missing`, `excluded` (`.shipfr`, a hidden folder or `node_modules`) or `not_image`.
+	 */
+	readonly outcome:
+		| "taken"
+		| "already"
+		| "too_large"
+		| "symlink"
+		| "outside_root"
+		| "missing"
+		| "excluded"
+		| "not_image";
 }
 
 /** What pass 1 found: the files with their digests, the files skipped, and the files gone while it read. */
@@ -81,6 +110,22 @@ interface Survey {
 	readonly gone: readonly string[];
 	/** Folders the archive holds even when empty: the folder mounts'. */
 	readonly mountFolders: readonly string[];
+	/** Each local image an issue body names, and what became of it. */
+	readonly images: readonly BodyImage[];
+}
+
+/** Pass 1 and the manifest of a content part: what `writeContent` writes, unless a file changes first. */
+export interface ContentPlan {
+	readonly root: string;
+	readonly survey: Survey;
+	/** Sorted by path. */
+	readonly files: readonly Planned[];
+	readonly skipped: readonly ExportSkipped[];
+	readonly folders: readonly string[];
+	readonly manifest: ExportManifest;
+	readonly manifestBytes: Uint8Array;
+	/** The newest file's time, which the manifest and the folders take. */
+	readonly newest: string;
 }
 
 export async function exportArchive(
@@ -125,16 +170,59 @@ async function writeArchive(
 			{ hint: "Give --output a file outside .shipfr.", details: { path: target } },
 		);
 	}
-	const survey = await surveyFiles(content, archive, project, true);
+	const planned = await planContent(content, archive.files, archive.version, project, false);
+	if (!planned.ok) return planned;
+	const plan = planned.value;
+	const tooLarge = checkLimits(root, plan.files, plan.folders, plan.manifestBytes.length);
+	if (tooLarge !== null) return tooLarge;
+	const changed = await writeContent(content, archive.files, project, sink, plan);
+	if (changed.length > 0) return changedError(project, changed);
+	const committed = await sink.commit();
+	if (committed.kind === "exists") return existsError(target);
+	return success({
+		project: { uid: project.uid, key: project.key, name: project.name, path: project.path },
+		output: target,
+		bytes: committed.bytes,
+		revision: plan.manifest.revision,
+		root,
+		counts: countsOf(plan.files),
+		file_bytes: plan.files.reduce((sum, file) => sum + file.size, 0),
+		skipped: plan.skipped,
+		left_out: plan.manifest.left_out.map((item) => item.what),
+	});
+}
+
+/** How many files of each role, every role in `EXPORT_FILE_ROLES`'s order. */
+export function countsOf(
+	files: readonly Planned[],
+): { readonly role: ExportFileRole; readonly files: number }[] {
+	return EXPORT_FILE_ROLES.map((role) => ({
+		role,
+		files: files.filter((file) => file.role === role).length,
+	}));
+}
+
+/**
+ * Pass 1 of a content part (ADR 0025): every file listed, read and hashed, and the manifest made. `keep` keeps the
+ * Markdown files' bytes for a backup's link audit. A file gone while it read is `export.changed`.
+ */
+export async function planContent(
+	content: ContentReader,
+	reader: ShipfrFilesReader,
+	version: string,
+	project: ProjectDetail,
+	keep: boolean,
+): Promise<Outcome<ContentPlan>> {
+	const root = rootName(project.path);
+	const survey = await surveyFiles(content, reader, project, { hash: true, keep });
 	if (survey.gone.length > 0) return changedError(project, survey.gone);
 	const files = [...survey.files].sort((a, b) => compare(a.path, b.path));
 	const skipped = [...survey.skipped].sort((a, b) => compare(a.path, b.path));
 	const folders = foldersOf(files, survey.mountFolders);
-
 	const manifest: ExportManifest = {
 		shipfr_export: EXPORT_MANIFEST_VERSION,
 		format: "archive",
-		shipfr_version: archive.version,
+		shipfr_version: version,
 		project: { uid: project.uid, key: project.key, name: project.name },
 		root,
 		revision: revisionOf(
@@ -147,44 +235,60 @@ async function writeArchive(
 			why: EXPORT_LEFT_OUT[what],
 		})),
 	};
-	const manifestBytes = encoder.encode(`${JSON.stringify(manifest, null, 2)}\n`);
-	const tooLarge = checkLimits(root, files, folders, manifestBytes.length);
-	if (tooLarge !== null) return tooLarge;
-
 	// The newest file's time stands for the manifest and the folders, so the same files give the same bytes.
 	const newest =
 		files
 			.map((file) => file.modifiedAt)
 			.sort(compare)
 			.at(-1) ?? "1980-01-01T00:00:00.000Z";
-	await sink.add({
-		path: `${root}/${EXPORT_MANIFEST_NAME}`,
-		bytes: manifestBytes,
-		modifiedAt: newest,
+	return success({
+		root,
+		survey,
+		files,
+		skipped,
+		folders,
+		manifest,
+		manifestBytes: encoder.encode(`${JSON.stringify(manifest, null, 2)}\n`),
+		newest,
 	});
-	const changed = await writeEntries(content, archive, project, sink, root, files, folders, newest);
+}
+
+/**
+ * Writes a planned content part: the manifest, then pass 2 (each file read again and written only when its digest is
+ * pass 1's), then the re-list. Answers the paths that changed, were added or went; none means the part is written.
+ */
+export async function writeContent(
+	content: ContentReader,
+	reader: ShipfrFilesReader,
+	project: ProjectDetail,
+	sink: ArchiveSink,
+	plan: ContentPlan,
+): Promise<string[]> {
+	await sink.add({
+		path: `${plan.root}/${EXPORT_MANIFEST_NAME}`,
+		bytes: plan.manifestBytes,
+		modifiedAt: plan.newest,
+	});
+	const changed = await writeEntries(
+		content,
+		reader,
+		project,
+		sink,
+		plan.root,
+		plan.files,
+		plan.folders,
+		plan.newest,
+	);
 	if (changed.length === 0) {
 		// Pass 2 checked every file's bytes; a file added or removed since pass 1 is caught here.
-		const again = await surveyFiles(content, archive, project, false);
-		changed.push(...differences(survey, again));
+		const again = await surveyFiles(content, reader, project, {
+			hash: false,
+			keep: false,
+			images: plan.survey,
+		});
+		changed.push(...differences(plan.survey, again));
 	}
-	if (changed.length > 0) return changedError(project, changed);
-	const committed = await sink.commit();
-	if (committed.kind === "exists") return existsError(target);
-	return success({
-		project: { uid: project.uid, key: project.key, name: project.name, path: project.path },
-		output: target,
-		bytes: committed.bytes,
-		revision: manifest.revision,
-		root,
-		counts: EXPORT_FILE_ROLES.map((role) => ({
-			role,
-			files: files.filter((file) => file.role === role).length,
-		})),
-		file_bytes: files.reduce((sum, file) => sum + file.size, 0),
-		skipped,
-		left_out: manifest.left_out.map((item) => item.what),
-	});
+	return changed;
 }
 
 /**
@@ -193,7 +297,7 @@ async function writeArchive(
  */
 async function writeEntries(
 	content: ContentReader,
-	archive: ArchivePorts,
+	reader: ShipfrFilesReader,
 	project: ProjectDetail,
 	sink: ArchiveSink,
 	root: string,
@@ -213,7 +317,7 @@ async function writeEntries(
 				await sink.add({ path: `${root}/${name}`, bytes: null, modifiedAt: newest });
 			continue;
 		}
-		const read = await readAgain(content, archive, project, file);
+		const read = await readAgain(content, reader, project, file);
 		if (read === null || digestOf(read) !== file.sha256) {
 			changed.push(file.path);
 			continue;
@@ -227,12 +331,12 @@ async function writeEntries(
 
 async function readAgain(
 	content: ContentReader,
-	archive: ArchivePorts,
+	reader: ShipfrFilesReader,
 	project: ProjectDetail,
 	file: Planned,
 ): Promise<Uint8Array | null> {
 	if (file.source.kind === "shipfr") {
-		const read = await archive.files.readShipfrFile(project.path, file.path, EXPORT_FILE_MAX_BYTES);
+		const read = await reader.readShipfrFile(project.path, file.path, EXPORT_FILE_MAX_BYTES);
 		return read.kind === "read" ? read.bytes : null;
 	}
 	const read = await content.readDocument(
@@ -246,20 +350,26 @@ async function readAgain(
 
 /**
  * Lists every file the archive takes and, when `hash` (pass 1), reads and hashes each. Without `hash` (the re-list)
- * nothing is opened, and sizes and digests are left empty.
+ * nothing is opened, and sizes and digests are left empty; the issue bodies' images are `images`' (pass 1's), since
+ * pass 2 checked both the bodies and the images.
  */
 async function surveyFiles(
 	content: ContentReader,
-	archive: ArchivePorts,
+	reader: ShipfrFilesReader,
 	project: ProjectDetail,
-	hash: boolean,
+	options: { readonly hash: boolean; readonly keep: boolean; readonly images?: Survey },
 ): Promise<Survey> {
+	const { hash, keep } = options;
 	const files: Planned[] = [];
 	const skipped: ExportSkipped[] = [];
 	const gone: string[] = [];
 	const seen = new Set<string>();
+	/** The issue files read in pass 1, for the images their bodies name. */
+	const issues: { readonly path: string; readonly bytes: Uint8Array }[] = [];
+	const kept = (path: string, bytes: Uint8Array): Uint8Array | null =>
+		keep && /\.(md|markdown)$/i.test(path) ? bytes : null;
 
-	const listing = await archive.files.listShipfrFiles(project.path);
+	const listing = await reader.listShipfrFiles(project.path);
 	if (listing.kind === "unreadable") {
 		return failSurvey(project, listing.message);
 	}
@@ -283,23 +393,26 @@ async function surveyFiles(
 		}
 		const role = shipfrRole(entry.path);
 		if (!hash) {
-			files.push(planned(entry.path, role, 0, "", entry.modifiedAt, { kind: "shipfr" }));
+			files.push(planned(entry.path, role, 0, "", entry.modifiedAt, { kind: "shipfr" }, null));
 			continue;
 		}
-		const read = await archive.files.readShipfrFile(
-			project.path,
-			entry.path,
-			EXPORT_FILE_MAX_BYTES,
-		);
+		const read = await reader.readShipfrFile(project.path, entry.path, EXPORT_FILE_MAX_BYTES);
 		if (read.kind === "refused") {
 			if (read.reason === "missing") gone.push(entry.path);
 			else skipped.push({ path: entry.path, reason: read.reason });
 			continue;
 		}
+		if (role === "issue") issues.push({ path: entry.path, bytes: read.bytes });
 		files.push(
-			planned(entry.path, role, read.bytes.length, digestOf(read.bytes), read.modifiedAt, {
-				kind: "shipfr",
-			}),
+			planned(
+				entry.path,
+				role,
+				read.bytes.length,
+				digestOf(read.bytes),
+				read.modifiedAt,
+				{ kind: "shipfr" },
+				kept(entry.path, read.bytes),
+			),
 		);
 	}
 
@@ -323,7 +436,7 @@ async function surveyFiles(
 				continue;
 			}
 			if (!hash) {
-				files.push(planned(path, role, 0, "", file.modifiedAt, source));
+				files.push(planned(path, role, 0, "", file.modifiedAt, source, null));
 				continue;
 			}
 			const read = await content.readDocument(project.path, mount.mount.path, file, limit);
@@ -333,14 +446,157 @@ async function surveyFiles(
 				continue;
 			}
 			files.push(
-				planned(path, role, read.bytes.length, digestOf(read.bytes), read.modifiedAt, source),
+				planned(
+					path,
+					role,
+					read.bytes.length,
+					digestOf(read.bytes),
+					read.modifiedAt,
+					source,
+					role === "document" ? kept(path, read.bytes) : null,
+				),
 			);
 		}
 	}
 	const mountFolders = mounts
 		.filter((mount) => mount.held === "folder" && mount.mount.path !== ".")
 		.map((mount) => mount.mount.path);
-	return { files, skipped, gone, mountFolders };
+
+	if (!hash) {
+		// The re-list: pass 1's body images, each still where pass 2 read it.
+		const before = options.images;
+		for (const file of before?.files ?? []) {
+			if (file.source.kind === "mount" && file.source.mount === "." && !seen.has(file.path)) {
+				seen.add(file.path);
+				files.push(planned(file.path, file.role, 0, "", file.modifiedAt, file.source, null));
+			}
+		}
+		for (const image of before?.images ?? []) {
+			if (image.path === null || seen.has(image.path)) continue;
+			if (image.outcome === "too_large" || image.outcome === "symlink") {
+				seen.add(image.path);
+				skipped.push({ path: image.path, reason: image.outcome });
+			}
+		}
+		return { files, skipped, gone, mountFolders, images: before?.images ?? [] };
+	}
+
+	const images: BodyImage[] = [];
+	for (const issue of issues) {
+		for (const address of bodyImageAddresses(issue.bytes)) {
+			const found = await bodyImage(content, project, seen, address);
+			images.push({ from: issue.path, address, ...found.image });
+			if (found.take === null) continue;
+			seen.add(found.take.path);
+			if (found.take.kind === "skipped") {
+				skipped.push({ path: found.take.path, reason: found.take.reason });
+			} else if (found.take.kind === "gone") {
+				gone.push(found.take.path);
+			} else {
+				files.push(found.take.file);
+			}
+		}
+	}
+	return { files, skipped, gone, mountFolders, images };
+}
+
+/** The image addresses an issue's body writes, each once, in order (`![alt](address)`). */
+function bodyImageAddresses(bytes: Uint8Array): string[] {
+	const parsed = parseSource(bytes);
+	if (!parsed.ok || parsed.body === null) return [];
+	const seen = new Set<string>();
+	const addresses: string[] = [];
+	for (const link of readLinks(parsed.body, { images: true })) {
+		if (link.kind !== "image" || seen.has(link.url)) continue;
+		seen.add(link.url);
+		addresses.push(link.url);
+	}
+	return addresses;
+}
+
+type BodyImageTake =
+	| { readonly kind: "file"; readonly path: string; readonly file: Planned }
+	| { readonly kind: "skipped"; readonly path: string; readonly reason: "too_large" | "symlink" }
+	| { readonly kind: "gone"; readonly path: string };
+
+/**
+ * Finds one image an issue body names as `images.ts` resolves it: against the project root, inside it, outside the
+ * default exclusions, named as an image, never through a link, at most `MAX_IMAGE_BYTES`; read and hashed when it is
+ * not in the archive yet. An address with a scheme is no local image.
+ */
+async function bodyImage(
+	content: ContentReader,
+	project: ProjectDetail,
+	seen: ReadonlySet<string>,
+	address: string,
+): Promise<{
+	readonly image: Pick<BodyImage, "path" | "outcome">;
+	readonly take: BodyImageTake | null;
+}> {
+	const none = (outcome: BodyImage["outcome"], path: string | null = null) => ({
+		image: { path, outcome },
+		take: null,
+	});
+	const resolved = resolveAddress(address, "");
+	if (!resolved.ok) {
+		return resolved.reason === "outside_root" ? none("outside_root") : none("not_image");
+	}
+	const path = resolved.path;
+	const exclusions = exclusionsOf([]);
+	if (exclusions.excludes(path)) return none("excluded", path);
+	if (!isImageName(path)) return none("not_image", path);
+	if (seen.has(path)) return none("already", path);
+	const located = await content.locateDocument(project.path, ".", path, (rel) =>
+		exclusions.excludes(rel),
+	);
+	if (located.kind === "refused") {
+		if (located.reason === "missing") return none("missing", path);
+		if (located.reason === "excluded") return none("excluded", path);
+		if (located.reason === "outside_root") return none("outside_root", path);
+		return {
+			image: { path, outcome: "symlink" },
+			take: { kind: "skipped", path, reason: "symlink" },
+		};
+	}
+	// The listed spelling can differ in case or normalization: it is the file's name in the archive.
+	const listed = located.file.path;
+	if (exclusions.excludes(listed)) return none("excluded", listed);
+	if (!isImageName(listed)) return none("not_image", listed);
+	if (seen.has(listed)) return none("already", listed);
+	if (located.file.size > MAX_IMAGE_BYTES) {
+		return {
+			image: { path: listed, outcome: "too_large" },
+			take: { kind: "skipped", path: listed, reason: "too_large" },
+		};
+	}
+	const read = await content.readDocument(project.path, ".", located.file, MAX_IMAGE_BYTES);
+	if (read.kind === "refused") {
+		if (read.reason === "missing") {
+			return { image: { path: listed, outcome: "taken" }, take: { kind: "gone", path: listed } };
+		}
+		const reason = read.reason === "too_large" ? "too_large" : "symlink";
+		return {
+			image: { path: listed, outcome: reason },
+			take: { kind: "skipped", path: listed, reason },
+		};
+	}
+	const source: Source = { kind: "mount", mount: ".", file: located.file, limit: MAX_IMAGE_BYTES };
+	return {
+		image: { path: listed, outcome: "taken" },
+		take: {
+			kind: "file",
+			path: listed,
+			file: planned(
+				listed,
+				"image",
+				read.bytes.length,
+				digestOf(read.bytes),
+				read.modifiedAt,
+				source,
+				null,
+			),
+		},
+	};
 }
 
 function planned(
@@ -350,8 +606,9 @@ function planned(
 	sha256: string,
 	modifiedAt: string,
 	source: Source,
+	bytes: Uint8Array | null,
 ): Planned {
-	return { path, role, size, sha256, modifiedAt, source };
+	return { path, role, size, sha256, modifiedAt, source, bytes };
 }
 
 /** `.shipfr/` can't be listed: the export stops, as for an unavailable project. */
@@ -398,13 +655,15 @@ function foldersOf(files: readonly Planned[], mountFolders: readonly string[]): 
 }
 
 /** Refuses an archive a zip without ZIP64 can't hold, before anything is written. */
-export function checkLimits(
+export function checkLimits<T = ArchiveExport>(
 	root: string,
 	files: readonly Planned[],
 	folders: readonly string[],
 	manifestBytes: number,
-): Outcome<ArchiveExport> | null {
-	const entries = files.length + folders.length + 1;
+	/** What a backup adds beside the content part: its entries, and their bytes with their headers. */
+	extra: { readonly entries: number; readonly bytes: number } = { entries: 0, bytes: 0 },
+): Outcome<T> | null {
+	const entries = files.length + folders.length + 1 + extra.entries;
 	const nameBytes = (path: string): number => encoder.encode(`${root}/${path}`).length;
 	const bytes =
 		files.reduce((sum, file) => sum + file.size + ENTRY_OVERHEAD + 2 * nameBytes(file.path), 0) +
@@ -412,6 +671,7 @@ export function checkLimits(
 		manifestBytes +
 		ENTRY_OVERHEAD +
 		2 * nameBytes(EXPORT_MANIFEST_NAME) +
+		extra.bytes +
 		END_BYTES;
 	if (entries <= EXPORT_MAX_ENTRIES && bytes <= EXPORT_MAX_BYTES) return null;
 	return failure(
@@ -426,22 +686,31 @@ export function checkLimits(
 	);
 }
 
-function changedError(project: ProjectDetail, paths: readonly string[]): Outcome<ArchiveExport> {
+/** `export.changed`: files changed while exporting or backing up, so nothing was written. */
+export function changedError<T = ArchiveExport>(
+	project: ProjectDetail,
+	paths: readonly string[],
+	what: "archive" | "backup" = "archive",
+): Outcome<T> {
 	const shown = paths.slice(0, 5).join(", ");
 	return failure(
 		"export.changed",
-		`${paths.length === 1 ? "A file" : `${paths.length} files`} of ${project.key ?? project.path} changed while exporting (${shown}${paths.length > 5 ? ", ..." : ""}), so no archive was written.`,
+		`${paths.length === 1 ? "A file" : `${paths.length} files`} of ${project.key ?? project.path} changed while ${what === "archive" ? "exporting" : "backing up"} (${shown}${paths.length > 5 ? ", ..." : ""}), so no ${what} was written.`,
 		{
-			hint: "Run shipfr export archive again once nothing is writing to the project.",
+			hint: `Run shipfr ${what === "archive" ? "export archive" : "backup create"} again once nothing is writing to the project.`,
 			details: { paths },
 		},
 	);
 }
 
-function existsError(target: string): Outcome<ArchiveExport> {
+/** `export.exists`: the target is there, and is never replaced. */
+export function existsError<T = ArchiveExport>(
+	target: string,
+	what: "archive" | "backup" = "archive",
+): Outcome<T> {
 	return failure(
 		"export.exists",
-		`${target} already exists; export archive never replaces a file.`,
+		`${target} already exists; ${what === "archive" ? "export archive" : "backup create"} never replaces a file.`,
 		{
 			hint: "Remove it, or give --output another name.",
 			details: { path: target },
@@ -455,15 +724,15 @@ function rootName(path: string): string {
 	return (segments.at(-1) ?? "project").normalize("NFC");
 }
 
-function isWithin(folder: string, path: string): boolean {
+export function isWithin(folder: string, path: string): boolean {
 	return path === folder || path.startsWith(`${folder}/`);
 }
 
-function digestOf(bytes: Uint8Array): string {
+export function digestOf(bytes: Uint8Array): string {
 	return revisionOf(bytes).slice("sha256:".length);
 }
 
 /** Code-unit order, the same on every machine (no locale). */
-function compare(a: string, b: string): number {
+export function compare(a: string, b: string): number {
 	return a < b ? -1 : a > b ? 1 : 0;
 }
