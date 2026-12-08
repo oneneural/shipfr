@@ -11,6 +11,8 @@ import {
 	type CommandContext,
 	commandsFor,
 	type IssueInFocus,
+	type PickedRow,
+	type SelectionInFocus,
 	shortcutEntry,
 	shortcutOf,
 	shortcutSteps,
@@ -174,6 +176,7 @@ const actions = () => ({
 	createRelease: vi.fn<CommandActions["createRelease"]>(),
 	toggleSidebar: vi.fn<CommandActions["toggleSidebar"]>(),
 	control: vi.fn<CommandActions["control"]>(),
+	bulkEdit: vi.fn<NonNullable<CommandActions["bulkEdit"]>>(),
 });
 
 describe("the command registry (SHIP-299.1)", () => {
@@ -187,6 +190,10 @@ describe("the command registry (SHIP-299.1)", () => {
 			]),
 		);
 		expect(withKeys).toStrictEqual({
+			// With issues picked in the list, S, P and A open the selection's commands (SHIP-337.10).
+			"selection.status": ["S"],
+			"selection.priority": ["P"],
+			"selection.assignee": ["A"],
 			"issue.status": ["S"],
 			"issue.priority": ["P"],
 			"issue.assignee": ["A"],
@@ -214,7 +221,9 @@ describe("the command registry (SHIP-299.1)", () => {
 		});
 		// Every command's shortcut is its map entry's first.
 		for (const command of COMMANDS) {
-			if (command.shortcut !== null) expect(command.shortcut).toBe(shortcutOf(command.id));
+			if (command.shortcut !== null) {
+				expect(command.shortcut).toBe(shortcutOf(command.id.replace(/^selection\./, "issue.")));
+			}
 		}
 	});
 
@@ -696,5 +705,96 @@ describe("the palette's results", () => {
 		);
 		if (simple === undefined) throw new Error("no status list");
 		expect(choiceSections(simple, "zzz")).toStrictEqual([]);
+	});
+});
+
+const picked = (over: Partial<PickedRow> = {}): PickedRow => ({
+	status: "todo",
+	priority: null,
+	assignee: null,
+	labels: [],
+	milestoneUid: null,
+	epicUid: null,
+	cycleUid: null,
+	releaseUid: null,
+	...over,
+});
+
+const selection = (over: Partial<SelectionInFocus> = {}): SelectionInFocus => ({
+	projectUid: atlas.uid,
+	refs: ["ATL-1", "ATL-2"],
+	rows: [picked(), picked({ status: "in_progress", labels: ["ui"] })],
+	states: SOFTWARE_WORKFLOW.states,
+	assignees: ["dana"],
+	labels: ["api", "ui"],
+	milestones: [],
+	epics: [],
+	cycles: [],
+	releases: [],
+	...over,
+});
+
+describe("the selection's commands (SHIP-337.10)", () => {
+	it("take the place of the issue's edits while issues are picked, with Milestone, Epic, Cycle and Release once the project has one", () => {
+		const both = ids(context({ issue: focus(), selection: selection() }));
+		expect(both).toContain("selection.status");
+		expect(both).toContain("selection.labels");
+		expect(both).not.toContain("selection.milestone");
+		expect(both).not.toContain("selection.epic");
+		expect(both).not.toContain("issue.status");
+		// Relating and duplicates stay the open issue's.
+		expect(both).toContain("issue.relate");
+		const alone = ids(context({ issue: focus() }));
+		expect(alone).toContain("issue.status");
+		expect(alone).not.toContain("selection.status");
+		const epics = ids(
+			context({
+				selection: selection({
+					epics: [{ uid: "e1", id: "epic-1", title: "Sign-in", status: "open" }],
+				}),
+			}),
+		);
+		expect(epics).toContain("selection.epic");
+	});
+
+	it("offers every state, marks one every picked issue has, and sends the change with its words", () => {
+		const command = COMMANDS.find((each) => each.id === "selection.status");
+		const list = command?.choose?.(context({ selection: selection() }));
+		expect(list?.title).toBe("Change status of 2 issues");
+		expect(list?.choices.map((choice) => choice.id)).toStrictEqual(
+			SOFTWARE_WORKFLOW.states.map((state) => `status:${state.slug}`),
+		);
+		const done = list?.choices.find((choice) => choice.id === "status:done");
+		const run = actions();
+		done?.run(run);
+		expect(run.bulkEdit).toHaveBeenCalledWith(
+			selection(),
+			{ status: "done" },
+			"Change status to Done",
+		);
+		const same = COMMANDS.find((each) => each.id === "selection.priority")?.choose?.(
+			context({ selection: selection() }),
+		);
+		expect(same?.choices.find((choice) => choice.current)?.id).toBe("priority:none");
+	});
+
+	it("adds a label some lack, removes one any has, and adds a typed new one", () => {
+		const list = COMMANDS.find((each) => each.id === "selection.labels")?.choose?.(
+			context({ selection: selection() }),
+		);
+		expect(list?.choices.map((choice) => choice.title)).toStrictEqual([
+			"Add api",
+			"Add ui",
+			"Remove ui",
+		]);
+		const typed = list?.typed?.("docs");
+		const run = actions();
+		typed?.run(run);
+		expect(run.bulkEdit).toHaveBeenCalledWith(
+			selection(),
+			{ add_labels: ["docs"] },
+			"Add label docs",
+		);
+		expect(list?.typed?.("UI")).toBeNull();
 	});
 });

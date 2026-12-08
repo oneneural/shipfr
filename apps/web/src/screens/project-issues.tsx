@@ -1,7 +1,22 @@
 import type { ProjectSummary, WorkflowState } from "@shipfr/contracts";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
-import { AlertTriangle, List, Plus, SquareKanban, X } from "lucide-react";
+import {
+	AlertTriangle,
+	CalendarRange,
+	CircleDot,
+	Flag,
+	Layers,
+	List,
+	type LucideIcon,
+	Plus,
+	Rocket,
+	SignalHigh,
+	SquareKanban,
+	Tag,
+	UserRound,
+	X,
+} from "lucide-react";
 import {
 	type ReactElement,
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -25,9 +40,17 @@ import {
 	movedToText,
 	statusStep,
 } from "../board.ts";
+import { type BulkRun, dismissBulk, retryFailed, useBulkRun } from "../bulk.ts";
+import {
+	SELECTION_FIELD_LABEL,
+	SELECTION_FIELDS,
+	type SelectionField,
+	selectionOffers,
+} from "../commands.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { IssueBoard } from "../components/issue-board.tsx";
 import {
+	CURRENT_CYCLE,
 	IssueFilterMenu,
 	IssueSortMenu,
 	type MilestoneChoice,
@@ -43,7 +66,9 @@ import { ViewHeader } from "../components/view-header.tsx";
 import { cycleChoices } from "../cycles.ts";
 import {
 	clearFocusedIssue,
+	clearPickedIssues,
 	setFocusedIssue,
+	setPickedIssues,
 	takeCreateRequest,
 	takeSelectRequest,
 	useCreateRequest,
@@ -71,6 +96,16 @@ import { IssueDetailPanel, IssuePage } from "../open-issue.ts";
 import { keyTarget, movedText, placeInGroup } from "../order.ts";
 import { rankRef, useRanking } from "../ranking.ts";
 import { releaseChoices } from "../releases.ts";
+import {
+	NO_SELECTION,
+	pickedInOrder,
+	pruneSelection,
+	reportText,
+	type Selection,
+	selectAll,
+	selectRange,
+	toggle,
+} from "../selection.ts";
 import { paletteRequest, useShortcuts } from "../shortcuts.ts";
 import { isArchived, issueCountLabel, projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { StatesContext, statusLabel, viewStates } from "../statuses.ts";
@@ -189,6 +224,8 @@ export function ProjectIssues({
 				id: each.id,
 				uid: each.uid,
 				title: each.title,
+				// `cycle=current` in the URL keeps the cycle running today, as `issue list --cycle current` does.
+				...(each.phase === "current" ? { names: [CURRENT_CYCLE] } : {}),
 			})),
 		[cycleList.data],
 	);
@@ -238,6 +275,62 @@ export function ProjectIssues({
 		openRef === undefined || issues === undefined ? undefined : findIssue(issues, openRef);
 	const open = openIssue === undefined ? (openRef ?? null) : issueRef(openIssue);
 	const [selected, setSelected] = useState<string | null>(open);
+	const pageOpen = view === "page" && openRef !== undefined;
+	/**
+	 * The issues picked for a bulk edit (ADR 0031, SHIP-337.10): X, Shift-click, Shift and an arrow, Mod+A; Esc clears.
+	 * In the order shown: the list's groups, or the board column by column. Issues that leave the view leave it.
+	 */
+	const [selection, setSelection] = useState<Selection>(NO_SELECTION);
+	const order = useMemo(
+		() => (board ? columns.flatMap((column) => column.issues.map(issueRef)) : flat),
+		[board, columns, flat],
+	);
+	useEffect(() => {
+		setSelection((now) => pruneSelection(now, order));
+	}, [order]);
+	const picked = useMemo(() => pickedInOrder(selection, order), [selection, order]);
+	const pick = useCallback(
+		(key: string, range: boolean): void =>
+			setSelection((now) => (range ? selectRange(now, order, key, selected) : toggle(now, key))),
+		[order, selected],
+	);
+	// The palette's bulk commands and S, P and A act on the picked issues while the list is in view (not under the page).
+	const pickedKey = pageOpen ? "" : picked.join("\n");
+	useEffect(() => {
+		if (pickedKey === "") clearPickedIssues(project.uid);
+		else setPickedIssues({ projectUid: project.uid, refs: pickedKey.split("\n") });
+	}, [project.uid, pickedKey]);
+	useEffect(() => () => clearPickedIssues(project.uid), [project.uid]);
+	const bulk = useBulkRun(project.uid);
+	const queryClient = useQueryClient();
+	/** Which fields the bar offers: Milestone, Epic, Cycle and Release once the project has one or a picked issue names one. */
+	const offers = useCallback(
+		(field: SelectionField): boolean =>
+			selectionOffers(field, {
+				rows: picked.flatMap((key) => {
+					const row = issues === undefined ? undefined : findIssue(issues, key);
+					return row === undefined
+						? []
+						: [
+								{
+									status: row.status,
+									priority: row.priority,
+									assignee: row.assignee,
+									labels: row.labels,
+									milestoneUid: row.milestone_uid ?? null,
+									epicUid: row.epic_uid ?? null,
+									cycleUid: row.cycle_uid ?? null,
+									releaseUid: row.release_uid ?? null,
+								},
+							];
+				}),
+				milestones,
+				epics,
+				cycles,
+				releases,
+			}),
+		[picked, issues, milestones, epics, cycles, releases],
+	);
 	const slow = useDelayed(list.isPending, 150);
 	const { move: moveIssue, notice: orderNotice, dismiss: dismissOrder } = useRanking(project.uid);
 	const {
@@ -292,7 +385,6 @@ export function ProjectIssues({
 			}),
 		[navigate, ref, scope],
 	);
-	const pageOpen = view === "page" && openRef !== undefined;
 	const close = useCallback(() => {
 		// The full page goes back when this list opened it, so Back and Forward stay as they were.
 		if (pageOpen && opensFromList(historyState, listKey(ref, scope))) {
@@ -572,21 +664,70 @@ export function ProjectIssues({
 	 * drops the request if ShipFR wouldn't write the issue.
 	 */
 	const pickKey = (field: "status" | "priority" | "assignee") => (): boolean => {
+		// With issues picked in the list, S, P and A change them all (ADR 0031's bulk edit).
+		if (picked.length > 0 && !overPage()) {
+			paletteRequest.set({ command: `selection.${field}`, from: document.activeElement });
+			return true;
+		}
 		const waiting = issues === undefined && openRef !== undefined && project.state === "ok";
 		if (!waiting && editableInFocus() === null) return false;
 		paletteRequest.set({ command: `issue.${field}`, from: document.activeElement });
 		return true;
 	};
+	/** X: picks the focused row, or with focus on the page the selected one, or unpicks it. */
+	const toggleKey = (event: KeyboardEvent): boolean => {
+		if (overPage() || !writable) return false;
+		const target = event.target instanceof HTMLElement ? event.target : null;
+		const row = target?.closest<HTMLElement>("[data-issue-list] [data-issue]") ?? null;
+		const key = row?.dataset.issue ?? selected;
+		if (key === null || key === undefined || !order.includes(key)) return false;
+		pick(key, false);
+		return true;
+	};
+	/** Shift and ↑ ↓ (J K): the selection moves and the picked range from the anchor follows it. */
+	const extendKey = (event: KeyboardEvent): boolean => {
+		if (overPage() || !writable) return false;
+		const step =
+			event.key === "ArrowDown" || event.key.toLowerCase() === "j" ? "ArrowDown" : "ArrowUp";
+		const key = board
+			? (boardStep(
+					columns.map((column) => column.issues.map(issueRef)),
+					selected,
+					step,
+				) ?? undefined)
+			: flat[
+					moveSelection(step, selected === null ? -1 : flat.indexOf(selected), flat.length) ?? -1
+				];
+		if (key === undefined) return false;
+		const from = selected;
+		setSelection((now) => selectRange(now, order, key, from ?? key));
+		setSelected(key);
+		focusRow(key);
+		return true;
+	};
 	useShortcuts({
+		"select.toggle": toggleKey,
+		"select.down": extendKey,
+		"select.up": extendKey,
+		"select.all": () => {
+			if (overPage() || !writable || order.length === 0) return false;
+			setSelection(selectAll(order));
+			return true;
+		},
 		"order.up": reorderKey,
 		"order.down": reorderKey,
 		"order.top": reorderKey,
 		"order.bottom": reorderKey,
 		"board.move-left": columnKey,
 		"board.move-right": columnKey,
+		// Esc closes the open issue first, then clears the selection.
 		"list.close": () => {
-			if (open === null) return false;
-			close();
+			if (open !== null) {
+				close();
+				return true;
+			}
+			if (overPage() || selection.picked.size === 0) return false;
+			setSelection(NO_SELECTION);
 			return true;
 		},
 		"list.filter": () => {
@@ -741,7 +882,7 @@ export function ProjectIssues({
 					<div ref={area} className="relative flex min-h-0 flex-1 overflow-hidden">
 						<section
 							aria-label={`${name} issues`}
-							className="@container flex min-w-0 flex-1 flex-col"
+							className="@container relative flex min-w-0 flex-1 flex-col"
 						>
 							{creating === null ? null : (
 								<QuickCreate
@@ -761,6 +902,13 @@ export function ProjectIssues({
 							</p>
 							{orderNotice === null ? null : (
 								<OrderNotice message={orderNotice} onDismiss={dismissOrder} />
+							)}
+							{bulk === null ? null : (
+								<BulkNotice
+									run={bulk}
+									onRetry={() => retryFailed(queryClient)}
+									onDismiss={dismissBulk}
+								/>
 							)}
 							{manual || !writable || !hasIssues ? null : (
 								<SortedNote sort={sort} onManual={() => setSort(MANUAL)} />
@@ -797,6 +945,7 @@ export function ProjectIssues({
 										now={now}
 										rowRef={rowRef}
 										onFocusRow={setSelected}
+										{...(writable ? { picked: selection.picked, onPick: pick } : {})}
 										notice={moveNotice}
 										onDismissNotice={dismissMove}
 										{...(writable
@@ -819,6 +968,7 @@ export function ProjectIssues({
 										move={writable}
 										board
 										create={creatable}
+										select={writable}
 									/>
 								</>
 							) : (
@@ -832,6 +982,7 @@ export function ProjectIssues({
 										now={now}
 										rowRef={rowRef}
 										onFocusRow={setSelected}
+										{...(writable ? { picked: selection.picked, onPick: pick } : {})}
 										{...(creatable ? { onCreateIn: setCreating } : {})}
 										{...(writable ? { orderHintId } : {})}
 										{...(writable && manual ? { onReorder: reorder } : {})}
@@ -847,8 +998,17 @@ export function ProjectIssues({
 										move={false}
 										board={false}
 										create={creatable}
+										select={writable}
 									/>
 								</>
+							)}
+							{picked.length === 0 || !writable ? null : (
+								<SelectionBar
+									count={picked.length}
+									offers={offers}
+									pending={bulk?.pending === true}
+									onClear={() => setSelection(NO_SELECTION)}
+								/>
 							)}
 						</section>
 						{view !== "pane" || openRef === undefined || areaWidth === 0 ? null : (
@@ -926,6 +1086,7 @@ function ListHints({
 	move,
 	board,
 	create,
+	select,
 }: {
 	pane: boolean;
 	/** Alt with ↑ ↓: only under the manual order. */
@@ -936,6 +1097,8 @@ function ListHints({
 	board: boolean;
 	/** C: not in the Blocked view, where a new issue wouldn't show. */
 	create: boolean;
+	/** X picks the row for a bulk edit (SHIP-337.10): wherever the project can be written. Worth least when short of room. */
+	select: boolean;
 }): ReactElement {
 	const hints: HintSpec[] = [
 		{
@@ -947,6 +1110,7 @@ function ListHints({
 		},
 		{ id: "open", ids: ["list.open"], label: "Open issue", rank: 6, keep: true },
 	];
+	if (select) hints.push({ id: "select", ids: ["select.toggle"], label: "Select", rank: 0 });
 	if (move && board)
 		hints.push({
 			id: "status",
@@ -1020,6 +1184,170 @@ function SortedNote({ sort, onManual }: { sort: IssueSort; onManual: () => void 
 				Use manual order
 			</button>
 		</p>
+	);
+}
+
+const FIELD_ICON: Readonly<Record<SelectionField, LucideIcon>> = {
+	status: CircleDot,
+	priority: SignalHigh,
+	assignee: UserRound,
+	labels: Tag,
+	milestone: Flag,
+	epic: Layers,
+	cycle: CalendarRange,
+	release: Rocket,
+};
+
+/**
+ * The selection's bar (ADR 0031, SHIP-337.10), over the bottom of the list or board while anything is picked: how many,
+ * a button per field the palette changes them by (Milestone, Epic, Cycle and Release once the project has one), and
+ * Clear. Each field opens the palette at its choices for the picked issues; the change applies at once.
+ */
+function SelectionBar({
+	count,
+	offers,
+	pending,
+	onClear,
+}: {
+	count: number;
+	offers: (field: SelectionField) => boolean;
+	/** A bulk edit is on its way: the fields wait for it. */
+	pending: boolean;
+	onClear: () => void;
+}): ReactElement {
+	return (
+		<div
+			data-selection-bar=""
+			className="pointer-events-none absolute inset-x-0 bottom-12 z-20 flex justify-center px-4 animate-in fade-in slide-in-from-bottom-1 [animation-duration:150ms]"
+		>
+			<div
+				role="toolbar"
+				aria-label="Selected issues"
+				className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-md border bg-background p-1 shadow-popover"
+			>
+				<span
+					data-selection-count=""
+					aria-live="polite"
+					className="whitespace-nowrap px-2 font-medium text-sm tabular-nums"
+				>
+					{count} selected
+				</span>
+				<span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border" />
+				{SELECTION_FIELDS.filter(offers).map((field) => {
+					const Icon = FIELD_ICON[field];
+					const label = SELECTION_FIELD_LABEL[field];
+					return (
+						<Button
+							key={field}
+							size="sm"
+							variant="ghost"
+							data-selection-field={field}
+							disabled={pending}
+							title={`${label} of the selected issues`}
+							onClick={(event) =>
+								paletteRequest.set({ command: `selection.${field}`, from: event.currentTarget })
+							}
+							className="shrink-0"
+						>
+							<Icon aria-hidden="true" strokeWidth={1.5} />
+							<span className="@max-[760px]:sr-only">{label}</span>
+						</Button>
+					);
+				})}
+				<span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border" />
+				<Button
+					size="sm"
+					variant="ghost"
+					data-selection-clear=""
+					onClick={onClear}
+					title="Clear the selection"
+					className="shrink-0"
+				>
+					<X aria-hidden="true" strokeWidth={1.5} />
+					<span className="@max-[760px]:sr-only">Clear</span>
+					<Kbd className="@max-[760px]:hidden">Esc</Kbd>
+				</Button>
+			</div>
+		</div>
+	);
+}
+
+/** How long a bulk edit's notice stays when every issue changed: long enough to read. A failure's stays. */
+const BULK_DONE_MS = 5_000;
+
+/**
+ * What the last bulk edit did (ADR 0031, SHIP-337.10): on its way, then how many changed and each failure with its
+ * reason, with Retry failed, which sends those again with the revisions their files have now.
+ */
+function BulkNotice({
+	run,
+	onRetry,
+	onDismiss,
+}: {
+	run: BulkRun;
+	onRetry: () => void;
+	onDismiss: () => void;
+}): ReactElement {
+	const report = run.report;
+	const failed = report !== null && report.failures.length > 0;
+	useEffect(() => {
+		if (report === null || failed) return;
+		const timer = setTimeout(onDismiss, BULK_DONE_MS);
+		return () => clearTimeout(timer);
+	}, [report, failed, onDismiss]);
+	return (
+		<div
+			role={failed ? "alert" : "status"}
+			data-bulk-notice={run.pending ? "pending" : failed ? "failed" : "done"}
+			className="mx-4 mt-2 flex items-start gap-2 rounded-sm border px-2.5 py-2 text-[13px] animate-in fade-in [animation-duration:150ms]"
+		>
+			{failed ? (
+				<AlertTriangle
+					className="mt-0.5 size-3.5 shrink-0 text-destructive"
+					strokeWidth={1.5}
+					aria-hidden="true"
+				/>
+			) : null}
+			<div className="flex min-w-0 flex-1 flex-col gap-1.5">
+				<p>
+					<span className="font-medium">{run.what}</span>
+					{report === null ? ": saving…" : `: ${reportText(report)}`}
+				</p>
+				{failed ? (
+					<ul data-bulk-failures="" className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+						{report.failures.map((failure) => (
+							<li key={failure.ref} data-bulk-failure={failure.ref}>
+								{failure.message}
+								{failure.reasons.length === 0 ? null : (
+									<ul className="list-disc pl-4 text-muted-foreground">
+										{failure.reasons.map((reason) => (
+											<li key={reason}>{reason}</li>
+										))}
+									</ul>
+								)}
+							</li>
+						))}
+					</ul>
+				) : null}
+				{failed && report.retry.length > 0 ? (
+					<div>
+						<Button size="sm" variant="outline" data-bulk-retry="" onClick={onRetry}>
+							Retry failed
+						</Button>
+					</div>
+				) : null}
+			</div>
+			{run.pending ? null : (
+				<button
+					type="button"
+					onClick={onDismiss}
+					aria-label="Dismiss"
+					className="rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid"
+				>
+					<X className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+				</button>
+			)}
+		</div>
 	);
 }
 

@@ -118,7 +118,15 @@ describe.skipIf(browser === null)("in a smaller window (SHIP-299.6)", () => {
 		]);
 		const bar = await js<Bar>(page, BAR);
 		expect(bar).toMatchObject({ cutOff: false, wrapped: [], outside: [], labels: true });
-		expect(bar.shown).toStrictEqual(["move", "open", "reorder", "filter", "create", "reference"]);
+		expect(bar.shown).toStrictEqual([
+			"move",
+			"open",
+			"select",
+			"reorder",
+			"filter",
+			"create",
+			"reference",
+		]);
 		expect(errors()).toStrictEqual([]);
 	});
 
@@ -144,8 +152,9 @@ describe.skipIf(browser === null)("in a smaller window (SHIP-299.6)", () => {
 		]);
 		const bar = await js<Bar>(page, BAR);
 		expect(bar).toMatchObject({ cutOff: false, wrapped: [], outside: [], labels: true });
-		// Open issue, Close and Shortcuts always stay; Reorder, the hint worth least, has gone.
+		// Open issue, Close and Shortcuts always stay; Select and Reorder, the hints worth least, have gone.
 		expect(bar.shown).toEqual(expect.arrayContaining(["open", "close", "reference"]));
+		expect(bar.shown).not.toContain("select");
 		expect(bar.shown).not.toContain("reorder");
 		expect(errors()).toStrictEqual([]);
 	});

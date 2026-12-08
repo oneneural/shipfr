@@ -24,6 +24,7 @@ import { type IssueScope, listKey, SCOPE_ISSUE } from "../view.ts";
 import { AssigneeDelegate } from "./assignee-delegate.tsx";
 import { BlockedBadge } from "./blocked-badge.tsx";
 import { ClaimBadge } from "./claim-badge.tsx";
+import { PickBox } from "./pick-box.tsx";
 import { PriorityIcon } from "./priority-icon.tsx";
 import { Progress } from "./progress.tsx";
 import { StatusIcon } from "./status-icon.tsx";
@@ -83,6 +84,10 @@ export interface IssueListProps {
 	 * `aria-describedby`.
 	 */
 	readonly orderHintId?: string;
+	/** The rows picked for a bulk edit (SHIP-337.10), by ref; with `onPick`, each row has its box. */
+	readonly picked?: ReadonlySet<string>;
+	/** Picks the row or unpicks it, or with `range` picks every row from the anchor to it (Shift-click). */
+	readonly onPick?: (key: string, range: boolean) => void;
 }
 
 /** Wireframe 01's list: one section per status, then a row per issue. Every row is a link to its detail. */
@@ -98,7 +103,10 @@ export function IssueList({
 	onCreateIn,
 	onReorder,
 	orderHintId,
+	picked,
+	onPick,
 }: IssueListProps): ReactElement {
+	const picking = picked !== undefined && picked.size > 0;
 	const tabbable = selected ?? (groups[0]?.issues[0] ? issueRef(groups[0].issues[0]) : null);
 	const { drag, startDrag, swallowClick } = useRowDrag(onReorder);
 	return (
@@ -166,8 +174,17 @@ export function IssueList({
 										data-row={ref}
 										data-drop={line ?? undefined}
 										onPointerDown={reorderable ? (event) => startDrag(event, ref) : undefined}
-										className={cn("relative", drag?.key === ref && "opacity-50")}
+										className={cn("group/pick relative", drag?.key === ref && "opacity-50")}
 									>
+										{onPick === undefined ? null : (
+											<PickBox
+												label={issue.id ?? issue.title ?? ref}
+												checked={picked?.has(ref) === true}
+												shown={picking}
+												onPick={(range) => onPick(ref, range)}
+												className="top-[11px] left-px"
+											/>
+										)}
 										{line === null ? null : (
 											<span
 												aria-hidden="true"
@@ -189,6 +206,8 @@ export function IssueList({
 											rowRef={rowRef}
 											onFocusRow={onFocusRow}
 											movable={reorderable}
+											picked={picked?.has(ref) === true}
+											{...(onPick === undefined ? {} : { onPick })}
 											{...(group.status !== null && orderHintId !== undefined
 												? { describedBy: orderHintId }
 												: {})}
@@ -217,6 +236,8 @@ function IssueRow({
 	onFocusRow,
 	movable,
 	describedBy,
+	picked,
+	onPick,
 }: {
 	issue: IssueListItem;
 	project: string;
@@ -231,6 +252,9 @@ function IssueRow({
 	/** Whether the row can be dragged in its group: the link's own drag is then off, and so is selecting its text. */
 	movable: boolean;
 	describedBy?: string;
+	/** Picked for a bulk edit: tinted, and said so. */
+	picked: boolean;
+	onPick?: (key: string, range: boolean) => void;
 }): ReactElement {
 	const labels = visibleLabels(issue.labels);
 	const progress = progressText(issue.criteria_progress);
@@ -251,13 +275,34 @@ function IssueRow({
 			data-selected={selected ? "" : undefined}
 			aria-describedby={describedBy}
 			draggable={movable ? false : undefined}
+			data-picked={picked ? "" : undefined}
 			onFocus={() => onFocusRow(ref)}
+			// Shift-click picks every row from the anchor to this one (SHIP-337.10), never opening a window or selecting text.
+			onMouseDown={
+				onPick === undefined
+					? undefined
+					: (event) => {
+							if (event.shiftKey) event.preventDefault();
+						}
+			}
+			onClick={
+				onPick === undefined
+					? undefined
+					: (event) => {
+							if (!event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+							event.preventDefault();
+							event.currentTarget.focus({ preventScroll: true });
+							onPick(ref, true);
+						}
+			}
 			className={cn(
 				GRID,
 				blockDetail ? "min-h-9 py-1.5" : "h-9",
 				"border-b border-border/60 text-sm outline-none transition-colors duration-100 ease-out animate-in fade-in [animation-duration:150ms]",
 				"hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring",
 				(selected || open) && "bg-muted",
+				// Picked: the selected row's background, so its text keeps its contrast; the checked box marks it.
+				picked && "bg-muted",
 				movable && "select-none",
 			)}
 		>
@@ -267,6 +312,7 @@ function IssueRow({
 				<span className={cn("truncate", issue.title === null && "text-muted-foreground")}>
 					{issue.title ?? fileName(issue.file)}
 				</span>
+				{picked ? <span className="sr-only">Selected</span> : null}
 				{stateText !== null || troubled ? (
 					<span
 						className={cn(

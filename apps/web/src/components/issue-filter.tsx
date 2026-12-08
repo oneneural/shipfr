@@ -100,6 +100,9 @@ const FIELD: Readonly<Record<ValueField, { label: string; none: string }>> = {
 	releases: { label: "Release", none: "No release" },
 };
 
+/** The cycle filter's value for the cycle running today, as IssueQuery names it (ADR 0031). */
+export const CURRENT_CYCLE = "current";
+
 /** A milestone, an epic, a cycle or a release the filter can offer: its ID, UID and title (a release's version). */
 export interface MilestoneChoice extends MilestoneName {
 	readonly title: string | null;
@@ -180,8 +183,13 @@ export function IssueFilterMenu({
 	const cycleCounts = useMemo(() => {
 		const count = (uid: string | null): number =>
 			issues.filter((issue) => (issue.cycle_uid ?? null) === uid).length;
+		// `current` is IssueQuery's name for the cycle running today (ADR 0031): offered while one is.
+		const running = cycles.find((each) => namesIt(each, CURRENT_CYCLE));
 		return [
 			{ value: null, count: count(null), title: null },
+			...(running === undefined
+				? []
+				: [{ value: CURRENT_CYCLE, count: count(running.uid), title: "Current cycle" }]),
 			...cycles.map((each) => ({ value: each.id, count: count(each.uid), title: each.title })),
 		];
 	}, [issues, cycles]);
@@ -207,7 +215,9 @@ export function IssueFilterMenu({
 					: field === "epics"
 						? titleIn(epics, value)
 						: field === "cycles"
-							? titleIn(cycles, value)
+							? value.toLowerCase() === CURRENT_CYCLE
+								? "Current cycle"
+								: titleIn(cycles, value)
 							: field === "releases"
 								? titleIn(releases, value)
 								: value;

@@ -35,6 +35,7 @@ import {
 	Search,
 	Square,
 	Sun,
+	Tag,
 	UserRound,
 } from "lucide-react";
 import {
@@ -55,9 +56,11 @@ import {
 	issueExecutionQuery,
 	issueQuery,
 	issuesQuery,
+	milestonesQuery,
 	releasesQuery,
 	searchQuery,
 } from "../api.ts";
+import { runBulk } from "../bulk.ts";
 import {
 	ACTIVITY_HREF,
 	AGENTS_HREF,
@@ -71,8 +74,10 @@ import {
 	type ItemIcon,
 	MY_WORK_HREF,
 	PALETTE_SHORTCUT,
+	type PickedRow,
 	PROJECTS_HREF,
 	type ProjectView,
+	type SelectionInFocus,
 	type Shortcut,
 	type SymbolName,
 	shortcutSteps,
@@ -91,7 +96,12 @@ import {
 	suggestions,
 } from "../edits.ts";
 import { epicChoices } from "../epics.ts";
-import { type FocusedIssue, requestCreate, useFocusedIssue } from "../issue-focus.ts";
+import {
+	type FocusedIssue,
+	requestCreate,
+	useFocusedIssue,
+	usePickedIssues,
+} from "../issue-focus.ts";
 import { chooseIssueView, opensAnIssue, useIssueView } from "../issue-view.ts";
 import { findIssue, isFileRef } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
@@ -143,6 +153,7 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	inbox: Inbox,
 	issue: CircleDot,
 	keyboard: Keyboard,
+	label: Tag,
 	link: Link2,
 	duplicate: Copy,
 	new: Plus,
@@ -254,6 +265,7 @@ export function CommandPalette({
 	const [theme] = useTheme();
 	const issueView = useIssueView();
 	const focused = useFocusedIssue();
+	const picked = usePickedIssues();
 	const editor = useRef<Editor | null>(null);
 	const queryClient = useQueryClient();
 
@@ -319,7 +331,7 @@ export function CommandPalette({
 	const request = paletteRequest.use();
 	const agents = useQuery({
 		...agentsQuery,
-		enabled: (open || request !== null) && focused !== null,
+		enabled: (open || request !== null) && (focused !== null || picked !== null),
 	});
 	const focusedEpics = useQuery({
 		...epicsQuery(focused?.projectUid ?? ""),
@@ -436,6 +448,78 @@ export function CommandPalette({
 		projects,
 	]);
 
+	// The issues picked in the list in view (SHIP-337.10), with what the bulk commands offer for them.
+	const pickedOn = picked !== null && (open || request !== null);
+	const pickedList = useQuery({
+		...issuesQuery(picked?.projectUid ?? ""),
+		enabled: picked !== null,
+	});
+	const pickedMilestones = useQuery({
+		...milestonesQuery(picked?.projectUid ?? ""),
+		enabled: pickedOn,
+	});
+	const pickedEpics = useQuery({ ...epicsQuery(picked?.projectUid ?? ""), enabled: pickedOn });
+	const pickedCycles = useQuery({ ...cyclesQuery(picked?.projectUid ?? ""), enabled: pickedOn });
+	const pickedReleases = useQuery({
+		...releasesQuery(picked?.projectUid ?? ""),
+		enabled: pickedOn,
+	});
+	/** The bar's Milestone, Epic, Cycle and Release wait for the project's records, so their choices are all there. */
+	const recordsPending =
+		pickedMilestones.isPending ||
+		pickedEpics.isPending ||
+		pickedCycles.isPending ||
+		pickedReleases.isPending;
+	const selection = useMemo((): SelectionInFocus | null => {
+		const data = pickedList.data;
+		if (picked === null || data === undefined) return null;
+		const rows = picked.refs.flatMap((ref) => {
+			const row = findIssue(data.issues, ref);
+			return row === undefined ? [] : [row];
+		});
+		if (rows.length === 0) return null;
+		return {
+			projectUid: picked.projectUid,
+			refs: picked.refs,
+			rows: rows.map(
+				(row): PickedRow => ({
+					status: row.status,
+					priority: row.priority,
+					assignee: row.assignee,
+					labels: row.labels,
+					milestoneUid: row.milestone_uid ?? null,
+					epicUid: epicUidOf(row),
+					cycleUid: cycleUidOf(row),
+					releaseUid: releaseUidOf(row),
+				}),
+			),
+			states: viewStates(data.states),
+			assignees: suggestions(
+				data.issues,
+				"assignee",
+				(agents.data?.agents ?? []).map((agent) => agent.name),
+				[],
+			),
+			labels: suggestions(data.issues, "labels", [], []),
+			milestones: (pickedMilestones.data?.milestones ?? []).flatMap((each) =>
+				each.id === null || each.uid === null
+					? []
+					: [{ uid: each.uid, id: each.id, title: each.title }],
+			),
+			epics: epicChoices(pickedEpics.data?.epics ?? []),
+			cycles: cycleChoices(pickedCycles.data?.cycles ?? []),
+			releases: releaseChoices(pickedReleases.data?.releases ?? []),
+		};
+	}, [
+		picked,
+		pickedList.data,
+		agents.data,
+		pickedMilestones.data,
+		pickedEpics.data,
+		pickedCycles.data,
+		pickedReleases.data,
+	]);
+
 	const context = useMemo(
 		(): CommandContext => ({
 			projects,
@@ -460,8 +544,21 @@ export function CommandPalette({
 			issueView,
 			hasCycles,
 			hasReleases,
+			selection,
 		}),
-		[projects, current, view, pathname, issueOpen, issue, theme, issueView, hasCycles, hasReleases],
+		[
+			projects,
+			current,
+			view,
+			pathname,
+			issueOpen,
+			issue,
+			theme,
+			issueView,
+			hasCycles,
+			hasReleases,
+			selection,
+		],
 	);
 
 	// S, P or A on the issue in focus, open or selected, and ⌘⇧P (SHIP-299.2, SHIP-299.7): opens straight at that
@@ -469,17 +566,39 @@ export function CommandPalette({
 	useEffect(() => {
 		if (request === null) return;
 		const command = COMMANDS.find((each) => each.id === request.command);
-		const ofIssue = command?.group === "issue";
-		if (command === undefined || command.choose === undefined || (ofIssue && focused === null)) {
+		// A bulk command (the bar's fields, or S, P and A with issues picked) acts on the selection, not the issue in focus.
+		const ofSelection = command?.id.startsWith("selection.") === true;
+		const ofIssue = command?.group === "issue" && !ofSelection;
+		if (
+			command === undefined ||
+			command.choose === undefined ||
+			(ofIssue && focused === null) ||
+			(ofSelection && picked === null)
+		) {
 			paletteRequest.set(null);
 			return;
 		}
 		if (ofIssue && focusedList.isPending) return;
-		if (request.command === "issue.assignee" && agents.isPending) return;
+		if (ofSelection && (pickedList.isPending || recordsPending)) return;
+		if (
+			(request.command === "issue.assignee" || request.command === "selection.assignee") &&
+			agents.isPending
+		)
+			return;
 		paletteRequest.set(null);
 		if (!command.when(context)) return;
 		show(request.from, command.choose(context));
-	}, [request, focused, focusedList.isPending, agents.isPending, context, show]);
+	}, [
+		request,
+		focused,
+		picked,
+		focusedList.isPending,
+		pickedList.isPending,
+		recordsPending,
+		agents.isPending,
+		context,
+		show,
+	]);
 
 	const actions = useMemo(
 		(): CommandActions => ({
@@ -538,6 +657,8 @@ export function CommandPalette({
 				}, CONTROL_FORM_MS);
 			},
 			toggleSidebar,
+			bulkEdit: (target, change, what) =>
+				void runBulk(queryClient, target.projectUid, target.refs, change, what),
 		}),
 		[router, navigate, view, current, queryClient],
 	);
