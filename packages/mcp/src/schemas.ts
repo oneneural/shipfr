@@ -160,6 +160,10 @@ export type BackupRestoreArgs = {
 	readonly folder?: string;
 	readonly mode: "dry_run" | "apply" | "verify";
 };
+export type ProjectUpgradeArgs = Project & {
+	readonly mode: "dry_run" | "apply";
+	readonly plan_revision?: string;
+};
 export type WorkflowShowArgs = Project;
 export type IssueListArgs = Project & Omit<ListIssuesInput, "scope"> & Paging;
 export type IssueReadyArgs = Project & Omit<ReadyIssuesInput, "scope">;
@@ -513,6 +517,24 @@ export const backupCreateSchema = exact<BackupCreateArgs>()(
 );
 
 export const backupListSchema = exact<BackupListArgs>()(z.strictObject({}));
+
+export const projectUpgradeSchema = exact<ProjectUpgradeArgs>()(
+	z.strictObject({
+		project,
+		mode: z
+			.enum(["dry_run", "apply"])
+			.describe(
+				"dry_run reads each file's schema_version and says what an upgrade would change, with a diff of each file and a plan_revision, writing nothing; apply writes that plan.",
+			),
+		plan_revision: z
+			.string()
+			.min(1)
+			.describe(
+				"With apply, required: the plan_revision the dry run gave. A plan that changed since is upgrade.stale_plan.",
+			)
+			.exactOptional(),
+	}),
+);
 
 export const backupRestoreSchema = exact<BackupRestoreArgs>()(
 	z.strictObject({

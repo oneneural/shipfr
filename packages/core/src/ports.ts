@@ -946,6 +946,32 @@ export interface ContentWriter {
 		replace: DescriptorReplace,
 		journal?: WriteJournal,
 	): Promise<DescriptorWrite>;
+	/**
+	 * Replaces one ShipFR file (`project upgrade`, ADR 0032): `file` is relative to `.shipfr/`, `project.md` or
+	 * `<folder>/<name>.md` of one record folder, never a name starting with `.`. One atomic write of the bytes given,
+	 * only while the file still has `expectedRevision` (checked against the bytes read and again just before the
+	 * rename), keeping its mode. The journal gets the plan first, with `file` and each temporary file named relative to
+	 * `.shipfr/` (`issues/.ATL-1-x.md.<pid>.<hex>.tmp`).
+	 */
+	replaceShipfrFile(
+		root: string,
+		file: string,
+		replace: DescriptorReplace,
+		journal?: WriteJournal,
+	): Promise<DescriptorWrite>;
+	/** The revision of a file `replaceShipfrFile` writes (`file` relative to `.shipfr/`), never following a link. */
+	shipfrFileRevision(root: string, file: string): Promise<DocumentRevisionRead>;
+	/**
+	 * Why `replaceShipfrFile` would refuse `file` as it is now, as a phrase after its name ("is read-only for this
+	 * user"), or null when it would replace it (a missing file included: the write finds it gone). Reads only.
+	 */
+	shipfrFileRefusal(root: string, file: string): Promise<string | null>;
+	/** `settleWrite` for `replaceShipfrFile`: only its temporary files remain to settle. */
+	settleShipfrWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
 	/** `settleWrite` for a write to `.shipfr/imports/`: only its temporary files remain to settle. */
 	settleImportConfigWrite(
 		root: string,
@@ -1381,6 +1407,11 @@ export type KeyedOperation =
 	| "view.remove"
 	/** The Backlog.md import's writes to the descriptor (its origin, ADR 0017): journal entries only. */
 	| "import.backlog"
+	/**
+	 * `project upgrade --apply` (ADR 0032): the journal entry of each file it replaces, its `file` relative to `.shipfr/`
+	 * (`issues/ATL-1-x.md`, `project.md`). No key.
+	 */
+	| "project.upgrade"
 	/** `import bundle --apply` (SHIP-293.5): a journal entry only; each of its writes names its own operation. */
 	| "import.bundle"
 	/** `import bundle --init` writing a new import config file in `.shipfr/imports/`. */
@@ -2356,6 +2387,41 @@ export interface Ports {
 	readonly secrets?: SecretPolicy;
 	/** Backups (ADR 0032): the service's and the CLI's ShipFR have it; `createBackup` and `listBackups` need it. */
 	readonly backup?: BackupPorts;
+	/**
+	 * Format upgrades (ADR 0032, call 8): the steps `project upgrade` runs, in order. Production has none; tests give a
+	 * test-only step. None: no step.
+	 */
+	readonly upgrade?: UpgradePorts;
+}
+
+/** What `project upgrade` runs: core's steps, and in tests a hook after each file written. */
+export interface UpgradePorts {
+	readonly steps: readonly UpgradeStep[];
+	/** Tests only: called after each file the upgrade wrote, with how many it has written, to stop the process there. */
+	readonly afterFile?: (written: number) => void;
+}
+
+/**
+ * One step of a format upgrade (ADR 0032): from one `schema_version` to the next, over the files it names. It turns a
+ * file into edits of the closed vocabulary `@shipfr/markdown` splices (a top-level key set, inserted before the closing
+ * `---` or set to null), and the engine adds `schema_version: to`. It never sees or changes a body.
+ */
+export interface UpgradeStep {
+	/** Stable and unique, such as `test.1-to-2`: part of the plan revision. */
+	readonly id: string;
+	readonly from: number;
+	/** Always `from + 1`. */
+	readonly to: number;
+	/** Whether it applies to a file, by its path relative to the project root (`.shipfr/issues/ATL-1-x.md`). */
+	applies(path: string): boolean;
+	/** The edits for one file at `from`, given its frontmatter as parsed. None: only `schema_version` moves. */
+	edits(data: Readonly<Record<string, unknown>>, path: string): readonly UpgradeEdit[];
+}
+
+/** One edit of a step: a top-level key set to a single value, inserted when missing, or set to null. */
+export interface UpgradeEdit {
+	readonly key: string;
+	readonly value: string | number | boolean | null;
 }
 
 /** Where the detector learns ShipFR's own live credentials: the running service's token (ADR 0033). */

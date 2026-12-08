@@ -210,7 +210,7 @@ Every write to an issue file, keyed or not, is recorded in `runtime.sqlite` befo
 so a process killed at any step (a crash, a power cut, `kill -9`) leaves the issue consistent and the next write knows what to finish.
 
 **An entry** (table `writes`) holds the operation (`issue.create`, `issue.edit`, `doc.mount`, `doc.unmount`, `workflow.use`, `execution.start`, `execution.append`, `milestone.create`, `milestone.edit`, `epic.create`, `epic.edit`, `cycle.create`, `cycle.edit`, `release.create`, `release.edit`, `workflow.create` and `import.backlog` (the Backlog.md import's files and descriptor writes),
-or `issue.submit` for a submit's status write), the idempotency key (or none), the project UID, the issue's UID and ID (none for a descriptor write), the file name in `.shipfr/issues/` (`project.md` for a descriptor write, in `.shipfr/`), the revision an edit expects (none for a create:
+or `issue.submit` for a submit's status write; `project.upgrade` for one file of a format upgrade, its file named relative to `.shipfr/`, settled forward or back by its revision), the idempotency key (or none), the project UID, the issue's UID and ID (none for a descriptor write), the file name in `.shipfr/issues/` (`project.md` for a descriptor write, in `.shipfr/`), the revision an edit expects (none for a create:
 the name must be free), the revision of the bytes it writes, the names of its temporary files, for a keyed edit the result as known before the write, and when it started.
 A finished write's entry is deleted, so the table holds only interrupted writes.
 
@@ -605,6 +605,9 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
 
 `shipfr backup create` ([ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md)) writes a private zip with the writer above: the project's archive, then `shipfr-backup/` with `backup.json`, `runtime.json` and `review.key`.
 Without `--output` (and always from MCP and HTTP) it goes into the data folder's `backups/`, as `<KEY>-<YYYYMMDDTHHMMSSZ>.zip`, then `-2`, `-3` when the name is taken.
+`project upgrade --apply` writes its snapshot there too, without the review key, as `<KEY>-<YYYYMMDDTHHMMSSZ>-pre-upgrade.zip`.
+Its files are then replaced by `replaceShipfrFile(root, file, replace, journal)` on the content store: only `project.md` or `<record folder>/<name>.md` under `.shipfr/` (never a hidden name, a subfolder, a review or a request's resolution, a symbolic link, or a path through a folder that is a link), by one rename at the revision given, keeping the file's mode, with the journal's `file` and temporary names relative to `.shipfr/`. `settleShipfrWrite` removes only that file's own temporaries after a stop.
+`shipfrFileRefusal(root, file)` reads only and says why a replace would be refused (read-only for this user, more than one hard link, a link), so the plan leaves such a file instead of stopping on it.
 
 - **`createBackupFolder(dataFolder)`** is core's `BackupFolder`. `ensure()` makes `backups/` at 0700, sets an existing one with another mode back to 0700, and answers its real path; a `backups/` that isn't a folder (a link included) is `io.failure`. Reads never make it.
 - **Only directly in `backups/`:** the name is the project key only when it is a valid key (letters and digits), else the project folder's name with every character but letters, digits, `.`, `_` and `-` replaced, and core checks that the opened file's real folder is `backups/` itself before writing, so a key written by hand in the descriptor (`../x`, `a/b`) never places a backup elsewhere.

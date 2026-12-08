@@ -14,10 +14,12 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Envelope, FailureEnvelope, SuccessEnvelope } from "@shipfr/contracts";
+import type { UpgradePorts } from "@shipfr/core";
 import type { FileOps } from "@shipfr/store";
 import { afterAll, afterEach, expect } from "vitest";
 import { logMachine, stopServices } from "../../../test/services.ts";
 import { main } from "../src/compose.ts";
+import { TEST_STEP } from "./upgrade-step.ts";
 
 const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url));
 
@@ -121,6 +123,14 @@ export function machine() {
 			return runIn({}, args, cwd, undefined, undefined, () => new Date());
 		},
 
+		/**
+		 * `run` with the test-only format step (ADR 0032, call 8) given to `project upgrade` and to the reads' note, as
+		 * a ShipFR with a real step would run.
+		 */
+		runUpgrading(args: readonly string[], cwd = home): Promise<Run> {
+			return runIn({}, args, cwd, undefined, undefined, undefined, { steps: [TEST_STEP] });
+		},
+
 		registry(): unknown {
 			return existsSync(join(data, "config.json"))
 				? JSON.parse(readFileSync(join(data, "config.json"), "utf8"))
@@ -135,6 +145,7 @@ export function machine() {
 		fileOps?: FileOps,
 		stdin?: string | Uint8Array,
 		now: () => Date = () => NOW,
+		upgrade?: UpgradePorts,
 	): Promise<Run> {
 		let stdout = "";
 		let stderr = "";
@@ -154,6 +165,7 @@ export function machine() {
 			stderr: { write: (text: string) => (stderr += text), isTTY: false },
 			clock: { now },
 			...(fileOps === undefined ? {} : { fileOps }),
+			...(upgrade === undefined ? {} : { upgrade }),
 			ids: {
 				uuid: () => {
 					ids += 1;

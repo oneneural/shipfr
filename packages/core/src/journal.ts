@@ -451,6 +451,29 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		}
 		if (entry.operation === "doc.rename") continue;
 		settled += 1;
+		if (isUpgradeWrite(entry)) {
+			// `project upgrade` (ADR 0032): the file is relative to `.shipfr/`, replaced whole by one rename.
+			const read = await content.shipfrFileRevision(project.path, entry.file);
+			const now = read.kind === "read" ? read.revision : read.kind === "missing" ? null : undefined;
+			if (now === entry.newRevision) {
+				await content.settleShipfrWrite(project.path, entry, "forward");
+				await runtime.endWrite(entry.id, { key: null, receipt: null }, clock.now());
+			} else if (now !== undefined && now === entry.expectedRevision) {
+				await content.settleShipfrWrite(project.path, entry, "back");
+				await runtime.endWrite(entry.id, { key: null, receipt: null }, clock.now());
+			} else {
+				await content.settleShipfrWrite(project.path, entry, "back");
+				const at = clock.now();
+				await runtime.blockWrite(entry.id, now ?? null, at);
+				blocked.push({
+					...entry,
+					state: "blocked",
+					currentRevision: now ?? null,
+					blockedAt: at.toISOString(),
+				});
+			}
+			continue;
+		}
 		if (isDocumentWrite(entry)) {
 			// A document write (ADR 0017): the file is the path relative to the root.
 			const read = await content.documentRevision(project.path, entry.file);
@@ -770,36 +793,38 @@ export function interrupted<T>(
 										? "asking an attempt to stop or start again on"
 										: entry.operation === "control.ack"
 											? "acknowledging a control on"
-											: entry.operation === "issue.create" ||
-													entry.operation === "doc.create" ||
-													entry.operation === "milestone.create" ||
-													entry.operation === "epic.create" ||
-													entry.operation === "cycle.create" ||
-													entry.operation === "release.create" ||
-													entry.operation === "view.save" ||
-													entry.operation === "workflow.create"
-												? "creating"
-												: entry.operation === "view.remove"
-													? "removing"
-													: entry.operation === "import.backlog"
-														? "importing Backlog.md into"
-														: isImportConfigWrite(entry)
-															? "writing the import config of"
-															: entry.operation === "doc.mount"
-																? "mounting documents in"
-																: entry.operation === "doc.unmount"
-																	? "unmounting documents from"
-																	: entry.operation === "workflow.use"
-																		? "choosing the workflow of"
-																		: entry.operation === "project.bind"
-																			? "binding a repository to"
-																			: entry.operation === "project.unbind"
-																				? "unbinding a repository from"
-																				: isExecutionWrite(entry)
-																					? "writing the execution of"
-																					: entry.operation === "issue.submit"
-																						? "submitting"
-																						: "editing";
+											: entry.operation === "project.upgrade"
+												? "upgrading a file of"
+												: entry.operation === "issue.create" ||
+														entry.operation === "doc.create" ||
+														entry.operation === "milestone.create" ||
+														entry.operation === "epic.create" ||
+														entry.operation === "cycle.create" ||
+														entry.operation === "release.create" ||
+														entry.operation === "view.save" ||
+														entry.operation === "workflow.create"
+													? "creating"
+													: entry.operation === "view.remove"
+														? "removing"
+														: entry.operation === "import.backlog"
+															? "importing Backlog.md into"
+															: isImportConfigWrite(entry)
+																? "writing the import config of"
+																: entry.operation === "doc.mount"
+																	? "mounting documents in"
+																	: entry.operation === "doc.unmount"
+																		? "unmounting documents from"
+																		: entry.operation === "workflow.use"
+																			? "choosing the workflow of"
+																			: entry.operation === "project.bind"
+																				? "binding a repository to"
+																				: entry.operation === "project.unbind"
+																					? "unbinding a repository from"
+																					: isExecutionWrite(entry)
+																						? "writing the execution of"
+																						: entry.operation === "issue.submit"
+																							? "submitting"
+																							: "editing";
 	const revisions =
 		entry.expectedRevision === null
 			? `it now holds other bytes than ShipFR was writing (${short(entry.newRevision)})`
@@ -810,19 +835,21 @@ export function interrupted<T>(
 		{
 			hint: isImportConfigWrite(entry)
 				? `Look at ${file}, then run \`shipfr import bundle <bundle> --dry-run\` again: it reads the file as it is.`
-				: entry.operation === "doc.rename"
-					? `Look at ${file} and the path it was going to, and remove the one you don't want: until then a wiki link by a name they share, or their record ID, names both. Rename again with \`shipfr doc rename\` if you kept ${file}.`
-					: isDocumentWrite(entry)
-						? current === null
-							? `Look at ${file}, then run the write again.`
-							: `Check it with \`shipfr doc show ${file}\`, then run \`shipfr doc update ${file} --expected-revision ${short(current)}\` with the change you want.`
-						: isDescriptorWrite(entry)
+				: isUpgradeWrite(entry)
+					? `Look at ${file}, then run \`shipfr project upgrade --dry-run\` again: it reads the file as it is.`
+					: entry.operation === "doc.rename"
+						? `Look at ${file} and the path it was going to, and remove the one you don't want: until then a wiki link by a name they share, or their record ID, names both. Rename again with \`shipfr doc rename\` if you kept ${file}.`
+						: isDocumentWrite(entry)
 							? current === null
-								? `Fix ${file} in an editor so \`shipfr project show\` reads it, then ${entry.operation === "workflow.use" ? "choose the workflow" : "mount or unmount"} again with \`--expected-revision\` set to the revision it shows.`
-								: `Check it with \`shipfr project show\`, then run ${entry.operation === "workflow.use" ? "`shipfr workflow use`" : "`shipfr doc mount` or `shipfr doc unmount`"} again with \`--expected-revision ${short(current)}\` to go on from the file as it is.`
-							: current === null
-								? `Fix ${file} in an editor so \`shipfr ${noun(entry)} show ${shown}\` reads it, then edit it with \`--expected-revision\` set to the revision it shows.`
-								: `Check it with \`shipfr ${noun(entry)} show ${shown}\`, then run \`shipfr ${noun(entry)} edit ${shown} --expected-revision ${short(current)}\` (with the change you want, or none) to go on from the file as it is.`,
+								? `Look at ${file}, then run the write again.`
+								: `Check it with \`shipfr doc show ${file}\`, then run \`shipfr doc update ${file} --expected-revision ${short(current)}\` with the change you want.`
+							: isDescriptorWrite(entry)
+								? current === null
+									? `Fix ${file} in an editor so \`shipfr project show\` reads it, then ${entry.operation === "workflow.use" ? "choose the workflow" : "mount or unmount"} again with \`--expected-revision\` set to the revision it shows.`
+									: `Check it with \`shipfr project show\`, then run ${entry.operation === "workflow.use" ? "`shipfr workflow use`" : "`shipfr doc mount` or `shipfr doc unmount`"} again with \`--expected-revision ${short(current)}\` to go on from the file as it is.`
+								: current === null
+									? `Fix ${file} in an editor so \`shipfr ${noun(entry)} show ${shown}\` reads it, then edit it with \`--expected-revision\` set to the revision it shows.`
+									: `Check it with \`shipfr ${noun(entry)} show ${shown}\`, then run \`shipfr ${noun(entry)} edit ${shown} --expected-revision ${short(current)}\` (with the change you want, or none) to go on from the file as it is.`,
 			details: {
 				file,
 				issue_uid: entry.issueUid,
@@ -850,6 +877,11 @@ export function isDescriptorWrite(entry: Pick<WriteEntry, "operation">): boolean
 		entry.operation === "project.bind" ||
 		entry.operation === "project.unbind"
 	);
+}
+
+/** True for an entry of `project upgrade` (ADR 0032): its `file` is relative to `.shipfr/`. */
+function isUpgradeWrite(entry: Pick<WriteEntry, "operation">): boolean {
+	return entry.operation === "project.upgrade";
 }
 
 /** True for an entry of a write to an import config file in `.shipfr/imports/` (SHIP-293.5). */
@@ -948,8 +980,9 @@ function noun(
 }
 
 /** The file an entry writes, relative to the project root. */
-function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
+export function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
 	if (isDescriptorWrite(entry)) return DESCRIPTOR_FILE;
+	if (isUpgradeWrite(entry)) return `.shipfr/${entry.file}`;
 	if (isDocumentWrite(entry) || entry.operation === "doc.rename") return entry.file;
 	const folder = isCommentWrite(entry)
 		? COMMENTS_FOLDER
