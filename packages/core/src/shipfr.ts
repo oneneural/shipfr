@@ -2,6 +2,8 @@ import type {
 	ArchiveExporter,
 	ArchiveProjectInput,
 	BacklogImportResult,
+	BackupCreated,
+	BackupWriter,
 	BindingRoute,
 	BundleImportResult,
 	Diagnostic,
@@ -14,6 +16,7 @@ import type {
 	ProjectDetail,
 	Scope,
 	ShipfrApi,
+	WriteBackupInput,
 } from "@shipfr/contracts";
 import { type ActivityScope, checkActivityInput, listActivity } from "./activity.ts";
 import { addProject } from "./add-project.ts";
@@ -26,6 +29,7 @@ import {
 	checkRef,
 	unregisterProject,
 } from "./archive-project.ts";
+import { createBackup, listBackups } from "./backup.ts";
 import { bindRepository, unbindRepository } from "./bind-repository.ts";
 import { bulkEditIssues } from "./bulk-edit.ts";
 import { checkImportBundle } from "./bundle-check.ts";
@@ -120,7 +124,7 @@ import { archivedError, checkProjectReadable } from "./writable.ts";
 import { createDoc, updateDoc } from "./write-docs.ts";
 
 /** ShipFR in-process, and the image reader the service's image route uses (SHIP-305.3). */
-export type Shipfr = ShipfrApi & ImageReader & ArchiveExporter;
+export type Shipfr = ShipfrApi & ImageReader & ArchiveExporter & BackupWriter;
 
 /** ShipFR in-process: every operation over the given ports, with the same results a remote client will return. */
 /** A start's checked runner, place and dispatch (ADR 0030), before the project lock. */
@@ -1272,10 +1276,39 @@ export function createShipfr(ports: Ports): Shipfr {
 					});
 				}),
 			),
+		// `backup create` (ADR 0032): reads the project and its runtime rows, and writes only into `backups/`.
+		createBackup: ({ scope, review_key, dry_run }) =>
+			backingUp({
+				scope,
+				...(review_key === undefined ? {} : { review_key }),
+				...(dry_run === undefined ? {} : { dry_run }),
+			}),
+		// `backup create --output`: only the CLI's own process names a path (ADR 0032).
+		writeBackup: (input) => backingUp(input),
+		listBackups: () =>
+			guard(async () => {
+				const backup = ports.backup;
+				if (backup === undefined) return noBackups();
+				return listBackups(backup);
+			}),
 		// `import check` (ADR 0019): reads the bundle, never a project, and writes nothing.
 		checkImportBundle: ({ scope, ...input }) =>
 			guard(() => checkImportBundle(ports.bundle, input, scope.cwd)),
 	};
+
+	function backingUp(input: WriteBackupInput): Promise<Outcome<BackupCreated>> {
+		return guard(() =>
+			inProject(input.scope, "read", async (project) => {
+				const backup = ports.backup;
+				if (backup === undefined) return noBackups();
+				return createBackup({ ...ports, backup }, project, {
+					reviewKey: input.review_key !== false,
+					dryRun: input.dry_run === true,
+					...(input.output === undefined ? {} : { output: input.output }),
+				});
+			}),
+		);
+	}
 
 	/** The project a command that changes its registration names: required, by key, UID or path. */
 	async function namedProject(input: ArchiveProjectInput): Promise<Outcome<ProjectDetail>> {
@@ -1365,6 +1398,13 @@ function onceEach(git: GitReader): GitReader {
 }
 
 /** Turns a port's expected failure into its error, and anything else into `internal`. */
+function noBackups<T>(): Outcome<T> {
+	return failure(
+		"internal",
+		"This ShipFR can't make backups: run shipfr backup in the shipfr command.",
+	);
+}
+
 async function guard<T>(run: () => Promise<Outcome<T>>): Promise<Outcome<T>> {
 	try {
 		return await run();

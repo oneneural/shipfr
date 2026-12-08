@@ -2,6 +2,7 @@ import { Command, CommanderError } from "commander";
 import { commandOf, isMcp, usageMessage, wantsJson } from "./argv.ts";
 import { registerActivity } from "./commands/activity.ts";
 import { registerAgent } from "./commands/agent.ts";
+import { registerBackup } from "./commands/backup.ts";
 import { registerClaimList, registerClaims, registerNext } from "./commands/claim.ts";
 import { registerContext } from "./commands/context.ts";
 import { registerControl } from "./commands/control.ts";
@@ -95,6 +96,7 @@ export async function runCli(io: CliIo): Promise<number> {
 	registerWorkspace(cli, program);
 	registerImport(cli, program);
 	registerExport(cli, program);
+	registerBackup(cli, program);
 	registerHome(cli, program);
 	registerAgent(cli, program);
 	registerService(cli, program);

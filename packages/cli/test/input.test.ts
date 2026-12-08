@@ -68,6 +68,10 @@ async function run(
 			ok: false,
 			error: { code: "internal", message: "export archive is not used here." },
 		}),
+		writeBackup: async () => ({
+			ok: false,
+			error: { code: "internal", message: "backup --output is not used here." },
+		}),
 		readFile: async (path: string) => {
 			const file = files[path];
 			if (file === undefined) throw new Error(`ENOENT: no such file or directory, open '${path}'`);

@@ -72,7 +72,7 @@ export function bundleExport(
 	return `${lines.join("\n")}\n`;
 }
 
-const ROLE_NOUN: Readonly<Record<ExportFileRole, [string, string]>> = {
+export const ROLE_NOUN: Readonly<Record<ExportFileRole, [string, string]>> = {
 	descriptor: ["descriptor", "descriptors"],
 	issue: ["issue", "issues"],
 	milestone: ["milestone", "milestones"],
@@ -88,11 +88,12 @@ const ROLE_NOUN: Readonly<Record<ExportFileRole, [string, string]>> = {
 	other: ["other file", "other files"],
 };
 
-const SKIP_REASON: Readonly<Record<ExportSkipReason, string>> = {
+export const SKIP_REASON: Readonly<Record<ExportSkipReason, string>> = {
 	symlink: "a symbolic link, not followed",
 	not_regular: "not a regular file",
 	too_large: "too large",
 	unreadable: "can't be read",
+	name_too_long: "its name is too long to restore",
 };
 
 /** `export archive` (SHIP-315.2): what the archive holds, where it went, what was skipped and how to unpack it. */

@@ -1017,6 +1017,23 @@ They take `import bundle`'s modes, flags, usage errors and results, above; `--na
   `descriptor`, `issue`, `milestone`, `workflow`, `comment`, `review`, `evidence`, `git_link`, `execution`, `import`, `document`, `image`, `other`; `.shipfr/git-links/` files are `git_link`, "Git links" in the text), `file_bytes` (the files' size before compression), `skipped` (`path`, `reason`: `symlink`, `not_regular`, `too_large` or `unreadable`) and `left_out` (the manifest's items, in order).
 - Text output: `Exported ATL  Atlas to ~/out/atlas.zip: 2 issues, 1 milestone, 2 documents, 1 image.`, the archive's size, its files and their bytes, the revision, its folder, each skipped file with why, what is left out, and how to unpack it: `unzip atlas.zip && cd atlas && shipfr project add`.
 
+## Backing up a project
+
+`backup create` backs up one project and its runtime state to one zip, and `backup list` lists the backups ([ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md#making-a-backup-calls-6-11)). The commands are `backup.create` and `backup.list`.
+
+- **The file** holds the project's files under its folder's name, exactly as `export archive` writes them (with `shipfr-export.json`), and `shipfr-backup/` beside it: `backup.json` (the backup's manifest), `runtime.json` (the project's claims, claim epoch and executions, with machine paths null and the holders' digests, never a token, and the agent profiles they name) and `review.key` (unless `--no-review-key`).
+- **Where it goes:** without `--output`, `<data folder>/backups/<KEY>-<YYYYMMDDTHHMMSSZ>.zip` (`-2`, `-3` and so on when the name is taken), through the service when it runs; the folder is made at mode 0700.
+  **`--output <file>`** (relative to the current directory) is written by the CLI's own process through `writeBackup` (`BackupWriter`, beside `ShipfrApi`), as `export archive` is: a file there is `export.exists` (exit 4), checked before any file is read; a target inside `.shipfr/` is `invalid_input` (exit 2).
+  The file is created at mode 0600 and never replaces one.
+- A file changed, added or removed while backing up is `export.changed` (exit 4, retryable) with `details.paths`; a zip too large is `export.too_large` (exit 5); a `runtime.sqlite` that can't be read is `store.runtime_invalid` (exit 6). None leaves a file.
+- **`--dry-run`** writes nothing: it answers what the backup would hold, what it leaves out, the key's fingerprint and every link leaving it.
+- **In order:** pass 1 reads and hashes every file, then the runtime rows are read, then pass 2 reads each file again as it writes it; only then is the link audit made, from pass 1's bytes, so the window in which a change is `export.changed` holds the rows read alone. The audit checks body and wiki links as `doc links` does, from the search index where it is current: through the service, or after `shipfr index rebuild`, a backup of 400 documents of 270 KB took 10 s, and about 90 s in-process with no index.
+- A file whose name in the zip (`<root>/<path>`) is over 1,024 bytes, 64 levels or 255 bytes a level is skipped as `name_too_long` and listed with the other skipped files, because a restore refuses such a name: the rest of the project still backs up, and the dry run shows it first.
+- The data (`--json`) is `BackupCreated`: `project`, `dry_run`, `path` and `size` (null for a dry run), `created_at` (when the runtime rows were read), `content_revision`, `counts` (by role, as `export archive`'s), `runtime` (`claims`, `claim_epochs`, `executions`, `agents`), `review_key` (`included`, `key_id`: the first 16 hexadecimal digits of the key's SHA-256, never the key), `skipped` (as `export archive`'s, plus `name_too_long`), `left_out` (`what`, `why`, and `issue` for an open write) and `links_leaving` (`kind`, `from`, `to`, `at_source`, `why`: `other_project`, `bound_repository`, `too_large`, `outside_root` (above the project folder, or an absolute address such as `/etc/x.png`), `symlink` or `skipped`).
+  A backup with the key carries the note `backup.holds_review_key`, "This backup holds the key that seals approvals: keep it like a password"; two files whose names differ only in case or Unicode normalisation are kept, with the warning `backup.name_collision`.
+- Text output: `Backed up ATL  Atlas to ~/.local/share/shipfr/backups/ATL-20261208T101500Z.zip: 2 issues, 1 document, 1 image.`, the backup's size, files and revision, the runtime rows, `Review key  included, key ID 3f2a9c0d1e4b5a67`, each skipped file, each link leaving it, what is left out, and that nothing in the project was written. A dry run starts `A backup of ATL  Atlas would hold` and ends `Nothing was written.`
+- **`backup list`** reads only: `BackupList` with `folder` and `backups`, newest first, each `name`, `path`, `size`, `project`, `created_at`, `review_key` (whether it holds the key) and `problem` (why a file isn't a readable backup; null otherwise), read from its `backup.json` alone. A missing folder lists as none.
+
 ## Archiving and unregistering a project
 
 `project archive [<ref>]`, `project unarchive [<ref>]` and `project unregister [<ref>]` ([ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#archiving-and-removing-a-project)) change this machine's registry only:
@@ -1588,8 +1605,8 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
   Nothing was written.
 - `conflict.import_diverged` (`conflict`): `import backlog --apply` resuming an unfinished import whose source changed or whose written file differs from the plan (`details.paths`).
   Nothing was written.
-- `export.exists` (`conflict`): `export archive`: a file is at the target (`details.path`); it is never replaced, and nothing was written.
-- `export.changed` (`conflict`): `export archive`: a file changed, appeared or went while exporting (`details.paths`); no archive was written. Retryable once nothing writes to the project.
+- `export.exists` (`conflict`): `export archive` and `backup create --output`: a file is at the target (`details.path`); it is never replaced, and nothing was written.
+- `export.changed` (`conflict`): `export archive` and `backup create`: a file changed, appeared or went while exporting or backing up (`details.paths`); no file was written. Retryable once nothing writes to the project.
 - `request.resolved` (`conflict`): `request answer` or `request withdraw` of a request already answered or withdrawn, or one with a resolution file that doesn't count; `details` has `id`, `state` and the `resolution`. The first answer wins, and nothing was written ([requests](#requests)).
 - `conflict.stale_revision` (`conflict`): `issue edit`, `doc update` or `doc append`: the file no longer has the expected revision, or changed while ShipFR was writing; nothing was written.
   `details.current_revision` is the revision now.
@@ -1636,7 +1653,7 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
   Nothing was written.
 - `import.source_invalid` (`validation_failed`): `import backlog`: the folder is missing, has no config (`config.yml` inside or `backlog.config.yml` beside it), its config doesn't parse, or it is not the folder `backlog.config.yml` names (`details.reason`, `details.diagnostics`).
   Nothing was written.
-- `export.too_large` (`validation_failed`): `export archive`: the project has more than 65,535 files and folders to archive, or more than 4 GiB (`details.entries`, `details.bytes`); nothing was written.
+- `export.too_large` (`validation_failed`): `export archive` and `backup create`: the project has more than 65,535 files and folders to archive, or more than 4 GiB (`details.entries`, `details.bytes`); nothing was written.
 - `schema.unsupported` (`schema_unsupported`): `issue edit` on an issue, or `issue create` or `issue edit` in a project, with a newer schema.
   Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead.
 
@@ -1672,6 +1689,9 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**New after v0.12.0-pre.1, backups** ([ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md), [above](#backing-up-a-project)): `backup create` and `backup list` (`backup.create`, `backup.list`; `createBackup` and `listBackups` on `ShipfrApi` and over HTTP, never the browser's; `writeBackup` on `BackupWriter`, in the CLI's process only; MCP's `backup_create` and `backup_list`, for 73 tools), `BackupCreated`, `BackupList`, `BackupListed`, `BackupManifest`, `BackupRuntime`, `BackupLink`, `BackupLinkLeaving`, `BackupSeal`, `BackupLeftOut`, `CreateBackupInput`, `WriteBackupInput` and the `BACKUP_*` constants; the note `backup.holds_review_key` and the warning `backup.name_collision`.
+`export archive` also carries the local images issue bodies name (role `image`), and the `other_mount_files` item of its `left_out` no longer mentions them.
 
 **New after v0.11.0-pre.8, saved views** ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-08-saved-views-as-built-ship-33711), [above](#saved-views)): `view list`, `show`, `save`, `edit` and `remove` (`view.list`, `view.show`, `view.save`, `view.edit`, `view.remove`; `listViews`, `showView`, `saveView`, `editView` and `removeView` on `ShipfrApi` and over HTTP, the browser's too; MCP's `view_list`, and `view` on `issue_list`, for 71 tools), `VIEWS_FOLDER`, `ISSUE_QUERY_FIELDS`, `IssueQuery`, `ViewQuery`, `VIEW_LAYOUTS`, `VIEW_FIELDS`, `ViewSummary`, `ViewDetail`, `ViewList`, `ViewShow`, `ViewSave`, `ViewChange`, `ViewEdit`, `ViewRemove` and their inputs;
 `view` on `ListIssuesInput` (`issue list --view <ref>`) and `IssueList` (`IssueListView`), `parent_uid` on a sub-issue's `IssueListItem` (absent on a top-level issue, and from an older service); the error code `not_found.view` and the warnings `view.unknown_query_key` and `views.unreadable`. v0.11.0-pre.8 never reads `.shipfr/views/`.

@@ -1,7 +1,13 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { crc32, inflateRawSync } from "node:zlib";
-import { EXPORT_FILE_MAX_BYTES, EXPORT_MAX_BYTES } from "@shipfr/contracts";
+import {
+	BACKUP_NAME_MAX_BYTES,
+	BACKUP_NAME_MAX_DEPTH,
+	BACKUP_SEGMENT_MAX_BYTES,
+	EXPORT_FILE_MAX_BYTES,
+	EXPORT_MAX_BYTES,
+} from "@shipfr/contracts";
 import { PortFailure } from "@shipfr/core";
 import { ioFailure } from "./io-failure.ts";
 
@@ -248,14 +254,6 @@ const FLAG_MASKED_HEADERS = 0x2000;
 const SHARED_FLAGS =
 	FLAG_ENCRYPTED | FLAG_DATA_DESCRIPTOR | FLAG_STRONG_ENCRYPTION | FLAG_UTF8 | FLAG_MASKED_HEADERS;
 
-/**
- * The longest name ShipFR restores: 1,024 bytes (macOS's PATH_MAX, so a restored path fits every system ShipFR runs on
- * with room for the target folder), 64 levels and 255 bytes a level (NAME_MAX). Opening refuses a longer one first.
- */
-const NAME_MAX_BYTES = 1024;
-const NAME_MAX_DEPTH = 64;
-const SEGMENT_MAX_BYTES = 255;
-
 const S_IFMT = 0o170000;
 const S_IFREG = 0o100000;
 const S_IFDIR = 0o040000;
@@ -341,17 +339,18 @@ function centralRecord(
 	}
 	const fail = (reason: ZipRefusal, problem: string, what: string): PortFailure =>
 		refuse(reason, path, problem, `has the entry ${quote(path)}, which ${what}`);
-	// Before any work on the name's folders, so that work stays linear in the directory's size.
+	// Before any work on the name's folders, so that work stays linear in the directory's size. The caps are contracts',
+	// which a backup applies when it is made (ADR 0032), so a backup ShipFR makes never fails here.
 	const segments = (path.endsWith("/") ? path.slice(0, -1) : path).split("/");
 	if (
-		Buffer.byteLength(path) > NAME_MAX_BYTES ||
-		segments.length > NAME_MAX_DEPTH ||
-		segments.some((segment) => Buffer.byteLength(segment) > SEGMENT_MAX_BYTES)
+		Buffer.byteLength(path) > BACKUP_NAME_MAX_BYTES ||
+		segments.length > BACKUP_NAME_MAX_DEPTH ||
+		segments.some((segment) => Buffer.byteLength(segment) > BACKUP_SEGMENT_MAX_BYTES)
 	) {
 		throw fail(
 			"unsafe_entry",
 			"name_too_long",
-			`is longer than a name ShipFR restores (${NAME_MAX_BYTES} bytes, ${NAME_MAX_DEPTH} levels, ${SEGMENT_MAX_BYTES} bytes a level)`,
+			`is longer than a name ShipFR restores (${BACKUP_NAME_MAX_BYTES} bytes, ${BACKUP_NAME_MAX_DEPTH} levels, ${BACKUP_SEGMENT_MAX_BYTES} bytes a level)`,
 		);
 	}
 

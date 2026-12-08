@@ -251,7 +251,14 @@ export type DiagnosticCode =
 	/** `.shipfr/releases/` can't be read: an issue's release and where it shipped are left out or unresolved (ADR 0031). */
 	| "releases.unreadable"
 	/** `activity.sqlite` can't be read (ADR 0024): the activity answer is empty; `message` says why. */
-	| "activity.unavailable";
+	| "activity.unavailable"
+	/** A backup holds the review key (ADR 0032): a note to keep the file like a password. */
+	| "backup.holds_review_key"
+	/**
+	 * Two backed-up files whose names are equal after case folding or NFC normalisation (ADR 0032): kept, and a
+	 * case-insensitive or normalising volume can't restore both. The message names the pair.
+	 */
+	| "backup.name_collision";
 
 /** Errors make a file invalid; warnings and notes are shown and block nothing (ADR 0001). */
 export type Severity = "error" | "warning" | "note";
