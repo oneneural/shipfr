@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { parseSource } from "./parse-issue.ts";
-import { renderNumber, renderScalar } from "./scalar.ts";
+import { renderFlowList, renderNumber, renderScalar } from "./scalar.ts";
 
 /**
  * A value inside a nested mapping (an `extensions` namespace): a string, number or boolean, a list of strings, or
@@ -36,6 +36,11 @@ export interface FileEntry {
 	 * list or a mapping, every string inside it is double-quoted (ADR 0017's `blocked_by` and `extensions.backlog`).
 	 */
 	readonly quote?: boolean;
+	/**
+	 * Inside a mapping, write each list on one line (`type: [bug, chore]`), as a saved view's `query` is written and
+	 * edited (ADR 0031); left out, a list inside a mapping is a block list.
+	 */
+	readonly flowLists?: boolean;
 }
 
 const KEY = /^[a-z][a-z0-9_]*$/;
@@ -51,9 +56,9 @@ const encoder = new TextEncoder();
  */
 export function formatNewFile(entries: readonly FileEntry[], body = ""): Uint8Array {
 	const lines = ["---"];
-	for (const { key, value, quote } of entries) {
+	for (const { key, value, quote, flowLists } of entries) {
 		checkKey(key);
-		lines.push(...renderEntry(key, value, quote === true));
+		lines.push(...renderEntry(key, value, quote === true, flowLists === true));
 	}
 	lines.push("---");
 	const lf = body.replaceAll("\r\n", "\n");
@@ -73,7 +78,7 @@ function checkKey(key: string): void {
 	if (!KEY.test(key)) throw new Error(`formatNewFile: "${key}" is not a plain key`);
 }
 
-function renderEntry(key: string, value: FileValue, quote: boolean): string[] {
+function renderEntry(key: string, value: FileValue, quote: boolean, flowLists: boolean): string[] {
 	if (Array.isArray(value)) {
 		const items = value as readonly (string | Readonly<Record<string, string>>)[];
 		if (items.length === 0) throw new Error(`formatNewFile: the list "${key}" is empty`);
@@ -83,7 +88,7 @@ function renderEntry(key: string, value: FileValue, quote: boolean): string[] {
 		return [`${key}:`, ...renderList(key, items as readonly string[], quote, 1)];
 	}
 	if (value !== null && typeof value === "object") {
-		return [`${key}:`, ...renderMapping(key, value as NestedMapping, quote, 1)];
+		return [`${key}:`, ...renderMapping(key, value as NestedMapping, quote, 1, flowLists)];
 	}
 	return [`${key}: ${renderScalarValue(value as string | number | boolean | null, quote)}`];
 }
@@ -106,12 +111,25 @@ function renderList(
 }
 
 /** A mapping as block lines at `depth` levels of indentation, nesting lists and mappings one level deeper. */
-function renderMapping(key: string, value: NestedMapping, quote: boolean, depth: number): string[] {
+function renderMapping(
+	key: string,
+	value: NestedMapping,
+	quote: boolean,
+	depth: number,
+	flowLists = false,
+): string[] {
 	const pairs = Object.entries(value);
 	if (pairs.length === 0) throw new Error(`formatNewFile: the mapping "${key}" is empty`);
 	const indent = INDENT.repeat(depth);
 	return pairs.flatMap(([inner, item]) => {
 		checkKey(inner);
+		if (Array.isArray(item) && flowLists) {
+			const items = item as readonly string[];
+			if (items.length === 0) throw new Error(`formatNewFile: the list "${inner}" is empty`);
+			return [
+				`${indent}${inner}: ${quote ? `[${items.map((each) => JSON.stringify(each)).join(", ")}]` : renderFlowList(items)}`,
+			];
+		}
 		if (Array.isArray(item)) {
 			return [
 				`${indent}${inner}:`,
@@ -121,7 +139,7 @@ function renderMapping(key: string, value: NestedMapping, quote: boolean, depth:
 		if (item !== null && typeof item === "object") {
 			return [
 				`${indent}${inner}:`,
-				...renderMapping(inner, item as NestedMapping, quote, depth + 1),
+				...renderMapping(inner, item as NestedMapping, quote, depth + 1, flowLists),
 			];
 		}
 		return [`${indent}${inner}: ${renderScalarValue(item as string | number | boolean, quote)}`];

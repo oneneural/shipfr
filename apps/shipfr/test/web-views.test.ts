@@ -1,407 +1,345 @@
-import type { Envelope, IssueList, WebOpen } from "@shipfr/contracts";
-import type { Browser, ConsoleMessage, Page } from "playwright-core";
+import type { Envelope, IssueList, ViewList, ViewShow, WebOpen } from "@shipfr/contracts";
+import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
+import { axeViolations } from "./axe.ts";
 import { machine } from "./harness.ts";
-import { type Machine, shipfr, startService } from "./service-harness.ts";
+import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsLive } from "./web-harness.ts";
 
-// SHIP-289.6: the Backlog and Blocked views in a real browser (web-harness.ts), against the built binary and web build.
-// Both are views of the one issue list the page reads, with SHIP-289.5's filter and sort on top, kept in the URL.
-// Changes from the CLI go through the service, which streams them, so every live wait is the 2 s budget (`showsLive`).
-// A wait after the page's own click, key, load or write is an arrival check (`shows`).
+// ADR 0031: saved views in a real browser (web-harness.ts) against the built binary and web build. A view saved from
+// the CLI is in the sidebar and lists the same issues as `issue list --view`; a change to its filter or layout offers
+// Save changes and Save as new view, each written to the view's file; Save view in the filter bar saves the page's
+// filter; the palette goes to a view by its name; a rename from the CLI shows live; Remove deletes only its file; and
+// axe finds nothing in light, dark and at 820 px. Every wait is an arrival check (`shows`) except the CLI's change,
+// which is the live budget (`showsLive`).
 
-interface Opened {
-	readonly m: Machine;
-	readonly atlas: string;
-	/** A signed-in page at `path` (`/projects/ATL/backlog`). */
-	readonly open: (path: string) => Promise<Page>;
-	readonly errors: () => string[];
-	readonly run: (folder: string, ...args: string[]) => void;
-	/** A status's issues as `shipfr issue list` orders them. */
-	readonly cli: (status: string) => string[];
+type M = ReturnType<typeof machine>;
+
+async function accessible(page: Page, where: string): Promise<void> {
+	const found = await axeViolations(page);
+	const lines = found.map((v) => `${v.impact} ${v.rule} (${v.help}):\n  ${v.targets.join("\n  ")}`);
+	expect(lines, where).toStrictEqual([]);
 }
 
-/**
- * Atlas on the software preset (its To Do mapped to Ready), Studio on the simple preset and Orbit on the software
- * preset with nothing in its backlog. Atlas's issues:
- *
- * | Issue  | Status        | Blocked                                                       | Other         |
- * | ATL-44 | Triage        |                                                               |               |
- * | ATL-45 | Triage        |                                                               | label ui      |
- * | ATL-46 | Specification | decision, "Which map provider?", "Dana picks one", dana       | priority high |
- * | ATL-42 | Ready         | no type, "Waiting for the session design review", no next     | priority high |
- * | ATL-43 | Ready         |                                                               |               |
- * | ATL-31 | In Progress   | external, "Calendar API access", "Ask for a key", no owner    | urgent        |
- * | ATL-9  | Review        |                                                               |               |
- * | ATL-41 | Done          |                                                               |               |
- */
-async function openWorkspace(): Promise<Opened> {
+function data<T>(m: M, cwd: string, args: readonly string[]): T {
+	const run = shipfr([...args, "--json"], cwd, m);
+	const envelope = JSON.parse(run.stdout) as Envelope<T>;
+	if (!envelope.ok) throw new Error(run.stdout);
+	return envelope.data;
+}
+
+/** A project with view-1 (to do, by priority) saved from the CLI, and the service with a page open. */
+async function setup(
+	colorScheme: "light" | "dark",
+	width = 1440,
+): Promise<{ m: M; atlas: string; address: string; page: Page }> {
 	const m = machine();
 	const atlas = m.project("atlas");
-	const studio = m.folder("dev/studio");
-	const orbit = m.folder("dev/orbit");
-	const run = (folder: string, ...args: string[]): void => {
-		const out = shipfr(args, folder, m);
-		if (out.code !== 0) throw new Error(`${args.join(" ")}: ${out.stdout}${out.stderr}`);
-	};
-	run(atlas, "project", "add");
-	run(atlas, "workflow", "use", "software", "--map", "todo=ready");
-	run(atlas, "issue", "create", "--title", "Collect trip ideas", "--status", "triage");
-	run(atlas, "issue", "create", "--title", "Import trips from a calendar", "--status", "triage");
-	run(atlas, "issue", "edit", "ATL-45", "--add-label", "ui");
-	run(atlas, "issue", "create", "--title", "Offline maps", "--status", "specification");
-	run(atlas, "issue", "edit", "ATL-46", "--priority", "high");
-	run(
+	expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+	const saved = shipfr(
+		["view", "save", "--name", "Todo work", "--status", "todo", "--sort", "priority"],
 		atlas,
-		"issue",
-		"block",
-		"ATL-46",
-		"--type",
-		"decision",
-		"--reason",
-		"Which map provider?",
-		"--next",
-		"Dana picks one",
-		"--owner",
-		"dana",
+		m,
 	);
-	run(
-		atlas,
-		"issue",
-		"block",
-		"ATL-31",
-		"--type",
-		"external",
-		"--reason",
-		"Calendar API access",
-		"--next",
-		"Ask for a key",
-	);
-	run(studio, "project", "add", "--init", "--key", "STU", "--name", "Studio");
-	run(studio, "issue", "create", "--title", "Sketch the landing page");
-	run(orbit, "project", "add", "--init", "--key", "ORB", "--name", "Orbit");
-	run(orbit, "workflow", "use", "software", "--map", "todo=ready");
-	run(orbit, "issue", "create", "--title", "Launch checklist", "--status", "ready");
-	await startService(m);
-	const logged: string[] = [];
-	const open = async (path: string): Promise<Page> => {
-		const launched = JSON.parse(
-			shipfr(["open", "--no-browser", "--json"], atlas, m).stdout,
-		) as Envelope<WebOpen>;
-		if (!launched.ok) throw new Error(JSON.stringify(launched.error));
-		const context = await (browser as Browser).newContext({
-			viewport: { width: 1440, height: 900 },
-		});
-		onTestFinished(() => context.close());
-		const page = await context.newPage();
-		page.on("console", (message: ConsoleMessage) => {
-			if (message.type() === "error") logged.push(message.text());
-		});
-		page.on("pageerror", (error) => logged.push(error.message));
-		await page.goto(launched.data.url);
-		await page.waitForSelector('[data-issue="ATL-42"]');
-		await page.goto(`${new URL(page.url()).origin}${path}`);
-		await page.waitForSelector("[data-view-title]");
-		return page;
-	};
-	const cli = (status: string): string[] => {
-		const out = JSON.parse(
-			shipfr(["issue", "list", "--status", status, "--json"], atlas, m).stdout,
-		) as Envelope<IssueList>;
-		if (!out.ok) throw new Error(JSON.stringify(out.error));
-		return out.data.issues.map((issue) => issue.id ?? "");
-	};
-	return { m, atlas, open, errors: () => [...logged], run, cli };
+	expect(saved.code, saved.stderr).toBe(0);
+	const { address } = await startService(m);
+	const open = JSON.parse(
+		shipfr(["open", "--no-browser", "--json"], atlas, m).stdout,
+	) as Envelope<WebOpen>;
+	if (!open.ok) throw new Error(JSON.stringify(open.error));
+	const context = await (browser as Browser).newContext({
+		viewport: { width, height: 900 },
+		colorScheme,
+	});
+	onTestFinished(() => context.close());
+	const page = await context.newPage();
+	const errors: string[] = [];
+	page.on("pageerror", (error) => errors.push(error.message));
+	onTestFinished(() => expect(errors, "page errors").toStrictEqual([]));
+	await page.goto(open.data.url);
+	await page.waitForSelector('[data-issue="ATL-42"]');
+	return { m, atlas, address, page };
 }
 
-const rows = `[...document.querySelectorAll("[data-issue-list] [data-issue]")].map((row) => row.dataset.issue).join()`;
-/** Each group's label and rows: `Triage: ATL-44, ATL-45`. */
-const groups = `[...document.querySelectorAll("[data-issue-list] section")].map((s) => s.querySelector("h2").childNodes[1].textContent + ": " + [...s.querySelectorAll("[data-issue]")].map((r) => r.dataset.issue).join(", "))`;
-const heading = `document.querySelector("[data-view-title]").textContent`;
-const chips = `[...document.querySelectorAll("[data-filter-chip]")].map((each) => each.textContent)`;
-/** The sidebar's view links with their counts: `Backlog 3`. */
-const sidebar = `[...document.querySelectorAll('nav[aria-label="Workspace"] li li a')].map((a) => a.textContent.trim() + (a.querySelector("[data-view-count]") ? "" : " -"))`;
-const count = (view: string): string =>
-	`document.querySelector('nav[aria-label="Workspace"] [data-view="${view}"] [data-view-count]')?.textContent ?? null`;
-const path = (page: Page): string => {
-	const url = new URL(page.url());
-	return `${url.pathname}${url.search}`;
-};
+/** The issue rows the page shows, in order. */
+const rows = (page: Page): Promise<string[]> =>
+	js<string[]>(
+		page,
+		`[...document.querySelectorAll("[data-issue]")].map((row) => row.dataset.issue)`,
+	);
 
-async function closeMenus(page: Page): Promise<void> {
-	await page.keyboard.press("Escape");
-	await shows(page, `document.querySelector("[data-filter-field], [data-sort]") === null`);
-}
+/** view-1 as the CLI shows it. */
+const viewOne = (m: M, atlas: string): ViewShow["view"] =>
+	data<ViewShow>(m, atlas, ["view", "show", "view-1"]).view;
 
-describe.skipIf(browser === null)(
-	"the Backlog and Blocked views in the browser (SHIP-289.6)",
-	() => {
-		it("puts Backlog and Blocked beside Issues with their counts, each its own URL", async () => {
-			const { open, errors } = await openWorkspace();
-			const page = await open("/projects/ATL");
-			await shows(page, `${count("blocked")} === "3"`);
-			expect(await js<string[]>(page, sidebar)).toStrictEqual([
-				"Overview -",
-				"Issues8",
-				"Backlog3",
-				"Blocked3",
-				"Milestones -",
-				"Epics -",
-				"Changelog -",
-				"Docs -",
-				"Agents -",
-				"Activity -",
-			]);
-			await page.click('[data-view="backlog"]');
-			await shows(page, `location.pathname === "/projects/ATL/backlog"`);
-			await shows(page, `${heading} === "Backlog3 issues"`);
+const cliIds = (m: M, atlas: string, view: string): (string | null)[] =>
+	data<IssueList>(m, atlas, ["issue", "list", "--view", view]).issues.map((issue) => issue.id);
+
+describe.skipIf(browser === null)("saved views in the browser (ADR 0031)", () => {
+	it.each(["light", "dark"] as const)(
+		"opens a saved view from the sidebar, saves a change, saves a new one, and removes one (%s)",
+		async (colorScheme) => {
+			const { m, atlas, address, page } = await setup(colorScheme);
+
+			// The sidebar lists view-1 under the project; it opens with the CLI's issues, in its order.
+			await page.click('[data-saved-view="view-1"]');
+			await page.waitForURL(`${address}/projects/ATL/views/view-1`);
+			await shows(page, `document.querySelector('[data-view-title="saved"]') !== null`);
+			await shows(page, `document.querySelector('[data-issue="ATL-9"]') === null`);
+			expect(await rows(page)).toStrictEqual(cliIds(m, atlas, "view-1"));
+			expect(await js(page, `document.querySelector('[data-filter-chip="state"]') !== null`)).toBe(
+				true,
+			);
 			expect(
-				await js<string | null>(
-					page,
-					`document.querySelector('[data-view="backlog"]').ariaCurrent`,
-				),
+				await js(page, `document.querySelector('[data-saved-view="view-1"]').ariaCurrent`),
 			).toBe("page");
-			await page.click('[data-view="blocked"]');
-			await shows(page, `location.pathname === "/projects/ATL/blocked"`);
-			await shows(page, `${heading} === "Blocked3 issues"`);
-			// G then I and G then B go between them.
-			await page.keyboard.press("g");
-			await page.keyboard.press("i");
-			await shows(page, `location.pathname === "/projects/ATL"`);
-			await page.keyboard.press("g");
-			await page.keyboard.press("b");
-			await shows(page, `location.pathname === "/projects/ATL/backlog"`);
-			expect(errors()).toStrictEqual([]);
-		});
+			await accessible(page, "a saved view");
 
-		it("shows the backlog states' issues in manual order, reorderable, with the filter and sort on top in the URL", async () => {
-			const { open, errors, cli } = await openWorkspace();
-			const page = await open("/projects/ATL/backlog");
-			await shows(page, `${rows} === "ATL-44,ATL-45,ATL-46"`);
-			expect(await js<string[]>(page, groups)).toStrictEqual([
-				"Triage: ATL-44, ATL-45",
-				"Specification: ATL-46",
-			]);
-			// A list: no List and Board switch; the State field offers the backlog's states only.
-			expect(await js<unknown>(page, `document.querySelector("[data-layout-switch]")`)).toBe(null);
-			await page.click("[data-issue-filter]");
-			await page.waitForSelector("[data-filter-field]");
-			expect(
-				await js<string[]>(
-					page,
-					`[...document.querySelectorAll("[data-filter-field]")].map((each) => each.textContent)`,
-				),
-			).toStrictEqual([
-				"State",
-				"Blocked",
-				"Claimed",
-				"Label",
-				"Priority",
-				"Type",
-				"Assignee",
-				"Milestone",
-			]);
-			await page.hover('[data-filter-field="state"]');
-			await page.waitForSelector("[data-filter-state]");
-			expect(
-				await js<string[]>(
-					page,
-					`[...document.querySelectorAll("[data-filter-state]")].map((each) => each.dataset.filterState)`,
-				),
-			).toStrictEqual(["triage", "specification"]);
-			await closeMenus(page);
+			// Taking its state filter away changes it: Save as new view saves the page as view-2 and opens it.
+			await page.click('[data-filter-chip="state"] button');
+			await shows(page, `document.querySelector("[data-view-save-changes]") !== null`);
+			await accessible(page, "a changed saved view");
+			await page.click("[data-view-save-new]");
+			await page.waitForSelector("[data-view-dialog] [data-view-name]");
+			await accessible(page, "the save-as dialog");
+			await page.fill("[data-view-dialog] [data-view-name]", "Everything by priority");
+			await page.click("[data-view-submit]");
+			await page.waitForURL(`${address}/projects/ATL/views/view-2`);
+			const second = data<ViewShow>(m, atlas, ["view", "show", "view-2"]).view;
+			expect(second).toMatchObject({
+				name: "Everything by priority",
+				query: null,
+				sort: "priority",
+			});
+			expect(data<ViewShow>(m, atlas, ["view", "show", "view-1"]).view.query).toStrictEqual({
+				status: ["todo"],
+			});
+			await shows(page, `document.querySelector("[data-view-save-changes]") === null`);
+			// The list groups by status, so across statuses the same issues, each group in the view's order.
+			expect((await rows(page)).sort()).toStrictEqual(cliIds(m, atlas, "view-2").sort());
 
-			// Reorder in a group, as on Issues: the same move as `issue rank`.
-			await page.focus('[data-issue="ATL-45"]');
-			await page.keyboard.press("Alt+ArrowUp");
-			await shows(page, `${rows} === "ATL-45,ATL-44,ATL-46"`);
+			// view-1 shown as a board, then Save changes: its layout is written, and the page shows it as saved.
+			await page.click('[data-saved-view="view-1"]');
+			await page.waitForURL(`${address}/projects/ATL/views/view-1`);
+			await page.click('[data-layout-switch] [data-layout="board"]');
+			await shows(page, `document.querySelector("[data-view-save-changes]") !== null`);
+			await page.click("[data-view-save-changes]");
+			await shows(page, `document.querySelector("[data-view-save-changes]") === null`);
+			expect(page.url()).toBe(`${address}/projects/ATL/views/view-1`);
+			expect(data<ViewShow>(m, atlas, ["view", "show", "view-1"]).view).toMatchObject({
+				layout: "board",
+				query: { status: ["todo"] },
+			});
 			await shows(
 				page,
-				`document.querySelector("[data-order-announce]").textContent.startsWith("ATL-45 moved")`,
+				`document.querySelector('[data-layout-switch] [data-layout="board"]')?.ariaPressed === "true"`,
 			);
-			await expect.poll(() => cli("triage")).toStrictEqual(["ATL-45", "ATL-44"]);
+			await accessible(page, "a saved view as a board");
 
-			// A filter on top: its chip, never one for the view; the heading counts the view's issues.
-			await page.click("[data-issue-filter]");
-			await page.hover('[data-filter-field="labels"]');
-			await page.click('[data-filter-value="labels:ui"]');
-			await shows(page, `${rows} === "ATL-45"`);
-			await closeMenus(page);
-			expect(path(page)).toBe("/projects/ATL/backlog?label=ui");
-			expect(await js<string[]>(page, chips)).toStrictEqual(["Label: ui"]);
-			expect(await js<string>(page, heading)).toBe("Backlog1 of 3 issues");
-			await page.reload();
-			await shows(page, `${rows} === "ATL-45"`);
+			// Save view on the project's issues saves its filter: the same issues as issue list --view.
+			await page.goto(`${address}/projects/ATL?priority=high,urgent`);
+			await page.waitForSelector("[data-save-view]");
+			await page.click("[data-save-view]");
+			await page.fill("[data-view-dialog] [data-view-name]", "Hot");
+			await page.click("[data-view-submit]");
+			await page.waitForURL(`${address}/projects/ATL/views/view-3`);
+			expect(data<ViewShow>(m, atlas, ["view", "show", "view-3"]).view.query).toStrictEqual({
+				priority: ["high", "urgent"],
+			});
+			await shows(page, `document.querySelector('[data-view-title="saved"]') !== null`);
+			expect((await rows(page)).sort()).toStrictEqual(cliIds(m, atlas, "view-3").sort());
 
-			// An issue opened from the view opens over it, and Esc returns to the view as it was.
-			await page.click('[data-issue="ATL-45"]');
-			await shows(page, `location.pathname === "/projects/ATL/backlog/issues/ATL-45"`);
-			await page.waitForSelector("[data-issue-page]");
-			expect(
-				await js<string>(
-					page,
-					`document.querySelector('nav[aria-label="Breadcrumb"]').textContent`,
-				),
-			).toContain("Backlog");
-			await page.keyboard.press("Escape");
-			await shows(page, `location.pathname === "/projects/ATL/backlog"`);
-			expect(path(page)).toBe("/projects/ATL/backlog?label=ui");
-			await shows(page, `document.activeElement?.dataset.issue === "ATL-45"`);
-
-			// A sort on top, kept in the URL with the filter.
-			await page.click("[data-filter-clear]");
-			await page.click("[data-issue-sort]");
-			await page.click('[data-sort="title"]');
-			await closeMenus(page);
-			expect(path(page)).toBe("/projects/ATL/backlog?sort=title");
-			await shows(page, `${rows} === "ATL-44,ATL-45,ATL-46"`);
+			// The palette goes to a view by its name.
+			await page.keyboard.press("Control+k");
+			await page.type("[data-palette-input]", "everything by");
 			await shows(
 				page,
-				`document.querySelector("[data-reorder-off]")?.textContent.includes("Sorted by Title")`,
+				`document.querySelector("[data-palette-item][data-active]")?.dataset.paletteItem?.startsWith("saved-view:")`,
 			);
-			expect(errors()).toStrictEqual([]);
-		});
+			await page.keyboard.press("Enter");
+			await page.waitForURL(`${address}/projects/ATL/views/view-2`);
 
-		it("follows changes live: an issue that moves on leaves the backlog, a new one in it joins", async () => {
-			const { atlas, open, errors, run } = await openWorkspace();
-			const page = await open("/projects/ATL/backlog");
-			await shows(page, `${rows} === "ATL-44,ATL-45,ATL-46"`);
-			run(atlas, "issue", "move", "ATL-44", "--to", "specification");
+			// A rename from the CLI shows in the sidebar live.
+			await page.evaluate("window.__sameDocument = true");
+			const renamed = shipfr(["view", "edit", "view-3", "--name", "Urgent and high"], atlas, m);
+			expect(renamed.code, renamed.stderr).toBe(0);
 			await showsLive(
 				page,
-				`${JSON.stringify(["Triage: ATL-45", "Specification: ATL-44, ATL-46"].join())} === (${groups}).join()`,
+				`document.querySelector('[data-saved-view="view-3"]')?.textContent === "Urgent and high"`,
 			);
-			run(atlas, "issue", "move", "ATL-44", "--to", "ready");
-			await showsLive(page, `${rows} === "ATL-45,ATL-46"`);
-			await showsLive(page, `${heading} === "Backlog2 issues"`);
-			await showsLive(page, `${count("backlog")} === "2"`);
-			run(atlas, "issue", "create", "--title", "Share a trip", "--status", "triage");
-			await showsLive(page, `${rows} === "ATL-45,ATL-47,ATL-46"`);
-			await showsLive(page, `${count("backlog")} === "3"`);
-			// Quick create in the view starts in its first state, and the new issue shows in it.
-			await page.keyboard.press("c");
-			await page.waitForSelector("[data-create-title]");
-			await page.keyboard.type("Pack lists");
-			await page.keyboard.press("Enter");
-			await shows(page, `${rows} === "ATL-45,ATL-47,ATL-48,ATL-46"`);
-			expect(errors()).toStrictEqual([]);
-		});
+			expect(await js<boolean>(page, "window.__sameDocument === true")).toBe(true);
 
-		it("shows every blocked issue grouped by status, with its type, reason, next action and who is next", async () => {
-			const { atlas, open, errors, run } = await openWorkspace();
-			const page = await open("/projects/ATL/blocked");
-			await shows(page, `${rows} === "ATL-46,ATL-42,ATL-31"`);
-			expect(await js<string[]>(page, groups)).toStrictEqual([
-				"Specification: ATL-46",
-				"Ready: ATL-42",
-				"In Progress: ATL-31",
-			]);
-			const detail = (ref: string): Promise<string[]> =>
-				js<string[]>(
-					page,
-					`(() => { const r = document.querySelector('[data-issue="${ref}"]'); return [r.querySelector("[data-blocked-badge]").textContent, ...["reason", "next", "owner"].map((k) => r.querySelector("[data-block-" + k + "]").textContent)]; })()`,
-				);
-			expect(await detail("ATL-46")).toStrictEqual([
-				"Blocked · Decision",
-				"Which map provider?",
-				"Next: Dana picks one",
-				"Next by dana",
-			]);
-			expect(await detail("ATL-42")).toStrictEqual([
-				"Blocked",
-				"Waiting for the session design review",
-				"Next: not named",
-				"Next by no one named",
-			]);
-			expect(await detail("ATL-31")).toStrictEqual([
-				"Blocked · External",
-				"Calendar API access",
-				"Next: Ask for a key",
-				"Next by no one named",
-			]);
-			// No quick create: a new issue isn't blocked. No Blocked field: it is the view.
-			expect(await js<unknown>(page, `document.querySelector("[data-new-issue]")`)).toBe(null);
-			await page.keyboard.press("c");
-			await page.click("[data-issue-filter]");
-			await page.waitForSelector("[data-filter-field]");
-			expect(
-				await js<string[]>(
-					page,
-					`[...document.querySelectorAll("[data-filter-field]")].map((each) => each.textContent)`,
-				),
-			).toStrictEqual(["State", "Claimed", "Label", "Priority", "Type", "Assignee", "Milestone"]);
-			expect(await js<unknown>(page, `document.querySelector("[data-quick-create]")`)).toBe(null);
-			await page.hover('[data-filter-field="priorities"]');
-			await page.click('[data-filter-value="priorities:high"]');
-			await shows(page, `${rows} === "ATL-46,ATL-42"`);
-			await closeMenus(page);
-			expect(path(page)).toBe("/projects/ATL/blocked?priority=high");
-			expect(await js<string>(page, heading)).toBe("Blocked2 of 3 issues");
-			// A blocked value in the URL is the view's own condition: dropped, never a chip.
-			await page.goto(`${new URL(page.url()).origin}/projects/ATL/blocked?blocked=no`);
-			await shows(page, `${rows} === "ATL-46,ATL-42,ATL-31"`);
-			expect(await js<string[]>(page, chips)).toStrictEqual([]);
+			// Remove, from the view's menu: only its file goes, and the page goes back to the issues.
+			await page.click("[data-view-menu]");
+			await page.click("[data-view-remove]");
+			await page.waitForSelector("[data-view-remove-dialog]");
+			await accessible(page, "the remove dialog");
+			await page.click("[data-view-remove-confirm]");
+			await page.waitForURL(`${address}/projects/ATL`);
+			const left = data<ViewList>(m, atlas, ["view", "list"]).views.map((view) => view.id);
+			expect(left).toStrictEqual(["view-1", "view-3"]);
+			await shows(page, `document.querySelector('[data-saved-view="view-2"]') === null`);
 
-			// Live: an issue unblocked leaves, one blocked joins, with its reason.
-			run(atlas, "issue", "unblock", "ATL-31");
-			await showsLive(page, `${rows} === "ATL-46,ATL-42"`);
-			await showsLive(page, `${count("blocked")} === "2"`);
-			run(
+			// A view the URL names but the project lacks says so.
+			await page.goto(`${address}/projects/ATL/views/view-2`);
+			await shows(page, `document.querySelector("[data-no-such-view]") !== null`);
+		},
+		2 * PROCESS_TIMEOUT,
+	);
+
+	it(
+		"refuses Save changes and Remove over a change made elsewhere, and lists views naming records as the CLI does",
+		async () => {
+			const { m, atlas, address, page } = await setup("light");
+			const label = (name: string): string =>
+				`document.querySelector('[data-saved-view="view-1"]')?.textContent === ${JSON.stringify(name)}`;
+			const refusal = `document.querySelector("[data-view-refusal]")?.textContent ?? ""`;
+			await page.click('[data-saved-view="view-1"]');
+			await page.waitForURL(`${address}/projects/ATL/views/view-1`);
+			await shows(page, `document.querySelector('[data-view-title="saved"]') !== null`);
+
+			// The page changes the view; meanwhile the CLI changes it too, and the page reads it again (its name).
+			await page.click('[data-filter-chip="state"] button');
+			await shows(page, `document.querySelector("[data-view-save-changes]") !== null`);
+			const elsewhere = shipfr(
+				["view", "edit", "view-1", "--label", "web", "--name", "Todo web work"],
 				atlas,
-				"issue",
-				"block",
-				"ATL-9",
-				"--type",
-				"conflict",
-				"--reason",
-				"Two drafts",
-				"--next",
-				"Merge them",
-				"--owner",
-				"ship-cl",
+				m,
 			);
-			await showsLive(page, `${rows} === "ATL-46,ATL-42,ATL-9"`);
-			expect(await detail("ATL-9")).toStrictEqual([
-				"Blocked · Conflict",
-				"Two drafts",
-				"Next: Merge them",
-				"Next by ship-cl",
+			expect(elsewhere.code, elsewhere.stderr).toBe(0);
+			await showsLive(page, label("Todo web work"));
+			// Save changes goes under the revision the page's change started from, so it is refused, not written over.
+			await page.click("[data-view-save-changes]");
+			await shows(page, `(${refusal}).includes("changed elsewhere")`);
+			expect(data<ViewShow>(m, atlas, ["view", "show", "view-1"]).view.query).toStrictEqual({
+				status: ["todo"],
+				label: ["web"],
+			});
+			await accessible(page, "a save refused as stale");
+			// Show as saved: the view as it is now, with the CLI's label.
+			await page.click("[data-view-reload]");
+			await page.waitForURL(`${address}/projects/ATL/views/view-1`);
+			await shows(
+				page,
+				`document.querySelector('[data-filter-chip="labels"]') !== null && document.querySelector("[data-view-save-changes]") === null`,
+			);
+
+			// Remove, the same way: changed elsewhere since the page's change started, the file stays.
+			await page.click('[data-filter-chip="labels"] button');
+			await shows(page, `document.querySelector("[data-view-save-changes]") !== null`);
+			expect(shipfr(["view", "edit", "view-1", "--name", "Todo, web"], atlas, m).code).toBe(0);
+			await showsLive(page, label("Todo, web"));
+			await page.click("[data-view-menu]");
+			await page.click("[data-view-remove]");
+			await page.click("[data-view-remove-confirm]");
+			await shows(page, `(${refusal}).includes("changed elsewhere")`);
+			expect(data<ViewList>(m, atlas, ["view", "list"]).views.map((view) => view.id)).toStrictEqual(
+				["view-1"],
+			);
+
+			// A view naming an epic by its UID, and one naming the current cycle, list what issue list --view lists.
+			const epic = data<{ epic: { uid: string } }>(m, atlas, [
+				"epic",
+				"create",
+				"--title",
+				"Sign in",
 			]);
-			await showsLive(page, `${heading} === "Blocked3 issues"`);
-
-			// Opened from the view, Back returns to it.
-			await page.click('[data-issue="ATL-46"]');
-			await shows(page, `location.pathname === "/projects/ATL/blocked/issues/ATL-46"`);
-			await page.click("text=Back to blocked issues");
-			await shows(page, `location.pathname === "/projects/ATL/blocked"`);
-			await shows(page, `${rows} === "ATL-46,ATL-42,ATL-9"`);
-			expect(errors()).toStrictEqual([]);
-		});
-
-		it("says what an empty view holds, and that a workflow without a backlog state has no backlog", async () => {
-			const { open, errors } = await openWorkspace();
-			const page = await open("/projects/STU/backlog");
-			await page.waitForSelector("[data-no-backlog]");
-			const text = `document.querySelector("main").textContent`;
-			expect(await js<string>(page, text)).toContain("This workflow has no backlog");
-			expect(await js<string>(page, text)).toContain(
-				"To Do, In Progress, Review, Done and Canceled",
+			expect(shipfr(["issue", "edit", "ATL-42", "--epic", "epic-1"], atlas, m).code).toBe(0);
+			const today = new Date().toLocaleDateString("sv");
+			const week = new Date(Date.now() + 6 * 86_400_000).toLocaleDateString("sv");
+			expect(shipfr(["cycle", "create", "--starts", today, "--ends", week], atlas, m).code).toBe(0);
+			expect(shipfr(["issue", "edit", "ATL-9", "--cycle", "current"], atlas, m).code).toBe(0);
+			expect(
+				shipfr(["view", "save", "--name", "By UID", "--epic", epic.epic.uid], atlas, m).code,
+			).toBe(0);
+			expect(shipfr(["view", "save", "--name", "Now", "--cycle", "current"], atlas, m).code).toBe(
+				0,
 			);
-			expect(await js<string>(page, heading)).toBe("Backlog");
-			await shows(page, `${count("blocked")} === "0"`);
-			expect(await js<string | null>(page, count("backlog"))).toBe(null);
+			for (const [view, issue] of [
+				["view-2", "ATL-42"],
+				["view-3", "ATL-9"],
+			] as const) {
+				const expected = cliIds(m, atlas, view);
+				expect(expected, view).toContain(issue);
+				await page.goto(`${address}/projects/ATL/views/${view}`);
+				await shows(page, `document.querySelector('[data-issue="${issue}"]') !== null`);
+				expect((await rows(page)).sort(), view).toStrictEqual([...expected].sort());
+			}
+			await accessible(page, "a view naming the current cycle");
+		},
+		2 * PROCESS_TIMEOUT,
+	);
 
-			await page.click('[data-view="blocked"]');
-			await page.waitForSelector('[data-empty-view="blocked"]');
-			expect(await js<string>(page, text)).toContain("No blocked issues");
-			expect(await js<string>(page, text)).toContain("shipfr issue block <issue>");
+	it(
+		"keeps the page's changes savable after its own rename, but not after a change made elsewhere",
+		async () => {
+			const { m, atlas, address, page } = await setup("dark");
+			const named = (name: string): string =>
+				`document.querySelector('[data-saved-view="view-1"]')?.textContent === ${JSON.stringify(name)}`;
+			const rename = async (name: string): Promise<void> => {
+				await page.click("[data-view-menu]");
+				await page.click("[data-view-rename]");
+				await page.fill("[data-view-dialog] [data-view-name]", name);
+				await page.click("[data-view-submit]");
+				await shows(page, named(name));
+			};
+			await page.goto(`${address}/projects/ATL/views/view-1`);
+			await shows(page, `document.querySelector('[data-view-title="saved"]') !== null`);
 
-			await page.goto(`${new URL(page.url()).origin}/projects/ORB/backlog`);
-			await page.waitForSelector('[data-empty-view="backlog"]');
-			expect(await js<string>(page, text)).toContain("The backlog is empty");
-			expect(await js<string>(page, text)).toContain("Triage and Specification");
-			expect(await js<string>(page, text)).toContain("--status triage");
-			expect(errors()).toStrictEqual([]);
-		});
-	},
-);
+			// Change the board, rename the view from the page, then save the change: it lands with the new name.
+			await page.click('[data-layout-switch] [data-layout="board"]');
+			await shows(page, `document.querySelector("[data-view-save-changes]") !== null`);
+			await rename("Todo board");
+			await page.click("[data-view-save-changes]");
+			await shows(page, `document.querySelector("[data-view-save-changes]") === null`);
+			expect(viewOne(m, atlas)).toMatchObject({ name: "Todo board", layout: "board" });
+			expect(await js(page, `document.querySelector("[data-view-refusal]") === null`)).toBe(true);
+
+			// Change it again; the CLI changes it meanwhile; a rename from the page doesn't make that change its own.
+			await page.click('[data-layout-switch] [data-layout="list"]');
+			await shows(page, `document.querySelector("[data-view-save-changes]") !== null`);
+			const elsewhere = shipfr(
+				["view", "edit", "view-1", "--label", "web", "--name", "Todo board, web"],
+				atlas,
+				m,
+			);
+			expect(elsewhere.code, elsewhere.stderr).toBe(0);
+			await showsLive(page, named("Todo board, web"));
+			await rename("Todo, web");
+			await page.click("[data-view-save-changes]");
+			await shows(
+				page,
+				`(document.querySelector("[data-view-refusal]")?.textContent ?? "").includes("changed elsewhere")`,
+			);
+			expect(viewOne(m, atlas)).toMatchObject({
+				name: "Todo, web",
+				layout: "board",
+				query: { status: ["todo"], label: ["web"] },
+			});
+			await accessible(page, "a save refused after a change elsewhere, in dark");
+		},
+		PROCESS_TIMEOUT,
+	);
+
+	it(
+		"fits at 820 px, opens an issue over the view and goes back to it",
+		async () => {
+			const { address, page } = await setup("light", 820);
+			await page.goto(`${address}/projects/ATL/views/view-1`);
+			await shows(page, `document.querySelector('[data-view-title="saved"]') !== null`);
+			await page.waitForSelector('[data-issue="ATL-42"]');
+			await accessible(page, "a saved view at 820 px");
+			expect(
+				await js(page, "document.documentElement.scrollWidth <= window.innerWidth"),
+				"no sideways scroll",
+			).toBe(true);
+			await page.click('[data-issue="ATL-42"]');
+			await page.waitForURL(`${address}/projects/ATL/views/view-1/issues/ATL-42`);
+			await page.waitForSelector("[data-open-issue]");
+			await page.keyboard.press("Escape");
+			await page.waitForURL(`${address}/projects/ATL/views/view-1`);
+		},
+		PROCESS_TIMEOUT,
+	);
+});

@@ -2046,6 +2046,7 @@ try {
 				"request_withdraw",
 				"search",
 				"server_info",
+				"view_list",
 				"workflow_show",
 			]),
 		`tools/list gives the seventy tools (${toolNames.join(", ")})`,

@@ -44,9 +44,11 @@ export function groupIssues<T extends Pick<IssueSummary, "status"> = IssueListIt
  * What the list and the board keep (SHIP-289.5): issues in any of `states` (all when empty), blocked ones, others, or
  * both (null), those with a live claim, without one, or both (null, SHIP-299.5), and for each other field any of its
  * values (all when empty). `null` in a field's values is "none": no
- * label, no priority, no type, unassigned, no milestone, no epic, no cycle, no release. The fields combine: an issue is
- * kept when every one keeps it. Labels, types and assignees compare ignoring case, as `issue list` does; milestones,
- * epics, cycles and releases are named by ID (`m-2`, `epic-1`, `cycle-3`, `release-4`).
+ * label, no priority, no type, unassigned, no milestone, no epic, no cycle, no release, top-level (no parent), no
+ * delegate. The fields combine: an issue is kept when every one keeps it. Labels, types, assignees and delegates compare
+ * ignoring case, as `issue list` does; milestones, epics, cycles and releases are named by ID (`m-2`, `epic-1`,
+ * `cycle-3`, `release-4`), and parents by readable ID or UID (`ATL-3`). Parents and delegates have no menu yet: they
+ * come from a saved view or the URL (ADR 0031).
  */
 export interface IssueFilter {
 	readonly states: readonly IssueStatus[];
@@ -60,6 +62,8 @@ export interface IssueFilter {
 	readonly epics: readonly (string | null)[];
 	readonly cycles: readonly (string | null)[];
 	readonly releases: readonly (string | null)[];
+	readonly parents: readonly (string | null)[];
+	readonly delegates: readonly (string | null)[];
 }
 
 export const NO_FILTER: IssueFilter = {
@@ -74,6 +78,8 @@ export const NO_FILTER: IssueFilter = {
 	epics: [],
 	cycles: [],
 	releases: [],
+	parents: [],
+	delegates: [],
 };
 
 /** The fields that hold a list of values, each with what the filter's chips and menus call it. */
@@ -85,7 +91,9 @@ export type ValueField =
 	| "milestones"
 	| "epics"
 	| "cycles"
-	| "releases";
+	| "releases"
+	| "parents"
+	| "delegates";
 
 const VALUE_FIELDS: readonly ValueField[] = [
 	"labels",
@@ -96,6 +104,8 @@ const VALUE_FIELDS: readonly ValueField[] = [
 	"epics",
 	"cycles",
 	"releases",
+	"parents",
+	"delegates",
 ];
 
 export function isFiltered(filter: IssueFilter): boolean {
@@ -112,7 +122,8 @@ export type FilteredIssue = Pick<
 	IssueListItem,
 	"status" | "blocked" | "labels" | "priority" | "assignee" | "diagnostics" | "revision" | "claim"
 > &
-	Pick<IssueListItem, "type" | "milestone_uid" | "epic_uid" | "cycle_uid" | "release_uid">;
+	Pick<IssueListItem, "type" | "milestone_uid" | "epic_uid" | "cycle_uid" | "release_uid"> &
+	Partial<Pick<IssueListItem, "id" | "uid" | "parent_uid" | "delegate">>;
 
 /**
  * A milestone as the filter names it (its ID) and as an issue stores it (its UID). `names` are the other values that
@@ -156,6 +167,27 @@ export function currentCycle(
 		: { id: null, overlap: holding.length > 1 ? holding : [] };
 }
 
+/** The cycle filter's value for the first cycle starting after today (ADR 0031). */
+export const NEXT_CYCLE = "next";
+
+/**
+ * The cycle `next` names, as core's cycleWhen resolves `issue list --cycle next`: the first cycle starting after today,
+ * by its start date; null when none is upcoming. An ID that is empty (a file without a readable one) names no cycle,
+ * so the filter keeps nothing for it, as core refuses such a file.
+ */
+export function nextCycle(
+	cycles: readonly {
+		readonly id: string;
+		readonly upcoming: boolean;
+		readonly starts: string | null;
+	}[],
+): string | null {
+	const [next] = cycles
+		.filter((each) => each.upcoming && each.starts !== null)
+		.sort((a, b) => ((a.starts ?? "") < (b.starts ?? "") ? -1 : 1));
+	return next?.id ?? null;
+}
+
 /** Why `current` names no cycle, in a sentence; null when it names one. */
 export function currentCycleProblem(current: CurrentCycle): string | null {
 	if (current.id !== null) return null;
@@ -195,12 +227,22 @@ export function filterIssues<T extends FilteredIssue>(
 	epics: readonly MilestoneName[] = [],
 	cycles: readonly MilestoneName[] = [],
 	releases: readonly MilestoneName[] = [],
+	/**
+	 * A saved view's query (ADR 0031): run leniently, as `issue list --view` runs it, so `current` or `next` naming no
+	 * cycle keeps nothing for that value alone, and the filter's other cycles still apply.
+	 */
+	lenient = false,
 ): readonly T[] {
 	if (!isFiltered(filter)) return issues;
-	// `current` naming no cycle (none holds today, or two overlap) keeps nothing, as `issue list --cycle current` fails.
+	// `current` or `next` naming no cycle (none holds today, two overlap, or none is upcoming) keeps nothing, as
+	// `issue list --cycle current` (or `next`) fails.
 	if (
-		filter.cycles.some((value) => value?.toLowerCase() === CURRENT_CYCLE) &&
-		!cycles.some((each) => namesIt(each, CURRENT_CYCLE))
+		!lenient &&
+		[CURRENT_CYCLE, NEXT_CYCLE].some(
+			(word) =>
+				filter.cycles.some((value) => value?.toLowerCase() === word) &&
+				!cycles.some((each) => namesIt(each, word)),
+		)
 	) {
 		return [];
 	}
@@ -214,6 +256,18 @@ export function filterIssues<T extends FilteredIssue>(
 	const wantedEpics = uidsOf(filter.epics, epics);
 	const wantedCycles = uidsOf(filter.cycles, cycles);
 	const wantedReleases = uidsOf(filter.releases, releases);
+	// A parent goes by an issue's readable ID or UID; one no issue has matches nothing (`parent_uid` is additive, so an
+	// issue without it is top-level here).
+	const wantedParents = new Set(
+		filter.parents.map((wanted) => {
+			if (wanted === null) return null;
+			const lower = wanted.toLowerCase();
+			const found = issues.find(
+				(each) => each.id?.toLowerCase() === lower || each.uid?.toLowerCase() === lower,
+			);
+			return found?.uid ?? `?${wanted}`;
+		}),
+	);
 	return issues.filter(
 		(issue) =>
 			(filter.states.length === 0 ||
@@ -236,7 +290,11 @@ export function filterIssues<T extends FilteredIssue>(
 				wantedCycles.has(issue.cycle_uid ?? null)) &&
 			(filter.releases.length === 0 ||
 				unreadable(issue, "release_uid", "link.release_unresolved") ||
-				wantedReleases.has(issue.release_uid ?? null)),
+				wantedReleases.has(issue.release_uid ?? null)) &&
+			(filter.parents.length === 0 ||
+				unreadable(issue, "parent_uid") ||
+				wantedParents.has(issue.parent_uid ?? null)) &&
+			keeps(filter.delegates, [issue.delegate ?? null], unreadable(issue, "delegate")),
 	);
 }
 

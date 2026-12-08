@@ -459,6 +459,15 @@ export interface CommandContext {
 	readonly hasReleases?: boolean;
 	/** The issues picked in the list in view for a bulk edit (SHIP-337.10); null or left out when none are. */
 	readonly selection?: SelectionInFocus | null;
+	/** The saved views of the project in view (ADR 0031), each with where it opens; left out, none. */
+	readonly views?: readonly SavedViewLink[];
+}
+
+/** A saved view as the palette offers it: its name and its page. */
+interface SavedViewLink {
+	readonly key: string;
+	readonly name: string;
+	readonly href: string;
 }
 
 /** What a command can make the app do: each is something the web already does. */
@@ -509,6 +518,7 @@ export type SymbolName =
 	| "epic"
 	| "cycle"
 	| "release"
+	| "saved-view"
 	| "home"
 	| "my-work"
 	| "inbox"

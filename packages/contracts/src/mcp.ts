@@ -9,6 +9,7 @@ import type { MilestoneList } from "./milestone.ts";
 import type { ProjectList, ProjectSummary } from "./records.ts";
 import type { ReleaseList } from "./release.ts";
 import type { SearchResult } from "./search.ts";
+import type { ViewList } from "./view.ts";
 
 /** One page of a list an MCP tool returns: the page's rows, and the cursor for the next page (null on the last). */
 export interface ProjectPage extends ProjectList {
@@ -34,6 +35,11 @@ export interface CyclePage extends CycleList {
 
 /** `ReleaseList` a page at a time, for `release_list`; `total` counts every release file. */
 export interface ReleasePage extends ReleaseList {
+	readonly next_cursor: string | null;
+}
+
+/** `ViewList` a page at a time, for `view_list`; `total` counts every view file. */
+export interface ViewPage extends ViewList {
 	readonly next_cursor: string | null;
 }
 

@@ -282,6 +282,10 @@ export interface ContentReader {
 	listReleaseFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/releases/`, by name; symbolic links are not followed. */
 	readReleaseFile(root: string, name: string): Promise<SourceRead>;
+	/** The names of the `*.md` entries directly in `.shipfr/views/`, except names starting with `.` (ADR 0031). */
+	listViewFiles(root: string): Promise<IssueFolderRead>;
+	/** One entry of `.shipfr/views/`, by name; symbolic links are not followed. */
+	readViewFile(root: string, name: string): Promise<SourceRead>;
 }
 
 /** One frontmatter key of a new descriptor, in the order core chose. */
@@ -312,7 +316,18 @@ export interface FieldEdit {
 	 * A field `issue edit` changes, the manual order's `rank` (ADR 0018), which only `issue rank` writes, a cycle's
 	 * `starts` and `ends`, or a key only a release has (ADR 0031).
 	 */
-	readonly key: Exclude<EditableField, "body"> | "rank" | "starts" | "ends" | ReleaseKey;
+	readonly key:
+		| Exclude<EditableField, "body">
+		| "rank"
+		| "starts"
+		| "ends"
+		| ReleaseKey
+		/** A saved view's keys (ADR 0031). */
+		| "name"
+		| "query"
+		| "sort"
+		| "direction"
+		| "layout";
 	readonly value:
 		| string
 		| boolean
@@ -320,6 +335,8 @@ export interface FieldEdit {
 		/** `blocked_by` with another project's entry (ADR 0013): UIDs and mappings of `project_uid` and `issue_uid`. */
 		| readonly (string | Readonly<Record<string, string>>)[]
 		| Readonly<Record<string, string | number>>
+		/** A mapping replaced whole (`whole`): a saved view's `query` (ADR 0031). */
+		| Readonly<Record<string, string | number | boolean | readonly string[]>>
 		| null;
 	/** Double-quote the value where the key is inserted or replaces a null (dates, ADR 0001). */
 	readonly quote?: boolean;
@@ -332,6 +349,8 @@ export interface FieldEdit {
 	 * shown in ADR 0031; left out, an inserted list or mapping is written in flow style.
 	 */
 	readonly block?: boolean;
+	/** Replace the key's mapping whole, its values lists and booleans too (a saved view's `query`, ADR 0031). */
+	readonly whole?: boolean;
 }
 
 /** An edit core decided on: the new values and body, and the exact revision the file must still have. */
@@ -395,6 +414,8 @@ export interface NewIssueField {
 		| readonly Readonly<Record<string, string>>[];
 	/** Double-quote a string value (UIDs, IDs, text, timestamps and dates, as in ADR 0001's example). */
 	readonly quote?: boolean;
+	/** Inside a mapping, write each list on one line, as a saved view's `query` (ADR 0031). */
+	readonly flowLists?: boolean;
 }
 
 /** A new issue file core decided on: its keys in order and its body. */
@@ -823,6 +844,35 @@ export interface ContentWriter {
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
 	): Promise<void>;
+	/**
+	 * Writes a new entry of `.shipfr/views/` (ADR 0031) as `createIssueFile` writes an issue: atomically, never over an
+	 * existing file, making the folder when it is missing.
+	 */
+	createViewFile(
+		root: string,
+		name: string,
+		file: NewIssueFile | PreparedFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite>;
+	/** Edits an entry of `.shipfr/views/` as `editIssueFields` edits an issue. */
+	editViewFields(
+		root: string,
+		name: string,
+		edit: FieldsEdit,
+		journal?: WriteJournal,
+	): Promise<IssueWrite>;
+	/** `settleWrite` for a write to `.shipfr/views/`. */
+	settleViewWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
+	/**
+	 * Removes an entry of `.shipfr/views/` (ADR 0031: `view remove`), and nothing else, only if it is still a regular
+	 * file with `expectedRevision`, read again just before it goes. One unlink, so there is nothing to settle: the file
+	 * is there or it is gone.
+	 */
+	removeViewFile(root: string, name: string, expectedRevision: string): Promise<DocumentRemove>;
 	/**
 	 * Creates a document (ADR 0017) atomically, never over anything that has the name: the mount's real path must be
 	 * inside the root and the new file's folder inside the mount's real path; the missing folders between them, the
@@ -1301,6 +1351,13 @@ export type KeyedOperation =
 	/** A release file made or edited, a ship and a roll back included (ADR 0031): its key, and the journal entry. */
 	| "release.create"
 	| "release.edit"
+	/**
+	 * A saved view's file made, edited or removed (ADR 0031): its key, and the journal entry of the file. A remove's
+	 * entry has an empty `newRevision`: it landed when the file is gone.
+	 */
+	| "view.save"
+	| "view.edit"
+	| "view.remove"
 	/** The Backlog.md import's writes to the descriptor (its origin, ADR 0017): journal entries only. */
 	| "import.backlog"
 	/** `import bundle --apply` (SHIP-293.5): a journal entry only; each of its writes names its own operation. */

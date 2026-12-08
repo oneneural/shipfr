@@ -86,6 +86,15 @@ shipfr issue bulk --where status=todo --where label=web --cycle current   # issu
 shipfr issue list --milestone m-1 --milestone m-2 --sort priority   # several values; sorted as the web sorts
 ```
 
+Saved views keep a query you run often, as a file in `.shipfr/views/`; the web app lists them in the sidebar and the palette, and its Save view button saves the filter on screen:
+
+```bash
+shipfr view save --name "Todo work" --status todo --sort priority   # view-1
+shipfr issue list --view view-1                 # its issues; more filter flags narrow it further
+shipfr view edit view-1 --label web --drop sort # replace one filter, keep the rest
+shipfr view remove view-1                       # deletes only its file
+```
+
 Releases record what shipped: shipping one freezes its done issues, the time and the commit in one write, and writes notes from those issues when it has none.
 
 ```bash

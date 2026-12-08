@@ -301,6 +301,19 @@ export function paletteSections(
 	const items = commandItems(context, typed);
 	if (typed) {
 		items.push(...projectItems(context));
+		// The saved views of the project in view (ADR 0031), found by their names or "view".
+		for (const view of context.views ?? []) {
+			items.push({
+				...NONE,
+				key: `saved-view:${view.key}`,
+				group: "navigation",
+				title: view.name,
+				detail: "Saved view",
+				keywords: ["view", "saved"],
+				icon: { kind: "symbol", name: "saved-view" },
+				select: { kind: "open", href: view.href },
+			});
+		}
 		const local = new Set<string>();
 		for (const issue of sources.issues) {
 			const item = localIssue(context, issue);

@@ -20,6 +20,7 @@ import {
 import { cn } from "../lib/cn.ts";
 import type { MoveNotice } from "../moving.ts";
 import { dropIndex } from "../order.ts";
+import { issueTarget, listKey } from "../view.ts";
 import { AssigneeDelegate } from "./assignee-delegate.tsx";
 import { BlockedBadge } from "./blocked-badge.tsx";
 import { ClaimBadge } from "./claim-badge.tsx";
@@ -61,6 +62,8 @@ export interface IssueBoardProps {
 	/** The project's workflow states, for which columns a card may move to. */
 	readonly states: readonly WorkflowState[];
 	readonly project: string;
+	/** The saved view the board is (ADR 0031), by the ref in its URL: its cards open issues over it. */
+	readonly savedView?: string;
 	readonly selected: string | null;
 	readonly open: string | null;
 	readonly now: number;
@@ -95,6 +98,7 @@ export function IssueBoard({
 	columns,
 	states,
 	project,
+	savedView,
 	selected,
 	open,
 	now,
@@ -238,6 +242,7 @@ export function IssueBoard({
 											<IssueCard
 												issue={issue}
 												project={project}
+												{...(savedView === undefined ? {} : { savedView })}
 												issueRef={ref}
 												selected={ref === selected}
 												open={ref === open}
@@ -290,6 +295,7 @@ export function IssueBoard({
 function IssueCard({
 	issue,
 	project,
+	savedView,
 	issueRef: ref,
 	selected,
 	open,
@@ -305,6 +311,7 @@ function IssueCard({
 }: {
 	issue: IssueListItem;
 	project: string;
+	savedView?: string;
 	issueRef: string;
 	selected: boolean;
 	open: boolean;
@@ -322,10 +329,9 @@ function IssueCard({
 }): ReactElement {
 	return (
 		<Link
-			to="/projects/$ref/issues/$issue"
+			{...issueTarget(project, "all", ref, savedView)}
 			search
-			params={{ ref: project, issue: ref }}
-			state={{ fromList: project }}
+			state={{ fromList: listKey(project, "all", savedView) }}
 			ref={(element) => rowRef(ref, element)}
 			tabIndex={tabbable ? 0 : -1}
 			aria-current={open ? "page" : undefined}

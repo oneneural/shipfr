@@ -34,10 +34,13 @@ export interface RecordKind<Status extends string> {
 	/** The word for one, in lowercase: `epic`. */
 	readonly noun: string;
 	readonly statuses: readonly Status[];
-	/** The issue key that points to one: `epic_uid`, `cycle_uid`, `release_uid`. */
-	readonly issueKey: "epic_uid" | "cycle_uid" | "release_uid";
-	/** The warning for an issue whose key names no record. */
-	readonly unresolved: DiagnosticCode;
+	/**
+	 * The issue key that points to one: `epic_uid`, `cycle_uid`, `release_uid`. Absent for a saved view, which no
+	 * issue points to.
+	 */
+	readonly issueKey?: "epic_uid" | "cycle_uid" | "release_uid";
+	/** The warning for an issue whose key names no record; absent with `issueKey`. */
+	readonly unresolved?: DiagnosticCode;
 	readonly notFound: ErrorCode;
 	/** The command that lists them, for hints: `shipfr epic list`. */
 	readonly listCommand: string;
@@ -509,6 +512,7 @@ export function unresolvedLink(
 	records: readonly RecordFile<string>[],
 	wanted: string | null,
 ): Diagnostic[] {
+	if (kind.issueKey === undefined || kind.unresolved === undefined) return [];
 	if (wanted === null || records.some(({ fields }) => fields.uid === wanted)) return [];
 	return [
 		{
@@ -528,8 +532,11 @@ export function recordDetail<Status extends string>(
 ): RecordDetail<Status> {
 	const { fields, diagnostics, newerSchema } = file;
 	const state: IssueState = newerSchema ? "read_only" : hasError(diagnostics) ? "invalid" : "ok";
+	const key = kind.issueKey;
 	const mine =
-		fields.uid === null ? [] : issues.filter((i) => i.detail[kind.issueKey] === fields.uid);
+		fields.uid === null || key === undefined
+			? []
+			: issues.filter((i) => i.detail[key] === fields.uid);
 	// Key order is the JSON order: the summary fields first, then the rest of the file.
 	return {
 		uid: fields.uid,
@@ -574,16 +581,18 @@ export function withRecordLinks(
 	issues: readonly IssueFile[],
 	records: readonly RecordFile<string>[],
 ): IssueFile[] {
+	const { issueKey, unresolved } = kind;
+	if (issueKey === undefined || unresolved === undefined) return [...issues];
 	const known = new Set(records.flatMap(({ fields }) => (fields.uid === null ? [] : [fields.uid])));
 	return issues.map((issue) => {
-		const wanted = issue.detail[kind.issueKey] ?? null;
+		const wanted = issue.detail[issueKey] ?? null;
 		if (wanted === null || known.has(wanted)) return issue;
 		return withDiagnostics(issue, [
 			{
-				code: kind.unresolved,
+				code: unresolved,
 				severity: "warning",
-				message: `\`${kind.issueKey}\` ${wanted} matches no ${kind.noun} in ${kind.folder}.`,
-				...locate(issue)(kind.issueKey),
+				message: `\`${issueKey}\` ${wanted} matches no ${kind.noun} in ${kind.folder}.`,
+				...locate(issue)(issueKey),
 			},
 		]);
 	});

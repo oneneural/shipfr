@@ -32,6 +32,7 @@ import {
 	type EditIssueInput,
 	type EditMilestoneInput,
 	type EditReleaseInput,
+	type EditViewInput,
 	EXECUTION_CONTROLS,
 	EXECUTION_ISOLATIONS,
 	type ExecutionControl,
@@ -43,6 +44,7 @@ import {
 	type IndexStatusInput,
 	ISSUE_SORT_KEYS,
 	type IssueContextInput,
+	type IssueQuery,
 	type ListActivityInput,
 	type ListCommentsInput,
 	type ListControlsInput,
@@ -59,6 +61,7 @@ import {
 	type ListReleasesInput,
 	type ListRequestsInput,
 	type ListReviewsInput,
+	type ListViewsInput,
 	type MountDocsInput,
 	type MoveUnfinishedInput,
 	type NextIssueInput,
@@ -72,12 +75,14 @@ import {
 	type ReleaseNotesInput,
 	type RelocateProjectInput,
 	type RemoveAgentInput,
+	type RemoveViewInput,
 	type RenameDocInput,
 	type ResetClaimsInput,
 	type ResumeExecutionInput,
 	type RetryExecutionInput,
 	type ReviewPlanInput,
 	type RevokeClaimInput,
+	type SaveViewInput,
 	type Scope,
 	type SearchInput,
 	type SetHomeInput,
@@ -93,6 +98,7 @@ import {
 	type ShowMilestoneInput,
 	type ShowReleaseInput,
 	type ShowRequestInput,
+	type ShowViewInput,
 	type ShowWorkflowInput,
 	type StartExecutionInput,
 	type SubmitIssueInput,
@@ -215,8 +221,74 @@ const listIssues = exact<ListIssuesInput>()(
 		claimed: z.boolean().exactOptional(),
 		sort: z.enum(ISSUE_SORT_KEYS).exactOptional(),
 		direction: z.enum(["asc", "desc"]).exactOptional(),
+		view: text.exactOptional(),
 		limit: z.number().exactOptional(),
 		cursor: text.exactOptional(),
+	}),
+);
+
+/** ADR 0031's issue query, as a saved view holds it: `listIssues`'s filters. */
+const issueQuery = exact<IssueQuery>()(
+	z
+		.strictObject({
+			status: list.exactOptional(),
+			blocked: z.boolean().exactOptional(),
+			claimed: z.boolean().exactOptional(),
+			parent: refs.exactOptional(),
+			milestone: refs.exactOptional(),
+			epic: refs.exactOptional(),
+			cycle: refs.exactOptional(),
+			release: refs.exactOptional(),
+			label: list.exactOptional(),
+			priority: list.exactOptional(),
+			assignee: list.exactOptional(),
+			delegate: list.exactOptional(),
+			type: list.exactOptional(),
+		})
+		.readonly(),
+);
+
+const listViews = exact<ListViewsInput>()(z.strictObject({ scope: scope.readonly() }));
+
+const showView = exact<ShowViewInput>()(z.strictObject({ scope: scope.readonly(), ref: text }));
+
+const saveView = exact<SaveViewInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		name: text,
+		query: issueQuery.exactOptional(),
+		sort: z.enum(ISSUE_SORT_KEYS).exactOptional(),
+		direction: z.enum(["asc", "desc"]).exactOptional(),
+		layout: z.enum(["list", "board"]).exactOptional(),
+		body: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
+	}),
+);
+
+const editView = exact<EditViewInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		name: text.exactOptional(),
+		query: issueQuery.nullable().exactOptional(),
+		sort: z.enum(ISSUE_SORT_KEYS).nullable().exactOptional(),
+		direction: z.enum(["asc", "desc"]).nullable().exactOptional(),
+		layout: z.enum(["list", "board"]).nullable().exactOptional(),
+		body: text.exactOptional(),
+		expected_revision: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
+	}),
+);
+
+const removeView = exact<RemoveViewInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		expected_revision: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
 	}),
 );
 
@@ -1236,6 +1308,11 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	showEpic,
 	createEpic,
 	editEpic,
+	listViews,
+	showView,
+	saveView,
+	editView,
+	removeView,
 	listCycles,
 	showCycle,
 	createCycle,

@@ -113,6 +113,8 @@ import { checkSearchInput, type SearchScope, search } from "./search.ts";
 import { submitIssue } from "./submit.ts";
 import { wholeSeconds } from "./time.ts";
 import { showWorkflow, useWorkflow, validateWorkflow } from "./use-workflow.ts";
+import { listViews, showView } from "./view-reads.ts";
+import { editView, removeView, saveView } from "./view-writes.ts";
 import { decorate, gateWrite, readWarnings } from "./worktree.ts";
 import { archivedError, checkProjectReadable } from "./writable.ts";
 import { createDoc, updateDoc } from "./write-docs.ts";
@@ -804,6 +806,23 @@ export function createShipfr(ports: Ports): Shipfr {
 			),
 		releaseChangelog: ({ scope }) =>
 			guard(() => inProject(scope, "read", (project) => releaseChangelog(reader.content, project))),
+		// Saved views (ADR 0031): queries in `.shipfr/views/`, saved, edited and removed under the project lock.
+		listViews: ({ scope }) =>
+			guard(() => inProject(scope, "read", (project) => listViews(reader.content, project))),
+		showView: ({ scope, ref }) =>
+			guard(() => inProject(scope, "read", (project) => showView(reader.content, project, ref))),
+		saveView: ({ scope, actor, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) => as(actor, (by) => saveView(by, project, input))),
+			),
+		editView: ({ scope, actor, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) => as(actor, (by) => editView(by, project, input))),
+			),
+		removeView: ({ scope, actor, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) => as(actor, (by) => removeView(by, project, input))),
+			),
 		// Claims change only the runtime store, in one transaction each; reads of them never write (SHIP-37).
 		claimIssue: claim("claim"),
 		renewClaim: claim("renew"),

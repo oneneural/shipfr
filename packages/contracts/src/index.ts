@@ -607,6 +607,7 @@ export {
 	type ReleasePage,
 	type SearchPage,
 	type ServerInfo,
+	type ViewPage,
 } from "./mcp.ts";
 export {
 	type CreateMilestoneInput,
@@ -802,6 +803,32 @@ export {
 	type WebOpenInput,
 } from "./service.ts";
 export type { ParsedSource } from "./source.ts";
+export {
+	type EditViewInput,
+	ISSUE_QUERY_FIELDS,
+	type IssueListView,
+	type IssueQuery,
+	type IssueQueryField,
+	type IssueQueryListField,
+	type ListViewsInput,
+	type RemoveViewInput,
+	type SaveViewInput,
+	type ShowViewInput,
+	VIEW_FIELDS,
+	VIEW_LAYOUTS,
+	VIEWS_FOLDER,
+	type ViewChange,
+	type ViewDetail,
+	type ViewEdit,
+	type ViewField,
+	type ViewLayout,
+	type ViewList,
+	type ViewQuery,
+	type ViewRemove,
+	type ViewSave,
+	type ViewShow,
+	type ViewSummary,
+} from "./view.ts";
 export {
 	type ShowWorkflowInput,
 	SIMPLE_WORKFLOW,

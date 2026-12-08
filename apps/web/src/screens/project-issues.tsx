@@ -1,6 +1,6 @@
 import type { ProjectSummary, WorkflowState } from "@shipfr/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
 	AlertTriangle,
 	CalendarRange,
@@ -59,6 +59,7 @@ import { type HintSpec, KeyHints } from "../components/key-hints.tsx";
 import { Problems } from "../components/problems.tsx";
 import { UnavailableProject } from "../components/project-notice.tsx";
 import { QuickCreate } from "../components/quick-create.tsx";
+import { SavedViewActions, SaveViewButton } from "../components/saved-view-controls.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
@@ -87,7 +88,9 @@ import {
 	MIN_LIST_WIDTH,
 	MIN_PANEL_WIDTH,
 	moveSelection,
+	NEXT_CYCLE,
 	NO_FILTER,
+	nextCycle,
 	panelLayout,
 } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
@@ -98,6 +101,16 @@ import { IssueDetailPanel, IssuePage } from "../open-issue.ts";
 import { keyTarget, movedText, placeInGroup } from "../order.ts";
 import { rankRef, useRanking } from "../ranking.ts";
 import { releaseChoices } from "../releases.ts";
+import {
+	editedParams,
+	filterOfQuery,
+	findView,
+	isEdited,
+	sortOfView,
+	viewName,
+	viewRef,
+	viewsQuery,
+} from "../saved-views.ts";
 import {
 	NO_SELECTION,
 	pickedInOrder,
@@ -117,17 +130,19 @@ import {
 	backlogStates,
 	type IssueScope,
 	type IssueSort,
+	issueTarget,
 	listKey,
 	MANUAL,
 	paramsOf,
 	reorderOffText,
-	SCOPE_ISSUE,
 	SCOPE_LABEL,
 	SCOPE_LIST,
 	SORT_LABEL,
 	scopeFilter,
 	scopeIssues,
 	sortIssues,
+	VIEW_LIST,
+	type ViewParams,
 	viewFromParams,
 	viewParams,
 } from "../view.ts";
@@ -157,10 +172,16 @@ export function ProjectIssues({
 	scope,
 	openRef,
 	view,
+	savedView,
 }: {
 	project: ProjectSummary;
 	/** Which issues the page holds: all (Issues), the Backlog view's or the Blocked view's. */
 	scope: IssueScope;
+	/**
+	 * The saved view the page shows (ADR 0031), as its URL names it (ID or UID): its query is the filter and its order
+	 * the sort until the URL changes them; scope is then all.
+	 */
+	savedView?: string;
 	/** The issue the URL names, if any. */
 	openRef: string | undefined;
 	/** How an open issue shows (the `shipfr_issue_view` switch, `issue-view.ts`). */
@@ -179,23 +200,55 @@ export function ProjectIssues({
 	// The filter and the sort are the URL's (SHIP-289.5), so a reload or a shared link shows the same view.
 	const search = useSearch({ strict: false });
 	const viewKey = JSON.stringify(viewParams(search as Record<string, unknown>));
-	const { filter, sort } = useMemo(() => {
-		const read = viewFromParams(JSON.parse(viewKey) as Record<string, string>);
+	// A saved view (ADR 0031): as saved until the URL holds a filter, sort or layout of its own.
+	const viewList = useQuery({ ...viewsQuery(project.uid), enabled: savedView !== undefined });
+	const saved =
+		savedView === undefined ? undefined : findView(viewList.data?.views ?? [], savedView);
+	const edited = savedView !== undefined && isEdited(JSON.parse(viewKey) as ViewParams);
+	/** A saved view's page runs its query as `issue list --view` does (leniently), changed or not, as a save would. */
+	const onSavedView = saved !== undefined;
+	/** List or board (SHIP-289.4), kept in its cookie; a saved view's own when it has one. */
+	const [cookieLayout, setCookieLayout] = useState<IssuesLayout>(() =>
+		layoutFromCookie(document.cookie),
+	);
+	const { filter, sort, shownAs } = useMemo(() => {
+		const params = JSON.parse(viewKey) as ViewParams;
+		if (saved !== undefined && !edited) {
+			return {
+				filter: filterOfQuery(saved.query, states),
+				sort: sortOfView(saved),
+				shownAs: saved.layout ?? cookieLayout,
+			};
+		}
+		const read = viewFromParams(params);
+		const layout: IssuesLayout =
+			savedView !== undefined && (params.layout === "board" || params.layout === "list")
+				? params.layout
+				: cookieLayout;
 		// The view's own condition is never a filter on top of it (SHIP-289.6): Blocked has no blocked filter.
-		return { filter: scopeFilter(read.filter, scope), sort: read.sort };
-	}, [viewKey, scope]);
+		return { filter: scopeFilter(read.filter, scope), sort: read.sort, shownAs: layout };
+	}, [viewKey, scope, saved, edited, states, savedView, cookieLayout]);
 	const setView = useCallback(
-		(next: { filter?: IssueFilter; sort?: IssueSort }): void => {
+		(next: { filter?: IssueFilter; sort?: IssueSort; layout?: IssuesLayout }): void => {
+			const wanted = {
+				filter: next.filter ?? filter,
+				sort: next.sort ?? sort,
+				layout: next.layout ?? shownAs,
+			};
 			void navigate({
 				to: ".",
-				search: paramsOf(next.filter ?? filter, next.sort ?? sort),
+				search:
+					savedView === undefined ? paramsOf(wanted.filter, wanted.sort) : editedParams(wanted),
 				replace: true,
 				resetScroll: false,
 				state: true,
 			});
 		},
-		[navigate, filter, sort],
+		[navigate, filter, sort, shownAs, savedView],
 	);
+	const resetView = useCallback((): void => {
+		void navigate({ to: ".", search: {}, replace: true, resetScroll: false, state: true });
+	}, [navigate]);
 	const setFilter = useCallback((next: IssueFilter) => setView({ filter: next }), [setView]);
 	const setSort = useCallback((next: IssueSort) => setView({ sort: next }), [setView]);
 	/** Only the manual order can be moved in: another sort turns reordering off (SHIP-289.5). */
@@ -207,7 +260,7 @@ export function ProjectIssues({
 			(milestoneList.data?.milestones ?? []).flatMap((each) =>
 				each.id === null || each.uid === null
 					? []
-					: [{ id: each.id, uid: each.uid, title: each.title }],
+					: [{ id: each.id, uid: each.uid, title: each.title, names: [each.uid] }],
 			),
 		[milestoneList.data],
 	);
@@ -217,36 +270,48 @@ export function ProjectIssues({
 			(epicList.data?.epics ?? []).flatMap((each) =>
 				each.id === null || each.uid === null
 					? []
-					: [{ id: each.id, uid: each.uid, title: each.title }],
+					: [{ id: each.id, uid: each.uid, title: each.title, names: [each.uid] }],
 			),
 		[epicList.data],
 	);
 	const cycleList = useQuery(cyclesQuery(project.uid));
+	// A filter names a record by its ID or UID, and a cycle by `current` or `next` too, as `issue list` does (ADR 0031).
+	// Both are read from every cycle the service lists, with the phases it gives for its today, as core resolves them.
 	/** What `cycle=current` names: the one cycle holding today, or none (null while the cycles are read). */
 	const current = useMemo(
 		() =>
 			cycleList.data === undefined
 				? null
 				: currentCycle(
-						cycleChoices(cycleList.data.cycles).map((each) => ({
-							id: each.id,
+						cycleList.data.cycles.map((each) => ({
+							id: each.id ?? "",
 							current: each.phase === "current",
 						})),
 					),
 		[cycleList.data],
 	);
-	const cycles = useMemo<MilestoneChoice[]>(
-		() =>
-			cycleChoices(cycleList.data?.cycles ?? []).map((each) => ({
-				id: each.id,
-				uid: each.uid,
-				title: each.title,
-				// `cycle=current` in the URL keeps the cycle running today, as `issue list --cycle current` does;
-				// with none, or two that overlap, it names none and the list keeps nothing, as the CLI fails.
-				...(each.id === current?.id ? { names: [CURRENT_CYCLE] } : {}),
+	const cycles = useMemo<MilestoneChoice[]>(() => {
+		const all = cycleList.data?.cycles ?? [];
+		const next = nextCycle(
+			all.map((each) => ({
+				id: each.id ?? "",
+				upcoming: each.phase === "upcoming",
+				starts: each.starts,
 			})),
-		[cycleList.data, current],
-	);
+		);
+		return cycleChoices(all).map((each) => ({
+			id: each.id,
+			uid: each.uid,
+			title: each.title,
+			// `cycle=current` in the URL keeps the cycle running today, as `issue list --cycle current` does;
+			// with none, or two that overlap, it names none and the list keeps nothing, as the CLI fails.
+			names: [
+				each.uid,
+				...(each.id === current?.id ? [CURRENT_CYCLE] : []),
+				...(each.id === next ? [NEXT_CYCLE] : []),
+			],
+		}));
+	}, [cycleList.data, current]);
 	const releaseList = useQuery(releasesQuery(project.uid));
 	const releases = useMemo<MilestoneChoice[]>(
 		() =>
@@ -275,19 +340,29 @@ export function ProjectIssues({
 	const now = useNow(30_000);
 	/** The issues the filter keeps, in the sort's order: what the list groups and the board puts in columns. */
 	const shown = useMemo(
-		() => sortIssues(filterIssues(scoped, filter, milestones, now, epics, cycles, releases), sort),
-		[scoped, filter, milestones, now, epics, cycles, releases, sort],
+		() =>
+			sortIssues(
+				filterIssues(scoped, filter, milestones, now, epics, cycles, releases, onSavedView),
+				sort,
+			),
+		[scoped, filter, milestones, now, epics, cycles, releases, sort, onSavedView],
 	);
 	const groups = useMemo(() => groupIssues(shown, states), [shown, states]);
 	const flat = useMemo(() => groups.flatMap((group) => group.issues.map(issueRef)), [groups]);
-	/** List or board (SHIP-289.4), kept in its cookie. */
-	const [shownAs, setShownAs] = useState<IssuesLayout>(() => layoutFromCookie(document.cookie));
-	// The views are lists: the board stays on Issues (SHIP-289.6).
+	// The views are lists: the board stays on Issues (SHIP-289.6), and on a saved view.
 	const board = shownAs === "board" && scope === "all";
-	const chooseLayout = useCallback((next: IssuesLayout): void => {
-		setShownAs(next);
-		writeCookie(cookieText(LAYOUT_COOKIE, next === "board" ? "board" : null));
-	}, []);
+	const chooseLayout = useCallback(
+		(next: IssuesLayout): void => {
+			// On a saved view the layout is the view's, so a change is a change to it; elsewhere it is this browser's.
+			if (savedView !== undefined) {
+				setView({ layout: next });
+				return;
+			}
+			setCookieLayout(next);
+			writeCookie(cookieText(LAYOUT_COOKIE, next === "board" ? "board" : null));
+		},
+		[savedView, setView],
+	);
 	const columns = useMemo(() => boardColumns(shown, states, filter), [shown, states, filter]);
 	const openIssue =
 		openRef === undefined || issues === undefined ? undefined : findIssue(issues, openRef);
@@ -413,21 +488,24 @@ export function ProjectIssues({
 	const openIssueAt = useCallback(
 		(key: string, replace: boolean) =>
 			navigate({
-				to: SCOPE_ISSUE[scope],
-				params: { ref, issue: key },
+				...issueTarget(ref, scope, key, savedView),
 				replace,
-				state: { fromList: listKey(ref, scope) },
+				state: { fromList: listKey(ref, scope, savedView) },
 			}),
-		[navigate, ref, scope],
+		[navigate, ref, scope, savedView],
 	);
 	const close = useCallback(() => {
 		// The full page goes back when this list opened it, so Back and Forward stay as they were.
-		if (pageOpen && opensFromList(historyState, listKey(ref, scope))) {
+		if (pageOpen && opensFromList(historyState, listKey(ref, scope, savedView))) {
 			router.history.back();
 			return;
 		}
+		if (savedView !== undefined) {
+			void navigate({ to: VIEW_LIST, params: { ref, view: savedView } });
+			return;
+		}
 		void navigate({ to: SCOPE_LIST[scope], params: { ref } });
-	}, [navigate, router, historyState, pageOpen, ref, scope]);
+	}, [navigate, router, historyState, pageOpen, ref, scope, savedView]);
 
 	/**
 	 * Moves the row `key` names to index `to` among the other rows of its group (SHIP-289.3), as `issue rank` would:
@@ -842,7 +920,17 @@ export function ProjectIssues({
 
 	const shownCount = groups.reduce((sum, group) => sum + group.issues.length, 0);
 	const state = STATE_LABEL[project.state];
-	const label = SCOPE_LABEL[scope];
+	const label =
+		savedView === undefined
+			? SCOPE_LABEL[scope]
+			: saved === undefined
+				? savedView
+				: viewName(saved);
+	/** The saved view the URL names isn't one (yet, or any more), or breaks a rule so it never runs (ADR 0031, call 3). */
+	const viewMissing = savedView !== undefined && viewList.data !== undefined && saved === undefined;
+	const viewBroken = saved !== undefined && !saved.valid;
+	/** What the page saves as a view: its filter, sort and layout. */
+	const viewState = { filter, sort, layout: shownAs };
 	/** The workflow has no backlog state: the Backlog view says so instead of showing an empty list (SHIP-289.6). */
 	const noBacklog = scope === "backlog" && list.data !== undefined && backlog.length === 0;
 	const hasIssues = scopeTotal !== undefined && scopeTotal > 0 && !noBacklog;
@@ -856,12 +944,13 @@ export function ProjectIssues({
 					className={cn("flex min-h-0 flex-1 flex-col", pageOpen && "invisible")}
 				>
 					<ViewHeader
-						trail={[name, label]}
+						trail={savedView === undefined ? [name, label] : [name, "Views", label]}
 						title={
 							<span
 								className="flex items-baseline gap-2"
 								title={project.path}
-								data-view-title={scope}
+								data-view-title={savedView === undefined ? scope : "saved"}
+								{...(saved === undefined ? {} : { "data-saved-view": viewRef(saved) ?? "" })}
 							>
 								{label}
 								{scopeTotal === undefined || noBacklog ? null : (
@@ -909,7 +998,33 @@ export function ProjectIssues({
 						{!hasIssues ? null : (
 							<IssueSortMenu sort={sort} onChange={setSort} writable={writable} />
 						)}
+						{!writable || savedView !== undefined || scope !== "all" || !hasIssues ? null : (
+							<SaveViewButton projectUid={project.uid} project={ref} state={viewState} />
+						)}
+						{saved === undefined || !writable ? null : (
+							<SavedViewActions
+								// Another view starts from its own revision.
+								key={saved.uid ?? saved.file}
+								projectUid={project.uid}
+								project={ref}
+								view={saved}
+								state={viewState}
+								edited={edited}
+								onReset={resetView}
+							/>
+						)}
 					</ViewHeader>
+					{saved === undefined || saved.diagnostics.length === 0 ? null : (
+						<Problems
+							diagnostics={saved.diagnostics}
+							title={
+								viewBroken
+									? `${viewName(saved)} has problems, so it doesn't run`
+									: `${viewName(saved)} has warnings`
+							}
+							className="mx-6 mt-3"
+						/>
+					)}
 					{unavailable || (state === null && project.diagnostics.length === 0) ? null : (
 						<Problems
 							diagnostics={project.diagnostics}
@@ -950,12 +1065,16 @@ export function ProjectIssues({
 							)}
 							{unavailable ? (
 								<UnavailableProject project={project} />
+							) : viewMissing ? (
+								<NoSuchView project={ref} view={savedView ?? ""} />
+							) : viewBroken ? (
+								<BrokenView file={saved?.file ?? ""} />
 							) : list.isError ? (
 								<div role="alert" className="px-6 py-6">
 									<p className="font-medium">ShipFR couldn't read {name}'s issues.</p>
 									<p className="text-muted-foreground">{list.error.message}</p>
 								</div>
-							) : list.data === undefined ? (
+							) : list.data === undefined || (savedView !== undefined && saved === undefined) ? (
 								slow ? (
 									<IssueListSkeleton />
 								) : null
@@ -983,6 +1102,7 @@ export function ProjectIssues({
 										columns={columns}
 										states={states}
 										project={ref}
+										{...(savedView === undefined ? {} : { savedView })}
 										selected={selected}
 										open={open}
 										now={now}
@@ -1020,6 +1140,7 @@ export function ProjectIssues({
 										groups={groups}
 										project={ref}
 										scope={scope}
+										{...(savedView === undefined ? {} : { savedView })}
 										selected={selected}
 										open={open}
 										now={now}
@@ -1106,6 +1227,7 @@ export function ProjectIssues({
 							project={ref}
 							projectName={name}
 							scope={scope}
+							{...(savedView === undefined ? {} : { savedView: { ref: savedView, name: label } })}
 							issueRef={openRef}
 							row={openIssue}
 							listLoaded={issues !== undefined}
@@ -1435,6 +1557,38 @@ function OrderNotice({
 			>
 				<X className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
 			</button>
+		</div>
+	);
+}
+
+/** A saved view's URL that names no view of the project (removed, or never saved). */
+function NoSuchView({ project, view }: { project: string; view: string }): ReactElement {
+	return (
+		<div className="px-6 py-6" data-no-such-view="">
+			<p className="font-medium">No saved view is called {view}.</p>
+			<p className="text-muted-foreground">
+				It may have been removed.{" "}
+				<Link
+					to="/projects/$ref"
+					params={{ ref: project }}
+					className="text-foreground underline underline-offset-4"
+				>
+					Go to the project's issues
+				</Link>
+			</p>
+		</div>
+	);
+}
+
+/** A saved view that breaks a rule: it never runs, as `issue list --view` refuses it (ADR 0031, call 3). */
+function BrokenView({ file }: { file: string }): ReactElement {
+	return (
+		<div className="px-6 py-6" data-broken-view="">
+			<p className="font-medium">This view doesn't run until its file is fixed.</p>
+			<p className="text-muted-foreground">
+				Fix <code className="font-mono text-[13px]">{file}</code> in an editor; the problems above
+				say what to change.
+			</p>
 		</div>
 	);
 }

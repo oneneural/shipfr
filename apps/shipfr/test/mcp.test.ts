@@ -266,6 +266,7 @@ describe("shipfr mcp start (AC1)", () => {
 				"request_withdraw",
 				"search",
 				"server_info",
+				"view_list",
 				"workflow_show",
 			]);
 			const listed = data(await call<IssueList>(agent, "issue_list"));

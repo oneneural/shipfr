@@ -132,7 +132,7 @@ export interface RecordChange {
 	 * descriptor unchanged (SHIP-272), and `["milestones"]` for one that a milestone file gave, written by ShipFR or
 	 * changed outside it, with the descriptor unchanged (ADR 0017, SHIP-282.11), `["epics"]` likewise for an epic file
 	 * (ADR 0031), `["cycles"]` likewise for a cycle file (ADR 0031), `["releases"]` likewise for a release file (ADR
-	 * 0031), and `["import"]` for the one change a
+	 * 0031), `["views"]` likewise for a saved view's file (ADR 0031), and `["import"]` for the one change a
 	 * Backlog.md import gives for everything it wrote: issues, milestones, documents, the workflow file and the
 	 * descriptor (ADR 0017, SHIP-282.10); null otherwise (an outside edit says
 	 * only that the file changed).
@@ -148,6 +148,7 @@ export interface RecordChange {
 				| "epics"
 				| "cycles"
 				| "releases"
+				| "views"
 				| "import"
 		  )[]
 		| null;

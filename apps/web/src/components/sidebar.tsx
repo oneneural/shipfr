@@ -4,6 +4,7 @@ import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-ro
 import {
 	AlertTriangle,
 	Archive,
+	Bookmark,
 	Bot,
 	CalendarRange,
 	ChevronDown,
@@ -45,6 +46,7 @@ import {
 } from "../commands.ts";
 import { pendingCount } from "../inbox.ts";
 import { cn } from "../lib/cn.ts";
+import { viewName, viewRef, viewsQuery } from "../saved-views.ts";
 import { focusSearchInput } from "../search.ts";
 import { keepFocus, newProject, reference, useShortcuts } from "../shortcuts.ts";
 import { railTooltip, toggleSidebar, useSidebarCollapsed } from "../sidebar-state.ts";
@@ -57,7 +59,7 @@ import {
 	STATE_LABEL,
 } from "../state.ts";
 import { viewStates } from "../statuses.ts";
-import { scopeCounts } from "../view.ts";
+import { scopeCounts, VIEW_LIST } from "../view.ts";
 import { useRequestReads } from "../workspace-reads.ts";
 import { Lockup } from "./brand.tsx";
 import { ThemeMenu } from "./theme-menu.tsx";
@@ -374,6 +376,8 @@ export function projectViewOf(pathname: string): ProjectView | null {
 		view === "activity"
 	)
 		return view;
+	// A saved view (ADR 0031) is none of these: the sidebar marks it under them by itself.
+	if (/^\/projects\/[^/]+\/views\//.test(pathname)) return null;
 	if (/^\/projects\/[^/]+(?:\/|$)/.test(pathname)) return "issues";
 	return null;
 }
@@ -388,7 +392,14 @@ const VIEW_LINK =
  */
 function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 	const view = useRouterState({ select: (state) => projectViewOf(state.location.pathname) });
+	/** The saved view in view, as its URL names it, any case; null on any other page. */
+	const savedShown = useRouterState({
+		select: (state) =>
+			/^\/projects\/[^/]+\/views\/([^/]+)/.exec(state.location.pathname)?.[1]?.toLowerCase() ??
+			null,
+	});
 	const ref = projectRef(project);
+	const savedViews = useQuery(viewsQuery(project.uid)).data?.views ?? [];
 	const list = useQuery(issuesQuery(project.uid));
 	const hasCycles = (useQuery(cyclesQuery(project.uid)).data?.cycles.length ?? 0) > 0;
 	const hasReleases = (useQuery(releasesQuery(project.uid)).data?.releases.length ?? 0) > 0;
@@ -468,6 +479,32 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 					<ViewCount n={counts?.blocked} />
 				</Link>
 			</li>
+			{savedViews.flatMap((saved) => {
+				const viewKey = viewRef(saved);
+				if (viewKey === null) return [];
+				const here =
+					savedShown !== null &&
+					(savedShown === saved.id?.toLowerCase() || savedShown === saved.uid?.toLowerCase());
+				return [
+					<li key={saved.uid ?? viewKey}>
+						<Link
+							to={VIEW_LIST}
+							params={{ ref, view: viewKey }}
+							data-saved-view={viewKey}
+							aria-current={here ? "page" : undefined}
+							title={`Saved view: ${viewName(saved)}`}
+							className={style(here)}
+						>
+							<Bookmark
+								className="size-4 shrink-0 text-muted-foreground"
+								strokeWidth={1.5}
+								aria-hidden="true"
+							/>
+							<span className="min-w-0 flex-1 truncate">{viewName(saved)}</span>
+						</Link>
+					</li>,
+				];
+			})}
 			<li>
 				<Link
 					to="/projects/$ref/milestones"

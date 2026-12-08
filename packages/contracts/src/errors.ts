@@ -18,6 +18,7 @@ export type ErrorCode =
 	| "not_found.epic"
 	| "not_found.cycle"
 	| "not_found.release"
+	| "not_found.view"
 	| "not_found.heading"
 	| "not_found.request"
 	| "not_found.control"
@@ -141,6 +142,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"not_found.epic": "not_found",
 	"not_found.cycle": "not_found",
 	"not_found.release": "not_found",
+	"not_found.view": "not_found",
 	"not_found.heading": "not_found",
 	"not_found.request": "not_found",
 	"not_found.control": "not_found",

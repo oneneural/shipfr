@@ -115,7 +115,7 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
   The lock file works like `config.lock`: O_EXCL, the owner's pid, host and token, a dead holder on this host broken, a live one waited for about 2 seconds, then `store.locked` (retryable, exit 6).
 - The lock keeps ShipFR processes that share a data folder from interleaving. It can't stop an editor or another program; the revision checks below cover them.
 - While the service runs, its reconcile of outside changes (ADR 0006) takes the same lock, only when it found a file that differs, while it reads those files again; a write waits for it.
-  Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder, and its `check()` only lists `issues/`, `workflows/`, `milestones/`, `epics/`, `cycles/`, `releases/`, `comments/`, `reviews/`, `evidence/` and `git-links/` and takes each file's `lstat`, opening none,
+  Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder, and its `check()` only lists `issues/`, `workflows/`, `milestones/`, `epics/`, `cycles/`, `releases/`, `views/`, `comments/`, `reviews/`, `evidence/` and `git-links/` and takes each file's `lstat`, opening none,
   as `checkDocuments()` only walks the mounts (as `doc list` does, `lstat` and `realpath`) and opens no document; so a project paused by a branch switch ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)) is watched and checked like any other.
 
 ## The runtime store, `runtime.sqlite`
@@ -414,6 +414,11 @@ Core decides every value and rule, overlaps included ([cycles](../../core/docs/c
 
 `listReleaseFiles`, `readReleaseFile`, `createReleaseFile`, `editReleaseFields` and `settleReleaseWrite` ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md)) do the same for `.shipfr/releases/<id>-<version slug>.md`, journaled as `release.create` and `release.edit` (a ship and a roll back are edits).
 A list or mapping a ship inserts (`shipped`, `source`) is written in block style. Core decides every value and rule ([releases](../../core/docs/releases.md)).
+
+## Saved view files
+
+`listViewFiles`, `readViewFile`, `createViewFile`, `editViewFields` and `settleViewWrite` ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-08-saved-views-as-built-ship-33711)) do the same for `.shipfr/views/view-<n>-<slug>.md`, journaled as `view.save` and `view.edit`; a new view's query is a block mapping with each list on one line.
+`removeViewFile` deletes one view file, and only after reading it at the revision core expects and checking that revision once more just before the unlink: a file changed since is `stale` and stays, a file already gone is `missing`. It is journaled as `view.remove`. Core decides every value and rule ([views](../../core/docs/views.md)).
 
 ## Comment files
 

@@ -141,6 +141,10 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   releases in `.shipfr/releases/release-<n>-<version slug>.md`, found by ID, UID or version. A ship freezes the done issues, the time and the commit (the bound checkout's HEAD unless given; none without a binding) in one write, with notes grouped Added, Fixed and Changed when the body is empty, and open issues refuse it unless left out or moved; a roll back records its reason and changes no issue.
   Notes are rewritten only by `--regenerate`, after the diff and a question (`--yes` off a terminal); the changelog lists released and rolled-back releases newest first, and `--output` replaces only a file ShipFR wrote
   ([ADR 0031](../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-07-releases-as-built-ship-3377), [releases](../core/docs/releases.md), [output](docs/output.md#releases)).
+- `shipfr view save --name N [issue list's filters] [--sort KEY] [--direction asc|desc] [--layout list|board] [--body-file PATH] [--idempotency-key K]`, `view list`, `view show <ref>`,
+  `view edit <ref> [--name N] [filters] [--drop FIELD|all] [--sort KEY|manual] [--direction D|--no-direction] [--layout L|--no-layout] [--body-file PATH] [--expected-revision R] [--idempotency-key K]` and `view remove <ref> [--expected-revision R] [--idempotency-key K]`:
+  saved views in `.shipfr/views/view-<n>-<slug>.md`, each a named issue query. `issue list --view <ref>` runs one; filter flags given with it narrow it further. An edit's filters replace those fields of the view's query and keep the rest, unknown keys too
+  ([ADR 0031](../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-08-saved-views-as-built-ship-33711), [views](../core/docs/views.md), [output](docs/output.md#saved-views)).
 - `shipfr issue move <ref> --to STATE [--check] [--override --reason TEXT | --reason TEXT] [--expected-revision R]
   [--idempotency-key K] [--actor NAME]`:
   moves the issue to another state of its workflow, writing only its status line:

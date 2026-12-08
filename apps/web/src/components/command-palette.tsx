@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import {
 	ArrowLeftRight,
+	Bookmark,
 	Bot,
 	CalendarRange,
 	Check,
@@ -113,6 +114,7 @@ import {
 	paletteSections,
 } from "../palette.ts";
 import { releaseChoices } from "../releases.ts";
+import { viewName, viewRef, viewsQuery } from "../saved-views.ts";
 import { beginProjectSave } from "../saves.ts";
 import { paletteHits, queryOf } from "../search.ts";
 import {
@@ -148,6 +150,7 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	epic: Layers,
 	cycle: CalendarRange,
 	release: Rocket,
+	"saved-view": Bookmark,
 	home: House,
 	"my-work": UserRound,
 	inbox: Inbox,
@@ -358,6 +361,29 @@ export function CommandPalette({
 		enabled: open && current !== undefined,
 	});
 	const hasReleases = (currentReleases.data?.releases.length ?? 0) > 0;
+	// The saved views of the project in view (ADR 0031): Go to each by its name.
+	const currentViews = useQuery({
+		...viewsQuery(current?.uid ?? ""),
+		enabled: open && current !== undefined,
+	});
+	const views = useMemo(
+		() =>
+			current === undefined
+				? []
+				: (currentViews.data?.views ?? []).flatMap((each) => {
+						const ref = viewRef(each);
+						return ref === null
+							? []
+							: [
+									{
+										key: `${current.uid}:${ref}`,
+										name: viewName(each),
+										href: `/projects/${encodeURIComponent(projectRef(current))}/views/${encodeURIComponent(ref)}`,
+									},
+								];
+					}),
+		[current, currentViews.data],
+	);
 	// Its full read, for its related issues and duplicate (ADR 0031): the one its open view keeps, when it is open.
 	const focusedShow = useQuery({
 		...issueQuery(focused?.projectUid ?? "", focused?.ref ?? ""),
@@ -547,6 +573,7 @@ export function CommandPalette({
 			issueView,
 			hasCycles,
 			hasReleases,
+			views,
 			selection,
 		}),
 		[
@@ -560,6 +587,7 @@ export function CommandPalette({
 			issueView,
 			hasCycles,
 			hasReleases,
+			views,
 			selection,
 		],
 	);

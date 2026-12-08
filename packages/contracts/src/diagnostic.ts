@@ -242,6 +242,10 @@ export type DiagnosticCode =
 	| "requests.unreadable"
 	/** `.shipfr/epics/` can't be read: a context pack names the issue's epic by UID only (ADR 0031). */
 	| "epics.unreadable"
+	/** `.shipfr/views/` can't be read: the project's saved views are listed as none (ADR 0031). */
+	| "views.unreadable"
+	/** A saved view's `query` has a key ShipFR doesn't know: the view runs without it (ADR 0031). */
+	| "view.unknown_query_key"
 	/** `.shipfr/cycles/` can't be read: issues are shown with their cycle by UID only (ADR 0031). */
 	| "cycles.unreadable"
 	/** `.shipfr/releases/` can't be read: an issue's release and where it shipped are left out or unresolved (ADR 0031). */

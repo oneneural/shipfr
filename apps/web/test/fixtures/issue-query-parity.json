@@ -10,16 +10,17 @@
     "cycles": [
       { "id": "cycle-1", "uid": "019b3fa1-2ce8-7000-8000-000000000c01", "starts": "2026-01-01", "ends": "2026-01-14" },
       { "id": "cycle-2", "uid": "019b3fa1-2ce8-7000-8000-000000000c02", "starts": "2026-02-01", "ends": "2026-02-14" },
-      { "id": "cycle-3", "uid": "019b3fa1-2ce8-7000-8000-000000000c03", "starts": "2026-11-23", "ends": "2026-12-06" }
+      { "id": "cycle-3", "uid": "019b3fa1-2ce8-7000-8000-000000000c03", "starts": "2026-11-23", "ends": "2026-12-06" },
+      { "id": "cycle-4", "uid": "019b3fa1-2ce8-7000-8000-000000000c04", "starts": "2026-12-07", "ends": "2026-12-20" }
     ],
     "releases": [{ "id": "release-1", "uid": "019b3fa1-2ce8-7000-8000-000000000d01", "version": "0.1.0" }]
   },
   "issues": [
     { "id": "QRY-1", "uid": "019b3fa1-2ce8-7000-8000-000000000e01", "title": "beta", "status": "todo", "priority": "high", "labels": ["web"], "type": "feature", "assignee": "dana", "milestone": "m-1", "epic": "epic-1", "cycle": "cycle-1", "release": "release-1", "created_at": "2026-11-20T10:00:00Z", "claimed": false },
-    { "id": "QRY-2", "uid": "019b3fa1-2ce8-7000-8000-000000000e02", "title": "Alpha", "status": "in_progress", "priority": "urgent", "labels": ["api"], "type": "bug", "assignee": null, "milestone": "m-2", "epic": null, "cycle": "cycle-2", "release": null, "created_at": "2026-11-22T10:00:00Z", "claimed": false },
+    { "id": "QRY-2", "uid": "019b3fa1-2ce8-7000-8000-000000000e02", "title": "Alpha", "status": "in_progress", "priority": "urgent", "labels": ["api"], "type": "bug", "assignee": null, "milestone": "m-2", "epic": null, "cycle": "cycle-2", "release": null, "created_at": "2026-11-22T10:00:00Z", "claimed": false, "delegate": "claude" },
     { "id": "QRY-3", "uid": "019b3fa1-2ce8-7000-8000-000000000e03", "title": "gamma", "status": "todo", "priority": null, "labels": [], "type": "feature", "assignee": "dana", "milestone": null, "epic": "epic-1", "cycle": "cycle-3", "release": "release-1", "created_at": "2026-11-21T10:00:00Z", "claimed": true },
     { "id": "QRY-4", "uid": "019b3fa1-2ce8-7000-8000-000000000e04", "title": "Delta", "status": "done", "priority": "low", "labels": ["web", "api"], "type": null, "assignee": "lee", "milestone": "m-1", "epic": null, "cycle": "cycle-1", "release": null, "created_at": "2026-11-25T10:00:00Z", "claimed": false },
-    { "id": "QRY-5", "uid": "019b3fa1-2ce8-7000-8000-000000000e05", "title": "alpha 2", "status": "todo", "priority": "high", "labels": [], "type": "bug", "assignee": null, "milestone": null, "epic": null, "cycle": null, "release": "release-1", "created_at": "2026-11-24T10:00:00Z", "claimed": false },
+    { "id": "QRY-5", "uid": "019b3fa1-2ce8-7000-8000-000000000e05", "title": "alpha 2", "status": "todo", "priority": "high", "labels": [], "type": "bug", "assignee": null, "milestone": null, "epic": null, "cycle": "cycle-4", "release": "release-1", "created_at": "2026-11-24T10:00:00Z", "claimed": false, "parent": "QRY-1", "delegate": "claude" },
     { "id": "QRY-6", "uid": "019b3fa1-2ce8-7000-8000-000000000e06", "title": "Epsilon", "status": "canceled", "priority": "medium", "labels": ["web"], "type": "chore", "assignee": "dana", "milestone": "m-2", "epic": "epic-1", "cycle": "cycle-2", "release": null, "created_at": "2026-11-23T10:00:00Z", "claimed": false }
   ],
   "cases": [
@@ -43,5 +44,23 @@
     { "name": "newest first", "cli": ["--sort", "created"], "web": { "sort": "created" }, "expected": ["QRY-4", "QRY-5", "QRY-6", "QRY-2", "QRY-3", "QRY-1"] },
     { "name": "by ID, highest first", "cli": ["--sort", "id", "--direction", "desc"], "web": { "sort": "id", "dir": "desc" }, "expected": ["QRY-6", "QRY-5", "QRY-4", "QRY-3", "QRY-2", "QRY-1"] },
     { "name": "a status, by priority", "cli": ["--status", "todo", "--sort", "priority"], "web": { "state": "todo", "sort": "priority" }, "expected": ["QRY-1", "QRY-5", "QRY-3"] }
+  ],
+  "views_about": "Saved views (ADR 0031): each query as a view file holds it, run by `issue list --view` and by the web's view page (filterOfQuery and sortOfView), must give `expected`, in order.",
+  "views": [
+    { "name": "Open bugs by priority", "query": { "status": ["todo", "in_progress"], "type": ["bug"] }, "sort": "priority", "expected": ["QRY-2", "QRY-5"] },
+    { "name": "Delegated children", "query": { "parent": "QRY-1", "delegate": ["Claude"] }, "expected": ["QRY-5"] },
+    { "name": "Top-level web work, highest ID first", "query": { "parent": ["none"], "label": ["web"] }, "sort": "id", "direction": "desc", "expected": ["QRY-6", "QRY-4", "QRY-1"] },
+    { "name": "A status by its label", "query": { "status": ["To Do"], "priority": ["none", "high"] }, "expected": ["QRY-1", "QRY-3", "QRY-5"] },
+    { "name": "One status, not claimed", "query": { "status": "todo", "claimed": false }, "expected": ["QRY-1", "QRY-5"] },
+    { "name": "A status the workflow lacks", "query": { "status": ["unstarted"] }, "expected": [] },
+    { "name": "A milestone and a release by version", "query": { "milestone": "m-1", "release": ["0.1.0"] }, "expected": ["QRY-1"] },
+    { "name": "Every issue, newest first", "sort": "created", "expected": ["QRY-4", "QRY-5", "QRY-6", "QRY-2", "QRY-3", "QRY-1"] },
+    { "name": "The current cycle, on 2026-11-29", "query": { "cycle": ["current"] }, "expected": ["QRY-3"] },
+    { "name": "The next cycle, any case", "query": { "cycle": "Next" }, "expected": ["QRY-5"] },
+    { "name": "A milestone and an epic by UID", "query": { "milestone": ["019b3fa1-2ce8-7000-8000-000000000a01"], "epic": ["019b3fa1-2ce8-7000-8000-000000000b01"] }, "expected": ["QRY-1"] },
+    { "name": "A cycle by UID or ID", "query": { "cycle": ["019b3fa1-2ce8-7000-8000-000000000c02", "cycle-3"] }, "expected": ["QRY-2", "QRY-3", "QRY-6"] },
+    { "name": "A priority that isn't one", "query": { "priority": ["urgentt"] }, "expected": [] },
+    { "name": "An epic the project lacks", "query": { "epic": ["epic-9"] }, "expected": [] },
+    { "name": "Values written with commas, trimmed", "query": { "label": "api , web", "priority": ["high, urgent", " "], "status": "todo,in_progress" }, "expected": ["QRY-1", "QRY-2"] }
   ]
 }

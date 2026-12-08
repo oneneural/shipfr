@@ -663,6 +663,17 @@ export function createFileContentStore({
 			return listMarkdown(releasesPath(root));
 		},
 
+		listViewFiles(root): Promise<IssueFolderRead> {
+			return listMarkdown(viewsPath(root));
+		},
+
+		readViewFile(root, name): Promise<SourceRead> {
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
+				return Promise.resolve({ kind: "unreadable", message: "it is not a view file name" });
+			}
+			return readRegular(join(viewsPath(root), name));
+		},
+
 		readReleaseFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not a release file name" });
@@ -858,6 +869,45 @@ export function createFileContentStore({
 
 		settleReleaseWrite(root, write, direction): Promise<void> {
 			return settleIn(releasesPath(root), write, direction);
+		},
+
+		createViewFile(
+			root,
+			name,
+			file: NewIssueFile | PreparedFile,
+			journal?: WriteJournal,
+		): Promise<IssueCreateWrite> {
+			return createIn(viewsPath(root), name, "a view", file, journal);
+		},
+
+		editViewFields(root, name, edit: FieldsEdit, journal?: WriteJournal): Promise<IssueWrite> {
+			return editFieldsIn(viewsPath(root), name, "a view", edit, journal);
+		},
+
+		settleViewWrite(root, write, direction): Promise<void> {
+			return settleIn(viewsPath(root), write, direction);
+		},
+
+		async removeViewFile(root, name, expectedRevision): Promise<DocumentRemove> {
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
+				throw refusal(join(viewsPath(root), name), "is not a view file name");
+			}
+			const path = join(viewsPath(root), name);
+			const current = await readForWrite(path);
+			if (current === null) return { kind: "missing" };
+			const before = revisionOf(current.bytes);
+			if (before !== expectedRevision) return { kind: "stale", currentRevision: before };
+			// The lock keeps ShipFR writers out, but not an editor: look once more just before the unlink.
+			const latest = await revisionNow(path);
+			if (latest === "") return { kind: "missing" };
+			if (latest !== expectedRevision) return { kind: "stale", currentRevision: latest };
+			try {
+				await unlink(path);
+			} catch (error) {
+				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
+				throw ioFailure("write", path, error);
+			}
+			return { kind: "removed" };
 		},
 
 		async createDocument(
@@ -1643,6 +1693,10 @@ function cyclesPath(root: string): string {
 
 function releasesPath(root: string): string {
 	return join(root, ".shipfr", "releases");
+}
+
+function viewsPath(root: string): string {
+	return join(root, ".shipfr", "views");
 }
 
 function importsPath(root: string): string {

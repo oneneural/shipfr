@@ -136,6 +136,8 @@ function HomeScreen(): ReactElement | null {
  * `/projects/$ref/epics` and `/projects/$ref/epics/$epic`: its epics, or one (ADR 0031).
  * `/projects/$ref/cycles` and `/projects/$ref/cycles/$cycle`: its cycles, or one (ADR 0031).
  * `/projects/$ref/releases` and `/projects/$ref/releases/$release`: its releases, or one (ADR 0031).
+ * `/projects/$ref/views/$view`, with `/issues/$issue`: one of its saved views (ADR 0031), by ID or UID: its issues by
+ * the view's query, sort and layout, with the named issue open over it.
  * `/projects/$ref/changelog`: its released and rolled-back releases, newest first (ADR 0031).
  * `/projects/$ref/overview`: where it lives, its repositories and mounts (SHIP-282.11).
  * `/projects/$ref/agents` and `/projects/$ref/executions/$execution`: its agents, and one execution's record (SHIP-314.1).
@@ -143,7 +145,16 @@ function HomeScreen(): ReactElement | null {
  */
 function Project(): ReactElement | null {
 	const { ref } = projectRoute.useParams();
-	const { issue, _splat, milestone, epic, cycle, release, execution } = useParams({
+	const {
+		issue,
+		_splat,
+		milestone,
+		epic,
+		cycle,
+		release,
+		execution,
+		view: saved,
+	} = useParams({
 		strict: false,
 	});
 	const links = useRouterState({
@@ -163,6 +174,7 @@ function Project(): ReactElement | null {
 			| "agents"
 			| "activity"
 			| "execution"
+			| "saved"
 			| IssueScope => {
 			const ids = state.matches.map((match) => match.routeId);
 			if (ids.includes(projectAgentsRoute.id)) return "agents";
@@ -175,6 +187,7 @@ function Project(): ReactElement | null {
 			if (ids.includes(cyclesRoute.id) || ids.includes(cycleRoute.id)) return "cycles";
 			if (ids.includes(releasesRoute.id) || ids.includes(releaseRoute.id)) return "releases";
 			if (ids.includes(changelogRoute.id)) return "changelog";
+			if (ids.includes(savedViewRoute.id) || ids.includes(savedViewIssueRoute.id)) return "saved";
 			if (ids.includes(overviewRoute.id)) return "overview";
 			if (ids.includes(backlogRoute.id) || ids.includes(backlogIssueRoute.id)) return "backlog";
 			if (ids.includes(blockedRoute.id) || ids.includes(blockedIssueRoute.id)) return "blocked";
@@ -234,6 +247,18 @@ function Project(): ReactElement | null {
 		);
 	}
 	// Each view is a list of its own: its selection, scroll and quick create start afresh.
+	if (view === "saved") {
+		return (
+			<ProjectIssues
+				key={`${project.uid} saved ${saved ?? ""}`}
+				project={project}
+				scope="all"
+				savedView={saved ?? ""}
+				openRef={issue}
+				view={issueView}
+			/>
+		);
+	}
 	return (
 		<ProjectIssues
 			key={`${project.uid} ${view}`}
@@ -475,6 +500,21 @@ const blockedIssueRoute = createRoute({
 	loader: issueOpen,
 });
 
+// A saved view (ADR 0031), with the issues opened over it.
+const savedViewRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "views/$view",
+	component: () => null,
+	loader: ProjectIssues.preload,
+});
+
+const savedViewIssueRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "views/$view/issues/$issue",
+	component: () => null,
+	loader: issueOpen,
+});
+
 const overviewRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "overview",
@@ -540,6 +580,8 @@ export function createAppRouter(queryClient: QueryClient) {
 				backlogIssueRoute,
 				blockedRoute,
 				blockedIssueRoute,
+				savedViewRoute,
+				savedViewIssueRoute,
 				projectAgentsRoute,
 				projectActivityRoute,
 				executionRoute,

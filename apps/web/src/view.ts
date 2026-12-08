@@ -129,7 +129,10 @@ export function sortIssues<T extends Sorted>(issues: readonly T[], sort: IssueSo
  * each left out when empty or the default. `none` is a field's "none" choice; milestones, epics and cycles go by
  * ID, a release by its ID, UID or version (ADR 0031).
  *
- * `?state=todo,in_progress&blocked=yes&claimed=yes&label=web,none&priority=urgent,high&type=bug&assignee=dana&milestone=m-2&epic=epic-1&cycle=cycle-3&release=release-4&sort=priority&dir=asc`
+ * `?state=todo,in_progress&blocked=yes&claimed=yes&label=web,none&priority=urgent,high&type=bug&assignee=dana&milestone=m-2&epic=epic-1&cycle=cycle-3&release=release-4&parent=ATL-3&delegate=claude&sort=priority&dir=asc`
+ *
+ * On a saved view's page (ADR 0031) any of them means the view was changed here: `sort` is then always there, `manual`
+ * too, and `layout` (list or board) says how it shows.
  */
 export interface ViewParams {
 	readonly state?: string;
@@ -143,8 +146,11 @@ export interface ViewParams {
 	readonly epic?: string;
 	readonly cycle?: string;
 	readonly release?: string;
+	readonly parent?: string;
+	readonly delegate?: string;
 	readonly sort?: string;
 	readonly dir?: string;
+	readonly layout?: string;
 }
 
 const PARAM_KEYS = [
@@ -159,8 +165,11 @@ const PARAM_KEYS = [
 	"epic",
 	"cycle",
 	"release",
+	"parent",
+	"delegate",
 	"sort",
 	"dir",
+	"layout",
 ] as const;
 
 const NONE = "none";
@@ -225,6 +234,8 @@ export function viewFromParams(params: ViewParams): { filter: IssueFilter; sort:
 			epics: valuesOf(params.epic),
 			cycles: valuesOf(params.cycle),
 			releases: valuesOf(params.release),
+			parents: valuesOf(params.parent),
+			delegates: valuesOf(params.delegate),
 		},
 		sort: key === "manual" ? MANUAL : { key, direction },
 	};
@@ -249,6 +260,8 @@ export function paramsOf(filter: IssueFilter, sort: IssueSort): ViewParams {
 		["epic", textOf(filter.epics)],
 		["cycle", textOf(filter.cycles)],
 		["release", textOf(filter.releases)],
+		["parent", textOf(filter.parents)],
+		["delegate", textOf(filter.delegates)],
 		["sort", sort.key === "manual" ? undefined : sort.key],
 		[
 			"dir",
@@ -330,7 +343,32 @@ export const SCOPE_ISSUE = {
 	blocked: "/projects/$ref/blocked/issues/$issue",
 } as const satisfies Readonly<Record<IssueScope, string>>;
 
-/** What a view's list goes by in a history entry's `fromList` (`issue-view.ts`): `ATL`, `ATL/backlog`, `ATL/blocked`. */
-export function listKey(project: string, scope: IssueScope): string {
+/** A saved view's page (ADR 0031), by the view's ID or UID, and an issue opened over it. */
+export const VIEW_LIST = "/projects/$ref/views/$view";
+export const VIEW_ISSUE = "/projects/$ref/views/$view/issues/$issue";
+
+/**
+ * Where a list's row opens an issue: under its view's path (a saved view's when `saved` names one), so the view stays
+ * under it and Esc goes back to it.
+ */
+export function issueTarget(
+	project: string,
+	scope: IssueScope,
+	issue: string,
+	saved?: string,
+):
+	| { to: (typeof SCOPE_ISSUE)[IssueScope]; params: { ref: string; issue: string } }
+	| { to: typeof VIEW_ISSUE; params: { ref: string; view: string; issue: string } } {
+	return saved === undefined
+		? { to: SCOPE_ISSUE[scope], params: { ref: project, issue } }
+		: { to: VIEW_ISSUE, params: { ref: project, view: saved, issue } };
+}
+
+/**
+ * What a view's list goes by in a history entry's `fromList` (`issue-view.ts`): `ATL`, `ATL/backlog`, `ATL/blocked`,
+ * or `ATL/views/view-2` for a saved view.
+ */
+export function listKey(project: string, scope: IssueScope, saved?: string): string {
+	if (saved !== undefined) return `${project}/views/${saved}`;
 	return scope === "all" ? project : `${project}/${scope}`;
 }

@@ -3,7 +3,15 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import type { IssueClaim, IssueCreate, IssueEdit, IssueShow } from "@shipfr/contracts";
+import type {
+	IssueClaim,
+	IssueCreate,
+	IssueEdit,
+	IssueShow,
+	ViewEdit,
+	ViewRemove,
+	ViewSave,
+} from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { failed, machine, type Run, success } from "./harness.ts";
 import { alive, bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
@@ -150,6 +158,78 @@ describe("a write killed mid-way, retried with the same key", () => {
 			const again = await run(m, args, atlas);
 			expect(success<IssueEdit>(again).data).toStrictEqual(edited);
 			expect(read(atlas, ATL_42)).toBe(expected);
+		});
+	});
+});
+
+const VIEWS = [".shipfr", "views"];
+const views = (atlas: string): string[] => readdirSync(join(atlas, ...VIEWS)).sort();
+const readView = (atlas: string, name: string): string =>
+	readFileSync(join(atlas, ...VIEWS, name), "utf8");
+
+// ADR 0031: a saved view's save, edit and remove are journaled writes like an issue's.
+describe("a view write killed mid-way, retried with the same key", () => {
+	describe.each(POINTS)("at %s", (point) => {
+		it("view save: one new file, complete, and exactly one receipt", async () => {
+			const { m, atlas } = await registered();
+			const args = ["view", "save", "--name", "Open work", "--status", "todo"];
+			const keyed = [...args, "--idempotency-key", KEY, "--json"];
+			await killed(m, keyed, atlas, point);
+
+			const retry = await run(m, keyed, atlas);
+			expect(retry.code, retry.stdout).toBe(0);
+			const saved = success<ViewSave>(retry).data;
+			expect(saved.view).toMatchObject({ id: "view-1", name: "Open work" });
+			expect(views(atlas)).toStrictEqual(["view-1-open-work.md"]);
+			expect(readView(atlas, "view-1-open-work.md")).toContain("query:\n  status: [todo]\n");
+			expect(runtime(m)).toStrictEqual({ receipts: [{ key: KEY, state: "done" }], writes: 0 });
+
+			const again = await run(m, keyed, atlas);
+			expect(success<ViewSave>(again).data).toStrictEqual(saved);
+			expect(views(atlas)).toStrictEqual(["view-1-open-work.md"]);
+		});
+
+		it("view edit: the change applied once, the rest of the file as it was, and exactly one receipt", async () => {
+			const { m, atlas } = await registered();
+			expect((await run(m, ["view", "save", "--name", "Mine", "--label", "web"], atlas)).code).toBe(
+				0,
+			);
+			const original = readView(atlas, "view-1-mine.md");
+			const args = ["view", "edit", "view-1", "--layout", "board", "--idempotency-key", KEY];
+			await killed(m, [...args, "--json"], atlas, point);
+
+			const retry = await run(m, [...args, "--json"], atlas);
+			expect(retry.code, retry.stdout).toBe(0);
+			const edited = success<ViewEdit>(retry).data;
+			expect(edited.changes).toStrictEqual([{ field: "layout", previous: null, value: "board" }]);
+			const expected = original.replace(/\n---\n$/, "\nlayout: board\n---\n");
+			expect(readView(atlas, "view-1-mine.md")).toBe(expected);
+			expect(runtime(m)).toStrictEqual({ receipts: [{ key: KEY, state: "done" }], writes: 0 });
+
+			const again = await run(m, [...args, "--json"], atlas);
+			expect(success<ViewEdit>(again).data).toStrictEqual(edited);
+			expect(readView(atlas, "view-1-mine.md")).toBe(expected);
+		});
+	});
+
+	describe.each(["journaled", "receipt"] as const)("at %s", (point) => {
+		it("view remove: the file gone once, and the resend answers as the first would have", async () => {
+			const { m, atlas } = await registered();
+			expect((await run(m, ["view", "save", "--name", "Gone"], atlas)).code).toBe(0);
+			expect((await run(m, ["view", "save", "--name", "Kept"], atlas)).code).toBe(0);
+			const args = ["view", "remove", "view-1", "--idempotency-key", KEY, "--json"];
+			await killed(m, args, atlas, point);
+
+			const retry = await run(m, args, atlas);
+			expect(retry.code, retry.stdout).toBe(0);
+			const removed = success<ViewRemove>(retry).data;
+			expect(removed).toMatchObject({ change: "removed", view: { id: "view-1", name: "Gone" } });
+			expect(views(atlas)).toStrictEqual(["view-2-kept.md"]);
+			expect(runtime(m)).toStrictEqual({ receipts: [{ key: KEY, state: "done" }], writes: 0 });
+
+			const again = await run(m, args, atlas);
+			expect(success<ViewRemove>(again).data).toStrictEqual(removed);
+			expect(views(atlas)).toStrictEqual(["view-2-kept.md"]);
 		});
 	});
 });

@@ -210,6 +210,7 @@ export type MilestoneEditArgs = Project &
 		readonly expected_revision: string;
 	};
 export type EpicListArgs = Project & Paging;
+export type ViewListArgs = Project & Paging;
 export type EpicShowArgs = Project & { readonly ref: string };
 export type EpicCreateArgs = Project & Omit<CreateEpicInput, "scope" | "actor">;
 /** As `EditEpicInput`, but the revision the agent read is required, as for issue_edit. */
@@ -539,6 +540,11 @@ export const issueListSchema = exact<IssueListArgs>()(
 			.enum(["asc", "desc"])
 			.describe(
 				"asc or desc; each sort's first direction when left out (priority, created and updated: desc).",
+			)
+			.exactOptional(),
+		view: text
+			.describe(
+				"A saved view of the project (view_list): its ID (view-1) or UID. Its query applies first and the other filters narrow it; sort and direction given replace its order. data.view names it.",
 			)
 			.exactOptional(),
 		limit,
@@ -1776,6 +1782,8 @@ export const milestoneEditSchema = exact<MilestoneEditArgs>()(
 );
 
 export const epicListSchema = exact<EpicListArgs>()(z.strictObject({ project, limit, cursor }));
+
+export const viewListSchema = exact<ViewListArgs>()(z.strictObject({ project, limit, cursor }));
 
 export const epicShowSchema = exact<EpicShowArgs>()(z.strictObject({ project, ref: epicRef }));
 

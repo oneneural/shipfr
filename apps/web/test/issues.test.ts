@@ -26,7 +26,9 @@ import {
 	issueRef,
 	liveClaim,
 	moveSelection,
+	NEXT_CYCLE,
 	NO_FILTER,
+	nextCycle,
 	panelLayout,
 	progressText,
 	relativeTime,
@@ -327,6 +329,24 @@ describe("filterIssues", () => {
 				{ value: "ship-cl", count: 1 },
 			]);
 		});
+	});
+
+	it("keeps a parent's children by its ID or UID, top-level issues for none, and delegates ignoring case (ADR 0031)", () => {
+		const family = [
+			issue(1, "todo"),
+			issue(2, "todo", { parent_uid: "uid-1", delegate: "claude" }),
+			issue(3, "todo", { parent_uid: "uid-1" }),
+			// From a service before parent_uid: no parent as far as the filter can tell.
+			issue(4, "todo", { delegate: "codex" }),
+		];
+		const keep = (filter: Partial<typeof NO_FILTER>): (string | null)[] =>
+			ids(filterIssues(family, { ...NO_FILTER, ...filter }));
+		expect(keep({ parents: ["atl-1"] })).toStrictEqual(["ATL-2", "ATL-3"]);
+		expect(keep({ parents: ["uid-1"] })).toStrictEqual(["ATL-2", "ATL-3"]);
+		expect(keep({ parents: [null] })).toStrictEqual(["ATL-1", "ATL-4"]);
+		expect(keep({ parents: ["ATL-9"] })).toStrictEqual([]);
+		expect(keep({ delegates: ["Claude", "codex"] })).toStrictEqual(["ATL-2", "ATL-4"]);
+		expect(keep({ delegates: [null], parents: ["ATL-1"] })).toStrictEqual(["ATL-3"]);
 	});
 
 	it("counts each status for the menu", () => {
@@ -798,5 +818,43 @@ describe("the current cycle (ADR 0031's cycle=current, as core's cycleWhen)", ()
 		expect(
 			filterIssues([held, unreadable], { ...NO_FILTER, cycles: ["cycle-3"] }, [], 0, [], unnamed),
 		).toStrictEqual([held, unreadable]);
+	});
+});
+
+describe("the next cycle, and a saved view's lenient cycle filter (ADR 0031, as core's cycleWhen)", () => {
+	const at = (id: string, upcoming: boolean, starts: string | null) => ({ id, upcoming, starts });
+	const inThree = issue(1, "ready", { cycle_uid: "c3" });
+	const inFour = issue(2, "ready", { cycle_uid: "c4" });
+
+	it("names the first cycle starting after today, and none when none is upcoming", () => {
+		expect(
+			nextCycle([
+				at("cycle-1", false, "2026-01-01"),
+				at("cycle-5", true, "2026-12-21"),
+				at("cycle-4", true, "2026-12-07"),
+			]),
+		).toBe("cycle-4");
+		expect(nextCycle([at("cycle-1", false, "2026-01-01")])).toBeNull();
+		// A next cycle whose ID can't be read names no cycle: a filter by it keeps nothing, as core refuses the file.
+		expect(nextCycle([at("", true, "2026-12-07"), at("cycle-5", true, "2026-12-21")])).toBe("");
+	});
+
+	it("keeps nothing for `next` naming no cycle in the URL, but only drops that value in a saved view", () => {
+		const named = [{ id: "cycle-4", uid: "c4" }];
+		const filter = { ...NO_FILTER, cycles: [NEXT_CYCLE, "cycle-4"] };
+		// The URL's `cycle=next,cycle-4` with no next cycle: as `issue list --cycle next --cycle cycle-4` fails.
+		expect(filterIssues([inThree, inFour], filter, [], 0, [], named)).toStrictEqual([]);
+		// A saved view with the same query runs leniently, as `issue list --view`: cycle-4 still applies.
+		expect(filterIssues([inThree, inFour], filter, [], 0, [], named, [], true)).toStrictEqual([
+			inFour,
+		]);
+		const current = { ...NO_FILTER, cycles: [CURRENT_CYCLE, "cycle-4"] };
+		expect(filterIssues([inThree, inFour], current, [], 0, [], named, [], true)).toStrictEqual([
+			inFour,
+		]);
+		// Named, `next` keeps its cycle's issues either way.
+		const nextNamed = [{ id: "cycle-4", uid: "c4", names: [NEXT_CYCLE] }];
+		const onlyNext = { ...NO_FILTER, cycles: [NEXT_CYCLE] };
+		expect(filterIssues([inThree, inFour], onlyNext, [], 0, [], nextNamed)).toStrictEqual([inFour]);
 	});
 });

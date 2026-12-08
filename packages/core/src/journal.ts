@@ -18,6 +18,8 @@ import {
 	REQUESTS_FOLDER,
 	REVIEWS_FOLDER,
 	type ReleaseEdit,
+	VIEWS_FOLDER,
+	type ViewEdit,
 } from "@shipfr/contracts";
 import { claimsReset } from "./claims.ts";
 import { createdCycle } from "./cycle-views.ts";
@@ -45,6 +47,7 @@ import {
 import { DESCRIPTOR_FILE, entryOf, viewProject } from "./project-view.ts";
 import { createdRelease } from "./release-views.ts";
 import { isToTell, settleRename } from "./rename-plan.ts";
+import { createdView } from "./view-reads.ts";
 import { gateWrite } from "./worktree.ts";
 
 interface JournalPorts {
@@ -464,6 +467,7 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		const epic = isEpicWrite(entry);
 		const cycle = isCycleWrite(entry);
 		const release = isReleaseWrite(entry);
+		const view = isViewWrite(entry);
 		const workflow = entry.operation === "workflow.create";
 		const comment = isCommentWrite(entry);
 		const gitLink = isGitLinkWrite(entry);
@@ -498,9 +502,11 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 														? await content.readCycleFile(project.path, entry.file)
 														: release
 															? await content.readReleaseFile(project.path, entry.file)
-															: workflow
-																? await content.readWorkflowFile(project.path, entry.file)
-																: await content.readIssueFile(project.path, entry.file);
+															: view
+																? await content.readViewFile(project.path, entry.file)
+																: workflow
+																	? await content.readWorkflowFile(project.path, entry.file)
+																	: await content.readIssueFile(project.path, entry.file);
 		// Only temporary files remain to settle for a descriptor write: it replaces the file by one rename.
 		const settle = (direction: "back" | "forward"): Promise<void> =>
 			descriptor
@@ -529,9 +535,11 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 															? content.settleCycleWrite(project.path, entry, direction)
 															: release
 																? content.settleReleaseWrite(project.path, entry, direction)
-																: workflow
-																	? content.settleWorkflowWrite(project.path, entry, direction)
-																	: content.settleWrite(project.path, entry, direction);
+																: view
+																	? content.settleViewWrite(project.path, entry, direction)
+																	: workflow
+																		? content.settleWorkflowWrite(project.path, entry, direction)
+																		: content.settleWrite(project.path, entry, direction);
 		const now =
 			read.kind === "read" ? read.source.revision : read.kind === "missing" ? null : undefined;
 		const before =
@@ -540,7 +548,9 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		// The reviews written with an issue edit (an override's, a reopen's, ADR 0026) go the way the issue file went: kept when
 		// the edit landed, removed when it never did. Blocked, only their temporary files go.
 		const companions = reviewsOf(entry);
-		if (now === entry.newRevision) {
+		// A view's remove landed when its file is gone (ADR 0031); every other write when the file has its new bytes.
+		const landed = entry.operation === "view.remove" ? now === null : now === entry.newRevision;
+		if (landed) {
 			await settle("forward");
 			for (const companion of companions) {
 				await content.settleReviewWrite(project.path, companion, "forward");
@@ -558,7 +568,14 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 				entry.operation === "issue.submit" ||
 				entry.operation === "issue.rank"
 					? null
-					: execution || comment || gitLink || review || evidence || request || control
+					: execution ||
+							comment ||
+							gitLink ||
+							review ||
+							evidence ||
+							request ||
+							control ||
+							entry.operation === "view.remove"
 						? success(entry.planned)
 						: await receiptOf(ports, project, entry, read.kind === "read" ? read.modifiedAt : null);
 			await runtime.endWrite(entry.id, { key: entry.key, receipt }, clock.now());
@@ -662,6 +679,14 @@ async function receiptOf(
 	if (entry.operation === "release.create") {
 		return createdRelease(content, await viewProject(content, entryOf(project)), entry.file);
 	}
+	if (entry.operation === "view.edit" && entry.planned !== null) {
+		const planned = entry.planned as ViewEdit;
+		return success({ ...planned, view: { ...planned.view, updated_at: modifiedAt } });
+	}
+	// A view save: read back as `view save` does.
+	if (entry.operation === "view.save") {
+		return createdView(content, await viewProject(content, entryOf(project)), entry.file);
+	}
 	// A create: read back as `issue create` does.
 	const current = await viewProject(content, entryOf(project));
 	const loaded = await loadIssues(content, current);
@@ -734,27 +759,30 @@ export function interrupted<T>(
 													entry.operation === "epic.create" ||
 													entry.operation === "cycle.create" ||
 													entry.operation === "release.create" ||
+													entry.operation === "view.save" ||
 													entry.operation === "workflow.create"
 												? "creating"
-												: entry.operation === "import.backlog"
-													? "importing Backlog.md into"
-													: isImportConfigWrite(entry)
-														? "writing the import config of"
-														: entry.operation === "doc.mount"
-															? "mounting documents in"
-															: entry.operation === "doc.unmount"
-																? "unmounting documents from"
-																: entry.operation === "workflow.use"
-																	? "choosing the workflow of"
-																	: entry.operation === "project.bind"
-																		? "binding a repository to"
-																		: entry.operation === "project.unbind"
-																			? "unbinding a repository from"
-																			: isExecutionWrite(entry)
-																				? "writing the execution of"
-																				: entry.operation === "issue.submit"
-																					? "submitting"
-																					: "editing";
+												: entry.operation === "view.remove"
+													? "removing"
+													: entry.operation === "import.backlog"
+														? "importing Backlog.md into"
+														: isImportConfigWrite(entry)
+															? "writing the import config of"
+															: entry.operation === "doc.mount"
+																? "mounting documents in"
+																: entry.operation === "doc.unmount"
+																	? "unmounting documents from"
+																	: entry.operation === "workflow.use"
+																		? "choosing the workflow of"
+																		: entry.operation === "project.bind"
+																			? "binding a repository to"
+																			: entry.operation === "project.unbind"
+																				? "unbinding a repository from"
+																				: isExecutionWrite(entry)
+																					? "writing the execution of"
+																					: entry.operation === "issue.submit"
+																						? "submitting"
+																						: "editing";
 	const revisions =
 		entry.expectedRevision === null
 			? `it now holds other bytes than ShipFR was writing (${short(entry.newRevision)})`
@@ -876,19 +904,30 @@ export function isReleaseWrite(entry: Pick<WriteEntry, "operation">): boolean {
 	return entry.operation === "release.create" || entry.operation === "release.edit";
 }
 
+/** True for an entry of a write to a saved view's file in `.shipfr/views/` (ADR 0031). */
+export function isViewWrite(entry: Pick<WriteEntry, "operation">): boolean {
+	return (
+		entry.operation === "view.save" ||
+		entry.operation === "view.edit" ||
+		entry.operation === "view.remove"
+	);
+}
+
 /** The command noun that shows and edits what an entry writes. */
 function noun(
 	entry: Pick<WriteEntry, "operation">,
-): "issue" | "milestone" | "epic" | "cycle" | "release" {
-	return isMilestoneWrite(entry)
-		? "milestone"
-		: isEpicWrite(entry)
-			? "epic"
-			: isCycleWrite(entry)
-				? "cycle"
-				: isReleaseWrite(entry)
-					? "release"
-					: "issue";
+): "issue" | "milestone" | "epic" | "cycle" | "release" | "view" {
+	return isViewWrite(entry)
+		? "view"
+		: isMilestoneWrite(entry)
+			? "milestone"
+			: isEpicWrite(entry)
+				? "epic"
+				: isCycleWrite(entry)
+					? "cycle"
+					: isReleaseWrite(entry)
+						? "release"
+						: "issue";
 }
 
 /** The file an entry writes, relative to the project root. */
@@ -917,11 +956,13 @@ function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
 											? CYCLES_FOLDER
 											: isReleaseWrite(entry)
 												? RELEASES_FOLDER
-												: entry.operation === "workflow.create"
-													? WORKFLOWS_FOLDER
-													: isImportConfigWrite(entry)
-														? IMPORTS_FOLDER
-														: ISSUES_FOLDER;
+												: isViewWrite(entry)
+													? VIEWS_FOLDER
+													: entry.operation === "workflow.create"
+														? WORKFLOWS_FOLDER
+														: isImportConfigWrite(entry)
+															? IMPORTS_FOLDER
+															: ISSUES_FOLDER;
 	return `${folder}/${entry.file}`;
 }
 

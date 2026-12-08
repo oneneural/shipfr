@@ -73,6 +73,8 @@ const WRITES: readonly [readonly string[], string][] = [
 		"editMilestone",
 	],
 	[["workflow", "use", "software"], "useWorkflow"],
+	[["view", "save", "--name", "Todo work", "--status", "todo"], "saveView"],
+	[["view", "remove", "view-1"], "removeView"],
 	[["import", "backlog-md", "backlog", "--apply", "--source-revision", REVISION], "importBacklog"],
 ];
 

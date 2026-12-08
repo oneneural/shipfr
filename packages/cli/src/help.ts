@@ -66,6 +66,9 @@ Start here:
   shipfr release notes 0.12.0 --regenerate   rewrite the notes from what shipped, after showing the diff
   shipfr release changelog --output CHANGELOG.md   released and rolled-back releases, newest first
   shipfr issue edit ATL-42 --release 0.12.0   or --no-release; issue list --release 0.12.0 filters
+  shipfr view save --name "Open bugs" --type bug --status todo   a saved view, view-1 in a new project
+  shipfr issue list --view view-1 --label web   run it; flags narrow it further
+  shipfr view edit view-1 --status todo,review --drop type   a filter given replaces it; the rest stay
   shipfr workflow show                  the project's workflow: its states, transitions and gates
   shipfr workflow use software          switch workflow (or simple, or a file in .shipfr/workflows/)
   shipfr workflow use software --map todo=ready   moving issues in states it lacks

@@ -14,6 +14,12 @@ import {
 	planMapping,
 } from "./plan-collection.ts";
 import { planScalar } from "./plan-scalar.ts";
+import {
+	planWholeMapping,
+	renderWholeEntries,
+	renderWholeFlow,
+	type WholeMapping,
+} from "./plan-whole-mapping.ts";
 import { revisionOf } from "./revision.ts";
 import {
 	renderBlockList,
@@ -48,7 +54,7 @@ export interface FieldValue {
 	 * The new value. Strings are non-empty single lines without control characters or surrounding spaces; numbers are
 	 * finite; booleans are written plain (`true`, `false`); null clears.
 	 */
-	readonly value: FieldData | null;
+	readonly value: FieldData | WholeMapping | null;
 	/**
 	 * Write a string double-quoted when the key is inserted or its old value reads as null, as ShipFR does for
 	 * dates. An existing string keeps its style either way.
@@ -73,6 +79,14 @@ export interface FieldValue {
 	 * on one line (flow style). It changes nothing for a key the file already has.
 	 */
 	readonly block?: boolean;
+	/**
+	 * Replace the key's mapping whole with this one (a saved view's `query`, ADR 0031), whose values may also be booleans
+	 * and lists of strings: a block mapping's entry lines become the new entries at their indent, lists on one line; a
+	 * flow mapping is replaced where it stands; a missing key gets a block mapping, and one that reads as null a flow
+	 * mapping on its line. Refused when the old mapping holds a comment, an anchor, a tag, an alias or anything deeper
+	 * than a list of single values. Only with a mapping value or null.
+	 */
+	readonly whole?: boolean;
 }
 
 export interface EditSourceInput {
@@ -244,11 +258,11 @@ function checkInput(
 	if (texts.some((text) => text.includes("\0")))
 		return "A line edit must not contain a NUL character.";
 	const seen = new Set<string>();
-	for (const { key, value } of fields) {
+	for (const { key, value, whole } of fields) {
 		if (!SIMPLE_KEY.test(key)) return `"${key}" is not a key ShipFR edits.`;
 		if (seen.has(key)) return `The key "${key}" is given more than once.`;
 		seen.add(key);
-		const problem = checkValue(value);
+		const problem = whole === true ? checkWhole(value) : checkValue(value as FieldData | null);
 		if (problem !== null) return `The value of "${key}" ${problem}.`;
 	}
 	return null;
@@ -282,6 +296,38 @@ function checkValue(value: FieldData | null): string | null {
 	return null;
 }
 
+/**
+ * Why one entry of a mapping written whole can't be written (a key that isn't plain, or a value that isn't a single
+ * line, a finite number, a boolean or a non-empty list of single lines), or null when it can.
+ */
+export function wholeEntryProblem(name: string, entry: unknown): string | null {
+	if (!SIMPLE_KEY.test(name)) return `has a key "${name}" ShipFR doesn't write`;
+	const fine =
+		typeof entry === "boolean" ||
+		(typeof entry === "number" && Number.isFinite(entry)) ||
+		(typeof entry === "string" && isSafeString(entry)) ||
+		(Array.isArray(entry) &&
+			entry.length > 0 &&
+			entry.every((item) => typeof item === "string" && isSafeString(item)));
+	return fine
+		? null
+		: `has an entry "${name}" that is not a single line, number, boolean or list of lines`;
+}
+
+/** A mapping to write whole: at least one entry, each a plain key and a single line, number, boolean or list of lines. */
+function checkWhole(value: FieldData | WholeMapping | null): string | null {
+	if (value === null) return null;
+	if (typeof value !== "object" || Array.isArray(value))
+		return "must be a mapping (null clears it)";
+	const entries = Object.entries(value);
+	if (entries.length === 0) return "must have at least one entry (null clears it)";
+	for (const [name, entry] of entries) {
+		const problem = wholeEntryProblem(name, entry);
+		if (problem !== null) return problem;
+	}
+	return null;
+}
+
 export function isSafeString(value: string): boolean {
 	return value !== "" && value === value.trim() && !UNSAFE_VALUE.test(value);
 }
@@ -303,9 +349,12 @@ function isFlatMapping(item: unknown): boolean {
 }
 
 function plan(source: IssueSource, field: FieldValue): Planned {
-	const { key, value: next } = field;
+	const { key } = field;
 	const quote = field.quote === true;
 	const pair = findPair(source.root, key);
+	if (field.whole === true) return planWhole(source, key, pair, field.value as WholeMapping | null);
+	// Only a whole mapping holds booleans or lists inside a mapping, and it has been planned.
+	const next = field.value as FieldData | null;
 	if (pair === undefined) {
 		// Omitted means no value (ADR 0001), so clearing a missing key changes nothing and adds no line.
 		if (next === null) return { kind: "unchanged" };
@@ -371,6 +420,57 @@ function plan(source: IssueSource, field: FieldValue): Planned {
 		kind: "replace",
 		splices: [inPlaceOfNull(source.text, keyed.at(start), keyed.at(end), renderNew(next, quote))],
 	};
+}
+
+/** `plan` for a mapping replaced whole (`FieldValue.whole`). */
+function planWhole(
+	source: IssueSource,
+	key: string,
+	pair: ReturnType<typeof findPair>,
+	next: WholeMapping | null,
+): Planned {
+	if (pair === undefined) {
+		// Omitted means no value (ADR 0001): a clear adds no line.
+		if (next === null) return { kind: "unchanged" };
+		return {
+			kind: "insert",
+			line: [`${key}:`, ...renderWholeEntries(next).map((line) => `  ${line}`)].join("\n"),
+		};
+	}
+	const keyed = keyPlan(source, key, pair);
+	const value = pair.value;
+	if (isAlias(value)) {
+		return keyed.refuse(
+			"refused.value_alias",
+			`\`${key}\` is an alias (*name); changing it would change what it points to.`,
+		);
+	}
+	if (isMap(value)) return planWholeMapping(keyed, value, next);
+	if (next === null) {
+		// A clear of a single value, as any clear; `key:` with nothing after it already reads as null.
+		if (isScalar(value) && value.range !== undefined && value.range !== null) {
+			return planScalar(keyed, value, null, false, `\`${key}\``);
+		}
+		if (value === null) return { kind: "unchanged" };
+		return keyed.refuse("refused.value_shape", `\`${key}\` is not a mapping.`);
+	}
+	if (
+		isScalar(value) &&
+		value.value === null &&
+		value.range !== undefined &&
+		value.range !== null
+	) {
+		const [start, end] = value.range;
+		return {
+			kind: "replace",
+			splices: [inPlaceOfNull(source.text, keyed.at(start), keyed.at(end), renderWholeFlow(next))],
+		};
+	}
+	if (value === null) {
+		// `key:` with nothing after it: yaml gives no node to place the value at.
+		return keyed.refuse("refused.value_shape", `\`${key}\` has no value ShipFR can locate.`);
+	}
+	return keyed.refuse("refused.value_shape", `\`${key}\` is not a mapping.`);
 }
 
 /** A value for a key that has none yet, on one line: lists and mappings in flow form. */

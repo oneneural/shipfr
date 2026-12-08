@@ -184,6 +184,18 @@ import type {
 	SearchResult,
 } from "./search.ts";
 import type {
+	EditViewInput,
+	ListViewsInput,
+	RemoveViewInput,
+	SaveViewInput,
+	ShowViewInput,
+	ViewEdit,
+	ViewList,
+	ViewRemove,
+	ViewSave,
+	ViewShow,
+} from "./view.ts";
+import type {
 	ShowWorkflowInput,
 	UseWorkflowInput,
 	ValidateWorkflowInput,
@@ -323,6 +335,11 @@ export interface ListIssuesInput {
 	readonly sort?: IssueSortKey;
 	/** `asc` or `desc`; each field's first direction when left out (`priority`, `created`, `updated`: `desc`). */
 	readonly direction?: SortDirection;
+	/**
+	 * A saved view of the project (ADR 0031), by ID (`view-2`, any case) or UID: its query applies first and the filters
+	 * given narrow it further; `sort` and `direction` given replace its order. `view` in the result names it.
+	 */
+	readonly view?: string;
 	/** How many issues to return, 1 to `LIST_PAGE_MAX`; every issue from the cursor on when left out. */
 	readonly limit?: number;
 	/** `next_cursor` from the previous page of the same list (same project and filters); the start when left out. */
@@ -806,6 +823,16 @@ export interface ShipfrApi {
 	releaseNotes(input: ReleaseNotesInput): Promise<Outcome<ReleaseNotes>>;
 	/** The project's changelog from its released and rolled-back releases, newest first; reads only. */
 	releaseChangelog(input: ReleaseChangelogInput): Promise<Outcome<ReleaseChangelog>>;
+	/** The project's saved views (ADR 0031): queries, never issues; reads only. */
+	listViews(input: ListViewsInput): Promise<Outcome<ViewList>>;
+	/** One saved view by ID or UID; reads only. */
+	showView(input: ShowViewInput): Promise<Outcome<ViewShow>>;
+	/** Saves a view: a new file in `.shipfr/views/` with the next ID. */
+	saveView(input: SaveViewInput): Promise<Outcome<ViewSave>>;
+	/** Changes a view's name, query, sort, direction, layout or body, checked against the revision read. */
+	editView(input: EditViewInput): Promise<Outcome<ViewEdit>>;
+	/** Removes a view's file, and only it, checked against the revision read when given. */
+	removeView(input: RemoveViewInput): Promise<Outcome<ViewRemove>>;
 	/** Claims an issue for the holder, or renews the holder's own live claim (SHIP-37). */
 	claimIssue(input: ClaimIssueInput): Promise<Outcome<IssueClaim>>;
 	/** Renews the holder's live claim; an expired one is `conflict.claim_lost` (SHIP-38). */
