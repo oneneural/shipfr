@@ -879,7 +879,7 @@ export function isDescriptorWrite(entry: Pick<WriteEntry, "operation">): boolean
 }
 
 /** True for an entry of `project upgrade` (ADR 0032): its `file` is relative to `.shipfr/`. */
-export function isUpgradeWrite(entry: Pick<WriteEntry, "operation">): boolean {
+function isUpgradeWrite(entry: Pick<WriteEntry, "operation">): boolean {
 	return entry.operation === "project.upgrade";
 }
 

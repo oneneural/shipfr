@@ -81,7 +81,7 @@ export interface UpgradeAsk {
 }
 
 /** The newest `schema_version` this ShipFR knows: its own format, or the last step's. */
-export function latestVersion(steps: readonly UpgradeStep[]): number {
+function latestVersion(steps: readonly UpgradeStep[]): number {
 	return steps.reduce((latest, step) => Math.max(latest, step.to), FORMAT_VERSION);
 }
 
