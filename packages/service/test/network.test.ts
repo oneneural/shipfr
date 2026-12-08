@@ -32,6 +32,7 @@ const status = (requests: number): ServiceStatus => ({
 	requests,
 	network: [NETWORK],
 	settings: { port: PORT, network: true },
+	owner_check: "enforced",
 });
 
 function setup(options: { network?: boolean; addresses?: string[] } = {}) {

@@ -5,17 +5,19 @@ It also serves the web app, which needs no sign-in ([ADR 0007](../../docs/adr/00
 
 ## Interface
 
-- `createServiceApp({ api, token, port, status, onStop, activity?, events?, heartbeatMs?, web?, images?, user?, network? })`: the Hono app.
+- `createServiceApp({ api, token, port, status, onStop, activity?, events?, heartbeatMs?, web?, images?, user?, network?, ownerUid?, ownerCheck?, connections?, log? })`: the Hono app.
+  With `ownerUid` (or a test's `ownerCheck`), a connection from this machine whose other end isn't that OS user is refused, `reason: "owner"` ([the owner check](docs/http-api.md#the-owner-check), [ADR 0033](../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md)).
   With `network` (`{ addresses }`), it also answers this machine's addresses from private peers ([on the local network](docs/http-api.md#on-the-local-network)).
   One `POST /v1/<method>` route per `ShipfrApi` method, `GET /v1/service` (status), `POST /v1/service/stop`, `GET /v1/events` (the event stream), `GET /v1/image` (an image's bytes from `images`, core's `ImageReader`, [images](docs/http-api.md#images)), behind the token, Host and Origin checks and an 8 MiB body limit (`MAX_REQUEST_BYTES`).
   A request without the token is a browser's: it passes for ADR 0020's methods (the web app's reads and its writes), the images, the event stream and the status only, from the service's own pages, a POST with the service's `Origin` and a JSON body ([ADR 0020](../../docs/adr/0020-browser-writes.md), [ADR 0023](../../docs/adr/0023-the-board-opens-without-signing-in.md)), and writes as `user`.
   `GET /signin` redirects an old sign-in link to its page; every other `GET` serves the web app from `web` (`createWebApp(root)`).
   Request bodies are checked with Zod schemas (`src/schemas.ts`) typed against the contracts inputs, so a contracts change a schema misses fails `tsc`.
 - `createWebApp(root)`: the built web app in a folder: `file(path)` for `/<name>` and `/assets/<name>` only, and `page()` (`index.html`), or none when the folder has no build.
-- `runService({ api, events?, watching?, recover?, web?, images?, files, port, network?, addresses?, settings?, idleMs, version, pid, heartbeatMs?, now?, onShutdownSignal?, log? })`: takes the service lock, listens on `LOOPBACK` (127.0.0.1), or with `network` on `ANY_IPV4` (0.0.0.0) with no idle stop, runs `recover` (settling interrupted writes; a failure is logged and the start goes on),
+- `runService({ api, events?, watching?, recover?, web?, images?, files, port, network?, addresses?, settings?, idleMs, version, pid, heartbeatMs?, now?, onShutdownSignal?, log?, ownerUid?, ownerCheck? })`: takes the service lock, listens on `LOOPBACK` (127.0.0.1), or with `network` on `ANY_IPV4` (0.0.0.0) with no idle stop, runs `recover` (settling interrupted writes; a failure is logged and the start goes on),
   starts `watching`, writes the record, and stops on request, on a signal or after `idleMs` with no request and no open event stream (`DEFAULT_IDLE_MS`: 30 minutes).
   On a stop, every event stream gets `stopped` and ends.
   Answers `started` (with `stopped` and `stop`), `held` (another service has the lock) or `failed` (`service.start_failed`; `portInUse(port, host)` when the port is taken, never another port).
+- `createOwnerCheck(uid, platform?)`, `procOwnerCheck(uid, { read?, littleEndian? })` and `lsofOwnerCheck(uid, { run?, timeoutMs? })`: who holds the other end of a connection, from `/proc/net/tcp` and `tcp6` on Linux or `lsof` on macOS (none on Windows), answering `owner`, `other` or `failed` with its cause. `createConnectionEnds()` keeps each connection's ends as it opens (`runService` feeds it from the server's `connection` event), so a socket the peer resets is still judged by them.
 - `machineAddresses()`, `isLocalPeer(address)` and `isLoopbackPeer(address)`: this machine's non-loopback IPv4 addresses, whether a peer is loopback or on a private network, and whether it is loopback (the only peer answered for 127.0.0.1 or localhost while on the network).
   A stop asked over HTTP is answered before the watchers close (closing one blocks on macOS).
 - `createEventLog({ keep?, now?, run? })`: the changes the stream sends, in memory.

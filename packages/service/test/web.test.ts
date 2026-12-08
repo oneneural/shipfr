@@ -30,6 +30,7 @@ const status = (requests: number): ServiceStatus => ({
 	requests,
 	network: [],
 	settings: { port: null, network: false },
+	owner_check: "enforced",
 });
 
 const root = mkdtempSync(join(tmpdir(), "shipfr-web-"));

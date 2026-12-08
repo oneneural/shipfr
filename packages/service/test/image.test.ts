@@ -31,6 +31,7 @@ const status = (requests: number): ServiceStatus => ({
 	requests,
 	network: [],
 	settings: { port: null, network: false },
+	owner_check: "enforced",
 });
 
 function setup(options: { readonly images?: boolean } = {}) {
