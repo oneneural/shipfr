@@ -2602,6 +2602,11 @@ export interface RestoreFolders {
 	inspect(target: string): Promise<RestoreTargetState>;
 	/** The hexadecimal SHA-256 of a regular file in the target, read without following a link; null when it isn't one. */
 	hash(target: string, path: string): Promise<string | null>;
+	/**
+	 * A regular file's bytes in the target, read without following a link; null when it isn't one. `limit` caps what is
+	 * read: a larger file throws `PortFailure` (`io.failure`) rather than being read (SHIP-345.5's `verify`).
+	 */
+	read(target: string, path: string, limit: number): Promise<Uint8Array | null>;
 	/** Removes every `.<name>.restore-<8 hex>` folder an earlier run left beside the target; answers how many. */
 	clearLeftovers(target: string): Promise<number>;
 	/** Makes the temporary folder, and the target's parents when missing. */

@@ -647,7 +647,7 @@ It reads the zip subset the writer makes, and what `zip` and Python's `zipfile` 
 
 - **`createBackupArchiveReader()`** opens the backup the caller names, relative to its folder, with `openZipFile(path, { maxTopFolders: 2, collisions: "list" })`. A missing file is `invalid_input`.
 - **`createRestoreFolders()`** is core's `RestoreFolders`:
-  - `inspect(target)` answers `missing`, `other` (not a folder) or `folder` with every entry below it, read with `lstat` (a link is `other`, never followed); `hash(target, path)` hashes one regular file.
+  - `inspect(target)` answers `missing`, `other` (not a folder) or `folder` with every entry below it, read with `lstat` (a link is `other`, never followed); `hash(target, path)` hashes one regular file, and `read(target, path, limit)` reads one (opened with `O_NOFOLLOW`; a link or a missing file is null, one over `limit` an `io.failure`), for `--verify`'s identity check.
   - `stage(target)` makes `.<name>.restore-<8 hex>` beside the target (and the target's parents). Its `file` creates each file exclusively, writes, fsyncs, sets the modification time and hashes what is on disk; `tellsApart("case" | "normalization")` creates two probe files there to learn whether the volume folds names.
   - `commit()` syncs the folders and renames the temporary folder to the target. Anything at the target just before the rename, even an empty folder, and a rename that would replace a folder holding files (`ENOTEMPTY`, `EEXIST`) or a file, answer `exists` and remove the temporary folder.
   - `clearLeftovers(target)` removes only folders named exactly `.<name>.restore-<8 hex>` beside the target, which an earlier killed run left.

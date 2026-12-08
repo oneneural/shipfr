@@ -1293,12 +1293,13 @@ const createBackup = exact<CreateBackupInput>()(
 
 // `backup restore` (ADR 0032): the backup the caller names (relative to scope's cwd, read only), a folder name in the
 // home and the mode. No path to write: the service restores only into a new folder in the home, and never trusts a key.
+// `verify` reads the restored project against the backup and writes nothing (SHIP-345.5).
 const restoreBackup = exact<RestoreBackupInput>()(
 	z.strictObject({
 		scope: scope.readonly(),
 		backup: text,
 		folder: text.exactOptional(),
-		mode: z.enum(["dry_run", "apply"]),
+		mode: z.enum(["dry_run", "apply", "verify"]),
 		actor: text.exactOptional(),
 	}),
 );

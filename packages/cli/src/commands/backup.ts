@@ -7,10 +7,11 @@ import type {
 	TrustExpected,
 } from "@shipfr/contracts";
 import type { Command } from "commander";
+import { wantsJson } from "../argv.ts";
 import * as human from "../human.ts";
 import { type Runner, scopeOf } from "../runner.ts";
 
-// `backup create`, `backup list`, `backup restore` and `backup trust` (ADR 0032, SHIP-345.3 and SHIP-345.4): a project and its runtime state in one zip. Without
+// `backup create`, `backup list`, `backup restore` and `backup trust` (ADR 0032, SHIP-345.3 to SHIP-345.5): a project and its runtime state in one zip. Without
 // --output it goes through the service (or this process) into the data folder's backups/; --output is written by this
 // process only, as `export archive` is. Neither replaces a file; the review key is shown only by its key ID.
 export function registerBackup(cli: Runner, program: Command): void {
@@ -56,18 +57,30 @@ export function registerBackup(cli: Runner, program: Command): void {
 	group
 		.command("restore <file>")
 		.description(
-			"restore a backup into a new folder (--into, or the home folder named like the backup's) and register it: the same UID, IDs and files, its claims and executions imported and ended, its agent profiles added, its index built; never writes into a folder that holds anything. At a terminal it asks before trusting the backup's review key for the restored approvals",
+			"restore a backup into a new folder (--into, or the home folder named like the backup's) and register it: the same UID, IDs and files, its claims and executions imported and ended, its agent profiles added, its index built; never writes into a folder that holds anything. It reports identity, files, links (each one that resolved on the source and doesn't here, with why), attachments, approvals, runtime, handoffs and the index. At a terminal it asks before trusting the backup's review key for the restored approvals",
 		)
 		.option("--into <folder>", "restore into this new folder instead of the home")
-		.option("--dry-run", "check the backup and say what a restore would do; write nothing")
+		.option(
+			"--dry-run",
+			"check the backup and say what a restore would do, with every link that resolved on the source and won't here; write nothing",
+		)
+		.option(
+			"--verify",
+			"read the restored project against the backup and report every loss; write nothing (exit 5 on a loss)",
+		)
 		.action(async (file: string, _options: unknown, command: Command) => {
 			cli.ran = "backup.restore";
 			const options = command.optsWithGlobals<{
 				into?: string;
 				dryRun?: boolean;
+				verify?: boolean;
 				actor?: string;
 			}>();
-			const mode = options.dryRun === true ? "dry_run" : "apply";
+			if (options.dryRun === true && options.verify === true) {
+				return cli.usage("--dry-run and --verify go one at a time.");
+			}
+			const mode =
+				options.dryRun === true ? "dry_run" : options.verify === true ? "verify" : "apply";
 			const actor = cli.actorOf(options);
 			const outcome =
 				options.into === undefined
@@ -83,7 +96,14 @@ export function registerBackup(cli: Runner, program: Command): void {
 							mode,
 							...(actor === null ? {} : { actor }),
 						});
-			if (!outcome.ok) return cli.fail("backup.restore", outcome.error);
+			if (!outcome.ok) {
+				// A verify that found a loss prints the whole report, then the error; --json carries it in details.report.
+				const report = outcome.error.details?.report as BackupRestored | undefined;
+				if (report !== undefined && !wantsJson(cli.io.argv)) {
+					cli.io.stdout.write(human.backupRestored(report, cli.ctx));
+				}
+				return cli.fail("backup.restore", outcome.error);
+			}
 			// Step 7 (ADR 0032): only a person, here at a terminal, trusts the backup's key, in this process.
 			const trusted =
 				mode === "apply" && outcome.value.review_key.trust === "not_trusted" && terminal(cli)

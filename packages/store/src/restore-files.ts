@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, utimes } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import {
@@ -142,6 +143,32 @@ export function createRestoreFolders(dataFolder: string): RestoreFolders {
 				}
 			} catch (error) {
 				if (errorCode(error) === "ENOENT") return null;
+				throw ioFailure("read", file, error);
+			}
+		},
+		async read(target, path, limit) {
+			const file = inside(target, path);
+			try {
+				if (!(await lstat(file)).isFile()) return null;
+				const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+				try {
+					const info = await handle.stat();
+					if (!info.isFile()) return null;
+					if (info.size > limit) {
+						throw new PortFailure({
+							code: "io.failure",
+							message: `${file} is larger than the ${limit} bytes a restore's check reads.`,
+							details: { path: file, size: info.size, limit },
+						});
+					}
+					return new Uint8Array(await handle.readFile());
+				} finally {
+					await handle.close().catch(() => undefined);
+				}
+			} catch (error) {
+				if (error instanceof PortFailure) throw error;
+				const code = errorCode(error);
+				if (code === "ENOENT" || code === "ELOOP") return null;
 				throw ioFailure("read", file, error);
 			}
 		},

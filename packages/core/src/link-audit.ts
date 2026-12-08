@@ -9,17 +9,27 @@ import type {
 	DocLink,
 	ExportSkipped,
 	ProjectDetail,
+	RestoreLinkMissing,
+	RestoreLinks,
+	RestoreLinkWhy,
 } from "@shipfr/contracts";
-import { parseDocument, parseSource, readLinks } from "@shipfr/markdown";
-import { loadNamed } from "./cross-projects.ts";
+import {
+	parseDocument,
+	parseSource,
+	readLinks,
+	resolveWikiTarget,
+	type WikiIndex,
+} from "@shipfr/markdown";
+import { type LinkedSet, loadNamed } from "./cross-projects.ts";
 import { folderOf } from "./doc-links.ts";
 import { type BodyImage, compare, isAbsoluteAddress, type Planned } from "./export-archive.ts";
 import type { ContentReader, RegistryReader } from "./ports.ts";
 import { resolveAddress } from "./relative-address.ts";
 
 // The link audit (ADR 0032): every link of a project, read from the bytes a backup's pass 1 read, each with how it
-// stood on the source, and the links whose target the backup doesn't carry. Reads only; the restore's half (SHIP-345.4)
-// resolves the same links again on the target.
+// stood on the source, and the links whose target the backup doesn't carry. Reads only. The target's half
+// (`resolveOnTarget`, SHIP-345.5) resolves the links backup.json lists again against what the target holds, without
+// auditing the project a second time.
 
 /** A record folder's link to its issue (`issue_uid`). */
 const ISSUE_CHILDREN = [
@@ -181,20 +191,8 @@ export async function auditLinks(
 			project,
 			cross.map(({ to }) => to as CrossProjectEntry),
 		);
-		for (const link of cross) {
-			const linked = named.get(link.to.project_uid);
-			const at_source: BackupLinkState =
-				linked === undefined || linked.kind === "not_registered"
-					? "not_registered"
-					: linked.kind === "unavailable"
-						? "unavailable"
-						: linked.archived
-							? "archived"
-							: linked.issues.has(link.to.issue_uid)
-								? "resolved"
-								: "unresolved";
-			add({ ...link, at_source }, "other_project");
-		}
+		for (const link of cross)
+			add({ ...link, at_source: otherState(named, link.to) }, "other_project");
 	}
 
 	// Body and wiki links, as the project's link check found them.
@@ -265,12 +263,179 @@ export async function auditLinks(
 	};
 }
 
+/** How another project's issue stands on this machine (ADR 0013's disclosure). */
+function otherState(named: LinkedSet, to: BackupLinkMapping): BackupLinkState {
+	const linked = named.get(to.project_uid);
+	if (linked === undefined || linked.kind === "not_registered") return "not_registered";
+	if (linked.kind === "unavailable") return "unavailable";
+	if (linked.archived) return "archived";
+	return linked.issues.has(to.issue_uid) ? "resolved" : "unresolved";
+}
+
+/** The kinds and states `backup.json`'s links may hold. */
+const LINK_KINDS: ReadonlySet<string> = new Set<BackupLinkKind>([
+	"blocked_by",
+	"related",
+	"duplicate_of",
+	"parent_uid",
+	"milestone_uid",
+	"epic_uid",
+	"cycle_uid",
+	"release_uid",
+	"shipped",
+	"issue_uid",
+	"execution",
+	"document",
+	"body_link",
+	"wiki_link",
+	"image",
+	"repository",
+]);
+const LINK_STATES: ReadonlySet<string> = new Set<BackupLinkState>([
+	"resolved",
+	"unresolved",
+	"archived",
+	"unavailable",
+	"not_registered",
+]);
+
+/** Whether a value of `backup.json`'s `links` is a link as the audit writes one. */
+export function isBackupLink(value: unknown): value is BackupLink {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const { kind, from, to, at_source } = value as Record<string, unknown>;
+	if (typeof kind !== "string" || !LINK_KINDS.has(kind)) return false;
+	if (typeof at_source !== "string" || !LINK_STATES.has(at_source)) return false;
+	if (typeof from !== "string" || from === "") return false;
+	if (typeof to === "string") return to !== "";
+	if (typeof to !== "object" || to === null || Array.isArray(to)) return false;
+	const mapping = to as Record<string, unknown>;
+	return typeof mapping.project_uid === "string" && typeof mapping.issue_uid === "string";
+}
+
+/** The record folder each UID link names. */
+const UID_FOLDERS: Readonly<Partial<Record<BackupLinkKind, string>>> = {
+	blocked_by: ".shipfr/issues/",
+	related: ".shipfr/issues/",
+	duplicate_of: ".shipfr/issues/",
+	parent_uid: ".shipfr/issues/",
+	shipped: ".shipfr/issues/",
+	issue_uid: ".shipfr/issues/",
+	milestone_uid: ".shipfr/milestones/",
+	epic_uid: ".shipfr/epics/",
+	cycle_uid: ".shipfr/cycles/",
+	release_uid: ".shipfr/releases/",
+	execution: ".shipfr/executions/",
+};
+
+/** A set of content files, as a link resolves against it: the paths, each record folder's UIDs, the wiki lookups. */
+export interface LinkHolding {
+	readonly files: ReadonlySet<string>;
+	/** By folder (`.shipfr/issues/`), the UIDs of its records. */
+	readonly uids: ReadonlyMap<string, ReadonlySet<string>>;
+	readonly wiki: WikiIndex;
+}
+
+/** What a restore's target holds, and what the backup carried, for `resolveOnTarget`. */
+interface LinkTarget {
+	/** The target's files: the backup's to be written (a dry run), or the restored folder's. */
+	readonly here: LinkHolding;
+	/** The backup's content part. */
+	readonly carried: LinkHolding;
+	/** The repository keys the project binds on this machine. */
+	readonly bound: ReadonlySet<string>;
+	/** Other projects' issues, read on this machine (ADR 0013). */
+	readonly other: LinkedSet;
+}
+
+/** The mappings of other projects' issues among the links that resolved on the source: what `loadNamed` reads. */
+function otherProjectLinks(links: readonly BackupLink[]): CrossProjectEntry[] {
+	return links
+		.filter((link) => link.at_source === "resolved" && typeof link.to !== "string")
+		.map((link) => link.to as CrossProjectEntry);
+}
+
+/** Reads the other projects the links name, on this machine. */
+export function readOtherProjects(
+	ports: { readonly content: ContentReader; readonly registry?: RegistryReader | undefined },
+	uid: string,
+	links: readonly BackupLink[],
+): Promise<LinkedSet> {
+	return loadNamed(ports, { uid }, otherProjectLinks(links));
+}
+
+/**
+ * The target's half of the link audit (ADR 0032): each link backup.json lists, resolved again against the target.
+ * A link that resolved on the source and doesn't here is missing, with why; one that didn't resolve on the source is
+ * listed apart, never as a loss. Reads nothing: the target's holdings are given.
+ */
+export function resolveOnTarget(links: readonly BackupLink[], target: LinkTarget): RestoreLinks {
+	const missing: RestoreLinkMissing[] = [];
+	const already: BackupLink[] = [];
+	const kinds = new Map<BackupLinkKind, { links: number; missing: number; already: number }>();
+	for (const link of links) {
+		const counted = kinds.get(link.kind) ?? { links: 0, missing: 0, already: 0 };
+		kinds.set(link.kind, counted);
+		counted.links += 1;
+		if (link.at_source !== "resolved") {
+			counted.already += 1;
+			already.push(link);
+			continue;
+		}
+		const why = whyMissing(link, target);
+		if (why === null) continue;
+		counted.missing += 1;
+		missing.push({ kind: link.kind, from: link.from, to: link.to, why });
+	}
+	const byKey = (a: BackupLink | RestoreLinkMissing, b: BackupLink | RestoreLinkMissing): number =>
+		compare(sortKey(a), sortKey(b));
+	return {
+		checked: links.length,
+		by_kind: [...kinds]
+			.sort(([a], [b]) => compare(a, b))
+			.map(([kind, counted]) => ({
+				kind,
+				links: counted.links,
+				missing: counted.missing,
+				already_unresolved: counted.already,
+			})),
+		missing: missing.sort(byKey),
+		already_unresolved: already.sort(byKey),
+	};
+}
+
+/** Why a link that resolved on the source doesn't resolve on the target; null when it does. */
+function whyMissing(link: BackupLink, target: LinkTarget): RestoreLinkWhy | null {
+	const { here, carried } = target;
+	const { to } = link;
+	if (link.kind === "repository") {
+		return typeof to === "string" && target.bound.has(to) ? null : "not_bound";
+	}
+	if (typeof to !== "string") {
+		const state = otherState(target.other, to);
+		return state === "resolved" ? null : state === "unresolved" ? "missing" : state;
+	}
+	const folder = UID_FOLDERS[link.kind];
+	if (folder !== undefined) {
+		if (here.uids.get(folder)?.has(to) === true) return null;
+		return carried.uids.get(folder)?.has(to) === true ? "missing" : "not_in_backup";
+	}
+	if (link.kind === "wiki_link") {
+		if (resolveWikiTarget(to, here.wiki).kind === "document") return null;
+		return resolveWikiTarget(to, carried.wiki).kind === "document" ? "missing" : "not_in_backup";
+	}
+	// A document, a body link's path from the project root, or an image's path.
+	const holds = (holding: LinkHolding): boolean =>
+		holding.files.has(to) || holding.files.has(to.normalize("NFC"));
+	if (holds(here)) return null;
+	return holds(carried) ? "missing" : "not_in_backup";
+}
+
 function listOf(value: unknown): readonly unknown[] {
 	return Array.isArray(value) ? value : [];
 }
 
 /** `from`, `kind`, then `to`, joined by a character no path, UID or key holds. */
-function sortKey(link: BackupLink): string {
+function sortKey(link: Pick<BackupLink, "from" | "kind" | "to">): string {
 	const to = typeof link.to === "string" ? link.to : `${link.to.project_uid}/${link.to.issue_uid}`;
 	return `${link.from}\u0000${link.kind}\u0000${to}`;
 }

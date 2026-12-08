@@ -1,6 +1,9 @@
 import {
 	type BackupRestored,
 	type Diagnostic,
+	EXECUTION_LIST_MAX,
+	EXPORT_FILE_MAX_BYTES,
+	type ExecutionSummary,
 	type Outcome,
 	type ProjectDetail,
 	REQUESTS_FOLDER,
@@ -8,8 +11,11 @@ import {
 	REVIEWS_FOLDER,
 	type RestoreDroppedRow,
 	type RestoreFilesState,
+	type RestoreHandoff,
 	type RestoreImport,
 	type RestoreKeyTrust,
+	type RestoreLinkMissing,
+	type RestoreLinks,
 	type RestoreMode,
 	type RestoreRegistration,
 	type RestoreSealLost,
@@ -20,9 +26,11 @@ import { type CheckedBackup, checkBackup, invalidBackup } from "./backup-check.t
 import { isLive } from "./claims.ts";
 import { isHomeFolderName } from "./create-project.ts";
 import { publish } from "./events.ts";
-import { compare } from "./export-archive.ts";
+import { listExecutions, showExecution } from "./execution-reads.ts";
+import { compare, digestOf } from "./export-archive.ts";
 import { childPath, locateHome, parentOf } from "./home.ts";
 import { rebuildIndex } from "./index-admin.ts";
+import { readOtherProjects, resolveOnTarget } from "./link-audit.ts";
 import { failure, success } from "./outcome.ts";
 import { checkOldPath, movedError } from "./placement.ts";
 import type {
@@ -37,6 +45,17 @@ import type {
 	TrustedKeys,
 } from "./ports.ts";
 import { viewResolutionFile } from "./requests.ts";
+import {
+	attachmentsOf,
+	byState,
+	carriedLive,
+	compareIdentity,
+	type FileIdentity,
+	handoffCommands,
+	holdingOf,
+	identityOf,
+	reportOk,
+} from "./restore-report.ts";
 import { viewReview } from "./reviews.ts";
 import { wholeSeconds } from "./time.ts";
 
@@ -45,6 +64,8 @@ import { wholeSeconds } from "./time.ts";
 // folder registered, missing agent profiles added, the index rebuilt, and one `project.restored` activity entry. Each
 // step finds its own work already done, so a restore stopped at any step is finished by running it again. Step 7, the
 // key's trust, is only ever a person's at the CLI's terminal (`trust-key.ts`).
+// The answer is ADR 0032's restore report (SHIP-345.5), and `verify` reads a restored project against the backup
+// at any later time, writing nothing (`restore-report.ts`, and `link-audit.ts` for the links).
 
 /** What a restore needs: every port, and the backup ones a restore uses. */
 export type RestorePorts = Ports & {
@@ -102,6 +123,7 @@ async function restoreChecked(
 	checked: CheckedBackup,
 	archive: BackupArchive,
 ): Promise<Outcome<BackupRestored>> {
+	if (ask.mode === "verify") return verifyRestored(ports, ask, checked);
 	const apply = ask.mode === "apply";
 	const { restore } = ports.backup;
 	const warnings: Diagnostic[] = [];
@@ -111,8 +133,17 @@ async function restoreChecked(
 	if (!chosen.ok) return chosen;
 	const target = chosen.value;
 	if (!apply) return restoreAt(ports, ask, checked, archive, target, warnings);
-	// A refusal writes nothing, not even the lock: the dry run's checks first, then again under the lock.
-	const checks = await restoreAt(ports, { ...ask, mode: "dry_run" }, checked, archive, target, []);
+	// A refusal writes nothing, not even the lock: the dry run's checks first, then again under the lock. The checks
+	// alone: the report, and its link audit, come once, from the apply.
+	const checks = await restoreAt(
+		ports,
+		{ ...ask, mode: "dry_run" },
+		checked,
+		archive,
+		target,
+		[],
+		true,
+	);
 	if (!checks.ok) return checks;
 	return restore.withTargetLock(target, () =>
 		restoreAt(ports, ask, checked, archive, target, warnings),
@@ -126,6 +157,7 @@ async function restoreAt(
 	archive: BackupArchive,
 	target: string,
 	warnings: Diagnostic[],
+	checksOnly = false,
 ): Promise<Outcome<BackupRestored>> {
 	const { manifest } = checked;
 	const uid = manifest.project.uid;
@@ -152,8 +184,12 @@ async function restoreAt(
 	}
 
 	if (!apply) {
+		const here = atTarget && entry !== null ? (await viewRegistered(ports, entry)).project : null;
 		return success(
 			await answerOf(ports, checked, ask, target, {
+				checksOnly,
+				bound: boundOf(here),
+				seen: carriedSeen(checked),
 				files,
 				registration: atTarget
 					? "already_registered"
@@ -288,6 +324,9 @@ async function restoreAt(
 	}
 
 	const answer = await answerOf(ports, checked, ask, real, {
+		checksOnly: false,
+		bound: boundOf(project),
+		seen: carriedSeen(checked),
 		files,
 		registration: done.value.registration,
 		relocated: done.value.relocated,
@@ -297,9 +336,188 @@ async function restoreAt(
 		index: counted === null || counted === undefined ? null : counted.issues + counted.documents,
 		profiles,
 	});
-	warnings.push(...sealWarnings(answer, checked.path));
+	warnings.push(...linkWarnings(answer.links), ...sealWarnings(answer, checked.path));
 	return success(answer, warnings);
 }
+
+/**
+ * `--verify` (ADR 0032): the project registered under the backup's UID, read against the backup at any later time.
+ * Every content file is read once, for its SHA-256 and its identity. Writes nothing; a loss is `restore.differences`
+ * with the whole report in `details.report`.
+ */
+async function verifyRestored(
+	ports: RestorePorts,
+	ask: RestoreAsk,
+	checked: CheckedBackup,
+): Promise<Outcome<BackupRestored>> {
+	const { manifest } = checked;
+	const uid = manifest.project.uid;
+	const entry = (await ports.registry.read()).entries.find((each) => each.uid === uid);
+	if (entry === undefined) {
+		return failure(
+			"project.not_registered",
+			`The backup's project (uid ${uid}) isn't registered here, so there is no restore to verify.`,
+			{
+				hint: "Restore it first with `shipfr backup restore <file>`, then verify.",
+				details: { uid, path: checked.path },
+			},
+		);
+	}
+	// A target the caller names must be where the project is registered.
+	if (ask.target.kind === "into" || ask.target.folder !== undefined) {
+		const path = await targetOf(ports, ask.target, manifest.root);
+		if (!path.ok) return path;
+		const real = (await ports.content.resolveDirectory(path.value, ".")) ?? path.value;
+		if (real !== entry.path) {
+			return failure(
+				"invalid_input",
+				`The backup's project is registered at ${entry.path}, not ${path.value}.`,
+				{
+					hint: "Verify without --into or folder: the project registered under the backup's UID is read.",
+					details: { uid, path: path.value, registered: entry.path },
+				},
+			);
+		}
+	}
+	const { project } = await viewRegistered(ports, entry);
+	const warnings: Diagnostic[] = [];
+	const seen = await readTarget(ports, checked, project.path);
+	const answer = await answerOf(ports, checked, ask, project.path, {
+		checksOnly: false,
+		bound: boundOf(project),
+		seen,
+		files: "present",
+		registration: "already_registered",
+		relocated: null,
+		runtime: await importDone(ports, uid, warnings),
+		trust: await trustOf(ports, checked, uid),
+		project,
+		index: null,
+		profiles: { added: [], kept: [] },
+	});
+	if (!answer.ok) {
+		return failure(
+			"restore.differences",
+			`The restored project at ${project.path} differs from the backup: ${problemsOf(answer).join("; ")}. Nothing was written.`,
+			{
+				hint: "The report lists each loss. Links to other projects or repositories resolve once those are restored or bound here; a file edited by hand since the restore shows here too.",
+				details: { report: answer },
+			},
+		);
+	}
+	return success(answer, warnings);
+}
+
+/** What made a report not ok, in words, for `restore.differences`' message. */
+function problemsOf(report: BackupRestored): string[] {
+	const problems: string[] = [];
+	const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+	if ((report.identity?.differ.length ?? 0) > 0) {
+		problems.push(
+			count(report.identity?.differ.length ?? 0, "identity differs", "identities differ"),
+		);
+	}
+	if (report.files.missing.length > 0) {
+		problems.push(count(report.files.missing.length, "file missing", "files missing"));
+	}
+	if (report.files.changed.length > 0) {
+		problems.push(count(report.files.changed.length, "file changed", "files changed"));
+	}
+	if (report.links.missing.length > 0) {
+		problems.push(count(report.links.missing.length, "link missing", "links missing"));
+	}
+	const lost = report.seals.lost.filter((each) => each.why !== "not_trusted").length;
+	if (lost > 0)
+		problems.push(count(lost, "approval no longer verified", "approvals no longer verified"));
+	if (report.runtime.import === "skipped") problems.push("the runtime rows were never imported");
+	if (report.runtime.carried_live > 0) {
+		problems.push(count(report.runtime.carried_live, "carried claim live", "carried claims live"));
+	}
+	return problems;
+}
+
+/**
+ * The restored folder against the backup: each content file missing, or with another SHA-256, and each Markdown
+ * file's identity as read now. A Markdown file is read once for both; any other is only hashed.
+ */
+async function readTarget(
+	ports: RestorePorts,
+	checked: CheckedBackup,
+	root: string,
+): Promise<Seen> {
+	const { restore } = ports.backup;
+	const missing: string[] = [];
+	const changed: string[] = [];
+	const identities = new Map<string, FileIdentity>();
+	for (const file of checked.files) {
+		if (/\.(md|markdown)$/i.test(file.path)) {
+			const bytes = await restore.read(root, file.path, EXPORT_FILE_MAX_BYTES);
+			if (bytes === null) {
+				missing.push(file.path);
+				continue;
+			}
+			if (digestOf(bytes) !== file.sha256) changed.push(file.path);
+			const identity = identityOf(file.path, bytes);
+			if (identity !== null) identities.set(file.path, identity);
+			continue;
+		}
+		const hash = await restore.hash(root, file.path);
+		if (hash === null) missing.push(file.path);
+		else if (hash !== file.sha256) changed.push(file.path);
+	}
+	return { missing, changed, identities };
+}
+
+/** After a dry run or an apply, the target holds the backup's bytes: those step 1 read, or the ones written and hashed. */
+function carriedSeen(checked: CheckedBackup): Seen {
+	return { missing: [], changed: [], identities: checked.identities };
+}
+
+/** The repository keys a project binds on this machine. */
+function boundOf(project: ProjectDetail | null): ReadonlySet<string> {
+	return new Set(
+		(project?.repositories ?? [])
+			.filter((repository) => repository.local !== null)
+			.map((repository) => repository.key),
+	);
+}
+
+/** At most this many `restore.link_missing` warnings; the report lists every one. */
+const LINK_WARNINGS_MAX = 20;
+
+/** `restore.link_missing` for each link that resolved on the source and doesn't here, the first 20 and a count. */
+function linkWarnings(links: RestoreLinks): Diagnostic[] {
+	const warnings: Diagnostic[] = links.missing.slice(0, LINK_WARNINGS_MAX).map((link) => ({
+		code: "restore.link_missing",
+		severity: "warning",
+		message: `${printable(link.from)} links ${linkTarget(link)} (${link.kind}), which resolved on the source and doesn't here: ${LINK_WHY[link.why]}.`,
+	}));
+	const more = links.missing.length - LINK_WARNINGS_MAX;
+	if (more > 0) {
+		warnings.push({
+			code: "restore.link_missing",
+			severity: "warning",
+			message: `${more} more ${more === 1 ? "link" : "links"} resolved on the source and don't here: the report lists each.`,
+		});
+	}
+	return warnings;
+}
+
+/** A link's target in a message, escaped. */
+function linkTarget(link: RestoreLinkMissing): string {
+	return typeof link.to === "string"
+		? printable(link.to)
+		: `${printable(link.to.issue_uid)} of project ${printable(link.to.project_uid)}`;
+}
+
+const LINK_WHY: Readonly<Record<RestoreLinkMissing["why"], string>> = {
+	not_registered: "its project isn't registered here",
+	unavailable: "its project is registered here and can't be read",
+	archived: "its project is archived here",
+	not_bound: "the repository isn't bound here",
+	not_in_backup: "the backup doesn't hold it",
+	missing: "it isn't here",
+};
 
 /**
  * Whether step 10 owes the project's `project.restored` entry. Always when this run registered or relocated it. On a
@@ -678,8 +896,21 @@ async function addProfiles(
 	return { added, kept };
 }
 
+/** What the target holds, as the report reads it. */
+interface Seen {
+	/** Content files missing here, or with another SHA-256: empty after a dry run or an apply. */
+	readonly missing: readonly string[];
+	readonly changed: readonly string[];
+	/** Each Markdown file's identity here. */
+	readonly identities: ReadonlyMap<string, FileIdentity>;
+}
+
 /** The part of the answer every mode shares. */
 interface Done {
+	/** Apply's dry-run pre-check, whose answer is dropped: no report, no link audit. */
+	readonly checksOnly: boolean;
+	readonly bound: ReadonlySet<string>;
+	readonly seen: Seen;
 	readonly files: RestoreFilesState;
 	readonly registration: RestoreRegistration;
 	readonly relocated: { readonly from: string } | null;
@@ -706,9 +937,54 @@ async function answerOf(
 	const dropped = done.runtime.dropped ?? droppedRows(checked).dropped;
 	const kept = checked.runtime.executions.length - dropped.length;
 	const seals =
-		done.project === null
+		done.project === null || done.checksOnly
 			? { verified_at_source: verifiedAtSource(checked).length, verified_here: 0, lost: [] }
 			: await sealsHere(ports, checked, done.project, done.trust);
+	const { seen } = done;
+	const missing = new Set(seen.missing);
+	const hereFiles = checked.files.filter((file) => !missing.has(file.path));
+	const links = done.checksOnly
+		? resolveOnTarget([], {
+				here: holdingOf([], new Map()),
+				carried: holdingOf([], new Map()),
+				bound: done.bound,
+				other: new Map(),
+			})
+		: resolveOnTarget(manifest.links, {
+				here: holdingOf(hereFiles, seen.identities),
+				carried: holdingOf(checked.files, checked.identities),
+				bound: done.bound,
+				other: await readOtherProjects(ports, uid, manifest.links),
+			});
+	const identity =
+		done.project === null || done.checksOnly
+			? null
+			: compareIdentity(
+					{ uid, key: checked.descriptor.key },
+					{ uid: done.project.uid, key: done.project.key },
+					checked.identities,
+					seen.identities,
+					missing,
+				);
+	const read = done.project === null ? null : await ports.runtime.readExecutions(uid);
+	const live =
+		read === null
+			? { live: 0, carried: 0 }
+			: carriedLive(read, checked.runtime.claims, ports.clock.now().getTime());
+	const executions =
+		done.project === null || done.checksOnly ? [] : await executionsOf(ports, done.project);
+	const handoffs =
+		done.project === null || done.checksOnly
+			? null
+			: await handoffsOf(ports, done.project, seen, executions, read);
+	const ok = reportOk({
+		identity,
+		files: seen,
+		links,
+		lost: seals.lost,
+		import: done.runtime.import,
+		carriedLive: live.carried,
+	});
 	return {
 		mode: ask.mode,
 		backup: {
@@ -725,7 +1001,13 @@ async function answerOf(
 			path: done.project?.path ?? target,
 		},
 		target: done.project?.path ?? target,
-		files: { state: done.files, count: checked.files.length },
+		files: {
+			state: done.files,
+			count: checked.files.length,
+			missing: [...seen.missing],
+			changed: [...seen.changed],
+		},
+		identity,
 		registration: done.registration,
 		relocated: done.relocated,
 		runtime: {
@@ -734,7 +1016,10 @@ async function answerOf(
 			executions: kept,
 			dropped,
 			epoch: done.runtime.epoch,
-			live_claims: done.project === null ? 0 : await liveClaims(ports, uid),
+			live_claims: live.live,
+			carried_live: live.carried,
+			executions_by_state: byState(executions.map((row) => row.state)),
+			left_out: manifest.left_out,
 		},
 		review_key: {
 			...manifest.review_key,
@@ -753,7 +1038,91 @@ async function answerOf(
 			key,
 			command: `shipfr project bind ${key} <path to its checkout>`,
 		})),
+		links,
+		attachments: attachmentsOf(
+			checked.files,
+			checked.content.skipped,
+			manifest.links,
+			seen.missing,
+			seen.changed,
+		),
+		handoffs,
+		ok,
 	};
+}
+
+/** Every execution of the project here, with its state, read a page at a time. */
+async function executionsOf(
+	ports: RestorePorts,
+	project: ProjectDetail,
+): Promise<ExecutionSummary[]> {
+	const rows: ExecutionSummary[] = [];
+	let cursor: string | undefined;
+	for (;;) {
+		const page = await listExecutions(readPorts(ports), project, {
+			limit: EXECUTION_LIST_MAX,
+			...(cursor === undefined ? {} : { cursor }),
+		});
+		if (!page.ok) return rows;
+		rows.push(...page.value.executions);
+		if (page.value.next_cursor === null) return rows;
+		cursor = page.value.next_cursor;
+	}
+}
+
+function readPorts(ports: RestorePorts): Parameters<typeof listExecutions>[0] {
+	return {
+		content: ports.content,
+		claims: { reader: ports.runtime, clock: ports.clock },
+		seals: ports.seals,
+	};
+}
+
+/**
+ * ADR 0032's `handoffs`: each execution whose file here records no end, its state, whether its last handoff reads,
+ * whether its issue can be claimed now, and the commands to go on.
+ */
+async function handoffsOf(
+	ports: RestorePorts,
+	project: ProjectDetail,
+	seen: Seen,
+	executions: readonly ExecutionSummary[],
+	read: Awaited<ReturnType<RestorePorts["runtime"]["readExecutions"]>> | null,
+): Promise<RestoreHandoff[]> {
+	const rows = new Map(executions.map((row) => [row.file, row]));
+	const issues = new Map<string, string | null>();
+	for (const identity of seen.identities.values()) {
+		if (identity.path.startsWith(".shipfr/issues/") && identity.uid !== null) {
+			issues.set(identity.uid, identity.id);
+		}
+	}
+	const time = { now: ports.clock.now().getTime(), stepped: false };
+	const handoffs: RestoreHandoff[] = [];
+	const open = [...seen.identities.values()]
+		.filter((identity) => identity.open)
+		.sort((a, b) => compare(a.path, b.path));
+	for (const identity of open) {
+		const row = rows.get(identity.path);
+		const issueUid = identity.issueUid;
+		const issueId = row?.issue.id ?? (issueUid === null ? null : (issues.get(issueUid) ?? null));
+		const shown =
+			row === undefined
+				? null
+				: await showExecution(readPorts(ports), project, { ref: row.id, limit: 1 });
+		const claim =
+			issueUid === null || read?.kind !== "read" ? undefined : read.claims.get(issueUid);
+		const held =
+			claim !== undefined && read?.kind === "read" && isLive(claim, time, read.epoch.epoch);
+		handoffs.push({
+			execution: { uid: identity.uid, id: identity.id ?? row?.id ?? null, file: identity.path },
+			issue: { uid: issueUid, id: issueId },
+			state: row?.state ?? null,
+			last_handoff: shown?.ok === true && shown.value.last_handoff !== null,
+			claimable: issueUid !== null && issues.has(issueUid) && !held,
+			commands: handoffCommands(issueId),
+		});
+	}
+	return handoffs;
 }
 
 /** The reviews and request resolutions the backup carried as verified. */
@@ -832,16 +1201,6 @@ function sealWarnings(answer: BackupRestored, backup: string): Diagnostic[] {
 /** A path as one shell word, quoted only when it needs it. */
 function quoteArg(path: string): string {
 	return /^[A-Za-z0-9_./:@%+=-]+$/.test(path) ? path : `'${path.replace(/'/g, "'\\''")}'`;
-}
-
-/** The project's claims live here now. */
-async function liveClaims(ports: RestorePorts, uid: string): Promise<number> {
-	const read = await ports.runtime.readExecutions(uid);
-	if (read.kind !== "read") return 0;
-	const time = { now: ports.clock.now().getTime(), stepped: false };
-	let live = 0;
-	for (const claim of read.claims.values()) if (isLive(claim, time, read.epoch.epoch)) live += 1;
-	return live;
 }
 
 /** A backup's text in a message: every C0 and C1 control, DEL, bidi and invisible mark as `\\uXXXX`. */
