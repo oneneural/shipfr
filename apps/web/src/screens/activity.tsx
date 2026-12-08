@@ -22,6 +22,7 @@ import {
 	type ActivityGroup,
 	type ActivityParams,
 	byDay,
+	keptText,
 	kindsOf,
 	namesIn,
 	whatOf,
@@ -92,9 +93,7 @@ export function ActivityView({
 			</ViewHeader>
 			<div className="min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-8" data-activity-view="">
 				<p className="text-muted-foreground text-sm" data-activity-kept="">
-					{first === undefined
-						? "Reading the activity…"
-						: `Changes made on this machine, kept ${first.retention.days} days.`}
+					{first === undefined ? "Reading the activity…" : keptText(first.retention)}
 				</p>
 				{warnings.length === 0 ? null : (
 					<div

@@ -86,7 +86,7 @@ const LIST: ActivityList = {
 	],
 	workflow_states: { [PROJECT.uid]: STATES },
 	next_cursor: "3",
-	retention: { days: 90, entries: 100_000 },
+	retention: { days: 90, entries: 100_000, recording: true, kinds: null },
 };
 
 function recording(outcome: Outcome<unknown>) {

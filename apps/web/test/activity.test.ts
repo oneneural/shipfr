@@ -5,6 +5,7 @@ import {
 	activityParams,
 	byDay,
 	dayLabel,
+	keptText,
 	kindsOf,
 	namesIn,
 	whatOf,
@@ -51,6 +52,46 @@ describe("the kind filter", () => {
 		});
 		expect(activityParams({ who: "  ", kind: "everything" })).toStrictEqual({});
 		expect(activityParams({ who: 7 })).toStrictEqual({});
+	});
+});
+
+describe("what the machine keeps (ADR 0033)", () => {
+	it("says the days kept, that recording is off, or which groups aren't recorded", () => {
+		const kept = { days: 30, entries: 100_000, recording: true, kinds: null };
+		expect(keptText(kept)).toBe("Changes made on this machine, kept 30 days.");
+		expect(keptText({ ...kept, days: 0, recording: false })).toBe(
+			"Activity is off on this machine: nothing new is recorded. The changes kept from before are shown.",
+		);
+		const most = ACTIVITY_KINDS.filter(
+			(kind) => !kind.startsWith("comment.") && kind !== "evidence.removed",
+		);
+		expect(keptText({ ...kept, kinds: most })).toBe(
+			"Changes made on this machine, kept 30 days. Not recorded: comments, some evidence.",
+		);
+		expect(
+			keptText({ ...kept, kinds: ACTIVITY_KINDS.filter((kind) => !kind.startsWith("git_link.")) }),
+		).toBe("Changes made on this machine, kept 30 days. Not recorded: Git links.");
+		expect(keptText({ ...kept, kinds: [...ACTIVITY_KINDS] })).toBe(
+			"Changes made on this machine, kept 30 days.",
+		);
+	});
+
+	it("names a pruned record", () => {
+		expect(
+			whatOf(
+				entry({
+					kind: "evidence.removed",
+					evidence: {
+						id: "ATL-1-ev1",
+						outcome: "passed",
+						provenance: "observed",
+						criteria: ["AC-1"],
+					},
+					fields: [".shipfr/evidence/ATL-1-ev1.md"],
+				}),
+				undefined,
+			),
+		).toMatchObject({ verb: "pruned evidence of", after: "ATL-1-ev1" });
 	});
 });
 

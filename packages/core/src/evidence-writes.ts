@@ -43,10 +43,12 @@ import type {
 	NewIssueField,
 	ProjectLocks,
 	Registry,
+	RetentionSource,
 	ReviewSeals,
 	RuntimeStore,
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
+import { refuseTranscripts } from "./retention.ts";
 import { loadIssueReviews } from "./reviews.ts";
 import { wholeSeconds } from "./time.ts";
 import { isSingleLine } from "./values.ts";
@@ -63,6 +65,8 @@ interface EvidencePorts {
 	readonly runtime: RuntimeStore;
 	readonly seals: ReviewSeals;
 	readonly events?: EventSink;
+	/** Whether an artifact may name a place outside the project (ADR 0033's `retention.transcripts`). */
+	readonly retention?: RetentionSource;
 }
 
 /** Who records evidence, as checked. */
@@ -111,6 +115,11 @@ export async function addEvidence(
 		});
 	}
 	const observed = input.observed === true;
+	// Under `retention.transcripts: refuse`, a place outside the project is refused by that rule, before the form's.
+	if (typeof input.artifact === "string") {
+		const refused = refuseTranscripts<EvidenceAdd>(ports, "artifact", [input.artifact]);
+		if (refused !== null) return refused;
+	}
 	const artifact = parseArtifact(input.artifact);
 	if (!artifact.ok) return artifact;
 	const commit = parseCommit(input.commit);

@@ -10,7 +10,8 @@ import type { WorkflowState } from "./workflow.ts";
  * What an activity entry records (ADR 0024). Each comes from one change event (`ChangeKind`): an `issue.edited` that
  * changed `status` is `issue.moved`, `issue.claim_released` is `issue.released`, `issue.claim_revoked` is
  * `issue.revoked` and `document.changed` is `document.saved`. Claim renewals, execution progress, project relocations
- * and unregistrations are not recorded.
+ * and unregistrations are not recorded. `evidence.removed` and `execution.removed` are what `shipfr prune` removed
+ * (ADR 0033), one entry per file.
  */
 export type ActivityKind =
 	| "issue.created"
@@ -29,9 +30,11 @@ export type ActivityKind =
 	| "review.changed"
 	| "evidence.added"
 	| "evidence.changed"
+	| "evidence.removed"
 	| "document.saved"
 	| "execution.started"
 	| "execution.ended"
+	| "execution.removed"
 	| "project.added"
 	| "project.restored"
 	| "project.edited"
@@ -56,9 +59,11 @@ export const ACTIVITY_KINDS: readonly ActivityKind[] = [
 	"review.changed",
 	"evidence.added",
 	"evidence.changed",
+	"evidence.removed",
 	"document.saved",
 	"execution.started",
 	"execution.ended",
+	"execution.removed",
 	"project.added",
 	"project.restored",
 	"project.edited",
@@ -67,10 +72,16 @@ export const ACTIVITY_KINDS: readonly ActivityKind[] = [
 	"project.claims_reset",
 ];
 
-/** How long activity is kept (ADR 0024): entries older than this are deleted. */
+/**
+ * How long activity is kept by default (ADR 0024): entries older than this are deleted. `retention.activity_days`
+ * chooses another (ADR 0033).
+ */
 export const ACTIVITY_RETENTION_DAYS = 90;
 
-/** At most this many entries are kept in a data folder (ADR 0024); the oldest go first. */
+/**
+ * At most this many entries are kept in a data folder by default (ADR 0024); the oldest go first.
+ * `retention.activity_entries` chooses another (ADR 0033).
+ */
 export const ACTIVITY_MAX_ENTRIES = 100_000;
 
 /** One attributed change, as recorded when it happened (ADR 0024). */
@@ -137,7 +148,11 @@ export interface ActivityEntry {
 	} | null;
 	/** The execution an `execution.*` entry is about; `outcome` for `execution.ended`. */
 	readonly execution: { readonly id: string; readonly outcome: string | null } | null;
-	/** The fields an edit changed, in `EDITABLE_FIELDS` order (a project edit's area); null when not known. */
+	/**
+	 * The fields an edit changed, in `EDITABLE_FIELDS` order (a project edit's area); null when not known. For
+	 * `evidence.removed` and `execution.removed`, the removed file's path relative to the project root; for
+	 * `project.restored`, the backup's `created_at` and the ShipFR that wrote it.
+	 */
 	readonly fields: readonly string[] | null;
 	/**
 	 * For `issue.moved`: the status it had and has, as the workflow's state slugs, and the override it was made by
@@ -191,6 +206,18 @@ export interface ActivityList {
 	readonly workflow_states: Readonly<Record<string, readonly WorkflowState[]>>;
 	/** Pass as `cursor` for the next, older page; null on the last page. */
 	readonly next_cursor: string | null;
-	/** How long entries are kept, in days, and at most how many (ADR 0024). */
-	readonly retention: { readonly days: number; readonly entries: number };
+	/** What this machine keeps and records, as `config.json`'s `retention` chooses (ADR 0033). */
+	readonly retention: ActivityRetention;
+}
+
+/** How activity is kept on this machine (ADR 0024, ADR 0033). */
+export interface ActivityRetention {
+	/** How long entries are kept, in days; 0 when recording is off. */
+	readonly days: number;
+	/** At most how many entries are kept. */
+	readonly entries: number;
+	/** False when `retention.activity_days` is 0: nothing is recorded, and the entries already kept stay. */
+	readonly recording: boolean;
+	/** The kinds recorded; null for every kind. */
+	readonly kinds: readonly ActivityKind[] | null;
 }

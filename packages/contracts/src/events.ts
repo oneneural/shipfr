@@ -26,7 +26,8 @@ import type { ReviewDecision } from "./review.ts";
  * issue, and a request or resolution file created, edited or removed outside ShipFR gives `request.changed`. Asking an
  * attempt to stop or start again gives `control.created`, and acknowledging it `control.acknowledged` (ADR 0030),
  * naming the control, its attempt and its issue; a control or acknowledgement file created, edited or removed outside
- * ShipFR gives `control.changed`. A client
+ * ShipFR gives `control.changed`. `shipfr prune` gives `evidence.removed` or `execution.removed` for each file it
+ * removed (ADR 0033), naming the record, its file and its issue. A client
  * meeting a kind it doesn't know reads the project again.
  */
 export type ChangeKind =
@@ -49,6 +50,7 @@ export type ChangeKind =
 	| "execution.started"
 	| "execution.updated"
 	| "execution.ended"
+	| "execution.removed"
 	| "comment.added"
 	| "comment.changed"
 	| "git_link.added"
@@ -57,6 +59,7 @@ export type ChangeKind =
 	| "review.changed"
 	| "evidence.added"
 	| "evidence.changed"
+	| "evidence.removed"
 	| "request.created"
 	| "request.resolved"
 	| "request.changed"

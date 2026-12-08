@@ -289,7 +289,12 @@ describe("listActivity", () => {
 		const list = value(await api.listActivity({ scope: { cwd: ROOT } }));
 		expect(list.scope).toBe("project");
 		expect(list.project?.key).toBe("ATL");
-		expect(list.retention).toStrictEqual({ days: 90, entries: 100_000 });
+		expect(list.retention).toStrictEqual({
+			days: 90,
+			entries: 100_000,
+			recording: true,
+			kinds: null,
+		});
 		expect(
 			list.entries.map((entry) => [entry.kind, entry.actor, entry.issue?.id, entry.issue?.title]),
 		).toStrictEqual([

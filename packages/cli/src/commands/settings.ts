@@ -3,11 +3,13 @@ import * as human from "../human.ts";
 import type { Runner } from "../runner.ts";
 
 // This machine's settings (ADR 0033): `settings show`, `settings set <name> <value>` and `settings unset <name>`, kept
-// in the data folder's config.json. Limits now; retention comes with SHIP-346.8.
+// in the data folder's config.json: the size limits and retention.
 export function registerSettings(cli: Runner, program: Command): void {
 	const settings = program
 		.command("settings")
-		.description("this machine's settings: the size limits, in the data folder's config.json");
+		.description(
+			"this machine's settings: the size limits and retention, in the data folder's config.json",
+		);
 
 	settings
 		.command("show")
@@ -23,7 +25,7 @@ export function registerSettings(cli: Runner, program: Command): void {
 	settings
 		.command("set <name> <value>")
 		.description(
-			"set one, such as limits.document_bytes 2MiB (a size takes bytes, KiB, MiB or GiB)",
+			"set one, such as limits.document_bytes 2MiB (a size takes bytes, KiB, MiB or GiB), retention.activity_days 30 (0 turns activity off) or retention.activity_kinds issue.created,issue.moved",
 		)
 		.action(async (name: string, value: string, _options: unknown, command: Command) => {
 			cli.ran = "settings.set";
