@@ -320,7 +320,7 @@ Why: [ADR 0016](adr/0016-the-shipfr-home-and-repository-bindings.md).
 
 ```bash
 shipfr service start     # one background service for you, on 127.0.0.1
-shipfr service status    # pid, address, version, uptime, requests answered
+shipfr service status    # pid, address, version, uptime, requests answered, owner check
 shipfr issue list        # now goes through the service: same output, exit code and file bytes
 shipfr service stop
 ```
@@ -341,7 +341,7 @@ shipfr open                 # starts the service if needed and opens your browse
 shipfr open --no-browser    # prints the address instead
 ```
 
-There is no sign-in: the board opens at `http://127.0.0.1:<port>/` in any browser on this machine. Other web pages you visit can't use it, since the service answers only its own pages at its own addresses. Anyone who can reach the service, another user account on this machine included, can read and edit every project in it ([below](#open-the-board-from-another-machine)).
+There is no sign-in: the board opens at `http://127.0.0.1:<port>/` in any browser on this machine. Other web pages you visit can't use it, since the service answers only its own pages at its own addresses. Another user account on this machine can't: on Linux and macOS the service answers only you, and refuses another user's connections, token or not ([below](#a-shared-machine)). With the network setting on, anyone on your network can read and edit every project ([below](#open-the-board-from-another-machine)).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/board-dark.webp">
@@ -417,6 +417,16 @@ loginctl enable-linger "$USER"   # keep it running while you are logged out
 The unit must find `shipfr` on its `PATH` (`systemctl --user show-environment` lists it); otherwise write `shipfr`'s full path in `ExecStart`. A board left open reconnects after a restart, on the saved port.
 
 Why and how: [ADR 0022](adr/0022-the-service-can-listen-on-the-local-network.md).
+
+### A shared machine
+
+On a machine other people log in to, each person runs their own service, with their own data folder and port. Yours answers only you:
+
+- **Another user is refused.** On Linux and macOS, every connection from this machine (`127.0.0.1`, or with the network setting on, this machine's own address) is checked for the user at its other end; another user's is refused with `This ShipFR belongs to another user on this machine.`, even holding your token. They can't read the token either: `service.json` is readable only by you.
+- **If the check can't tell** (it can't read `/proc/net/tcp`, or `lsof` is missing or too slow on macOS), the connection is refused too, and `service.log` says why once.
+- **Windows isn't checked yet.** `shipfr service status` says `Owner check  unavailable: another user on this machine can reach this service`; on Linux and macOS it says `Owner check  enforced`.
+
+Why and how: [ADR 0033](adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#only-the-owner-reaches-the-service-ship-61-calls-2-3).
 
 ### Images in docs and issues
 

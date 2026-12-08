@@ -74,6 +74,11 @@ export interface AppIo {
 	readonly home: string;
 	/** The OS user's name: who claims when neither --actor nor SHIPFR_ACTOR says. */
 	readonly user?: string;
+	/**
+	 * The OS user's UID, which the service checks each connection from this machine against (ADR 0033). None on
+	 * Windows, and in tests that run the service in this process without the check.
+	 */
+	readonly ownerUid?: number;
 	readonly stdout: AppOutput;
 	readonly stderr: AppOutput;
 	/** Standard input, read only for `--body-file -`. None reads as empty. */
@@ -251,6 +256,7 @@ export function main(io: AppIo): Promise<number> {
 		log,
 		web: createWebApp(WEB_ROOT),
 		...(io.user === undefined ? {} : { user: io.user }),
+		...(io.ownerUid === undefined ? {} : { ownerUid: io.ownerUid }),
 		...(io.execPath === undefined ? {} : { execPath: io.execPath }),
 		...(io.entry === undefined ? {} : { entry: io.entry }),
 		...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),

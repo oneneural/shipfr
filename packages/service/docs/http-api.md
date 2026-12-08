@@ -79,7 +79,7 @@ Core still checks every value.
 | 200 | Success |
 | 400 | `invalid_argument` |
 | 401 | The wrong token, or no `Authorization: Bearer <token>` on a route outside the browser's list (`service.refused`, `details.reason: "token"`) |
-| 403 | `service.refused`: a wrong `Host`, `Origin` or peer, or a browser request from another page ([below](#what-403-refuses)) |
+| 403 | `service.refused`: a wrong `Host`, `Origin` or peer, a browser request from another page, or another user on this machine ([below](#what-403-refuses)) |
 | 404 | `not_found`, or an unknown route |
 | 409 | `ambiguous_project`, `ambiguous_issue`, `recovery_required`, `conflict` |
 | 413 | A body over 8 MiB (`invalid_input`) |
@@ -89,6 +89,7 @@ Core still checks every value.
 
 ### What 403 refuses
 
+- A connection from this machine (loopback, or with the network setting on, one of its own addresses) whose other end belongs to another OS user, or whose owner can't be found, token or not, on every route and page (`reason: "owner"`, [below](#the-owner-check)).
 - A `Host` other than `127.0.0.1:<port>` or `localhost:<port>`, or with the network setting on, one of this machine's IPv4 addresses on the port (`reason: "host"`).
 - An `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>` (on a network address: other than `http://<that address>:<port>`), a request without the token whose `Sec-Fetch-Site` isn't `same-origin`, or a POST without the token that has no `Origin` or no JSON `Content-Type` (`reason: "origin"`).
 - With the network setting on, a peer that is neither this machine nor on a private network, whatever the `Host` (`reason: "peer"`), and a request for 127.0.0.1 or localhost from a peer that isn't loopback (`reason: "host"`).
@@ -112,7 +113,25 @@ The body of every answer is an `Outcome`; clients read it and not the status.
   A browser's `updateDoc`, `appendDoc` and `renameDoc` are named as that user too, for the activity log (ADR 0024); its `document.changed` event says origin `shipfr`, as the CLI's does.
   A service that can't name its user refuses a browser's `resetClaims`, `createProject`, `archiveProject`, `unarchiveProject`, `reviewPlan`, `addEvidence`, `addGitLink`, `answerRequest`, `withdrawRequest`, `createEpic`, `editEpic`, `bulkEditIssues`, `createRelease`, `editRelease`, `saveView`, `editView`, `removeView`, `cancelExecution`, `retryExecution` and `ackControl` (`invalid_input`, the hint naming the terminal command, such as `shipfr project reset-claims`), since each records who made it and a page never says.
   A request with a bearer header is judged on the token alone: a wrong one is 401, never judged as a browser's.
-- **The trade-off:** anyone who can reach the service can read and edit every project in it, as the local user: with the network setting on, anyone on the local network; on this machine, any other user account. The Host, Origin and peer checks keep other web pages and other networks out ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
+- **The trade-off:** anyone who can reach the service can read and edit every project in it, as the local user: with the network setting on, anyone on the local network; on Windows, any other user account on this machine. The Host, Origin and peer checks keep other web pages and other networks out, and [the owner check](#the-owner-check) other users of this machine on Linux and macOS ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
+
+### The owner check
+
+Only the OS user the service runs as (the owner) reaches it from this machine ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#only-the-owner-reaches-the-service-ship-61-calls-2-3)).
+Before any route runs, each new connection from loopback (127/8, `::1`, `::ffff:127.x`) or, with the network setting on, from one of this machine's own addresses is looked up once (`owner.ts`), and the answer is kept with the socket, so a kept-alive connection pays once:
+
+| Platform | How |
+| --- | --- |
+| Linux | The row of `/proc/net/tcp` (an IPv4 peer) or `/proc/net/tcp6` (`::1`, a mapped peer, or an IPv4 client on an IPv6 socket) whose local address is the peer's and whose remote address is the service's; its `uid` column is compared with the owner's. A TIME_WAIT row is skipped. |
+| macOS | `lsof -nP -a -u <owner uid> -iTCP@<peer>:<port> -F n`, with a 2 s limit: the owner's socket whose local end is the peer's (an IPv6 socket's mapped `[::ffff:a.b.c.d]` form too). lsof shows only the owner's own processes, so another user's socket isn't found. |
+| Windows | Not checked: Node can't read a socket's owner. `GET /v1/service` says `owner_check: "unavailable"`. |
+
+- **Refused:** `403 service.refused`, `details.reason: "owner"`, message `This ShipFR belongs to another user on this machine.`, hint `Run your own: shipfr service start.`, before the token is judged.
+- **Fails closed:** an unreadable table, no row for the connection, or lsof missing, failing or too slow refuses the connection the same way and logs `owner check failed: <cause>` once per cause.
+- **The ends a connection opened with:** `runService` keeps each connection's addresses and ports from the server's `connection` event (`createConnectionEnds`), and both the peer and owner checks read those. A peer that resets its connection right after sending a request leaves a socket that no longer knows its peer; it is still judged by the ends it opened with, and a request whose peer can't be told at all is checked, and so refused.
+- **The owner's UID** comes from `apps/shipfr/src/bin.ts` as `ownerUid` (`RunServiceOptions`, `ServiceAppOptions`); a test passes its own `ownerCheck`. `GET /v1/service` says `owner_check: "enforced"` when it is checked.
+- **Its cost:** one read of the table and a string search per connection, under 2 ms of CPU with 5,000 sockets (`test/owner.test.ts` measures it against a plain read).
+- **A peer on another machine** of the private network keeps [the network rules](#on-the-local-network): there is no socket of this machine to look up.
 
 ## The web app
 
@@ -238,7 +257,7 @@ With `network` on in the data folder's `config.json` (`shipfr service set --netw
 - **No sign-in:** a browser on another machine of the private network opens `http://<address>:<port>/` and reads and edits as on this machine ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)). `GET /v1/service` lists the addresses in `network` (`http://192.168.1.20:50445`).
 - **Idle:** it never stops when idle.
 
-Everything else (the token, the browser's routes, the headers, the body limit) is as on 127.0.0.1. The traffic is plain HTTP.
+Everything else (the token, the browser's routes, the headers, the body limit, and [the owner check](#the-owner-check) for a connection from this machine's own address) is as on 127.0.0.1. The traffic is plain HTTP.
 
 ## Lifecycle
 

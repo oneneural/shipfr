@@ -21,6 +21,13 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { createEventLog, type EventLog } from "./event-log.ts";
 import { DEFAULT_HEARTBEAT_MS, eventStream } from "./event-stream.ts";
 import { isLocalPeer, isLoopbackPeer } from "./network.ts";
+import {
+	type ConnectionEnds,
+	createOwnerCheck,
+	type OwnerAnswer,
+	type OwnerCheck,
+	type OwnerConnection,
+} from "./owner.ts";
 import { INPUT_SCHEMAS } from "./schemas.ts";
 import { NO_WEB_APP, PAGE_HEADERS, type WebApp, type WebFile } from "./web.ts";
 
@@ -63,11 +70,34 @@ export interface ServiceAppOptions {
 	 * machine's own IPv4 addresses) on its port, from a peer on this machine or a private network. None: 127.0.0.1 only.
 	 */
 	readonly network?: { readonly addresses: () => readonly string[] };
+	/**
+	 * The OS user the service runs as, by UID (ADR 0033): every connection from this machine must come from them. Read
+	 * in `apps/shipfr/src/bin.ts` and passed in. None (Windows, or a UID the process can't tell): no owner check.
+	 */
+	readonly ownerUid?: number;
+	/** Finds who holds a connection's other end; this platform's check for `ownerUid` by default (tests fake it). */
+	readonly ownerCheck?: OwnerCheck;
+	/**
+	 * The ends each connection opened with (`runService` keeps them from the server's `connection` event), which the
+	 * peer and owner checks read: a reset socket no longer knows its own. None: the socket's ends as the request finds
+	 * them, and a request whose peer is unknown is refused.
+	 */
+	readonly connections?: ConnectionEnds;
+	/** One line for the service's log, such as an owner check that failed; never a request body or the token. */
+	readonly log?: (line: string) => void;
 }
 
-/** What the Node adapter passes each request: the socket it came on, whose peer the network check reads. */
+/** What the Node adapter passes each request: the socket it came on, whose ends the network and owner checks read. */
 interface NodeBindings {
-	readonly incoming?: { readonly socket?: { readonly remoteAddress?: string } };
+	readonly incoming?: { readonly socket?: NodeSocket };
+}
+
+/** The ends of a request's socket. */
+interface NodeSocket {
+	readonly remoteAddress?: string;
+	readonly remotePort?: number;
+	readonly localAddress?: string;
+	readonly localPort?: number;
 }
 
 type Method = keyof ShipfrApi;
@@ -76,10 +106,10 @@ type Method = keyof ShipfrApi;
 type Via = "token" | "browser";
 
 /**
- * Why a request was refused, in `details.reason`: no valid token for its route, a foreign Host, a foreign page, or (on
- * the local network) a peer outside it.
+ * Why a request was refused, in `details.reason`: no valid token for its route, a foreign Host, a foreign page, (on
+ * the local network) a peer outside it, or a connection from this machine that isn't the owner's (ADR 0033).
  */
-type RefusedReason = "token" | "host" | "origin" | "peer";
+type RefusedReason = "token" | "host" | "origin" | "peer" | "owner";
 
 /** Old sign-in links (`/signin?code=...&to=...`, ADR 0007) still work: they redirect to their page (ADR 0023). */
 const OLD_SIGN_IN_ROUTE = "/signin";
@@ -100,6 +130,50 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	const app = new Hono();
 	// How each request proved itself, for the routes: a browser's edit is the local user's.
 	const vias = new WeakMap<Context, Via>();
+	const ownerCheck =
+		options.ownerCheck ??
+		(options.ownerUid === undefined ? undefined : createOwnerCheck(options.ownerUid));
+	// One answer per connection: a browser's keep-alive connection is checked once, not on every request.
+	const owners = new WeakMap<NodeSocket, Promise<OwnerAnswer>>();
+	// A failed check is logged once per cause, so a refused flood doesn't fill the log.
+	const failures = new Set<string>();
+	const log = options.log ?? (() => undefined);
+	/** The ends of a request's connection: as it opened, else as its socket says now. */
+	const endsOf = (socket: NodeSocket): OwnerConnection =>
+		options.connections?.of(socket) ?? {
+			remoteAddress: socket.remoteAddress,
+			remotePort: socket.remotePort,
+			localAddress: socket.localAddress,
+			localPort: socket.localPort,
+		};
+	/** Whether a connection's other end is the owner: asked once per socket, fail closed (ADR 0033). */
+	const isOwner = async (
+		socket: NodeSocket | undefined,
+		ends: OwnerConnection | undefined,
+	): Promise<boolean> => {
+		if (ownerCheck === undefined) return true;
+		let answer: Promise<OwnerAnswer> | undefined;
+		if (socket === undefined || ends === undefined) {
+			answer = Promise.resolve({ kind: "failed", cause: "the request came on no socket" });
+		} else {
+			answer = owners.get(socket);
+			if (answer === undefined) {
+				answer = ownerCheck(ends).catch(
+					(error: unknown): OwnerAnswer => ({
+						kind: "failed",
+						cause: error instanceof Error ? error.message : String(error),
+					}),
+				);
+				owners.set(socket, answer);
+			}
+		}
+		const found = await answer;
+		if (found.kind === "failed" && !failures.has(found.cause)) {
+			failures.add(found.cause);
+			log(`owner check failed: ${found.cause}`);
+		}
+		return found.kind === "owner";
+	};
 
 	/**
 	 * The service token in `Authorization` works everywhere under `/v1/`. Without one, a request is a browser's (ADR
@@ -148,13 +222,31 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		const { network } = options;
 		// On the network, every request's peer is checked first, whatever Host it names (ADR 0022). Off it, the
 		// service listens on 127.0.0.1 only, so every peer is this machine.
-		const peer = (c.env as NodeBindings | undefined)?.incoming?.socket?.remoteAddress;
+		const socket = (c.env as NodeBindings | undefined)?.incoming?.socket;
+		const ends = socket === undefined ? undefined : endsOf(socket);
+		const peer = ends?.remoteAddress;
 		if (network !== undefined && !isLocalPeer(peer)) {
 			return refuse(
 				c,
 				403,
 				"peer",
 				`The service answers only this machine and private network addresses, not ${peer ?? "an unknown peer"}.`,
+			);
+		}
+		// A connection from this machine (loopback, or one of its own network addresses) must be the owner's, with the
+		// token or without, for the API and the pages alike (ADR 0033). Another machine keeps ADR 0022's rules. A peer
+		// that can't be told (no socket, or one reset before its ends were kept) is checked, and so refused.
+		if (
+			ownerCheck !== undefined &&
+			(peer === undefined || isThisMachine(peer, network)) &&
+			!(await isOwner(socket, ends))
+		) {
+			return refuse(
+				c,
+				403,
+				"owner",
+				"This ShipFR belongs to another user on this machine.",
+				"Run your own: shipfr service start.",
 			);
 		}
 		if (loopback.includes(host)) {
@@ -466,17 +558,25 @@ function answer(c: Context, outcome: Outcome<unknown>, status?: number): Respons
 	return c.json(outcome, code as ContentfulStatusCode);
 }
 
-function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: string): Response {
-	return answer(
-		c,
-		fail(
-			"service.refused",
-			message,
-			{ reason },
-			"Run `shipfr service status`; clients read the address and token from the service's record. In a browser, open the address `shipfr open` shows.",
-		),
-		status,
-	);
+function refuse(
+	c: Context,
+	status: 401 | 403,
+	reason: RefusedReason,
+	message: string,
+	hint = "Run `shipfr service status`; clients read the address and token from the service's record. In a browser, open the address `shipfr open` shows.",
+): Response {
+	return answer(c, fail("service.refused", message, { reason }, hint), status);
+}
+
+/** Whether a peer is this machine: loopback, or (on the network) one of its own addresses. */
+function isThisMachine(
+	peer: string | undefined,
+	network: { readonly addresses: () => readonly string[] } | undefined,
+): boolean {
+	if (isLoopbackPeer(peer)) return true;
+	if (network === undefined || peer === undefined) return false;
+	const address = peer.startsWith("::ffff:") ? peer.slice(7) : peer;
+	return network.addresses().includes(address);
 }
 
 /**

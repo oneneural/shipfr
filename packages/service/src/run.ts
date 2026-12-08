@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { createAdaptorServer } from "@hono/node-server";
 import type {
 	ImageReader,
@@ -13,6 +13,7 @@ import { type ServiceFiles, type ServiceLock, serviceLockFor } from "@shipfr/sto
 import { createServiceApp } from "./app.ts";
 import { createEventLog, type EventLog } from "./event-log.ts";
 import { ANY_IPV4, machineAddresses } from "./network.ts";
+import { createConnectionEnds, createOwnerCheck, type OwnerCheck } from "./owner.ts";
 import type { ProjectWatching } from "./watch.ts";
 import type { WebApp } from "./web.ts";
 
@@ -63,6 +64,13 @@ export interface RunServiceOptions {
 	readonly web?: WebApp;
 	/** The local user the service runs as: who a signed-in browser's edits are by. */
 	readonly user?: string;
+	/**
+	 * The OS user the service runs as, by UID, read in `apps/shipfr/src/bin.ts`: only their connections from this
+	 * machine are answered (ADR 0033). None (Windows): no owner check, and the status says `owner_check: "unavailable"`.
+	 */
+	readonly ownerUid?: number;
+	/** Finds who holds a connection's other end; this platform's check for `ownerUid` by default (tests fake it). */
+	readonly ownerCheck?: OwnerCheck;
 	/** Reads the images documents and issue bodies show (SHIP-305.3), for `GET /v1/image`. None: no images. */
 	readonly images?: ImageReader;
 	readonly files: ServiceFiles;
@@ -133,6 +141,9 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	const network = options.network === true;
 	const addresses = options.addresses ?? machineAddresses;
 	const settings = options.settings ?? { port: null, network: false };
+	const ownerCheck =
+		options.ownerCheck ??
+		(options.ownerUid === undefined ? undefined : createOwnerCheck(options.ownerUid));
 	const address = (): string => `http://${LOOPBACK}:${port}`;
 	const status = (requests: number): ServiceStatus => ({
 		running: true,
@@ -146,6 +157,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		requests,
 		network: network ? addresses().map((host) => `http://${host}:${port}`) : [],
 		settings,
+		owner_check: ownerCheck === undefined ? "unavailable" : "enforced",
 	});
 
 	// On the network the service is there to be reached from other machines, so it never stops when idle (ADR 0022).
@@ -158,6 +170,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	};
 
 	const { watching } = options;
+	const connections = createConnectionEnds();
 	const app = createServiceApp({
 		api: watching === undefined ? options.api : followProjects(options.api, watching),
 		token,
@@ -170,6 +183,8 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		...(options.user === undefined ? {} : { user: options.user }),
 		...(options.images === undefined ? {} : { images: options.images }),
 		...(network ? { network: { addresses } } : {}),
+		...(ownerCheck === undefined ? {} : { ownerCheck, connections }),
+		log: (line) => log(`${now().toISOString()} ${line}`),
 		activity: {
 			begin: () => {
 				inFlight += 1;
@@ -195,6 +210,8 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		},
 	});
 	const server = createAdaptorServer({ fetch: app.fetch });
+	// Each connection's ends, kept as it opens, so a peer that resets it can't hide who it was (ADR 0033).
+	server.on("connection", (socket: Socket) => connections.opened(socket));
 
 	function stop(reason: StoppedReason): void {
 		if (stopping) return;

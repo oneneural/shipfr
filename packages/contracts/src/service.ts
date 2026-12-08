@@ -28,7 +28,15 @@ export interface ServiceStatus {
 	readonly network: readonly string[] | null;
 	/** The settings in the data folder's `config.json`, which the next start uses (ADR 0022). */
 	readonly settings: ServiceSettings;
+	/**
+	 * Whether only the owner reaches it (ADR 0033): `enforced` (Linux and macOS), `unavailable` (Windows, where another
+	 * user on this machine can reach it), null when it isn't running.
+	 */
+	readonly owner_check: OwnerCheckState | null;
 }
+
+/** Whether a running service checks that each connection from this machine is its owner's (ADR 0033). */
+export type OwnerCheckState = "enforced" | "unavailable";
 
 /**
  * The service's settings, kept as `service` in the data folder's `config.json` (ADR 0022). `port` null lets the OS

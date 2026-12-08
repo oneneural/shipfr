@@ -80,3 +80,13 @@ export {
 	type WatchOptions,
 	watchProjectFolders,
 } from "./watch.ts";
+export {
+	openZip,
+	openZipFile,
+	type ZipArchive,
+	type ZipEntry,
+	type ZipNameCollision,
+	type ZipReaderOptions,
+	type ZipRefusal,
+	type ZipSource,
+} from "./zip-reader.ts";

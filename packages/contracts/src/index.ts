@@ -823,6 +823,7 @@ export {
 	API_ROUTES,
 	HTTP_STATUS,
 	IMAGE_ROUTE,
+	type OwnerCheckState,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
 	type ServiceControl,

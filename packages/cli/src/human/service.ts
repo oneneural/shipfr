@@ -78,6 +78,16 @@ export function serviceStatus(status: ServiceStatus, ctx: HumanContext): string 
 			...(isDefault(status.settings)
 				? []
 				: [["Settings", settingsText(status.settings)] as [string, string]]),
+			...(status.owner_check === null
+				? []
+				: [
+						[
+							"Owner check",
+							status.owner_check === "enforced"
+								? "enforced"
+								: style.warning("unavailable: another user on this machine can reach this service"),
+						] as [string, string],
+					]),
 			["PID", String(status.pid ?? "-")],
 			["Version", status.version ?? "-"],
 			[

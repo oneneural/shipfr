@@ -1,6 +1,6 @@
 # ADR 0024: Activity is a machine-local log
 
-- **Status:** Accepted, 2026-12-06, with the coordinator's go on option C (2026-12-06). Settles [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)'s call 11 ("a durable activity log is M3's") in a different place than it expected. Amended 2026-12-06 by SHIP-314.4 ([statuses by name, and who changed a project](#2026-12-06-statuses-by-name-and-who-changed-a-project-ship-3144)) and SHIP-329.2 ([plan reviews, and schema 3](#2026-12-06-plan-reviews-and-schema-3-ship-3292)), SHIP-329.3 ([evidence, and schema 4](#2026-12-06-evidence-and-schema-4-ship-3293)), SHIP-329.5 ([overrides, and schema 5](#2026-12-06-overrides-and-schema-5-ship-3295)), SHIP-331.4 ([Git link files changed outside ShipFR](#2026-12-06-git-link-files-changed-outside-shipfr-ship-3314)), and 2026-12-07 by SHIP-329.6 ([reopens](#2026-12-07-reopens-ship-3296)).
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on option C (2026-12-06). Settles [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)'s call 11 ("a durable activity log is M3's") in a different place than it expected. Amended 2026-12-06 by SHIP-314.4 ([statuses by name, and who changed a project](#2026-12-06-statuses-by-name-and-who-changed-a-project-ship-3144)) and SHIP-329.2 ([plan reviews, and schema 3](#2026-12-06-plan-reviews-and-schema-3-ship-3292)), SHIP-329.3 ([evidence, and schema 4](#2026-12-06-evidence-and-schema-4-ship-3293)), SHIP-329.5 ([overrides, and schema 5](#2026-12-06-overrides-and-schema-5-ship-3295)), SHIP-331.4 ([Git link files changed outside ShipFR](#2026-12-06-git-link-files-changed-outside-shipfr-ship-3314)), and 2026-12-07 by SHIP-329.6 ([reopens](#2026-12-07-reopens-ship-3296)). Amended 2026-12-08 by ADR 0033 ([retention is chosen, and schema 6](#2026-12-08-retention-is-chosen-and-schema-6-adr-0033)).
 - **Date:** 2026-12-06
 - **Task:** SHIP-314.3, in M3
 - **Deciders:** the maintainers
@@ -117,3 +117,10 @@ A move out of Done that reopened the issue ([ADR 0026](0026-completion-contracts
 ## 2026-12-08: A restore's entry (ADR 0032)
 
 [ADR 0032](0032-backup-restore-and-format-upgrades.md#amendment-to-adr-0024-a-restores-entry-call-5) keeps activity out of backups: it stays each machine's log, and old rows inserted after newer ones would sort as new by `seq`. A restore records one entry of the new kind `project.restored` (the backup's `created_at` and `shipfr_version` in its fields) in place of `project.added`. No schema change: a build that doesn't know the kind skips the row.
+
+## 2026-12-08: Retention is chosen, and schema 6 (ADR 0033)
+
+[ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#retention-ship-201-call-9) makes the 90 days and 100,000 entries the defaults of the settings `retention.activity_days` (0 turns recording off) and `retention.activity_entries`, and adds `retention.activity_kinds`, the kinds recorded, all in the data folder's `config.json`. `listActivity`'s `retention` gains `recording` and `kinds`.
+
+- **Schema 6:** the column `allow_secret` (a write that added a secret on purpose) and the kinds `evidence.removed` and `execution.removed` (`shipfr prune`). The first write migrates a log of schema 1 to 5 in one transaction; a read never does.
+- **An older ShipFR** then finds a newer schema and leaves the file alone, as for schema 5. Until this build migrates it, an older ShipFR keeps pruning at its fixed 90 days.

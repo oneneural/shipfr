@@ -1458,14 +1458,15 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
 `service status` (`ServiceStatus`):
 
 ```json
-{ "running": true, "stale": false, "data_folder": "/Users/dana/Library/Application Support/shipfr", "pid": 4242, "address": "http://127.0.0.1:50445", "version": "0.2.0-pre.1", "started_at": "2026-11-30T10:00:00Z", "uptime_seconds": 754, "requests": 31, "network": ["http://192.168.1.20:50445"], "settings": { "port": 50445, "network": true } }
+{ "running": true, "stale": false, "data_folder": "/Users/dana/Library/Application Support/shipfr", "pid": 4242, "address": "http://127.0.0.1:50445", "version": "0.2.0-pre.1", "started_at": "2026-11-30T10:00:00Z", "uptime_seconds": 754, "requests": 31, "network": ["http://192.168.1.20:50445"], "settings": { "port": 50445, "network": true }, "owner_check": "enforced" }
 ```
 
 - `address` is always the loopback address this machine's clients use. `network` lists the addresses it answers at from the local network: empty when it listens on 127.0.0.1 only, null when it isn't running.
   `settings` is what the data folder's `config.json` says now ([ADR 0022](../../../docs/adr/0022-the-service-can-listen-on-the-local-network.md)): `port` (null: the OS picks) and `network`; the next start uses them, also when the service isn't running.
   Text shows a `Network` line per address, and a `Settings` line (`port 50445, network on`) only when a setting is saved.
+  `owner_check` is `enforced` when only this OS user reaches the service from this machine, `unavailable` where it can't be checked (Windows, or an older service), and null when it isn't running ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#only-the-owner-reaches-the-service-ship-61-calls-2-3)); text shows `Owner check  enforced`, or `unavailable: another user on this machine can reach this service`.
 
-- Not running: `running: false` (exit 0), with `pid`, `address`, `version`, `started_at`, `uptime_seconds` and `requests` null, and `stale: true` when a stopped service left its files (the next `start` or `stop` removes them). `requests` counts the requests the service answered before this one.
+- Not running: `running: false` (exit 0), with `pid`, `address`, `version`, `started_at`, `uptime_seconds`, `requests` and `owner_check` null, and `stale: true` when a stopped service left its files (the next `start` or `stop` removes them). `requests` counts the requests the service answered before this one.
 - `service start` (`ServiceStart`): `outcome` (`started`, or `already_running` when one runs; nothing changed) and `status`.
 - `service stop` (`ServiceStop`): `outcome` (`stopped` or `not_running`), the `pid` and `address` it stopped (null when none), and `removed_stale` (files a stopped service left were removed).
 - `service set` (`service.set`, `ServiceSet`): `previous` and `settings` (each `{ port, network }`) and `restart_needed`, true when a running service listens otherwise than the new settings say.

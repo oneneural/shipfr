@@ -1,6 +1,6 @@
 # ADR 0023: The board opens without signing in
 
-- **Status:** Accepted, 2026-12-05, as decision-62 asks (the founder, 2026-12-05). Supersedes the sign-in parts of [ADR 0007](0007-the-web-app-packaging-and-sign-in.md), [ADR 0020](0020-browser-writes.md) and [ADR 0022](0022-the-service-can-listen-on-the-local-network.md).
+- **Status:** Accepted, 2026-12-05, as decision-62 asks (the founder, 2026-12-05). Supersedes the sign-in parts of [ADR 0007](0007-the-web-app-packaging-and-sign-in.md), [ADR 0020](0020-browser-writes.md) and [ADR 0022](0022-the-service-can-listen-on-the-local-network.md). Amended 2026-12-08 by ADR 0033 ([another user on this machine is refused](#2026-12-08-another-user-on-this-machine-is-refused-adr-0033)).
 - **Date:** 2026-12-05
 - **Task:** SHIP-323, in M3
 - **Deciders:** the maintainers
@@ -60,3 +60,7 @@ A request with `Authorization` is judged on the token alone, as before: a wrong 
 - Other web pages the person visits still can't use the service: a DNS name is refused, a foreign `Origin` or cross-site request is refused, and the browser's preflight blocks a JSON POST from another origin.
 - A restart no longer signs anyone out. A board left open reconnects when the service comes back on the same port (a saved port, [ADR 0022](0022-the-service-can-listen-on-the-local-network.md)).
 - Authentication, scoped access and TLS come back in M6, for teams and sync.
+
+## 2026-12-08: Another user on this machine is refused (ADR 0033)
+
+The consequence "On this machine, it is any other user account" no longer holds on Linux and macOS: [ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#only-the-owner-reaches-the-service-ship-61-calls-2-3) refuses a connection from this machine whose OS user isn't the service's (`403 service.refused`, `details.reason: "owner"`), with or without the token, and seals the two cookies with private text. The board still opens without signing in for its owner, and with network listening on everyone on the local network still reaches it, as this record says. Windows is unchanged until slice 5.
