@@ -151,3 +151,7 @@ For the next tasks:
 - ZIP64, if a project ever needs more than 65,535 files or 4 GiB.
 - Images that issue bodies name outside every mount, once core finds a body's images.
 - Windows is untested, as for the rest of ShipFR; the writer uses `/` in names and the archive opens there.
+
+## 2026-12-08: Images issue bodies name, and backups (ADR 0032)
+
+[ADR 0032](0032-backup-restore-and-format-upgrades.md#amendment-to-adr-0025-images-issue-bodies-name-call-10) closes this record's "images that issue bodies name outside every mount": `export archive` also carries each local image an issue body names, resolved as `images.ts` resolves it (inside the project root, an allowed type, at most `MAX_IMAGE_BYTES`, never through a link), with the role `image`; `other_mount_files` no longer names them. The manifest stays version 1. ADR 0032's backup (`shipfr backup create`) is this archive plus a `shipfr-backup/` folder beside the project folder holding the runtime state and the review key, and it is restored by `shipfr backup restore`, which needs the safe zip reader this record didn't have. The archive keeps its rule: no HTTP route or MCP tool writes a path its caller names. A backup through HTTP or MCP goes only to the data folder's `backups/`.

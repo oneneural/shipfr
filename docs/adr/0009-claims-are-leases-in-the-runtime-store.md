@@ -63,3 +63,7 @@ Added 2026-12-02 (SHIP-12.6: SHIP-39, SHIP-40; decision-28). The plan was approv
 - **A clean MCP close keeps a claim that has a live execution** until its lease ends, so a restarted session can resume it. Claims without one are still released.
 - **A resume moves a live claim to the next generation** for the new session, with its own token. The old session then hears `conflict.claim_lost` with `superseded`, as for a claim granted after its own ended. A resume never revives an expired claim.
 - **Schema 5** adds `agent` and `session` to `claims` and an `executions` table; a claim and its execution change in one transaction.
+
+## 2026-12-08: A restore imports claims and moves the epoch on (ADR 0032)
+
+[ADR 0032](0032-backup-restore-and-format-upgrades.md#amendment-to-adr-0009-a-restore-imports-claims-and-moves-the-epoch-on) carries a project's claim, epoch and execution rows in a backup (holder digests only, machine paths nulled, never `claim_holders` or a holder token). A restore inserts them only when the store has none for the project, and in the same transaction moves the project's claim epoch on by one with the existing reason `reset` and `rotated_by: restore`, so no carried claim is live and every unfinished execution reads `reset`. A new reason would fail `claim_epochs`' CHECK and make older builds read the store as damaged. No schema change.
