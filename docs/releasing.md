@@ -149,6 +149,10 @@ In this order, against the installed tarball:
 20. **A Backlog.md import.** A second home project, IMP, imports the synthetic Backlog.md fixture (`apps/shipfr/test/fixtures/backlog-project`):
     - The dry run plans every file, with every record valid; `--apply` with its source revision writes exactly those files.
     - The project lists its 8 issues (`IMP-1.1` among them), `--verify` compares 16 records with zero differences, and the source is byte for byte as it was.
+21. **A backup restored on a second machine.** IMP, with a live claim, is backed up and restored into a second HOME and SHIPFR_HOME in the same sandbox:
+    - `backup create --project IMP` writes the backup into `backups/` (0600), and `backup list` lists it.
+    - On the second machine, `backup restore --dry-run` would register IMP, loses no link and writes nothing; the restore gives IMP's files byte for byte, the claim carried and none live, and the index built.
+    - The restored IMP has the same issue IDs and UIDs with IMP-1 unclaimed, `--verify` finds nothing lost, and `project upgrade --dry-run` finds it at the newest format.
 
 ## Run the release checks on a busy machine
 
