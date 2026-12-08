@@ -16,6 +16,7 @@ import type {
 	ShipfrError,
 } from "@shipfr/contracts";
 import type { BodyLineEdit, NestedMapping, NewExecutionEntry } from "@shipfr/markdown";
+import type { SecretPolicy } from "./secret-writes.ts";
 
 /**
  * The interfaces core needs from the outside world. Adapters implement them (the store for files, the app for the
@@ -997,6 +998,19 @@ export interface WritePlan {
 	readonly edited: readonly string[];
 	/** An edit: the body as it will be written, when it changes; null otherwise. */
 	readonly body: string | null;
+	/**
+	 * The file's bytes before (null for a new file) and as the write will leave them, with its path relative to the root,
+	 * so the journal checks for a secret the write would add before anything is written (ADR 0033). Never recorded.
+	 */
+	readonly text: WrittenText;
+}
+
+/** What a write does to one file's bytes (`WritePlan.text`). */
+export interface WrittenText {
+	/** Relative to the project root, with `/` (`.shipfr/issues/ATL-1-x.md`). */
+	readonly path: string;
+	readonly before: Uint8Array | null;
+	readonly after: Uint8Array;
 }
 
 /** Where a writer records its plan (doc-3 write path step 4). A failure to record stops the write untouched. */
@@ -2226,6 +2240,7 @@ export interface ActivityRecord {
 	readonly execution: ActivityEntry["execution"];
 	readonly fields: readonly string[] | null;
 	readonly move: ActivityEntry["move"];
+	readonly allow_secret: boolean;
 }
 
 /** What a page of the log asks for: newest first, before `before` when given. */
@@ -2314,6 +2329,16 @@ export interface Ports {
 	readonly activity?: ActivityStore;
 	/** Writing archives (ADR 0025): only the CLI's in-process ShipFR has it; `export archive` needs it. */
 	readonly archive?: ArchivePorts;
+	/** ShipFR's own live credentials, for the secret detector (ADR 0033); none: only the patterns are looked for. */
+	readonly credentials?: CredentialSource;
+	/** One call's secret policy (ADR 0033), set by the API for each write; none: a secret refuses, unallowed. */
+	readonly secrets?: SecretPolicy;
+}
+
+/** Where the detector learns ShipFR's own live credentials: the running service's token (ADR 0033). */
+export interface CredentialSource {
+	/** The credentials live now; never logged or shown. */
+	live(): readonly string[];
 }
 
 /**

@@ -1,0 +1,162 @@
+import type { SecretPattern } from "@shipfr/contracts";
+
+/**
+ * One secret found in a text (ADR 0033): its pattern and where it is, never its value. `start` and `end` are UTF-16
+ * offsets, for a caller that masks or compares; `line` and `column` are 1-based.
+ */
+export interface SecretMatch {
+	readonly pattern: SecretPattern;
+	readonly line: number;
+	readonly column: number;
+	readonly start: number;
+	readonly end: number;
+}
+
+interface Shape {
+	readonly pattern: SecretPattern;
+	/** Global and sticky-free; the look-arounds keep a match standing alone. */
+	readonly regex: RegExp;
+}
+
+/**
+ * The patterns, each standing alone: not preceded or followed by a character of its own set, so a longer word holding a
+ * prefix doesn't match. Placeholders such as `ghp_<token>` never match, and nothing is guessed from entropy.
+ */
+const SHAPES: readonly Shape[] = [
+	{
+		pattern: "private_key",
+		// The block, through its END line when it has one, so the index masks the key itself too.
+		regex: /-----BEGIN ([A-Z ]*)PRIVATE KEY-----(?:[\s\S]{0,16384}?-----END \1PRIVATE KEY-----)?/g,
+	},
+	{ pattern: "aws_access_key", regex: /(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])/g },
+	{
+		pattern: "github_token",
+		regex:
+			/(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{36}(?![A-Za-z0-9])|github_pat_[A-Za-z0-9_]{82}(?![A-Za-z0-9_]))/g,
+	},
+	{ pattern: "gitlab_token", regex: /(?<![A-Za-z0-9_-])glpat-[A-Za-z0-9_-]{20}(?![A-Za-z0-9_-])/g },
+	{ pattern: "slack_token", regex: /(?<![A-Za-z0-9_-])xox[abprs]-[A-Za-z0-9-]{10,}/g },
+	{ pattern: "stripe_key", regex: /(?<![A-Za-z0-9_])[sr]k_live_[A-Za-z0-9]{24,}/g },
+	{ pattern: "anthropic_key", regex: /(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{32,}/g },
+	{
+		pattern: "openai_key",
+		regex: /(?<![A-Za-z0-9_-])(?:sk-proj-[A-Za-z0-9_-]{32,}|sk-[A-Za-z0-9]{48}(?![A-Za-z0-9_-]))/g,
+	},
+	{ pattern: "npm_token", regex: /(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])/g },
+	{ pattern: "google_api_key", regex: /(?<![A-Za-z0-9_-])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/g },
+	{
+		pattern: "jwt",
+		regex:
+			/(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{7,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])/g,
+	},
+];
+
+/** A credential shorter than this is never looked for: it would match ordinary words. */
+const CREDENTIAL_MIN = 16;
+
+/** The characters a credential is made of (base64url), so one inside a longer run of them doesn't match. */
+const CREDENTIAL_CHAR = /[A-Za-z0-9_-]/;
+
+/**
+ * Every secret in `text`: the patterns, and each of `credentials` (ShipFR's own live ones, passed in by the caller)
+ * where it stands alone. Sorted by position; where two overlap, the first (the longer at a tie) is kept.
+ */
+export function findSecrets(text: string, credentials: readonly string[] = []): SecretMatch[] {
+	const found: { pattern: SecretPattern; start: number; end: number }[] = [];
+	for (const { pattern, regex } of SHAPES) {
+		// Cheap first: most texts hold no prefix at all.
+		if (!mayHold(text, pattern)) continue;
+		regex.lastIndex = 0;
+		for (const match of text.matchAll(regex)) {
+			found.push({ pattern, start: match.index, end: match.index + match[0].length });
+		}
+	}
+	for (const credential of new Set(credentials)) {
+		if (credential.length < CREDENTIAL_MIN) continue;
+		let at = text.indexOf(credential);
+		while (at !== -1) {
+			const end = at + credential.length;
+			const alone =
+				(at === 0 || !CREDENTIAL_CHAR.test(text[at - 1] ?? "")) &&
+				(end === text.length || !CREDENTIAL_CHAR.test(text[end] ?? ""));
+			if (alone) found.push({ pattern: "shipfr_credential", start: at, end });
+			at = text.indexOf(credential, at + 1);
+		}
+	}
+	if (found.length === 0) return [];
+	found.sort((a, b) => a.start - b.start || b.end - a.end);
+	const kept: SecretMatch[] = [];
+	let lastEnd = -1;
+	let line = 1;
+	let lineStart = 0;
+	let scanned = 0;
+	for (const each of found) {
+		if (each.start < lastEnd) continue;
+		lastEnd = each.end;
+		for (; scanned < each.start; scanned++) {
+			if (text.charCodeAt(scanned) === 10) {
+				line++;
+				lineStart = scanned + 1;
+			}
+		}
+		kept.push({ ...each, line, column: each.start - lineStart + 1 });
+	}
+	return kept;
+}
+
+const PREFIXES: Readonly<Record<Exclude<SecretPattern, "shipfr_credential">, readonly string[]>> = {
+	private_key: ["PRIVATE KEY-----"],
+	aws_access_key: ["AKIA", "ASIA"],
+	github_token: ["gh", "github_pat_"],
+	gitlab_token: ["glpat-"],
+	slack_token: ["xox"],
+	stripe_key: ["_live_"],
+	anthropic_key: ["sk-ant-"],
+	openai_key: ["sk-"],
+	npm_token: ["npm_"],
+	google_api_key: ["AIza"],
+	jwt: ["eyJ"],
+};
+
+function mayHold(text: string, pattern: SecretPattern): boolean {
+	if (pattern === "shipfr_credential") return true;
+	return PREFIXES[pattern].some((prefix) => text.includes(prefix));
+}
+
+/** The mask character: `•` in place of each character of a secret, so offsets, lines and lengths stay true. */
+const SECRET_MASK = "•";
+
+/**
+ * `text` with every secret replaced by `•` of the same length (line breaks inside a private key block kept), so heading
+ * positions and lines stay true and no part of the value is left (ADR 0033, the search index).
+ */
+export function maskSecrets(text: string, credentials: readonly string[] = []): string {
+	const matches = findSecrets(text, credentials);
+	if (matches.length === 0) return text;
+	let out = "";
+	let at = 0;
+	for (const { start, end } of matches) {
+		out += text.slice(at, start);
+		out += text.slice(start, end).replace(/[^\r\n]/g, SECRET_MASK);
+		at = end;
+	}
+	return out + text.slice(at);
+}
+
+/**
+ * The secrets of `after` that `before` didn't hold (ADR 0033: only a new secret refuses a write): a match whose value
+ * appears nowhere in `before` among its own matches. A secret the file already held (added outside ShipFR) doesn't
+ * count, wherever it moved.
+ */
+export function newSecrets(
+	before: string | null,
+	after: string,
+	credentials: readonly string[] = [],
+): SecretMatch[] {
+	const found = findSecrets(after, credentials);
+	if (found.length === 0 || before === null) return found;
+	const held = new Set(
+		findSecrets(before, credentials).map(({ start, end }) => before.slice(start, end)),
+	);
+	return found.filter(({ start, end }) => !held.has(after.slice(start, end)));
+}

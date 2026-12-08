@@ -139,6 +139,21 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		}
 	});
 
+	// A credential is never read from a URL (ADR 0033): one in the query string is refused, whatever else it carries,
+	// so no address with a token in it works anywhere, or is worth keeping in a history or a log.
+	app.use(async (c, next) => {
+		const names = [...new URL(c.req.url).searchParams.keys()].map((name) => name.toLowerCase());
+		if (names.some((name) => CREDENTIAL_PARAMS.has(name))) {
+			return refuse(
+				c,
+				401,
+				"token",
+				"The service never reads a credential from a URL; send the token in the Authorization header.",
+			);
+		}
+		await next();
+	});
+
 	app.use(async (c, next) => {
 		const port = options.port();
 		const loopback = [`127.0.0.1:${port}`, `localhost:${port}`];
@@ -463,6 +478,9 @@ function answer(c: Context, outcome: Outcome<unknown>, status?: number): Respons
 	const code = status ?? (outcome.ok ? 200 : HTTP_STATUS[ERROR_CATEGORY[outcome.error.code]]);
 	return c.json(outcome, code as ContentfulStatusCode);
 }
+
+/** The query names a credential could be sent under, refused on every route (ADR 0033). */
+const CREDENTIAL_PARAMS: ReadonlySet<string> = new Set(["token", "access_token", "key"]);
 
 function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: string): Response {
 	return answer(

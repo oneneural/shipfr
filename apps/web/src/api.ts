@@ -40,13 +40,15 @@ import {
 import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
 import type { ImageSource } from "./images.ts";
 import { PAUSE_POLL_MS, type Pause, pauseOf } from "./paused.ts";
+import { confirmingSecrets } from "./secret-confirm.ts";
 import { ApiError, unwrap } from "./state.ts";
 
 /**
  * The one way the app reaches ShipFR: the local service that served this page, with no token and no sign-in. The
- * service answers it on ADR 0020's browser routes, from this page's own origin only (ADR 0023).
+ * service answers it on ADR 0020's browser routes, from this page's own origin only (ADR 0023). A write refused for a
+ * secret asks the person first, and goes again with `allow_secret` only on yes (ADR 0033).
  */
-export const service: ServiceClient = createServiceClient({ address: "" });
+export const service: ServiceClient = confirmingSecrets(createServiceClient({ address: "" }));
 
 /** The web app has no folder of its own; a project is always named, so this only fills the scope. */
 export const NO_FOLDER = "/";

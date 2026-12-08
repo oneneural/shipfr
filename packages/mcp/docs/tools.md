@@ -472,7 +472,14 @@ The same key with other arguments, another project or the other tool is `conflic
 A call whose process was killed mid-write can be sent again with its key: the write is settled first, so it is applied once.
 Keys are kept for 7 days ([the runtime store](../../store/docs/data-folder.md#the-runtime-store-runtimesqlite)).
 
-## Results
+## Secrets
+
+Every tool that writes text to a project file (36 of them: each create and edit, comments, notes and criteria, documents, Git links, evidence, requests, executions, claims and controls) takes an optional `allow_secret` ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#project-files-call-4-a)).
+
+- Without it, a call whose write would add a secret (an API key, a private key block, the service's own token) is `content.secret` (`validation_failed`) with `details` `path`, `field`, `pattern` and `line`, never the value, and nothing is written. The hint says to remove it or send the call again with `allow_secret`.
+- With `allow_secret: true`, the same call writes it and warns `content.secret_allowed` in `meta.warnings`; the activity log marks the change ([secrets](../../core/docs/secrets.md)).
+- A secret a file already held doesn't stop an unrelated write; `issue_show` warns `content.secret_suspected` where one is, and `search` never finds or shows one.
+
 
 - `structuredContent` is the envelope: `schema_version`, `ok`, `command` (`project.list`, `issue.edit` and so on, as the CLI), then `data` and `meta.warnings`, or `error` with `code`, `category`, `message`, `hint`, `retryable` and `details`.
 - The one `text` content block holds the same JSON, for clients that read only text, except for a successful `issue_context` in the `markdown` format: its text block is the Markdown pack (ADR 0015, call 5), which holds every fact the envelope has.

@@ -238,6 +238,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
 			edited: [],
 			body: null,
+			text: { path: `.shipfr/imports/${name}`, before: null, after: file.bytes },
 		});
 		this.beforeCreate?.(`.shipfr/imports/${name}`);
 		if (this.importConfigs.get(root)?.has(name) === true) return { kind: "exists" };
@@ -262,6 +263,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`],
 			edited: [],
 			body: null,
+			text: { path: `.shipfr/imports/${name}`, before: bytes, after: replace.bytes },
 		});
 		this.beforeCreate?.(`.shipfr/imports/${name}`);
 		this.importConfig(root, name, replace.bytes);
@@ -308,6 +310,7 @@ export class MemoryContent implements ContentStore {
 			temps: [".project.md.1.0000000a.tmp"],
 			edited: result.edited.map(({ key }) => key),
 			body: null,
+			text: { path: ".shipfr/project.md", before: bytes, after: result.bytes },
 		});
 		this.descriptorFieldWrites.push({ root, edit, locked: (this.locks?.held.size ?? 0) > 0 });
 		this.descriptors.set(real, result.bytes);
@@ -418,6 +421,7 @@ export class MemoryContent implements ContentStore {
 			temps: [".project.md.1.0000000a.tmp"],
 			edited: [edit.key],
 			body: null,
+			text: { path: ".shipfr/project.md", before: bytes, after: result.bytes },
 		});
 		this.descriptorWrites.push({ root, edit, locked: (this.locks?.held.size ?? 0) > 0 });
 		this.descriptors.set(real, result.bytes);
@@ -601,6 +605,7 @@ export class MemoryContent implements ContentStore {
 			],
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
+			text: { path: `.shipfr/issues/${name}`, before: entry, after: result.bytes },
 		});
 		if (reviews.some((review) => this.reviews.get(root)?.has(review.name) === true)) {
 			return { kind: "review_exists" };
@@ -647,6 +652,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
 			edited: keysOf(file),
 			body: null,
+			text: { path: `.shipfr/issues/${name}`, before: null, after: bytes },
 		});
 		this.beforeCreate?.(`.shipfr/issues/${name}`);
 		if (this.issues.get(root)?.has(name) === true) return { kind: "exists" };
@@ -687,6 +693,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
 			edited: "bytes" in document ? [] : (document.fields?.map(({ key }) => key) ?? []),
 			body: null,
+			text: { path: target.path, before: null, after: bytes },
 		});
 		this.beforeCreate?.(target.path);
 		if (this.documents.has(absolute) || this.folders.has(absolute)) return { kind: "exists" };
@@ -731,6 +738,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${posix.basename(target.path)}.1.0000000a.tmp`],
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
+			text: { path: target.path, before: bytes, after: result.bytes },
 		});
 		this.documentWrites.push({
 			path: target.path,
@@ -835,6 +843,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
 			edited: file.fields.map(({ key }) => key),
 			body: null,
+			text: { path: `.shipfr/executions/${name}`, before: null, after: bytes },
 		});
 		if (this.executions.get(root)?.has(name) === true) return { kind: "exists" };
 		this.executionWrites.push({ name, kind: "create", locked: (this.locks?.held.size ?? 0) > 0 });
@@ -870,6 +879,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000c.tmp`],
 			edited: [],
 			body: null,
+			text: { path: `.shipfr/executions/${name}`, before: current, after: result.bytes },
 		});
 		this.executionWrites.push({ name, kind: "append", locked: (this.locks?.held.size ?? 0) > 0 });
 		this.execution(root, name, result.bytes);
@@ -953,6 +963,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
 			edited: keysOf(file),
 			body: null,
+			text: { path: `.shipfr/comments/${name}`, before: null, after: bytes },
 		});
 		await this.duringCommentCreate?.(root, name);
 		this.beforeCreate?.(`.shipfr/comments/${name}`);
@@ -1042,6 +1053,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
 			edited: keysOf(file),
 			body: null,
+			text: { path: `.shipfr/reviews/${name}`, before: null, after: bytes },
 		});
 		await this.duringReviewCreate?.(root, name);
 		this.beforeCreate?.(`.shipfr/reviews/${name}`);
@@ -1143,6 +1155,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
 			edited: keysOf(file),
 			body: null,
+			text: { path: `.shipfr/evidence/${name}`, before: null, after: bytes },
 		});
 		await this.duringEvidenceCreate?.(root, name);
 		this.beforeCreate?.(`.shipfr/evidence/${name}`);
@@ -1229,6 +1242,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
 			edited: keysOf(file),
 			body: null,
+			text: { path: `.shipfr/requests/${name}`, before: null, after: bytes },
 		});
 		await this.duringRequestCreate?.(root, name);
 		this.beforeCreate?.(`.shipfr/requests/${name}`);
@@ -1315,6 +1329,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
 			edited: keysOf(file),
 			body: null,
+			text: { path: `.shipfr/controls/${name}`, before: null, after: bytes },
 		});
 		await this.duringControlCreate?.(root, name);
 		this.beforeCreate?.(`.shipfr/controls/${name}`);
@@ -1401,6 +1416,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
 			edited: keysOf(file),
 			body: null,
+			text: { path: `.shipfr/git-links/${name}`, before: null, after: bytes },
 		});
 		await this.duringGitLinkCreate?.(root, name);
 		this.beforeCreate?.(`.shipfr/git-links/${name}`);
@@ -1463,6 +1479,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
 			edited: keysOf(file),
 			body: null,
+			text: { path: `.shipfr/milestones/${name}`, before: null, after: bytes },
 		});
 		this.beforeCreate?.(`.shipfr/milestones/${name}`);
 		if (this.milestones.get(root)?.has(name) === true) return { kind: "exists" };
@@ -1495,6 +1512,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`],
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
+			text: { path: `.shipfr/milestones/${name}`, before: current, after: result.bytes },
 		});
 		this.milestoneWrites.push({ name, kind: "edit", locked: (this.locks?.held.size ?? 0) > 0 });
 		this.milestone(root, name, result.bytes);
@@ -1560,6 +1578,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
 			edited: keysOf(file),
 			body: null,
+			text: { path: `.shipfr/epics/${name}`, before: null, after: bytes },
 		});
 		this.beforeCreate?.(`.shipfr/epics/${name}`);
 		if (this.epics.get(root)?.has(name) === true) return { kind: "exists" };
@@ -1592,6 +1611,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`],
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
+			text: { path: `.shipfr/epics/${name}`, before: current, after: result.bytes },
 		});
 		this.epicWrites.push({ name, kind: "edit", locked: (this.locks?.held.size ?? 0) > 0 });
 		this.epic(root, name, result.bytes);
@@ -1659,6 +1679,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
 			edited: keysOf(file),
 			body: null,
+			text: { path: `.shipfr/views/${name}`, before: null, after: bytes },
 		});
 		this.beforeCreate?.(`.shipfr/views/${name}`);
 		if (this.views.get(root)?.has(name) === true) return { kind: "exists" };
@@ -1691,6 +1712,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`],
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
+			text: { path: `.shipfr/views/${name}`, before: current, after: result.bytes },
 		});
 		this.viewWrites.push({ name, kind: "edit", locked: (this.locks?.held.size ?? 0) > 0 });
 		this.view(root, name, result.bytes);
@@ -1771,6 +1793,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
 			edited: keysOf(file),
 			body: null,
+			text: { path: `.shipfr/cycles/${name}`, before: null, after: bytes },
 		});
 		this.beforeCreate?.(`.shipfr/cycles/${name}`);
 		if (this.cycles.get(root)?.has(name) === true) return { kind: "exists" };
@@ -1803,6 +1826,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`],
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
+			text: { path: `.shipfr/cycles/${name}`, before: current, after: result.bytes },
 		});
 		this.cycleWrites.push({ name, kind: "edit", locked: (this.locks?.held.size ?? 0) > 0 });
 		this.cycle(root, name, result.bytes);
@@ -1868,6 +1892,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
 			edited: keysOf(file),
 			body: null,
+			text: { path: `.shipfr/releases/${name}`, before: null, after: bytes },
 		});
 		this.beforeCreate?.(`.shipfr/releases/${name}`);
 		if (this.releases.get(root)?.has(name) === true) return { kind: "exists" };
@@ -1900,6 +1925,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`],
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
+			text: { path: `.shipfr/releases/${name}`, before: current, after: result.bytes },
 		});
 		this.releaseWrites.push({ name, kind: "edit", locked: (this.locks?.held.size ?? 0) > 0 });
 		this.release(root, name, result.bytes);
@@ -1932,6 +1958,7 @@ export class MemoryContent implements ContentStore {
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
 			edited: [],
 			body: null,
+			text: { path: `.shipfr/workflows/${name}`, before: null, after: file.bytes },
 		});
 		this.beforeCreate?.(`.shipfr/workflows/${name}`);
 		if (this.workflows.get(root)?.has(name) === true) return { kind: "exists" };
@@ -1967,6 +1994,7 @@ export class MemoryContent implements ContentStore {
 			temps: [".project.md.1.0000000a.tmp"],
 			edited: [],
 			body: null,
+			text: { path: ".shipfr/project.md", before: bytes, after: replace.bytes },
 		});
 		this.beforeCreate?.(".shipfr/project.md");
 		this.descriptorReplaces.push({ root, locked: (this.locks?.held.size ?? 0) > 0 });

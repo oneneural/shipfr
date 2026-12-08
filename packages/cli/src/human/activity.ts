@@ -24,7 +24,8 @@ export function activityList(list: ActivityList, ctx: HumanContext): string {
 		localTime(entry.at, ctx.timeZone),
 		...(workspace ? [entry.project.key ?? entry.project.uid] : []),
 		whoOf(entry),
-		whatOf(entry, list.workflow_states[entry.project.uid]),
+		// A write that added a secret because it said so says that too (ADR 0033).
+		`${whatOf(entry, list.workflow_states[entry.project.uid])}${entry.allow_secret ? "  (secret allowed)" : ""}`,
 	]);
 	return `${[
 		style.bold(heading),

@@ -1,12 +1,13 @@
 import type { Scope } from "./api.ts";
 import type { Diagnostic } from "./diagnostic.ts";
+import type { SecretAllowance } from "./secrets.ts";
 
 /**
  * The Backlog.md import (ADR 0017, "The Backlog.md import"): `shipfr import backlog <folder>` with `--dry-run` reports
  * what the import would write into a project, writing nothing; `--apply` writes it, once, into an empty project;
  * `--verify` maps every imported record back to Backlog.md form and compares it with the source, writing nothing.
  */
-export interface ImportBacklogInput {
+export interface ImportBacklogInput extends SecretAllowance {
 	readonly scope: Scope;
 	/**
 	 * The Backlog.md folder (the one holding `tasks/` and the rest, with `config.yml` inside or Backlog.md 1.57's

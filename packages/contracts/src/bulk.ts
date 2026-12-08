@@ -2,6 +2,7 @@ import type { Scope } from "./api.ts";
 import type { ClaimHolder } from "./claim.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { IssueSummary, ProjectRef } from "./issue.ts";
+import type { SecretAllowance } from "./secrets.ts";
 
 // Bulk edits (ADR 0031, SHIP-151): one change to many issues, each its own revision-checked write, with a result per
 // issue and no rollback.
@@ -68,7 +69,7 @@ export interface BulkItemInput {
  * are grouped by project, the projects in the order first named; each project's items apply in the given order. There
  * is no rollback.
  */
-export interface BulkEditIssuesInput {
+export interface BulkEditIssuesInput extends SecretAllowance {
 	readonly scope: Scope;
 	readonly items: readonly BulkItemInput[];
 	/** At least one field. */

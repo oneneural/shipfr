@@ -18,6 +18,7 @@ import { criteriaDiagnostics, criteriaOf, readCriteria } from "./criteria.ts";
 import { hasError, locate, sortDiagnostics } from "./frontmatter-rules.ts";
 import type { SourceRead } from "./ports.ts";
 import { isRank, RANK_READ_MAX } from "./rank.ts";
+import { suspectedInSource } from "./secret-writes.ts";
 import { validateIssue } from "./validate-issue.ts";
 
 export const ISSUES_FOLDER = ".shipfr/issues";
@@ -255,6 +256,8 @@ function checkIssue(
 				...(links.self ? [selfEntryDiagnostic(source)] : []),
 				...(relatedSelf ? [selfEntryDiagnostic(source, "related")] : []),
 				...criteriaDiagnostics(criteria, source.bodyLine),
+				// A secret written outside ShipFR (ADR 0033): warned where it is, never shown.
+				...suspectedInSource(file, source),
 			],
 			validation.newerSchema,
 		),

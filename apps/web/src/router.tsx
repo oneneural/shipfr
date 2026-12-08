@@ -19,6 +19,7 @@ import { CommandPalette } from "./components/command-palette.tsx";
 import { NewProjectDialog } from "./components/new-project.tsx";
 import { PausedNotice } from "./components/paused-notice.tsx";
 import { ArchivedNotice } from "./components/project-notice.tsx";
+import { SecretConfirmDialog } from "./components/secret-confirm.tsx";
 import { ShortcutHost } from "./components/shortcut-host.tsx";
 import { Sidebar } from "./components/sidebar.tsx";
 import { StatusBar } from "./components/status-bar.tsx";
@@ -121,6 +122,7 @@ function Shell(): ReactElement {
 			{offered === undefined ? null : <CommandPalette projects={offered} current={current} />}
 			<ShortcutHost />
 			<NewProjectDialog />
+			<SecretConfirmDialog />
 		</div>
 	);
 }

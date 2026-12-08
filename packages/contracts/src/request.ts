@@ -3,6 +3,7 @@ import type { CommentAuthor } from "./comment.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { ProjectRef } from "./issue.ts";
 import type { UnverifiedReason } from "./review.ts";
+import type { SecretAllowance } from "./secrets.ts";
 
 /** The folder of request and resolution files, relative to the project root (ADR 0001 reserved it; ADR 0029). */
 export const REQUESTS_FOLDER = ".shipfr/requests";
@@ -156,7 +157,7 @@ export interface RequestOptionInput {
 }
 
 /** Asks a person, or anyone, on an issue (ADR 0029): a new file, never over another, numbered under the lock. */
-export interface AskRequestInput {
+export interface AskRequestInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The issue: a readable ID (any case) or a UID. */
 	readonly ref: string;
@@ -215,7 +216,7 @@ export interface RequestList {
  * surface is needed for an `answer_by: person` request (`request.person_required`), and the asker can't answer its
  * own (`request.own_request`).
  */
-export interface AnswerRequestInput {
+export interface AnswerRequestInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The request's ID (any case) or UID. */
 	readonly id: string;
@@ -238,7 +239,7 @@ export interface AnswerRequestInput {
 }
 
 /** Withdraws a request (ADR 0029): by its asker, or by a person dismissing it from the web or a terminal. */
-export interface WithdrawRequestInput {
+export interface WithdrawRequestInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The request's ID (any case) or UID. */
 	readonly id: string;

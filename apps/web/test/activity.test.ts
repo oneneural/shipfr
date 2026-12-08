@@ -31,6 +31,7 @@ function entry(overrides: Partial<ActivityEntry>): ActivityEntry {
 		execution: null,
 		fields: null,
 		move: null,
+		allow_secret: false as boolean,
 		...overrides,
 	};
 }

@@ -1,19 +1,20 @@
-import type {
-	ArchiveExporter,
-	ArchiveProjectInput,
-	BacklogImportResult,
-	BindingRoute,
-	BundleImportResult,
-	Diagnostic,
-	ExecutionRunner,
-	ExecutionWorkspaceInput,
-	ImageReader,
-	IssueClaim,
-	Outcome,
-	ProjectArchiveResult,
-	ProjectDetail,
-	Scope,
-	ShipfrApi,
+import {
+	type ArchiveExporter,
+	type ArchiveProjectInput,
+	type BacklogImportResult,
+	type BindingRoute,
+	type BundleImportResult,
+	type Diagnostic,
+	type ExecutionRunner,
+	type ExecutionWorkspaceInput,
+	type ImageReader,
+	type IssueClaim,
+	type Outcome,
+	type ProjectArchiveResult,
+	type ProjectDetail,
+	type Scope,
+	SECRET_WRITE_METHODS,
+	type ShipfrApi,
 } from "@shipfr/contracts";
 import { type ActivityScope, checkActivityInput, listActivity } from "./activity.ts";
 import { addProject } from "./add-project.ts";
@@ -110,6 +111,7 @@ import { listReviews } from "./review-reads.ts";
 import { reviewPlan } from "./review-writes.ts";
 import { resolveProject } from "./scope.ts";
 import { checkSearchInput, type SearchScope, search } from "./search.ts";
+import { secretPolicy, underPolicy, withAllowed } from "./secret-writes.ts";
 import { submitIssue } from "./submit.ts";
 import { wholeSeconds } from "./time.ts";
 import { showWorkflow, useWorkflow, validateWorkflow } from "./use-workflow.ts";
@@ -131,6 +133,28 @@ interface Prepared {
 }
 
 export function createShipfr(ports: Ports): Shipfr {
+	const shipfr = buildShipfr(ports);
+	const secured: Record<string, unknown> = {};
+	// Each method that writes text to a project file runs under its own call's secret policy (ADR 0033).
+	for (const name of SECRET_WRITE_METHODS) {
+		secured[name] = async (input: Record<string, unknown>): Promise<Outcome<unknown>> => {
+			const plain = shipfr[name] as (input: unknown) => Promise<Outcome<unknown>>;
+			// An input that isn't an object is the method's own to refuse.
+			if (typeof input !== "object" || input === null) return plain(input);
+			const policy = secretPolicy(ports, input);
+			if (!policy.ok) return policy;
+			const { allow_secret: _allow, ...rest } = input;
+			// The method over ports under this call's policy: cheap to build, and nothing in it outlives the call.
+			const method = buildShipfr(underPolicy(ports, policy.value))[name] as (
+				input: unknown,
+			) => Promise<Outcome<unknown>>;
+			return withAllowed(await method(rest), policy.value);
+		};
+	}
+	return { ...shipfr, ...(secured as Partial<Shipfr>) };
+}
+
+function buildShipfr(ports: Ports): Shipfr {
 	// Read operations get only the reading half of each port, so they can't write (SHIP-45).
 	const reader: Readers = { content: ports.content, registry: ports.registry, git: ports.git };
 	const claims: { reader: ClaimReader; clock: Clock } = {

@@ -53,6 +53,7 @@ export function activityOf(change: Change, at: Date): ActivityRecord | null {
 		execution: null,
 		fields: null,
 		move: null,
+		allow_secret: change.allow_secret === true,
 	} satisfies Partial<ActivityRecord>;
 	if (change.kind === "document.changed") {
 		return {
@@ -349,6 +350,7 @@ function entryOf(
 		execution: record.execution,
 		fields: record.fields,
 		move: record.move,
+		allow_secret: record.allow_secret,
 	};
 }
 

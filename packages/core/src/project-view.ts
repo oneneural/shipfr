@@ -3,6 +3,7 @@ import { sortDiagnostics } from "./frontmatter-rules.ts";
 import { readMounts } from "./mounts.ts";
 import type { ContentReader, RegistryEntry } from "./ports.ts";
 import { joinRepositories, readRepositories, staleBindings, staleWarning } from "./repositories.ts";
+import { suspectedInSource } from "./secret-writes.ts";
 import { validateDescriptor } from "./validate-descriptor.ts";
 
 export const DESCRIPTOR_FILE = ".shipfr/project.md";
@@ -129,10 +130,12 @@ async function readProject(
 		documentation: readMounts(data.documentation, source.keyLines.get("documentation")).mounts,
 		repositories: joinRepositories(items, bindings),
 		state,
-		diagnostics:
-			stale.length === 0
-				? validation.diagnostics
-				: sortDiagnostics([...validation.diagnostics, ...stale]),
+		diagnostics: sortDiagnostics([
+			...validation.diagnostics,
+			...stale,
+			// A secret written outside ShipFR (ADR 0033): warned where it is, never shown.
+			...suspectedInSource(DESCRIPTOR_FILE, source),
+		]),
 		descriptor: descriptor(source.revision),
 	};
 }
