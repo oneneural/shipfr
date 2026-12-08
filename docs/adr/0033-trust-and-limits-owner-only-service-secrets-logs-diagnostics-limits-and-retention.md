@@ -15,19 +15,19 @@ A stranger can trust ShipFR not to leak or bloat what they give it. As decided:
 - **A secret never lands in a project file unasked.** A write that would add one is refused with `content.secret`, unless it says `allow_secret`, which activity records. The search index masks secrets, and no ShipFR URL carries a credential (calls 4, 5).
 - **Logs are private:** one funnel for every line, with secrets masked, 500 characters at most, no bodies, and parse errors reduced to their code (call 6).
 - **Diagnostics are made only on request:** `shipfr diagnostics` writes one readable JSON file, redacted, for the person to read before sharing. Nothing is ever sent (call 7).
-- **Limits are settings,** machine-wide in `config.json`, and every one refuses with `limit.exceeded` (calls 1, 8).
+- **Limits are settings,** machine-wide in `config.json`. A write or an operation over a limit is refused with `limit.exceeded`; a read, serve or archive that skips a file over one keeps today's skip reason, with details naming the limit (calls 1, 8).
 - **Retention is chosen:** how long activity is kept and what it records; evidence and finished executions removed only by a person-run `shipfr prune`; transcript paths kept out of project files by a setting (call 9).
 - **Format v1 holds.** No project file gains a key or folder. `config.json` gains two keys and the data folder one file, which the current release keeps and ignores, as measured [below](#what-the-current-release-does-with-these-files).
 
 | Part | Built by |
 | --- | --- |
 | The owner check, `service.refused` `owner`, `owner_check` | SHIP-346.2 |
-| `browser.key`, `GET /v1/web/key` and the sealed cookies | SHIP-346.3 |
-| The secret detector, `content.secret`, `allow_secret`, `content.secret_suspected`, the index's masking (index schema 12), URLs | SHIP-346.4 |
+| `browser.key`, `GET /v1/web/key`, `store.browser_key_invalid` and the sealed cookies | SHIP-346.3 |
+| The secret detector, `content.secret`, `allow_secret`, `content.secret_allowed`, `content.secret_suspected`, the index's masking (index schema 12), URLs | SHIP-346.4 |
 | The log funnel | SHIP-346.5 |
 | `shipfr diagnostics` and `collectDiagnostics` | SHIP-346.6 |
 | `limits`, `shipfr settings`, `showSettings`, `setSettings`, `settings_show`, `limit.exceeded` | SHIP-346.7 |
-| `retention`, activity schema 6, `shipfr prune`, `pruneProject`, `retention.transcript_refused` | SHIP-346.8 |
+| `retention`, activity schema 6, `shipfr prune` and its journal operations, `pruneProject`, `retention.transcript_refused` | SHIP-346.8 |
 
 ## Context
 
@@ -40,7 +40,7 @@ What main (023284cf) does today:
 - **ShipFR's own credentials are already user-only:** the service token in `service/service.json`, the CLI's holder tokens in `holders/` (only their digests in `runtime.sqlite`), and `review.key`. No output carries them ([ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)). Git link URLs refuse a user or password, and bound remotes are stored without them ([ADR 0016](0016-the-shipfr-home-and-repository-bindings.md), [ADR 0028](0028-git-links-are-one-markdown-file-each.md)).
 - **User text is not checked.** An API key pasted into a note goes into a committed file, and `index.sqlite` indexes it and shows it in snippets.
 - **Logs are free text.** `service.log` (0600, emptied at each start) gets start, stop, settle and watcher lines, and anything Node prints to stderr. MCP writes `shipfr mcp: <message>` to its client's stderr. Nothing masks or bounds a line. There is no diagnostic bundle, telemetry or license check.
-- **Limits are fixed and refuse in five ways:** an issue body over 1 MiB (`invalid_input`), a document over 1 MiB (`invalid_input`, `details.reason: "too_large"`), a bulk edit over 500 (`bulk.too_many`), a request over 8 MiB (413 `invalid_input`), an export file over 64 MiB or an image over 10 MiB (skipped, `too_large`), an import bundle over 64 MiB.
+- **Limits are fixed and answer in six ways:** an issue body over 1 MiB (`invalid_input`), a document write over 1 MiB (`invalid_input`, `details.reason: "too_large"`), any other project file a write would leave over 1 MiB (the content store's `io.failure`), a bulk edit over 500 (`bulk.too_many`), a request over 8 MiB (413 `invalid_input`), an import bundle over 64 MiB (`import.source_invalid`, `details.reason: "too_large"`). Reads skip instead: an issue or record file over 1 MiB is `file.unreadable`, a document over 1 MiB is skipped as `too_large`, and an image over 10 MiB or an export file over 64 MiB is skipped as `too_large`.
 - **Retention is fixed:** activity keeps 90 days and 100,000 entries ([ADR 0024](0024-activity-is-a-machine-local-log.md)). Evidence and execution files are committed project files, never removed by ShipFR. "Transcript references" have no format: the nearest are an execution entry's links and an evidence record's `artifact`, which can name a path such as an agent's session log on one machine.
 
 ## Decision
@@ -58,20 +58,22 @@ What main (023284cf) does today:
 
 | Platform | How | Without root |
 | --- | --- | --- |
-| Linux | Read `/proc/net/tcp`, then `/proc/net/tcp6` for a mapped address. The row whose local address is the peer's address and port, and whose remote address is the service's, gives the owner's UID; compare it with `process.getuid()` | Yes: every row is readable |
+| Linux | Read `/proc/net/tcp` for an IPv4 peer, `/proc/net/tcp6` for `::1` and mapped (`::ffff:`) peers. The row whose local address is the peer's address and port, and whose remote address is the service's, gives the socket owner's UID; compare it with the owner's UID | Yes: every row is readable |
 | macOS | Run `lsof -nP -a -u <owner uid> -iTCP@<peer address>:<peer port>` and look for a row whose local end is the peer's address and port | Yes: lsof shows only the owner's own processes, so another user's socket is not found |
 | Windows | Node can't read a socket's owner | Not checked (call 2) |
 
 - **Which connections:** those from loopback (127/8, `::1`, `::ffff:127.x`) and, with network listening on, from this machine's own addresses (`machineAddresses()`), since a local user can connect through the LAN address too. A peer on another machine keeps [ADR 0022](0022-the-service-can-listen-on-the-local-network.md)'s rules: network listening is the person's opt-in to their network.
 - **Refused:** `403 service.refused`, `details.reason: "owner"`, message `This ShipFR belongs to another user on this machine.`, hint `Run your own: shipfr service start.`. It applies to token and browser requests alike, before the token is judged, and to `/`, the web app's pages and assets too.
 - **Fails closed** on Linux and macOS: an unreadable `/proc` file, no matching row (the connection closed first), lsof missing, failing or taking more than 2 s each refuse that connection with `reason: "owner"` and log one line per cause (`owner check failed: <cause>`, never the peer's process).
-- **Windows** serves as today (call 2-A) until slice 5 (SHIP-197) tests Windows.
+- **The owner's UID** is read once in `apps/shipfr/src/bin.ts` (the only file that reads `process`) and passed to the service as `ServiceOptions.ownerUid`, beside today's `user`; the service and the store never call `process.getuid()` themselves. Tests pass another UID.
+- **Windows** serves as today (call 2-A) until slice 5 (SHIP-197) tests Windows: `bin.ts` passes no UID there.
 - **What it shows:** `ServiceStatus` gains `owner_check`: `"enforced"`, `"unavailable"` (Windows) or null when the service isn't running. `shipfr service status` prints `Owner check  enforced` (or `unavailable: another user on this machine can reach this service`), and diagnostics carries it. `RefusedReason` gains `"owner"`.
 
 ### The browser's private preferences are sealed (call 3)
 
 - **`browser.key`** in the data folder: 32 random bytes, mode 0600, made with the first request for it (written and flushed under a temporary name, then linked to its own, as `review.key` is). A file that isn't a regular file of 32 bytes owned by the user is never used or replaced: the page then keeps its two preferences in memory only and says so once.
 - **`GET /v1/web/key`** answers `{ ok: true, data: { key } }` (base64url) with `Cache-Control: no-store`. It is on the browser list (the owner check guards it), and a token call may use it too. The page keeps the key in memory only.
+- **A damaged key:** when `browser.key` is there but isn't a regular file of 32 bytes owned by the user, or can't be read or made, the route answers `503` with **`store.browser_key_invalid`** (`store_unavailable`), `details: { reason }`, one of `not_a_file`, `wrong_size`, `not_owned` or `unreadable`, and the hint to remove the file so the next request makes a new one. The file is never repaired or replaced.
 - **Two cookies change name and hold sealed values:** `shipfr_me_sealed` and `shipfr_recent_views_sealed`. A value is `v1.<iv>.<ciphertext>`, each base64url: AES-256-GCM with a 12-byte random IV, the cookie's name as additional data (a value moved to another cookie doesn't open). The attributes stay `Path=/; Max-Age=34560000; SameSite=Strict`.
 - **The first load of the new build** reads `shipfr_me` and `shipfr_recent_views` if present, seals them under the new names and clears the old ones. A sealed value that doesn't open (another key, damaged, another version) reads as absent and is cleared.
 - **The recent views' budget** drops from 3,072 to 2,800 bytes before sealing (`MAX_RECENT_BYTES`), so the sealed cookie stays under 4,000 bytes; older lists go first, as today.
@@ -107,7 +109,8 @@ One detector in core (`packages/core/src/secrets.ts`, no `node:*`), high-confide
 
 - **Every write that puts text in a project file is checked:** issue create and edit (title, body, labels, every text field), sections and notes, comments, documents (create, update, append), execution entries, evidence, reviews, requests and their answers, Git link notes, release notes, epics, cycles, milestones, views, and imports. The detector runs over the file as the write would leave it.
 - **Only a new secret refuses.** A match the file didn't hold before the write refuses it with `content.secret` (`validation_failed`, 422), `details: { path, field, pattern, line }` (never the value), message `ATL-42's body would hold a secret (github_token, line 12), so nothing was written.`, hint `Remove it, or send the write again with allow_secret if it is meant to be there.`. A secret the file already held (added outside ShipFR) doesn't block an unrelated edit, and stays warned.
-- **`allow_secret`:** every such API input gains the optional boolean `allow_secret`; the CLI's `--allow-secret`, MCP's `allow_secret` argument on each writing tool, and the web's dialog (`This looks like a secret (GitHub token). Save it anyway?`, then the same write with `allow_secret`). An allowed write's activity entry has `allow_secret: true` (activity schema 6, [below](#activity-schema-6)).
+- **`allow_secret`:** every such API input gains the optional boolean `allow_secret`; the CLI's `--allow-secret`, MCP's `allow_secret` argument on each writing tool, and the web's dialog (`This looks like a secret (GitHub token). Save it anyway?`, then the same write with `allow_secret`). Every allowed write's result carries the warning **`content.secret_allowed`** (`details: { path, field, pattern, line }`), so its caller always sees it.
+- **Activity records it where the write has a kind.** An allowed write's activity entry has `allow_secret: true` (activity schema 6, [below](#activity-schema-6)) for the writes [ADR 0024](0024-activity-is-a-machine-local-log.md) already records: issue creates, edits, moves and renames, comments, Git links, reviews, evidence, document saves, and an execution's start and end. The exceptions have no activity kind today and get none here: execution progress and handoff entries, requests and their answers, epics, cycles, milestones, views, releases and their notes, and imports. Nothing is recorded either when `activity_days` is 0 or `activity_kinds` leaves the kind out. Why not add kinds: eight new kinds would widen ADR 0024's log for one flag, while the result's warning already tells the caller every time; a later slice that records those writes records the flag with them.
 - **Imports** check every file they would write; a match refuses the whole import before anything is written and lists each file, unless `--allow-secret`.
 - **Nothing is written on a refusal,** so the file keeps its bytes and revision.
 
@@ -117,7 +120,13 @@ Validation warns **`content.secret_suspected`** (a diagnostic of severity `warni
 
 #### The search index
 
-The text the index stores and searches (title, labels, headings and body, `clean()` in `packages/store/src/index-store.ts`) has every match replaced by `•` repeated to the same length, so heading positions stay true, a search for the secret finds nothing, and no snippet shows it. **Index schema 12:** an index of schema 11 or older is emptied and built again on first use, as [ADR 0011](0011-search-through-a-rebuildable-index.md) does for every schema change.
+Every text column the index stores (`put()` in `packages/store/src/index-store.ts`) has every match replaced by `•` repeated to the same length, so heading positions stay true, a search for the secret finds nothing, and no snippet or title shows it:
+
+- `entries`: `title`, `head` (the body's first characters, for an exact hit), `headings` (their text, inside the JSON), `labels_fold`, `assignee`, `assignee_fold` and `actor`;
+- `texts` (the full-text table): `ref`, `title`, `labels`, `headings` and `body`;
+- `links`: `path` (a body link's target can carry a key in its query).
+
+The entry is masked once, before any column is written, so every column agrees. **Index schema 12:** an index of schema 11 or older is emptied and built again on first use, as [ADR 0011](0011-search-through-a-rebuildable-index.md) does for every schema change.
 
 #### URLs
 
@@ -178,7 +187,7 @@ No new store. ShipFR's credential store is the data folder's user-only files [na
 | Key | Default | Lowest | Highest | Covers (replacing) |
 | --- | --- | --- | --- | --- |
 | `document_bytes` | 1,048,576 (1 MiB) | 4,096 | 16,777,216 | any Markdown file ShipFR writes or reads: issues, documents, comments, execution, evidence, review, request, Git link, planning and view files, and section text (`MAX_BODY_BYTES`, `MAX_DOCUMENT_BYTES`, `MAX_TEXT_BYTES`, the content store's `MAX_FILE_BYTES`, the Backlog.md reader's `MAX_FILE_BYTES`) |
-| `image_bytes` | 10,485,760 (10 MiB) | 65,536 | 268,435,456 | an image served (`GET /v1/image`) or archived (`MAX_IMAGE_BYTES`) |
+| `image_bytes` | 10,485,760 (10 MiB) | 65,536 | 268,435,456 | an image served (`GET /v1/image`), shown in the context pack or archived (`MAX_IMAGE_BYTES`) |
 | `asset_bytes` | 67,108,864 (64 MiB) | 65,536 | 1,073,741,824 | any other file archived (`EXPORT_FILE_MAX_BYTES`) |
 | `request_bytes` | 8,388,608 (8 MiB) | 65,536 | 67,108,864 | one HTTP request body (`MAX_REQUEST_BYTES`), read when the service starts |
 | `bulk_items` | 500 | 1 | 5,000 | issues in one bulk edit (`BULK_MAX_ITEMS`) |
@@ -191,8 +200,19 @@ No new store. ShipFR's credential store is the data folder's user-only files [na
 #### The refusal (call 8-A)
 
 - **One code, `limit.exceeded`** (`validation_failed`, 422; 413 for a request body), `details: { limit, max, size, path? }` (`limit` is the setting's name, `size` what was asked), message `ATL-42's body would be 1,310,720 bytes, more than document_bytes (1,048,576), so nothing was written.`, hint `Raise it with shipfr settings set limits.document_bytes <size>.`.
-- It replaces `bulk.too_many`, the size refusals' `invalid_input` and the 413's `invalid_input`. `export.too_large` stays, for the zip ceilings only.
-- **No file is lost to a limit.** A write is refused only when it leaves a file larger than the limit and larger than it was, so a status edit on a hand-made 3 MiB issue still works. A file over the limit is read up to 16 MiB, shown, and warned as the diagnostic `limit.exceeded` (severity `warning`, same details); it is never truncated. An image or asset over its limit is skipped where it is today (served as `too_large`, left out of an archive with its reason).
+- **It replaces,** for writes and operations: `bulk.too_many` (`bulk_items`), the issue body's and the document write's `invalid_input` (`document_bytes`), the content store's `io.failure` for a file a write would leave too large (`document_bytes`), the 413's `invalid_input` (`request_bytes`) and the import bundle's `import.source_invalid` with `details.reason: "too_large"` (`import_bytes`, at `packages/core/src/import-bundle.ts:760`). `export.too_large` stays, for the zip ceilings only.
+- **A write never grows a file past the limit.** Any write whose file would be larger than `document_bytes` is refused with `limit.exceeded` and writes nothing.
+- **Reads keep today's behaviour; only the threshold becomes the setting.** Per kind, a file larger than `document_bytes`:
+
+  | Kind | What a read does over the limit (as today at 1 MiB) |
+  | --- | --- |
+  | Issue files | Not read: listed as an invalid file with the error `file.unreadable` ("it is larger than ... bytes"), never written |
+  | Documents | Skipped as `too_large` (`DocumentRefusal`): `doc list` reports it skipped, `doc show` refuses it, the context pack and an issue's `documents` say `too_large`, the link report says the target is too large (`docs.ts`, `context.ts`, `link-problems.ts`) |
+  | Comments | Not read: `file.unreadable` on that comment, the rest shown |
+  | The rest (execution, evidence, review, request, Git link, control, milestone and planning files, views) | Not read: `file.unreadable` on that file, as for comments |
+
+  The skipped answer's details gain `limit: "document_bytes"` and `max`, and its message names the setting. Lowering the limit below a file's size hides that file the same way until the limit is raised or the file shrinks; nothing on disk changes.
+- **Images and assets are only read, served and archived,** never written, so they never answer `limit.exceeded`: over `image_bytes` an image keeps `not_found.image` with `details.reason: "too_large"`, and over `image_bytes` or `asset_bytes` a file keeps its export skip reason `too_large`. Both gain `limit` (`image_bytes` or `asset_bytes`) and `max` in their details (`ExportSkipped` gains the two fields).
 
 #### The commands
 
@@ -233,7 +253,16 @@ A bad value is `store.registry_invalid`; unknown keys inside `retention` are kep
   - an evidence file created more than N days ago, whose issue is in a `done` or `canceled` category state, or that is stale ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md));
   - an execution file whose last entry is `Ended` more than N days ago, whose issue is in a `done` or `canceled` category state and which has no live claim or attempt in `runtime.sqlite`.
 - **What never goes:** reviews (approvals and overrides are the audit record), comments, requests, Git links, controls, issues and documents.
-- **How:** it lists each file with its ID, issue, age and SHA-256, asks at a terminal (`--yes` without one, `--dry-run` to only list), then removes each under the project's lock, journaled, only if its bytes still have the listed digest. A file that changed is skipped with `conflict.stale_revision` in its result line and the rest go on. Each removal is one activity entry. The result has a line per file (`removed`, `changed`, `gone`) and exits 1 if any was skipped.
+- **How:** it lists each file with its ID, issue, age and SHA-256, asks at a terminal (`--yes` without one, `--dry-run` to only list), then removes each under the project's lock, only if its bytes still have the listed digest. A file that changed is skipped with `conflict.stale_revision` in its result line and the rest go on. Each removal is one activity entry. The result has a line per file (`removed`, `changed`, `gone`) and exits 1 if any was skipped.
+- **The journal** ([the write journal](../../packages/store/docs/data-folder.md#the-write-journal)) gains two operations, `evidence.remove` and `execution.remove`, one entry per file. The entry holds the file's name, the revision it expects (the listed digest), no new revision (the file is to be gone), and one temporary name. A removal renames the file to its temporary name `.<name>.<pid>.<8 hex>.tmp` (atomic), then deletes the temporary file, then deletes the entry. Settling reads the file's name and the temporary name:
+
+  | It finds | So the removal | ShipFR |
+  | --- | --- | --- |
+  | No file at the name; the temporary file with the expected revision, or nothing | Landed | Rolls forward: deletes the temporary file if there, then the entry |
+  | The file at the name with the expected revision, no temporary file | Never landed | Rolls back: deletes the entry; the next `prune` lists the file again |
+  | Anything else: a file at the name with another revision (made again or edited), or a temporary file with another revision | Can't be told | Leaves both as they are and marks the entry `blocked` with the revision it found |
+
+  A blocked removal blocks only removals of that file (`conflict.write_interrupted`, naming it); a `prune` whose list read the file as it is now (its current digest in `expected`) clears it. Other writes to the project and its issues are unaffected. Settling removes only that entry's own temporary file.
 - **HTTP** `pruneProject` (token only; `dry_run`, `evidence`, `executions`, `older_than_days`, and `expected`, the list of path and digest pairs from the dry run). No MCP tool and no browser route.
 - Removing an evidence file of a done issue never reopens it or changes its state; the Done gate is judged only when an issue moves.
 
@@ -248,10 +277,13 @@ A **transcript reference** is a link in an execution entry (`links`) or an evide
 | `service.refused`, `reason: "owner"` | error | `store_unavailable`, answered 403 | another user's connection, or an owner check that failed |
 | `content.secret` | error | `validation_failed` | a write that would add a secret |
 | `content.secret_suspected` | warning | | a project file that holds a secret |
-| `limit.exceeded` | error and warning | `validation_failed` (413 for a request body) | a write or input over a limit; a file already over it |
+| `limit.exceeded` | error | `validation_failed` (413 for a request body) | a write, input or operation over a limit |
+| `content.secret_allowed` | warning | | a write that added a secret with `allow_secret` |
+| `store.browser_key_invalid` | error | `store_unavailable` | `GET /v1/web/key` with a damaged `browser.key` |
 | `diagnostics.exists` | error | `conflict` | the bundle's file is already there |
 | `retention.transcript_refused` | error | `validation_failed` | a transcript reference under `transcripts: "refuse"` |
 | `bulk.too_many` | removed | | now `limit.exceeded` with `limit: "bulk_items"` |
+| `import.source_invalid`, `reason: "too_large"` | replaced | | now `limit.exceeded` with `limit: "import_bytes"`; the code stays for every other unreadable source |
 
 ### Files and keys at a glance
 
@@ -344,7 +376,7 @@ The 90 days and 100,000 entries become defaults, recording can be narrowed or tu
 - On Linux and macOS another user on the same machine can't read, change or follow a person's projects through their service, and learns nothing from their browser's cookies. A shared Windows machine isn't protected yet, and `service status` says so.
 - Every new connection costs one owner lookup: one read of `/proc/net/tcp` on Linux, one `lsof` (tens of milliseconds) on macOS. Browsers keep connections alive, so it is paid rarely; SHIP-346.2 measures it with 5,000 sockets.
 - An agent that pastes a credential into a note is stopped and told why; it removes it or resends with `allow_secret`, which activity shows. A secret added by hand stays in the file, warned and masked in search.
-- `bulk.too_many` and the size refusals' `invalid_input` become `limit.exceeded`: a client that branched on them changes (pre-1.0; the CHANGELOG says so).
+- `bulk.too_many`, the size refusals' `invalid_input`, the content store's size `io.failure` and the import bundle's size `import.source_invalid` become `limit.exceeded`: a client that branched on them changes. Their HTTP status changes too: `bulk.too_many` and the size `invalid_input` refusals go from 400 to 422, and the content store's refusal from 500 to 422; the request body keeps 413 and the import keeps 422. Pre-1.0; SHIP-346.7's CHANGELOG line states the codes and the 400 to 422 change.
 - The first use of this build rebuilds every project's index once (schema 12) and migrates activity to schema 6 on its first record.
 - Evidence and finished executions stay until a person prunes them; Git keeps the history of what was pruned.
 - Telemetry, analytics and license checks stay out of ShipFR; adding any would need a new record and the founder.
