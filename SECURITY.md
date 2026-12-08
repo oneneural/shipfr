@@ -12,11 +12,12 @@ Say what you found, the ShipFR version (`shipfr --version`), your OS and Node ve
 
 ## In scope
 
-- The local service: that it listens on 127.0.0.1 only (or with the network setting on, answers only private peers), its per-session token, and the checks that keep other web pages out of the browser's routes.
+- The local service: that it listens on 127.0.0.1 only (or with the network setting on, answers only private peers), its per-session token, the checks that keep other web pages out of the browser's routes, and on Linux and macOS the owner check that refuses another user on the same machine.
 - Any write to a user's files: a write that loses data, ignores a stale revision or changes bytes it didn't mean to.
 - Anything that makes ShipFR send a request beyond the machine: it works offline and never should.
 
 ## Out of scope
 
-- Attacks that need control of the user's account or machine already (another process running as the same user).
+- Attacks that need control of the user's account or machine already (another process running as the same user, or root).
+- Another user on a shared Windows machine reaching the service: Windows has no owner check yet, and `shipfr service status` says so.
 - Vulnerabilities in a dependency with no path to exploit them through ShipFR. Report those upstream.

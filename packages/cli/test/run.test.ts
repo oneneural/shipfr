@@ -175,6 +175,8 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		importBacklog: answer,
 		checkImportBundle: answer,
 		exportBundle: answer,
+		createBackup: answer,
+		listBackups: answer,
 		importBundle: answer,
 		importFile: answer,
 		bindRepository: answer,
@@ -216,6 +218,10 @@ async function run(
 			ok: false,
 			error: { code: "internal", message: "export archive is not used here." },
 		}),
+		backup = async () => ({
+			ok: false,
+			error: { code: "internal", message: "backup --output is not used here." },
+		}),
 	}: {
 		tty?: boolean;
 		env?: object;
@@ -231,6 +237,7 @@ async function run(
 		user?: string;
 		written?: Map<string, Uint8Array>;
 		archive?: CliIo["exportArchive"];
+		backup?: CliIo["writeBackup"];
 	} = {},
 ) {
 	let stdout = "";
@@ -268,6 +275,7 @@ async function run(
 		stderr: { write: (t: string) => (stderr += t), isTTY: tty },
 		api,
 		exportArchive: archive,
+		writeBackup: backup,
 		service,
 		mcp,
 		browser,
@@ -2525,6 +2533,7 @@ describe("service commands", () => {
 		requests: 12,
 		network: [],
 		settings: { port: null, network: false },
+		owner_check: "enforced",
 	};
 	const stopped: ServiceStatus = {
 		...running,
@@ -2536,6 +2545,7 @@ describe("service commands", () => {
 		uptime_seconds: null,
 		requests: null,
 		network: null,
+		owner_check: null,
 	};
 	const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
 
@@ -2608,6 +2618,7 @@ describe("service commands", () => {
 			stdout: [
 				"Status       running",
 				"Address      http://127.0.0.1:4310",
+				"Owner check  enforced",
 				"PID          4242",
 				"Version      1.2.3",
 				"Started      2026-11-30T10:00:00Z (up 1h 2m)",
@@ -2636,6 +2647,7 @@ describe("service commands", () => {
 				"Network      http://192.168.1.20:50445",
 				"Network      http://10.0.0.7:50445",
 				"Settings     port 50445, network on",
+				"Owner check  enforced",
 				"PID          4242",
 				"Version      1.2.3",
 				"Started      2026-11-30T10:00:00Z (up 1h 2m)",
@@ -2651,6 +2663,15 @@ describe("service commands", () => {
 		});
 		expect(off.stdout).toBe(
 			"The ShipFR service is not running. Commands run in-process.\nSettings  port 50445, network off\n",
+		);
+	});
+
+	it("status says when another user on this machine can reach the service (ADR 0033)", async () => {
+		const result = await run(["service", "status"], fakeApi(ok(null)), {
+			service: fakeService({ status: ok({ ...running, owner_check: "unavailable" }) }),
+		});
+		expect(result.stdout).toContain(
+			"Owner check  unavailable: another user on this machine can reach this service\n",
 		);
 	});
 

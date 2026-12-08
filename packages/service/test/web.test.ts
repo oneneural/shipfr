@@ -30,6 +30,7 @@ const status = (requests: number): ServiceStatus => ({
 	requests,
 	network: [],
 	settings: { port: null, network: false },
+	owner_check: "enforced",
 });
 
 const root = mkdtempSync(join(tmpdir(), "shipfr-web-"));
@@ -512,6 +513,9 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 				"checkImportBundle",
 				"importBundle",
 				"exportBundle",
+				// Backups need the token: a page never makes or lists one (ADR 0032).
+				"createBackup",
+				"listBackups",
 				"claimIssue",
 				"releaseClaim",
 				"revokeClaim",

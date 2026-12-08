@@ -136,8 +136,8 @@ export interface ZipHandle {
 }
 
 export interface ZipWriterOptions {
-	/** Creates the temporary file (`wx`); tests pass one whose writes fail. */
-	readonly create?: (path: string) => Promise<ZipHandle>;
+	/** Creates the temporary file (`wx`) at `mode`; tests pass one whose writes fail. */
+	readonly create?: (path: string, mode: number) => Promise<ZipHandle>;
 	/** Puts the finished temporary file at the target without replacing one; tests pass one that fails. */
 	readonly link?: (from: string, to: string) => Promise<void>;
 }
@@ -153,7 +153,7 @@ export function createZipWriter({
 	link = nodeFileOps.link,
 }: ZipWriterOptions = {}): ArchiveWriter {
 	return {
-		async open(target): Promise<ArchiveOpen> {
+		async open(target, options = {}): Promise<ArchiveOpen> {
 			if (await exists(target)) return { kind: "exists" };
 			let real: string;
 			try {
@@ -164,7 +164,7 @@ export function createZipWriter({
 			const temp = tempPath(target);
 			let handle: ZipHandle;
 			try {
-				handle = await create(temp);
+				handle = await create(temp, options.private === true ? 0o600 : 0o644);
 			} catch (error) {
 				throw ioFailure("write", target, error);
 			}
@@ -269,8 +269,10 @@ async function placeAt(
 
 const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EMLINK", "EXDEV"]);
 
-async function nodeCreate(path: string): Promise<ZipHandle> {
-	const handle = await open(path, "wx", 0o644);
+async function nodeCreate(path: string, mode: number): Promise<ZipHandle> {
+	const handle = await open(path, "wx", mode);
+	// The umask can only narrow the mode; a private file is set to exactly 0600.
+	if (mode === 0o600) await handle.chmod(0o600);
 	return {
 		write: async (bytes) => {
 			let written = 0;
@@ -340,8 +342,9 @@ function encodeEntry(
 	c.setUint16(32, 0, true);
 	c.setUint16(34, 0, true);
 	c.setUint16(36, 0, true);
-	// A folder is mode 0755 with the MS-DOS folder bit; a file is 0644.
-	c.setUint32(38, folder ? ((0o040755 << 16) | 0x10) >>> 0 : (0o100644 << 16) >>> 0, true);
+	// A folder is mode 0755 with the MS-DOS folder bit; a file is 0644, or the entry's own mode (a backup's key, 0600).
+	const fileMode = 0o100000 | ((entry.mode ?? 0o644) & 0o777);
+	c.setUint32(38, folder ? ((0o040755 << 16) | 0x10) >>> 0 : (fileMode << 16) >>> 0, true);
 	c.setUint32(42, offset, true);
 	central.set(name, 46);
 	central.set(extra, 46 + name.length);

@@ -25,6 +25,7 @@ const status = (requests: number): ServiceStatus => ({
 	requests,
 	network: [],
 	settings: { port: null, network: false },
+	owner_check: "enforced",
 });
 
 const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
@@ -430,6 +431,8 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	checkImportBundle: { scope, bundle: "bundle.jsonl" },
 	importBundle: { scope, bundle: "bundle.jsonl", mode: "dry_run" },
 	exportBundle: { scope },
+	createBackup: { scope, review_key: true, dry_run: false },
+	listBackups: {},
 	importFile: { scope, reader: "csv", file: "tickets.csv", mode: "dry_run" },
 	rankIssue: {
 		scope,
@@ -470,7 +473,8 @@ describe("the service's API routes", () => {
 				method === "listProjects" ||
 				method === "workspace" ||
 				method === "home" ||
-				method === "listAgents";
+				method === "listAgents" ||
+				method === "listBackups";
 			expect(calls).toStrictEqual([[method, noInput ? [] : [validInputs[method]]]]);
 		},
 	);

@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 71 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 73 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
@@ -257,6 +257,13 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: `limit?`, `cursor?`
   - `data`: `ViewList` with this page's `views` (each with `name`, `query`: `issue_list`'s filters as written, `sort`, `direction`, `layout` (`list` or `board`, for the web), `state`, `diagnostics` and `revision`), `total`, `next_cursor`.
     A view holds a query, never issues: list its issues with `issue_list` and `view`. A query key ShipFR doesn't know is the warning `view.unknown_query_key`, and the view runs without it; a view that breaks a rule doesn't run (`validation.failed`). Saving, changing and removing a view are the CLI's and the web's
+- `backup_create`, as `shipfr backup create` ([ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md#making-a-backup-calls-6-11))
+  - Arguments: `project?`, `review_key?` (true by default; false leaves the key out), `dry_run?`
+  - `data`: `BackupCreated`: the `path` in the data folder's `backups/` (null on a dry run), `size`, `created_at`, `content_revision`, the files' and runtime rows' `counts`, `review_key` (`included` and its `key_id`, never its bytes), `skipped`, `left_out` and `links_leaving` (every link leaving the backup, with why).
+    It writes only into `backups/`, never to a path the caller names: there is no `output`, and the CLI's `--output` is the CLI's alone. It never replaces a file (`export.exists`), a project file that changes while it runs is `export.changed`, and `dry_run` writes nothing
+- `backup_list`, as `shipfr backup list`
+  - Arguments: none
+  - `data`: `BackupList`: the `folder` and its `backups`, newest first, each with `name`, `path`, `size`, `project`, `created_at`, `review_key` and a `problem` when its manifest can't be read
 - `server_info` (no CLI command; `shipfr mcp doctor` checks the same from outside)
   - Arguments: none
   - `data`: `ServerInfo`: `shipfr_version`, `protocol_version` (agreed) and `protocol_versions` (pinned), `client` (from `initialize`), `session` (`id`, `agent`, `actor`, `via`; never a token), `cwd`,

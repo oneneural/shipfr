@@ -113,6 +113,10 @@ async function run(argv: string[], api: ShipfrApi) {
 			ok: false,
 			error: { code: "internal", message: "export archive is not used here." },
 		}),
+		writeBackup: async () => ({
+			ok: false,
+			error: { code: "internal", message: "backup --output is not used here." },
+		}),
 		readFile: async () => new Uint8Array(),
 		stdout: { write: (t: string) => (stdout += t), isTTY: false },
 		stderr: { write: (t: string) => (stderr += t), isTTY: false },

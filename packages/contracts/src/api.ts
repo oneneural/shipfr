@@ -7,6 +7,7 @@ import type {
 	RemoveAgentInput,
 	ShowAgentInput,
 } from "./agents.ts";
+import type { BackupCreated, BackupList, CreateBackupInput } from "./backup.ts";
 import type {
 	BindingResult,
 	BindingRoute,
@@ -969,6 +970,15 @@ export interface ShipfrApi {
 	 * what the format can't hold listed in `not_held`. Reads only, and the same project gives the same bytes.
 	 */
 	exportBundle(input: ExportBundleInput): Promise<Outcome<BundleExport>>;
+	/**
+	 * `shipfr backup create` (ADR 0032, SHIP-345.3): the project and its runtime state in one zip, written only into
+	 * the data folder's `backups/` (0700, the file 0600), never over a file. A file changed while backing up is
+	 * `export.changed`, and nothing is left. `dry_run` lists what it would hold and every link leaving it, and writes
+	 * nothing. The answer never carries the review key, only its fingerprint.
+	 */
+	createBackup(input: CreateBackupInput): Promise<Outcome<BackupCreated>>;
+	/** `shipfr backup list` (ADR 0032): the data folder's backups, newest first, each read from its `backup.json`. */
+	listBackups(): Promise<Outcome<BackupList>>;
 	/**
 	 * `shipfr import csv|json <file>` (ADR 0019 section 3, SHIP-293.4): a CSV or JSON file into a project through its
 	 * config file's `columns` or `paths`, with `importBundle`'s modes, revisions and answers.

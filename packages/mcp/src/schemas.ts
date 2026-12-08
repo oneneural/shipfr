@@ -150,6 +150,11 @@ interface Paging {
 export type ProjectListArgs = Paging;
 export type ProjectShowArgs = Project;
 export type ServerInfoArgs = Project;
+export type BackupCreateArgs = Project & {
+	readonly review_key?: boolean;
+	readonly dry_run?: boolean;
+};
+export type BackupListArgs = Record<string, never>;
 export type WorkflowShowArgs = Project;
 export type IssueListArgs = Project & Omit<ListIssuesInput, "scope"> & Paging;
 export type IssueReadyArgs = Project & Omit<ReadyIssuesInput, "scope">;
@@ -483,6 +488,26 @@ export const projectListSchema = exact<ProjectListArgs>()(z.strictObject({ limit
 export const projectShowSchema = exact<ProjectShowArgs>()(z.strictObject({ project }));
 
 export const serverInfoSchema = exact<ServerInfoArgs>()(z.strictObject({ project }));
+
+export const backupCreateSchema = exact<BackupCreateArgs>()(
+	z.strictObject({
+		project,
+		review_key: z
+			.boolean()
+			.describe(
+				"Put the review key that seals approvals in the backup. Default true; false leaves it out, and a restored project's approvals then show as unverified.",
+			)
+			.exactOptional(),
+		dry_run: z
+			.boolean()
+			.describe(
+				"List what the backup would hold, what it leaves out, the key's fingerprint and every link leaving it, and write nothing.",
+			)
+			.exactOptional(),
+	}),
+);
+
+export const backupListSchema = exact<BackupListArgs>()(z.strictObject({}));
 
 export const workflowShowSchema = exact<WorkflowShowArgs>()(z.strictObject({ project }));
 
