@@ -5,7 +5,7 @@
 	"type": "module",
 	"description": "The filesystem adapters: the user data folder, the project registry and project files",
 	"license": "AGPL-3.0-or-later",
-	"homepage": "https://shipfr.sh",
+	"homepage": "https://shipfr.dev",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/oneneural/shipfr.git",

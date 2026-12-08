@@ -32,7 +32,7 @@ See [the format](../format.md#ids) and [the notes](recovery%20notes.md); a [miss
 | --- | --- |
 | Import | ~~agent~~ person |
 
-Read more at https://shipfr.sh/docs.
+Read more at https://shipfr.dev/docs.
 
 \`\`\`ts
 export function resume(batch: number): string {
@@ -206,7 +206,7 @@ describe.skipIf(browser === null)("docs in a browser (SHIP-13.5)", () => {
 		expect(
 			await js(
 				page,
-				`${body}.querySelector('a[href="https://shipfr.sh/docs"]')?.getAttribute("rel")`,
+				`${body}.querySelector('a[href="https://shipfr.dev/docs"]')?.getAttribute("rel")`,
 			),
 		).toBe("noopener noreferrer");
 		expect(

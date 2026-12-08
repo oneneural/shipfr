@@ -11,6 +11,7 @@ import {
 import { replaceFile } from "./atomic.ts";
 import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
+import { jsonFault } from "./json-fault.ts";
 import { type LockOptions, withLock } from "./lock.ts";
 
 /** The `agents.json` format version this ShipFR reads and writes. */
@@ -107,19 +108,24 @@ function profileOf(agent: AgentProfile): Record<string, string> {
 }
 
 function parseAgents(path: string, text: string): AgentsFile {
-	const invalid = (why: string): PortFailure =>
-		new PortFailure({
-			code: "store.agents_invalid",
-			message: `The agent profiles ${path} ${why}. ShipFR never overwrites it.`,
-			hint: "Fix the file by hand or move it aside; moving it aside removes every profile.",
-			details: { path },
-		});
+	const invalid = (why: string, cause?: unknown): PortFailure =>
+		new PortFailure(
+			{
+				code: "store.agents_invalid",
+				message: `The agent profiles ${path} ${why}. ShipFR never overwrites it.`,
+				hint: "Fix the file by hand or move it aside; moving it aside removes every profile.",
+				details: { path },
+			},
+			// The parser's error, so a log line names it by class and never quotes it (ADR 0033).
+			cause === undefined ? undefined : { cause },
+		);
 
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);
 	} catch (error) {
-		throw invalid(`are not valid JSON (${error instanceof Error ? error.message : String(error)})`);
+		// The position only: the parser's message quotes the text around it (ADR 0033).
+		throw invalid(`are not valid JSON${jsonFault(text, error)}`, error);
 	}
 	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
 		throw invalid("are not a JSON object");

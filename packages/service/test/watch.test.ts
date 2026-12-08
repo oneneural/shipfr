@@ -10,6 +10,7 @@ import {
 	type WatchResult,
 	type WatchScope,
 } from "../src/index.ts";
+import { logLines } from "./log-lines.ts";
 
 // SHIP-11.3: the mechanics of watching, with a fake folder watcher and a fake reconciler: hints merged over a short
 // wait, one reconcile at a time, retries after a held lock, a failed watcher started again, the watched set kept
@@ -161,7 +162,7 @@ function setup(
 		fastForMs: options.fastForMs ?? 60_000,
 		armFastForMs: options.armFastForMs ?? 0,
 		...(options.eventLatencyMs === undefined ? {} : { eventLatencyMs: options.eventLatencyMs }),
-		log: (line) => lines.push(line),
+		log: logLines(lines).log,
 		...(options.onArmLook === undefined ? {} : { onArmLook: options.onArmLook }),
 	});
 	opened.push(watching);

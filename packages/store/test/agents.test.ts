@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentProfile } from "@shipfr/contracts";
-import type { AgentsDecision } from "@shipfr/core";
+import { type AgentsDecision, errorText } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
 import { createFileAgents } from "../src/index.ts";
 import { failing } from "./failing-ops.ts";
@@ -56,6 +56,24 @@ describe("reading agent profiles (ADR 0014)", () => {
 		});
 		expect(snapshot(data)["./agents.json"]).toBe(before["./agents.json"]);
 		expect(existsSync(join(data, "agents.lock"))).toBe(false);
+	});
+});
+
+describe("agent profiles that aren't JSON", () => {
+	it("keep the parser's error as the cause, so a log line never quotes the file (ADR 0033)", async () => {
+		const data = tempFolder();
+		writeFileSync(join(data, "agents.json"), '{"schema_version": 1, "agents": [planted');
+		const failure = await createFileAgents(data)
+			.read()
+			.then(
+				() => undefined,
+				(error: unknown) => error,
+			);
+		expect((failure as Error).cause).toBeInstanceOf(SyntaxError);
+		expect(errorText(failure)).toBe("(PortFailure, store.agents_invalid; SyntaxError)");
+		// The person's message names the position, never the parser's quote of the text (review r2).
+		expect((failure as Error).message).toContain("are not valid JSON at line 1, column 34.");
+		expect((failure as Error).message).not.toContain("planted");
 	});
 });
 

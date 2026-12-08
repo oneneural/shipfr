@@ -524,6 +524,23 @@ shipfr issue note ATL-42 --body-file notes.md
 
 Why: [ADR 0033](adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#secrets-stay-out-ship-104-calls-4-5).
 
+### Logs stay private
+
+The service's log (`service/service.log` in the data folder, readable only by you, emptied at each start) and MCP's lines in your client's log never hold a request, an issue's or document's text, a search or a secret:
+
+```text
+2026-12-08T10:15:00.000Z service: started at http://127.0.0.1:4801 (pid 4242, shipfr 0.12.0)
+2026-12-08T10:16:02.114Z watch: /home/dana/dev/atlas: EMFILE: too many open files; watching again in 500 ms
+shipfr mcp: (ZodError)
+```
+
+- Every line is one line, with at most 500 characters of message; a secret or ShipFR's token is shown as `[redacted:github_token]` or `[redacted:shipfr_credential]`.
+- A file that doesn't parse is logged by its error's class, never by the parser's message, which can quote the file.
+- A crash is one `crash:` line with the error's class, where it happened and its masked message.
+- Nothing is ever sent anywhere: there is no telemetry, analytics or license check.
+
+Why: [ADR 0033](adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#private-logs-ship-105-call-6).
+
 ## Files and folders
 
 - Issues are Markdown files in file format v1 ([ADR 0001](adr/0001-file-format-v1.md)), so they can also be written by hand.

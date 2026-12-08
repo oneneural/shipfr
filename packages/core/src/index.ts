@@ -3,6 +3,14 @@ export { AGENT_NAME } from "./agents.ts";
 export { watchMountOf } from "./docs.ts";
 export { appendEntry, type PostedEntry } from "./execution-writes.ts";
 export { type StartSettle, settleOnStart } from "./journal.ts";
+export {
+	crashText,
+	errorText,
+	LOG_MESSAGE_MAX,
+	type LogLineOptions,
+	logLine,
+	safeLogText,
+} from "./log-line.ts";
 export type {
 	ActivityQuery,
 	ActivityRead,

@@ -125,7 +125,8 @@ export type ReconcileResult =
 	  }
 	/** The project lock was held too long by a writer; nothing was published, so try again. */
 	| { readonly kind: "locked" }
-	| { readonly kind: "failed"; readonly message: string };
+	/** `error`: what was thrown, for the service log's funnel to say (a parser's message is left out, ADR 0033). */
+	| { readonly kind: "failed"; readonly message: string; readonly error?: unknown };
 
 /**
  * Finds the changes made to a project's files outside ShipFR (SHIP-66, ADR 0006). It remembers what it last saw of
@@ -1385,7 +1386,7 @@ function commentDiffers(
 function failed(error: unknown): ReconcileResult {
 	if (error instanceof PortFailure && error.error.code === "store.locked")
 		return { kind: "locked" };
-	return { kind: "failed", message: error instanceof Error ? error.message : String(error) };
+	return { kind: "failed", message: error instanceof Error ? error.message : String(error), error };
 }
 
 /** Whether the descriptor's mount `key` still covers `path`, so it didn't leave view by a mount change. */

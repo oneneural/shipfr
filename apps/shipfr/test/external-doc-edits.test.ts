@@ -13,7 +13,7 @@ import type { WatchFolders } from "@shipfr/service";
 import { createServiceFiles, createServiceSettings, watchProjectFolders } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { diagnosed, witness } from "../../../test/file-events.ts";
-import { createServing } from "../src/compose.ts";
+import { createLogFunnel, createServing } from "../src/compose.ts";
 import { createServiceControl } from "../src/service-control.ts";
 import { machine, VERSION } from "./harness.ts";
 import {
@@ -134,16 +134,15 @@ function atlasWithDocs(m: M): string {
 async function serveHere(m: M, watch: NonNullable<Parameters<typeof createServing>[0]["watch"]>) {
 	const env = { HOME: m.home, SHIPFR_HOME: m.data };
 	const log: string[] = [];
+	const logs = createLogFunnel((text) => log.push(text.trimEnd()));
 	const control: ServiceControl = createServiceControl({
 		files: createServiceFiles(m.data),
 		settings: createServiceSettings(m.data),
 		version: VERSION,
 		env,
 		pid: process.pid,
-		serving: createServing({ env, platform: process.platform, home: m.home, watch }, (line) =>
-			log.push(String(line)),
-		),
-		log: (line) => log.push(line),
+		serving: createServing({ env, platform: process.platform, home: m.home, watch }, logs.service),
+		log: logs.service,
 		// The service runs in this process, so `stop` must not wait for this pid to exit.
 		alive: () => false,
 	});

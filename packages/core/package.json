@@ -5,7 +5,7 @@
 	"type": "module",
 	"description": "The ShipFR engine: every rule, as pure commands and queries over ports",
 	"license": "AGPL-3.0-or-later",
-	"homepage": "https://shipfr.sh",
+	"homepage": "https://shipfr.dev",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/oneneural/shipfr.git",
