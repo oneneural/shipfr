@@ -224,6 +224,9 @@ async function journaled<T>(
 					issueId: target.issueId,
 					...(target.held === undefined ? {} : { held: target.held }),
 				});
+				for (const other of plan.also ?? []) {
+					checkWrittenText(secrets, other, { issueId: target.issueId });
+				}
 				open = await runtime.beginWrite({
 					projectUid: project.uid,
 					operation: target.operation ?? operation,

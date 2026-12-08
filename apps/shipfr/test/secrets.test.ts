@@ -1,4 +1,11 @@
-import { appendFileSync, cpSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	appendFileSync,
+	cpSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -61,6 +68,12 @@ const PATHS: readonly Path[] = [
 	{ name: "view save", args: ["view", "save", "--name", "Mine", "--body-file", "-"] },
 	{ name: "doc create", args: ["doc", "create", "docs/leak.md", "--body-file", "-"], in: "notes" },
 	{ name: "project create", args: ["project", "create", "LEAK", "--description"], oneLine: true },
+	// A reopen writes its review file with the move: both are checked (the review's reason here).
+	{
+		name: "issue move (reopen's reason)",
+		args: ["issue", "move", "ATL-41", "--to", "todo", "--actor", "dana", "--reason"],
+		oneLine: true,
+	},
 ];
 
 const SECRETS = [
@@ -166,6 +179,25 @@ describe("a CLI write that would add a secret", () => {
 		expect(success<SearchResult>(deploy).data.total).toBeGreaterThan(0);
 		expect(deploy.stdout).not.toContain(GITHUB_TOKEN);
 		expect((await m.run(["search", "deploy"], project)).stdout).not.toContain(GITHUB_TOKEN);
+	});
+});
+
+describe("project add --init with a secret in its name", () => {
+	it("is refused before the descriptor is made; --allow-secret makes it", async () => {
+		const { m } = await atlas();
+		const folder = join(m.home, "leak");
+		mkdirSync(folder);
+		const args = ["project", "add", "--init", "--key", "LEAK", "--name", `Key ${GITHUB_TOKEN}`];
+		const run = await m.run([...args, "--json"], folder);
+		expect(failed(run).error).toMatchObject({
+			code: "content.secret",
+			details: { path: ".shipfr/project.md", field: "name", pattern: "github_token" },
+		});
+		expect(run.stdout + run.stderr).not.toContain(GITHUB_TOKEN);
+		expect(existsSync(join(folder, ".shipfr"))).toBe(false);
+		const allowed = success(await m.run([...args, "--allow-secret", "--json"], folder));
+		expect(allowed.meta.warnings.map((each) => each.code)).toContain("content.secret_allowed");
+		expect(existsSync(join(folder, ".shipfr", "project.md"))).toBe(true);
 	});
 });
 

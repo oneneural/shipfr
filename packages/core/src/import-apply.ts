@@ -464,7 +464,7 @@ function importSecrets(
 	for (const write of writes) {
 		const text = decoder.decode(write.bytes);
 		const [match] = findSecrets(text, credentials);
-		if (match !== undefined) files.push(detailsOf(write.path, text, match));
+		if (match !== undefined) files.push(detailsOf(write.path, text, match, credentials));
 	}
 	const [first] = files;
 	if (first === undefined) return null;

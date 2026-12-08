@@ -8,7 +8,8 @@ How core keeps a secret out of project files and search ([ADR 0033](../../../doc
 
 - **The patterns** are ADR 0033's table, high-confidence formats only, named in `SECRET_PATTERNS` (contracts): `private_key`, `aws_access_key`, `github_token`, `gitlab_token`, `slack_token`, `stripe_key`, `anthropic_key`, `openai_key`, `npm_token`, `google_api_key`, `jwt` and `shipfr_credential`.
 - **`shipfr_credential`** is one of ShipFR's own live credentials, passed in: the running service's token (the `credentials` port, `CredentialSource.live()`), and a holder token a request carries. A value under 16 characters is never looked for.
-- **A match stands alone:** not preceded or followed by a character of its own set, so a longer word holding a prefix doesn't match. A private key matches from its `BEGIN` line through its `END` line, or the `BEGIN` line alone.
+- **A match stands alone:** not preceded or followed by a character of its own set, so a longer word holding a prefix doesn't match. A private key matches from its `BEGIN` line through its `END` line (looked for within 16 KiB and before the next `BEGIN`), or the `BEGIN` line alone.
+- **Linear:** a key's `END` is found with `indexOf`, never by backtracking, so a text of many `BEGIN` lines costs about one pass (a test holds 1 MiB of them to 5 times a plain pass).
 - **No guessing:** no entropy rule, so hashes, UUIDs and commit IDs never match, nor a placeholder such as `ghp_<token>`.
 - `maskSecrets(text, credentials?)` replaces every match by `•` repeated to its length, keeping line breaks, so places in the text stay true.
 
@@ -16,14 +17,18 @@ The repository's Markdown, its test fixtures and the 19.7 bench workspace give n
 
 ## Writes
 
-Every write of a project file goes through the write journal's `begin` with the file's text before and after (`WritePlan.text`); `journal.ts` checks it there, so no write path can miss the check.
+Every write of a project file goes through the write journal's `begin` with the file's text before and after (`WritePlan.text`), and every other file the same write makes (`WritePlan.also`, such as the review an override or a reopen writes with its move); `journal.ts` checks each there, so no write path can miss the check. A new writer of project files (a restore, say) gets the check by going through `begin`, or, for a file it makes outside the journal, by calling `checkNewFile` before it writes.
 
 - **Only a new secret refuses.** `newSecrets(before, after)` keeps the matches whose value the file didn't hold before. One left refuses the write with `content.secret` (`validation_failed`): the file is not touched, its revision stays, no event is published.
 - **What it says:** `details` is `SecretDetails` (`path` relative to the project root, `field`, `pattern`, `line`), never the value; `field` is the frontmatter key the line is in, `body`, or `frontmatter`. The message names the issue when the file is one (`ATL-42's body would hold a secret (github_token, line 12), so nothing was written.`), else the path.
+- **The hint** offers `allow_secret` only to a write that takes it; any other (ShipFR's own, `mountDocs`, `bindRepository`, `useWorkflow`, `nextIssue` with `start`) says to remove the secret.
 - **`allow_secret`:** each input in `SECRET_WRITE_METHODS` (contracts) takes it. `createShipfr` takes it off the input and runs the call under a `SecretPolicy` (`secret-writes.ts`): with it, the write goes ahead and its result warns `content.secret_allowed` (the same details) once per file and line, and every change it publishes carries `allow_secret: true`, which the activity sink records ([activity](activity.md)). A value that isn't a boolean is `invalid_input`.
-- **Writes outside the journal** check their text themselves: `createProject` before it makes the folder, and an import (`import-apply.ts`) every file it would write before writing any, refusing the whole import with `details.files` listing each one.
+- **Writes outside the journal** check their text themselves: `createProject` and `addProject` with `init` before they make the descriptor (`checkNewFile`), and an import (`import-apply.ts`) every file it would write before writing any, refusing the whole import with `details.files` listing each one.
+- **A write that changes one file before another** checks the later text first: `submitIssue` checks its summary (`refusedText`) before it moves the issue, so a refusal leaves the status and the activity log as they were.
 
 ## Reads
 
-- **`content.secret_suspected`** (warning) marks a file that holds a match, by whatever wrote it: `issue show` on the issue (`diagnostics`), `project show` on the descriptor. The details are `SecretDetails`, never the value, and the file is never changed.
+- **`content.secret_suspected`** (warning) marks a project file that holds a match, by whatever wrote it: an issue, the descriptor, a comment, a mounted document, an execution, a review, a request or a resolution, in the `diagnostics` of its view (`suspectedInSource`, `suspectedInText`), so a client that reads the file again after the watcher's change sees it. The details are `SecretDetails`, never the value, and the file is never changed.
+- **ShipFR's live credentials** only a call that has them can look for: `issue show` and `project show` read the file again for them when there are some (`credentialsIn`), so a service token pasted in outside ShipFR is warned too.
+- **A key is never the secret's name:** a frontmatter key that is itself a match is `field: "frontmatter"`, in a refusal and a warning alike.
 - **The search index** stores masked text only: the store masks each entry before writing it ([data folder](../../store/docs/data-folder.md#the-search-index-indexsqlite)), so a search for a secret finds nothing and no snippet or title shows one.

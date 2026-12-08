@@ -227,7 +227,7 @@ export interface Scope {
 	readonly project?: string;
 }
 
-export interface AddProjectInput {
+export interface AddProjectInput extends SecretAllowance {
 	readonly cwd: string;
 	/** The folder to register, relative to `cwd`. Defaults to `cwd`. */
 	readonly path?: string;

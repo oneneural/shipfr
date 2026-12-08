@@ -1004,9 +1004,14 @@ export interface WritePlan {
 	 * so the journal checks for a secret the write would add before anything is written (ADR 0033). Never recorded.
 	 */
 	readonly text: WrittenText;
+	/**
+	 * Every other file the write makes with it (an edit's override or reopen review, ADR 0026), checked the same way
+	 * (ADR 0033). Never recorded.
+	 */
+	readonly also?: readonly WrittenText[];
 }
 
-/** What a write does to one file's bytes (`WritePlan.text`). */
+/** What a write does to one file's bytes (`WritePlan.text`, `WritePlan.also`). */
 export interface WrittenText {
 	/** Relative to the project root, with `/` (`.shipfr/issues/ATL-1-x.md`). */
 	readonly path: string;

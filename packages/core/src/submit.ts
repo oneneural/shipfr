@@ -1,4 +1,5 @@
 import {
+	EXECUTIONS_FOLDER,
 	type IssueSubmit,
 	type MoveReason,
 	type Outcome,
@@ -33,6 +34,7 @@ import { moveReasons, needsCompletionFiles, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import type { InterruptedWrite, ReviewSeals } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
+import { policyOf, refusedText } from "./secret-writes.ts";
 import { checkWorkflowValid, parseState } from "./workflow.ts";
 import { checkProjectWritable } from "./writable.ts";
 
@@ -59,6 +61,13 @@ export async function submitIssue(
 	if (!ref.ok) return ref;
 	const text = checkSubmitText(input);
 	if (!text.ok) return text;
+	// The summary is checked before the move: a submit refused for a secret changes nothing (ADR 0033).
+	const secret = refusedText(
+		policyOf(ports),
+		{ label: `${input.ref}'s submit summary`, path: EXECUTIONS_FOLDER, field: "summary" },
+		[text.value.text, ...text.value.facts.map(([, value]) => value)].join("\n"),
+	);
+	if (secret !== null) return secret;
 	const expected = parseExpectedRevision(input.expected_revision);
 	if (!expected.ok) return expected;
 	const key = parseIdempotencyKey(input.idempotency_key);

@@ -1,6 +1,7 @@
 import type { Outcome, SecretDetails, ShipfrError } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { createShipfr } from "../src/index.ts";
+import { fieldAt } from "../src/secret-writes.ts";
 import {
 	ATLAS_UID,
 	descriptorText,
@@ -300,5 +301,144 @@ describe("a file that holds a secret", () => {
 				.filter((each) => each.code === "content.secret_suspected")
 				.map((each) => each.details),
 		).toMatchObject([{ path: ".shipfr/project.md", field: "body", pattern: "slack_token" }]);
+	});
+});
+
+describe("the other files a write makes (ADR 0033)", () => {
+	it("project add --init: refuses a name that holds a secret before the descriptor is made", async () => {
+		const { api, content } = atlas();
+		content.folder("/dev/new");
+		const error = refused(
+			await api.addProject({ cwd: "/dev/new", init: { key: "NEW", name: `New ${TOKEN}` } }),
+		);
+		expect(error).toMatchObject({
+			code: "content.secret",
+			details: { path: ".shipfr/project.md", field: "name", pattern: "shipfr_credential" },
+		});
+		expect(JSON.stringify(error)).not.toContain(TOKEN);
+		expect(content.descriptors.has("/dev/new")).toBe(false);
+		const added = value(
+			await api.addProject({
+				cwd: "/dev/new",
+				init: { key: "NEW", name: `New ${TOKEN}` },
+				allow_secret: true,
+			}),
+		);
+		expect(added.project.key).toBe("NEW");
+		expect(content.descriptors.has("/dev/new")).toBe(true);
+	});
+
+	it("a writer that can't say allow_secret refuses with a hint that doesn't offer it", async () => {
+		const { api, content } = atlas();
+		content.folder(`${ROOT}/${PLANTED.npm_token}`);
+		const before = files(content);
+		const error = refused(await api.mountDocs({ scope, path: PLANTED.npm_token }));
+		expect(error.code).toBe("content.secret");
+		expect(error.hint).not.toContain("allow_secret");
+		expect(files(content)).toBe(before);
+	});
+});
+
+describe("a project file other than an issue that holds a secret (ADR 0033)", () => {
+	const holder = { token: "h".repeat(43), actor: "agent-a", via: "mcp claude-code" };
+
+	it("is warned by the comment, document, execution and request reads, without the value", async () => {
+		const { api } = atlas();
+		const secret = PLANTED.github_token;
+		const warned = (diagnostics: readonly { code: string; details?: unknown }[]) =>
+			diagnostics.filter((each) => each.code === "content.secret_suspected");
+		const only = { allow_secret: true } as const;
+
+		value(
+			await api.addComment({
+				scope,
+				ref: "ATL-1",
+				body: `Key ${secret}\n`,
+				author: { actor: "dana", via: "cli" },
+				...only,
+			}),
+		);
+		const [comment] = value(await api.listComments({ scope, ref: "ATL-1" })).comments;
+		expect(warned(comment?.diagnostics ?? [])).toMatchObject([
+			{ details: { path: ".shipfr/comments/ATL-1-c1.md", field: "body", pattern: "github_token" } },
+		]);
+
+		value(await api.createDoc({ scope, path: "docs/keys.md", body: `Key ${secret}\n`, ...only }));
+		const doc = value(await api.showDoc({ scope, path: "docs/keys.md" })).document;
+		expect(warned(doc.diagnostics)).toMatchObject([
+			{ details: { path: "docs/keys.md", field: "body", pattern: "github_token" } },
+		]);
+
+		value(await api.startExecution({ scope, ref: "ATL-1", holder }));
+		value(
+			await api.submitIssue({ scope, ref: "ATL-1", holder, summary: `Used ${secret}.`, ...only }),
+		);
+		const execution = value(await api.showExecution({ scope, ref: "ATL-1-e1" })).execution;
+		expect(warned(execution.diagnostics)).toMatchObject([
+			{
+				details: { path: ".shipfr/executions/ATL-1-e1.md", field: "body", pattern: "github_token" },
+			},
+		]);
+
+		const asked = value(
+			await api.askRequest({
+				scope,
+				ref: "ATL-1",
+				kind: "question",
+				title: "Which key?",
+				body: `This one: ${secret}\n`,
+				author: { actor: "dana", via: "cli" },
+				...only,
+			}),
+		);
+		const request = value(await api.showRequest({ scope, id: asked.request.id ?? "" })).request;
+		expect(warned(request.diagnostics)).toMatchObject([
+			{ details: { field: "body", pattern: "github_token" } },
+		]);
+		for (const each of [
+			comment?.diagnostics,
+			doc.diagnostics,
+			execution.diagnostics,
+			request.diagnostics,
+		]) {
+			expect(JSON.stringify(each)).not.toContain(secret);
+		}
+	});
+
+	it("names a frontmatter key that is itself a secret generically, never by the key", async () => {
+		const { api, content } = atlas();
+		content.issue(
+			ROOT,
+			"ATL-1-one.md",
+			issueText(1).replace("\n---\n", `\n${PLANTED.github_token}: yes\n---\n`),
+		);
+		const warnings = value(await api.showIssue({ scope, ref: "ATL-1" })).issue.diagnostics.filter(
+			(each) => each.code === "content.secret_suspected",
+		);
+		expect(warnings.map((each) => each.details)).toMatchObject([
+			{ field: "frontmatter", pattern: "github_token" },
+		]);
+		expect(JSON.stringify(warnings)).not.toContain(PLANTED.github_token);
+		expect(fieldAt(`---\n${PLANTED.github_token}: yes\n---\n`, 2)).toBe("frontmatter");
+		expect(fieldAt(`---\n${TOKEN}: yes\n---\n`, 2, [TOKEN])).toBe("frontmatter");
+	});
+
+	it("warns of ShipFR's own live credential written outside it, by issue show and project show", async () => {
+		const { api, content } = atlas();
+		content.issue(ROOT, "ATL-1-one.md", `${issueText(1)}Token: ${TOKEN}\n`);
+		content.descriptor(ROOT, `${descriptorText(ATLAS_UID, "ATL", "Atlas")}Token: ${TOKEN}\n`);
+		const suspected = (diagnostics: readonly { code: string; details?: unknown }[]) =>
+			diagnostics
+				.filter((each) => each.code === "content.secret_suspected")
+				.map((each) => each.details);
+		const issue = value(await api.showIssue({ scope, ref: "ATL-1" })).issue;
+		expect(suspected(issue.diagnostics)).toMatchObject([
+			{ path: ".shipfr/issues/ATL-1-one.md", field: "body", pattern: "shipfr_credential" },
+		]);
+		const project = value(await api.showProject(scope));
+		expect(suspected(project.diagnostics)).toMatchObject([
+			{ path: ".shipfr/project.md", field: "body", pattern: "shipfr_credential" },
+		]);
+		expect(JSON.stringify([issue.diagnostics, project.diagnostics])).not.toContain(TOKEN);
 	});
 });

@@ -157,6 +157,7 @@ const scope = exact<Scope>()(z.strictObject({ cwd: text, project: text.exactOpti
 
 const addProject = exact<AddProjectInput>()(
 	z.strictObject({
+		allow_secret,
 		cwd: text,
 		path: text.exactOptional(),
 		init: z.strictObject({ key: text, name: text.exactOptional() }).readonly().exactOptional(),

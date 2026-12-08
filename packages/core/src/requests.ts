@@ -32,6 +32,7 @@ import {
 import { ISSUE_ID_SOURCE, normalizeIssueId } from "./issue-ids.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
+import { suspectedInSource } from "./secret-writes.ts";
 import {
 	extensions,
 	isSingleLine,
@@ -414,6 +415,8 @@ function viewRequestFile(
 			...at("options"),
 		});
 	}
+	// A secret written outside ShipFR (ADR 0033): warned where it is, never shown.
+	diagnostics.push(...suspectedInSource(file, source));
 	const ordered = sortDiagnostics(diagnostics);
 	return {
 		name,
@@ -523,6 +526,8 @@ export async function viewResolutionFile(
 			...at("option"),
 		});
 	}
+	// A secret written outside ShipFR (ADR 0033): warned where it is, never shown.
+	diagnostics.push(...suspectedInSource(file, source));
 	const ordered = sortDiagnostics(diagnostics);
 	const valid = !hasError(ordered);
 	// The seal is checked on a valid file only: an invalid one never counts, whatever its seal.

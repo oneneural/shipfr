@@ -11,7 +11,7 @@ import { childPath, locateHome } from "./home.ts";
 import { failure, success } from "./outcome.ts";
 import type { DescriptorField, Ports } from "./ports.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
-import { checkWrittenText, policyOf } from "./secret-writes.ts";
+import { checkNewFile } from "./secret-writes.ts";
 import { wholeSeconds } from "./time.ts";
 import { isProjectKey, isSingleLine } from "./values.ts";
 
@@ -67,15 +67,7 @@ export async function createProject(
 	// A secret in the name or description refuses the project before anything is made (ADR 0033).
 	const text = ["---", `key: ${key}`, `name: ${name}`];
 	if (description !== undefined) text.push(`description: ${description}`);
-	checkWrittenText(
-		policyOf(ports),
-		{
-			path: DESCRIPTOR_FILE,
-			before: null,
-			after: new TextEncoder().encode(`${[...text, "---"].join("\n")}\n`),
-		},
-		{ issueId: null },
-	);
+	checkNewFile(ports, DESCRIPTOR_FILE, [...text, "---"]);
 
 	const inside = [...HOME_MOUNTS, ".shipfr"];
 	if ((await ports.home.makeProjectFolder(location.path, folder, inside)) === "exists") {

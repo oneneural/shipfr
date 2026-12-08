@@ -92,6 +92,7 @@ export const SECRET_WRITE_METHODS = [
 	"appendDoc",
 	"renameDoc",
 	"createProject",
+	"addProject",
 	"startExecution",
 	"resumeExecution",
 	"postProgress",

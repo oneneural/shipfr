@@ -606,6 +606,11 @@ export class MemoryContent implements ContentStore {
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
 			text: { path: `.shipfr/issues/${name}`, before: entry, after: result.bytes },
+			also: reviews.map((review, i) => ({
+				path: `.shipfr/reviews/${review.name}`,
+				before: null,
+				after: reviewBytes[i] as Uint8Array,
+			})),
 		});
 		if (reviews.some((review) => this.reviews.get(root)?.has(review.name) === true)) {
 			return { kind: "review_exists" };

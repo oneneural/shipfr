@@ -7,6 +7,7 @@ import type { Command } from "commander";
  */
 const SECRET_COMMANDS: ReadonlySet<string> = new Set([
 	"project create",
+	"project add",
 	"issue create",
 	"issue edit",
 	"issue move",

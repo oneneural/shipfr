@@ -229,6 +229,11 @@ export function createFileContentStore({
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
 			text: { path: shipfrPath(path), before: current.bytes, after: result.bytes },
+			also: reviews.map((review) => ({
+				path: shipfrPath(review.path),
+				before: null,
+				after: review.bytes,
+			})),
 		});
 		const placed: PlannedReview[] = [];
 		const unplace = async (): Promise<void> => {

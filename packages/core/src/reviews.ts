@@ -24,6 +24,7 @@ import { ISSUE_ID_SOURCE } from "./issue-ids.ts";
 import { diffLines } from "./line-diff.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
+import { suspectedInSource } from "./secret-writes.ts";
 import { extensions, oneOf, singleLine, timestamp, uid, type ValueCheck } from "./values.ts";
 
 /** A review's ID as ShipFR writes it (ADR 0026): the issue's readable ID, `-r` and a number: `ATL-44-r2`. */
@@ -288,6 +289,8 @@ export async function viewReview(
 			...at("via"),
 		});
 	}
+	// A secret written outside ShipFR (ADR 0033): warned where it is, never shown.
+	diagnostics.push(...suspectedInSource(file, source));
 	const ordered = sortDiagnostics(diagnostics);
 	const valid = !hasError(ordered);
 	// The seal is checked on a valid file only: an invalid one never counts, whatever its seal.
