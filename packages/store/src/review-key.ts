@@ -1,10 +1,11 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { chmod, link, lstat, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { PortFailure, type ReviewSeals, type SealCheck } from "@shipfr/core";
 import { syncFolder, tempPath } from "./atomic.ts";
 import { nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
+import { sealVerifies, trustedKeysFor } from "./trusted-keys.ts";
 
 /** The review key's file in the data folder (ADR 0026). */
 export const REVIEW_KEY_FILE = "review.key";
@@ -38,20 +39,22 @@ export function createReviewSeals(dataFolder: string): ReviewSeals {
 				throw ioFailure("use the review key", path, error);
 			}
 		},
-		async check(message, seal): Promise<SealCheck> {
+		async check(message, seal, subject): Promise<SealCheck> {
 			let key: Buffer | null;
 			try {
 				key = await readKey(path);
 			} catch {
-				return "no_key";
+				key = null;
 			}
-			if (key === null) return "no_key";
+			// This machine's key, then each trusted key whose record lists the file (ADR 0032): `verified` if one makes
+			// the seal, `bad_seal` if one could check it and none does, `no_key` if none could.
+			const keys = [
+				...(key === null ? [] : [key]),
+				...(subject === undefined ? [] : await trustedKeysFor(dataFolder, subject)),
+			];
+			if (keys.length === 0) return "no_key";
 			if (!SEAL.test(seal)) return "bad_seal";
-			const wanted = Buffer.from(sealWith(key, message), "utf8");
-			const given = Buffer.from(seal, "utf8");
-			return wanted.length === given.length && timingSafeEqual(wanted, given)
-				? "verified"
-				: "bad_seal";
+			return keys.some((each) => sealVerifies(each, message, seal)) ? "verified" : "bad_seal";
 		},
 	};
 }

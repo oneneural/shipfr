@@ -175,6 +175,7 @@ import type {
 	ShowRequestInput,
 	WithdrawRequestInput,
 } from "./request.ts";
+import type { BackupRestored, RestoreBackupInput } from "./restore.ts";
 import type { ListReviewsInput, ReviewAdd, ReviewList, ReviewPlanInput } from "./review.ts";
 import type {
 	IndexRebuild,
@@ -184,6 +185,7 @@ import type {
 	SearchInput,
 	SearchResult,
 } from "./search.ts";
+import type { SecretAllowance } from "./secrets.ts";
 import type {
 	EditViewInput,
 	ListViewsInput,
@@ -226,7 +228,7 @@ export interface Scope {
 	readonly project?: string;
 }
 
-export interface AddProjectInput {
+export interface AddProjectInput extends SecretAllowance {
 	readonly cwd: string;
 	/** The folder to register, relative to `cwd`. Defaults to `cwd`. */
 	readonly path?: string;
@@ -357,7 +359,7 @@ export interface ShowIssueInput {
  * Changes one issue's fields in one write. Give at least one field; a field left out is not touched, and null clears
  * an optional one (the file gets `null` in place of the value).
  */
-export interface EditIssueInput {
+export interface EditIssueInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** A readable ID (`ATL-42`, any case) or a UID. */
 	readonly ref: string;
@@ -578,7 +580,7 @@ export interface EditIssueInput {
  * values given; the same value rules as `EditIssueInput`. A field left out is not written (status defaults to
  * the first state of the project's workflow, `todo` in the simple preset); there is nothing to clear.
  */
-export interface CreateIssueInput {
+export interface CreateIssueInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** A non-empty single line without control characters or surrounding spaces. */
 	readonly title: string;
@@ -978,6 +980,13 @@ export interface ShipfrApi {
 	createBackup(input: CreateBackupInput): Promise<Outcome<BackupCreated>>;
 	/** `shipfr backup list` (ADR 0032): the data folder's backups, newest first, each read from its `backup.json`. */
 	listBackups(): Promise<Outcome<BackupList>>;
+	/**
+	 * `shipfr backup restore` (ADR 0032, SHIP-345.4): reads the backup the caller names (relative to `scope.cwd`) and
+	 * restores it only into a new folder in the home, registers it, imports its runtime rows and moves its claim epoch
+	 * on, so no old claim is live. Never trusts the backup's review key: only a person at the CLI's terminal does.
+	 * `dry_run` checks the backup and says what it would do, and writes nothing.
+	 */
+	restoreBackup(input: RestoreBackupInput): Promise<Outcome<BackupRestored>>;
 	/**
 	 * `shipfr import csv|json <file>` (ADR 0019 section 3, SHIP-293.4): a CSV or JSON file into a project through its
 	 * config file's `columns` or `paths`, with `importBundle`'s modes, revisions and answers.

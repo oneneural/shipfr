@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import type { IndexFileState, IndexFileView } from "@shipfr/contracts";
 import {
+	type CredentialSource,
 	type IndexAnswer,
 	type IndexBatch,
 	type IndexCount,
@@ -27,6 +28,7 @@ import {
 	type IndexRow,
 	type IndexSession,
 	type MarkedText,
+	maskSecrets,
 	PortFailure,
 	type SearchIndex,
 } from "@shipfr/core";
@@ -47,9 +49,10 @@ import { errorCode } from "./io-failure.ts";
  * wiki links, raw, as rows of kind `wiki` (their target in `path`), so an index built before them is built again. 10
  * (SHIP-330.3): a body link's `line` counts the file's lines, frontmatter included, so a broken link is reported where
  * a person finds it; an index whose lines counted from the body is built again. 11 (SHIP-330.5): a document's
- * `archived_at`, so an archived document ranks after active hits and is marked.
+ * `archived_at`, so an archived document ranks after active hits and is marked. 12 (SHIP-346.4, ADR 0033): every
+ * text column has its secrets masked, so an index that stored them unmasked is built again.
  */
-export const INDEX_SCHEMA_VERSION = 11;
+export const INDEX_SCHEMA_VERSION = 12;
 
 /** `PRAGMA application_id`, "SHPI": tells the index from the runtime store ("SHPR") and any other database. */
 const APPLICATION_ID = 0x53485049;
@@ -78,6 +81,8 @@ export interface FileSearchIndex extends SearchIndex {
 export interface SearchIndexOptions {
 	/** How long a write waits for another process's transaction. Default 5 s. */
 	readonly busyTimeoutMs?: number;
+	/** ShipFR's own live credentials, masked as the secret patterns are (ADR 0033). */
+	readonly credentials?: CredentialSource;
 }
 
 /** The index file's state as one open found it, with its connection when it can be used. */
@@ -102,6 +107,7 @@ export function createFileSearchIndex(
 ): FileSearchIndex {
 	const path = join(dataFolder, INDEX_FILE);
 	const busyTimeoutMs = options.busyTimeoutMs ?? 5000;
+	const { credentials } = options;
 	let sqlite: typeof import("node:sqlite") | undefined;
 	let file: OpenFile | undefined;
 	let memory: DatabaseSync | undefined;
@@ -324,23 +330,34 @@ export function createFileSearchIndex(
 				if ((info.mode & 0o077) !== 0) chmodSync(path, 0o600);
 				configure(db);
 				if (found.state === "older") {
+					// An earlier version may hold what this one masks (secrets before schema 12, ADR 0033). VACUUM first
+					// writes the file again without its free pages (an entry it dropped earlier), then the pages the
+					// rebuild frees are overwritten with zeros, so none of its text stays in the file. Busy, the file is
+					// still the earlier version's, and the next open does it all again.
+					db.exec("VACUUM");
+					db.exec("PRAGMA secure_delete = ON");
 					// Looked at again under the write lock: another process may have just made this file (an empty
 					// one is a file being made, not an earlier version) or already upgraded it.
-					const done = immediate(db, () => {
-						if (
-							pragma(db, "application_id") === APPLICATION_ID &&
-							pragma(db, "user_version") === INDEX_SCHEMA_VERSION
-						) {
-							return "current";
-						}
-						const blank =
-							Number(
-								(db.prepare("SELECT count(*) AS n FROM sqlite_schema").get() as { n: number }).n,
-							) === 0;
-						dropSchema(db);
-						createSchema(db);
-						return blank ? "made" : "emptied";
-					});
+					let done: "current" | "made" | "emptied";
+					try {
+						done = immediate(db, () => {
+							if (
+								pragma(db, "application_id") === APPLICATION_ID &&
+								pragma(db, "user_version") === INDEX_SCHEMA_VERSION
+							) {
+								return "current";
+							}
+							const blank =
+								Number(
+									(db.prepare("SELECT count(*) AS n FROM sqlite_schema").get() as { n: number }).n,
+								) === 0;
+							dropSchema(db);
+							createSchema(db);
+							return blank ? "made" : "emptied";
+						});
+					} finally {
+						db.exec("PRAGMA secure_delete = OFF");
+					}
 					if (done === "emptied") {
 						notes.push({
 							kind: "rebuilt",
@@ -425,17 +442,18 @@ export function createFileSearchIndex(
 		async open(openOptions = {}) {
 			const { DatabaseSync: Database } = await load();
 			if (!hasFts5(Database)) throw noFts5();
-			if (openOptions.memory === true) return session(inMemory(Database), "memory", []);
+			if (openOptions.memory === true)
+				return session(inMemory(Database), "memory", [], credentials);
 			const kept = stillOpen();
-			if (kept !== undefined) return session(kept.db, "file", []);
+			if (kept !== undefined) return session(kept.db, "file", [], credentials);
 			const opened = openFile(Database, openOptions.rebuild === true);
-			if ("kind" in opened) return session(inMemory(Database), "memory", [opened]);
+			if ("kind" in opened) return session(inMemory(Database), "memory", [opened], credentials);
 			const info = lstatSync(path);
 			file = { db: opened.db, dev: info.dev, ino: info.ino };
 			// A file that works again replaces the index in memory.
 			memory?.close();
 			memory = undefined;
-			return session(opened.db, "file", opened.notes);
+			return session(opened.db, "file", opened.notes, credentials);
 		},
 
 		async inspect(): Promise<IndexInspection> {
@@ -498,6 +516,7 @@ function session(
 	db: DatabaseSync,
 	mode: "file" | "memory",
 	notes: readonly IndexNote[],
+	credentials: CredentialSource | undefined,
 ): IndexSession {
 	return {
 		mode,
@@ -517,7 +536,7 @@ function session(
 		},
 		async commit(batch) {
 			try {
-				return immediate(db, () => apply(db, batch));
+				return immediate(db, () => apply(db, batch, credentials?.live() ?? []));
 			} catch (error) {
 				const code = sqliteCode(error);
 				if (code === SQLITE_BUSY || code === SQLITE_LOCKED) throw busy(reasonOf(error));
@@ -528,7 +547,11 @@ function session(
 }
 
 /** The batch's writes, then its query, inside the caller's transaction. */
-function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
+function apply(
+	db: DatabaseSync,
+	batch: IndexBatch,
+	credentials: readonly string[],
+): IndexAnswer | null {
 	const forget = (where: string, ...args: string[]): void => {
 		db.prepare(`DELETE FROM texts WHERE rowid IN (SELECT id FROM entries WHERE ${where})`).run(
 			...args,
@@ -593,7 +616,7 @@ function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
 				removeText.run(row.id);
 				removeEntry.run(row.id);
 			}
-			put(insert, update.projectUid, key, entry);
+			put(insert, update.projectUid, key, masked(entry, credentials));
 		}
 		for (const { key, expected } of update.drop) {
 			const row = find.get(update.projectUid, key) as { id: number; stamp: string } | undefined;
@@ -604,6 +627,35 @@ function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
 		touch.run(update.projectUid, update.indexedAt);
 	}
 	return batch.query === undefined ? null : answer(db, batch.query);
+}
+
+/**
+ * The entry with every secret in each text it stores replaced by `•` of the same length (ADR 0033), once, before any
+ * column is written, so every column agrees: a search for a secret finds nothing, and no snippet or title shows it.
+ * Lengths stay, so the headings' places in the body stay true.
+ */
+function masked(entry: IndexEntry, credentials: readonly string[] = []): IndexEntry {
+	const mask = (text: string): string => maskSecrets(text, credentials);
+	const maybe = (text: string | null | undefined): string | null | undefined =>
+		text === null || text === undefined ? text : mask(text);
+	return {
+		...entry,
+		title: maybe(entry.title) ?? null,
+		assignee: maybe(entry.assignee) ?? null,
+		labels: entry.labels.map(mask),
+		...(entry.actor === undefined ? {} : { actor: maybe(entry.actor) ?? null }),
+		links: entry.links.map(mask),
+		bodyLinks: entry.bodyLinks.map((link) => ({ ...link, path: mask(link.path) })),
+		wikiLinks: entry.wikiLinks.map((link) => ({ ...link, target: mask(link.target) })),
+		headings: entry.headings.map((heading) => ({ ...heading, text: mask(heading.text) })),
+		text: {
+			ref: mask(entry.text.ref),
+			title: mask(entry.text.title),
+			labels: mask(entry.text.labels),
+			headings: mask(entry.text.headings),
+			body: mask(entry.text.body),
+		},
+	};
 }
 
 /** The statements that write one entry. */

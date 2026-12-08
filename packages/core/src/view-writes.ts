@@ -727,7 +727,15 @@ export async function removeView(
 						expectedRevision: revision,
 						planned: () => result,
 					})
-					.begin({ file: file.name, newRevision: "", temps: [], edited: [], body: null });
+					.begin({
+						file: file.name,
+						newRevision: "",
+						temps: [],
+						edited: [],
+						body: null,
+						// A remove leaves no text: nothing for the secret check (ADR 0033).
+						text: { path: `.shipfr/views/${file.name}`, before: null, after: new Uint8Array() },
+					});
 				const removed = await ports.content.removeViewFile(current.path, file.name, revision);
 				switch (removed.kind) {
 					case "removed":

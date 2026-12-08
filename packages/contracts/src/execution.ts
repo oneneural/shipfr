@@ -4,6 +4,7 @@ import type { ControlView } from "./control.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { ProjectRef } from "./issue.ts";
 import type { RequestView } from "./request.ts";
+import type { SecretAllowance } from "./secrets.ts";
 
 /**
  * Where an execution stands (ADR 0014): `running` and `waiting` while its claim is live; then how it ended, recorded
@@ -409,7 +410,10 @@ export interface ExecutionChange {
 }
 
 /** Starts work: claims the issue (or renews the caller's live claim) and opens an execution under it. */
-export interface StartExecutionInput extends ExecutionPlaceInput, ExecutionDispatchInput {
+export interface StartExecutionInput
+	extends ExecutionPlaceInput,
+		ExecutionDispatchInput,
+		SecretAllowance {
 	readonly scope: Scope;
 	/** The issue: a readable ID (`ATL-42`, any case) or a UID. */
 	readonly ref: string;
@@ -528,7 +532,7 @@ export interface ExecutionAttempt {
  * Resumes an execution in a new session after a restart (ADR 0014, the reconnect handle): the caller takes its claim
  * at the next generation, so the session that held it before is fenced out.
  */
-export interface ResumeExecutionInput {
+export interface ResumeExecutionInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The handle: the execution's ID (`ATL-44-e1`, any case) or UID. Not a secret. */
 	readonly ref: string;
@@ -565,7 +569,7 @@ export const EXECUTION_ENTRY_MAX_BYTES = 64 * 1024;
  * on the issue, renews its lease, and opens an execution first when none is live under it. Give the summary as
  * `summary`, or `body`: Markdown in the entry's own shape (the summary, then `### Links` and `### Blocker`).
  */
-export interface PostProgressInput extends ExecutionPostPlace {
+export interface PostProgressInput extends ExecutionPostPlace, SecretAllowance {
 	readonly scope: Scope;
 	/** The execution's ID (`ATL-44-e1`, any case) or UID; or an issue (readable ID or UID), for its live execution. */
 	readonly ref: string;
@@ -591,7 +595,7 @@ export interface PostProgressInput extends ExecutionPostPlace {
  * `### Done`, `### Remaining`, `### Files`, `### Decisions`, `### Checks run`, `### Problems`, `### Next step` and
  * `### Open input`).
  */
-export interface PostHandoffInput extends ExecutionPostPlace {
+export interface PostHandoffInput extends ExecutionPostPlace, SecretAllowance {
 	readonly scope: Scope;
 	/** The execution's ID or UID, or an issue, as for progress. */
 	readonly ref: string;
@@ -644,7 +648,7 @@ export interface ExecutionPost {
  * the target's gates), then records the summary and the changed source revision on the execution, which ends as
  * `submitted`, and releases the claim unless `keep_claim`. Give the summary as `summary`, or `body` (Markdown).
  */
-export interface SubmitIssueInput extends Pick<ExecutionPlaceInput, "folder"> {
+export interface SubmitIssueInput extends Pick<ExecutionPlaceInput, "folder">, SecretAllowance {
 	readonly scope: Scope;
 	/** The issue: a readable ID (`ATL-42`, any case) or a UID. */
 	readonly ref: string;

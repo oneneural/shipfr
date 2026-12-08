@@ -45,6 +45,7 @@ import type {
 	ExecutionsRead,
 	SourceRead,
 } from "./ports.ts";
+import { suspectedInSource } from "./secret-writes.ts";
 import {
 	extensions,
 	isPlainMapping,
@@ -331,6 +332,8 @@ export function viewExecution(
 	);
 	diagnostics.push(...dispatchKey.diagnostics, ...retryOf.diagnostics);
 
+	// A secret written outside ShipFR (ADR 0033): warned where it is, never shown.
+	diagnostics.push(...suspectedInSource(file, source));
 	const ordered = sortDiagnostics(diagnostics);
 	return {
 		name,

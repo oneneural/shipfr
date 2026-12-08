@@ -774,6 +774,27 @@ export {
 	type WithdrawRequestInput,
 } from "./request.ts";
 export {
+	type BackupKeyTrusted,
+	type BackupRestored,
+	type BackupRestorer,
+	RESTORE_ROTATED_BY,
+	REVIEW_KEYS_FOLDER,
+	type RestoreBackupInput,
+	type RestoreDroppedRow,
+	type RestoreFilesState,
+	type RestoreImport,
+	type RestoreIntoInput,
+	type RestoreKeyTrust,
+	type RestoreMode,
+	type RestoreRegistration,
+	type RestoreSealLost,
+	TRUST_RECORD_VERSION,
+	type TrustBackupKeyInput,
+	type TrustExpected,
+	type TrustedReview,
+	type TrustRecord,
+} from "./restore.ts";
+export {
 	type IssueReviews,
 	type ListReviewsInput,
 	type PlanDecision,
@@ -819,6 +840,15 @@ export {
 	type SearchResult,
 	type UnavailableProject,
 } from "./search.ts";
+export {
+	SECRET_PATTERN_LABELS,
+	SECRET_PATTERNS,
+	SECRET_WRITE_METHODS,
+	type SecretAllowance,
+	type SecretDetails,
+	type SecretPattern,
+	type SecretWriteMethod,
+} from "./secrets.ts";
 export {
 	API_ROUTES,
 	type BrowserKeyInvalidReason,

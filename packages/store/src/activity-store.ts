@@ -66,6 +66,8 @@ const MIGRATIONS: readonly string[] = [
 	"ALTER TABLE activity ADD COLUMN evidence TEXT;",
 	// 5: the override an `issue.moved` was made by (ADR 0026), as JSON: its reason and the review that records it.
 	"ALTER TABLE activity ADD COLUMN move_override TEXT;",
+	// 6: the write added a secret because it said `allow_secret` (ADR 0033): 1, else 0.
+	"ALTER TABLE activity ADD COLUMN allow_secret INTEGER NOT NULL DEFAULT 0;",
 ];
 
 export const ACTIVITY_SCHEMA_VERSION = MIGRATIONS.length;
@@ -133,6 +135,8 @@ interface Row {
 	/** Absent from a log of schema version 1 to 3, read before a write migrates it. */
 	readonly evidence?: string | null;
 	readonly move_override?: string | null;
+	/** Absent from a log of schema version 1 to 5, read before a write migrates it. */
+	readonly allow_secret?: number | bigint | null;
 	readonly execution_id: string | null;
 	readonly execution_outcome: string | null;
 	readonly fields: string | null;
@@ -197,8 +201,8 @@ export function createFileActivityStore(
 					`INSERT INTO activity (at, at_ms, project_uid, project_key, kind, origin, actor, actor_folded, agent,
 						agent_folded, issue_uid, issue_id, issue_file, document_path, document_mount, document_previous,
 						comment_id, execution_id, execution_outcome, fields, move_from, move_to, git_link, review_id, review_decision,
-						evidence, move_override)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+						evidence, move_override, allow_secret)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				).run(
 					record.at,
 					Number.isFinite(atMs) ? atMs : 0,
@@ -227,6 +231,7 @@ export function createFileActivityStore(
 					record.review?.decision ?? null,
 					record.evidence === null ? null : JSON.stringify(record.evidence),
 					record.move?.override == null ? null : JSON.stringify(record.move.override),
+					record.allow_secret ? 1 : 0,
 				);
 				if (Number.isFinite(atMs)) {
 					try {
@@ -431,6 +436,7 @@ function recordOf(row: Row): (ActivityRecord & { readonly seq: number }) | null 
 						override: overrideOf(row.move_override ?? null),
 					}
 				: null,
+		allow_secret: Number(row.allow_secret ?? 0) === 1,
 	};
 }
 

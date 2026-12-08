@@ -218,11 +218,11 @@ describe("shipfr backup create and backup list", () => {
 			});
 			expect(manifest.left_out.map((item) => item.what)).toContain("browser_key");
 
-			// The claim's row, with the holder's digest and never the CLI's token for it.
+			// The claim's row, without the holder's digest and never the CLI's token for it.
 			const runtime = JSON.parse(runtimeBytes.toString("utf8")) as BackupRuntime;
 			expect(runtime.claims).toHaveLength(1);
 			expect(runtime.claims[0]).toMatchObject({ actor: "ship-cl", state: "held" });
-			expect(String(runtime.claims[0]?.holder)).toMatch(/^[0-9a-f]{64}$/);
+			expect(runtime.claims[0]).not.toHaveProperty("holder");
 			const holders = join(m.data, "holders");
 			for (const name of existsSync(holders) ? readdirSync(holders) : []) {
 				const token = readFileSync(join(holders, name), "utf8").trim();

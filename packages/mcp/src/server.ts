@@ -9,14 +9,15 @@ import {
 	type Transport,
 } from "@modelcontextprotocol/server";
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
-import type {
-	Attribution,
-	ClaimHolder,
-	ExecutionRunnerInput,
-	Outcome,
-	RequestAsk,
-	ShipfrApi,
-	ShipfrError,
+import {
+	type Attribution,
+	type ClaimHolder,
+	type ExecutionRunnerInput,
+	type Outcome,
+	type RequestAsk,
+	SECRET_WRITE_METHODS,
+	type ShipfrApi,
+	type ShipfrError,
 } from "@shipfr/contracts";
 import type { z } from "zod";
 import { type AskState, askStateCodec, askWithElicitation, ELICIT_TIMEOUT_MS } from "./elicit.ts";
@@ -225,7 +226,13 @@ async function runTool(
 	const by = tool.readOnly ? undefined : attributionOf(session.holder());
 	let outcome: Outcome<unknown>;
 	try {
-		outcome = await tool.call(options.api, parsed.data, options.cwd, session, signal);
+		outcome = await tool.call(
+			allowingSecrets(options.api, parsed.data),
+			parsed.data,
+			options.cwd,
+			session,
+			signal,
+		);
 	} catch (error) {
 		outcome = failure(
 			"internal",
@@ -240,6 +247,29 @@ async function runTool(
 	const text = outcome.ok ? (tool.text?.(outcome.value) ?? null) : null;
 	return text === null ? result : { ...result, content: [{ type: "text", text }] };
 }
+
+/**
+ * The API as one tool call sees it (ADR 0033): with `allow_secret: true` in its arguments, each write it makes that
+ * takes it carries it, so a secret the person meant to keep is written; otherwise a secret refuses the write.
+ */
+function allowingSecrets(api: ShipfrApi, args: unknown): ShipfrApi {
+	const allowed =
+		typeof args === "object" &&
+		args !== null &&
+		(args as { readonly allow_secret?: unknown }).allow_secret === true;
+	if (!allowed) return api;
+	return new Proxy(api, {
+		get: (target, property, receiver) => {
+			const value: unknown = Reflect.get(target, property, receiver);
+			if (typeof value !== "function" || !WRITES.has(property)) return value;
+			return (input: object, ...rest: unknown[]) =>
+				value.call(target, { ...input, allow_secret: true }, ...rest);
+		},
+	});
+}
+
+/** The methods whose input takes `allow_secret`. */
+const WRITES: ReadonlySet<string | symbol> = new Set(SECRET_WRITE_METHODS);
 
 /**
  * `issue_ask`: the request is asked as before, then a client that declares elicitation gets the form (ADR 0029, call
@@ -270,9 +300,13 @@ async function runAsk(
 			client: clientNameOf(server, ctx),
 			timeoutMs: options.elicitTimeoutMs ?? ELICIT_TIMEOUT_MS,
 			ask: () =>
-				tool.call(options.api, parsed.data, options.cwd, session, ctx.mcpReq.signal) as Promise<
-					Outcome<RequestAsk>
-				>,
+				tool.call(
+					allowingSecrets(options.api, parsed.data),
+					parsed.data,
+					options.cwd,
+					session,
+					ctx.mcpReq.signal,
+				) as Promise<Outcome<RequestAsk>>,
 		});
 	} catch (error) {
 		return toolResult(

@@ -291,7 +291,7 @@ describe("a project's runtime rows for a backup", () => {
 		expect(existsSync(join(data, RUNTIME_FILE))).toBe(false);
 	});
 
-	it("reads the project's raw rows sorted by key, the holder's digest and never a token or a machine path", async () => {
+	it("reads the project's raw rows sorted by key, never a holder's digest, a token or a machine path", async () => {
 		const data = tempFolder();
 		const writer = open(data);
 		await writer.updateClaim({ projectUid: PROJECT, issueUid: issue(3) }, TOKEN, keep(record()));
@@ -324,7 +324,6 @@ describe("a project's runtime rows for a backup", () => {
 			"state",
 			"actor",
 			"via",
-			"holder",
 			"lease_ms",
 			"claimed_at",
 			"renewed_at",
@@ -335,8 +334,9 @@ describe("a project's runtime rows for a backup", () => {
 			"agent",
 			"session",
 		]);
-		const holder = read.claims[0]?.holder;
-		expect(holder).toMatch(/^[0-9a-f]{64}$/);
+		// The holder's digest stays this machine's (review r1, 3): only the token's owner could use it, but it never travels.
+		const digest = createHash("sha256").update(TOKEN).digest("hex");
+		expect(JSON.stringify(read)).not.toContain(digest);
 		expect(JSON.stringify(read)).not.toContain(TOKEN);
 		expect(read.executions.map((row) => row.uid)).toStrictEqual([issue(901), issue(902)]);
 		expect(read.executions[0]).toMatchObject({ worktree_path: null, common_dir: null });

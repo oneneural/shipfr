@@ -214,7 +214,7 @@ function capital(text: string): string {
 	return `${text[0]?.toUpperCase()}${text.slice(1)}`;
 }
 
-function write(path: string, text: string): void {
+function toDisk(path: string, text: string): void {
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, text);
 }
@@ -223,6 +223,9 @@ function keyOf(name: string): string {
 	return name.slice(0, 3).toUpperCase();
 }
 
+/** Where the fixture's files go: a path and its text. The disk by default; a test can read them as they are made. */
+export type FixtureWriter = (path: string, text: string) => void;
+
 /** Writes one project's descriptor, issues and documents. */
 function writeProject(
 	root: string,
@@ -230,6 +233,7 @@ function writeProject(
 	index: number,
 	issues: number,
 	docs: number,
+	write: FixtureWriter,
 ): FixtureProject {
 	const name = NAMES[index % NAMES.length] ?? "Project";
 	const key =
@@ -338,6 +342,27 @@ function listFiles(folder: string): string[] {
 	return out;
 }
 
+/**
+ * Writes the fixture's projects under `root`, to disk or to `write`: the same files for the same seed and sizes,
+ * unregistered.
+ */
+export function writeFixture(
+	root: string,
+	options: Omit<FixtureOptions, "home" | "bin">,
+	write: FixtureWriter = toDisk,
+): FixtureProject[] {
+	const draw = new Draw(options.seed);
+	const share = (total: number, i: number): number =>
+		Math.floor(total / options.projects) + (i < total % options.projects ? 1 : 0);
+	const projects: FixtureProject[] = [];
+	for (let i = 0; i < options.projects; i++) {
+		projects.push(
+			writeProject(root, draw, i, share(options.issues, i), share(options.docs, i), write),
+		);
+	}
+	return projects;
+}
+
 /** Writes the fixture and registers its projects. Throws if the built `shipfr` refuses one. */
 export function makeFixture(options: FixtureOptions): Fixture {
 	const home = options.home ?? mkdtempSync(join(tmpdir(), "shipfr-bench-"));
@@ -351,13 +376,7 @@ export function makeFixture(options: FixtureOptions): Fixture {
 		SHIPFR_HOME: dataHome,
 		SHIPFR_ACTOR: "bench",
 	};
-	const draw = new Draw(options.seed);
-	const share = (total: number, i: number): number =>
-		Math.floor(total / options.projects) + (i < total % options.projects ? 1 : 0);
-	const projects: FixtureProject[] = [];
-	for (let i = 0; i < options.projects; i++) {
-		projects.push(writeProject(root, draw, i, share(options.issues, i), share(options.docs, i)));
-	}
+	const projects = writeFixture(root, options);
 	for (const project of projects) {
 		const added = spawnSync(
 			process.execPath,

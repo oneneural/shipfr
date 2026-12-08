@@ -29,8 +29,10 @@ import {
 	activityListSchema,
 	type BackupCreateArgs,
 	type BackupListArgs,
+	type BackupRestoreArgs,
 	backupCreateSchema,
 	backupListSchema,
+	backupRestoreSchema,
 	type ControlAckArgs,
 	type ControlListArgs,
 	type CycleCreateArgs,
@@ -1165,7 +1167,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_submit",
 		title: "Submit an issue for review",
 		description:
-			"Your last step on an issue (as `shipfr issue submit --json`): under your live claim, moves it to the workflow's review state (to, or the first review state it may move to) by the workflow's rules, records the summary and the changed source revision (and branch) on your execution as its Submitted entry, ends the execution as submitted, and releases your claim (keep_claim: true keeps it for review fixes). If no execution is live under your claim, one is opened first. Without your live claim it is conflict.claim_held or conflict.claim_lost, and nothing is written. A submit the workflow refuses is workflow.transition_refused, nothing written, with details.reasons listing every reason: transition, acceptance_criteria and definition_of_done (each unchecked item's id: check it with issue_criteria first), prerequisites, plan_approval, evidence and observed_evidence (as for issue_move), or review_state (no review state can be reached from the current one). check: true answers the same without writing. expected_revision is required, as for issue_move. Without revision the result warns execution.no_revision. Pass a new idempotency_key (a UUID) so the call can be sent again safely; a submit sent again after a lost answer, without a key, moves nothing more and finishes the rest.",
+			"Your last step on an issue (as `shipfr issue submit --json`): under your live claim, moves it to the workflow's review state (to, or the first review state it may move to) by the workflow's rules, records the summary and the changed source revision (and branch) on your execution as its Submitted entry, ends the execution as submitted, and releases your claim (keep_claim: true keeps it for review fixes). If no execution is live under your claim, one is opened first. Without your live claim it is conflict.claim_held or conflict.claim_lost, and nothing is written. A submit the workflow refuses is workflow.transition_refused, nothing written, with details.reasons listing every reason: transition, acceptance_criteria and definition_of_done (each unchecked item's id: check it with issue_criteria first), prerequisites, plan_approval, evidence and observed_evidence (as for issue_move), or review_state (no review state can be reached from the current one). check: true answers the same without writing, and lists secret too for a summary that would add a secret to your execution's file, which a submit refuses with content.secret (allow_secret writes it). expected_revision is required, as for issue_move. Without revision the result warns execution.no_revision. Pass a new idempotency_key (a UUID) so the call can be sent again safely; a submit sent again after a lost answer, without a key, moves nothing more and finishes the rest.",
 		schema: issueSubmitSchema,
 		command: "issue.submit",
 		readOnly: false,
@@ -1586,6 +1588,23 @@ export const TOOLS: readonly Tool[] = [
 		command: "backup.list",
 		readOnly: true,
 		call: (api) => api.listBackups(),
+	}),
+	tool<BackupRestoreArgs>({
+		name: "backup_restore",
+		title: "Restore a backup",
+		description:
+			"Restores a backup (as `shipfr backup restore --json`, ADR 0032) into a new folder in the home, never into one that holds anything: the same UID, IDs and files, registered (a registration whose folder is gone moves here; one whose folder is there refuses), its claims and executions imported with the claim epoch moved on so no claim is live, missing agent profiles added, the index rebuilt. Never trusts the backup's review key: approvals verified on the source stay unverified (restore.seal_unverified) until a person runs `shipfr backup trust <file>` at a terminal. Run again after an interruption, it finishes. dry_run checks the backup and says what it would do, writing nothing.",
+		schema: backupRestoreSchema,
+		command: "backup.restore",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.restoreBackup({
+				scope: { cwd },
+				backup: args.backup,
+				...(args.folder === undefined ? {} : { folder: args.folder }),
+				mode: args.mode,
+				actor: session.holder().actor,
+			}),
 	}),
 	tool<ServerInfoArgs>({
 		name: "server_info",

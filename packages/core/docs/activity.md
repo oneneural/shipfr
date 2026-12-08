@@ -25,7 +25,7 @@ Every write already publishes one `Change` to the `EventSink`, after the write a
 | `issue.claim_renewed`, `execution.updated`, `project.relocated`, `project.unregistered` | not recorded |
 | every other kind | the same kind |
 
-An entry keeps the change's `origin`, project UID and key, `actor` and `agent` (null when the change named none), the issue's UID, ID and file, the comment's ID, the execution's ID and outcome, and the changed `fields`.
+An entry keeps the change's `origin`, project UID and key, `actor` and `agent` (null when the change named none), the issue's UID, ID and file, the comment's ID, the execution's ID and outcome, the changed `fields`, and `allow_secret` (true when the write added a secret because it said `allow_secret`, [secrets](secrets.md)).
 It keeps no title or body. `at` is the clock's time when the change is published, to the second.
 
 Recording never fails a write: the store answers `recorded` or `skipped` (with a reason), the sink passes a skip to `skipped` (the service logs the first of each reason), and an exception is caught.

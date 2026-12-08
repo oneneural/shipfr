@@ -168,12 +168,14 @@ It is never backed up or trusted over the files, and nothing in it touches `runt
   `index status`, `doc show` (for its linked documents and issues, `documentLinks` and `issueLinks`) and those two reads (for the rows, `issueLinks`) open it read-only, or not at all when it is missing.
   Other issue and document commands never open it.
 - **Format:** SQLite through `node:sqlite` with an FTS5 table (`unicode61 remove_diacritics 2`), `PRAGMA application_id` `0x53485049` ("SHPI"),
-  `PRAGMA user_version` 11 (2 added `links`; 3 fixed earlier builds, which indexed a dotted ID as none; 4 added `blocked_by` and `parent_uid`; 5 added comment entries with their `actor` and `created_at`; 6 indexes bodies as plain text with their headings, and `deps`; 7 adds the issue values search filters compare; 8 gives each link its kind, an issue's `documents` entry or a body's link to a document, and the body link's line; 9 adds wiki links as raw rows of kind `wiki`, their target in `path`; 10 counts a link's line from the top of the file, frontmatter included, rather than from the body; 11 keeps a document's `archived_at`; an older file is emptied and built again, and reads it as no index until then),
+  `PRAGMA user_version` 12 (2 added `links`; 3 fixed earlier builds, which indexed a dotted ID as none; 4 added `blocked_by` and `parent_uid`; 5 added comment entries with their `actor` and `created_at`; 6 indexes bodies as plain text with their headings, and `deps`; 7 adds the issue values search filters compare; 8 gives each link its kind, an issue's `documents` entry or a body's link to a document, and the body link's line; 9 adds wiki links as raw rows of kind `wiki`, their target in `path`; 10 counts a link's line from the top of the file, frontmatter included, rather than from the body; 11 keeps a document's `archived_at`; 12 masks secrets; an older file is emptied and built again, and reads it as no index until then; it is first vacuumed and the rebuild zeroes the pages it frees, so no text of the older file stays in it),
   a rollback journal (`journal_mode DELETE`, so there is never a `-wal` or `-shm` file) and `synchronous NORMAL`.
   A new version raises `user_version` and empties an older file in place; there are no migrations.
 - **Tables:** `projects` (each project's UID and when it was last brought up to date), `entries` (one row per issue file, comment file or document: its project, kind, path, stamp, ID, UID, status, mount, title, an issue's `blocked_by` as a JSON list and its `parent_uid` (a comment's issue UID,
   for a comment), a comment's `actor` and `created_at`, the start of its plain body, and its headings' places in that body as JSON; an issue's type in lower case, assignee (as written and folded), labels folded as JSON, its place in the manual order and the fields its file breaks (`unread`), for search filters; a comment's row is answered with its issue's ID and title, joined at query time; a row whose `blocked_by` isn't a list of texts is left out of `issueLinks`, so that file is read) `texts` (the FTS5 table: ID or path,
   title, labels, headings, plain body), `links` (each issue entry's `documents` in NFC: the reverse links `doc show` lists, removed with their entry) and `deps` (each issue entry's `blocked_by`, for counting the issues an issue blocks when ranking).
+- **No secrets** ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#the-search-index)): before an entry is written, every match of core's secret detector (`maskSecrets`), and the running service's token, is replaced in each text it stores (title, assignee, labels, actor, links, headings and every `texts` column) by `•` repeated to the same length.
+  So a search for a secret finds nothing, no snippet or title shows one, and headings keep their places in the body.
 - **Answering:** the exact rows, then the text matches in [core's order](../../core/docs/search.md#answering) (title, then headings and labels, then the rest; more links first in each; then bm25), paged in SQL; FTS5's `highlight()` marks the whole body and title of only the rows of the page, for core to cut snippets from.
   [Filters](../../core/docs/search.md#filters) are SQL over `entries` in the same query, exact rows included; with no words, every row a filter keeps, issues by their place. With a filter, the answer also counts each kind, lists the types in use when a type is asked, and counts each filter's values when facets are asked.
 - **Stamps:** each file's `lstat` inode, size, modification and change time.
@@ -192,8 +194,8 @@ It is this machine's only: it is never in a project, never committed, and nothin
 
 - **Written by** core's event sink (`createActivitySink`) through `createFileActivityStore`: the service for every change it makes or its reconciler sees (outside changes included), and the in-process CLI for its own writes.
   The first entry creates the data folder (0700) and the file (0600, opened exclusively) before SQLite opens it. Reads never create or migrate it.
-- **Format:** SQLite through `node:sqlite`, `PRAGMA application_id` `0x53485041` ("SHPA"), `PRAGMA user_version` 5 (2 added the `git_link` column, ADR 0028; 3 added the review columns, 4 the `evidence` column and 5 `move_override`, an override's reason and review, ADR 0026), WAL (`-wal` and `-shm` beside it) and `synchronous NORMAL`.
-  One table, `activity`: `seq` (`INTEGER PRIMARY KEY AUTOINCREMENT`, the order and the paging cursor), the entry's time (as text and milliseconds), project UID and key, kind, origin, actor and agent (each also folded to lower case for the filter), issue UID, ID and file, document path, mount and previous path, comment ID, execution ID and outcome, the changed fields as JSON, a move's from and to, a Git link (JSON), a review's ID and decision, an evidence record (JSON: its ID, outcome, provenance and criteria), and a move's override (JSON: its reason and review).
+- **Format:** SQLite through `node:sqlite`, `PRAGMA application_id` `0x53485041` ("SHPA"), `PRAGMA user_version` 6 (2 added the `git_link` column, ADR 0028; 3 added the review columns, 4 the `evidence` column and 5 `move_override`, an override's reason and review, ADR 0026; 6 `allow_secret`, ADR 0033), WAL (`-wal` and `-shm` beside it) and `synchronous NORMAL`.
+  One table, `activity`: `seq` (`INTEGER PRIMARY KEY AUTOINCREMENT`, the order and the paging cursor), the entry's time (as text and milliseconds), project UID and key, kind, origin, actor and agent (each also folded to lower case for the filter), issue UID, ID and file, document path, mount and previous path, comment ID, execution ID and outcome, the changed fields as JSON, a move's from and to, a Git link (JSON), a review's ID and decision, an evidence record (JSON: its ID, outcome, provenance and criteria), a move's override (JSON: its reason and review), and `allow_secret` (0 or 1: the write added a secret because it said `allow_secret`).
   The first write migrates an older log in place in one transaction, keeping its entries; a read never does, and reads its rows without what the later columns hold. An older ShipFR then finds a newer schema and shows activity as unavailable ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md#2026-12-06-overrides-and-schema-5-ship-3295)).
   Indexes on project, folded actor, folded agent (each with `seq`) and time. No titles or bodies: titles are read from the index or the files when the log is read.
 - **Retention:** 90 days and 100,000 entries. Recording prunes at most once an hour per process, by the new entry's time: rows older than 90 days, then the oldest beyond 100,000.
@@ -442,6 +444,7 @@ There is no function to change or remove a review. Core decides every value and 
 - **Read on every call,** never kept in memory, never printed, logged, sent or put in a project or an answer. A check never makes it.
 - **Never used or replaced** when `review.key` isn't a regular file of 32 bytes (a link, a folder, the wrong length): a seal is refused (`io.failure`, nothing written) and a check answers `no_key`. A looser mode is set back to 0600.
 - **Deleting it** makes every review this machine sealed unverified (`no_key`, then `bad_seal` once a new key is made with the next review). Copying it to another machine makes that machine trust these reviews.
+- **Trusted keys:** `check(message, seal, subject)` also tries the keys in [`review-keys/`](#trusted-review-keys-review-keys) whose record lists the subject. Only `review.key` ever seals.
 - **A backup carries it** as `shipfr-backup/review.key` (mode 0600 in a 0600 zip) unless `--no-review-key`, read through `createBackupKeyReader` ([backups](#backups-backups)); answers name it by `key_id` only.
 
 ## The browser key, `browser.key`
@@ -492,6 +495,7 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 | `service.log` | The start line, the stop line and errors; never a request or the token | Replaced at each start |
 
 - **Private whatever the data folder's mode:** `service/` is created 0700, and on every start it must be a folder (not a link) owned by this user, or the start fails; a looser mode is set back to 0700. The three files are 0600. The data folder itself is still created 0700 when missing.
+- **The live credentials** (`createLiveCredentials`): the token `service.json` holds while the service runs, read again only when the file's stats change. Core refuses a write that would put it in a project file, and the search index masks it ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#secrets-stay-out-ship-104-calls-4-5)).
 - **Reads never write:** every command reads `service.json` to find the service; neither it nor `service status` creates the folder or cleans anything.
 - **Stale files:** a lock whose pid is dead on this host, one that can't be parsed and is over 5 s old, or a lock and record whose address nothing answers (the pid was reused) are left by a stopped service.
   `service start` and `service stop` remove them, only after re-reading that they are still the same session's; a record without its session's lock goes too.
@@ -606,9 +610,9 @@ Without `--output` (and always from MCP and HTTP) it goes into the data folder's
 - **Only directly in `backups/`:** the name is the project key only when it is a valid key (letters and digits), else the project folder's name with every character but letters, digits, `.`, `_` and `-` replaced, and core checks that the opened file's real folder is `backups/` itself before writing, so a key written by hand in the descriptor (`../x`, `a/b`) never places a backup elsewhere.
 - **`list()`** reads each `*.zip` regular file in `backups/` (not a `.`-led name, never through a link): its size and `shipfr-backup/backup.json` alone, found through the zip's central directory and inflated with a cap of 16 MiB. A file it can't read is listed with why (`it is not a zip file`, `it has no shipfr-backup/backup.json`); nothing is written.
 - **`createBackupKeyReader(dataFolder)`** reads `review.key` for the backup: none when it isn't there, else its 32 bytes and `key_id`, the first 16 hex digits of their SHA-256. It never makes the key, and an error never holds its bytes.
-- **`readBackupRows(projectUid)`** on the runtime store reads the project's claim epoch row, its claims and its executions in one read transaction, as plain rows; the executions' worktree path and common Git directory are null, as machine paths. With no `runtime.sqlite` it answers empty rows. It never creates, migrates or writes the store.
+- **`readBackupRows(projectUid)`** on the runtime store reads the project's claim epoch row, its claims and its executions in one read transaction, as plain rows; the claims without their holder's digest, and the executions' worktree path and common Git directory null, as machine paths. With no `runtime.sqlite` it answers empty rows. It never creates, migrates or writes the store.
 
-## Reading a Backlog.md folder
+## Restoring a backup
 
 ### The zip reader
 
@@ -636,6 +640,32 @@ It reads the zip subset the writer makes, and what `zip` and Python's `zipfile` 
   `limit` is the caller's cap (a manifest's size, `MAX_IMAGE_BYTES`, 32 for `review.key`), never above `EXPORT_FILE_MAX_BYTES`; an entry declaring more is refused before its data is read, and a `limit` that isn't a safe non-negative integer is a `TypeError`.
   The `inflate` option is for tests that record each inflate.
   The archive keeps no entry's bytes: each `read` reads again, so a restore holds one entry at a time.
+
+### The restore's adapters
+
+`shipfr backup restore` ([ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md#restoring-calls-3-4-6-7)) uses these; core decides every step.
+
+- **`createBackupArchiveReader()`** opens the backup the caller names, relative to its folder, with `openZipFile(path, { maxTopFolders: 2, collisions: "list" })`. A missing file is `invalid_input`.
+- **`createRestoreFolders()`** is core's `RestoreFolders`:
+  - `inspect(target)` answers `missing`, `other` (not a folder) or `folder` with every entry below it, read with `lstat` (a link is `other`, never followed); `hash(target, path)` hashes one regular file.
+  - `stage(target)` makes `.<name>.restore-<8 hex>` beside the target (and the target's parents). Its `file` creates each file exclusively, writes, fsyncs, sets the modification time and hashes what is on disk; `tellsApart("case" | "normalization")` creates two probe files there to learn whether the volume folds names.
+  - `commit()` syncs the folders and renames the temporary folder to the target. Anything at the target just before the rename, even an empty folder, and a rename that would replace a folder holding files (`ENOTEMPTY`, `EEXIST`) or a file, answer `exists` and remove the temporary folder.
+  - `clearLeftovers(target)` removes only folders named exactly `.<name>.restore-<8 hex>` beside the target, which an earlier killed run left.
+  - `withTargetLock(target, work)` holds `locks/restore-<16 hex>.lock` (the SHA-256 of the target's path) while `work` runs, waiting up to 30 s for another restore of that target; a dead holder's lock is taken over, as every lock is.
+- **`importBackupRows(projectUid, rows, rotation)`** on the runtime store runs in one `BEGIN IMMEDIATE` transaction: it inserts the backup's epoch row, claims and executions only when the store has no claim, execution or epoch row of the project, using the columns this store has, then moves the project's claim epoch on by one with `reason: reset` and `rotated_by`. A row it can't insert rolls everything back as `restore.invalid_backup` (problem `runtime_rows`). `schema` is the store's version, which a backup's `runtime_schema` may not exceed.
+  A claim's `holder` is written empty (no token matches it) and an execution's `worktree_path` and `common_dir` null, whatever the rows hold, and the epoch moves past the highest imported claim's too, so none is live. `takenExecutions(projectUid, uids)` names the UIDs the store holds for another project, which an import would collide with; core refuses them before writing anything.
+
+### Trusted review keys, `review-keys/`
+
+`createTrustedKeys(dataFolder)` is core's `TrustedKeys`, wired only into the CLI's own process ([ADR 0032's amendment to ADR 0026](../../../docs/adr/0032-backup-restore-and-format-upgrades.md#amendment-to-adr-0026-trusted-review-keys)).
+
+- **`trust(key, keyId, project)`** makes `review-keys/` at 0700 (an existing one set back to 0700; one that isn't a folder is `io.failure`), then under `review-keys.lock`:
+  - creates `<key_id>.key` exclusively at 0400 and fsyncs it. One already there must be a regular file of the same 32 bytes, else `io.failure` and nothing more is written;
+  - writes `<key_id>.json`, the trust record, at 0600 through a temporary file and a rename, with this project's entry in place of an earlier one, every other project's entry and every key it doesn't know kept. A record it can't read is left as it is (`io.failure`).
+  - A key whose SHA-256 doesn't start with `keyId` is refused before anything is written.
+- **`read(keyId)`** answers the record, or null when there is none or it can't be used. **`verifies(key, message, seal)`** checks a backup's key before it is trusted.
+- **The seal check** (`createReviewSeals`) tries `review.key`, then each key in `review-keys/` whose record lists the review's project UID, path and SHA-256 and whose `.key` is a regular file of 32 bytes with that fingerprint. It parses the records again only when `review-keys/` changed (its inode, modification and change times), since every write there creates or renames a file in it, so a trust counts at once and a check doesn't parse every record.
+- **The key's bytes** are never in a message, an error's details or an answer: only `key_id`.
 
 ## Reading a Backlog.md folder
 

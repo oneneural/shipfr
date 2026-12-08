@@ -1,11 +1,15 @@
 import type {
 	ArchiveExport,
 	BackupCreated,
+	BackupKeyTrusted,
+	BackupRestored,
 	ExportArchiveInput,
 	McpControl,
 	Outcome,
+	RestoreIntoInput,
 	ServiceControl,
 	ShipfrApi,
+	TrustBackupKeyInput,
 	WriteBackupInput,
 } from "@shipfr/contracts";
 
@@ -58,6 +62,16 @@ export interface CliIo {
 	 * relative to `cwd`; never replaces a file.
 	 */
 	writeBackup(input: WriteBackupInput): Promise<Outcome<BackupCreated>>;
+	/**
+	 * Restores a backup into `--into` (`backup restore`, ADR 0032) in this process, never through the service. `backup`
+	 * and `into` are relative to `cwd`.
+	 */
+	restoreBackupInto(input: RestoreIntoInput): Promise<Outcome<BackupRestored>>;
+	/**
+	 * Trusts a backup's review key for its restored project (`backup trust`, a terminal restore's step 7, ADR 0032) in
+	 * this process, only after a person confirms at the terminal. `backup` is relative to `cwd`.
+	 */
+	trustBackupKey(input: TrustBackupKeyInput): Promise<Outcome<BackupKeyTrusted>>;
 	/** Starts, inspects and stops the local service. */
 	readonly service: ServiceControl;
 	/** Serves MCP on standard input and output (`shipfr mcp start`). */

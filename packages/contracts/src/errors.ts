@@ -73,6 +73,7 @@ export type ErrorCode =
 	| "workflow.unmapped_status"
 	| "workflow.transition_refused"
 	| "edit.refused"
+	| "content.secret"
 	| "review.person_required"
 	| "request.resolved"
 	| "control.acknowledged"
@@ -93,6 +94,7 @@ export type ErrorCode =
 	| "export.exists"
 	| "export.too_large"
 	| "restore.invalid_backup"
+	| "restore.runtime_conflict"
 	| "schema.unsupported"
 	| "store.registry_invalid"
 	| "store.agents_invalid"
@@ -199,6 +201,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"workflow.unmapped_status": "conflict",
 	"workflow.transition_refused": "validation_failed",
 	"edit.refused": "validation_failed",
+	"content.secret": "validation_failed",
 	"review.person_required": "validation_failed",
 	"request.resolved": "conflict",
 	"control.acknowledged": "conflict",
@@ -219,6 +222,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"export.exists": "conflict",
 	"export.too_large": "validation_failed",
 	"restore.invalid_backup": "validation_failed",
+	"restore.runtime_conflict": "conflict",
 	"schema.unsupported": "schema_unsupported",
 	"store.registry_invalid": "store_unavailable",
 	"store.agents_invalid": "store_unavailable",

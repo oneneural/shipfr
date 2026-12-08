@@ -28,6 +28,7 @@ export * from "./human/project.ts";
 export * from "./human/rank.ts";
 export * from "./human/release.ts";
 export * from "./human/request.ts";
+export * from "./human/restore.ts";
 export * from "./human/review.ts";
 export * from "./human/search.ts";
 export * from "./human/service.ts";

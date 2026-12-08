@@ -44,6 +44,14 @@ async function sent(
 			ok: false,
 			error: { code: "internal", message: "backup --output is not used here." },
 		}),
+		restoreBackupInto: async () => ({
+			ok: false,
+			error: { code: "internal", message: "restore is not used here." },
+		}),
+		trustBackupKey: async () => ({
+			ok: false,
+			error: { code: "internal", message: "trust is not used here." },
+		}),
 		readFile: async () => new TextEncoder().encode("Body.\n"),
 		stdout: { write: () => true, isTTY: false },
 		stderr: { write: () => true, isTTY: false },

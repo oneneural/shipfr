@@ -1,14 +1,22 @@
+import type {
+	BackupKeyTrusted,
+	BackupRestored,
+	Diagnostic,
+	Outcome,
+	ShipfrError,
+	TrustExpected,
+} from "@shipfr/contracts";
 import type { Command } from "commander";
 import * as human from "../human.ts";
 import { type Runner, scopeOf } from "../runner.ts";
 
-// `backup create` and `backup list` (ADR 0032, SHIP-345.3): a project and its runtime state in one zip. Without
+// `backup create`, `backup list`, `backup restore` and `backup trust` (ADR 0032, SHIP-345.3 and SHIP-345.4): a project and its runtime state in one zip. Without
 // --output it goes through the service (or this process) into the data folder's backups/; --output is written by this
 // process only, as `export archive` is. Neither replaces a file; the review key is shown only by its key ID.
 export function registerBackup(cli: Runner, program: Command): void {
 	const group = program
 		.command("backup")
-		.description("back up a project with its runtime state, and list the backups");
+		.description("back up a project with its runtime state, list the backups, and restore one");
 
 	group
 		.command("create")
@@ -46,6 +54,74 @@ export function registerBackup(cli: Runner, program: Command): void {
 		});
 
 	group
+		.command("restore <file>")
+		.description(
+			"restore a backup into a new folder (--into, or the home folder named like the backup's) and register it: the same UID, IDs and files, its claims and executions imported and ended, its agent profiles added, its index built; never writes into a folder that holds anything. At a terminal it asks before trusting the backup's review key for the restored approvals",
+		)
+		.option("--into <folder>", "restore into this new folder instead of the home")
+		.option("--dry-run", "check the backup and say what a restore would do; write nothing")
+		.action(async (file: string, _options: unknown, command: Command) => {
+			cli.ran = "backup.restore";
+			const options = command.optsWithGlobals<{
+				into?: string;
+				dryRun?: boolean;
+				actor?: string;
+			}>();
+			const mode = options.dryRun === true ? "dry_run" : "apply";
+			const actor = cli.actorOf(options);
+			const outcome =
+				options.into === undefined
+					? await cli.io.api.restoreBackup({
+							scope: scopeOf(cli.io.cwd, undefined),
+							backup: file,
+							mode,
+							...(actor === null ? {} : { actor }),
+						})
+					: await cli.io.restoreBackupInto({
+							backup: file,
+							into: options.into,
+							mode,
+							...(actor === null ? {} : { actor }),
+						});
+			if (!outcome.ok) return cli.fail("backup.restore", outcome.error);
+			// Step 7 (ADR 0032): only a person, here at a terminal, trusts the backup's key, in this process.
+			const trusted =
+				mode === "apply" && outcome.value.review_key.trust === "not_trusted" && terminal(cli)
+					? await askTrust(cli, file, actor, outcome)
+					: outcome;
+			cli.report("backup.restore", trusted, (value, here) => human.backupRestored(value, here));
+		});
+
+	group
+		.command("trust <file>")
+		.description(
+			"trust a backup's review key for its restored project, at a terminal: only for the reviews the backup carried as verified, with the same bytes here; never seals with it",
+		)
+		.action(async (file: string, _options: unknown, command: Command) => {
+			cli.ran = "backup.trust";
+			const options = command.optsWithGlobals<{ actor?: string }>();
+			if (!terminal(cli)) return cli.fail("backup.trust", personRequired(cli.json));
+			const actor = cli.actorOf(options) ?? cli.io.user ?? "person";
+			const preview = await cli.io.trustBackupKey({ backup: file, mode: "preview", actor });
+			if (!preview.ok) return cli.fail("backup.trust", preview.error);
+			if (preview.value.trust !== "trusted" || preview.value.reviews.length === 0) {
+				return cli.report("backup.trust", preview, (value, here) =>
+					human.backupTrusted(value, here),
+				);
+			}
+			if (!(await confirm(cli, preview.value))) {
+				return cli.fail("backup.trust", notConfirmed());
+			}
+			const applied = await cli.io.trustBackupKey({
+				backup: file,
+				mode: "apply",
+				actor,
+				expected: shownIn(preview.value),
+			});
+			cli.report("backup.trust", applied, (value, here) => human.backupTrusted(value, here));
+		});
+
+	group
 		.command("list")
 		.description(
 			"list the backups in the data folder's backups/, newest first, each read from its backup.json; reads only",
@@ -56,4 +132,116 @@ export function registerBackup(cli: Runner, program: Command): void {
 			if (!outcome.ok) return cli.fail("backup.list", outcome.error);
 			cli.report("backup.list", outcome, (value, here) => human.backupList(value, here));
 		});
+}
+
+/** Standard input and output are a terminal, and the output isn't JSON: a person is there to confirm (ADR 0026). */
+function terminal(cli: Runner): boolean {
+	const { io } = cli;
+	return (
+		!cli.json &&
+		io.stdin.isTTY === true &&
+		io.stdout.isTTY === true &&
+		io.stdin.readLine !== undefined
+	);
+}
+
+function personRequired(json: boolean): ShipfrError {
+	return {
+		code: "review.person_required",
+		message: json
+			? "Only a person trusts a backup's review key, in a terminal: --json is for programs, so it is refused. Nothing was written."
+			: "Only a person trusts a backup's review key: this needs a terminal on standard input and output, and there is none. Nothing was written.",
+		hint: "Run it yourself in a terminal without --json.",
+		details: { reason: json ? "json" : "no_terminal" },
+	};
+}
+
+function notConfirmed(): ShipfrError {
+	return {
+		code: "invalid_input",
+		message: "Not confirmed, so nothing was written.",
+		hint: "Run it again and type yes to confirm.",
+		details: { field: "confirmation" },
+	};
+}
+
+/** The key and the reviews a preview showed the person: an apply trusts only these, read again. */
+function shownIn(preview: BackupKeyTrusted): TrustExpected {
+	return {
+		key_id: preview.key_id,
+		reviews: preview.reviews.map(({ path, sha256 }) => ({ path, sha256 })),
+	};
+}
+
+/** Shows what the key would verify and asks the person to type yes. */
+async function confirm(cli: Runner, preview: BackupKeyTrusted): Promise<boolean> {
+	cli.io.stdout.write(human.trustPrompt(preview, cli.ctx));
+	const answer = (await cli.io.stdin.readLine?.()) ?? null;
+	return answer !== null && /^\s*y(es)?\s*$/i.test(answer);
+}
+
+/**
+ * A terminal restore's step 7: shows the key's ID, the project and the reviews it would verify, and trusts it in this
+ * process when the person types yes. The restore stands either way; the answer says which.
+ */
+async function askTrust(
+	cli: Runner,
+	file: string,
+	actor: string | null,
+	outcome: Extract<Outcome<BackupRestored>, { ok: true }>,
+): Promise<Outcome<BackupRestored>> {
+	const restored = outcome.value;
+	const who = actor ?? cli.io.user ?? "person";
+	const preview = await cli.io.trustBackupKey({ backup: file, mode: "preview", actor: who });
+	if (!preview.ok || preview.value.trust !== "trusted" || preview.value.reviews.length === 0) {
+		return outcome;
+	}
+	if (!(await confirm(cli, preview.value))) {
+		cli.io.stdout.write("Not trusted: the restored approvals stay unverified.\n\n");
+		return outcome;
+	}
+	const applied = await cli.io.trustBackupKey({
+		backup: file,
+		mode: "apply",
+		actor: who,
+		expected: shownIn(preview.value),
+	});
+	if (!applied.ok) {
+		// The restore stands; only the trust didn't happen.
+		cli.io.stdout.write(
+			`Not trusted: ${human.plain(applied.error.message)} The restored approvals stay unverified.\n\n`,
+		);
+		return outcome;
+	}
+	const trusted = new Set(applied.value.reviews.map((review) => review.path));
+	const lost = restored.seals.lost.filter((each) => !trusted.has(each.path));
+	const value: BackupRestored = {
+		...restored,
+		review_key: { ...restored.review_key, trust: "trusted", reviews: trusted.size },
+		seals: {
+			...restored.seals,
+			verified_here: restored.seals.verified_here + (restored.seals.lost.length - lost.length),
+			lost,
+		},
+	};
+	return {
+		...outcome,
+		value,
+		warnings: [
+			...outcome.warnings.filter((warning) => warning.code !== "restore.seal_unverified"),
+			...sealWarnings(value, file),
+		],
+	};
+}
+
+/** `restore.seal_unverified` for each review still lost, with the command a person runs. */
+function sealWarnings(restored: BackupRestored, file: string): Diagnostic[] {
+	return restored.seals.lost.map((lost) => ({
+		code: "restore.seal_unverified" as const,
+		severity: "warning" as const,
+		message:
+			lost.why === "not_trusted"
+				? `${lost.id ?? lost.path} was verified on the source and isn't here until a person trusts the backup's key at a terminal: \`shipfr backup trust ${file}\`.`
+				: `${lost.id ?? lost.path} was verified on the source and isn't here (${lost.why}).`,
+	}));
 }

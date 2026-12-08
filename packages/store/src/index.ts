@@ -52,6 +52,7 @@ export {
 	type RegistryOptions,
 	type ServiceSettingsFile,
 } from "./registry.ts";
+export { createBackupArchiveReader, createRestoreFolders } from "./restore-files.ts";
 export { createReviewSeals, REVIEW_KEY_FILE } from "./review-key.ts";
 export {
 	createFileRuntimeStore,
@@ -62,6 +63,7 @@ export {
 	type RuntimeStoreOptions,
 } from "./runtime-store.ts";
 export {
+	createLiveCredentials,
 	createServiceFiles,
 	type ServiceClaim,
 	type ServiceFiles,
@@ -73,6 +75,7 @@ export {
 	staleFiles,
 	stoppedCleanly,
 } from "./service-files.ts";
+export { createTrustedKeys } from "./trusted-keys.ts";
 export {
 	type DocumentsHint,
 	type FolderHint,

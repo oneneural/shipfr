@@ -12,6 +12,7 @@ import type {
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
+import { GITHUB_TOKEN } from "./secret-values.ts";
 import { bin, shipfr } from "./service-harness.ts";
 
 // SHIP-277.5, ADR 0014: an agent submits an issue for review under its claim, from a project folder and over MCP. The
@@ -84,6 +85,29 @@ function errorOf(envelope: Envelope<unknown>) {
 const read = (w: W, file: string): string => readFileSync(join(w.atlas, file), "utf8");
 
 describe("shipfr issue submit from a project folder", () => {
+	it("refuses a summary that holds a secret before the issue moves, writing nothing; --allow-secret submits (ADR 0033)", async () => {
+		const w = await registered("simple");
+		data(cli(w, ["execution", "start", "ATL-43"]).envelope);
+		const issueBefore = read(w, ATL_43);
+		const executionBefore = read(w, E1);
+		const summary = `Deployed with ${GITHUB_TOKEN}.`;
+		const refused = cli(w, ["issue", "submit", "ATL-43", "--summary", summary]);
+		expect(refused.code).toBe(5);
+		expect(errorOf(refused.envelope)).toMatchObject({
+			code: "content.secret",
+			details: { field: "summary", pattern: "github_token" },
+		});
+		expect(JSON.stringify(refused.envelope)).not.toContain(GITHUB_TOKEN);
+		expect(read(w, ATL_43)).toBe(issueBefore);
+		expect(read(w, E1)).toBe(executionBefore);
+		const allowed = data(
+			cli<IssueSubmit>(w, ["issue", "submit", "ATL-43", "--summary", summary, "--allow-secret"])
+				.envelope,
+		);
+		expect(allowed.issue.status).not.toBe("todo");
+		expect(read(w, ATL_43)).not.toBe(issueBefore);
+	});
+
 	it("is refused with every reason and writes nothing, then submits once the criteria are checked (AC1, AC2, AC3)", async () => {
 		const w = await registered("software");
 		data(cli(w, ["execution", "start", "ATL-43"]).envelope);

@@ -11,6 +11,7 @@ import { childPath, locateHome } from "./home.ts";
 import { failure, success } from "./outcome.ts";
 import type { DescriptorField, Ports } from "./ports.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
+import { checkNewFile } from "./secret-writes.ts";
 import { wholeSeconds } from "./time.ts";
 import { isProjectKey, isSingleLine } from "./values.ts";
 
@@ -62,6 +63,11 @@ export async function createProject(
 	// A registration whose folder is gone holds the path: registering there would be refused after the write.
 	const holder = snapshot.entries.find((entry) => entry.path === root);
 	if (holder !== undefined) return pathRegistered(root, holder);
+
+	// A secret in the name or description refuses the project before anything is made (ADR 0033).
+	const text = ["---", `key: ${key}`, `name: ${name}`];
+	if (description !== undefined) text.push(`description: ${description}`);
+	checkNewFile(ports, DESCRIPTOR_FILE, [...text, "---"]);
 
 	const inside = [...HOME_MOUNTS, ".shipfr"];
 	if ((await ports.home.makeProjectFolder(location.path, folder, inside)) === "exists") {
@@ -130,12 +136,7 @@ function checkInput(input: CreateProjectInput): Outcome<CheckedInput> {
 		});
 	}
 	const folder = input.folder ?? (slugOf(name) || key.toLowerCase());
-	if (
-		folder.length === 0 ||
-		folder.length > FOLDER_MAX ||
-		folder.startsWith(".") ||
-		FOLDER_FORBIDDEN.test(folder)
-	) {
+	if (!isHomeFolderName(folder)) {
 		return failure(
 			"invalid_input",
 			`The folder "${folder}" must be one folder name of 1 to ${FOLDER_MAX} characters, not starting with "." and without / or \\.`,
@@ -156,4 +157,14 @@ function folderExists<T>(path: string): Outcome<T> {
 		hint: `Choose another folder with --folder, or, if it holds a project, register it with \`shipfr project add\` (it needs a ${DESCRIPTOR_FILE}).`,
 		details: { path },
 	});
+}
+
+/** A folder name directly in the home (ADR 0016): 1 to 64 characters, not starting with ".", without / or \\. */
+export function isHomeFolderName(folder: string): boolean {
+	return (
+		folder.length > 0 &&
+		folder.length <= FOLDER_MAX &&
+		!folder.startsWith(".") &&
+		!FOLDER_FORBIDDEN.test(folder)
+	);
 }

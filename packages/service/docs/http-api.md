@@ -20,7 +20,7 @@ The same port serves the web app, which needs no sign-in ([below](#the-web-app),
 
 The methods with an input: `addProject`, `createProject`, `setHome`, `relocateProject`, `archiveProject`, `unarchiveProject`, `unregisterProject`, `showProject`, `listIssues`, `readyIssues`, `nextIssue`, `showIssue`, `issueContext`, `editIssue`, `bulkEditIssues`, `createIssue`, `addComment`, `listComments`, `reviewPlan`, `listReviews`, `addEvidence`, `listEvidence`, `askRequest`, `showRequest`, `listRequests`, `answerRequest`, `withdrawRequest`,
 `listMilestones`, `showMilestone`, `createMilestone`, `editMilestone`, `listEpics`, `showEpic`, `createEpic`, `editEpic`, `listCycles`, `showCycle`, `createCycle`, `editCycle`, `moveUnfinished`, `listReleases`, `showRelease`, `createRelease`, `editRelease`, `releaseNotes`, `releaseChangelog`, `listViews`, `showView`, `saveView`, `editView`, `removeView`, `claimIssue`, `renewClaim`, `releaseClaim`, `revokeClaim`, `resetClaims`, `listDocs`, `showDoc`, `listDocLinks`, `showImage`, `createDoc`, `updateDoc`, `appendDoc`, `renameDoc`, `mountDocs`, `unmountDocs`, `showWorkflow`, `validateWorkflow`, `useWorkflow`, `search`, `indexStatus`,
-`rebuildIndex`, `addAgent`, `showAgent`, `removeAgent`, `startExecution`, `listExecutions`, `showExecution`, `listActivity`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue`, `importBacklog`, `checkImportBundle`, `importBundle`, `importFile`, `exportBundle`, `createBackup`.
+`rebuildIndex`, `addAgent`, `showAgent`, `removeAgent`, `startExecution`, `listExecutions`, `showExecution`, `listActivity`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue`, `importBacklog`, `checkImportBundle`, `importBundle`, `importFile`, `exportBundle`, `createBackup`, `restoreBackup`.
 
 The answer is the same `Outcome` the in-process API returns, warnings included, so a client sees the same contract either way.
 `home`, `setHome`, `createProject`, `listProjects` and `workspace` resolve the ShipFR home with the service's own environment (`SHIPFR_PROJECTS_HOME`, else the registry's `home`, else `~/ShipFR`; [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md));
@@ -41,6 +41,8 @@ A token call to `reviewPlan` must carry the CLI's terminal mark, `author.via: "t
 A token call to `askRequest`, `answerRequest` or `withdrawRequest` can't claim `author.via: "web"`, and only `answerRequest` may claim `elicitation <client>` (the MCP server's inline form; its author is then the service's user, with no agent or session): otherwise either is `invalid_input` (400, `details.field` `author.via`), checked before the rest of the body is read, and nothing is written. A page may call `showRequest`, `listRequests`, `answerRequest` and `withdrawRequest`, never `askRequest`; its answer or withdrawal is made as the local user (below), and a page's `elicitation` via is refused likewise.
 `createBackup` (`CreateBackupInput`: `scope`, `review_key?`, `dry_run?`) backs the project up into the data folder's `backups/` and answers `BackupCreated`, the CLI's `backup create`; `listBackups` (no input) answers `BackupList`, the CLI's `backup list` ([backups](../../cli/docs/output.md#backing-up-a-project), [ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md#making-a-backup-calls-6-11)).
 Neither takes a path: an `output` is `invalid_input` (400), so no call writes where its caller names. Both need the token and are not browser routes (a page's call is 401), and the answer carries the review key's `key_id`, never its bytes.
+`restoreBackup` (`RestoreBackupInput`: `scope`, `backup` relative to the scope's `cwd` or absolute, `folder?` a name directly in the home, `mode` `dry_run` or `apply`, `actor?`) restores a backup into a new folder of the home and answers `BackupRestored`, the CLI's `backup restore` ([restoring](../../cli/docs/output.md#restoring-a-backup), [ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md#restoring-calls-3-4-6-7)).
+It reads the backup and writes only the new folder, never a path its caller names beyond one name in the home. It needs the token, is not a browser route, and never trusts the backup's review key: approvals verified on the source answer `restore.seal_unverified` until a person runs `shipfr backup trust <file>` at a terminal.
 `readyIssues` (`ReadyIssuesInput`: `scope`, `limit?` 1 to 100, `cursor?`) answers `ReadyList`, the CLI's `issue ready` ([ready work](../../cli/docs/output.md#ready-work)); it reads only.
 `nextIssue` (`NextIssueInput`: `scope`, `claim?`, `holder?`, `lease_minutes?`, `idempotency_key?`) answers `NextIssue`, the CLI's `issue next` ([next](../../cli/docs/output.md#next)):
 without `claim` a read, with `claim` and the caller's `holder` the first ready issue claimed in one step, safe to send again with its key; nothing ready is `ready.none` (404).
@@ -79,12 +81,12 @@ Core still checks every value.
 | --- | --- |
 | 200 | Success |
 | 400 | `invalid_argument` |
-| 401 | The wrong token, or no `Authorization: Bearer <token>` on a route outside the browser's list (`service.refused`, `details.reason: "token"`) |
+| 401 | The wrong token, no `Authorization: Bearer <token>` on a route outside the browser's list, or a credential in the URL (`service.refused`, `details.reason: "token"`) |
 | 403 | `service.refused`: a wrong `Host`, `Origin` or peer, a browser request from another page, or another user on this machine ([below](#what-403-refuses)) |
 | 404 | `not_found`, or an unknown route |
 | 409 | `ambiguous_project`, `ambiguous_issue`, `recovery_required`, `conflict` |
 | 413 | A body over 8 MiB (`invalid_input`) |
-| 422 | `validation_failed`, `schema_unsupported` |
+| 422 | `validation_failed` (`content.secret` among them), `schema_unsupported` |
 | 503 | `store_unavailable` |
 | 500 | `io_failure`, `internal` (a method that throws is `internal`) |
 
@@ -100,6 +102,8 @@ The body of every answer is an `Outcome`; clients read it and not the status.
 ## Checks
 
 - **Token:** 32 random bytes, base64url, new at each start, in the record (`service/service.json`, mode 0600 in a 0700 folder). Compared through SHA-256 in constant time.
+- **Never in a URL** ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#urls)): a request whose query string names `token`, `access_token` or `key` (any case, spaces around it ignored) is refused with 401 `service.refused`, `reason: "token"`, on every route, the pages and the stop included, whatever else it carries. It is judged after the peer and owner checks, so another user is refused as another user first. The token goes in the `Authorization` header only, and no address ShipFR prints holds it.
+- **Secrets in writes:** each method that writes text to a project file takes `allow_secret?` (a boolean; anything else is 400 `invalid_input`). Without it, a write that would add a secret is `content.secret` (422) and writes nothing; with it, the write goes ahead and warns `content.secret_allowed` ([secrets](../../core/docs/secrets.md)). The web app asks the person before it sends one again with `allow_secret`.
 - **Host and Origin:** the Host check stops DNS rebinding (a page that points its own name at 127.0.0.1). A browser Origin that is not the service's own is refused even with the token. No CORS headers are sent.
 - **Loopback by default:** the server listens on 127.0.0.1, and on 0.0.0.0 only with the network setting on ([below](#on-the-local-network)); never on `::`.
 - **Browser requests:** a request with no `Authorization` header is a browser's, and needs no sign-in or cookie ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).

@@ -497,6 +497,20 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 		).toStrictEqual(refused);
 	});
 
+	it("refuses another user as another user before it judges a token in the URL (ADR 0033)", async () => {
+		const other = setup(() => ({ kind: "other" }));
+		const query = `/v1/service?token=${TOKEN}`;
+		expect(await refusal(await other.send(query, other.socket()))).toMatchObject({
+			status: 403,
+			reason: "owner",
+		});
+		const owner = setup(() => ({ kind: "owner" }));
+		expect(await refusal(await owner.send(query, owner.socket()))).toMatchObject({
+			status: 401,
+			reason: "token",
+		});
+	});
+
 	it("serves the owner as before", async () => {
 		const { send, socket } = setup(() => ({ kind: "owner" }));
 		const response = await send("/v1/service", socket(), {

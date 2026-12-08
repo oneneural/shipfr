@@ -1,6 +1,7 @@
 import type { Scope } from "./api.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { IssuePlan, ProjectRef } from "./issue.ts";
+import type { SecretAllowance } from "./secrets.ts";
 
 /** The folder of evidence files, relative to the project root (ADR 0001 reserved it; ADR 0026). */
 export const EVIDENCE_FOLDER = ".shipfr/evidence";
@@ -150,7 +151,7 @@ export interface IssueEvidence {
  * `<issue ID>-ev<n>` under the project lock. Provenance is derived, never taken: the issue's own worker records
  * `self_reported`, anyone else `observed`. The issue file doesn't change, and ShipFR never runs what `source` names.
  */
-export interface AddEvidenceInput {
+export interface AddEvidenceInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The issue: a readable ID (any case) or a UID. */
 	readonly ref: string;

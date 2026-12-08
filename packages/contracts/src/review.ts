@@ -1,6 +1,7 @@
 import type { Scope } from "./api.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { IssuePlan, ProjectRef, SkippedReason } from "./issue.ts";
+import type { SecretAllowance } from "./secrets.ts";
 
 /** The folder of review files, relative to the project root (ADR 0001 reserved it; ADR 0026). */
 export const REVIEWS_FOLDER = ".shipfr/reviews";
@@ -102,7 +103,7 @@ export interface PlanDiff {
  * `.shipfr/reviews/`, sealed. Only the web page or the CLI in a terminal may send it; anything else is
  * `review.person_required`.
  */
-export interface ReviewPlanInput {
+export interface ReviewPlanInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The issue: a readable ID (any case) or a UID. */
 	readonly ref: string;

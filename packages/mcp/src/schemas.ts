@@ -84,6 +84,7 @@ import {
 	SEARCH_LIMIT_MAX,
 	SEARCH_QUERY_MAX,
 	type SearchKind,
+	type SecretAllowance,
 	type SectionMode,
 	type SubmitIssueInput,
 	type UnmountDocsInput,
@@ -124,6 +125,17 @@ function exact<T>() {
 	): S => schema;
 }
 
+/**
+ * What every tool that writes text to a project file takes (ADR 0033): a secret the write would add is refused with
+ * `content.secret` unless the call says `allow_secret`.
+ */
+const allowSecret = z
+	.boolean()
+	.describe(
+		"true: write it even though it holds what looks like a secret (an API key, a token, a private key). Only when a person said the secret belongs there; otherwise remove it.",
+	)
+	.exactOptional();
+
 /** The project a tool works on: what `--project` takes. Every tool has it. */
 interface Project {
 	readonly project?: string;
@@ -143,6 +155,11 @@ export type BackupCreateArgs = Project & {
 	readonly dry_run?: boolean;
 };
 export type BackupListArgs = Record<string, never>;
+export type BackupRestoreArgs = {
+	readonly backup: string;
+	readonly folder?: string;
+	readonly mode: "dry_run" | "apply";
+};
 export type WorkflowShowArgs = Project;
 export type IssueListArgs = Project & Omit<ListIssuesInput, "scope"> & Paging;
 export type IssueReadyArgs = Project & Omit<ReadyIssuesInput, "scope">;
@@ -181,11 +198,12 @@ export type SearchArgs = Project & {
 };
 /** A dry run is the CLI's for now (SHIP-300.6). */
 export type IssueCreateArgs = Project & Omit<CreateIssueInput, "scope" | "actor" | "dry_run">;
-export type IssueCommentArgs = Project & {
-	readonly ref: string;
-	readonly body: string;
-	readonly idempotency_key?: string;
-};
+export type IssueCommentArgs = Project &
+	SecretAllowance & {
+		readonly ref: string;
+		readonly body: string;
+		readonly idempotency_key?: string;
+	};
 export type IssueCommentsArgs = Project & {
 	readonly ref: string;
 	readonly limit?: number;
@@ -244,16 +262,17 @@ export type ReleaseEditArgs = Project &
 		readonly expected_revision: string;
 	};
 /** The holder and actor come from the server's session, never from the agent. */
-export type IssueClaimArgs = Project & {
-	readonly ref: string;
-	readonly lease_minutes?: number;
-	readonly start?: boolean;
-	readonly runner?: ExecutionRunnerInput;
-	readonly workspace?: ExecutionWorkspaceInput;
-	readonly folder?: string;
-	readonly dispatch_key?: string;
-	readonly retry_of?: string;
-};
+export type IssueClaimArgs = Project &
+	SecretAllowance & {
+		readonly ref: string;
+		readonly lease_minutes?: number;
+		readonly start?: boolean;
+		readonly runner?: ExecutionRunnerInput;
+		readonly workspace?: ExecutionWorkspaceInput;
+		readonly folder?: string;
+		readonly dispatch_key?: string;
+		readonly retry_of?: string;
+	};
 export type IssueRenewArgs = Project & { readonly ref: string; readonly lease_minutes?: number };
 export type ExecutionListArgs = Project & {
 	readonly issue?: string;
@@ -292,7 +311,7 @@ export type IssueSubmitArgs = Project &
 	};
 export type IssueReleaseArgs = Project & { readonly ref: string; readonly control?: string };
 /** Resumes an execution by its handle; the holder is this session's, never an argument. */
-export type ExecutionResumeArgs = Project & { readonly ref: string };
+export type ExecutionResumeArgs = Project & SecretAllowance & { readonly ref: string };
 /** Takes the next ready issue; with claim, for this session (the holder is the session's, never an argument). */
 export type IssueNextArgs = Project & {
 	readonly claim?: boolean;
@@ -343,15 +362,16 @@ export type IssueEditArgs = Project &
 /** ADR 0031's bulk edit: the session's holder goes with it, and the service names the actor. */
 export type IssueBulkEditArgs = Project &
 	Omit<BulkEditIssuesInput, "scope" | "holder" | "actor" | "reopen">;
-export type IssueMoveArgs = Project & {
-	readonly ref: string;
-	readonly to: string;
-	readonly check?: boolean;
-	/** Why a move out of Done reopens the issue (ADR 0026): one line, recorded in its `reopened` review. */
-	readonly reopen_reason?: string;
-	readonly expected_revision: string;
-	readonly idempotency_key?: string;
-};
+export type IssueMoveArgs = Project &
+	SecretAllowance & {
+		readonly ref: string;
+		readonly to: string;
+		readonly check?: boolean;
+		/** Why a move out of Done reopens the issue (ADR 0026): one line, recorded in its `reopened` review. */
+		readonly reopen_reason?: string;
+		readonly expected_revision: string;
+		readonly idempotency_key?: string;
+	};
 /** Moves an issue in its project's manual order (ADR 0018). */
 export type IssueRankArgs = Project & {
 	readonly ref: string;
@@ -361,46 +381,51 @@ export type IssueRankArgs = Project & {
 	readonly idempotency_key?: string;
 };
 /** Blocks an issue (ADR 0012): a type, a note and the next action are required, the owner optional. */
-export type IssueBlockArgs = Project & {
-	readonly ref: string;
-	readonly expected_revision: string;
-	readonly type: string;
-	readonly reason: string;
-	readonly next_action: string;
-	readonly owner?: string;
-	readonly idempotency_key?: string;
-};
+export type IssueBlockArgs = Project &
+	SecretAllowance & {
+		readonly ref: string;
+		readonly expected_revision: string;
+		readonly type: string;
+		readonly reason: string;
+		readonly next_action: string;
+		readonly owner?: string;
+		readonly idempotency_key?: string;
+	};
 /** Adds issues to, or removes them from, what an issue waits on (ADR 0001). */
-export type IssueDepArgs = Project & {
-	readonly ref: string;
-	readonly on: readonly string[];
-	readonly expected_revision: string;
-	readonly idempotency_key?: string;
-};
+export type IssueDepArgs = Project &
+	SecretAllowance & {
+		readonly ref: string;
+		readonly on: readonly string[];
+		readonly expected_revision: string;
+		readonly idempotency_key?: string;
+	};
 /** One criteria command (ADR 0012): add items by text, or check, uncheck or remove items by ID. */
-export type IssueCriteriaArgs = Project & {
-	readonly ref: string;
-	readonly section: CriteriaSection;
-	readonly action: CriteriaAction;
-	readonly ids?: readonly string[];
-	readonly texts?: readonly string[];
-	readonly expected_revision: string;
-	readonly idempotency_key?: string;
-};
+export type IssueCriteriaArgs = Project &
+	SecretAllowance & {
+		readonly ref: string;
+		readonly section: CriteriaSection;
+		readonly action: CriteriaAction;
+		readonly ids?: readonly string[];
+		readonly texts?: readonly string[];
+		readonly expected_revision: string;
+		readonly idempotency_key?: string;
+	};
 /** Appends to or sets one body section (ADR 0017); the entry names this session's agent profile, else its actor. */
-export type IssueSectionArgs = Project & {
-	readonly ref: string;
-	readonly section: string;
-	readonly mode: SectionMode;
-	readonly text: string;
-	readonly expected_revision?: string;
-	readonly idempotency_key?: string;
-};
-export type IssueUnblockArgs = Project & {
-	readonly ref: string;
-	readonly expected_revision: string;
-	readonly idempotency_key?: string;
-};
+export type IssueSectionArgs = Project &
+	SecretAllowance & {
+		readonly ref: string;
+		readonly section: string;
+		readonly mode: SectionMode;
+		readonly text: string;
+		readonly expected_revision?: string;
+		readonly idempotency_key?: string;
+	};
+export type IssueUnblockArgs = Project &
+	SecretAllowance & {
+		readonly ref: string;
+		readonly expected_revision: string;
+		readonly idempotency_key?: string;
+	};
 
 // Only shapes are checked here; core checks every value, exactly as for the CLI.
 const text = z.string();
@@ -488,6 +513,29 @@ export const backupCreateSchema = exact<BackupCreateArgs>()(
 );
 
 export const backupListSchema = exact<BackupListArgs>()(z.strictObject({}));
+
+export const backupRestoreSchema = exact<BackupRestoreArgs>()(
+	z.strictObject({
+		backup: z
+			.string()
+			.min(1)
+			.describe(
+				"The backup file to restore, relative to the server's folder or absolute, such as one backup_list names. Read only.",
+			),
+		folder: z
+			.string()
+			.min(1)
+			.describe(
+				"The new folder in the home to restore into: one name, not starting with a dot. Default: the backup's top folder's name.",
+			)
+			.exactOptional(),
+		mode: z
+			.enum(["dry_run", "apply"])
+			.describe(
+				"dry_run checks the backup and says what a restore would do, writing nothing; apply restores.",
+			),
+	}),
+);
 
 export const workflowShowSchema = exact<WorkflowShowArgs>()(z.strictObject({ project }));
 
@@ -667,6 +715,7 @@ export const docLinksSchema = exact<DocLinksArgs>()(
 
 export const docCreateSchema = exact<DocCreateArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		path: text.describe(
 			"Relative to the project root, inside a writable mount: the new document's path (docs/guide.md), or with series the folder the record goes in (decisions).",
@@ -694,6 +743,7 @@ export const docCreateSchema = exact<DocCreateArgs>()(
 
 export const docUpdateSchema = exact<DocUpdateArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		path: text.describe("The document's path from doc_list, or its record ID (decision-42)."),
 		expected_revision: text.describe(
@@ -752,6 +802,7 @@ export const docUpdateSchema = exact<DocUpdateArgs>()(
 
 export const docAppendSchema = exact<DocAppendArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		path: text.describe("The document's path from doc_list, or its record ID (decision-42)."),
 		expected_revision: text.describe(
@@ -779,6 +830,7 @@ export const docAppendSchema = exact<DocAppendArgs>()(
 
 export const docRenameSchema = exact<DocRenameArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		from: text.describe("The document's path from doc_list, or its record ID (decision-42)."),
 		to: text.describe(
@@ -898,6 +950,7 @@ export const searchSchema = exact<SearchArgs>()(
 
 export const issueCreateSchema = exact<IssueCreateArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		title,
 		parent: text
@@ -946,6 +999,7 @@ export const issueCreateSchema = exact<IssueCreateArgs>()(
 
 export const issueCommentSchema = exact<IssueCommentArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref,
 		body: text.describe(
@@ -974,6 +1028,7 @@ export const issueCommentsSchema = exact<IssueCommentsArgs>()(
 
 export const issueLinkSchema = exact<IssueLinkArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref,
 		kind: z
@@ -1046,6 +1101,7 @@ export const issueLinksSchema = exact<IssueLinksArgs>()(z.strictObject({ project
 
 export const issueEvidenceSchema = exact<IssueEvidenceArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref,
 		criteria: z
@@ -1077,6 +1133,7 @@ export const issueEvidenceSchema = exact<IssueEvidenceArgs>()(
 
 export const issueEditSchema = exact<IssueEditArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref,
 		expected_revision: text.describe(
@@ -1173,6 +1230,7 @@ export const issueEditSchema = exact<IssueEditArgs>()(
 
 export const issueBulkEditSchema = exact<IssueBulkEditArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		items: z
 			.array(
@@ -1252,6 +1310,7 @@ const expectedRevision = text.describe(
 
 export const issueMoveSchema = exact<IssueMoveArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref,
 		to: text.describe(
@@ -1298,6 +1357,7 @@ export const issueRankSchema = exact<IssueRankArgs>()(
 
 export const issueBlockSchema = exact<IssueBlockArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref,
 		expected_revision: expectedRevision,
@@ -1315,6 +1375,7 @@ export const issueBlockSchema = exact<IssueBlockArgs>()(
 
 export const issueUnblockSchema = exact<IssueUnblockArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref,
 		expected_revision: expectedRevision,
@@ -1324,6 +1385,7 @@ export const issueUnblockSchema = exact<IssueUnblockArgs>()(
 
 export const issueDepAddSchema = exact<IssueDepArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref: text.describe("The issue that waits: its readable ID (ATL-42, any case) or its UID."),
 		on: z
@@ -1340,6 +1402,7 @@ export const issueDepAddSchema = exact<IssueDepArgs>()(
 
 export const issueDepRemoveSchema = exact<IssueDepArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref: text.describe("The issue that waits: its readable ID (ATL-42, any case) or its UID."),
 		on: z
@@ -1356,6 +1419,7 @@ export const issueDepRemoveSchema = exact<IssueDepArgs>()(
 
 export const issueCriteriaSchema = exact<IssueCriteriaArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref,
 		section: z
@@ -1387,6 +1451,7 @@ export const issueCriteriaSchema = exact<IssueCriteriaArgs>()(
 
 export const issueSectionSchema = exact<IssueSectionArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref,
 		section: text.describe(
@@ -1496,6 +1561,7 @@ const retryOf = text
 
 export const issueClaimSchema = exact<IssueClaimArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref,
 		lease_minutes: leaseMinutes,
@@ -1625,6 +1691,7 @@ const checkout = z
 
 export const executionProgressSchema = exact<ExecutionProgressArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref: executionRef,
 		phase: fact("Where the work is: plan, build, test, or your own word."),
@@ -1644,6 +1711,7 @@ export const executionProgressSchema = exact<ExecutionProgressArgs>()(
 
 export const executionHandoffSchema = exact<ExecutionHandoffArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref: executionRef,
 		branch: fact("The branch the work is on."),
@@ -1686,6 +1754,7 @@ export const issueReleaseSchema = exact<IssueReleaseArgs>()(
 
 export const executionResumeSchema = exact<ExecutionResumeArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref: text.describe(
 			"The handle: the execution's ID (ATL-44-e1, any case) or UID, from execution_list (live: true) or issue_show.",
@@ -1730,6 +1799,7 @@ export const issueNextSchema = exact<IssueNextArgs>()(
 
 export const issueSubmitSchema = exact<IssueSubmitArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref,
 		summary: text.describe(
@@ -1780,6 +1850,7 @@ const milestoneStatus = text.describe(
 
 export const milestoneCreateSchema = exact<MilestoneCreateArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		title,
 		status: milestoneStatus.describe("open (the default) or done.").exactOptional(),
@@ -1793,6 +1864,7 @@ export const milestoneCreateSchema = exact<MilestoneCreateArgs>()(
 
 export const milestoneEditSchema = exact<MilestoneEditArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref: milestoneRef,
 		expected_revision: text.describe(
@@ -1818,6 +1890,7 @@ const epicStatus = text.describe(
 
 export const epicCreateSchema = exact<EpicCreateArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		title,
 		status: epicStatus.describe("open (the default), done or canceled.").exactOptional(),
@@ -1831,6 +1904,7 @@ export const epicCreateSchema = exact<EpicCreateArgs>()(
 
 export const epicEditSchema = exact<EpicEditArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref: epicRef,
 		expected_revision: text.describe(
@@ -1854,6 +1928,7 @@ const cycleTitle = text.describe(
 
 export const cycleCreateSchema = exact<CycleCreateArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		starts: due
 			.describe("Its first day, YYYY-MM-DD. Left out: the day after the latest cycle ends.")
@@ -1869,6 +1944,7 @@ export const cycleCreateSchema = exact<CycleCreateArgs>()(
 
 export const cycleEditSchema = exact<CycleEditArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref: cycleRef,
 		expected_revision: text.describe(
@@ -1908,6 +1984,7 @@ const url = text.describe("A URL for it, with its scheme.");
 
 export const releaseCreateSchema = exact<ReleaseCreateArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		version,
 		title: title.exactOptional(),
@@ -1921,6 +1998,7 @@ export const releaseCreateSchema = exact<ReleaseCreateArgs>()(
 
 export const releaseEditSchema = exact<ReleaseEditArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref: releaseRef,
 		expected_revision: text.describe(
@@ -1973,6 +2051,7 @@ const requestState = z.enum(["pending", "answered", "withdrawn"]);
 
 export const issueAskSchema = exact<IssueAskArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref,
 		kind: z
@@ -2050,6 +2129,7 @@ export const requestListSchema = exact<RequestListArgs>()(
 
 export const requestAnswerSchema = exact<RequestAnswerArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		id: requestId,
 		request_revision: requestRevision,
@@ -2076,6 +2156,7 @@ const controlReason = text
 
 export const executionCancelSchema = exact<ExecutionCancelArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref: attemptRef,
 		reason: controlReason,
@@ -2085,6 +2166,7 @@ export const executionCancelSchema = exact<ExecutionCancelArgs>()(
 
 export const executionRetrySchema = exact<ExecutionRetryArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		ref: attemptRef,
 		reason: controlReason,
@@ -2128,6 +2210,7 @@ export const controlListSchema = exact<ControlListArgs>()(
 
 export const controlAckSchema = exact<ControlAckArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		id: text.describe("The control: its ID (ATL-44-e1-c1, any case) or its UID."),
 		outcome: z
@@ -2149,6 +2232,7 @@ export const controlAckSchema = exact<ControlAckArgs>()(
 
 export const requestWithdrawSchema = exact<RequestWithdrawArgs>()(
 	z.strictObject({
+		allow_secret: allowSecret,
 		project,
 		id: requestId,
 		request_revision: requestRevision,

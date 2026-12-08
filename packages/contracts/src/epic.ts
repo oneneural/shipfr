@@ -2,6 +2,7 @@ import type { Scope } from "./api.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { IssueState, IssueSummary, ProjectRef } from "./issue.ts";
 import type { MilestoneProgress } from "./milestone.ts";
+import type { SecretAllowance } from "./secrets.ts";
 import type { WorkflowState } from "./workflow.ts";
 
 /** The folder of epic files, relative to the project root (ADR 0001 reserved it, ADR 0031 defines it). */
@@ -123,7 +124,7 @@ export interface ShowEpicInput {
  * Creates an epic file (ADR 0031): the next ID (`epic-<n+1>`, `epic-1` in a project without one), a new UID,
  * `created_at` now, and the values given.
  */
-export interface CreateEpicInput {
+export interface CreateEpicInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** A non-empty single line without control characters or surrounding spaces. */
 	readonly title: string;
@@ -146,7 +147,7 @@ export interface CreateEpicInput {
  * Changes an epic's values in one write, rewriting only them. Give at least one; one left out is not touched, and null
  * clears `due`.
  */
-export interface EditEpicInput {
+export interface EditEpicInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The epic's ID (`epic-3`, any case) or UID. */
 	readonly ref: string;

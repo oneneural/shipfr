@@ -433,6 +433,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	exportBundle: { scope },
 	createBackup: { scope, review_key: true, dry_run: false },
 	listBackups: {},
+	restoreBackup: { scope, backup: "b.zip", folder: "atlas", mode: "dry_run" },
 	importFile: { scope, reader: "csv", file: "tickets.csv", mode: "dry_run" },
 	rankIssue: {
 		scope,
@@ -492,6 +493,7 @@ describe("the service's API routes", () => {
 		["store.runtime_invalid", 503],
 		["conflict.project_moved", 409],
 		["validation.failed", 422],
+		["content.secret", 422],
 		["schema.unsupported", 422],
 		["store.locked", 503],
 		["io.failure", 500],
@@ -773,6 +775,69 @@ describe("the service's checks", () => {
 			url: `http://localhost:${PORT}`,
 		});
 		expect(response.status).toBe(200);
+	});
+});
+
+describe("a credential in a URL (ADR 0033)", () => {
+	it.each([
+		`?token=${TOKEN}`,
+		"?access_token=x",
+		"?key=x",
+		"?Token=x",
+		"?a=1&TOKEN=x",
+		"?token%20=x",
+		"?%20key=x",
+	])(
+		"is refused with 401 on any route, the API's and the page's, even with the header: %s",
+		async (query) => {
+			const { api, calls } = recordingApi();
+			const { send, onStop } = setup(api);
+			for (const path of [API_ROUTES.listProjects, SERVICE_STOP_ROUTE, "/", "/projects/ATL"]) {
+				const response = await send(`${path}${query}`, {
+					...(path.startsWith("/v1/") || path === SERVICE_STOP_ROUTE
+						? { body: {} }
+						: { method: "GET" }),
+				});
+				expect(response.status).toBe(401);
+				const body = await response.json();
+				expect(body).toMatchObject({
+					ok: false,
+					error: { code: "service.refused", details: { reason: "token" } },
+				});
+				expect(JSON.stringify(body)).not.toContain(TOKEN);
+			}
+			expect(calls).toStrictEqual([]);
+			expect(onStop).not.toHaveBeenCalled();
+		},
+	);
+
+	it("passes other query names on", async () => {
+		const response = await setup().send(`${API_ROUTES.listProjects}?tokens=1&monkey=2`, {
+			body: {},
+		});
+		expect(response.status).toBe(200);
+	});
+});
+
+describe("allow_secret (ADR 0033)", () => {
+	it("passes a write's allow_secret to the method, and refuses one that isn't true or false", async () => {
+		const { api, calls } = recordingApi();
+		const { send } = setup(api);
+		const input = { ...(validInputs.addComment as object), allow_secret: true };
+		expect((await send(API_ROUTES.addComment, { body: input })).status).toBe(200);
+		expect(calls).toStrictEqual([["addComment", [input]]]);
+		const bad = await send(API_ROUTES.addComment, {
+			body: { ...(validInputs.addComment as object), allow_secret: "yes" },
+		});
+		expect(bad.status).toBe(400);
+		expect(await bad.json()).toMatchObject({ error: { code: "invalid_input" } });
+	});
+
+	it("refuses allow_secret on a read", async () => {
+		const response = await setup().send(API_ROUTES.showIssue, {
+			body: { ...(validInputs.showIssue as object), allow_secret: true },
+		});
+		expect(response.status).toBe(400);
 	});
 });
 

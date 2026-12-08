@@ -1,22 +1,24 @@
-import type {
-	ArchiveExporter,
-	ArchiveProjectInput,
-	BacklogImportResult,
-	BackupCreated,
-	BackupWriter,
-	BindingRoute,
-	BundleImportResult,
-	Diagnostic,
-	ExecutionRunner,
-	ExecutionWorkspaceInput,
-	ImageReader,
-	IssueClaim,
-	Outcome,
-	ProjectArchiveResult,
-	ProjectDetail,
-	Scope,
-	ShipfrApi,
-	WriteBackupInput,
+import {
+	type ArchiveExporter,
+	type ArchiveProjectInput,
+	type BacklogImportResult,
+	type BackupCreated,
+	type BackupRestorer,
+	type BackupWriter,
+	type BindingRoute,
+	type BundleImportResult,
+	type Diagnostic,
+	type ExecutionRunner,
+	type ExecutionWorkspaceInput,
+	type ImageReader,
+	type IssueClaim,
+	type Outcome,
+	type ProjectArchiveResult,
+	type ProjectDetail,
+	type Scope,
+	SECRET_WRITE_METHODS,
+	type ShipfrApi,
+	type WriteBackupInput,
 } from "@shipfr/contracts";
 import { type ActivityScope, checkActivityInput, listActivity } from "./activity.ts";
 import { addProject } from "./add-project.ts";
@@ -110,12 +112,15 @@ import { renameDoc } from "./rename-doc.ts";
 import { staleWarning } from "./repositories.ts";
 import { listRequests, showRequest } from "./request-reads.ts";
 import { answerRequest, askRequest, withdrawRequest } from "./request-writes.ts";
+import { type RestorePorts, restoreBackup } from "./restore.ts";
 import { listReviews } from "./review-reads.ts";
 import { reviewPlan } from "./review-writes.ts";
 import { resolveProject } from "./scope.ts";
 import { checkSearchInput, type SearchScope, search } from "./search.ts";
+import { secretPolicy, underPolicy, withAllowed } from "./secret-writes.ts";
 import { submitIssue } from "./submit.ts";
 import { wholeSeconds } from "./time.ts";
+import { trustBackupKey } from "./trust-key.ts";
 import { showWorkflow, useWorkflow, validateWorkflow } from "./use-workflow.ts";
 import { listViews, showView } from "./view-reads.ts";
 import { editView, removeView, saveView } from "./view-writes.ts";
@@ -124,7 +129,7 @@ import { archivedError, checkProjectReadable } from "./writable.ts";
 import { createDoc, updateDoc } from "./write-docs.ts";
 
 /** ShipFR in-process, and the image reader the service's image route uses (SHIP-305.3). */
-export type Shipfr = ShipfrApi & ImageReader & ArchiveExporter & BackupWriter;
+export type Shipfr = ShipfrApi & ImageReader & ArchiveExporter & BackupWriter & BackupRestorer;
 
 /** ShipFR in-process: every operation over the given ports, with the same results a remote client will return. */
 /** A start's checked runner, place and dispatch (ADR 0030), before the project lock. */
@@ -135,6 +140,28 @@ interface Prepared {
 }
 
 export function createShipfr(ports: Ports): Shipfr {
+	const shipfr = buildShipfr(ports);
+	const secured: Record<string, unknown> = {};
+	// Each method that writes text to a project file runs under its own call's secret policy (ADR 0033).
+	for (const name of SECRET_WRITE_METHODS) {
+		secured[name] = async (input: Record<string, unknown>): Promise<Outcome<unknown>> => {
+			const plain = shipfr[name] as (input: unknown) => Promise<Outcome<unknown>>;
+			// An input that isn't an object is the method's own to refuse.
+			if (typeof input !== "object" || input === null) return plain(input);
+			const policy = secretPolicy(ports, input);
+			if (!policy.ok) return policy;
+			const { allow_secret: _allow, ...rest } = input;
+			// The method over ports under this call's policy: cheap to build, and nothing in it outlives the call.
+			const method = buildShipfr(underPolicy(ports, policy.value))[name] as (
+				input: unknown,
+			) => Promise<Outcome<unknown>>;
+			return withAllowed(await method(rest), policy.value);
+		};
+	}
+	return { ...shipfr, ...(secured as Partial<Shipfr>) };
+}
+
+function buildShipfr(ports: Ports): Shipfr {
 	// Read operations get only the reading half of each port, so they can't write (SHIP-45).
 	const reader: Readers = { content: ports.content, registry: ports.registry, git: ports.git };
 	const claims: { reader: ClaimReader; clock: Clock } = {
@@ -240,10 +267,17 @@ export function createShipfr(ports: Ports): Shipfr {
 		scope: Scope,
 		mode: "read" | "write",
 		work: (project: ProjectDetail) => Promise<Outcome<T>>,
+		/** ShipFR's live credentials, for a show that warns of them in the descriptor (ADR 0033). */
+		credentials: readonly string[] = [],
 	): Promise<Outcome<T>> => {
 		// One answer per folder for this command's resolution and read warning; a write asks again under its lock.
 		const git = onceEach(reader.git);
-		const resolved = await resolveProject(scope, await loadProjects(reader), reader.content, git);
+		const resolved = await resolveProject(
+			scope,
+			await loadProjects(reader, true, credentials),
+			reader.content,
+			git,
+		);
 		if (!resolved.ok) return resolved;
 		const project = resolved.value;
 		// An archived project is read, never written or claimed (ADR 0013); each write checks again under its lock.
@@ -500,16 +534,22 @@ export function createShipfr(ports: Ports): Shipfr {
 		// With the warnings of mounts that list nothing, read from disk only here and in the doc reads (ADR 0010).
 		showProject: (scope) =>
 			guard(() =>
-				inProject(scope, "read", async (project) => {
-					if (project.state === "missing") return success(project);
-					const mounts = await resolveMounts(reader.content, project);
-					// A binding whose repository is gone from this machine is stale (ADR 0016), read from disk only here.
-					const gone = await goneBindings(reader.content, project);
-					return success(project, [
-						...mounts.flatMap(({ warning }) => (warning === null ? [] : [warning])),
-						...gone,
-					]);
-				}),
+				inProject(
+					scope,
+					"read",
+					async (project) => {
+						if (project.state === "missing") return success(project);
+						const mounts = await resolveMounts(reader.content, project);
+						// A binding whose repository is gone from this machine is stale (ADR 0016), read from disk only here.
+						const gone = await goneBindings(reader.content, project);
+						return success(project, [
+							...mounts.flatMap(({ warning }) => (warning === null ? [] : [warning])),
+							...gone,
+						]);
+					},
+					// ShipFR's live credentials written outside it (ADR 0033): warned in the descriptor's view.
+					ports.credentials?.live() ?? [],
+				),
 			),
 		workspace: () =>
 			guard(async () => {
@@ -542,6 +582,8 @@ export function createShipfr(ports: Ports): Shipfr {
 							seals: ports.seals,
 							check: { git: reader.git, folder: scope.cwd },
 							registry: ports.registry,
+							// ShipFR's live credentials written outside it (ADR 0033): warned in the views it reads.
+							credentials: ports.credentials?.live() ?? [],
 						},
 						claims,
 						project,
@@ -1291,10 +1333,67 @@ export function createShipfr(ports: Ports): Shipfr {
 				if (backup === undefined) return noBackups();
 				return listBackups(backup);
 			}),
+		// `backup restore` (ADR 0032): reads the caller's backup and restores it only into a new folder in the home. Never
+		// trusts its key: that is a person's, at the CLI's terminal (`trustBackupKey`).
+		restoreBackup: ({ scope, backup, folder, mode, actor }) =>
+			guard(async () => {
+				const restoring = restorePorts();
+				if (restoring === null) return noBackups();
+				return restoreBackup(restoring, {
+					backup,
+					cwd: scope.cwd,
+					target: { kind: "home", ...(folder === undefined ? {} : { folder }) },
+					mode,
+					actor: actor ?? null,
+				});
+			}),
+		// `backup restore --into`: only the CLI's own process names a path (ADR 0032).
+		restoreBackupInto: ({ backup, into, mode, actor }) =>
+			guard(async () => {
+				const restoring = restorePorts();
+				if (restoring === null) return noBackups();
+				return restoreBackup(restoring, {
+					backup,
+					cwd: into,
+					target: { kind: "into", path: into },
+					mode,
+					actor: actor ?? null,
+				});
+			}),
+		// `backup trust` and a terminal restore's step 7: only the CLI's own process, after a person confirms.
+		trustBackupKey: (input) =>
+			guard(async () => {
+				const restoring = restorePorts();
+				if (restoring === null) return noBackups();
+				return trustBackupKey(restoring, input);
+			}),
 		// `import check` (ADR 0019): reads the bundle, never a project, and writes nothing.
 		checkImportBundle: ({ scope, ...input }) =>
 			guard(() => checkImportBundle(ports.bundle, input, scope.cwd)),
 	};
+
+	/** The ports a restore needs, when this ShipFR has them. */
+	function restorePorts(): RestorePorts | null {
+		const backup = ports.backup;
+		if (
+			backup?.archive === undefined ||
+			backup.restore === undefined ||
+			backup.importer === undefined ||
+			backup.trusted === undefined
+		) {
+			return null;
+		}
+		return {
+			...ports,
+			backup: {
+				...backup,
+				archive: backup.archive,
+				restore: backup.restore,
+				importer: backup.importer,
+				trusted: backup.trusted,
+			},
+		};
+	}
 
 	function backingUp(input: WriteBackupInput): Promise<Outcome<BackupCreated>> {
 		return guard(() =>
@@ -1352,9 +1451,12 @@ interface Readers {
 async function loadProjects(
 	{ content, registry }: Pick<Readers, "content" | "registry">,
 	count = true,
+	credentials: readonly string[] = [],
 ): Promise<ProjectDetail[]> {
 	const { entries } = await registry.read();
-	const projects = await Promise.all(entries.map((entry) => viewProject(content, entry, count)));
+	const projects = await Promise.all(
+		entries.map((entry) => viewProject(content, entry, count, credentials)),
+	);
 	return markDuplicateKeys(projects).sort(
 		(a, b) =>
 			(a.key ?? "\u{10FFFF}").localeCompare(b.key ?? "\u{10FFFF}", "en") ||

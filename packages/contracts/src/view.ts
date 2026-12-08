@@ -1,6 +1,7 @@
 import type { ListIssuesInput, Scope } from "./api.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { IssueSortKey, IssueState, ProjectRef, SortDirection } from "./issue.ts";
+import type { SecretAllowance } from "./secrets.ts";
 
 /** The folder of saved views, relative to the project root (ADR 0001 reserved it, ADR 0031 defines it). */
 export const VIEWS_FOLDER = ".shipfr/views";
@@ -170,7 +171,7 @@ export interface ShowViewInput {
  * Saves a view (ADR 0031): a new file in `.shipfr/views/` with the next ID (`view-<n+1>`, `view-1` in a project without
  * one), a new UID, `created_at` now, and the values given.
  */
-export interface SaveViewInput {
+export interface SaveViewInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** A non-empty single line without control characters or surrounding spaces; the file's slug comes from it. */
 	readonly name: string;
@@ -194,7 +195,7 @@ export interface SaveViewInput {
  * Changes a view's values in one write, rewriting only them. Give at least one; one left out is not touched, and null
  * clears an optional one.
  */
-export interface EditViewInput {
+export interface EditViewInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The view's ID (`view-2`, any case) or UID. */
 	readonly ref: string;

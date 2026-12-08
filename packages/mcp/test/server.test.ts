@@ -166,6 +166,7 @@ function fakeApi(
 		exportBundle: answer("exportBundle"),
 		createBackup: answer("createBackup"),
 		listBackups: answer("listBackups"),
+		restoreBackup: answer("restoreBackup"),
 		importBundle: answer("importBundle"),
 		importFile: answer("importFile"),
 		bindRepository: answer("bindRepository"),
@@ -213,7 +214,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the seventy-three tools with titles, annotations and object input schemas", async () => {
+	it("lists the seventy-four tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -289,6 +290,7 @@ describe("tools/list", () => {
 			"view_list",
 			"backup_create",
 			"backup_list",
+			"backup_restore",
 			"server_info",
 		]);
 		for (const t of tools) {
@@ -328,6 +330,13 @@ describe("tools/list", () => {
 			"dry_run",
 		]);
 		expect(byName.backup_list?.annotations?.readOnlyHint).toBe(true);
+		// A restore writes a new folder in the home and never trusts the backup's review key (ADR 0032).
+		expect(byName.backup_restore?.annotations?.readOnlyHint).toBe(false);
+		expect(Object.keys(byName.backup_restore?.inputSchema.properties ?? {})).toStrictEqual([
+			"backup",
+			"folder",
+			"mode",
+		]);
 		expect(Object.keys(byName.backup_list?.inputSchema.properties ?? {})).toStrictEqual([]);
 		expect(Object.keys(byName.server_info?.inputSchema.properties ?? {})).toStrictEqual([
 			"project",
@@ -360,6 +369,7 @@ describe("tools/list", () => {
 		expect(byName.issue_create?.inputSchema.required).toStrictEqual(["title"]);
 		expect(byName.issue_show?.inputSchema.required).toStrictEqual(["ref"]);
 		expect(Object.keys(byName.issue_edit?.inputSchema.properties ?? {})).toStrictEqual([
+			"allow_secret",
 			"project",
 			"ref",
 			"expected_revision",
@@ -417,6 +427,7 @@ describe("tools/list", () => {
 		expect(byName.issue_list?.inputSchema.additionalProperties).toBe(false);
 		// The token and the actor come from the server, never from the agent.
 		expect(Object.keys(byName.issue_claim?.inputSchema.properties ?? {})).toStrictEqual([
+			"allow_secret",
 			"project",
 			"ref",
 			"lease_minutes",
@@ -441,6 +452,7 @@ describe("tools/list", () => {
 		}
 		expect(byName.execution_progress?.inputSchema.required).toStrictEqual(["ref", "summary"]);
 		expect(Object.keys(byName.execution_progress?.inputSchema.properties ?? {})).toStrictEqual([
+			"allow_secret",
 			"project",
 			"ref",
 			"phase",
@@ -459,6 +471,7 @@ describe("tools/list", () => {
 			"next_step",
 		]);
 		expect(Object.keys(byName.execution_handoff?.inputSchema.properties ?? {})).toStrictEqual([
+			"allow_secret",
 			"project",
 			"ref",
 			"branch",
@@ -533,6 +546,7 @@ describe("tools/list", () => {
 			"expected_revision",
 		]);
 		expect(Object.keys(byName.issue_submit?.inputSchema.properties ?? {})).toStrictEqual([
+			"allow_secret",
 			"project",
 			"ref",
 			"summary",
@@ -552,6 +566,7 @@ describe("tools/list", () => {
 			"expected_revision",
 		]);
 		expect(Object.keys(byName.issue_move?.inputSchema.properties ?? {})).toStrictEqual([
+			"allow_secret",
 			"project",
 			"ref",
 			"to",
@@ -2693,7 +2708,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(73);
+		expect(data.tools.count).toBe(74);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

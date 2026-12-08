@@ -210,7 +210,7 @@ export function childPath(parent: string, name: string): string {
 	return `${trimmed}${separator}${name}`;
 }
 
-function parentOf(path: string): string {
+export function parentOf(path: string): string {
 	const trimmed = trimSeparator(path);
 	const at = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
 	return at <= 0 ? trimmed.slice(0, at + 1) : trimmed.slice(0, at);

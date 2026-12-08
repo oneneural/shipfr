@@ -37,13 +37,16 @@ import { EXIT_OK, EXIT_USAGE } from "./exit-codes.ts";
 import { HELP_AFTER } from "./help.ts";
 import type { CliIo } from "./io.ts";
 import { createRunner } from "./runner.ts";
+import { addSecretFlag, allowing } from "./secrets.ts";
 
 /** Runs one `shipfr` command and returns its exit code. */
 export async function runCli(io: CliIo): Promise<number> {
 	// `mcp start` owns stdout for the protocol, so even its usage errors go to stderr as text.
 	const mcp = isMcp(io.argv);
 	const json = wantsJson(io.argv) && !mcp;
-	const cli = createRunner(io, json);
+	// Whether the command being run said --allow-secret (ADR 0033), known once the commands are registered.
+	let allowSecret = (): boolean => false;
+	const cli = createRunner({ ...io, api: allowing(io.api, () => allowSecret()) }, json);
 
 	const program = new Command("shipfr")
 		.description("Manage local projects, Markdown issues and docs for you and your coding agents.")
@@ -101,6 +104,7 @@ export async function runCli(io: CliIo): Promise<number> {
 	registerAgent(cli, program);
 	registerService(cli, program);
 	registerMcp(cli, program);
+	allowSecret = addSecretFlag(program);
 
 	try {
 		await program.parseAsync([...io.argv], { from: "user" });

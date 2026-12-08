@@ -3,6 +3,7 @@ import { sortDiagnostics } from "./frontmatter-rules.ts";
 import { readMounts } from "./mounts.ts";
 import type { ContentReader, RegistryEntry } from "./ports.ts";
 import { joinRepositories, readRepositories, staleBindings, staleWarning } from "./repositories.ts";
+import { suspectedInSource } from "./secret-writes.ts";
 import { validateDescriptor } from "./validate-descriptor.ts";
 
 export const DESCRIPTOR_FILE = ".shipfr/project.md";
@@ -18,8 +19,10 @@ export async function viewProject(
 	content: ContentReader,
 	entry: RegistryEntry,
 	count = true,
+	/** ShipFR's live credentials, for a show that has them (ADR 0033): the descriptor's warnings say so. */
+	credentials: readonly string[] = [],
 ): Promise<ProjectDetail> {
-	const project = await readProject(content, entry);
+	const project = await readProject(content, entry, credentials);
 	if (project.state === "missing" || !count) return { ...project, issue_count: null };
 	// Counted from the folder listing, without reading the files: every issue file, valid or not.
 	const folder = await content.listIssueFiles(entry.path);
@@ -29,6 +32,7 @@ export async function viewProject(
 async function readProject(
 	content: ContentReader,
 	entry: RegistryEntry,
+	credentials: readonly string[],
 ): Promise<Omit<ProjectDetail, "issue_count">> {
 	const read = await content.readDescriptor(entry.path);
 	// Key order is the JSON order: identity first, then where, then the rest.
@@ -129,10 +133,12 @@ async function readProject(
 		documentation: readMounts(data.documentation, source.keyLines.get("documentation")).mounts,
 		repositories: joinRepositories(items, bindings),
 		state,
-		diagnostics:
-			stale.length === 0
-				? validation.diagnostics
-				: sortDiagnostics([...validation.diagnostics, ...stale]),
+		diagnostics: sortDiagnostics([
+			...validation.diagnostics,
+			...stale,
+			// A secret written outside ShipFR (ADR 0033): warned where it is, never shown.
+			...suspectedInSource(DESCRIPTOR_FILE, source, credentials),
+		]),
 		descriptor: descriptor(source.revision),
 	};
 }

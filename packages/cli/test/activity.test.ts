@@ -44,6 +44,7 @@ function entry(cursor: string, overrides: Partial<ActivityEntry>): ActivityEntry
 		execution: null,
 		fields: ["title"],
 		move: null,
+		allow_secret: false as boolean,
 		...overrides,
 	};
 }
@@ -69,7 +70,7 @@ const LIST: ActivityList = {
 			fields: ["status"],
 			move: { from: "todo", to: "in_progress", override: null },
 		}),
-		entry("6", {}),
+		entry("6", { allow_secret: true }),
 		entry("5", {
 			kind: "document.saved",
 			issue: null,
@@ -115,6 +116,14 @@ async function run(argv: string[], api: ShipfrApi) {
 		writeBackup: async () => ({
 			ok: false,
 			error: { code: "internal", message: "backup --output is not used here." },
+		}),
+		restoreBackupInto: async () => ({
+			ok: false,
+			error: { code: "internal", message: "restore is not used here." },
+		}),
+		trustBackupKey: async () => ({
+			ok: false,
+			error: { code: "internal", message: "trust is not used here." },
 		}),
 		readFile: async () => new Uint8Array(),
 		stdout: { write: (t: string) => (stdout += t), isTTY: false },
@@ -167,7 +176,7 @@ describe("shipfr activity", () => {
 				"",
 				"WHEN              WHO                 WHAT",
 				"2026-12-06 10:15  ship-cl (claude-1)  moved ATL-1 from Up Next to Doing  Plan the trip",
-				"2026-12-06 10:15  dana                edited ATL-1 (title)  Plan the trip",
+				"2026-12-06 10:15  dana                edited ATL-1 (title)  Plan the trip  (secret allowed)",
 				"2026-12-06 10:15  dana                saved docs/a.md",
 				"2026-12-06 10:15  outside ShipFR      changed ATL-1  Plan the trip",
 				"2026-12-06 10:15  dana                ended ATL-1-e1 (submitted) on ATL-1  Plan the trip",

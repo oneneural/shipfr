@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 73 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 74 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
@@ -264,6 +264,10 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 - `backup_list`, as `shipfr backup list`
   - Arguments: none
   - `data`: `BackupList`: the `folder` and its `backups`, newest first, each with `name`, `path`, `size`, `project`, `created_at`, `review_key` and a `problem` when its manifest can't be read
+- `backup_restore`, as `shipfr backup restore --json` ([ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md#restoring-calls-3-4-6-7))
+  - Arguments: `backup` (relative to the server's folder, or absolute; only read), `folder?` (one name directly in the home; default the backup's top folder's name), `mode` (`dry_run` or `apply`)
+  - `data`: `BackupRestored`: the `target`, the `project`, `files` (`written`, `present` on a rerun, or `would_write`), `registration` (`registered`, `relocated` or `already_registered`), `runtime` (`import`, the rows, the epoch moved on, `live_claims`: 0), `review_key` (its `key_id` and `trust`, never its bytes), `seals` (`verified_at_source`, `verified_here`, each `lost` with why), the agent `profiles` added and kept, the `index` entries and one `shipfr project bind` command per repository the source bound.
+    It writes only a new folder in the home and never into one that holds anything (`conflict.folder_exists`); a UID registered here with its folder present is `conflict.project_moved`, and an execution UID held here for another project `restore.runtime_conflict`. A backup holding a Git folder or a file a backup never holds, or whose descriptor isn't its project, is `restore.invalid_backup`. It never trusts the backup's review key: approvals verified on the source answer `restore.seal_unverified` with the command a person runs at a terminal, `shipfr backup trust <file>`. Run again after an interruption, it finishes; `dry_run` writes nothing
 - `server_info` (no CLI command; `shipfr mcp doctor` checks the same from outside)
   - Arguments: none
   - `data`: `ServerInfo`: `shipfr_version`, `protocol_version` (agreed) and `protocol_versions` (pinned), `client` (from `initialize`), `session` (`id`, `agent`, `actor`, `via`; never a token), `cwd`,
@@ -444,7 +448,7 @@ To start agents on ready work, claim with `issue_next` and `claim: true` before 
   `to`, or the first state of the `review` category the issue may move to (an issue in one already moves nothing, so a submit sent again after a lost answer finishes the rest).
   Then it appends `## Submitted` (`At`, `Branch`, `Revision`, `To`, and the summary) to the live execution, opening one first when none is live, ends it as `submitted` and releases the claim; `keep_claim: true` keeps the claim, and later work under it opens a new execution.
   A refused submit writes nothing and is `workflow.transition_refused` with every reason in `details.reasons` and `details.submit: true`:
-  `transition`, `prerequisites`, `acceptance_criteria`, `definition_of_done`, `plan_approval`, `evidence` and `observed_evidence` as for `issue_move`, or `review_state` (with `review`, the workflow's review states, and `next`) when no review state can be reached.
+  `transition`, `prerequisites`, `acceptance_criteria`, `definition_of_done`, `plan_approval`, `evidence` and `observed_evidence` as for `issue_move`, or `review_state` (with `review`, the workflow's review states, and `next`) when no review state can be reached; a check also lists `secret` (`path`, `field`, `pattern`, `line`) for a summary that would add a secret, which a submit itself refuses with `content.secret`.
   A `to` that isn't a review state is `invalid_input`.
   Without `revision` the result warns `execution.no_revision`.
 - **After a restart** ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-reconnect-handle)), a new session takes over its work by the execution's ID, the handle, which is not a secret:
@@ -479,7 +483,14 @@ The same key with other arguments, another project or the other tool is `conflic
 A call whose process was killed mid-write can be sent again with its key: the write is settled first, so it is applied once.
 Keys are kept for 7 days ([the runtime store](../../store/docs/data-folder.md#the-runtime-store-runtimesqlite)).
 
-## Results
+## Secrets
+
+Every tool that writes text to a project file (36 of them: each create and edit, comments, notes and criteria, documents, Git links, evidence, requests, executions, claims and controls) takes an optional `allow_secret` ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#project-files-call-4-a)).
+
+- Without it, a call whose write would add a secret (an API key, a private key block, the service's own token) is `content.secret` (`validation_failed`) with `details` `path`, `field`, `pattern` and `line`, never the value, and nothing is written. The hint says to remove it or send the call again with `allow_secret`.
+- With `allow_secret: true`, the same call writes it and warns `content.secret_allowed` in `meta.warnings`; the activity log marks the change ([secrets](../../core/docs/secrets.md)).
+- A secret a file already held doesn't stop an unrelated write; `issue_show` warns `content.secret_suspected` where one is, and `search` never finds or shows one.
+
 
 - `structuredContent` is the envelope: `schema_version`, `ok`, `command` (`project.list`, `issue.edit` and so on, as the CLI), then `data` and `meta.warnings`, or `error` with `code`, `category`, `message`, `hint`, `retryable` and `details`.
 - The one `text` content block holds the same JSON, for clients that read only text, except for a successful `issue_context` in the `markdown` format: its text block is the Markdown pack (ADR 0015, call 5), which holds every fact the envelope has.

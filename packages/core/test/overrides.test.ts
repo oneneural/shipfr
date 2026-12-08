@@ -18,6 +18,7 @@ import {
 	NEW_UID,
 	uid,
 } from "./memory-ports.ts";
+import { PLANTED } from "./secret-values.ts";
 
 // SHIP-329.5, ADR 0026 (Overrides): an override of a refused move writes an `override` review with the move, in the
 // same journaled write; both land or neither does.
@@ -85,6 +86,40 @@ function error<T>(outcome: Outcome<T>): ShipfrError {
 const OVERRIDE = { reason: "Checked AC-2 by hand on staging." };
 
 describe("an override's review (SHIP-329.5)", () => {
+	it("checks the review file for a secret too: refused, nothing written; allow_secret writes both (ADR 0033)", async () => {
+		const t = atlas().put("ATL-1-one.md", issue(1, "in_progress", CRITERIA));
+		const before = t.text("ATL-1-one.md");
+		const reason = `Checked with ${PLANTED.github_token} on staging.`;
+		const refused = error(
+			await t.edit("ATL-1", { status: "review", override: { reason }, actor: "dana" }),
+		);
+		expect(refused).toMatchObject({
+			code: "content.secret",
+			details: { path: ".shipfr/reviews/ATL-1-r1.md", field: "reason", pattern: "github_token" },
+		});
+		expect(JSON.stringify(refused)).not.toContain(PLANTED.github_token);
+		expect(t.text("ATL-1-one.md")).toBe(before);
+		expect(t.reviews()).toStrictEqual([]);
+
+		const moved = await t.edit("ATL-1", {
+			status: "review",
+			override: { reason },
+			actor: "dana",
+			allow_secret: true,
+		});
+		expect(moved.ok && moved.warnings.map((each) => each.code)).toContain("content.secret_allowed");
+		expect(t.reviews()).toStrictEqual(["ATL-1-r1.md"]);
+		// Read back, the review warns of it where it is, never what it is.
+		const listed = value(await t.api.listReviews({ scope: { cwd: ROOT }, ref: "ATL-1" }));
+		const warnings = listed.reviews
+			.flatMap((review) => review.diagnostics)
+			.filter((each) => each.code === "content.secret_suspected");
+		expect(warnings.map((each) => each.details)).toMatchObject([
+			{ path: ".shipfr/reviews/ATL-1-r1.md", field: "reason", pattern: "github_token" },
+		]);
+		expect(JSON.stringify(warnings)).not.toContain(PLANTED.github_token);
+	});
+
 	it("writes an override review with the move: who, when, why, from and to, and what it skipped", async () => {
 		const t = atlas().put("ATL-1-one.md", issue(1, "in_progress", CRITERIA));
 		const moved = value(
