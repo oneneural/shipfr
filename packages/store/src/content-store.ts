@@ -974,26 +974,37 @@ export function createFileContentStore({
 				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "gone" };
 				throw ioFailure("write", at, error);
 			}
-			// The lock keeps ShipFR's writers out, not an editor: the bytes moved aside are the ones hashed.
-			const moved = await revisionNow(temp);
+			// The lock keeps ShipFR's writers out, not an editor: the bytes moved aside are the ones hashed. From here on
+			// nothing throws: a step that fails puts the file back under its name, or says where it is kept.
+			let moved: string;
+			try {
+				moved = await revisionNow(temp);
+			} catch (error) {
+				return {
+					kind: "kept",
+					message: `${ioFailure("read", temp, error).message}`,
+					keptAside: await putBack(at, temp, fileOps),
+				};
+			}
 			// Removed by someone else meanwhile: gone, as if before the rename.
 			if (moved === "") return { kind: "gone" };
 			if (moved !== expectedRevision) {
-				let keptAside: string | null = null;
-				try {
-					// Back under its name only while the name is free: a link never replaces a file made there meanwhile.
-					await fileOps.link(temp, at);
-					await fileOps.unlink(temp);
-				} catch (error) {
-					if (errorCode(error) !== "EEXIST") throw ioFailure("write", at, error);
-					keptAside = basename(temp);
-				}
-				return { kind: "changed", currentRevision: moved, keptAside };
+				return {
+					kind: "changed",
+					currentRevision: moved,
+					keptAside: await putBack(at, temp, fileOps),
+				};
 			}
 			try {
 				await fileOps.unlink(temp);
 			} catch (error) {
-				if (!NOT_THERE.has(errorCode(error) ?? "")) throw ioFailure("write", temp, error);
+				if (!NOT_THERE.has(errorCode(error) ?? "")) {
+					return {
+						kind: "kept",
+						message: ioFailure("write", temp, error).message,
+						keptAside: await putBack(at, temp, fileOps),
+					};
+				}
 			}
 			await syncFolder(dirname(at), fileOps).catch(() => undefined);
 			return { kind: "removed" };
@@ -1009,17 +1020,37 @@ export function createFileContentStore({
 			};
 		},
 
-		async dropRemovalTemp(root, write: WriteEntry): Promise<void> {
+		async dropRemovalTemp(root, write: WriteEntry): Promise<string | null> {
 			const at = prunablePath(root, write.file);
 			const temp = removalTemp(at, write);
-			if (temp === null || write.expectedRevision === null) return;
-			// Only the bytes that were listed: a temporary file of another revision was never shown to anyone.
-			if ((await revisionNow(temp)) !== write.expectedRevision) return;
+			if (temp === null || write.expectedRevision === null) return null;
+			// Only the bytes that were listed: a temporary file of another revision was never shown to anyone, so it stays,
+			// and its name is answered for the person to rename back.
+			const now = await revisionNow(temp);
+			if (now === "") return null;
+			if (now !== write.expectedRevision) return basename(temp);
 			try {
-				await unlink(temp);
+				await fileOps.unlink(temp);
 			} catch (error) {
 				if (!NOT_THERE.has(errorCode(error) ?? "")) throw ioFailure("write", temp, error);
 			}
+			return null;
+		},
+
+		async listRemovalTemps(root): Promise<readonly string[]> {
+			const found: string[] = [];
+			for (const folder of PRUNABLE_FOLDERS) {
+				let names: string[];
+				try {
+					names = await readdir(join(root, ...folder.split("/")));
+				} catch {
+					continue;
+				}
+				for (const name of names.sort()) {
+					if (REMOVAL_TEMP.test(name)) found.push(`${folder}/${name}`);
+				}
+			}
+			return found;
 		},
 
 		async createDocument(
@@ -1729,6 +1760,41 @@ function prunablePath(root: string, path: string): string {
 		throw refusal(join(root, path), "is not an evidence or execution file");
 	}
 	return join(root, ...folder.split("/"), name);
+}
+
+/** A temporary name `tempPath` gives a record file: what a removal moved aside, or any write's temporary file. */
+const REMOVAL_TEMP = /^\.[^/\\]+\.md\.\d+\.[0-9a-f]{8}\.tmp$/;
+
+/**
+ * Puts a file moved aside back under its name, never over a file there now: a link, or, where links aren't offered
+ * (exFAT, some network shares), a rename once the name is free. Answers the temporary name when the file stays there
+ * (the name was taken, or both failed), else null.
+ */
+async function putBack(at: string, temp: string, fileOps: FileOps): Promise<string | null> {
+	try {
+		await fileOps.link(temp, at);
+	} catch (error) {
+		if (errorCode(error) === "EEXIST") return basename(temp);
+		try {
+			await lstat(at);
+			return basename(temp);
+		} catch (missing) {
+			if (!NOT_THERE.has(errorCode(missing) ?? "")) return basename(temp);
+		}
+		try {
+			await fileOps.rename(temp, at);
+			return null;
+		} catch {
+			return basename(temp);
+		}
+	}
+	try {
+		await fileOps.unlink(temp);
+		return null;
+	} catch {
+		// Both names hold the same bytes: the file is back, and its second name is left to say so.
+		return basename(temp);
+	}
 }
 
 /** The entry's own temporary file beside `at`, when its one temporary name is one `tempPath` gives for it. */

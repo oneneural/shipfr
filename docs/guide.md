@@ -644,7 +644,7 @@ shipfr settings unset retention.activity_days               # back to the defaul
 
 - A change to the activity settings applies at the next write, with no restart, and a lower value prunes the log then. `shipfr activity` and the web app's Activity page say when recording is off and which kinds are left out.
 - Nothing in your project is ever removed on its own. `shipfr prune` removes old records only when you run it.
-- With `transcripts` set to `refuse`, an evidence artifact or an execution's link that names a place outside the project (an absolute path, a `~/` path or a `file:` URL, such as an agent's session transcript) is refused with `retention.transcript_refused`, and nothing is written. Web links are always fine.
+- With `transcripts` set to `refuse`, an evidence artifact, an execution's link or a handoff's file that names a place outside the project (an absolute path, a home path such as `~/`, a Windows drive, a `file:` URL, or a path whose `..` leaves the project, such as an agent's session transcript) is refused with `retention.transcript_refused`, and nothing is written. Web links are always fine.
 
 ### Prune old evidence and executions
 

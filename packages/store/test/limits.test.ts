@@ -196,6 +196,13 @@ describe("retention in config.json (ADR 0033)", () => {
 		expect(createFileRetention(data).current().activity_kinds).toStrictEqual(["issue.moved"]);
 		await createSettingsFile(data).setLimit("bulk_items", 5);
 		expect(config(data)).toMatchObject({ retention: original.retention });
+		// Choosing kinds here keeps the later one beside them; only later kinds read as every kind.
+		await createSettingsFile(data).setRetention("activity_kinds", ["issue.created"]);
+		expect(config(data)).toMatchObject({
+			retention: { activity_kinds: ["issue.created", "issue.later_kind"] },
+		});
+		writeConfig(data, { schema_version: 1, retention: { activity_kinds: ["issue.later_kind"] } });
+		expect(createFileRetention(data).current().activity_kinds).toBeNull();
 	});
 
 	it.each<[string, unknown]>([

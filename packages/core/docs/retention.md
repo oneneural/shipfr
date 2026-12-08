@@ -25,15 +25,16 @@ How core applies the retention settings a person chooses ([ADR 0033](../../../do
 4. **An apply,** under the project lock and the write gate, lists again and takes each `expected` file in turn:
    - not on the list now: `gone`, `changed` (`conflict.stale_revision`) or `kept` (the rules no longer name it);
    - on the list at another digest: `changed`;
-   - else one journaled write (`evidence.remove` or `execution.remove`, no issue UID) that first clears a blocked removal of the same file, then calls the store's `removeRecordFile` with the listed digest. `removed` publishes `evidence.removed` or `execution.removed` after the entry ends; `changed` names the digest found, and a file left under its temporary name adds a `prune.kept_aside` warning.
+   - else one journaled write (`evidence.remove` or `execution.remove`, no issue UID) that first clears a blocked removal of the same file, then calls the store's `removeRecordFile` with the listed digest. `removed` publishes `evidence.removed` or `execution.removed` after the entry ends; `changed` names the digest found; `kept` is a step after the move aside that failed, with the listed file put back (`io.failure`); a file left under its temporary name adds a `prune.kept_aside` warning, as does a temporary file of another revision that clearing a blocked removal leaves.
    - A failure is that file's `kept` (or `blocked` for `conflict.write_interrupted`), with its error, and the others go on.
 5. `removed` counts the files removed; `skipped` counts `changed`, `kept` and `blocked`.
 
-Settling an interrupted removal is the journal's (`journal.ts`, the table in [the data folder](../../store/docs/data-folder.md#the-write-journal)): forward, back, kept aside (a `prune.kept_aside` warning) or blocked.
+Settling an interrupted removal is the journal's (`journal.ts`, the table in [the data folder](../../store/docs/data-folder.md#the-write-journal)): forward, back, kept aside (a `prune.kept_aside` warning, kept in an entry of its own until a write's answer carries it, as a rename's warnings are) or blocked. `shipfr diagnostics` names each temporary file left in the two folders under `prune.kept_aside`.
 
 ## Transcript references
 
-`isTranscriptReference(text)` finds an absolute path, a `~/` path or a `file:` URL wherever a path can start in the text; an `http:` or `https:` URL never is one. Under `transcripts: "refuse"`, `refuseTranscripts(ports, field, items)` answers `retention.transcript_refused` with `details: { field, index }`, never the value, before anything is written:
+`isTranscriptReference(text)` finds a path outside the project in every form wherever a path can start in the text: an absolute path (`/…`, `//host/…`, `\\host\…`), a Windows drive with or without a slash (`C:\…`, `C:foo`), a home (`~/`, `~bob/`), a `file:` URL, or a relative path whose `..` segments leave the project root. A path that stays inside (`docs/../README.md`) and an `http:` or `https:` URL never are. Under `transcripts: "refuse"`, `refuseTranscripts(ports, field, items)` answers `retention.transcript_refused` with `details: { field, index }`, never the value, before anything is written:
 
 - `addEvidence`: the `artifact` (field `artifact`), before its own form check;
-- `postProgress`: each link, from `links` or the body's `### Links` section (field `links`).
+- `postProgress`: each link, from `links` or the body's `### Links` section (field `links`);
+- `postHandoff`: each item of the `Files` list (field `files`).

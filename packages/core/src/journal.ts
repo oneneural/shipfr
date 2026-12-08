@@ -442,8 +442,9 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		if (rotated.ended > 0) claimsReset(ports.events, project);
 	}
 	const blocked: InterruptedWrite[] = [];
-	/** What settling a removal left to tell: a file kept under its temporary name (ADR 0033). */
+	/** What settling a removal left to tell: a file kept under its temporary name (ADR 0033), and the entries keeping it. */
 	const removals: Diagnostic[] = [];
+	const removalsToTell: string[] = [];
 	let settled = 0;
 	// A rename's own entry goes last: its steps' entries are settled first, so it finishes from the files they left.
 	const renames = entries.filter((entry) => entry.operation === "doc.rename");
@@ -454,6 +455,13 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		}
 		if (entry.operation === "doc.rename") continue;
 		settled += 1;
+		if (isRemoval(entry) && isToTell(entry)) {
+			// A kept-aside warning a settle before this one kept: told now, ended once a write's answer carries it.
+			settled -= 1;
+			removals.push(...((entry.planned as { warnings: Diagnostic[] }).warnings ?? []));
+			removalsToTell.push(entry.id);
+			continue;
+		}
 		if (isRemoval(entry)) {
 			// A removal by `shipfr prune` (ADR 0033): read the name and the temporary name, then the settle table.
 			const found = await content.readRemoval(project.path, entry);
@@ -466,14 +474,26 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 				// Never landed: the next prune lists the file again.
 				await runtime.endWrite(entry.id, { key: null, receipt: null }, clock.now());
 			} else if (found.file === null) {
-				// Moved aside, then changed: never deleted, since its bytes were never listed. Told, so a person renames it back.
-				await runtime.endWrite(entry.id, { key: null, receipt: null }, clock.now());
-				removals.push({
-					code: "prune.kept_aside",
-					severity: "warning",
-					message: `A removal of ${entry.file} stopped, and the file changed after ShipFR moved it aside: it is kept as ${entry.temps[0] ?? "a temporary file"} in the same folder. Rename it back if you want it.`,
-					details: { path: entry.file, temp: entry.temps[0] ?? null },
+				// Moved aside, then changed: never deleted, since its bytes were never listed. Told, so a person renames it
+				// back: kept in an entry of its own until a write's answer carries it, made before this one ends, so a kill
+				// between the two loses nothing (as a rename's warnings are kept).
+				const warning = keptAsideWarning(entry.file, entry.temps[0] ?? "a temporary file");
+				const kept = await runtime.beginWrite({
+					projectUid: entry.projectUid,
+					operation: entry.operation,
+					key: null,
+					issueUid: null,
+					issueId: entry.issueId,
+					file: entry.file,
+					expectedRevision: entry.expectedRevision,
+					newRevision: "",
+					temps: [],
+					planned: { warnings: [warning] },
+					startedAt: clock.now().toISOString(),
 				});
+				await runtime.endWrite(entry.id, { key: null, receipt: null }, clock.now());
+				removals.push(warning);
+				removalsToTell.push(kept);
 			} else {
 				// Made again, edited, or restored beside its moved copy: can't be told, so both stay as they are.
 				const at = clock.now();
@@ -675,7 +695,7 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		}
 	}
 	const warnings: Diagnostic[] = [...removals];
-	const toTell: string[] = [];
+	const toTell: string[] = [...removalsToTell];
 	for (const entry of renames) {
 		if (entry.state === "blocked") continue;
 		if (!isToTell(entry)) settled += 1;
@@ -922,6 +942,19 @@ export function isDescriptorWrite(entry: Pick<WriteEntry, "operation">): boolean
 }
 
 /** True for an entry of a removal by `shipfr prune` (ADR 0033): its `file` is relative to the project root. */
+/**
+ * `prune.kept_aside`: a file `shipfr prune` moved aside and didn't remove (changed meanwhile, or it couldn't be put
+ * back) is kept under its temporary name in the same folder; never deleted, since its bytes weren't the listed ones.
+ */
+export function keptAsideWarning(path: string, temp: string): Diagnostic {
+	return {
+		code: "prune.kept_aside",
+		severity: "warning",
+		message: `ShipFR moved ${path} aside to remove it and didn't remove it: it is kept as ${temp} in the same folder, so nothing is lost. Rename it back if you want it.`,
+		details: { path, temp },
+	};
+}
+
 export function isRemoval(entry: Pick<WriteEntry, "operation">): boolean {
 	return entry.operation === "evidence.remove" || entry.operation === "execution.remove";
 }

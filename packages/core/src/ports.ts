@@ -267,6 +267,12 @@ export interface ContentReader {
 	stampReviewFiles(root: string): Promise<IssueStampsRead>;
 	/** The names of the `*.md` entries directly in `.shipfr/evidence/`, except names starting with `.` (ADR 0026). */
 	listEvidenceFiles(root: string): Promise<IssueFolderRead>;
+	/**
+	 * Hidden temporary files (`.<name>.md.<pid>.<8 hex>.tmp`) in `.shipfr/evidence/` and `.shipfr/executions/`, as
+	 * project-relative paths: what a removal moved aside and left, for `shipfr diagnostics` (ADR 0033). None when a
+	 * folder can't be read.
+	 */
+	listRemovalTemps(root: string): Promise<readonly string[]>;
 	/** One entry of `.shipfr/evidence/`, by name; symbolic links are not followed. */
 	readEvidenceFile(root: string, name: string): Promise<SourceRead>;
 	/**
@@ -567,7 +573,12 @@ export type RecordRemove =
 			readonly keptAside: string | null;
 	  }
 	/** No file at the name. */
-	| { readonly kind: "gone" };
+	| { readonly kind: "gone" }
+	/**
+	 * A step after the move aside failed (`message`, with no path): the file was put back under its name, or, when it
+	 * couldn't be, `keptAside` names the temporary file it is under. Never thrown, so the entry never hides it.
+	 */
+	| { readonly kind: "kept"; readonly message: string; readonly keptAside: string | null };
 
 /** An interrupted removal's two names now: each one's revision, null when no regular file is there. */
 export interface RemovalState {
@@ -935,9 +946,9 @@ export interface ContentWriter {
 	readRemoval(root: string, write: WriteEntry): Promise<RemovalState>;
 	/**
 	 * Deletes an interrupted removal's temporary file, and only when it is a regular file with the entry's expected
-	 * revision; anything else is left as it is.
+	 * revision; anything else is left as it is, and its name answered (null when no temporary file is left).
 	 */
-	dropRemovalTemp(root: string, write: WriteEntry): Promise<void>;
+	dropRemovalTemp(root: string, write: WriteEntry): Promise<string | null>;
 	/**
 	 * Creates a document (ADR 0017) atomically, never over anything that has the name: the mount's real path must be
 	 * inside the root and the new file's folder inside the mount's real path; the missing folders between them, the

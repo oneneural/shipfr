@@ -120,6 +120,31 @@ describe("posting progress", () => {
 		expect(kept.file()).toContain("~/logs/session.jsonl");
 	});
 
+	it("refuses a handoff file outside the project under retention.transcripts refuse, writing nothing", async () => {
+		const t = atlas({ transcripts: "refuse" });
+		value(await t.start());
+		const before = t.file();
+		const handoff = (files: readonly string[]) =>
+			t.api.postHandoff({
+				scope: t.scope,
+				ref: "ATL-42",
+				holder: A,
+				done: "D",
+				remaining: "R",
+				next_step: "N",
+				files,
+			});
+		for (const outside of ["../notes/session.md", "~/logs/run.txt", "C:run.log"]) {
+			expect(error(await handoff(["src/app.ts", outside]))).toMatchObject({
+				code: "retention.transcript_refused",
+				details: { field: "files", index: 1 },
+			});
+		}
+		expect(t.file()).toBe(before);
+		value(await handoff(["src/app.ts", "docs/../README.md"]));
+		expect(t.file()).toContain("docs/../README.md");
+	});
+
 	it("appends a Progress entry under the claim, renews its lease, and says the execution waits on a blocker", async () => {
 		const t = atlas();
 		value(await t.start());

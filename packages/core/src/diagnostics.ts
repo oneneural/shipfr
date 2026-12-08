@@ -158,6 +158,10 @@ async function describeProjects(
 				// The issues couldn't be read (an unreadable folder, say): said as the error's code, never in silence.
 				add(ISSUES_FOLDER, { code: listed.error.code, severity: "error" });
 			}
+			// A file `shipfr prune` moved aside and kept (ADR 0033), named so a person can rename it back.
+			for (const temp of await deps.content.listRemovalTemps(project.path).catch(() => [])) {
+				add(temp, { code: "prune.kept_aside", severity: "warning" });
+			}
 			const counted = await recordCounts(deps, project);
 			if (counted.unreadable) add(".shipfr", { code: "io.failure", severity: "error" });
 			Object.assign(records, counted.counts);

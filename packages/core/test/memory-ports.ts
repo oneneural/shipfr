@@ -1849,12 +1849,21 @@ export class MemoryContent implements ContentStore {
 		};
 	}
 
-	async dropRemovalTemp(root: string, write: WriteEntry): Promise<void> {
+	async dropRemovalTemp(root: string, write: WriteEntry): Promise<string | null> {
 		const name = write.temps[0];
-		if (name === undefined) return;
+		if (name === undefined) return null;
 		const temp = this.aside(root).get(name);
-		if (temp !== undefined && revisionOf(temp) === write.expectedRevision)
-			this.aside(root).delete(name);
+		if (temp === undefined) return null;
+		if (revisionOf(temp) !== write.expectedRevision) return name;
+		this.aside(root).delete(name);
+		return null;
+	}
+
+	async listRemovalTemps(root: string): Promise<readonly string[]> {
+		// The memory store keeps both folders' moved files in one map: an evidence file's under the evidence folder.
+		return [...(this.asides.get(root)?.keys() ?? [])]
+			.sort()
+			.map((name) => `.shipfr/${/-ev\d+\.md\./.test(name) ? "evidence" : "executions"}/${name}`);
 	}
 
 	/** Cycle files by project root, then name (ADR 0031). */

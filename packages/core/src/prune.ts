@@ -18,7 +18,7 @@ import { publish } from "./events.ts";
 import { loadEvidenceOf } from "./evidence.ts";
 import { derivedEnd, type ExecutionFile, livenessOf, loadExecutions } from "./executions.ts";
 import { loadProjectIssues, refOf } from "./issues.ts";
-import { isRemoval, journaledWrite } from "./journal.ts";
+import { isRemoval, journaledWrite, keptAsideWarning } from "./journal.ts";
 import { caught, failure, success } from "./outcome.ts";
 import type { Ports, RecordRemove } from "./ports.ts";
 import { retentionOf } from "./retention.ts";
@@ -451,6 +451,8 @@ async function removeOne(
 		};
 	}
 	let outcome: Outcome<RecordRemove>;
+	/** Temporary files of earlier removals of this file left aside: never deleted, since their bytes weren't listed. */
+	const survived: Diagnostic[] = [];
 	try {
 		outcome = await journaledWrite<RecordRemove>(
 			ports,
@@ -462,7 +464,8 @@ async function removeOne(
 				// is now (ADR 0033). Its own temporary file goes too, only if it holds the bytes that were listed then.
 				for (const block of session.blocked) {
 					if (!isRemoval(block) || block.file !== file.path) continue;
-					await ports.content.dropRemovalTemp(project.path, block);
+					const left = await ports.content.dropRemovalTemp(project.path, block);
+					if (left !== null) survived.push(keptAsideWarning(file.path, left));
 					await ports.runtime.dropWrite(block.id);
 				}
 				const journal = session.attempt({
@@ -486,9 +489,25 @@ async function removeOne(
 	if (!outcome.ok) {
 		// One file that can't be removed never stops the others: it is kept, and says why.
 		const result = outcome.error.code === "conflict.write_interrupted" ? "blocked" : "kept";
-		return { file: { ...file, result, error: outcome.error }, warnings: [] };
+		return { file: { ...file, result, error: outcome.error }, warnings: survived };
 	}
 	const { value } = outcome;
+	const told = [...survived, ...outcome.warnings];
+	if (value.kind === "kept") {
+		return {
+			file: {
+				...file,
+				result: "kept",
+				error: {
+					code: "io.failure",
+					message: `${file.path} couldn't be removed: ${value.message}`,
+					hint: "Nothing was lost. Run shipfr prune --dry-run to see it as it is now.",
+				},
+			},
+			warnings:
+				value.keptAside === null ? told : [...told, keptAsideWarning(file.path, value.keptAside)],
+		};
+	}
 	if (value.kind === "changed") {
 		const now = value.keptAside === null ? await currentRevision(ports, project, file) : null;
 		return {
@@ -498,26 +517,13 @@ async function removeOne(
 				error: staleError(asked, now ?? value.currentRevision),
 			},
 			warnings:
-				value.keptAside === null
-					? outcome.warnings
-					: [...outcome.warnings, keptAside(file.path, value.keptAside)],
+				value.keptAside === null ? told : [...told, keptAsideWarning(file.path, value.keptAside)],
 		};
 	}
-	if (value.kind === "gone")
-		return { file: { ...file, result: "gone" }, warnings: outcome.warnings };
+	if (value.kind === "gone") return { file: { ...file, result: "gone" }, warnings: told };
 	// After the entry is gone (ADR 0033's step 5): the activity entry, through the change event.
 	publish(ports.events, removedChange(project, candidate));
-	return { file: { ...file, result: "removed" }, warnings: outcome.warnings };
-}
-
-/** A file changed after it was moved aside while another took its name: both stay, and the person is told where. */
-function keptAside(path: string, temp: string): Diagnostic {
-	return {
-		code: "prune.kept_aside",
-		severity: "warning",
-		message: `${path} changed after ShipFR moved it aside to remove it, and a new file took its name: the changed file is kept as ${temp} in the same folder. Rename it if you want it.`,
-		details: { path, temp },
-	};
+	return { file: { ...file, result: "removed" }, warnings: told };
 }
 
 async function currentRevision(

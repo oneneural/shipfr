@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import {
 	ACTIVITY_KINDS,
 	type ActivityKind,
@@ -236,6 +236,8 @@ export function createSettingsFile(
 		name: string,
 		value: unknown,
 		isDefault: boolean,
+		/** What goes in the file from the value written there now; the value itself when not given. */
+		inFile: (old: unknown) => unknown = () => value,
 	): Promise<{ readonly previous: RegistryFile[K]; readonly next: RegistryFile[K] }> => {
 		await makeDataFolder();
 		return withLock(
@@ -243,9 +245,9 @@ export function createSettingsFile(
 			async () => {
 				const current = await load();
 				const { [group]: rawGroup, ...rest } = current.raw;
-				const { [name]: _old, ...kept } = (rawGroup ?? {}) as Record<string, unknown>;
+				const { [name]: old, ...kept } = (rawGroup ?? {}) as Record<string, unknown>;
 				const removing = value === null || isDefault;
-				const written = removing ? kept : { ...kept, [name]: value };
+				const written = removing ? kept : { ...kept, [name]: inFile(old) };
 				const { [name]: _previous, ...others } = current[group] as Record<string, unknown>;
 				const next = (removing ? others : { ...others, [name]: value }) as RegistryFile[K];
 				await write({
@@ -275,12 +277,46 @@ export function createSettingsFile(
 				(name === "activity_kinds" &&
 					Array.isArray(value) &&
 					ACTIVITY_KINDS.every((kind) => value.includes(kind)));
-			return setIn("retention", name, value, isDefault);
+			// Kinds a newer ShipFR wrote, which this one doesn't know, stay in the file with the ones chosen here.
+			const later = (old: unknown): unknown =>
+				Array.isArray(value) && Array.isArray(old)
+					? [
+							...value,
+							...old.filter(
+								(kind) =>
+									typeof kind === "string" &&
+									!(ACTIVITY_KINDS as readonly string[]).includes(kind) &&
+									!value.includes(kind),
+							),
+						]
+					: value;
+			return setIn("retention", name, value, isDefault, later);
 		},
 	};
 }
 
-/** `config.json`'s settings, read synchronously and parsed again only when the file changed (inode, size, time). */
+/**
+ * `config.json`'s settings, read synchronously and parsed again only when the file changed (inode, size, time). One
+ * reader per data folder, shared by `createFileLimits` and `createFileRetention`, so a change is parsed once.
+ */
+const settingsCaches = new Map<
+	string,
+	() => { readonly limits: Limits; readonly retention: Retention }
+>();
+
+function sharedSettings(dataFolder: string): () => {
+	readonly limits: Limits;
+	readonly retention: Retention;
+} {
+	const key = resolve(dataFolder);
+	let read = settingsCaches.get(key);
+	if (read === undefined) {
+		read = createSettingsCache(key);
+		settingsCaches.set(key, read);
+	}
+	return read;
+}
+
 function createSettingsCache(dataFolder: string): () => {
 	readonly limits: Limits;
 	readonly retention: Retention;
@@ -324,7 +360,7 @@ function createSettingsCache(dataFolder: string): () => {
  * another process applies to the next call. A missing file is the defaults; a bad one is `store.registry_invalid`.
  */
 export function createFileLimits(dataFolder: string): LimitsSource {
-	const read = createSettingsCache(dataFolder);
+	const read = sharedSettings(dataFolder);
 	return { current: () => read().limits };
 }
 
@@ -333,7 +369,7 @@ export function createFileLimits(dataFolder: string): LimitsSource {
  * keeps, prune's default ages and whether a transcript reference may be written.
  */
 export function createFileRetention(dataFolder: string): RetentionSource {
-	const read = createSettingsCache(dataFolder);
+	const read = sharedSettings(dataFolder);
 	return { current: () => read().retention };
 }
 
@@ -588,9 +624,9 @@ function parseRetention(value: unknown): RetentionSet | string {
 		) {
 			return "has a `retention.activity_kinds` value that is not a list of activity kinds";
 		}
-		retention.activity_kinds = ACTIVITY_KINDS.filter((kind) =>
-			kinds.includes(kind),
-		) as ActivityKind[];
+		const known = ACTIVITY_KINDS.filter((kind) => kinds.includes(kind)) as ActivityKind[];
+		// Only kinds a newer ShipFR knows: this one records every kind rather than none.
+		if (known.length > 0) retention.activity_kinds = known;
 	}
 	const transcripts = raw.transcripts;
 	if (transcripts !== undefined) {

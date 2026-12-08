@@ -458,6 +458,63 @@ describe("an interrupted removal settles by ADR 0033's table (AC-2)", () => {
 		);
 	});
 
+	it("keeps that warning when the settling write fails, and tells it on the next one that succeeds, once", async () => {
+		const setup = atlas({ evidence_days: 30 });
+		const text = evidenceText("ATL-1-ev1", 1);
+		await setup.ports.runtime.beginWrite({
+			projectUid: ATLAS_UID,
+			operation: "evidence.remove",
+			key: null,
+			issueUid: null,
+			issueId: "ATL-1-ev1",
+			file: PATH,
+			expectedRevision: sha(text),
+			newRevision: "",
+			temps: [TEMP],
+			planned: null,
+			startedAt: "2026-12-06T09:59:00Z",
+		});
+		setup.content.evidence.set(ROOT, new Map());
+		setup.content.asides.set(ROOT, new Map([[TEMP, new TextEncoder().encode("edited by hand")]]));
+		const { api, ports } = setup;
+		const failed = await api.editIssue({
+			scope,
+			ref: "ATL-2",
+			title: "Refused",
+			expected_revision: `sha256:${"0".repeat(64)}`,
+		});
+		expect(failed.ok).toBe(false);
+		expect([...ports.runtime.writes.values()]).toMatchObject([
+			{
+				state: "open",
+				operation: "evidence.remove",
+				temps: [],
+				planned: { warnings: [{ code: "prune.kept_aside" }] },
+			},
+		]);
+		const next = await api.editIssue({ scope, ref: "ATL-2", title: "Told" });
+		expect(next.ok && next.warnings).toStrictEqual([
+			expect.objectContaining({ code: "prune.kept_aside", details: { path: PATH, temp: TEMP } }),
+		]);
+		expect(ports.runtime.writes.size).toBe(0);
+		const after = await api.editIssue({ scope, ref: "ATL-2", title: "Quiet" });
+		expect(after.ok && after.warnings).toStrictEqual([]);
+	});
+
+	it("says a temporary file of another revision left when a prune clears a blocked removal", async () => {
+		const text = evidenceText("ATL-1-ev1", 1);
+		const { api, content, ports } = await interrupted({ file: text, temp: "edited aside" });
+		expect([...ports.runtime.writes.values()]).toMatchObject([{ state: "blocked" }]);
+		const removed = await api.pruneProject({ scope, expected: removable(await dryRun(api)) });
+		if (!removed.ok) throw new Error(removed.error.message);
+		expect(removed.value.files.map(({ result }) => result)).toStrictEqual(["removed"]);
+		expect(removed.warnings).toContainEqual(
+			expect.objectContaining({ code: "prune.kept_aside", details: { path: PATH, temp: TEMP } }),
+		);
+		expect(content.asides.get(ROOT)?.has(TEMP)).toBe(true);
+		expect(ports.runtime.writes.size).toBe(0);
+	});
+
 	it("blocks a file restored beside its moved copy, until a prune that lists it as it is now", async () => {
 		const text = evidenceText("ATL-1-ev1", 1);
 		const { api, content, ports, log } = await interrupted({ file: text, temp: text });
@@ -489,16 +546,36 @@ describe("transcript references (AC-3)", () => {
 			"C:\\Users\\dana\\log.txt",
 			"c:/logs/run.txt",
 			"\\\\server\\share\\log",
+			// Every other form outside the project (review r1): `..` leaving the root, a host, another user's home and a
+			// Windows drive without a slash.
+			"../notes/session.md",
+			"docs/../../outside.md",
+			"see ..\\..\\x.log",
+			"[log](../run.log)",
+			"//host/share/log",
+			"\\\\host\\share",
+			"\\Windows\\Temp\\x.log",
+			"~bob/logs/run.txt",
+			"~bob\\logs",
+			"C:foo\\run.log",
+			"d:run.log",
 		]) {
 			expect([text, isTranscriptReference(text)]).toStrictEqual([text, true]);
 		}
 		for (const text of [
 			"https://github.com/acme/atlas/pull/812",
 			"http://ci.example/run/1",
+			"https://example.com/a/../../b",
 			"docs/plan.md",
+			"docs/../README.md",
+			"./docs/plan.md",
+			"apps/web/../shipfr/src/bin.ts",
 			"and/or",
 			"PR 812",
 			"a / b",
+			"about ~5/10 passed",
+			"step 1: done",
+			"wait...",
 		]) {
 			expect([text, isTranscriptReference(text)]).toStrictEqual([text, false]);
 		}

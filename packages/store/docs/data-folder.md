@@ -57,8 +57,8 @@ Node's compile cache is kept outside it, in the platform's cache folder ([below]
   Any other value, or a `limits` that isn't an object, is `store.registry_invalid`.
 - **`retention`** (top level, [ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#retention-ship-201-call-9)): what ShipFR keeps, `{ "activity_days": 30, "activity_kinds": ["issue.moved"], "evidence_days": 365, "transcripts": "refuse" }`, written by the same commands and the same lock, every other key kept.
   The days and entries are whole numbers within `RETENTION_SPECS`, `activity_kinds` a non-empty list of kind names, `transcripts` `"keep"` or `"refuse"`; a default is removed (a kinds list naming every kind is the default), `retention` with it once empty.
-  A kind this ShipFR doesn't know is kept in the file and left out when read; any other bad value is `store.registry_invalid`.
-  One cached reader (`createSettingsCache`, parsed again only when the file's inode, size or time changes) serves `createFileLimits` and `createFileRetention`.
+  A kind this ShipFR doesn't know is left out when read (a list of only such kinds reads as every kind) and kept in the file when the kinds are set; any other bad value is `store.registry_invalid`.
+  One cached reader per data folder (`createSettingsCache`, parsed again only when the file's inode, size or time changes) is shared by `createFileLimits` and `createFileRetention`.
   `createFileLimits` reads them without the lock, cached until the file's inode, size or modification time changes, so a running service follows a change at its next call (`request_bytes` only at its next start).
 - **`archived_at`** in an entry marks an archived project ([ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md)): a UTC timestamp to the second, in the form of `added_at`, set by `project archive` and removed by `project unarchive`.
   A value that isn't a string makes the registry `store.registry_invalid`.
@@ -262,14 +262,15 @@ A blocked descriptor write blocks only the next mount or unmount (`conflict.writ
 Settling removes only the writer's own temporary files of `project.md` in `.shipfr/`.
 
 **A prune's removal** (`removeRecordFile`, [ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#shipfr-prune)) is one entry per file: its path relative to the project (`.shipfr/evidence/ATL-42-ev3.md`, only `.shipfr/evidence/` or `.shipfr/executions/`, never hidden or nested), the listed digest as the expected revision, an empty new revision, one temporary name and no issue UID, so it never blocks an issue's writes.
-The store reads the file and compares its digest, records the entry, renames the file to its temporary name, hashes that, and unlinks it only at the listed digest. A file changed in between is linked back under its name if that is free (else left under the temporary name, which the answer names as `prune.kept_aside`) and the entry ends with nothing deleted.
-`readRemoval` tells settling what is at each name, and `dropRemovalTemp` removes the temporary file only when it holds the listed bytes:
+The store reads the file and compares its digest, records the entry, renames the file to its temporary name, hashes that, and unlinks it only at the listed digest. A file changed in between is put back under its name if that is free, by a link or, where links are refused (`EPERM`, `ENOTSUP` on exFAT or a network share), a rename; else it is left under the temporary name, which the answer names as `prune.kept_aside`, and the entry ends with nothing deleted. A hash or delete that fails after the move puts the listed file back the same way and answers `kept`: nothing after the move throws.
+`listRemovalTemps` lists the hidden temporary files left in the two folders, for `shipfr diagnostics`.
+`readRemoval` tells settling what is at each name, and `dropRemovalTemp` removes the temporary file only when it holds the listed bytes, answering the name of one it leaves:
 
 | It finds | So the removal | ShipFR |
 | --- | --- | --- |
 | No file; the temporary file at the expected revision, or none | Landed | Rolls forward: the temporary file goes, then the entry; no activity entry |
 | The file at the expected revision, no temporary file | Never landed | Rolls back: the entry goes, and the next prune lists the file again |
-| No file; a temporary file of another revision | Moved aside, then changed | The entry goes and the temporary file stays, warned as `prune.kept_aside` |
+| No file; a temporary file of another revision | Moved aside, then changed | The temporary file stays, warned as `prune.kept_aside`: the entry is replaced by one keeping the warning until a write's answer carries it |
 | Anything else (the file changed, or restored beside its moved copy) | Can't be told | Both stay, and the entry is `blocked` until a prune that lists the file as it is now |
 
 **Limits.** A create rolled back because its file is gone can't tell a write that never landed from an issue someone deleted just after it was created; a retry with the same key creates it again.

@@ -94,16 +94,36 @@ export function retentionValue(name: RetentionName, given: RetentionValue): Rete
 }
 
 /**
- * Whether a link or an artifact names a place outside the project (ADR 0033's transcript references): an absolute path
- * (`/…`, `C:\…`, `C:/…`, `\\server\…`), a `~/` path or a `file:` URL, anywhere in the text where a path can start (at
- * its start, after a space, or inside a quote, bracket or a Markdown link's parentheses). An `http:` or `https:` URL
- * never is.
+ * Whether a link, an artifact or a file names a place outside the project (ADR 0033's transcript references), in any
+ * form, anywhere in the text where a path can start (at its start, after a space, or inside a quote, bracket or a
+ * Markdown link's parentheses):
+ * - an absolute path: `/…`, `//host/…`, `\\host\…`, `\…`, and a Windows drive with or without a slash (`C:\…`,
+ *   `C:/…`, `C:foo`);
+ * - the home: `~/…`, `~\…`, or another user's, `~bob/…`;
+ * - a `file:` URL;
+ * - a relative path whose `..` segments leave the project root (`../notes.md`, `docs/../../x`).
+ * A URL with `://` other than `file:` (`https:`, `http:`) never is.
  */
 export function isTranscriptReference(text: string): boolean {
-	return TRANSCRIPT.test(text);
+	if (TRANSCRIPT.test(text)) return true;
+	for (const token of text.split(TOKEN_BREAK)) {
+		if (token === "" || token.includes("://")) continue;
+		let depth = 0;
+		for (const segment of token.split(/[/\\]/)) {
+			if (segment === "..") depth -= 1;
+			else if (segment !== "" && segment !== ".") depth += 1;
+			if (depth < 0) return true;
+		}
+	}
+	return false;
 }
 
-const TRANSCRIPT = /(?:^|[\s("'`<[])(?:file:|~[/\\]|\/(?![\s/])|[a-z]:[/\\]|\\\\(?=[^\s\\]))/i;
+/** A form that starts outside the project, where a path can start. */
+const TRANSCRIPT =
+	/(?:^|[\s("'`<[])(?:file:|~(?:[\p{L}_][\p{L}\p{N}._-]*)?[/\\]|[/\\](?=\S)|[a-z]:(?=\S))/iu;
+
+/** What separates one path from the next in free text: spaces, quotes, brackets and parentheses. */
+const TOKEN_BREAK = /[\s"'`()<>[\]]+/;
 
 /** `retention.transcript_refused`: `field` named a place outside the project; never the value. */
 function transcriptRefused<T>(field: string, index: number): Outcome<T> {
@@ -111,7 +131,7 @@ function transcriptRefused<T>(field: string, index: number): Outcome<T> {
 	const which = field === "artifact" ? "The artifact" : `${field} item ${index + 1}`;
 	return failure(
 		"retention.transcript_refused",
-		`${which} names a place outside the project (an absolute path, a ~/ path or a file: URL), and this machine's retention.transcripts is "refuse", so nothing was written.`,
+		`${which} names a place outside the project (an absolute path, a home path, a file: URL or a path leaving the project with ..), and this machine's retention.transcripts is "refuse", so nothing was written.`,
 		{
 			hint: "Link to a file in the project or an https URL instead, or allow it with `shipfr settings set retention.transcripts keep`.",
 			details: { ...details },
