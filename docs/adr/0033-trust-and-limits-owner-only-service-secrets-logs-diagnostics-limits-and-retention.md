@@ -12,7 +12,7 @@ A stranger can trust ShipFR not to leak or bloat what they give it. As decided:
 
 - **Only the owner reaches the service.** Every connection from this machine is checked for the OS user at its other end; another user's is refused with `service.refused`, `reason: "owner"`, token or not (calls 2, 3).
 - **The browser's private preferences are sealed** with a per-user `browser.key`, so another user's server the browser visits learns nothing from them (call 3).
-- **A secret never lands in a project file unasked.** A write that would add one is refused with `content.secret`, unless it says `allow_secret`, which activity records. The search index masks secrets, and no ShipFR URL carries a credential (calls 4, 5).
+- **A secret never lands in a project file unasked.** A write that would add one is refused with `content.secret`, unless it says `allow_secret`, which activity records where the write has a kind, and the result always warns. The search index masks secrets, and no ShipFR URL carries a credential (calls 4, 5).
 - **Logs are private:** one funnel for every line, with secrets masked, 500 characters at most, no bodies, and parse errors reduced to their code (call 6).
 - **Diagnostics are made only on request:** `shipfr diagnostics` writes one readable JSON file, redacted, for the person to read before sharing. Nothing is ever sent (call 7).
 - **Limits are settings,** machine-wide in `config.json`. A write or an operation over a limit is refused with `limit.exceeded`; a read, serve or archive that skips a file over one keeps today's skip reason, with details naming the limit (calls 1, 8).
@@ -65,7 +65,7 @@ What main (023284cf) does today:
 - **Which connections:** those from loopback (127/8, `::1`, `::ffff:127.x`) and, with network listening on, from this machine's own addresses (`machineAddresses()`), since a local user can connect through the LAN address too. A peer on another machine keeps [ADR 0022](0022-the-service-can-listen-on-the-local-network.md)'s rules: network listening is the person's opt-in to their network.
 - **Refused:** `403 service.refused`, `details.reason: "owner"`, message `This ShipFR belongs to another user on this machine.`, hint `Run your own: shipfr service start.`. It applies to token and browser requests alike, before the token is judged, and to `/`, the web app's pages and assets too.
 - **Fails closed** on Linux and macOS: an unreadable `/proc` file, no matching row (the connection closed first), lsof missing, failing or taking more than 2 s each refuse that connection with `reason: "owner"` and log one line per cause (`owner check failed: <cause>`, never the peer's process).
-- **The owner's UID** is read once in `apps/shipfr/src/bin.ts` (the only file that reads `process`) and passed to the service as `ServiceOptions.ownerUid`, beside today's `user`; the service and the store never call `process.getuid()` themselves. Tests pass another UID.
+- **The owner's UID** is read once in `apps/shipfr/src/bin.ts` (the only file that reads `process`) and passed to the service as `ownerUid` in `RunServiceOptions` (`packages/service/src/run.ts`) and `ServiceAppOptions` (`packages/service/src/app.ts`), beside today's `user`; the service and the store never call `process.getuid()` themselves. Tests pass another UID.
 - **Windows** serves as today (call 2-A) until slice 5 (SHIP-197) tests Windows: `bin.ts` passes no UID there.
 - **What it shows:** `ServiceStatus` gains `owner_check`: `"enforced"`, `"unavailable"` (Windows) or null when the service isn't running. `shipfr service status` prints `Owner check  enforced` (or `unavailable: another user on this machine can reach this service`), and diagnostics carries it. `RefusedReason` gains `"owner"`.
 
@@ -78,7 +78,7 @@ What main (023284cf) does today:
 - **The first load of the new build** reads `shipfr_me` and `shipfr_recent_views` if present, seals them under the new names and clears the old ones. A sealed value that doesn't open (another key, damaged, another version) reads as absent and is cleared.
 - **The recent views' budget** drops from 3,072 to 2,800 bytes before sealing (`MAX_RECENT_BYTES`), so the sealed cookie stays under 4,000 bytes; older lists go first, as today.
 - **Plain cookies stay plain:** `shipfr_theme` (`public/theme.js` reads it before the first paint), `shipfr_issues_layout`, `shipfr_sidebar`, `shipfr_detail_width` and `shipfr_issue_view` say nothing private.
-- **A backup leaves `browser.key` out** (ADR 0032, SHIP-345's backup, does so): losing it only resets the two preferences.
+- **A backup leaves `browser.key` out** ([ADR 0032](0032-backup-restore-and-format-upgrades.md#kept-and-left-out), `left_out: browser_key`): losing it only resets the two preferences.
 
 ### Secrets stay out (SHIP-104; calls 4, 5)
 
@@ -107,10 +107,10 @@ One detector in core (`packages/core/src/secrets.ts`, no `node:*`), high-confide
 
 #### Project files (call 4-A)
 
-- **Every write that puts text in a project file is checked:** issue create and edit (title, body, labels, every text field), sections and notes, comments, documents (create, update, append), execution entries, evidence, reviews, requests and their answers, Git link notes, release notes, epics, cycles, milestones, views, and imports. The detector runs over the file as the write would leave it.
+- **Every write that puts text in a project file is checked:** issue create and edit (title, body, labels, every text field), project edits (the descriptor's name and overview), sections and notes, comments, documents (create, update, append), execution entries, evidence, reviews, requests and their answers, Git link notes, release notes, epics, cycles, milestones, views, and imports. The detector runs over the file as the write would leave it.
 - **Only a new secret refuses.** A match the file didn't hold before the write refuses it with `content.secret` (`validation_failed`, 422), `details: { path, field, pattern, line }` (never the value), message `ATL-42's body would hold a secret (github_token, line 12), so nothing was written.`, hint `Remove it, or send the write again with allow_secret if it is meant to be there.`. A secret the file already held (added outside ShipFR) doesn't block an unrelated edit, and stays warned.
 - **`allow_secret`:** every such API input gains the optional boolean `allow_secret`; the CLI's `--allow-secret`, MCP's `allow_secret` argument on each writing tool, and the web's dialog (`This looks like a secret (GitHub token). Save it anyway?`, then the same write with `allow_secret`). Every allowed write's result carries the warning **`content.secret_allowed`** (`details: { path, field, pattern, line }`), so its caller always sees it.
-- **Activity records it where the write has a kind.** An allowed write's activity entry has `allow_secret: true` (activity schema 6, [below](#activity-schema-6)) for the writes [ADR 0024](0024-activity-is-a-machine-local-log.md) already records: issue creates, edits, moves and renames, comments, Git links, reviews, evidence, document saves, and an execution's start and end. The exceptions have no activity kind today and get none here: execution progress and handoff entries, requests and their answers, epics, cycles, milestones, views, releases and their notes, and imports. Nothing is recorded either when `activity_days` is 0 or `activity_kinds` leaves the kind out. Why not add kinds: eight new kinds would widen ADR 0024's log for one flag, while the result's warning already tells the caller every time; a later slice that records those writes records the flag with them.
+- **Activity records it where the write has a kind.** An allowed write's activity entry has `allow_secret: true` (activity schema 6, [below](#activity-schema-6)) for the writes [ADR 0024](0024-activity-is-a-machine-local-log.md) already records: issue creates, edits, moves and renames, project edits, comments, Git links, reviews, evidence, document saves, and an execution's start and end. The exceptions have no activity kind today and get none here: execution progress and handoff entries, requests and their answers, epics, cycles, milestones, views, releases and their notes, and imports. Nothing is recorded either when `activity_days` is 0 or `activity_kinds` leaves the kind out. Why not add kinds: eight new kinds would widen ADR 0024's log for one flag, while the result's warning already tells the caller every time; a later slice that records those writes records the flag with them.
 - **Imports** check every file they would write; a match refuses the whole import before anything is written and lists each file, unless `--allow-secret`.
 - **Nothing is written on a refusal,** so the file keeps its bytes and revision.
 
@@ -187,7 +187,7 @@ No new store. ShipFR's credential store is the data folder's user-only files [na
 | Key | Default | Lowest | Highest | Covers (replacing) |
 | --- | --- | --- | --- | --- |
 | `document_bytes` | 1,048,576 (1 MiB) | 4,096 | 16,777,216 | any Markdown file ShipFR writes or reads: issues, documents, comments, execution, evidence, review, request, Git link, planning and view files, and section text (`MAX_BODY_BYTES`, `MAX_DOCUMENT_BYTES`, `MAX_TEXT_BYTES`, the content store's `MAX_FILE_BYTES`, the Backlog.md reader's `MAX_FILE_BYTES`) |
-| `image_bytes` | 10,485,760 (10 MiB) | 65,536 | 268,435,456 | an image served (`GET /v1/image`), shown in the context pack or archived (`MAX_IMAGE_BYTES`) |
+| `image_bytes` | 10,485,760 (10 MiB) | 65,536 | 268,435,456 | an image served (`GET /v1/image`, `showImage`) or archived (`MAX_IMAGE_BYTES`) |
 | `asset_bytes` | 67,108,864 (64 MiB) | 65,536 | 1,073,741,824 | any other file archived (`EXPORT_FILE_MAX_BYTES`) |
 | `request_bytes` | 8,388,608 (8 MiB) | 65,536 | 67,108,864 | one HTTP request body (`MAX_REQUEST_BYTES`), read when the service starts |
 | `bulk_items` | 500 | 1 | 5,000 | issues in one bulk edit (`BULK_MAX_ITEMS`) |
@@ -253,16 +253,27 @@ A bad value is `store.registry_invalid`; unknown keys inside `retention` are kep
   - an evidence file created more than N days ago, whose issue is in a `done` or `canceled` category state, or that is stale ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md));
   - an execution file whose last entry is `Ended` more than N days ago, whose issue is in a `done` or `canceled` category state and which has no live claim or attempt in `runtime.sqlite`.
 - **What never goes:** reviews (approvals and overrides are the audit record), comments, requests, Git links, controls, issues and documents.
-- **How:** it lists each file with its ID, issue, age and SHA-256, asks at a terminal (`--yes` without one, `--dry-run` to only list), then removes each under the project's lock, only if its bytes still have the listed digest. A file that changed is skipped with `conflict.stale_revision` in its result line and the rest go on. Each removal is one activity entry. The result has a line per file (`removed`, `changed`, `gone`) and exits 1 if any was skipped.
-- **The journal** ([the write journal](../../packages/store/docs/data-folder.md#the-write-journal)) gains two operations, `evidence.remove` and `execution.remove`, one entry per file. The entry holds the file's name, the revision it expects (the listed digest), no new revision (the file is to be gone), and one temporary name. A removal renames the file to its temporary name `.<name>.<pid>.<8 hex>.tmp` (atomic), then deletes the temporary file, then deletes the entry. Settling reads the file's name and the temporary name:
+- **How:** it lists each file with its ID, issue, age and SHA-256, asks at a terminal (`--yes` without one, `--dry-run` to only list), then removes each under the project's lock, only if its bytes still have the listed digest, checked before and after it is moved aside (the journal, below), so an edit made outside ShipFR's lock in between is never deleted. A file that changed is skipped with `conflict.stale_revision` in its result line and the rest go on. Each removal is one activity entry. The result has a line per file (`removed`, `changed`, `gone`) and exits 1 if any was skipped.
+- **The journal** ([the write journal](../../packages/store/docs/data-folder.md#the-write-journal)) gains two operations, `evidence.remove` and `execution.remove`, one entry per file. The entry holds the file's project-relative path (`.shipfr/evidence/ATL-42-ev3.md`), the revision it expects (the listed digest), no new revision (the file is to be gone), and one temporary name in the same folder. A removal, under the project lock:
+
+  1. reads the file and compares its digest with the listed one (a mismatch: `changed`, nothing recorded);
+  2. records the entry;
+  3. renames the file to its temporary name `.<name>.<pid>.<8 hex>.tmp` (atomic);
+  4. hashes the temporary file. When the digest differs (an edit outside ShipFR's lock landed between steps 1 and 3), it renames the file back to its name if that is still free (else leaves it under the temporary name), deletes the entry and answers `changed`. Nothing is deleted;
+  5. deletes the temporary file, then the entry, then records the activity entry (`evidence.removed` or `execution.removed`).
+
+  Settling reads the file's name and the temporary name:
 
   | It finds | So the removal | ShipFR |
   | --- | --- | --- |
-  | No file at the name; the temporary file with the expected revision, or nothing | Landed | Rolls forward: deletes the temporary file if there, then the entry |
+  | No file at the name; the temporary file with the expected revision, or no temporary file | Landed | Rolls forward: deletes the temporary file if there, then the entry |
   | The file at the name with the expected revision, no temporary file | Never landed | Rolls back: deletes the entry; the next `prune` lists the file again |
-  | Anything else: a file at the name with another revision (made again or edited), or a temporary file with another revision | Can't be told | Leaves both as they are and marks the entry `blocked` with the revision it found |
+  | No file at the name; a temporary file of another revision | Moved aside, then changed: never to be deleted | Deletes the entry and keeps the temporary file (never deleted, since its revision was never listed); the service log and `shipfr diagnostics` name it, so a person can rename it back |
+  | The file at the name with another revision (made again or edited); or the file at the name with the expected revision and the temporary file there too (for example restored with `git checkout` after the rename) | Can't be told | Leaves both as they are and marks the entry `blocked` with the revisions it found |
 
-  A blocked removal blocks only removals of that file (`conflict.write_interrupted`, naming it); a `prune` whose list read the file as it is now (its current digest in `expected`) clears it. Other writes to the project and its issues are unaffected. Settling removes only that entry's own temporary file.
+  - **Roll forward writes no activity entry,** as settling never publishes or records anything for any write (the write journal's rule). A removal killed between step 5's deletes and its activity entry therefore has none; the file is gone, and the next `prune` doesn't list it.
+  - **A blocked removal** blocks only removals of that file (`conflict.write_interrupted`, naming it); a `prune` whose list read the file as it is now (its current digest in `expected`) clears it. Other writes to the project and its issues are unaffected.
+  - Settling deletes only that entry's own temporary file, and only when its revision is the expected one.
 - **HTTP** `pruneProject` (token only; `dry_run`, `evidence`, `executions`, `older_than_days`, and `expected`, the list of path and digest pairs from the dry run). No MCP tool and no browser route.
 - Removing an evidence file of a done issue never reopens it or changes its state; the Done gate is judged only when an issue moves.
 
