@@ -7,6 +7,8 @@ import {
 	type ServiceStop,
 	type ShipfrApi,
 	type ShipfrError,
+	WEB_KEY_ROUTE,
+	type WebKey,
 } from "@shipfr/contracts";
 import {
 	causeCode,
@@ -32,6 +34,8 @@ export interface ServiceClientOptions {
 /** `ShipfrApi` through the local service, plus the service's own status and stop, and its event stream. */
 export interface ServiceClient extends ShipfrApi {
 	status(): Promise<Outcome<ServiceStatus>>;
+	/** The key the web app seals its private cookies with (ADR 0033). */
+	webKey(): Promise<Outcome<WebKey>>;
 	stop(): Promise<Outcome<ServiceStop>>;
 	/**
 	 * Follows the service's changes until it stops, refuses, goes away or the signal aborts, reconnecting from the
@@ -238,6 +242,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		importBundle: call("importBundle"),
 		importFile: call("importFile"),
 		status: () => request("GET", SERVICE_STATUS_ROUTE),
+		webKey: () => request("GET", WEB_KEY_ROUTE),
 		stop: () => request("POST", SERVICE_STOP_ROUTE, {}),
 		subscribe: (subscription) =>
 			subscribeEvents(

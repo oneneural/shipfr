@@ -11,8 +11,7 @@ import {
 	RECENT_VIEWS_COOKIE,
 	type RecentView,
 	recentView,
-	recentViewsCookie,
-	recentViewsFromCookie,
+	recentViewsValue,
 	recoveredTarget,
 	recoverView,
 	rememberView,
@@ -34,8 +33,9 @@ function place(overrides: Partial<RecentView> = {}): RecentView {
 }
 
 /** The `name=value` part of a cookie, as `document.cookie` lists it. */
-function pair(cookie: string): string {
-	return cookie.split(";")[0] ?? "";
+/** The cookie as it would be under its old, plain name: what `MAX_RECENT_BYTES` measures. */
+function pair(value: string | null): string {
+	return `${RECENT_VIEWS_COOKIE}=${value ?? ""}`;
 }
 
 /** A UID like a project's, the `n`th of a run. */
@@ -79,16 +79,11 @@ describe("the recent views cookie (SHIP-337.12)", () => {
 		});
 	});
 
-	it("is scoped like the other preference cookies, so every port on the host shares it", () => {
-		const cookie = recentViewsCookie([place()]);
-		expect(cookie).toMatch(
-			new RegExp(`^${RECENT_VIEWS_COOKIE}=1\\|[^;]+; Path=/; Max-Age=34560000; SameSite=Strict$`),
-		);
-		expect(cookie).not.toMatch(/Domain|Port/i);
-		expect(recentViewsCookie([])).toBe(
-			`${RECENT_VIEWS_COOKIE}=; Path=/; Max-Age=0; SameSite=Strict`,
-		);
-		expect(recentViewsFromCookie(`a=1; ${pair(cookie)}; shipfr_theme=dark`)).toEqual([place()]);
+	it("keeps its states as text a cookie value may hold, and none as no text", () => {
+		const value = recentViewsValue([place()]);
+		expect(value).toMatch(/^1\|[^;, ]+$/);
+		expect(recentViewsValue([])).toBeNull();
+		expect(decodeRecentViews(value ?? undefined)).toEqual([place()]);
 	});
 
 	it("ignores a value it didn't write, of another version, or with a broken state", () => {
@@ -134,7 +129,7 @@ describe("the recent views cookie (SHIP-337.12)", () => {
 		expect(views.at(-1)?.project).toBe(projectTag(uid(10)));
 	});
 
-	it("stays within 3 KB with 20 projects, the oldest going first", () => {
+	it("stays within its budget with 20 projects, the oldest going first", () => {
 		// Twenty projects, each left filtered and sorted with an issue open, a row selected and scrolled.
 		const typical = Array.from({ length: 20 }, (_, n) =>
 			place({
@@ -146,17 +141,17 @@ describe("the recent views cookie (SHIP-337.12)", () => {
 				scroll: 12480,
 			}),
 		);
-		const cookie = pair(recentViewsCookie(typical));
-		expect(cookie.length).toBeLessThanOrEqual(MAX_RECENT_BYTES);
-		expect(recentViewsFromCookie(cookie)).toEqual(typical);
+		const value = recentViewsValue(typical);
+		expect(pair(value).length).toBeLessThanOrEqual(MAX_RECENT_BYTES);
+		expect(decodeRecentViews(value ?? undefined)).toEqual(typical);
 
-		// Long filters: as many of the newest as fit, in order, and never past 3 KB.
+		// Long filters: as many of the newest as fit, in order, and never past the budget.
 		const long = typical.map((view, n) => ({
 			...view,
 			search: `label=${"x".repeat(200 + n)}&assignee=dana,lee&milestone=m-2`,
 		}));
-		const kept = recentViewsFromCookie(pair(recentViewsCookie(long)));
-		expect(pair(recentViewsCookie(long)).length).toBeLessThanOrEqual(MAX_RECENT_BYTES);
+		const kept = decodeRecentViews(recentViewsValue(long) ?? undefined);
+		expect(pair(recentViewsValue(long)).length).toBeLessThanOrEqual(MAX_RECENT_BYTES);
 		expect(kept.length).toBeGreaterThan(5);
 		expect(kept.length).toBeLessThan(20);
 		expect(kept).toEqual(long.slice(0, kept.length));
@@ -166,9 +161,7 @@ describe("the recent views cookie (SHIP-337.12)", () => {
 		const huge = place({ search: `label=${"y".repeat(MAX_RECENT_BYTES)}` });
 		const small = place({ list: "backlog", scroll: 5 });
 		expect(decodeRecentViews(encodeRecentViews([huge, small]))).toEqual([small]);
-		expect(recentViewsCookie([huge])).toBe(
-			`${RECENT_VIEWS_COOKIE}=; Path=/; Max-Age=0; SameSite=Strict`,
-		);
+		expect(recentViewsValue([huge])).toBeNull();
 	});
 
 	it("forgets one list of one project", () => {

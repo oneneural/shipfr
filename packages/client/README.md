@@ -4,7 +4,7 @@ The typed client for the local ShipFR service: `ShipfrApi` over `fetch`, so a ca
 
 ## Interface
 
-- `createServiceClient({ address, token?, fetch?, timeoutMs? })`: a `ServiceClient`, every `ShipfrApi` method plus `status()` and `stop()`.
+- `createServiceClient({ address, token?, fetch?, timeoutMs? })`: a `ServiceClient`, every `ShipfrApi` method plus `status()`, `webKey()` (the web app's sealing key, [ADR 0033](../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#the-browsers-private-preferences-are-sealed-call-3)) and `stop()`.
   With a token it sends `Authorization: Bearer`; without one (the web app, `address: ""` for its own origin) it sends none, and the service answers it only on the browser's routes, from its own pages ([ADR 0023](../../docs/adr/0023-the-board-opens-without-signing-in.md)).
   It calls `fetch` as a plain function, as a browser requires.
   Each sends its input to its route ([the HTTP API](../service/docs/http-api.md)) and returns the service's `Outcome` unchanged.

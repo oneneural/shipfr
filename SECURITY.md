@@ -13,6 +13,7 @@ Say what you found, the ShipFR version (`shipfr --version`), your OS and Node ve
 ## In scope
 
 - The local service: that it listens on 127.0.0.1 only (or with the network setting on, answers only private peers), its per-session token, the checks that keep other web pages out of the browser's routes, and on Linux and macOS the owner check that refuses another user on the same machine.
+- The web app's private preferences: that the names a person goes by and where they were in each project reach the browser's cookies only sealed with `browser.key`, so another server on 127.0.0.1 learns nothing from them.
 - Any write to a user's files: a write that loses data, ignores a stale revision or changes bytes it didn't mean to.
 - Anything that makes ShipFR send a request beyond the machine: it works offline and never should.
 

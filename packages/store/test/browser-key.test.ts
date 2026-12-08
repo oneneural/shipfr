@@ -1,0 +1,144 @@
+import { execFileSync } from "node:child_process";
+import {
+	chmodSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { BROWSER_KEY_FILE, createBrowserKey } from "../src/index.ts";
+
+// ADR 0033: browser.key, the key the web app seals its private cookies with. Made once, 0600; a file that can't be
+// used is never repaired or replaced.
+
+const folders: string[] = [];
+afterEach(() => {
+	for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
+
+function dataFolder(): { root: string; data: string; path: string } {
+	const root = mkdtempSync(join(tmpdir(), "shipfr-browser-key-"));
+	folders.push(root);
+	const data = join(root, "data");
+	return { root, data, path: join(data, BROWSER_KEY_FILE) };
+}
+
+const uid = process.getuid?.();
+
+describe("browser.key", () => {
+	it("is made with the first read, 32 bytes at 0600, and read the same after", async () => {
+		const { data, path } = dataFolder();
+		const first = await createBrowserKey(data, { ownerUid: uid ?? 0 }).read();
+		if (!first.ok) throw new Error(first.error.message);
+		expect(Buffer.from(first.value.key, "base64url")).toHaveLength(32);
+		expect(readFileSync(path)).toStrictEqual(Buffer.from(first.value.key, "base64url"));
+		expect(lstatSync(path).mode & 0o777).toBe(0o600);
+		expect(lstatSync(data).mode & 0o777).toBe(0o700);
+		expect(await createBrowserKey(data).read()).toStrictEqual(first);
+		// No temporary file is left.
+		expect(readdirSync(data)).toStrictEqual([BROWSER_KEY_FILE]);
+	});
+
+	it("ends with one key when several readers make it at once", async () => {
+		const { data } = dataFolder();
+		const keys = await Promise.all(Array.from({ length: 8 }, () => createBrowserKey(data).read()));
+		const values = new Set(keys.map((key) => (key.ok ? key.value.key : key.error.code)));
+		expect(values.size).toBe(1);
+		expect(keys[0]?.ok).toBe(true);
+	});
+
+	it("sets a looser mode back to 0600 once it knows the file is a key", async () => {
+		const { data, path } = dataFolder();
+		mkdirSync(data);
+		writeFileSync(path, Buffer.alloc(32, 1), { mode: 0o644 });
+		chmodSync(path, 0o644);
+		const read = await createBrowserKey(data).read();
+		expect(read).toMatchObject({
+			ok: true,
+			value: { key: Buffer.alloc(32, 1).toString("base64url") },
+		});
+		expect(lstatSync(path).mode & 0o777).toBe(0o600);
+	});
+
+	it.each([
+		["not_a_file", (path: string) => mkdirSync(path)],
+		["wrong_size", (path: string) => writeFileSync(path, Buffer.alloc(31), { mode: 0o600 })],
+		[
+			"not_a_file",
+			(path: string) => {
+				writeFileSync(`${path}.real`, Buffer.alloc(32), { mode: 0o600 });
+				symlinkSync(`${path}.real`, path);
+			},
+		],
+	] as const)("refuses a file that is %s, and leaves it as it was", async (reason, make) => {
+		const { data, path } = dataFolder();
+		mkdirSync(data);
+		make(path);
+		const before = readdirSync(data).sort();
+		const read = await createBrowserKey(data).read();
+		expect(read).toMatchObject({
+			ok: false,
+			error: { code: "store.browser_key_invalid", details: { path, reason } },
+		});
+		if (!read.ok) expect(read.error.hint).toContain(`Remove ${path}`);
+		expect(readdirSync(data).sort()).toStrictEqual(before);
+	});
+
+	it("never follows a link: the file it points to keeps its mode", async () => {
+		const { data, path } = dataFolder();
+		mkdirSync(data);
+		writeFileSync(`${path}.real`, Buffer.alloc(32, 5), { mode: 0o644 });
+		chmodSync(`${path}.real`, 0o644);
+		symlinkSync(`${path}.real`, path);
+		const read = await createBrowserKey(data).read();
+		expect(read).toMatchObject({ ok: false, error: { details: { reason: "not_a_file" } } });
+		expect(lstatSync(`${path}.real`).mode & 0o777).toBe(0o644);
+	});
+
+	it.skipIf(process.platform === "win32")(
+		"refuses a FIFO at once, without waiting on it",
+		async () => {
+			const { data, path } = dataFolder();
+			mkdirSync(data);
+			execFileSync("mkfifo", ["-m", "600", path]);
+			const read = await createBrowserKey(data).read();
+			expect(read).toMatchObject({ ok: false, error: { details: { reason: "not_a_file" } } });
+			expect(lstatSync(path).isFIFO()).toBe(true);
+		},
+	);
+
+	it("refuses a key another user owns", async () => {
+		const { data, path } = dataFolder();
+		mkdirSync(data);
+		writeFileSync(path, Buffer.alloc(32, 3), { mode: 0o600 });
+		const read = await createBrowserKey(data, { ownerUid: (uid ?? 0) + 1 }).read();
+		expect(read).toMatchObject({
+			ok: false,
+			error: { code: "store.browser_key_invalid", details: { reason: "not_owned" } },
+		});
+		expect(readFileSync(path)).toStrictEqual(Buffer.alloc(32, 3));
+	});
+
+	it.skipIf(uid === 0 || process.platform === "win32")(
+		"refuses a data folder it can't read or write in",
+		async () => {
+			const { root, data } = dataFolder();
+			mkdirSync(data);
+			chmodSync(data, 0o500);
+			const read = await createBrowserKey(data).read();
+			chmodSync(data, 0o700);
+			expect(read).toMatchObject({
+				ok: false,
+				error: { code: "store.browser_key_invalid", details: { reason: "unreadable" } },
+			});
+			expect(readdirSync(root)).toStrictEqual(["data"]);
+		},
+	);
+});

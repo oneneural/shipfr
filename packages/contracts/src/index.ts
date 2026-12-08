@@ -851,6 +851,7 @@ export {
 } from "./secrets.ts";
 export {
 	API_ROUTES,
+	type BrowserKeyInvalidReason,
 	HTTP_STATUS,
 	IMAGE_ROUTE,
 	type OwnerCheckState,
@@ -866,6 +867,8 @@ export {
 	type ServiceStatus,
 	type ServiceStop,
 	type ServiceStopOutcome,
+	WEB_KEY_ROUTE,
+	type WebKey,
 	type WebOpen,
 	type WebOpenInput,
 } from "./service.ts";

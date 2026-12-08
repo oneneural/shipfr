@@ -8,6 +8,7 @@ import { AGENTS_HREF } from "../commands.ts";
 import { activeHolders, activeLabel, agentsLabel, heldIssues } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useNow } from "../lib/hooks.ts";
+import { usePrivateMode } from "../private-cookies.ts";
 import {
 	dismissFailure,
 	resolveConflict,
@@ -79,6 +80,7 @@ export function StatusBar({
 			<Divider />
 			<SaveState connection={connection} />
 			<Conflicts projects={projects} />
+			<PrivateMemoryOnly />
 			{projects === undefined ? null : (
 				<>
 					<Divider />
@@ -88,6 +90,28 @@ export function StatusBar({
 				</>
 			)}
 		</footer>
+	);
+}
+
+/**
+ * Says, while it lasts, that the names you go by and your recent lists are kept for this page only: the browser key
+ * couldn't be had, or this address can't seal cookies (ADR 0033). Nothing when they are sealed as usual.
+ */
+function PrivateMemoryOnly(): ReactElement | null {
+	const mode = usePrivateMode();
+	if (mode.kind !== "memory") return null;
+	return (
+		<>
+			<Divider />
+			<span
+				data-private-memory=""
+				title={mode.why}
+				className={cn("flex items-center gap-1.5", TONE.warn)}
+			>
+				<AlertTriangle className="size-3" strokeWidth={1.5} aria-hidden="true" />
+				Preferences kept for this page only
+			</span>
+		</>
 	);
 }
 

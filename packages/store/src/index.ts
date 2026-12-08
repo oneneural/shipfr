@@ -15,6 +15,7 @@ export {
 } from "./archive.ts";
 export { createBacklogReader } from "./backlog-folder.ts";
 export { createBackupFolder, createBackupKeyReader } from "./backups.ts";
+export { BROWSER_KEY_FILE, type BrowserKey, createBrowserKey } from "./browser-key.ts";
 export { createBundleReader } from "./bundle-file.ts";
 export {
 	type ClientConfigFile,

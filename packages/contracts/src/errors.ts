@@ -100,6 +100,7 @@ export type ErrorCode =
 	| "store.agents_invalid"
 	| "store.locked"
 	| "store.runtime_invalid"
+	| "store.browser_key_invalid"
 	| "store.git_unavailable"
 	| "store.index_unavailable"
 	| "io.failure"
@@ -227,6 +228,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"store.agents_invalid": "store_unavailable",
 	"store.locked": "store_unavailable",
 	"store.runtime_invalid": "store_unavailable",
+	"store.browser_key_invalid": "store_unavailable",
 	"store.git_unavailable": "store_unavailable",
 	"store.index_unavailable": "store_unavailable",
 	"io.failure": "io_failure",

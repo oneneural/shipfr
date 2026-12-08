@@ -5,15 +5,16 @@ It also serves the web app, which needs no sign-in ([ADR 0007](../../docs/adr/00
 
 ## Interface
 
-- `createServiceApp({ api, token, port, status, onStop, activity?, events?, heartbeatMs?, web?, images?, user?, network?, ownerUid?, ownerCheck?, connections?, log? })`: the Hono app.
+- `createServiceApp({ api, token, port, status, onStop, activity?, events?, heartbeatMs?, web?, images?, user?, network?, ownerUid?, ownerCheck?, connections?, browserKey?, log? })`: the Hono app.
   With `ownerUid` (or a test's `ownerCheck`), a connection from this machine whose other end isn't that OS user is refused, `reason: "owner"` ([the owner check](docs/http-api.md#the-owner-check), [ADR 0033](../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md)).
+  With `browserKey` (the store's `createBrowserKey`), `GET /v1/web/key` gives the web app its sealing key ([the browser key](docs/http-api.md#the-browser-key)).
   With `network` (`{ addresses }`), it also answers this machine's addresses from private peers ([on the local network](docs/http-api.md#on-the-local-network)).
   One `POST /v1/<method>` route per `ShipfrApi` method, `GET /v1/service` (status), `POST /v1/service/stop`, `GET /v1/events` (the event stream), `GET /v1/image` (an image's bytes from `images`, core's `ImageReader`, [images](docs/http-api.md#images)), behind the token, Host and Origin checks and an 8 MiB body limit (`MAX_REQUEST_BYTES`).
   A request without the token is a browser's: it passes for ADR 0020's methods (the web app's reads and its writes), the images, the event stream and the status only, from the service's own pages, a POST with the service's `Origin` and a JSON body ([ADR 0020](../../docs/adr/0020-browser-writes.md), [ADR 0023](../../docs/adr/0023-the-board-opens-without-signing-in.md)), and writes as `user`.
   `GET /signin` redirects an old sign-in link to its page; every other `GET` serves the web app from `web` (`createWebApp(root)`).
   Request bodies are checked with Zod schemas (`src/schemas.ts`) typed against the contracts inputs, so a contracts change a schema misses fails `tsc`.
 - `createWebApp(root)`: the built web app in a folder: `file(path)` for `/<name>` and `/assets/<name>` only, and `page()` (`index.html`), or none when the folder has no build.
-- `runService({ api, events?, watching?, recover?, web?, images?, files, port, network?, addresses?, settings?, idleMs, version, pid, heartbeatMs?, now?, onShutdownSignal?, log?, ownerUid?, ownerCheck? })`: takes the service lock, listens on `LOOPBACK` (127.0.0.1), or with `network` on `ANY_IPV4` (0.0.0.0) with no idle stop, runs `recover` (settling interrupted writes; a failure is logged and the start goes on),
+- `runService({ api, events?, watching?, recover?, web?, images?, files, port, network?, addresses?, settings?, idleMs, version, pid, heartbeatMs?, now?, onShutdownSignal?, log?, ownerUid?, ownerCheck?, browserKey? })`: takes the service lock, listens on `LOOPBACK` (127.0.0.1), or with `network` on `ANY_IPV4` (0.0.0.0) with no idle stop, runs `recover` (settling interrupted writes; a failure is logged and the start goes on),
   starts `watching`, writes the record, and stops on request, on a signal or after `idleMs` with no request and no open event stream (`DEFAULT_IDLE_MS`: 30 minutes).
   On a stop, every event stream gets `stopped` and ends.
   Answers `started` (with `stopped` and `stop`), `held` (another service has the lock) or `failed` (`service.start_failed`; `portInUse(port, host)` when the port is taken, never another port).

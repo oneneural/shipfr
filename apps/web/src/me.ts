@@ -1,21 +1,24 @@
 import { useSyncExternalStore } from "react";
-import { cookieText, cookieValue, writeCookie } from "./lib/cookies.ts";
+import { boundLegacy, privateValue, subscribePrivate, updatePrivate } from "./private-cookies.ts";
 
 /**
  * Who "you" are for My work (SHIP-299.4): the names this browser's person goes by, as an assignee or a claim's holder
- * (a person's name, a CLI actor, their agents' names). A preference kept in a cookie like the theme (`lib/cookies.ts`),
- * read only to choose which issues My work lists; it never names who writes (the service does, ADR 0020).
+ * (a person's name, a CLI actor, their agents' names). A private preference, kept sealed in a cookie
+ * (`private-cookies.ts`, ADR 0033), read only to choose which issues My work lists; it never names who writes (the
+ * service does, ADR 0020).
  */
 
-export const ME_COOKIE = "shipfr_me";
+/** The cookie that kept the names before ADR 0033; now sealed as `shipfr_me_sealed`, holding the same text. */
+const ME_COOKIE = "shipfr_me";
 
 /** The most names kept, and the longest one. */
 const MAX_NAMES = 20;
 const MAX_NAME = 100;
+/** The most bytes the kept text may take before sealing, so the sealed cookie stays under 4,000 (as the recent lists'). */
+export const MAX_ME_BYTES = 2800;
 
-/** The names a cookie keeps: each once (ignoring case), trimmed, in the order chosen. */
-export function meFromCookie(cookies: string): readonly string[] {
-	const raw = cookieValue(cookies, ME_COOKIE);
+/** The names a cookie's text keeps: each once (ignoring case), trimmed, in the order chosen. */
+export function meFromValue(raw: string | undefined): readonly string[] {
 	if (raw === undefined || raw === "") return [];
 	let text: string;
 	try {
@@ -41,34 +44,38 @@ export function cleanNames(names: readonly string[]): readonly string[] {
 	return kept;
 }
 
-/** The cookie that keeps these names; none clears it. */
-export function meCookie(names: readonly string[]): string {
-	const kept = cleanNames(names);
-	return cookieText(ME_COOKIE, kept.length === 0 ? null : encodeURIComponent(kept.join("\n")));
+/**
+ * The text that keeps these names (only characters a cookie value may hold), at most `MAX_ME_BYTES`: the first names
+ * that fit, in the order chosen. Null when there are none.
+ */
+export function meValue(names: readonly string[]): string | null {
+	const kept: string[] = [];
+	for (const name of cleanNames(names)) {
+		if (encodeURIComponent([...kept, name].join("\n")).length > MAX_ME_BYTES) break;
+		kept.push(name);
+	}
+	return kept.length === 0 ? null : encodeURIComponent(kept.join("\n"));
 }
 
-const listeners = new Set<() => void>();
-let cached: { readonly cookies: string; readonly names: readonly string[] } | null = null;
+// An old plain cookie kept names under no byte bound: it is sealed within this one.
+boundLegacy(ME_COOKIE, (text) => meValue(meFromValue(text)));
+
+let cached: { readonly value: string | undefined; readonly names: readonly string[] } | null = null;
 
 function read(): readonly string[] {
-	const cookies = document.cookie;
-	if (cached === null || cached.cookies !== cookies)
-		cached = { cookies, names: meFromCookie(cookies) };
+	const value = privateValue(ME_COOKIE);
+	if (cached === null || cached.value !== value) cached = { value, names: meFromValue(value) };
 	return cached.names;
 }
 
 /** The names you go by, kept current as they change. */
 export function useMe(): readonly string[] {
-	return useSyncExternalStore((listener) => {
-		listeners.add(listener);
-		return () => listeners.delete(listener);
-	}, read);
+	return useSyncExternalStore(subscribePrivate, read);
 }
 
 /** Keeps the names you go by. */
 export function setMe(names: readonly string[]): void {
-	writeCookie(meCookie(names));
-	for (const listener of listeners) listener();
+	void updatePrivate(ME_COOKIE, () => meValue(names));
 }
 
 /**

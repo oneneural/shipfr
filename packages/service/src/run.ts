@@ -9,7 +9,12 @@ import type {
 	ShipfrError,
 	StoppedReason,
 } from "@shipfr/contracts";
-import { type ServiceFiles, type ServiceLock, serviceLockFor } from "@shipfr/store";
+import {
+	type BrowserKey,
+	type ServiceFiles,
+	type ServiceLock,
+	serviceLockFor,
+} from "@shipfr/store";
 import { createServiceApp } from "./app.ts";
 import { createEventLog, type EventLog } from "./event-log.ts";
 import { ANY_IPV4, machineAddresses } from "./network.ts";
@@ -73,6 +78,8 @@ export interface RunServiceOptions {
 	readonly ownerCheck?: OwnerCheck;
 	/** Reads the images documents and issue bodies show (SHIP-305.3), for `GET /v1/image`. None: no images. */
 	readonly images?: ImageReader;
+	/** The key the web app seals its private cookies with, for `GET /v1/web/key` (ADR 0033). */
+	readonly browserKey?: BrowserKey;
 	readonly files: ServiceFiles;
 	/** 0 lets the OS pick a free port. */
 	readonly port: number;
@@ -182,6 +189,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		...(options.web === undefined ? {} : { web: options.web }),
 		...(options.user === undefined ? {} : { user: options.user }),
 		...(options.images === undefined ? {} : { images: options.images }),
+		...(options.browserKey === undefined ? {} : { browserKey: options.browserKey }),
 		...(network ? { network: { addresses } } : {}),
 		...(ownerCheck === undefined ? {} : { ownerCheck, connections }),
 		log: (line) => log(`${now().toISOString()} ${line}`),

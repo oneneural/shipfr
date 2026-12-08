@@ -12,15 +12,17 @@ import {
 import { dirname, join, relative } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import type {
-	BackupCreated,
-	BackupList,
-	BackupManifest,
-	BackupRuntime,
-	Envelope,
-	ExportManifest,
+import {
+	BACKUP_LEFT_OUT,
+	type BackupCreated,
+	type BackupList,
+	type BackupManifest,
+	type BackupRuntime,
+	type Envelope,
+	type ExportManifest,
 } from "@shipfr/contracts";
 import type { BackupRowsReader } from "@shipfr/core";
+import { BROWSER_KEY_FILE, createBrowserKey } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { main } from "../src/compose.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
@@ -536,4 +538,43 @@ describe("shipfr backup create and backup list", () => {
 			expectNoKeyInDataFolder(m);
 		},
 	);
+});
+
+// ADR 0032 and 0033: the web app's browser key seals two preferences on this machine only. A backup never holds it,
+// in any entry or encoding, lists it as left out with why, and leaves the file as it was.
+describe("shipfr backup create and the browser key", () => {
+	it.skipIf(!UNZIP)("leaves browser.key out and lists it as left_out: browser_key", async () => {
+		const m = machine();
+		const root = await atlas(m);
+		const made = await createBrowserKey(m.data).read();
+		if (!made.ok) throw new Error(made.error.message);
+		const path = join(m.data, BROWSER_KEY_FILE);
+		const key = readFileSync(path);
+		expect(key).toHaveLength(32);
+		const forms = [key.toString("hex"), key.toString("base64"), key.toString("base64url")];
+
+		const run = await m.run(["backup", "create", "--json"], root);
+		expect(run.code, run.stderr).toBe(0);
+		for (const form of forms) expect(run.stdout + run.stderr).not.toContain(form);
+		const zip = success<BackupCreated>(run).data.path as string;
+
+		const names = execFileSync("unzip", ["-Z1", zip], { encoding: "utf8" }).trim().split("\n");
+		expect(names.filter((name) => name.endsWith(BROWSER_KEY_FILE))).toEqual([]);
+		for (const name of names.filter((entry) => !entry.endsWith("/"))) {
+			const bytes = unzipped(zip, name);
+			const text = bytes.toString("latin1");
+			if (bytes.includes(key) || forms.some((form) => text.includes(form))) {
+				expect.fail(`${name} holds the browser key`);
+			}
+		}
+
+		const manifest = JSON.parse(
+			unzipped(zip, "shipfr-backup/backup.json").toString("utf8"),
+		) as BackupManifest;
+		expect(manifest.left_out.filter((item) => item.what === "browser_key")).toEqual([
+			{ what: "browser_key", why: BACKUP_LEFT_OUT.browser_key },
+		]);
+		expect(readFileSync(path)).toEqual(key);
+		expect(statSync(path).mode & 0o777).toBe(0o600);
+	});
 });
