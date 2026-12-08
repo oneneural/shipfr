@@ -2663,6 +2663,11 @@ export interface RestoreFolders {
 	inspect(target: string): Promise<RestoreTargetState>;
 	/** The hexadecimal SHA-256 of a regular file in the target, read without following a link; null when it isn't one. */
 	hash(target: string, path: string): Promise<string | null>;
+	/**
+	 * A regular file's bytes in the target, read without following a link at any segment of `path`: `missing` when it
+	 * isn't one, `too_large` (unread) when it is larger than `limit` (SHIP-345.5's `verify`).
+	 */
+	read(target: string, path: string, limit: number): Promise<RestoreFileRead>;
 	/** Removes every `.<name>.restore-<8 hex>` folder an earlier run left beside the target; answers how many. */
 	clearLeftovers(target: string): Promise<number>;
 	/** Makes the temporary folder, and the target's parents when missing. */
@@ -2670,6 +2675,12 @@ export interface RestoreFolders {
 	/** Runs `work` holding this target's restore lock, so two restores of one target never run at once. */
 	withTargetLock<T>(target: string, work: () => Promise<T>): Promise<T>;
 }
+
+/** One file of a restore's target, as `RestoreFolders.read` finds it. */
+export type RestoreFileRead =
+	| { readonly kind: "file"; readonly bytes: Uint8Array }
+	| { readonly kind: "missing" }
+	| { readonly kind: "too_large"; readonly size: number };
 
 /** A backup's rows of one project, as `runtime.json` holds them. */
 export interface BackupRowsImport {

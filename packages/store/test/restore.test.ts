@@ -6,6 +6,7 @@ import {
 	readdirSync,
 	readFileSync,
 	renameSync,
+	rmSync,
 	statSync,
 	symlinkSync,
 	writeFileSync,
@@ -233,6 +234,43 @@ describe("a restore's folders", () => {
 		expect(await folders.hash(target, "link.md")).toBeNull();
 		writeFileSync(join(home, "plain"), "");
 		expect(await folders.inspect(join(home, "plain"))).toStrictEqual({ kind: "other" });
+	});
+
+	it("reads a restored file only through plain folders, and tells a missing or too large one apart", async () => {
+		const home = tempFolder();
+		const target = join(home, "atlas");
+		mkdirSync(join(target, ".shipfr/issues"), { recursive: true });
+		writeFileSync(join(target, ".shipfr/issues/a.md"), "abc");
+		const folders = createRestoreFolders(tempFolder());
+		const read = await folders.read(target, ".shipfr/issues/a.md", 64);
+		expect(read.kind === "file" ? new TextDecoder().decode(read.bytes) : read.kind).toBe("abc");
+		expect(await folders.read(target, ".shipfr/issues/a.md", 2)).toStrictEqual({
+			kind: "too_large",
+			size: 3,
+		});
+		expect(await folders.read(target, ".shipfr/issues/none.md", 64)).toStrictEqual({
+			kind: "missing",
+		});
+		symlinkSync(join(target, ".shipfr/issues/a.md"), join(target, ".shipfr/issues/link.md"));
+		expect(await folders.read(target, ".shipfr/issues/link.md", 64)).toStrictEqual({
+			kind: "missing",
+		});
+		// A parent folder swapped for a link to a folder outside the target is never read through.
+		const outside = tempFolder();
+		mkdirSync(join(outside, "issues"));
+		writeFileSync(join(outside, "issues/a.md"), "secret");
+		rmSync(join(target, ".shipfr/issues"), { recursive: true });
+		symlinkSync(join(outside, "issues"), join(target, ".shipfr/issues"));
+		expect(await folders.read(target, ".shipfr/issues/a.md", 64)).toStrictEqual({
+			kind: "missing",
+		});
+		expect(await folders.hash(target, ".shipfr/issues/a.md")).toBeNull();
+		rmSync(join(target, ".shipfr"), { recursive: true });
+		symlinkSync(outside, join(target, ".shipfr"));
+		expect(await folders.read(target, ".shipfr/issues/a.md", 64)).toStrictEqual({
+			kind: "missing",
+		});
+		expect(await folders.hash(target, ".shipfr/issues/a.md")).toBeNull();
 	});
 
 	it("clears only the temporary folders an earlier run left beside the target", async () => {

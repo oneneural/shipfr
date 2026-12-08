@@ -158,7 +158,7 @@ export type BackupListArgs = Record<string, never>;
 export type BackupRestoreArgs = {
 	readonly backup: string;
 	readonly folder?: string;
-	readonly mode: "dry_run" | "apply";
+	readonly mode: "dry_run" | "apply" | "verify";
 };
 export type ProjectUpgradeArgs = Project & {
 	readonly mode: "dry_run" | "apply";
@@ -552,9 +552,9 @@ export const backupRestoreSchema = exact<BackupRestoreArgs>()(
 			)
 			.exactOptional(),
 		mode: z
-			.enum(["dry_run", "apply"])
+			.enum(["dry_run", "apply", "verify"])
 			.describe(
-				"dry_run checks the backup and says what a restore would do, writing nothing; apply restores.",
+				"dry_run checks the backup and says what a restore would do, with every link that resolved on the source and won't here, writing nothing; apply restores; verify reads the restored project against the backup, writing nothing, and fails with restore.differences (the report in details.report) on a loss.",
 			),
 	}),
 );

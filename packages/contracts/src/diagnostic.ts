@@ -283,7 +283,9 @@ export type DiagnosticCode =
 	 */
 	| "schema.upgrade_available"
 	/** A file `project upgrade` leaves because it is invalid, or a step would make it so (ADR 0032). */
-	| "upgrade.file_invalid";
+	| "upgrade.file_invalid"
+	/** A link that resolved on the source doesn't here (ADR 0032, the link audit): its kind, from, to and why. */
+	| "restore.link_missing";
 
 /** Errors make a file invalid; warnings and notes are shown and block nothing (ADR 0001). */
 export type Severity = "error" | "warning" | "note";
