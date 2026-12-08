@@ -93,6 +93,7 @@ export type ErrorCode =
 	| "export.exists"
 	| "export.too_large"
 	| "restore.invalid_backup"
+	| "restore.runtime_conflict"
 	| "schema.unsupported"
 	| "store.registry_invalid"
 	| "store.agents_invalid"
@@ -218,6 +219,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"export.exists": "conflict",
 	"export.too_large": "validation_failed",
 	"restore.invalid_backup": "validation_failed",
+	"restore.runtime_conflict": "conflict",
 	"schema.unsupported": "schema_unsupported",
 	"store.registry_invalid": "store_unavailable",
 	"store.agents_invalid": "store_unavailable",

@@ -26,7 +26,7 @@ interface Parts {
 /** A backup of `atlas` that passes every check, before `change` alters it. */
 function parts(change: (parts: Parts) => void = () => undefined): Parts {
 	const files: Record<string, Uint8Array> = {
-		".shipfr/project.md": encoder.encode("---\nkey: ATL\n---\n"),
+		".shipfr/project.md": encoder.encode(`---\nuid: ${UID}\nkey: ATL\nname: Atlas\n---\n`),
 		".shipfr/issues/ATL-1-first.md": encoder.encode("---\nid: ATL-1\n---\n"),
 	};
 	const listed = Object.entries(files).map(([path, bytes]) => ({
@@ -238,7 +238,9 @@ describe("checking a backup before a restore (ADR 0032, step 1)", () => {
 		).toMatchObject({ reason: "missing_file", path: "atlas/.shipfr/project.md" });
 		expect(
 			await refusal((p) => {
-				p.files[".shipfr/project.md"] = encoder.encode("---\nkey: ATX\n---\n");
+				p.files[".shipfr/project.md"] = encoder.encode(
+					`---\nuid: ${UID}\nkey: ATX\nname: Atlas\n---\n`,
+				);
 			}),
 		).toMatchObject({
 			reason: "bad_checksum",
@@ -273,5 +275,137 @@ describe("checking a backup before a restore (ADR 0032, step 1)", () => {
 				p.extra["other/file.md"] = encoder.encode("x");
 			}),
 		).toMatchObject({ reason: "unsafe_entry", problem: "top_folders" });
+	});
+
+	/** Lists one more content file, as a crafted backup would, with its size, SHA-256 and the revision made again. */
+	const listing = (path: string, role: string, bytes: Uint8Array) => (p: Parts) => {
+		p.files[path] = bytes;
+		const files = [
+			...(p.content.files as { path: string }[]),
+			{ path, role, size: bytes.length, sha256: sha(bytes) },
+		] as { path: string; sha256: string }[];
+		p.content.files = files;
+		const lines = [...files]
+			.sort((a, b) => (a.path < b.path ? -1 : 1))
+			.map((file) => `${file.path}\n${file.sha256}\n`)
+			.join("");
+		p.content.revision = `sha256:${sha(encoder.encode(lines))}`;
+		p.manifest.content_revision = p.content.revision;
+	};
+
+	it("refuses a Git folder at any depth, in any case, and every file backup create never writes (review r1, 1)", async () => {
+		const hook = encoder.encode("[core]\n\tfsmonitor = touch /tmp/pwned\n");
+		for (const [path, role] of [
+			[".git/config", "other"],
+			[".GIT/HEAD", "image"],
+			["docs/.git/config", "document"],
+			[".shipfr/.git./hooks.md", "other"],
+		] as const) {
+			expect(await refusal(listing(path, role, hook))).toMatchObject({
+				reason: "unsafe_entry",
+				path: `atlas/${path}`,
+				problem: "git_folder",
+			});
+		}
+		expect(
+			await refusal((p) => {
+				p.folders.push("atlas/.git/", "atlas/.git/objects/");
+			}),
+		).toMatchObject({ reason: "unsafe_entry", path: "atlas/.git/", problem: "git_folder" });
+		for (const [path, role] of [
+			["Makefile", "other"],
+			[".envrc", "document"],
+			["docs/run.sh", "document"],
+			["package.json", "image"],
+			[".shipfr/issues/x.md", "review"],
+			[".shipfr/notes.md", "descriptor"],
+			[".shipfr/notes.md", "document"],
+		] as const) {
+			expect(await refusal(listing(path, role, hook))).toMatchObject({
+				reason: "unsafe_entry",
+				path: `atlas/${path}`,
+				problem: "not_backup_file",
+			});
+		}
+		// What backup create writes passes: a document, an image anywhere in the project, any .shipfr file.
+		for (const [path, role] of [
+			["docs/guide.md", "document"],
+			["assets/sketch.png", "image"],
+			[".shipfr/views/view-1-todo.md", "other"],
+			[".shipfr/reviews/ATL-1-r1.md", "review"],
+		] as const) {
+			const checked = await checkBackup(archiveOf(parts(listing(path, role, hook))), 7);
+			expect(checked.ok, `${path} as ${role}`).toBe(true);
+		}
+	});
+
+	it("refuses a descriptor whose UID or key isn't backup.json's, and a backup without one (review r1, 2)", async () => {
+		const other = "019b3fa1-2ce8-7000-8000-000000000999";
+		expect(
+			await refusal((p) => {
+				p.files[".shipfr/project.md"] = encoder.encode(
+					`---\nuid: ${other}\nkey: ATL\nname: Atlas\n---\n`,
+				);
+				const files = p.content.files as { path: string; size: number; sha256: string }[];
+				const file = files.find((each) => each.path === ".shipfr/project.md");
+				if (file === undefined) throw new Error("no descriptor");
+				file.size = p.files[".shipfr/project.md"]?.length ?? 0;
+				file.sha256 = sha(p.files[".shipfr/project.md"] ?? new Uint8Array());
+				const lines = [...files]
+					.sort((a, b) => (a.path < b.path ? -1 : 1))
+					.map((each) => `${each.path}\n${each.sha256}\n`)
+					.join("");
+				p.content.revision = `sha256:${sha(encoder.encode(lines))}`;
+				p.manifest.content_revision = p.content.revision;
+			}),
+		).toMatchObject({
+			reason: "no_manifest",
+			path: "atlas/.shipfr/project.md",
+			problem: "descriptor_uid",
+		});
+		expect(
+			await refusal((p) => {
+				(p.manifest.project as { key: string }).key = "WEB";
+			}),
+		).toMatchObject({ reason: "no_manifest", problem: "descriptor_key" });
+		expect(
+			await refusal((p) => {
+				delete p.files[".shipfr/project.md"];
+				const files = (p.content.files as { path: string; sha256: string }[]).filter(
+					(each) => each.path !== ".shipfr/project.md",
+				);
+				p.content.files = files;
+				const lines = files.map((each) => `${each.path}\n${each.sha256}\n`).join("");
+				p.content.revision = `sha256:${sha(encoder.encode(lines))}`;
+				p.manifest.content_revision = p.content.revision;
+			}),
+		).toMatchObject({ reason: "missing_file", path: "atlas/.shipfr/project.md" });
+	});
+
+	it("refuses a claim of an epoch past the backup's epoch row (review r1, 3)", async () => {
+		const ahead = (epoch: number, row: number | null) => (p: Parts) => {
+			p.runtime.claim_epochs =
+				row === null
+					? []
+					: [{ project_uid: UID, epoch: row, rotated_at: AT, reason: "reset", rotated_by: "dana" }];
+			p.runtime.claims = [
+				{
+					project_uid: UID,
+					issue_uid: "i1",
+					epoch,
+					state: "held",
+					expires_at: "2099-01-01T00:00:00.000Z",
+				},
+			];
+			(p.manifest.runtime as { sha256: string }).sha256 = sha(json(p.runtime));
+		};
+		expect(await refusal(ahead(3, 2))).toMatchObject({
+			reason: "no_manifest",
+			path: "shipfr-backup/runtime.json",
+			problem: "claim_epoch",
+		});
+		expect(await refusal(ahead(2, null))).toMatchObject({ problem: "claim_epoch" });
+		const passes = await checkBackup(archiveOf(parts(ahead(2, 2))), 7);
+		expect(passes.ok).toBe(true);
 	});
 });

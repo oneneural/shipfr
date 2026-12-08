@@ -790,6 +790,7 @@ export {
 	type RestoreSealLost,
 	TRUST_RECORD_VERSION,
 	type TrustBackupKeyInput,
+	type TrustExpected,
 	type TrustedReview,
 	type TrustRecord,
 } from "./restore.ts";

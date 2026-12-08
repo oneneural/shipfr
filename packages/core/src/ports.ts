@@ -2561,7 +2561,7 @@ export interface RestoreStaging {
 	file(path: string, bytes: Uint8Array, modifiedAt: string): Promise<string>;
 	/** Whether the volume tells two names apart that differ only in case (`case`) or Unicode normalisation. */
 	tellsApart(kind: "case" | "normalization"): Promise<boolean>;
-	/** Renames it to the target, never over a folder holding files: `exists` then, and it is removed. */
+	/** Renames it to the target, never over a folder or file there: `exists` then, and it is removed. */
 	commit(): Promise<"committed" | "exists">;
 	/** Removes it and everything in it. */
 	discard(): Promise<void>;
@@ -2576,6 +2576,8 @@ export interface RestoreFolders {
 	clearLeftovers(target: string): Promise<number>;
 	/** Makes the temporary folder, and the target's parents when missing. */
 	stage(target: string): Promise<RestoreStaging>;
+	/** Runs `work` holding this target's restore lock, so two restores of one target never run at once. */
+	withTargetLock<T>(target: string, work: () => Promise<T>): Promise<T>;
 }
 
 /** A backup's rows of one project, as `runtime.json` holds them. */
@@ -2598,13 +2600,19 @@ export interface BackupRowsImporter {
 	readonly schema: number;
 	/**
 	 * In one `BEGIN IMMEDIATE` transaction: inserts the rows only when the store has no claim, execution or epoch row
-	 * of the project, then moves its claim epoch on by one with `reason: reset` and `rotated_by`.
+	 * of the project, a claim's holder digest and an execution's machine paths this machine's (none), then moves its
+	 * claim epoch past the epoch row and every claim's, with `reason: reset` and `rotated_by`.
 	 */
 	importBackupRows(
 		projectUid: string,
 		rows: BackupRowsImport,
 		rotation: { readonly at: string; readonly by: string },
 	): Promise<BackupRowsImported>;
+	/** Of these execution UIDs, the ones this store holds for another project: an import of them would collide. */
+	takenExecutions(
+		projectUid: string,
+		uids: readonly string[],
+	): Promise<readonly { readonly uid: string; readonly project_uid: string }[]>;
 }
 
 /**

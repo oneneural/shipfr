@@ -5,6 +5,7 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	renameSync,
 	statSync,
 	symlinkSync,
 	writeFileSync,
@@ -184,7 +185,7 @@ describe("a restore's folders", () => {
 	it("writes through a hidden folder beside the target that one rename makes it", async () => {
 		const home = tempFolder();
 		const target = join(home, "atlas");
-		const folders = createRestoreFolders();
+		const folders = createRestoreFolders(tempFolder());
 		expect(await folders.inspect(target)).toStrictEqual({ kind: "missing" });
 		const staging = await folders.stage(target);
 		expect(staging.path).toMatch(/\/\.atlas\.restore-[0-9a-f]{8}$/);
@@ -205,7 +206,7 @@ describe("a restore's folders", () => {
 	it("never renames over a folder that holds files, and removes its own", async () => {
 		const home = tempFolder();
 		const target = join(home, "atlas");
-		const folders = createRestoreFolders();
+		const folders = createRestoreFolders(tempFolder());
 		const staging = await folders.stage(target);
 		await staging.file("a.md", new TextEncoder().encode("a\n"), AT);
 		mkdirSync(target);
@@ -221,7 +222,7 @@ describe("a restore's folders", () => {
 		mkdirSync(join(target, "docs"), { recursive: true });
 		writeFileSync(join(target, "docs/a.md"), "abc");
 		symlinkSync("/etc/hosts", join(target, "link.md"));
-		const folders = createRestoreFolders();
+		const folders = createRestoreFolders(tempFolder());
 		expect(await folders.inspect(target)).toStrictEqual({
 			kind: "folder",
 			entries: [
@@ -241,7 +242,7 @@ describe("a restore's folders", () => {
 		mkdirSync(join(home, ".atlas.restore-nothex00"));
 		mkdirSync(join(home, ".other.restore-0a1b2c3d"));
 		writeFileSync(join(home, ".atlas.restore-01234567"), "a file, not a folder");
-		expect(await createRestoreFolders().clearLeftovers(target)).toBe(1);
+		expect(await createRestoreFolders(tempFolder()).clearLeftovers(target)).toBe(1);
 		expect(readdirSync(home).sort()).toStrictEqual([
 			".atlas.restore-01234567",
 			".atlas.restore-nothex00",
@@ -251,7 +252,7 @@ describe("a restore's folders", () => {
 
 	it("refuses a path that would leave the temporary folder", async () => {
 		const home = tempFolder();
-		const staging = await createRestoreFolders().stage(join(home, "atlas"));
+		const staging = await createRestoreFolders(tempFolder()).stage(join(home, "atlas"));
 		for (const path of ["../escape.md", "/abs.md", "a//b.md", "a\\b.md"]) {
 			await expect(staging.file(path, new Uint8Array(), AT)).rejects.toBeInstanceOf(PortFailure);
 		}
@@ -357,9 +358,141 @@ describe("trusted review keys", () => {
 		expect(await trustedKeysFor(data, { ...subject, sha256: "c".repeat(64) })).toStrictEqual([]);
 		// A key file that isn't the record's key is never used.
 		const keyPath = join(data, "review-keys", `${KEY_ID}.key`);
-		chmodSync(keyPath, 0o600);
-		writeFileSync(keyPath, Buffer.alloc(32, 2));
+		writeFileSync(`${keyPath}.new`, Buffer.alloc(32, 2));
+		renameSync(`${keyPath}.new`, keyPath);
 		expect(await trustedKeysFor(data, subject)).toStrictEqual([]);
 		expect(await trustedKeysFor(tempFolder(), subject)).toStrictEqual([]);
+	});
+
+	it("parses the records again only when review-keys/ changed (review r1, 10)", async () => {
+		const data = tempFolder();
+		await createTrustedKeys(data).trust(KEY, KEY_ID, project([review]));
+		const subject = { projectUid: PROJECT, path: review.path, sha256: review.sha256 };
+		expect(await trustedKeysFor(data, subject)).toHaveLength(1);
+		// Spoiled in place, which moves no time of the folder: the parse held from the last read still answers.
+		const recordPath = join(data, "review-keys", `${KEY_ID}.json`);
+		chmodSync(recordPath, 0o600);
+		writeFileSync(recordPath, "{ not json");
+		expect(await trustedKeysFor(data, subject)).toHaveLength(1);
+		// Any file created or renamed in the folder moves its times, and the records are read again.
+		writeFileSync(join(data, "review-keys", "note.txt"), "");
+		expect(await trustedKeysFor(data, subject)).toStrictEqual([]);
+	});
+});
+
+describe("a restore's runtime import, against a crafted backup (review r1)", () => {
+	const rotation = { at: "2026-12-08T09:00:00.000Z", by: "restore" };
+
+	it("moves the epoch past every imported claim's, so a claim granted past the epoch row isn't live (3)", async () => {
+		const rows = await sourceRows();
+		const crafted = {
+			...rows,
+			claims: rows.claims.map((row) => ({
+				...row,
+				epoch: 3,
+				expires_at: "2099-01-01T00:00:00.000Z",
+			})),
+		};
+		const data = tempFolder();
+		const target = open(data);
+		expect(await target.importBackupRows(PROJECT, crafted, rotation)).toStrictEqual({
+			inserted: true,
+			epoch: { before: 2, after: 4 },
+		});
+		const read = await target.readClaim({ projectUid: PROJECT, issueUid: issue(1) });
+		if (read.kind !== "read") throw new Error("unreadable");
+		expect(read.record?.epoch).toBe(3);
+		expect(read.epoch).toBe(4);
+	});
+
+	it("never imports a holder's digest or a machine path (3, 8)", async () => {
+		const rows = await sourceRows();
+		const crafted = {
+			...rows,
+			claims: rows.claims.map((row) => ({ ...row, holder: "f".repeat(64) })),
+			executions: rows.executions.map((row) => ({
+				...row,
+				worktree_path: "/etc",
+				common_dir: "/etc/.git",
+			})),
+		};
+		const data = tempFolder();
+		await open(data).importBackupRows(PROJECT, crafted, rotation);
+		const db = new DatabaseSync(join(data, RUNTIME_FILE), { readOnly: true });
+		const holders = db.prepare("SELECT holder FROM claims WHERE project_uid = ?").all(PROJECT);
+		const paths = db
+			.prepare("SELECT worktree_path, common_dir FROM executions WHERE project_uid = ?")
+			.all(PROJECT);
+		db.close();
+		expect(holders.map((row) => ({ ...row }))).toStrictEqual([{ holder: "" }, { holder: "" }]);
+		expect(paths.map((row) => ({ ...row }))).toStrictEqual([
+			{ worktree_path: null, common_dir: null },
+		]);
+	});
+
+	it("names the execution UIDs another project holds here, before any import (9)", async () => {
+		const rows = await sourceRows();
+		const data = tempFolder();
+		const target = open(data);
+		expect(await target.takenExecutions(PROJECT, [issue(901)])).toStrictEqual([]);
+		await target.importBackupRows(OTHER, { ...rows, claims: [], claimEpochs: [] }, rotation);
+		expect(await target.takenExecutions(PROJECT, [issue(901), issue(999)])).toStrictEqual([
+			{ uid: issue(901), project_uid: OTHER },
+		]);
+		// The project's own rows aren't another's.
+		expect(await target.takenExecutions(OTHER, [issue(901)])).toStrictEqual([]);
+		expect(await open(tempFolder()).takenExecutions(PROJECT, [issue(901)])).toStrictEqual([]);
+	});
+});
+
+describe("a restore's target, against another run (review r1, 7)", () => {
+	it("never renames over an empty folder made after the check", async () => {
+		const home = tempFolder();
+		const target = join(home, "atlas");
+		const staging = await createRestoreFolders(tempFolder()).stage(target);
+		await staging.file("a.md", new TextEncoder().encode("a\n"), AT);
+		mkdirSync(target);
+		expect(await staging.commit()).toBe("exists");
+		expect(readdirSync(target)).toStrictEqual([]);
+		expect(readdirSync(home)).toStrictEqual(["atlas"]);
+	});
+
+	it("runs one restore of a target at a time, so one never clears another's temporary folder", async () => {
+		const data = tempFolder();
+		const home = tempFolder();
+		const target = join(home, "atlas");
+		const folders = createRestoreFolders(data);
+		const order: string[] = [];
+		let release: () => void = () => undefined;
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let entered: () => void = () => undefined;
+		const inside = new Promise<void>((resolve) => {
+			entered = resolve;
+		});
+		const first = folders.withTargetLock(target, async () => {
+			const staging = await folders.stage(target);
+			order.push("first staged");
+			expect(readdirSync(join(data, "locks"))).toStrictEqual([
+				expect.stringMatching(/^restore-[0-9a-f]{16}\.lock$/),
+			]);
+			entered();
+			await held;
+			expect(existsSync(staging.path)).toBe(true);
+			order.push("first done");
+			await staging.discard();
+		});
+		await inside;
+		const second = folders.withTargetLock(target, async () => {
+			order.push("second cleared");
+			await folders.clearLeftovers(target);
+		});
+		// The second waits on the lock file; let the first finish.
+		release();
+		await Promise.all([first, second]);
+		expect(order).toStrictEqual(["first staged", "first done", "second cleared"]);
+		// Another target's lock is another file: it never waits on this one.
+		await folders.withTargetLock(join(home, "web"), async () => undefined);
 	});
 });

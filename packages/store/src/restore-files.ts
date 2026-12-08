@@ -12,6 +12,7 @@ import {
 import { syncFolder } from "./atomic.ts";
 import { nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
+import { withLock } from "./lock.ts";
 import { openZipFile } from "./zip-reader.ts";
 
 // A restore's files (ADR 0032, steps 1 and 4): the backup opened with the safe zip reader, and the target written
@@ -76,8 +77,23 @@ function inside(root: string, path: string): string {
 	return join(root, ...segments);
 }
 
-export function createRestoreFolders(): RestoreFolders {
+/**
+ * `dataFolder` holds the restore locks: `locks/restore-<16 hex>.lock`, named by the SHA-256 of the target's path. A
+ * restore holds one from choosing its target to its last step, so two restores of one target never interleave.
+ */
+export function createRestoreFolders(dataFolder: string): RestoreFolders {
 	return {
+		async withTargetLock(target, work) {
+			const folder = join(dataFolder, "locks");
+			try {
+				await mkdir(folder, { recursive: true, mode: 0o700 });
+			} catch (error) {
+				throw ioFailure("write", folder, error);
+			}
+			const name = createHash("sha256").update(resolve(target)).digest("hex").slice(0, 16);
+			// A restore writes many files: another one of this target waits for it, longer than a write's lock.
+			return withLock(join(folder, `restore-${name}.lock`), work, { timeoutMs: 30_000 });
+		},
 		async inspect(target): Promise<RestoreTargetState> {
 			let info: Awaited<ReturnType<typeof lstat>>;
 			try {
@@ -235,6 +251,19 @@ function staging(root: string, target: string): RestoreStaging {
 		async commit() {
 			for (const folder of [...made].sort((x, y) => y.length - x.length)) {
 				await syncFolder(folder, nodeFileOps);
+			}
+			// A rename replaces an empty folder: one made after the restore's check is refused here, at the last moment
+			// (the target's restore lock keeps every other restore out; only another program could still race this).
+			const there = await lstat(target).then(
+				() => true,
+				(error: unknown) => {
+					if (errorCode(error) === "ENOENT") return false;
+					throw ioFailure("read", target, error);
+				},
+			);
+			if (there) {
+				await rm(root, { recursive: true, force: true }).catch(() => undefined);
+				return "exists";
 			}
 			try {
 				// A rename never replaces a folder holding files (ENOTEMPTY or EEXIST), nor a file (ENOTDIR).

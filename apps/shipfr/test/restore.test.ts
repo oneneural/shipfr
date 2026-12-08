@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type {
+	ActivityList,
 	BackupCreated,
 	BackupRestored,
 	Envelope,
@@ -25,6 +26,7 @@ import type {
 	ReviewList,
 	SearchResult,
 } from "@shipfr/contracts";
+import { createZipWriter, openZipFile } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { main } from "../src/compose.ts";
 import { failed, machine, type Run, snapshot, success } from "./harness.ts";
@@ -62,6 +64,7 @@ async function inTerminal(
 	cwd: string,
 	typed: string,
 	actor = "dana",
+	beforeAnswer: () => void = () => undefined,
 ): Promise<Run> {
 	let stdout = "";
 	let stderr = "";
@@ -74,6 +77,8 @@ async function inTerminal(
 		stdin: {
 			isTTY: true,
 			async *[Symbol.asyncIterator]() {
+				// What happens while the person reads the prompt, before they answer.
+				beforeAnswer();
 				yield typed;
 			},
 		},
@@ -451,6 +456,15 @@ describe("a restore killed after each step is finished by the same command (AC-3
 				await b.run(["execution", "list", "--json"], target),
 			).data;
 			expect(executions.executions.map((e) => e.state)).toStrictEqual(["reset"]);
+			// One project.restored entry, even when the run that registered was killed before recording it (review
+			// r1, 5), and no second one from a run after.
+			const restoredEntries = async (): Promise<number> =>
+				success<ActivityList>(
+					await b.run(["activity", "--kind", "project.restored", "--json"], target),
+				).data.entries.length;
+			expect(await restoredEntries()).toBe(1);
+			expect((await runProcess(b, args, b.home)).code).toBe(0);
+			expect(await restoredEntries()).toBe(1);
 		},
 		60_000,
 	);
@@ -667,4 +681,229 @@ describe("a backup that can't be restored", () => {
 		const missing = await b.run(["backup", "restore", join(b.home, "none.zip"), "--json"]);
 		expect(failed(missing).error.code).toBe("invalid_input");
 	});
+});
+
+/** Rewrites a backup's entries as a crafted one would, keeping their order; answers the new file's path. */
+async function craft(
+	backup: string,
+	out: string,
+	change: (entries: Map<string, Uint8Array | null>) => void,
+): Promise<string> {
+	const archive = await openZipFile(backup, { maxTopFolders: 2, collisions: "list" });
+	const entries = new Map<string, Uint8Array | null>();
+	try {
+		for (const entry of archive.entries) {
+			entries.set(
+				entry.path,
+				entry.kind === "folder" ? null : await archive.read(entry, entry.size),
+			);
+		}
+	} finally {
+		await archive.close();
+	}
+	change(entries);
+	const opened = await createZipWriter().open(out, { private: true });
+	if (opened.kind !== "opened") throw new Error(`${out} exists`);
+	for (const [path, bytes] of entries) {
+		await opened.sink.add({ path, bytes, modifiedAt: "2026-11-29T12:00:00Z" });
+	}
+	if ((await opened.sink.commit()).kind !== "written") throw new Error(`${out} exists`);
+	return out;
+}
+
+const jsonOf = (bytes: Uint8Array | null | undefined): Record<string, unknown> =>
+	JSON.parse(Buffer.from(bytes ?? new Uint8Array()).toString("utf8")) as Record<string, unknown>;
+const bytesOf = (value: unknown): Uint8Array => Buffer.from(JSON.stringify(value), "utf8");
+const sha = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
+
+/** Adds a content file to a crafted backup, listed in its manifest with the revision made again. */
+function listFile(
+	entries: Map<string, Uint8Array | null>,
+	path: string,
+	role: string,
+	bytes: Uint8Array,
+): void {
+	const contentPath = "atlas/shipfr-export.json";
+	const content = jsonOf(entries.get(contentPath));
+	const files = [
+		...(content.files as { path: string; sha256: string }[]),
+		{ path, role, size: bytes.length, sha256: sha(bytes) },
+	];
+	const revision = `sha256:${sha(
+		Buffer.from(
+			[...files]
+				.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0))
+				.map((file) => `${file.path}\n${file.sha256}\n`)
+				.join(""),
+		),
+	)}`;
+	entries.set(contentPath, bytesOf({ ...content, files, revision }));
+	const manifest = jsonOf(entries.get("shipfr-backup/backup.json"));
+	entries.set("shipfr-backup/backup.json", bytesOf({ ...manifest, content_revision: revision }));
+	entries.set(`atlas/${path}`, bytes);
+}
+
+describe("a crafted backup (review r1)", () => {
+	it("never restores a Git folder or a file backup create doesn't write (1)", async () => {
+		const { backup } = await machineA();
+		const b = machine();
+		const crafted = await craft(backup, join(b.home, "git.zip"), (entries) => {
+			entries.set("atlas/.git/", null);
+			listFile(entries, ".git/config", "other", Buffer.from("[core]\n\tfsmonitor = touch pwned\n"));
+		});
+		const before = snapshot(b.home);
+		const run = await b.run([
+			"backup",
+			"restore",
+			crafted,
+			"--into",
+			join(b.home, "atlas"),
+			"--json",
+		]);
+		expect(run.code, run.stdout).toBe(5);
+		expect(failed(run).error).toMatchObject({
+			code: "restore.invalid_backup",
+			details: { reason: "unsafe_entry", problem: "git_folder" },
+		});
+		expect(snapshot(b.home)).toStrictEqual(before);
+	});
+
+	it("refuses an execution UID this machine holds for another project before writing anything, with what to do (9)", async () => {
+		const { backup } = await machineA();
+		const b = machine();
+		// The same backup as another project's: its UID changed everywhere, its executions' UIDs kept.
+		const other = "019b3fa1-2ce8-7000-8000-00000000abcd";
+		const copy = await craft(backup, join(b.home, "other.zip"), (entries) => {
+			const manifest = jsonOf(entries.get("shipfr-backup/backup.json"));
+			const was = (manifest.project as { uid: string }).uid;
+			const swap = (bytes: Uint8Array | null | undefined): Uint8Array =>
+				Buffer.from(
+					Buffer.from(bytes ?? new Uint8Array())
+						.toString("utf8")
+						.replaceAll(was, other),
+					"utf8",
+				);
+			for (const [path, bytes] of entries) {
+				if (bytes !== null && path.startsWith("atlas/.shipfr/")) entries.set(path, swap(bytes));
+			}
+			const runtime = swap(entries.get("shipfr-backup/runtime.json"));
+			entries.set("shipfr-backup/runtime.json", runtime);
+			const content = jsonOf(swap(entries.get("atlas/shipfr-export.json")));
+			const files = (content.files as { path: string; size: number; sha256: string }[]).map(
+				(file) => {
+					const bytes = entries.get(`atlas/${file.path}`) ?? new Uint8Array();
+					return { ...file, size: bytes.length, sha256: sha(bytes) };
+				},
+			);
+			const revision = `sha256:${sha(
+				Buffer.from(
+					[...files]
+						.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0))
+						.map((file) => `${file.path}\n${file.sha256}\n`)
+						.join(""),
+				),
+			)}`;
+			entries.set("atlas/shipfr-export.json", bytesOf({ ...content, files, revision }));
+			entries.set(
+				"shipfr-backup/backup.json",
+				bytesOf({
+					...jsonOf(swap(entries.get("shipfr-backup/backup.json"))),
+					content_revision: revision,
+					runtime: { ...(manifest.runtime as object), sha256: sha(runtime) },
+				}),
+			);
+		});
+		const first = await b.run([
+			"backup",
+			"restore",
+			backup,
+			"--into",
+			join(b.home, "atlas"),
+			"--json",
+		]);
+		expect(first.code, first.stdout).toBe(0);
+		// Reading runtime.sqlite brings back SQLite's own -shm and -wal files (and so moves the data folder's time): a
+		// read, not a write.
+		const files = (): Record<string, string> =>
+			Object.fromEntries(
+				Object.entries(snapshot(b.home)).filter(
+					([path]) => !/runtime\.sqlite-(shm|wal)$/.test(path) && path !== "./shipfr-data",
+				),
+			);
+		const before = files();
+		for (const mode of [["--dry-run"], []]) {
+			const run = await b.run([
+				"backup",
+				"restore",
+				copy,
+				"--into",
+				join(b.home, "copy"),
+				...mode,
+				"--json",
+			]);
+			expect(run.code, run.stdout).toBe(4);
+			const error = failed(run).error;
+			expect(error.code).toBe("restore.runtime_conflict");
+			expect(error.hint).toContain("Restore it on a machine without that project");
+			expect(error.details).toMatchObject({ count: 1 });
+		}
+		expect(files()).toStrictEqual(before);
+	}, 60_000);
+
+	it("trusts only what the prompt showed: a backup swapped while it waits is refused, writing nothing (4)", async () => {
+		const { a, root, backup } = await machineA();
+		// A second backup of the same project, now with two approvals.
+		const noted = await a.run(
+			["issue", "note", "ATL-41", "--section", "plan", "--set", "--body-file", "-"],
+			root,
+			undefined,
+			`${PLAN}\n`,
+		);
+		expect(noted.code, noted.stderr).toBe(0);
+		expect((await inTerminal(a, ["issue", "approve", "ATL-41"], root, "yes\n")).code).toBe(0);
+		const second = success<BackupCreated>(await a.run(["backup", "create", "--json"], root)).data;
+		const b = machine();
+		const restored = await b.run(["backup", "restore", second.path as string, "--json"]);
+		expect(restored.code, restored.stdout).toBe(0);
+		const target = join(b.home, "ShipFR", "atlas");
+		// The person is shown the first backup's one review; the file becomes the second's before they type yes.
+		const shown = join(b.home, "shown.zip");
+		writeFileSync(shown, readFileSync(backup));
+		const run = await inTerminal(b, ["backup", "trust", shown], target, "yes\n", "lee", () =>
+			writeFileSync(shown, readFileSync(second.path as string)),
+		);
+		expect(run.stdout).toContain("verifies 1 review of ATL");
+		expect(run.code, run.stdout + run.stderr).toBe(4);
+		expect(run.stderr).toContain("conflict.stale_revision");
+		expect(existsSync(join(b.data, "review-keys"))).toBe(false);
+		// Run again, it shows both and trusts both.
+		const again = await inTerminal(b, ["backup", "trust", shown], target, "yes\n", "lee");
+		expect(again.code, again.stdout + again.stderr).toBe(0);
+		expect(again.stdout).toContain("verifies 2 reviews of ATL");
+	}, 60_000);
+
+	it("shows the restored project's own key and name, and no control character a backup carries (6)", async () => {
+		const { backup } = await machineA();
+		const b = machine();
+		const evil = "\u001b]0;owned\u0007\u001b[2J\u202eAtlas";
+		const crafted = await craft(backup, join(b.home, "evil.zip"), (entries) => {
+			const manifest = jsonOf(entries.get("shipfr-backup/backup.json"));
+			entries.set(
+				"shipfr-backup/backup.json",
+				bytesOf({
+					...manifest,
+					project: { ...(manifest.project as object), name: evil },
+					seals: (manifest.seals as { id: string | null }[]).map((seal) => ({ ...seal, id: evil })),
+				}),
+			);
+		});
+		const run = await inTerminal(b, ["backup", "restore", crafted], b.home, "yes\n", "lee");
+		expect(run.code, run.stdout + run.stderr).toBe(0);
+		const printed = run.stdout + run.stderr;
+		expect(printed).toContain("verifies 1 review of ATL  Atlas");
+		expect(printed).toContain("ATL-42-r1  .shipfr/reviews/ATL-42-r1.md");
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this looks for.
+		expect(printed).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202e]/);
+		expect(printed).not.toContain("owned");
+	}, 60_000);
 });

@@ -793,9 +793,44 @@ export function createFileRuntimeStore(
 					}
 				}
 				const before = epochOf(statements.epoch.get(projectUid) as EpochRow | undefined, path);
+				// Past every claim's epoch, so none is live after the rotation, whatever the rows said.
+				const highest = Number(
+					(
+						db
+							.prepare("SELECT MAX(epoch) AS epoch FROM claims WHERE project_uid = ?")
+							.get(projectUid) as { epoch: number | null } | undefined
+					)?.epoch ?? 0,
+				);
+				const from = Math.max(before.epoch, highest);
+				if (from > before.epoch) {
+					db.prepare(
+						`INSERT INTO claim_epochs (project_uid, epoch, rotated_at, reason, rotated_by) VALUES (?, ?, ?, 'reset', ?)
+							ON CONFLICT (project_uid) DO UPDATE SET epoch = excluded.epoch`,
+					).run(projectUid, from, rotation.at, rotation.by);
+				}
 				statements.rotate.run(projectUid, rotation.at, "reset", rotation.by);
-				return { inserted, epoch: { before: before.epoch, after: before.epoch + 1 } };
+				return { inserted, epoch: { before: before.epoch, after: from + 1 } };
 			});
+		},
+		async takenExecutions(
+			projectUid: string,
+			uids: readonly string[],
+		): Promise<readonly { readonly uid: string; readonly project_uid: string }[]> {
+			if (uids.length === 0) return [];
+			const read = await readClaimTables((tables) => {
+				if (tables === null || !tables.executions) return [];
+				const taken: { uid: string; project_uid: string }[] = [];
+				const find = tables.db.prepare(
+					"SELECT uid, project_uid FROM executions WHERE uid = ? AND project_uid != ?",
+				);
+				for (const uid of uids) {
+					const row = find.get(uid, projectUid) as { uid: string; project_uid: string } | undefined;
+					if (row !== undefined) taken.push({ uid: row.uid, project_uid: row.project_uid });
+				}
+				return taken;
+			});
+			// A store that can't be read fails the import itself, with its own error.
+			return Array.isArray(read) ? read : [];
 		},
 		async readBackupRows(projectUid: string): Promise<BackupRowsRead> {
 			return readClaimTables((tables): BackupRowsRead => {
@@ -819,7 +854,10 @@ export function createFileRuntimeStore(
 					claimEpochs: tables.epochs
 						? rows("SELECT * FROM claim_epochs WHERE project_uid = ?")
 						: [],
-					claims: rows("SELECT * FROM claims WHERE project_uid = ? ORDER BY issue_uid"),
+					// A holder's digest stays this machine's (ADR 0032): a backup never carries it.
+					claims: rows("SELECT * FROM claims WHERE project_uid = ? ORDER BY issue_uid").map(
+						({ holder: _holder, ...row }) => row,
+					),
 					// The work tree and the Git folder are this machine's: never in a backup.
 					executions: tables.executions
 						? rows("SELECT * FROM executions WHERE project_uid = ? ORDER BY uid").map((row) => ({
@@ -1463,9 +1501,22 @@ function insertRows(
 			(column) => column.name,
 		),
 	);
+	// This machine's values in place of the backup's: a holder's digest never travels, and a machine path is never
+	// another machine's (ADR 0032).
+	const own: Readonly<Record<string, string | null>> =
+		table === "claims"
+			? { holder: "" }
+			: table === "executions"
+				? { worktree_path: null, common_dir: null }
+				: {};
 	for (const row of rows) {
-		const names = Object.keys(row).filter((name) => columns.has(name) && name !== "project_uid");
-		const values = names.map((name) => row[name] ?? null);
+		const names = [
+			...Object.keys(row).filter(
+				(name) => columns.has(name) && name !== "project_uid" && !(name in own),
+			),
+			...Object.keys(own).filter((name) => columns.has(name)),
+		];
+		const values = names.map((name) => (name in own ? (own[name] ?? null) : (row[name] ?? null)));
 		db.prepare(
 			`INSERT INTO ${table} (project_uid${names.map((name) => `, "${name}"`).join("")}) VALUES (?${names.map(() => ", ?").join("")})`,
 		).run(projectUid, ...values);

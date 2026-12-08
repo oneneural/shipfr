@@ -17,10 +17,13 @@ import {
 	MAX_IMAGE_BYTES,
 	type Outcome,
 } from "@shipfr/contracts";
-import { compare, digestOf } from "./export-archive.ts";
+import { parseSource } from "@shipfr/markdown";
+import { isMarkdownName } from "./doc-paths.ts";
+import { compare, digestOf, shipfrRole } from "./export-archive.ts";
+import { isImageName } from "./images.ts";
 import { failure, success } from "./outcome.ts";
 import type { BackupArchive, BackupArchiveEntry } from "./ports.ts";
-import { AGENT_NAME } from "./values.ts";
+import { AGENT_NAME, isProjectKey, isSingleLine } from "./values.ts";
 
 // A restore's step 1 (ADR 0032): the backup read and checked before anything is written. The zip reader (SHIP-345.2)
 // has already refused an unsafe or damaged zip; this checks what the zip holds against its two manifests: every file
@@ -53,6 +56,8 @@ export interface CheckedBackup {
 	/** The content part's folders, relative to the project's top folder, as the zip lists them. */
 	readonly folders: readonly string[];
 	readonly collisions: BackupArchive["collisions"];
+	/** The project's key and name as its descriptor gives them, the ones shown: never backup.json's own text. */
+	readonly descriptor: { readonly key: string | null; readonly name: string | null };
 }
 
 type Reason =
@@ -212,6 +217,20 @@ export async function checkBackup(
 			`its ${runtimePath} doesn't hold the rows of the project ${manifest.project.uid}`,
 		);
 	}
+	// A claim is live while its epoch is the project's: none may be granted past the backup's epoch row, or moving the
+	// epoch on by one would leave it live here.
+	const epoch = Number(runtime.claim_epochs[0]?.epoch ?? 1);
+	const ahead = runtime.claims.find(
+		(row) => row.epoch !== undefined && row.epoch !== null && !(Number(row.epoch) <= epoch),
+	);
+	if (!Number.isSafeInteger(epoch) || epoch < 1 || ahead !== undefined) {
+		return bad(
+			"no_manifest",
+			runtimePath,
+			"claim_epoch",
+			`its ${runtimePath} holds a claim of an epoch past the project's (${epoch}), which no ShipFR grants`,
+		);
+	}
 
 	// The key: present exactly when backup.json says, 32 bytes, with its fingerprint.
 	const keyPath = `${BACKUP_PART}/${BACKUP_KEY_NAME}`;
@@ -250,9 +269,12 @@ export async function checkBackup(
 	// Every content file: present, its size, its SHA-256; one at a time.
 	const files: CheckedFile[] = [];
 	const listed = new Set<string>([manifestPath, contentPath, runtimePath, keyPath]);
+	let descriptor: CheckedBackup["descriptor"] | null = null;
 	for (const file of content.files) {
 		const path = `${root}/${file.path}`;
 		listed.add(path);
+		const rule = pathProblem(file.path, file.role);
+		if (rule !== null) return bad("unsafe_entry", path, rule.problem, `its ${path} ${rule.why}`);
 		const entry = byPath.get(path);
 		if (entry === undefined || entry.kind !== "file") {
 			return bad("missing_file", path, "missing", `it has no ${path}, which its manifest lists`);
@@ -278,7 +300,23 @@ export async function checkBackup(
 				`its ${path} doesn't have the SHA-256 its manifest gives`,
 			);
 		}
+		if (file.path === DESCRIPTOR_PATH) {
+			// The descriptor is the project the files say they are: its UID and key must be backup.json's.
+			const read = descriptorOf(bytes, manifest);
+			if ("problem" in read) {
+				return bad("no_manifest", path, read.problem, `its ${path} ${read.why}`);
+			}
+			descriptor = read;
+		}
 		files.push({ ...file, entry });
+	}
+	if (descriptor === null) {
+		return bad(
+			"missing_file",
+			`${root}/${DESCRIPTOR_PATH}`,
+			"missing",
+			`it has no ${root}/${DESCRIPTOR_PATH}, the project's descriptor`,
+		);
 	}
 
 	// Nothing more: folders only in the project's top folder (and `shipfr-backup/` itself), files only as listed.
@@ -288,7 +326,16 @@ export async function checkBackup(
 			const folder = entry.path.replace(/\/$/, "");
 			if (folder === BACKUP_PART || folder === root) continue;
 			if (folder.startsWith(`${root}/`)) {
-				folders.push(folder.slice(root.length + 1));
+				const relative = folder.slice(root.length + 1);
+				if (hasGitSegment(relative)) {
+					return bad(
+						"unsafe_entry",
+						entry.path,
+						"git_folder",
+						`it holds ${entry.path}, a Git folder, which a backup never holds`,
+					);
+				}
+				folders.push(relative);
 				continue;
 			}
 			return bad(
@@ -316,6 +363,7 @@ export async function checkBackup(
 		files,
 		folders: folders.sort(compare),
 		collisions: archive.collisions,
+		descriptor,
 	});
 }
 
@@ -498,4 +546,64 @@ function isAgent(agent: unknown): agent is BackupAgent {
 		(agent.notes === undefined ||
 			(typeof agent.notes === "string" && agent.notes.length <= AGENT_LIMITS.notes))
 	);
+}
+
+/** The descriptor's path in the content part. */
+const DESCRIPTOR_PATH = ".shipfr/project.md";
+
+/** `.git`, in any case and with the trailing dots or spaces Windows drops: a Git folder at any depth. */
+function hasGitSegment(path: string): boolean {
+	return path.split("/").some((segment) => segment.replace(/[. ]+$/, "").toLowerCase() === ".git");
+}
+
+/**
+ * Why a content file is one `backup create` never writes, or null (ADR 0032, step 1): the descriptor and the records
+ * in `.shipfr/` by their role, documents as Markdown files outside it, images by their type; never a Git folder.
+ */
+function pathProblem(path: string, role: ExportFileRole): { problem: string; why: string } | null {
+	if (hasGitSegment(path))
+		return { problem: "git_folder", why: "is in a Git folder, which a backup never holds" };
+	const inShipfr = path.startsWith(".shipfr/");
+	const fits =
+		role === "descriptor"
+			? path === DESCRIPTOR_PATH
+			: role === "document"
+				? isMarkdownName(path) && !inShipfr
+				: role === "image"
+					? isImageName(path)
+					: role === "other"
+						? inShipfr && shipfrRole(path) === "other"
+						: inShipfr && shipfrRole(path) === role;
+	return fits
+		? null
+		: {
+				problem: "not_backup_file",
+				why: `isn't a file a backup holds as ${role === "other" ? "a .shipfr file" : `a ${role}`}`,
+			};
+}
+
+/** The descriptor's key and name, or why it isn't the project backup.json names (its UID, its key). */
+function descriptorOf(
+	bytes: Uint8Array,
+	manifest: BackupManifest,
+): CheckedBackup["descriptor"] | { problem: string; why: string } {
+	const source = parseSource(bytes);
+	if (!source.ok) return { problem: "descriptor_invalid", why: "isn't a descriptor ShipFR reads" };
+	if (source.data.uid !== manifest.project.uid) {
+		return {
+			problem: "descriptor_uid",
+			why: `names another project UID than backup.json's ${manifest.project.uid}`,
+		};
+	}
+	if (manifest.project.key !== null && source.data.key !== manifest.project.key) {
+		return {
+			problem: "descriptor_key",
+			why: `names another project key than backup.json's ${manifest.project.key}`,
+		};
+	}
+	const { key, name } = source.data;
+	return {
+		key: typeof key === "string" && isProjectKey(key) ? key : null,
+		name: typeof name === "string" && isSingleLine(name) ? name : null,
+	};
 }

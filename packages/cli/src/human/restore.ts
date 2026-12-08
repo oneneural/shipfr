@@ -10,6 +10,23 @@ import { count, type HumanContext, labelled, tilde } from "./format.ts";
 // Human output of `backup restore` and `backup trust` (ADR 0032): what a restore did or would do, and the reviews a
 // backup's review key verifies. The key is shown only by its fingerprint.
 
+/**
+ * Text from a backup or a project file, safe to print: every C0 and C1 control, DEL, bidi and invisible mark as
+ * `\uXXXX`, so none can act on the terminal.
+ */
+export function plain(text: string): string {
+	return text.replace(
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this escapes.
+		/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g,
+		(char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+	);
+}
+
+/** A project's key and name, as printed. */
+function projectOf(project: { readonly key: string | null; readonly name: string | null }): string {
+	return plain([project.key, project.name].filter((v) => v !== null).join("  "));
+}
+
 const REGISTRATION: Readonly<Record<RestoreRegistration, string>> = {
 	registered: "registered",
 	relocated: "registered: its entry, whose folder was gone, moved here",
@@ -40,8 +57,8 @@ const TRUST: Readonly<Record<RestoreKeyTrust, string>> = {
 export function backupRestored(result: BackupRestored, ctx: HumanContext): string {
 	const { style } = ctx;
 	const dry = result.mode === "dry_run";
-	const project = [result.project.key, result.project.name].filter((v) => v !== null).join("  ");
-	const target = tilde(result.target, ctx.home);
+	const project = projectOf(result.project);
+	const target = plain(tilde(result.target, ctx.home));
 	const { runtime, review_key: key, seals } = result;
 	const files =
 		result.files.state === "present"
@@ -58,7 +75,9 @@ export function backupRestored(result: BackupRestored, ctx: HumanContext): strin
 			[
 				[
 					"Backup",
-					`${tilde(result.backup.path, ctx.home)}, made ${result.backup.created_at} by ShipFR ${result.backup.shipfr_version}`,
+					plain(
+						`${tilde(result.backup.path, ctx.home)}, made ${result.backup.created_at} by ShipFR ${result.backup.shipfr_version}`,
+					),
 				],
 				["Files", files],
 				["Registry", REGISTRATION[result.registration]],
@@ -84,10 +103,10 @@ export function backupRestored(result: BackupRestored, ctx: HumanContext): strin
 								[
 									result.profiles.added.length === 0
 										? null
-										: `added ${result.profiles.added.join(", ")}`,
+										: `added ${plain(result.profiles.added.join(", "))}`,
 									result.profiles.kept.length === 0
 										? null
-										: `kept this machine's ${result.profiles.kept.join(", ")}`,
+										: `kept this machine's ${plain(result.profiles.kept.join(", "))}`,
 								]
 									.filter((part) => part !== null)
 									.join("; "),
@@ -110,11 +129,11 @@ export function backupRestored(result: BackupRestored, ctx: HumanContext): strin
 			"",
 			`Left out (${runtime.dropped.length}): executions whose file isn't in the backup`,
 		);
-		lines.push(...runtime.dropped.map((row) => `  ${row.uid}  ${row.file}`));
+		lines.push(...runtime.dropped.map((row) => `  ${plain(row.uid)}  ${plain(row.file)}`));
 	}
 	if (result.bindings.length > 0) {
 		lines.push("", "Bind its repositories on this machine:");
-		lines.push(...result.bindings.map((binding) => `  ${binding.command}`));
+		lines.push(...result.bindings.map((binding) => `  ${plain(binding.command)}`));
 	}
 	lines.push(
 		"",
@@ -131,12 +150,14 @@ export function backupRestored(result: BackupRestored, ctx: HumanContext): strin
 
 /** What a person is asked before a backup's key is trusted. */
 export function trustPrompt(result: BackupKeyTrusted, ctx: HumanContext): string {
-	const project = [result.project.key, result.project.name].filter((v) => v !== null).join("  ");
+	const project = projectOf(result.project);
 	const lines = [
 		ctx.style.bold(
-			`The backup's review key ${result.key_id} verifies ${count(result.reviews.length, "review")} of ${project} (${tilde(result.project.path, ctx.home)}):`,
+			`The backup's review key ${result.key_id} verifies ${count(result.reviews.length, "review")} of ${project} (${plain(tilde(result.project.path, ctx.home))}):`,
 		),
-		...result.reviews.map((review) => `  ${review.id ?? review.path}  ${review.path}`),
+		...result.reviews.map(
+			(review) => `  ${plain(review.id ?? review.path)}  ${plain(review.path)}`,
+		),
 		"",
 		"Trusting it lets only these reviews, with these exact bytes, verify here. It never seals a new review.",
 		"Trust it? Type yes to confirm: ",
@@ -146,7 +167,7 @@ export function trustPrompt(result: BackupKeyTrusted, ctx: HumanContext): string
 
 /** `backup trust`: what the key now verifies, or why there was nothing to trust. */
 export function backupTrusted(result: BackupKeyTrusted, ctx: HumanContext): string {
-	const project = [result.project.key, result.project.name].filter((v) => v !== null).join("  ");
+	const project = projectOf(result.project);
 	switch (result.trust) {
 		case "own_key":
 			return `${ctx.style.ok(`The backup's key ${result.key_id} is this machine's own: ${project}'s reviews verify already. Nothing was written.`)}\n`;

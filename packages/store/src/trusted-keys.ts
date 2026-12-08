@@ -228,38 +228,78 @@ async function readKeyFile(path: string): Promise<Buffer | null> {
 	}
 }
 
-/**
- * The trusted keys whose records list this subject's project, path and SHA-256 (ADR 0032): each key file a regular
- * file of 32 bytes whose fingerprint is its name. Read on each check, so a trust counts at once. None on any error.
- */
-export async function trustedKeysFor(
-	dataFolder: string,
-	subject: SealSubject,
-): Promise<readonly Buffer[]> {
-	const folder = join(dataFolder, REVIEW_KEYS_FOLDER);
+/** A key's record and bytes, as one read of `review-keys/` found them. */
+interface Trusted {
+	readonly record: TrustRecord;
+	readonly key: Buffer;
+}
+
+/** Each data folder's trusted keys, kept while `review-keys/` keeps its modification and change times. */
+const cache = new Map<string, { readonly stamp: string; readonly keys: readonly Trusted[] }>();
+
+/** The folder's times, which every write here moves: a key or record is only ever created or renamed into it. */
+async function stampOf(folder: string): Promise<string | null> {
+	try {
+		const info = await lstat(folder, { bigint: true });
+		return info.isDirectory() ? `${info.ino}:${info.mtimeNs}:${info.ctimeNs}` : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Every usable key: a record that parses and a regular file of 32 bytes whose fingerprint is its name. */
+async function readAll(folder: string): Promise<readonly Trusted[]> {
 	let names: string[];
 	try {
 		names = await readdir(folder);
 	} catch {
 		return [];
 	}
-	const keys: Buffer[] = [];
+	const keys: Trusted[] = [];
 	for (const name of names.sort()) {
 		const id = /^([0-9a-f]{16})\.json$/.exec(name)?.[1];
 		if (id === undefined) continue;
 		const record = await readRecord(folder, id);
-		const listed = record?.projects.some(
-			(project) =>
-				project.uid === subject.projectUid &&
-				project.reviews.some(
-					(review) => review.path === subject.path && review.sha256 === subject.sha256,
-				),
-		);
-		if (listed !== true) continue;
+		if (record === null) continue;
 		const key = await readKeyFile(join(folder, `${id}.key`));
-		if (key !== null && keyIdOf(key) === id) keys.push(key);
+		if (key !== null && keyIdOf(key) === id) keys.push({ record, key });
 	}
 	return keys;
+}
+
+/**
+ * The trusted keys whose records list this subject's project, path and SHA-256 (ADR 0032): each key file a regular
+ * file of 32 bytes whose fingerprint is its name. The records are read again only when `review-keys/` changed, so a
+ * seal check doesn't parse every record each time, and a trust counts at once. None on any error.
+ */
+export async function trustedKeysFor(
+	dataFolder: string,
+	subject: SealSubject,
+): Promise<readonly Buffer[]> {
+	const folder = join(dataFolder, REVIEW_KEYS_FOLDER);
+	const stamp = await stampOf(folder);
+	if (stamp === null) {
+		cache.delete(folder);
+		return [];
+	}
+	let held = cache.get(folder);
+	if (held?.stamp !== stamp) {
+		held = { stamp, keys: await readAll(folder) };
+		// Kept only if nothing moved while reading, so a write during the read is seen next time.
+		if ((await stampOf(folder)) === stamp) cache.set(folder, held);
+		else cache.delete(folder);
+	}
+	return held.keys
+		.filter(({ record }) =>
+			record.projects.some(
+				(project) =>
+					project.uid === subject.projectUid &&
+					project.reviews.some(
+						(review) => review.path === subject.path && review.sha256 === subject.sha256,
+					),
+			),
+		)
+		.map(({ key }) => key);
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

@@ -102,16 +102,35 @@ async function restoreChecked(
 	checked: CheckedBackup,
 	archive: BackupArchive,
 ): Promise<Outcome<BackupRestored>> {
-	const { manifest } = checked;
-	const uid = manifest.project.uid;
 	const apply = ask.mode === "apply";
 	const { restore } = ports.backup;
 	const warnings: Diagnostic[] = [];
 
-	// Step 2: the target.
-	const chosen = await targetOf(ports, ask.target, manifest.root);
+	// Step 2: the target. An apply holds the target's restore lock from here to its last step.
+	const chosen = await targetOf(ports, ask.target, checked.manifest.root);
 	if (!chosen.ok) return chosen;
 	const target = chosen.value;
+	if (!apply) return restoreAt(ports, ask, checked, archive, target, warnings);
+	// A refusal writes nothing, not even the lock: the dry run's checks first, then again under the lock.
+	const checks = await restoreAt(ports, { ...ask, mode: "dry_run" }, checked, archive, target, []);
+	if (!checks.ok) return checks;
+	return restore.withTargetLock(target, () =>
+		restoreAt(ports, ask, checked, archive, target, warnings),
+	);
+}
+
+async function restoreAt(
+	ports: RestorePorts,
+	ask: RestoreAsk,
+	checked: CheckedBackup,
+	archive: BackupArchive,
+	target: string,
+	warnings: Diagnostic[],
+): Promise<Outcome<BackupRestored>> {
+	const { manifest } = checked;
+	const uid = manifest.project.uid;
+	const apply = ask.mode === "apply";
+	const { restore } = ports.backup;
 	const present = await filesAt(restore, target, checked);
 	if (!present.ok) return present;
 	let files: RestoreFilesState = present.value ? "present" : apply ? "written" : "would_write";
@@ -121,6 +140,16 @@ async function restoreChecked(
 	if (!registered.ok) return registered;
 	const { entry, relocate } = registered.value;
 	const atTarget = entry !== null && relocate === null;
+
+	// Step 5's precondition, before anything is written: an execution UID this machine holds for another project
+	// would stop the import, and every run after it, so it is refused here.
+	if (!atTarget && !(await hasRows(ports, uid))) {
+		const taken = await ports.backup.importer.takenExecutions(
+			uid,
+			droppedRows(checked).kept.map((row) => String(row.uid)),
+		);
+		if (taken.length > 0) return runtimeConflict(checked, taken);
+	}
 
 	if (!apply) {
 		return success(
@@ -240,8 +269,9 @@ async function restoreChecked(
 		});
 	}
 
-	// Step 10: one activity entry, when this run registered the project.
-	if (done.value.registration === "registered" || done.value.registration === "relocated") {
+	// Step 10: one activity entry, once the import is done, unless an earlier run recorded it (a run killed after
+	// registering never did).
+	if (await restoredEntryDue(ports, uid, done.value)) {
 		publish(ports.events, {
 			kind: "project.restored",
 			origin: "shipfr",
@@ -269,6 +299,50 @@ async function restoreChecked(
 	});
 	warnings.push(...sealWarnings(answer, checked.path));
 	return success(answer, warnings);
+}
+
+/**
+ * Whether step 10 still owes the project's `project.restored` entry: this run registered it, or an earlier run did
+ * and its import is done, and the log holds no such entry of the project. A log that can't be read gets the entry
+ * only from the run that registered the project, so a rerun never records a second one.
+ */
+async function restoredEntryDue(
+	ports: RestorePorts,
+	uid: string,
+	done: {
+		readonly registration: RestoreRegistration;
+		readonly runtime: { readonly import: RestoreImport };
+	},
+): Promise<boolean> {
+	const registered = done.registration === "registered" || done.registration === "relocated";
+	if (!registered && done.runtime.import !== "done") return false;
+	const read = await ports.activity
+		?.read({ projects: [uid], kinds: ["project.restored"], limit: 1 })
+		.catch(() => null);
+	if (read === undefined || read === null || read.kind === "unavailable") return registered;
+	return read.kind === "missing" || read.records.length === 0;
+}
+
+/** `restore.runtime_conflict`: the backup's executions name UIDs this machine holds for another project. */
+function runtimeConflict<T>(
+	checked: CheckedBackup,
+	taken: readonly { readonly uid: string; readonly project_uid: string }[],
+): Outcome<T> {
+	const first = taken[0];
+	return failure(
+		"restore.runtime_conflict",
+		`The backup's execution ${first?.uid} is already recorded here for another project (uid ${first?.project_uid}), so its runtime rows can't be imported. Nothing was written.`,
+		{
+			hint: "Execution UIDs are unique, so this backup's rows were copied from another project's. Restore it on a machine without that project, or make a new backup on the machine that has the project.",
+			details: {
+				path: checked.path,
+				executions: taken
+					.slice(0, 50)
+					.map((each) => ({ uid: each.uid, project_uid: each.project_uid })),
+				count: taken.length,
+			},
+		},
+	);
 }
 
 /** Step 2's path: `--into` as given, or `<home>/<folder>`, the folder a name directly in the home. */
@@ -638,8 +712,8 @@ async function answerOf(
 		},
 		project: {
 			uid,
-			key: manifest.project.key,
-			name: manifest.project.name,
+			key: checked.descriptor.key,
+			name: checked.descriptor.name,
 			path: done.project?.path ?? target,
 		},
 		target: done.project?.path ?? target,

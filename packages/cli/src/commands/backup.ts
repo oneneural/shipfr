@@ -4,6 +4,7 @@ import type {
 	Diagnostic,
 	Outcome,
 	ShipfrError,
+	TrustExpected,
 } from "@shipfr/contracts";
 import type { Command } from "commander";
 import * as human from "../human.ts";
@@ -111,7 +112,12 @@ export function registerBackup(cli: Runner, program: Command): void {
 			if (!(await confirm(cli, preview.value))) {
 				return cli.fail("backup.trust", notConfirmed());
 			}
-			const applied = await cli.io.trustBackupKey({ backup: file, mode: "apply", actor });
+			const applied = await cli.io.trustBackupKey({
+				backup: file,
+				mode: "apply",
+				actor,
+				expected: shownIn(preview.value),
+			});
 			cli.report("backup.trust", applied, (value, here) => human.backupTrusted(value, here));
 		});
 
@@ -159,6 +165,14 @@ function notConfirmed(): ShipfrError {
 	};
 }
 
+/** The key and the reviews a preview showed the person: an apply trusts only these, read again. */
+function shownIn(preview: BackupKeyTrusted): TrustExpected {
+	return {
+		key_id: preview.key_id,
+		reviews: preview.reviews.map(({ path, sha256 }) => ({ path, sha256 })),
+	};
+}
+
 /** Shows what the key would verify and asks the person to type yes. */
 async function confirm(cli: Runner, preview: BackupKeyTrusted): Promise<boolean> {
 	cli.io.stdout.write(human.trustPrompt(preview, cli.ctx));
@@ -186,8 +200,19 @@ async function askTrust(
 		cli.io.stdout.write("Not trusted: the restored approvals stay unverified.\n\n");
 		return outcome;
 	}
-	const applied = await cli.io.trustBackupKey({ backup: file, mode: "apply", actor: who });
-	if (!applied.ok) return applied;
+	const applied = await cli.io.trustBackupKey({
+		backup: file,
+		mode: "apply",
+		actor: who,
+		expected: shownIn(preview.value),
+	});
+	if (!applied.ok) {
+		// The restore stands; only the trust didn't happen.
+		cli.io.stdout.write(
+			`Not trusted: ${human.plain(applied.error.message)} The restored approvals stay unverified.\n\n`,
+		);
+		return outcome;
+	}
 	const trusted = new Set(applied.value.reviews.map((review) => review.path));
 	const lost = restored.seals.lost.filter((each) => !trusted.has(each.path));
 	const value: BackupRestored = {

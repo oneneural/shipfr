@@ -597,7 +597,7 @@ Without `--output` (and always from MCP and HTTP) it goes into the data folder's
 - **Only directly in `backups/`:** the name is the project key only when it is a valid key (letters and digits), else the project folder's name with every character but letters, digits, `.`, `_` and `-` replaced, and core checks that the opened file's real folder is `backups/` itself before writing, so a key written by hand in the descriptor (`../x`, `a/b`) never places a backup elsewhere.
 - **`list()`** reads each `*.zip` regular file in `backups/` (not a `.`-led name, never through a link): its size and `shipfr-backup/backup.json` alone, found through the zip's central directory and inflated with a cap of 16 MiB. A file it can't read is listed with why (`it is not a zip file`, `it has no shipfr-backup/backup.json`); nothing is written.
 - **`createBackupKeyReader(dataFolder)`** reads `review.key` for the backup: none when it isn't there, else its 32 bytes and `key_id`, the first 16 hex digits of their SHA-256. It never makes the key, and an error never holds its bytes.
-- **`readBackupRows(projectUid)`** on the runtime store reads the project's claim epoch row, its claims and its executions in one read transaction, as plain rows; the executions' worktree path and common Git directory are null, as machine paths. With no `runtime.sqlite` it answers empty rows. It never creates, migrates or writes the store.
+- **`readBackupRows(projectUid)`** on the runtime store reads the project's claim epoch row, its claims and its executions in one read transaction, as plain rows; the claims without their holder's digest, and the executions' worktree path and common Git directory null, as machine paths. With no `runtime.sqlite` it answers empty rows. It never creates, migrates or writes the store.
 
 ## Restoring a backup
 
@@ -636,9 +636,11 @@ It reads the zip subset the writer makes, and what `zip` and Python's `zipfile` 
 - **`createRestoreFolders()`** is core's `RestoreFolders`:
   - `inspect(target)` answers `missing`, `other` (not a folder) or `folder` with every entry below it, read with `lstat` (a link is `other`, never followed); `hash(target, path)` hashes one regular file.
   - `stage(target)` makes `.<name>.restore-<8 hex>` beside the target (and the target's parents). Its `file` creates each file exclusively, writes, fsyncs, sets the modification time and hashes what is on disk; `tellsApart("case" | "normalization")` creates two probe files there to learn whether the volume folds names.
-  - `commit()` syncs the folders and renames the temporary folder to the target. A rename that would replace a folder holding files (`ENOTEMPTY`, `EEXIST`) or a file answers `exists` and removes the temporary folder.
+  - `commit()` syncs the folders and renames the temporary folder to the target. Anything at the target just before the rename, even an empty folder, and a rename that would replace a folder holding files (`ENOTEMPTY`, `EEXIST`) or a file, answer `exists` and remove the temporary folder.
   - `clearLeftovers(target)` removes only folders named exactly `.<name>.restore-<8 hex>` beside the target, which an earlier killed run left.
+  - `withTargetLock(target, work)` holds `locks/restore-<16 hex>.lock` (the SHA-256 of the target's path) while `work` runs, waiting up to 30 s for another restore of that target; a dead holder's lock is taken over, as every lock is.
 - **`importBackupRows(projectUid, rows, rotation)`** on the runtime store runs in one `BEGIN IMMEDIATE` transaction: it inserts the backup's epoch row, claims and executions only when the store has no claim, execution or epoch row of the project, using the columns this store has, then moves the project's claim epoch on by one with `reason: reset` and `rotated_by`. A row it can't insert rolls everything back as `restore.invalid_backup` (problem `runtime_rows`). `schema` is the store's version, which a backup's `runtime_schema` may not exceed.
+  A claim's `holder` is written empty (no token matches it) and an execution's `worktree_path` and `common_dir` null, whatever the rows hold, and the epoch moves past the highest imported claim's too, so none is live. `takenExecutions(projectUid, uids)` names the UIDs the store holds for another project, which an import would collide with; core refuses them before writing anything.
 
 ### Trusted review keys, `review-keys/`
 
@@ -649,7 +651,7 @@ It reads the zip subset the writer makes, and what `zip` and Python's `zipfile` 
   - writes `<key_id>.json`, the trust record, at 0600 through a temporary file and a rename, with this project's entry in place of an earlier one, every other project's entry and every key it doesn't know kept. A record it can't read is left as it is (`io.failure`).
   - A key whose SHA-256 doesn't start with `keyId` is refused before anything is written.
 - **`read(keyId)`** answers the record, or null when there is none or it can't be used. **`verifies(key, message, seal)`** checks a backup's key before it is trusted.
-- **The seal check** (`createReviewSeals`) tries `review.key`, then each key in `review-keys/` whose record lists the review's project UID, path and SHA-256 and whose `.key` is a regular file of 32 bytes with that fingerprint. It reads them on each check, so a trust counts at once.
+- **The seal check** (`createReviewSeals`) tries `review.key`, then each key in `review-keys/` whose record lists the review's project UID, path and SHA-256 and whose `.key` is a regular file of 32 bytes with that fingerprint. It parses the records again only when `review-keys/` changed (its inode, modification and change times), since every write there creates or renames a file in it, so a trust counts at once and a check doesn't parse every record.
 - **The key's bytes** are never in a message, an error's details or an answer: only `key_id`.
 
 ## Reading a Backlog.md folder

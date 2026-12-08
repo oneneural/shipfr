@@ -170,7 +170,7 @@ function realPorts(
 			// Restores (ADR 0032): the service restores only into the home; the CLI's process also into --into, and only
 			// it trusts a key, after a person confirms at its terminal.
 			archive: createBackupArchiveReader(),
-			restore: createRestoreFolders(),
+			restore: createRestoreFolders(dataFolder),
 			importer: runtime,
 			trusted: createTrustedKeys(dataFolder),
 			...(io.restoreStep === undefined ? {} : { restoreStep: io.restoreStep }),

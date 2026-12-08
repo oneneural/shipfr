@@ -12,6 +12,10 @@ import { failure, success } from "./outcome.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
 import { type RestorePorts, verifiedAtSource, withCheckedBackup } from "./restore.ts";
 import { wholeSeconds } from "./time.ts";
+import { isProjectKey, isSingleLine } from "./values.ts";
+
+/** A review's or request's ID as ShipFR writes them: `ATL-42-r1`, `ATL-42.1-q2`. */
+const RECORD_ID = /^[A-Z][A-Z0-9]{0,9}-\d{1,9}(\.\d{1,9})*-[a-z]\d{1,9}$/;
 
 // ADR 0032, step 7, and `shipfr backup trust`: a backup's review key trusted for the registered project it was
 // restored as, only for the reviews and request resolutions the backup carried as verified, whose bytes here are the
@@ -58,10 +62,12 @@ export async function trustBackupKey(
 				{ details: { uid, path: entry.path } },
 			);
 		}
+		// What the person is shown comes from the project registered here, never from the backup's own text.
+		const data = descriptor.source.data;
 		const project = {
 			uid,
-			key: manifest.project.key,
-			name: manifest.project.name,
+			key: typeof data.key === "string" && isProjectKey(data.key) ? data.key : null,
+			name: typeof data.name === "string" && isSingleLine(data.name) ? data.name : null,
 			path: entry.path,
 		};
 		const answer = (
@@ -98,7 +104,12 @@ export async function trustBackupKey(
 				? reviewSealMessage(source.data, source.body)
 				: resolutionSealMessage(source.data, source.body);
 			if (!(await ports.backup.trusted.verifies(key, message, source.data.seal))) continue;
-			reviews.push({ path: seal.path, sha256, id: seal.id });
+			// The ID as the restored file gives it, shown only when it is one ShipFR writes.
+			const id =
+				typeof source.data.id === "string" && RECORD_ID.test(source.data.id)
+					? source.data.id
+					: null;
+			reviews.push({ path: seal.path, sha256, id });
 		}
 		reviews.sort((a, b) => compare(a.path, b.path));
 
@@ -111,6 +122,33 @@ export async function trustBackupKey(
 				(each, i) => each.path === reviews[i]?.path && each.sha256 === reviews[i]?.sha256,
 			);
 		if (same) return answer("already_trusted", reviews);
+		if (input.mode === "apply") {
+			// Only what the person confirmed: the key and the reviews the preview showed, read again here.
+			const expected = input.expected;
+			const shown =
+				expected !== undefined &&
+				expected.key_id === keyId &&
+				expected.reviews.length === reviews.length &&
+				[...expected.reviews]
+					.sort((a, b) => compare(a.path, b.path))
+					.every((each, i) => each.path === reviews[i]?.path && each.sha256 === reviews[i]?.sha256);
+			if (!shown) {
+				return failure(
+					"conflict.stale_revision",
+					`${checked.path} or the restored reviews changed since the key was shown, so it wasn't trusted. Nothing was written.`,
+					{
+						hint: `Run \`shipfr backup trust ${checked.path}\` again and check what it shows.`,
+						details: {
+							path: checked.path,
+							key_id: keyId,
+							expected_key_id: expected?.key_id ?? null,
+							reviews: reviews.length,
+							expected_reviews: expected?.reviews.length ?? null,
+						},
+					},
+				);
+			}
+		}
 		if (input.mode === "apply" && reviews.length > 0) {
 			await ports.backup.trusted.trust(key, keyId, {
 				uid,

@@ -158,6 +158,17 @@ export interface TrustBackupKeyInput {
 	readonly mode: "preview" | "apply";
 	/** Who trusts it, recorded in the trust record. */
 	readonly actor: string;
+	/**
+	 * For `apply`, required: the key and the reviews the person was shown in the preview. The apply is refused
+	 * (`conflict.stale_revision`) and writes nothing when the backup it reads now differs.
+	 */
+	readonly expected?: TrustExpected;
+}
+
+/** What a preview showed, which an apply must find again. */
+export interface TrustExpected {
+	readonly key_id: string;
+	readonly reviews: readonly { readonly path: string; readonly sha256: string }[];
 }
 
 /** One review a trusted key may verify, by its path in the project and its bytes' SHA-256. */
