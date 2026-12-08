@@ -444,7 +444,7 @@ To start agents on ready work, claim with `issue_next` and `claim: true` before 
   `to`, or the first state of the `review` category the issue may move to (an issue in one already moves nothing, so a submit sent again after a lost answer finishes the rest).
   Then it appends `## Submitted` (`At`, `Branch`, `Revision`, `To`, and the summary) to the live execution, opening one first when none is live, ends it as `submitted` and releases the claim; `keep_claim: true` keeps the claim, and later work under it opens a new execution.
   A refused submit writes nothing and is `workflow.transition_refused` with every reason in `details.reasons` and `details.submit: true`:
-  `transition`, `prerequisites`, `acceptance_criteria`, `definition_of_done`, `plan_approval`, `evidence` and `observed_evidence` as for `issue_move`, or `review_state` (with `review`, the workflow's review states, and `next`) when no review state can be reached.
+  `transition`, `prerequisites`, `acceptance_criteria`, `definition_of_done`, `plan_approval`, `evidence` and `observed_evidence` as for `issue_move`, or `review_state` (with `review`, the workflow's review states, and `next`) when no review state can be reached; a check also lists `secret` (`path`, `field`, `pattern`, `line`) for a summary that would add a secret, which a submit itself refuses with `content.secret`.
   A `to` that isn't a review state is `invalid_input`.
   Without `revision` the result warns `execution.no_revision`.
 - **After a restart** ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-reconnect-handle)), a new session takes over its work by the execution's ID, the handle, which is not a secret:

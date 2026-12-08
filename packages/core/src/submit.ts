@@ -4,12 +4,13 @@ import {
 	type MoveReason,
 	type Outcome,
 	type ProjectDetail,
+	type SecretDetails,
 	type SubmitIssueInput,
 	stateLabel,
 	type WorkflowDefinition,
 	type WorkflowState,
 } from "@shipfr/contracts";
-import { type ClaimTarget, parseRequest, requireLiveClaim } from "./claims.ts";
+import { type ClaimTarget, callerClaimOf, parseRequest, requireLiveClaim } from "./claims.ts";
 import { loadCompletionFiles } from "./completion-gates.ts";
 import { loadNamed, NO_LINKED } from "./cross-projects.ts";
 import { parseExpectedRevision, short } from "./edit-issue.ts";
@@ -34,7 +35,7 @@ import { moveReasons, needsCompletionFiles, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import type { InterruptedWrite, ReviewSeals } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
-import { policyOf, refusedText } from "./secret-writes.ts";
+import { newSecretIn, policyOf, secretRefusal } from "./secret-writes.ts";
 import { checkWorkflowValid, parseState } from "./workflow.ts";
 import { checkProjectWritable } from "./writable.ts";
 
@@ -61,13 +62,6 @@ export async function submitIssue(
 	if (!ref.ok) return ref;
 	const text = checkSubmitText(input);
 	if (!text.ok) return text;
-	// The summary is checked before the move: a submit refused for a secret changes nothing (ADR 0033).
-	const secret = refusedText(
-		policyOf(ports),
-		{ label: `${input.ref}'s submit summary`, path: EXECUTIONS_FOLDER, field: "summary" },
-		[text.value.text, ...text.value.facts.map(([, value]) => value)].join("\n"),
-	);
-	if (secret !== null) return secret;
 	const expected = parseExpectedRevision(input.expected_revision);
 	if (!expected.ok) return expected;
 	const key = parseIdempotencyKey(input.idempotency_key);
@@ -190,6 +184,26 @@ export async function submitIssue(
 			);
 		}
 
+		// The summary before any write (ADR 0033): one that adds a secret to the execution's file refuses the submit
+		// with nothing moved; a check lists it with the other reasons.
+		const policy = policyOf(ports);
+		const field = input.body !== undefined ? "body" : "summary";
+		const held = await liveExecutionText(ports, current, detail.uid, holder.token);
+		const added = newSecretIn(
+			policy,
+			held?.text ?? null,
+			[text.value.text, ...text.value.facts.map(([, value]) => value)].join("\n"),
+		);
+		const secret: SecretDetails | null =
+			added === null
+				? null
+				: {
+						path: held?.path ?? EXECUTIONS_FOLDER,
+						field,
+						pattern: added.pattern,
+						line: added.line,
+					};
+
 		// The target, then the move rule: every reason at once.
 		const from = detail.status;
 		const target = submitTarget(workflow.value, from, input.to);
@@ -206,8 +220,8 @@ export async function submitIssue(
 			target.value.reason !== null || to === from
 				? NO_LINKED
 				: await loadNamed(ports, project, crossBlockedBy);
-		const reasons: MoveReason[] =
-			target.value.reason !== null
+		const reasons: MoveReason[] = [
+			...(target.value.reason !== null
 				? [target.value.reason]
 				: to === from
 					? []
@@ -223,7 +237,18 @@ export async function submitIssue(
 								shown,
 								...(completion === undefined ? {} : { completion: completion.value }),
 							},
-						);
+						)),
+		];
+		if (secret !== null && reasons.length === 0 && !check) {
+			return secretRefusal(policy, `${shown}'s submit ${field}`, secret);
+		}
+		if (secret !== null) {
+			reasons.push({
+				code: "secret",
+				message: `The submit ${field} would add a secret to the execution's file (${secret.pattern}, line ${secret.line})`,
+				...secret,
+			});
+		}
 		if (reasons.length > 0) {
 			const refused = refusedMove<IssueSubmit>(
 				workflow.value,
@@ -431,4 +456,35 @@ export function submitTarget(
 
 function allows(state: WorkflowState, to: string): boolean {
 	return state.next === "any" || state.next.includes(to);
+}
+
+/**
+ * The text of the caller's live execution file, the one a submit appends to, and its path; null when it has none yet
+ * (the submit opens one) or the file can't be read (the append says why).
+ */
+async function liveExecutionText(
+	ports: ExecutionPorts,
+	project: ProjectDetail,
+	issueUid: string,
+	token: string,
+): Promise<{ readonly path: string; readonly text: string } | null> {
+	const read = await ports.runtime.readClaim({ projectUid: project.uid, issueUid }, token);
+	const claim = callerClaimOf(read, ports.clock.now());
+	if (read.kind !== "read" || claim === null) return null;
+	const row = read.executions.find(
+		(candidate) => candidate.endedAt === null && candidate.generation === claim.generation,
+	);
+	if (row === undefined) return null;
+	const file = await ports.content.readExecutionFile(
+		project.path,
+		row.file.slice(EXECUTIONS_FOLDER.length + 1),
+	);
+	if (file.kind !== "read") return null;
+	const text =
+		file.bytes === undefined
+			? file.source.ok
+				? [JSON.stringify(file.source.data), file.source.body].join("\n")
+				: null
+			: new TextDecoder().decode(file.bytes);
+	return text === null ? null : { path: row.file, text };
 }
