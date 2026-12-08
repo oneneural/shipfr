@@ -4,6 +4,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { ARRIVAL_MS } from "../../../test/file-events.ts";
 import { bindTestPort } from "../../../test/ports.ts";
 import { axeViolations } from "./axe.ts";
 import { machine } from "./harness.ts";
@@ -64,7 +65,9 @@ describe.skipIf(browser === null)("the web app's private cookies (ADR 0033)", ()
 			await page.waitForURL(`${origin}/projects/ATL?state=todo`);
 			await page.waitForSelector('[data-issue="ATL-42"]');
 			await expect
-				.poll(async () => (await context.cookies()).map((cookie) => cookie.name).sort())
+				.poll(async () => (await context.cookies()).map((cookie) => cookie.name).sort(), {
+					timeout: ARRIVAL_MS,
+				})
 				.toStrictEqual(["shipfr_me_sealed", "shipfr_recent_views_sealed"]);
 			expect(await privateCookie(context, m.data, "shipfr_me")).toBe("dana");
 
@@ -72,12 +75,16 @@ describe.skipIf(browser === null)("the web app's private cookies (ADR 0033)", ()
 			await page.click('[data-issue="ATL-42"]');
 			await page.waitForURL(`${origin}/projects/ATL/issues/ATL-42?state=todo`);
 			await expect
-				.poll(async () => (await privateCookie(context, m.data, "shipfr_recent_views")) ?? "")
+				.poll(async () => (await privateCookie(context, m.data, "shipfr_recent_views")) ?? "", {
+					timeout: ARRIVAL_MS,
+				})
 				.toContain(`${TAG}::ATL-42:`);
 			await page.goto(`${origin}/projects/ATL?state=in_progress`);
 			await page.waitForSelector('[data-issue="ATL-31"]');
 			await expect
-				.poll(async () => (await privateCookie(context, m.data, "shipfr_recent_views")) ?? "")
+				.poll(async () => (await privateCookie(context, m.data, "shipfr_recent_views")) ?? "", {
+					timeout: ARRIVAL_MS,
+				})
 				.toMatch(/state=in_progress$/);
 			const cookies = await allCookies(context);
 			for (const text of PRIVATE) expect(cookies).not.toContain(text);
@@ -128,11 +135,15 @@ describe.skipIf(browser === null)("the web app's private cookies (ADR 0033)", ()
 		expect(new URL(page.url()).pathname).toBe("/projects/ATL");
 		expect(new URL(page.url()).search).toBe("");
 		await expect
-			.poll(async () => (await context.cookies()).map((cookie) => cookie.name))
+			.poll(async () => (await context.cookies()).map((cookie) => cookie.name), {
+				timeout: ARRIVAL_MS,
+			})
 			.not.toContain("shipfr_me_sealed");
 		// The list's place is kept afresh, sealed with the right key.
 		await expect
-			.poll(async () => (await privateCookie(context, m.data, "shipfr_recent_views")) ?? "")
+			.poll(async () => (await privateCookie(context, m.data, "shipfr_recent_views")) ?? "", {
+				timeout: ARRIVAL_MS,
+			})
 			.toMatch(new RegExp(`^1\\|${TAG}:`));
 		expect(await privateCookie(context, m.data, "shipfr_recent_views")).not.toContain("ATL-999");
 	});
@@ -153,7 +164,9 @@ describe.skipIf(browser === null)("the web app's private cookies (ADR 0033)", ()
 		// The old plain cookie was read (the page went back to the list as left) and cleared, so no server on the host
 		// receives it; no sealed cookie is written.
 		await expect
-			.poll(async () => (await context.cookies()).map((cookie) => cookie.name))
+			.poll(async () => (await context.cookies()).map((cookie) => cookie.name), {
+				timeout: ARRIVAL_MS,
+			})
 			.toStrictEqual([]);
 	});
 
@@ -168,14 +181,16 @@ describe.skipIf(browser === null)("the web app's private cookies (ADR 0033)", ()
 			await page.click('[data-issue="ATL-42"]');
 			await page.waitForURL(`${origin}/projects/ATL/issues/ATL-42?state=todo`);
 			await expect
-				.poll(async () => (await privateCookie(context, m.data, "shipfr_recent_views")) ?? "")
+				.poll(async () => (await privateCookie(context, m.data, "shipfr_recent_views")) ?? "", {
+					timeout: ARRIVAL_MS,
+				})
 				.toContain("ATL-42");
 			expect(await privateCookie(context, m.data, "shipfr_me")).toBe("dana");
 
 			// Another user's server on this machine, which the owner's browser visits.
 			const { port, requests } = await secondUserServer();
 			await page.goto(`http://127.0.0.1:${port}/`);
-			await expect.poll(() => requests.length).toBeGreaterThan(0);
+			await expect.poll(() => requests.length, { timeout: ARRIVAL_MS }).toBeGreaterThan(0);
 			const cookie = /^cookie: (.*)$/im.exec(requests.join("\n"))?.[1] ?? "";
 			expect(cookie).toContain("shipfr_me_sealed=v1.");
 			expect(cookie).toContain("shipfr_recent_views_sealed=v1.");

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Envelope, ViewSave, WebOpen } from "@shipfr/contracts";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { ARRIVAL_MS } from "../../../test/file-events.ts";
 import { axeViolations } from "./axe.ts";
 import { machine } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
@@ -115,10 +116,13 @@ async function recentShows(
 ): Promise<string> {
 	let places = "";
 	await expect
-		.poll(async () => {
-			places = await recentCookie(context, m);
-			return holds(places);
-		})
+		.poll(
+			async () => {
+				places = await recentCookie(context, m);
+				return holds(places);
+			},
+			{ timeout: ARRIVAL_MS },
+		)
 		.toBe(true);
 	return places;
 }
