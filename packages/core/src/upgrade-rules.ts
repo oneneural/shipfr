@@ -7,7 +7,7 @@ import { EVIDENCE_RULES } from "./evidence.ts";
 import { EXECUTION_RULES } from "./executions.ts";
 import { type FileRules, type ReadSource, validateFrontmatter } from "./frontmatter-rules.ts";
 import { GIT_LINK_RULES } from "./git-links.ts";
-import { readImportConfig } from "./import-config.ts";
+import { type ImportReader, readImportConfig } from "./import-config.ts";
 import { MILESTONE_RULES } from "./milestones.ts";
 import { rulesOf } from "./planning-records.ts";
 import { RELEASE } from "./releases.ts";
@@ -60,7 +60,10 @@ export function upgradeErrors(path: string, source: ReadSource): readonly Diagno
 	return found.filter((d) => d.severity === "error" && d.key !== "schema_version");
 }
 
+/** An import config judged by the reader its own `source:` names (ADR 0019), a bundle's when it names none it knows. */
 function importErrors(source: ReadSource, path: string): readonly Diagnostic[] {
-	const read = readImportConfig(source, path);
+	const named = source.data.source;
+	const reader: ImportReader = named === "csv" || named === "json" ? named : "bundle";
+	const read = readImportConfig(source, path, reader);
 	return read.ok ? [] : read.diagnostics;
 }

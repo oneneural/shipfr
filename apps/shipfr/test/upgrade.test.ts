@@ -111,6 +111,41 @@ const COMMENT = [
 const REVIEW = "---\nschema_version: 1\nid: ATL-42-r1\n---\n";
 
 /** Atlas with the files above, registered. */
+/** A CSV import's config, every column decided (ADR 0019): read by the csv reader its `source` names. */
+const CSV_CONFIG = [
+	"---",
+	"schema_version: 1",
+	"source: csv",
+	"namespace: csv",
+	"columns:",
+	'  "Ticket": key',
+	'  "Summary": title',
+	'  "Stage": status',
+	"statuses:",
+	'  "Open": todo',
+	'  "Closed": done',
+	"---",
+	"",
+].join("\n");
+
+/** A JSON import's config: read by the json reader its `source` names. */
+const JSON_CONFIG = [
+	"---",
+	"schema_version: 1",
+	"source: json",
+	"namespace: json",
+	"records: issues",
+	"paths:",
+	'  "key": key',
+	'  "fields.summary": title',
+	'  "fields.status.name": status',
+	"statuses:",
+	'  "Open": todo',
+	'  "Closed": done',
+	"---",
+	"",
+].join("\n");
+
 async function upgradable(m: M): Promise<string> {
 	const atlas = m.project("atlas");
 	const write = (path: string, text: string): void => {
@@ -125,6 +160,8 @@ async function upgradable(m: M): Promise<string> {
 	write("issues/ATL-61-broken.md", BROKEN);
 	write("comments/ATL-42-c1.md", COMMENT);
 	write("reviews/ATL-42-r1.md", REVIEW);
+	write("imports/csv.md", CSV_CONFIG);
+	write("imports/json.md", JSON_CONFIG);
 	expect((await m.run(["project", "add"], atlas)).code).toBe(0);
 	return atlas;
 }
@@ -142,7 +179,7 @@ function versions(atlas: string): Record<string, number | null> {
 	const result: Record<string, number | null> = {
 		".shipfr/project.md": versionOf(fileOf(atlas, ".shipfr/project.md")),
 	};
-	for (const folder of ["issues", "comments", "reviews"]) {
+	for (const folder of ["issues", "comments", "reviews", "imports"]) {
 		for (const name of readdirSync(join(atlas, ".shipfr", folder)).sort()) {
 			const path = `.shipfr/${folder}/${name}`;
 			result[path] = versionOf(fileOf(atlas, path));
@@ -154,6 +191,8 @@ function versions(atlas: string): Record<string, number | null> {
 /** The planned paths of the fixture, records by path and the descriptor last. */
 const PLANNED = [
 	".shipfr/comments/ATL-42-c1.md",
+	".shipfr/imports/csv.md",
+	".shipfr/imports/json.md",
 	".shipfr/issues/ATL-31-design-the-session-flow.md",
 	".shipfr/issues/ATL-41-plan-the-trip-page.md",
 	".shipfr/issues/ATL-42-add-email-sign-in.md",
@@ -210,7 +249,7 @@ function openWrites(m: M): number {
 
 /** Temporary files left in the project's `.shipfr/` folders. */
 function temps(atlas: string): string[] {
-	return ["", "issues", "comments"].flatMap((folder) =>
+	return ["", "issues", "comments", "imports"].flatMap((folder) =>
 		readdirSync(join(atlas, ".shipfr", folder)).filter((name) => name.startsWith(".")),
 	);
 }
@@ -234,6 +273,8 @@ describe("project upgrade, with the test step", () => {
 
 		const plan = await dryRun(m, atlas);
 		expect(plan.files.map((f) => f.path)).toEqual(PLANNED);
+		expect(plan.left.map((l) => l.path)).not.toContain(".shipfr/imports/csv.md");
+		expect(plan.left.map((l) => l.path)).not.toContain(".shipfr/imports/json.md");
 		expect(plan.latest).toBe(2);
 		expect(plan.descriptor_version).toBe(1);
 		expect(plan.sealed).toBe(1);
@@ -306,6 +347,14 @@ describe("project upgrade, with the test step", () => {
 
 		// AC-3: every byte but the step's edits kept.
 		expect(fileOf(atlas, ".shipfr/issues/ATL-50-keep-every-byte.md")).toBe(KEPT_UPGRADED);
+		// A CSV and a JSON import config, each judged by the reader its `source` names (review r2): upgraded, and only
+		// their version moved.
+		for (const [path, before] of [
+			[".shipfr/imports/csv.md", CSV_CONFIG],
+			[".shipfr/imports/json.md", JSON_CONFIG],
+		] as const) {
+			expect(fileOf(atlas, path)).toBe(before.replace("schema_version: 1", "schema_version: 2"));
+		}
 		expect(fileOf(atlas, ".shipfr/issues/ATL-51-windows-line-endings.md")).toBe(CRLF_UPGRADED);
 		const after = snapshot(m.home);
 		for (const left of ["ATL-60-from-a-newer-shipfr.md", "ATL-61-broken.md"]) {
