@@ -21,8 +21,11 @@ import { parseSource } from "@shipfr/markdown";
 import { isMarkdownName } from "./doc-paths.ts";
 import { compare, digestOf, shipfrRole } from "./export-archive.ts";
 import { isImageName } from "./images.ts";
+import { isBackupLink } from "./link-audit.ts";
 import { failure, success } from "./outcome.ts";
 import type { BackupArchive, BackupArchiveEntry } from "./ports.ts";
+import { isRepositoryKey } from "./repositories.ts";
+import { type FileIdentity, identityOf } from "./restore-report.ts";
 import { AGENT_NAME, isProjectKey, isSingleLine } from "./values.ts";
 
 // A restore's step 1 (ADR 0032): the backup read and checked before anything is written. The zip reader (SHIP-345.2)
@@ -56,6 +59,11 @@ export interface CheckedBackup {
 	/** The content part's folders, relative to the project's top folder, as the zip lists them. */
 	readonly folders: readonly string[];
 	readonly collisions: BackupArchive["collisions"];
+	/**
+	 * Each Markdown file's UID and ID (and an execution's issue and end), from the bytes this step read and hashed, so
+	 * the restore report never reads the backup twice (SHIP-345.5).
+	 */
+	readonly identities: ReadonlyMap<string, FileIdentity>;
 	/** The project's key and name as its descriptor gives them, the ones shown: never backup.json's own text. */
 	readonly descriptor: { readonly key: string | null; readonly name: string | null };
 }
@@ -270,6 +278,7 @@ export async function checkBackup(
 	const files: CheckedFile[] = [];
 	const listed = new Set<string>([manifestPath, contentPath, runtimePath, keyPath]);
 	let descriptor: CheckedBackup["descriptor"] | null = null;
+	const identities = new Map<string, FileIdentity>();
 	for (const file of content.files) {
 		const path = `${root}/${file.path}`;
 		listed.add(path);
@@ -308,6 +317,8 @@ export async function checkBackup(
 			}
 			descriptor = read;
 		}
+		const identity = identityOf(file.path, bytes);
+		if (identity !== null) identities.set(file.path, identity);
 		files.push({ ...file, entry });
 	}
 	if (descriptor === null) {
@@ -363,6 +374,7 @@ export async function checkBackup(
 		files,
 		folders: folders.sort(compare),
 		collisions: archive.collisions,
+		identities,
 		descriptor,
 	});
 }
@@ -439,7 +451,7 @@ function asManifest(data: unknown): BackupManifest | null {
 		!nullableString(registry.archived_at ?? null) ||
 		(typeof registry.archived_at === "string" && !TIME.test(registry.archived_at)) ||
 		!Array.isArray(bindings) ||
-		!bindings.every((binding) => typeof binding === "string") ||
+		!bindings.every((binding) => typeof binding === "string" && isRepositoryKey(binding)) ||
 		!Array.isArray(seals) ||
 		!seals.every(
 			(seal) =>
@@ -447,7 +459,9 @@ function asManifest(data: unknown): BackupManifest | null {
 				typeof seal.path === "string" &&
 				nullableString(seal.id ?? null) &&
 				typeof seal.seal === "string",
-		)
+		) ||
+		// Each link as the audit writes one: its text reaches the restore report (SHIP-345.5).
+		(data.links !== undefined && (!Array.isArray(data.links) || !data.links.every(isBackupLink)))
 	) {
 		return null;
 	}

@@ -276,7 +276,9 @@ export type DiagnosticCode =
 	 */
 	| "restore.import_skipped"
 	/** A carried execution row whose file isn't in the backup was left out (ADR 0032, call 11). */
-	| "restore.row_dropped";
+	| "restore.row_dropped"
+	/** A link that resolved on the source doesn't here (ADR 0032, the link audit): its kind, from, to and why. */
+	| "restore.link_missing";
 
 /** Errors make a file invalid; warnings and notes are shown and block nothing (ADR 0001). */
 export type Severity = "error" | "warning" | "note";
