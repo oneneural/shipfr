@@ -1,5 +1,5 @@
 {
-  "about": "ADR 0031's one issue query: the same issues, filtered and sorted by `issue list` (apps/shipfr/test/issue-query-parity.test.ts) and by the web's filterIssues and sortIssues (apps/web/test/issue-query-parity.test.ts), must give `expected`, in order.",
+  "about": "ADR 0031's one issue query: the same issues, filtered and sorted by `issue list` (apps/shipfr/test/issue-query-parity.test.ts) and by the web's filterIssues and sortIssues (apps/web/test/issue-query-parity.test.ts), must give `expected`, in order. A case's `cycles` replace the records' cycles for it (today is 2026-11-29); `cli_error` is the code `issue list` fails with, and `web_why` what the web says under its empty list.",
   "project": { "uid": "019b3fa1-2ce8-7000-8000-000000000071", "key": "QRY", "name": "Query" },
   "records": {
     "milestones": [
@@ -32,6 +32,9 @@
     { "name": "no epic", "cli": ["--epic", "none"], "web": { "epic": "none" }, "expected": ["QRY-2", "QRY-4", "QRY-5"] },
     { "name": "an epic and a priority", "cli": ["--epic", "epic-1", "--priority", "high"], "web": { "epic": "epic-1", "priority": "high" }, "expected": ["QRY-1"] },
     { "name": "two cycles", "cli": ["--cycle", "cycle-1", "--cycle", "cycle-2"], "web": { "cycle": "cycle-1,cycle-2" }, "expected": ["QRY-1", "QRY-2", "QRY-4", "QRY-6"] },
+    { "name": "the current cycle", "cli": ["--cycle", "current"], "web": { "cycle": "current" }, "expected": ["QRY-3"] },
+    { "name": "the current cycle when none holds today", "cycles": [{ "id": "cycle-1", "uid": "019b3fa1-2ce8-7000-8000-000000000c01", "starts": "2026-01-01", "ends": "2026-01-14" }, { "id": "cycle-2", "uid": "019b3fa1-2ce8-7000-8000-000000000c02", "starts": "2026-02-01", "ends": "2026-02-14" }, { "id": "cycle-3", "uid": "019b3fa1-2ce8-7000-8000-000000000c03", "starts": "2026-12-07", "ends": "2026-12-20" }], "cli": ["--cycle", "current"], "web": { "cycle": "current" }, "expected": [], "cli_error": "not_found.cycle", "web_why": "No cycle is current: none holds today." },
+    { "name": "the current cycle when two overlap today", "cycles": [{ "id": "cycle-1", "uid": "019b3fa1-2ce8-7000-8000-000000000c01", "starts": "2026-01-01", "ends": "2026-01-14" }, { "id": "cycle-2", "uid": "019b3fa1-2ce8-7000-8000-000000000c02", "starts": "2026-02-01", "ends": "2026-02-14" }, { "id": "cycle-3", "uid": "019b3fa1-2ce8-7000-8000-000000000c03", "starts": "2026-11-23", "ends": "2026-12-06" }, { "id": "cycle-4", "uid": "019b3fa1-2ce8-7000-8000-000000000c04", "starts": "2026-11-28", "ends": "2026-12-11" }], "cli": ["--cycle", "current"], "web": { "cycle": "current" }, "expected": [], "cli_error": "cycle.overlap", "web_why": "No cycle is current: cycle-3 and cycle-4 both hold today, as their dates overlap." },
     { "name": "a release", "cli": ["--release", "release-1"], "web": { "release": "release-1" }, "expected": ["QRY-1", "QRY-3", "QRY-5"] },
     { "name": "a release by its version", "cli": ["--release", "0.1.0"], "web": { "release": "0.1.0" }, "expected": ["QRY-1", "QRY-3", "QRY-5"] },
     { "name": "no release", "cli": ["--release", "none"], "web": { "release": "none" }, "expected": ["QRY-2", "QRY-4", "QRY-6"] },

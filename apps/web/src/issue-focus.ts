@@ -83,3 +83,40 @@ export function takeSelectRequest(projectUid: string): FocusedIssue | null {
 	selectIn = null;
 	return taken;
 }
+
+/**
+ * The issues picked in a project's list or board (ADR 0031, SHIP-337.10), by the list's refs in the order shown: what
+ * the palette's bulk commands and S, P and A act on while the list is in view. The list publishes it as it changes
+ * and clears it when it goes or nothing is picked.
+ */
+export interface PickedIssues {
+	readonly projectUid: string;
+	readonly refs: readonly string[];
+}
+
+let picked: PickedIssues | null = null;
+
+/** Sets the picked issues; null, or no refs, when there are none. */
+export function setPickedIssues(next: PickedIssues | null): void {
+	const value = next === null || next.refs.length === 0 ? null : next;
+	if (
+		value?.projectUid === picked?.projectUid &&
+		value?.refs.length === picked?.refs.length &&
+		(value?.refs ?? []).every((ref, index) => picked?.refs[index] === ref)
+	) {
+		return;
+	}
+	picked = value;
+	notify();
+}
+
+/** Clears the picked issues only if they are still this project's: a list that goes never clears its successor's. */
+export function clearPickedIssues(projectUid: string): void {
+	if (picked?.projectUid !== projectUid) return;
+	picked = null;
+	notify();
+}
+
+export function usePickedIssues(): PickedIssues | null {
+	return useSyncExternalStore(subscribe, () => picked);
+}

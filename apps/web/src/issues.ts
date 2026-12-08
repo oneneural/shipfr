@@ -144,6 +144,73 @@ export function namesIt(each: MilestoneName, value: string): boolean {
 	);
 }
 
+/** The cycle filter's value for the cycle running today, as IssueQuery names it (ADR 0031). */
+export const CURRENT_CYCLE = "current";
+
+/** What `current` names among a project's cycles: one cycle's ID, or none and the cycles that overlap today. */
+export interface CurrentCycle {
+	readonly id: string | null;
+	/** With no ID: the cycles whose dates both hold today (two or more), or none when no cycle does. */
+	readonly overlap: readonly string[];
+}
+
+/**
+ * The cycle `current` names, as core's cycleWhen resolves `issue list --cycle current`: the one cycle holding today.
+ * None (`not_found.cycle`) or two whose dates overlap (`cycle.overlap`) name no cycle, and the filter keeps nothing.
+ */
+export function currentCycle(
+	cycles: readonly { readonly id: string; readonly current: boolean }[],
+): CurrentCycle {
+	const holding = cycles.filter((each) => each.current).map((each) => each.id);
+	return holding.length === 1
+		? { id: holding[0] ?? null, overlap: [] }
+		: { id: null, overlap: holding.length > 1 ? holding : [] };
+}
+
+/** The cycle filter's value for the first cycle starting after today (ADR 0031). */
+export const NEXT_CYCLE = "next";
+
+/**
+ * The cycle `next` names, as core's cycleWhen resolves `issue list --cycle next`: the first cycle starting after today,
+ * by its start date; null when none is upcoming. An ID that is empty (a file without a readable one) names no cycle,
+ * so the filter keeps nothing for it, as core refuses such a file.
+ */
+export function nextCycle(
+	cycles: readonly {
+		readonly id: string;
+		readonly upcoming: boolean;
+		readonly starts: string | null;
+	}[],
+): string | null {
+	const [next] = cycles
+		.filter((each) => each.upcoming && each.starts !== null)
+		.sort((a, b) => ((a.starts ?? "") < (b.starts ?? "") ? -1 : 1));
+	return next?.id ?? null;
+}
+
+/** Why `current` names no cycle, in a sentence; null when it names one. */
+export function currentCycleProblem(current: CurrentCycle): string | null {
+	if (current.id !== null) return null;
+	return current.overlap.length === 0
+		? "No cycle is current: none holds today."
+		: `No cycle is current: ${andList(current.overlap)} both hold today, as their dates overlap.`;
+}
+
+/** The filter chip's words for `current`: the overlap named, so a chip never claims a cycle the list doesn't keep. */
+export function currentCycleText(current: CurrentCycle): string {
+	if (current.id !== null) return "Current cycle";
+	return current.overlap.length === 0
+		? "Current cycle (none today)"
+		: `Current cycle (${andList(current.overlap)} overlap)`;
+}
+
+/** `a`, `a and b`, `a, b and c`. */
+function andList(items: readonly string[]): string {
+	return items.length < 2
+		? (items[0] ?? "")
+		: `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
 /**
  * The issues a filter keeps, in their order. As `issue list` does, a file whose value can't be read is kept by that
  * field's filter (a status, or a key with a problem, or a file that can't be parsed), so a broken file never hides
@@ -160,8 +227,25 @@ export function filterIssues<T extends FilteredIssue>(
 	epics: readonly MilestoneName[] = [],
 	cycles: readonly MilestoneName[] = [],
 	releases: readonly MilestoneName[] = [],
+	/**
+	 * A saved view's query (ADR 0031): run leniently, as `issue list --view` runs it, so `current` or `next` naming no
+	 * cycle keeps nothing for that value alone, and the filter's other cycles still apply.
+	 */
+	lenient = false,
 ): readonly T[] {
 	if (!isFiltered(filter)) return issues;
+	// `current` or `next` naming no cycle (none holds today, two overlap, or none is upcoming) keeps nothing, as
+	// `issue list --cycle current` (or `next`) fails.
+	if (
+		!lenient &&
+		[CURRENT_CYCLE, NEXT_CYCLE].some(
+			(word) =>
+				filter.cycles.some((value) => value?.toLowerCase() === word) &&
+				!cycles.some((each) => namesIt(each, word)),
+		)
+	) {
+		return [];
+	}
 	const uidsOf = (ids: readonly (string | null)[], names: readonly MilestoneName[]) =>
 		new Set(
 			ids.map((id) =>

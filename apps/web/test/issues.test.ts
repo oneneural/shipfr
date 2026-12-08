@@ -12,7 +12,11 @@ import {
 	activeHolders,
 	activeLabel,
 	agentsLabel,
+	CURRENT_CYCLE,
 	countByStatus,
+	currentCycle,
+	currentCycleProblem,
+	currentCycleText,
 	filterIssues,
 	findIssue,
 	groupIssues,
@@ -22,7 +26,9 @@ import {
 	issueRef,
 	liveClaim,
 	moveSelection,
+	NEXT_CYCLE,
 	NO_FILTER,
+	nextCycle,
 	panelLayout,
 	progressText,
 	relativeTime,
@@ -774,5 +780,81 @@ describe("panelLayout", () => {
 		expect(panelLayout(839, 400)).toStrictEqual({ mode: "sheet", width: 839 });
 		expect(panelLayout(584, null)).toStrictEqual({ mode: "sheet", width: 584 });
 		expect(panelLayout(400, null)).toStrictEqual({ mode: "sheet", width: 400 });
+	});
+});
+
+describe("the current cycle (ADR 0031's cycle=current, as core's cycleWhen)", () => {
+	const cycle = (id: string, current: boolean) => ({ id, current });
+	const held = issue(1, "ready", { cycle_uid: "c3" });
+	const filter = { ...NO_FILTER, cycles: [CURRENT_CYCLE] };
+
+	it("names the one cycle holding today, and the filter keeps its issues", () => {
+		const current = currentCycle([cycle("cycle-1", false), cycle("cycle-3", true)]);
+		expect(current).toStrictEqual({ id: "cycle-3", overlap: [] });
+		expect(currentCycleProblem(current)).toBeNull();
+		expect(currentCycleText(current)).toBe("Current cycle");
+		const named = [{ id: "cycle-3", uid: "c3", names: [CURRENT_CYCLE] }];
+		expect(filterIssues([held], filter, [], 0, [], named)).toStrictEqual([held]);
+	});
+
+	it("names none when none holds today, or two overlap, and the filter keeps nothing, as `issue list` fails", () => {
+		const none = currentCycle([cycle("cycle-1", false)]);
+		expect(currentCycleProblem(none)).toBe("No cycle is current: none holds today.");
+		expect(currentCycleText(none)).toBe("Current cycle (none today)");
+		const overlap = currentCycle([cycle("cycle-3", true), cycle("cycle-4", true)]);
+		expect(overlap).toStrictEqual({ id: null, overlap: ["cycle-3", "cycle-4"] });
+		expect(currentCycleProblem(overlap)).toBe(
+			"No cycle is current: cycle-3 and cycle-4 both hold today, as their dates overlap.",
+		);
+		expect(currentCycleText(overlap)).toBe("Current cycle (cycle-3 and cycle-4 overlap)");
+		// An issue whose cycle can't be read is kept by a cycle filter, but not when `current` names no cycle.
+		const unreadable = issue(2, "ready", {
+			diagnostics: [
+				{ code: "schema.invalid", severity: "error", message: "", key: "cycle_uid" },
+			] as unknown as IssueListItem["diagnostics"],
+		});
+		const unnamed = [{ id: "cycle-3", uid: "c3" }];
+		expect(filterIssues([unreadable], filter, [], 0, [], unnamed)).toStrictEqual([]);
+		expect(
+			filterIssues([held, unreadable], { ...NO_FILTER, cycles: ["cycle-3"] }, [], 0, [], unnamed),
+		).toStrictEqual([held, unreadable]);
+	});
+});
+
+describe("the next cycle, and a saved view's lenient cycle filter (ADR 0031, as core's cycleWhen)", () => {
+	const at = (id: string, upcoming: boolean, starts: string | null) => ({ id, upcoming, starts });
+	const inThree = issue(1, "ready", { cycle_uid: "c3" });
+	const inFour = issue(2, "ready", { cycle_uid: "c4" });
+
+	it("names the first cycle starting after today, and none when none is upcoming", () => {
+		expect(
+			nextCycle([
+				at("cycle-1", false, "2026-01-01"),
+				at("cycle-5", true, "2026-12-21"),
+				at("cycle-4", true, "2026-12-07"),
+			]),
+		).toBe("cycle-4");
+		expect(nextCycle([at("cycle-1", false, "2026-01-01")])).toBeNull();
+		// A next cycle whose ID can't be read names no cycle: a filter by it keeps nothing, as core refuses the file.
+		expect(nextCycle([at("", true, "2026-12-07"), at("cycle-5", true, "2026-12-21")])).toBe("");
+	});
+
+	it("keeps nothing for `next` naming no cycle in the URL, but only drops that value in a saved view", () => {
+		const named = [{ id: "cycle-4", uid: "c4" }];
+		const filter = { ...NO_FILTER, cycles: [NEXT_CYCLE, "cycle-4"] };
+		// The URL's `cycle=next,cycle-4` with no next cycle: as `issue list --cycle next --cycle cycle-4` fails.
+		expect(filterIssues([inThree, inFour], filter, [], 0, [], named)).toStrictEqual([]);
+		// A saved view with the same query runs leniently, as `issue list --view`: cycle-4 still applies.
+		expect(filterIssues([inThree, inFour], filter, [], 0, [], named, [], true)).toStrictEqual([
+			inFour,
+		]);
+		const current = { ...NO_FILTER, cycles: [CURRENT_CYCLE, "cycle-4"] };
+		expect(filterIssues([inThree, inFour], current, [], 0, [], named, [], true)).toStrictEqual([
+			inFour,
+		]);
+		// Named, `next` keeps its cycle's issues either way.
+		const nextNamed = [{ id: "cycle-4", uid: "c4", names: [NEXT_CYCLE] }];
+		const onlyNext = { ...NO_FILTER, cycles: [NEXT_CYCLE] };
+		expect(filterIssues([inThree, inFour], onlyNext, [], 0, [], nextNamed)).toStrictEqual([inFour]);
 	});
 });

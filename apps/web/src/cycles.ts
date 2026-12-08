@@ -115,40 +115,6 @@ export function cycleChoices(cycles: readonly CycleSummary[]): readonly CycleCho
 	);
 }
 
-/**
- * The cycles `current` and `next` name, as `issue list --cycle` resolves them (ADR 0031): the one cycle holding today
- * (none when two overlap) and the first starting after today, by the phases the service gave for its today. A UID
- * that is null names no cycle, so a filter by it keeps no issue, as core's does.
- */
-export function relativeCycles(cycles: readonly Pick<CycleSummary, "uid" | "phase" | "starts">[]): {
-	readonly current: string | null;
-	readonly next: string | null;
-} {
-	const current = cycles.filter((cycle) => cycle.phase === "current");
-	const [next] = cycles
-		.filter((cycle) => cycle.phase === "upcoming" && cycle.starts !== null)
-		.sort((a, b) => ((a.starts ?? "") < (b.starts ?? "") ? -1 : 1));
-	return {
-		current: current.length === 1 ? (current[0]?.uid ?? null) : null,
-		next: next?.uid ?? null,
-	};
-}
-
-/**
- * The words a filter may name a cycle by besides its ID (ADR 0031): its UID, and `current` or `next` when it is the
- * one they name.
- */
-export function cycleNames(
-	uid: string,
-	when: { readonly current: string | null; readonly next: string | null },
-): string[] {
-	return [
-		uid,
-		...(when.current === uid ? ["current"] : []),
-		...(when.next === uid ? ["next"] : []),
-	];
-}
-
 /** The dates a new cycle gets when left as they are (ADR 0031): the day after the latest ends, as long as it. */
 export function nextDates(
 	cycles: readonly CycleSummary[],

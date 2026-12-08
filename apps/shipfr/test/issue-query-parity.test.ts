@@ -1,8 +1,8 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { IssueList } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { machine, success } from "./harness.ts";
+import { failed, machine, success } from "./harness.ts";
 
 // ADR 0031's one issue query (AC-4 of its bulk subtask): `issue list` with each new filter keeps the same issues, in
 // the same order, as the web's filter and sort on the same issues. apps/web/test/issue-query-parity.test.ts runs the
@@ -40,8 +40,10 @@ interface Fixture {
 	}[];
 	readonly cases: readonly {
 		readonly name: string;
+		readonly cycles?: readonly PlanningRecord[];
 		readonly cli: readonly string[];
 		readonly expected: readonly string[];
+		readonly cli_error?: string;
 	}[];
 	readonly views: readonly {
 		readonly name: string;
@@ -58,6 +60,26 @@ const fixture = JSON.parse(
 
 const frontmatter = (keys: readonly (string | null)[]): string =>
 	`---\n${keys.filter((key) => key !== null).join("\n")}\n---\n`;
+
+/** The project's cycle files: `cycles` and no others (a case can give its own). */
+function writeCycles(root: string, cycles: readonly PlanningRecord[]): void {
+	const path = join(root, ".shipfr", "cycles");
+	rmSync(path, { recursive: true, force: true });
+	mkdirSync(path, { recursive: true });
+	for (const c of cycles) {
+		writeFileSync(
+			join(path, `${c.id}.md`),
+			frontmatter([
+				"schema_version: 1",
+				`uid: "${c.uid}"`,
+				`id: "${c.id}"`,
+				`project_uid: "${fixture.project.uid}"`,
+				`starts: "${c.starts}"`,
+				`ends: "${c.ends}"`,
+			]),
+		);
+	}
+}
 
 /** The fixture as a project's files: its descriptor, records and issues. */
 function writeProject(root: string): void {
@@ -96,12 +118,7 @@ function writeProject(root: string): void {
 			frontmatter([...base(e), `title: "${e.id}"`, "status: open"]),
 		);
 	}
-	for (const c of records.cycles) {
-		writeFileSync(
-			join(folder("cycles"), `${c.id}.md`),
-			frontmatter([...base(c), `starts: "${c.starts}"`, `ends: "${c.ends}"`]),
-		);
-	}
+	writeCycles(root, records.cycles);
 	for (const r of records.releases) {
 		writeFileSync(
 			join(folder("releases"), `${r.id}.md`),
@@ -173,7 +190,16 @@ describe("issue list keeps the same issues as the web's filter", () => {
 			]),
 		).toEqual(fixture.issues.map((issue) => [issue.id, []]));
 		for (const each of fixture.cases) {
+			if (each.cycles !== undefined) writeCycles(root, each.cycles);
 			const run = await m.run(["issue", "list", ...each.cli, "--json"], root);
+			if (each.cycles !== undefined) writeCycles(root, fixture.records.cycles);
+			if (each.cli_error !== undefined) {
+				// The web lists nothing where `issue list` fails (`expected` is empty) and says why.
+				expect(run.code, `${each.name}: ${run.stdout}${run.stderr}`).not.toBe(0);
+				expect(failed(run).error.code, each.name).toBe(each.cli_error);
+				expect(each.expected, each.name).toEqual([]);
+				continue;
+			}
 			expect(run.code, `${each.name}: ${run.stdout}${run.stderr}`).toBe(0);
 			const ids = success<IssueList>(run).data.issues.map((issue) => issue.id);
 			expect(ids, each.name).toEqual(each.expected);
