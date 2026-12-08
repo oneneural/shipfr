@@ -2,13 +2,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import type { Server } from "node:net";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import type { Envelope, WebOpen } from "@shipfr/contracts";
+import type { Envelope, ViewSave, WebOpen } from "@shipfr/contracts";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "./axe.ts";
 import { machine } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
-import { browser, js, shows } from "./web-harness.ts";
+import { browser, js, shows, showsLive } from "./web-harness.ts";
 
 // SHIP-337.12 (ADR 0031, call 12): going back to a project puts back where you were in it, from this browser's
 // `shipfr_recent_views` cookie, in a real browser (web-harness.ts) against the built binary and web build. Atlas,
@@ -22,6 +22,8 @@ type M = ReturnType<typeof machine>;
 const ISSUES = join(".shipfr", "issues");
 const ATL_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 const WEB_UID = "019b3fa1-2ce8-7000-8000-000000000200";
+/** Atlas as the cookie keeps it: the last 16 letters and digits of its UID. */
+const TAG = "8000000000000001";
 
 /** Atlas with 40 more to-do issues (ATL-100 to ATL-139), so its list scrolls, and Atlas web with WEB-7. */
 function projects(m: M): { atlas: string; web: string } {
@@ -297,6 +299,61 @@ describe.skipIf(browser === null)(
 			await page.click(sidebarProject("ATL"));
 			await page.waitForURL(`${moved}/projects/ATL?state=todo`);
 			expect(await selectedRow(page)).toBe(left.issue);
+		});
+
+		it("forgets an open issue and a saved view that are gone, so the plain address shows a list again", async () => {
+			const { m, atlas, context, page } = await setup("light");
+			const origin = new URL(page.url()).origin;
+			const run = (args: string[]): void => {
+				const done = shipfr(args, atlas, m);
+				expect(done.code, done.stderr).toBe(0);
+			};
+
+			// An issue no longer in the project, left open over the to-do list: the plain address lands on it once, and
+			// the list is kept without it; the next plain load shows the list.
+			await context.addCookies([
+				{ name: "shipfr_recent_views", value: `1|${TAG}::ATL-999:::state=todo`, url: origin },
+			]);
+			await page.goto(`${origin}/projects/ATL`);
+			await page.waitForURL(`${origin}/projects/ATL/issues/ATL-999?state=todo`);
+			await shows(page, `!document.cookie.includes("ATL-999")`);
+			expect(await js<string>(page, "document.cookie")).toContain(`${TAG}::::`);
+			await page.goto(`${origin}/projects/ATL`);
+			await page.waitForURL(`${origin}/projects/ATL?state=todo`);
+			await page.waitForSelector('[data-issue="ATL-125"]');
+
+			// A saved view removed elsewhere while this browser was away: the plain address lands on it once, it says so
+			// and is forgotten, and the next plain load goes to the list before it.
+			run(["view", "save", "--name", "In progress", "--status", "in_progress"]);
+			await page.goto(`${origin}/projects/ATL/views/view-1`);
+			await page.waitForSelector('[data-issue="ATL-31"]');
+			await page.goto(`${origin}/projects/WEB`);
+			await page.waitForSelector('[data-issue="WEB-7"]');
+			run(["view", "remove", "view-1"]);
+			await page.goto(`${origin}/projects/ATL`);
+			await page.waitForURL(`${origin}/projects/ATL/views/view-1`);
+			await page.waitForSelector("[data-no-such-view]");
+			await shows(page, `!document.cookie.includes(":vview-1:")`);
+			await page.goto(`${origin}/projects/ATL`);
+			await page.waitForURL(`${origin}/projects/ATL?state=todo`);
+
+			// One removed while it is open: forgotten as the page learns it, so the plain address never lands on it.
+			const saved = shipfr(
+				["view", "save", "--name", "Later", "--status", "in_progress", "--json"],
+				atlas,
+				m,
+			);
+			const envelope = JSON.parse(saved.stdout) as Envelope<ViewSave>;
+			const later = envelope.ok ? (envelope.data.view.id ?? "") : "";
+			expect(later, saved.stdout).toMatch(/^view-\d+$/);
+			await page.goto(`${origin}/projects/ATL/views/${later}`);
+			await page.waitForSelector('[data-issue="ATL-31"]');
+			run(["view", "remove", later]);
+			await showsLive(page, `document.querySelector("[data-no-such-view]") !== null`);
+			await shows(page, `!document.cookie.includes(":v${later}:")`);
+			await page.goto(`${origin}/projects/ATL`);
+			await page.waitForURL(`${origin}/projects/ATL?state=todo`);
+			await accessible(page, "Atlas after its saved view went");
 		});
 	},
 );

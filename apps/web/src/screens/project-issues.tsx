@@ -102,6 +102,7 @@ import { keyTarget, movedText, placeInGroup } from "../order.ts";
 import { rankRef, useRanking } from "../ranking.ts";
 import {
 	flushRecentViews,
+	forgetRecentView,
 	type ListRoute,
 	projectTag,
 	type RecentView,
@@ -376,6 +377,8 @@ export function ProjectIssues({
 	const openIssue =
 		openRef === undefined || issues === undefined ? undefined : findIssue(issues, openRef);
 	const open = openIssue === undefined ? (openRef ?? null) : issueRef(openIssue);
+	/** The saved view the URL names isn't one (yet, or any more) (ADR 0031). */
+	const viewMissing = savedView !== undefined && viewList.data !== undefined && saved === undefined;
 	/** This list's own path after the project's ref: what this browser keeps its place by (SHIP-337.12). */
 	const listRoute: ListRoute =
 		savedView !== undefined ? `views/${savedView}` : scope === "all" ? "" : scope;
@@ -927,19 +930,28 @@ export function ProjectIssues({
 	});
 	const scrolled = useRef(recovered?.scroll ?? 0);
 	const kept = useRef<RecentView | null>(null);
+	/** The open issue the URL names isn't in the project's list (removed, or never one): no place keeps it open. */
+	const openMissing = openRef !== undefined && issues !== undefined && openIssue === undefined;
 	useEffect(() => {
 		if (!onThisList) return;
+		// A saved view that is gone is never where you were: its place is forgotten, so the project's plain address
+		// shows a list again rather than this page.
+		if (viewMissing) {
+			kept.current = null;
+			forgetRecentView(project.uid, listRoute);
+			return;
+		}
 		const place: RecentView = {
 			project: projectTag(project.uid),
 			list: listRoute,
 			search: searchText,
-			open: openRef ?? null,
-			selected,
+			open: openMissing ? null : (openRef ?? null),
+			selected: openMissing && selected === openRef ? null : selected,
 			scroll: scrolled.current,
 		};
 		kept.current = place;
 		recordView(place);
-	}, [project.uid, listRoute, searchText, openRef, selected, onThisList]);
+	}, [project.uid, listRoute, searchText, openRef, openMissing, selected, onThisList, viewMissing]);
 	useEffect(() => {
 		const element = area.current;
 		if (element === null) return;
@@ -1004,8 +1016,7 @@ export function ProjectIssues({
 			: saved === undefined
 				? savedView
 				: viewName(saved);
-	/** The saved view the URL names isn't one (yet, or any more), or breaks a rule so it never runs (ADR 0031, call 3). */
-	const viewMissing = savedView !== undefined && viewList.data !== undefined && saved === undefined;
+	/** The saved view the URL names breaks a rule, so it never runs (ADR 0031, call 3). */
 	const viewBroken = saved !== undefined && !saved.valid;
 	/** What the page saves as a view: its filter, sort and layout. */
 	const viewState = { filter, sort, layout: shownAs };
