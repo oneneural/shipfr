@@ -387,7 +387,7 @@ async function packIssue(
 	if (handoff !== null && !handoff.ok) return handoff;
 
 	// The issue's latest comments (ADR 0021): only its comment files, the latest that can be read.
-	const commentFiles = await loadIssueComments(content, project.path, project.uid, detail);
+	const commentFiles = await loadIssueComments(content, project.path, project, detail);
 	if (!commentFiles.ok) return commentFiles;
 	const readable = commentFiles.value.filter((file) => file.body !== null);
 	const comments: ContextPackParts["comments"] =
@@ -1130,7 +1130,7 @@ async function lastHandoff(
 		readonly summary: string;
 	} | null>
 > {
-	const loaded = await loadExecutions(content, project.path, project.uid, namesIssue(issueId));
+	const loaded = await loadExecutions(content, project.path, project, namesIssue(issueId));
 	if (!loaded.ok) return loaded;
 	const files = loaded.value
 		.filter((file) => file.issueUid === issueUid && file.body !== null)

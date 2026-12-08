@@ -42,6 +42,7 @@ import { viewComment } from "./comments.ts";
 import { slugOf } from "./create-issue.ts";
 import { newIssueBody, readCriteria } from "./criteria.ts";
 import { joinPath } from "./doc-paths.ts";
+import { ownedUids } from "./forks.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { checkMilestoneSet, type MilestoneFile, viewMilestone } from "./milestones.ts";
 import { nameUid } from "./name-uid.ts";
@@ -385,8 +386,16 @@ interface Planned {
  */
 export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 	bundle: ReadBundle<S>,
-	target: ImportTarget,
+	given: ImportTarget,
 ): ImportPlan<S> {
+	const target = importTarget(
+		given,
+		bundle.entries.flatMap(({ record }) =>
+			record.kind === "issue" || record.kind === "milestone" || record.kind === "comment"
+				? [bundle.mapping.uidName(record.kind, record.id)]
+				: [],
+		),
+	);
 	const { project } = target;
 	const projectKey = project.key ?? "";
 	const { mapping, source } = bundle;
@@ -1221,7 +1230,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 						viewComment(
 							entry.path.slice(COMMENTS_FOLDER.length + 1),
 							{ kind: "read", source: read, modifiedAt: "" },
-							project.uid,
+							project,
 						).diagnostics,
 					),
 				);
@@ -1236,7 +1245,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 		}
 	}
 	const viewed = [...milestoneFiles.keys()];
-	checkMilestoneSet(project.uid, viewed).forEach((file, i) => {
+	checkMilestoneSet(project, viewed).forEach((file, i) => {
 		milestoneFiles.get(viewed[i] as MilestoneFile)?.diagnostics.push(...errorsOf(file.diagnostics));
 	});
 
@@ -1547,6 +1556,26 @@ export function settledOf(
  */
 export function identified<T extends { readonly uid?: string | null }>(files: readonly T[]): T[] {
 	return files.filter((f) => typeof f.uid === "string");
+}
+
+/**
+ * The target as an import plans against it in a fork (ADR 0034): an import's UIDs are named under the project's UID,
+ * which a fork changes, so the project UID is the first of the descriptor's `uid` and each `forked_from` UID under
+ * which the import's own records (`names`, as `uidName` gives them) are found in the project; the descriptor's `uid`
+ * when none are. A carried import then verifies and resumes as before; a new one names its records under the fork's.
+ */
+export function importTarget(target: ImportTarget, names: readonly string[]): ImportTarget {
+	const candidates = ownedUids(target.project);
+	if (candidates.length === 1 || names.length === 0) return target;
+	const held = new Set(
+		[...target.issues, ...target.milestones, ...target.comments].flatMap((file) =>
+			typeof file.uid === "string" ? [file.uid] : [],
+		),
+	);
+	const found = candidates.find((uid) => names.some((name) => held.has(nameUid(uid, name))));
+	return found === undefined || found === target.project.uid
+		? target
+		: { ...target, project: { ...target.project, uid: found } };
 }
 
 /** What a project holds besides an import's own records (by their UIDs), and whether it is in use (SHIP-293.3). */

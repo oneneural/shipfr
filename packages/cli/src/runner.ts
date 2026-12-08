@@ -94,6 +94,7 @@ export function createRunner(io: CliIo, json: boolean): Runner {
 							warnings: outcome.warnings,
 							...(outcome.worktree === undefined ? {} : { worktree: outcome.worktree }),
 							...(outcome.binding === undefined ? {} : { binding: outcome.binding }),
+							...(outcome.checkout === undefined ? {} : { checkout: outcome.checkout }),
 						},
 					};
 					io.stdout.write(`${JSON.stringify(envelope, null, 2)}\n`);
@@ -103,6 +104,7 @@ export function createRunner(io: CliIo, json: boolean): Runner {
 							...ctx,
 							...(outcome.worktree === undefined ? {} : { worktree: outcome.worktree }),
 							...(outcome.binding === undefined ? {} : { binding: outcome.binding }),
+							...(outcome.checkout === undefined ? {} : { checkout: outcome.checkout }),
 						}),
 					);
 					if (outcome.warnings.length > 0) io.stderr.write(human.warnings(outcome.warnings, ctx));

@@ -67,6 +67,7 @@ function fakeApi(
 	return {
 		addProject: answer("addProject"),
 		relocateProject: answer("relocateProject"),
+		detachCheckout: answer("detachCheckout"),
 		archiveProject: answer("archiveProject"),
 		reviewPlan: answer("reviewPlan"),
 		listReviews: answer("listReviews"),

@@ -7,6 +7,7 @@ import type {
 	ProjectDetail,
 	WorkflowState,
 } from "@shipfr/contracts";
+import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
 import {
 	type FileRules,
 	hasError,
@@ -229,7 +230,7 @@ export function viewRecord<Status extends string>(
 /** The rules that compare record files of a kind: each against its project, and identity across files. */
 function checkRecordSet<Status extends string>(
 	kind: RecordKind<Status>,
-	projectUid: string,
+	owner: ProjectOwner,
 	files: readonly RecordFile<Status>[],
 ): RecordFile<Status>[] {
 	const found = new Map<RecordFile<Status>, Diagnostic[]>(files.map((file) => [file, []]));
@@ -239,11 +240,11 @@ function checkRecordSet<Status extends string>(
 	for (const file of files) {
 		const at = locate(file);
 		const { fields } = file;
-		if (fields.project_uid !== null && fields.project_uid !== projectUid) {
+		if (fields.project_uid !== null && !ownsProjectUid(owner, fields.project_uid)) {
 			add(file, {
 				code: "validation.project_mismatch",
 				severity: "error",
-				message: `\`project_uid\` is ${fields.project_uid}, but this project's uid is ${projectUid}; the file may have been copied from another project.`,
+				message: `\`project_uid\` is ${fields.project_uid}, but this project's uid is ${ownedText(owner)}; the file may have been copied from another project.`,
 				...at("project_uid"),
 			});
 		}
@@ -341,7 +342,7 @@ export async function loadRecords<Status extends string>(
 		return id === null ? null : BigInt(id.slice(kind.prefix.length + 1));
 	};
 	return success(
-		checkRecordSet(kind, project.uid, files).sort((a, b) => {
+		checkRecordSet(kind, project, files).sort((a, b) => {
 			const na = numberOf(a);
 			const nb = numberOf(b);
 			if (na !== nb) {

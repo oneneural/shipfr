@@ -19,6 +19,7 @@ import {
 } from "@shipfr/contracts";
 import { AGENT_NAME } from "./agents.ts";
 import { publish } from "./events.ts";
+import type { ProjectOwner } from "./forks.ts";
 import {
 	branchProblem,
 	type GitLinkFile,
@@ -202,7 +203,7 @@ export async function addGitLink(
 				}
 				// The target's records, read under the lock: a change carries the current facts forward, and a repeat of
 				// them writes nothing.
-				const loaded = await loadIssueGitLinks(ports.content, current.path, current.uid, {
+				const loaded = await loadIssueGitLinks(ports.content, current.path, current, {
 					uid: issueUid,
 					id: issueId,
 				});
@@ -248,7 +249,7 @@ export async function addGitLink(
 					const planned = (revision: string): GitLinkAdd => ({
 						project: refOf(current),
 						issue: { uid: issueUid, id: issueId },
-						link: plannedView(name, fields, body, revision, current.uid),
+						link: plannedView(name, fields, body, revision, current),
 						change,
 					});
 					const write = await ports.content.createGitLinkFile(
@@ -326,7 +327,7 @@ async function frontmatterIds(
 	for (const name of names) {
 		if (!name.toLowerCase().startsWith(prefix)) continue;
 		const read = await ports.content.readGitLinkFile(project.path, name);
-		if (read.kind !== "missing") files.push(viewGitLink(name, read, project.uid));
+		if (read.kind !== "missing") files.push(viewGitLink(name, read, project));
 	}
 	return files;
 }
@@ -1145,7 +1146,7 @@ function plannedView(
 	fields: readonly NewIssueField[],
 	body: string,
 	revision: string,
-	projectUid: string,
+	owner: ProjectOwner,
 ): GitLinkView {
 	const data: Record<string, unknown> = {};
 	for (const field of fields) data[field.key] = field.value;
@@ -1157,7 +1158,7 @@ function plannedView(
 			modifiedAt: null,
 			source: { ok: true, data, body, revision, keyLines: new Map(), bodyLine: 1 },
 		},
-		projectUid,
+		owner,
 	).view;
 }
 

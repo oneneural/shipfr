@@ -4,7 +4,7 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
 
 ## Interface
 
-- `createShipfr(ports)`: the in-process `ShipfrApi`, with `readImage` beside it (`Shipfr`, the service's `ImageReader`): `addProject`, `relocateProject`, `archiveProject`, `unarchiveProject`, `unregisterProject`, `listProjects`, `showProject`, `workspace`, `listIssues`, `readyIssues`, `nextIssue`, `showIssue`, `issueContext`, `editIssue`, `createIssue`,
+- `createShipfr(ports)`: the in-process `ShipfrApi`, with `readImage` beside it (`Shipfr`, the service's `ImageReader`): `addProject`, `relocateProject`, `detachCheckout`, `archiveProject`, `unarchiveProject`, `unregisterProject`, `listProjects`, `showProject`, `workspace`, `listIssues`, `readyIssues`, `nextIssue`, `showIssue`, `issueContext`, `editIssue`, `createIssue`,
   `addComment`, `listComments`, `reviewPlan`, `listReviews`, `addEvidence`, `listEvidence`, `askRequest`, `showRequest`, `listRequests`, `answerRequest`, `withdrawRequest`, `cancelExecution`, `retryExecution`, `showControl`, `listControls`, `ackControl`, `claimIssue`, `renewClaim`, `releaseClaim`, `revokeClaim`, `resetClaims`, `listDocs`, `showDoc`, `showImage`, `mountDocs`, `unmountDocs`, `search`, `indexStatus`, `rebuildIndex`, `listAgents`, `showAgent`, `addAgent`, `removeAgent`, `startExecution`, `listExecutions`,
   `showExecution`, `listActivity`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue`, `importBacklog`, `checkImportBundle`, `importBundle` and `exportBundle`.
   Read operations get only the reading half of each port, so they can't write; `showIssue` and `issueContext` also get the search index, which they write only to repair its issue rows.

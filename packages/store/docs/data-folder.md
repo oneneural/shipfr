@@ -41,6 +41,11 @@ Node's compile cache is kept outside it, in the platform's cache folder ([below]
   the descriptor item's key, the real path of the repository's common Git directory, and the real path of the work tree `project bind` ran in.
   `project bind` and `project unbind` set only this key (removed when the last one goes), under the registry lock taken inside the project lock; a binding they keep keeps its unknown keys, and moving the entry keeps it.
   A `bindings` that isn't a list of objects with a string `key` and absolute `common_dir` and `path` is `store.registry_invalid`. v0.9 keeps it without reading it.
+- **`checkouts`** (optional, [ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md)): the folders attached as other checkouts of the project, a list of `{ "path", "added_at" }` sorted by path: the folder's real path and when it was attached (UTC, to the second).
+  `project add --attach` and `project detach` set only this key (removed when the last one goes), under the registry lock (`kind: "checkouts"`); a checkout they keep keeps its unknown keys.
+  `project relocate` run in an attached checkout sets it and moves the entry's `path` in the same write (`move: true`): the old path becomes a checkout.
+  Core keeps a path in one place in the registry (never both an entry's `path` and a checkout) and at most 32 checkouts in an entry.
+  A `checkouts` that isn't a list of objects with an absolute `path` and a string `added_at` is `store.registry_invalid`.
 - A missing file is an empty registry. A file that isn't valid JSON, has no valid `schema_version`, a newer one, or a malformed entry is `store.registry_invalid` and is never overwritten.
 - Keys this version doesn't know, at the top level or in an entry, are kept when ShipFR writes the file, so preferences can join later.
 - **`home`** (top level, [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)): the ShipFR home's absolute path, written by `shipfr home set` under the registry lock (every entry and unknown key kept).
@@ -214,7 +219,7 @@ Every write to an issue file, keyed or not, is recorded in `runtime.sqlite` befo
 so a process killed at any step (a crash, a power cut, `kill -9`) leaves the issue consistent and the next write knows what to finish.
 
 **An entry** (table `writes`) holds the operation (`issue.create`, `issue.edit`, `doc.mount`, `doc.unmount`, `workflow.use`, `execution.start`, `execution.append`, `milestone.create`, `milestone.edit`, `epic.create`, `epic.edit`, `cycle.create`, `cycle.edit`, `release.create`, `release.edit`, `workflow.create` and `import.backlog` (the Backlog.md import's files and descriptor writes),
-or `issue.submit` for a submit's status write; `project.upgrade` for one file of a format upgrade, its file named relative to `.shipfr/`, settled forward or back by its revision), the idempotency key (or none), the project UID, the issue's UID and ID (none for a descriptor write), the file name in `.shipfr/issues/` (`project.md` for a descriptor write, in `.shipfr/`), the revision an edit expects (none for a create:
+or `issue.submit` for a submit's status write; `project.upgrade` for one file of a format upgrade, its file named relative to `.shipfr/`, settled forward or back by its revision; `project.fork` for a fork's descriptor write ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md)), under the fork's new UID with the copy's folder and the old UID in its plan), the idempotency key (or none), the project UID, the issue's UID and ID (none for a descriptor write), the file name in `.shipfr/issues/` (`project.md` for a descriptor write, in `.shipfr/`), the revision an edit expects (none for a create:
 the name must be free), the revision of the bytes it writes, the names of its temporary files, for a keyed edit the result as known before the write, and when it started.
 A finished write's entry is deleted, so the table holds only interrupted writes.
 
@@ -231,6 +236,8 @@ A finished write's entry is deleted, so the table holds only interrupted writes.
   Finding which projects have one only reads `runtime.sqlite` (a missing file is not created), so a start with nothing open costs nothing.
   A project that is paused ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)), whose folder can't be read, that is no longer registered, or whose lock or files fail is left for its next write; the service log has a line for each project settled or left.
   A start with one interrupted write in each of 5 projects took about 50 ms longer.
+- **A fork's entry** names a UID that isn't registered until the fork is, so a start leaves it (`not registered`).
+  `openForks(folder)` reads the open `project.fork` entries that record a folder, without writing: `project add` in that folder settles them first, backward while the folder still holds the old descriptor, and forward once it registers the new UID.
 - **Before the next write to the project,** from any client, in-process or through the service, which also covers a CLI write killed while a service runs. The in-process CLI settles only there: its reads never open `runtime.sqlite` for writing.
 
 Reads never settle anything. For each entry the file is read now:

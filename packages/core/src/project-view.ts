@@ -1,4 +1,5 @@
 import type { Diagnostic, ProjectDetail, ProjectState, ProjectSummary } from "@shipfr/contracts";
+import { readForkedFrom } from "./forks.ts";
 import { sortDiagnostics } from "./frontmatter-rules.ts";
 import { readMounts } from "./mounts.ts";
 import type { ContentReader, RegistryEntry } from "./ports.ts";
@@ -47,6 +48,7 @@ async function readProject(
 				? null
 				: { common_dir: entry.git.common_dir, home_branch: entry.git.branch },
 		archived_at: entry.archived_at ?? null,
+		...checkoutsOf(entry),
 		description: null,
 		created_at: null,
 		overview: null,
@@ -132,6 +134,7 @@ async function readProject(
 		overview: source.body,
 		documentation: readMounts(data.documentation, source.keyLines.get("documentation")).mounts,
 		repositories: joinRepositories(items, bindings),
+		...forksOf(readForkedFrom(data.forked_from, data.uid)),
 		state,
 		diagnostics: sortDiagnostics([
 			...validation.diagnostics,
@@ -161,7 +164,22 @@ export function entryOf(
 		...(git === null ? {} : { git: { common_dir: git.common_dir, branch: git.home_branch } }),
 		...(bindings.length === 0 ? {} : { bindings }),
 		...(project.archived_at === null ? {} : { archived_at: project.archived_at }),
+		...((project.checkouts ?? []).length === 0 ? {} : { checkouts: project.checkouts }),
 	};
+}
+
+/** An entry's attached checkouts (ADR 0034), as a project shows them: absent when it has none. */
+function checkoutsOf(entry: RegistryEntry): Pick<ProjectSummary, "checkouts"> {
+	const checkouts = entry.checkouts ?? [];
+	return checkouts.length === 0
+		? {}
+		: { checkouts: checkouts.map(({ path, added_at }) => ({ path, added_at })) };
+}
+
+function forksOf(
+	forks: NonNullable<ProjectDetail["forked_from"]>,
+): Pick<ProjectDetail, "forked_from"> {
+	return forks.length === 0 ? {} : { forked_from: forks };
 }
 
 /** Adds a warning to every project whose key another registered project also uses. */
@@ -191,7 +209,19 @@ export function markDuplicateKeys<T extends ProjectSummary>(projects: readonly T
 export function summarize(detail: ProjectDetail): ProjectSummary {
 	const { uid, key, name, path, added_at, git, archived_at, state, diagnostics, issue_count } =
 		detail;
-	return { uid, key, name, path, added_at, git, archived_at, state, diagnostics, issue_count };
+	return {
+		uid,
+		key,
+		name,
+		path,
+		added_at,
+		git,
+		archived_at,
+		...(detail.checkouts === undefined ? {} : { checkouts: detail.checkouts }),
+		state,
+		diagnostics,
+		issue_count,
+	};
 }
 
 function text(value: unknown): string | null {

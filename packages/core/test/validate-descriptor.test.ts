@@ -215,3 +215,43 @@ it("names the found value in each message", () => {
 		'`key` must be 2 to 10 characters: an uppercase letter, then uppercase letters or digits (ATL); found "atl".',
 	);
 });
+
+describe("forked_from (ADR 0034)", () => {
+	const OLD = "019b3fa1-2ce8-7000-8000-0000000000f0";
+	const item = (uid: string, at = '"2026-12-01T09:00:00Z"') => [
+		`  - uid: "${uid}"`,
+		`    at: ${at}`,
+	];
+
+	it("accepts a list of former uids, newest first", () => {
+		const result = validate({}, [
+			"forked_from:",
+			...item(OLD),
+			...item("019b3fa1-2ce8-7000-8000-0000000000f9", '"2026-11-01T09:00:00Z"'),
+		]);
+		expect(result.diagnostics).toStrictEqual([]);
+		expect(result.valid).toBe(true);
+	});
+
+	it.each([
+		["an empty list", ["forked_from: []"]],
+		["a string", [`forked_from: "${OLD}"`]],
+		["an item without at", ["forked_from:", `  - uid: "${OLD}"`]],
+		["an item with another key", ["forked_from:", ...item(OLD), "    by: dana"]],
+		["an item whose uid isn't one", ["forked_from:", ...item("not-a-uid")]],
+		["an item whose at isn't a time", ["forked_from:", ...item(OLD, '"yesterday"')]],
+	])("refuses %s", (_name, extra) => {
+		const result = validate({}, extra);
+		expect(result.valid).toBe(false);
+		expect(codes(result).map((c) => c.key)).toContain("forked_from");
+	});
+
+	it("refuses its own uid: a fork always has a new one", () => {
+		const result = validate({}, ["forked_from:", ...item(UID)]);
+		expect(result.valid).toBe(false);
+		expect(codes(result)).toStrictEqual([
+			{ code: "validation.bad_value", key: "forked_from", severity: "error" },
+		]);
+		expect(result.brokenKeys.has("forked_from")).toBe(false);
+	});
+});

@@ -12,6 +12,7 @@ import {
 	type ProjectDetail,
 	type WorkflowState,
 } from "@shipfr/contracts";
+import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
 import {
 	type FileRules,
 	hasError,
@@ -145,7 +146,7 @@ export function viewMilestone(
 
 /** The rules that compare milestone files: each against its project, and identity across files (ADR 0017). */
 export function checkMilestoneSet(
-	projectUid: string,
+	owner: ProjectOwner,
 	files: readonly MilestoneFile[],
 ): MilestoneFile[] {
 	const found = new Map<MilestoneFile, Diagnostic[]>(files.map((file) => [file, []]));
@@ -155,11 +156,11 @@ export function checkMilestoneSet(
 	for (const file of files) {
 		const at = locate(file);
 		const { fields } = file;
-		if (fields.project_uid !== null && fields.project_uid !== projectUid) {
+		if (fields.project_uid !== null && !ownsProjectUid(owner, fields.project_uid)) {
 			add(file, {
 				code: "validation.project_mismatch",
 				severity: "error",
-				message: `\`project_uid\` is ${fields.project_uid}, but this project's uid is ${projectUid}; the file may have been copied from another project.`,
+				message: `\`project_uid\` is ${fields.project_uid}, but this project's uid is ${ownedText(owner)}; the file may have been copied from another project.`,
 				...at("project_uid"),
 			});
 		}
@@ -248,7 +249,7 @@ export async function loadMilestones(
 	for (const [name, read] of reads) {
 		if (read.kind !== "missing") files.push(viewMilestone(name, read));
 	}
-	return success(checkMilestoneSet(project.uid, files).sort(byNumber));
+	return success(checkMilestoneSet(project, files).sort(byNumber));
 }
 
 /** The number a milestone sorts by: its `id`'s, else its file name's; null for neither. */

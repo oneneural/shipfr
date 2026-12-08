@@ -22,7 +22,7 @@ export async function listReviews(
 	const found = findIssue(issues.value, ref.value, project);
 	if (!found.ok) return found;
 	const { uid, id } = found.value.detail;
-	const loaded = await loadIssueReviews(ports, project.path, project.uid, { uid, id });
+	const loaded = await loadIssueReviews(ports, project.path, project, { uid, id });
 	if (!loaded.ok) return loaded;
 	const read = readPlan(found.value.detail.body ?? "");
 	const current = read?.revision ?? null;

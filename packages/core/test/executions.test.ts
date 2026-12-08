@@ -728,3 +728,30 @@ describe("concurrent writers to one execution", () => {
 		expect(t.file()).toContain("- Phase: build\n\nAfter the note.\n");
 	});
 });
+
+describe("in a fork (ADR 0034)", () => {
+	const FORK_UID = "019b3fa1-2ce8-7000-8000-0000000000f1";
+
+	it("reads an execution carried from the original as orphaned, and a new one starts with its own UID", async () => {
+		const t = atlas();
+		const started = value(await t.start(A));
+		const carried = started.execution.uid;
+		t.ports.content.descriptor(
+			ROOT,
+			descriptorText(FORK_UID, "ATL", "Atlas", [
+				"forked_from:",
+				`  - uid: "${ATLAS_UID}"`,
+				'    at: "2026-12-01T11:00:00Z"',
+			]),
+		);
+		t.ports.registry.entries = [{ uid: FORK_UID, path: ROOT, added_at: "2026-12-01T11:00:00Z" }];
+
+		const shown = value(await t.api.showExecution({ scope: t.scope, ref: started.execution.id }));
+		expect(shown.execution.state).toBe("orphaned");
+		expect(shown.execution.diagnostics ?? []).toStrictEqual([]);
+		const again = value(await t.start(A));
+		expect(again.execution.id).not.toBe(started.execution.id);
+		expect(again.execution.uid).not.toBe(carried);
+		expect(again.execution.state).toBe("running");
+	});
+});

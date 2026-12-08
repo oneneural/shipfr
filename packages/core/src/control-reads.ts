@@ -52,7 +52,7 @@ export async function showControl(
 ): Promise<Outcome<ControlShow>> {
 	const ref = parseControlRef(input.id);
 	if (!ref.ok) return ref;
-	const found = await findControl(ports.content, project.path, project.uid, ref.value);
+	const found = await findControl(ports.content, project.path, project, ref.value);
 	if (!found.ok) return found;
 	if (found.value === null) {
 		const shown = ref.value.kind === "id" ? ref.value.id : ref.value.uid;
@@ -155,7 +155,7 @@ export async function listControls(
 		}
 		executionUid = hit.uid;
 	}
-	const loaded = await loadControls(ports.content, project.path, project.uid);
+	const loaded = await loadControls(ports.content, project.path, project);
 	if (!loaded.ok) return loaded;
 	const ran = runner.value === null ? null : runnersAttempts(context.value, runner.value);
 	const views = loaded.value
@@ -355,7 +355,7 @@ export async function attemptControls(
 	executionUid: string | null,
 ): Promise<ControlView[] | null> {
 	if (executionUid === null) return null;
-	const loaded = await loadControls(ports.content, project.path, project.uid);
+	const loaded = await loadControls(ports.content, project.path, project);
 	if (!loaded.ok) return null;
 	const mine = loaded.value.filter((record) => record.control.executionUid === executionUid);
 	if (mine.length === 0) return null;

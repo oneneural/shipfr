@@ -1,4 +1,5 @@
 import type {
+	CheckoutDifferences,
 	Outcome,
 	PreviousPathState,
 	ProjectGit,
@@ -7,11 +8,19 @@ import type {
 	ShipfrError,
 } from "@shipfr/contracts";
 import { pathRegistered, registrableDescriptor, viewRegistered } from "./add-project.ts";
+import { COPY_HINT, checkoutDifferences, differCount } from "./copies.ts";
 import { publish } from "./events.ts";
 import { failure, success } from "./outcome.ts";
 import { checkOldPath } from "./placement.ts";
-import type { Ports, RegistryDecision, RegistryEntry, RegistryGit } from "./ports.ts";
+import type {
+	Ports,
+	RegistryCheckout,
+	RegistryDecision,
+	RegistryEntry,
+	RegistryGit,
+} from "./ports.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
+import { wholeSeconds } from "./time.ts";
 import { branchSwitched, otherWorktree } from "./worktree.ts";
 
 /**
@@ -77,6 +86,21 @@ export async function relocateProject(
 			(await otherWorktree(git, viewOf(entry), here)) !== null
 		) {
 			state = "other_worktree";
+		} else if (
+			old.kind === "copied" &&
+			(entry.checkouts ?? []).some((checkout) => checkout.path === root)
+		) {
+			// An attached checkout becomes the registered one, and the old path an attached checkout (ADR 0034). Its own
+			// `.shipfr/` becomes the queue, so files that differ need the person's yes.
+			const differs = await checkoutDifferences(ports, root, entry.path);
+			if (differCount(differs) > 0 && input.accept_differences !== true) {
+				return { ok: false, error: checkoutDiffers(entry, root, differs) };
+			}
+			const checkouts = [
+				...(entry.checkouts ?? []).filter((checkout) => checkout.path !== root),
+				{ path: entry.path, added_at: wholeSeconds(ports.clock.now()) },
+			];
+			return record(ports, entry, root, recorded, "attached_checkout", checkouts);
 		} else {
 			return {
 				ok: false,
@@ -97,6 +121,8 @@ async function record(
 	root: string,
 	git: RegistryGit | undefined,
 	state: PreviousPathState | null,
+	/** The entry's checkouts after the move, when it moves into an attached checkout (ADR 0034). */
+	checkouts?: readonly RegistryCheckout[],
 ): Promise<Outcome<RelocateProjectResult>> {
 	const { uid } = entry;
 	const decision = await ports.registry.update((current): RegistryDecision => {
@@ -105,23 +131,19 @@ async function record(
 		if (now.path === root && sameGit(now.git, git)) return { kind: "keep", entry: now };
 		// Only a ShipFR holding this project's lock changes its path, so this is another program's edit.
 		if (now.path !== entry.path || !sameGit(now.git, entry.git)) {
-			return {
-				kind: "refuse",
-				error: {
-					code: "store.locked",
-					message: `The registration of uid ${uid} changed while relocating it (now ${now.path}).`,
-					hint: "Run `shipfr project relocate` again.",
-					details: { uid, registered_path: now.path, path: root },
-				},
-			};
+			return { kind: "refuse", error: changedMeanwhile(uid, now.path, root) };
 		}
 		const holder = current.entries.find((e) => e.path === root && e.uid !== uid);
 		if (holder !== undefined) return { kind: "refuse", error: pathRegistered(root, holder).error };
 		const { git: _old, ...rest } = now;
-		return {
-			kind: "move",
-			entry: git === undefined ? { ...rest, path: root } : { ...rest, path: root, git },
-		};
+		const moved = git === undefined ? { ...rest, path: root } : { ...rest, path: root, git };
+		if (checkouts !== undefined) {
+			if (!sameCheckouts(now.checkouts, entry.checkouts)) {
+				return { kind: "refuse", error: changedMeanwhile(uid, now.path, root) };
+			}
+			return { kind: "checkouts", entry: { ...moved, checkouts }, move: true };
+		}
+		return { kind: "move", entry: moved };
 	});
 	if (decision.kind === "refuse") return { ok: false, error: decision.error };
 	if (decision.kind === "keep") return unchanged(ports, decision.entry);
@@ -146,6 +168,44 @@ async function record(
 		},
 		warnings,
 	);
+}
+
+function changedMeanwhile(uid: string, now: string, root: string): ShipfrError {
+	return {
+		code: "store.locked",
+		message: `The registration of uid ${uid} changed while relocating it (now ${now}).`,
+		hint: "Run `shipfr project relocate` again.",
+		details: { uid, registered_path: now, path: root },
+	};
+}
+
+function sameCheckouts(
+	a: readonly RegistryCheckout[] | undefined,
+	b: readonly RegistryCheckout[] | undefined,
+): boolean {
+	const paths = (list: readonly RegistryCheckout[] | undefined): string =>
+		(list ?? []).map((checkout) => checkout.path).join("\u0000");
+	return paths(a) === paths(b);
+}
+
+/** Relocating into an attached checkout whose `.shipfr/` differs, unconfirmed (ADR 0034). Nothing is written. */
+function checkoutDiffers(
+	entry: RegistryEntry,
+	root: string,
+	differs: CheckoutDifferences | null,
+): ShipfrError {
+	const count = differCount(differs);
+	return {
+		code: "conflict.checkout_differs",
+		message: `${count} ${count === 1 ? "file" : "files"} in ${root}/.shipfr/ differ from the registered checkout's (${entry.path}): relocating here would make this checkout's files the queue. Nothing was changed.`,
+		hint: "Run `shipfr project relocate --accept-differences` to make this checkout's files the queue, or bring the files in line first.",
+		details: {
+			uid: entry.uid,
+			registered_path: entry.path,
+			path: root,
+			differs: differs ?? { paths: [], more: 0 },
+		},
+	};
 }
 
 function sameGit(a: RegistryGit | undefined, b: RegistryGit | undefined): boolean {
@@ -208,7 +268,7 @@ function present(
 		? {
 				code: "conflict.project_present",
 				message: `${entry.path} still holds this project (uid ${uid}), so ${root} is a copy, not a move. Nothing was changed.`,
-				hint: `ShipFR works with one checkout per project, and with Git worktrees of its repository: keep working in ${entry.path}, or remove one of the two folders, then run \`shipfr project relocate\` in the one you keep.`,
+				hint: COPY_HINT,
 				details,
 			}
 		: {

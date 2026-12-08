@@ -71,6 +71,7 @@ import {
 	type ImportPlan,
 	type ImportTarget,
 	identified,
+	importTarget,
 	lossyMessage,
 	othersOf,
 	type Placement,
@@ -1201,7 +1202,11 @@ async function planBundle(
 	const target = await readTarget(readers.content, project, config.namespace);
 	if (!target.ok) return target;
 	// The origin lives in the config file, not the descriptor (ADR 0019 section 4).
-	const bundleTarget: ImportTarget = { ...target.value, hasOrigin: config.origin !== null };
+	// In a fork, the UID the import's own records are named under (ADR 0034).
+	const bundleTarget: ImportTarget = importTarget(
+		{ ...target.value, hasOrigin: config.origin !== null },
+		parsed.records.map(({ record }) => `${config.namespace}:${record.kind}:${record.id}`),
+	);
 	const gaps = gapsOf(
 		config,
 		stats,

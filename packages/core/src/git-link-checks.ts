@@ -36,7 +36,7 @@ export async function issueGitLinksOf(
 	project: ProjectDetail,
 	issue: { readonly uid: string | null; readonly id: string | null },
 ): Promise<Outcome<IssueGitLinks>> {
-	const loaded = await loadIssueGitLinks(content, project.path, project.uid, issue);
+	const loaded = await loadIssueGitLinks(content, project.path, project, issue);
 	if (!loaded.ok) return loaded;
 	const files = loaded.value;
 	const checked = await checkGitLinks(content, check, project, issue, files);
@@ -331,7 +331,7 @@ async function derivedLinks(
 	issue: { readonly uid: string | null; readonly id: string | null },
 ): Promise<Omit<DerivedGitLink, "local" | "proof">[]> {
 	if (issue.id === null) return [];
-	const loaded = await loadExecutions(content, project.path, project.uid, namesIssue(issue.id));
+	const loaded = await loadExecutions(content, project.path, project, namesIssue(issue.id));
 	if (!loaded.ok) return [];
 	const found: (Omit<DerivedGitLink, "local" | "proof"> & { n: number })[] = [];
 	for (const execution of loaded.value) {

@@ -28,6 +28,7 @@ import {
 } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { type ClaimTime, claimTime } from "./claims.ts";
+import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
 import {
 	type FileRules,
 	hasError,
@@ -239,7 +240,7 @@ export interface ExecutionFile {
 export function viewExecution(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
-	projectUid: string,
+	owner: ProjectOwner,
 ): ExecutionFile {
 	const file = `${EXECUTIONS_FOLDER}/${name}`;
 	const none = {
@@ -279,11 +280,11 @@ export function viewExecution(
 	const value = <T>(key: string): T | null =>
 		validation.brokenKeys.has(key) ? null : ((source.data[key] as T | undefined) ?? null);
 	const project = value<string>("project_uid");
-	if (project !== null && project !== projectUid) {
+	if (project !== null && !ownsProjectUid(owner, project)) {
 		diagnostics.push({
 			code: "validation.project_mismatch",
 			severity: "error",
-			message: `\`project_uid\` is ${project}, but the project's descriptor has ${projectUid}.`,
+			message: `\`project_uid\` is ${project}, but the project's descriptor has ${ownedText(owner)}.`,
 			...at("project_uid"),
 		});
 	}
@@ -566,7 +567,7 @@ function unknown(what: string, line: number): Diagnostic {
 export async function loadExecutions(
 	content: ContentReader,
 	root: string,
-	projectUid: string,
+	owner: ProjectOwner,
 	/** Only names this keeps, so a command on one issue reads only its files. */
 	keep: (name: string) => boolean = () => true,
 ): Promise<Outcome<ExecutionFile[]>> {
@@ -590,7 +591,7 @@ export async function loadExecutions(
 	);
 	const files: ExecutionFile[] = [];
 	for (const [name, read] of reads) {
-		if (read.kind !== "missing") files.push(viewExecution(name, read, projectUid));
+		if (read.kind !== "missing") files.push(viewExecution(name, read, owner));
 	}
 	return success(files);
 }

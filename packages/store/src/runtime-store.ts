@@ -521,6 +521,22 @@ export function createFileRuntimeStore(
 				).map((row) => writeOf(row, path)),
 			);
 		},
+		async openForks(folder: string): Promise<readonly InterruptedWrite[]> {
+			return peek([], JOURNAL_SINCE, (db) =>
+				(
+					db
+						.prepare(
+							"SELECT * FROM writes WHERE operation = 'project.fork' AND state = 'open' ORDER BY id",
+						)
+						.all() as unknown as WriteRow[]
+				)
+					.map((row) => writeOf(row, path))
+					.filter((entry) => {
+						const planned = entry.planned as { readonly folder?: unknown } | null;
+						return planned !== null && planned.folder === folder;
+					}),
+			);
+		},
 		async blockWrite(id: string, currentRevision: string | null, now: Date): Promise<void> {
 			await use(({ statements }) =>
 				statements.blockWrite.run(currentRevision, now.toISOString(), id),
@@ -1248,6 +1264,7 @@ const OPERATIONS: ReadonlySet<string> = new Set<KeyedOperation>([
 	"control.create",
 	"control.ack",
 	"project.upgrade",
+	"project.fork",
 ]);
 
 /** A journal row as core sees it; a row ShipFR could not have written means the file is damaged. */

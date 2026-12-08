@@ -142,6 +142,7 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	home: "/v1/home",
 	setHome: "/v1/setHome",
 	relocateProject: "/v1/relocateProject",
+	detachCheckout: "/v1/detachCheckout",
 	archiveProject: "/v1/archiveProject",
 	unarchiveProject: "/v1/unarchiveProject",
 	unregisterProject: "/v1/unregisterProject",

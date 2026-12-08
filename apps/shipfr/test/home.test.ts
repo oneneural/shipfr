@@ -293,7 +293,7 @@ describe("shipfr home", () => {
 				key: "ATL",
 				name: "ATL",
 				state: "registered_elsewhere",
-				hint: `Registered at ${join(home, "atl")}. If you moved it here, run \`shipfr project relocate\` in ${join(home, "atl-copy")}; if it is a copy, give it a new uid first.`,
+				hint: `Registered at ${join(home, "atl")}. If you moved it here, run \`shipfr project relocate\` in ${join(home, "atl-copy")}; if it is a copy, run \`shipfr project add\` there to attach it as another checkout or fork it.`,
 			},
 			{
 				folder: "bet",
@@ -340,7 +340,7 @@ describe("shipfr home", () => {
 				"",
 				"5 projects",
 				"",
-				`atl-copy: Registered at ${join(home, "atl")}. If you moved it here, run \`shipfr project relocate\` in ${join(home, "atl-copy")}; if it is a copy, give it a new uid first.`,
+				`atl-copy: Registered at ${join(home, "atl")}. If you moved it here, run \`shipfr project relocate\` in ${join(home, "atl-copy")}; if it is a copy, run \`shipfr project add\` there to attach it as another checkout or fork it.`,
 				`fresh: shipfr project add ${fresh}`,
 				"",
 			].join("\n"),

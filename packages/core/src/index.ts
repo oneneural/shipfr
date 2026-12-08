@@ -146,6 +146,7 @@ export type {
 	QueryTerm,
 	Registry,
 	RegistryBinding,
+	RegistryCheckout,
 	RegistryDecision,
 	RegistryEntry,
 	RegistryGit,

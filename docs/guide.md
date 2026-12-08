@@ -20,6 +20,10 @@ mv ~/dev/my-project ~/work/my-project
 cd ~/work/my-project
 shipfr project relocate               # point the registration here; the project's files are not touched
 
+cd ~/work/my-project-clone             # a second copy, while ~/dev/my-project still holds it
+shipfr project add --attach           # another checkout of the same issues (detach: shipfr project detach)
+shipfr project add --fork             # or a new project with its own issues from here on
+
 shipfr project archive MYP            # hide it from the sidebar, ready work and search, and stop its writes
 shipfr project unarchive MYP          # bring it back
 shipfr project unregister MYP         # forget it on this machine; `shipfr project add` in its folder brings it back
@@ -348,6 +352,25 @@ Every worktree of a registered project's repository works on the registered chec
 **Keep the registered checkout on its home branch** (the branch it was on at `project add`) and do feature work in other worktrees. While it is on another branch, reads still work with a warning, but writes and claims fail with `conflict.branch_switched` (exit 4), whose hint gives the command to switch back. `shipfr project relocate` makes the current branch the home branch instead, or, run in another worktree, moves the queue there.
 
 A project outside Git works the same, and so does a machine without `git`. Why: [ADR 0008](adr/0008-worktrees-share-the-registered-checkouts-queue.md).
+
+## A second copy of a project
+
+A second clone, a copied folder or a synced folder holds the same project, with the same UID. While the registered folder still holds it, ShipFR asks what the copy is ([ADR 0034](adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md)):
+
+```bash
+cd ~/work/my-project-clone
+shipfr project add
+# MYP (uid 019b…) is registered at ~/dev/my-project, which still holds it.
+# Is ~/work/my-project-clone
+#   1) another checkout of MYP, sharing its issues, or
+#   2) a fork: a new project with its own issues from here on?
+# Answer 1 or 2:
+```
+
+- **Another checkout** (`shipfr project add --attach`): commands in the copy read and write the registered folder's `.shipfr/`, as a Git worktree's do, with or without Git, and say `(from checkout ~/work/my-project-clone)`. Nothing in either folder changes; the copy's own `.shipfr/` is ignored while it is attached, and ShipFR says how many of its files differ. `shipfr project detach` undoes it.
+- **A fork** (`shipfr project add --fork [--name "My fork"]`): the copy becomes a new project with its own issues from here on. Only its `.shipfr/project.md` changes: a new `uid`, and the old one under `forked_from`. Every issue, comment, link, document and approved plan it carried stays as it is and is its own. It keeps the key, so name it by its path or UID with `--project`.
+
+Without a terminal, `project add` needs `--attach` or `--fork` (`project.copy_found`, exit 4), and every other command in the copy says to run it. `shipfr project relocate` in an attached checkout moves the queue there and attaches the old folder in its place; when the two `.shipfr/` differ it asks first (`--accept-differences` without a terminal).
 
 ## Bind a project to its code repositories
 

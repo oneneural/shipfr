@@ -795,14 +795,9 @@ async function editOne(
 					// What the reopen does, read under the lock: every record from before goes stale, approvals of the plan as
 					// it stands still count, and the claim is left as it is.
 					const issue = { id: detail.id, uid: detail.uid };
-					const reviewed = await loadIssueReviews(ports, current.path, current.uid, issue);
+					const reviewed = await loadIssueReviews(ports, current.path, current, issue);
 					if (!reviewed.ok) return reviewed;
-					const evidenced = await loadIssueEvidence(
-						ports.content,
-						current.path,
-						current.uid,
-						issue,
-					);
+					const evidenced = await loadIssueEvidence(ports.content, current.path, current, issue);
 					if (!evidenced.ok) return evidenced;
 					// The releases that shipped it keep it (ADR 0031); a folder that can't be read names none.
 					const releases = await readReleasesForLinks(ports.content, current);

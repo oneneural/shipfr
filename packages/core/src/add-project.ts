@@ -3,9 +3,20 @@ import {
 	type AddProjectResult,
 	type Diagnostic,
 	FORMAT_VERSION,
+	type ForkedFrom,
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
+import { revisionOf } from "@shipfr/markdown";
+import {
+	attachCheckout,
+	checkoutDifferences,
+	copyFound,
+	forkCopy,
+	placeHolder,
+	settleCopyForks,
+	settleForks,
+} from "./copies.ts";
 import { publish } from "./events.ts";
 import { failure, success } from "./outcome.ts";
 import { baseName } from "./paths.ts";
@@ -34,6 +45,8 @@ export async function addProject(
 	input: AddProjectInput,
 ): Promise<Outcome<AddProjectResult>> {
 	const { content } = ports;
+	const asked = checkCopyInput(input);
+	if (!asked.ok) return asked;
 	const folder = await content.resolveDirectory(input.cwd, input.path ?? ".");
 	if (folder === null) {
 		return failure("invalid_input", `There is no folder at ${input.path ?? input.cwd}.`, {
@@ -54,7 +67,42 @@ export async function addProject(
 			details: { path: folder },
 		});
 	}
-	return registerProject(ports, root, "registered");
+	// A fork a process left part-way in this folder is settled first (ADR 0034).
+	await settleCopyForks(ports, root);
+	return registerProject(ports, root, "registered", null, input);
+}
+
+/**
+ * The copy keys of `project add` (ADR 0034): `copy` is attach or fork, never with `init`; `expected_revision` and
+ * `name` go with a fork only.
+ */
+function checkCopyInput(input: AddProjectInput): Outcome<null> {
+	const { copy } = input;
+	if (copy !== undefined && copy !== "attach" && copy !== "fork") {
+		return failure("invalid_input", 'copy must be "attach" or "fork".', {
+			details: { field: "copy" },
+		});
+	}
+	if (copy !== undefined && input.init !== undefined) {
+		return failure("invalid_input", "A new project (init) is not a copy: give one of them.", {
+			details: { field: "copy" },
+		});
+	}
+	if (input.expected_revision !== undefined && copy !== "fork") {
+		return failure("invalid_input", "expected_revision goes with a fork (copy: fork) only.", {
+			details: { field: "expected_revision" },
+		});
+	}
+	if (input.name !== undefined && copy !== "fork") {
+		return failure(
+			"invalid_input",
+			input.init === undefined
+				? "name goes with a fork (copy: fork) only."
+				: "A new project's name goes in init.name.",
+			{ details: { field: "name" } },
+		);
+	}
+	return success(null);
 }
 
 async function initialize(
@@ -113,20 +161,24 @@ export async function registerProject(
 	outcome: "registered" | "initialized",
 	/** Who registers it, named in the `project.added` event (`project create`'s actor, SHIP-299.3); null for none. */
 	actor: string | null = null,
+	/** `project add`'s answer for a copy (ADR 0034): attach it, or fork it; none from `project create`. */
+	copy: Pick<AddProjectInput, "copy" | "expected_revision" | "name"> = {},
 ): Promise<Outcome<AddProjectResult>> {
-	const { content, registry, clock } = ports;
+	const { content, registry } = ports;
 	const checked = await registrableDescriptor(content, root, "registered");
 	if (!checked.ok) return checked;
 	const uid = checked.value;
 
 	const here = await ports.git.inspect(root);
 	// The same project registered at another path: another worktree of its repository uses that registration (ADR
-	// 0008); otherwise say whether it moved here (relocate) or this is a copy.
+	// 0008); an attached checkout is already one (ADR 0034); otherwise say whether it moved here (relocate), or ask
+	// whether this copy is another checkout or a fork.
 	const elsewhere = (await registry.read()).entries.find((e) => e.uid === uid && e.path !== root);
 	if (elsewhere !== undefined) {
 		if (here.kind === "worktree") {
 			const view = await viewRegistered(ports, elsewhere);
 			if ((await otherWorktree(ports.git, view.project, here)) !== null) {
+				if (copy.copy !== undefined) return notACopy(root, "worktree");
 				return {
 					ok: true,
 					value: { outcome: "already_registered", project: view.project },
@@ -135,11 +187,83 @@ export async function registerProject(
 				};
 			}
 		}
+		if ((elsewhere.checkouts ?? []).some((checkout) => checkout.path === root)) {
+			if (copy.copy === "fork") return notACopy(root, "attached");
+			const view = await viewRegistered(ports, elsewhere);
+			return {
+				ok: true,
+				value: { outcome: "already_registered", project: view.project, checkout: root },
+				warnings: view.warnings,
+				checkout: root,
+			};
+		}
 		const project = (await folderProject(content, root)) ?? { uid, key: null };
 		const old = await checkOldPath(content, elsewhere, root);
-		return { ok: false, error: movedError(project, elsewhere, root, old) };
+		if (old.kind !== "copied") {
+			if (copy.copy !== undefined) return notACopy(root, "moved");
+			return { ok: false, error: movedError(project, elsewhere, root, old) };
+		}
+		if (copy.copy === "attach") {
+			const attached = await attachCheckout(ports, elsewhere, root);
+			return attached.ok ? { ...attached, checkout: root } : attached;
+		}
+		// A fork names the revision it was asked about; without one, the answer gives it (`--fork` reads it first).
+		if (copy.copy === "fork" && copy.expected_revision !== undefined) {
+			return forkCopy(ports, project, root, copy, (forked) =>
+				add(ports, root, null, "forked", actor, forked),
+			);
+		}
+		const bytes = await content.readDescriptorBytes(root);
+		const differs = await checkoutDifferences(ports, root, elsewhere.path);
+		return {
+			ok: false,
+			error: copyFound(project, elsewhere, root, bytes === null ? "" : revisionOf(bytes), differs),
+		};
 	}
+	if (copy.copy !== undefined) return notACopy(root, "none");
+	const added = await add(ports, root, uid, outcome, actor, null);
+	// A fork killed after its descriptor was written is registered now, and its entry settled (ADR 0034).
+	if (added.ok && added.value.outcome !== "already_registered") await settleForks(ports, uid, root);
+	return added;
+}
 
+/** `copy` given for a folder that isn't a copy of a project registered here (ADR 0034): `invalid_input`. */
+function notACopy<T>(root: string, why: "worktree" | "attached" | "moved" | "none"): Outcome<T> {
+	const message = {
+		worktree: `${root} is another Git worktree of the registered project's repository, which shares its queue (ADR 0008): it is not a copy to attach or fork.`,
+		attached: `${root} is attached as another checkout of its project: detach it first (\`shipfr project detach\`), then fork it.`,
+		moved: `${root} holds a project registered at another path that no longer holds it, so this is a move, not a copy.`,
+		none: `${root} is not a copy of a project registered at another path, so there is nothing to attach or fork.`,
+	}[why];
+	const hint =
+		why === "moved"
+			? "Run `shipfr project relocate` in this folder."
+			: why === "none"
+				? "Run `shipfr project add` without --attach or --fork."
+				: null;
+	return failure("invalid_input", `${message} Nothing was changed.`, {
+		...(hint === null ? {} : { hint }),
+		details: { field: "copy", path: root },
+	});
+}
+
+/** Registers the project at `root` (its descriptor's UID read again when `uid` is null, after a fork wrote it). */
+async function add(
+	ports: Ports,
+	root: string,
+	given: string | null,
+	outcome: "registered" | "initialized" | "forked",
+	actor: string | null,
+	forked: ForkedFrom | null,
+): Promise<Outcome<AddProjectResult>> {
+	const { registry, clock } = ports;
+	let uid = given;
+	if (uid === null) {
+		const checked = await registrableDescriptor(ports.content, root, "registered");
+		if (!checked.ok) return checked;
+		uid = checked.value;
+	}
+	const here = await ports.git.inspect(root);
 	// The home branch is the one checked out now (ADR 0008); none outside Git, on a detached HEAD, or without Git.
 	const git =
 		here.kind === "worktree" && here.branch !== null
@@ -160,6 +284,12 @@ export async function registerProject(
 		}
 		const holder = current.entries.find((e) => e.path === root);
 		if (holder !== undefined) return { kind: "refuse", error: pathRegistered(root, holder).error };
+		// An attached checkout of another project is in the registry already (ADR 0034).
+		const attached = placeHolder(
+			current.entries.filter((e) => (e.checkouts ?? []).some((c) => c.path === root)),
+			root,
+		);
+		if (attached !== null) return { kind: "refuse", error: attached };
 		return { kind: "add", entry };
 	});
 	if (decision.kind === "refuse") return { ok: false, error: decision.error };
@@ -174,10 +304,17 @@ export async function registerProject(
 			revision: project.descriptor.revision,
 			fields: null,
 			...(actor === null ? {} : { actor }),
+			...(forked === null || project.forked_from === undefined
+				? {}
+				: { forked_from: project.forked_from }),
 		});
 	}
 	return success(
-		{ outcome: decision.kind === "keep" ? "already_registered" : outcome, project },
+		{
+			outcome: decision.kind === "keep" ? "already_registered" : outcome,
+			project,
+			...(forked === null ? {} : { forked_from: forked }),
+		},
 		warnings,
 	);
 }

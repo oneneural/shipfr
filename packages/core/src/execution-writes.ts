@@ -275,7 +275,7 @@ async function openExecution(
 	const files = await loadExecutions(
 		ports.content,
 		project.path,
-		project.uid,
+		project,
 		// An issue without an ID has no execution named for it.
 		target.id === null ? () => false : namesIssue(target.id),
 	);
@@ -677,7 +677,7 @@ async function createFile(
 	let there = known;
 	if (there === null) {
 		const present = await ports.content.readExecutionFile(project.path, name);
-		if (present.kind === "read") there = viewExecution(name, present, project.uid);
+		if (present.kind === "read") there = viewExecution(name, present, project);
 	}
 	if (there !== null) {
 		return success({
@@ -750,7 +750,7 @@ async function createFile(
 			},
 		);
 	}
-	const file = viewExecution(name, read, project.uid);
+	const file = viewExecution(name, read, project);
 	return success({
 		summary: await summaryNow(ports, project, file, target),
 		revision: write.revision,
@@ -816,7 +816,7 @@ export async function appendTo(
 					},
 				);
 			}
-			file = viewExecution(name, read, project.uid);
+			file = viewExecution(name, read, project);
 		}
 		if (file.newerSchema) {
 			return failure(
@@ -937,7 +937,7 @@ export async function readAfter(
 ): Promise<{ readonly file: ExecutionFile; readonly summary: ExecutionSummary }> {
 	const name = fileName(record);
 	const after = await ports.content.readExecutionFile(project.path, name);
-	const file = after.kind === "missing" ? before : viewExecution(name, after, project.uid);
+	const file = after.kind === "missing" ? before : viewExecution(name, after, project);
 	return { file, summary: await summaryNow(ports, project, file, target) };
 }
 
@@ -1243,14 +1243,14 @@ async function findPostTarget(
 				? await loadExecutions(
 						content,
 						project.path,
-						project.uid,
+						project,
 						(name) => name.toLowerCase() === `${parsed.id.toLowerCase()}.md`,
 					)
 				: null;
 		if (byName !== null && !byName.ok) return byName;
 		let named = byName?.value.filter(matches) ?? [];
 		if (named.length === 0) {
-			const files = await loadExecutions(content, project.path, project.uid);
+			const files = await loadExecutions(content, project.path, project);
 			if (!files.ok) return files;
 			named = files.value.filter(matches);
 		}
@@ -1553,7 +1553,7 @@ async function findDispatched(
 	let found: ExecutionFile | null = null;
 	for (const [name, read] of reads) {
 		if (read.kind !== "read" || !read.source.ok || read.source.data.dispatch_key !== key) continue;
-		const file = viewExecution(name, read, project.uid);
+		const file = viewExecution(name, read, project);
 		if (file.dispatchKey === key && file.issueUid !== null) {
 			found = file;
 			break;

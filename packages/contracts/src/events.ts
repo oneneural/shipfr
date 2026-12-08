@@ -2,6 +2,7 @@ import type { ControlState } from "./control.ts";
 import type { EvidenceOutcome, EvidenceProvenance } from "./evidence.ts";
 import type { GitLinkKind, PullRequestState } from "./git-link.ts";
 import type { EditableField, MoveOverride } from "./issue.ts";
+import type { ForkedFrom, ProjectCheckout } from "./records.ts";
 import type { RequestState } from "./request.ts";
 import type { ReviewDecision } from "./review.ts";
 
@@ -46,6 +47,8 @@ export type ChangeKind =
 	| "project.archived"
 	| "project.unarchived"
 	| "project.unregistered"
+	/** A checkout attached to or detached from a project (ADR 0034): the registry changed, no file. */
+	| "project.checkouts_changed"
 	| "execution.started"
 	| "execution.updated"
 	| "execution.ended"
@@ -163,6 +166,10 @@ export interface RecordChange {
 	 * keeps them as its `fields`, in that order. Absent otherwise.
 	 */
 	readonly restore?: { readonly backup_created_at: string; readonly shipfr_version: string };
+	/** For a `project.checkouts_changed` (ADR 0034): the project's checkouts as they are now. Absent otherwise. */
+	readonly checkouts?: readonly ProjectCheckout[];
+	/** For a `project.added` that a fork made (ADR 0034): the descriptor's `forked_from`, newest first. Absent otherwise. */
+	readonly forked_from?: readonly ForkedFrom[];
 	/**
 	 * Who made an `issue.edited` the service wrote, when the edit named someone: the claim holder's actor, else the
 	 * edit's `actor` (for a signed-in browser, the local user the service runs as); who made an `issue.created`, when

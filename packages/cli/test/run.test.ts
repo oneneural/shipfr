@@ -1,5 +1,6 @@
 import {
 	type AddEvidenceInput,
+	type AddProjectInput,
 	type ArchiveExport,
 	type BulkEditIssuesInput,
 	type BulkItem,
@@ -36,6 +37,7 @@ import {
 	type ReadyList,
 	type ReleaseEdit,
 	type ReleaseNotes,
+	type RelocateProjectInput,
 	type RequestView,
 	type ReviewAdd,
 	type ReviewList,
@@ -78,6 +80,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 	return {
 		addProject: answer,
 		relocateProject: answer,
+		detachCheckout: answer,
 		archiveProject: answer,
 		unarchiveProject: answer,
 		unregisterProject: answer,
@@ -2124,6 +2127,237 @@ describe("project archive, unarchive and unregister (SHIP-300.7)", () => {
 		expect(result.stdout).toBe(
 			"Nothing in ATL has kind issue or document, type bug, status done, label a, b and c, assignee ada, claimed by ship-cl9.\nDocuments left out: these filters are about issues.\n",
 		);
+	});
+});
+
+describe("a copy of a registered project (ADR 0034)", () => {
+	const copyFound: Outcome<unknown> = {
+		ok: false,
+		error: {
+			code: "project.copy_found",
+			message:
+				"ATL (uid 019b3fa1-2ce8-7000-8000-000000000001) is registered at /home/dana/dev/atlas, which still holds it. Is /home/dana/copy/atlas another checkout of ATL, sharing its issues, or a fork: a new project with its own issues from here on? Nothing was changed.",
+			hint: "Run `shipfr project add --attach` to share ATL's issues, or `--fork` to make a new project.",
+			details: {
+				uid: detail.uid,
+				key: "ATL",
+				registered_path: "/home/dana/dev/atlas",
+				path: "/home/dana/copy/atlas",
+				revision: "sha256:aaaa",
+				differs: { paths: [".shipfr/issues/ATL-1-a.md"], more: 2 },
+			},
+		},
+	};
+	const attached = {
+		outcome: "attached",
+		project: {
+			...detail,
+			checkouts: [{ path: "/home/dana/copy/atlas", added_at: "2026-11-29T12:00:00Z" }],
+		},
+		checkout: "/home/dana/copy/atlas",
+		differs: { paths: [".shipfr/issues/ATL-1-a.md"], more: 2 },
+	};
+	const forked = {
+		outcome: "forked",
+		project: {
+			...detail,
+			uid: "019b3fa1-2ce8-7000-8000-0000000000aa",
+			path: "/home/dana/copy/atlas",
+			forked_from: [{ uid: detail.uid, at: "2026-11-29T12:00:00Z" }],
+		},
+		forked_from: { uid: detail.uid, at: "2026-11-29T12:00:00Z" },
+	};
+	/** An api whose addProject answers copy_found until a copy is chosen. */
+	function copyApi() {
+		const calls: AddProjectInput[] = [];
+		const api = fakeApi(copyFound);
+		api.addProject = async (input) => {
+			calls.push(input);
+			if (input.copy === "attach")
+				return {
+					ok: true,
+					value: attached,
+					warnings: [],
+					checkout: "/home/dana/copy/atlas",
+				} as never;
+			if (input.copy === "fork" && input.expected_revision !== undefined) {
+				return { ok: true, value: forked, warnings: [] } as never;
+			}
+			return copyFound as never;
+		};
+		return { api, calls };
+	}
+	const terminal = (answer: string | null) => ({
+		tty: true,
+		env: { NO_COLOR: "1" },
+		stdinTTY: true,
+		readLine: async () => answer,
+	});
+
+	it("asks at a terminal, and attaches on 1", async () => {
+		const { api, calls } = copyApi();
+		const result = await run(["project", "add"], api, terminal("1"));
+		expect(result.code).toBe(0);
+		expect(result.stdout).toContain(
+			"Is ~/copy/atlas\n  1) another checkout of ATL, sharing its issues, or\n   (3 files in its .shipfr/ differ and would be ignored)\n  2) a fork: a new project with its own issues from here on?\nAnswer 1 or 2: ",
+		);
+		expect(result.stdout).toContain("Attached ~/copy/atlas as another checkout of ATL  Atlas");
+		expect(result.stdout).toContain("Ignored  3 files in its .shipfr/ that differ");
+		expect(calls).toStrictEqual([
+			{ cwd: "/home/dana/dev/atlas" },
+			{ cwd: "/home/dana/dev/atlas", copy: "attach" },
+		]);
+	});
+
+	it("forks on 2, at the revision it asked about", async () => {
+		const { api, calls } = copyApi();
+		const result = await run(["project", "add"], api, terminal("fork"));
+		expect(result.code).toBe(0);
+		expect(result.stdout).toContain(
+			"Forked ATL  Atlas: a new project with its own issues from here on",
+		);
+		expect(calls.at(-1)).toStrictEqual({
+			cwd: "/home/dana/dev/atlas",
+			copy: "fork",
+			expected_revision: "sha256:aaaa",
+		});
+	});
+
+	it("changes nothing on another answer, and without a terminal or with --json needs a flag", async () => {
+		for (const options of [terminal(""), terminal(null), {}]) {
+			const { api, calls } = copyApi();
+			const result = await run(["project", "add"], api, options);
+			expect(result.code).toBe(4);
+			expect(result.stderr).toContain("--attach");
+			expect(calls).toHaveLength(1);
+		}
+		const { api, calls } = copyApi();
+		const json = await run(["project", "add", "--json"], api, terminal("1"));
+		expect(json.code).toBe(4);
+		expect(JSON.parse(json.stdout)).toMatchObject({
+			ok: false,
+			error: { code: "project.copy_found" },
+		});
+		expect(calls).toHaveLength(1);
+	});
+
+	it("--fork reads the revision first, then forks with the name given", async () => {
+		const { api, calls } = copyApi();
+		const result = await run(["project", "add", "--fork", "--name", "Atlas fork", "--json"], api);
+		expect(result.code).toBe(0);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			command: "project.add",
+			data: { outcome: "forked" },
+		});
+		expect(calls).toStrictEqual([
+			{ cwd: "/home/dana/dev/atlas", copy: "fork", name: "Atlas fork" },
+			{
+				cwd: "/home/dana/dev/atlas",
+				copy: "fork",
+				expected_revision: "sha256:aaaa",
+				name: "Atlas fork",
+			},
+		]);
+	});
+
+	it("--attach puts the checkout in meta", async () => {
+		const { api } = copyApi();
+		const result = await run(["project", "add", "--attach", "--json"], api);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			ok: true,
+			data: { outcome: "attached" },
+			meta: { checkout: "/home/dana/copy/atlas" },
+		});
+	});
+
+	it("refuses flags that don't go together", async () => {
+		const { api, calls } = copyApi();
+		for (const argv of [
+			["--attach", "--fork"],
+			["--attach", "--init", "--key", "ATL"],
+			["--name", "X"],
+			["--attach", "--name", "X"],
+		]) {
+			const result = await run(["project", "add", ...argv], api);
+			expect(result.code, argv.join(" ")).toBe(2);
+		}
+		expect(calls).toStrictEqual([]);
+	});
+
+	it("names the attached checkout on the project line", async () => {
+		const api = fakeApi({
+			ok: true,
+			value: detail,
+			warnings: [],
+			checkout: "/home/dana/copy/atlas",
+		});
+		const result = await run(["project", "show"], api);
+		expect(result.stdout).toContain(
+			"Checkout    ~/copy/atlas (attached: reaches the queue at Path)",
+		);
+	});
+
+	it("project detach prints what it did", async () => {
+		const calls: unknown[] = [];
+		const api = fakeApi({ ok: false, error: { code: "internal", message: "unused" } });
+		api.detachCheckout = async (input) => {
+			calls.push(input);
+			return { ok: true, value: { project: detail, path: "/home/dana/copy/atlas" }, warnings: [] };
+		};
+		const result = await run(["project", "detach", "../../copy/atlas"], api);
+		expect(result).toStrictEqual({
+			code: 0,
+			stdout:
+				"Detached ~/copy/atlas from ATL  Atlas\nCommands there no longer reach the issues at ~/dev/atlas. Nothing was written in either folder.\n",
+			stderr: "",
+		});
+		expect(calls).toStrictEqual([{ cwd: "/home/dana/dev/atlas", path: "../../copy/atlas" }]);
+		const json = await run(["project", "detach", "--json"], api);
+		expect(JSON.parse(json.stdout)).toMatchObject({ ok: true, command: "project.detach" });
+	});
+
+	it("relocate asks before making a differing checkout the queue", async () => {
+		const differs: Outcome<unknown> = {
+			ok: false,
+			error: {
+				code: "conflict.checkout_differs",
+				message: "1 file in this checkout's .shipfr/ differs from the registered checkout's.",
+				details: { differs: { paths: [".shipfr/issues/ATL-1-a.md"], more: 0 } },
+			},
+		};
+		const relocated = {
+			outcome: "relocated",
+			previous_path: "/home/dana/dev/atlas",
+			previous_state: "attached_checkout",
+			previous_home_branch: null,
+			project: { ...detail, path: "/home/dana/copy/atlas" },
+		};
+		const calls: RelocateProjectInput[] = [];
+		const api = fakeApi(differs);
+		api.relocateProject = async (input) => {
+			calls.push(input);
+			return (
+				input.accept_differences === true ? { ok: true, value: relocated, warnings: [] } : differs
+			) as never;
+		};
+		const no = await run(["project", "relocate"], api, terminal("n"));
+		expect(no.code).toBe(4);
+		expect(no.stdout).toContain(
+			"  .shipfr/issues/ATL-1-a.md\nMake this checkout's files the queue? [y/N] ",
+		);
+		const yes = await run(["project", "relocate"], api, terminal("y"));
+		expect(yes.code).toBe(0);
+		expect(yes.stdout).toContain(
+			"This was an attached checkout: the queue now lives here, and ~/dev/atlas is attached in its place.",
+		);
+		const flag = await run(["project", "relocate", "--accept-differences"], api);
+		expect(flag.code).toBe(0);
+		expect(calls.map((call) => call.accept_differences ?? false)).toStrictEqual([
+			false,
+			false,
+			true,
+			true,
+		]);
 	});
 });
 

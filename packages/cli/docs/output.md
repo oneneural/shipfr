@@ -30,7 +30,7 @@ Success:
 }
 ```
 
-Run from another Git worktree of the project's repository, `meta` also names it: `"meta": { "warnings": [], "worktree": "/Users/dana/dev/atlas-feat" }` ([below](#from-another-git-worktree)).
+Run from another Git worktree of the project's repository, `meta` also names it: `"meta": { "warnings": [], "worktree": "/Users/dana/dev/atlas-feat" }` ([below](#from-another-git-worktree)); run from an attached checkout, `meta.checkout` names that ([below](#in-a-copy-of-a-registered-project)).
 A write made over MCP names who made it in `meta.attribution` ([over MCP](#over-mcp)); the CLI's own envelopes have none.
 
 Failure:
@@ -51,14 +51,14 @@ Failure:
 }
 ```
 
-- `command` is `project.add`, `project.create`, `project.relocate`, `home.show`, `home.set`, `project.list`, `project.show`, `issue.list`, `issue.show`, `issue.create`, `issue.edit`, `workspace`, `service.start`, `service.status`, `service.stop`, `open`, `import.backlog-md`, `import.schema`, `import.check`,
+- `command` is `project.add`, `project.create`, `project.relocate`, `project.detach`, `home.show`, `home.set`, `project.list`, `project.show`, `issue.list`, `issue.show`, `issue.create`, `issue.edit`, `workspace`, `service.start`, `service.status`, `service.stop`, `open`, `import.backlog-md`, `import.schema`, `import.check`,
   or `shipfr` for a usage error before a command is known.
 - `data` is the record from `@shipfr/contracts`:
   `AddProjectResult`, `CreateProjectResult`, `HomeInfo`, `SetHomeResult`, `RelocateProjectResult`, `ProjectList`, `ProjectDetail`, `IssueList`, `IssueShow`, `IssueCreate`, `IssueEdit`, `WorkspaceInfo`, `ServiceStart`, `ServiceStatus`, `ServiceStop` or `WebOpen`.
   Field names are snake_case.
 - `issue_count` on a project counts its issue files, valid or not (the rows `issue list` shows without a filter); null when the project or its `.shipfr/issues/` can't be read. Text output shows it as the ISSUES column and the Issues line, `-` for null.
 - `RelocateProjectResult` (`project relocate`): `outcome` (`relocated`; `branch_accepted` when the folder stays and its Git record changed: a new home branch, recorded for the first time, or removed when the folder left Git; or `already_registered` when nothing changed), `previous_path`,
-  `previous_state` (what the old path holds now: `missing`, `other_project`, `same_folder` when it is a symbolic link to the folder or another spelling of it, or `other_worktree` when it still holds the project in another Git worktree of the same repository; null when the path didn't change),
+  `previous_state` (what the old path holds now: `missing`, `other_project`, `same_folder` when it is a symbolic link to the folder or another spelling of it, `other_worktree` when it still holds the project in another Git worktree of the same repository, or `attached_checkout` when the folder was attached and the old path is attached in its place; null when the path didn't change),
   `previous_home_branch` (the home branch before, when it changed; else null) and `project`, the project at its new path.
 - Every project record (`ProjectSummary`, `ProjectDetail`) has `archived_at`: when the project was archived on this machine (UTC, to the second), or null ([below](#archiving-and-unregistering-a-project)).
   `project list` marks an archived project `archived` and dims it on a terminal, a project whose folder can't be read `unavailable` (`state` `missing`), and counts the archived ones in its summary; `project show` adds an `Archived` line.
@@ -67,7 +67,7 @@ Failure:
   so the command ran in-process (in text, one `warning:` line on stderr).
 - `hint` is null when there is no obvious next step.
   `details` is always an object; `validation.failed`, `schema.unsupported` (from a write) and `edit.refused` put the `file` and its `diagnostics` there, `conflict.stale_revision` the `file`, `expected_revision` and `current_revision`, `conflict.issue_exists` the `file`,
-  `scope.ambiguous` and `identity.ambiguous_id` their `candidates`, `conflict.project_moved` the `uid`, `key`, `registered_path` and `path`, `conflict.project_present` the `uid`, `registered_path`, `path` and, for an unreadable old descriptor, the `reason`.
+  `scope.ambiguous` and `identity.ambiguous_id` their `candidates`, `conflict.project_moved` the `uid`, `key`, `registered_path` and `path`, `project.copy_found` those and the copy's descriptor `revision`, `conflict.checkout_differs` the `path` and `differs`, `conflict.project_present` the `uid`, `registered_path`, `path` and, for an unreadable old descriptor, the `reason`.
 
 ## Issue records
 
@@ -1265,6 +1265,21 @@ While the registered checkout is off its home branch (another branch, a detached
 Reads work with the warning `project.branch_switched`.
 When the registry records a repository but Git can't be run, or the checkout is no longer in that repository, the same calls fail with `store.git_unavailable` and reads warn `project.git_unavailable`.
 The first write or claim on a project registered before this records its home branch, with the warning `project.home_branch_recorded`.
+
+## In a copy of a registered project
+
+A folder that holds a registered project's UID at another path, while the registered path still holds it, is a copy: a second clone, a copied or synced folder ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md)).
+
+- **`project add`** there asks at a terminal (standard input and output a TTY, no `--json`): "1) another checkout of ATL, sharing its issues, or 2) a fork", with how many files of the copy's `.shipfr/` differ. Any other answer changes nothing.
+  Without a terminal it is `project.copy_found` (exit 4), `details` `{ uid, key, registered_path, path, revision, differs }`, and nothing is written.
+- **`project add --attach`** records the folder in the registered entry's `checkouts`, writing nothing in either folder: `outcome` `attached`, `checkout` (the folder), `differs` (`{ paths, more }`: each `.shipfr/` path that differs, at most 50, and a count of the rest) and the warning `project.checkout_differs` when any differ.
+  Commands in an attached checkout then work as in a worktree: `meta.checkout` is the folder, text adds `(from checkout <path>)` to the project line, and `project show` a `Checkout` line; `project show` lists the entry's `Checkouts`.
+  An entry holds at most 32 (`invalid_input` naming `project detach`).
+- **`project add --fork [--name <name>]`** gives the copy a new UID by one edit to its `.shipfr/project.md` (`uid`, `forked_from` and `name` when given): `outcome` `forked`, `forked_from` `{ uid, at }`, and the project under its new UID. `--fork` reads the copy's revision first, and a descriptor changed between is `conflict.stale_revision` (exit 4). `project show` adds a `Forked from` line.
+  The fork keeps the key, so `--project ATL` is `scope.ambiguous`: name it by its path or UID.
+- **`project detach [path]`** (`project.detach`, `DetachCheckoutResult`: `project` and `path`) removes the checkout, by path when its folder is gone. A folder not attached is `invalid_input`.
+- **`project relocate`** in an attached checkout makes it the registered path and attaches the old one (`previous_state` `attached_checkout`). When the two `.shipfr/` differ it asks at a terminal (`[y/N]`), and is otherwise `conflict.checkout_differs` (exit 4, `details.differs`) unless `--accept-differences` is given.
+- **Every other command** in a copy is still `conflict.project_moved`, with the hint "Run `shipfr project add` here to attach this checkout or fork it."
 
 ## Through a repository binding
 

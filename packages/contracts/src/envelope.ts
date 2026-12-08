@@ -13,6 +13,7 @@ export type CommandName =
 	| "home.show"
 	| "home.set"
 	| "project.relocate"
+	| "project.detach"
 	| "project.bind"
 	| "project.unbind"
 	| "project.list"
@@ -169,6 +170,8 @@ export interface SuccessEnvelope<T> {
 		readonly worktree?: string;
 		/** The repository binding the command reached its project through (ADR 0016), when it did. */
 		readonly binding?: BindingRoute;
+		/** The attached checkout the command ran in, when it reached the project's registered checkout from one (ADR 0034). */
+		readonly checkout?: string;
 		/** Who made a write through an MCP session (ADR 0014): its profile, actor, `via` and session ID. */
 		readonly attribution?: Attribution;
 	};

@@ -51,6 +51,7 @@ const runtime = (store: RuntimeStore): RuntimeStore => ({
 	interruptedWrites: (projectUid) => store.interruptedWrites(projectUid),
 	projectsWithOpenWrites: () => store.projectsWithOpenWrites(),
 	peekInterruptedWrites: (projectUid) => store.peekInterruptedWrites(projectUid),
+	openForks: (folder) => store.openForks(folder),
 	blockWrite: (id, revision, now) => store.blockWrite(id, revision, now),
 	dropWrite: (id) => store.dropWrite(id),
 	readClaim: (key, token) => store.readClaim(key, token),

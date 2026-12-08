@@ -139,6 +139,7 @@ function kindOf(change: Exclude<Change, { kind: "document.changed" }>): Activity
 		case "execution.updated":
 		case "project.relocated":
 		case "project.unregistered":
+		case "project.checkouts_changed":
 		// Requests to people (ADR 0029) are not in the activity log yet: they reach clients as events only.
 		case "request.created":
 		case "request.resolved":

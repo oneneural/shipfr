@@ -30,12 +30,16 @@ export type ErrorCode =
 	| "project.not_registered"
 	| "project.archived"
 	| "project.unavailable"
+	/** `project add` in a copy without `--attach` or `--fork` (ADR 0034): `details.revision` is the copy's descriptor. */
+	| "project.copy_found"
 	| "binding.not_a_repository"
 	| "git_link.no_checkout"
 	| "ready.none"
 	| "conflict.project_moved"
 	| "conflict.path_registered"
 	| "conflict.project_present"
+	/** `project relocate` into an attached checkout whose `.shipfr/` differs from the registered one (ADR 0034). */
+	| "conflict.checkout_differs"
 	| "conflict.stale_revision"
 	| "conflict.issue_exists"
 	| "conflict.request_exists"
@@ -161,12 +165,14 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"project.not_registered": "not_found",
 	"project.archived": "conflict",
 	"project.unavailable": "store_unavailable",
+	"project.copy_found": "ambiguous_project",
 	"binding.not_a_repository": "invalid_argument",
 	"git_link.no_checkout": "invalid_argument",
 	"ready.none": "not_found",
 	"conflict.project_moved": "recovery_required",
 	"conflict.path_registered": "recovery_required",
 	"conflict.project_present": "recovery_required",
+	"conflict.checkout_differs": "conflict",
 	"conflict.stale_revision": "conflict",
 	"conflict.issue_exists": "conflict",
 	"conflict.request_exists": "conflict",

@@ -48,6 +48,7 @@ import { issueContext } from "./context.ts";
 import { controlNotices, withNotices } from "./control-notices.ts";
 import { listControls, showControl } from "./control-reads.ts";
 import { ackControl, cancelExecution, releaseControl, retryExecution } from "./control-writes.ts";
+import { detachCheckout } from "./copies.ts";
 import { createIssue } from "./create-issue.ts";
 import { createProject } from "./create-project.ts";
 import { listCycles, showCycle } from "./cycle-views.ts";
@@ -291,6 +292,7 @@ function buildShipfr(ports: Ports): Shipfr {
 				[],
 				resolved.worktree,
 				resolved.binding,
+				resolved.checkout,
 			);
 		}
 		// A read notes a format upgrade that applies (ADR 0032), and never runs one.
@@ -298,7 +300,13 @@ function buildShipfr(ports: Ports): Shipfr {
 			mode === "read" && project.state !== "missing"
 				? [...(await readWarnings(git, project)), ...(await upgradeNote(ports, project))]
 				: [];
-		return decorate(await work(project), warnings, resolved.worktree, resolved.binding);
+		return decorate(
+			await work(project),
+			warnings,
+			resolved.worktree,
+			resolved.binding,
+			resolved.checkout,
+		);
 	};
 
 	/**
@@ -455,6 +463,9 @@ function buildShipfr(ports: Ports): Shipfr {
 		// Writes only the registry, under the project's lock and then the registry's.
 		relocateProject: ({ actor, ...input }) =>
 			guard(() => as(actor, (by) => relocateProject(by, input))),
+		// Writes only the registry: one checkout leaves the entry (ADR 0034).
+		detachCheckout: ({ actor, ...input }) =>
+			guard(() => as(actor, (by) => detachCheckout(by, input))),
 		// Archiving, unarchiving and unregistering write only the registry, under the project's lock (ADR 0013).
 		archiveProject: (input) => guard(() => archiving(input, "archive")),
 		unarchiveProject: (input) => guard(() => archiving(input, "unarchive")),
@@ -983,6 +994,7 @@ function buildShipfr(ports: Ports): Shipfr {
 				let scope: SearchScope = everyProject;
 				let worktree: string | undefined;
 				let binding: BindingRoute | undefined;
+				let checkout: string | undefined;
 				if (input.all !== true) {
 					const resolved = await resolveProject(input.scope, projects, reader.content, git);
 					if (resolved.ok) {
@@ -992,6 +1004,7 @@ function buildShipfr(ports: Ports): Shipfr {
 						scope = { kind: "project", projects: [project] };
 						worktree = resolved.worktree;
 						binding = resolved.binding;
+						checkout = resolved.checkout;
 					} else if (
 						!(resolved.error.code === "scope.no_project" && input.scope.project === undefined)
 					) {
@@ -1016,7 +1029,7 @@ function buildShipfr(ports: Ports): Shipfr {
 					scope,
 					input,
 				);
-				return decorate(found, warnings, worktree, binding);
+				return decorate(found, warnings, worktree, binding, checkout);
 			}),
 		// The workflow is read from the registered checkout, never written by these two (ADR 0012).
 		showWorkflow: ({ scope }) =>
@@ -1096,6 +1109,7 @@ function buildShipfr(ports: Ports): Shipfr {
 				let scope: ActivityScope = { kind: "workspace", projects };
 				let worktree: string | undefined;
 				let binding: BindingRoute | undefined;
+				let checkout: string | undefined;
 				if (input.all !== true) {
 					const resolved = await resolveProject(
 						given,
@@ -1107,6 +1121,7 @@ function buildShipfr(ports: Ports): Shipfr {
 						scope = { kind: "project", project: resolved.value };
 						worktree = resolved.worktree;
 						binding = resolved.binding;
+						checkout = resolved.checkout;
 					} else if (!(resolved.error.code === "scope.no_project" && given.project === undefined)) {
 						// A folder in no project shows every project's activity, as a search does.
 						return resolved;
@@ -1126,6 +1141,7 @@ function buildShipfr(ports: Ports): Shipfr {
 					[],
 					worktree,
 					binding,
+					checkout,
 				);
 			}),
 		// Takes over a live execution and its claim at the next generation, under the project lock (ADR 0014).

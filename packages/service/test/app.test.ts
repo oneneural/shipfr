@@ -81,6 +81,7 @@ const HOLDER = {
 const validInputs: Record<keyof ShipfrApi, unknown> = {
 	addProject: { cwd: "/a", path: "b", init: { key: "ATL", name: "Atlas" } },
 	relocateProject: { cwd: "/a" },
+	detachCheckout: { cwd: "/a" },
 	archiveProject: { cwd: "/a", ref: "ATL" },
 	unarchiveProject: { cwd: "/a", ref: "ATL" },
 	unregisterProject: { cwd: "/a", ref: "ATL" },

@@ -24,6 +24,7 @@ export function envelopeOf<T>(
 				warnings: outcome.warnings,
 				...(outcome.worktree === undefined ? {} : { worktree: outcome.worktree }),
 				...(outcome.binding === undefined ? {} : { binding: outcome.binding }),
+				...(outcome.checkout === undefined ? {} : { checkout: outcome.checkout }),
 				...(attribution === undefined ? {} : { attribution }),
 			},
 		};

@@ -23,6 +23,8 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   Writes nothing.
 - `shipfr home set PATH`: records the home in the registry; projects already registered stay where they are.
   `SHIPFR_PROJECTS_HOME` overrides it.
+- `shipfr project add --attach` or `--fork [--name NAME]`, in a copy of a registered project: attaches the folder as another checkout, sharing the project's issues and writing no file, or makes it a new project by one edit to its `.shipfr/project.md` (`uid` and `forked_from`). At a terminal, `project add` asks which ([ADR 0034](../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md)).
+- `shipfr project detach [path]`: stops an attached checkout reaching its project's issues; writes no file.
 - `shipfr project relocate [path]`: after moving or renaming a project's folder: points its registration at the folder (default: here), found upward like `add`.
   Prints the old and new path and what the old path holds now.
   Writes only the registry; refused when the old path still holds the project (a copy) or its descriptor can't be read.

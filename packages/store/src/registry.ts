@@ -15,6 +15,7 @@ import {
 	PortFailure,
 	type Registry,
 	type RegistryBinding,
+	type RegistryCheckout,
 	type RegistryDecision,
 	type RegistryEntry,
 	type RegistrySnapshot,
@@ -95,7 +96,9 @@ export function createFileRegistry(dataFolder: string, options: RegistryOptions 
 									? bindEntry(current, decision.entry)
 									: decision.kind === "archive"
 										? archiveEntry(current, decision.entry)
-										: unregisterEntry(current, decision.entry);
+										: decision.kind === "checkouts"
+											? checkoutsEntry(current, decision.entry, decision.move === true)
+											: unregisterEntry(current, decision.entry);
 					await write({ ...current.raw, schema_version: REGISTRY_VERSION, projects });
 					return decision;
 				},
@@ -345,6 +348,30 @@ function archiveEntry(current: RegistryFile, entry: RegistryEntry): unknown[] {
 	});
 }
 
+/**
+ * The raw entries with `checkouts` of the one whose UID is `entry.uid` set to `entry.checkouts`, sorted by path
+ * (removed when there are none), and with `move` its path and Git record as `moveEntry` sets them (ADR 0034). A checkout
+ * that is unchanged keeps its raw object, so keys this version doesn't know survive; everything else stays as read.
+ */
+function checkoutsEntry(current: RegistryFile, entry: RegistryEntry, move: boolean): unknown[] {
+	const index = indexOf(current, entry, "change the checkouts of");
+	const base = move ? moveEntry(current, entry) : [...current.rawProjects];
+	return base.map((raw, i) => {
+		if (i !== index) return raw;
+		const { checkouts: old, ...rest } = raw as Record<string, unknown>;
+		const before = Array.isArray(old) ? (old as Record<string, unknown>[]) : [];
+		const checkouts = [...(entry.checkouts ?? [])]
+			.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+			.map(
+				(checkout) =>
+					before.find(
+						(kept) => kept.path === checkout.path && kept.added_at === checkout.added_at,
+					) ?? { path: checkout.path, added_at: checkout.added_at },
+			);
+		return checkouts.length === 0 ? rest : { ...rest, checkouts };
+	});
+}
+
 /** The raw entries without the one whose UID is `entry.uid` (ADR 0013); the others stay exactly as read. */
 function unregisterEntry(current: RegistryFile, entry: RegistryEntry): unknown[] {
 	const index = indexOf(current, entry, "unregister");
@@ -430,12 +457,19 @@ function parseRegistry(path: string, text: string): RegistryFile {
 				`has an invalid archived_at value in the project entry at index ${index} (it needs a timestamp)`,
 			);
 		}
+		const checkouts = parseCheckouts(entry.checkouts);
+		if (checkouts === null) {
+			throw invalid(
+				`has an invalid checkouts value in the project entry at index ${index} (it needs a list of objects with an absolute path and added_at)`,
+			);
+		}
 		const base = {
 			uid: entry.uid as string,
 			path: entry.path as string,
 			added_at: entry.added_at as string,
 			...(bindings.length === 0 ? {} : { bindings }),
 			...(archived === undefined ? {} : { archived_at: archived }),
+			...(checkouts.length === 0 ? {} : { checkouts }),
 		};
 		if (entry.git === undefined) return base;
 		const git = entry.git as Record<string, unknown> | null;
@@ -526,4 +560,26 @@ function parseBindings(value: unknown): RegistryBinding[] | null {
 		bindings.push({ key: binding.key, common_dir: binding.common_dir, path: binding.path });
 	}
 	return bindings;
+}
+
+/** An entry's `checkouts` (ADR 0034): none when absent; null when it is not a list of valid checkouts. */
+function parseCheckouts(value: unknown): RegistryCheckout[] | null {
+	if (value === undefined) return [];
+	if (!Array.isArray(value)) return null;
+	const checkouts: RegistryCheckout[] = [];
+	for (const item of value) {
+		const checkout = item as Record<string, unknown> | null;
+		if (
+			typeof checkout !== "object" ||
+			checkout === null ||
+			Array.isArray(checkout) ||
+			typeof checkout.path !== "string" ||
+			!isAbsolute(checkout.path) ||
+			typeof checkout.added_at !== "string"
+		) {
+			return null;
+		}
+		checkouts.push({ path: checkout.path, added_at: checkout.added_at });
+	}
+	return checkouts.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }

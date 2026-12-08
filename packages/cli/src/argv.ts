@@ -95,6 +95,7 @@ export function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "add") return "project.add";
 		if (words[1] === "create") return "project.create";
 		if (words[1] === "relocate") return "project.relocate";
+		if (words[1] === "detach") return "project.detach";
 		if (words[1] === "list") return "project.list";
 		if (words[1] === "show") return "project.show";
 		if (words[1] === "reset-claims") return "project.reset-claims";

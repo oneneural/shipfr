@@ -51,7 +51,8 @@ They run every command in-process and check:
 - text, JSON and exit codes, and that read commands change nothing;
 - that `issue create` numbers new issues as ADR 0001 says, never overwrites a file and leaves nothing behind when a write fails;
 - that `issue edit` changes only the values asked for, refuses files and values it must not write, fails safely and never loses a racing change;
-- that `project relocate` follows a renamed, moved or symlinked folder and refuses a copy.
+- that `project relocate` follows a renamed, moved or symlinked folder and refuses a copy;
+- that a copy of a registered project is attached or forked (`project-copies.test.ts`), and a fork killed at each step is settled (`crash.test.ts`).
 
 ## The service
 

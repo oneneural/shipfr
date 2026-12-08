@@ -471,3 +471,48 @@ describe("a review write that stopped mid-way", () => {
 		expect(content.reviewWrites).toHaveLength(2);
 	});
 });
+
+describe("in a fork (ADR 0034)", () => {
+	const FORK_UID = "019b3fa1-2ce8-7000-8000-0000000000f1";
+	const OTHER_UID = "019b3fa1-2ce8-7000-8000-0000000000f2";
+
+	it("reads a carried review as the fork's own, still verified by its seal; another project's is a mismatch", async () => {
+		const content = new MemoryContent().descriptor(
+			ROOT,
+			descriptorText(FORK_UID, "ATL", "Atlas", [
+				"forked_from:",
+				`  - uid: "${ATLAS_UID}"`,
+				'    at: "2026-12-01T09:00:00Z"',
+			]),
+		);
+		content.issue(ROOT, "ATL-1-one.md", withPlan(1));
+		content.review(ROOT, "ATL-1-r1.md", reviewText("ATL-1-r1", {}, `${PLAN}\n`, TEST_KEY));
+		content.review(
+			ROOT,
+			"ATL-1-r2.md",
+			reviewText("ATL-1-r2", { project_uid: OTHER_UID }, `${PLAN}\n`, TEST_KEY),
+		);
+		const ports = memoryPorts(
+			content,
+			new MemoryRegistry().with({ uid: FORK_UID, path: ROOT, added_at: "2026-12-01T09:00:00Z" }),
+		);
+		ports.seals.key = TEST_KEY;
+		const api = createShipfr(ports);
+		const shown = value(await api.showIssue({ scope, ref: "ATL-1" }));
+		expect(shown.issue.diagnostics).toStrictEqual([]);
+		expect(shown.reviews?.state).toBe("approved");
+		expect(shown.reviews?.reviews.map((r) => [r.id, r.standing])).toStrictEqual([
+			["ATL-1-r1", "verified"],
+			["ATL-1-r2", "invalid"],
+		]);
+		const listed = value(await api.listReviews({ scope, ref: "ATL-1" }));
+		expect(JSON.stringify(listed)).toContain("validation.project_mismatch");
+
+		// A new review in the fork is written under the fork's UID.
+		const added = await api.reviewPlan(approve());
+		expect(added.ok).toBe(true);
+		const file = content.reviews.get(ROOT)?.get("ATL-1-r3.md");
+		const written = typeof file === "string" ? file : new TextDecoder().decode(file);
+		expect(written).toContain(`project_uid: "${FORK_UID}"`);
+	});
+});

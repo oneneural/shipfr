@@ -18,6 +18,7 @@ import {
 	evidenceViewOf,
 	loadIssueEvidence,
 } from "./evidence.ts";
+import type { ProjectOwner } from "./forks.ts";
 import { success } from "./outcome.ts";
 import type { ContentReader, ReviewSeals } from "./ports.ts";
 import { issueReviewsOf, loadIssueReviews, type ReviewFile } from "./reviews.ts";
@@ -40,12 +41,12 @@ export const NO_COMPLETION_FILES: CompletionFiles = { reviews: [], evidence: [] 
  */
 export async function loadCompletionFiles(
 	ports: { readonly content: ContentReader; readonly seals: ReviewSeals },
-	project: { readonly path: string; readonly uid: string },
+	project: { readonly path: string } & ProjectOwner,
 	issue: { readonly id: string | null; readonly uid: string | null },
 ): Promise<Outcome<CompletionFiles>> {
-	const reviews = await loadIssueReviews(ports, project.path, project.uid, issue);
+	const reviews = await loadIssueReviews(ports, project.path, project, issue);
 	if (!reviews.ok) return inFolder(reviews.error, REVIEWS_FOLDER);
-	const evidence = await loadIssueEvidence(ports.content, project.path, project.uid, issue);
+	const evidence = await loadIssueEvidence(ports.content, project.path, project, issue);
 	if (!evidence.ok) return inFolder(evidence.error, EVIDENCE_FOLDER);
 	return success({ reviews: reviews.value, evidence: evidence.value });
 }
