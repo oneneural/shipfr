@@ -229,7 +229,7 @@ A check whose input can't be read is `skipped`, with `details.reason`. For examp
 
 #### The result
 
-- **`HealthReport`:** `{ checks, summary: { ok, warn, fail, skipped }, projects: [{ uid, key, path }] }`, in the table's order, projects sorted by key then path.
+- **`HealthReport`:** `{ checks, summary: { ok, warn, fail, skipped }, projects: [{ uid, key, path }], ran_in }`, in the table's order, projects sorted by key then path.
 - **Nothing failed** (warnings allowed): `ok: true`, exit 0.
 - **Any fail:** `doctor.problems_found` (`validation_failed`, exit 5), with message "N problems found; nothing was changed.", hint "Run each fix above, then `shipfr doctor` again.", and `details.report` holding the whole `HealthReport`.
 - **Human output:** an aligned `status group/name message` table, each `warn` and `fail` followed by a dimmed `fix:` line, then the summary.
@@ -240,8 +240,11 @@ A check whose input can't be read is `skipped`, with `details.reason`. For examp
 - **`checkHealth` always succeeds with the report** when it can run: failed checks are inside it, `ok: true`. HTTP and MCP answer that way.
 - **CLI:** `shipfr doctor` runs `checkHealth` in the CLI's own process, never through the service, so it works while the service is down and judges the service from outside. Its `service` check reads `service/service.json` as `service status` does. The CLI alone turns a report with a `fail` into `doctor.problems_found` and exit 5.
 - **HTTP:** `POST /v1/checkHealth`, a token route and a browser route, read-only, owner-checked, and `local_only` for the browser ([below](#browser-routes-added-amends-adr-0020)). It runs in the service's process.
-- **MCP:** `health_check` (`project?`, `links?`), read-only, one more tool (77). MCP reaches ShipFR through the service ([ADR 0004](0004-mcp-through-the-local-service.md)), so it runs in the service's process too.
-- **Run in the service,** three checks judge the service's own environment, not the caller's, so they are `skipped` with `details.reason: "in_service"` and the fix "Run `shipfr doctor` in a terminal": `install/node`, `install/path` and `install/mcp`. `service/service` reports the service answering, with its version and `owner_check`.
+- **MCP:** `health_check` (`project?`, `links?`), read-only, one more tool (77). Like every MCP call it goes through the running service when there is one, and runs in the MCP server's own process otherwise (`apps/shipfr/src/routed-api.ts`).
+- **Where it ran decides three checks.** `install/node`, `install/path` and `install/mcp` judge the process that runs them:
+  - **In the service's process** (HTTP, or MCP with a service running) they would judge the service's environment, not the caller's, so they are `skipped` with `details.reason: "in_service"` and the fix "Run `shipfr doctor` in a terminal". `service/service` then reports the service answering, with its version and `owner_check`.
+  - **In the CLI's or the MCP server's own process** (`shipfr doctor`, or MCP with no service running) they run, and judge that process's environment: the terminal's, or the one the MCP client started the server with. `service/service` reads the service's files from outside, as `service status` does.
+  - The report's `ran_in` says which: `"cli"`, `"mcp"` or `"service"`.
 
 #### `shipfr doctor` and `shipfr mcp doctor` (go note 2)
 
@@ -379,7 +382,7 @@ Without `--links`, a doctor run reads the registry, the data folder's file heade
   2. Under the new UID's project lock, it opens a journal entry (operation `project.fork`, the descriptor's path, both revisions, the copy's folder), then writes the descriptor.
   3. It registers the folder under the registry lock, then ends the entry. Event `project.added`, with `forked_from` in its payload.
 - **A fork killed part-way:**
-  - **Before the descriptor was written:** the folder is still a copy, and the entry names an unregistered UID. `project add` run in that folder settles it (the descriptor still holds the old revision, so the entry ends with nothing written) and asks again.
+  - **Before the descriptor was written:** the folder is still a copy, and the entry names an unregistered UID. Open entries are kept by project UID (`interruptedWrites`), and the folder still holds the old one, so the runtime store gains a lookup of open `project.fork` entries by the folder they record (`openForks(path)`), which `project add` calls in a copy. `project add` run in that folder settles it (the descriptor still holds the old revision, so the entry ends with nothing written) and asks again.
   - **Between the descriptor and the registry:** the folder holds a project with a new, unregistered UID. Nothing resolves it until `project add` runs there. That registers it, as for any unregistered project (it is no longer a copy), and settles the entry forward, since the descriptor holds the new revision. The project's first write would settle it too.
   - Until then, `settleOnStart` reports the entry `skipped` (`not registered`, as for any unregistered project's entry), and `doctor`'s `journal` check names the folder and `shipfr project add`.
   - **Tests:** a failure injected after the journal entry and before the descriptor write, and another after the descriptor write and before the registry write, each followed by `project add` in the folder, by a service start, and by `doctor`.
@@ -515,8 +518,11 @@ atlas-site/
 - **Every link is relative and names a file,** never a folder: `../issues/ATL-1.html`, never `issues/`.
 - **Nothing but images is a separate file,** so no page depends on how a browser treats `file://` origins (Firefox gives each file its own). Each page carries its CSS inline. `index.html` also carries the search script inline and the search index as data (`<script type="application/json" id="search-index">`, never run). Every other page links to `index.html` to search.
 - **The search index** lists each page: ID, kind, title, page and up to 32 KiB of plain text (`plainText`).
+  - Its JSON is written with `<`, `>` and `&` escaped as `\u003c`, `\u003e` and `\u0026`, and U+2028 and U+2029 as `\u2028` and `\u2029`, so no record text can close the `<script>` element or be read as markup. `JSON.parse` gives the same text back.
+  - **Tested** with a record whose title and body hold `</script><img src=x onerror=alert(1)>`: the page has one `<script type="application/json">` element, no `<img>` outside the rendered body, and search finds the record by that text.
 - **The search script** (no library) matches every word of the query as a prefix of a word in the ID, title or text, lowercased and NFC-normalised. It ranks a match in the ID, then in the title, then in the text, then by ID.
 - **No request leaves a page.** Each page has `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-…'; script-src 'sha256-…'; img-src 'self' file:; form-action 'none'; base-uri 'none'">`, the hashes being those of its own inline style and script. Pages use system fonts.
+  - A hashed `style-src` also blocks every `style=` attribute, so no page has one: the static mode renders a GFM table column's alignment as a class (`align-left`, `align-center`, `align-right`) that the inline CSS styles, and anything else the board styles inline gets a class the same way. The static rendering test fails on any `style=` attribute.
 - **Tested** in the installed Chrome from `file://` (search, links, images, no request in Playwright's log). Firefox and Safari are checked by hand for SHIP-357.8 and recorded in its PR.
 - **Light and dark** follow `prefers-color-scheme`, with [DESIGN.md](../../DESIGN.md)'s colour tokens.
 
@@ -529,8 +535,9 @@ atlas-site/
   - images come from the site's asset map (`assets/...`, or alt text), never from `imageQuery`, so no `QueryClient` is needed;
   - Mermaid blocks render as their source in a code block (no `DiagramBlock`, no script);
   - no copy, anchor or append buttons, and no `AppendContext`;
+  - no `style` attribute: table alignment and any other inline style become classes;
   - links come from the link map, by the rules that follow.
-- **Tested** by rendering a fixture with an image, a Mermaid block, code, a heading, a wiki link and an issue reference through `renderToStaticMarkup` with no providers: no `<button>`, no `<script>`, every `href` and `src` from the maps.
+- **Tested** by rendering a fixture with an image, a Mermaid block, code, a heading, a wiki link, an issue reference and an aligned table through `renderToStaticMarkup` with no providers: no `<button>`, no `<script>`, no `style=` attribute, every `href` and `src` from the maps.
 - **Links:**
   - A link whose target is selected goes to its page.
   - A link to a record or document not selected is plain text with the title "Not in this snapshot". It is never a broken link, and it is listed in the manifest's `left_out`.
@@ -578,7 +585,7 @@ atlas-site/
 | `doctor.fork_reviews` | finding | warn | a fork's reviews trusted only through a restored key |
 | `doctor.link_unresolved` | finding | warn | with `--links`, a record link that resolves nowhere |
 | `doctor.fork_after` | finding | warn | a carried record made in the original after the fork |
-| `import.source_invalid`, `reason: "too_many_files"` | error | `invalid_argument`, as the code is | a Markdown folder of more than 10,000 files |
+| `import.source_invalid`, `reason: "too_many_files"` | error | `validation_failed` (exit 5), as the code is | a Markdown folder of more than 10,000 files |
 | `service.refused`, `reason: "local_only"` | error, a new reason | `store_unavailable`, answered 403 | `addProject`, `mountDocs`, `unmountDocs`, `checkHealth`, `home` or `workspace` from the browser off loopback |
 | `project.checkouts_changed` | event | | attach and detach |
 | `settings.changed` | event | | `setSettings` through the service |
