@@ -907,3 +907,43 @@ describe("a crafted backup (review r1)", () => {
 		expect(printed).not.toContain("owned");
 	}, 60_000);
 });
+
+describe("the project.restored entry (review r2, 1)", () => {
+	it("is recorded by every restore that registers or relocates, and once by a rerun after a kill", async () => {
+		const { backup } = await machineA();
+		const b = machine();
+		const count = async (at: string): Promise<number> =>
+			success<ActivityList>(await b.run(["activity", "--kind", "project.restored", "--json"], at))
+				.data.entries.length;
+		const restore = async (into: string): Promise<BackupRestored> => {
+			const run = await b.run(["backup", "restore", backup, "--into", into, "--json"]);
+			expect(run.code, run.stdout).toBe(0);
+			return success<BackupRestored>(run).data;
+		};
+		const unregister = async (): Promise<void> => {
+			const run = await b.run(["project", "unregister", "ATL"]);
+			expect(run.code, run.stdout + run.stderr).toBe(0);
+		};
+		const folder = (name: string): string => join(b.home, "r", name);
+
+		expect((await restore(folder("valid"))).registration).toBe("registered");
+		expect(await count(folder("valid"))).toBe(1);
+		await unregister();
+		expect((await restore(folder("valid2"))).registration).toBe("registered");
+		expect(await count(folder("valid2"))).toBe(2);
+		renameSync(folder("valid2"), folder("aside"));
+		expect((await restore(folder("valid3"))).registration).toBe("relocated");
+		expect(await count(folder("valid3"))).toBe(3);
+
+		// Killed after registering, with three older entries in the log: the rerun records this restore's, once.
+		await unregister();
+		const args = ["backup", "restore", backup, "--into", folder("valid4"), "--json"];
+		const killed = await runProcess(b, args, b.home, { step: "registry", via: crashEntry });
+		expect(killed.signal, killed.stderr).toBe("SIGKILL");
+		expect(await count(folder("valid4"))).toBe(3);
+		expect((await runProcess(b, args, b.home)).code).toBe(0);
+		expect(await count(folder("valid4"))).toBe(4);
+		expect((await runProcess(b, args, b.home)).code).toBe(0);
+		expect(await count(folder("valid4"))).toBe(4);
+	}, 60_000);
+});

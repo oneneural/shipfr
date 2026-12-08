@@ -212,7 +212,7 @@ async function restoreAt(
 			warnings.push({
 				code: "restore.row_dropped",
 				severity: "warning",
-				message: `The execution ${row.uid} was left out: its file ${row.file} isn't in the backup.`,
+				message: `The execution ${printable(row.uid)} was left out: its file ${printable(row.file)} isn't in the backup.`,
 			});
 		}
 		const added = await register(ports, checked, real, relocate === null ? null : relocate.path);
@@ -302,9 +302,10 @@ async function restoreAt(
 }
 
 /**
- * Whether step 10 still owes the project's `project.restored` entry: this run registered it, or an earlier run did
- * and its import is done, and the log holds no such entry of the project. A log that can't be read gets the entry
- * only from the run that registered the project, so a rerun never records a second one.
+ * Whether step 10 owes the project's `project.restored` entry. Always when this run registered or relocated it. On a
+ * rerun whose import an earlier run did (killed before step 10), only when the log holds no such entry of the project
+ * as new as that import's epoch row, so the earlier restores' entries never count and the rerun never adds a second.
+ * A log that can't be read gets the entry only from the run that registered the project.
  */
 async function restoredEntryDue(
 	ports: RestorePorts,
@@ -314,13 +315,20 @@ async function restoredEntryDue(
 		readonly runtime: { readonly import: RestoreImport };
 	},
 ): Promise<boolean> {
-	const registered = done.registration === "registered" || done.registration === "relocated";
-	if (!registered && done.runtime.import !== "done") return false;
+	if (done.registration === "registered" || done.registration === "relocated") return true;
+	if (done.runtime.import !== "done") return false;
+	const runtime = await ports.runtime.readExecutions(uid);
+	const imported = runtime.kind === "read" ? runtime.epoch.rotatedAt : null;
+	if (imported === null) return false;
 	const read = await ports.activity
 		?.read({ projects: [uid], kinds: ["project.restored"], limit: 1 })
 		.catch(() => null);
-	if (read === undefined || read === null || read.kind === "unavailable") return registered;
-	return read.kind === "missing" || read.records.length === 0;
+	if (read === undefined || read === null || read.kind === "unavailable") return false;
+	if (read.kind === "missing") return true;
+	// The newest entry first; whole seconds, as the log and the epoch row may keep different precision.
+	const second = (at: string): number => Math.floor(Date.parse(at) / 1000);
+	const newest = read.records[0];
+	return newest === undefined || second(newest.at) < second(imported);
 }
 
 /** `restore.runtime_conflict`: the backup's executions name UIDs this machine holds for another project. */
@@ -834,4 +842,13 @@ async function liveClaims(ports: RestorePorts, uid: string): Promise<number> {
 	let live = 0;
 	for (const claim of read.claims.values()) if (isLive(claim, time, read.epoch.epoch)) live += 1;
 	return live;
+}
+
+/** A backup's text in a message: every C0 and C1 control, DEL, bidi and invisible mark as `\\uXXXX`. */
+function printable(text: string): string {
+	return text.replace(
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this escapes.
+		/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g,
+		(char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+	);
 }

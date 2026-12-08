@@ -524,7 +524,11 @@ function asRuntime(data: unknown, projectUid: string): BackupRuntime | null {
 		!Array.isArray(executions) ||
 		!executions.every(
 			(row) =>
-				isRow(row, projectUid) && typeof row.uid === "string" && typeof row.file === "string",
+				isRow(row, projectUid) &&
+				typeof row.uid === "string" &&
+				EXECUTION_UID.test(row.uid) &&
+				typeof row.file === "string" &&
+				EXECUTION_FILE.test(row.file),
 		) ||
 		!Array.isArray(agents) ||
 		!agents.every(isAgent)
@@ -551,9 +555,21 @@ function isAgent(agent: unknown): agent is BackupAgent {
 /** The descriptor's path in the content part. */
 const DESCRIPTOR_PATH = ".shipfr/project.md";
 
-/** `.git`, in any case and with the trailing dots or spaces Windows drops: a Git folder at any depth. */
+/** An execution's UID, as ShipFR makes them: a UUID in lowercase. */
+const EXECUTION_UID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** An execution's file, as ShipFR writes them: `.shipfr/executions/<name>.md`, a name of safe characters. */
+const EXECUTION_FILE = /^\.shipfr\/executions\/[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.md$/;
+
+/**
+ * A Git folder at any depth, as a volume may read a name: `.git` in any case, with an NTFS stream suffix
+ * (`.git::$INDEX_ALLOCATION`) or the trailing dots or spaces Windows drops, or a short name `GIT~1`.
+ */
 function hasGitSegment(path: string): boolean {
-	return path.split("/").some((segment) => segment.replace(/[. ]+$/, "").toLowerCase() === ".git");
+	return path.split("/").some((segment) => {
+		const name = (segment.split(":")[0] ?? "").replace(/[. ]+$/, "").toLowerCase();
+		return name === ".git" || /^git~\d+$/.test(name);
+	});
 }
 
 /**

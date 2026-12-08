@@ -8,6 +8,7 @@ import type { BackupArchive, BackupArchiveEntry } from "../src/ports.ts";
 
 const UID = "019b3fa1-2ce8-7000-8000-000000000001";
 const AT = "2026-12-01T10:00:00Z";
+const EXECUTION = "019b3fa1-2ce8-7000-8000-000000000901";
 const KEY = new Uint8Array(Array.from({ length: 32 }, (_, i) => (i * 53 + 7) & 0xff));
 const encoder = new TextEncoder();
 const sha = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
@@ -41,7 +42,7 @@ function parts(change: (parts: Parts) => void = () => undefined): Parts {
 			{ project_uid: UID, epoch: 2, rotated_at: AT, reason: "reset", rotated_by: "dana" },
 		],
 		claims: [{ project_uid: UID, issue_uid: "i1", generation: 1, state: "held" }],
-		executions: [{ project_uid: UID, uid: "e1", file: "ATL-1-e1.md" }],
+		executions: [{ project_uid: UID, uid: EXECUTION, file: ".shipfr/executions/ATL-1-e1.md" }],
 		agents: [{ name: "ship-cl", added_at: AT }],
 	};
 	const p: Parts = {
@@ -300,6 +301,10 @@ describe("checking a backup before a restore (ADR 0032, step 1)", () => {
 			[".GIT/HEAD", "image"],
 			["docs/.git/config", "document"],
 			[".shipfr/.git./hooks.md", "other"],
+			["GIT~1/config", "other"],
+			["docs/git~12/x.md", "document"],
+			[".git::$INDEX_ALLOCATION/config", "other"],
+			["docs/.Git:stream/x.md", "document"],
 		] as const) {
 			expect(await refusal(listing(path, role, hook))).toMatchObject({
 				reason: "unsafe_entry",
@@ -407,5 +412,28 @@ describe("checking a backup before a restore (ADR 0032, step 1)", () => {
 		expect(await refusal(ahead(2, null))).toMatchObject({ problem: "claim_epoch" });
 		const passes = await checkBackup(archiveOf(parts(ahead(2, 2))), 7);
 		expect(passes.ok).toBe(true);
+	});
+
+	it("refuses an execution row whose UID or file isn't one ShipFR writes, so none reaches a message (review r2, 2)", async () => {
+		const crafted = (row: Record<string, unknown>) => (p: Parts) => {
+			p.runtime.executions = [
+				{ project_uid: UID, uid: EXECUTION, file: ".shipfr/executions/ATL-1-e1.md", ...row },
+			];
+			(p.manifest.runtime as { sha256: string }).sha256 = sha(json(p.runtime));
+		};
+		for (const row of [
+			{ file: ".shipfr/executions/\u001b]0;owned\u0007.md" },
+			{ file: "../../etc/passwd" },
+			{ file: ".shipfr/issues/ATL-1-e1.md" },
+			{ file: ".shipfr/executions/a/b.md" },
+			{ uid: "e1\u001b[2J" },
+			{ uid: "E1" },
+		]) {
+			expect(await refusal(crafted(row)), JSON.stringify(row)).toMatchObject({
+				reason: "no_manifest",
+				path: "shipfr-backup/runtime.json",
+				problem: "runtime_invalid",
+			});
+		}
 	});
 });
