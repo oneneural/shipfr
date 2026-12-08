@@ -710,6 +710,28 @@ describe("secrets (SHIP-346.4, ADR 0033)", () => {
 		index.close();
 	});
 
+	it("leaves no byte of a version 11 index's text in the file once it is built again", async () => {
+		const folder = tempFolder();
+		const path = join(folder, INDEX_FILE);
+		// A version 11 index kept the token as written: here, an index that doesn't know it as a credential.
+		const first = createFileSearchIndex(folder);
+		await put(
+			await first.open(),
+			entry("docs/deploy.md", `Deploy with ${token} today.`, { title: `Key ${token}` }),
+		);
+		first.close();
+		expect(readFileSync(path).includes(token)).toBe(true);
+		const v11 = new DatabaseSync(path);
+		v11.exec("PRAGMA user_version = 11;");
+		v11.close();
+		const index = createFileSearchIndex(folder, { credentials: { live: () => [token] } });
+		const session = await index.open();
+		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
+		index.close();
+		expect(readFileSync(path).includes(token)).toBe(false);
+		expect(readFileSync(path).includes("Deploy with")).toBe(false);
+	});
+
 	it("takes a version 11 index, which kept secrets, for an older one: emptied and built again", async () => {
 		const folder = tempFolder();
 		const path = join(folder, INDEX_FILE);

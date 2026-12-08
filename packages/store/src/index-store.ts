@@ -330,6 +330,9 @@ export function createFileSearchIndex(
 				if ((info.mode & 0o077) !== 0) chmodSync(path, 0o600);
 				configure(db);
 				if (found.state === "older") {
+					// An earlier version may hold what this one masks (secrets before schema 12, ADR 0033): its freed
+					// pages are overwritten with zeros, so none of its text stays in the file.
+					db.exec("PRAGMA secure_delete = ON");
 					// Looked at again under the write lock: another process may have just made this file (an empty
 					// one is a file being made, not an earlier version) or already upgraded it.
 					const done = immediate(db, () => {
