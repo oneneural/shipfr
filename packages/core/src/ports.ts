@@ -2449,8 +2449,11 @@ export interface BackupFileRead {
 export interface BackupFolder {
 	/** The folder, absolute, whether or not it exists. */
 	readonly path: string;
-	/** Makes the folder at mode 0700 when it is missing; throws `io.failure` when it can't. */
-	ensure(): Promise<void>;
+	/**
+	 * Makes the folder at mode 0700 when it is missing, sets an existing one to 0700, and answers its real path; throws
+	 * `io.failure` when it can't, or when it isn't a folder.
+	 */
+	ensure(): Promise<string>;
 	/** Every `*.zip` regular file in it with its `backup.json`; a missing folder lists as none. Reads only. */
 	list(): Promise<readonly BackupFileRead[]>;
 }

@@ -552,7 +552,9 @@ async function bodyImage(
 	});
 	const resolved = resolveAddress(address, "");
 	if (!resolved.ok) {
-		return resolved.reason === "outside_root" ? none("outside_root") : none("not_image");
+		return resolved.reason === "outside_root" || isAbsoluteAddress(address)
+			? none("outside_root")
+			: none("not_image");
 	}
 	const path = resolved.path;
 	const exclusions = exclusionsOf([]);
@@ -732,6 +734,14 @@ export function existsError<T = ArchiveExport>(
 }
 
 /** The project root folder's name, the archive's top folder: its last segment, in NFC. */
+/**
+ * An address naming a place on this machine rather than in the project (`/etc/x.png`, `\\server\x.png`, `C:/x.png`):
+ * `resolveAddress` refuses its form, and for an image it is a link out of the project, as one above the root is.
+ */
+export function isAbsoluteAddress(address: string): boolean {
+	return /^\s*([/\\]|[A-Za-z]:[/\\])/.test(address);
+}
+
 /** Whether a restore reads an entry of this name: within `BACKUP_NAME_MAX_BYTES`, the depth and the segment caps. */
 function restorable(name: string): boolean {
 	const segments = name.split("/");

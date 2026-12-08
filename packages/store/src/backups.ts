@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, lstat, mkdir, open, readdir, readFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import {
@@ -26,21 +26,20 @@ const KEY_BYTES = 32;
 /** The most of a file's end read to find the zip's central directory: its end record and the longest comment. */
 const TAIL_BYTES = 22 + 0xffff;
 
-/** `backups/` in the data folder: made at mode 0700 by the first backup, and listed by `backup list`. */
+/**
+ * `backups/` in the data folder: made at mode 0700 by the first backup (an existing one with a looser or other mode is
+ * set back to 0700), and listed by `backup list`.
+ */
 export function createBackupFolder(dataFolder: string): BackupFolder {
 	const path = join(dataFolder, BACKUPS_FOLDER);
 	return {
 		path,
-		async ensure(): Promise<void> {
+		async ensure(): Promise<string> {
 			try {
 				await mkdir(dataFolder, { recursive: true, mode: 0o700 });
-				const made = await mkdir(path, { mode: 0o700 }).then(
-					() => true,
-					(error: unknown) => {
-						if (errorCode(error) === "EEXIST") return false;
-						throw error;
-					},
-				);
+				await mkdir(path, { mode: 0o700 }).catch((error: unknown) => {
+					if (errorCode(error) !== "EEXIST") throw error;
+				});
 				const info = await lstat(path);
 				if (!info.isDirectory()) {
 					throw new PortFailure({
@@ -50,8 +49,9 @@ export function createBackupFolder(dataFolder: string): BackupFolder {
 						details: { path },
 					});
 				}
-				// The umask can only narrow the mode; the folder ShipFR makes is exactly 0700.
-				if (made) await chmod(path, 0o700);
+				// The umask can only narrow a new folder's mode, and an existing one may be looser: always exactly 0700.
+				if ((info.mode & 0o7777) !== 0o700) await chmod(path, 0o700);
+				return await realpath(path);
 			} catch (error) {
 				if (error instanceof PortFailure) throw error;
 				throw ioFailure("write", path, error);

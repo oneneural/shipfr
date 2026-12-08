@@ -9,7 +9,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type {
@@ -20,7 +20,9 @@ import type {
 	Envelope,
 	ExportManifest,
 } from "@shipfr/contracts";
+import type { BackupRowsReader } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { main } from "../src/compose.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
@@ -86,6 +88,60 @@ const dataFiles = (m: M): Record<string, string> =>
 /** One entry's bytes, through unzip. */
 const unzipped = (zip: string, entry: string): Buffer =>
 	execFileSync("unzip", ["-p", zip, entry], { maxBuffer: 64 * 1024 * 1024 });
+
+/** `shipfr <args>` in-process, as `machine().run` does, with a hook on the backup's runtime-rows read. */
+async function runWithRows(
+	m: M,
+	args: readonly string[],
+	cwd: string,
+	wrap: (rows: BackupRowsReader) => BackupRowsReader,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+	let stdout = "";
+	let stderr = "";
+	const code = await main({
+		argv: args,
+		cwd,
+		env: { HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+		platform: process.platform,
+		home: m.home,
+		stdout: { write: (text: string) => (stdout += text), isTTY: false },
+		stderr: { write: (text: string) => (stderr += text), isTTY: false },
+		clock: { now: () => new Date("2026-11-29T12:00:00.500Z") },
+		backupRows: wrap,
+	});
+	return { code, stdout, stderr };
+}
+
+/** MCP's `shipfr mcp start` from `cwd`, and a call that answers the envelope's data or throws its error. */
+async function mcpAgent(m: M, cwd: string) {
+	const transport = new StdioClientTransport({
+		command: process.execPath,
+		args: [bin, "mcp", "start", "--actor", "dana"],
+		cwd,
+		env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+		stderr: "pipe",
+	});
+	const client = new Client({ name: "claude-code", version: "0" });
+	await client.connect(transport);
+	agents.push(client);
+	return async <T>(name: string, args: Record<string, unknown>): Promise<T> => {
+		const result = await client.callTool({ name, arguments: args });
+		const envelope = result.structuredContent as unknown as Envelope<T>;
+		if (!envelope.ok) throw new Error(JSON.stringify(envelope.error));
+		return envelope.data;
+	};
+}
+
+/** Every file or folder under `folder` whose name starts with `prefix`. */
+function namedUnder(folder: string, prefix: string): string[] {
+	const found: string[] = [];
+	for (const entry of readdirSync(folder, { withFileTypes: true })) {
+		const path = join(folder, entry.name);
+		if (entry.name.startsWith(prefix)) found.push(path);
+		if (entry.isDirectory() && !entry.isSymbolicLink()) found.push(...namedUnder(path, prefix));
+	}
+	return found;
+}
 
 const agents: Client[] = [];
 afterEach(async () => {
@@ -283,6 +339,76 @@ describe("shipfr backup create and backup list", () => {
 		expect(human.stdout).toContain("Nothing was written.");
 		expect(dataFiles(m)).toStrictEqual(data);
 	});
+
+	it("stops with export.changed when a project file changes between the passes, on real files, leaving no file (AC-2)", async () => {
+		const m = machine();
+		const root = await atlas(m);
+		const issue = join(root, ".shipfr", "issues", "ATL-42-add-email-sign-in.md");
+		const changeBetweenPasses = (rows: BackupRowsReader): BackupRowsReader => ({
+			readBackupRows: async (uid) => {
+				appendFileSync(issue, "\nChanged while backing up.\n");
+				return rows.readBackupRows(uid);
+			},
+		});
+		const run = await runWithRows(m, ["backup", "create", "--json"], root, changeBetweenPasses);
+		expect(run.code, run.stderr).toBe(4);
+		const error = failed(run).error;
+		expect(error.code).toBe("export.changed");
+		expect(error.details).toMatchObject({ paths: [".shipfr/issues/ATL-42-add-email-sign-in.md"] });
+		expect(readdirSync(join(m.data, "backups"))).toEqual([]);
+
+		const out = m.folder("out");
+		const target = join(out, "atlas.zip");
+		const viaOutput = await runWithRows(
+			m,
+			["backup", "create", "--output", target, "--json"],
+			root,
+			changeBetweenPasses,
+		);
+		expect(failed(viaOutput).error.code).toBe("export.changed");
+		expect(readdirSync(out)).toEqual([]);
+	});
+
+	it.skipIf(!UNZIP)(
+		"keeps the backup in backups/ when the descriptor's key is a path, from the CLI, HTTP and MCP",
+		async () => {
+			const m = machine();
+			const root = await atlas(m);
+			const descriptor = join(root, ".shipfr", "project.md");
+			writeFileSync(
+				descriptor,
+				readFileSync(descriptor, "utf8").replace('key: "ATL"', 'key: "../../../escaped"'),
+			);
+			const backups = join(m.data, "backups");
+			const inBackups = (path: string | null): void => {
+				expect(dirname(path ?? "")).toBe(backups);
+				expect(path?.slice(backups.length + 1)).toMatch(/^atlas-\d{8}T\d{6}Z(-\d+)?\.zip$/);
+			};
+
+			const cli = await m.run(["backup", "create", "--json"], root);
+			expect(cli.code, cli.stderr).toBe(0);
+			inBackups(success<BackupCreated>(cli).data.path);
+
+			const service = await startService(m);
+			const record = serviceFiles(m).read();
+			if (record === null) throw new Error("no service record");
+			const response = await fetch(`${service.address}/v1/createBackup`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${record.token}`, "content-type": "application/json" },
+				body: JSON.stringify({ scope: { cwd: root } }),
+			});
+			expect(response.status).toBe(200);
+			inBackups(((await response.json()) as { value: BackupCreated }).value.path);
+
+			const tool = await mcpAgent(m, root);
+			inBackups((await tool<BackupCreated>("backup_create", {})).path);
+			await agents.splice(0)[0]?.close();
+			shipfr(["service", "stop"], root, m);
+
+			expect(readdirSync(backups)).toHaveLength(3);
+			expect(namedUnder(dirname(m.home), "escaped")).toEqual([]);
+		},
+	);
 
 	it.skipIf(!UNZIP)(
 		"writes only into backups/ through the service's HTTP API and MCP, and no answer, log or event holds the key (AC-2, AC-4)",

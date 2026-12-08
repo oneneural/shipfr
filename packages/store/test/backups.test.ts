@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	realpathSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { crc32 } from "node:zlib";
@@ -129,6 +138,26 @@ describe("the data folder's backups/", () => {
 		expect(statSync(backups.path).mode & 0o777).toBe(0o700);
 		await backups.ensure();
 		expect(statSync(backups.path).isDirectory()).toBe(true);
+	});
+
+	it("sets an existing folder with a looser or narrower mode back to 0700, and answers its real path", async () => {
+		const data = tempFolder();
+		const path = join(data, "backups");
+		for (const mode of [0o755, 0o777, 0o500]) {
+			mkdirSync(path, { recursive: true });
+			chmodSync(path, mode);
+			expect(await createBackupFolder(data).ensure()).toBe(realpathSync(path));
+			expect(statSync(path).mode & 0o7777).toBe(0o700);
+		}
+	});
+
+	it("refuses a backups/ that is a link to a folder", async () => {
+		const data = tempFolder();
+		const elsewhere = join(tempFolder(), "elsewhere");
+		mkdirSync(elsewhere, { mode: 0o755 });
+		symlinkSync(elsewhere, join(data, "backups"));
+		await expect(createBackupFolder(data).ensure()).rejects.toBeInstanceOf(PortFailure);
+		expect(statSync(elsewhere).mode & 0o777).toBe(0o755);
 	});
 
 	it("refuses a backups that isn't a folder", async () => {

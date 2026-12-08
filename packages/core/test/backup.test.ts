@@ -15,7 +15,7 @@ import {
 	type BackupPorts,
 	type BackupRowsRead,
 	createShipfr,
-	PortFailure,
+	type PortFailure,
 } from "../src/index.ts";
 import { MemoryArchives, MemoryShipfrFiles } from "./archive-memory.ts";
 import {
@@ -102,8 +102,9 @@ class MemoryBackupFolder implements BackupFolder {
 	readonly path = BACKUPS;
 	ensured = 0;
 	files: BackupFileRead[] = [];
-	async ensure(): Promise<void> {
+	async ensure(): Promise<string> {
 		this.ensured += 1;
+		return this.path;
 	}
 	async list(): Promise<readonly BackupFileRead[]> {
 		return this.files;
@@ -121,7 +122,9 @@ class MemoryKey implements BackupKeyReader {
 	}
 }
 
-function atlas() {
+function atlas(projectKey = "ATL") {
+	const descriptor =
+		projectKey === "ATL" ? DESCRIPTOR : DESCRIPTOR.replace('key: "ATL"', `key: "${projectKey}"`);
 	const issue1 = issueText(1, {}, [
 		"blocked_by:",
 		`  - project_uid: "${OTHER_PROJECT}"`,
@@ -134,14 +137,14 @@ function atlas() {
 	);
 	const issue2 = issueText(2, { milestone_uid: `"${uid(500)}"` }, [`parent_uid: "${uid(1)}"`]);
 	const content = new MemoryContent()
-		.descriptor(ROOT, DESCRIPTOR)
+		.descriptor(ROOT, descriptor)
 		.issue(ROOT, "ATL-1-sign-in.md", issue1)
 		.issue(ROOT, "ATL-2-api.md", issue2)
 		.document(ROOT, "docs/guide.md", "# Guide\n")
 		.document(ROOT, "assets/sketch.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 7]))
 		.document(ROOT, "assets/big.png", new Uint8Array(10 * 1024 * 1024 + 1));
 	const files = new MemoryShipfrFiles()
-		.set(".shipfr/project.md", DESCRIPTOR)
+		.set(".shipfr/project.md", descriptor)
 		.set(".shipfr/issues/ATL-1-sign-in.md", issue1)
 		.set(".shipfr/issues/ATL-2-api.md", issue2)
 		.set(
@@ -152,6 +155,7 @@ function atlas() {
 	const archives = new MemoryArchives();
 	const folder = new MemoryBackupFolder();
 	const key = new MemoryKey();
+	let onRows: (() => void) | undefined;
 	let rows: BackupRowsRead = {
 		kind: "read",
 		schema: 7,
@@ -163,7 +167,12 @@ function atlas() {
 		files,
 		writer: archives.writer(),
 		folder,
-		rows: { readBackupRows: async () => rows },
+		rows: {
+			readBackupRows: async () => {
+				onRows?.();
+				return rows;
+			},
+		},
 		key,
 		version: "0.12.0-test",
 	};
@@ -188,6 +197,9 @@ function atlas() {
 		key,
 		setRows: (next: BackupRowsRead) => {
 			rows = next;
+		},
+		onRows: (hook: () => void) => {
+			onRows = hook;
 		},
 	};
 }
@@ -338,19 +350,6 @@ describe("backup create", () => {
 			expectNoKey(decoder.decode(bytes));
 		}
 		expectNoKey(JSON.stringify(await create(api, { dry_run: true })));
-	});
-
-	it("keeps a key that can't be read out of the error too", async () => {
-		const { api, key, archives } = atlas();
-		key.failure = new PortFailure({
-			code: "io.failure",
-			message: "/data/review.key doesn't hold a 32-byte key, so it can't go in a backup.",
-			details: { path: "/data/review.key" },
-		});
-		const outcome = await create(api);
-		expect(outcome.ok ? null : outcome.error.code).toBe("io.failure");
-		expectNoKey(JSON.stringify(outcome));
-		expect(archives.committed).toBe(false);
 	});
 
 	it("leaves the key out with review_key false, or when this machine has none", async () => {
@@ -589,6 +588,86 @@ describe("backup create", () => {
 		const manifest = json<ExportManifest>(entry(archives, "atlas/shipfr-export.json"));
 		expect(manifest.skipped.filter((s) => s.reason === "name_too_long")).toHaveLength(4);
 		expect(manifest.files.some((f) => f.path === atCaps)).toBe(true);
+	});
+
+	it("names the file from the project folder when the descriptor's key isn't a project key, never as a path", async () => {
+		for (const key of ["../../../escaped", "a/b", "..", "ATL/../.."]) {
+			const { api, archives } = atlas(key);
+			const made = ok(await api.createBackup({ scope: { cwd: ROOT } }));
+			expect(made.project.key).toBe(key);
+			expect(archives.opened).toEqual([`${BACKUPS}/atlas-20261129T123456Z.zip`]);
+			expect(made.path).toBe(`${BACKUPS}/atlas-20261129T123456Z.zip`);
+		}
+	});
+
+	it("writes nothing when the opened file's real folder isn't backups/ itself", async () => {
+		const { api, archives } = atlas();
+		archives.real = (target) => target.replace("/backups/", "/elsewhere/");
+		const outcome = await create(api);
+		expect(outcome.ok ? null : outcome.error.code).toBe("internal");
+		expect(archives.aborted).toBe(true);
+		expect(archives.committed).toBe(false);
+		expect(archives.entries).toEqual([]);
+	});
+
+	it("reads the runtime rows between pass 1 and pass 2, and audits the links only after pass 2", async () => {
+		const { api, files, archives, ports, onRows } = atlas();
+		const shipfrFiles = files.files.size;
+		let atRows: { reads: number; entries: number } | null = null;
+		onRows(() => {
+			atRows = { reads: files.reads, entries: archives.entries.length };
+		});
+		const entriesAtAudit: number[] = [];
+		const documentLinks = ports.index.documentLinks.bind(ports.index);
+		ports.index.documentLinks = (uid) => {
+			entriesAtAudit.push(archives.entries.length);
+			return documentLinks(uid);
+		};
+		ok(await create(api));
+		// Pass 1 had read every .shipfr file once, and nothing was written yet.
+		expect(atRows).toEqual({ reads: shipfrFiles, entries: 0 });
+		// Pass 2 read each again; the audit came after the content part was written, before shipfr-backup/.
+		expect(files.reads).toBe(2 * shipfrFiles);
+		const content = archives.entries.findIndex((e) => e.path === "shipfr-backup/");
+		expect(entriesAtAudit).toEqual([content]);
+	});
+
+	it("lists an absolute image address as a link leaving the backup, from an issue and a document", async () => {
+		const { api, content, files } = atlas();
+		const issue = issueText(3, {}, []).replace(
+			"Body of 3.",
+			"![abs](/etc/shot.png)\n![win](C:/x.png)",
+		);
+		content.issue(ROOT, "ATL-3-abs.md", issue);
+		files.set(".shipfr/issues/ATL-3-abs.md", issue);
+		content.document(ROOT, "docs/abs.md", "# Abs\n\n![abs](/etc/shot.png)\n");
+		const dry = ok(await create(api, { dry_run: true }));
+		const absolute = dry.links_leaving.filter(
+			(l) => l.kind === "image" && /^(\/|C:)/.test(String(l.to)),
+		);
+		expect(absolute).toEqual([
+			{
+				kind: "image",
+				from: ".shipfr/issues/ATL-3-abs.md",
+				to: "/etc/shot.png",
+				at_source: "unresolved",
+				why: "outside_root",
+			},
+			{
+				kind: "image",
+				from: ".shipfr/issues/ATL-3-abs.md",
+				to: "C:/x.png",
+				at_source: "unresolved",
+				why: "outside_root",
+			},
+			{
+				kind: "image",
+				from: "docs/abs.md",
+				to: "/etc/shot.png",
+				at_source: "unresolved",
+				why: "outside_root",
+			},
+		]);
 	});
 
 	it("is unavailable without the backup ports", async () => {

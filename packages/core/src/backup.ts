@@ -23,6 +23,7 @@ import {
 } from "@shipfr/contracts";
 import { parseSource } from "@shipfr/markdown";
 import {
+	type ContentPlan,
 	changedError,
 	checkLimits,
 	compare,
@@ -52,6 +53,7 @@ import type {
 } from "./ports.ts";
 import { viewResolutionFile } from "./requests.ts";
 import { viewReview } from "./reviews.ts";
+import { isProjectKey } from "./values.ts";
 import { checkProjectReadable } from "./writable.ts";
 
 // `shipfr backup create` (ADR 0032, SHIP-345.3): the project's content part exactly as `export archive` writes it,
@@ -80,13 +82,21 @@ export interface BackupAsk {
 	readonly output?: string;
 }
 
-/** Everything a backup holds beside its content part, made between pass 1 and pass 2. */
-interface RuntimePart {
+/** What a backup reads between pass 1 and pass 2: the runtime rows, the key and the open journal entries. */
+interface RuntimeRows {
 	readonly createdAt: string;
-	readonly manifest: BackupManifest;
-	readonly manifestBytes: Uint8Array;
+	readonly schema: number;
+	readonly counts: BackupManifest["runtime"]["counts"];
 	readonly runtimeBytes: Uint8Array;
 	readonly key: Uint8Array | null;
+	readonly reviewKey: BackupKeyState;
+	readonly leftOut: readonly BackupLeftOut[];
+}
+
+/** What a backup makes from pass 1's bytes once pass 2 has held: backup.json and what it tells. */
+interface RuntimePart {
+	readonly manifest: BackupManifest;
+	readonly manifestBytes: Uint8Array;
 	readonly leaving: BackupCreated["links_leaving"];
 	readonly warnings: readonly Diagnostic[];
 }
@@ -145,49 +155,59 @@ async function backUp(
 	if (!planned.ok) return changedFrom(planned, project);
 	const plan = planned.value;
 
-	// Between the passes: the runtime rows in one read transaction, then what reads the files pass 2 checks again.
-	const part = await runtimePart(
-		ports,
-		project,
-		ask,
-		plan.files,
-		plan.skipped,
-		plan.survey.images,
-		{
-			root: plan.root,
-			revision: plan.manifest.revision,
-		},
-	);
-	if (!part.ok) return part;
-	const runtime = part.value;
-	const extra = extraOf(runtime);
-	const tooLarge = checkLimits<BackupCreated>(
+	// Between the passes, and only this: the runtime rows in one read transaction, with the key and the open journal
+	// entries. The link audit, the seals and the manifest read pass 1's bytes, so they wait until pass 2 has held and
+	// keep the window in which a change is export.changed short (ADR 0032).
+	const rowsRead = await runtimeRows(ports, project, ask);
+	if (!rowsRead.ok) return rowsRead;
+	const rows = rowsRead.value;
+	// The zip's limits without backup.json, before pass 2 writes anything; again with it below.
+	const early = checkLimits<BackupCreated>(
 		plan.root,
 		plan.files,
 		plan.folders,
 		plan.manifestBytes.length,
-		extra,
+		extraOf(rows, new Uint8Array()),
 	);
-	if (tooLarge !== null) return tooLarge;
+	if (early !== null) return early;
 
-	const answer = (path: string | null, size: number | null): BackupCreated => ({
+	const finish = async (): Promise<RuntimePart | Outcome<BackupCreated>> => {
+		const part = await finishPart(ports, project, rows, plan);
+		const tooLarge = checkLimits<BackupCreated>(
+			plan.root,
+			plan.files,
+			plan.folders,
+			plan.manifestBytes.length,
+			extraOf(rows, part.manifestBytes),
+		);
+		return tooLarge ?? part;
+	};
+	const answer = (part: RuntimePart, path: string | null, size: number | null): BackupCreated => ({
 		project: { uid: project.uid, key: project.key, name: project.name, path: project.path },
 		dry_run: ask.dryRun,
 		path,
 		size,
-		created_at: runtime.createdAt,
+		created_at: rows.createdAt,
 		content_revision: plan.manifest.revision,
 		counts: countsOf(plan.files),
-		runtime: runtime.manifest.runtime.counts,
-		review_key: runtime.manifest.review_key,
+		runtime: part.manifest.runtime.counts,
+		review_key: part.manifest.review_key,
 		skipped: plan.skipped,
-		left_out: runtime.manifest.left_out,
-		links_leaving: runtime.leaving,
+		left_out: part.manifest.left_out,
+		links_leaving: part.leaving,
 	});
-	if (ask.dryRun) return success(answer(null, null), runtime.warnings);
+	if (ask.dryRun) {
+		const part = await finish();
+		if ("ok" in part) return part;
+		return success(answer(part, null, null), part.warnings);
+	}
 
-	const target = given ?? (await openInFolder(backup, project, runtime.createdAt));
-	if (target.kind === "exists") return existsError(target.path, "backup");
+	const target = given ?? (await openInFolder(backup, project, rows.createdAt));
+	if (target.kind !== "opened") {
+		return target.kind === "exists"
+			? existsError(target.path, "backup")
+			: outsideError(target.path);
+	}
 	const { sink } = target.opened;
 	try {
 		// Pass 2 and the re-list; nothing of the runtime part is written until the content part held.
@@ -196,18 +216,23 @@ async function backUp(
 			await sink.abort();
 			return changedError(project, changed, "backup");
 		}
-		await addRuntimePart(sink, runtime);
+		const part = await finish();
+		if ("ok" in part) {
+			await sink.abort();
+			return part;
+		}
+		await addRuntimePart(sink, rows, part);
 		const committed = await sink.commit();
 		if (committed.kind === "exists") return existsError(target.path, "backup");
-		const warnings: Diagnostic[] = [...runtime.warnings];
-		if (runtime.key !== null) {
+		const warnings: Diagnostic[] = [...part.warnings];
+		if (rows.key !== null) {
 			warnings.unshift({
 				code: "backup.holds_review_key",
 				severity: "note",
 				message: BACKUP_KEY_NOTE,
 			});
 		}
-		return success(answer(target.path, committed.bytes), warnings);
+		return success(answer(part, target.path, committed.bytes), warnings);
 	} catch (error) {
 		await sink.abort();
 		throw error;
@@ -226,47 +251,79 @@ function changedFrom(
 	return outcome;
 }
 
+/** A name that would put the backup anywhere but directly in `backups/`: never opened. */
+function outsideError(path: string): Outcome<BackupCreated> {
+	return failure(
+		"internal",
+		`The backup's name ${JSON.stringify(path)} is not in backups/, so no backup was made.`,
+		{
+			details: { path },
+		},
+	);
+}
+
 /**
  * Opens `<KEY>-<YYYYMMDDTHHMMSSZ>.zip` in `backups/`, or `-2`, `-3` and so on when the name is taken: created
- * exclusively, never over a file.
+ * exclusively, never over a file, and only directly in `backups/`.
  */
 async function openInFolder(
 	backup: BackupPorts,
 	project: ProjectDetail,
 	createdAt: string,
-): Promise<Target | { readonly kind: "exists"; readonly path: string }> {
-	await backup.folder.ensure();
+): Promise<Target | { readonly kind: "exists" | "outside"; readonly path: string }> {
 	const stamp = createdAt.replace(/[-:]/g, "").replace(/\.\d+/, "");
-	const base = `${backup.folder.path}/${fileKey(project)}-${stamp}`;
+	const name = `${fileKey(project)}-${stamp}`;
+	const base = `${backup.folder.path}/${name}`;
+	// fileKey gives only letters, digits, `.`, `_` and `-`; this holds the line however it is changed.
+	if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(name) || name.includes("..")) {
+		return { kind: "outside", path: `${base}.zip` };
+	}
+	const folder = await backup.folder.ensure();
 	let path = `${base}.zip`;
 	for (let n = 2; n <= 1000; n++) {
 		const open = await backup.writer.open(path, { private: true });
-		if (open.kind === "opened") return { kind: "opened", path, opened: open };
+		if (open.kind === "opened") {
+			if (folderOfPath(open.real) !== folder) {
+				await open.sink.abort();
+				return { kind: "outside", path };
+			}
+			return { kind: "opened", path, opened: open };
+		}
 		path = `${base}-${n}.zip`;
 	}
 	return { kind: "exists", path };
 }
 
-/** The project's key for a file name; its root folder's name, made safe, when it has none. */
+/** The folder of an absolute path. */
+function folderOfPath(path: string): string {
+	return path.slice(0, path.lastIndexOf("/"));
+}
+
+/**
+ * The project's key for a file name, only when it is a valid project key (letters and digits, as `project add` checks):
+ * a key written by hand in the descriptor (`../../x`, `a/b`) is never a path. Otherwise its root folder's name, made
+ * safe.
+ */
 function fileKey(project: ProjectDetail): string {
-	if (project.key !== null) return project.key;
+	if (project.key !== null && isProjectKey(project.key)) return project.key;
 	const name =
 		project.path
 			.split(/[\\/]+/)
 			.filter((part) => part !== "")
 			.at(-1) ?? "project";
-	return name.replace(/[^A-Za-z0-9._-]/g, "_") || "project";
+	const safe = name.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^[.]+/, "_");
+	return safe === "" ? "project" : safe;
 }
 
 /** The `shipfr-backup/` entries' count and bytes with their headers, for the zip's limits. */
-function extraOf(part: RuntimePart): { entries: number; bytes: number } {
+function extraOf(rows: RuntimeRows, manifestBytes: Uint8Array): { entries: number; bytes: number } {
 	const names = [
 		`${BACKUP_PART}/`,
 		`${BACKUP_PART}/${BACKUP_MANIFEST_NAME}`,
 		`${BACKUP_PART}/${BACKUP_RUNTIME_NAME}`,
-		...(part.key === null ? [] : [`${BACKUP_PART}/${BACKUP_KEY_NAME}`]),
+		...(rows.key === null ? [] : [`${BACKUP_PART}/${BACKUP_KEY_NAME}`]),
 	];
-	const sizes = part.manifestBytes.length + part.runtimeBytes.length + (part.key?.length ?? 0);
+	const sizes = manifestBytes.length + rows.runtimeBytes.length + (rows.key?.length ?? 0);
 	return {
 		entries: names.length,
 		bytes:
@@ -275,8 +332,12 @@ function extraOf(part: RuntimePart): { entries: number; bytes: number } {
 	};
 }
 
-async function addRuntimePart(sink: ArchiveSink, part: RuntimePart): Promise<void> {
-	const modifiedAt = part.createdAt;
+async function addRuntimePart(
+	sink: ArchiveSink,
+	rows: RuntimeRows,
+	part: RuntimePart,
+): Promise<void> {
+	const modifiedAt = rows.createdAt;
 	await sink.add({ path: `${BACKUP_PART}/`, bytes: null, modifiedAt });
 	await sink.add({
 		path: `${BACKUP_PART}/${BACKUP_MANIFEST_NAME}`,
@@ -285,13 +346,13 @@ async function addRuntimePart(sink: ArchiveSink, part: RuntimePart): Promise<voi
 	});
 	await sink.add({
 		path: `${BACKUP_PART}/${BACKUP_RUNTIME_NAME}`,
-		bytes: part.runtimeBytes,
+		bytes: rows.runtimeBytes,
 		modifiedAt,
 	});
-	if (part.key !== null) {
+	if (rows.key !== null) {
 		await sink.add({
 			path: `${BACKUP_PART}/${BACKUP_KEY_NAME}`,
-			bytes: part.key,
+			bytes: rows.key,
 			modifiedAt,
 			mode: 0o600,
 		});
@@ -299,19 +360,14 @@ async function addRuntimePart(sink: ArchiveSink, part: RuntimePart): Promise<voi
 }
 
 /**
- * The runtime part, between pass 1 and pass 2: the runtime rows read in one read transaction (and the time they were
- * read), the profiles they name, the open journal entries, the key, the seals as checked here, the link audit and the
- * name collisions.
+ * Between pass 1 and pass 2: the runtime rows read in one read transaction (and the time they were read), the
+ * profiles they name, the open journal entries and the key.
  */
-async function runtimePart(
+async function runtimeRows(
 	ports: BackupWorkPorts,
 	project: ProjectDetail,
 	ask: BackupAsk,
-	files: readonly Planned[],
-	skipped: BackupCreated["skipped"],
-	images: Parameters<typeof auditLinks>[1]["images"],
-	content: { readonly root: string; readonly revision: string },
-): Promise<Outcome<RuntimePart>> {
+): Promise<Outcome<RuntimeRows>> {
 	const rows = await ports.backup.rows.readBackupRows(project.uid);
 	if (rows.kind === "unavailable") {
 		return failure(
@@ -343,7 +399,6 @@ async function runtimePart(
 		executions: rows.executions,
 		agents,
 	};
-	const runtimeBytes = encoder.encode(`${JSON.stringify(runtime, null, 2)}\n`);
 
 	let key: Uint8Array | null = null;
 	let reviewKey: BackupKeyState = { included: false, key_id: null };
@@ -365,49 +420,66 @@ async function runtimePart(
 			leftOut.push({ what, why: BACKUP_LEFT_OUT[what], issue });
 		}
 	}
+	return success({
+		createdAt,
+		schema: rows.schema,
+		counts: {
+			claims: rows.claims.length,
+			claim_epochs: rows.claimEpochs.length,
+			executions: rows.executions.length,
+			agents: agents.length,
+		},
+		runtimeBytes: encoder.encode(`${JSON.stringify(runtime, null, 2)}\n`),
+		key,
+		reviewKey,
+		leftOut,
+	});
+}
 
+/**
+ * After pass 2 (or for a dry run, after the rows): the link audit, the seals as checked here and the name collisions,
+ * all from pass 1's bytes, and backup.json.
+ */
+async function finishPart(
+	ports: BackupWorkPorts,
+	project: ProjectDetail,
+	rows: RuntimeRows,
+	plan: ContentPlan,
+): Promise<RuntimePart> {
+	const files = plan.files;
 	const docLinks = await listDocLinks(ports, project, false);
 	const audit = await auditLinks(ports, {
 		project,
 		files,
-		skipped,
-		images,
+		skipped: plan.skipped,
+		images: plan.survey.images,
 		docLinks: docLinks.ok ? (docLinks.value.links as readonly DocLink[]) : [],
 	});
-
 	const manifest: BackupManifest = {
 		shipfr_backup: BACKUP_FORMAT_VERSION,
 		shipfr_version: ports.backup.version,
-		created_at: createdAt,
+		created_at: rows.createdAt,
 		project: { uid: project.uid, key: project.key, name: project.name },
-		root: content.root,
-		content_revision: content.revision,
+		root: plan.root,
+		content_revision: plan.manifest.revision,
 		runtime: {
-			sha256: digestOf(runtimeBytes),
+			sha256: digestOf(rows.runtimeBytes),
 			schema: rows.schema,
-			counts: {
-				claims: rows.claims.length,
-				claim_epochs: rows.claimEpochs.length,
-				executions: rows.executions.length,
-				agents: agents.length,
-			},
+			counts: rows.counts,
 		},
-		review_key: reviewKey,
+		review_key: rows.reviewKey,
 		registry: { archived_at: project.archived_at },
 		bindings: (project.repositories ?? []).map((repository) => repository.key).sort(compare),
 		links: audit.links,
 		seals: await sealsOf(ports.seals, project, files),
-		left_out: leftOut,
+		left_out: rows.leftOut,
 	};
-	return success({
-		createdAt,
+	return {
 		manifest,
 		manifestBytes: encoder.encode(`${JSON.stringify(manifest, null, 2)}\n`),
-		runtimeBytes,
-		key,
 		leaving: audit.leaving,
 		warnings: collisionsOf(files),
-	});
+	};
 }
 
 /** Each review and request resolution, sorted by path, its seal checked with this machine's key (ADR 0026). */

@@ -592,10 +592,11 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
 `shipfr backup create` ([ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md)) writes a private zip with the writer above: the project's archive, then `shipfr-backup/` with `backup.json`, `runtime.json` and `review.key`.
 Without `--output` (and always from MCP and HTTP) it goes into the data folder's `backups/`, as `<KEY>-<YYYYMMDDTHHMMSSZ>.zip`, then `-2`, `-3` when the name is taken.
 
-- **`createBackupFolder(dataFolder)`** is core's `BackupFolder`. `ensure()` makes `backups/` at 0700 (and sets the mode when it made it); a `backups/` that isn't a folder is `io.failure`. Reads never make it.
+- **`createBackupFolder(dataFolder)`** is core's `BackupFolder`. `ensure()` makes `backups/` at 0700, sets an existing one with another mode back to 0700, and answers its real path; a `backups/` that isn't a folder (a link included) is `io.failure`. Reads never make it.
+- **Only directly in `backups/`:** the name is the project key only when it is a valid key (letters and digits), else the project folder's name with every character but letters, digits, `.`, `_` and `-` replaced, and core checks that the opened file's real folder is `backups/` itself before writing, so a key written by hand in the descriptor (`../x`, `a/b`) never places a backup elsewhere.
 - **`list()`** reads each `*.zip` regular file in `backups/` (not a `.`-led name, never through a link): its size and `shipfr-backup/backup.json` alone, found through the zip's central directory and inflated with a cap of 16 MiB. A file it can't read is listed with why (`it is not a zip file`, `it has no shipfr-backup/backup.json`); nothing is written.
 - **`createBackupKeyReader(dataFolder)`** reads `review.key` for the backup: none when it isn't there, else its 32 bytes and `key_id`, the first 16 hex digits of their SHA-256. It never makes the key, and an error never holds its bytes.
-- **`readBackupRows(projectUid)`** on the runtime store reads the project's claim epoch and earlier holders, its claims and its executions in one read transaction, as plain rows; the executions' worktree path and common Git directory are null, as machine paths. With no `runtime.sqlite` it answers empty rows. It never creates, migrates or writes the store.
+- **`readBackupRows(projectUid)`** on the runtime store reads the project's claim epoch row, its claims and its executions in one read transaction, as plain rows; the executions' worktree path and common Git directory are null, as machine paths. With no `runtime.sqlite` it answers empty rows. It never creates, migrates or writes the store.
 
 ## Reading a Backlog.md folder
 

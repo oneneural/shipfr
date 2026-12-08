@@ -13,7 +13,7 @@ import type {
 import { parseDocument, parseSource, readLinks } from "@shipfr/markdown";
 import { loadNamed } from "./cross-projects.ts";
 import { folderOf } from "./doc-links.ts";
-import { type BodyImage, compare, type Planned } from "./export-archive.ts";
+import { type BodyImage, compare, isAbsoluteAddress, type Planned } from "./export-archive.ts";
 import type { ContentReader, RegistryReader } from "./ports.ts";
 import { resolveAddress } from "./relative-address.ts";
 
@@ -229,6 +229,8 @@ export async function auditLinks(
 
 	// The images documents name, against each document's folder: in the backup through a mount, or not.
 	for (const document of documents) {
+		// Every image is written `![`: a body without one is never parsed again here.
+		if (!document.body.includes("![")) continue;
 		const seen = new Set<string>();
 		for (const link of readLinks(document.body, { images: true })) {
 			if (link.kind !== "image" || seen.has(link.url)) continue;
@@ -236,7 +238,7 @@ export async function auditLinks(
 			const resolved = resolveAddress(link.url, folderOf(document.path));
 			const from = document.path;
 			if (!resolved.ok) {
-				if (resolved.reason === "outside_root") {
+				if (resolved.reason === "outside_root" || isAbsoluteAddress(link.url)) {
 					add({ kind: "image", from, to: link.url, at_source: "unresolved" }, "outside_root");
 				}
 				continue;
