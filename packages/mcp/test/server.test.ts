@@ -171,6 +171,8 @@ function fakeApi(
 		upgradeProject: answer("upgradeProject"),
 		importBundle: answer("importBundle"),
 		importFile: answer("importFile"),
+		showSettings: answer("showSettings"),
+		setSettings: answer("setSettings"),
 		bindRepository: answer("bindRepository"),
 		unbindRepository: answer("unbindRepository"),
 	};
@@ -216,7 +218,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the seventy-five tools with titles, annotations and object input schemas", async () => {
+	it("lists the seventy-six tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -294,6 +296,7 @@ describe("tools/list", () => {
 			"backup_list",
 			"backup_restore",
 			"project_upgrade",
+			"settings_show",
 			"server_info",
 		]);
 		for (const t of tools) {
@@ -2648,6 +2651,24 @@ describe("request_show (ADR 0029)", () => {
 	});
 });
 
+describe("settings_show (ADR 0033)", () => {
+	it("reads the settings, and no tool changes one, so an agent can't raise its own limits", async () => {
+		const calls: Calls = [];
+		const client = await connect(fakeApi({}, calls));
+		const { tools } = await client.listTools();
+		const shown = tools.find((t) => t.name === "settings_show");
+		expect(shown?.annotations?.readOnlyHint).toBe(true);
+		expect(Object.keys(shown?.inputSchema.properties ?? {})).toStrictEqual([]);
+		await call(client, "settings_show");
+		expect(calls).toStrictEqual([["showSettings", undefined]]);
+		expect(tools.filter((t) => /settings/.test(t.name)).map((t) => t.name)).toStrictEqual([
+			"settings_show",
+		]);
+		// No tool's call reaches setSettings.
+		expect(TOOLS.filter((t) => String(t.call).includes("setSettings"))).toStrictEqual([]);
+	});
+});
+
 describe("server_info", () => {
 	const project: ProjectDetail = {
 		uid: "019b3fa1-2ce8-7000-8000-000000000001",
@@ -2711,7 +2732,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(75);
+		expect(data.tools.count).toBe(76);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

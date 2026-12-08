@@ -93,7 +93,7 @@ Release now takes the project lock, since it may write the `## Ended` entry.
 4. The file is read again (valid, not ended, not newer), the entry numbered from it (`Progress 3` after two) and appended after its last byte.
    It takes no expected revision from the caller: two writers both land, in lock order, each numbered after the other.
    A file a person changed between ShipFR's read and its rename (the store's `beforeRename` check) is read again and the entry appended to their bytes, up to three times.
-   A file that would pass 1 MiB is `execution.full`.
+   A file that would pass `limits.document_bytes` is `execution.full`, its details naming the limit and `max`.
 5. The row's `last_seen_at` is touched and `execution.updated` published, with the poster's `actor`, `agent` and `session`.
 6. The answer is built from the file as read in step 4 and the revision written, never by reading the file again.
    Steps 3 and 4 reuse the files `openExecution` read under the lock, so a file near 1 MiB is read and parsed once by core (twice when the ref is an execution ID, which is looked up first), then read once more by the store as it appends (ADR 0014's measured section).

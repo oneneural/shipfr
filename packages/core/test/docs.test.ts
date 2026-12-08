@@ -142,7 +142,13 @@ describe("listDocs", () => {
 		content.outsideMount.add(`${ROOT}/docs/link.md`);
 		const list = value(await api.listDocs({ scope }));
 		expect(list.skipped).toStrictEqual([
-			{ path: "docs/big.md", mount: "docs", reason: "too_large" },
+			{
+				path: "docs/big.md",
+				mount: "docs",
+				reason: "too_large",
+				limit: "document_bytes",
+				max: MAX_DOCUMENT_BYTES,
+			},
 			{ path: "docs/binary.md", mount: "docs", reason: "not_markdown" },
 			{ path: "docs/link.md", mount: "docs", reason: "outside_mount" },
 		]);

@@ -1,4 +1,9 @@
-import type { CreateIssueInput, EditIssueInput, ShipfrError } from "@shipfr/contracts";
+import {
+	type CreateIssueInput,
+	type EditIssueInput,
+	LIMIT_SPECS,
+	type ShipfrError,
+} from "@shipfr/contracts";
 import { z } from "zod";
 import type { CliIo } from "../io.ts";
 import { readText } from "./issue-input.ts";
@@ -225,7 +230,10 @@ const FLAGS: Readonly<Record<string, string>> = {
 	acceptance_criteria: "--ac",
 };
 
-/** The most an input can be: a body of 1 MiB, escaped, and the other fields. */
+/**
+ * The most an input can be: 4 MiB, or four times `limits.document_bytes` when that is larger (ADR 0033), for a body
+ * escaped and the other fields. The setting is asked only for an input past 4 MiB.
+ */
 const MAX_INPUT_BYTES = 4 * 1024 * 1024;
 
 type Read<T> = { ok: true; value: T } | { ok: false; error: ShipfrError };
@@ -288,10 +296,24 @@ async function readJson<T>(
 		flag: "--input",
 		field: "input",
 		what: "the input",
-		max: MAX_INPUT_BYTES,
+		max: 4 * LIMIT_SPECS.document_bytes.max,
 		hint: `Pipe or redirect the JSON: shipfr ${shown} --input - < change.json`,
 	});
 	if (!read.ok) return read;
+	const size = new TextEncoder().encode(read.text).length;
+	if (size > MAX_INPUT_BYTES) {
+		const settings = await io.api.showSettings();
+		const allowed = Math.max(
+			MAX_INPUT_BYTES,
+			4 * (settings.ok ? settings.value.settings.limits.document_bytes : 0),
+		);
+		if (size > allowed) {
+			return bad(`The input in ${from} is larger than ${allowed} bytes. Nothing was written.`, {
+				size,
+				max: allowed,
+			});
+		}
+	}
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(read.text);

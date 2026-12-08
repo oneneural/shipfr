@@ -28,7 +28,7 @@ import {
 // Human output of the doc commands.
 
 const SKIP_REASON: Readonly<Record<DocList["skipped"][number]["reason"], string>> = {
-	too_large: "larger than 1 MiB",
+	too_large: "larger than document_bytes",
 	not_markdown: "not UTF-8 text",
 	outside_mount: "a link out of its mount",
 };
@@ -97,7 +97,7 @@ Nothing is mounted. Mount a folder or a Markdown file with \`shipfr doc mount <p
 		lines.push(
 			"",
 			style.bold("Skipped"),
-			...columns(list.skipped.map((file) => [file.path, SKIP_REASON[file.reason]])).map(
+			...columns(list.skipped.map((file) => [file.path, skipText(file)])).map(
 				(line) => `  ${style.warning(line)}`,
 			),
 		);
@@ -140,13 +140,19 @@ export function docShow(
 	return `${lines.join("\n")}\n`;
 }
 
+/** Why a file was skipped; one over a limit names it and its value (ADR 0033): `larger than document_bytes (4,096 bytes)`. */
+function skipText(file: DocList["skipped"][number]): string {
+	const why = SKIP_REASON[file.reason];
+	return file.max === undefined ? why : `${why} (${file.max.toLocaleString("en-US")} bytes)`;
+}
+
 /** Why a link names no document, in words (ADR 0027). */
 const LINK_REASON: Readonly<Record<NonNullable<DocLink["reason"]>, string>> = {
 	missing: "no such document",
 	outside_mount: "outside every mount",
 	excluded: "excluded by its mount",
 	not_markdown: "not UTF-8 text",
-	too_large: "larger than 1 MiB",
+	too_large: "larger than document_bytes, the size limit",
 	case_mismatch: "differs only in case from",
 	no_record: "no document has this record ID",
 };

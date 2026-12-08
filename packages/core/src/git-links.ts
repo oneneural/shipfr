@@ -19,6 +19,7 @@ import {
 	validateFrontmatter,
 } from "./frontmatter-rules.ts";
 import { ISSUE_ID_SOURCE } from "./issue-ids.ts";
+import { unreadableDiagnostic } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, SourceRead } from "./ports.ts";
 import { isRepositoryKey, normalizeRemote } from "./repositories.ts";
@@ -341,13 +342,7 @@ export function viewGitLink(
 		},
 	});
 	if (read.kind === "unreadable") {
-		return empty(null, [
-			{
-				code: "file.unreadable",
-				severity: "error",
-				message: `${file} can't be read: ${read.message}.`,
-			},
-		]);
+		return empty(null, [unreadableDiagnostic(file, read)]);
 	}
 	const { source } = read;
 	if (!source.ok) return empty(source.revision, source.diagnostics);

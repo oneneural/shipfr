@@ -523,8 +523,11 @@ describe("updateDoc with a whole source (SHIP-305.5)", () => {
 			"source",
 		);
 		expect(
-			error(await api.updateDoc({ ...ask, source: "x".repeat(1024 * 1024 + 1) })).details?.reason,
-		).toBe("too_large");
+			error(await api.updateDoc({ ...ask, source: "x".repeat(1024 * 1024 + 1) })),
+		).toMatchObject({
+			code: "limit.exceeded",
+			details: { limit: "document_bytes", max: 1024 * 1024 },
+		});
 		expect(content.documentWrites).toStrictEqual([]);
 	});
 

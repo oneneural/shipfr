@@ -155,6 +155,7 @@ export type BackupCreateArgs = Project & {
 	readonly dry_run?: boolean;
 };
 export type BackupListArgs = Record<string, never>;
+export type SettingsShowArgs = Record<string, never>;
 export type BackupRestoreArgs = {
 	readonly backup: string;
 	readonly folder?: string;
@@ -535,6 +536,7 @@ export const projectUpgradeSchema = exact<ProjectUpgradeArgs>()(
 			.exactOptional(),
 	}),
 );
+export const settingsShowSchema = exact<SettingsShowArgs>()(z.strictObject({}));
 
 export const backupRestoreSchema = exact<BackupRestoreArgs>()(
 	z.strictObject({
@@ -1274,7 +1276,7 @@ export const issueBulkEditSchema = exact<IssueBulkEditArgs>()(
 			)
 			.readonly()
 			.describe(
-				`The issues, 1 to ${BULK_MAX_ITEMS}; more is bulk.too_many and nothing is written.`,
+				`The issues, 1 to limits.bulk_items (${BULK_MAX_ITEMS} by default); more is limit.exceeded and nothing is written.`,
 			),
 		change: z
 			.strictObject({

@@ -3,7 +3,6 @@ import {
 	BACKUP_NAME_MAX_BYTES,
 	BACKUP_NAME_MAX_DEPTH,
 	BACKUP_SEGMENT_MAX_BYTES,
-	EXPORT_FILE_MAX_BYTES,
 	EXPORT_FILE_ROLES,
 	EXPORT_LEFT_OUT,
 	EXPORT_MANIFEST_NAME,
@@ -15,7 +14,6 @@ import {
 	type ExportManifest,
 	type ExportManifestFile,
 	type ExportSkipped,
-	MAX_IMAGE_BYTES,
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
@@ -23,6 +21,7 @@ import { parseSource, readLinks, revisionOf } from "@shipfr/markdown";
 import { collectDocuments, resolveMounts } from "./docs.ts";
 import { exclusionsOf } from "./exclusions.ts";
 import { isImageName } from "./images.ts";
+import { contentLimits } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import {
 	type ArchivePorts,
@@ -349,7 +348,8 @@ async function readAgain(
 	file: Planned,
 ): Promise<Uint8Array | null> {
 	if (file.source.kind === "shipfr") {
-		const read = await reader.readShipfrFile(project.path, file.path, EXPORT_FILE_MAX_BYTES);
+		const max = contentLimits(content).asset_bytes;
+		const read = await reader.readShipfrFile(project.path, file.path, max);
 		return read.kind === "read" ? read.bytes : null;
 	}
 	const read = await content.readDocument(
@@ -373,6 +373,14 @@ async function surveyFiles(
 	options: { readonly hash: boolean; readonly keep: boolean; readonly images?: Survey },
 ): Promise<Survey> {
 	const { hash, keep } = options;
+	const limits = contentLimits(content);
+	/** A file over `limits.asset_bytes` or `limits.image_bytes`: skipped as `too_large`, the limit named (ADR 0033). */
+	const tooLarge = (path: string, limit: "asset_bytes" | "image_bytes"): ExportSkipped => ({
+		path,
+		reason: "too_large",
+		limit,
+		max: limits[limit],
+	});
 	const files: Planned[] = [];
 	const skipped: ExportSkipped[] = [];
 	const gone: string[] = [];
@@ -400,8 +408,8 @@ async function surveyFiles(
 			});
 			continue;
 		}
-		if (entry.size > EXPORT_FILE_MAX_BYTES) {
-			skipped.push({ path: entry.path, reason: "too_large" });
+		if (entry.size > limits.asset_bytes) {
+			skipped.push(tooLarge(entry.path, "asset_bytes"));
 			continue;
 		}
 		const role = shipfrRole(entry.path);
@@ -409,9 +417,10 @@ async function surveyFiles(
 			files.push(planned(entry.path, role, 0, "", entry.modifiedAt, { kind: "shipfr" }, null));
 			continue;
 		}
-		const read = await reader.readShipfrFile(project.path, entry.path, EXPORT_FILE_MAX_BYTES);
+		const read = await reader.readShipfrFile(project.path, entry.path, limits.asset_bytes);
 		if (read.kind === "refused") {
 			if (read.reason === "missing") gone.push(entry.path);
+			else if (read.reason === "too_large") skipped.push(tooLarge(entry.path, "asset_bytes"));
 			else skipped.push({ path: entry.path, reason: read.reason });
 			continue;
 		}
@@ -430,10 +439,11 @@ async function surveyFiles(
 	}
 
 	const mounts = await resolveMounts(content, project);
-	for (const [role, wanted, limit] of [
-		["document", undefined, EXPORT_FILE_MAX_BYTES],
-		["image", isImageName, MAX_IMAGE_BYTES],
+	for (const [role, wanted, name] of [
+		["document", undefined, "asset_bytes"],
+		["image", isImageName, "image_bytes"],
 	] as const) {
+		const limit = limits[name];
 		const collected = await collectDocuments(content, project, mounts, wanted);
 		for (const file of collected.skipped) {
 			if (seen.has(file.path)) continue;
@@ -445,7 +455,7 @@ async function surveyFiles(
 			seen.add(path);
 			const source: Source = { kind: "mount", mount: mount.mount.path, file, limit };
 			if (file.size > limit) {
-				skipped.push({ path, reason: "too_large" });
+				skipped.push(tooLarge(path, name));
 				continue;
 			}
 			if (!hash) {
@@ -455,7 +465,8 @@ async function surveyFiles(
 			const read = await content.readDocument(project.path, mount.mount.path, file, limit);
 			if (read.kind === "refused") {
 				if (read.reason === "missing") gone.push(path);
-				else skipped.push({ path, reason: read.reason === "too_large" ? "too_large" : "symlink" });
+				else if (read.reason === "too_large") skipped.push(tooLarge(path, name));
+				else skipped.push({ path, reason: "symlink" });
 				continue;
 			}
 			files.push(
@@ -488,7 +499,11 @@ async function surveyFiles(
 			if (image.path === null || seen.has(image.path)) continue;
 			if (image.outcome === "too_large" || image.outcome === "symlink") {
 				seen.add(image.path);
-				skipped.push({ path: image.path, reason: image.outcome });
+				skipped.push(
+					image.outcome === "too_large"
+						? tooLarge(image.path, "image_bytes")
+						: { path: image.path, reason: image.outcome },
+				);
 			}
 		}
 		return { files, skipped, gone, mountFolders, images: before?.images ?? [] };
@@ -502,7 +517,11 @@ async function surveyFiles(
 			if (found.take === null) continue;
 			seen.add(found.take.path);
 			if (found.take.kind === "skipped") {
-				skipped.push({ path: found.take.path, reason: found.take.reason });
+				skipped.push(
+					found.take.reason === "too_large"
+						? tooLarge(found.take.path, "image_bytes")
+						: { path: found.take.path, reason: found.take.reason },
+				);
 			} else if (found.take.kind === "gone") {
 				gone.push(found.take.path);
 			} else {
@@ -534,7 +553,7 @@ type BodyImageTake =
 
 /**
  * Finds one image an issue body names as `images.ts` resolves it: against the project root, inside it, outside the
- * default exclusions, named as an image, never through a link, at most `MAX_IMAGE_BYTES`; read and hashed when it is
+ * default exclusions, named as an image, never through a link, at most `limits.image_bytes`; read and hashed when it is
  * not in the archive yet. An address with a scheme is no local image.
  */
 async function bodyImage(
@@ -578,13 +597,14 @@ async function bodyImage(
 	if (exclusions.excludes(listed)) return none("excluded", listed);
 	if (!isImageName(listed)) return none("not_image", listed);
 	if (seen.has(listed)) return none("already", listed);
-	if (located.file.size > MAX_IMAGE_BYTES) {
+	const max = contentLimits(content).image_bytes;
+	if (located.file.size > max) {
 		return {
 			image: { path: listed, outcome: "too_large" },
 			take: { kind: "skipped", path: listed, reason: "too_large" },
 		};
 	}
-	const read = await content.readDocument(project.path, ".", located.file, MAX_IMAGE_BYTES);
+	const read = await content.readDocument(project.path, ".", located.file, max);
 	if (read.kind === "refused") {
 		if (read.reason === "missing") {
 			return { image: { path: listed, outcome: "taken" }, take: { kind: "gone", path: listed } };
@@ -595,7 +615,7 @@ async function bodyImage(
 			take: { kind: "skipped", path: listed, reason },
 		};
 	}
-	const source: Source = { kind: "mount", mount: ".", file: located.file, limit: MAX_IMAGE_BYTES };
+	const source: Source = { kind: "mount", mount: ".", file: located.file, limit: max };
 	return {
 		image: { path: listed, outcome: "taken" },
 		take: {

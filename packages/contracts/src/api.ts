@@ -130,6 +130,7 @@ import type {
 	SortDirection,
 	TaskItemInput,
 } from "./issue.ts";
+import type { SettingsSet, SettingsSetInput, SettingsShow } from "./limits.ts";
 import type {
 	CreateMilestoneInput,
 	EditMilestoneInput,
@@ -712,7 +713,7 @@ export interface ShipfrApi {
 	editIssue(input: EditIssueInput): Promise<Outcome<IssueEdit>>;
 	/**
 	 * One change to many issues (ADR 0031): each item its own revision-checked `editIssue` in its own project, with a
-	 * result per item and a count per project, and no rollback. More than `BULK_MAX_ITEMS` items is `bulk.too_many`.
+	 * result per item and a count per project, and no rollback. More than `limits.bulk_items` items is `limit.exceeded`.
 	 */
 	bulkEditIssues(input: BulkEditIssuesInput): Promise<Outcome<IssueBulkEdit>>;
 	/**
@@ -1004,6 +1005,13 @@ export interface ShipfrApi {
 	 * config file's `columns` or `paths`, with `importBundle`'s modes, revisions and answers.
 	 */
 	importFile(input: ImportFileInput): Promise<Outcome<BundleImportResult>>;
+	/** The settings in `config.json` (ADR 0033): each limit with its value, default and bounds. Reads only. */
+	showSettings(): Promise<Outcome<SettingsShow>>;
+	/**
+	 * Sets one setting, or unsets it (`value` null), under the registry lock with every other key kept (ADR 0033). A
+	 * value out of bounds is `invalid_input` and writes nothing.
+	 */
+	setSettings(input: SettingsSetInput): Promise<Outcome<SettingsSet>>;
 	/**
 	 * `shipfr diagnostics` (ADR 0033, SHIP-346.6): this machine's ShipFR, settings, data folder, service, projects (by
 	 * key and UID, counts and diagnostic codes only) and the service log's last lines, with every secret masked and no

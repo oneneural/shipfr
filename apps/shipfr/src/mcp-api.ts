@@ -271,6 +271,8 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			upgradeProject: through("upgradeProject"),
 			importBundle: through("importBundle"),
 			importFile: through("importFile"),
+			showSettings: through("showSettings"),
+			setSettings: through("setSettings"),
 		},
 		async ensure() {
 			const found = await client();

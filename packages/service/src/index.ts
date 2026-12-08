@@ -1,6 +1,5 @@
 export {
 	createServiceApp,
-	MAX_REQUEST_BYTES,
 	type ServiceAppOptions,
 } from "./app.ts";
 export {

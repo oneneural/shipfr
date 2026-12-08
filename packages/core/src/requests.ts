@@ -30,6 +30,7 @@ import {
 	validateFrontmatter,
 } from "./frontmatter-rules.ts";
 import { ISSUE_ID_SOURCE, normalizeIssueId } from "./issue-ids.ts";
+import { unreadableDiagnostic } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
 import { suspectedInSource } from "./secret-writes.ts";
@@ -341,12 +342,6 @@ export interface RequestRecord {
 	readonly resolution: ResolutionFile | null;
 }
 
-function unreadable(file: string, message: string): Diagnostic[] {
-	return [
-		{ code: "file.unreadable", severity: "error", message: `${file} can't be read: ${message}.` },
-	];
-}
-
 /** A request file as it is on disk (ADR 0029): its values where they follow their rule, and every problem. */
 function viewRequestFile(
 	name: string,
@@ -375,7 +370,7 @@ function viewRequestFile(
 		valid: false,
 	};
 	if (read.kind === "unreadable") {
-		return { ...none, revision: null, diagnostics: unreadable(file, read.message) };
+		return { ...none, revision: null, diagnostics: [unreadableDiagnostic(file, read)] };
 	}
 	const { source } = read;
 	if (!source.ok) return { ...none, revision: source.revision, diagnostics: source.diagnostics };
@@ -497,7 +492,7 @@ export async function viewResolutionFile(
 		valid: false,
 	};
 	if (read.kind === "unreadable") {
-		return { ...none, revision: null, diagnostics: unreadable(file, read.message) };
+		return { ...none, revision: null, diagnostics: [unreadableDiagnostic(file, read)] };
 	}
 	const { source } = read;
 	if (!source.ok) return { ...none, revision: source.revision, diagnostics: source.diagnostics };

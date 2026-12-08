@@ -1,6 +1,12 @@
 import { createHmac } from "node:crypto";
 import { posix } from "node:path";
-import type { AgentProfile, Change, HomeGit, Outcome } from "@shipfr/contracts";
+import {
+	type AgentProfile,
+	type Change,
+	DEFAULT_LIMITS,
+	type HomeGit,
+	type Outcome,
+} from "@shipfr/contracts";
 import {
 	appendExecutionEntry,
 	editDocument,
@@ -111,7 +117,7 @@ import type {
 	WritePlan,
 	WrittenFile,
 } from "../src/index.ts";
-import { PortFailure } from "../src/index.ts";
+import { type LimitsSource, PortFailure } from "../src/index.ts";
 
 const encoder = new TextEncoder();
 
@@ -122,6 +128,8 @@ export const MEMORY_WRITTEN_MTIME = "2026-11-30T12:00:00.000Z";
 
 /** Folders and descriptors in memory, keyed by absolute POSIX path. */
 export class MemoryContent implements ContentStore {
+	/** The limits a test sets (ADR 0033); none: every limit at its default. */
+	limits?: LimitsSource;
 	readonly folders = new Set<string>(["/"]);
 	/** Symbolic links to folders (or other spellings of one, as on a case-insensitive disk): path to real path. */
 	readonly links = new Map<string, string>();
@@ -691,6 +699,9 @@ export class MemoryContent implements ContentStore {
 				: document.fields === null
 					? encoder.encode(document.body)
 					: formatNewFile(document.fields, document.body);
+		// As the store does, before anything is recorded: over limits.document_bytes (ADR 0033).
+		const max = (this.limits?.current() ?? DEFAULT_LIMITS).document_bytes;
+		if (bytes.length > max) return { kind: "too_large", size: bytes.length, max };
 		const name = posix.basename(target.path);
 		await this.begin(journal, {
 			file: target.path,
@@ -877,7 +888,8 @@ export class MemoryContent implements ContentStore {
 			...(append.end === undefined ? {} : { end: append.end }),
 		});
 		if (!result.ok) return { kind: "refused", message: result.message };
-		if (result.bytes.length > 1024 * 1024) return { kind: "too_large", size: result.bytes.length };
+		if (result.bytes.length > 1024 * 1024)
+			return { kind: "too_large", size: result.bytes.length, max: 1024 * 1024 };
 		await this.begin(journal, {
 			file: name,
 			newRevision: result.revision,

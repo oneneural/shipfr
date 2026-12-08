@@ -578,7 +578,7 @@ Cycles are optional spans of dates a team plans issues into ([ADR 0031](../../..
   In all: 1 changed, 0 already so, 1 failed.
   ```
 
-- **Exit code:** 1 when any issue failed, with every line still printed and `ok: true` in `--json`; 2 for more than 500 issues (`bulk.too_many`) or a usage error.
+- **Exit code:** 1 when any issue failed, with every line still printed and `ok: true` in `--json`; 5 for more than `limits.bulk_items` issues (`limit.exceeded`); 2 for a usage error.
 - **`--idempotency-key`** keys each issue's edit `<key>:<issue UID>`. Running the same command again after a lost answer or a kill changes each issue at most once: one already changed is previewed as `already so` and not sent.
 
 ## Releases
@@ -815,7 +815,7 @@ Every path, given or printed, is relative to the project root with `/` between f
 `doc show` and `issue show` warn of each body link that names no document or several, and `doc links` reports them for the whole project ([ADR 0027](../../../docs/adr/0027-connected-documents.md#2026-12-06-broken-and-ambiguous-links-as-built-ship-3303)).
 Each target counts once per file, at the first line naming it; lines are the file's, from 1, frontmatter counted. A link to a section is checked for its document only.
 
-- **Unresolved** (`link.document_unresolved`), with `details.reason`: `missing`; `outside_mount` (a link out of its mount, or a wiki path in no mount); `excluded`; `not_markdown`; `too_large` (over 1 MiB); `case_mismatch`, with `details.listed_path`, the listed path that differs only in case; `no_record`, a wiki target of a record ID's form (`[[decision-1]]`) that no document has.
+- **Unresolved** (`link.document_unresolved`), with `details.reason`: `missing`; `outside_mount` (a link out of its mount, or a wiki path in no mount); `excluded`; `not_markdown`; `too_large` (over `limits.document_bytes`); `case_mismatch`, with `details.listed_path`, the listed path that differs only in case; `no_record`, a wiki target of a record ID's form (`[[decision-1]]`) that no document has.
 - **Ambiguous** (`link.document_ambiguous`): a wiki name or record ID several documents share, with every candidate in `details.candidates`.
 - A relative link out of every mount to a file that exists in the project (`[readme](../README.md)`) is no document link, and is never reported.
 - `doc links` (`DocLinks`): `project`; `links`, sorted by file then line, each with `file` (relative to the project root; `.shipfr/issues/<name>` for an issue), `source` (`document` or `issue`), `issue` (its ID, or null), `line`, `form`, `target` (a relative link's path from the project root, a wiki link's target as written), `state` (`resolved`, `unresolved`, `ambiguous`), `path` (when resolved), `reason`, `listed_path` and `candidates`; `checked`: `documents`, `issues`, `links`, `unresolved`, `ambiguous`; `total`, the links the report holds before paging; and `next_cursor`.
@@ -962,7 +962,7 @@ Level `source` maps the records the reader made back to Backlog.md form and comp
   Each problem is a diagnostic with `line`, `code`, `severity`, `message`, `kind` (`header`, a record kind or null), `record` (the line's `id`, or null) and `key` when it is about one (`source.name`, `relations[1].target`).
 - Text output prints the bundle, its source and its records by kind, then each problem as `line <n>  <kind>  <id>  <severity>  <message> (<code>)`, the first 50, then `and N more`, and ends with `The bundle matches the import bundle schema. Nothing was written.` or the counts of errors and warnings.
 - Any error is `import.bundle_invalid` (exit 5), with the check in `details.report`; text output prints it first. Warnings (`import.bundle_unresolved`) don't fail it.
-- A bundle that can't be read is `import.source_invalid` (exit 5), `details.reason` `missing`, `no_bundle` (a folder without `bundle.jsonl`), `too_large` (above 64 MiB) or `unreadable`.
+- A bundle that can't be read is `import.source_invalid` (exit 5), `details.reason` `missing`, `no_bundle` (a folder without `bundle.jsonl`), or `unreadable`; one over `limits.import_bytes` is `limit.exceeded`.
 
 ## Importing a bundle
 
@@ -1418,7 +1418,7 @@ It writes nothing: it reads the issue, the project's instructions file, the work
   Text written by people or agents is in fenced `markdown` blocks, fenced with one backtick more than the longest run that starts a line in it.
 - **The project's instructions file:** `AGENTS.md` directly in the project root (the folder that holds `.shipfr/`), the conventions its owner keeps for agents. A link to it is followed only while its real path stays in the project root.
   It is the one text labelled as project configuration: its section says `Trust: project configuration`, and the header's line on fenced text names it as the one exception. The issue, handoffs, comments and documents stay reference data.
-  The header always says what became of it: `- Project instructions: none (no AGENTS.md in the project root)`, or `AGENTS.md` and `whole`, `cut to fit the budget`, `left out to fit the budget`, `left out: larger than ShipFR reads` (over 1 MiB, never opened) or `left out: unreadable` (not UTF-8, not a file, or a link out of the root).
+  The header always says what became of it: `- Project instructions: none (no AGENTS.md in the project root)`, or `AGENTS.md` and `whole`, `cut to fit the budget`, `left out to fit the budget`, `left out: larger than ShipFR reads` (over `limits.document_bytes`, never opened) or `left out: unreadable` (not UTF-8, not a file, or a link out of the root).
   A missing file is not an error. One cut or left out is in `omitted` with `section: "instructions"`, `ref: "AGENTS.md"` and `read_with: null` (no tool reads it; a cut one says `Read the rest in AGENTS.md, in the project root.`). ShipFR never writes the file.
 - **Claim:** `yours, as <actor> (...)` when the caller holds the live claim (the CLI's actor by its holder token, which `context` reads but never creates; an MCP session's own holder), the holder otherwise, `none`, or `unknown (claims can't be read)` without `runtime.sqlite`.
 - **Budget:** `--budget` (`budget_bytes`) bounds the content, everything after the header: 1,024 to 1,048,576 bytes, 49,152 by default; out of range is `invalid_input` (`details.field: "budget_bytes"`).
@@ -1547,6 +1547,15 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
   `--port auto` sets `port` back to null. Warnings: `service.restart_needed` (stop it, and the next start uses them), `service.port_not_set` (`network` on with no port: the address changes at every start).
   At least one of `--port`, `--network` and `--no-network`, and a port from 1 to 65535 or `auto`, or exit 2.
 
+## Settings
+
+`shipfr settings show`, `set <name> <value>` and `unset <name>` read and change the [size limits](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8) in the data folder's `config.json`, under the registry lock, keeping every other key. They take no `--project`.
+
+- `settings show` (`settings.show`, `SettingsShow`): `settings` (`{ limits }`, every limit's value), `entries` (each `name`, `value`, `default`, `is_default`, `min`, `max` and `unit`) and the file's `path`. Text is a table of name, value, whether it is the default, and the bounds.
+- `settings set` and `settings unset` (`settings.set`, `SettingsSet`): `name`, `previous` and `settings`, and `restart_needed`, true only for `limits.request_bytes` while a running service reads another value, with the warning `service.restart_needed`.
+  A size takes bytes or a unit (`65536`, `512KiB`, `2MiB`, `1GiB`); a count a whole number. An unknown name or a value out of bounds is `invalid_input` (exit 2) naming the bounds, and nothing is written. A limit set back to its default leaves the file.
+- A `limits` in `config.json` with a value out of bounds, written by hand, is `store.registry_invalid` (exit 6) for every command.
+
 ## Opening the web app
 
 `shipfr open` (`WebOpen`):
@@ -1583,7 +1592,7 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 
 - `invalid_input` (`invalid_argument`): a bad argument, option or value for `issue create`, `issue edit` or `issue block` (such as a `--type` outside the five blocked types, a missing `--type`, `--reason` or `--next`, a missing or empty `--title`, an unknown `--status` or `--priority`,
   a `--due` that is not a real `YYYY-MM-DD` date, an empty title, assignee or label, one with a line break or leading or trailing spaces, a label given twice in `--labels` or both added and removed, an estimate that is not a number above 0 with `points`, `hours` or `days`,
-  a `--body-file` that can't be read, isn't UTF-8, holds a NUL or is over 1 MiB, `--body-file -` with standard input on a terminal, clearing the title, status or body, or an issue ref that is neither an ID nor a UID), an unknown command, or no such folder.
+  a `--body-file` that can't be read, isn't UTF-8, holds a NUL or is over 16 MiB (the highest `limits.document_bytes`), `--body-file -` with standard input on a terminal, clearing the title, status or body, or an issue ref that is neither an ID nor a UID), an unknown command, or no such folder.
   `doc create` and `doc update` give `details.reason`:
   `path_form`, `excluded`, `not_markdown`, `outside_mount` (in no mount, or a folder on the way links out of it), `outside_root`, `not_folder`, `read_only` (an `editable: false` mount), `series`, `title`, `status`, `date`, `superseded_by`, `body` or `empty` (an update that changes nothing);
   `details.field` `expected_revision` when an HTTP or MCP update leaves it out.
@@ -1594,7 +1603,6 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 - `dependency.cross_project` (`invalid_argument`): `issue dep add`, `issue relate` or `issue duplicate` named a readable ID whose key no registered project has; `details.unavailable` names the projects that couldn't be read, since their keys are unknown.
   Nothing was written.
 - `context.budget_too_small` (`invalid_argument`): `context`: the issue's facts, criteria and completion policy alone take more than `--budget`; `details.required_bytes` is the smallest budget that works.
-- `bulk.too_many` (`invalid_argument`): `issue bulk` (or MCP's `issue_bulk_edit`, HTTP's `bulkEditIssues`) with more than 500 issues; `details.count` and `details.max`. Nothing was written.
 - `project.already_initialized` (`invalid_argument`): `--init` where `.shipfr/project.md` already exists.
 
 ### Exit 3
@@ -1604,7 +1612,7 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
   When a registered project is unavailable, so its key can't be read, `details.unavailable` lists each (`uid`, `path`) and the hint says to name it by UID or path.
 - `not_found.issue` (`not_found`): `issue show` found no issue with that ID or UID.
 - `not_found.document` (`not_found`): `doc show`, or `issue edit --add-doc`: the path is not a document of the project.
-  `details.reason` is `path_form` (empty, absolute, a drive letter, a backslash, `%`, a control character, an empty, `.` or `..` segment), `excluded`, `not_markdown`, `outside_mount`, `outside_root`, `missing` or `too_large` (over 1 MiB),
+  `details.reason` is `path_form` (empty, absolute, a drive letter, a backslash, `%`, a control character, an empty, `.` or `..` segment), `excluded`, `not_markdown`, `outside_mount`, `outside_root`, `missing` or `too_large` (over `limits.document_bytes`, with `details.limit` and `details.max`),
   or for a record ID `no_record` (no document has it) or `duplicate` (`details.paths` names every document that has it); `details.listed_path` names the listed spelling of a path that differs only in case.
   The file was not read.
 - `not_found.request` (`not_found`): `request show`, `answer` or `withdraw` found no request with that ID or UID; nothing was written ([requests](#requests)).
@@ -1652,7 +1660,7 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
   Nothing was written but the end of one whose lease ran out.
 - `execution.wrong_agent` (`conflict`): `execution resume` of an execution under another profile, or started without one by another actor (`details.agent`, `details.actor`).
   Nothing was written.
-- `execution.full` (`conflict`): an entry would take the execution file past 1 MiB; hand off, release and start a new one.
+- `execution.full` (`conflict`): an entry would take the execution file past `limits.document_bytes` (`details.limit`, `details.max`); hand off, release and start a new one.
   Nothing was written.
 - `conflict.key_taken` (`conflict`): `project create` with a key a registered project has; `details.project` names it.
   Nothing was written.
@@ -1729,6 +1737,8 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
   Nothing was written.
 - `import.source_invalid` (`validation_failed`): `import backlog`: the folder is missing, has no config (`config.yml` inside or `backlog.config.yml` beside it), its config doesn't parse, or it is not the folder `backlog.config.yml` names (`details.reason`, `details.diagnostics`).
   Nothing was written.
+- `limit.exceeded` (`validation_failed`; HTTP 422, or 413 for a request body over `limits.request_bytes`): a write, input or operation over one of the [size limits](#settings); `details` has `limit`, `max`, `size` and, for a file, `path`. Message `ATL-42's body would be 1,310,720 bytes, more than document_bytes (1,048,576), so nothing was written.`, hint `Raise it with shipfr settings set limits.document_bytes <size>.`
+  Nothing was written.
 - `export.too_large` (`validation_failed`): `export archive` and `backup create`: the project has more than 65,535 files and folders to archive, or more than 4 GiB (`details.entries`, `details.bytes`); nothing was written.
 - `schema.unsupported` (`schema_unsupported`): `issue edit` on an issue, or `issue create` or `issue edit` in a project, with a newer schema.
   Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead.
@@ -1758,7 +1768,7 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
   Nothing is left running, and no lock or record.
 - `mcp.handshake_failed` (`io_failure`): `mcp doctor`: the `shipfr mcp start` it started exited, didn't finish its handshake within 10 s, spoke no agreed protocol, or resolved another project; `details.reason` (`exited`, `timeout`, `protocol` or `project`) and `details.stderr` (its last 2 KiB).
 - `io.failure` (`io_failure`): a filesystem operation failed, such as listing `.shipfr/issues/` or writing or creating an issue (a read-only folder, a full disk, `.shipfr/issues` that is a file; the old file is left complete, and a failed create leaves no file),
-  or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB.
+  or `issue edit` refused a symbolic link, a hard-linked or a read-only file.
 
 ### Exit 7
 
@@ -1771,6 +1781,8 @@ Not an error: `issue ask --wait` or `request show --wait` ran out of time with t
 **New after v0.12.0-pre.1, format upgrades** ([ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md#format-upgrades-calls-8-9), [above](#upgrading-a-projects-format)): `project upgrade` (`project.upgrade`; `upgradeProject` on `ShipfrApi` and over HTTP, never the browser's; MCP's `project_upgrade`, for 75 tools), `ProjectUpgrade`, `UpgradeProjectInput` and the upgrade value types; the error code `upgrade.stale_plan` (exit 4), the warning `upgrade.file_invalid` and the note `schema.upgrade_available`; the journal operation `project.upgrade`.
 
 **New after v0.12.0-pre.1, secrets** ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#secrets-stay-out-ship-104-calls-4-5), [above](#secrets)): `--allow-secret` on every command that writes text to a project file, and `allow_secret` on their inputs (`SecretAllowance`, `SECRET_WRITE_METHODS`); the error code `content.secret` (exit 5) and the warnings `content.secret_allowed` and `content.secret_suspected` (`SecretDetails`, `SECRET_PATTERNS`, `SECRET_PATTERN_LABELS`); `allow_secret` on `ActivityEntry` and on a change event. `activity.sqlite` schema 6 and `index.sqlite` schema 12; an older build shows the newer activity log as unavailable and searches the newer index from memory (`index.bypassed`); this build empties an older index and builds it again on first use.
+
+**New after v0.12.0-pre.1, size limits** ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8), [above](#settings)): `settings show`, `set` and `unset` (`settings.show`, `settings.set`; `showSettings` and `setSettings` on `ShipfrApi`, `POST /v1/showSettings` and `/v1/setSettings`, token only; MCP's `settings_show`), `LIMIT_SPECS`, `DEFAULT_LIMITS`, `Limits`, `SettingsShow`, `SettingsSet`, and the error `limit.exceeded`, which replaces `bulk.too_many`, the 413's `invalid_input`, a too-large write's `invalid_input` or `io.failure`, and the import bundle's `import.source_invalid` `too_large`. Skipped documents and archive entries gain `limit` and `max`.
 
 **New after v0.12.0-pre.1, backups** ([ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md), [above](#backing-up-a-project)): `backup create` and `backup list` (`backup.create`, `backup.list`; `createBackup` and `listBackups` on `ShipfrApi` and over HTTP, never the browser's; `writeBackup` on `BackupWriter`, in the CLI's process only; MCP's `backup_create` and `backup_list`, for 73 tools), `BackupCreated`, `BackupList`, `BackupListed`, `BackupManifest`, `BackupRuntime`, `BackupLink`, `BackupLinkLeaving`, `BackupSeal`, `BackupLeftOut`, `CreateBackupInput`, `WriteBackupInput` and the `BACKUP_*` constants; the note `backup.holds_review_key` and the warning `backup.name_collision`.
 `export archive` also carries the local images issue bodies name (role `image`), and the `other_mount_files` item of its `left_out` no longer mentions them.

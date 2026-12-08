@@ -243,6 +243,8 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		upgradeProject: call("upgradeProject"),
 		importBundle: call("importBundle"),
 		importFile: call("importFile"),
+		showSettings: call("showSettings"),
+		setSettings: call("setSettings"),
 		status: () => request("GET", SERVICE_STATUS_ROUTE),
 		webKey: () => request("GET", WEB_KEY_ROUTE),
 		stop: () => request("POST", SERVICE_STOP_ROUTE, {}),

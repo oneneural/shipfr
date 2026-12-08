@@ -2079,6 +2079,7 @@ try {
 				"request_withdraw",
 				"search",
 				"server_info",
+				"settings_show",
 				"view_list",
 				"workflow_show",
 			]),

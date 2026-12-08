@@ -31,7 +31,6 @@ import {
 	type GitLinkView,
 	type IssueContext,
 	type IssueContextInput,
-	MAX_DOCUMENT_BYTES,
 	type MoveReason,
 	type Outcome,
 	type ProjectDetail,
@@ -78,6 +77,7 @@ import { fileNameId } from "./issue-ids.ts";
 import { type IssueLookup, lookupIssues } from "./issue-lookup.ts";
 import { type IssueFile, viewIssue } from "./issue-view.ts";
 import { findIssue, loadProjectIssues, parseIssueRef } from "./issues.ts";
+import { documentBytes } from "./limits.ts";
 import { moveReasons } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import type {
@@ -828,7 +828,7 @@ async function packIssue(
 
 /**
  * The project's instructions file, `AGENTS.md` in the project root (SHIP-314.2), read as a one-file mount: a regular
- * file, or a link whose real path stays in the root, at most `MAX_DOCUMENT_BYTES` (never opened when larger), decoded
+ * file, or a link whose real path stays in the root, at most `limits.document_bytes` (never opened when larger), decoded
  * as UTF-8. None is `absent`, never an error; one that can't be used is `refused` with why. Nothing is written.
  */
 async function readInstructions(
@@ -849,8 +849,9 @@ async function readInstructions(
 	if (located.kind === "refused") {
 		return located.reason === "missing" ? absent : refused("unreadable", located.reason);
 	}
-	if (located.file.size > MAX_DOCUMENT_BYTES) return refused("too_large", null);
-	const read = await content.readDocument(project.path, path, located.file, MAX_DOCUMENT_BYTES);
+	const max = documentBytes(content);
+	if (located.file.size > max) return refused("too_large", null);
+	const read = await content.readDocument(project.path, path, located.file, max);
 	if (read.kind === "refused") {
 		if (read.reason === "missing") return absent;
 		return read.reason === "too_large"

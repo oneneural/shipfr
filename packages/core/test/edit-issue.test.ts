@@ -695,7 +695,6 @@ describe("editIssue: labels, estimate and body", () => {
 		[{ estimate: { value: "3", unit: "points" } }, "is not an estimate value"],
 		[{ estimate: { value: 3, unit: "weeks" } }, '"weeks" is not an estimate unit'],
 		[{ body: "a\0b" }, "without NUL characters"],
-		[{ body: "x".repeat(1024 * 1024 + 1) }, "larger than 1048576 bytes"],
 		[{ add_labels: [], remove_labels: [] }, "Nothing to change"],
 	])("rejects %o before taking the lock", async (fields, message) => {
 		const { edit, ports, text } = atlas({ [ONE]: LISTS });

@@ -182,6 +182,8 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		upgradeProject: answer,
 		importBundle: answer,
 		importFile: answer,
+		showSettings: answer,
+		setSettings: answer,
 		bindRepository: answer,
 		unbindRepository: answer,
 	};
@@ -1710,8 +1712,9 @@ describe("issue commands", () => {
 		],
 		[
 			"the input is too large",
-			{ stdin: new Uint8Array(1024 * 1024 + 1) },
-			"The body in standard input is larger than 1048576 bytes",
+			// Past the highest limits.document_bytes; within it, the write itself is refused (ADR 0033).
+			{ stdin: new Uint8Array(16 * 1024 * 1024 + 1) },
+			"The body in standard input is larger than 16777216 bytes",
 			undefined,
 		],
 	])(
@@ -3809,7 +3812,15 @@ describe("shipfr doc", () => {
 		total: 2,
 		archived_left_out: 0,
 		next_cursor: null,
-		skipped: [{ path: "docs/big.md", mount: "docs", reason: "too_large" }],
+		skipped: [
+			{
+				path: "docs/big.md",
+				mount: "docs",
+				reason: "too_large",
+				limit: "document_bytes",
+				max: 4096,
+			},
+		],
 	};
 
 	function recordingDocs(outcome: Outcome<unknown>): {
@@ -4295,7 +4306,8 @@ describe("shipfr doc", () => {
 		expect(listed.stdout).toContain("gone  gone  missing");
 		expect(listed.stdout).toMatch(/docs\/api\/http\.md\s+HTTP API\n/);
 		expect(listed.stdout).toMatch(/docs\/guide\.md\s+The guide\n/);
-		expect(listed.stdout).toMatch(/docs\/big\.md\s+larger than 1 MiB/);
+		// The limit as set, never a fixed size (ADR 0033).
+		expect(listed.stdout).toMatch(/docs\/big\.md\s+larger than document_bytes \(4,096 bytes\)/);
 		const empty = await run(
 			["doc", "list"],
 			fakeApi({
@@ -4473,6 +4485,14 @@ describe("shipfr doc", () => {
 				},
 				{
 					...link,
+					file: "docs/a.md",
+					line: 7,
+					form: "relative",
+					target: "docs/big.md",
+					reason: "too_large",
+				},
+				{
+					...link,
 					file: ".shipfr/issues/ATL-1-x.md",
 					source: "issue",
 					issue: "ATL-1",
@@ -4484,8 +4504,8 @@ describe("shipfr doc", () => {
 					candidates: ["docs/guide.md", "docs/old/guide.md"],
 				},
 			],
-			checked: { documents: 4, issues: 1, links: 7, unresolved: 2, ambiguous: 1 },
-			total: 3,
+			checked: { documents: 4, issues: 1, links: 8, unresolved: 3, ambiguous: 1 },
+			total: 4,
 			next_cursor: null,
 		} as const;
 		const shown = await run(
@@ -4498,9 +4518,12 @@ describe("shipfr doc", () => {
 			/docs\/a\.md:5\s+docs\/readme\.md\s+differs only in case from docs\/README\.md/,
 		);
 		expect(shown.stdout).toMatch(
+			/docs\/a\.md:7\s+docs\/big\.md\s+larger than document_bytes, the size limit/,
+		);
+		expect(shown.stdout).toMatch(
 			/\.shipfr\/issues\/ATL-1-x\.md:9\s+\[\[guide\]\]\s+ambiguous: docs\/guide\.md, docs\/old\/guide\.md\s+ATL-1/,
 		);
-		expect(shown.stdout).toContain("7 links in 4 documents and 1 issue: 2 broken, 1 ambiguous.");
+		expect(shown.stdout).toContain("8 links in 4 documents and 1 issue: 3 broken, 1 ambiguous.");
 		const none = await run(
 			["doc", "links"],
 			fakeApi({
@@ -4509,7 +4532,7 @@ describe("shipfr doc", () => {
 				warnings: [],
 			}),
 		);
-		expect(none.stdout).toContain("7 links in 4 documents and 1 issue: none broken or ambiguous.");
+		expect(none.stdout).toContain("8 links in 4 documents and 1 issue: none broken or ambiguous.");
 		const json = await run(["doc", "links", "--json"], fakeApi({ ok: true, value, warnings: [] }));
 		expect(JSON.parse(json.stdout)).toMatchObject({ ok: true, command: "doc.links", data: value });
 		expect(shown.stdout).not.toContain("For the next page");
@@ -5509,7 +5532,11 @@ describe("export archive (SHIP-315.2)", () => {
 			{ role: "other", files: 0 },
 		],
 		file_bytes: 2201,
-		skipped: [{ path: "docs/out.md", reason: "symlink" }],
+		skipped: [
+			{ path: "docs/out.md", reason: "symlink" },
+			{ path: "assets/big.bin", reason: "too_large", limit: "asset_bytes", max: 1024 },
+			{ path: "assets/old.bin", reason: "too_large" },
+		],
 		left_out: ["claims", "search_index"],
 	};
 
@@ -5533,7 +5560,10 @@ describe("export archive (SHIP-315.2)", () => {
 		expect(result.stdout).toContain(
 			"Archive  ~/out/atlas.zip  4023 bytes  5 files of 2201 bytes  sha256:cdcdcdcdcdcd",
 		);
-		expect(result.stdout).toContain("docs/out.md  a symbolic link, not followed");
+		expect(result.stdout).toMatch(/docs\/out\.md\s+a symbolic link, not followed/);
+		// A file over a limit names it and its value (ADR 0033); one without them says only the limit.
+		expect(result.stdout).toMatch(/assets\/big\.bin\s+larger than asset_bytes \(1,024 bytes\)/);
+		expect(result.stdout).toMatch(/assets\/old\.bin\s+larger than the size limit\n/);
 		expect(result.stdout).toContain("unzip atlas.zip && cd atlas && shipfr project add");
 	});
 

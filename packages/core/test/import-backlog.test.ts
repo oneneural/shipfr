@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type {
-	BacklogImportApplied,
-	BacklogImportCheck,
-	BacklogImportReport,
-	Outcome,
-	ShipfrError,
+import {
+	type BacklogImportApplied,
+	type BacklogImportCheck,
+	type BacklogImportReport,
+	DEFAULT_LIMITS,
+	type Outcome,
+	type ShipfrError,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { planImport } from "../src/import-backlog.ts";
@@ -743,6 +744,22 @@ describe("the Backlog.md import", () => {
 			// Nothing of it is left: the import runs as if for the first time.
 			expect(value(await applyImport(api, revision)).resumed).toBe(false);
 		}
+	});
+
+	it("refuses a document over limits.document_bytes with limit.exceeded, leaving the project as it was (ADR 0033)", async () => {
+		const { api, content } = setup(richSource());
+		const revision = await revisionOf(api);
+		const before = state(content);
+		// Lowered after the dry run: the first document written is over it.
+		content.limits = { current: () => ({ ...DEFAULT_LIMITS, document_bytes: 64 }) };
+		const failed = error(await applyImport(api, revision));
+		expect(failed.code).toBe("limit.exceeded");
+		expect(failed.details).toMatchObject({ limit: "document_bytes", max: 64 });
+		expect(String(failed.details?.path)).toMatch(/^(docs|decisions)\//);
+		expect(failed.message).toContain("more than document_bytes (64), so nothing was written.");
+		delete content.limits;
+		expect(state(content)).toBe(before);
+		expect(value(await applyImport(api, revision)).resumed).toBe(false);
 	});
 
 	it("resumes an import a stopped process left, writing only what is missing", async () => {

@@ -13,7 +13,7 @@ import {
 	unlink,
 } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import type { ParsedSource } from "@shipfr/contracts";
+import { DEFAULT_LIMITS, LIMIT_SPECS, type ParsedSource } from "@shipfr/contracts";
 import {
 	type ContentStore,
 	type DescriptorField,
@@ -32,13 +32,18 @@ import {
 	type ExecutionTextsRead,
 	type ExecutionWrite,
 	type FieldsEdit,
+	grouped,
 	type IssueCreateWrite,
 	type IssueFolderRead,
 	type IssueStampsRead,
 	type IssueWrite,
+	type LimitsSource,
+	limitFailure,
 	type ModifiedTime,
 	type NewDocument,
 	type NewIssueFile,
+	overLimitDetails,
+	overLimitReason,
 	PortFailure,
 	type PreparedFile,
 	REVIEW_TEMP_PREFIX,
@@ -70,8 +75,11 @@ import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { createParseCache } from "./parse-cache.ts";
 
-/** A file larger than this is not read: it is not a hand-written project file. */
-const MAX_FILE_BYTES = 1024 * 1024;
+/**
+ * The most a recovery reads of a file it compares (a temporary file, one placed by an interrupted write): the highest
+ * `limits.document_bytes`, so lowering the limit never changes how a write left open is settled.
+ */
+const RECOVERY_MAX_BYTES = LIMIT_SPECS.document_bytes.max;
 const NOT_THERE = new Set(["ENOENT", "ENOTDIR"]);
 const encoder = new TextEncoder();
 
@@ -82,6 +90,8 @@ export interface ContentStoreOptions {
 	readonly openDocument?: OpenForRead;
 	/** The most bytes of issue files whose parses are kept for reuse (16 MiB by default); tests pass a small one. */
 	readonly parseCacheBytes?: number;
+	/** `limits.document_bytes` (ADR 0033), what every project file is read and written up to; none: its default. */
+	readonly limits?: LimitsSource;
 }
 
 /** Project files on disk. Reading never writes, creates or touches anything (SHIP-45). */
@@ -89,7 +99,29 @@ export function createFileContentStore({
 	fileOps = nodeFileOps,
 	openDocument,
 	parseCacheBytes,
+	limits,
 }: ContentStoreOptions = {}): ContentStore {
+	/** `limits.document_bytes` now: a file larger is not read, and no write leaves one larger (ADR 0033). */
+	const max = (): number => (limits?.current() ?? DEFAULT_LIMITS).document_bytes;
+	/** Refuses, before anything is written, a write that would leave `path` larger than `limits.document_bytes`. */
+	const fits = (path: string, size: number): void => {
+		const limit = max();
+		if (size > limit) {
+			throw limitFailure("document_bytes", limit, size, shipfrPath(path), shipfrPath(path));
+		}
+	};
+	const readSource = (path: string, flags: number, parse?: Parse): Promise<SourceRead> =>
+		readSourceUpTo(path, flags, max(), parse);
+	const readRegular = (path: string, parse?: Parse): Promise<SourceRead> =>
+		readRegularUpTo(path, max(), parse);
+	const readForWrite = (path: string): Promise<{ bytes: Uint8Array; mode: number } | null> =>
+		readForWriteUpTo(path, max());
+	const regularFileNow = (path: string): Buffer | null => regularFileNowUpTo(path, max());
+	const regularFile = (path: string): Promise<{ ino: number; bytes: Uint8Array } | null> =>
+		regularFileUpTo(path, max());
+	/** A file a recovery compares, read up to the highest limit. */
+	const recoveryFile = (path: string): Promise<{ ino: number; bytes: Uint8Array } | null> =>
+		regularFileUpTo(path, RECOVERY_MAX_BYTES);
 	// Each read of an issue file reads its bytes; their parse is reused while they are the same (SHIP-148.1).
 	const issueParses = createParseCache(parseCacheBytes);
 	/** Creates a new file in one of `.shipfr/`'s folders without ever replacing one (an issue or an execution). */
@@ -109,9 +141,7 @@ export function createFileContentStore({
 		if (current === null) return { kind: "missing" };
 		const before = revisionOf(current.bytes);
 		if (before !== replace.expectedRevision) return { kind: "stale", currentRevision: before };
-		if (replace.bytes.length > MAX_FILE_BYTES) {
-			throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
-		}
+		fits(path, replace.bytes.length);
 		const revision = revisionOf(replace.bytes);
 		const temp = tempPath(path);
 		await journal?.begin({
@@ -153,9 +183,7 @@ export function createFileContentStore({
 			throw refusal(path, `is not ${what} file name`);
 		}
 		const bytes = "bytes" in file ? file.bytes : formatNewFile(file.fields, file.body);
-		if (bytes.length > MAX_FILE_BYTES) {
-			throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
-		}
+		fits(path, bytes.length);
 		const revision = revisionOf(bytes);
 		const temps = [tempPath(path), tempPath(path)] as const;
 		await journal?.begin({
@@ -210,9 +238,7 @@ export function createFileContentStore({
 			return { kind: "refused", diagnostics: error.diagnostics };
 		}
 		if (result.change === "unchanged") return { kind: "unchanged" };
-		if (result.bytes.length > MAX_FILE_BYTES) {
-			throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
-		}
+		fits(path, result.bytes.length);
 
 		// The reviews written with the edit (an override's, a reopen's, ADR 0026), linked into place before the issue is
 		// replaced.
@@ -306,9 +332,7 @@ export function createFileContentStore({
 			throw refusal(path, "is not a review file name");
 		}
 		const bytes = formatNewFile(review.file.fields, review.file.body);
-		if (bytes.length > MAX_FILE_BYTES) {
-			throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
-		}
+		fits(path, bytes.length);
 		return {
 			folder,
 			path,
@@ -349,9 +373,9 @@ export function createFileContentStore({
 		// Best effort throughout: the decision was made on the file's revision, and a temporary file left behind
 		// is never listed.
 		if (direction === "forward") {
-			const placed = await regularFile(target);
+			const placed = await recoveryFile(target);
 			for (const temp of own) {
-				const candidate = await regularFile(temp);
+				const candidate = await recoveryFile(temp);
 				if (placed === null || candidate === null || candidate.ino === placed.ino) continue;
 				if (!sameBytes(candidate.bytes, placed.bytes)) continue;
 				// A create stopped between its link and its last rename: the copy, never linked, takes the name.
@@ -365,12 +389,13 @@ export function createFileContentStore({
 			}
 		}
 		for (const temp of own) {
-			if ((await regularFile(temp)) !== null) await fileOps.unlink(temp).catch(() => undefined);
+			if ((await recoveryFile(temp)) !== null) await fileOps.unlink(temp).catch(() => undefined);
 		}
 	}
 
 	return {
 		...createDocumentReader(openDocument),
+		...(limits === undefined ? {} : { limits }),
 
 		async resolveDirectory(base, path) {
 			const absolute = resolve(base, path);
@@ -620,10 +645,10 @@ export function createFileContentStore({
 			const target = join(folder, file);
 			const own = write.temps.filter((temp) => isTempOf(file, temp)).map((t) => join(folder, t));
 			// Best effort, as settling is: the name is ShipFR's file only if a temporary file of the write holds its bytes.
-			const placed = await regularFile(target);
+			const placed = await recoveryFile(target);
 			if (placed !== null) {
 				for (const temp of own) {
-					const candidate = await regularFile(temp);
+					const candidate = await recoveryFile(temp);
 					if (candidate === null) continue;
 					if (candidate.ino !== placed.ino && !sameBytes(candidate.bytes, placed.bytes)) continue;
 					await fileOps.unlink(target).catch(() => undefined);
@@ -632,7 +657,7 @@ export function createFileContentStore({
 				}
 			}
 			for (const temp of own) {
-				if ((await regularFile(temp)) !== null) await fileOps.unlink(temp).catch(() => undefined);
+				if ((await recoveryFile(temp)) !== null) await fileOps.unlink(temp).catch(() => undefined);
 			}
 		},
 
@@ -777,8 +802,8 @@ export function createFileContentStore({
 				...(append.end === undefined ? {} : { end: append.end }),
 			});
 			if (!result.ok) return { kind: "refused", message: result.message };
-			if (result.bytes.length > MAX_FILE_BYTES)
-				return { kind: "too_large", size: result.bytes.length };
+			if (result.bytes.length > max())
+				return { kind: "too_large", size: result.bytes.length, max: max() };
 			const temp = tempPath(path);
 			await journal?.begin({
 				file: name,
@@ -936,7 +961,7 @@ export function createFileContentStore({
 					: document.fields === null
 						? encoder.encode(document.body)
 						: formatNewFile(document.fields, document.body);
-			if (bytes.length > MAX_FILE_BYTES) return { kind: "too_large", size: bytes.length };
+			if (bytes.length > max()) return { kind: "too_large", size: bytes.length, max: max() };
 			const folder = dirname(path);
 			const mountLocation = join(root, ...mountSegments);
 			// A file mount holds only its own path: the folder it sits in is the one to stay inside.
@@ -1030,8 +1055,8 @@ export function createFileContentStore({
 				return { kind: "refused", diagnostics: error.diagnostics };
 			}
 			if (result.change === "unchanged") return { kind: "unchanged" };
-			if (result.bytes.length > MAX_FILE_BYTES) {
-				return { kind: "too_large", size: result.bytes.length };
+			if (result.bytes.length > max()) {
+				return { kind: "too_large", size: result.bytes.length, max: max() };
 			}
 			const temp = tempPath(path);
 			await journal?.begin({
@@ -1111,7 +1136,9 @@ export function createFileContentStore({
 			}
 			try {
 				const info = await lstat(at);
-				if (!info.isFile() || info.size > MAX_FILE_BYTES) return { kind: "unreadable" };
+				// A settle reads it: up to the highest limit, so lowering the limit while a write is open never turns
+				// its recovery back or blocks it (ADR 0033).
+				if (!info.isFile() || info.size > RECOVERY_MAX_BYTES) return { kind: "unreadable" };
 				return { kind: "read", revision: revisionOf(new Uint8Array(await readFile(at))) };
 			} catch (error) {
 				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
@@ -1160,9 +1187,7 @@ export function createFileContentStore({
 				if (error.code === "invalid_input") throw new Error(error.message);
 				return { kind: "refused", diagnostics: error.diagnostics };
 			}
-			if (result.bytes.length > MAX_FILE_BYTES) {
-				throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
-			}
+			fits(path, result.bytes.length);
 			const temp = tempPath(path);
 			await journal?.begin({
 				file: DESCRIPTOR_NAME,
@@ -1287,7 +1312,8 @@ export function createFileContentStore({
 			if (where === null) return { kind: "unreadable" };
 			try {
 				const info = await lstat(where.path);
-				if (!info.isFile() || info.size > MAX_FILE_BYTES) return { kind: "unreadable" };
+				// A settle reads it: up to the highest limit, so lowering the limit never blocks recovery (ADR 0033).
+				if (!info.isFile() || info.size > RECOVERY_MAX_BYTES) return { kind: "unreadable" };
 				return { kind: "read", revision: revisionOf(new Uint8Array(await readFile(where.path))) };
 			} catch (error) {
 				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
@@ -1331,7 +1357,7 @@ export function createFileContentStore({
 			const kept: string[] = [];
 			for (const { path, revision } of [...files].reverse()) {
 				const location = join(root, ...documentSegments(path));
-				const now = await regularFile(location);
+				const now = await recoveryFile(location);
 				if (now === null) continue;
 				if (revisionOf(now.bytes) !== revision) {
 					kept.push(path);
@@ -1378,9 +1404,7 @@ export function createFileContentStore({
 				return { kind: "refused", diagnostics: error.diagnostics };
 			}
 			if (result.change === "unchanged") return { kind: "unchanged" };
-			if (result.bytes.length > MAX_FILE_BYTES) {
-				throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
-			}
+			fits(path, result.bytes.length);
 			const temp = tempPath(path);
 			await journal?.begin({
 				file: DESCRIPTOR_NAME,
@@ -1416,7 +1440,7 @@ export function createFileContentStore({
 			for (const temp of temps) {
 				if (!isTempOf(DESCRIPTOR_NAME, temp)) continue;
 				const path = join(folder, temp);
-				if ((await regularFile(path)) !== null) await fileOps.unlink(path).catch(() => undefined);
+				if ((await recoveryFile(path)) !== null) await fileOps.unlink(path).catch(() => undefined);
 			}
 		},
 
@@ -1447,19 +1471,20 @@ const NON_BLOCK = constants.O_NONBLOCK ?? 0;
 type Parse = (bytes: Uint8Array) => ParsedSource;
 
 /**
- * Reads and parses one regular file of at most `MAX_FILE_BYTES`, never writing or creating anything, and never waiting
+ * Reads and parses one regular file of at most `max` bytes (`limits.document_bytes`), never writing or creating anything, and never waiting
  * on a pipe. The calls are synchronous, as a document's are: a project's issue files are read on every list, and five
  * promise calls a file cost about three times the time of the reads themselves (ADR 0006).
  */
-async function readSource(
+async function readSourceUpTo(
 	path: string,
 	flags: number,
+	max: number,
 	parse: Parse = parseSource,
 ): Promise<SourceRead> {
-	return readSourceNow(path, flags, parse);
+	return readSourceNow(path, flags, parse, max);
 }
 
-function readSourceNow(path: string, flags: number, parse: Parse): SourceRead {
+function readSourceNow(path: string, flags: number, parse: Parse, max: number): SourceRead {
 	let fd: number;
 	try {
 		fd = openSync(path, flags | NON_BLOCK);
@@ -1477,8 +1502,12 @@ function readSourceNow(path: string, flags: number, parse: Parse): SourceRead {
 	try {
 		const info = fstatSync(fd);
 		if (!info.isFile()) return { kind: "unreadable", message: "it is not a regular file" };
-		if (info.size > MAX_FILE_BYTES) {
-			return { kind: "unreadable", message: `it is larger than ${MAX_FILE_BYTES} bytes` };
+		if (info.size > max) {
+			return {
+				kind: "unreadable",
+				message: overLimitReason("document_bytes", max),
+				limit: overLimitDetails("document_bytes", max, info.size, shipfrPath(path)),
+			};
 		}
 		const bytes = new Uint8Array(readFileSync(fd));
 		return { kind: "read", source: parse(bytes), modifiedAt: info.mtime.toISOString(), bytes };
@@ -1523,7 +1552,11 @@ async function listMarkdown(folder: string): Promise<IssueFolderRead> {
 }
 
 /** Reads a regular file that is not a symbolic link, never following one or blocking on a pipe. */
-async function readRegular(path: string, parse: Parse = parseSource): Promise<SourceRead> {
+async function readRegularUpTo(
+	path: string,
+	max: number,
+	parse: Parse = parseSource,
+): Promise<SourceRead> {
 	try {
 		const info = lstatSync(path);
 		if (info.isSymbolicLink()) {
@@ -1538,7 +1571,7 @@ async function readRegular(path: string, parse: Parse = parseSource): Promise<So
 		return { kind: "unreadable", message: reason(error) };
 	}
 	// No following a link that appeared since the check.
-	return readSourceNow(path, constants.O_RDONLY | NO_FOLLOW, parse);
+	return readSourceNow(path, constants.O_RDONLY | NO_FOLLOW, parse, max);
 }
 
 /** A file's modification time now, ISO 8601 in UTC; null when it can't be stat'ed (it changed again meanwhile). */
@@ -1555,7 +1588,10 @@ async function modifiedAt(path: string): Promise<string | null> {
  * rename would damage or a person protected: a symbolic link, a file with other hard links, a file this user can't
  * write, and anything that is not a regular file.
  */
-async function readForWrite(path: string): Promise<{ bytes: Uint8Array; mode: number } | null> {
+async function readForWriteUpTo(
+	path: string,
+	max: number,
+): Promise<{ bytes: Uint8Array; mode: number } | null> {
 	let info: Awaited<ReturnType<typeof lstat>>;
 	try {
 		info = await lstat(path);
@@ -1588,7 +1624,7 @@ async function readForWrite(path: string): Promise<{ bytes: Uint8Array; mode: nu
 	try {
 		const opened = await handle.stat();
 		if (!opened.isFile()) throw refusal(path, "is not a regular file");
-		if (opened.size > MAX_FILE_BYTES) throw refusal(path, `is larger than ${MAX_FILE_BYTES} bytes`);
+		if (opened.size > max) throw tooLargeFile(path, opened.size, max);
 		return { bytes: new Uint8Array(await handle.readFile()), mode: opened.mode & 0o7777 };
 	} catch (error) {
 		if (error instanceof PortFailure) throw error;
@@ -1622,8 +1658,8 @@ function isTempOf(file: string, temp: string): boolean {
 	return /^\d+\.[0-9a-f]{8}\.tmp$/.test(temp.slice(file.length + 2));
 }
 
-/** A regular file's bytes (at most 1 MiB), read synchronously without following a link; null when it can't be. */
-function regularFileNow(path: string): Buffer | null {
+/** A regular file's bytes (at most `max`), read synchronously without following a link; null when it can't be. */
+function regularFileNowUpTo(path: string, max: number): Buffer | null {
 	let fd: number;
 	try {
 		fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | NON_BLOCK);
@@ -1632,7 +1668,7 @@ function regularFileNow(path: string): Buffer | null {
 	}
 	try {
 		const info = fstatSync(fd);
-		if (!info.isFile() || info.size > MAX_FILE_BYTES) return null;
+		if (!info.isFile() || info.size > max) return null;
 		return readFileSync(fd);
 	} catch {
 		return null;
@@ -1641,11 +1677,14 @@ function regularFileNow(path: string): Buffer | null {
 	}
 }
 
-/** A regular file's inode and bytes (at most 1 MiB), or null when there is none or it can't be read. */
-async function regularFile(path: string): Promise<{ ino: number; bytes: Uint8Array } | null> {
+/** A regular file's inode and bytes (at most `max`), or null when there is none or it can't be read. */
+async function regularFileUpTo(
+	path: string,
+	max: number,
+): Promise<{ ino: number; bytes: Uint8Array } | null> {
 	try {
 		const info = await lstat(path);
-		if (!info.isFile() || info.size > MAX_FILE_BYTES) return null;
+		if (!info.isFile() || info.size > max) return null;
 		return { ino: info.ino, bytes: new Uint8Array(await readFile(path)) };
 	} catch {
 		return null;
@@ -1712,6 +1751,17 @@ function inside(folder: string, path: string): boolean {
 }
 
 /** A file ShipFR won't write, reported as `io.failure` with the reason, and left untouched. */
+/** A file already larger than `limits.document_bytes`: never read, so never changed (ADR 0033). */
+function tooLargeFile(path: string, size: number, max: number): PortFailure {
+	const shown = shipfrPath(path);
+	return new PortFailure({
+		code: "limit.exceeded",
+		message: `${shown} is ${grouped(size)} bytes, more than document_bytes (${grouped(max)}), so ShipFR doesn't read or change it.`,
+		hint: "Raise it with shipfr settings set limits.document_bytes <size>.",
+		details: { limit: "document_bytes", max, size, path: shown },
+	});
+}
+
 function refusal(path: string, why: string): PortFailure {
 	return new PortFailure({
 		code: "io.failure",

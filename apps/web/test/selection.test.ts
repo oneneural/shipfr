@@ -194,7 +194,7 @@ describe("a bulk edit's report", () => {
 		expect(lost.retry).toStrictEqual(["ATL-1", "ATL-2"]);
 		expect(reportText(lost)).toBe("Changed 0 of 3 issues. 3 failed.");
 		// Over the limit, or a change the service rejects: the same call would be refused again, so no Retry failed.
-		for (const code of ["bulk.too_many", "invalid_input"] as const) {
+		for (const code of ["limit.exceeded", "invalid_input"] as const) {
 			const refused = bulkCallFailed(two, { code, message: "The bulk edit can't run." });
 			expect(refused.refused).toHaveLength(1);
 			expect(refused.failures).toHaveLength(1);

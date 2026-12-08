@@ -1,14 +1,13 @@
-import {
-	type Diagnostic,
-	type DocMount,
-	type DocRenamePlan,
-	MAX_DOCUMENT_BYTES,
-	type Outcome,
-	type ParsedSource,
-	type ProjectDetail,
-	type RenameBrokenLink,
-	type RenameLineChange,
-	type RenamePlanFile,
+import type {
+	Diagnostic,
+	DocMount,
+	DocRenamePlan,
+	Outcome,
+	ParsedSource,
+	ProjectDetail,
+	RenameBrokenLink,
+	RenameLineChange,
+	RenamePlanFile,
 } from "@shipfr/contracts";
 import {
 	type BodyLineEdit,
@@ -33,6 +32,7 @@ import {
 import { publish } from "./events.ts";
 import { isDefaultExcluded } from "./exclusions.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
+import { documentBytes } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import {
 	type Clock,
@@ -180,13 +180,9 @@ export async function planRename(
 
 	for (const [path, { mount, file }] of owner) {
 		if (resume && path === from) continue;
-		if (file.size > MAX_DOCUMENT_BYTES) continue;
-		const read = await content.readDocument(
-			project.path,
-			mount.mount.path,
-			file,
-			MAX_DOCUMENT_BYTES,
-		);
+		const max = documentBytes(content);
+		if (file.size > max) continue;
+		const read = await content.readDocument(project.path, mount.mount.path, file, max);
 		if (read.kind !== "read") continue;
 		const own = path === from;
 		const planned = planDocument(read.bytes, path, {

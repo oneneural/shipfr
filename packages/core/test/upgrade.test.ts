@@ -1,4 +1,4 @@
-import type { Outcome, ProjectUpgrade } from "@shipfr/contracts";
+import { DEFAULT_LIMITS, type Outcome, type ProjectUpgrade } from "@shipfr/contracts";
 import { revisionOf } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
 import { type BackupPorts, createShipfr, PortFailure, type UpgradeStep } from "../src/index.ts";
@@ -531,6 +531,31 @@ describe("an upgrade stopped mid-write", () => {
 		expect(ports.runtime.writes.size).toBe(0);
 		expect(text(files, ".shipfr/issues/ATL-2-api.md")).toContain('title: "Edited meanwhile"');
 		expect(text(files, ".shipfr/issues/ATL-2-api.md")).toContain("schema_version: 2");
+	});
+});
+
+describe("an upgrade at a low limits.document_bytes (ADR 0033)", () => {
+	it("leaves a file over the limit and one a step would take past it, so the apply never stops there", async () => {
+		const { api, content, files } = atlas();
+		const issue2 = encoder.encode(ISSUE_2).length;
+		// ATL-2 fits as it is and not with the step's new key; a file over the limit is never read.
+		content.limits = { current: () => ({ ...DEFAULT_LIMITS, document_bytes: issue2 + 5 }) };
+		files.set(".shipfr/issues/ATL-3-big.md", `${issueText(3)}${"x".repeat(issue2 + 6)}\n`);
+		const plan = ok(await dryRun(api));
+		const left = Object.fromEntries(plan.left.map((l) => [l.path, l]));
+		expect(left[".shipfr/issues/ATL-3-big.md"]).toMatchObject({ reason: "invalid", version: null });
+		expect(left[".shipfr/issues/ATL-3-big.md"]?.message).toContain(
+			`it is larger than document_bytes (${issue2 + 5} bytes)`,
+		);
+		expect(left[".shipfr/issues/ATL-2-api.md"]).toMatchObject({ reason: "refused", version: 1 });
+		expect(left[".shipfr/issues/ATL-2-api.md"]?.message).toContain(
+			`more than document_bytes (${issue2 + 5}), so it is left as it is.`,
+		);
+		expect(plan.files.map((f) => f.path)).not.toContain(".shipfr/issues/ATL-2-api.md");
+		const applied = ok(await apply(api, plan.plan_revision));
+		expect(content.shipfrReplaces.map((r) => r.file)).not.toContain("issues/ATL-2-api.md");
+		expect(applied.left).toEqual(plan.left);
+		expect(text(files, ".shipfr/issues/ATL-2-api.md")).toBe(ISSUE_2);
 	});
 });
 

@@ -7,9 +7,16 @@ import {
 	BACKUP_SEGMENT_MAX_BYTES,
 	EXPORT_FILE_MAX_BYTES,
 	EXPORT_MAX_BYTES,
+	LIMIT_SPECS,
 } from "@shipfr/contracts";
 import { PortFailure } from "@shipfr/core";
 import { ioFailure } from "./io-failure.ts";
+
+/**
+ * The largest file an archive may hold: the highest `limits.asset_bytes` (ADR 0033), so a backup made with a raised
+ * limit is read on any machine. What a caller reads of an entry is its own cap.
+ */
+const ARCHIVED_FILE_MAX_BYTES = LIMIT_SPECS.asset_bytes.max;
 
 // The safe zip reader a restore reads a backup with (SHIP-345.2, ADR 0032 "Restoring", step 1). It takes the zip subset
 // ShipFR's writer makes (ADR 0025) and what `zip` and Python's `zipfile` make of the same: stored or deflated entries,
@@ -57,7 +64,7 @@ export interface ZipArchive {
 	readonly collisions: readonly ZipNameCollision[];
 	/**
 	 * One entry's bytes, checked against its size and CRC-32. `limit` is the caller's cap for it (a manifest's size,
-	 * `MAX_IMAGE_BYTES`, 32 for a key); never more than `EXPORT_FILE_MAX_BYTES` is read either way.
+	 * an image's, 32 for a key); never more than the highest `limits.asset_bytes` (ADR 0033) is read either way.
 	 */
 	read(entry: ZipEntry, limit: number): Promise<Uint8Array>;
 	close(): Promise<void>;
@@ -198,7 +205,7 @@ export async function openZip(
 			if (record === undefined)
 				throw new Error(`The entry ${quote(entry.path)} isn't from this archive.`);
 			if (closed) throw new Error(`The archive ${escapeText(source.name)} is closed.`);
-			return readEntry(source, record, Math.min(limit, EXPORT_FILE_MAX_BYTES), refuse, inflate);
+			return readEntry(source, record, Math.min(limit, ARCHIVED_FILE_MAX_BYTES), refuse, inflate);
 		},
 		async close() {
 			if (closed) return;
@@ -402,7 +409,7 @@ function centralRecord(
 	if (folder && (size !== 0 || compressedSize !== 0)) {
 		throw fail("unsafe_entry", "folder_data", "is a folder with data");
 	}
-	if (size > EXPORT_FILE_MAX_BYTES) {
+	if (size > ARCHIVED_FILE_MAX_BYTES) {
 		throw fail("too_large", "over_cap", `declares ${size} bytes, more than a file ShipFR archives`);
 	}
 	if (methodCode === 0 && compressedSize !== size) {

@@ -22,6 +22,7 @@ import { type ImportReaders, planImport, refusedPlan } from "./import-backlog.ts
 import type { ImportPlan, ReportSource } from "./import-plan.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { journaledWrite, type WriteSession } from "./journal.ts";
+import { limitExceeded } from "./limits.ts";
 import { caught, failure, success } from "./outcome.ts";
 import type { KeyedOperation, Ports, WriteJournal, WrittenFile } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
@@ -362,6 +363,13 @@ export async function applyPlan(
 				operation: operationOf(file.kind),
 			});
 			const created = await create(ports, current, file, write.bytes, journal);
+			if (typeof created === "object") {
+				await session.discard();
+				written.pop();
+				throw new ImportStop(
+					limitExceeded("document_bytes", created.max, created.size, write.path, write.path),
+				);
+			}
 			if (created !== "created") {
 				await session.discard();
 				written.pop();
@@ -605,13 +613,20 @@ export async function replaceDescriptor(
 }
 
 /** Writes one planned file through the port for its kind. */
+/** A document the import would write larger than `limits.document_bytes`. */
+interface TooLarge {
+	readonly kind: "too_large";
+	readonly size: number;
+	readonly max: number;
+}
+
 async function create(
 	ports: Ports,
 	project: ProjectDetail,
 	file: ImportPlannedFile,
 	bytes: Uint8Array,
 	journal: WriteJournal,
-): Promise<"created" | "exists" | "refused"> {
+): Promise<"created" | "exists" | "refused" | TooLarge> {
 	const { content } = ports;
 	const name = file.path.slice(file.path.lastIndexOf("/") + 1);
 	switch (file.kind) {
@@ -635,6 +650,8 @@ async function create(
 				{ bytes },
 				journal,
 			);
+			// Over limits.document_bytes: the limit's refusal, as for any other write (ADR 0033).
+			if (made.kind === "too_large") return { kind: "too_large", size: made.size, max: made.max };
 			return made.kind === "created" || made.kind === "exists" ? made.kind : "refused";
 		}
 		default:

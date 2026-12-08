@@ -204,7 +204,7 @@ describe("bulk edits", () => {
 		expect(traces()).toEqual(before);
 	});
 
-	it(`refuses more than ${BULK_MAX_ITEMS} items with bulk.too_many, writing nothing`, async () => {
+	it(`refuses more than ${BULK_MAX_ITEMS} items with limit.exceeded, writing nothing`, async () => {
 		const { bulk, traces } = workspace();
 		const before = traces();
 		const items = Array.from({ length: BULK_MAX_ITEMS + 1 }, () => ({
@@ -214,8 +214,15 @@ describe("bulk edits", () => {
 		const refused = await bulk({ items, change: { priority: "low" } });
 		expect(refused.ok).toBe(false);
 		if (refused.ok) return;
-		expect(refused.error.code).toBe("bulk.too_many");
-		expect(refused.error.details).toEqual({ count: BULK_MAX_ITEMS + 1, max: BULK_MAX_ITEMS });
+		expect(refused.error.code).toBe("limit.exceeded");
+		expect(refused.error.details).toEqual({
+			limit: "bulk_items",
+			max: BULK_MAX_ITEMS,
+			size: BULK_MAX_ITEMS + 1,
+		});
+		expect(refused.error.message).toBe(
+			`The bulk edit would change ${BULK_MAX_ITEMS + 1} issues, more than bulk_items (${BULK_MAX_ITEMS}), so nothing was written.`,
+		);
 		expect(traces()).toEqual(before);
 	});
 

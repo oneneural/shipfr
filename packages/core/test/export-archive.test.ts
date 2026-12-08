@@ -227,8 +227,18 @@ describe("export archive", () => {
 		files.set(".shipfr/huge.md", new Uint8Array(64 * 1024 * 1024 + 1));
 		content.document(ROOT, "docs/big.png", new Uint8Array(10 * 1024 * 1024 + 1));
 		const result = ok(await run(api));
-		expect(result.skipped).toContainEqual({ path: ".shipfr/huge.md", reason: "too_large" });
-		expect(result.skipped).toContainEqual({ path: "docs/big.png", reason: "too_large" });
+		expect(result.skipped).toContainEqual({
+			path: ".shipfr/huge.md",
+			reason: "too_large",
+			limit: "asset_bytes",
+			max: 64 * 1024 * 1024,
+		});
+		expect(result.skipped).toContainEqual({
+			path: "docs/big.png",
+			reason: "too_large",
+			limit: "image_bytes",
+			max: 10 * 1024 * 1024,
+		});
 		expect(archives.entries.some((e) => e.path.endsWith("big.png"))).toBe(false);
 	});
 
@@ -319,7 +329,12 @@ describe("export archive", () => {
 		for (const left of ["big.png", "link.png", "outside.png", ".cache/a.png", "logo.svg"]) {
 			expect(paths.some((p) => p.endsWith(left))).toBe(false);
 		}
-		expect(result.skipped).toContainEqual({ path: "assets/big.png", reason: "too_large" });
+		expect(result.skipped).toContainEqual({
+			path: "assets/big.png",
+			reason: "too_large",
+			limit: "image_bytes",
+			max: 10 * 1024 * 1024,
+		});
 		expect(result.skipped).toContainEqual({ path: "assets/link.png", reason: "symlink" });
 		expect(result.counts.find((c) => c.role === "image")).toEqual({ role: "image", files: 2 });
 		const listed = manifestOf(archives).files.find((f) => f.path === "assets/sketch.png");

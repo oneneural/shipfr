@@ -2,7 +2,6 @@ import {
 	IMAGE_EXTENSIONS,
 	type ImageFile,
 	type ImageRefusal,
-	MAX_IMAGE_BYTES,
 	MAX_IMAGE_SIDE,
 	type Outcome,
 	type ProjectDetail,
@@ -13,6 +12,7 @@ import { findDocument, refusedDocument } from "./docs.ts";
 import { exclusionsOf } from "./exclusions.ts";
 import { sniffImage } from "./image-types.ts";
 import { refOf } from "./issues.ts";
+import { contentLimits, overLimitReason } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader } from "./ports.ts";
 import { resolveAddress } from "./relative-address.ts";
@@ -40,7 +40,7 @@ export function isImageName(name: string): boolean {
  * Finds and reads the image an address names (SHIP-305.3). In a document (`input.document`) the address is resolved
  * against the document's folder and must stay in the document's mount, outside its exclusions; in an issue body
  * (no `document`) against the project root, inside the root and outside the default exclusions (`.shipfr/`, hidden
- * folders, `node_modules`). Only a file named as an image is opened, never one larger than `MAX_IMAGE_BYTES`, and only
+ * folders, `node_modules`). Only a file named as an image is opened, never one larger than `limits.image_bytes`, and only
  * bytes that are a PNG, JPEG, GIF or WebP no wider or taller than `MAX_IMAGE_SIDE` are answered, typed by those bytes.
  * Any refusal is `not_found.image` with the reason; a `document` that is not one is `not_found.document`.
  */
@@ -133,11 +133,21 @@ export async function readImage(
 			listed,
 		);
 	}
-	const tooLarge = `it is larger than ${MAX_IMAGE_BYTES} bytes (10 MiB); keep large media in Git LFS`;
-	if (located.file.size > MAX_IMAGE_BYTES) return refuse("too_large", tooLarge, listed);
-	const read = await content.readDocument(project.path, mount.path, located.file, MAX_IMAGE_BYTES);
+	const max = contentLimits(content).image_bytes;
+	const tooLarge = (): Outcome<ImageFile> =>
+		notImage(
+			project,
+			asked,
+			"too_large",
+			`${overLimitReason("image_bytes", max)}; keep large media in Git LFS`,
+			listed,
+			"Make the image smaller, keep it in Git LFS, or raise the limit with shipfr settings set limits.image_bytes <size>.",
+			{ limit: "image_bytes", max, size: located.file.size },
+		);
+	if (located.file.size > max) return tooLarge();
+	const read = await content.readDocument(project.path, mount.path, located.file, max);
 	if (read.kind === "refused") {
-		if (read.reason === "too_large") return refuse("too_large", tooLarge, listed);
+		if (read.reason === "too_large") return tooLarge();
 		if (read.reason === "missing") return refuse("missing", "there is no such file", listed);
 		return outside("it leads out through a symbolic link");
 	}
@@ -180,6 +190,8 @@ function notImage<T>(
 	why: string,
 	resolved: string | undefined,
 	hint: string | undefined,
+	/** Over `limits.image_bytes` (ADR 0033): the limit, its value and the file's size. */
+	limit?: { readonly limit: "image_bytes"; readonly max: number; readonly size: number },
 ): Outcome<T> {
 	const shown = project.key ?? project.path;
 	const given =
@@ -194,7 +206,12 @@ function notImage<T>(
 		`${JSON.stringify(path)} is not an image ShipFR shows in ${shown}: ${why}.`,
 		{
 			hint: given,
-			details: resolved === undefined ? { path, reason } : { path, resolved, reason },
+			details: {
+				path,
+				...(resolved === undefined ? {} : { resolved }),
+				reason,
+				...(limit ?? {}),
+			},
 		},
 	);
 }

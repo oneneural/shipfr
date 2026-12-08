@@ -4,6 +4,15 @@ export { watchMountOf } from "./docs.ts";
 export { appendEntry, type PostedEntry } from "./execution-writes.ts";
 export { type StartSettle, settleOnStart } from "./journal.ts";
 export {
+	grouped,
+	limitExceededError,
+	limitFailure,
+	limitsOf,
+	overLimitDetails,
+	overLimitReason,
+	settingValue,
+} from "./limits.ts";
+export {
 	crashText,
 	errorText,
 	LOG_MESSAGE_MAX,
@@ -118,6 +127,7 @@ export type {
 	KeyedOperation,
 	KeyRequest,
 	KeyState,
+	LimitsSource,
 	MarkedText,
 	ModifiedTime,
 	MountEntry,
@@ -154,6 +164,7 @@ export type {
 	SealCheck,
 	SealSubject,
 	SearchIndex,
+	SettingsStore,
 	ShipfrEntry,
 	ShipfrFileRead,
 	ShipfrFilesReader,

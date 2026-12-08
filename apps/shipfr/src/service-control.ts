@@ -60,6 +60,8 @@ export interface ServiceControlDeps {
 		readonly recover?: () => Promise<void>;
 		/** Releases what `api` holds open (the runtime store), once the service has stopped. */
 		readonly close?: () => void;
+		/** The largest request body, `limits.request_bytes` read as the service starts (ADR 0033). */
+		readonly requestBytes?: number;
 	};
 	readonly onShutdownSignal?: (stop: () => void) => void;
 	/** The built web app the service serves. */
@@ -269,9 +271,10 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 					if (before.kind === "busy") return unresponsive(before, files);
 					await files.removeStale({ unreachable: before.unreachable });
 					const events = createEventLog();
-					const { api, images, watching, recover, close } = deps.serving(events);
+					const { api, images, watching, recover, close, requestBytes } = deps.serving(events);
 					const result = await runService({
 						api,
+						...(requestBytes === undefined ? {} : { requestBytes }),
 						...(images === undefined ? {} : { images }),
 						events,
 						...(watching === undefined ? {} : { watching }),

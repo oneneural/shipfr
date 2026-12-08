@@ -130,8 +130,6 @@ const BLOCKED_DETAILS = [
 ] as const satisfies readonly TextField[];
 // Control characters (line breaks among them) and the Unicode line and paragraph separators.
 const UNSAFE_TEXT = /[\p{Cc}\u2028\u2029]/u;
-/** Issue files are read up to 1 MiB, so a body must fit in that. */
-const MAX_BODY_BYTES = 1024 * 1024;
 const UNIT_WORDS: Readonly<Record<string, EstimateUnit>> = {
 	point: "points",
 	points: "points",
@@ -804,13 +802,7 @@ export function parseBody(body: string): Outcome<string> {
 			details: { field: "body" },
 		});
 	}
-	if (utf8Length(body) > MAX_BODY_BYTES) {
-		return failure(
-			"invalid_input",
-			`The body is larger than ${MAX_BODY_BYTES} bytes, the most an issue file can hold.`,
-			{ details: { field: "body" } },
-		);
-	}
+	// Its size is the file's: the content store refuses a write that would leave the file over `limits.document_bytes`.
 	return success(body);
 }
 
@@ -886,14 +878,4 @@ export function parseDue(value: string): Outcome<string> {
 		`${JSON.stringify(value)} is not a date: use a real calendar date as YYYY-MM-DD, such as 2026-12-15.`,
 		{ details: { field: "due", value } },
 	);
-}
-
-/** The length of a string in UTF-8 bytes. */
-function utf8Length(value: string): number {
-	let bytes = 0;
-	for (const char of value) {
-		const code = char.codePointAt(0) ?? 0;
-		bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-	}
-	return bytes;
 }

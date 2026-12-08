@@ -117,8 +117,15 @@ describe("setting an issue's status on disk", () => {
 				expectedRevision: revisionOf(original),
 			}),
 		);
-		expect(failure.error.code).toBe("io.failure");
-		expect(failure.message).toContain("would be larger than 1048576 bytes");
+		expect(failure.error.code).toBe("limit.exceeded");
+		expect(failure.error.details).toMatchObject({
+			limit: "document_bytes",
+			max: 1024 * 1024,
+			path: `.shipfr/issues/${NAME}`,
+		});
+		expect(failure.message).toContain(
+			"more than document_bytes (1,048,576), so nothing was written",
+		);
 		expect(readFileSync(file).equals(original)).toBe(true);
 		expect(entries(root)).toStrictEqual([NAME]);
 	});

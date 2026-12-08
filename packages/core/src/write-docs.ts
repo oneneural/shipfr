@@ -5,7 +5,6 @@ import {
 	type DocMount,
 	type DocumentDetail,
 	type DocWriteResult,
-	MAX_DOCUMENT_BYTES,
 	type Outcome,
 	type ProjectDetail,
 	type UpdateDocInput,
@@ -26,6 +25,7 @@ import { exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { refOf } from "./issues.ts";
 import { interrupted, isDocumentWrite, journaledWrite } from "./journal.ts";
+import { limitExceeded, limitsOf } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	Clock,
@@ -33,6 +33,7 @@ import type {
 	DocumentEdit,
 	EventSink,
 	GitReader,
+	LimitsSource,
 	NewIssueField,
 	ProjectLocks,
 	Registry,
@@ -59,6 +60,7 @@ export interface DocWritePorts {
 	readonly clock: Clock;
 	readonly runtime: RuntimeStore;
 	readonly events?: EventSink;
+	readonly limits?: LimitsSource;
 }
 
 // Control characters and the Unicode line and paragraph separators: never in a frontmatter value ShipFR writes.
@@ -76,7 +78,7 @@ export async function createDoc(
 	project: ProjectDetail,
 	input: Omit<CreateDocInput, "scope">,
 ): Promise<Outcome<DocWriteResult>> {
-	const checked = checkCreate(input);
+	const checked = checkCreate(input, limitsOf(ports).document_bytes);
 	if (!checked.ok) return checked;
 	const values = checked.value;
 	const actor = checkActor(input.actor);
@@ -172,7 +174,7 @@ export async function createDoc(
 							},
 						);
 					case "too_large":
-						return tooLarge(path, write.size);
+						return tooLarge(path, write.size, write.max);
 					case "refused":
 						return invalid(
 							`${path} can't be created: ${
@@ -218,7 +220,7 @@ export async function updateDoc(
 	}
 	const expected = parseExpectedRevision(input.expected_revision);
 	if (!expected.ok) return expected;
-	const changes = checkUpdate(input);
+	const changes = checkUpdate(input, limitsOf(ports).document_bytes);
 	if (!changes.ok) return changes;
 	const actor = checkActor(input.actor);
 	if (!actor.ok) return actor;
@@ -335,7 +337,7 @@ export async function updateDoc(
 					case "stale":
 						return stale(document.path, wanted, write.currentRevision);
 					case "too_large":
-						return tooLarge(document.path, write.size);
+						return tooLarge(document.path, write.size, write.max);
 					case "missing":
 						return failure(
 							"not_found.document",
@@ -419,7 +421,7 @@ interface CreateValues {
 	} | null;
 }
 
-function checkCreate(input: Omit<CreateDocInput, "scope">): Outcome<CreateValues> {
+function checkCreate(input: Omit<CreateDocInput, "scope">, max: number): Outcome<CreateValues> {
 	const series = input.series;
 	const record = series !== undefined;
 	const form = checkPathForm(input.path, { root: record });
@@ -441,9 +443,7 @@ function checkCreate(input: Omit<CreateDocInput, "scope">): Outcome<CreateValues
 	if (typeof body !== "string" || body.includes("\0")) {
 		return invalid("The text must not contain a NUL character.", "body", {});
 	}
-	if (encoder.encode(body).length > MAX_DOCUMENT_BYTES) {
-		return tooLarge(path, encoder.encode(body).length);
-	}
+	if (encoder.encode(body).length > max) return tooLarge(path, encoder.encode(body).length, max);
 	if (!record) {
 		if (input.title !== undefined || input.status !== undefined) {
 			return invalid(
@@ -527,9 +527,9 @@ const LIFECYCLE_KEYS: ReadonlySet<string> = new Set([
 	"archived_at",
 ]);
 
-function checkUpdate(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues> {
+function checkUpdate(input: Omit<UpdateDocInput, "scope">, max: number): Outcome<UpdateValues> {
 	const { body, title, status, date, superseded_by, type, owner, review, archived } = input;
-	if (input.source !== undefined) return checkSource(input);
+	if (input.source !== undefined) return checkSource(input, max);
 	if (
 		body === undefined &&
 		title === undefined &&
@@ -567,8 +567,8 @@ function checkUpdate(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues
 	if (body?.includes("\0")) {
 		return invalid("The text must not contain a NUL character.", "body", {});
 	}
-	if (body !== undefined && encoder.encode(body).length > MAX_DOCUMENT_BYTES) {
-		return tooLarge(input.path, encoder.encode(body).length);
+	if (body !== undefined && encoder.encode(body).length > max) {
+		return tooLarge(input.path, encoder.encode(body).length, max);
 	}
 	const line = (key: string, value: string | null | undefined): Outcome<never> | null =>
 		value === undefined ||
@@ -630,7 +630,7 @@ function checkUpdate(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues
 }
 
 /** A whole source (SHIP-305.5): text without a NUL, within the size limit, and nothing else to change with it. */
-function checkSource(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues> {
+function checkSource(input: Omit<UpdateDocInput, "scope">, max: number): Outcome<UpdateValues> {
 	const { source } = input;
 	if (
 		input.body !== undefined ||
@@ -653,7 +653,7 @@ function checkSource(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues
 		return invalid("The source must be text without a NUL character.", "source", {});
 	}
 	const size = encoder.encode(source).length;
-	if (size > MAX_DOCUMENT_BYTES) return tooLarge(input.path, size);
+	if (size > max) return tooLarge(input.path, size, max);
 	return success({ source });
 }
 
@@ -755,12 +755,9 @@ export function stale<T>(path: string, expected: string, current: string): Outco
 	);
 }
 
-export function tooLarge<T>(path: string, size: number): Outcome<T> {
-	return invalid(
-		`${path} would be ${size} bytes, more than the ${MAX_DOCUMENT_BYTES} ShipFR reads, so nothing was written.`,
-		"too_large",
-		{ path, size },
-	);
+/** A document write over `limits.document_bytes` (ADR 0033): `limit.exceeded`, and nothing written. */
+export function tooLarge<T>(path: string, size: number, max: number): Outcome<T> {
+	return limitExceeded("document_bytes", max, size, path, path);
 }
 
 function shownOf(project: ProjectDetail): string {

@@ -1,12 +1,11 @@
-import {
-	type Diagnostic,
-	type DocLink,
-	type DocLinks,
-	type LinkDiagnosticDetails,
-	type LinkProblemReason,
-	MAX_DOCUMENT_BYTES,
-	type Outcome,
-	type ProjectDetail,
+import type {
+	Diagnostic,
+	DocLink,
+	DocLinks,
+	LinkDiagnosticDetails,
+	LinkProblemReason,
+	Outcome,
+	ProjectDetail,
 } from "@shipfr/contracts";
 import { isRecordTarget, resolveWikiTarget, type WikiIndex, wikiIndex } from "@shipfr/markdown";
 import { inBatches } from "./batches.ts";
@@ -16,6 +15,7 @@ import { type DocumentWalk, documentWalk } from "./docs.ts";
 import { exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
 import { ISSUES_FOLDER, viewIssue } from "./issue-view.ts";
 import { refOf } from "./issues.ts";
+import { documentBytes } from "./limits.ts";
 import { success } from "./outcome.ts";
 import { checkPage, type PageAsk, pageOf } from "./page.ts";
 import type { ContentReader, IndexedDocument, IndexedIssue, SearchIndex } from "./ports.ts";
@@ -81,7 +81,7 @@ async function linkCatalog(
 			found = (async () => {
 				const listed = owner.get(path);
 				if (listed === undefined) return "missing";
-				if (listed.file.size > MAX_DOCUMENT_BYTES) return "too_large";
+				if (listed.file.size > documentBytes(content)) return "too_large";
 				const known = options.known?.(path, listed.file.stamp);
 				if (known !== undefined) return known;
 				const noted = options.walk.noted(path);
@@ -178,7 +178,7 @@ function reasonText(
 		case "not_markdown":
 			return `${target} is not Markdown text`;
 		case "too_large":
-			return `${target} is larger than ${MAX_DOCUMENT_BYTES} bytes`;
+			return `${target} is larger than document_bytes, the limit ShipFR reads documents by`;
 		default:
 			return form === "wiki" && !target.includes("/")
 				? "no document has that path or file name"

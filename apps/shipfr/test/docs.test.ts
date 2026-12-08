@@ -108,7 +108,13 @@ documentation:
 			["docs/guide.md", "docs", "The guide"],
 		]);
 		expect(list.data.skipped).toStrictEqual([
-			{ path: "docs/big.md", mount: "docs", reason: "too_large" },
+			{
+				path: "docs/big.md",
+				mount: "docs",
+				reason: "too_large",
+				limit: "document_bytes",
+				max: 1024 * 1024,
+			},
 			{ path: "docs/leak.md", mount: "docs", reason: "outside_mount" },
 		]);
 		const human = await m.run(["doc", "list"], atlas);

@@ -470,7 +470,8 @@ Each problem has its line, the record's kind and `id` when it could read them, t
 | `import.bundle_unresolved` | A warning: a link names no record of the bundle. The import keeps it and reports it as unresolved. A relation's target that is a path (it holds a `/` or ends in `.md`) is left to the import |
 
 - **Exit 0** with no error (warnings allowed), **exit 5** (`import.bundle_invalid`) with any. Text output prints the first 50 problems; `--json` lists up to 1,000 and counts them all (`errors`, `warnings`, `truncated`).
-- A bundle that can't be read (no file there, a folder without `bundle.jsonl`, or larger than 64 MiB) is `import.source_invalid` (exit 5), with `details.reason` `missing`, `no_bundle`, `too_large` or `unreadable`.
+- A bundle that can't be read (no file there, or a folder without `bundle.jsonl`) is `import.source_invalid` (exit 5), with `details.reason` `missing`, `no_bundle` or `unreadable`.
+- A bundle larger than `limits.import_bytes` (64 MiB by default; `shipfr settings set limits.import_bytes 256MiB` raises it) is `limit.exceeded` (exit 5) with `details.limit`, `max` and `size`, and is never read.
 - The check reads the bundle and writes nothing: no project is needed, and neither the bundle nor any project changes.
 - The JSON data is `BundleCheck`: `bundle` (`path`, `revision`, `lines`, `files`), `source` (the header's), `counts` per kind, `problems`, `errors`, `warnings`, `truncated` and `valid` ([the output contract](../packages/cli/docs/output.md#checking-an-import-bundle)).
 
@@ -547,12 +548,12 @@ Without `--output` it writes `<project folder>.zip` in the current folder. It ne
 
 - every file under `.shipfr/`: the descriptor, issues, milestones, workflows, comments, executions and import configs, valid or not, except names starting with `.` (editor and temporary files);
 - every document the mounts list, as `shipfr doc list` finds them;
-- images in folder mounts (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, at most 10 MiB each), so a document's pictures travel with it;
+- images in folder mounts (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, each at most `limits.image_bytes`, 10 MiB by default), so a document's pictures travel with it;
 - images an issue's body shows from inside the project folder, by the same rules, so an issue's pictures travel too (one outside the project folder, through a link or not, is listed as skipped);
 - `shipfr-export.json`, the manifest, beside `.shipfr/`.
 
 **What it leaves out** is this machine's state, listed in the manifest with why: claims and executions' leases, the search index, activity, where the project and its bound repositories are on this machine, locks and the write journal, the local service's files, Git history, other files in the mounts, and documents in bound repositories.
-A symbolic link is never followed out of the project or archived; it is listed as skipped, as is a file over 64 MiB, a pipe or a file that can't be read.
+A symbolic link is never followed out of the project or archived; it is listed as skipped, as is a file over `limits.asset_bytes` (64 MiB by default; an image over `limits.image_bytes`), a pipe or a file that can't be read.
 
 **The manifest,** `shipfr-export.json`, names the project and every file:
 

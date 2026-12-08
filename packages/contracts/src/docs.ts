@@ -4,8 +4,9 @@ import type { IssueStatus, ProjectRef } from "./issue.ts";
 import type { SecretAllowance } from "./secrets.ts";
 
 /**
- * The largest document ShipFR reads, in bytes (SHIP-13.2): the limit it already keeps for project files. A larger
- * Markdown file is not a document; `doc list` reports it as skipped and `doc show` refuses it (`too_large`).
+ * The largest document ShipFR reads by default, in bytes (SHIP-13.2): `limits.document_bytes` sets it for every project
+ * file (ADR 0033). A larger Markdown file is not a document; `doc list` reports it as skipped and `doc show` refuses it
+ * (`too_large`).
  */
 export const MAX_DOCUMENT_BYTES = 1024 * 1024;
 
@@ -153,6 +154,9 @@ export interface SkippedFile {
 	readonly path: string;
 	readonly mount: string;
 	readonly reason: Extract<DocumentRefusal, "outside_mount" | "not_markdown" | "too_large">;
+	/** For `too_large`: the limit it is over, `document_bytes`, and its value (ADR 0033). */
+	readonly limit?: "document_bytes";
+	readonly max?: number;
 }
 
 export interface DocList {

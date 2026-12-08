@@ -1,5 +1,4 @@
 import {
-	BUNDLE_MAX_BYTES,
 	BUNDLE_PROBLEMS_SHOWN,
 	type BundleCheck,
 	type BundleProblem,
@@ -14,6 +13,7 @@ import {
 	type ImportBundleHeader,
 	type Outcome,
 } from "@shipfr/contracts";
+import { limitExceededError } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type { BundleRead, BundleReader } from "./ports.ts";
 
@@ -320,19 +320,13 @@ function unreadable(given: string, read: Exclude<BundleRead, { kind: "read" }>):
 				details: { path: read.folder, reason: "no_bundle" },
 			});
 		case "too_large":
-			return failure(
-				"import.source_invalid",
-				`${given} is ${read.size} bytes, larger than the ${BUNDLE_MAX_BYTES} bytes ShipFR reads of a bundle.`,
-				{
-					hint: "Split the source into smaller bundles, such as one per team or project, and import each.",
-					details: {
-						path: read.path,
-						reason: "too_large",
-						size: read.size,
-						limit: BUNDLE_MAX_BYTES,
-					},
+			return {
+				ok: false,
+				error: {
+					...limitExceededError("import_bytes", read.max, read.size, given, read.path),
+					hint: "Split the source into smaller bundles, such as one per team or project, or raise the limit with shipfr settings set limits.import_bytes <size>.",
 				},
-			);
+			};
 		default:
 			return failure("import.source_invalid", `${given} can't be read: ${read.message}.`, {
 				details: { path: given, reason: "unreadable" },

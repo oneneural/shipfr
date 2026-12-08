@@ -157,6 +157,8 @@ export function routedApi(
 		upgradeProject: through("upgradeProject"),
 		importBundle: through("importBundle"),
 		importFile: through("importFile"),
+		showSettings: through("showSettings"),
+		setSettings: through("setSettings"),
 	};
 }
 

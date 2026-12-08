@@ -242,17 +242,18 @@ describe("shipfr issue bulk", () => {
 		expect(results(bulk)).toStrictEqual([["ATL-43", "failed", "conflict.claim_held"]]);
 	});
 
-	it("refuses more than 500 issues with bulk.too_many", async () => {
+	it("refuses more than 500 issues with limit.exceeded (ADR 0033)", async () => {
 		const { m, atlas } = await world();
 		const refs = Array.from({ length: 501 }, (_, n) => `ATL-${n + 1}`);
 		const refused = await m.run(
 			["issue", "bulk", ...refs, "--priority", "low", "--yes", "--json"],
 			atlas,
 		);
-		expect(refused.code).toBe(2);
+		expect(refused.code).toBe(5);
 		expect(failed(refused).error).toMatchObject({
-			code: "bulk.too_many",
-			details: { count: 501, max: 500 },
+			code: "limit.exceeded",
+			category: "validation_failed",
+			details: { limit: "bulk_items", max: 500, size: 501 },
 		});
 	});
 

@@ -28,8 +28,6 @@ export interface SectionAsk {
 	readonly lines: readonly string[];
 }
 
-/** Section texts go into issue files, which are read up to 1 MiB. */
-const MAX_TEXT_BYTES = 1024 * 1024;
 const CRITERIA_KEYS: Readonly<Record<string, keyof typeof CRITERIA_SECTION_LABEL>> = {
 	"acceptance criteria": "acceptance_criteria",
 	"definition of done": "definition_of_done",
@@ -84,13 +82,7 @@ export function parseSectionAsk(given: SectionEditInput): Outcome<SectionAsk> {
 			details: { field: "section.text" },
 		});
 	}
-	if (new TextEncoder().encode(text).length > MAX_TEXT_BYTES) {
-		return failure(
-			"invalid_input",
-			`The section's text is larger than ${MAX_TEXT_BYTES} bytes, the most an issue file can hold.`,
-			{ details: { field: "section.text" } },
-		);
-	}
+	// Its size is the file's: the content store refuses a write that would leave the file over `limits.document_bytes`.
 	// Blank lines before the text and line breaks after it are trimmed, so an entry starts on its date line.
 	const trimmed = text.replace(/^(?:[ \t]*(?:\r?\n|\r))+/, "").replace(/(?:\r?\n|\r)+$/, "");
 	if (trimmed.trim() === "") {

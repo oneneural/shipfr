@@ -53,7 +53,7 @@ export const IMAGE_CHIP_TEXT: Readonly<Record<ImageChipReason, string>> = {
 	not_image: "Not a PNG, JPEG, GIF or WebP image",
 	svg: "SVG images aren't shown yet",
 	lfs_pointer: "Git LFS file not fetched: run git lfs pull",
-	too_large: "Too large to show (over 10 MiB or 16384 px)",
+	too_large: "Too large to show (over the size limit or 16384 px)",
 	embedded: "Embedded images aren't loaded",
 	scheme: "Only images in the project are shown",
 	empty: "No address",

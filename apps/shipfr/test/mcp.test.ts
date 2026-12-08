@@ -270,6 +270,7 @@ describe("shipfr mcp start (AC1)", () => {
 				"request_withdraw",
 				"search",
 				"server_info",
+				"settings_show",
 				"view_list",
 				"workflow_show",
 			]);
@@ -1244,7 +1245,7 @@ describe("bulk edits over MCP (ADR 0031, SHIP-337.9)", () => {
 			})),
 			change: { priority: "low" },
 		});
-		expect(tooMany.ok ? null : tooMany.error.code).toBe("bulk.too_many");
+		expect(tooMany.ok ? null : tooMany.error.code).toBe("limit.exceeded");
 	});
 
 	it("lists by the new query fields, as the CLI does", async () => {

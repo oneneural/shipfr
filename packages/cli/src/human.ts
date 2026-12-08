@@ -33,6 +33,7 @@ export * from "./human/restore.ts";
 export * from "./human/review.ts";
 export * from "./human/search.ts";
 export * from "./human/service.ts";
+export * from "./human/settings.ts";
 export * from "./human/upgrade.ts";
 export * from "./human/view.ts";
 export * from "./human/workflow.ts";

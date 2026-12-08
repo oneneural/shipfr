@@ -10,7 +10,7 @@ export const EXPORT_MANIFEST_VERSION = 1;
 /** The manifest's name, in the archive's top folder beside `.shipfr/`. */
 export const EXPORT_MANIFEST_NAME = "shipfr-export.json";
 
-/** The largest file the archive takes; a larger one is skipped (`too_large`). */
+/** The largest file the archive takes by default (`limits.asset_bytes`, ADR 0033); a larger one is skipped (`too_large`). */
 export const EXPORT_FILE_MAX_BYTES = 64 * 1024 * 1024;
 
 /** The most entries (files, folders and the manifest) a zip without ZIP64 holds. */
@@ -67,7 +67,7 @@ export type ExportSkipReason =
 	| "symlink"
 	/** Not a regular file or a folder, such as a pipe or a socket. */
 	| "not_regular"
-	/** Larger than `EXPORT_FILE_MAX_BYTES`, or an image larger than `MAX_IMAGE_BYTES`. */
+	/** Larger than `limits.asset_bytes`, or an image larger than `limits.image_bytes` (ADR 0033). */
 	| "too_large"
 	/** It couldn't be opened, such as for want of permission. */
 	| "unreadable"
@@ -77,6 +77,9 @@ export type ExportSkipReason =
 export interface ExportSkipped {
 	readonly path: string;
 	readonly reason: ExportSkipReason;
+	/** For `too_large`: the limit it is over, `image_bytes` or `asset_bytes`, and its value (ADR 0033). */
+	readonly limit?: "image_bytes" | "asset_bytes";
+	readonly max?: number;
 }
 
 /** What an archive never holds, always listed in the manifest with why. */

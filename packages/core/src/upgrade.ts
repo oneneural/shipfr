@@ -16,6 +16,7 @@ import { editSource, type FieldValue, parseSource, revisionOf } from "@shipfr/ma
 import { createBackup } from "./backup.ts";
 import { publish } from "./events.ts";
 import { journaledFile, journaledWrite } from "./journal.ts";
+import { documentBytes, grouped } from "./limits.ts";
 import { diffLines } from "./line-diff.ts";
 import { caught, failure, success } from "./outcome.ts";
 import type { InterruptedWrite, Ports, ShipfrFilesReader, UpgradeStep } from "./ports.ts";
@@ -47,9 +48,6 @@ const UPGRADE_FOLDERS: readonly string[] = [
 	".shipfr/imports",
 	".shipfr/workflows",
 ];
-
-/** The most bytes of one file an upgrade reads: the most any ShipFR reader reads. */
-const MAX_FILE_BYTES = 1024 * 1024;
 
 /** Lines of context around each change in a dry run's diff. */
 const CONTEXT = 1;
@@ -372,13 +370,15 @@ function checkSteps(steps: readonly UpgradeStep[]): string | null {
 async function planUpgrade(
 	ports: {
 		readonly files: ShipfrFilesReader;
-		readonly content: Pick<Ports["content"], "shipfrFileRefusal">;
+		readonly content: Pick<Ports["content"], "shipfrFileRefusal" | "limits">;
 	},
 	project: ProjectDetail,
 	steps: readonly UpgradeStep[],
 	journal: readonly InterruptedWrite[],
 ): Promise<Outcome<Plan>> {
 	const { files } = ports;
+	// The most an upgrade reads or writes of one file: limits.document_bytes, as every ShipFR reader (ADR 0033).
+	const max = documentBytes(ports.content);
 	// A file another write stopped on and left blocked: that write's owner decides it, not an upgrade (ADR 0032).
 	const blocked = new Set(
 		journal
@@ -427,7 +427,7 @@ async function planUpgrade(
 			});
 			continue;
 		}
-		const read = await files.readShipfrFile(project.path, entry.path, MAX_FILE_BYTES);
+		const read = await files.readShipfrFile(project.path, entry.path, max);
 		if (read.kind !== "read") {
 			count(folder, null);
 			left.push({
@@ -437,7 +437,9 @@ async function planUpgrade(
 				message:
 					read.reason === "missing"
 						? `${entry.path} went while it was read, so it is left out.`
-						: `${entry.path} can't be read (${read.reason}), so it is left as it is.`,
+						: read.reason === "too_large"
+							? `${entry.path} can't be read: it is larger than document_bytes (${grouped(max)} bytes), so it is left as it is.`
+							: `${entry.path} can't be read (${read.reason}), so it is left as it is.`,
 			});
 			continue;
 		}
@@ -449,6 +451,16 @@ async function planUpgrade(
 			continue;
 		}
 		if (judged.kind !== "planned") continue;
+		// A step that would take the file past the limit leaves it, rather than stopping the apply there (ADR 0033).
+		if (judged.file.after.length > max) {
+			left.push({
+				path: entry.path,
+				version: judged.version,
+				reason: "refused",
+				message: `${entry.path} would be ${grouped(judged.file.after.length)} bytes, more than document_bytes (${grouped(max)}), so it is left as it is.`,
+			});
+			continue;
+		}
 		const held = blocked.has(entry.path)
 			? "has a write ShipFR stopped on and left blocked; that write's command settles it, and an upgrade leaves it as it is"
 			: await ports.content.shipfrFileRefusal(project.path, entry.path.slice(".shipfr/".length));

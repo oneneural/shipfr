@@ -1,5 +1,6 @@
 import {
 	API_ROUTES,
+	MAX_REQUEST_BYTES,
 	type Outcome,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
@@ -7,7 +8,7 @@ import {
 	type ShipfrApi,
 } from "@shipfr/contracts";
 import { describe, expect, it, vi } from "vitest";
-import { createServiceApp, MAX_REQUEST_BYTES } from "../src/index.ts";
+import { createServiceApp } from "../src/index.ts";
 
 const TOKEN = "s3cret-token";
 const PORT = 4321;
@@ -437,6 +438,8 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	restoreBackup: { scope, backup: "b.zip", folder: "atlas", mode: "dry_run" },
 	upgradeProject: { scope, mode: "dry_run" },
 	importFile: { scope, reader: "csv", file: "tickets.csv", mode: "dry_run" },
+	showSettings: {},
+	setSettings: { name: "limits.document_bytes", value: "2MiB" },
 	rankIssue: {
 		scope,
 		ref: "ATL-42",
@@ -662,14 +665,78 @@ describe("the service's API routes", () => {
 		expect(answer.error.details.issues.map((i) => i.path)).toStrictEqual(["ref"]);
 	});
 
-	it("refuses a body over the limit with 413", async () => {
-		const { send, app } = setup();
-		void app;
+	it("refuses a body over the limit with 413 limit.exceeded, calling nothing", async () => {
+		const { api, calls } = recordingApi();
+		const { send } = setup(api);
+		const body = JSON.stringify({ scope, ref: "A-1", body: "x".repeat(MAX_REQUEST_BYTES) });
+		// The size is the one the request declares; one sent without a length is known only to be past the limit.
 		const response = await send(API_ROUTES.editIssue, {
-			body: JSON.stringify({ scope, ref: "A-1", body: "x".repeat(MAX_REQUEST_BYTES) }),
+			body,
+			headers: { "content-length": String(Buffer.byteLength(body)) },
 		});
 		expect(response.status).toBe(413);
-		expect(await response.json()).toMatchObject({ ok: false, error: { code: "invalid_input" } });
+		expect(await response.json()).toMatchObject({
+			ok: false,
+			error: {
+				code: "limit.exceeded",
+				details: { limit: "request_bytes", max: MAX_REQUEST_BYTES, size: Buffer.byteLength(body) },
+				hint: "Raise it with shipfr settings set limits.request_bytes <size>, then restart the service.",
+			},
+		});
+		expect(calls).toStrictEqual([]);
+	});
+
+	it("refuses one byte over limits.request_bytes set low, and takes a body at it (ADR 0033)", async () => {
+		const { api, calls } = recordingApi();
+		const requestBytes = 65_536;
+		const app = createServiceApp({
+			api,
+			token: TOKEN,
+			port: () => PORT,
+			status,
+			onStop: vi.fn(),
+			requestBytes,
+		});
+		const post = (size: number) => {
+			const prefix = JSON.stringify({ scope, ref: "A-1", body: "" });
+			const body = `${prefix.slice(0, -2)}${"x".repeat(size - prefix.length)}"}`;
+			expect(Buffer.byteLength(body)).toBe(size);
+			return app.request(`${BASE}${API_ROUTES.editIssue}`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+				body,
+			});
+		};
+		const over = await post(requestBytes + 1);
+		expect(over.status).toBe(413);
+		expect(await over.json()).toMatchObject({
+			error: {
+				code: "limit.exceeded",
+				message:
+					"The request body would be 65,537 bytes, more than request_bytes (65,536), so nothing was written.",
+				details: { limit: "request_bytes", max: requestBytes, size: requestBytes + 1 },
+			},
+		});
+		expect(calls).toStrictEqual([]);
+		expect((await post(requestBytes)).status).toBe(200);
+		expect(calls.map(([name]) => name)).toStrictEqual(["editIssue"]);
+	});
+
+	it("keeps the settings to the token: a page can neither read nor change them (ADR 0033)", async () => {
+		const { api, calls } = recordingApi();
+		const { app } = setup(api);
+		for (const path of [API_ROUTES.showSettings, API_ROUTES.setSettings]) {
+			const fromPage = await app.request(`${BASE}${path}`, {
+				method: "POST",
+				headers: { origin: BASE, "content-type": "application/json" },
+				body: JSON.stringify({ name: "limits.bulk_items", value: 5000 }),
+			});
+			expect(fromPage.status).toBe(401);
+			expect(await fromPage.json()).toMatchObject({
+				error: { code: "service.refused", details: { reason: "token" } },
+			});
+		}
+		expect(calls).toStrictEqual([]);
 	});
 
 	it("answers a method that throws as internal, 500", async () => {

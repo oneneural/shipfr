@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 75 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 76 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
@@ -272,6 +272,9 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: `mode` (`dry_run` or `apply`), `plan_revision?` (needed to apply: the dry run's)
   - `data`: `ProjectUpgrade`: the `versions` found per folder, the `steps` it would use, each changed file in `files` (`from`, `to`, `revision`, `new_revision`, and its `diff` on a dry run), the files `left` and why (`newer`, `invalid`, `refused`, `no_step`), `sealed` (reviews and resolutions, never upgraded), the `plan_revision` and, after an apply, the `snapshot` it took first in the data folder's `backups/`.
     A plan that changed since the dry run is `upgrade.stale_plan` and nothing is written; a file changed during an apply is `conflict.stale_revision`, the files already done stay done, and a new dry run plans the rest. This ShipFR has no step yet, so every project is `up_to_date`
+- `settings_show`, as `shipfr settings show --json` ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8))
+  - Arguments: none
+  - `data`: `SettingsShow`: the size limits' values, each with its default and bounds, and the `config.json` path. Read-only: no tool changes a setting, so an agent can't raise its own limits.
 - `server_info` (no CLI command; `shipfr mcp doctor` checks the same from outside)
   - Arguments: none
   - `data`: `ServerInfo`: `shipfr_version`, `protocol_version` (agreed) and `protocol_versions` (pinned), `client` (from `initialize`), `session` (`id`, `agent`, `actor`, `via`; never a token), `cwd`,
@@ -368,7 +371,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 - **Documents** are read where they are ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)); mounting is a person's choice, with `shipfr doc mount`, and has no tool.
   `doc_create`, `doc_update`, `doc_append` and `doc_rename` ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents), [ADR 0027](../../../docs/adr/0027-connected-documents.md#append-under-a-heading)) write only inside a mount that isn't `editable: false`, never over a file and never through a link out of the mount;
   an update or an append needs the `expected_revision` it read, so a change made since by a person or another agent is `conflict.stale_revision` and never overwritten.
-  A `path` outside the mounts, excluded, not Markdown, larger than 1 MiB or leading out through a link is `not_found.document` with `details.reason`, and ShipFR never reads that file ([documents](../../core/docs/documents.md)).
+  A `path` outside the mounts, excluded, not Markdown, larger than `limits.document_bytes` or leading out through a link is `not_found.document` with `details.reason`, and ShipFR never reads that file ([documents](../../core/docs/documents.md)).
 - **Links**: `issue_edit` with `add_documents` links documents by their `doc_list` path, `remove_documents` removes links (one that no longer resolves too), `documents` replaces the list.
   An added path that is not a document now is `not_found.document` with `details.reason`, and nothing is written; the file gets the listed spelling.
   A link stored on the issue that no longer resolves is a `link.document_unresolved` warning on it, never an error.

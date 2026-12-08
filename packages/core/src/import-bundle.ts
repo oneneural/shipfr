@@ -1,5 +1,4 @@
 import {
-	BUNDLE_MAX_BYTES,
 	type BundleImportApplied,
 	type BundleImportCheck,
 	type BundleImportInit,
@@ -82,6 +81,7 @@ import {
 } from "./import-plan.ts";
 import { checked, compareImport } from "./import-verify.ts";
 import { journaledWrite, type WriteSession } from "./journal.ts";
+import { limitExceeded } from "./limits.ts";
 import { nameUid } from "./name-uid.ts";
 import { failure, success } from "./outcome.ts";
 import type { BundleReader, Clock, ContentReader, Ports } from "./ports.ts";
@@ -753,15 +753,16 @@ async function readFileSource(
 		);
 	}
 	const read = await reader.readFile(cwd, given);
+	if (read.kind === "too_large") {
+		return limitExceeded("import_bytes", read.max, read.size, given, read.path);
+	}
 	if (read.kind !== "read") {
 		const why =
 			read.kind === "missing"
 				? "there is no file there"
-				: read.kind === "too_large"
-					? `it is ${read.size} bytes, more than the ${BUNDLE_MAX_BYTES} an import reads; split it into several files`
-					: read.kind === "unreadable"
-						? read.message
-						: "it is not a file";
+				: read.kind === "unreadable"
+					? read.message
+					: "it is not a file";
 		return failure("import.source_invalid", `${given} can't be read: ${why}.`, {
 			details: { path: given, reason: read.kind },
 		});

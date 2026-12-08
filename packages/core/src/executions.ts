@@ -36,6 +36,7 @@ import {
 	validateFrontmatter,
 } from "./frontmatter-rules.ts";
 import { ISSUE_ID_SOURCE, normalizeIssueId } from "./issue-ids.ts";
+import { unreadableDiagnostic } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	ClaimEpoch,
@@ -266,13 +267,7 @@ export function viewExecution(
 		return {
 			...none,
 			revision: null,
-			diagnostics: [
-				{
-					code: "file.unreadable",
-					severity: "error",
-					message: `${file} can't be read: ${read.message}.`,
-				},
-			],
+			diagnostics: [unreadableDiagnostic(file, read)],
 		};
 	}
 	const { source } = read;

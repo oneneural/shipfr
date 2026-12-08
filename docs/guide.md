@@ -491,7 +491,7 @@ An image saved in your project shows where a document or an issue body links it,
 ```
 
 - **Where an image may be.** A document's image must be inside the same mounted folder as the document, and not in a folder its mount excludes. An issue's image can be anywhere in the project, except `.shipfr/`, hidden folders (`.git/`) and `node_modules`.
-- **What shows.** PNG, JPEG, GIF and WebP, up to 10 MiB and 16384 px a side. SVG images don't show yet.
+- **What shows.** PNG, JPEG, GIF and WebP, up to 10 MiB ([a limit you can set](#size-limits)) and 16384 px a side. SVG images don't show yet.
 - **What doesn't.** Remote images (`https://…`) stay a chip with their address, because ShipFR never reaches the network. A missing file, one in the wrong place, one too large or one that isn't really an image shows a chip that says why, with its path.
 - **Large media belongs in [Git LFS](https://git-lfs.com).** Keep screenshots and diagrams small, and track larger files with LFS so the repository stays light (`git lfs track "docs/media/**"`, then commit `.gitattributes`). A checkout that hasn't fetched them holds small pointer files instead, and their chips say "Git LFS file not fetched": run `git lfs pull` in the project, then reload the page.
 
@@ -525,7 +525,7 @@ Starting agents on ready work: claim first (`shipfr next --claim`), then make th
 Keep your conventions for agents in `AGENTS.md` in the project root (the folder that holds `.shipfr/`), and every context pack carries them:
 
 - **Labelled apart:** a `## Project instructions` section after the issue, marked `Trust: project configuration`. It is the one text in the pack an agent should take as the project's own instructions. The issue, its handoffs, comments and linked documents stay reference data, to read as information.
-- **Told when missing:** the pack's header always says what became of the file. With none it says `none (no AGENTS.md in the project root)`, which is not an error. A file too long for the budget is cut at a line or left out, as other texts are, and listed under `Left out:`. One over 1 MiB, or not UTF-8, is left out and named.
+- **Told when missing:** the pack's header always says what became of the file. With none it says `none (no AGENTS.md in the project root)`, which is not an error. A file too long for the budget is cut at a line or left out, as other texts are, and listed under `Left out:`. One larger than `limits.document_bytes` ([size limits](#size-limits)), or not UTF-8, is left out and named.
 - **Read, never written:** ShipFR doesn't create or change `AGENTS.md`, and setup (`mcp setup --write`) touches only the client's own file.
 
 A project in the home (`~/ShipFR`) reads the `AGENTS.md` in its own folder, not the one in a bound repository; an agent working in that repository gets that file from its own client. The fields are in [the output reference](../packages/cli/docs/output.md#the-context-pack).
@@ -595,6 +595,31 @@ shipfr diagnostics
 - Nothing is sent: you read it and decide whether to share it. An agent asked for diagnostics asks you to run the command; MCP has no tool for it.
 
 Why: [ADR 0033](adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#diagnostics-on-request-ship-105-ship-201-call-7).
+
+## Size limits
+
+ShipFR keeps files and requests to sizes you can change:
+
+```bash
+shipfr settings show                                  # each limit, its value and its bounds
+shipfr settings set limits.document_bytes 2MiB        # sizes take B, KiB, MiB or GiB
+shipfr settings unset limits.document_bytes           # back to the default
+```
+
+| Limit | Default | What it bounds |
+| --- | --- | --- |
+| `limits.document_bytes` | 1 MiB | any Markdown file ShipFR writes or reads: issues, documents, comments, execution and planning files |
+| `limits.image_bytes` | 10 MiB | an image shown or archived |
+| `limits.asset_bytes` | 64 MiB | any other file archived |
+| `limits.request_bytes` | 8 MiB | one request to the service; a running service needs a restart to use a new value |
+| `limits.bulk_items` | 500 | issues in one bulk edit |
+| `limits.import_bytes` | 64 MiB | an import bundle |
+
+- A write or an operation over a limit is refused with `limit.exceeded`, names the limit, and writes nothing.
+- A file over `document_bytes` is still yours: ShipFR lists it as unreadable, or skips a document as too large, and never changes it. Raise the limit to read and edit it.
+- The settings live in the data folder's `config.json`. Agents can read them (MCP's `settings_show`) but not change them.
+
+Why: [ADR 0033](adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8).
 
 ## Files and folders
 

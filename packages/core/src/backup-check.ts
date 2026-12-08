@@ -14,7 +14,7 @@ import {
 	EXPORT_MANIFEST_VERSION,
 	type ExportFileRole,
 	type ExportManifest,
-	MAX_IMAGE_BYTES,
+	LIMIT_SPECS,
 	type Outcome,
 } from "@shipfr/contracts";
 import { parseSource } from "@shipfr/markdown";
@@ -288,8 +288,10 @@ export async function checkBackup(
 		if (entry === undefined || entry.kind !== "file") {
 			return bad("missing_file", path, "missing", `it has no ${path}, which its manifest lists`);
 		}
-		const cap = file.role === "image" ? Math.min(file.size, MAX_IMAGE_BYTES) : file.size;
-		if (entry.size > cap || file.size > EXPORT_FILE_MAX_BYTES) {
+		// The highest limits (ADR 0033): a backup made with raised limits is checked alike on any machine.
+		const cap =
+			file.role === "image" ? Math.min(file.size, LIMIT_SPECS.image_bytes.max) : file.size;
+		if (entry.size > cap || file.size > LIMIT_SPECS.asset_bytes.max) {
 			return bad(
 				"too_large",
 				path,

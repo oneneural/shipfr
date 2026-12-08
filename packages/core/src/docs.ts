@@ -1,18 +1,18 @@
-import {
-	type Diagnostic,
-	type DocList,
-	type DocMount,
-	type DocShow,
-	type DocumentDetail,
-	type DocumentRefusal,
-	type DocumentSummary,
-	type ListDocsInput,
-	MAX_DOCUMENT_BYTES,
-	type MountView,
-	type Outcome,
-	type ProjectDetail,
-	type ReviewState,
-	type SkippedFile,
+import type {
+	Diagnostic,
+	DocList,
+	DocMount,
+	DocShow,
+	DocumentDetail,
+	DocumentRefusal,
+	DocumentSummary,
+	LimitExceededDetails,
+	ListDocsInput,
+	MountView,
+	Outcome,
+	ProjectDetail,
+	ReviewState,
+	SkippedFile,
 } from "@shipfr/contracts";
 import { documentRevision, parseDocument, revisionOf } from "@shipfr/markdown";
 import { type BacklinkPorts, linkedDocuments, linkedIssues, wikiMatcher } from "./backlinks.ts";
@@ -20,6 +20,7 @@ import { bodyDocumentLinks, bodyOffset, bodyWikiTargets, folderOf } from "./doc-
 import { checkPathForm, isMarkdownName, isWithin, joinPath, relativeTo } from "./doc-paths.ts";
 import { type Exclusions, exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
 import { refOf } from "./issues.ts";
+import { documentBytes, overLimitDetails, overLimitReason } from "./limits.ts";
 import { bodyLinkWarnings } from "./link-problems.ts";
 import { failure, success } from "./outcome.ts";
 import { checkPage, pageOf } from "./page.ts";
@@ -105,7 +106,12 @@ export async function listDocs(
 		const read = await readDocumentFile(content, project, mount.mount, file);
 		if (read.kind === "skipped") {
 			if (read.reason !== "missing" && shownMount)
-				skipped.push({ path, mount: mount.mount.key, reason: read.reason });
+				skipped.push({
+					path,
+					mount: mount.mount.key,
+					reason: read.reason,
+					...(read.limit === undefined ? {} : { limit: "document_bytes", max: read.limit.max }),
+				});
 			continue;
 		}
 		const document = read.document;
@@ -525,6 +531,8 @@ export type FoundDocument =
 			readonly near?: string;
 			/** The documents that share a record ID, for `duplicate`. */
 			readonly paths?: readonly string[];
+			/** For `too_large`: the limit it is over (ADR 0033). */
+			readonly limit?: LimitExceededDetails;
 	  };
 
 /**
@@ -536,6 +544,7 @@ export async function findDocument(
 	content: ContentReader,
 	project: ProjectDetail,
 	asked: string,
+	max?: number,
 ): Promise<FoundDocument> {
 	const refused = (reason: DocumentRefusal, why: string, near?: string): FoundDocument =>
 		near === undefined ? { kind: "refused", reason, why } : { kind: "refused", reason, why, near };
@@ -579,11 +588,19 @@ export async function findDocument(
 		return refused("excluded", "its mount's exclusions leave it out");
 	}
 	if (!isMarkdownName(listed)) return refused("not_markdown", "it is not a .md or .markdown file");
-	const read = await readDocumentFile(content, project, mount, located.file);
+	const read = await readDocumentFile(content, project, mount, located.file, max);
 	if (read.kind === "skipped") {
+		if (read.limit !== undefined) {
+			return {
+				kind: "refused",
+				reason: "too_large",
+				why: overLimitReason("document_bytes", read.limit.max),
+				limit: read.limit,
+			};
+		}
 		const why =
 			read.reason === "too_large"
-				? `it is larger than ${MAX_DOCUMENT_BYTES} bytes`
+				? overLimitReason("document_bytes", documentBytes(content))
 				: read.reason === "not_markdown"
 					? "it is not UTF-8 text"
 					: read.reason === "outside_mount"
@@ -613,7 +630,7 @@ export function refusedDocument<T>(
 					: { id: asked, reason: found.reason },
 		});
 	}
-	return notDocument(project, asked, found.reason, found.why, found.near);
+	return notDocument(project, asked, found.reason, found.why, found.near, found.limit);
 }
 
 /** Every document the project's mounts list now, by path, with its mount; and the files that are not documents. */
@@ -682,7 +699,18 @@ type ReadOne =
 	| {
 			readonly kind: "skipped";
 			readonly reason: "too_large" | "not_markdown" | "outside_mount" | "missing";
+			/** For `too_large`: `limits.document_bytes`, its value and the file's size (ADR 0033). */
+			readonly limit?: LimitExceededDetails;
 	  };
+
+/** A document over `limits.document_bytes`, skipped as `too_large` with the limit named (ADR 0033). */
+function tooLargeSkip(max: number, file: DocumentFile): Extract<ReadOne, { kind: "skipped" }> {
+	return {
+		kind: "skipped",
+		reason: "too_large",
+		limit: overLimitDetails("document_bytes", max, file.size, file.path),
+	};
+}
 
 /** Reads and parses one listed document: never a file over the size limit or one that left its mount meanwhile. */
 export async function readDocumentFile(
@@ -690,10 +718,17 @@ export async function readDocumentFile(
 	project: ProjectDetail,
 	mount: DocMount,
 	file: DocumentFile,
+	/** Read up to this many bytes, not `limits.document_bytes`: a settle's receipt reads past a lowered limit. */
+	cap?: number,
 ): Promise<ReadOne> {
-	if (file.size > MAX_DOCUMENT_BYTES) return { kind: "skipped", reason: "too_large" };
-	const read = await content.readDocument(project.path, mount.path, file, MAX_DOCUMENT_BYTES);
-	if (read.kind === "refused") return { kind: "skipped", reason: read.reason };
+	const max = cap ?? documentBytes(content);
+	if (file.size > max) return tooLargeSkip(max, file);
+	const read = await content.readDocument(project.path, mount.path, file, max);
+	if (read.kind === "refused") {
+		return read.reason === "too_large"
+			? tooLargeSkip(max, file)
+			: { kind: "skipped", reason: read.reason };
+	}
 	const name = file.path.slice(file.path.lastIndexOf("/") + 1);
 	const parsed = parseDocument(read.bytes, name);
 	if (!parsed.ok) return { kind: "skipped", reason: "not_markdown" };
@@ -759,9 +794,14 @@ export async function readDocumentRevision(
 ): Promise<
 	{ readonly kind: "read"; readonly revision: string } | Extract<ReadOne, { kind: "skipped" }>
 > {
-	if (file.size > MAX_DOCUMENT_BYTES) return { kind: "skipped", reason: "too_large" };
-	const read = await content.readDocument(project.path, mount.path, file, MAX_DOCUMENT_BYTES);
-	if (read.kind === "refused") return { kind: "skipped", reason: read.reason };
+	const max = documentBytes(content);
+	if (file.size > max) return tooLargeSkip(max, file);
+	const read = await content.readDocument(project.path, mount.path, file, max);
+	if (read.kind === "refused") {
+		return read.reason === "too_large"
+			? tooLargeSkip(max, file)
+			: { kind: "skipped", reason: read.reason };
+	}
 	const revision = documentRevision(read.bytes);
 	return revision === null
 		? { kind: "skipped", reason: "not_markdown" }
@@ -808,6 +848,7 @@ function notDocument<T>(
 	reason: DocumentRefusal,
 	why: string,
 	near?: string,
+	limit?: LimitExceededDetails,
 ): Outcome<T> {
 	const shown = project.key ?? project.path;
 	const hint =
@@ -821,7 +862,12 @@ function notDocument<T>(
 		`${JSON.stringify(path)} is not a document of ${shown}: ${why}.`,
 		{
 			hint,
-			details: near === undefined ? { path, reason } : { path, reason, listed_path: near },
+			details: {
+				path,
+				reason,
+				...(near === undefined ? {} : { listed_path: near }),
+				...(limit === undefined ? {} : { limit: limit.limit, max: limit.max, size: limit.size }),
+			},
 		},
 	);
 }

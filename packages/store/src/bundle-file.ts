@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { constants, type Dirent } from "node:fs";
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { BUNDLE_MAX_BYTES } from "@shipfr/contracts";
-import type { BundleRead, BundleReader } from "@shipfr/core";
+import { DEFAULT_LIMITS } from "@shipfr/contracts";
+import type { BundleRead, BundleReader, LimitsSource } from "@shipfr/core";
 import { errorCode } from "./io-failure.ts";
 
 const NOT_THERE = new Set(["ENOENT", "ENOTDIR"]);
@@ -17,7 +17,13 @@ const LINK = "it is a symbolic link, which the import doesn't follow";
  * over it and every file under `files/` beside it. Every file is opened read-only, and nothing under `files/` is read
  * through a symbolic link; nothing is created, changed or locked.
  */
-export function createBundleReader(): BundleReader {
+export function createBundleReader(
+	options: {
+		/** `limits.import_bytes` (ADR 0033); none: its default. */
+		readonly limits?: LimitsSource;
+	} = {},
+): BundleReader {
+	const max = (): number => (options.limits?.current() ?? DEFAULT_LIMITS).import_bytes;
 	return {
 		async readBundle(base, path): Promise<BundleRead> {
 			let file: string;
@@ -45,8 +51,9 @@ export function createBundleReader(): BundleReader {
 				try {
 					const info = await handle.stat();
 					if (!info.isFile()) return { kind: "unreadable", message: "it is not a regular file" };
-					if (info.size > BUNDLE_MAX_BYTES)
-						return { kind: "too_large", path: file, size: info.size };
+					const limit = max();
+					if (info.size > limit)
+						return { kind: "too_large", path: file, size: info.size, max: limit };
 					bytes = new Uint8Array(await handle.readFile());
 				} finally {
 					await handle.close();
@@ -90,8 +97,9 @@ export function createBundleReader(): BundleReader {
 				try {
 					const info = await handle.stat();
 					if (!info.isFile()) return { kind: "unreadable", message: "it is not a regular file" };
-					if (info.size > BUNDLE_MAX_BYTES)
-						return { kind: "too_large", path: file, size: info.size };
+					const limit = max();
+					if (info.size > limit)
+						return { kind: "too_large", path: file, size: info.size, max: limit };
 					bytes = new Uint8Array(await handle.readFile());
 				} finally {
 					await handle.close();
