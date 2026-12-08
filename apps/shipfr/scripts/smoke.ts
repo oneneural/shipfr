@@ -220,10 +220,15 @@ function npm(args: readonly string[]): Run {
 	};
 }
 
-function shipfr(args: readonly string[], cwd: string, input?: string): Run {
+function shipfr(
+	args: readonly string[],
+	cwd: string,
+	input?: string,
+	env: Record<string, string> = shipfrEnv,
+): Run {
 	const result = spawnSync(bin, args, {
 		cwd,
-		env: shipfrEnv,
+		env,
 		encoding: "utf8",
 		...(input === undefined ? {} : { input }),
 	});
@@ -432,8 +437,14 @@ async function killAtTemp(
 }
 
 /** Runs a command with `--json` and checks the envelope's shape before returning it. */
-function json(args: readonly string[], cwd: string, command: string, ok: boolean): Envelope {
-	const run = shipfr([...args, "--json"], cwd);
+function json(
+	args: readonly string[],
+	cwd: string,
+	command: string,
+	ok: boolean,
+	env: Record<string, string> = shipfrEnv,
+): Envelope {
+	const run = shipfr([...args, "--json"], cwd, undefined, env);
 	let envelope: Envelope;
 	try {
 		envelope = JSON.parse(run.stdout) as Envelope;
@@ -2553,6 +2564,92 @@ try {
 	check(
 		JSON.stringify(treeState(backlog)) === JSON.stringify(sourceBefore),
 		"the Backlog.md source is byte for byte as it was",
+	);
+
+	// SHIP-345.7 (ADR 0032): IMP backed up with a live claim, then restored on a second machine (its own HOME and
+	// SHIPFR_HOME, in the same sandbox) with the same files and IDs, no claim live, and a verify that finds nothing lost.
+	json(["issue", "claim", "IMP-1", "--actor", "smoke"], impProject, "issue.claim", true);
+	const backedUp = json(["backup", "create", "--project", "IMP"], home, "backup.create", true)
+		.data as { path?: string; files?: number };
+	const backupFile = backedUp.path ?? "";
+	check(
+		backupFile.startsWith(join(data, "backups", "IMP-")) &&
+			backupFile.endsWith(".zip") &&
+			(statSync(backupFile).mode & 0o777) === 0o600,
+		"backup create writes IMP's backup into the data folder's backups/, readable only by its owner",
+	);
+	const listedBackups = json(["backup", "list"], home, "backup.list", true);
+	check(JSON.stringify(listedBackups.data).includes(basename(backupFile)), "backup list lists it");
+	const homeB = join(root, "home-b");
+	mkdirSync(homeB);
+	const dataB = join(root, "shipfr-data-b");
+	const envB = { ...shipfrEnv, HOME: homeB, SHIPFR_HOME: dataB };
+	const restoreDry = json(
+		["backup", "restore", backupFile, "--dry-run"],
+		homeB,
+		"backup.restore",
+		true,
+		envB,
+	).data as { links?: { missing?: readonly unknown[] }; registration?: string };
+	check(
+		restoreDry.registration === "would_register" &&
+			restoreDry.links?.missing?.length === 0 &&
+			!existsSync(join(homeB, "ShipFR")) &&
+			!existsSync(dataB),
+		"backup restore --dry-run on the second machine would register IMP, loses no link and writes nothing",
+	);
+	const restoredB = json(["backup", "restore", backupFile], homeB, "backup.restore", true, envB)
+		.data as {
+		target?: string;
+		ok?: boolean;
+		runtime?: { claims?: number; live_claims?: number };
+		index?: { entries?: number } | null;
+	};
+	const impB = join(homeB, "ShipFR", "imported");
+	const contentOf = (folder: string): string =>
+		JSON.stringify(treeState(join(folder, ".shipfr")).map(([name, state]) => [name, state.bytes]));
+	check(
+		restoredB.target === impB &&
+			restoredB.ok === true &&
+			restoredB.runtime?.claims === 1 &&
+			restoredB.runtime.live_claims === 0 &&
+			(restoredB.index?.entries ?? 0) > 0 &&
+			contentOf(impB) === contentOf(impProject),
+		"backup restore on the second machine gives IMP's files byte for byte, its claim carried and none live, the index built",
+	);
+	const issueIds = (env: Record<string, string>, cwd: string): string =>
+		JSON.stringify(
+			(
+				json(["issue", "list"], cwd, "issue.list", true, env).data?.issues as
+					| readonly { id: string; uid: string }[]
+					| undefined
+			)?.map((issue) => `${issue.id} ${issue.uid}`),
+		);
+	const claimB = json(["issue", "show", "IMP-1"], impB, "issue.show", true, envB);
+	check(
+		issueIds(envB, impB) === issueIds(shipfrEnv, impProject) && claimB.data?.claim === null,
+		"the restored IMP has the same issue IDs and UIDs, and IMP-1 is unclaimed there",
+	);
+	const verifiedB = json(
+		["backup", "restore", backupFile, "--verify"],
+		homeB,
+		"backup.restore",
+		true,
+		envB,
+	).data as {
+		ok?: boolean;
+		files?: { missing?: readonly unknown[]; changed?: readonly unknown[] };
+	};
+	check(
+		verifiedB.ok === true &&
+			verifiedB.files?.missing?.length === 0 &&
+			verifiedB.files.changed?.length === 0,
+		"backup restore --verify finds nothing lost",
+	);
+	const upgradeB = json(["project", "upgrade", "--dry-run"], impB, "project.upgrade", true, envB);
+	check(
+		(upgradeB.data as { up_to_date?: boolean } | undefined)?.up_to_date === true,
+		"project upgrade --dry-run on the restored IMP finds it at the newest format",
 	);
 } finally {
 	rmSync(root, { recursive: true, force: true });
