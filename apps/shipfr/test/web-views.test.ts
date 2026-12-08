@@ -69,6 +69,10 @@ const rows = (page: Page): Promise<string[]> =>
 		`[...document.querySelectorAll("[data-issue]")].map((row) => row.dataset.issue)`,
 	);
 
+/** view-1 as the CLI shows it. */
+const viewOne = (m: M, atlas: string): ViewShow["view"] =>
+	data<ViewShow>(m, atlas, ["view", "show", "view-1"]).view;
+
 const cliIds = (m: M, atlas: string, view: string): (string | null)[] =>
 	data<IssueList>(m, atlas, ["issue", "list", "--view", view]).issues.map((issue) => issue.id);
 
@@ -265,6 +269,57 @@ describe.skipIf(browser === null)("saved views in the browser (ADR 0031)", () =>
 			await accessible(page, "a view naming the current cycle");
 		},
 		2 * PROCESS_TIMEOUT,
+	);
+
+	it(
+		"keeps the page's changes savable after its own rename, but not after a change made elsewhere",
+		async () => {
+			const { m, atlas, address, page } = await setup("dark");
+			const named = (name: string): string =>
+				`document.querySelector('[data-saved-view="view-1"]')?.textContent === ${JSON.stringify(name)}`;
+			const rename = async (name: string): Promise<void> => {
+				await page.click("[data-view-menu]");
+				await page.click("[data-view-rename]");
+				await page.fill("[data-view-dialog] [data-view-name]", name);
+				await page.click("[data-view-submit]");
+				await shows(page, named(name));
+			};
+			await page.goto(`${address}/projects/ATL/views/view-1`);
+			await shows(page, `document.querySelector('[data-view-title="saved"]') !== null`);
+
+			// Change the board, rename the view from the page, then save the change: it lands with the new name.
+			await page.click('[data-layout-switch] [data-layout="board"]');
+			await shows(page, `document.querySelector("[data-view-save-changes]") !== null`);
+			await rename("Todo board");
+			await page.click("[data-view-save-changes]");
+			await shows(page, `document.querySelector("[data-view-save-changes]") === null`);
+			expect(viewOne(m, atlas)).toMatchObject({ name: "Todo board", layout: "board" });
+			expect(await js(page, `document.querySelector("[data-view-refusal]") === null`)).toBe(true);
+
+			// Change it again; the CLI changes it meanwhile; a rename from the page doesn't make that change its own.
+			await page.click('[data-layout-switch] [data-layout="list"]');
+			await shows(page, `document.querySelector("[data-view-save-changes]") !== null`);
+			const elsewhere = shipfr(
+				["view", "edit", "view-1", "--label", "web", "--name", "Todo board, web"],
+				atlas,
+				m,
+			);
+			expect(elsewhere.code, elsewhere.stderr).toBe(0);
+			await showsLive(page, named("Todo board, web"));
+			await rename("Todo, web");
+			await page.click("[data-view-save-changes]");
+			await shows(
+				page,
+				`(document.querySelector("[data-view-refusal]")?.textContent ?? "").includes("changed elsewhere")`,
+			);
+			expect(viewOne(m, atlas)).toMatchObject({
+				name: "Todo, web",
+				layout: "board",
+				query: { status: ["todo"], label: ["web"] },
+			});
+			await accessible(page, "a save refused after a change elsewhere, in dark");
+		},
+		PROCESS_TIMEOUT,
 	);
 
 	it(

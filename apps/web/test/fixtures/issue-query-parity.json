@@ -57,6 +57,7 @@
     { "name": "A milestone and an epic by UID", "query": { "milestone": ["019b3fa1-2ce8-7000-8000-000000000a01"], "epic": ["019b3fa1-2ce8-7000-8000-000000000b01"] }, "expected": ["QRY-1"] },
     { "name": "A cycle by UID or ID", "query": { "cycle": ["019b3fa1-2ce8-7000-8000-000000000c02", "cycle-3"] }, "expected": ["QRY-2", "QRY-3", "QRY-6"] },
     { "name": "A priority that isn't one", "query": { "priority": ["urgentt"] }, "expected": [] },
-    { "name": "An epic the project lacks", "query": { "epic": ["epic-9"] }, "expected": [] }
+    { "name": "An epic the project lacks", "query": { "epic": ["epic-9"] }, "expected": [] },
+    { "name": "Values written with commas, trimmed", "query": { "label": "api , web", "priority": ["high, urgent", " "], "status": "todo,in_progress" }, "expected": ["QRY-1", "QRY-2"] }
   ]
 }

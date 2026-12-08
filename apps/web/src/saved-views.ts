@@ -70,9 +70,16 @@ export function filterOfQuery(
 	states: readonly WorkflowState[],
 ): IssueFilter {
 	const q = query ?? {};
+	// Each value split at commas and trimmed, empty parts left out, as core reads a view's query (`lenientValues`), so
+	// a hand-written `label: web, api` is two labels here too.
+	const split = (values: readonly string[] | undefined): string[] =>
+		(values ?? [])
+			.flatMap((value) => value.split(","))
+			.map((part) => part.trim())
+			.filter((part) => part !== "");
 	const list = (values: readonly string[] | undefined): (string | null)[] =>
-		(values ?? []).map((value) => (value.toLowerCase() === "none" ? null : value));
-	const statuses = (q.status ?? []).flatMap((value) => {
+		split(values).map((value) => (value.toLowerCase() === "none" ? null : value));
+	const statuses = split(q.status).flatMap((value) => {
 		const lower = value.toLowerCase();
 		const state = states.find(
 			(each) => each.slug.toLowerCase() === lower || each.label.toLowerCase() === lower,

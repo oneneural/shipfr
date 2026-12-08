@@ -252,18 +252,17 @@ export function SavedViewActions({
 	const rename = async (next: string): Promise<string | null> => {
 		const save = beginProjectSave();
 		// Only the name changes, and the page shows the view's name as it is now: the newest revision.
-		const outcome = await editView(
-			projectUid,
-			ref,
-			{ kind: "name", name: next },
-			view.revision ?? revision,
-		);
+		const base = view.revision ?? revision;
+		const outcome = await editView(projectUid, ref, { kind: "name", name: next }, base);
 		if (!outcome.ok) {
 			const message = messageOf(outcome);
 			save.failed(message, answerLost(outcome));
 			return message;
 		}
 		save.saved();
+		// The page's own rename is no change made elsewhere: when the page's changes started from the revision it
+		// renamed, they now start from the renamed one. One that started earlier (a change elsewhere since) stays stale.
+		if (edited && started === base) setStarted(outcome.value.revision);
 		await reread();
 		return null;
 	};
