@@ -263,19 +263,26 @@ function indexOf(current: RegistryFile, entry: RegistryEntry, what: string): num
 }
 
 function parseRegistry(path: string, text: string): RegistryFile {
-	const invalid = (why: string): PortFailure =>
-		new PortFailure({
-			code: "store.registry_invalid",
-			message: `The registry ${path} ${why}. ShipFR never overwrites it.`,
-			hint: "Fix the file by hand or move it aside; moving it aside unregisters every project.",
-			details: { path },
-		});
+	const invalid = (why: string, cause?: unknown): PortFailure =>
+		new PortFailure(
+			{
+				code: "store.registry_invalid",
+				message: `The registry ${path} ${why}. ShipFR never overwrites it.`,
+				hint: "Fix the file by hand or move it aside; moving it aside unregisters every project.",
+				details: { path },
+			},
+			// The parser's error, so a log line names it by class and never quotes it (ADR 0033).
+			cause === undefined ? undefined : { cause },
+		);
 
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);
 	} catch (error) {
-		throw invalid(`is not valid JSON (${error instanceof Error ? error.message : String(error)})`);
+		throw invalid(
+			`is not valid JSON (${error instanceof Error ? error.message : String(error)})`,
+			error,
+		);
 	}
 	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
 		throw invalid("is not a JSON object");

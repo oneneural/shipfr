@@ -90,7 +90,8 @@ function bounded(text: string): string {
 /**
  * What a log may say of a failure (ADR 0033, call 6): its message, then its class and code. A parser's error (YAML,
  * JSON, any `SyntaxError` or `*ParseError`) or a schema check's (`ZodError`) loses its message, which can quote what
- * it read: only its code and class are said. A thrown value that isn't an error is said only when it is a string, number or boolean.
+ * it read: only its code and class are said. So does an error with one in its `cause` chain, which may have put the
+ * parser's message in its own. A thrown value that isn't an error is said only when it is a string, number or boolean.
  */
 export function errorText(error: unknown): string {
 	if (!(error instanceof Error)) {
@@ -103,6 +104,9 @@ export function errorText(error: unknown): string {
 	const code = errorCode(error);
 	if (isParserError(name)) return code === undefined ? `(${name})` : `${code} (${name})`;
 	const tag = code === undefined ? name : `${name}, ${code}`;
+	// A wrapper of a parser's error (`is not valid JSON (<the parser's message>)`) quotes it too: only names are said.
+	const parser = parserCause(error);
+	if (parser !== undefined) return `(${tag}; ${parser})`;
 	return error.message === "" ? `(${tag})` : `${error.message} (${tag})`;
 }
 
@@ -152,6 +156,20 @@ function errorCode(error: Error): string | undefined {
 	if (error instanceof PortFailure) return error.error.code;
 	const code = (error as { code?: unknown }).code;
 	return typeof code === "string" && CODE.test(code) ? code : undefined;
+}
+
+/** How deep a cause chain is followed. */
+const CAUSE_DEPTH = 8;
+
+/** The class of a parser's error in `error`'s cause chain, if one is there. */
+function parserCause(error: Error): string | undefined {
+	let cause: unknown = error.cause;
+	for (let depth = 0; depth < CAUSE_DEPTH && cause instanceof Error; depth++) {
+		const name = className(cause);
+		if (isParserError(name)) return name;
+		cause = cause.cause;
+	}
+	return undefined;
 }
 
 function isParserError(name: string): boolean {

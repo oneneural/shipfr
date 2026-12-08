@@ -59,9 +59,9 @@ import {
 	watchProjectFolders,
 } from "@shipfr/store";
 import { systemBrowser } from "./browser.ts";
-import { createLogFunnel, type LogFunnel } from "./log-funnel.ts";
+import { createLogFunnel, funnelledOutput, type LogFunnel } from "./log-funnel.ts";
 
-export { createLogFunnel } from "./log-funnel.ts";
+export { createLogFunnel, logModeOf, routeConsole } from "./log-funnel.ts";
 
 import { mcpApi } from "./mcp-api.ts";
 import { createMcpControl } from "./mcp-control.ts";
@@ -305,7 +305,8 @@ export function main(io: AppIo): Promise<number> {
 	const run = runCli({
 		...io,
 		stdout,
-		stderr,
+		// The service's stderr is its log: an `error:` line from a failed serve goes through the funnel (ADR 0033).
+		stderr: logs.mode === "service" ? funnelledOutput(logs.service) : stderr,
 		stdin: inputOf(io.stdin),
 		readFile: async (path) => new Uint8Array(await readFile(resolve(io.cwd, path))),
 		writeFile: (path, bytes) => writeWhole(resolve(io.cwd, path), bytes),

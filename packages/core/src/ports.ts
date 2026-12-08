@@ -2665,8 +2665,9 @@ export interface TrustedKeys {
 export class PortFailure extends Error {
 	readonly error: ShipfrError;
 
-	constructor(error: ShipfrError) {
-		super(error.message);
+	/** `cause`: what failed underneath, such as a parser's error, which a log line names by class only (ADR 0033). */
+	constructor(error: ShipfrError, options?: { readonly cause?: unknown }) {
+		super(error.message, options);
 		this.name = "PortFailure";
 		this.error = error;
 	}

@@ -20,13 +20,31 @@ const SOURCES = [
 	"apps/shipfr/src",
 ];
 
-/** A write that bypasses the funnel. */
-const DIRECT = /process\.std(?:err|out)|std(?:err|out)\.write\(|appendFile(?:Sync)?\(|console\./g;
+/**
+ * A write that bypasses the funnel: the process's streams by name or index, file descriptors 1 and 2, the standard
+ * stream devices, a warning Node would print, a file opened or streamed for appending, or the console.
+ */
+const DIRECT = new RegExp(
+	[
+		String.raw`process\s*(?:\.|\[\s*["'\`])\s*std(?:err|out)`,
+		String.raw`std(?:err|out)\s*\.\s*write\s*\(`,
+		String.raw`writeSync\s*\(\s*[12]\b`,
+		String.raw`\bwrite\s*\(\s*[12]\s*,`,
+		"/dev/(?:std(?:err|out)|fd/[12]|tty)",
+		String.raw`emitWarning\s*\(`,
+		"_rawDebug",
+		String.raw`appendFile(?:Sync)?\s*\(`,
+		String.raw`\bopen(?:Sync)?\s*\([^)]*["'\`]a\+?["'\`]`,
+		String.raw`flags\s*:\s*["'\`]a`,
+		String.raw`\bconsole\s*(?:\.|\[)`,
+	].join("|"),
+	"g",
+);
 
 /** The writes allowed, by file and count: each is where the funnel is made, or the streams handed to the app. */
 const ALLOWED: Readonly<Record<string, number>> = {
-	// The funnel over the process's stderr, and the streams `main` gets.
-	"apps/shipfr/src/bin.ts": 4,
+	// The funnel over the process's stderr, its synchronous crash write, and the streams `main` gets.
+	"apps/shipfr/src/bin.ts": 5,
 	// The funnel over the stderr a test passes, when `bin.ts` made none.
 	"apps/shipfr/src/compose.ts": 1,
 };
@@ -38,6 +56,34 @@ function sources(folder: string): string[] {
 }
 
 describe("the log funnel's guard", () => {
+	it("catches every way around the funnel the review found, and the plain ones", () => {
+		const bypasses = [
+			"process.stderr.write(line)",
+			'process["stderr"].write(line)',
+			"process['stdout'].write(line)",
+			"const { stderr } = process; stderr.write(line)",
+			"writeSync(2, line)",
+			"fs.writeSync(1, line)",
+			"write(2, buffer, cb)",
+			'createWriteStream("/dev/stderr")',
+			'openSync("/dev/fd/2", "w")',
+			"process.emitWarning(text)",
+			"process._rawDebug(text)",
+			"appendFileSync(path, text)",
+			'await open(path, "a")',
+			"openSync(path, 'a+')",
+			'createWriteStream(path, { flags: "a" })',
+			"console.error(error)",
+			'console["log"](text)',
+		];
+		const missed = bypasses.filter((code) => (code.match(DIRECT)?.length ?? 0) === 0);
+		expect(missed).toStrictEqual([]);
+		// A plain write of a file isn't one.
+		expect(
+			'await open(path, "w"); writeSync(fd, bytes); writeFile(path, text)'.match(DIRECT),
+		).toBeNull();
+	});
+
 	it("finds no write to stderr, stdout or an appended file outside the funnel", () => {
 		const found: Record<string, number> = {};
 		for (const folder of SOURCES) {

@@ -28,6 +28,7 @@ import { createdEpic } from "./epic-views.ts";
 import { type KeyedWrite, takeKey } from "./idempotency.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
+import { errorText } from "./log-line.ts";
 import { createdResult } from "./milestone-views.ts";
 import { caught, failure, success } from "./outcome.ts";
 import {
@@ -37,7 +38,6 @@ import {
 	type EventSink,
 	type InterruptedWrite,
 	type KeyedOperation,
-	PortFailure,
 	type Ports,
 	REVIEW_TEMP_PREFIX,
 	type RuntimeStore,
@@ -392,7 +392,8 @@ export async function settleOnStart(ports: Ports): Promise<readonly StartSettle[
 				}),
 			);
 		} catch (error) {
-			results.push(skipped(error instanceof PortFailure ? error.error.message : String(error)));
+			// Logged at the start: said as a log may say it, so a parser's quote of a file stays out (ADR 0033).
+			results.push(skipped(errorText(error)));
 		}
 	}
 	return results;

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { writeSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import process from "node:process";
 import { ownVersion, startCompileCache } from "./compile-cache.ts";
@@ -8,18 +9,32 @@ import { ownVersion, startCompileCache } from "./compile-cache.ts";
 // it imports nothing else statically: the pack fails if the entry grows past this file and compile-cache.ts.
 const home = homedir();
 startCompileCache({ env: process.env, platform: process.platform, home, version: ownVersion() });
-const { main, createLogFunnel } = await import("./compose.ts");
+const { main, createLogFunnel, logModeOf, routeConsole } = await import("./compose.ts");
 // Every line ShipFR logs goes through one funnel (ADR 0033), uncaught errors too: one bounded, redacted line with the
-// error's class, code, message and frames, then the process exits with 1, as Node's own handling would.
-const logs = createLogFunnel((text) => process.stderr.write(text));
+// error's class, code, message and frames, written at once (a pipe's stream would write it after the exit), then the
+// process exits with 1, as Node's own handling would.
+const mode = logModeOf(process.argv.slice(2));
+const logs = createLogFunnel((text) => process.stderr.write(text), {
+	mode,
+	writeSync: (text) => writeSync(2, text),
+});
 const crash =
 	(kind: "uncaughtException" | "unhandledRejection") =>
 	(error: unknown): void => {
-		logs.crash(kind, error);
-		process.exit(1);
+		try {
+			logs.crash(kind, error);
+		} finally {
+			process.exit(1);
+		}
 	};
 process.on("uncaughtException", crash("uncaughtException"));
 process.on("unhandledRejection", crash("unhandledRejection"));
+// In the service and MCP, stderr is a log: a library's console output and Node's warnings go through the funnel too.
+if (mode !== "cli") {
+	routeConsole(console, logs.line);
+	process.removeAllListeners("warning");
+	process.on("warning", (warning) => logs.line("warning", "", warning));
+}
 const user = osUser();
 // Only this user's connections from this machine reach the service (ADR 0033); Windows has no UID to check.
 const ownerUid = process.platform === "win32" ? undefined : process.getuid?.();

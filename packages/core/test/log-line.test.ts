@@ -26,6 +26,14 @@ describe("a log line", () => {
 		}
 	});
 
+	it("masks a held credential run into other text, never leaving it in full", () => {
+		const token = planted.serviceToken();
+		const line = logLine("service", `x-${token}-y id_${token} ${token}z`, { credentials: [token] });
+		expect(line).toBe(
+			"service: x-[redacted:shipfr_credential]-y id_[redacted:shipfr_credential] [redacted:shipfr_credential]z",
+		);
+	});
+
 	it("masks a whole private key block, and a header with no END line to the end", () => {
 		expect(logLine("mcp", `key ${planted.privateKeyBlock()} done`)).toBe(
 			"mcp: key [redacted:private_key] done",
@@ -86,6 +94,27 @@ describe("what a log says of an error", () => {
 		expect(errorText(new ZodError(`[{"keys": [${JSON.stringify(PLANTED.github_token)}]}]`))).toBe(
 			"(ZodError)",
 		);
+	});
+
+	it("leaves out the message of an error with a parser's error in its cause chain", () => {
+		let parsed: unknown;
+		try {
+			JSON.parse(`{"key": ${JSON.stringify(PLANTED.github_token)}`);
+		} catch (error) {
+			parsed = error;
+		}
+		const quoting = `The registry /x/config.json is not valid JSON (${String(parsed)}).`;
+		const failure = new PortFailure(
+			{ code: "store.registry_invalid", message: quoting },
+			{ cause: parsed },
+		);
+		expect(errorText(failure)).toBe("(PortFailure, store.registry_invalid; SyntaxError)");
+		// Deeper in the chain too, and an error without one keeps its message.
+		const outer = new Error(`settle failed: ${quoting}`, {
+			cause: new Error("wrapped", { cause: parsed }),
+		});
+		expect(errorText(outer)).toBe("(Error; SyntaxError)");
+		expect(errorText(new Error("plain", { cause: new Error("also plain") }))).toBe("plain (Error)");
 	});
 
 	it("names a port failure by its ShipFR code", () => {

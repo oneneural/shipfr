@@ -8,6 +8,8 @@
  * - `activity`: a change the activity log couldn't record.
  * - `mcp`: the MCP server's lines to its client's stderr.
  * - `crash`: an uncaught exception or unhandled rejection, just before the process exits.
+ * - `console`: a library's console output in the service or MCP process, which would otherwise bypass the funnel.
+ * - `warning`: a warning Node emits there (a deprecation, an experimental feature), likewise.
  */
 export const LOG_CODES = [
 	"service",
@@ -17,6 +19,8 @@ export const LOG_CODES = [
 	"activity",
 	"mcp",
 	"crash",
+	"console",
+	"warning",
 ] as const;
 
 export type LogCode = (typeof LOG_CODES)[number];

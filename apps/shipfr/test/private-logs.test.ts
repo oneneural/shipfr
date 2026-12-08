@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ShipfrApi } from "@shipfr/contracts";
@@ -7,7 +7,7 @@ import { runService, type WatchFolders } from "@shipfr/service";
 import { createServiceFiles, createServiceSettings, watchProjectFolders } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { bindTestPort } from "../../../test/ports.ts";
-import { createLogFunnel, createServing } from "../src/compose.ts";
+import { createLogFunnel, createServing, main } from "../src/compose.ts";
 import { createServiceControl } from "../src/service-control.ts";
 import { machine, VERSION } from "./harness.ts";
 import { GITHUB_TOKEN, PRIVATE_KEY_BLOCK } from "./secret-values.ts";
@@ -362,4 +362,100 @@ describe("an uncaught error (AC-2)", () => {
 			expect(written).not.toContain("throw new TypeError");
 		});
 	}
+});
+
+describe("output that would bypass the funnel (review r1)", () => {
+	it("routes a library's console output and Node's warnings in the service through the funnel", async () => {
+		const m = machine();
+		const service = await startService(m, {
+			NODE_OPTIONS: `--import=${preload}`,
+			SHIPFR_TEST_THROW: "console",
+		});
+		const token = serviceFiles(m).read()?.token ?? "";
+		const { log } = serviceFiles(m);
+		writeFileSync(join(m.data, "throw-now"), "");
+		await until(() => readFileSync(log, "utf8").includes(" warning: "), EXIT_MS);
+		expect(shipfr(["service", "stop"], m.home, m).code).toBe(0);
+		await until(() => !alive(service.pid), EXIT_MS);
+
+		const written = readFileSync(log, "utf8");
+		const masked =
+			"a crash\\n[redacted:github_token]\\n[redacted:private_key]\\ntoken [redacted:shipfr_credential]";
+		expect(written).toContain(` console: library: ${masked} (Error)\n`);
+		expect(written).toContain(
+			" console: {\\n  key: '[redacted:github_token]',\\n  token: '[redacted:shipfr_credential]'\\n}\n",
+		);
+		expect(written).toContain(` warning: ${masked} (PlantedWarning)\n`);
+		expect(leaks(written, token)).toStrictEqual([]);
+		expect(longLines(written)).toStrictEqual([]);
+		// Neither the console's nor Node's own printing: no stack line, no `(node:<pid>)` warning.
+		expect(written).not.toMatch(/^\s+at /m);
+		expect(written).not.toContain("(node:");
+	});
+
+	it("sends the CLI's error line in the service through the funnel, masked", async () => {
+		const m = machine();
+		// A data folder whose path holds a secret, with a file where the service's folder goes: the serve fails and
+		// its error names the path.
+		const data = join(m.home, GITHUB_TOKEN, "data");
+		mkdirSync(data, { recursive: true });
+		writeFileSync(join(data, "service"), "not a folder\n");
+		const lines: string[] = [];
+		const raw: string[] = [];
+		const output = { write: (text: string) => raw.push(text) > 0 };
+		const code = await main({
+			argv: ["service", "start", "--foreground"],
+			cwd: m.home,
+			env: { HOME: m.home, SHIPFR_HOME: data, NO_COLOR: "1" },
+			platform: process.platform,
+			home: m.home,
+			stdout: output,
+			stderr: output,
+			logs: createLogFunnel((text) => lines.push(text), { mode: "service" }),
+		});
+		expect(code).not.toBe(0);
+		expect(raw).toStrictEqual([]);
+		const written = lines.join("");
+		expect(written).toMatch(/^\S+Z service: error: .*\[redacted:github_token\]/m);
+		expect(written).not.toContain(GITHUB_TOKEN);
+		expect(lines.every((line) => line.indexOf("\n") === line.length - 1)).toBe(true);
+	});
+
+	it("writes MCP's crash line in its own form and exits 1", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+		// A running service, so the MCP server doesn't start one as it begins (the harness stops this one).
+		await startService(m);
+		const exited = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
+			const child = spawn(process.execPath, [bin, "mcp", "start", "--actor", "dana"], {
+				cwd: atlas,
+				env: {
+					PATH: process.env.PATH,
+					HOME: m.home,
+					SHIPFR_HOME: m.data,
+					NO_COLOR: "1",
+					NODE_OPTIONS: `--import=${preload}`,
+					SHIPFR_TEST_THROW: "exception",
+				},
+			});
+			let stderr = "";
+			child.stderr.on("data", (chunk: Buffer) => {
+				stderr += chunk.toString("utf8");
+			});
+			child.on("error", reject);
+			child.on("close", (code) => resolve({ code, stderr }));
+			cleanups.push(() => {
+				if (child.exitCode === null) child.kill("SIGKILL");
+			});
+		});
+		expect(exited.code).toBe(1);
+		const crashes = exited.stderr.split("\n").filter((line) => line.includes("crash:"));
+		expect(crashes).toHaveLength(1);
+		expect(crashes[0]).toMatch(
+			/^shipfr crash: uncaught exception at crash-log-preload\.ts:\d+.*: a crash\\n\[redacted:github_token\]\\n\[redacted:private_key\]\\ntoken none \(TypeError\)$/,
+		);
+		expect(leaks(exited.stderr, "")).toStrictEqual([]);
+		expect(exited.stderr).not.toMatch(/^\s+at /m);
+	});
 });

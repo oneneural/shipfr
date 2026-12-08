@@ -484,7 +484,8 @@ describe("settling when the service starts", () => {
 			kind: "skipped",
 			project: "/dev/stuck",
 			uid: stuck,
-			reason: "Stuck is locked.",
+			// Said as a log may say it (ADR 0033): the message, then the class and code.
+			reason: "Stuck is locked. (PortFailure, store.locked)",
 		});
 		expect(results).toContainEqual({
 			kind: "settled",

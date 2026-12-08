@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import type { RegistryEntry } from "@shipfr/core";
+import { errorText, type RegistryEntry } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
 import { spawns } from "../../../test/timeouts.ts";
 import { createFileRegistry } from "../src/index.ts";
@@ -79,6 +79,23 @@ describe("reading the registry", () => {
 		const after = snapshot(data);
 		expect(after["./config.json"]).toBe(before["./config.json"]);
 		expect(existsSync(join(data, "config.lock"))).toBe(false);
+	});
+});
+
+describe("a registry that isn't JSON", () => {
+	it("keeps the parser's error as the cause, so a log line never quotes the file (ADR 0033)", async () => {
+		const data = tempFolder();
+		const quoted = ["gh", "p_", "Zx9".repeat(12)].join("");
+		writeFileSync(join(data, "config.json"), `{"schema_version": 1, "projects": [${quoted}`);
+		const failure = await createFileRegistry(data)
+			.read()
+			.then(
+				() => undefined,
+				(error: unknown) => error,
+			);
+		expect(failure).toMatchObject({ error: { code: "store.registry_invalid" } });
+		expect((failure as Error).cause).toBeInstanceOf(SyntaxError);
+		expect(errorText(failure)).toBe("(PortFailure, store.registry_invalid; SyntaxError)");
 	});
 });
 
