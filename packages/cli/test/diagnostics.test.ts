@@ -198,6 +198,28 @@ describe("shipfr diagnostics", () => {
 		);
 	});
 
+	it("says a credential that is a link is one, rather than giving a link's own mode", async () => {
+		const linked: DiagnosticsBundle = {
+			...BUNDLE,
+			data_folder: {
+				...BUNDLE.data_folder,
+				files: BUNDLE.data_folder.files.map((file) =>
+					file.name === "browser.key"
+						? { ...file, kind: "link" as const, mode: null, owned: true }
+						: file.name === "review.key"
+							? { ...file, mode: "0600" }
+							: file,
+				),
+			},
+		};
+		const { code, stdout } = await run(["diagnostics"], {
+			outcome: { ok: true, value: linked, warnings: [] },
+		});
+		expect(code).toBe(0);
+		expect(stdout).toContain("; browser.key is a link, not a file\n");
+		expect(stdout).not.toContain("not private");
+	});
+
 	it("--json gives the file's path, each section's summary and the redactions", async () => {
 		const { code, stdout } = await run(["diagnostics", "--output", "d.json", "--json"]);
 		expect(code).toBe(0);

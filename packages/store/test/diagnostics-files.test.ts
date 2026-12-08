@@ -1,5 +1,6 @@
 import {
 	chmodSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
@@ -29,6 +30,16 @@ function dataFolder(): string {
 }
 
 /** Every entry under a folder, with its bytes (or `folder/`), to show a read changed nothing. */
+/** Each entry's modification time, to see that reading touched nothing. */
+function mtimes(folder: string): Record<string, number> {
+	return Object.fromEntries(
+		readdirSync(folder, { recursive: true }).map((name) => [
+			String(name),
+			lstatSync(join(folder, String(name))).mtimeMs,
+		]),
+	);
+}
+
 function contents(folder: string): Record<string, string> {
 	const out: Record<string, string> = {};
 	const walk = (at: string, prefix: string): void => {
@@ -98,7 +109,8 @@ describe("the data folder for diagnostics", () => {
 			mode: "0600",
 			owned,
 		});
-		expect(byName.get("browser.key")?.kind).toBe("link");
+		// A link's own mode (0777 on Linux) says nothing about who can read what it points at.
+		expect(byName.get("browser.key")).toMatchObject({ kind: "link", mode: null, size: null });
 		expect(byName.get("holders/")).toMatchObject({
 			kind: "folder",
 			mode: "0755",
@@ -121,10 +133,35 @@ describe("the data folder for diagnostics", () => {
 		db.exec("PRAGMA user_version = 7; CREATE TABLE t (x)");
 		db.close();
 		writeFileSync(join(data, "index.sqlite"), "not a database");
+		// As the stores keep it: in WAL mode, closed, so no -wal or -shm is beside it.
+		const activity = new DatabaseSync(join(data, "activity.sqlite"));
+		activity.exec("PRAGMA journal_mode = WAL; PRAGMA user_version = 6; CREATE TABLE a (x)");
+		activity.close();
 		const before = contents(data);
+		const times = mtimes(data);
 		const { schemas } = await createDiagnosticsFiles(data).inspectDataFolder();
-		expect(schemas).toEqual({ runtime: 7, index: null, activity: null });
+		expect(schemas).toEqual({ runtime: 7, index: null, activity: 6 });
+		// Nothing written, touched or made beside them (a SQLite open of a WAL file would make its -shm).
 		expect(contents(data)).toEqual(before);
+		expect(mtimes(data)).toEqual(times);
+	});
+
+	it("reads a schema version while a writer holds the database open in WAL mode, taking no lock", async () => {
+		const data = dataFolder();
+		mkdirSync(data, { recursive: true });
+		const writer = new DatabaseSync(join(data, "runtime.sqlite"));
+		try {
+			writer.exec("PRAGMA journal_mode = WAL; PRAGMA user_version = 7; CREATE TABLE t (x)");
+			writer.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+			writer.exec("BEGIN EXCLUSIVE; INSERT INTO t VALUES (1)");
+			const before = contents(data);
+			const { schemas } = await createDiagnosticsFiles(data).inspectDataFolder();
+			expect(schemas.runtime).toBe(7);
+			expect(contents(data)).toEqual(before);
+			writer.exec("COMMIT");
+		} finally {
+			writer.close();
+		}
 	});
 
 	it("keeps the log's last lines and counts the ones before", async () => {

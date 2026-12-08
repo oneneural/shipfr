@@ -8,6 +8,7 @@ import {
 	type DiagnosticsProject,
 	type DiagnosticsRedactions,
 	type DiagnosticsService,
+	type ErrorCode,
 	LOG_CODES,
 	type LogCode,
 	type Outcome,
@@ -19,10 +20,12 @@ import {
 import { resolveMounts } from "./docs.ts";
 import { indexStatus } from "./index-admin.ts";
 import { countKeys, currentFiles } from "./index-files.ts";
+import { ISSUES_FOLDER } from "./issue-view.ts";
 import { listIssues } from "./issues.ts";
 import { logLine, safeLogText } from "./log-line.ts";
 import { failure, success } from "./outcome.ts";
 import type { ClaimReader, Clock, ContentReader, DiagnosticsPorts, SearchIndex } from "./ports.ts";
+import { PortFailure } from "./ports.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
 import { findSecrets } from "./secrets.ts";
 
@@ -35,7 +38,6 @@ export interface DiagnosticsDeps {
 	readonly diagnostics: DiagnosticsPorts;
 	readonly content: ContentReader;
 	readonly index: SearchIndex;
-	readonly claims: { readonly reader: ClaimReader; readonly clock: Clock };
 	readonly clock: Clock;
 	/** ShipFR's live credentials: masked wherever they appear. */
 	readonly credentials: readonly string[];
@@ -58,9 +60,11 @@ export async function collectDiagnostics(
 	const projects = deps.projects ?? [];
 	const suspected = new Map<SecretPattern, number>();
 	const described = await describeProjects(deps, projects, suspected);
+	const keys = projects.flatMap((project) => (project.key === null ? [] : [project.key]));
 	const shorten = pathShortener(
 		ports.homes,
 		projects.map((project) => ({ path: project.path, label: `<${project.key ?? project.uid}>` })),
+		keys,
 	);
 	const unredacted: Omit<DiagnosticsBundle, "redactions"> = {
 		format: DIAGNOSTICS_FORMAT,
@@ -77,7 +81,8 @@ export async function collectDiagnostics(
 			omitted: log?.omitted ?? 0,
 		},
 	};
-	// Every string and key, the log's lines included: secrets masked as the funnel masks them, paths shortened.
+	// Every string and key, the log's lines included: secrets masked as the funnel masks them, paths shortened and file
+	// names cut to their record ID (a log line can name a file whose name is made from its title).
 	const masked = cleaned(unredacted, (text) => shorten(safeText(text, credentials))) as Omit<
 		DiagnosticsBundle,
 		"redactions"
@@ -106,8 +111,8 @@ async function describeProjects(
 	const states = await indexStates(deps, projects);
 	const described: DiagnosticsProject[] = [];
 	for (const project of projects) {
-		const found: { readonly file: string; readonly diagnostic: Diagnostic }[] = [];
-		const add = (file: string, diagnostic: Diagnostic): void => {
+		const found: { readonly file: string; readonly diagnostic: Counted }[] = [];
+		const add = (file: string, diagnostic: Counted): void => {
 			found.push({ file, diagnostic });
 			if (diagnostic.code === "content.secret_suspected") {
 				const pattern = secretPatternOf(diagnostic);
@@ -123,13 +128,18 @@ async function describeProjects(
 				if (warning !== null) add(DESCRIPTOR_FILE, warning);
 			}
 			mounts = project.documentation.length;
-			const listed = await listIssues(deps.content, deps.claims, project, {});
+			const listed = await issuesOf(deps, project);
 			if (listed.ok) {
 				for (const issue of listed.value.issues) {
 					for (const diagnostic of issue.diagnostics) add(issue.file, diagnostic);
 				}
+			} else {
+				// The issues couldn't be read (an unreadable folder, say): said as the error's code, never in silence.
+				add(ISSUES_FOLDER, { code: listed.error.code, severity: "error" });
 			}
-			Object.assign(records, await recordCounts(deps, project));
+			const counted = await recordCounts(deps, project);
+			if (counted.unreadable) add(".shipfr", { code: "io.failure", severity: "error" });
+			Object.assign(records, counted.counts);
 			schemaVersion = await schemaVersionOf(deps.content, project.path);
 		}
 		described.push({
@@ -147,11 +157,43 @@ async function describeProjects(
 	return described;
 }
 
+/** A diagnostic as the bundle counts it: its code and severity, never its message. */
+interface Counted {
+	readonly code: Diagnostic["code"] | ErrorCode;
+	readonly severity: Diagnostic["severity"];
+	readonly details?: unknown;
+}
+
+/**
+ * The claims diagnostics reads: none. The bundle holds no claim, and not opening the runtime store keeps even its
+ * `-shm` file as it was (a SQLite reader in WAL mode writes its read marks there).
+ */
+const NO_CLAIMS: ClaimReader = {
+	readClaim: async () => UNREAD,
+	readClaims: async () => UNREAD,
+	readAllClaims: async () => UNREAD,
+	readExecutions: async () => UNREAD,
+	readRunnerCheckins: async () => UNREAD,
+};
+const UNREAD = { kind: "unavailable", message: "diagnostics reads no claim" } as const;
+
+/** The project's issues, or why they couldn't be read: a port's failure is answered as its code, not thrown. */
+async function issuesOf(
+	deps: DiagnosticsDeps,
+	project: ProjectDetail,
+): Promise<Awaited<ReturnType<typeof listIssues>>> {
+	try {
+		return await listIssues(deps.content, { reader: NO_CLAIMS, clock: deps.clock }, project, {});
+	} catch (error) {
+		return failure(error instanceof PortFailure ? error.error.code : "internal", "unread");
+	}
+}
+
 /** Each `*.md` file in each folder of `.shipfr/`, by the folder's name, and the documents the mounts list. */
 async function recordCounts(
 	deps: DiagnosticsDeps,
 	project: ProjectDetail,
-): Promise<Record<string, number>> {
+): Promise<{ readonly counts: Record<string, number>; readonly unreadable: boolean }> {
 	const counts: Record<string, number> = {};
 	const listing = await deps.diagnostics.files.listShipfrFiles(project.path);
 	if (listing.kind === "listed") {
@@ -163,9 +205,12 @@ async function recordCounts(
 	}
 	const files = await currentFiles(deps.content, project);
 	if (files.kind === "listed") counts.documents = countKeys(files.files.keys()).documents;
-	return Object.fromEntries(
-		Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-	);
+	return {
+		counts: Object.fromEntries(
+			Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+		),
+		unreadable: listing.kind !== "listed",
+	};
 }
 
 /** The descriptor's `schema_version` as written, when it is a whole number. */
@@ -195,13 +240,14 @@ async function indexStates(
 
 /** The codes found, each with its count and the files it was found in, sorted by code. */
 function countCodes(
-	found: readonly { readonly file: string; readonly diagnostic: Diagnostic }[],
+	found: readonly { readonly file: string; readonly diagnostic: Counted }[],
 ): DiagnosticsCount[] {
-	const byCode = new Map<string, { count: number; files: Set<string>; diagnostic: Diagnostic }>();
+	const byCode = new Map<string, { count: number; files: Set<string>; diagnostic: Counted }>();
 	for (const { file, diagnostic } of found) {
 		const entry = byCode.get(diagnostic.code) ?? { count: 0, files: new Set(), diagnostic };
 		entry.count += 1;
-		entry.files.add(fileName(file));
+		// Cut to its record ID when the bundle is cleaned, which knows the projects' keys.
+		entry.files.add(file);
 		byCode.set(diagnostic.code, entry);
 	}
 	return [...byCode.entries()]
@@ -214,16 +260,62 @@ function countCodes(
 		}));
 }
 
+const RECORD_KEYED = /^([A-Z][A-Z0-9]*)-\d+(?:\.\d+)*$/;
+const RECORD_ID = /^[a-z][a-z0-9]*-[1-9][0-9]*$/;
+/** File names ShipFR or the person's tools give, never made from a title: shown as they are. */
+const KNOWN_NAMES = new Set(["project.md", "AGENTS.md", "README.md"]);
+
 /**
- * A project-relative file name as the bundle gives it: a record file under `.shipfr/` keeps its ID and drops the rest,
- * which is made from its title (`.shipfr/issues/ATL-42-….md`).
+ * A file's name as the bundle gives it: a record's keeps its ID and drops the rest, which is made from its title
+ * (`ATL-42-….md`), and any other is `<file>.md`, since a person named it. An issue's ID is one of the projects' `keys`
+ * (so a renamed `acme-2024-notes.md` isn't taken for one); another record's (`m-4`) is allowed outside `issues/`.
  */
-export function fileName(path: string): string {
-	const match = /^(\.shipfr\/[^/]+\/)([A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*)-[^/]+\.md$/.exec(path);
-	return match === null ? path : `${match[1]}${match[2]}-….md`;
+function shownName(
+	folder: string | null,
+	name: string,
+	ext: string,
+	keys: ReadonlySet<string>,
+): string {
+	if (folder === null && KNOWN_NAMES.has(`${name}${ext}`)) return `${name}${ext}`;
+	if (folder === ".shipfr" && `${name}${ext}` === "project.md") return `${name}${ext}`;
+	// The longest start of the name, up to a hyphen, that is an ID: `ATL-42.3` of `ATL-42.3-fix-the-login`.
+	for (let cut = name.length; cut > 0; cut = name.lastIndexOf("-", cut - 1)) {
+		const id = name.slice(0, cut);
+		const keyed = RECORD_KEYED.exec(id);
+		const isId =
+			(keyed !== null && keys.has(keyed[1] as string)) ||
+			(folder !== null && folder !== ".shipfr/issues" && RECORD_ID.test(id));
+		if (isId) return cut === name.length ? `${id}${ext}` : `${id}-…${ext}`;
+	}
+	return `<file>${ext}`;
 }
 
-function secretPatternOf(diagnostic: Diagnostic): SecretPattern | null {
+/**
+ * Every file name in a text, as `shownName` gives it: a file under `.shipfr/<folder>/` (any extension, a name with
+ * spaces included), then any other `.md` file, in a folder or alone. Running it again changes nothing.
+ */
+export function fileNames(keys: readonly string[]): (text: string) => string {
+	const known = new Set(keys);
+	return (text) =>
+		text
+			.replace(
+				/(^|[^A-Za-z0-9_.-])(\.shipfr(?:\/[A-Za-z0-9_-]+)?)\/([^/\n\r\t"'<>]*?)(\.[A-Za-z0-9]+)(?=$|[^A-Za-z0-9_-])/g,
+				(_all, before: string, folder: string, name: string, ext: string) =>
+					`${before}${folder}/${shownName(folder, name, ext, known)}`,
+			)
+			.replace(
+				/(\/)([^/\n\r\t"'()[\],;:<>…]+?)(\.md)(?![A-Za-z0-9_])/g,
+				(all, before: string, name: string, ext: string) =>
+					name.startsWith(".") ? all : `${before}${shownName(null, name, ext, known)}`,
+			)
+			.replace(
+				/(^|[\s"'(=[,])([^\s"'()[\],;:<>…/]+)(\.md)(?![A-Za-z0-9_])/g,
+				(all, before: string, name: string, ext: string) =>
+					name.startsWith(".") ? all : `${before}${shownName(null, name, ext, known)}`,
+			);
+}
+
+function secretPatternOf(diagnostic: Counted): SecretPattern | null {
 	const details = diagnostic.details as { readonly pattern?: unknown } | undefined;
 	const pattern = details?.pattern;
 	return typeof pattern === "string" && (SECRET_PATTERNS as readonly string[]).includes(pattern)
@@ -311,11 +403,15 @@ function redactionsOf(
 
 /**
  * Shortens every absolute path in a text: a project's folder to `<KEY>`, the home to `~`, and any other absolute path
- * to `<path>`. A web address and a route of the API (`/v1/…`) are kept.
+ * to `<path>`; the file names in what follows a project's folder or the home are cut as `fileNames` cuts them. A path
+ * runs on through spaces (`/mnt/Client Acme/x`) until a colon and a space, a quote, a bracket, a comma, a semicolon, a
+ * line break or the next path; what it takes past its end is hidden with it, never shown. A web address and a route of
+ * the API (`/v1/…`) are kept.
  */
 export function pathShortener(
 	homes: readonly string[],
 	projects: readonly { readonly path: string; readonly label: string }[],
+	keys: readonly string[] = [],
 ): (text: string) => string {
 	const places = [
 		...projects.map(({ path, label }) => ({ path, label })),
@@ -324,23 +420,26 @@ export function pathShortener(
 		.filter(({ path }) => path.length > 1)
 		.map(({ path, label }) => ({ path: trimEnd(path), label }))
 		.sort((a, b) => b.path.length - a.path.length);
-	const named = places.map(({ path, label }) => ({
-		regex: new RegExp(`${escapeRegex(path)}(?=$|[/\\\\\\s"'),;:\\]])`, "g"),
-		label,
-	}));
-	return (text) => {
-		let out = text;
-		for (const { regex, label } of named) out = out.replace(regex, label);
-		return out
-			.replace(/(^|[\s"'(=[,])\/(?!v1\/)[^\s"'()[\],;]+/g, "$1<path>")
-			.replace(/(^|[\s"'(=[,])[A-Za-z]:\\[^\s"'()[\],;]*/g, "$1<path>");
+	const names = fileNames(keys);
+	const shown = (path: string): string => {
+		for (const place of places) {
+			if (path === place.path) return place.label;
+			const rest = path.slice(place.path.length);
+			if (path.startsWith(place.path) && (rest.startsWith("/") || rest.startsWith("\\"))) {
+				return `${place.label}/${names(rest.slice(1).replaceAll("\\", "/"))}`;
+			}
+		}
+		return "<path>";
 	};
+	return (text) =>
+		names(
+			text.replace(
+				/(^|[\s"'(=[,])((?:\/(?!v1\/)|[A-Za-z]:[\\/])[^"'()[\],;\n\r\t]*?)(\s*)(?=$|:\s|:$|["'()[\],;\n\r\t]|\s+(?:\/|~\/|[A-Za-z]:[\\/]))/g,
+				(_all, before: string, path: string, space: string) => `${before}${shown(path)}${space}`,
+			),
+		);
 }
 
 function trimEnd(path: string): string {
 	return path.length > 1 && (path.endsWith("/") || path.endsWith("\\")) ? path.slice(0, -1) : path;
-}
-
-function escapeRegex(text: string): string {
-	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

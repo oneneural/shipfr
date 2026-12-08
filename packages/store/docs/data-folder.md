@@ -509,9 +509,9 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 
 `createDiagnosticsFiles(dataFolder)` is what `shipfr diagnostics` reads here ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#diagnostics-on-request-ship-105-ship-201-call-7)). It writes nothing: the bundle goes where the person runs the command, never into the data folder.
 
-- **Known files:** `config.json`, `agents.json`, the three SQLite files, `review.key`, `browser.key`, `holders/`, `service/` and its three files, `locks/`, `review-keys/` and `backups/` (`DIAGNOSTICS_DATA_FILES`), each looked at with `lstat` (a link is reported as one, never followed): its kind, mode, whether this user owns it, and a file's size.
+- **Known files:** `config.json`, `agents.json`, the three SQLite files, `review.key`, `browser.key`, `holders/`, `service/` and its three files, `locks/`, `review-keys/` and `backups/` (`DIAGNOSTICS_DATA_FILES`), each looked at with `lstat` (a link is reported as one, with no mode, never followed): its kind, mode, whether this user owns it, and a file's size.
   The credential store (`review.key`, `browser.key`, `holders/`, `service/service.json`) gives its mode and owner only: it is never opened, and its size isn't given.
-- **Schema versions:** `PRAGMA user_version` of `runtime.sqlite`, `index.sqlite` and `activity.sqlite`, opened read-only; a missing file is never created, and one that isn't SQLite reads as null.
+- **Schema versions:** the `user_version` of `runtime.sqlite`, `index.sqlite` and `activity.sqlite`, read from the file's header (byte 60) without opening it as a database, so no `-wal`, `-shm` or lock is made; a version still in the write-ahead log shows after its checkpoint. A missing file, or one that isn't SQLite, reads as null.
 - **Settings:** `config.json`'s `service` with its defaults, and `limits` and `retention` as written; a file that can't be read gives the defaults and `readable: false`.
 - **The log:** the last lines of `service/service.log`, reading at most its last MiB.
 

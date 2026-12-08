@@ -143,7 +143,8 @@ function describe(
 		credential,
 		kind,
 		size: kind === "file" && !credential ? info.size : null,
-		mode: `0${(info.mode & 0o777).toString(8).padStart(3, "0")}`,
+		// A link's own mode says nothing (0777 on Linux): it is reported as a link, with no mode.
+		mode: kind === "link" ? null : `0${(info.mode & 0o777).toString(8).padStart(3, "0")}`,
 		owned: uid === undefined ? null : info.uid === uid,
 	};
 }
@@ -165,18 +166,23 @@ async function readText(path: string): Promise<string | null> {
 	}
 }
 
-/** A SQLite file's `user_version`, opened read-only (never created); null when absent, not a file or unreadable. */
+/**
+ * A SQLite file's `user_version`, read from its header (big-endian, at byte 60) without opening it as a database, so
+ * nothing is created beside it (no `-wal` or `-shm`) and no lock is taken; null when absent, not a file or not SQLite.
+ * A version a migration wrote that is still in the write-ahead log shows once it is checkpointed.
+ */
 async function userVersion(path: string): Promise<number | null> {
 	const info = await look(path);
-	if (info === null || !info.isFile()) return null;
+	if (info === null || !info.isFile() || info.size < 100) return null;
 	try {
-		const { DatabaseSync } = await import("node:sqlite");
-		const db = new DatabaseSync(path, { readOnly: true, timeout: 2000 });
+		const handle = await open(path, "r");
 		try {
-			const row = db.prepare("PRAGMA user_version").get() as { user_version?: unknown } | undefined;
-			return typeof row?.user_version === "number" ? row.user_version : null;
+			const header = Buffer.alloc(100);
+			const { bytesRead } = await handle.read(header, 0, 100, 0);
+			if (bytesRead < 100 || header.toString("latin1", 0, 16) !== "SQLite format 3\0") return null;
+			return header.readInt32BE(60);
 		} finally {
-			db.close();
+			await handle.close();
 		}
 	} catch {
 		return null;

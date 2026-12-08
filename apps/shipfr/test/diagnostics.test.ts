@@ -1,12 +1,21 @@
-import { appendFileSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+	appendFileSync,
+	chmodSync,
+	lstatSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	statSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
 	DIAGNOSTICS_SECTIONS,
 	type DiagnosticsBundle,
 	type DiagnosticsWritten,
+	type IssueCreate,
 	type Outcome,
 } from "@shipfr/contracts";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { main } from "../src/compose.ts";
 import { failed, machine, success } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
@@ -47,6 +56,23 @@ function bundles(folder: string): string[] {
 function read(path: string): DiagnosticsBundle {
 	return JSON.parse(readFileSync(path, "utf8")) as DiagnosticsBundle;
 }
+
+/** Each file and folder under `folder`: its bytes (base64) and modification time, to see that nothing changed. */
+function snapshot(folder: string): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const name of readdirSync(folder, { recursive: true }).map(String).sort()) {
+		const path = join(folder, name);
+		const info = lstatSync(path);
+		out[name] = `${info.mtimeMs} ${info.isFile() ? readFileSync(path).toString("base64") : "-"}`;
+	}
+	return out;
+}
+
+/** Folders a test made unreadable, given back after it so the machine can be removed. */
+const unlock: string[] = [];
+afterEach(() => {
+	for (const path of unlock.splice(0)) chmodSync(path, 0o700);
+});
 
 async function registered(): Promise<{ m: M; atlas: string }> {
 	const m = machine();
@@ -188,7 +214,7 @@ describe("shipfr diagnostics", () => {
 		const bundle = JSON.parse(text) as DiagnosticsBundle;
 		expect(bundle.service.running).toBe(true);
 		expect(bundle.log.lines.at(-1)).toBe(
-			"node: warning: [redacted:aws_access_key] and [redacted:shipfr_credential] for <path> and <ATL>/docs",
+			"node: warning: [redacted:aws_access_key] and [redacted:shipfr_credential] for <path> <ATL>/docs",
 		);
 		expect(bundle.redactions).toEqual({
 			aws_access_key: 1,
@@ -263,5 +289,85 @@ describe("shipfr diagnostics", () => {
 			body: "{}",
 		});
 		expect(page.status).toBe(401);
+	});
+
+	it("only reads: the project's files and the SQLite files keep their bytes and times, and nothing is made beside them", async () => {
+		const { m, atlas } = await registered();
+		// Settle what the first commands make (the stores, the index), as a person's machine would have.
+		for (const args of [
+			["issue", "claim", "ATL-42", "--actor", "agent-1", "--json"],
+			["issue", "list"],
+			["search", "sign-in"],
+			["activity"],
+		]) {
+			const run = await m.run(args, atlas);
+			expect(run.code, `${args.join(" ")}: ${run.stdout}${run.stderr}`).toBe(0);
+		}
+		const project = snapshot(atlas);
+		const data = snapshot(m.data);
+		expect(Object.keys(data)).toEqual(
+			expect.arrayContaining(["runtime.sqlite", "index.sqlite", "activity.sqlite"]),
+		);
+		const out = join(m.root, "outside.json");
+		expect((await m.run(["diagnostics", "--output", out], atlas)).code).toBe(0);
+		expect(snapshot(atlas)).toEqual(project);
+		expect(snapshot(m.data)).toEqual(data);
+	});
+
+	it("hides a renamed issue file's name, and says an issues folder it can't read", async () => {
+		const { m, atlas } = await registered();
+		const issues = join(atlas, ".shipfr", "issues");
+		const [first] = readdirSync(issues).filter((name) => name.startsWith("ATL-42-"));
+		if (first === undefined) throw new Error("no ATL-42 in the fixture");
+		// A renamed file is still the issue (ADR 0001); its new name is the person's.
+		renameSync(join(issues, first), join(issues, "acme layoffs.md"));
+		const renamed = await m.run(["diagnostics", "--output", "renamed.json"], atlas);
+		expect(renamed.code, renamed.stderr).toBe(0);
+		const text = readFileSync(join(atlas, "renamed.json"), "utf8");
+		expect(text.includes("acme")).toBe(false);
+		const files = read(join(atlas, "renamed.json")).projects[0]?.diagnostics.flatMap(
+			(count) => count.files,
+		);
+		expect(files).toContain(".shipfr/issues/<file>.md");
+
+		chmodSync(issues, 0o000);
+		unlock.push(issues);
+		const run = await m.run(["diagnostics", "--output", "unreadable.json"], atlas);
+		expect(run.code, run.stderr).toBe(0);
+		const [atl] = read(join(atlas, "unreadable.json")).projects;
+		expect(atl?.diagnostics).toContainEqual({
+			code: "io.failure",
+			severity: "error",
+			count: 1,
+			files: [".shipfr/issues"],
+		});
+	});
+
+	it("names a file a log line holds by its record ID, never by its title", async () => {
+		const { m, atlas } = await registered();
+		const created = success<IssueCreate>(
+			await m.run(["issue", "create", "--title", "Plan the Acme layoffs", "--json"], atlas),
+		).data.issue;
+		expect(created.file).toContain("plan-the-acme-layoffs");
+		await startService(m);
+		// Lines in the forms the service writes them: the watcher's failed reconcile (the store's `io.failure`, "Could
+		// not <doing> <path>: <reason>", with the error's own message) and settling's warning ("Look at <file>").
+		const path = join(atlas, created.file);
+		appendFileSync(
+			join(m.data, "service", "service.log"),
+			[
+				`2026-11-29T11:00:00.000Z watch: ${atlas}: Could not read ${path}: EACCES: permission denied, open '${path}' (PortFailure, io.failure)`,
+				`2026-11-29T11:00:01.000Z settle: ATL: Look at ${created.file} and docs/Acme board minutes.md`,
+				"",
+			].join("\n"),
+		);
+		const run = shipfr(["diagnostics", "--output", "d.json"], atlas, m);
+		expect(run.code, run.stderr).toBe(0);
+		const text = readFileSync(join(atlas, "d.json"), "utf8");
+		expect(text.toLowerCase().includes("acme"), text).toBe(false);
+		expect(read(join(atlas, "d.json")).log.lines.slice(-2)).toEqual([
+			`2026-11-29T11:00:00.000Z watch: <ATL>: Could not read <ATL>/.shipfr/issues/${created.id}-….md: EACCES: permission denied, open '<ATL>/.shipfr/issues/${created.id}-….md' (PortFailure, io.failure)`,
+			`2026-11-29T11:00:01.000Z settle: ATL: Look at .shipfr/issues/${created.id}-….md and docs/<file>.md`,
+		]);
 	});
 });

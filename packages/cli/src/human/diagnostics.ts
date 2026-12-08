@@ -62,10 +62,12 @@ function settingsLine({ settings }: DiagnosticsBundle): string {
 function dataFolderLine({ data_folder: folder }: DiagnosticsBundle): string {
 	if (!folder.exists) return `${folder.path} doesn't exist yet`;
 	const present = folder.files.filter((file) => file.kind !== null);
+	const links = folder.files.filter((file) => file.credential && file.kind === "link");
 	const open = folder.files.filter(
 		(file) =>
 			file.credential &&
 			file.kind !== null &&
+			file.kind !== "link" &&
 			(file.owned === false ||
 				(file.mode !== null && (Number.parseInt(file.mode, 8) & 0o077) !== 0)),
 	);
@@ -75,9 +77,16 @@ function dataFolderLine({ data_folder: folder }: DiagnosticsBundle): string {
 	return [
 		`${folder.path}: ${present.length} of ${count(folder.files.length, "known file")}`,
 		`${schema("runtime", runtime)}, ${schema("index", index)}, ${schema("activity", activity)}`,
-		open.length === 0
+		open.length === 0 && links.length === 0
 			? "credentials readable only by you"
-			: `not private: ${open.map((file) => `${file.name} ${file.mode ?? ""}${file.owned === false ? " (another user's)" : ""}`).join(", ")}`,
+			: [
+					...(open.length === 0
+						? []
+						: [
+								`not private: ${open.map((file) => `${file.name} ${file.mode ?? ""}${file.owned === false ? " (another user's)" : ""}`).join(", ")}`,
+							]),
+					...links.map((file) => `${file.name} is a link, not a file`),
+				].join("; "),
 	].join("; ");
 }
 

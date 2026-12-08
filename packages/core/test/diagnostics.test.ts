@@ -5,7 +5,7 @@ import {
 	type ServiceStatus,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { againThroughFunnel, fileName, pathShortener } from "../src/diagnostics.ts";
+import { againThroughFunnel, fileNames, pathShortener } from "../src/diagnostics.ts";
 import { createShipfr, type DiagnosticsPorts, type ShipfrListing } from "../src/index.ts";
 import {
 	ATLAS_UID,
@@ -46,6 +46,10 @@ const RUNNING: ServiceStatus = {
 const LOG = [
 	`2026-11-29T11:00:00.000Z service: started at http://127.0.0.1:50445 (pid 4242, shipfr 1.2.3)`,
 	`2026-11-29T11:00:01.000Z watch: ${ROOT}/.shipfr/issues/ATL-2-x.md changed; ${HOME}/notes and /opt/elsewhere/x.md too`,
+	// File names made from titles, or chosen by a person, in the forms the store and settling write them.
+	`2026-11-29T11:00:02.000Z watch: ${ROOT}: Could not read ${ROOT}/.shipfr/issues/ATL-2-rotate-the-deploy-key.md: EACCES: permission denied, open '${ROOT}/.shipfr/issues/ATL-2-rotate-the-deploy-key.md' (Error, EACCES)`,
+	"2026-11-29T11:00:03.000Z settle: ATL: Look at .shipfr/issues/ATL-2-rotate-the-deploy-key.md and docs/acme layoffs.md",
+	`2026-11-29T11:00:04.000Z watch: ${ROOT}/docs/Client Acme/board minutes.md: changed`,
 	// An older release's line, or Node's own: a token and the service's credential, unmasked.
 	`node: warning: used ${PLANTED.github_token} with ${TOKEN} on POST /v1/collectDiagnostics`,
 ];
@@ -176,6 +180,8 @@ describe("collectDiagnostics", () => {
 			PERSON,
 			"Rotate the deploy key",
 			"rotate-the-deploy-key",
+			"acme layoffs",
+			"board minutes",
 			"from the vault",
 			"Issue 1",
 			HOME,
@@ -203,7 +209,10 @@ describe("collectDiagnostics", () => {
 			omitted: 3,
 			lines: [
 				"2026-11-29T11:00:00.000Z service: started at http://127.0.0.1:50445 (pid 4242, shipfr 1.2.3)",
-				"2026-11-29T11:00:01.000Z watch: <ATL>/.shipfr/issues/ATL-2-x.md changed; ~/notes and <path> too",
+				"2026-11-29T11:00:01.000Z watch: <ATL>/.shipfr/issues/ATL-2-….md changed; ~/notes and <path>",
+				"2026-11-29T11:00:02.000Z watch: <ATL>: Could not read <ATL>/.shipfr/issues/ATL-2-….md: EACCES: permission denied, open '<ATL>/.shipfr/issues/ATL-2-….md' (Error, EACCES)",
+				"2026-11-29T11:00:03.000Z settle: ATL: Look at .shipfr/issues/ATL-2-….md and docs/<file>.md",
+				"2026-11-29T11:00:04.000Z watch: <ATL>/docs/Client Acme/<file>.md: changed",
 				"node: warning: used [redacted:github_token] with [redacted:shipfr_credential] on POST /v1/collectDiagnostics",
 			],
 		});
@@ -229,6 +238,48 @@ describe("collectDiagnostics", () => {
 			count: 3,
 			files: [".shipfr/issues/ATL-2-….md"],
 		});
+	});
+
+	it("hides a renamed issue file's name, which is the person's, and names it by its folder", async () => {
+		const content = new MemoryContent().descriptor(ROOT, descriptorText(ATLAS_UID, "ATL", "Atlas"));
+		content.issue(ROOT, "acme-layoffs.md", issueText(3));
+		const api = createShipfr({
+			...memoryPorts(
+				content,
+				new MemoryRegistry().with({ uid: ATLAS_UID, path: ROOT, added_at: "2026-11-01T09:00:00Z" }),
+			),
+			diagnostics: diagnosticsPorts({ files: shipfrFiles([".shipfr/issues/acme-layoffs.md"]) }),
+		});
+		const bundle = ok(await api.collectDiagnostics());
+		const text = JSON.stringify(bundle);
+		expect(text.includes("acme")).toBe(false);
+		const files = bundle.projects[0]?.diagnostics.flatMap((count) => count.files) ?? [];
+		expect(files).toContain(".shipfr/issues/<file>.md");
+	});
+
+	it("says an issues folder it can't read, as the error's code, instead of an empty project", async () => {
+		const content = new MemoryContent().descriptor(ROOT, descriptorText(ATLAS_UID, "ATL", "Atlas"));
+		content.issue(ROOT, "ATL-1-one.md", issueText(1));
+		content.listIssueFiles = async () => ({
+			kind: "unreadable",
+			message: "EACCES: permission denied",
+		});
+		const api = createShipfr({
+			...memoryPorts(
+				content,
+				new MemoryRegistry().with({ uid: ATLAS_UID, path: ROOT, added_at: "2026-11-01T09:00:00Z" }),
+			),
+			diagnostics: diagnosticsPorts({
+				files: {
+					listShipfrFiles: async () => ({ kind: "unreadable", message: "EACCES" }),
+					readShipfrFile: async () => ({ kind: "refused", reason: "missing" }),
+				},
+			}),
+		});
+		const [project] = ok(await api.collectDiagnostics()).projects;
+		expect(project?.diagnostics).toEqual([
+			{ code: "io.failure", severity: "error", count: 2, files: [".shipfr", ".shipfr/issues"] },
+		]);
 	});
 
 	it("gives the settings as config.json holds them, masked and shortened, and a stopped service as not running", async () => {
@@ -276,7 +327,7 @@ describe("collectDiagnostics", () => {
 describe("what the bundle shows of a text", () => {
 	it("shortens a project's folder, the home and any other absolute path, and keeps addresses and routes", () => {
 		const shorten = pathShortener([HOME, "/real/home/dana"], [{ path: ROOT, label: "<ATL>" }]);
-		expect(shorten(`${ROOT}/docs/a.md`)).toBe("<ATL>/docs/a.md");
+		expect(shorten(`${ROOT}/docs/a.md`)).toBe("<ATL>/docs/<file>.md");
 		expect(shorten(`${ROOT}`)).toBe("<ATL>");
 		expect(shorten(`${HOME}/dev/other and /real/home/dana/x`)).toBe("~/dev/other and ~/x");
 		expect(shorten(`${HOME}x/y`)).toBe("<path>");
@@ -284,17 +335,48 @@ describe("what the bundle shows of a text", () => {
 		expect(shorten("http://127.0.0.1:50445/projects/ATL and GET /v1/listIssues")).toBe(
 			"http://127.0.0.1:50445/projects/ATL and GET /v1/listIssues",
 		);
-		expect(shorten(".shipfr/issues/ATL-1-x.md")).toBe(".shipfr/issues/ATL-1-x.md");
+		expect(shorten(".shipfr/issues/ATL-1-x.md")).toBe(".shipfr/issues/<file>.md");
 	});
 
-	it("names a record file by its ID, since the rest is made from its title", () => {
-		expect(fileName(".shipfr/issues/ATL-42-fix-the-login.md")).toBe(".shipfr/issues/ATL-42-….md");
-		expect(fileName(".shipfr/issues/ATL-42.3-sub.md")).toBe(".shipfr/issues/ATL-42.3-….md");
-		expect(fileName(".shipfr/milestones/m-4-m5-public-beta.md")).toBe(
-			".shipfr/milestones/m-4-….md",
+	it("bounds a path with spaces to the whole path, on Windows too", () => {
+		const shorten = pathShortener([HOME], [{ path: ROOT, label: "<ATL>" }], ["ATL"]);
+		expect(shorten("Could not read /mnt/Client Acme/x.md: EACCES")).toBe(
+			"Could not read <path>: EACCES",
 		);
-		expect(fileName(".shipfr/project.md")).toBe(".shipfr/project.md");
-		expect(fileName("docs/guide.md")).toBe("docs/guide.md");
+		expect(
+			shorten(
+				"at /mnt/Client Acme/plans, then C:/Users/Dana Scully/x and D:\\Clients\\Acme Corp\\y",
+			),
+		).toBe("at <path>, then <path> <path>");
+		expect(shorten(`'${ROOT}/.shipfr/issues/ATL-1-fix the login.md'`)).toBe(
+			"'<ATL>/.shipfr/issues/ATL-1-….md'",
+		);
+		// What runs on past a path is hidden with it, never shown: the next path starts a new one.
+		expect(shorten(`${HOME}/notes and more /opt/acme`)).toBe("~/notes and more <path>");
+	});
+
+	it("names a record file by its ID, since the rest is made from its title, and hides any other name", () => {
+		const names = fileNames(["ATL", "SHIP"]);
+		expect(names(".shipfr/issues/ATL-42-fix-the-login.md")).toBe(".shipfr/issues/ATL-42-….md");
+		expect(names(".shipfr/issues/ATL-42.3-sub.md")).toBe(".shipfr/issues/ATL-42.3-….md");
+		expect(names(".shipfr/issues/ATL-42.md")).toBe(".shipfr/issues/ATL-42.md");
+		expect(names(".shipfr/milestones/m-4-m5-public-beta.md")).toBe(".shipfr/milestones/m-4-….md");
+		expect(names(".shipfr/evidence/SHIP-346.6-ev1.md")).toBe(".shipfr/evidence/SHIP-346.6-….md");
+		expect(names(".shipfr/project.md")).toBe(".shipfr/project.md");
+		// A renamed issue file is still the issue (ADR 0001), and its name is the person's.
+		expect(names(".shipfr/issues/acme-layoffs.md")).toBe(".shipfr/issues/<file>.md");
+		expect(names(".shipfr/issues/acme-2024-layoffs.md")).toBe(".shipfr/issues/<file>.md");
+		expect(names(".shipfr/issues/OTHER-1-x.md")).toBe(".shipfr/issues/<file>.md");
+		expect(names(".shipfr/issues/acme layoffs.md: EACCES")).toBe(
+			".shipfr/issues/<file>.md: EACCES",
+		);
+		expect(names("docs/guide.md, AGENTS.md and README.md")).toBe(
+			"docs/<file>.md, AGENTS.md and README.md",
+		);
+		expect(names("see minutes.md")).toBe("see <file>.md");
+		// Cutting again changes nothing.
+		const once = names(".shipfr/issues/ATL-42-x.md and docs/a b.md");
+		expect(names(once)).toBe(once);
 	});
 
 	it("masks, escapes and bounds a log line again, keeping its time and code", () => {

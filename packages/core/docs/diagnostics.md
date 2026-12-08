@@ -14,13 +14,14 @@ How core assembles `collectDiagnostics`, the bundle `shipfr diagnostics` writes 
 
 ## What it reads of a project
 
-Only what can be shown: the registry entry, the descriptor's diagnostics and `schema_version`, the mounts' warnings, each issue's diagnostics (from `listIssues`), the `.shipfr/` file listing, the documents the index would hold (`currentFiles`, listed, not opened) and `index status`.
-A diagnostic is kept as its code, severity, count and files; its message is dropped, since it can quote a path or a value. A record file's name keeps its ID only (`.shipfr/issues/ATL-42-….md`), since the rest is made from its title.
+Only what can be shown: the registry entry, the descriptor's diagnostics and `schema_version`, the mounts' warnings, each issue's diagnostics (from `listIssues`, with a claim reader that reads none, so the runtime store isn't opened), the `.shipfr/` file listing, the documents the index would hold (`currentFiles`, listed, not opened) and `index status`.
+A diagnostic is kept as its code, severity, count and files; its message is dropped, since it can quote a path or a value. Issues that can't be read are the error's code on `.shipfr/issues`, and a `.shipfr/` that can't be listed `io.failure` on `.shipfr`.
 A registry that can't be read gives no project, and `settings.readable` false.
 
 ## Masking, paths and the last pass
 
 - **The log:** each line of `service.log` goes through `logLine` again (`<time> <code>: <message>` keeps its time and code; any other line is masked, escaped and bounded as a message is).
-- **Every string and key** of the bundle is then masked with `[redacted:<pattern>]` (the detector and the live credentials) and its absolute paths shortened (`pathShortener`): a project's folder to `<KEY>`, the home to `~`, any other to `<path>`; a web address and an API route (`/v1/…`) stay.
+- **Every string and key** of the bundle is then masked with `[redacted:<pattern>]` (the detector and the live credentials) and its absolute paths shortened (`pathShortener`): a project's folder to `<KEY>`, the home to `~`, any other to `<path>`; a web address and an API route (`/v1/…`) stay. A path runs through spaces to a colon and a space, a quote, a bracket, a comma, a semicolon, a line break or the next path, and hides what it takes.
+- **File names** (`fileNames`, after the paths): a file under `.shipfr/<folder>/` keeps its record ID (`ATL-42-….md`; an issue's ID must use a registered key, another record's lowercase form (a milestone's) counts outside `issues/`), and any other name a person chose is `<file>.md`, a document's or a renamed issue's; `project.md`, `AGENTS.md` and `README.md` stay. Cutting twice changes nothing.
 - **`redactions`** counts each `[redacted:<pattern>]` in the bundle's text (masked here or by the funnel when the line was written) and each `content.secret_suspected` in the projects, by pattern.
 - **The last pass** runs the detector over the pretty-printed text the file will hold; a match left is `internal`, and nothing is answered.

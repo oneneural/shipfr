@@ -1,4 +1,5 @@
 import type { DiagnosticCode, Severity } from "./diagnostic.ts";
+import type { ErrorCode } from "./errors.ts";
 import type { ProjectState } from "./records.ts";
 import type { IndexProjectState } from "./search.ts";
 import type { SecretPattern } from "./secrets.ts";
@@ -142,7 +143,8 @@ export interface DiagnosticsProject {
 
 /** One diagnostic code in a project: how often, and in which files. */
 export interface DiagnosticsCount {
-	readonly code: DiagnosticCode;
+	/** A diagnostic's code, or an error's where a part couldn't be read (`io.failure` on `.shipfr/issues`). */
+	readonly code: DiagnosticCode | ErrorCode;
 	readonly severity: Severity;
 	readonly count: number;
 	/**

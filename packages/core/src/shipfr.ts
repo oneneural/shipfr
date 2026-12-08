@@ -1395,7 +1395,6 @@ function buildShipfr(ports: Ports): Shipfr {
 					diagnostics,
 					content: reader.content,
 					index: ports.index,
-					claims,
 					clock: ports.clock,
 					credentials,
 					projects,
