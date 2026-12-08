@@ -1,6 +1,6 @@
 # ADR 0025: A project exports as a zip of its files with a manifest
 
-- **Status:** Accepted, 2026-12-06, with the coordinator's go on the plan's ten calls (2026-12-06)
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on the plan's ten calls (2026-12-06). Amended 2026-12-08 by ADR 0033 ([export limits are settings](#2026-12-08-export-limits-are-settings-adr-0033)).
 - **Date:** 2026-12-06
 - **Task:** SHIP-315.2, in M3 (the portable content export of the product brief, sections 14.10 and 21.4)
 - **Deciders:** the maintainers
@@ -155,3 +155,7 @@ For the next tasks:
 ## 2026-12-08: Images issue bodies name, and backups (ADR 0032)
 
 [ADR 0032](0032-backup-restore-and-format-upgrades.md#amendment-to-adr-0025-images-issue-bodies-name-call-10) closes this record's "images that issue bodies name outside every mount": `export archive` also carries each local image an issue body names, resolved as `images.ts` resolves it (inside the project root, an allowed type, at most `MAX_IMAGE_BYTES`, never through a link), with the role `image`; `other_mount_files` no longer names them. The manifest stays version 1. ADR 0032's backup (`shipfr backup create`) is this archive plus a `shipfr-backup/` folder beside the project folder holding the runtime state and the review key, and it is restored by `shipfr backup restore`, which needs the safe zip reader this record didn't have. The archive keeps its rule: no HTTP route or MCP tool writes a path its caller names. A backup through HTTP or MCP goes only to the data folder's `backups/`.
+
+## 2026-12-08: Export limits are settings (ADR 0033)
+
+[ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8) makes `MAX_IMAGE_BYTES` (10 MiB) and `EXPORT_FILE_MAX_BYTES` (64 MiB) the defaults of the settings `limits.image_bytes` and `limits.asset_bytes` in the data folder's `config.json`. A file over them is still left out of the archive with its reason, as decided here. The zip format's ceilings (65,535 entries and 4 GiB) stay fixed, and `export.too_large` stays their code.
