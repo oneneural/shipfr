@@ -180,6 +180,8 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		restoreBackup: answer,
 		importBundle: answer,
 		importFile: answer,
+		showSettings: answer,
+		setSettings: answer,
 		bindRepository: answer,
 		unbindRepository: answer,
 	};
@@ -1701,8 +1703,9 @@ describe("issue commands", () => {
 		],
 		[
 			"the input is too large",
-			{ stdin: new Uint8Array(1024 * 1024 + 1) },
-			"The body in standard input is larger than 1048576 bytes",
+			// Past the highest limits.document_bytes; within it, the write itself is refused (ADR 0033).
+			{ stdin: new Uint8Array(16 * 1024 * 1024 + 1) },
+			"The body in standard input is larger than 16777216 bytes",
 			undefined,
 		],
 	])(

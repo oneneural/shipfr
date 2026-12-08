@@ -1,6 +1,5 @@
 import {
 	BULK_FIELDS,
-	BULK_MAX_ITEMS,
 	type BulkChange,
 	type BulkCounts,
 	type BulkEditIssuesInput,
@@ -20,6 +19,7 @@ import { itemKeyOf, parseIdempotencyKey } from "./idempotency.ts";
 import { keyOfId } from "./issue-ids.ts";
 import { summarizeIssue } from "./issue-view.ts";
 import { findIssue, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts";
+import { limitExceeded } from "./limits.ts";
 import { caught, failure, success } from "./outcome.ts";
 import type { ContentReader } from "./ports.ts";
 import { checkProjectWritable } from "./writable.ts";
@@ -36,27 +36,22 @@ export interface BulkPorts {
 	resolve(scope: Scope): Promise<Outcome<ProjectDetail>>;
 	/** One `issue edit` in a project: the same write, gates and claim fence as the command. */
 	edit(project: ProjectDetail, input: Omit<EditIssueInput, "scope">): Promise<Outcome<IssueEdit>>;
+	/** The most issues one bulk edit takes: `limits.bulk_items` (ADR 0033). */
+	readonly maxItems: number;
 }
 
 type Input = Omit<BulkEditIssuesInput, "scope">;
 
 /** The input's checks, before any project is read: a refused bulk writes nothing. */
-function checkInput(input: Input): Outcome<{ readonly key: string | null }> {
+function checkInput(input: Input, maxItems: number): Outcome<{ readonly key: string | null }> {
 	const { items, change } = input;
 	if (!Array.isArray(items)) {
 		return failure("invalid_input", "items must be a list of issues, each with its ref.", {
 			details: { field: "items" },
 		});
 	}
-	if (items.length > BULK_MAX_ITEMS) {
-		return failure(
-			"bulk.too_many",
-			`A bulk edit takes at most ${BULK_MAX_ITEMS} issues, and ${items.length} were given. Nothing was written.`,
-			{
-				hint: `Split it into edits of ${BULK_MAX_ITEMS} issues or fewer.`,
-				details: { count: items.length, max: BULK_MAX_ITEMS },
-			},
-		);
+	if (items.length > maxItems) {
+		return limitExceeded("bulk_items", maxItems, items.length, "The bulk edit");
 	}
 	if (items.length === 0) {
 		return failure("invalid_input", "A bulk edit needs at least one issue.", {
@@ -196,7 +191,7 @@ export async function bulkEditIssues(
 	scope: Scope,
 	input: Input,
 ): Promise<Outcome<IssueBulkEdit>> {
-	const checked = checkInput(input);
+	const checked = checkInput(input, ports.maxItems);
 	if (!checked.ok) return checked;
 	const { key } = checked.value;
 	const dryRun = input.dry_run === true;

@@ -147,6 +147,8 @@ export type CommandName =
 	| "service.status"
 	| "service.stop"
 	| "service.set"
+	| "settings.show"
+	| "settings.set"
 	| "mcp.setup"
 	| "mcp.doctor"
 	| "server.info"

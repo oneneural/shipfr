@@ -616,6 +616,24 @@ export {
 	type TextField,
 	type UnreadProject,
 } from "./issue.ts";
+export {
+	DEFAULT_LIMITS,
+	LIMIT_NAMES,
+	LIMIT_SPECS,
+	type LimitExceededDetails,
+	type LimitName,
+	type LimitSpec,
+	type Limits,
+	type LimitUnit,
+	MAX_REQUEST_BYTES,
+	SETTING_NAMES,
+	type SettingEntry,
+	type SettingName,
+	type Settings,
+	type SettingsSet,
+	type SettingsSetInput,
+	type SettingsShow,
+} from "./limits.ts";
 export { LOG_CODES, type LogCode, type LogSink } from "./log.ts";
 export {
 	type CommentPage,

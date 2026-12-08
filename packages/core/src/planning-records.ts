@@ -15,6 +15,7 @@ import {
 	validateFrontmatter,
 } from "./frontmatter-rules.ts";
 import { type IssueFile, withDiagnostics } from "./issue-view.ts";
+import { unreadableDiagnostic } from "./limits.ts";
 import { progressOf } from "./milestones.ts";
 import { failure, success } from "./outcome.ts";
 import type { IssueFolderRead, SourceRead } from "./ports.ts";
@@ -181,13 +182,7 @@ export function viewRecord<Status extends string>(
 		return {
 			...none,
 			fields: empty,
-			diagnostics: [
-				{
-					code: "file.unreadable",
-					severity: "error",
-					message: `${file} can't be read: ${read.message}.`,
-				},
-			],
+			diagnostics: [unreadableDiagnostic(file, read)],
 		};
 	}
 	const { source } = read;

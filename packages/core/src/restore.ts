@@ -2,8 +2,8 @@ import {
 	type BackupRestored,
 	type Diagnostic,
 	EXECUTION_LIST_MAX,
-	EXPORT_FILE_MAX_BYTES,
 	type ExecutionSummary,
+	LIMIT_SPECS,
 	type Outcome,
 	type ProjectDetail,
 	REQUESTS_FOLDER,
@@ -453,14 +453,16 @@ async function readTarget(
 	const identities = new Map<string, FileIdentity>();
 	for (const file of checked.files) {
 		if (/\.(md|markdown)$/i.test(file.path)) {
-			const read = await restore.read(root, file.path, EXPORT_FILE_MAX_BYTES);
+			// As large as the backup's copy, or as any limits.document_bytes lets ShipFR read (ADR 0033).
+			const cap = Math.max(file.size, LIMIT_SPECS.document_bytes.max);
+			const read = await restore.read(root, file.path, cap);
 			if (read.kind === "missing") {
 				missing.push(file.path);
 				continue;
 			}
 			if (read.kind === "too_large") {
-				// Grown past what any backup holds: changed, unread, and standing on the backup's identity, so links to it
-				// and its handoff still find it.
+				// Grown past its backup copy and past what ShipFR reads as a record: changed, unread, and standing on the
+				// backup's identity, so links to it and its handoff still find it.
 				changed.push(file.path);
 				unread.push(file.path);
 				const kept = checked.identities.get(file.path);

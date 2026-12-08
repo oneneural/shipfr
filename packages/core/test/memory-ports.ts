@@ -877,7 +877,8 @@ export class MemoryContent implements ContentStore {
 			...(append.end === undefined ? {} : { end: append.end }),
 		});
 		if (!result.ok) return { kind: "refused", message: result.message };
-		if (result.bytes.length > 1024 * 1024) return { kind: "too_large", size: result.bytes.length };
+		if (result.bytes.length > 1024 * 1024)
+			return { kind: "too_large", size: result.bytes.length, max: 1024 * 1024 };
 		await this.begin(journal, {
 			file: name,
 			newRevision: result.revision,

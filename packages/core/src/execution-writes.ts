@@ -60,6 +60,7 @@ import {
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
 import { isExecutionWrite, journaledWrite, type WriteSession } from "./journal.ts";
+import { grouped } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	Clock,
@@ -893,10 +894,15 @@ export async function appendTo(
 				await session.discard();
 				return failure(
 					"execution.full",
-					`${record.file} would grow past 1 MiB with this entry, so it was not written.`,
+					`${record.file} would grow to ${grouped(write.size)} bytes with this entry, more than document_bytes (${grouped(write.max)}), so it was not written.`,
 					{
 						hint: "Hand off, release the claim, and start a new execution.",
-						details: { file: record.file, size: write.size },
+						details: {
+							file: record.file,
+							size: write.size,
+							limit: "document_bytes",
+							max: write.max,
+						},
 					},
 				);
 			case "refused":

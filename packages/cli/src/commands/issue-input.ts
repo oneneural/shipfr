@@ -1,4 +1,9 @@
-import type { EditableField, EditIssueInput, ShipfrError } from "@shipfr/contracts";
+import {
+	type EditableField,
+	type EditIssueInput,
+	LIMIT_SPECS,
+	type ShipfrError,
+} from "@shipfr/contracts";
 import type { CliIo } from "../io.ts";
 
 // What `issue create`, `edit` and `move` take from the command line: their options, parsed into the edit's fields.
@@ -287,8 +292,11 @@ function parseClear(values: readonly string[]): Clearable[] | string {
 	return fields;
 }
 
-/** The most a body can be: issue files are read up to 1 MiB. */
-const MAX_BODY_BYTES = 1024 * 1024;
+/**
+ * The most a body file can be: the highest `limits.document_bytes` (ADR 0033). The write itself is refused with
+ * `limit.exceeded` when the issue file would pass the limit set.
+ */
+const MAX_BODY_BYTES = LIMIT_SPECS.document_bytes.max;
 
 /**
  * The text of `--body-file`: a file, or standard input for `-` (refused when it is a terminal, so the CLI never
@@ -307,7 +315,7 @@ export async function readBody(
 		what: "the body",
 		max: MAX_BODY_BYTES,
 		hint: `Pipe or redirect the body: shipfr ${shown} --body-file - < notes.md`,
-		tooLarge: "the most an issue file can hold",
+		tooLarge: "the most any issue file can hold",
 	});
 	return read.ok ? { ok: true, body: read.text } : read;
 }

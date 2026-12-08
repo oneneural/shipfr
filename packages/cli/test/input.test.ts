@@ -462,7 +462,7 @@ describe("issue edit --input", () => {
 		[
 			"the input is too large",
 			{ stdin: new Uint8Array(4 * 1024 * 1024 + 1) },
-			"The input in standard input is larger than 4194304 bytes.",
+			"The input in standard input is larger than 4194304 bytes. Nothing was written.",
 			null,
 		],
 	])("refuses --input - when %s", async (_what, options, message, hint) => {
@@ -472,7 +472,38 @@ describe("issue edit --input", () => {
 		const { error } = envelope(result.stdout);
 		expect(error?.message).toBe(message);
 		if (hint !== null) expect(error?.hint).toBe(hint);
-		expect(calls).toStrictEqual([]);
+		// Only an input past 4 MiB asks for the settings, to see whether limits.document_bytes allows more.
+		expect(calls.filter(([name]) => name !== "showSettings")).toStrictEqual([]);
+	});
+
+	it("takes an input past 4 MiB up to four times limits.document_bytes (ADR 0033)", async () => {
+		const calls: string[] = [];
+		const api = new Proxy({} as ShipfrApi, {
+			get: (_target, name) => async () => {
+				calls.push(String(name));
+				return name === "showSettings"
+					? {
+							ok: true,
+							value: { settings: { limits: { document_bytes: 2 * 1024 * 1024 } } },
+							warnings: [],
+						}
+					: { ok: false, error: { code: "internal", message: "stop" } };
+			},
+		});
+		const input = JSON.stringify({ body: "x".repeat(5 * 1024 * 1024) });
+		const taken = await run(["issue", "edit", "ATL-42", "--input", "-", "--json"], api, {
+			stdin: new TextEncoder().encode(input),
+		});
+		expect(calls).toStrictEqual(["showSettings", "editIssue"]);
+		expect(envelope(taken.stdout).error?.message).toBe("stop");
+		calls.length = 0;
+		const over = await run(["issue", "edit", "ATL-42", "--input", "-", "--json"], api, {
+			stdin: new Uint8Array(8 * 1024 * 1024 + 1),
+		});
+		expect(envelope(over.stdout).error?.message).toBe(
+			"The input in standard input is larger than 8388608 bytes. Nothing was written.",
+		);
+		expect(calls).toStrictEqual(["showSettings"]);
 	});
 
 	it("refuses a file it can't read", async () => {

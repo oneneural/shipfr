@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 74 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 75 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
@@ -268,6 +268,9 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: `backup` (relative to the server's folder, or absolute; only read), `folder?` (one name directly in the home; default the backup's top folder's name), `mode` (`dry_run`, `apply` or `verify`)
   - `data`: `BackupRestored`, ADR 0032's restore report: the `target`, the `project`, `files` (`written`, `present` on a rerun, or `would_write`), `registration` (`registered`, `relocated` or `already_registered`), `runtime` (`import`, the rows, the epoch moved on, `live_claims`: 0), `review_key` (its `key_id` and `trust`, never its bytes), `seals` (`verified_at_source`, `verified_here`, each `lost` with why), the agent `profiles` added and kept, the `index` entries and one `shipfr project bind` command per repository the source bound; and `identity`, `links` (each link that resolved on the source and doesn't here, with why: `not_registered`, `unavailable`, `archived`, `not_bound`, `not_in_backup` or `missing`; the links already unresolved on the source apart, never losses), `attachments`, `handoffs` and `ok`.
     It writes only a new folder in the home and never into one that holds anything (`conflict.folder_exists`); a UID registered here with its folder present is `conflict.project_moved`, and an execution UID held here for another project `restore.runtime_conflict`. A backup holding a Git folder or a file a backup never holds, or whose descriptor isn't its project, is `restore.invalid_backup`. It never trusts the backup's review key: approvals verified on the source answer `restore.seal_unverified` with the command a person runs at a terminal, `shipfr backup trust <file>`. Run again after an interruption, it finishes; `dry_run` writes nothing and lists every link it would lose. `verify` reads the restored project against the backup and writes nothing; a loss is `restore.differences`, the report in `details.report`
+- `settings_show`, as `shipfr settings show --json` ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8))
+  - Arguments: none
+  - `data`: `SettingsShow`: the size limits' values, each with its default and bounds, and the `config.json` path. Read-only: no tool changes a setting, so an agent can't raise its own limits.
 - `server_info` (no CLI command; `shipfr mcp doctor` checks the same from outside)
   - Arguments: none
   - `data`: `ServerInfo`: `shipfr_version`, `protocol_version` (agreed) and `protocol_versions` (pinned), `client` (from `initialize`), `session` (`id`, `agent`, `actor`, `via`; never a token), `cwd`,
@@ -363,7 +366,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 - **Documents** are read where they are ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)); mounting is a person's choice, with `shipfr doc mount`, and has no tool.
   `doc_create`, `doc_update`, `doc_append` and `doc_rename` ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents), [ADR 0027](../../../docs/adr/0027-connected-documents.md#append-under-a-heading)) write only inside a mount that isn't `editable: false`, never over a file and never through a link out of the mount;
   an update or an append needs the `expected_revision` it read, so a change made since by a person or another agent is `conflict.stale_revision` and never overwritten.
-  A `path` outside the mounts, excluded, not Markdown, larger than 1 MiB or leading out through a link is `not_found.document` with `details.reason`, and ShipFR never reads that file ([documents](../../core/docs/documents.md)).
+  A `path` outside the mounts, excluded, not Markdown, larger than `limits.document_bytes` or leading out through a link is `not_found.document` with `details.reason`, and ShipFR never reads that file ([documents](../../core/docs/documents.md)).
 - **Links**: `issue_edit` with `add_documents` links documents by their `doc_list` path, `remove_documents` removes links (one that no longer resolves too), `documents` replaces the list.
   An added path that is not a document now is `not_found.document` with `details.reason`, and nothing is written; the file gets the listed spelling.
   A link stored on the issue that no longer resolves is a `link.document_unresolved` warning on it, never an error.

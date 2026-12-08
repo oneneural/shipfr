@@ -1,13 +1,24 @@
+import { readFileSync, statSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import type { ServiceSetInput, ServiceSettings } from "@shipfr/contracts";
 import {
+	DEFAULT_LIMITS,
+	LIMIT_NAMES,
+	LIMIT_SPECS,
+	type LimitName,
+	type Limits,
+	type ServiceSetInput,
+	type ServiceSettings,
+} from "@shipfr/contracts";
+import {
+	type LimitsSource,
 	PortFailure,
 	type Registry,
 	type RegistryBinding,
 	type RegistryDecision,
 	type RegistryEntry,
 	type RegistrySnapshot,
+	type SettingsStore,
 } from "@shipfr/core";
 import { replaceFile } from "./atomic.ts";
 import { type FileOps, nodeFileOps } from "./file-ops.ts";
@@ -26,6 +37,8 @@ interface RegistryFile {
 	readonly home?: string;
 	/** The service's settings (ADR 0022), when `service` is there. */
 	readonly service?: ServiceSettings;
+	/** The limits `config.json` sets (ADR 0033); the others are at their defaults. */
+	readonly limits: Partial<Limits>;
 	readonly raw: Readonly<Record<string, unknown>>;
 	readonly rawProjects: readonly unknown[];
 	readonly entries: readonly RegistryEntry[];
@@ -103,7 +116,7 @@ function registryFile(dataFolder: string, { lock = {}, fileOps = nodeFileOps }: 
 			text = await readFile(registryPath, "utf8");
 		} catch (error) {
 			if (errorCode(error) === "ENOENT")
-				return { exists: false, raw: {}, rawProjects: [], entries: [] };
+				return { exists: false, limits: {}, raw: {}, rawProjects: [], entries: [] };
 			throw ioFailure("read the registry", registryPath, error);
 		}
 		return parseRegistry(registryPath, text);
@@ -188,6 +201,87 @@ export function createServiceSettings(
 				},
 				lockOptions,
 			);
+		},
+	};
+}
+
+/**
+ * The settings in `config.json` (ADR 0033): `limits` now (SHIP-346.8 adds `retention`). Reads never create anything; a
+ * write takes the registry lock and keeps every other key, those inside `limits` this version doesn't know included.
+ */
+export function createSettingsFile(
+	dataFolder: string,
+	options: RegistryOptions = {},
+): SettingsStore {
+	const { registryPath, lockPath, load, makeDataFolder, write, lockOptions } = registryFile(
+		dataFolder,
+		options,
+	);
+	return {
+		path: registryPath,
+		async read() {
+			return (await load()).limits;
+		},
+		async setLimit(name, value) {
+			await makeDataFolder();
+			return withLock(
+				lockPath,
+				async () => {
+					const current = await load();
+					const { limits: rawLimits, ...rest } = current.raw;
+					const { [name]: _old, ...kept } = (rawLimits ?? {}) as Record<string, unknown>;
+					// A limit at its default is removed, and `limits` with it once empty: a default registry is as before.
+					const limits =
+						value === null || value === LIMIT_SPECS[name].default
+							? kept
+							: { ...kept, [name]: value };
+					const { [name]: _previous, ...others } = current.limits;
+					const next: Partial<Limits> =
+						value === null || value === LIMIT_SPECS[name].default
+							? others
+							: { ...others, [name]: value };
+					await write({
+						...rest,
+						schema_version: REGISTRY_VERSION,
+						...(Object.keys(limits).length === 0 ? {} : { limits }),
+					});
+					return { previous: current.limits, next };
+				},
+				lockOptions,
+			);
+		},
+	};
+}
+
+/**
+ * The limits in effect, read from `config.json` for each rule that needs one, synchronously, as the content store's
+ * reads are. The file is parsed again only when it changed (another inode, size or time), so a setting written by
+ * another process applies to the next call. A missing file is the defaults; a bad one is `store.registry_invalid`.
+ */
+export function createFileLimits(dataFolder: string): LimitsSource {
+	const path = join(dataFolder, "config.json");
+	let cached: { readonly stamp: string; readonly limits: Limits } | null = null;
+	return {
+		current() {
+			let stamp: string;
+			try {
+				const info = statSync(path);
+				stamp = `${info.ino}:${info.size}:${info.mtimeMs}`;
+			} catch (error) {
+				if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return DEFAULT_LIMITS;
+				throw ioFailure("read the registry", path, error);
+			}
+			if (cached?.stamp === stamp) return cached.limits;
+			let text: string;
+			try {
+				text = readFileSync(path, "utf8");
+			} catch (error) {
+				if (errorCode(error) === "ENOENT") return DEFAULT_LIMITS;
+				throw ioFailure("read the registry", path, error);
+			}
+			const limits = { ...DEFAULT_LIMITS, ...parseRegistry(path, text).limits };
+			cached = { stamp, limits };
+			return limits;
 		},
 	};
 }
@@ -306,6 +400,8 @@ function parseRegistry(path: string, text: string): RegistryFile {
 			"has a `service` value that is not an object with an optional `port` (a whole number from 1 to 65535) and an optional `network` (true or false)",
 		);
 	}
+	const limits = parseLimits(raw.limits);
+	if (typeof limits === "string") throw invalid(limits);
 	const projects = raw.projects ?? [];
 	if (!Array.isArray(projects)) throw invalid("has a `projects` value that is not a list");
 	const entries = projects.map((project: unknown, index): RegistryEntry => {
@@ -361,12 +457,36 @@ function parseRegistry(path: string, text: string): RegistryFile {
 	});
 	return {
 		exists: true,
+		limits,
 		raw,
 		rawProjects: projects,
 		entries,
 		...(home === undefined ? {} : { home }),
 		...(service === undefined ? {} : { service }),
 	};
+}
+
+/**
+ * `limits` (ADR 0033): each key this version knows, a whole number within its bounds; keys it doesn't know are kept
+ * and not read. Answers why when the value is bad.
+ */
+function parseLimits(value: unknown): Partial<Limits> | string {
+	if (value === undefined) return {};
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return "has a `limits` value that is not an object";
+	}
+	const raw = value as Record<string, unknown>;
+	const limits: Partial<Record<LimitName, number>> = {};
+	for (const name of LIMIT_NAMES) {
+		const given = raw[name];
+		if (given === undefined) continue;
+		const { min, max } = LIMIT_SPECS[name];
+		if (typeof given !== "number" || !Number.isInteger(given) || given < min || given > max) {
+			return `has a \`limits.${name}\` value that is not a whole number from ${min} to ${max}`;
+		}
+		limits[name] = given;
+	}
+	return limits;
 }
 
 /** `service` (ADR 0022): undefined when absent; null when it isn't an object with a valid `port` and `network`. */

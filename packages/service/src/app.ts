@@ -8,6 +8,7 @@ import {
 	IMAGE_ROUTE,
 	type ImageReader,
 	type LogSink,
+	MAX_REQUEST_BYTES,
 	type Outcome,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
@@ -34,9 +35,6 @@ import {
 import { INPUT_SCHEMAS } from "./schemas.ts";
 import { NO_WEB_APP, PAGE_HEADERS, type WebApp, type WebFile } from "./web.ts";
 
-/** The largest request body: an issue body is at most 1 MiB, and JSON escaping can grow it. */
-export const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
-
 export interface ServiceAppOptions {
 	readonly api: ShipfrApi;
 	/** The per-session bearer token: the CLI and MCP send it, and every route outside ADR 0020's browser list needs it. */
@@ -61,6 +59,11 @@ export interface ServiceAppOptions {
 	readonly heartbeatMs?: number;
 	/** The built web app the service serves at its root. None: a page saying it isn't built. */
 	readonly web?: WebApp;
+	/**
+	 * The largest request body, `limits.request_bytes` (ADR 0033), read once when the service starts; a larger one is
+	 * 413 `limit.exceeded`. None: its default, 8 MiB.
+	 */
+	readonly requestBytes?: number;
 	/** Reads the images documents and issue bodies show, by core's rules, for `GET /v1/image`. None: no images. */
 	readonly images?: ImageReader;
 	/** The key the web app seals its private cookies with, for `GET /v1/web/key` (ADR 0033). None: no such route. */
@@ -326,15 +329,17 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		await next();
 		requests += 1;
 	});
+	const requestBytes = options.requestBytes ?? MAX_REQUEST_BYTES;
 	app.use(
 		bodyLimit({
-			maxSize: MAX_REQUEST_BYTES,
-			onError: (c) =>
-				answer(
-					c,
-					fail("invalid_input", `The request body is larger than ${MAX_REQUEST_BYTES} bytes.`),
-					413,
-				),
+			maxSize: requestBytes,
+			onError: (c) => {
+				// The size the request declares; one sent in chunks is known only to be past the limit.
+				const declared = Number(c.req.header("content-length"));
+				const size =
+					Number.isSafeInteger(declared) && declared > requestBytes ? declared : requestBytes + 1;
+				return answer(c, { ok: false, error: tooLargeBody(requestBytes, size) }, 413);
+			},
 		}),
 	);
 
@@ -983,4 +988,15 @@ function fail(
 /** A fixed-length digest, so tokens of any length compare in constant time. */
 function digest(token: string): Buffer {
 	return createHash("sha256").update(token).digest();
+}
+
+/** A request body over `limits.request_bytes` (ADR 0033): `limit.exceeded`, as core words every limit. */
+function tooLargeBody(max: number, size: number): ShipfrError {
+	const grouped = (value: number): string => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+	return {
+		code: "limit.exceeded",
+		message: `The request body would be ${grouped(size)} bytes, more than request_bytes (${grouped(max)}), so nothing was written.`,
+		hint: "Raise it with shipfr settings set limits.request_bytes <size>, then restart the service.",
+		details: { limit: "request_bytes", max, size },
+	};
 }

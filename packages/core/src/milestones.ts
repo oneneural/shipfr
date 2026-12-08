@@ -20,6 +20,7 @@ import {
 	validateFrontmatter,
 } from "./frontmatter-rules.ts";
 import { type IssueFile, withDiagnostics } from "./issue-view.ts";
+import { unreadableDiagnostic } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, SourceRead } from "./ports.ts";
 import { date, extensions, oneOf, singleLine, timestamp, uid, type ValueCheck } from "./values.ts";
@@ -105,13 +106,7 @@ export function viewMilestone(
 		return {
 			...none,
 			fields: empty,
-			diagnostics: [
-				{
-					code: "file.unreadable",
-					severity: "error",
-					message: `${file} can't be read: ${read.message}.`,
-				},
-			],
+			diagnostics: [unreadableDiagnostic(file, read)],
 		};
 	}
 	const { source } = read;

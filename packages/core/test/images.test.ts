@@ -216,7 +216,12 @@ describe("showImage in a document", () => {
 			await api.showImage({ scope, document: "docs/guide.md", src: "img/big.png" }),
 		);
 		expect(failed.details?.reason).toBe("too_large");
-		expect(failed.message).toContain(`${MAX_IMAGE_BYTES} bytes`);
+		expect(failed.message).toContain("larger than image_bytes (10,485,760 bytes)");
+		expect(failed.details).toMatchObject({
+			limit: "image_bytes",
+			max: MAX_IMAGE_BYTES,
+			size: MAX_IMAGE_BYTES + 1,
+		});
 		expect(content.documentCalls).not.toContain("readDocument docs/img/big.png");
 		const wide = error(
 			await api.showImage({ scope, document: "docs/guide.md", src: "img/huge.png" }),

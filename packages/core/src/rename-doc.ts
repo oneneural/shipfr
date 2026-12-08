@@ -3,6 +3,7 @@ import { checkActor } from "./archive-project.ts";
 import { findDocument } from "./docs.ts";
 import { refOf } from "./issues.ts";
 import { interrupted, journaledWrite } from "./journal.ts";
+import { limitExceeded } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import { entryOf, viewProject } from "./project-view.ts";
 import { carryOut, planRename, type RenameEntryPlan, reportRename } from "./rename-plan.ts";
@@ -156,11 +157,7 @@ export async function renameDoc(
 								},
 							);
 						case "too_large":
-							return failure(
-								"invalid_input",
-								`${plan.to} would be larger than the size limit, so nothing was written.`,
-								{ details: { reason: "too_large", path: plan.to, size: created.size } },
-							);
+							return limitExceeded("document_bytes", created.max, created.size, plan.to, plan.to);
 						case "refused":
 							return invalid(
 								`${plan.to} can't be created: ${

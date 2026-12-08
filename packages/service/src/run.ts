@@ -81,6 +81,8 @@ export interface RunServiceOptions {
 	readonly images?: ImageReader;
 	/** The key the web app seals its private cookies with, for `GET /v1/web/key` (ADR 0033). */
 	readonly browserKey?: BrowserKey;
+	/** The largest request body, `limits.request_bytes` as the service read it when it started (ADR 0033). */
+	readonly requestBytes?: number;
 	readonly files: ServiceFiles;
 	/** 0 lets the OS pick a free port. */
 	readonly port: number;
@@ -194,6 +196,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		...(options.user === undefined ? {} : { user: options.user }),
 		...(options.images === undefined ? {} : { images: options.images }),
 		...(options.browserKey === undefined ? {} : { browserKey: options.browserKey }),
+		...(options.requestBytes === undefined ? {} : { requestBytes: options.requestBytes }),
 		...(network ? { network: { addresses } } : {}),
 		...(ownerCheck === undefined ? {} : { ownerCheck, connections }),
 		log,

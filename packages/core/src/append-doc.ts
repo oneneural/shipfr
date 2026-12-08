@@ -1,10 +1,9 @@
-import {
-	type AppendDocInput,
-	type DocAppendResult,
-	type DocumentHeading,
-	MAX_DOCUMENT_BYTES,
-	type Outcome,
-	type ProjectDetail,
+import type {
+	AppendDocInput,
+	DocAppendResult,
+	DocumentHeading,
+	Outcome,
+	ProjectDetail,
 } from "@shipfr/contracts";
 import { type BodyHeading, openFence, readHeadings } from "@shipfr/markdown";
 import { checkActor } from "./archive-project.ts";
@@ -12,6 +11,7 @@ import { findDocumentOrRecord, refusedDocument } from "./docs.ts";
 import { parseExpectedRevision } from "./edit-issue.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { interrupted, isDocumentWrite, journaledWrite } from "./journal.ts";
+import { limitsOf } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import { entryOf, viewProject } from "./project-view.ts";
 import { decorate, gateWrite } from "./worktree.ts";
@@ -48,6 +48,7 @@ export async function appendDoc(
 	project: ProjectDetail,
 	input: Omit<AppendDocInput, "scope">,
 ): Promise<Outcome<DocAppendResult>> {
+	const max = limitsOf(ports).document_bytes;
 	if (typeof input.path !== "string" || input.path === "") {
 		return invalid("Name the document to append to by its path or record ID.", "path", {
 			path: input.path ?? null,
@@ -63,7 +64,7 @@ export async function appendDoc(
 	if (!expected.ok) return expected;
 	const query = checkQuery(input.heading, input.heading_line);
 	if (!query.ok) return query;
-	const text = checkText(input.path, input.text);
+	const text = checkText(input.path, input.text, max);
 	if (!text.ok) return text;
 	const actor = checkActor(input.actor);
 	if (!actor.ok) return actor;
@@ -152,7 +153,7 @@ export async function appendDoc(
 				const at = insertionPoint(source, target, end);
 				const next = `${source.slice(0, at)}\n\n${text.value}${source.slice(at)}`;
 				const size = encoder.encode(next).length;
-				if (size > MAX_DOCUMENT_BYTES) return tooLarge(document.path, size);
+				if (size > max) return tooLarge(document.path, size, max);
 				const write = await ports.content.editDocument(
 					current.path,
 					{ mount: mount.path, path: document.path },
@@ -184,7 +185,7 @@ export async function appendDoc(
 					case "stale":
 						return stale(document.path, wanted, write.currentRevision);
 					case "too_large":
-						return tooLarge(document.path, write.size);
+						return tooLarge(document.path, write.size, write.max);
 					case "missing":
 						return failure(
 							"not_found.document",
@@ -256,7 +257,7 @@ function checkQuery(heading: unknown, line: unknown): Outcome<Query> {
 }
 
 /** The text to append, checked: no NUL, not blank, within the size limit, no fence left open; blank lines around it dropped. */
-function checkText(path: string, text: unknown): Outcome<string> {
+function checkText(path: string, text: unknown, max: number): Outcome<string> {
 	if (typeof text !== "string" || text.includes("\0")) {
 		return invalid("The text must not contain a NUL character.", "text", {});
 	}
@@ -268,7 +269,7 @@ function checkText(path: string, text: unknown): Outcome<string> {
 	if (first > last) return invalid("The text to append is blank.", "blank", {});
 	const kept = lines.slice(first, last + 1).join("\n");
 	const size = encoder.encode(kept).length;
-	if (size > MAX_DOCUMENT_BYTES) return tooLarge(path, size);
+	if (size > max) return tooLarge(path, size, max);
 	const fence = openFence(kept);
 	if (fence !== null) {
 		return invalid(

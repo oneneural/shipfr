@@ -21,6 +21,7 @@ import {
 	validateFrontmatter,
 } from "./frontmatter-rules.ts";
 import { ISSUE_ID_SOURCE } from "./issue-ids.ts";
+import { unreadableDiagnostic } from "./limits.ts";
 import { diffLines } from "./line-diff.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
@@ -216,13 +217,7 @@ export async function viewReview(
 		return {
 			...none,
 			revision: null,
-			diagnostics: [
-				{
-					code: "file.unreadable",
-					severity: "error",
-					message: `${file} can't be read: ${read.message}.`,
-				},
-			],
+			diagnostics: [unreadableDiagnostic(file, read)],
 		};
 	}
 	const { source } = read;

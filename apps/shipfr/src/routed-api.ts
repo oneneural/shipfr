@@ -155,6 +155,8 @@ export function routedApi(
 		restoreBackup: through("restoreBackup"),
 		importBundle: through("importBundle"),
 		importFile: through("importFile"),
+		showSettings: through("showSettings"),
+		setSettings: through("setSettings"),
 	};
 }
 

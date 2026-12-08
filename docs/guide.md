@@ -453,7 +453,7 @@ An image saved in your project shows where a document or an issue body links it,
 ```
 
 - **Where an image may be.** A document's image must be inside the same mounted folder as the document, and not in a folder its mount excludes. An issue's image can be anywhere in the project, except `.shipfr/`, hidden folders (`.git/`) and `node_modules`.
-- **What shows.** PNG, JPEG, GIF and WebP, up to 10 MiB and 16384 px a side. SVG images don't show yet.
+- **What shows.** PNG, JPEG, GIF and WebP, up to 10 MiB ([a limit you can set](#size-limits)) and 16384 px a side. SVG images don't show yet.
 - **What doesn't.** Remote images (`https://…`) stay a chip with their address, because ShipFR never reaches the network. A missing file, one in the wrong place, one too large or one that isn't really an image shows a chip that says why, with its path.
 - **Large media belongs in [Git LFS](https://git-lfs.com).** Keep screenshots and diagrams small, and track larger files with LFS so the repository stays light (`git lfs track "docs/media/**"`, then commit `.gitattributes`). A checkout that hasn't fetched them holds small pointer files instead, and their chips say "Git LFS file not fetched": run `git lfs pull` in the project, then reload the page.
 
@@ -538,6 +538,31 @@ shipfr mcp: (ZodError)
 - Nothing is ever sent anywhere: there is no telemetry, analytics or license check.
 
 Why: [ADR 0033](adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#private-logs-ship-105-call-6).
+
+## Size limits
+
+ShipFR keeps files and requests to sizes you can change:
+
+```bash
+shipfr settings show                                  # each limit, its value and its bounds
+shipfr settings set limits.document_bytes 2MiB        # sizes take B, KiB, MiB or GiB
+shipfr settings unset limits.document_bytes           # back to the default
+```
+
+| Limit | Default | What it bounds |
+| --- | --- | --- |
+| `limits.document_bytes` | 1 MiB | any Markdown file ShipFR writes or reads: issues, documents, comments, execution and planning files |
+| `limits.image_bytes` | 10 MiB | an image shown or archived |
+| `limits.asset_bytes` | 64 MiB | any other file archived |
+| `limits.request_bytes` | 8 MiB | one request to the service; a running service needs a restart to use a new value |
+| `limits.bulk_items` | 500 | issues in one bulk edit |
+| `limits.import_bytes` | 64 MiB | an import bundle |
+
+- A write or an operation over a limit is refused with `limit.exceeded`, names the limit, and writes nothing.
+- A file over `document_bytes` is still yours: ShipFR lists it as unreadable, or skips a document as too large, and never changes it. Raise the limit to read and edit it.
+- The settings live in the data folder's `config.json`. Agents can read them (MCP's `settings_show`) but not change them.
+
+Why: [ADR 0033](adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8).
 
 ## Files and folders
 

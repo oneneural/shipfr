@@ -52,6 +52,10 @@ Node's compile cache is kept outside it, in the platform's cache folder ([below]
   A setting set back to its default is removed, and `service` with it once it is empty.
   Any other value, or a `service` that isn't an object, is `store.registry_invalid`.
   The service reads them at every start; `--port` and `SHIPFR_SERVICE_PORT` still override the port for one start.
+- **`limits`** (top level, [ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8)): the size limits, `{ "document_bytes": 2097152, "bulk_items": 200 }`, written by `shipfr settings set` and `unset` under the registry lock (`createSettingsFile`; every entry and unknown key kept, inside `limits` too).
+  Each is a whole number within its bounds (`LIMIT_SPECS`); absent is the default, and a limit set back to its default is removed, `limits` with it once empty.
+  Any other value, or a `limits` that isn't an object, is `store.registry_invalid`.
+  `createFileLimits` reads them without the lock, cached until the file's inode, size or modification time changes, so a running service follows a change at its next call (`request_bytes` only at its next start).
 - **`archived_at`** in an entry marks an archived project ([ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md)): a UTC timestamp to the second, in the form of `added_at`, set by `project archive` and removed by `project unarchive`.
   A value that isn't a string makes the registry `store.registry_invalid`.
   Archiving changes only that key of that entry; its other keys, unknown ones included, and every other entry stay as read.
@@ -338,8 +342,8 @@ An MCP server's token is made per process and never written anywhere.
 `editIssueFields(root, name, { fields, body?, lines?, expectedRevision })`, called by core under the project lock with the values that differ and the body, if asked, or line edits of the body (acceptance criteria; one write for everything):
 
 1. **Check the entry** with lstat: it must be a regular file, not a symbolic link, with one hard link (a rename would split others from it), and writable by this user (a person's read-only file is respected). Otherwise `io.failure` naming why, and nothing is touched.
-2. **Read** it with `O_NOFOLLOW` and `O_NONBLOCK`, at most 1 MiB, and call `@shipfr/markdown`'s `editSource` with the expected revision: a revision mismatch is `stale`, a file the splice can't edit `refused`, the same values `unchanged`.
-   An edit that would make the file larger than 1 MiB (the most ShipFR reads) is `io.failure`.
+2. **Read** it with `O_NOFOLLOW` and `O_NONBLOCK`, at most `limits.document_bytes`, and call `@shipfr/markdown`'s `editSource` with the expected revision: a revision mismatch is `stale`, a file the splice can't edit `refused`, the same values `unchanged`.
+   An edit that would make the file larger than `limits.document_bytes` (the most ShipFR reads) is `limit.exceeded`, with `path` relative to the project, and nothing is written.
    Nothing is written in those cases.
    `written` carries the keys whose bytes changed and the body as written.
 3. **Write the new bytes** to `.<name>.<pid>.<random>.tmp` beside the file (O_EXCL, so never over anything), set the old file's mode explicitly (so the umask can't change it), fsync and close.
@@ -360,7 +364,7 @@ Either way the next service start or write to the project settles it ([the write
 `createIssueFile(root, name, { fields, body })`, called by core under the project lock with the name and keys it chose:
 
 1. **Check the name:** a plain `*.md` name not starting with `.`; otherwise `io.failure`.
-2. **Build the bytes** with `@shipfr/markdown`'s `formatNewFile` (UTF-8, no BOM, LF, the body's CRLF written as LF). A file over 1 MiB is `io.failure`.
+2. **Build the bytes** with `@shipfr/markdown`'s `formatNewFile` (UTF-8, no BOM, LF, the body's CRLF written as LF). A file over `limits.document_bytes` is `limit.exceeded`.
 3. **Make `.shipfr/issues/`** when it is missing (`.shipfr/` must exist: it holds the descriptor). An `issues` that is a file fails with `io.failure`.
 4. **Write two temporary files** `.<name>.<pid>.<random>.tmp` in `issues/` with the same bytes, each O_EXCL, mode 0644 less the umask, fsynced and closed: the claim and the copy.
 5. **Hard-link the claim to the name.** The link fails if a file has the name, so nothing is ever overwritten: the result is `exists` and core numbers again. The claim's name is then removed.
@@ -389,7 +393,7 @@ After the rename the file's modification time is the copy's, which is what `crea
 `appendExecutionFile(root, name, { entry, end?, expectedRevision })` ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#writing-safely-with-concurrent-writers)), called by core under the project lock:
 the file is checked as an issue file is before a replace (a regular file, one hard link, writable), read, and refused as `stale` when its bytes are no longer the revision core read;
 `@shipfr/markdown`'s `appendExecutionEntry` gives the new bytes (the entry after the last byte; with `end`, `ended_at` and `outcome` inserted before the closing `---` first).
-Bytes past 1 MiB are `too_large` and nothing is written.
+Bytes past `limits.document_bytes` are `too_large` (core answers `execution.full`) and nothing is written.
 Then the plan is journaled and the file replaced atomically, looking once more just before the rename, as for an issue.
 `createExecutionFile` creates `.shipfr/executions/` when missing and a new file as [creating an issue file](#creating-an-issue-file) does; `settleExecutionWrite` settles an interrupted one there.
 `listExecutionFiles` and `readExecutionFile` read as for issues: `.md` names not starting with `.`, no symbolic links followed.
@@ -559,10 +563,10 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
 ## Reading project files
 
 - The project root is the nearest folder at or above a path holding a regular file `.shipfr/project.md`. Paths are resolved to real paths, so a symlinked checkout registers once.
-- A descriptor over 1 MiB, or one that is not a regular file, is reported as unreadable rather than read.
+- A descriptor over `limits.document_bytes`, or one that is not a regular file, is reported as unreadable rather than read.
 - **Issue files:** the `*.md` entries directly in `.shipfr/issues/`, sorted by name.
   Names starting with `.` (editor lock files), subfolders and other extensions are skipped.
-  A listed entry is checked with lstat first: a symbolic link is not followed, and it, or anything that is not a regular file, or a file over 1 MiB, is reported as unreadable.
+  A listed entry is checked with lstat first: a symbolic link is not followed, and it, or anything that is not a regular file, or a file over `limits.document_bytes`, is reported as unreadable, the message naming the limit and its details in `limit`.
   Files are then opened with `O_NOFOLLOW` and `O_NONBLOCK` where the platform has them, so a link or a pipe swapped in after the check is not followed or waited on.
   Like a document's, the read is synchronous ([ADR 0006](../../../docs/adr/0006-watching-project-files.md#2026-12-06-issue-files-are-read-synchronously-and-their-parses-reused-ship-1481)); so are the other `.shipfr/` files' reads, and the descriptor is opened with `O_NONBLOCK` too.
   A missing `issues/` folder lists as empty.
@@ -581,7 +585,7 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
   checking the revision again just before the rename (`stale`).
   `settleDocumentWrite` removes only the write's own temporary files.
 - **Workflow files**: `readWorkflowFile(root, name)` reads `.shipfr/workflows/<name>.md` only for a name of the form `<name>.md` (no `/`, `\\` or leading `.`).
-  It is checked with lstat first and opened with `O_NOFOLLOW`: a symbolic link or anything that is not a regular file is unreadable, never followed; over 1 MiB is unreadable.
+  It is checked with lstat first and opened with `O_NOFOLLOW`: a symbolic link or anything that is not a regular file is unreadable, never followed; over `limits.document_bytes` is unreadable.
   Nothing in it is run.
 - **Import config files**: `readImportConfig(root, name)` and `readImportConfigBytes` read `.shipfr/imports/<name>.md` by the same rules.
 - Reading opens files read-only and never changes a byte, an mtime or a folder entry; the tests check every path before and after.
@@ -619,7 +623,7 @@ Without `--output` (and always from MCP and HTTP) it goes into the data folder's
 A restore reads a backup with `openZipFile(path, options)` (`zip-reader.ts`, [ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md#restoring-calls-3-4-6-7), step 1); `openZip(source, options)` takes any `ZipSource` of positional reads, as tests do.
 It reads the zip subset the writer makes, and what `zip` and Python's `zipfile` make of the same, and never writes, creates or touches a file.
 
-- **Opening** reads the end record (its comment must reach the end of the file), the central directory (at most `EXPORT_FILE_MAX_BYTES`) and each local header, and checks them all before any entry's data is read.
+- **Opening** reads the end record (its comment must reach the end of the file), the central directory (at most `EXPORT_FILE_MAX_BYTES`, 64 MiB) and each local header, and checks them all before any entry's data is read.
   It gives each entry's `path`, `kind`, declared `size`, `method`, `crc32` and `modifiedAt`: the extended timestamp (0x5455) when there is one, else the DOS time read as UTC, as the writer writes it.
   Names are UTF-8 by flag bit 11 (a leading U+FEFF kept, so it is refused, never dropped), ASCII, or the Info-ZIP Unicode path field (0x7075) when its CRC matches the stored name.
 - **Names are capped** before any work on their folders: 1,024 bytes, 64 levels and 255 bytes a level (`name_too_long`).
@@ -630,14 +634,14 @@ It reads the zip subset the writer makes, and what `zip` and Python's `zipfile` 
   | --- | --- |
   | `not_zip` | `no_end_record`, `directory` (not where or what the end record says, as after a self-extractor's stub), `multi_disk`, `local_header`, `overlap` (an entry inside another's data, or running into the directory), `truncated`, `not_a_file` (a pipe or a folder, opened with `O_NONBLOCK`) |
   | `unsafe_entry` | `outside_top` (a file at the top, or outside `topFolders`, or past `maxTopFolders`), `absolute` (`/` or a drive letter), `dot_segment`, `backslash`, `empty_segment`, `control_character` (C0 or C1), `byte_order_mark`, `name_encoding`, `name_too_long`, `symlink` and `special_file` (by the Unix mode, whichever system made the entry), `kind_mismatch`, `folder_data`, `duplicate`, `file_as_folder`, `encrypted`, `method` (not stored or deflate), `data_descriptor` (as `bsdtar` writes), `zip64`, `header_mismatch` (a local header that differs from its central record) |
-  | `too_large` | `archive_too_large`, `directory_too_large`, `over_cap` (a declared size over `EXPORT_FILE_MAX_BYTES` at opening, or over the caller's `limit` on `read`, with `details.limit`), `compressed_too_large` (more deflate data than the size can need), `inflates_past_size` |
+  | `too_large` | `archive_too_large`, `directory_too_large`, `over_cap` (a declared size over the highest `limits.asset_bytes` (1 GiB) at opening, or over the caller's `limit` on `read`, with `details.limit`), `compressed_too_large` (more deflate data than the size can need), `inflates_past_size` |
   | `bad_checksum` | `crc`, `short_data`, `damaged_data` |
   | `name_collision` | `case` or `normalization`, with `details.paths`: two names, entries or the folders they imply, equal after NFC or case folding (upper then lower case, which folds final sigma; it may count `ß` and `ss` as one, never miss a pair a volume folds) |
 
   A message quotes a name in JSON quotes, cut at 200 characters, and escapes as `\uXXXX` in it and in the archive's own path every C0 and C1 control, DEL, bidi mark and invisible mark (U+00AD, U+200B to U+200F, U+2060 to U+2069, U+FEFF); `details.path` holds the name as stored.
   With `collisions: "list"` the reader lists colliding names on `collisions` instead of refusing them, so a restore can judge them against its target's volume (step 4).
 - **`read(entry, limit)`** reads one entry's compressed range and nothing else, inflates it with `inflateRawSync` whose `maxOutputLength` is the entry's declared size, so a bomb stops there, and checks the length and CRC-32.
-  `limit` is the caller's cap (a manifest's size, `MAX_IMAGE_BYTES`, 32 for `review.key`), never above `EXPORT_FILE_MAX_BYTES`; an entry declaring more is refused before its data is read, and a `limit` that isn't a safe non-negative integer is a `TypeError`.
+  `limit` is the caller's cap (a manifest's size, the highest `limits.image_bytes`, 32 for `review.key`), never above the highest `limits.asset_bytes`; an entry declaring more is refused before its data is read, and a `limit` that isn't a safe non-negative integer is a `TypeError`.
   The `inflate` option is for tests that record each inflate.
   The archive keeps no entry's bytes: each `read` reads again, so a restore holds one entry at a time.
 
@@ -677,7 +681,7 @@ It never writes, creates, locks or changes a time in the source; the tests compa
   A folder with neither is `not_backlog`, unless it holds `backlog.config.yml` itself: then it is a project's root, `root` with that file, and core reads the backlog folder it names.
 - It reads the config and the `.md` files directly in `tasks/`, `archive/tasks/`, `drafts/`, `archive/drafts/`, `milestones/`, `archive/milestones/` and `decisions/`, and in `docs/` with its subfolders.
   Other folders (`completed/`, subfolders of `tasks/`), other files and names starting with `.` are not read.
-- Each file is opened read-only with `O_NOFOLLOW`, at most 1 MiB. A symbolic link, a file too large or one that can't be read is listed in `skipped` with its reason, and core refuses its record.
+- Each file is opened read-only with `O_NOFOLLOW`, at most `limits.document_bytes`. A symbolic link, a file too large or one that can't be read is listed in `skipped` with its reason, and core refuses its record.
 - The revision is `sha256:` and the SHA-256 over, for each file read sorted by path, its path, a line feed, the hexadecimal SHA-256 of its bytes and a line feed. A byte changed anywhere in the files read changes it.
 
 ## Reading an import bundle
@@ -686,6 +690,6 @@ It never writes, creates, locks or changes a time in the source; the tests compa
 It never writes, creates, locks or changes a time; the tests compare every path before and after.
 
 - The path is resolved to its real path: a file is the bundle, a folder's `bundle.jsonl` is (`no_bundle` when it has none, and unreadable when that is a symbolic link). Nothing there is `missing`.
-- The bundle is opened read-only with `O_NOFOLLOW`, and refused unread above `BUNDLE_MAX_BYTES` (64 MiB, `too_large`).
+- The bundle is opened read-only with `O_NOFOLLOW`, and refused unread above `limits.import_bytes` (64 MiB by default, `too_large` with `max`; core answers `limit.exceeded`).
 - Every regular file under `files/` beside it is hashed as a stream for the revision (never read whole); a symbolic link or anything that is not a regular file or folder there is listed in `skipped` and left out.
 - The revision is `sha256:` and the SHA-256 over, for the bundle file (by its own name) and each file under `files/` sorted by path, its path, a line feed, the hexadecimal SHA-256 of its bytes and a line feed: the same form as a Backlog.md folder's.

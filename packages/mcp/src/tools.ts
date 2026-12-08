@@ -166,8 +166,10 @@ import {
 	requestWithdrawSchema,
 	type SearchArgs,
 	type ServerInfoArgs,
+	type SettingsShowArgs,
 	searchSchema,
 	serverInfoSchema,
+	settingsShowSchema,
 	type ViewListArgs,
 	viewListSchema,
 	type WorkflowShowArgs,
@@ -816,7 +818,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_bulk_edit",
 		title: "Change many issues at once",
 		description:
-			"Applies one change to 1 to 500 issues (as `shipfr issue bulk --json`): status, priority, assignee, delegate, labels (labels, add_labels, remove_labels), type, milestone, epic, cycle or release, with issue_edit's values. Each item is its own issue_edit in its own project, revision-checked, with the same gates and claim fence; there is no rollback. First send it with dry_run: true: it writes nothing and answers each item's project and revision; then send the items back with project and expected_revision (required on every item unless dry_run). The answer lists every item in the order given, each changed, unchanged, failed (error with code, message and details, such as conflict.stale_revision, conflict.claim_held, project.unavailable or project.archived) or not_reached, with a count per project and in all. One item failing never stops the others. More than 500 items is bulk.too_many and nothing is written. Pass a new idempotency_key (a UUID): each item is keyed with it, so sending the same call again after a lost answer applies each item at most once.",
+			"Applies one change to 1 to 500 issues (limits.bulk_items) (as `shipfr issue bulk --json`): status, priority, assignee, delegate, labels (labels, add_labels, remove_labels), type, milestone, epic, cycle or release, with issue_edit's values. Each item is its own issue_edit in its own project, revision-checked, with the same gates and claim fence; there is no rollback. First send it with dry_run: true: it writes nothing and answers each item's project and revision; then send the items back with project and expected_revision (required on every item unless dry_run). The answer lists every item in the order given, each changed, unchanged, failed (error with code, message and details, such as conflict.stale_revision, conflict.claim_held, project.unavailable or project.archived) or not_reached, with a count per project and in all. One item failing never stops the others. More than limits.bulk_items (500 by default, settings_show) is limit.exceeded and nothing is written. Pass a new idempotency_key (a UUID): each item is keyed with it, so sending the same call again after a lost answer applies each item at most once.",
 		schema: issueBulkEditSchema,
 		command: "issue.bulk",
 		readOnly: false,
@@ -1605,6 +1607,16 @@ export const TOOLS: readonly Tool[] = [
 				mode: args.mode,
 				actor: session.holder().actor,
 			}),
+	}),
+	tool<SettingsShowArgs>({
+		name: "settings_show",
+		title: "Show the settings",
+		description:
+			"This machine's settings (as `shipfr settings show --json`, ADR 0033): each size limit (document_bytes, image_bytes, asset_bytes, request_bytes, bulk_items, import_bytes) with its value, default, bounds and whether it is the default, from the data folder's config.json. A write or operation over a limit is refused with limit.exceeded, whose details name the limit, its max and the size asked. Reads only: no tool changes a setting, so only a person raises a limit, with `shipfr settings set`.",
+		schema: settingsShowSchema,
+		command: "settings.show",
+		readOnly: true,
+		call: (api) => api.showSettings(),
 	}),
 	tool<ServerInfoArgs>({
 		name: "server_info",

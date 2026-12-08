@@ -1,4 +1,5 @@
 import type { LinkDisclosure, LinkEntry, UnreadProject } from "./issue.ts";
+import type { LimitExceededDetails } from "./limits.ts";
 import type { SecretDetails } from "./secrets.ts";
 
 /** Why a file can't be read at all: the file itself is broken. */
@@ -304,7 +305,8 @@ export interface Diagnostic {
 		| EntryDiagnosticDetails
 		| OtherSideDiagnosticDetails
 		| ControlPendingDetails
-		| SecretDetails;
+		| SecretDetails
+		| LimitExceededDetails;
 }
 
 /** The control an `execution.control_pending` warning names (ADR 0030). */

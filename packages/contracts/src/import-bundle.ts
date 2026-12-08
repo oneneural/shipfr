@@ -279,7 +279,7 @@ export interface BundleCheck {
 /** The most problems a check lists. */
 export const BUNDLE_PROBLEMS_SHOWN = 1000;
 
-/** The largest `bundle.jsonl` ShipFR reads, in bytes. */
+/** The largest `bundle.jsonl` ShipFR reads by default, in bytes: `limits.import_bytes` sets it (ADR 0033). */
 export const BUNDLE_MAX_BYTES = 64 * 1024 * 1024;
 
 /**

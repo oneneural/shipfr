@@ -20,6 +20,7 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
 ## What it decides
 
 - **Validation:** every descriptor, issue and cross-file rule of ADR 0001, each with its code, severity and line ([docs/validation.md](docs/validation.md)).
+- **Size limits** ([ADR 0033](../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8)): `limits.ts` (`limitsOf`, `limitExceededError`, `showSettings`, `setSettings`); every write or operation over a limit is `limit.exceeded` and writes nothing, and a skipped file names its limit ([docs/limits.md](docs/limits.md)).
 - **Secrets** ([ADR 0033](../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#secrets-stay-out-ship-104-calls-4-5)): `secrets.ts` (`findSecrets`, `maskSecrets`) and `secret-writes.ts`; every write the journal begins refuses a new secret with `content.secret` unless the call says `allow_secret`, and a file holding one is warned `content.secret_suspected` ([docs/secrets.md](docs/secrets.md)).
 - **Project scope**: `--project` matches a UID, a key (case-insensitive) or a path; a key that matches nothing is tried as a path.
   Without it (or for a path), the project the folder is in: the nearest folder at or above it holding `.shipfr/project.md` wins, like Git, when it is registered; a registered project whose own descriptor is gone still matches its folder.
@@ -144,7 +145,7 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
   The status is a slug or label, written as the slug; the priority is `urgent`, `high`, `medium` or `low` in any case, written lowercase; due is a real `YYYY-MM-DD` date; the delegate is an agent profile name (ADR 0029), written double-quoted; title and assignee are non-empty single lines without control characters or leading or trailing spaces, written exactly as given.
   Labels are a whole new list (`labels`), or labels removed and then appended (`remove_labels`, `add_labels`, matched exactly; adding one already there or removing one that isn't changes nothing); a list left empty is written as `null`.
   The estimate is a number above 0 and `points`, `hours` or `days` (any case, singular or plural, written as the plural).
-  The body is text without NUL, at most 1 MiB.
+  The body is text without NUL; the file it makes is at most `limits.document_bytes` ([limits](docs/limits.md)).
   `null` clears priority, assignee, delegate, labels, estimate or due; the title, status and body can't be cleared.
   The expected revision is `sha256:` with at least the first 12 hex digits.
   Bad input fails before anything is read.

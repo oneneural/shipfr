@@ -15,6 +15,7 @@ import {
 	type EventSink,
 	fanOut,
 	type IdGenerator,
+	type LimitsSource,
 	type Ports,
 	type RestoreStep,
 	type RuntimeStore,
@@ -36,6 +37,7 @@ import {
 	createFileActivityStore,
 	createFileAgents,
 	createFileContentStore,
+	createFileLimits,
 	createFileProjectLocks,
 	createFileRegistry,
 	createFileRuntimeStore,
@@ -48,6 +50,7 @@ import {
 	createReviewSeals,
 	createServiceFiles,
 	createServiceSettings,
+	createSettingsFile,
 	createShipfrFilesReader,
 	createTrustedKeys,
 	createZipWriter,
@@ -152,11 +155,15 @@ type ApiIo = Pick<
  * folder, the clock and new UIDs. The runtime store opens `runtime.sqlite` only when a write first needs it, and the
  * index opens `index.sqlite` only for a search or an index command.
  */
-function realPorts(
-	io: ApiIo,
-): Ports & { readonly activity: FileActivityStore; readonly close: () => void } {
+function realPorts(io: ApiIo): Ports & {
+	readonly activity: FileActivityStore;
+	readonly limits: LimitsSource;
+	readonly close: () => void;
+} {
 	const dataFolder = resolveDataFolder(io);
 	const runtime: FileRuntimeStore = createFileRuntimeStore(dataFolder);
+	// The limits in config.json (ADR 0033), read again whenever the file changes: every reader and writer keeps them.
+	const limits = createFileLimits(dataFolder);
 	// The running service's token, which no project file, index row or snippet may hold (ADR 0033).
 	const credentials = createLiveCredentials(dataFolder);
 	const index = createFileSearchIndex(dataFolder, { credentials });
@@ -171,7 +178,12 @@ function realPorts(
 			index.close();
 			activity.close();
 		},
-		content: createFileContentStore(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
+		content: createFileContentStore({
+			limits,
+			...(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
+		}),
+		limits,
+		settings: createSettingsFile(dataFolder),
 		seals: createReviewSeals(dataFolder),
 		// Backups (ADR 0032): the service writes them only into `backups/`; `--output` is the CLI's own process's.
 		backup: {
@@ -191,8 +203,8 @@ function realPorts(
 		},
 		registry: createFileRegistry(dataFolder),
 		agents: createFileAgents(dataFolder),
-		backlog: createBacklogReader(),
-		bundle: createBundleReader(),
+		backlog: createBacklogReader({ limits }),
+		bundle: createBundleReader({ limits }),
 		git: createGitReader({ env: io.env }),
 		// SHIPFR_PROJECTS_HOME and ~/ShipFR (ADR 0016): the home, from the environment bin.ts passes.
 		home: createHomeFolders({ env: io.env, home: io.home }),
@@ -217,9 +229,13 @@ export function createServing(
 	watching: ProjectWatching;
 	recover: () => Promise<void>;
 	close: () => void;
+	requestBytes: number;
 } {
 	return (events) => {
-		const ports = realPorts(io);
+		const base = realPorts(io);
+		// Read once as the service starts (ADR 0033): a change needs a restart, which setSettings says.
+		const requestBytes = base.limits.current().request_bytes;
+		const ports = { ...base, runningService: async () => ({ request_bytes: requestBytes }) };
 		// Each change goes to the event stream and the activity log (ADR 0024); a skipped entry is logged once per reason.
 		const logged = new Set<string>();
 		const recorder = createActivitySink(ports.activity, ports.clock, (skipped) => {
@@ -258,6 +274,7 @@ export function createServing(
 				...(io.watch?.armLooked === undefined ? {} : { onArmLook: io.watch.armLooked }),
 			}),
 			close: ports.close,
+			requestBytes,
 		};
 	};
 }
@@ -276,6 +293,11 @@ export function main(io: AppIo): Promise<number> {
 	// In-process, a write's change is told only to the activity log (ADR 0024): no stream, nothing watched.
 	const inProcess = createShipfr({
 		...ports,
+		// A service running beside this process (another version's): its request body limit isn't known here.
+		runningService: async () => {
+			const { record, lock, lockDead } = await files.read();
+			return record !== null && lock !== null && !lockDead ? { request_bytes: null } : null;
+		},
 		events: createActivitySink(ports.activity, ports.clock),
 		// `export archive` writes its file here, never through the service (ADR 0025).
 		archive: { files: createShipfrFilesReader(), writer: createZipWriter(), version: VERSION },

@@ -403,7 +403,12 @@ describe("backup create", () => {
 				why: "bound_repository",
 			},
 		]);
-		expect(result.skipped).toContainEqual({ path: "assets/big.png", reason: "too_large" });
+		expect(result.skipped).toContainEqual({
+			path: "assets/big.png",
+			reason: "too_large",
+			limit: "image_bytes",
+			max: 10 * 1024 * 1024,
+		});
 		expect(result.left_out.map((item) => item.what)).toContain("browser_key");
 	});
 

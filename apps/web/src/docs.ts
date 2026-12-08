@@ -305,7 +305,7 @@ export const REFUSAL_TEXT: Readonly<Record<DocumentRefusal, string>> = {
 	excluded: "excluded from its mount",
 	not_markdown: "not Markdown text",
 	missing: "no such file",
-	too_large: "larger than 1 MiB",
+	too_large: "larger than the size limit",
 	no_record: "no document has that record ID",
 	duplicate: "more than one document has that record ID",
 };
@@ -430,7 +430,7 @@ export const LINK_PROBLEM_TEXT: Readonly<Record<LinkProblemReason, string>> = {
 	outside_mount: "Outside the mounted folders",
 	excluded: "Excluded from its mount",
 	not_markdown: "Not Markdown text",
-	too_large: "Larger than 1 MiB",
+	too_large: "Larger than the size limit",
 	case_mismatch: "Differs only in case from",
 	no_record: "No document has that record ID",
 };

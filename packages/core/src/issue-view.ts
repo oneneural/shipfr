@@ -16,6 +16,7 @@ import type {
 import { readPlan } from "@shipfr/markdown";
 import { criteriaDiagnostics, criteriaOf, readCriteria } from "./criteria.ts";
 import { hasError, locate, sortDiagnostics } from "./frontmatter-rules.ts";
+import { unreadableDiagnostic } from "./limits.ts";
 import type { SourceRead } from "./ports.ts";
 import { isRank, RANK_READ_MAX } from "./rank.ts";
 import { suspectedInSource } from "./secret-writes.ts";
@@ -151,13 +152,7 @@ function checkIssue(
 	};
 
 	if (read.kind === "unreadable") {
-		const diagnostics: Diagnostic[] = [
-			{
-				code: "file.unreadable",
-				severity: "error",
-				message: `${file} can't be read: ${read.message}.`,
-			},
-		];
+		const diagnostics: Diagnostic[] = [unreadableDiagnostic(file, read)];
 		return {
 			...none,
 			detail: complete(

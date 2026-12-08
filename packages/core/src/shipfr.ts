@@ -87,6 +87,7 @@ import {
 import { verifyBacklogImport } from "./import-verify.ts";
 import { indexStatus, rebuildIndex } from "./index-admin.ts";
 import { listIssues, showIssue } from "./issues.ts";
+import { limitsOf, setSettings, showSettings } from "./limits.ts";
 import { listDocLinks } from "./link-problems.ts";
 import { listMilestones, showMilestone } from "./milestone-views.ts";
 import { createMilestone, editMilestone } from "./milestone-writes.ts";
@@ -672,6 +673,7 @@ function buildShipfr(ports: Ports): Shipfr {
 						resolve: async (itemScope) =>
 							resolveProject(itemScope, await projects(), reader.content, git),
 						edit: (project, edit) => editIssue(ports, project, edit),
+						maxItems: limitsOf(ports).bulk_items,
 					},
 					scope,
 					input,
@@ -1261,6 +1263,9 @@ function buildShipfr(ports: Ports): Shipfr {
 						);
 				}
 			}),
+		// The settings in config.json (ADR 0033): limits now; written under the registry lock.
+		showSettings: () => guard(() => showSettings(ports)),
+		setSettings: (input) => guard(() => setSettings(ports, input)),
 		// `export bundle` (SHIP-315.1): reads the project and writes nothing.
 		exportBundle: ({ scope }) =>
 			guard(() => inProject(scope, "read", (project) => exportBundle(reader.content, project))),

@@ -149,7 +149,7 @@ export function attachmentsOf(
 				: outsideRoot(link.to)
 					? "outside_root"
 					: link.at_source === "resolved"
-						? // The one image a backup leaves out that resolved on the source: larger than MAX_IMAGE_BYTES.
+						? // The one image a backup leaves out that resolved on the source: larger than limits.image_bytes.
 							"too_large"
 						: "missing";
 		notCarried.push({ from: link.from, to: link.to, why });

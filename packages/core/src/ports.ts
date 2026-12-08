@@ -12,6 +12,9 @@ import type {
 	HomeGit,
 	IndexFileView,
 	IndexMode,
+	LimitExceededDetails,
+	LimitName,
+	Limits,
 	Outcome,
 	ParsedSource,
 	ShipfrError,
@@ -28,7 +31,12 @@ import type { SecretPolicy } from "./secret-writes.ts";
 /** What a project file holds: nothing, bytes that can't be read (with the reason), or the parse result. */
 export type SourceRead =
 	| { readonly kind: "missing" }
-	| { readonly kind: "unreadable"; readonly message: string }
+	| {
+			readonly kind: "unreadable";
+			readonly message: string;
+			/** When it is larger than `limits.document_bytes` (ADR 0033): the limit, its value and the file's size. */
+			readonly limit?: LimitExceededDetails;
+	  }
 	| {
 			readonly kind: "read";
 			readonly source: ParsedSource;
@@ -151,6 +159,11 @@ export type IssueStampsRead =
 
 /** Reading project files. Read operations get only this, so they can't write (SHIP-45). */
 export interface ContentReader {
+	/**
+	 * The limits the store reads and writes project files by (ADR 0033): the same source as `Ports.limits`. None: every
+	 * limit at its default (tests).
+	 */
+	readonly limits?: LimitsSource;
 	/** The real path of the folder at `path` resolved against `base`, or null when there is no such folder. */
 	resolveDirectory(base: string, path: string): Promise<string | null>;
 	/** The nearest folder at or above `start` (a real path) that holds `.shipfr/project.md`, or null. */
@@ -470,8 +483,8 @@ export type ExecutionWrite =
 	| { readonly kind: "written"; readonly revision: string }
 	| { readonly kind: "stale"; readonly currentRevision: string }
 	| { readonly kind: "missing" }
-	/** The file would pass `MAX_EXECUTION_BYTES`. */
-	| { readonly kind: "too_large"; readonly size: number }
+	/** The file would pass `limits.document_bytes` (ADR 0033), `max`. */
+	| { readonly kind: "too_large"; readonly size: number; readonly max: number }
 	| { readonly kind: "refused"; readonly message: string };
 
 /**
@@ -495,8 +508,8 @@ export type DocumentCreateWrite =
 	| { readonly kind: "created"; readonly revision: string }
 	/** Something (a file, a folder, a link) already has the name. */
 	| { readonly kind: "exists" }
-	/** The file would pass `MAX_DOCUMENT_BYTES`. */
-	| { readonly kind: "too_large"; readonly size: number }
+	/** The file would pass `limits.document_bytes` (ADR 0033), `max`. */
+	| { readonly kind: "too_large"; readonly size: number; readonly max: number }
 	/**
 	 * Its folder can't hold it: a symbolic link along the way leads out of the mount (`outside_mount`) or the project
 	 * root (`outside_root`), or a file stands where a folder must be (`not_folder`).
@@ -527,7 +540,8 @@ export type DocumentWrite =
 	| { readonly kind: "refused"; readonly diagnostics: readonly Diagnostic[] }
 	/** Not a regular file inside its mount any more: gone, or a link out of it. */
 	| { readonly kind: "missing" }
-	| { readonly kind: "too_large"; readonly size: number };
+	/** The file would pass `limits.document_bytes` (ADR 0033), `max`. */
+	| { readonly kind: "too_large"; readonly size: number; readonly max: number };
 
 /** What happened to a document the writer was asked to remove. Nothing is removed unless it is `removed`. */
 export type DocumentRemove =
@@ -2191,14 +2205,20 @@ export type BundleRead =
 	| { readonly kind: "missing" }
 	/** A folder that holds no `bundle.jsonl`. */
 	| { readonly kind: "no_bundle"; readonly folder: string }
-	| { readonly kind: "too_large"; readonly path: string; readonly size: number }
+	/** Larger than `limits.import_bytes` (ADR 0033), `max`: never read. */
+	| {
+			readonly kind: "too_large";
+			readonly path: string;
+			readonly size: number;
+			readonly max: number;
+	  }
 	| { readonly kind: "unreadable"; readonly message: string };
 
 /** Reads import bundles, read-only, never creating, changing or locking anything (ADR 0019). */
 export interface BundleReader {
 	/**
 	 * The bundle at `path` resolved against `base`: a file, or a folder holding `bundle.jsonl`. `files/` is the folder
-	 * beside the bundle file. Larger than `BUNDLE_MAX_BYTES` is `too_large`.
+	 * beside the bundle file. Larger than `limits.import_bytes` is `too_large`.
 	 */
 	readBundle(base: string, path: string): Promise<BundleRead>;
 	/**
@@ -2356,6 +2376,39 @@ export interface Ports {
 	readonly secrets?: SecretPolicy;
 	/** Backups (ADR 0032): the service's and the CLI's ShipFR have it; `createBackup` and `listBackups` need it. */
 	readonly backup?: BackupPorts;
+	/** The limits in effect (ADR 0033), read by each rule that keeps one; none: every limit at its default (tests). */
+	readonly limits?: LimitsSource;
+	/** The settings in `config.json` (ADR 0033), for `showSettings` and `setSettings`; none: both are refused. */
+	readonly settings?: SettingsStore;
+	/**
+	 * The service this ShipFR runs in, or one running beside it: the request body limit it read when it started (null
+	 * when unknown). None, or an answer of null: no service runs. `setSettings` says from it whether a restart is needed.
+	 */
+	readonly runningService?: () => Promise<{ readonly request_bytes: number | null } | null>;
+}
+
+/**
+ * The limits in effect now (ADR 0033): `config.json`'s `limits` over the defaults. Synchronous, as the content store's
+ * reads are; it re-reads the file only when it changed. A bad `limits` throws `store.registry_invalid`.
+ */
+export interface LimitsSource {
+	current(): Limits;
+}
+
+/** `limits` in the data folder's `config.json` (ADR 0033); SHIP-346.8 adds `retention`. */
+export interface SettingsStore {
+	/** The file, `config.json` in the data folder. */
+	readonly path: string;
+	/** The limits the file sets; the others are at their defaults. Never creates anything. */
+	read(): Promise<Partial<Limits>>;
+	/**
+	 * Sets one limit, or removes it (`value` null, or its default), under the registry lock with every other key kept;
+	 * `limits` goes once empty. Answers the limits the file set before and after.
+	 */
+	setLimit(
+		name: LimitName,
+		value: number | null,
+	): Promise<{ readonly previous: Partial<Limits>; readonly next: Partial<Limits> }>;
 }
 
 /** Where the detector learns ShipFR's own live credentials: the running service's token (ADR 0033). */

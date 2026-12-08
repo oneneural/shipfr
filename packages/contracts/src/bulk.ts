@@ -7,7 +7,10 @@ import type { SecretAllowance } from "./secrets.ts";
 // Bulk edits (ADR 0031, SHIP-151): one change to many issues, each its own revision-checked write, with a result per
 // issue and no rollback.
 
-/** The most issues one bulk edit takes; more is `bulk.too_many` and nothing is written. */
+/**
+ * The most issues one bulk edit takes by default: `limits.bulk_items` (ADR 0033) sets it, and more is `limit.exceeded`
+ * with nothing written.
+ */
 export const BULK_MAX_ITEMS = 500;
 
 /** The fields a bulk edit may change: `issue edit`'s, as ADR 0031 lists them. */

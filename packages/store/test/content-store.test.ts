@@ -189,9 +189,16 @@ describe("reading issue files", () => {
 		const root = withIssues();
 		const issues = join(root, ".shipfr", "issues");
 		writeFileSync(join(issues, "ATL-6-big.md"), `${ISSUE}${"x".repeat(1024 * 1024)}`);
+		const size = Buffer.byteLength(`${ISSUE}${"x".repeat(1024 * 1024)}`);
 		expect(await store.readIssueFile(root, "ATL-6-big.md")).toStrictEqual({
 			kind: "unreadable",
-			message: "it is larger than 1048576 bytes",
+			message: "it is larger than document_bytes (1,048,576 bytes)",
+			limit: {
+				limit: "document_bytes",
+				max: 1024 * 1024,
+				size,
+				path: ".shipfr/issues/ATL-6-big.md",
+			},
 		});
 		writeFileSync(join(issues, "ATL-7-locked.md"), ISSUE);
 		chmodSync(join(issues, "ATL-7-locked.md"), 0o000);

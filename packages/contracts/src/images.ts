@@ -2,8 +2,9 @@ import type { Outcome, Scope } from "./api.ts";
 import type { ProjectRef } from "./issue.ts";
 
 /**
- * The largest image ShipFR reads, in bytes (SHIP-305.3, ADR 0010's amendment of 2026-12-05): a larger file is refused
- * as `too_large` from its size on disk, before it is read. Large media belongs in Git LFS (docs/guide.md).
+ * The largest image ShipFR reads by default, in bytes (SHIP-305.3, ADR 0010's amendment of 2026-12-05):
+ * `limits.image_bytes` sets it (ADR 0033). A larger file is refused as `too_large` from its size on disk, before it is
+ * read. Large media belongs in Git LFS (docs/guide.md).
  */
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
@@ -28,7 +29,7 @@ export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp"] as const;
  * - `not_image`: its name or its bytes are not a PNG, JPEG, GIF or WebP image;
  * - `svg`: an SVG image, which this version doesn't show;
  * - `lfs_pointer`: a Git LFS pointer whose file was not fetched;
- * - `too_large`: larger than `MAX_IMAGE_BYTES`, or wider or taller than `MAX_IMAGE_SIDE`.
+ * - `too_large`: larger than `limits.image_bytes`, or wider or taller than `MAX_IMAGE_SIDE`.
  */
 export type ImageRefusal =
 	| "path_form"

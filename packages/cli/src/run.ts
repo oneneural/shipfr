@@ -31,6 +31,7 @@ import { registerRelease } from "./commands/release.ts";
 import { registerAsk, registerRequest } from "./commands/request.ts";
 import { registerSearch } from "./commands/search.ts";
 import { registerService } from "./commands/service.ts";
+import { registerSettings } from "./commands/settings.ts";
 import { registerView } from "./commands/view.ts";
 import { registerWorkflow } from "./commands/workflow.ts";
 import { EXIT_OK, EXIT_USAGE } from "./exit-codes.ts";
@@ -103,6 +104,7 @@ export async function runCli(io: CliIo): Promise<number> {
 	registerHome(cli, program);
 	registerAgent(cli, program);
 	registerService(cli, program);
+	registerSettings(cli, program);
 	registerMcp(cli, program);
 	allowSecret = addSecretFlag(program);
 

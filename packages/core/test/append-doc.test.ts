@@ -243,7 +243,16 @@ describe("appendDoc", () => {
 			error(await append("docs/guide.md", ask)).details?.reason;
 		expect(await reason({ heading: "Setup", text: " \n\t\n" })).toBe("blank");
 		expect(await reason({ heading: "Setup", text: "a\0b" })).toBe("text");
-		expect(await reason({ heading: "Setup", text: "x".repeat(2_000_000) })).toBe("too_large");
+		const tooMuch = error(
+			await append("docs/guide.md", { heading: "Setup", text: "x".repeat(2_000_000) }),
+		);
+		expect(tooMuch.code).toBe("limit.exceeded");
+		expect(tooMuch.details).toEqual({
+			limit: "document_bytes",
+			max: 1024 * 1024,
+			size: 2_000_000,
+			path: "docs/guide.md",
+		});
 		expect(await reason({ heading: " ", text: "x" })).toBe("heading");
 		expect(await reason({ heading: "A\nB", text: "x" })).toBe("heading");
 		expect(await reason({ heading: "##", text: "x" })).toBe("heading");

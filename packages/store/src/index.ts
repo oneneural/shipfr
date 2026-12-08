@@ -47,8 +47,10 @@ export {
 export { isProcessAlive } from "./lock.ts";
 export { createFileProjectLocks } from "./project-locks.ts";
 export {
+	createFileLimits,
 	createFileRegistry,
 	createServiceSettings,
+	createSettingsFile,
 	type RegistryOptions,
 	type ServiceSettingsFile,
 } from "./registry.ts";

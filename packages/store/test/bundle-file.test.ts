@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BUNDLE_MAX_BYTES } from "@shipfr/contracts";
+import { BUNDLE_MAX_BYTES, DEFAULT_LIMITS } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { createBundleReader } from "../src/index.ts";
 import { snapshot, tempFolder } from "./temp.ts";
@@ -121,7 +121,7 @@ describe("createBundleReader", () => {
 		});
 	});
 
-	it("refuses a bundle larger than BUNDLE_MAX_BYTES without reading it", async () => {
+	it("refuses a bundle larger than limits.import_bytes without reading it", async () => {
 		const root = realpathSync(tempFolder());
 		write(root, "big.jsonl", "");
 		truncateSync(join(root, "big.jsonl"), BUNDLE_MAX_BYTES + 1);
@@ -129,6 +129,19 @@ describe("createBundleReader", () => {
 			kind: "too_large",
 			path: join(root, "big.jsonl"),
 			size: BUNDLE_MAX_BYTES + 1,
+			max: BUNDLE_MAX_BYTES,
 		});
+		// Set lower (ADR 0033), the limit is read at each call.
+		let importBytes = 65_536;
+		const limits = { current: () => ({ ...DEFAULT_LIMITS, import_bytes: importBytes }) };
+		write(root, "small.jsonl", "x".repeat(65_537));
+		const reader = createBundleReader({ limits });
+		expect(await reader.readFile(root, "small.jsonl")).toMatchObject({
+			kind: "too_large",
+			size: 65_537,
+			max: 65_536,
+		});
+		importBytes = 65_537;
+		expect(await reader.readFile(root, "small.jsonl")).toMatchObject({ kind: "read" });
 	});
 });

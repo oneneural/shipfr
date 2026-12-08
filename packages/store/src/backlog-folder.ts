@@ -2,11 +2,16 @@ import { createHash } from "node:crypto";
 import { constants, type Dirent } from "node:fs";
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import type { BacklogFile, BacklogFolderRead, BacklogReader } from "@shipfr/core";
+import { DEFAULT_LIMITS } from "@shipfr/contracts";
+import {
+	type BacklogFile,
+	type BacklogFolderRead,
+	type BacklogReader,
+	type LimitsSource,
+	overLimitReason,
+} from "@shipfr/core";
 import { errorCode } from "./io-failure.ts";
 
-/** The most ShipFR reads of one file, as for project files. */
-const MAX_FILE_BYTES = 1024 * 1024;
 const NOT_THERE = new Set(["ENOENT", "ENOTDIR"]);
 const CONFIG = "config.yml";
 /** Backlog.md 1.57's config, beside the backlog folder; it wins over `config.yml` inside (SHIP-290). */
@@ -30,7 +35,13 @@ const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants
  * following a symbolic link. Nothing is created, changed or locked, so a dry run leaves the source byte for byte as it
  * was.
  */
-export function createBacklogReader(): BacklogReader {
+export function createBacklogReader(
+	options: {
+		/** `limits.document_bytes` (ADR 0033), what each file is read up to; none: its default. */
+		readonly limits?: LimitsSource;
+	} = {},
+): BacklogReader {
+	const max = (): number => (options.limits?.current() ?? DEFAULT_LIMITS).document_bytes;
 	return {
 		async readBacklogFolder(base, path): Promise<BacklogFolderRead> {
 			const absolute = resolve(base, path);
@@ -46,20 +57,20 @@ export function createBacklogReader(): BacklogReader {
 			const skipped: { path: string; reason: string }[] = [];
 			// Backlog.md's own order: backlog.config.yml at the project's root when present, else config.yml inside.
 			let name = `../${ROOT_CONFIG}`;
-			let config = await readFile(dirname(folder), ROOT_CONFIG);
+			let config = await readFile(dirname(folder), ROOT_CONFIG, max());
 			if (config.kind === "missing") {
 				name = CONFIG;
-				config = await readFile(folder, CONFIG);
+				config = await readFile(folder, CONFIG, max());
 			}
 			if (config.kind === "missing") {
-				const root = await readFile(folder, ROOT_CONFIG);
+				const root = await readFile(folder, ROOT_CONFIG, max());
 				if (root.kind === "read") return { kind: "root", folder, config: root.file };
 				return { kind: "not_backlog" };
 			}
 			if (config.kind === "skipped") skipped.push({ path: name, reason: config.reason });
 			else files.push({ ...config.file, path: name });
 			for (const { path: inside, deep } of FOLDERS) {
-				await walk(folder, inside, deep, files, skipped);
+				await walk(folder, inside, deep, files, skipped, max());
 			}
 			files.sort((a, b) => compare(a.path, b.path));
 			skipped.sort((a, b) => compare(a.path, b.path));
@@ -87,6 +98,7 @@ async function walk(
 	deep: boolean,
 	files: BacklogFile[],
 	skipped: { path: string; reason: string }[],
+	max: number,
 ): Promise<void> {
 	let entries: Dirent[];
 	try {
@@ -102,9 +114,9 @@ async function walk(
 		if (entry.isSymbolicLink()) {
 			skipped.push({ path, reason: "it is a symbolic link, which the import doesn't follow" });
 		} else if (entry.isDirectory()) {
-			if (deep) await walk(root, path, deep, files, skipped);
+			if (deep) await walk(root, path, deep, files, skipped, max);
 		} else if (entry.name.toLowerCase().endsWith(".md")) {
-			const read = await readFile(root, path);
+			const read = await readFile(root, path, max);
 			if (read.kind === "read") files.push(read.file);
 			else if (read.kind === "skipped") skipped.push({ path, reason: read.reason });
 		}
@@ -116,8 +128,8 @@ type FileRead =
 	| { readonly kind: "missing" }
 	| { readonly kind: "skipped"; readonly reason: string };
 
-/** One regular file, read-only, never through a symbolic link, at most `MAX_FILE_BYTES`. */
-async function readFile(root: string, path: string): Promise<FileRead> {
+/** One regular file, read-only, never through a symbolic link, at most `max` bytes. */
+async function readFile(root: string, path: string, max: number): Promise<FileRead> {
 	const absolute = join(root, path);
 	try {
 		const info = await lstat(absolute);
@@ -138,9 +150,7 @@ async function readFile(root: string, path: string): Promise<FileRead> {
 	try {
 		const info = await handle.stat();
 		if (!info.isFile()) return { kind: "skipped", reason: "it is not a regular file" };
-		if (info.size > MAX_FILE_BYTES) {
-			return { kind: "skipped", reason: `it is larger than ${MAX_FILE_BYTES} bytes` };
-		}
+		if (info.size > max) return { kind: "skipped", reason: overLimitReason("document_bytes", max) };
 		const bytes = new Uint8Array(await handle.readFile());
 		return { kind: "read", file: { path, bytes, modifiedAt: info.mtime.toISOString() } };
 	} catch (error) {

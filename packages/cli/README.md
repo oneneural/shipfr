@@ -66,7 +66,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   one change to many issues ([ADR 0031](../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#bulk-edits-ship-151-call-10)), named by readable ID (of any registered project) or found with `--where`, which takes `issue list`'s filters as `field=values` (`--where status=todo --where label=web,api`; `none` for none; `blocked=yes|no`, `claimed=yes|no`).
   The change flags are `issue edit`'s for status, priority, assignee, delegate, labels (`--labels`, `--add-label`, `--remove-label`), type, milestone, epic, cycle and release, with their `--no-` and `--clear` forms.
   It previews every issue under its project first; on a terminal it asks `Apply to N issues? [y/N]`, without one (or with `--json`) it needs `--yes`, and `--dry-run` only shows. Each issue is then its own revision-checked edit, at the revision the preview read, with no rollback.
-  It prints a line per issue (changed, already so, failed with its code and reason, or not reached), a count per project and in all, and exits 1 when any issue failed. More than 500 issues exits 2 with `bulk.too_many`. With `--idempotency-key` a resend changes each issue at most once ([output](docs/output.md#bulk-edits)).
+  It prints a line per issue (changed, already so, failed with its code and reason, or not reached), a count per project and in all, and exits 1 when any issue failed. More than `limits.bulk_items` issues (500 by default) exits 5 with `limit.exceeded`. With `--idempotency-key` a resend changes each issue at most once ([output](docs/output.md#bulk-edits)).
 - `shipfr issue next [--claim [--start]] [--for 30m|2h] [--actor NAME] [--idempotency-key K]`, or `shipfr next`: the issue to start: the first of `issue ready`.
   With `--claim`, picks and claims it for the actor in one step, so two agents never get the same one; the status is unchanged.
   `--start` also opens an execution under the claim, with the runner, place and dispatch flags of `execution start`.
@@ -264,7 +264,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   A record ID two documents share is a `document.duplicate_id` warning naming both paths.
   Writes nothing.
 - `shipfr doc show <path|id>`: one document by its path from the project root, or by its record ID (`decision-1`, `doc-1`): title, frontmatter, body and the issues that link to it, read in place.
-  A path outside a mount, excluded, not Markdown or over 1 MiB, an ID no document has, or one two documents share (both paths in `details.paths`), is `not_found.document` with its reason (exit 3).
+  A path outside a mount, excluded, not Markdown or over `limits.document_bytes`, an ID no document has, or one two documents share (both paths in `details.paths`), is `not_found.document` with its reason (exit 3).
   A body link that names no document, or several, is a warning with its line and reason or candidates.
   Writes nothing.
 - `shipfr doc links [--problems] [--limit <n>] [--cursor <c>]`: every relative and wiki link to a document in the project's documents and issue bodies, by file and line, with the document it names or why it names none ([broken links](docs/output.md#broken-and-ambiguous-links)); `--problems` keeps the broken and ambiguous ones.

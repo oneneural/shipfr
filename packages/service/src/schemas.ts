@@ -88,6 +88,7 @@ import {
 	type Scope,
 	type SearchInput,
 	type SetHomeInput,
+	type SettingsSetInput,
 	type ShipfrApi,
 	type ShowAgentInput,
 	type ShowControlInput,
@@ -1332,6 +1333,10 @@ const importFile = exact<ImportFileInput>()(
 	}),
 );
 
+const setSettings = exact<SettingsSetInput>()(
+	z.strictObject({ name: text, value: z.union([z.number(), text, z.null()]) }),
+);
+
 /** Methods that take no input get `{}` as their body. */
 const none = z.strictObject({});
 
@@ -1443,4 +1448,6 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	listBackups: none,
 	restoreBackup,
 	importFile,
+	showSettings: none,
+	setSettings,
 };
