@@ -1,4 +1,9 @@
-import type { ActivityEntry, ActivityKind, WorkflowState } from "@shipfr/contracts";
+import type {
+	ActivityEntry,
+	ActivityKind,
+	ActivityRetention,
+	WorkflowState,
+} from "@shipfr/contracts";
 import { statusLabel } from "./statuses.ts";
 
 /**
@@ -36,9 +41,17 @@ export const ACTIVITY_GROUPS: readonly {
 	{ group: "comments", label: "Comments", kinds: ["comment.added", "comment.changed"] },
 	{ group: "git", label: "Git links", kinds: ["git_link.added", "git_link.changed"] },
 	{ group: "reviews", label: "Plan reviews", kinds: ["review.added", "review.changed"] },
-	{ group: "evidence", label: "Evidence", kinds: ["evidence.added", "evidence.changed"] },
+	{
+		group: "evidence",
+		label: "Evidence",
+		kinds: ["evidence.added", "evidence.changed", "evidence.removed"],
+	},
 	{ group: "documents", label: "Documents", kinds: ["document.saved"] },
-	{ group: "executions", label: "Executions", kinds: ["execution.started", "execution.ended"] },
+	{
+		group: "executions",
+		label: "Executions",
+		kinds: ["execution.started", "execution.ended", "execution.removed"],
+	},
 	{
 		group: "projects",
 		label: "Projects",
@@ -59,6 +72,33 @@ export interface ActivityParams {
 }
 
 /** The URL's filters: a group it doesn't know and an empty name are dropped. */
+/**
+ * What the Activity pages say this machine keeps (ADR 0033): off, or the days, and the groups of kinds it doesn't
+ * record, so a gap isn't read as nothing happening.
+ */
+export function keptText(retention: ActivityRetention): string {
+	if (!retention.recording) {
+		return "Activity is off on this machine: nothing new is recorded. The changes kept from before are shown.";
+	}
+	const kept = `Changes made on this machine, kept ${retention.days} days.`;
+	const chosen = retention.kinds;
+	if (chosen === null) return kept;
+	const left = ACTIVITY_GROUPS.filter((group) =>
+		group.kinds.every((kind) => !chosen.includes(kind)),
+	);
+	const some = ACTIVITY_GROUPS.filter(
+		(group) => !left.includes(group) && group.kinds.some((kind) => !chosen.includes(kind)),
+	);
+	// In a sentence: "comments", but "Git links" keeps its capital.
+	const word = (label: string): string =>
+		label.replace(/^(?!Git\b)./, (first) => first.toLowerCase());
+	const parts = [
+		...left.map((group) => word(group.label)),
+		...some.map((group) => `some ${word(group.label)}`),
+	];
+	return parts.length === 0 ? kept : `${kept} Not recorded: ${parts.join(", ")}.`;
+}
+
 export function activityParams(raw: Record<string, unknown>): ActivityParams {
 	const who = typeof raw.who === "string" && raw.who.trim() !== "" ? raw.who.trim() : undefined;
 	const kind = ACTIVITY_GROUPS.find((each) => each.group === raw.kind)?.group;
@@ -173,12 +213,16 @@ export function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] | 
 		}
 		case "evidence.changed":
 			return { verb: "changed evidence on", after: entry.evidence?.id ?? null };
+		case "evidence.removed":
+			return { verb: "pruned evidence of", after: entry.evidence?.id ?? null };
 		case "git_link.changed":
 			return { verb: "changed a Git link on", after: entry.git_link?.id ?? null };
 		case "document.saved":
 			return { verb: "saved", after: null };
 		case "execution.started":
 			return { verb: "started work on", after: entry.execution?.id ?? null };
+		case "execution.removed":
+			return { verb: "pruned an attempt of", after: entry.execution?.id ?? null };
 		case "execution.ended":
 			return {
 				verb: "ended work on",

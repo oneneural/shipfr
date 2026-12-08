@@ -1,4 +1,11 @@
-import type { ClaimHolder, Outcome, ShipfrApi, ShipfrError } from "@shipfr/contracts";
+import {
+	type ClaimHolder,
+	DEFAULT_RETENTION,
+	type Outcome,
+	type Retention,
+	type ShipfrApi,
+	type ShipfrError,
+} from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { createShipfr } from "../src/index.ts";
 import {
@@ -28,7 +35,7 @@ const A: ClaimHolder = {
 };
 const B: ClaimHolder = { token: "b".repeat(43), actor: "ship-cx", via: "cli" };
 
-function atlas() {
+function atlas(retention: Partial<Retention> = {}) {
 	const content = new MemoryContent()
 		.descriptor(ROOT, descriptorText(ATLAS_UID, "ATL", "Atlas"))
 		.issue(ROOT, "ATL-42-login.md", issueText(42))
@@ -41,7 +48,12 @@ function atlas() {
 	let next = 0x501;
 	const clock = { now: () => new Date(now) };
 	const ids = { uuid: () => uid(next++) };
-	const api: ShipfrApi = createShipfr({ ...ports, clock, ids });
+	const api: ShipfrApi = createShipfr({
+		...ports,
+		clock,
+		ids,
+		retention: { current: () => ({ ...DEFAULT_RETENTION, ...retention }) },
+	});
 	const scope = { cwd: ROOT };
 	return {
 		ports,
@@ -70,6 +82,44 @@ const at = (ms: number): string => `${new Date(START + ms).toISOString().slice(0
 const iso = (ms: number): string => new Date(START + ms).toISOString();
 
 describe("posting progress", () => {
+	it("refuses a link outside the project under retention.transcripts refuse, writing nothing (ADR 0033)", async () => {
+		const t = atlas({ transcripts: "refuse" });
+		value(await t.start());
+		const before = t.file();
+		const post = (links: readonly string[], body?: string) =>
+			t.api.postProgress({
+				scope: t.scope,
+				ref: "ATL-42",
+				holder: A,
+				...(body === undefined ? { summary: "Built it.", links } : { body }),
+			});
+		expect(error(await post(["ATL-46", "/home/dana/.claude/session.jsonl"]))).toMatchObject({
+			code: "retention.transcript_refused",
+			details: { field: "links", index: 1 },
+		});
+		// A link in the body's own Links section is refused alike.
+		expect(
+			error(await post([], "Built it.\n\n### Links\n\n- file:///tmp/agent.log\n")),
+		).toMatchObject({
+			code: "retention.transcript_refused",
+			details: { field: "links", index: 0 },
+		});
+		expect(t.file()).toBe(before);
+		value(await post(["ATL-46", "https://github.com/acme/atlas/pull/88"]));
+		const kept = atlas();
+		value(await kept.start());
+		value(
+			await kept.api.postProgress({
+				scope: kept.scope,
+				ref: "ATL-42",
+				holder: A,
+				summary: "Built it.",
+				links: ["~/logs/session.jsonl"],
+			}),
+		);
+		expect(kept.file()).toContain("~/logs/session.jsonl");
+	});
+
 	it("appends a Progress entry under the claim, renews its lease, and says the execution waits on a blocker", async () => {
 		const t = atlas();
 		value(await t.start());

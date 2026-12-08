@@ -20,6 +20,9 @@ import type {
 	Limits,
 	Outcome,
 	ParsedSource,
+	Retention,
+	RetentionName,
+	RetentionSet,
 	ServiceStatus,
 	ShipfrError,
 	TrustRecord,
@@ -554,6 +557,24 @@ export type DocumentRemove =
 	/** Not a regular file inside its mount any more: gone, or a link out of it. */
 	| { readonly kind: "missing" };
 
+/** How a removal by `shipfr prune` ended (ADR 0033). */
+export type RecordRemove =
+	| { readonly kind: "removed" }
+	/** Its bytes weren't the listed ones; `keptAside` names the temporary file it was left under, when it was. */
+	| {
+			readonly kind: "changed";
+			readonly currentRevision: string;
+			readonly keptAside: string | null;
+	  }
+	/** No file at the name. */
+	| { readonly kind: "gone" };
+
+/** An interrupted removal's two names now: each one's revision, null when no regular file is there. */
+export interface RemovalState {
+	readonly file: string | null;
+	readonly temp: string | null;
+}
+
 /** A document's revision now, for settling a write to it that stopped mid-way. */
 export type DocumentRevisionRead =
 	| { readonly kind: "read"; readonly revision: string }
@@ -894,6 +915,29 @@ export interface ContentWriter {
 	 * is there or it is gone.
 	 */
 	removeViewFile(root: string, name: string, expectedRevision: string): Promise<DocumentRemove>;
+	/**
+	 * Removes one file `shipfr prune` listed (ADR 0033), `path` relative to the root (`.shipfr/evidence/<name>.md` or
+	 * `.shipfr/executions/<name>.md`, nothing else), under the project lock the caller holds:
+	 * 1. reads it and compares its digest with `expectedRevision` (another: `changed`, nothing recorded);
+	 * 2. records the journal entry (`journal.begin`) with one temporary name in the same folder;
+	 * 3. renames the file to it;
+	 * 4. hashes the temporary file: another digest (an edit outside ShipFR's lock landed meanwhile) renames it back if the
+	 *    name is still free, else leaves it under the temporary name (`kept_aside`), and answers `changed`;
+	 * 5. deletes the temporary file.
+	 */
+	removeRecordFile(
+		root: string,
+		path: string,
+		expectedRevision: string,
+		journal: WriteJournal,
+	): Promise<RecordRemove>;
+	/** What an interrupted removal left (ADR 0033's settle table): the revision at the name and at its temporary name. */
+	readRemoval(root: string, write: WriteEntry): Promise<RemovalState>;
+	/**
+	 * Deletes an interrupted removal's temporary file, and only when it is a regular file with the entry's expected
+	 * revision; anything else is left as it is.
+	 */
+	dropRemovalTemp(root: string, write: WriteEntry): Promise<void>;
 	/**
 	 * Creates a document (ADR 0017) atomically, never over anything that has the name: the mount's real path must be
 	 * inside the root and the new file's folder inside the mount's real path; the missing folders between them, the
@@ -1423,6 +1467,12 @@ export type KeyedOperation =
 	| "view.save"
 	| "view.edit"
 	| "view.remove"
+	/**
+	 * A file `shipfr prune` removes (ADR 0033): `file` is its path relative to the root (`.shipfr/evidence/ATL-42-ev3.md`),
+	 * `expectedRevision` the listed digest, `newRevision` empty (the file is to be gone), one temporary name, no key.
+	 */
+	| "evidence.remove"
+	| "execution.remove"
 	/** The Backlog.md import's writes to the descriptor (its origin, ADR 0017): journal entries only. */
 	| "import.backlog"
 	/**
@@ -2413,6 +2463,11 @@ export interface Ports {
 	readonly backup?: BackupPorts;
 	/** The limits in effect (ADR 0033), read by each rule that keeps one; none: every limit at its default (tests). */
 	readonly limits?: LimitsSource;
+	/**
+	 * The retention settings in effect (ADR 0033): what activity records, `shipfr prune`'s default ages and whether a
+	 * transcript reference may be written. None: every setting at its default (tests).
+	 */
+	readonly retention?: RetentionSource;
 	/** The settings in `config.json` (ADR 0033), for `showSettings` and `setSettings`; none: both are refused. */
 	readonly settings?: SettingsStore;
 	/**
@@ -2437,12 +2492,23 @@ export interface LimitsSource {
 	current(): Limits;
 }
 
-/** `limits` in the data folder's `config.json` (ADR 0033); SHIP-346.8 adds `retention`. */
+/**
+ * The retention settings in effect now (ADR 0033): `config.json`'s `retention` over the defaults, read as
+ * `LimitsSource` reads the limits. A bad `retention` throws `store.registry_invalid`.
+ */
+export interface RetentionSource {
+	current(): Retention;
+}
+
+/** What a retention setting is set to: a number of days or entries, a list of kinds or a word. */
+export type RetentionValue = number | string | readonly string[];
+
+/** `limits` and `retention` in the data folder's `config.json` (ADR 0033). */
 export interface SettingsStore {
 	/** The file, `config.json` in the data folder. */
 	readonly path: string;
-	/** The limits the file sets; the others are at their defaults. Never creates anything. */
-	read(): Promise<Partial<Limits>>;
+	/** The limits and retention settings the file sets; the others are at their defaults. Never creates anything. */
+	read(): Promise<{ readonly limits: Partial<Limits>; readonly retention: RetentionSet }>;
 	/**
 	 * Sets one limit, or removes it (`value` null, or its default), under the registry lock with every other key kept;
 	 * `limits` goes once empty. Answers the limits the file set before and after.
@@ -2451,6 +2517,14 @@ export interface SettingsStore {
 		name: LimitName,
 		value: number | null,
 	): Promise<{ readonly previous: Partial<Limits>; readonly next: Partial<Limits> }>;
+	/**
+	 * Sets one retention setting, or removes it (`value` null, or its default), as `setLimit` does; `retention` goes once
+	 * empty. Core checks the value first.
+	 */
+	setRetention(
+		name: RetentionName,
+		value: RetentionValue | null,
+	): Promise<{ readonly previous: RetentionSet; readonly next: RetentionSet }>;
 }
 
 /** What `project upgrade` runs: core's steps, and in tests a hook after each file written. */

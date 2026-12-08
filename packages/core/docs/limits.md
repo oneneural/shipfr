@@ -35,4 +35,4 @@ A backup's check and restore read up to each limit's highest value, so a backup 
 
 ## Settings
 
-`showSettings` answers every limit with its value, default and bounds. `setSettings` checks the name against `SETTING_NAMES` and parses the value with `settingValue` (a whole number, or a size in `B`, `KiB`, `MiB` or `GiB`), refusing anything else as `invalid_input` before a write. `restart_needed` is true only for `limits.request_bytes` when a running service read another value.
+`showSettings` answers every limit, then every retention setting ([retention](retention.md)), with its value, default and bounds (a word's `choices` instead). `setSettings` checks the name against `SETTING_NAMES` and parses the value with `settingValue` (a whole number, or a size in `B`, `KiB`, `MiB` or `GiB`), refusing anything else as `invalid_input` before a write; a `retention.*` name goes to `retentionValue` (a whole number, a word, or kinds as a list or separated by commas). `restart_needed` is true only for `limits.request_bytes` when a running service read another value.

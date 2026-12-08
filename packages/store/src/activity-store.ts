@@ -72,8 +72,10 @@ const MIGRATIONS: readonly string[] = [
 
 export const ACTIVITY_SCHEMA_VERSION = MIGRATIONS.length;
 
-/** How long an entry is kept: 90 days (ADR 0024). */
-export const ACTIVITY_RETENTION_MS = ACTIVITY_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** How long an entry is kept by default: 90 days (ADR 0024); `retention.activity_days` chooses another (ADR 0033). */
+export const ACTIVITY_RETENTION_MS = ACTIVITY_RETENTION_DAYS * DAY_MS;
 
 /** How often a process prunes, at most, as it records: once an hour by the entries' own times. */
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
@@ -81,6 +83,11 @@ const PRUNE_EVERY_MS = 60 * 60 * 1000;
 export interface ActivityStoreOptions {
 	readonly retentionMs?: number;
 	readonly maxEntries?: number;
+	/**
+	 * The retention chosen in `config.json` (ADR 0033), asked as each entry is recorded: entries older than `days` and
+	 * beyond `entries` are pruned. Over `retentionMs` and `maxEntries`; none: those, or the defaults.
+	 */
+	readonly retention?: () => { readonly days: number; readonly entries: number };
 	readonly busyTimeoutMs?: number;
 	/** Tests: prune at every record. */
 	readonly pruneEveryMs?: number;
@@ -155,8 +162,19 @@ export function createFileActivityStore(
 	options: ActivityStoreOptions = {},
 ): FileActivityStore {
 	const path = join(dataFolder, ACTIVITY_FILE);
-	const retentionMs = options.retentionMs ?? ACTIVITY_RETENTION_MS;
-	const maxEntries = options.maxEntries ?? ACTIVITY_MAX_ENTRIES;
+	const fixedMs = options.retentionMs ?? ACTIVITY_RETENTION_MS;
+	const fixedEntries = options.maxEntries ?? ACTIVITY_MAX_ENTRIES;
+	/** The chosen days and entries, or the fixed ones when none is chosen or it can't be read (a bad config.json). */
+	const keep = (): { readonly ms: number; readonly entries: number } => {
+		if (options.retention === undefined) return { ms: fixedMs, entries: fixedEntries };
+		try {
+			const { days, entries } = options.retention();
+			// 0 days is recording off: nothing is recorded, so nothing is pruned on its account.
+			return { ms: days > 0 ? days * DAY_MS : fixedMs, entries };
+		} catch {
+			return { ms: fixedMs, entries: fixedEntries };
+		}
+	};
 	const busyTimeoutMs = options.busyTimeoutMs ?? 5000;
 	const pruneEveryMs = options.pruneEveryMs ?? PRUNE_EVERY_MS;
 	let writable: DatabaseSync | undefined;
@@ -164,6 +182,8 @@ export function createFileActivityStore(
 	/** The last refusal and the file's stats then: the file is tried again once they differ. */
 	let refused: { readonly refusal: Refusal; readonly stats: string } | undefined;
 	let prunedAt: number | undefined;
+	/** The values the last prune used: a change (a lowered setting) prunes at the next record. */
+	let prunedBy: string | undefined;
 
 	const openWritable = (): DatabaseSync => {
 		if (writable !== undefined) return writable;
@@ -184,12 +204,21 @@ export function createFileActivityStore(
 	};
 
 	const prune = (db: DatabaseSync, nowMs: number): void => {
-		if (prunedAt !== undefined && nowMs - prunedAt < pruneEveryMs && nowMs >= prunedAt) return;
+		const { ms, entries } = keep();
+		const by = `${ms}:${entries}`;
+		if (
+			prunedBy === by &&
+			prunedAt !== undefined &&
+			nowMs - prunedAt < pruneEveryMs &&
+			nowMs >= prunedAt
+		)
+			return;
 		prunedAt = nowMs;
-		db.prepare("DELETE FROM activity WHERE at_ms < ?").run(nowMs - retentionMs);
+		prunedBy = by;
+		db.prepare("DELETE FROM activity WHERE at_ms < ?").run(nowMs - ms);
 		db.prepare(
 			"DELETE FROM activity WHERE seq <= (SELECT seq FROM activity ORDER BY seq DESC LIMIT 1 OFFSET ?)",
-		).run(maxEntries);
+		).run(entries);
 	};
 
 	return {
@@ -239,6 +268,7 @@ export function createFileActivityStore(
 					} catch {
 						// Pruning waits for the next try; the entry is kept.
 						prunedAt = undefined;
+						prunedBy = undefined;
 					}
 				}
 				return { kind: "recorded" };

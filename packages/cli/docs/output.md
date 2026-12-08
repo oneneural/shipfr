@@ -1390,12 +1390,13 @@ It reads only, and works with or without the service.
 - **Scope:** the project the folder is in; `--all`, or a folder in no project, is every registered project.
 - **Filters:** `--actor <name>` (an actor or agent profile, any case), `--kind <kind>` (repeat, or comma-separated: `issue.created`, `issue.edited`, `issue.moved`, `issue.renamed`, `issue.deleted`, `issue.claimed`, `issue.released`, `issue.revoked`, `comment.added`, `comment.changed`, `document.saved`, `execution.started`, `execution.ended`, `project.added`, `project.edited`, `project.archived`, `project.unarchived`, `project.claims_reset`).
 - **Pages:** 50 entries by default, `--limit` 1 to 200; `next_cursor` is the text to pass as `--cursor` for older entries. A cursor is an entry's place in the log, so new entries never shift a page.
-- **`ActivityList`:** `scope` (`project` or `workspace`), `project` (the project, or null for the workspace), `projects` (the projects read, for the workspace), `entries`, `workflow_states` (each named project's workflow states by project UID, to show a move's statuses by label; empty for an invalid workflow), `next_cursor` and `retention` (`days` 90, `entries` 100,000).
-  Each entry (`ActivityEntry`) has `cursor`, `at`, `kind`, `origin` (`shipfr` or `external`), `project` (`uid`, `key`), `actor`, `agent`, `issue` (`uid`, `id`, `title`, the title read now from the index or the file; null for a project or document change), `document` (`path`, `mount`, `previous_path`), `comment` (`id`), `execution` (`id`, `outcome`), `fields` (what an edit changed), `move` (`from`, `to` on `issue.moved`) and `allow_secret` (true when the write added a secret with `--allow-secret`; text output adds `(secret allowed)`).
+- **`ActivityList`:** `scope` (`project` or `workspace`), `project` (the project, or null for the workspace), `projects` (the projects read, for the workspace), `entries`, `workflow_states` (each named project's workflow states by project UID, to show a move's statuses by label; empty for an invalid workflow), `next_cursor` and `retention` (`days`, 90 by default; `entries`, 100,000; `recording`, false while `retention.activity_days` is 0; `kinds`, the kinds recorded or null for every kind).
+  Each entry (`ActivityEntry`) has `cursor`, `at`, `kind`, `origin` (`shipfr` or `external`), `project` (`uid`, `key`), `actor`, `agent`, `issue` (`uid`, `id`, `title`, the title read now from the index or the file; null for a project or document change), `document` (`path`, `mount`, `previous_path`), `comment` (`id`), `execution` (`id`, `outcome`), `fields` (what an edit changed; for `evidence.removed` and `execution.removed`, the removed file's path), `move` (`from`, `to` on `issue.moved`) and `allow_secret` (true when the write added a secret with `--allow-secret`; text output adds `(secret allowed)`).
 - **A log ShipFR can't use** (another program's file, a newer schema, a damaged one) answers an empty page with the warning `activity.unavailable`; no log yet is an empty page.
 - Text: the project line (or `Activity in every project`), then WHEN (local time), PROJECT (for `--all`), WHO and WHAT columns, such as `2026-12-06 10:15  dana (claude-1)  moved ATL-43 from To Do to In Progress  Show trip dates in the header`; a move names its statuses by the project's workflow (then the presets', then the slug) and adds the other fields it changed (`(and assignee)`); a change made outside ShipFR is `outside ShipFR  changed ATL-41`.
   Every write from the terminal names its actor (`SHIPFR_ACTOR`, else the user), project writes too (`project add`, `create`, `relocate`, `archive`, `bind`, `doc mount`, `milestone create` and the rest), so an entry says who; `someone` is a change that named no one.
-  With nothing to show, `No activity matches.` and how long activity is kept.
+  With nothing to show, `No activity matches.` and how long activity is kept. While recording is off the text says `Activity is off on this machine`, and with `retention.activity_kinds` set, which kinds are recorded.
+  `evidence.removed` and `execution.removed` read `pruned evidence ATL-42-ev3 of ATL-42` and `pruned ATL-41-e1 of ATL-41`.
 
 Who a change names: every CLI write that takes an actor sends one (`--actor`, else `SHIPFR_ACTOR`, else your user name), so `issue create`, `issue edit` and its shortcuts, `issue dep`, `doc create`, `doc update` and `doc append` (which take `--actor`) are attributed.
 
@@ -1549,12 +1550,35 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
 
 ## Settings
 
-`shipfr settings show`, `set <name> <value>` and `unset <name>` read and change the [size limits](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8) in the data folder's `config.json`, under the registry lock, keeping every other key. They take no `--project`.
+`shipfr settings show`, `set <name> <value>` and `unset <name>` read and change the [size limits](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8) and the [retention settings](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#retention-ship-201-call-9) in the data folder's `config.json`, under the registry lock, keeping every other key. They take no `--project`.
 
-- `settings show` (`settings.show`, `SettingsShow`): `settings` (`{ limits }`, every limit's value), `entries` (each `name`, `value`, `default`, `is_default`, `min`, `max` and `unit`) and the file's `path`. Text is a table of name, value, whether it is the default, and the bounds.
+- `settings show` (`settings.show`, `SettingsShow`): `settings` (`{ limits, retention }`, every value), `entries` (each `name`, `value`, `default`, `is_default`, `min` and `max` (null for a word or a list), `unit` (`bytes`, `count`, `days`, `entries`, `kinds` or `choice`) and, for a word, `choices`) and the file's `path`. Text is a table of name, value, whether it is the default, and the bounds.
 - `settings set` and `settings unset` (`settings.set`, `SettingsSet`): `name`, `previous` and `settings`, and `restart_needed`, true only for `limits.request_bytes` while a running service reads another value, with the warning `service.restart_needed`.
-  A size takes bytes or a unit (`65536`, `512KiB`, `2MiB`, `1GiB`); a count a whole number. An unknown name or a value out of bounds is `invalid_input` (exit 2) naming the bounds, and nothing is written. A limit set back to its default leaves the file.
-- A `limits` in `config.json` with a value out of bounds, written by hand, is `store.registry_invalid` (exit 6) for every command.
+  A size takes bytes or a unit (`65536`, `512KiB`, `2MiB`, `1GiB`); a count, days or entries a whole number; `retention.activity_kinds` kinds separated by commas (`issue.moved,issue.created`, at least one); `retention.transcripts` `keep` or `refuse`. An unknown name or a value out of bounds is `invalid_input` (exit 2) naming the bounds, and nothing is written. A limit set back to its default leaves the file.
+- A `limits` or `retention` in `config.json` with a value out of bounds, written by hand, is `store.registry_invalid` (exit 6) for every command.
+
+| Setting | Default | Values |
+| --- | --- | --- |
+| `retention.activity_days` | 90 | 0 to 3,650; 0 records no activity |
+| `retention.activity_entries` | 100,000 | 1,000 to 1,000,000 |
+| `retention.activity_kinds` | every kind | activity kinds |
+| `retention.evidence_days` | none | 1 to 36,500: `prune`'s age for evidence |
+| `retention.executions_days` | none | 1 to 36,500: `prune`'s age for executions |
+| `retention.transcripts` | `keep` | `keep`, or `refuse`: [transcript references](#pruning-old-records) are refused |
+
+## Pruning old records
+
+`shipfr prune` (`prune`, `ProjectPrune`) removes old evidence and finished executions of done or canceled issues, only when a person runs it ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#shipfr-prune)).
+
+- **What:** `--evidence`, `--executions`, or both when neither is given; `--older-than <days>` (1 to 36,500), else `retention.evidence_days` and `retention.executions_days`. A kind asked for with no age, or no age at all, is `invalid_input` (exit 2).
+- **The rules:** evidence created more than the age ago whose issue is done or canceled, or stale for every criterion it covers (not only from a reopen); executions whose last entry ended more than the age ago, on a done or canceled issue, with no live claim. Reviews, comments, requests, Git links, controls, issues and documents never go.
+- **How:** it lists first. `--dry-run` stops there. Otherwise it asks at a terminal (`Remove these 2 files? [y/N]`), or needs `--yes` (without a terminal, or with `--json`, exit 2 and nothing removed), then removes each listed file only if its bytes still have the listed SHA-256.
+- **`ProjectPrune`:** `project`, `dry_run`, `evidence_days` and `executions_days` (null: not pruned), `files`, `removed` and `skipped`. Each file (`PruneFile`) has `kind` (`evidence` or `execution`), `id`, `path`, `issue` (`uid`, `id`), `at`, `age_days`, `reason` (`done`, `canceled` or `stale`), `sha256`, `result` and, when it was kept, `error`.
+  `result` is `listed` (a dry run), `removed`, `changed` (edited since the list: `conflict.stale_revision` with both digests), `gone` (already removed), `kept` (the rules no longer name it, or it couldn't be removed) or `blocked` (an earlier removal of it stopped). `skipped` counts `changed`, `kept` and `blocked`, and makes the exit code 1.
+- **Warnings:** `prune.kept_aside` (`details.path`, `details.temp`): a file changed after it was moved aside, and kept under its temporary name in the same folder for you to rename back.
+- Text: the project line, what is pruned, then FILE, ISSUE, AGE, WHY, SHA-256 (its first 12 digits) and RESULT, and `2 files would go. Nothing was removed: run it without --dry-run to remove them.` or `Removed 2 of 2. A Git commit made before keeps what was removed.`
+- Each removal is an `evidence.removed` or `execution.removed` activity entry naming `--actor`. A run killed partway is settled at the project's next write.
+- **Transcript references:** with `retention.transcripts` `refuse`, `issue evidence --artifact` and `execution progress --link` (or a body's `### Links`) that name a place outside the project (an absolute path, a `~/` path or a `file:` URL) are refused with `retention.transcript_refused`.
 
 ## Opening the web app
 
@@ -1739,6 +1763,7 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
   Nothing was written.
 - `limit.exceeded` (`validation_failed`; HTTP 422, or 413 for a request body over `limits.request_bytes`): a write, input or operation over one of the [size limits](#settings); `details` has `limit`, `max`, `size` and, for a file, `path`. Message `ATL-42's body would be 1,310,720 bytes, more than document_bytes (1,048,576), so nothing was written.`, hint `Raise it with shipfr settings set limits.document_bytes <size>.`
   Nothing was written.
+- `retention.transcript_refused` (`validation_failed`, exit 5): `issue evidence --artifact` or `execution progress --link` named a place outside the project while `retention.transcripts` is `refuse`; `details` has `field` (`artifact` or `links`) and `index`, never the value. Hint `Link to a file in the project or an https URL instead, or allow it with \`shipfr settings set retention.transcripts keep\`.` Nothing was written.
 - `export.too_large` (`validation_failed`): `export archive` and `backup create`: the project has more than 65,535 files and folders to archive, or more than 4 GiB (`details.entries`, `details.bytes`); nothing was written.
 - `schema.unsupported` (`schema_unsupported`): `issue edit` on an issue, or `issue create` or `issue edit` in a project, with a newer schema.
   Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead.
@@ -1775,6 +1800,8 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**New after v0.12.0-pre.1, retention** ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#2026-12-09-retention-as-built-ship-3468), [above](#pruning-old-records)): the `retention.*` settings (`RETENTION_SPECS`, `DEFAULT_RETENTION`, `RETENTION_NAMES`, `Retention`; `SettingEntry` values as `SettingValue`, `min` and `max` nullable, `choices`); `prune` (`prune`; `pruneProject` on `ShipfrApi` and over HTTP, token only, never the browser's, no MCP tool), `ProjectPrune`, `PruneFile`, `PruneProjectInput`; the activity kinds `evidence.removed` and `execution.removed`, and `recording` and `kinds` on `ActivityList.retention` (`ActivityRetention`); the error `retention.transcript_refused` and the warning `prune.kept_aside`; the journal operations `evidence.remove` and `execution.remove`.
 
 **New after v0.12.0-pre.1, diagnostics** ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#2026-12-08-diagnostics-on-request-as-built-ship-3466), [above](#diagnostics)): `diagnostics` (`diagnostics`; `collectDiagnostics` on `ShipfrApi` and over HTTP, never the browser's, and no MCP tool), `DiagnosticsBundle` and its parts, `DiagnosticsWritten`, `DiagnosticsSectionSummary`, `DIAGNOSTICS_FORMAT`, `DIAGNOSTICS_VERSION`, `DIAGNOSTICS_LOG_LINES` and `DIAGNOSTICS_SECTIONS`; the error code `diagnostics.exists` (exit 4); `writeNewFile` on `CliIo`.
 

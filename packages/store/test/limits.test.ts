@@ -1,6 +1,11 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_LIMITS, type LimitName } from "@shipfr/contracts";
+import {
+	ACTIVITY_KINDS,
+	DEFAULT_LIMITS,
+	DEFAULT_RETENTION,
+	type LimitName,
+} from "@shipfr/contracts";
 import { PortFailure } from "@shipfr/core";
 import { revisionOf } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
@@ -8,6 +13,7 @@ import {
 	createFileContentStore,
 	createFileLimits,
 	createFileRegistry,
+	createFileRetention,
 	createServiceSettings,
 	createSettingsFile,
 } from "../src/index.ts";
@@ -42,7 +48,7 @@ describe("limits in config.json (ADR 0033)", () => {
 	it("reads every default, creating nothing, when there is no data folder or no `limits`", async () => {
 		const data = join(tempFolder(), "data");
 		expect(createFileLimits(data).current()).toStrictEqual(DEFAULT_LIMITS);
-		expect(await createSettingsFile(data).read()).toStrictEqual({});
+		expect(await createSettingsFile(data).read()).toStrictEqual({ limits: {}, retention: {} });
 		expect(existsSync(data)).toBe(false);
 	});
 
@@ -133,6 +139,92 @@ describe("limits in config.json (ADR 0033)", () => {
 		writeConfig(data, { schema_version: 1, limits: { bulk_items: 12 } });
 		expect(limits.current().bulk_items).toBe(12);
 	});
+});
+
+describe("retention in config.json (ADR 0033)", () => {
+	it("reads the defaults, then sets and unsets each kind of value, keeping every other key", async () => {
+		const data = tempFolder();
+		expect(createFileRetention(data).current()).toStrictEqual(DEFAULT_RETENTION);
+		const original = {
+			schema_version: 1,
+			limits: { bulk_items: 9 },
+			retention: { later_retention: "kept" },
+			projects: [project],
+		};
+		writeConfig(data, original);
+		const settings = createSettingsFile(data);
+		await settings.setRetention("activity_days", 30);
+		await settings.setRetention("activity_kinds", ["issue.moved", "issue.created"]);
+		await settings.setRetention("evidence_days", 400);
+		await settings.setRetention("transcripts", "refuse");
+		expect(config(data)).toStrictEqual({
+			...original,
+			retention: {
+				later_retention: "kept",
+				activity_days: 30,
+				activity_kinds: ["issue.moved", "issue.created"],
+				evidence_days: 400,
+				transcripts: "refuse",
+			},
+		});
+		expect(createFileRetention(data).current()).toStrictEqual({
+			...DEFAULT_RETENTION,
+			activity_days: 30,
+			activity_kinds: ["issue.created", "issue.moved"],
+			evidence_days: 400,
+			transcripts: "refuse",
+		});
+		// A default (every kind, in any order, too) is removed; the unknown key stays.
+		await settings.setRetention("activity_days", 90);
+		await settings.setRetention("activity_kinds", [...ACTIVITY_KINDS].reverse());
+		await settings.setRetention("evidence_days", null);
+		await settings.setRetention("transcripts", "keep");
+		expect(config(data)).toStrictEqual({ ...original, retention: { later_retention: "kept" } });
+		writeConfig(data, { schema_version: 1, projects: [] });
+		await settings.setRetention("activity_entries", 5000);
+		await settings.setRetention("activity_entries", null);
+		expect(config(data)).toStrictEqual({ schema_version: 1, projects: [] });
+	});
+
+	it("keeps a kind this ShipFR doesn't know in the file, and leaves it out when read", async () => {
+		const data = tempFolder();
+		const original = {
+			schema_version: 1,
+			retention: { activity_kinds: ["issue.moved", "issue.later_kind"] },
+		};
+		writeConfig(data, original);
+		expect(createFileRetention(data).current().activity_kinds).toStrictEqual(["issue.moved"]);
+		await createSettingsFile(data).setLimit("bulk_items", 5);
+		expect(config(data)).toMatchObject({ retention: original.retention });
+	});
+
+	it.each<[string, unknown]>([
+		["a list", []],
+		["days below 0", { activity_days: -1 }],
+		["days above the bound", { activity_days: 3651 }],
+		["entries below the bound", { activity_entries: 999 }],
+		["a fraction", { evidence_days: 1.5 }],
+		["evidence days of 0", { evidence_days: 0 }],
+		["an empty kinds list", { activity_kinds: [] }],
+		["kinds that aren't a list", { activity_kinds: "issue.moved" }],
+		["a transcripts value of its own", { transcripts: "delete" }],
+	])(
+		"calls a registry with %s as `retention` store.registry_invalid, everywhere",
+		async (_why, retention) => {
+			const data = tempFolder();
+			writeConfig(data, { schema_version: 1, projects: [], retention });
+			const before = readFileSync(join(data, "config.json"));
+			for (const failed of [
+				await failureOf(() => createFileRetention(data).current()),
+				await failureOf(() => createFileLimits(data).current()),
+				await failureOf(() => createFileRegistry(data).read()),
+				await failureOf(() => createSettingsFile(data).setRetention("activity_days", 5)),
+			]) {
+				expect(failed.error.code).toBe("store.registry_invalid");
+			}
+			expect(readFileSync(join(data, "config.json")).equals(before)).toBe(true);
+		},
+	);
 });
 
 describe("the content store at a low document_bytes (ADR 0033)", () => {

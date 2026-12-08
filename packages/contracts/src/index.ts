@@ -7,6 +7,7 @@ export {
 	type ActivityEntry,
 	type ActivityKind,
 	type ActivityList,
+	type ActivityRetention,
 	type ListActivityInput,
 } from "./activity.ts";
 export {
@@ -224,6 +225,7 @@ export type {
 	ExecutionCode,
 	IdentityCode,
 	ImportCode,
+	KeptAsideDetails,
 	LinkCode,
 	LinkDiagnosticDetails,
 	LinkProblemReason,
@@ -653,6 +655,8 @@ export {
 	type SettingsSet,
 	type SettingsSetInput,
 	type SettingsShow,
+	type SettingUnit,
+	type SettingValue,
 } from "./limits.ts";
 export { LOG_CODES, type LogCode, type LogSink } from "./log.ts";
 export {
@@ -704,6 +708,15 @@ export {
 	type MilestoneSummary,
 	type ShowMilestoneInput,
 } from "./milestone.ts";
+export type {
+	ProjectPrune,
+	PruneExpected,
+	PruneFile,
+	PruneKind,
+	PruneProjectInput,
+	PruneReason,
+	PruneResult,
+} from "./prune.ts";
 export {
 	type IssueRank,
 	RANK_PLACES,
@@ -841,6 +854,20 @@ export {
 	type TrustedReview,
 	type TrustRecord,
 } from "./restore.ts";
+export {
+	DEFAULT_RETENTION,
+	RETENTION_NAMES,
+	RETENTION_SPECS,
+	type Retention,
+	type RetentionChoiceSpec,
+	type RetentionKindsSpec,
+	type RetentionName,
+	type RetentionNumberSpec,
+	type RetentionSet,
+	type RetentionSpec,
+	type TranscriptRefusedDetails,
+	type TranscriptsSetting,
+} from "./retention.ts";
 export {
 	type IssueReviews,
 	type ListReviewsInput,

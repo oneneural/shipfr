@@ -26,6 +26,7 @@ import {
 	type LimitsSource,
 	type Ports,
 	type RestoreStep,
+	type RetentionSource,
 	type RuntimeStore,
 	settleOnStart,
 	type UpgradePorts,
@@ -50,6 +51,7 @@ import {
 	createFileLimits,
 	createFileProjectLocks,
 	createFileRegistry,
+	createFileRetention,
 	createFileRuntimeStore,
 	createFileSearchIndex,
 	createGitReader,
@@ -183,6 +185,7 @@ function realPorts(
 ): Ports & {
 	readonly activity: FileActivityStore;
 	readonly limits: LimitsSource;
+	readonly retention: RetentionSource;
 	readonly close: () => void;
 } {
 	const dataFolder = resolveDataFolder(io);
@@ -190,10 +193,17 @@ function realPorts(
 	const runtime: FileRuntimeStore = createFileRuntimeStore(dataFolder);
 	// The limits in config.json (ADR 0033), read again whenever the file changes: every reader and writer keeps them.
 	const limits = createFileLimits(dataFolder);
+	// Retention in config.json (ADR 0033), read the same way: what activity records and keeps, prune's ages, transcripts.
+	const retention = createFileRetention(dataFolder);
 	// The running service's token, which no project file, index row or snippet may hold (ADR 0033).
 	const credentials = createLiveCredentials(dataFolder);
 	const index = createFileSearchIndex(dataFolder, { credentials });
-	const activity = createFileActivityStore(dataFolder);
+	const activity = createFileActivityStore(dataFolder, {
+		retention: () => {
+			const chosen = retention.current();
+			return { days: chosen.activity_days, entries: chosen.activity_entries };
+		},
+	});
 	return {
 		runtime: io.runtime === undefined ? runtime : io.runtime(runtime),
 		index,
@@ -209,6 +219,7 @@ function realPorts(
 			...(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
 		}),
 		limits,
+		retention,
 		settings: createSettingsFile(dataFolder),
 		seals: createReviewSeals(dataFolder),
 		// Backups (ADR 0032): the service writes them only into `backups/`; `--output` is the CLI's own process's.
@@ -284,11 +295,16 @@ export function createServing(
 		const ports = { ...base, runningService: async () => ({ request_bytes: requestBytes }) };
 		// Each change goes to the event stream and the activity log (ADR 0024); a skipped entry is logged once per reason.
 		const logged = new Set<string>();
-		const recorder = createActivitySink(ports.activity, ports.clock, (skipped) => {
-			if (logged.has(skipped.reason)) return;
-			logged.add(skipped.reason);
-			log("activity", `not recorded: ${skipped.message}`);
-		});
+		const recorder = createActivitySink(
+			ports.activity,
+			ports.clock,
+			(skipped) => {
+				if (logged.has(skipped.reason)) return;
+				logged.add(skipped.reason);
+				log("activity", `not recorded: ${skipped.message}`);
+			},
+			ports.retention,
+		);
 		// The watching's reads take turns with the requests (SHIP-148.2).
 		const reconciler = createReconciler(
 			{ ...ports, events: fanOut(recorder, events), pause: createTurns() },
@@ -350,7 +366,7 @@ export function main(io: AppIo): Promise<number> {
 			const { record, lock, lockDead } = await files.read();
 			return record !== null && lock !== null && !lockDead ? { request_bytes: null } : null;
 		},
-		events: createActivitySink(ports.activity, ports.clock),
+		events: createActivitySink(ports.activity, ports.clock, undefined, ports.retention),
 		// `export archive` writes its file here, never through the service (ADR 0025).
 		archive: { files: createShipfrFilesReader(), writer: createZipWriter(), version: VERSION },
 	});

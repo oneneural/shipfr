@@ -183,6 +183,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		importBundle: answer,
 		importFile: answer,
 		showSettings: answer,
+		pruneProject: answer,
 		setSettings: answer,
 		bindRepository: answer,
 		unbindRepository: answer,
