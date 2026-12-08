@@ -4,6 +4,7 @@
 	"workspaces": {
 		"apps/shipfr": {
 			"entry": ["src/bin.ts", "scripts/*.ts"]
-		}
+		},
+		"apps/site": {}
 	}
 }

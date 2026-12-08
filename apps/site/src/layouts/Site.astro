@@ -1,0 +1,49 @@
+---
+/**
+ * The landing pages' layout (everything outside /docs/): the head, with the theme script before any stylesheet, then
+ * the nav, the page and the footer.
+ */
+import "../styles/site.css";
+import "../styles/global.css";
+import Footer from "../components/Footer.astro";
+import Nav from "../components/Nav.astro";
+import ThemeScript from "../components/ThemeScript.astro";
+import { SITE } from "../data/site.ts";
+
+interface Props {
+	title: string;
+	description: string;
+	/** The page's path from the site's root, such as "/" or "/changelog/": its canonical URL. */
+	path: string;
+}
+
+const { title, description, path } = Astro.props;
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<ThemeScript />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>{title}</title>
+		<meta name="description" content={description} />
+		<link rel="canonical" href={new URL(path, SITE.url).href} />
+		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
+		<link rel="sitemap" href="/sitemap-index.xml" />
+	</head>
+	<body class="flex min-h-dvh flex-col bg-background font-sans text-foreground antialiased">
+		<a
+			href="#main"
+			class="absolute top-2 left-2 z-20 -translate-y-20 rounded-md bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground focus:translate-y-0"
+		>
+			Skip to content
+		</a>
+		<Nav />
+		<main id="main" class="flex-1">
+			<slot />
+		</main>
+		<Footer />
+	</body>
+</html>

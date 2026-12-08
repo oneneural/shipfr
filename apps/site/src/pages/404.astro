@@ -1,0 +1,24 @@
+---
+/** Not found: "Ship. For real.", a link home and one to the docs. Cloudflare serves it with status 404. */
+import Site from "../layouts/Site.astro";
+---
+
+<Site title="Page not found · ShipFR" description="This page isn't on shipfr.dev." path="/404">
+	<section class="mx-auto max-w-[1280px] px-[18px] pt-20 pb-24 text-center md:px-12">
+		<p class="m-0 font-mono text-[13px] text-faint">404</p>
+		<h1 class="mt-4 mb-0 text-[44px] leading-none font-[760] tracking-[-0.04em] md:text-[84px]">
+			Ship. <span class="text-accent-text">For real.</span>
+		</h1>
+		<p class="mt-6 mb-0 text-lg text-muted-foreground">This page isn't here. It may have moved.</p>
+		<div class="mt-8 flex justify-center gap-3">
+			<a
+				class="inline-flex h-10 items-center rounded-lg bg-primary px-[18px] text-sm font-semibold text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+				href="/">Go home</a
+			>
+			<a
+				class="inline-flex h-10 items-center rounded-lg border border-border-strong px-[18px] text-sm font-semibold transition-colors duration-150 hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+				href="/docs/">Read the docs</a
+			>
+		</div>
+	</section>
+</Site>

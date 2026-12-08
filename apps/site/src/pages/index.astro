@@ -1,0 +1,28 @@
+---
+/** The landing page. A placeholder with the approved copy until the designed page lands (SHIP-352). */
+import { SITE } from "../data/site.ts";
+import Site from "../layouts/Site.astro";
+---
+
+<Site title="ShipFR: Plan, document and ship with your coding agents" description={SITE.line} path="/">
+	<section class="mx-auto max-w-[1280px] px-[18px] pt-14 pb-20 md:px-12 md:pt-20">
+		<p class="m-0 font-mono text-[13px] text-faint">~/projects/atlas $ <span class="text-accent-text">shipfr</span></p>
+		<h1 class="mt-[18px] mb-0 max-w-[1080px] text-[38px] leading-[1.02] font-bold tracking-[-0.04em] md:text-[70px]">
+			{SITE.headline}
+		</h1>
+		<p class="mt-[22px] mb-0 max-w-[760px] text-lg leading-normal text-muted-foreground md:text-[21px]">{SITE.line}</p>
+		<p class="mt-5 mb-0 font-mono text-[15px] text-accent-text">{SITE.kicker}</p>
+		<div class="mt-8 flex flex-col gap-3 md:flex-row md:items-center">
+			<code class="inline-flex h-10 items-center gap-3 overflow-x-auto rounded-lg border border-border-strong bg-surface px-3.5 font-mono text-[13.5px] whitespace-nowrap">
+				<span class="text-accent-text" aria-hidden="true">$</span>{SITE.install}
+			</code>
+			<a
+				class="inline-flex h-10 items-center justify-center rounded-lg border border-border-strong px-[18px] text-sm font-semibold transition-colors duration-150 hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+				href="/docs/"
+			>
+				Read the docs
+			</a>
+		</div>
+		<p class="mt-3 mb-0 font-mono text-xs text-faint">{SITE.nodeNote}</p>
+	</section>
+</Site>

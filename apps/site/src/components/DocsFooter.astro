@@ -1,0 +1,14 @@
+---
+/**
+ * Starlight's Footer for the docs: its own (edit link, last updated, previous and next), then the tagline and the
+ * license line, so every docs page ends with "Ship. For real." too.
+ */
+import Default from "@astrojs/starlight/components/Footer.astro";
+import Tagline from "./Tagline.astro";
+---
+
+<Default />
+<div class="mt-12 border-t border-border pt-6" data-site-footer>
+	<Tagline />
+	<p class="mt-1 text-[13px] text-faint">Made by OneNeural. AGPL-3.0-or-later.</p>
+</div>

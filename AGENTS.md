@@ -12,7 +12,7 @@ You need Node 26.13.1 or later (`.node-version`) and pnpm 12 (`packageManager` p
 
 ```bash
 pnpm install
-pnpm check            # build, web app, types, Biome, sherif, knip, private references, then every test
+pnpm check            # build, web app, site, types, Biome, sherif, knip, private references, then every test
 pnpm test             # every test (after a build)
 pnpm format           # fix formatting and import order
 pnpm release:pack     # pack the installable tarball
@@ -21,7 +21,7 @@ pnpm docs:images      # make the docs' screenshots again (docs/assets/README.md 
 pnpm bench            # measure the performance budgets on the 19.7 fixture (docs/performance.md); not part of check
 ```
 
-`pnpm check` runs, in order: `tsc -b`, `pnpm build:web`, each package's `tsc --noEmit` over its source and tests, `biome ci`, `sherif`, `knip`, the private-reference check, then Vitest. Run one package's tests with `pnpm vitest run --project core`.
+`pnpm check` runs, in order: `tsc -b`, `pnpm build:web`, `pnpm build:site`, each package's `tsc --noEmit` over its source and tests, `biome ci`, `sherif`, `knip`, the private-reference check, then Vitest. Run one package's tests with `pnpm vitest run --project core`.
 
 Run your build of `shipfr` from the checkout:
 
@@ -54,6 +54,7 @@ The committed `.mcp.json` gives coding agents ShipFR's MCP server (`shipfr mcp s
 | `packages/mcp` | The MCP server's tools over one `ShipfrApi` ([tools](packages/mcp/docs/tools.md)) | Finds or starts the service; reads `process` or files; decides a rule |
 | `packages/cli` | Commands, human output, `--json` envelopes and exit codes ([output](packages/cli/docs/output.md)) | Reads `process`; calls core or the store directly |
 | `apps/web` | The web app: screens, routes, the query cache, live updates ([README](apps/web/README.md)) | Imports core, the store, the service, `node:*` or any of `markdown` but `@shipfr/markdown/wiki-links`; sees the token |
+| `apps/site` | `shipfr.dev`, the website and docs: static pages, the theme, the Cloudflare build settings ([README](apps/site/README.md)) | Makes a request to another origin; ships in the `shipfr` package |
 | `apps/shipfr` | The `shipfr` binary: wires everything, picks the service or in-process per command ([README](apps/shipfr/README.md)) | Holds logic; reads `process` outside `src/bin.ts` |
 
 Dependencies point one way:
@@ -77,7 +78,7 @@ The full picture is in [ARCHITECTURE.md](ARCHITECTURE.md).
 - **No test depends on today's date.** `machine().run` has a fixed clock and a service has the real one: an in-process write the service judges by its age (a receipt's 7 days, activity's 90) uses `runNow` ([testing](apps/shipfr/docs/testing.md#two-clocks)).
 - **Speed budgets** compare CPU time (`process.cpuUsage`) with a baseline taken in the same run, never the wall clock. The end-to-end tests' product budgets (a live change within 2 s) are the one exception: they stretch with the machine's load through `test/budgets.ts`, and every other end-to-end wait is an arrival check.
 - **File-event tests** run after the rest, one file at a time, as the projects `store-watch` and `shipfr-watch` (`vitest.config.ts`), because a busy macOS `fseventsd` is slow or drops events. A test that waits for file events goes there and uses `test/file-events.ts`.
-- **Browser tests** (`apps/shipfr/test/*web*`) use playwright-core with the installed Google Chrome, never a downloaded browser, against the built web app. Without Chrome they skip locally and fail in CI.
+- **Browser tests** (`apps/shipfr/test/*web*`, `apps/site/test/*.e2e.test.ts`) use playwright-core with the installed Google Chrome, never a downloaded browser, against the built web app or site. Without Chrome they skip locally and fail in CI.
 - **Fixtures are byte-exact** (`.gitattributes` marks `test/fixtures/` as `-text`). Never let an editor or formatter touch them.
 - **One heavy run at a time.** `pnpm check`, the full test run and the release smoke each load the machine; don't run two at once.
 

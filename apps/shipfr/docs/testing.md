@@ -101,7 +101,7 @@ The browser tests drive the built web app in the installed Google Chrome through
 - `web-recovery.test.ts` leaves a project filtered, scrolled and with an issue open, and comes back to all three by the sidebar, the switcher and the palette, in light, dark and at 820 px with axe; an issue's URL and a filtered URL win; Clear is kept; after a service restart on another port `shipfr open` comes back to it; the cookie stays within 3 KB with 20 projects; and a second browser keeps its own.
 - `web-claims`, `web-worktrees` and `web-search` cover claims, worktrees and search in the browser.
 
-They share Chrome, `mcpCall`, the pane cookie and `forgetPlaces` (a test that loads a project's plain address for its fresh list first forgets where the browser was, ADR 0031's view recovery) through `web-harness.ts`; `axe.ts` puts axe-core (a dev dependency) into a page and returns its serious and critical violations.
+They share Chrome, `mcpCall`, the pane cookie and `forgetPlaces` (a test that loads a project's plain address for its fresh list first forgets where the browser was, ADR 0031's view recovery) through `web-harness.ts`; the root [`test/axe.ts`](../../../test/axe.ts) (shared with the site's tests) puts axe-core (a dev dependency) into a page and returns its serious and critical violations.
 Without Chrome they are skipped, except in CI where they fail.
 `SHIPFR_TEST_CHROME` names another Chrome.
 The web app's own tests and the rest of the browser tests: [apps/web/docs/testing.md](../../web/docs/testing.md).

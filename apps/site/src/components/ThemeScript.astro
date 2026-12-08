@@ -1,0 +1,23 @@
+---
+/**
+ * Sets the theme before the first paint, so no page flashes the wrong one: first in <head> on the landing pages
+ * (layouts/Site.astro), and Starlight's ThemeProvider in the docs. It reads the choice where Starlight keeps it and does
+ * what src/lib/theme.ts's fromStored and resolveTheme do, inline, since it runs before any module. With storage blocked
+ * (private browsing) it falls back to System. `data-theme-choice` tells the CSS the script ran (styles/tokens.css).
+ */
+---
+
+<script is:inline>
+	(() => {
+		let stored = null;
+		try {
+			stored = localStorage.getItem("starlight-theme");
+		} catch {}
+		const choice = stored === "light" || stored === "dark" ? stored : "system";
+		const dark =
+			choice === "dark" ||
+			(choice === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+		document.documentElement.dataset.theme = dark ? "dark" : "light";
+		document.documentElement.dataset.themeChoice = choice;
+	})();
+</script>

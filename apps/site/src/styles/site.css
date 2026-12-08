@@ -1,0 +1,7 @@
+/*
+ * The landing pages' base (layouts/Site.astro): Tailwind's Preflight, which the docs leave out for Starlight's own
+ * reset. The same layer order as global.css.
+ */
+@layer base, starlight, theme, components, utilities;
+
+@import "tailwindcss/preflight.css" layer(base);

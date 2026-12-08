@@ -25,6 +25,9 @@
 "area: web":
   - changed-files:
       - any-glob-to-any-file: apps/web/**
+"area: site":
+  - changed-files:
+      - any-glob-to-any-file: apps/site/**
 "area: core":
   - changed-files:
       - any-glob-to-any-file: packages/core/**
