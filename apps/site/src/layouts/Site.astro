@@ -1,7 +1,8 @@
 ---
 /**
  * The landing pages' layout (everything outside /docs/): the head, with the theme script before any stylesheet, then
- * the nav, the page and the footer.
+ * the nav, the page and the footer. A page search engines should list gives its path, for its canonical URL and its
+ * sharing card; one they shouldn't (the 404 page) says `noindex` instead, and gets neither.
  */
 import "../styles/site.css";
 import "../styles/global.css";
@@ -10,14 +11,21 @@ import Nav from "../components/Nav.astro";
 import ThemeScript from "../components/ThemeScript.astro";
 import { SITE } from "../data/site.ts";
 
-interface Props {
+type Props = {
 	title: string;
 	description: string;
-	/** The page's path from the site's root, such as "/" or "/changelog/": its canonical URL. */
-	path: string;
-}
+} & (
+	| {
+			/** The page's path from the site's root, such as "/" or "/changelog/": its canonical URL. */
+			path: string;
+			noindex?: false;
+	  }
+	| { path?: undefined; noindex: true }
+);
 
 const { title, description, path } = Astro.props;
+const canonical = path === undefined ? undefined : new URL(path, SITE.url).href;
+const image = new URL("/og.png", SITE.url).href;
 ---
 
 <!doctype html>
@@ -28,7 +36,25 @@ const { title, description, path } = Astro.props;
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<title>{title}</title>
 		<meta name="description" content={description} />
-		<link rel="canonical" href={new URL(path, SITE.url).href} />
+		{
+			canonical === undefined ? (
+				<meta name="robots" content="noindex" />
+			) : (
+				<>
+					<link rel="canonical" href={canonical} />
+					<meta property="og:type" content="website" />
+					<meta property="og:site_name" content="ShipFR" />
+					<meta property="og:url" content={canonical} />
+					<meta property="og:title" content={title} />
+					<meta property="og:description" content={description} />
+					<meta property="og:image" content={image} />
+					<meta property="og:image:width" content="1200" />
+					<meta property="og:image:height" content="630" />
+					<meta property="og:image:alt" content={`ShipFR. ${SITE.headline} Ship. For real.`} />
+					<meta name="twitter:card" content="summary_large_image" />
+				</>
+			)
+		}
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 		<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
 		<link rel="sitemap" href="/sitemap-index.xml" />

@@ -1,0 +1,18 @@
+---
+/** A numbered section's head (docs/design/website, "5. How it works", "7. Three ways in"): number, heading and line. */
+interface Props {
+	number: string;
+	heading: string;
+	line: string;
+}
+
+const { number, heading, line } = Astro.props;
+---
+
+<div class="px-[18px] pt-10 md:px-12 md:pt-14 lg:flex lg:items-baseline lg:gap-4">
+	<p class="m-0 font-mono text-[13px] text-accent-text">{number}</p>
+	<h2 class="mt-1.5 mb-0 text-[28px] leading-[1.1] font-[680] tracking-[-0.03em] md:text-4xl lg:mt-0">{heading}</h2>
+	<p class="mt-2.5 mb-0 max-w-[420px] text-[15px] leading-[1.6] text-muted-foreground md:text-[15.5px] lg:mt-0 lg:ml-auto">
+		{line}
+	</p>
+</div>

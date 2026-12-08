@@ -1,0 +1,47 @@
+---
+/**
+ * A command in a box with a copy button (docs/design/website, "2. Hero" and "9. Sign-off"): the button turns into a
+ * check and "Copied" shows beside it for 1.5 s, said by its live region (scripts/copy.ts). Without JavaScript the
+ * button stays hidden and the command can be selected as text. Under 768 px the box takes the full width.
+ */
+import { CheckIcon, CopyIcon } from "lucide-react";
+import { cn } from "../../lib/utils.ts";
+import Words from "./Words.astro";
+
+interface Props {
+	command: string;
+	/** The button's name, such as "Copy the install command". */
+	label: string;
+	class?: string;
+}
+
+const { command, label, class: className } = Astro.props;
+---
+
+<div
+	class={cn(
+		"relative flex min-h-10 items-center justify-between gap-3 rounded-lg border border-border-strong bg-surface py-1.5 pr-2 pl-3.5 font-mono text-[12.5px] text-foreground md:inline-flex md:justify-start md:text-[13.5px]",
+		className,
+	)}
+	data-copy-box
+>
+	<code class="min-w-0 font-mono"><span class="text-accent-text" aria-hidden="true">$</span> <span data-copy-text><Words text={command} /></span></code>
+	<button
+		type="button"
+		class="group invisible grid size-7 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent p-0 text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary data-[copied]:text-accent-text"
+		data-copy={command}
+		aria-label={label}
+		title={label}
+	>
+		<CopyIcon className="group-data-[copied]:hidden" size={14} strokeWidth={1.8} aria-hidden="true" />
+		<CheckIcon className="hidden group-data-[copied]:block" size={14} strokeWidth={1.8} aria-hidden="true" />
+	</button>
+	<span
+		class="pointer-events-none absolute top-1/2 right-10 -translate-y-1/2 bg-surface pl-2 font-sans text-xs font-semibold text-accent-text empty:hidden"
+		role="status"
+		data-copy-status></span>
+</div>
+
+<script>
+	import "../../scripts/copy.ts";
+</script>

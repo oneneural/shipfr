@@ -2,8 +2,11 @@
 /**
  * The System, Light and Dark switch: three icon buttons in one group, each with its label and `aria-pressed`. On the
  * landing pages (components/Nav.astro) and, as Starlight's ThemeSelect, in the docs, so every page shares one choice.
- * Without JavaScript the page follows the system, and System shows pressed.
+ * Without JavaScript the page follows the system, and System shows pressed. Its script also drives the phone's single
+ * button (`data-theme-cycle`, in Nav.astro), which steps System, Light, Dark.
  */
+import ThemeIcon from "./ThemeIcon.astro";
+
 const options = [
 	{ value: "system", label: "System" },
 	{ value: "light", label: "Light" },
@@ -22,25 +25,25 @@ const options = [
 				title={label}
 				aria-pressed={value === "system" ? "true" : "false"}
 			>
-				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-					{value === "system" && (
-						<Fragment set:html={'<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>'} />
-					)}
-					{value === "light" && (
-						<Fragment set:html={'<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>'} />
-					)}
-					{value === "dark" && <Fragment set:html={'<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'} />}
-				</svg>
+				<ThemeIcon choice={value} />
 			</button>
 		))
 	}
 </div>
 
 <script>
-	import { fromStored, resolveTheme, THEME_KEY, type ThemeChoice, toStored } from "../lib/theme.ts";
+	import {
+		fromStored,
+		nextChoice,
+		resolveTheme,
+		THEME_KEY,
+		type ThemeChoice,
+		toStored,
+	} from "../lib/theme.ts";
 
 	// One handler for every switch on the page (the docs show one in the header and one in the phone menu). A choice
 	// is stored where Starlight keeps it; with storage blocked it holds for the visit only.
+	const LABELS: Record<ThemeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
 	const root = document.documentElement;
 	const dark = matchMedia("(prefers-color-scheme: dark)");
 
@@ -55,6 +58,11 @@ const options = [
 		for (const button of document.querySelectorAll<HTMLButtonElement>("[data-theme-option]")) {
 			button.setAttribute("aria-pressed", String(button.dataset.themeOption === choice));
 		}
+		// The phone's button shows the current choice (its icon follows data-theme-choice in CSS) and says it.
+		for (const button of document.querySelectorAll<HTMLButtonElement>("[data-theme-cycle]")) {
+			button.setAttribute("aria-label", `Theme: ${LABELS[choice]}`);
+			button.title = `Theme: ${LABELS[choice]}`;
+		}
 	}
 
 	function store(choice: ThemeChoice): void {
@@ -66,9 +74,13 @@ const options = [
 	}
 
 	document.addEventListener("click", (event) => {
-		const button = (event.target as Element | null)?.closest<HTMLButtonElement>("[data-theme-option]");
+		const target = event.target as Element | null;
+		const button = target?.closest<HTMLButtonElement>("[data-theme-option], [data-theme-cycle]");
 		if (button === null || button === undefined) return;
-		const choice = fromStored(button.dataset.themeOption ?? null);
+		const choice =
+			button.dataset.themeCycle === undefined
+				? fromStored(button.dataset.themeOption ?? null)
+				: nextChoice(current());
 		apply(choice);
 		store(choice);
 	});

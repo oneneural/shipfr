@@ -1,0 +1,51 @@
+---
+/** "02 Three ways in, one queue" (docs/design/website, "7. Three ways in, one queue"): the CLI, MCP and the web app. */
+import { AppWindowIcon, BotIcon, TerminalIcon } from "lucide-react";
+import Command from "./Command.astro";
+import SectionHead from "./SectionHead.astro";
+
+const ways = [
+	{
+		Icon: TerminalIcon,
+		title: "The CLI",
+		line: "Every action from your terminal, with JSON output for scripts.",
+		command: "shipfr issue list",
+	},
+	{
+		Icon: BotIcon,
+		title: "Your coding agents",
+		line: "An MCP server your agents connect to in one command.",
+		command: "shipfr mcp setup claude-code --write",
+	},
+	{
+		Icon: AppWindowIcon,
+		title: "The web app",
+		line: "Lists, boards, docs and review, fast and keyboard-first.",
+		command: "shipfr open",
+	},
+];
+---
+
+<section class="border-b border-border">
+	<div class="mx-auto max-w-[1280px]">
+		<SectionHead
+			number="02"
+			heading="Three ways in, one queue"
+			line="The CLI, your agents and the web app read and write the same files, so nothing drifts."
+		/>
+		<ul class="m-0 mt-6 grid list-none border-t border-border p-0 md:mt-10 lg:grid-cols-3">
+			{
+				ways.map(({ Icon, title, line, command }) => (
+					<li class="border-b border-border px-[18px] pt-6 pb-7 last:border-b-0 md:px-12 lg:border-r lg:border-b-0 lg:pt-8 lg:pr-12 lg:pb-10 lg:pl-8 lg:first:pl-12 lg:last:border-r-0">
+						<span class="grid size-9 place-items-center rounded-lg border border-border-strong text-accent-text">
+							<Icon size={18} strokeWidth={1.8} aria-hidden="true" />
+						</span>
+						<h3 class="mt-[18px] mb-0 text-[19px] font-[650] tracking-[-0.01em]">{title}</h3>
+						<p class="mt-2 mb-5 text-[15px] leading-[1.6] text-muted-foreground lg:min-h-12">{line}</p>
+						<Command command={command} />
+					</li>
+				))
+			}
+		</ul>
+	</div>
+</section>

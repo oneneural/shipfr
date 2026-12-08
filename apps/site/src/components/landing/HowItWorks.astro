@@ -1,0 +1,45 @@
+---
+/** "01 How it works" (docs/design/website, "5. How it works"): you plan, an agent claims it, you review. */
+import Command from "./Command.astro";
+import SectionHead from "./SectionHead.astro";
+
+const steps = [
+	{
+		title: "You plan",
+		line: "Write issues in the web app, the CLI or your editor, each with acceptance criteria you can check.",
+		command: 'shipfr issue create --title "Fix timezone drift"',
+	},
+	{
+		title: "An agent claims it",
+		line: "Agents take the next ready issue over MCP. A claim is a lease, so two agents never hold the same issue.",
+		command: "shipfr issue next --claim",
+	},
+	{
+		title: "You review",
+		line: "Work comes back with its criteria checked and a handoff that says what was done and what's left.",
+		command: "shipfr issue move ATL-4 --to done",
+	},
+];
+---
+
+<section class="border-b border-border">
+	<div class="mx-auto max-w-[1280px]">
+		<SectionHead
+			number="01"
+			heading="How it works"
+			line="One queue for you and your agents. You decide what's next; they claim it, do it and hand it back."
+		/>
+		<ol class="m-0 mt-6 grid list-none border-t border-border p-0 md:mt-10 lg:grid-cols-3 xl:grid-cols-[repeat(3,1fr)]">
+			{
+				steps.map(({ title, line, command }, index) => (
+					<li class="border-b border-border px-[18px] pt-6 pb-7 last:border-b-0 md:px-12 lg:border-r lg:border-b-0 lg:pt-8 lg:pr-12 lg:pb-11 lg:pl-8 lg:first:pl-12 lg:last:border-r-0">
+						<p class="m-0 font-mono text-[13px] text-faint">{String(index + 1).padStart(2, "0")}</p>
+						<h3 class="mt-2.5 mb-0 text-[21px] font-[650] tracking-[-0.015em]">{title}</h3>
+						<p class="mt-2.5 mb-[22px] text-[15px] leading-[1.6] text-muted-foreground lg:min-h-[72px]">{line}</p>
+						<Command command={command} />
+					</li>
+				))
+			}
+		</ol>
+	</div>
+</section>

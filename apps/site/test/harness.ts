@@ -114,7 +114,10 @@ afterAll(async () => {
 	await (await site)?.close();
 });
 
-/** How a page opens: the window, the system's settings, JavaScript, and a script run before the page's own. */
+/**
+ * How a page opens: the window, the system's settings, JavaScript, a script run before the page's own, what to do with
+ * the page before it loads (routing a request, say), and which load event to wait for (`load` by default).
+ */
 export interface PageOptions {
 	readonly width?: number;
 	readonly height?: number;
@@ -122,6 +125,8 @@ export interface PageOptions {
 	readonly reducedMotion?: boolean;
 	readonly javaScript?: boolean;
 	readonly init?: string;
+	readonly before?: (page: Page) => Promise<void>;
+	readonly waitUntil?: "load" | "domcontentloaded";
 }
 
 /** An open page, every URL it requested (not `data:`), the errors it threw, and how to close it. */
@@ -151,7 +156,8 @@ export async function openPage(path: string, options: PageOptions = {}): Promise
 		if (!request.url().startsWith("data:")) requests.push(request.url());
 	});
 	page.on("pageerror", (error) => pageErrors.push(error.message));
-	await page.goto(`${url}${path}`, { waitUntil: "load" });
+	await options.before?.(page);
+	await page.goto(`${url}${path}`, { waitUntil: options.waitUntil ?? "load" });
 	return { page, url, requests, pageErrors, close: () => context.close() };
 }
 
