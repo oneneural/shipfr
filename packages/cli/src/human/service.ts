@@ -111,7 +111,7 @@ export function serviceStop(result: ServiceStop, ctx: HumanContext): string {
 }
 
 /** `3d 4h`, `2h 5m`, `5m 3s` or `12s`: the two largest units. */
-function duration(seconds: number): string {
+export function duration(seconds: number): string {
 	const units: [string, number][] = [
 		["d", 86_400],
 		["h", 3_600],

@@ -177,6 +177,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		exportBundle: answer,
 		createBackup: answer,
 		listBackups: answer,
+		collectDiagnostics: answer,
 		restoreBackup: answer,
 		importBundle: answer,
 		importFile: answer,
@@ -266,6 +267,13 @@ async function run(
 		writeFile: async (path: string, bytes: Uint8Array) => {
 			if (path.startsWith("nope/"))
 				throw new Error(`ENOENT: no such file or directory, open '${path}'`);
+			written.set(path, bytes);
+			return `/home/dana/dev/atlas/${path}`;
+		},
+		writeNewFile: async (path: string, bytes: Uint8Array) => {
+			if (path.startsWith("nope/"))
+				throw new Error(`ENOENT: no such file or directory, open '${path}'`);
+			if (written.has(path)) return null;
 			written.set(path, bytes);
 			return `/home/dana/dev/atlas/${path}`;
 		},

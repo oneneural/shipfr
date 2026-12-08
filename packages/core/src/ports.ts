@@ -6,6 +6,9 @@ import type {
 	Change,
 	ChangeOrigin,
 	Diagnostic,
+	DiagnosticsDataFolder,
+	DiagnosticsSettings,
+	DiagnosticsShipfr,
 	EditableField,
 	ExecutionOutcome,
 	ExportSkipReason,
@@ -14,6 +17,7 @@ import type {
 	IndexMode,
 	Outcome,
 	ParsedSource,
+	ServiceStatus,
 	ShipfrError,
 	TrustRecord,
 } from "@shipfr/contracts";
@@ -2356,6 +2360,31 @@ export interface Ports {
 	readonly secrets?: SecretPolicy;
 	/** Backups (ADR 0032): the service's and the CLI's ShipFR have it; `createBackup` and `listBackups` need it. */
 	readonly backup?: BackupPorts;
+	/** This machine's facts for `collectDiagnostics` (ADR 0033): the service's and the CLI's ShipFR have it. */
+	readonly diagnostics?: DiagnosticsPorts;
+}
+
+/**
+ * What `collectDiagnostics` reads beyond the projects (ADR 0033, SHIP-346.6). Every read is of the machine, never of
+ * a project's text, and none writes or creates anything: a credential file is looked at, never opened.
+ */
+export interface DiagnosticsPorts {
+	/** This ShipFR and the Node it runs on. */
+	readonly shipfr: DiagnosticsShipfr;
+	/** The user's home folder, as given and as its real path: written `~` in the bundle. */
+	readonly homes: readonly string[];
+	/** The data folder's known files (presence, size, mode, owner) and its SQLite files' schema versions. */
+	inspectDataFolder(): Promise<DiagnosticsDataFolder>;
+	/** `config.json`'s `service` with its defaults, and its `limits` and `retention` as written. */
+	readSettings(): Promise<DiagnosticsSettings>;
+	/** The local service, as `shipfr service status` finds it; null when it can't be told. */
+	serviceStatus(): Promise<ServiceStatus | null>;
+	/** `service.log`'s last `lines` lines, and how many came before them; null when there is no log. */
+	readLog(
+		lines: number,
+	): Promise<{ readonly lines: readonly string[]; readonly omitted: number } | null>;
+	/** Lists each project's `.shipfr/` files, for the count of each record kind. */
+	readonly files: ShipfrFilesReader;
 }
 
 /** Where the detector learns ShipFR's own live credentials: the running service's token (ADR 0033). */

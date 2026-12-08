@@ -1429,6 +1429,32 @@ While `shipfr service start` has a service running, every command goes through i
   The request may have been applied, so the CLI doesn't send it again; check with `issue show`.
   A write run with `--idempotency-key` can simply be run again with the same key, and the hint says so.
 
+## Diagnostics
+
+`shipfr diagnostics` writes one JSON file about this machine's ShipFR for a person to read before sharing it, and is the only thing that makes one ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#diagnostics-on-request-ship-105-ship-201-call-7)). The command is `diagnostics`.
+
+- **Where:** `--output <file>` (relative to the current directory), else `shipfr-diagnostics-<UTC time>.json` here (`shipfr-diagnostics-20261208T104500Z.json`).
+  The CLI's own process writes it, whole and readable only by you (0600), through a temporary file linked to its name: a file there is `diagnostics.exists` (exit 4) and is left as it was. `--output -` writes the bundle alone to standard output and the summary to standard error (not with `--json`, exit 2).
+- **What:** the bundle comes from `collectDiagnostics` (through the service when it runs, else in-process; the same either way): `format`, `version`, `created_at`, `shipfr`, `settings`, `data_folder`, `service`, `projects`, `log` and `redactions` (`DiagnosticsBundle`).
+  No title, body, label, comment, document text, actor, agent or person name, token or key is in it, and no absolute path: the home is `~`, a project's folder `<KEY>`, any other absolute path `<path>`. An issue file is named by its ID (`.shipfr/issues/ATL-42-….md`).
+- **Text output:** each section with a one-line summary, then `Nothing was sent. Read it before you share it: <path>`:
+
+```text
+Wrote the diagnostics to ~/dev/atlas/shipfr-diagnostics-20261208T104500Z.json (readable only by you):
+
+  shipfr       0.12.0, Node v26.13.1, linux x64, installed package
+  settings     service on a port chosen at each start, 127.0.0.1 only; limits defaults; retention defaults
+  data_folder  ~/.local/share/shipfr: 8 of 15 known files; runtime schema 7, index schema 12, activity schema 6; credentials readable only by you
+  service      running 0.12.0 on port 50445, 127.0.0.1 only, owner check enforced, up 2h 5m
+  projects     1: ATL (12 issues, 1 diagnostic, index fresh)
+  log          the last 3 lines
+  redactions   1 secret kept out: GitHub token 1
+
+Nothing was sent. Read it before you share it: ~/dev/atlas/shipfr-diagnostics-20261208T104500Z.json
+```
+
+- The data (`--json`) is `DiagnosticsWritten`: `path` (absolute), `sections` (`name` and `summary`, in the file's order) and `redactions` (by pattern name).
+
 ## Over MCP
 
 `shipfr mcp start` serves the same calls to coding agents over MCP ([the tools](../../mcp/docs/tools.md)).
@@ -1640,6 +1666,7 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 - `conflict.import_diverged` (`conflict`): `import backlog --apply` resuming an unfinished import whose source changed or whose written file differs from the plan (`details.paths`).
   Nothing was written.
 - `export.exists` (`conflict`): `export archive` and `backup create --output`: a file is at the target (`details.path`); it is never replaced, and nothing was written.
+- `diagnostics.exists` (`conflict`): `diagnostics`: a file is at the target (`details.path`, as given); it is left as it was, and nothing was written.
 - `export.changed` (`conflict`): `export archive` and `backup create`: a file changed, appeared or went while exporting or backing up (`details.paths`); no file was written. Retryable once nothing writes to the project.
 - `request.resolved` (`conflict`): `request answer` or `request withdraw` of a request already answered or withdrawn, or one with a resolution file that doesn't count; `details` has `id`, `state` and the `resolution`. The first answer wins, and nothing was written ([requests](#requests)).
 - `conflict.stale_revision` (`conflict`): `issue edit`, `doc update` or `doc append`: the file no longer has the expected revision, or changed while ShipFR was writing; nothing was written.
@@ -1724,6 +1751,8 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**New after v0.12.0-pre.1, diagnostics** ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#2026-12-08-diagnostics-on-request-as-built-ship-3466), [above](#diagnostics)): `diagnostics` (`diagnostics`; `collectDiagnostics` on `ShipfrApi` and over HTTP, never the browser's, and no MCP tool), `DiagnosticsBundle` and its parts, `DiagnosticsWritten`, `DiagnosticsSectionSummary`, `DIAGNOSTICS_FORMAT`, `DIAGNOSTICS_VERSION`, `DIAGNOSTICS_LOG_LINES` and `DIAGNOSTICS_SECTIONS`; the error code `diagnostics.exists` (exit 4); `writeNewFile` on `CliIo`.
 
 **New after v0.12.0-pre.1, secrets** ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#secrets-stay-out-ship-104-calls-4-5), [above](#secrets)): `--allow-secret` on every command that writes text to a project file, and `allow_secret` on their inputs (`SecretAllowance`, `SECRET_WRITE_METHODS`); the error code `content.secret` (exit 5) and the warnings `content.secret_allowed` and `content.secret_suspected` (`SecretDetails`, `SECRET_PATTERNS`, `SECRET_PATTERN_LABELS`); `allow_secret` on `ActivityEntry` and on a change event. `activity.sqlite` schema 6 and `index.sqlite` schema 12; an older build shows the newer activity log as unavailable and searches the newer index from memory (`index.bypassed`); this build empties an older index and builds it again on first use.
 

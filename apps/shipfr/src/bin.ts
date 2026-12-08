@@ -43,6 +43,8 @@ process.exitCode = await main({
 	cwd: process.cwd(),
 	env: process.env,
 	platform: process.platform,
+	node: process.version,
+	arch: process.arch,
 	home,
 	...(user === undefined ? {} : { user }),
 	...(ownerUid === undefined ? {} : { ownerUid }),

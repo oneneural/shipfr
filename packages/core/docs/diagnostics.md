@@ -1,0 +1,26 @@
+# Diagnostics
+
+How core assembles `collectDiagnostics`, the bundle `shipfr diagnostics` writes ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#diagnostics-on-request-ship-105-ship-201-call-7)).
+
+## The ports
+
+`DiagnosticsPorts` (optional on `Ports`; the service's and the CLI's ShipFR have it, and without it the call is `internal`):
+
+- `shipfr`: the version, Node, platform, architecture and install kind, which the app passes in.
+- `homes`: the home as given and as its real path, both written `~`.
+- `inspectDataFolder()`, `readSettings()` and `readLog(lines)`: the store's `createDiagnosticsFiles`, which looks and never writes.
+- `serviceStatus()`: the service as `shipfr service status` finds it, asked the same way in-process and inside the service, so the two give the same bundle.
+- `files`: the `.shipfr/` lister `export archive` uses, for the count of each record kind.
+
+## What it reads of a project
+
+Only what can be shown: the registry entry, the descriptor's diagnostics and `schema_version`, the mounts' warnings, each issue's diagnostics (from `listIssues`), the `.shipfr/` file listing, the documents the index would hold (`currentFiles`, listed, not opened) and `index status`.
+A diagnostic is kept as its code, severity, count and files; its message is dropped, since it can quote a path or a value. A record file's name keeps its ID only (`.shipfr/issues/ATL-42-….md`), since the rest is made from its title.
+A registry that can't be read gives no project, and `settings.readable` false.
+
+## Masking, paths and the last pass
+
+- **The log:** each line of `service.log` goes through `logLine` again (`<time> <code>: <message>` keeps its time and code; any other line is masked, escaped and bounded as a message is).
+- **Every string and key** of the bundle is then masked with `[redacted:<pattern>]` (the detector and the live credentials) and its absolute paths shortened (`pathShortener`): a project's folder to `<KEY>`, the home to `~`, any other to `<path>`; a web address and an API route (`/v1/…`) stay.
+- **`redactions`** counts each `[redacted:<pattern>]` in the bundle's text (masked here or by the funnel when the line was written) and each `content.secret_suspected` in the projects, by pattern.
+- **The last pass** runs the detector over the pretty-printed text the file will hold; a match left is `internal`, and nothing is answered.

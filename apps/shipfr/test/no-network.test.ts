@@ -151,6 +151,8 @@ describe("no outbound requests (SHIP-13.7)", () => {
 		expect(cli(["search", "remote", "content"])).toContain("ATL-101");
 		cli(["index", "status"]);
 		cli(["index", "rebuild"]);
+		// Diagnostics (ADR 0033): made here and sent nowhere.
+		cli(["diagnostics", "--output", join(m.home, "in-process-diagnostics.json")]);
 
 		// Through the service the CLI starts: the same commands, claims, and the board's address.
 		const service = await startService(m, env);
@@ -161,6 +163,7 @@ describe("no outbound requests (SHIP-13.7)", () => {
 		cli(["doc", "show", "docs/remote.md"]);
 		cli(["search", "example.com"]);
 		cli(["open", "--no-browser"]);
+		cli(["diagnostics", "--output", join(m.home, "service-diagnostics.json")]);
 		const status = JSON.parse(cli(["service", "status", "--json"])) as Envelope<ServiceStatus>;
 		expect(status.ok && status.data.requests).toBeGreaterThan(5);
 

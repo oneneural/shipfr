@@ -241,6 +241,7 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	exportBundle: [{ scope: { cwd: "/a" } }],
 	createBackup: [{ scope: { cwd: "/a" }, review_key: false, dry_run: true }],
 	listBackups: [],
+	collectDiagnostics: [],
 	restoreBackup: [{ scope: { cwd: "/a" }, backup: "b.zip", folder: "atlas", mode: "dry_run" }],
 	importBundle: [{ scope: { cwd: "/a" }, bundle: "bundle.jsonl", mode: "dry_run" }],
 	importFile: [{ scope: { cwd: "/a" }, reader: "csv", file: "tickets.csv", mode: "dry_run" }],

@@ -20,6 +20,7 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
 ## What it decides
 
 - **Validation:** every descriptor, issue and cross-file rule of ADR 0001, each with its code, severity and line ([docs/validation.md](docs/validation.md)).
+- **Diagnostics** ([ADR 0033](../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#diagnostics-on-request-ship-105-ship-201-call-7)): `diagnostics.ts` answers `collectDiagnostics` over the optional `DiagnosticsPorts` (this machine's facts), never reading a project's text ([docs/diagnostics.md](docs/diagnostics.md)).
 - **Secrets** ([ADR 0033](../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#secrets-stay-out-ship-104-calls-4-5)): `secrets.ts` (`findSecrets`, `maskSecrets`) and `secret-writes.ts`; every write the journal begins refuses a new secret with `content.secret` unless the call says `allow_secret`, and a file holding one is warned `content.secret_suspected` ([docs/secrets.md](docs/secrets.md)).
 - **Project scope**: `--project` matches a UID, a key (case-insensitive) or a path; a key that matches nothing is tried as a path.
   Without it (or for a path), the project the folder is in: the nearest folder at or above it holding `.shipfr/project.md` wins, like Git, when it is registered; a registered project whose own descriptor is gone still matches its folder.

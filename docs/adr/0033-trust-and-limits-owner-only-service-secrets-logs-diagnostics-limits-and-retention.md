@@ -1,6 +1,6 @@
 # ADR 0033: Trust and limits: the owner-only service, secrets, logs, diagnostics, size limits and retention
 
-- **Status:** Accepted, 2026-12-08, with the coordinator's go on SHIP-346's plan (calls 1-A to 9-A, as recommended). Each part names the subtask that builds it. The owner check built 2026-12-08 by SHIP-346.2 ([as built](#2026-12-08-the-owner-check-as-built-ship-3462)). The sealed preferences built 2026-12-08 by SHIP-346.3 ([as built](#2026-12-08-the-sealed-preferences-as-built-ship-3463)). The log funnel built 2026-12-08 by SHIP-346.5 ([as built](#2026-12-08-private-logs-as-built-ship-3465)).
+- **Status:** Accepted, 2026-12-08, with the coordinator's go on SHIP-346's plan (calls 1-A to 9-A, as recommended). Each part names the subtask that builds it. The owner check built 2026-12-08 by SHIP-346.2 ([as built](#2026-12-08-the-owner-check-as-built-ship-3462)). The sealed preferences built 2026-12-08 by SHIP-346.3 ([as built](#2026-12-08-the-sealed-preferences-as-built-ship-3463)). The log funnel built 2026-12-08 by SHIP-346.5 ([as built](#2026-12-08-private-logs-as-built-ship-3465)). Diagnostics built 2026-12-08 by SHIP-346.6 ([as built](#2026-12-08-diagnostics-on-request-as-built-ship-3466)).
 - **Date:** 2026-12-08
 - **Task:** SHIP-346.1, the first subtask of M5 slice 2, trust and limits (SHIP-346); the format for SHIP-346.2 to SHIP-346.8 and catalog items SHIP-61, SHIP-104, SHIP-105, SHIP-107 and SHIP-201
 - **Deciders:** the maintainers
@@ -442,3 +442,25 @@ Built as [decided](#private-logs-ship-105-call-6):
   - **A malformed registry or agent profiles** file's message names where the JSON broke (`is not valid JSON at line 1, column 24`), never the parser's quote of the text (`packages/store/src/json-fault.ts`).
   - **A failed serve** (`service start --foreground`, whose stderr is the log) says a thrown error through `errorText`, and names the file when that drops the message: `error: (PortFailure, store.registry_invalid; SyntaxError) in <path>`.
   - **The guard** also catches the streams taken apart from `process` under another name (`const { stderr: e } = process`, or imported from `node:process`) and `writev` to file descriptor 1 or 2.
+
+## 2026-12-08: Diagnostics on request, as built (SHIP-346.6)
+
+Built as [decided](#diagnostics-on-request-ship-105-ship-201-call-7):
+
+- **The command** (`packages/cli/src/commands/diagnostics.ts`) asks `collectDiagnostics` (through the service when it runs, else in-process) and writes the file in the CLI's own process through `CliIo.writeNewFile`: a temporary file created exclusively at 0600, flushed, then linked to its name, so a file there is `diagnostics.exists` (409, exit 4) and keeps its bytes, and no half-written bundle is ever seen. The name is `created_at` to the second.
+  `--output -` writes the bundle alone to standard output and the summary to standard error; with `--json` it is refused (exit 2), since the bundle is then the output.
+- **Assembled in core** (`packages/core/src/diagnostics.ts`) over the optional `DiagnosticsPorts`: the app passes the version, Node, platform, architecture and install kind (`checkout` when `src/bin.ts` is beside the build), and the store's `createDiagnosticsFiles` reads the data folder without writing.
+  The service section is `ServiceControl.status()` in both paths, so inside the service it is a loopback call to its own `GET /v1/service`, and a CLI in-process beside a running service sees the same answer.
+- **What each section holds, beyond the table:**
+  - `settings` has `readable` (false when `config.json` can't be read; the defaults are then given). `limits` and `retention` are as the file holds them, null when absent: SHIP-346.7 and SHIP-346.8 fill in their defaults when they land.
+  - `data_folder` has its `path` (shortened), `exists`, 15 known entries (`DIAGNOSTICS_DATA_FILES`, each `name`, `credential`, `kind` (a link is reported, never followed), `size`, `mode` and `owned`) and `schemas`. A credential's `size` is null.
+  - `service` gives `network` as true or false (whether it answers on the local network), not the addresses, and adds `stale`.
+  - `projects` adds `state`. `records` counts the `*.md` files of each folder of `.shipfr/` by the folder's name, plus `documents` as the index would hold them.
+    `diagnostics` come from the descriptor, its mounts and the issues (`listIssues`), by code with severity, count and files, never the message. An issue file is named by its ID (`.shipfr/issues/ATL-42-….md`): the rest of its name is made from its title, which the bundle leaves out. Documents' and other records' own diagnostics aren't read.
+  - `log` adds `present` and `omitted` (the lines before the last 200). A line in the funnel's form keeps its time and code through `logLine` again; any other line (Node's own, an older release's) is masked, escaped and bounded as a message is.
+- **Masking:** every string and key of the bundle is masked with `[redacted:<pattern>]` and its absolute paths shortened: a project's folder to `<KEY>`, the home (as given and as its real path) to `~`, any other absolute path to `<path>`; a web address and an API route (`/v1/…`) stay.
+  **`redactions`** counts each mask in the text, those the funnel made when the line was written included, and each `content.secret_suspected` in the projects: a secret in a body, a title or an assignee is left out with the file's text and still counted.
+  An actor's name lives in `runtime.sqlite` and `activity.sqlite`, which the bundle never reads.
+- **The last pass** runs the detector, with the live credentials, over the pretty-printed text; a match left is `internal` and nothing is answered or written.
+- **Shown by:** `apps/shipfr/test/diagnostics.test.ts`: AC-1 (no other command makes a bundle; one 0600 file; the second run in the same second refused with the bytes kept; `--json`; `--output -`), AC-2 (a GitHub token in a body, a Slack token in a title, an actor named by an npm token who claims and is assigned, a person's name, and a log line with an AWS key, the live token and absolute paths: none in the file, redactions 5) and AC-3 (through the service, in-process beside it and over HTTP give the same bundle apart from `created_at` and `uptime_seconds`; a page's call is 401).
+  Unit tests in core (`test/diagnostics.test.ts`), the store (`test/diagnostics-files.test.ts`) and the CLI (`test/diagnostics.test.ts`); `no-network.test.ts` runs the command in-process and through the service under the guard.

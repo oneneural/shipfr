@@ -593,6 +593,8 @@ function call(api: ShipfrApi, method: Method, input: unknown): Promise<Outcome<u
 			return api.listAgents();
 		case "listBackups":
 			return api.listBackups();
+		case "collectDiagnostics":
+			return api.collectDiagnostics();
 		default:
 			// The schema for `method` has checked that `input` is its argument.
 			return (api[method] as (input: unknown) => Promise<Outcome<unknown>>)(input);
