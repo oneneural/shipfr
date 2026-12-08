@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "./axe.ts";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, shows } from "./web-harness.ts";
+import { browser, forgetPlaces, js, shows } from "./web-harness.ts";
 
 // SHIP-337.10: picking many issues in the list and the board and changing them together (ADR 0031's bulk edit), in a
 // real browser (web-harness.ts) against the built binary and web build. X, Shift and an arrow, Shift-click, the boxes,
@@ -135,6 +135,7 @@ describe.skipIf(browser === null)("picking issues and changing them together (SH
 		const todo = await js<string[]>(page, ROWS);
 		await page.keyboard.press("ControlOrMeta+a");
 		await picks(page, todo);
+		await forgetPlaces(page);
 		await page.goto(`${origin}/projects/ATL`);
 		await page.waitForSelector('[data-issue="ATL-41"]');
 
@@ -304,6 +305,7 @@ describe.skipIf(browser === null)("picking issues and changing them together (SH
 		await page.goto(`${origin}/projects/ATL?epic=none`);
 		await shows(page, `${ROWS}.length === 4 && !${ROWS}.includes("ATL-42")`);
 		// Chosen in the filter, the current cycle goes in the URL as `current`.
+		await forgetPlaces(page);
 		await page.goto(`${origin}/projects/ATL`);
 		await page.waitForSelector("[data-issue-filter]");
 		await page.click("[data-issue-filter]");

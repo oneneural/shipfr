@@ -113,6 +113,7 @@ import {
 	type PaletteSection,
 	paletteSections,
 } from "../palette.ts";
+import { openRecovered } from "../recent-views.ts";
 import { releaseChoices } from "../releases.ts";
 import { viewName, viewRef, viewsQuery } from "../saved-views.ts";
 import { beginProjectSave } from "../saves.ts";
@@ -633,7 +634,15 @@ export function CommandPalette({
 
 	const actions = useMemo(
 		(): CommandActions => ({
-			open: (href) => void router.navigate({ href }),
+			open: (href, recover) => {
+				if (
+					recover !== undefined &&
+					openRecovered(router, recover.project, recover.list) !== null
+				) {
+					return;
+				}
+				void router.navigate({ href });
+			},
 			search: (project) =>
 				void navigate({
 					to: "/search",
@@ -742,7 +751,7 @@ export function CommandPalette({
 			setActiveKey(null);
 			return;
 		}
-		if (select.kind === "open") close(() => actions.open(select.href));
+		if (select.kind === "open") close(() => actions.open(select.href, select.recover));
 		else close(() => select.run(actions));
 	};
 

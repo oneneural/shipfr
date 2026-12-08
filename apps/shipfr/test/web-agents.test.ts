@@ -5,7 +5,7 @@ import type { Browser, ConsoleMessage, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, shows } from "./web-harness.ts";
+import { browser, forgetPlaces, js, shows } from "./web-harness.ts";
 
 // SHIP-314.1: the agents view, an issue's agent work and an execution's record, in a real browser (web-harness.ts)
 // against the built binary and web build, with real executions made through the CLI: one running, one waiting on a
@@ -314,6 +314,7 @@ describe.skipIf(browser === null)("agents in the browser (SHIP-314.1)", () => {
 		await page.waitForURL(`${address}/projects/ATL/agents`);
 		await page.waitForSelector("[data-agent-row]");
 		expect(await js<string[]>(page, rowIds)).toStrictEqual(["ATL-43", "ATL-42"]);
+		await forgetPlaces(page);
 		await page.goto(`${address}/projects/ATL`);
 		await page.waitForSelector('[data-issue="ATL-43"]');
 		await page.keyboard.press("g");

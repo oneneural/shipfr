@@ -7,6 +7,7 @@ import {
 	Link,
 	Navigate,
 	Outlet,
+	redirect,
 	useParams,
 	useRouterState,
 	useSearch,
@@ -28,6 +29,12 @@ import { type FromList, keepsListMounted, useIssueView } from "./issue-view.ts";
 import { lazyScreen, preloadAll, preloadScreens } from "./lazy.ts";
 import { useLive } from "./live.ts";
 import { preloadOpenIssue } from "./open-issue.ts";
+import {
+	isProjectAddress,
+	type Recovered,
+	readRecentViews,
+	recoveredTarget,
+} from "./recent-views.ts";
 import { Unavailable } from "./screens/unavailable.tsx";
 import { plainSearch, searchParams } from "./search.ts";
 import { accessOf, findProject, isArchived, offeredProjects } from "./state.ts";
@@ -354,11 +361,34 @@ const projectsRoute = createRoute({
 	loader: Projects.preload,
 });
 
+/**
+ * Whether the navigation under way is the page's first: the address it was loaded at (`shipfr open`, a bookmark, a
+ * reload). Cleared once that navigation resolves.
+ */
+let arriving = true;
+
 // The issues' filter and sort (SHIP-289.5, `view.ts`) are this route's search values, so its issues keep them.
 const projectRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/projects/$ref",
 	validateSearch: viewParams,
+	// A page loaded at a project's plain address (`shipfr open` after a restart, on a new port) goes back to where this
+	// browser was in it (SHIP-337.12), before its list shows. Any other address is a link that wins.
+	beforeLoad: async ({ location, params, context, preload }) => {
+		if (preload || !arriving || !isProjectAddress(location.pathname, location.searchStr)) return;
+		arriving = false;
+		let projects: readonly ProjectListItem[];
+		try {
+			projects = (await context.queryClient.ensureQueryData(projectsQuery)).projects;
+		} catch {
+			// The page says why it can't read the projects; there is nothing to recover then.
+			return;
+		}
+		const project = findProject(projects, params.ref);
+		const target = project === undefined ? null : recoveredTarget(readRecentViews(), project);
+		if (target === null || target.href === `${location.pathname}${location.searchStr}`) return;
+		throw redirect({ href: target.href, state: target.state, replace: true });
+	},
 	component: Project,
 });
 
@@ -593,6 +623,9 @@ export function createAppRouter(queryClient: QueryClient) {
 		...plainSearch,
 		scrollRestoration: () => !keepsScroll,
 	});
+	router.subscribe("onResolved", () => {
+		arriving = false;
+	});
 	router.subscribe("onBeforeLoad", ({ fromLocation, toLocation }) => {
 		keepsScroll =
 			(fromLocation !== undefined &&
@@ -606,6 +639,9 @@ declare module "@tanstack/react-router" {
 	interface Register {
 		router: ReturnType<typeof createAppRouter>;
 	}
-	/** A history entry that a project's list opened says so (`opensFromList`). */
-	interface HistoryState extends FromList {}
+	/**
+	 * A history entry that a project's list opened says so (`opensFromList`), and one that recovered where you were
+	 * says which list (`recent-views.ts`).
+	 */
+	interface HistoryState extends FromList, Recovered {}
 }

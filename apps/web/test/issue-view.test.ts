@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	ISSUE_VIEW_COOKIE,
+	isListPath,
 	issueViewCookie,
 	issueViewFromCookie,
 	keepsListMounted,
@@ -88,5 +89,19 @@ describe("the list's own scroll", () => {
 		expect(keepsListMounted("/projects/ATL/backlog", "/projects/ATL/issues/ATL-9")).toBe(false);
 		expect(keepsListMounted("/projects/ATL", "/projects/ATL/backlog")).toBe(false);
 		expect(keepsListMounted("/projects/ATL/backlog", "/projects/ATL/blocked")).toBe(false);
+	});
+});
+
+describe("which list a path is (SHIP-337.12)", () => {
+	it("is the list or an issue over it, the project's ref in any case or encoding", () => {
+		expect(isListPath("/projects/ATL", "ATL")).toBe(true);
+		expect(isListPath("/projects/atl/issues/ATL-4", "ATL")).toBe(true);
+		expect(isListPath("/projects/ATL/backlog/issues/ATL-4", "ATL/backlog")).toBe(true);
+		expect(isListPath("/projects/ATL/views/view-2", "ATL/views/VIEW-2")).toBe(true);
+		expect(isListPath("/projects/A%20B", "A B")).toBe(true);
+		expect(isListPath("/projects/ATL/backlog", "ATL")).toBe(false);
+		expect(isListPath("/projects/WEB", "ATL")).toBe(false);
+		expect(isListPath("/projects/ATL/docs", "ATL")).toBe(false);
+		expect(isListPath("/projects/%E0", "ATL")).toBe(false);
 	});
 });

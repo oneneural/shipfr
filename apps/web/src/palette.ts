@@ -1,4 +1,4 @@
-import type { IssueListItem } from "@shipfr/contracts";
+import type { IssueListItem, ProjectSummary } from "@shipfr/contracts";
 import {
 	type ChoiceList,
 	type CommandActions,
@@ -6,10 +6,12 @@ import {
 	commandsFor,
 	type ItemIcon,
 	PROJECT_VIEWS,
+	type ProjectView,
 	type Shortcut,
 	viewHref,
 } from "./commands.ts";
 import { issueRef } from "./issues.ts";
+import { type RecoverFrom, recoverView } from "./recent-views.ts";
 import { hitHref, hitKey, type PaletteHit } from "./search.ts";
 import { projectName } from "./state.ts";
 
@@ -57,7 +59,7 @@ const GROUP_ORDER: readonly ResultGroup[] = [
 type PaletteSelect =
 	| { readonly kind: "run"; readonly run: (actions: CommandActions) => void }
 	| { readonly kind: "choose"; readonly list: ChoiceList }
-	| { readonly kind: "open"; readonly href: string };
+	| { readonly kind: "open"; readonly href: string; readonly recover?: RecoverFrom };
 
 export interface PaletteItem {
 	/** Unique among one list's items. */
@@ -251,6 +253,13 @@ function commandItems(context: CommandContext, typed: boolean): PaletteItem[] {
 	return items;
 }
 
+/** A project's view: Issues, Backlog and Blocked as you left them (SHIP-337.12), any other at its path. */
+function openView(project: ProjectSummary, view: ProjectView): PaletteSelect {
+	const href = viewHref(project, view);
+	const recover = recoverView(project, view);
+	return recover === undefined ? { kind: "open", href } : { kind: "open", href, recover };
+}
+
 /** Every project, and every view of each but the one in view (whose views are the Go to commands). */
 function projectItems(context: CommandContext): PaletteItem[] {
 	const items: PaletteItem[] = [];
@@ -266,7 +275,8 @@ function projectItems(context: CommandContext): PaletteItem[] {
 			keywords,
 			icon: { kind: "symbol", name: "project" },
 			current: project.uid === context.project?.uid,
-			select: { kind: "open", href: viewHref(project, "issues") },
+			// Back where you were in it (SHIP-337.12).
+			select: { kind: "open", href: viewHref(project, "issues"), recover: { project } },
 		});
 		if (project.uid === context.project?.uid) continue;
 		for (const entry of PROJECT_VIEWS) {
@@ -279,7 +289,7 @@ function projectItems(context: CommandContext): PaletteItem[] {
 				// Found by its name with the project's ("backlog studio"): the project alone finds the project.
 				keywords: [],
 				icon: { kind: "symbol", name: entry.view },
-				select: { kind: "open", href: viewHref(project, entry.view) },
+				select: openView(project, entry.view),
 			});
 		}
 	}

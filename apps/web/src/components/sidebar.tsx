@@ -46,6 +46,7 @@ import {
 } from "../commands.ts";
 import { pendingCount } from "../inbox.ts";
 import { cn } from "../lib/cn.ts";
+import { listOfView, openRecovered, recoverOnClick } from "../recent-views.ts";
 import { viewName, viewRef, viewsQuery } from "../saved-views.ts";
 import { focusSearchInput } from "../search.ts";
 import { keepFocus, newProject, reference, useShortcuts } from "../shortcuts.ts";
@@ -284,10 +285,13 @@ function ProjectLink({
 	current: boolean;
 }): ReactElement {
 	const state = STATE_LABEL[project.state];
+	const router = useRouter();
 	return (
 		<Link
 			to="/projects/$ref"
 			params={{ ref: projectRef(project) }}
+			// Back where you were in it (SHIP-337.12); a new tab opens its issues as the link says.
+			onClick={recoverOnClick(router, project)}
 			aria-current={current ? "page" : undefined}
 			title={locationText(project)}
 			data-location={project.location}
@@ -399,6 +403,7 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 			null,
 	});
 	const ref = projectRef(project);
+	const router = useRouter();
 	const savedViews = useQuery(viewsQuery(project.uid)).data?.views ?? [];
 	const list = useQuery(issuesQuery(project.uid));
 	const hasCycles = (useQuery(cyclesQuery(project.uid)).data?.cycles.length ?? 0) > 0;
@@ -430,6 +435,8 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 				<Link
 					to="/projects/$ref"
 					params={{ ref }}
+					// Issues, Backlog and Blocked come back with their filters, selection and scroll (SHIP-337.12).
+					onClick={recoverOnClick(router, project, "")}
 					activeOptions={{ exact: false }}
 					aria-current={view === "issues" ? "page" : undefined}
 					aria-keyshortcuts={ariaKeys("go.issues")}
@@ -445,6 +452,7 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 				<Link
 					to="/projects/$ref/backlog"
 					params={{ ref }}
+					onClick={recoverOnClick(router, project, "backlog")}
 					data-view="backlog"
 					aria-current={view === "backlog" ? "page" : undefined}
 					aria-keyshortcuts={ariaKeys("go.backlog")}
@@ -464,6 +472,7 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 				<Link
 					to="/projects/$ref/blocked"
 					params={{ ref }}
+					onClick={recoverOnClick(router, project, "blocked")}
 					data-view="blocked"
 					aria-current={view === "blocked" ? "page" : undefined}
 					aria-keyshortcuts={ariaKeys("go.blocked")}
@@ -657,7 +666,10 @@ function useGoKeys(current: ProjectListItem | undefined): void {
 	const navigate = useNavigate();
 	const go = (view: ProjectView) => (): boolean => {
 		if (current === undefined) return false;
-		void router.navigate({ href: viewHref(current, view) }).then(keepFocus);
+		// Issues, Backlog and Blocked come back as they were left (SHIP-337.12).
+		const list = listOfView(view);
+		const recovered = list === null ? null : openRecovered(router, current, list);
+		void (recovered ?? router.navigate({ href: viewHref(current, view) })).then(keepFocus);
 		return true;
 	};
 	const project = current === undefined ? undefined : projectRef(current);
@@ -830,6 +842,7 @@ function ProjectSwitcher({
 	current: ProjectListItem | undefined;
 }): ReactElement {
 	const navigate = useNavigate();
+	const router = useRouter();
 	// Its key (⌘⇧P) opens the palette at Switch project, a list to type in (command-palette.tsx).
 	const switchKeys = shortcutOf("go.project");
 	return (
@@ -861,9 +874,11 @@ function ProjectSwitcher({
 				{projects.map((project) => (
 					<MenuItem
 						key={project.uid}
-						onClick={() =>
-							void navigate({ to: "/projects/$ref", params: { ref: projectRef(project) } })
-						}
+						// Back where you were in it (SHIP-337.12), else its issues.
+						onClick={() => {
+							if (openRecovered(router, project) !== null) return;
+							void navigate({ to: "/projects/$ref", params: { ref: projectRef(project) } });
+						}}
 					>
 						<LocationIcon location={project.location} current={project.uid === current?.uid} />
 						<span className="flex-1 truncate" title={locationText(project)}>

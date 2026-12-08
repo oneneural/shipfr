@@ -44,6 +44,14 @@ export const PANE_COOKIE = {
 	path: "/",
 } as const;
 
+/**
+ * Forgets where this browser was in each project (the `shipfr_recent_views` cookie, SHIP-337.12), so a project's plain
+ * address loaded next shows its issues afresh rather than going back to where the test left it.
+ */
+export async function forgetPlaces(page: Page): Promise<void> {
+	await page.context().clearCookies({ name: "shipfr_recent_views" });
+}
+
 /** Runs a script in the page and returns its value (the tests compile without the DOM's types). */
 export async function js<T>(page: Page, expression: string): Promise<T> {
 	return (await page.evaluate(expression)) as T;

@@ -585,6 +585,17 @@ describe("the command registry (SHIP-299.1)", () => {
 		const act = actions();
 		COMMANDS.find((c) => c.id === "go.milestones")?.run?.(context(), act);
 		expect(act.open).toHaveBeenCalledWith("/projects/ATL/milestones");
+		// Issues, Backlog and Blocked, and Switch project, go back to where you were (SHIP-337.12).
+		COMMANDS.find((c) => c.id === "go.blocked")?.run?.(context({ view: "issues" }), act);
+		expect(act.open).toHaveBeenLastCalledWith("/projects/ATL/blocked", {
+			project: atlas,
+			list: "blocked",
+		});
+		const switching = COMMANDS.find((c) => c.id === "go.project")?.choose?.(
+			context({ projects: [atlas, studio] }),
+		);
+		switching?.choices.find((choice) => choice.id === "project:uid-STU")?.run(act);
+		expect(act.open).toHaveBeenLastCalledWith("/projects/STU", { project: studio });
 	});
 });
 
@@ -638,9 +649,21 @@ describe("the palette's results", () => {
 		expect(keys(projects)).not.toContain("view:uid-STU:backlog");
 		const view = paletteSections(context(), "studio backlog", { issues, hits: undefined });
 		expect(view[0]?.items[0]?.key).toBe("view:uid-STU:backlog");
+		// The project and its lists go back to where you were in them (SHIP-337.12); other views open at their path.
 		expect(find(view, "view:uid-STU:backlog").select).toStrictEqual({
 			kind: "open",
 			href: "/projects/STU/backlog",
+			recover: { project: studio, list: "backlog" },
+		});
+		expect(find(projects, "project:uid-STU").select).toStrictEqual({
+			kind: "open",
+			href: "/projects/STU",
+			recover: { project: studio },
+		});
+		const docs = paletteSections(context(), "studio docs", { issues, hits: undefined });
+		expect(find(docs, "view:uid-STU:docs").select).toStrictEqual({
+			kind: "open",
+			href: "/projects/STU/docs",
 		});
 
 		const status = paletteSections(context({ issue: focus() }), "progress", {

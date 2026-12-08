@@ -16,6 +16,7 @@ import { ViewHeader } from "../components/view-header.tsx";
 import { fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { hasIssues, projectProblem, projectStats } from "../projects.ts";
+import { openRecovered, recoverOnClick } from "../recent-views.ts";
 import { keepFocus, newProject, useShortcuts } from "../shortcuts.ts";
 import { isArchived, LOCATION_LABEL, projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { FirstRun } from "./first-run.tsx";
@@ -92,9 +93,11 @@ export function Projects(): ReactElement | null {
 			}
 			const project = projects[at.current];
 			if (project === undefined) return false;
-			void router
-				.navigate({ to: "/projects/$ref", params: { ref: projectRef(project) } })
-				.then(keepFocus);
+			// Back where you were in it (SHIP-337.12), else its issues.
+			void (
+				openRecovered(router, project) ??
+				router.navigate({ to: "/projects/$ref", params: { ref: projectRef(project) } })
+			).then(keepFocus);
 			return true;
 		},
 	});
@@ -180,6 +183,7 @@ function ProjectRow({
 	const problemId = `project-problem-${project.uid}`;
 	const [archiving, setArchiving] = useState<ArchiveState>(IDLE);
 	const now = Date.now();
+	const router = useRouter();
 	return (
 		<li
 			ref={item}
@@ -197,6 +201,8 @@ function ProjectRow({
 				<Link
 					to="/projects/$ref"
 					params={{ ref: projectRef(project) }}
+					// Back where you were in it (SHIP-337.12); a new tab opens its issues as the link says.
+					onClick={recoverOnClick(router, project)}
 					ref={rowRef}
 					tabIndex={selected ? 0 : -1}
 					data-selected={selected ? "" : undefined}
