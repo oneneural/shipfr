@@ -15,6 +15,7 @@ import type {
 import { isRecordTarget, parseSource, wikiIndex } from "@shipfr/markdown";
 import { isLive } from "./claims.ts";
 import { compare } from "./export-archive.ts";
+import { isIssueId } from "./issue-ids.ts";
 import type { LinkHolding } from "./link-audit.ts";
 import type { ExecutionsRead } from "./ports.ts";
 
@@ -206,9 +207,12 @@ export function byState(
 	return [...counts].sort(([a], [b]) => compare(a, b)).map(([state, count]) => ({ state, count }));
 }
 
-/** The commands to go on with an issue's work after a restore. */
+/**
+ * The commands to go on with an issue's work after a restore, only for an ID of the readable form: an ID is file text,
+ * and a backup's could hold anything a shell would run.
+ */
 export function handoffCommands(issue: string | null): string[] {
-	return issue === null
+	return issue === null || !isIssueId(issue)
 		? []
 		: [`shipfr issue claim ${issue} --start`, `shipfr execution show ${issue}`];
 }

@@ -306,7 +306,8 @@ export function isBackupLink(value: unknown): value is BackupLink {
 	if (typeof kind !== "string" || !LINK_KINDS.has(kind)) return false;
 	if (typeof at_source !== "string" || !LINK_STATES.has(at_source)) return false;
 	if (typeof from !== "string" || from === "") return false;
-	if (typeof to === "string") return to !== "";
+	// Any text, the empty one too: an image written `![shot]()` is recorded with an empty `to`.
+	if (typeof to === "string") return true;
 	if (typeof to !== "object" || to === null || Array.isArray(to)) return false;
 	const mapping = to as Record<string, unknown>;
 	return typeof mapping.project_uid === "string" && typeof mapping.issue_uid === "string";

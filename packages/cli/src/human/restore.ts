@@ -68,14 +68,36 @@ const LINK_WHY: Readonly<Record<RestoreLinkWhy, string>> = {
 
 /** A link's target, as printed: a path, a UID or a key, or another project's issue. */
 function linkTo(to: BackupLink["to"]): string {
-	return typeof to === "string"
-		? plain(to)
-		: `${plain(to.issue_uid)} of project ${plain(to.project_uid)}`;
+	if (typeof to !== "string") return `${plain(to.issue_uid)} of project ${plain(to.project_uid)}`;
+	// An empty target, as `![shot]()` writes it, shows as written.
+	return to === "" ? '""' : plain(to);
 }
 
 /** One link of the audit, as printed. */
 function linkLine(link: BackupLink | RestoreLinkMissing, why: string): string {
 	return `  ${link.kind}  ${plain(link.from)} -> ${linkTo(link.to)}  (${why})`;
+}
+
+/** At most this many lines in each of the report's lists; `--json` gives every item. */
+const LIST_MAX = 20;
+
+/**
+ * One of the report's lists: a heading with the count, the first `LIST_MAX` items, then how many more. A loop, never a
+ * spread, so a list of any length prints.
+ */
+function listed<T>(
+	lines: string[],
+	heading: string,
+	items: readonly T[],
+	line: (item: T) => string,
+): void {
+	if (items.length === 0) return;
+	lines.push("", `${heading} (${items.length}):`);
+	const shown = Math.min(items.length, LIST_MAX);
+	for (let i = 0; i < shown; i += 1) lines.push(line(items[i] as T));
+	if (items.length > shown) {
+		lines.push(`  and ${items.length - shown} more: --json lists every one`);
+	}
 }
 
 /** `backup restore`: the restored project, with `--dry-run` what a restore would do, with `--verify` what it finds. */
@@ -177,83 +199,70 @@ export function backupRestored(result: BackupRestored, ctx: HumanContext): strin
 			style,
 		),
 	];
-	if (identity !== null && identity.differ.length > 0) {
-		lines.push("", `Identity differs (${identity.differ.length}):`);
-		lines.push(
-			...identity.differ.map(
-				(d) =>
-					`  ${plain(d.path)}  ${d.field}: ${plain(d.backup ?? "none")} in the backup, ${plain(d.here ?? "none")} here`,
-			),
+	if (identity !== null) {
+		listed(
+			lines,
+			"Identity differs",
+			identity.differ,
+			(d) =>
+				`  ${plain(d.path)}  ${d.field}: ${plain(d.backup ?? "none")} in the backup, ${plain(d.here ?? "none")} here`,
 		);
 	}
-	if (lossy) {
-		lines.push(
-			"",
-			`Files that differ from the backup (${result.files.missing.length + result.files.changed.length}):`,
-		);
-		lines.push(...result.files.missing.map((path) => `  missing  ${plain(path)}`));
-		lines.push(...result.files.changed.map((path) => `  changed  ${plain(path)}`));
-	}
-	if (links.missing.length > 0) {
-		lines.push(
-			"",
-			`Links that resolved on the source and ${dry ? "won't" : "don't"} here (${links.missing.length}):`,
-		);
-		lines.push(...links.missing.map((link) => linkLine(link, LINK_WHY[link.why])));
-	}
-	if (links.already_unresolved.length > 0) {
-		lines.push(
-			"",
-			`Already unresolved on the source, not losses (${links.already_unresolved.length}):`,
-		);
-		lines.push(
-			...links.already_unresolved.map((link) => linkLine(link, link.at_source.replace(/_/g, " "))),
-		);
-	}
-	if (attachments.not_carried.length > 0) {
-		lines.push("", `Images named and not in the backup (${attachments.not_carried.length}):`);
-		lines.push(
-			...attachments.not_carried.map(
-				(image) =>
-					`  ${plain(image.from)} -> ${plain(image.to)}  (${image.why.replace(/_/g, " ")})`,
-			),
-		);
-	}
-	if (seals.lost.length > 0 && !dry) {
-		lines.push("", `Approvals verified on the source and not here (${seals.lost.length}):`);
-		lines.push(
-			...seals.lost.map(
-				(lost) => `  ${plain(lost.id ?? lost.path)}  ${lost.why.replace(/_/g, " ")}`,
-			),
+	listed(
+		lines,
+		"Files that differ from the backup",
+		[
+			...result.files.missing.map((path) => `  missing  ${plain(path)}`),
+			...result.files.changed.map((path) => `  changed  ${plain(path)}`),
+		],
+		(line) => line,
+	);
+	listed(
+		lines,
+		`Links that resolved on the source and ${dry ? "won't" : "don't"} here`,
+		links.missing,
+		(link) => linkLine(link, LINK_WHY[link.why]),
+	);
+	listed(lines, "Already unresolved on the source, not losses", links.already_unresolved, (link) =>
+		linkLine(link, link.at_source.replace(/_/g, " ")),
+	);
+	listed(
+		lines,
+		"Images named and not in the backup",
+		attachments.not_carried,
+		(image) => `  ${plain(image.from)} -> ${linkTo(image.to)}  (${image.why.replace(/_/g, " ")})`,
+	);
+	if (!dry) {
+		listed(
+			lines,
+			"Approvals verified on the source and not here",
+			seals.lost,
+			(lost) => `  ${plain(lost.id ?? lost.path)}  ${lost.why.replace(/_/g, " ")}`,
 		);
 	}
-	if (result.handoffs !== null && result.handoffs.length > 0) {
-		lines.push("", `Work to pick up (${result.handoffs.length}):`);
-		for (const handoff of result.handoffs) {
-			const facts = [
-				handoff.state ?? "unreadable",
-				handoff.last_handoff ? "its handoff reads" : "no handoff",
-				handoff.claimable ? "claimable" : "not claimable now",
-			].join(", ");
-			lines.push(
-				`  ${plain(handoff.execution.id ?? handoff.execution.file)}  ${plain(handoff.issue.id ?? handoff.issue.uid ?? "")}  ${facts}`,
-			);
-			if (handoff.commands.length > 0) {
-				lines.push(`    ${handoff.commands.map(plain).join(", then ")}`);
-			}
-		}
-	}
-	if (runtime.dropped.length > 0) {
-		lines.push(
-			"",
-			`Left out (${runtime.dropped.length}): executions whose file isn't in the backup`,
-		);
-		lines.push(...runtime.dropped.map((row) => `  ${plain(row.uid)}  ${plain(row.file)}`));
-	}
-	if (result.bindings.length > 0) {
-		lines.push("", "Bind its repositories on this machine:");
-		lines.push(...result.bindings.map((binding) => `  ${plain(binding.command)}`));
-	}
+	listed(lines, "Work to pick up", result.handoffs ?? [], (handoff) => {
+		const facts = [
+			handoff.state ?? "unreadable",
+			handoff.last_handoff ? "its handoff reads" : "no handoff",
+			handoff.claimable ? "claimable" : "not claimable now",
+		].join(", ");
+		const line = `  ${plain(handoff.execution.id ?? handoff.execution.file)}  ${plain(handoff.issue.id ?? handoff.issue.uid ?? "")}  ${facts}`;
+		return handoff.commands.length === 0
+			? line
+			: `${line}\n    ${handoff.commands.map(plain).join(", then ")}`;
+	});
+	listed(
+		lines,
+		"Left out: executions whose file isn't in the backup",
+		runtime.dropped,
+		(row) => `  ${plain(row.uid)}  ${plain(row.file)}`,
+	);
+	listed(
+		lines,
+		"Bind its repositories on this machine",
+		result.bindings,
+		(binding) => `  ${plain(binding.command)}`,
+	);
 	if (verify) {
 		lines.push(
 			"",

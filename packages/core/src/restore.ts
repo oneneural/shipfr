@@ -448,14 +448,22 @@ async function readTarget(
 	const { restore } = ports.backup;
 	const missing: string[] = [];
 	const changed: string[] = [];
+	const unread: string[] = [];
 	const identities = new Map<string, FileIdentity>();
 	for (const file of checked.files) {
 		if (/\.(md|markdown)$/i.test(file.path)) {
-			const bytes = await restore.read(root, file.path, EXPORT_FILE_MAX_BYTES);
-			if (bytes === null) {
+			const read = await restore.read(root, file.path, EXPORT_FILE_MAX_BYTES);
+			if (read.kind === "missing") {
 				missing.push(file.path);
 				continue;
 			}
+			if (read.kind === "too_large") {
+				// Grown past what any backup holds: changed, and its identity unread rather than read as gone.
+				changed.push(file.path);
+				unread.push(file.path);
+				continue;
+			}
+			const { bytes } = read;
 			if (digestOf(bytes) !== file.sha256) changed.push(file.path);
 			const identity = identityOf(file.path, bytes);
 			if (identity !== null) identities.set(file.path, identity);
@@ -465,12 +473,12 @@ async function readTarget(
 		if (hash === null) missing.push(file.path);
 		else if (hash !== file.sha256) changed.push(file.path);
 	}
-	return { missing, changed, identities };
+	return { missing, changed, identities, unread };
 }
 
 /** After a dry run or an apply, the target holds the backup's bytes: those step 1 read, or the ones written and hashed. */
 function carriedSeen(checked: CheckedBackup): Seen {
-	return { missing: [], changed: [], identities: checked.identities };
+	return { missing: [], changed: [], identities: checked.identities, unread: [] };
 }
 
 /** The repository keys a project binds on this machine. */
@@ -903,6 +911,8 @@ interface Seen {
 	readonly changed: readonly string[];
 	/** Each Markdown file's identity here. */
 	readonly identities: ReadonlyMap<string, FileIdentity>;
+	/** Markdown files too large to read for their identity: changed, and left out of the identity check. */
+	readonly unread: readonly string[];
 }
 
 /** The part of the answer every mode shares. */
@@ -964,7 +974,7 @@ async function answerOf(
 					{ uid: done.project.uid, key: done.project.key },
 					checked.identities,
 					seen.identities,
-					missing,
+					new Set([...seen.missing, ...seen.unread]),
 				);
 	const read = done.project === null ? null : await ports.runtime.readExecutions(uid);
 	const live =

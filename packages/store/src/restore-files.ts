@@ -1,6 +1,17 @@
 import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, utimes } from "node:fs/promises";
+import {
+	type FileHandle,
+	lstat,
+	mkdir,
+	open,
+	readdir,
+	readFile,
+	rename,
+	rm,
+	rmdir,
+	utimes,
+} from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import {
 	type BackupArchive,
@@ -60,6 +71,28 @@ function isLeftover(target: string, name: string): boolean {
 }
 
 /** A path inside `root` from a `/`-separated relative one, refused if it would leave it. */
+/**
+ * Opens a regular file at `path` below `target` following no link at any segment: each folder on the way must be a
+ * folder (`lstat`), and the file itself is opened with `O_NOFOLLOW`. Null when any of them isn't.
+ */
+async function openPlain(target: string, path: string): Promise<FileHandle | null> {
+	const file = inside(target, path);
+	const segments = path.split("/");
+	let folder = target;
+	for (const segment of segments.slice(0, -1)) {
+		folder = join(folder, segment);
+		if (!(await lstat(folder)).isDirectory()) return null;
+	}
+	// A pipe or a device is never opened: opening a pipe would wait for a writer.
+	if (!(await lstat(file)).isFile()) return null;
+	const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+	if (!(await handle.stat()).isFile()) {
+		await handle.close().catch(() => undefined);
+		return null;
+	}
+	return handle;
+}
+
 function inside(root: string, path: string): string {
 	const segments = path.split("/");
 	if (
@@ -131,9 +164,8 @@ export function createRestoreFolders(dataFolder: string): RestoreFolders {
 		async hash(target, path) {
 			const file = inside(target, path);
 			try {
-				const info = await lstat(file);
-				if (!info.isFile()) return null;
-				const handle = await open(file, "r");
+				const handle = await openPlain(target, path);
+				if (handle === null) return null;
 				try {
 					const hash = createHash("sha256");
 					for await (const chunk of handle.createReadStream()) hash.update(chunk as Buffer);
@@ -142,33 +174,26 @@ export function createRestoreFolders(dataFolder: string): RestoreFolders {
 					await handle.close().catch(() => undefined);
 				}
 			} catch (error) {
-				if (errorCode(error) === "ENOENT") return null;
+				const code = errorCode(error);
+				if (code === "ENOENT" || code === "ELOOP" || code === "ENOTDIR") return null;
 				throw ioFailure("read", file, error);
 			}
 		},
 		async read(target, path, limit) {
 			const file = inside(target, path);
 			try {
-				if (!(await lstat(file)).isFile()) return null;
-				const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+				const handle = await openPlain(target, path);
+				if (handle === null) return { kind: "missing" };
 				try {
-					const info = await handle.stat();
-					if (!info.isFile()) return null;
-					if (info.size > limit) {
-						throw new PortFailure({
-							code: "io.failure",
-							message: `${file} is larger than the ${limit} bytes a restore's check reads.`,
-							details: { path: file, size: info.size, limit },
-						});
-					}
-					return new Uint8Array(await handle.readFile());
+					const { size } = await handle.stat();
+					if (size > limit) return { kind: "too_large", size };
+					return { kind: "file", bytes: new Uint8Array(await handle.readFile()) };
 				} finally {
 					await handle.close().catch(() => undefined);
 				}
 			} catch (error) {
-				if (error instanceof PortFailure) throw error;
 				const code = errorCode(error);
-				if (code === "ENOENT" || code === "ELOOP") return null;
+				if (code === "ENOENT" || code === "ELOOP" || code === "ENOTDIR") return { kind: "missing" };
 				throw ioFailure("read", file, error);
 			}
 		},
