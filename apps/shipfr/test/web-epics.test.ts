@@ -11,9 +11,11 @@ import { browser, js, shows, showsLive } from "./web-harness.ts";
 
 // ADR 0031: epics in a real browser (web-harness.ts) against the built binary and web build. G then E opens the Epics
 // view with each epic's progress (done out of the issues not canceled); New epic creates one as the local user and
-// opens it (by UID, so two epics sharing an ID both open); its page changes its title, status, due date and body; an issue's Epic property puts it in an epic; the list filters by epic; the
-// palette offers New epic and Set epic; an epic changed from the CLI shows live; and axe finds nothing in light and
-// dark. Every wait is an arrival check (`shows`) except the CLI's change, which is the live budget (`showsLive`).
+// opens it (by UID, so two epics sharing an ID both open); its page changes its title, status, due date and body,
+// and a due date or body refused for a change on disk lands on the next save; an issue's Epic property puts it in an
+// epic; the list filters by epic; the palette offers New epic and Set epic; an epic changed from the CLI shows live;
+// and axe finds nothing in light and dark. Every wait is an arrival check (`shows`) except the CLI's change, which
+// is the live budget (`showsLive`).
 
 type M = ReturnType<typeof machine>;
 
@@ -255,8 +257,31 @@ describe.skipIf(browser === null)("epics in the browser (ADR 0031)", () => {
 			);
 			expect(data<EpicShow>(m, atlas, ["epic", "show", uid]).epic.body).toBe("\nTheirs\n");
 
+			// The page now shows their change, so saving again lands, with the text typed (SHIP-341).
+			await page.click("[data-epic-body-save]");
+			await shows(page, `document.querySelector('[data-edit="epic-body"]') === null`);
+			expect(data<EpicShow>(m, atlas, ["epic", "show", uid]).epic.body).toBe("\nMine\n");
+			expect(await js(page, `document.querySelector("[data-epic-refusal]") === null`)).toBe(true);
+
+			// Likewise the due date: refused once for a change from the CLI, the date typed stays and lands next.
+			await page.click('[data-edit="epic-due"]');
+			await page.fill("[data-epic-due-input]", "2027-03-01");
+			const due = shipfr(["epic", "edit", uid, "--due", "2027-02-01"], atlas, m);
+			expect(due.code, due.stderr).toBe(0);
+			await page.click("[data-epic-due-save]");
+			await shows(page, `document.querySelector("[data-epic-refusal]") !== null`);
+			expect(await js(page, `document.querySelector("[data-epic-due-input]")?.value`)).toBe(
+				"2027-03-01",
+			);
+			expect(data<EpicShow>(m, atlas, ["epic", "show", uid]).epic.due).toBe("2027-02-01");
+			await page.click("[data-epic-due-save]");
+			await shows(
+				page,
+				`document.querySelector('[data-edit="epic-due"]')?.textContent === "2027-03-01"`,
+			);
+			expect(data<EpicShow>(m, atlas, ["epic", "show", uid]).epic.due).toBe("2027-03-01");
+
 			// The due date clears.
-			await page.keyboard.press("Escape");
 			await page.click('[data-edit="epic-due"]');
 			await page.click("[data-epic-due-clear]");
 			await shows(
