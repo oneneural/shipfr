@@ -1166,6 +1166,8 @@ export async function loadProjectIssues(
 	content: ContentReader,
 	project: ProjectDetail,
 	known?: ProjectWorkflow,
+	/** ShipFR's live credentials, for a show that has them (ADR 0033). */
+	credentials: readonly string[] = [],
 ): Promise<Outcome<{ files: IssueFile[]; workflow: ProjectWorkflow }>> {
 	if (project.state === "missing") return { ok: false, error: unavailableError(project) };
 	const folder = await content.listIssueFiles(project.path);
@@ -1191,7 +1193,7 @@ export async function loadProjectIssues(
 	const files: IssueFile[] = [];
 	// A file removed between listing and reading is gone, not a problem.
 	for (const [name, read] of reads) {
-		if (read.kind !== "missing") files.push(viewIssue(name, read, slugs));
+		if (read.kind !== "missing") files.push(viewIssue(name, read, slugs, credentials));
 	}
 	return success({ files: sortByNumber(checkIssueSet(project, files)), workflow });
 }

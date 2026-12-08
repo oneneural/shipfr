@@ -44,6 +44,7 @@ export type {
 	ContentReader,
 	ContentStore,
 	ContentWriter,
+	CredentialSource,
 	DescriptorField,
 	DescriptorFieldsEdit,
 	DescriptorFieldsWrite,
@@ -165,4 +166,5 @@ export {
 	type ReconcilerPorts,
 	type ReconcileScope,
 } from "./reconcile.ts";
+export { findSecrets, maskSecrets, type SecretMatch } from "./secrets.ts";
 export { createShipfr, type Shipfr } from "./shipfr.ts";

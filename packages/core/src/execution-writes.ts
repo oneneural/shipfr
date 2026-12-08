@@ -68,6 +68,7 @@ import type {
 	ExecutionMachinePlace,
 	ExecutionRecord,
 	IdGenerator,
+	Ports,
 	ReviewSeals,
 	RuntimeStore,
 	SourceRead,
@@ -84,6 +85,9 @@ export interface ExecutionPorts {
 	readonly events?: EventSink;
 	/** The review key's seals, for judging the pending requests that make an execution `waiting` (ADR 0029). */
 	readonly seals: ReviewSeals;
+	/** The secret detector's live credentials and the call's policy (ADR 0033). */
+	readonly credentials?: NonNullable<Ports["credentials"]>;
+	readonly secrets?: NonNullable<Ports["secrets"]>;
 }
 
 /**

@@ -118,6 +118,7 @@ export function createFileContentStore({
 			temps: [basename(temp)],
 			edited: [],
 			body: null,
+			text: { path: shipfrPath(path), before: current.bytes, after: replace.bytes },
 		});
 		let latest = replace.expectedRevision;
 		let replaced: boolean;
@@ -161,6 +162,7 @@ export function createFileContentStore({
 			temps: temps.map((temp) => basename(temp)),
 			edited: "bytes" in file ? [] : file.fields.map(({ key }) => key),
 			body: null,
+			text: { path: shipfrPath(path), before: null, after: bytes },
 		});
 		let madeFolder = false;
 		try {
@@ -226,6 +228,12 @@ export function createFileContentStore({
 			],
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
+			text: { path: shipfrPath(path), before: current.bytes, after: result.bytes },
+			also: reviews.map((review) => ({
+				path: shipfrPath(review.path),
+				before: null,
+				after: review.bytes,
+			})),
 		});
 		const placed: PlannedReview[] = [];
 		const unplace = async (): Promise<void> => {
@@ -776,6 +784,7 @@ export function createFileContentStore({
 				temps: [basename(temp)],
 				edited: append.end === undefined ? [] : ["ended_at", "outcome"],
 				body: null,
+				text: { path: shipfrPath(path), before: current.bytes, after: result.bytes },
 			});
 			let latest = append.expectedRevision;
 			let replaced: boolean;
@@ -947,6 +956,7 @@ export function createFileContentStore({
 				temps: temps.map((temp) => basename(temp)),
 				edited: "bytes" in document ? [] : (document.fields?.map(({ key }) => key) ?? []),
 				body: null,
+				text: { path: target.path, before: null, after: bytes },
 			});
 			// The missing folders, one at a time from the root down, so none is made through a link that appeared since.
 			const made: string[] = [];
@@ -1028,6 +1038,7 @@ export function createFileContentStore({
 				temps: [basename(temp)],
 				edited: result.edited.map(({ key }) => key),
 				body: result.body,
+				text: { path: target.path, before: current.bytes, after: result.bytes },
 			});
 			let latest = edit.expectedRevision;
 			let replaced: boolean;
@@ -1157,6 +1168,7 @@ export function createFileContentStore({
 				temps: [basename(temp)],
 				edited: [edit.key],
 				body: null,
+				text: { path: shipfrPath(path), before: current.bytes, after: result.bytes },
 			});
 			let latest = edit.expectedRevision;
 			let replaced: boolean;
@@ -1306,6 +1318,7 @@ export function createFileContentStore({
 				temps: [basename(temp)],
 				edited: result.edited.map(({ key }) => key),
 				body: null,
+				text: { path: shipfrPath(path), before: current.bytes, after: result.bytes },
 			});
 			let latest = edit.expectedRevision;
 			let replaced: boolean;
@@ -1638,6 +1651,16 @@ function refusal(path: string, why: string): PortFailure {
 }
 
 const DESCRIPTOR_NAME = "project.md";
+
+/**
+ * A path under a project's `.shipfr/` relative to the root, with `/`: the folder and file named from `.shipfr` on
+ * (`.shipfr/issues/ATL-1-x.md`, `.shipfr/project.md`), as a secret's refusal names it (ADR 0033).
+ */
+function shipfrPath(path: string): string {
+	const parts = path.split(sep);
+	const at = parts.lastIndexOf(".shipfr");
+	return (at === -1 ? parts.slice(-1) : parts.slice(at)).join("/");
+}
 
 function descriptorPath(root: string): string {
 	return join(root, ".shipfr", DESCRIPTOR_NAME);

@@ -820,6 +820,15 @@ export {
 	type UnavailableProject,
 } from "./search.ts";
 export {
+	SECRET_PATTERN_LABELS,
+	SECRET_PATTERNS,
+	SECRET_WRITE_METHODS,
+	type SecretAllowance,
+	type SecretDetails,
+	type SecretPattern,
+	type SecretWriteMethod,
+} from "./secrets.ts";
+export {
 	API_ROUTES,
 	HTTP_STATUS,
 	IMAGE_ROUTE,

@@ -18,6 +18,7 @@ import type {
 	RegistryEntry,
 } from "./ports.ts";
 import { DESCRIPTOR_FILE, markDuplicateKeys, viewProject } from "./project-view.ts";
+import { checkNewFile } from "./secret-writes.ts";
 import { wholeSeconds } from "./time.ts";
 import { validateDescriptor } from "./validate-descriptor.ts";
 import { isProjectKey, isSingleLine } from "./values.ts";
@@ -88,6 +89,8 @@ async function initialize(
 	const holder = entries.find((entry) => entry.path === folder);
 	if (holder !== undefined) return pathRegistered(folder, holder);
 
+	// A secret in the key or name refuses the descriptor before it is written (ADR 0033).
+	checkNewFile(ports, DESCRIPTOR_FILE, ["---", `key: ${key}`, `name: ${name}`, "---"]);
 	const fields: DescriptorField[] = [
 		{ key: "schema_version", value: FORMAT_VERSION, quote: false },
 		{ key: "uid", value: ports.ids.uuid(), quote: true },

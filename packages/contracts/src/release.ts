@@ -3,6 +3,7 @@ import type { Diagnostic } from "./diagnostic.ts";
 import type { IssueState, IssueSummary, ProjectRef } from "./issue.ts";
 import type { MilestoneProgress } from "./milestone.ts";
 import type { PlanDiffLine } from "./review.ts";
+import type { SecretAllowance } from "./secrets.ts";
 import type { WorkflowState } from "./workflow.ts";
 
 /** The folder of release files, relative to the project root (ADR 0001 reserved it, ADR 0031 defines it). */
@@ -213,7 +214,7 @@ export interface ShowReleaseInput {
  * Creates a planned release file (ADR 0031): the next ID (`release-<n+1>`), a new UID, `created_at` now, and the values
  * given, in `release-<n>-<version slug>.md`.
  */
-export interface CreateReleaseInput {
+export interface CreateReleaseInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** One line without control characters or surrounding spaces, unique in the project: `0.12.0`. */
 	readonly version: string;
@@ -241,7 +242,7 @@ export interface CreateReleaseInput {
  * planned release (with `commit`, `repository`, `leave_out` and `move_open_to`), and `rolled_back` rolls back a released
  * one (with `reason`). Give at least one value; null clears `title`, `due`, `tag` or `url`.
  */
-export interface EditReleaseInput {
+export interface EditReleaseInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The release's ID (`release-4`, any case), UID or version as written. */
 	readonly ref: string;

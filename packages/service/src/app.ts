@@ -249,6 +249,19 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 				"Run your own: shipfr service start.",
 			);
 		}
+		// A credential is never read from a URL (ADR 0033): one in the query string is refused, after the peer and the
+		// owner and before anything else, so no address with a token in it works anywhere, or is worth keeping.
+		const names = [...new URL(c.req.url).searchParams.keys()].map((name) =>
+			name.trim().toLowerCase(),
+		);
+		if (names.some((name) => CREDENTIAL_PARAMS.has(name))) {
+			return refuse(
+				c,
+				401,
+				"token",
+				"The service never reads a credential from a URL; send the token in the Authorization header.",
+			);
+		}
 		if (loopback.includes(host)) {
 			// Another machine naming 127.0.0.1 or localhost is lying about where it sent the request.
 			if (network !== undefined && !isLoopbackPeer(peer)) {
@@ -557,6 +570,9 @@ function answer(c: Context, outcome: Outcome<unknown>, status?: number): Respons
 	const code = status ?? (outcome.ok ? 200 : HTTP_STATUS[ERROR_CATEGORY[outcome.error.code]]);
 	return c.json(outcome, code as ContentfulStatusCode);
 }
+
+/** The query names a credential could be sent under, refused on every route (ADR 0033). */
+const CREDENTIAL_PARAMS: ReadonlySet<string> = new Set(["token", "access_token", "key"]);
 
 function refuse(
 	c: Context,

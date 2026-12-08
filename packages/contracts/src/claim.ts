@@ -5,6 +5,7 @@ import type {
 	ExecutionWorkspaceInput,
 } from "./execution.ts";
 import type { ProjectRef } from "./issue.ts";
+import type { SecretAllowance } from "./secrets.ts";
 
 /**
  * Who asks for a claim (SHIP-37, SHIP-38, SHIP-41). The token proves it: the caller makes it, keeps it out of sight
@@ -28,7 +29,7 @@ export interface ClaimHolder {
 }
 
 /** Claims an issue, or renews the caller's own live claim. */
-export interface ClaimIssueInput {
+export interface ClaimIssueInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** A readable ID (`ATL-42`, any case) or a UID. */
 	readonly ref: string;
@@ -53,7 +54,7 @@ export interface ClaimIssueInput {
 export type RenewClaimInput = ClaimIssueInput;
 
 /** Ends the caller's own claim. */
-export interface ReleaseClaimInput {
+export interface ReleaseClaimInput extends SecretAllowance {
 	readonly scope: Scope;
 	readonly ref: string;
 	readonly holder: ClaimHolder;

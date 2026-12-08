@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { spawns } from "../../../test/timeouts.ts";
 import {
+	createLiveCredentials,
 	createServiceFiles,
 	type ServiceFilesState,
 	type ServiceLock,
@@ -320,5 +321,31 @@ describe("a service that stopped cleanly", () => {
 		expect(stoppedCleanly(state({ lock: next, record: recordOf(next) }), "s1")).toBe(false);
 		expect(stoppedCleanly(state({ lockStarting: true }), "s1")).toBe(false);
 		expect(stoppedCleanly(state({ lockBroken: true }), "s1")).toBe(false);
+	});
+});
+
+describe("the live credentials (ADR 0033)", () => {
+	it("are the running service's token while its record holds one, and none without a record", async () => {
+		const data = tempFolder();
+		const credentials = createLiveCredentials(data);
+		expect(credentials.live()).toStrictEqual([]);
+		const files = createServiceFiles(data);
+		const lock = lockOf("s1");
+		await files.claim(lock);
+		await files.writeRecord(recordOf(lock));
+		expect(credentials.live()).toStrictEqual(["t0ken"]);
+		await files.writeRecord({ ...recordOf(lock), token: "an0ther-t0ken" });
+		expect(credentials.live()).toStrictEqual(["an0ther-t0ken"]);
+		await files.removeRecord("s1");
+		expect(credentials.live()).toStrictEqual([]);
+	});
+
+	it("are none when the record can't be read as one", () => {
+		const data = tempFolder();
+		mkdirSync(join(data, "service"), { recursive: true });
+		writeFileSync(join(data, "service", "service.json"), "{not json");
+		expect(createLiveCredentials(data).live()).toStrictEqual([]);
+		writeFileSync(join(data, "service", "service.json"), JSON.stringify({ token: 7 }));
+		expect(createLiveCredentials(data).live()).toStrictEqual([]);
 	});
 });

@@ -11,7 +11,10 @@ import { readText } from "./issue-input.ts";
  * the dry run stay flags). The title may come from `--title` instead.
  */
 export type CreateJson = Partial<Pick<CreateIssueInput, "title">> &
-	Omit<CreateIssueInput, "scope" | "actor" | "idempotency_key" | "dry_run" | "title">;
+	Omit<
+		CreateIssueInput,
+		"scope" | "actor" | "idempotency_key" | "dry_run" | "title" | "allow_secret"
+	>;
 
 /**
  * What `issue edit --input` takes: `EditIssueInput`'s values. The ref, revision, key, actor, check, override and dry
@@ -31,6 +34,7 @@ export type EditJson = Omit<
 	| "dry_run"
 	| "section"
 	| "task_item"
+	| "allow_secret"
 >;
 
 /** A and B are assignable both ways. */

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { DocShow, Envelope } from "@shipfr/contracts";
+import { INDEX_SCHEMA_VERSION } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
 import { machine, type Run, success } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
@@ -76,7 +77,9 @@ describe("wiki links as backlinks", () => {
 		expect(await show("docs/releasing.md")).toStrictEqual(without);
 		expect((await m.run(["search", "releasing", "--json"], atlas)).code).toBe(0);
 		const check = new DatabaseSync(index, { readOnly: true });
-		expect(check.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 11 });
+		expect(check.prepare("PRAGMA user_version").get()).toMatchObject({
+			user_version: INDEX_SCHEMA_VERSION,
+		});
 		expect(
 			check
 				.prepare("SELECT path, line FROM links WHERE kind = 'wiki' ORDER BY path")

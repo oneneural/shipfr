@@ -123,10 +123,16 @@ describe("activityOf", () => {
 			git_link: null,
 			fields: ["title", "labels"],
 			move: null,
+			allow_secret: false,
 			kind: "issue.edited",
 			agent: "ship-cl",
 			issue: { uid: uid(1), id: "ATL-1", file: ONE },
 		});
+	});
+
+	it("records that a write added a secret because it said allow_secret (ADR 0033)", () => {
+		expect(activityOf({ ...edited(["body"]), allow_secret: true }, AT)?.allow_secret).toBe(true);
+		expect(activityOf(edited(["body"]), AT)?.allow_secret).toBe(false);
 	});
 
 	it("makes an edit that changed the status a move, with where from and to", () => {

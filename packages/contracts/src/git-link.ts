@@ -2,6 +2,7 @@ import type { Scope } from "./api.ts";
 import type { CommentAuthor } from "./comment.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { ProjectRef } from "./issue.ts";
+import type { SecretAllowance } from "./secrets.ts";
 
 /** The folder of Git link files, relative to the project root (ADR 0001 reserved it; ADR 0028). */
 export const GIT_LINKS_FOLDER = ".shipfr/git-links";
@@ -153,7 +154,7 @@ export interface IssueGitLinks {
  * Records a Git link on an issue, as told (ADR 0028): a new file, never over another, numbered under the project lock.
  * `kind` says which of `branch`, `commit` and `url` names the target.
  */
-export interface AddGitLinkInput {
+export interface AddGitLinkInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The issue: a readable ID (`ATL-42`, any case) or a UID. */
 	readonly ref: string;

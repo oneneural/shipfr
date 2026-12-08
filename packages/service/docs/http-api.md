@@ -78,12 +78,12 @@ Core still checks every value.
 | --- | --- |
 | 200 | Success |
 | 400 | `invalid_argument` |
-| 401 | The wrong token, or no `Authorization: Bearer <token>` on a route outside the browser's list (`service.refused`, `details.reason: "token"`) |
+| 401 | The wrong token, no `Authorization: Bearer <token>` on a route outside the browser's list, or a credential in the URL (`service.refused`, `details.reason: "token"`) |
 | 403 | `service.refused`: a wrong `Host`, `Origin` or peer, a browser request from another page, or another user on this machine ([below](#what-403-refuses)) |
 | 404 | `not_found`, or an unknown route |
 | 409 | `ambiguous_project`, `ambiguous_issue`, `recovery_required`, `conflict` |
 | 413 | A body over 8 MiB (`invalid_input`) |
-| 422 | `validation_failed`, `schema_unsupported` |
+| 422 | `validation_failed` (`content.secret` among them), `schema_unsupported` |
 | 503 | `store_unavailable` |
 | 500 | `io_failure`, `internal` (a method that throws is `internal`) |
 
@@ -99,6 +99,8 @@ The body of every answer is an `Outcome`; clients read it and not the status.
 ## Checks
 
 - **Token:** 32 random bytes, base64url, new at each start, in the record (`service/service.json`, mode 0600 in a 0700 folder). Compared through SHA-256 in constant time.
+- **Never in a URL** ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#urls)): a request whose query string names `token`, `access_token` or `key` (any case, spaces around it ignored) is refused with 401 `service.refused`, `reason: "token"`, on every route, the pages and the stop included, whatever else it carries. It is judged after the peer and owner checks, so another user is refused as another user first. The token goes in the `Authorization` header only, and no address ShipFR prints holds it.
+- **Secrets in writes:** each method that writes text to a project file takes `allow_secret?` (a boolean; anything else is 400 `invalid_input`). Without it, a write that would add a secret is `content.secret` (422) and writes nothing; with it, the write goes ahead and warns `content.secret_allowed` ([secrets](../../core/docs/secrets.md)). The web app asks the person before it sends one again with `allow_secret`.
 - **Host and Origin:** the Host check stops DNS rebinding (a page that points its own name at 127.0.0.1). A browser Origin that is not the service's own is refused even with the token. No CORS headers are sent.
 - **Loopback by default:** the server listens on 127.0.0.1, and on 0.0.0.0 only with the network setting on ([below](#on-the-local-network)); never on `::`.
 - **Browser requests:** a request with no `Authorization` header is a browser's, and needs no sign-in or cookie ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).

@@ -33,6 +33,7 @@ import { caught, failure, success } from "./outcome.ts";
 import {
 	type Clock,
 	type ContentStore,
+	type CredentialSource,
 	type EventSink,
 	type InterruptedWrite,
 	type KeyedOperation,
@@ -47,6 +48,7 @@ import {
 import { DESCRIPTOR_FILE, entryOf, viewProject } from "./project-view.ts";
 import { createdRelease } from "./release-views.ts";
 import { isToTell, settleRename } from "./rename-plan.ts";
+import { checkWrittenText, policyOf, type SecretPolicy } from "./secret-writes.ts";
 import { createdView } from "./view-reads.ts";
 import { gateWrite } from "./worktree.ts";
 
@@ -55,6 +57,9 @@ interface JournalPorts {
 	readonly runtime: RuntimeStore;
 	readonly clock: Clock;
 	readonly events?: EventSink;
+	/** The call's secret policy (ADR 0033); none: a secret a write would add refuses it. */
+	readonly secrets?: SecretPolicy;
+	readonly credentials?: CredentialSource;
 }
 
 /** The issue one attempt writes, and for a keyed edit what its receipt holds before the write. */
@@ -70,6 +75,8 @@ interface AttemptTarget {
 	 * `execution.start` and `execution.append`, so settling one reads the execution file.
 	 */
 	readonly operation?: KeyedOperation;
+	/** Text the write moves rather than adds (a document's rename): its secrets aren't new (ADR 0033). */
+	readonly held?: Uint8Array | null;
 }
 
 /** One journaled write, as the command running it sees it. */
@@ -171,6 +178,7 @@ async function journaled<T>(
 	{ blocked, warnings, toTell }: Pick<Settled, "blocked" | "warnings" | "toTell">,
 ): Promise<Outcome<T>> {
 	const { runtime, clock } = ports;
+	const secrets = policyOf(ports);
 	// Warnings a settle keeps are ended only by an answer that carries them; a failure leaves them for the next write.
 	const told = async <R>(outcome: Outcome<R>): Promise<Outcome<R>> => {
 		if (!outcome.ok) return outcome;
@@ -211,6 +219,14 @@ async function journaled<T>(
 		attempt: (target) => ({
 			begin: async (plan) => {
 				if (open !== null) throw new Error("a journaled attempt began while another was open");
+				// Before anything is recorded or written: a secret the write would add refuses it here (ADR 0033).
+				checkWrittenText(secrets, plan.text, {
+					issueId: target.issueId,
+					...(target.held === undefined ? {} : { held: target.held }),
+				});
+				for (const other of plan.also ?? []) {
+					checkWrittenText(secrets, other, { issueId: target.issueId });
+				}
 				open = await runtime.beginWrite({
 					projectUid: project.uid,
 					operation: target.operation ?? operation,
