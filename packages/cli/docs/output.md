@@ -627,7 +627,7 @@ A view is found by its ID (`view-1`, any case) or UID.
   Run again with the same `--idempotency-key` after a lost answer, it reads the view again and prints the first result, with `idempotency.replayed`.
 - `view remove <ref>` (`ViewRemove`, `change: "removed"`): deletes only the view's file, checked against `--expected-revision` when given. Text output: `Deleted .shipfr/views/view-1-todo-work.md; no issue changed.`
 - `issue list --view <ref>` runs the view: its query, then any filter flag given, which only narrows it; `--sort` replaces its order and `--direction` alone turns it.
-  `data.view` (`IssueListView`) is `{ "uid", "id", "name", "query", "revision" }`, the query as it ran; the `*_filter(s)` fields name only the flags given. Text output starts with `View view-1  Todo work  status todo`.
+  `data.view` (`IssueListView`) is `{ "uid", "id", "name", "query", "revision" }`, the query as it ran; the `*_filter(s)` fields name only the flags given. Text output starts with `View view-1  Todo work  status todo` and counts the issues shown, naming the view's filters as the flags that ask for them would, each before the same flag's: `1 of 5 issues (To Do) (labelled web)`.
   An unknown view is `not_found.view` (exit 3). An unknown query key is the warning `view.unknown_query_key` and the view runs without it; an invalid view is `validation.failed` (exit 5) and never runs.
 - A view written by ShipFR or changed in `.shipfr/views/` outside it gives a `project.edited` event with `fields: ["views"]`. A folder that can't be read is the warning `views.unreadable`.
 
