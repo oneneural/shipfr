@@ -1,6 +1,6 @@
 # ADR 0001: File format v1 for projects and issues
 
-- **Status:** Accepted, 2026-11-29
+- **Status:** Accepted, 2026-11-29. Amended 2026-12-09 by ADR 0034 ([`forked_from`](#2026-12-09-forked_from-adr-0034)).
 - **Date:** 2026-11-29
 - **Task:** SHIP-9.1, in the Read slice (SHIP-9)
 - **Deciders:** the maintainers
@@ -378,3 +378,7 @@ A project may also live in the ShipFR home (`~/ShipFR/<folder>/`), made by `ship
 ## 2026-12-08: Upgrading a project's format (ADR 0032)
 
 [ADR 0032](0032-backup-restore-and-format-upgrades.md#amendment-to-adr-0001-upgrading-a-projects-format) says how a project moves to a later `schema_version` once one exists: only `shipfr project upgrade --apply`, after a dry run with a plan revision, with a snapshot (a backup) first, by per-file journaled writes within the [editing profile](../../packages/markdown/docs/editing-profile.md), unknown keys and `extensions` kept byte for byte, sealed files (reviews, request resolutions) never upgraded, restartable by each file's own `schema_version`, and never from a read. No step exists yet: every file stays at `schema_version: 1`. A backup adds nothing to a project: its runtime part is a folder beside the project folder.
+
+## 2026-12-09: `forked_from` (ADR 0034)
+
+[ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#amendment-to-adr-0001-forked_from) adds `forked_from` to the descriptor: an optional list, newest first, of the UIDs a project was forked from and when (`{ uid, at }`). A record whose `project_uid` is in it belongs to the project, as one whose `project_uid` is the `uid` does; every other mismatch is still `validation.project_mismatch`. Only a fork, which makes a new project, gives a descriptor a new `uid`. Format v1 holds: an older ShipFR keeps the key as an unknown one and shows the carried records as invalid, writing none of them.

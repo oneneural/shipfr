@@ -1,6 +1,6 @@
 # ADR 0025: A project exports as a zip of its files with a manifest
 
-- **Status:** Accepted, 2026-12-06, with the coordinator's go on the plan's ten calls (2026-12-06). Amended 2026-12-08 by ADR 0033 ([export limits are settings](#2026-12-08-export-limits-are-settings-adr-0033)).
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on the plan's ten calls (2026-12-06). Amended 2026-12-08 by ADR 0033 ([export limits are settings](#2026-12-08-export-limits-are-settings-adr-0033)). Amended 2026-12-09 by ADR 0034 ([Static sites](#2026-12-09-static-sites-adr-0034)).
 - **Date:** 2026-12-06
 - **Task:** SHIP-315.2, in M3 (the portable content export of the product brief, sections 14.10 and 21.4)
 - **Deciders:** the maintainers
@@ -159,3 +159,7 @@ For the next tasks:
 ## 2026-12-08: Export limits are settings (ADR 0033)
 
 [ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8) makes `MAX_IMAGE_BYTES` (10 MiB) and `EXPORT_FILE_MAX_BYTES` (64 MiB) the defaults of the settings `limits.image_bytes` and `limits.asset_bytes` in the data folder's `config.json`. A file over them is still left out of the archive with its reason, as decided here. The zip format's ceilings (65,535 entries and 4 GiB) stay fixed, and `export.too_large` stays their code.
+
+## 2026-12-09: Static sites (ADR 0034)
+
+[ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#a-read-only-static-site-ship-202-calls-10-11-12) adds `shipfr export site` to the `export` group: selected issues, documents and decisions as a folder of read-only HTML pages with working links and local search, and its own manifest, `shipfr-site.json`. It keeps this record's rules: the CLI's process only, no route or tool, never replacing a file, `export.changed` for a change during the export, and no clock. It is for reading; the archive and the backup move a project.
