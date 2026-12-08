@@ -433,15 +433,104 @@ describe("what the bundle shows of a text", () => {
 		}
 	});
 
-	it("changes nothing when run again", () => {
+	it("changes nothing when run again, in the bundle's order: relative, then absolute", () => {
 		for (const text of [
 			`watch: ${ROOT}/.shipfr/issues/ATL-1-x.md and ${HOME}/notes`,
 			"settle: ATL: Look at docs/acme, inc.md, then run it.",
 			`watch: \\\\acme\\x and file://${HOME}/acme/x.md and file://${ROOT}/docs/x.md`,
+			`open ${DATA}/runtime.sqlite-wal: EACCES`,
+			`open ${DATA}/backups/acme.zip: EACCES`,
 		]) {
-			const once = paths.relative(paths.absolute(text));
-			expect(paths.relative(paths.absolute(once))).toBe(once);
+			const once = paths.absolute(paths.relative(text));
+			expect(paths.absolute(paths.relative(once)), text).toBe(once);
 		}
+	});
+
+	it("keeps the data folder's place through both passes (review r4, 2)", () => {
+		const both = (text: string): string => paths.absolute(paths.relative(text));
+		expect(both(`open ${DATA}/runtime.sqlite-wal: EACCES`)).toBe(
+			"open ~/.local/share/shipfr/runtime.sqlite-wal: EACCES",
+		);
+		expect(both(`open ${DATA}: EACCES`)).toBe("open ~/.local/share/shipfr: EACCES");
+		expect(both(`open ~/.local/share/shipfr/service/service.log: x`)).toBe(
+			"open ~/.local/share/shipfr/service/service.log: x",
+		);
+		expect(both("open $HOME/.local/share/shipfr/index.sqlite: x")).toBe(
+			"open ~/.local/share/shipfr/index.sqlite: x",
+		);
+		expect(both(`open ~/Clients/Acme/x.md: x`)).toBe("open ~/<path>: x");
+	});
+
+	it("shows an extension only when it is a kind of file, the last one (review r4, 1)", () => {
+		for (const [path, shown] of [
+			["docs/Bob.Smith notes.md", "<folder>/<file>.md"],
+			["docs/x.AcmeCorp", "<folder>/<folder>"],
+			["docs/acme.v2.notes.md", "<folder>/<file>.md"],
+			["docs/acme.PNG", "<folder>/<file>.PNG"],
+			[".shipfr/issues/ATL-42-acme.Corp.md", ".shipfr/issues/ATL-42-….md"],
+			[".shipfr/issues/ATL-42.acme.md", ".shipfr/issues/ATL-42-….md"],
+			[".shipfr/issues/ATL-42.Acmecorp", ".shipfr/issues/ATL-42-…"],
+			[".shipfr/issues/ATL-42.md", ".shipfr/issues/ATL-42.md"],
+		] as const) {
+			expect(paths.relative(path), path).toBe(shown);
+			expect(paths.absolute(`${ROOT}/${path}`), path).toBe(`<ATL>/${shown}`);
+		}
+	});
+
+	it("finds ./ and ../, FILE:// in any case, //host, $HOME and %USERPROFILE% (review r4, 4)", () => {
+		for (const [text, shown] of [
+			["read ../acme/x.md: EACCES", "read <path>: EACCES"],
+			["read ./acme/x.md: EACCES", "read <path>: EACCES"],
+			["open FILE:///mnt/acme", "open file://<path>"],
+			["open //acme/x", "open <path>"],
+			["open $HOME/Acme/x.md", "open ~/<path>"],
+			["open ${HOME}/Acme/x.md", "open ~/<path>"],
+			["open %USERPROFILE%\\Acme\\x.md", "open ~/<path>"],
+		] as const) {
+			expect(paths.absolute(text), text).toBe(shown);
+		}
+		// A document's name alone, in a log line: hidden, and after "Look at" whole, spaces included.
+		expect(paths.relative("watch: acme-plan.md changed")).toBe("watch: <file>.md");
+		expect(paths.relative("settle: ATL: Look at acme plan.md, then run the write again.")).toBe(
+			"settle: ATL: Look at <file>.md",
+		);
+		// The known limit (ADR 0033 as built): a name with spaces and no folder, not after "Look at", shows the words
+		// before its last space.
+		expect(paths.relative("watch: acme plan.md")).toBe("watch: acme <file>.md");
+	});
+
+	it("keeps JSON's escaped quotes around a path (review r4, 5)", () => {
+		const text = JSON.stringify({ note: `"${HOME}/a b/c" and '${ROOT}/docs/x.md'` });
+		const cleaned = paths.absolute(text);
+		expect(JSON.parse(cleaned)).toEqual({ note: `"~/<path>" and '<ATL>/<folder>/<file>.md'` });
+	});
+
+	it("cleans a long run of spaces in one pass, and a log line is bounded before it is cleaned (review r4, 3)", () => {
+		const cpu = (work: () => unknown): number => {
+			const usage = process.cpuUsage();
+			work();
+			const used = process.cpuUsage(usage);
+			return (used.user + used.system) / 1000;
+		};
+		const median = (values: number[]): number =>
+			values.sort((a, b) => a - b)[values.length >> 1] ?? 0;
+		const spaces = `/a${" ".repeat(100_000)}x`;
+		const letters = `/a${"b".repeat(100_000)}x`;
+		const plain: number[] = [];
+		const cost: number[] = [];
+		for (let i = 0; i < 5; i += 1) {
+			plain.push(cpu(() => paths.relative(paths.absolute(letters))));
+			cost.push(cpu(() => paths.relative(paths.absolute(spaces))));
+		}
+		// Quadratic, this took seconds; linear, it costs about what the same length of letters does.
+		if (median(cost) > median(plain) * 10 + 20) {
+			expect(median(cost)).toBeLessThanOrEqual(median(plain) * 10 + 20);
+		}
+		const line = againThroughFunnel(
+			`2026-11-29T11:00:00.000Z watch: /a${" ".repeat(100_000)}x`,
+			[],
+		);
+		expect(line.length).toBeLessThan(560);
 	});
 
 	it("masks, escapes and bounds a log line again, keeping its time and code", () => {

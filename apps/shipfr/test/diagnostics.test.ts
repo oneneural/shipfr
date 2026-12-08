@@ -365,6 +365,10 @@ describe("shipfr diagnostics", () => {
 				`2026-11-29T11:00:04.000Z watch: ${m.home}/Clients/Acme Corp/legal/plan.md: EACCES`,
 				"2026-11-29T11:00:05.000Z watch: `/mnt/acme/x.txt` and ENOENT:/mnt/acme-deal/x",
 				`2026-11-29T11:00:06.000Z watch: \\\\acme-server\\deal\\x.md and file://${m.home}/acme/x.md`,
+				// Review r4: text after a dot, the data folder's place, and the forms found since.
+				"2026-11-29T11:00:07.000Z settle: ATL: Look at docs/Bob.Smith notes.md, then run the write again.",
+				`2026-11-29T11:00:08.000Z service: could not open ${m.data}/runtime.sqlite-wal: EACCES`,
+				"2026-11-29T11:00:09.000Z watch: ../acme/x.md and $HOME/Acme/x.md and FILE:///mnt/acme",
 				"",
 			].join("\n"),
 		);
@@ -372,8 +376,8 @@ describe("shipfr diagnostics", () => {
 		expect(run.code, run.stderr).toBe(0);
 		const text = readFileSync(join(atlas, "d.json"), "utf8");
 		expect(text.toLowerCase().includes("acme"), text).toBe(false);
-		expect(/acme|bob/i.test(text), text).toBe(false);
-		expect(read(join(atlas, "d.json")).log.lines.slice(-7)).toEqual([
+		expect(/acme|bob|smith/i.test(text), text).toBe(false);
+		expect(read(join(atlas, "d.json")).log.lines.slice(-10)).toEqual([
 			`2026-11-29T11:00:00.000Z watch: <ATL>: Could not read <ATL>/.shipfr/issues/${created.id}-….md: EACCES: permission denied, open '<ATL>/.shipfr/issues/${created.id}-….md' (PortFailure, io.failure)`,
 			`2026-11-29T11:00:01.000Z settle: ATL: Look at .shipfr/issues/${created.id}-….md <folder>/<file>.md`,
 			"2026-11-29T11:00:02.000Z settle: ATL: Look at <folder>/<file>.md",
@@ -381,6 +385,10 @@ describe("shipfr diagnostics", () => {
 			"2026-11-29T11:00:04.000Z watch: ~/<path>: EACCES",
 			"2026-11-29T11:00:05.000Z watch: `<path>` and ENOENT:<path>",
 			"2026-11-29T11:00:06.000Z watch: <path> file://~/<path>",
+			"2026-11-29T11:00:07.000Z settle: ATL: Look at <folder>/<file>.md",
+			"2026-11-29T11:00:08.000Z service: could not open ~/shipfr-data/runtime.sqlite-wal: EACCES",
+			"2026-11-29T11:00:09.000Z watch: <path> ~/<path> file://<path>",
 		]);
+		expect(read(join(atlas, "d.json")).data_folder.path).toBe("~/shipfr-data");
 	});
 });

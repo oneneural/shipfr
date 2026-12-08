@@ -77,15 +77,46 @@ const SERIES: Readonly<Record<string, string>> = {
 	views: "view",
 };
 
+/** The extensions a bundle shows: kinds of file, never words. Any other is hidden with the name. */
+const EXTENSIONS = new Set([
+	"md",
+	"markdown",
+	"txt",
+	"png",
+	"jpg",
+	"jpeg",
+	"gif",
+	"webp",
+	"svg",
+	"pdf",
+	"json",
+	"jsonl",
+	"yml",
+	"yaml",
+	"toml",
+	"csv",
+	"html",
+	"sqlite",
+	"log",
+	"zip",
+	"key",
+	"lock",
+	"tmp",
+]);
+
 /**
- * A file's extension as the bundle keeps it: the first `.ext` that ends a word, at most 10 letters and digits, after
- * the name's first character (`.gitignore` is a name), or anywhere in what follows a record's ID.
+ * A file's extension as the bundle keeps it: the last `.ext` that ends a word and is a kind of file (`EXTENSIONS`),
+ * so text after another dot is never taken for one (`Bob.Smith notes.md` is `.md`, `x.AcmeCorp` has none). It comes
+ * after the name's first character (`.gitignore` is a name), or anywhere in what follows a record's ID.
  */
 function extension(segment: string, afterId = false): string {
-	const match = (
-		afterId ? /\.([A-Za-z0-9]{1,10})(?![A-Za-z0-9])/ : /.\.([A-Za-z0-9]{1,10})(?![A-Za-z0-9])/
-	).exec(segment);
-	return match === null ? "" : `.${match[1]}`;
+	let found = "";
+	for (const match of segment.matchAll(/\.([A-Za-z0-9]{1,10})(?![A-Za-z0-9])/g)) {
+		if ((afterId || match.index > 0) && EXTENSIONS.has((match[1] as string).toLowerCase())) {
+			found = `.${match[1]}`;
+		}
+	}
+	return found;
 }
 
 /** A segment that is not ShipFR's: `<file>.<ext>` when it has an extension, else `<folder>`. */
@@ -151,14 +182,19 @@ function trimEnd(path: string): string {
 	return path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
 }
 
-/** Where a path starts: an absolute one, a Windows or UNC one, `~/`, a `file://` URL. */
-const ABSOLUTE_START = String.raw`file:\/\/|\\\\|~\/|\/(?!v1\/|\/)|[A-Za-z]:[\\\/]`;
+/**
+ * Where a path starts: an absolute one (`//host` too), a Windows or UNC one, `~/` and the home's variables, a
+ * `file://` URL in any case, and `./` or `../`, relative to a folder the bundle can't name.
+ */
+const ABSOLUTE_START = String.raw`[Ff][Ii][Ll][Ee]:\/\/|\\\\|~\/|\$HOME\/|\$\{HOME\}\/|%USERPROFILE%[\\\/]|\/(?!v1\/)|[A-Za-z]:[\\\/]|\.\.?[\\\/](?=[^\s\/\\])`;
 /** Where a project-relative path starts, in a log line or a diagnostic's file: `.shipfr/`, `docs/`, any `word/`. */
 const RELATIVE_START = String.raw`\.shipfr\/|[A-Za-z0-9_][A-Za-z0-9._-]*\/(?=[^\s\/])`;
+/** A document's name alone (`plan.md`), with no folder: it starts a path, but never ends the one before it. */
+const DOCUMENT_NAME = String.raw`[^\s"'\x60()[\]<>:,;=\/\\]+\.(?:md|markdown)(?![A-Za-z0-9])`;
 /** What may come right before a path. */
 const BEFORE = String.raw`(?<=^|[\s"'\x60(\[=,:<])`;
 /** A web address (any scheme but `file:`), kept as it is. */
-const ADDRESS = /\b(?!file:)[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'\x60<>]*/g;
+const ADDRESS = /\b(?![Ff][Ii][Ll][Ee]:)[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'\x60<>]*/g;
 const CLOSERS: Readonly<Record<string, string>> = {
 	"'": "'",
 	'"': '"',
@@ -196,7 +232,7 @@ export function pathCleaner(places: PathPlaces): {
 	};
 
 	const absolutePath = (raw: string): string => {
-		if (raw.startsWith("file://")) {
+		if (raw.slice(0, 7).toLowerCase() === "file://") {
 			let path = raw.slice("file://".length);
 			// Already shown (`file://~/<path>`, `file://<ATL>/…`): cleaning again changes nothing.
 			if (path.startsWith("~") || path.startsWith("<")) return raw;
@@ -208,8 +244,19 @@ export function pathCleaner(places: PathPlaces): {
 			}
 			return `file://${absolutePath(path)}`;
 		}
-		if (raw.startsWith("\\\\")) return "<path>";
-		if (raw.startsWith("~/")) return raw.length > 2 ? "~/<path>" : "~";
+		if (raw.startsWith("\\\\") || raw.startsWith(".")) return "<path>";
+		// The home written as `~` or a variable is read as the home, so a path under it, the data folder's say, is shown
+		// as any other: `~/.local/share/shipfr/runtime.sqlite-wal` keeps its place, cleaning it again included.
+		const homeVariable = /^(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%)[\\/]/.exec(raw);
+		if (homeVariable !== null) {
+			const rest = raw.slice(homeVariable[0].length);
+			// Each home it may be (as given, as its real path): the first under which it is a known place.
+			for (const home of homes) {
+				const shown = absolutePath(`${home.path}/${rest}`);
+				if (shown !== "~/<path>" && shown !== "~") return shown;
+			}
+			return rest === "" ? "~" : "~/<path>";
+		}
 		const path = slashed(raw);
 		for (const place of known) {
 			const label = place.label === "" ? dataLabel(place.path) : place.label;
@@ -234,14 +281,14 @@ export function pathCleaner(places: PathPlaces): {
 	const clean = (text: string, relative: boolean): string => {
 		const start = new RegExp(
 			relative
-				? `${BEFORE}(?:${ABSOLUTE_START}|${RELATIVE_START})|(?<=\\bLook at )(?=\\S)`
+				? `${BEFORE}(?:${ABSOLUTE_START}|${RELATIVE_START}|${DOCUMENT_NAME})|(?<=\\bLook at )(?=\\S)`
 				: `${BEFORE}(?:${ABSOLUTE_START})`,
 			"g",
 		);
-		const startsAbsolute = new RegExp(`^(?:${ABSOLUTE_START})`);
-		const nextAbsolute = new RegExp(`^\\s+(?:${ABSOLUTE_START})`);
+		const startsAbsolute = new RegExp(`(?:${ABSOLUTE_START})`, "y");
+		const nextAbsolute = new RegExp(`(?:${ABSOLUTE_START})`, "y");
 		// A relative path also ends where another starts (`… and docs/x.md`); an absolute one runs on through its folders.
-		const nextAny = new RegExp(`^\\s+(?:${ABSOLUTE_START}|${RELATIVE_START})`);
+		const nextAny = new RegExp(`(?:${ABSOLUTE_START}|${RELATIVE_START})`, "y");
 		let out = "";
 		let at = 0;
 		for (;;) {
@@ -249,29 +296,42 @@ export function pathCleaner(places: PathPlaces): {
 			const found = start.exec(text);
 			if (found === null) break;
 			const from = found.index;
-			const isAbsolute = startsAbsolute.test(text.slice(from));
+			startsAbsolute.lastIndex = from;
+			const isAbsolute = startsAbsolute.test(text);
 			const nextPath = isAbsolute ? nextAbsolute : nextAny;
 			const closer = CLOSERS[text[from - 1] ?? ""];
 			let end = from + 1;
 			// A path ends only where nothing in a name can be: a line's end, a colon and a space, a line break, the
-			// next path, or the closing mark of a quote or bracket it was opened in, followed by a word's end. What a
-			// path takes past its real end is hidden with it, never shown.
-			for (; end < text.length; end += 1) {
+			// next path, or the closing mark of a quote or bracket it was opened in (escaped, `\"`, in JSON's text),
+			// followed by a word's end. What a path takes past its real end is hidden with it, never shown. Each
+			// character is looked at once: a run of spaces is crossed in one step, then the next path is looked for
+			// where it ends, so a long text costs one pass.
+			while (end < text.length) {
 				const c = text[end] as string;
 				const next = text[end + 1];
 				if (c === "\n" || c === "\r" || c === "\t") break;
 				if (c === ":" && (next === undefined || /\s/.test(next))) break;
-				if (/\s/.test(c) && nextPath.test(text.slice(end))) break;
+				if (closer !== undefined && c === "\\" && next === closer) break;
 				if (
 					closer !== undefined &&
 					c === closer &&
-					(next === undefined || /[\s:,;.)\]'"`]/.test(next))
+					(next === undefined || /[\s:,;.)\]'"`\\]/.test(next))
 				)
 					break;
+				if (c === " " || c === "\u00a0" || c === "\f" || c === "\v") {
+					let after = end + 1;
+					while (after < text.length && /[ \u00a0\f\v]/.test(text[after] as string)) after += 1;
+					nextPath.lastIndex = after;
+					if (nextPath.test(text)) break;
+					end = after;
+					continue;
+				}
+				end += 1;
 			}
-			let raw = text.slice(from, end);
-			const trailing = /\s*$/.exec(raw)?.[0] ?? "";
-			raw = raw.slice(0, raw.length - trailing.length);
+			let cut = end;
+			while (cut > from && /\s/.test(text[cut - 1] as string)) cut -= 1;
+			const raw = text.slice(from, cut);
+			const trailing = text.slice(cut, end);
 			out += text.slice(at, from) + (isAbsolute ? absolutePath(raw) : relativePath(raw)) + trailing;
 			at = end;
 		}
