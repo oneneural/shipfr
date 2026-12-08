@@ -48,7 +48,7 @@ Raw HTML: <script>window.ran = 1</script> <img src="x" onerror="window.ran = 2">
 
 ![tracker](https://example.com/pixel.png) ![local](pixel.png)
 
-[docs](https://shipfr.sh/docs) [bad](javascript:window.ran=3) [encoded](jav&#x61;script:window.ran=4)
+[docs](https://shipfr.dev/docs) [bad](javascript:window.ran=3) [encoded](jav&#x61;script:window.ran=4)
 `;
 
 const rowKeys = (page: Page): Promise<string[]> =>
@@ -171,7 +171,7 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 				page,
 				`[...document.querySelectorAll("aside article a")].map((a) => [a.href, a.target, a.rel])`,
 			),
-		).toStrictEqual([["https://shipfr.sh/docs", "_blank", "noopener noreferrer"]]);
+		).toStrictEqual([["https://shipfr.dev/docs", "_blank", "noopener noreferrer"]]);
 		// Every request stayed on this machine's service, and nothing threw.
 		expect(requests.filter((url) => !url.startsWith(`${address}/`))).toStrictEqual([]);
 

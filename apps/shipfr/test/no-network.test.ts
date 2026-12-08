@@ -27,7 +27,7 @@ const REMOTE = `![pixel](https://example.com/pixel.png) ![logo][logo]
 <video src="https://example.com/v.mp4" autoplay></video> <audio src="//example.com/a.mp3" autoplay></audio>
 <style>@import url("https://example.com/i.css"); body { background: url(https://example.com/bg.png) }</style>
 
-Visit https://shipfr.sh/docs, <https://example.com/auto>, www.example.com and [a page](https://example.com/page).
+Visit https://shipfr.dev/docs, <https://example.com/auto>, www.example.com and [a page](https://example.com/page).
 
 [logo]: https://example.com/logo.png
 `;

@@ -5,7 +5,7 @@
 	"type": "module",
 	"description": "Local-first project management for solo developers and their coding agents, with Markdown issues, a CLI, an MCP server and a web app.",
 	"license": "AGPL-3.0-or-later",
-	"homepage": "https://shipfr.sh",
+	"homepage": "https://shipfr.dev",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/oneneural/shipfr.git",
