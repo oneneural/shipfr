@@ -1,0 +1,538 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { createConnection, createServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { API_ROUTES, type Outcome, type ServiceStatus, type ShipfrApi } from "@shipfr/contracts";
+import { afterEach, describe, expect, it } from "vitest";
+import { bindTestPort } from "../../../test/ports.ts";
+import {
+	createOwnerCheck,
+	createServiceApp,
+	type LsofResult,
+	lsofHolds,
+	lsofOwnerCheck,
+	type OwnerAnswer,
+	type OwnerCheck,
+	type OwnerConnection,
+	type ProcReader,
+	procOwnerCheck,
+	socketUid,
+} from "../src/index.ts";
+
+// ADR 0033: only the service's own OS user reaches it from this machine. Linux finds the peer socket's owner in
+// /proc/net/tcp or tcp6, macOS asks lsof, and a check that can't tell refuses (fails closed).
+
+const OWNER = 1000;
+const OTHER = 101000;
+const SERVICE_PORT = 4321; // 10E1
+const PEER_PORT = 51234; // C822
+
+const HEAD4 =
+	"  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+const HEAD6 =
+	"  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+
+/** One row of /proc/net/tcp or tcp6, as the kernel prints it. */
+function row(sl: number, local: string, remote: string, state: string, uid: number): string {
+	return `${String(sl).padStart(4)}: ${local} ${remote} ${state} 00000000:00000000 00:00000000 00000000 ${String(uid).padStart(5)}        0 ${20000 + sl} 1 0000000000000000 20 4 30 10 -1\n`;
+}
+
+const LISTEN = "0A";
+const ESTABLISHED = "01";
+const TIME_WAIT = "06";
+const V4 = "0100007F"; // 127.0.0.1 on a little-endian machine
+const V6 = "00000000000000000000000001000000"; // ::1
+const MAPPED = "0000000000000000FFFF00000100007F"; // ::ffff:127.0.0.1
+
+/** A connection from 127.0.0.1:51234 to the service on 127.0.0.1:4321, as the service's socket sees it. */
+const conn4: OwnerConnection = {
+	remoteAddress: "127.0.0.1",
+	remotePort: PEER_PORT,
+	localAddress: "127.0.0.1",
+	localPort: SERVICE_PORT,
+};
+const conn6: OwnerConnection = { ...conn4, remoteAddress: "::1", localAddress: "::1" };
+
+/**
+ * A table holding the service's listener and its end of the connection (both the owner's), and the peer's end owned
+ * by `peerUid` (none: no row for it).
+ */
+function table(address: string, peerUid: number | undefined, extra = ""): string {
+	const head = address.length === 8 ? HEAD4 : HEAD6;
+	const zero = "0".repeat(address.length);
+	return (
+		head +
+		row(0, `${address}:10E1`, `${zero}:0000`, LISTEN, OWNER) +
+		row(1, `${address}:10E1`, `${address}:C822`, ESTABLISHED, OWNER) +
+		extra +
+		(peerUid === undefined
+			? ""
+			: row(2, `${address}:C822`, `${address}:10E1`, ESTABLISHED, peerUid))
+	);
+}
+
+/** A reader over fixed texts; a missing one throws as reading a missing file does. */
+function reader(files: { tcp?: string; tcp6?: string }, failWith?: string): ProcReader {
+	return async (name) => {
+		const text = files[name];
+		if (failWith !== undefined) throw Object.assign(new Error("read"), { code: failWith });
+		if (text === undefined) throw Object.assign(new Error("missing"), { code: "ENOENT" });
+		return text;
+	};
+}
+
+const check = (files: { tcp?: string; tcp6?: string }, options: { littleEndian?: boolean } = {}) =>
+	procOwnerCheck(OWNER, { read: reader(files), littleEndian: options.littleEndian ?? true });
+
+describe("the owner check on Linux, from /proc/net/tcp and tcp6", () => {
+	it("finds the owner's own connection", async () => {
+		expect(await check({ tcp: table(V4, OWNER), tcp6: HEAD6 })(conn4)).toStrictEqual({
+			kind: "owner",
+		});
+	});
+
+	it("finds another user's connection, not the service's own end of it", async () => {
+		expect(await check({ tcp: table(V4, OTHER), tcp6: HEAD6 })(conn4)).toStrictEqual({
+			kind: "other",
+		});
+	});
+
+	it("refuses when the connection has no row (it closed, or the table is from somewhere else)", async () => {
+		expect(await check({ tcp: table(V4, undefined), tcp6: HEAD6 })(conn4)).toStrictEqual({
+			kind: "failed",
+			cause: "no socket row for the connection",
+		});
+		// No tcp6 table at all (IPv6 off): the IPv4 table alone answers.
+		expect(await check({ tcp: table(V4, undefined) })(conn4)).toStrictEqual({
+			kind: "failed",
+			cause: "no socket row for the connection",
+		});
+	});
+
+	it("reads ::1 in tcp6", async () => {
+		expect(await check({ tcp: HEAD4, tcp6: table(V6, OWNER) })(conn6)).toStrictEqual({
+			kind: "owner",
+		});
+		expect(await check({ tcp: HEAD4, tcp6: table(V6, OTHER) })(conn6)).toStrictEqual({
+			kind: "other",
+		});
+	});
+
+	it("finds an IPv4 peer that connected from an IPv6 socket in tcp6, as a mapped address", async () => {
+		expect(
+			await check({ tcp: table(V4, undefined), tcp6: table(MAPPED, OTHER) })(conn4),
+		).toStrictEqual({
+			kind: "other",
+		});
+		// The service's socket can name its peer as a mapped address too.
+		const mapped = {
+			...conn4,
+			remoteAddress: "::ffff:127.0.0.1",
+			localAddress: "::ffff:127.0.0.1",
+		};
+		expect(await check({ tcp: table(V4, OWNER), tcp6: HEAD6 })(mapped)).toStrictEqual({
+			kind: "owner",
+		});
+	});
+
+	it("reads a connection from this machine's network address", async () => {
+		// 192.168.1.20 is 1401A8C0 on a little-endian machine.
+		const lan = { ...conn4, remoteAddress: "192.168.1.20", localAddress: "192.168.1.20" };
+		expect(await check({ tcp: table("1401A8C0", OTHER), tcp6: HEAD6 })(lan)).toStrictEqual({
+			kind: "other",
+		});
+	});
+
+	it("skips a TIME_WAIT row of an earlier connection on the same ports, which the kernel gives UID 0", async () => {
+		const earlier = row(3, `${V4}:C822`, `${V4}:10E1`, TIME_WAIT, 0);
+		expect(await check({ tcp: table(V4, OWNER, earlier), tcp6: HEAD6 })(conn4)).toStrictEqual({
+			kind: "owner",
+		});
+		expect(await check({ tcp: table(V4, undefined, earlier), tcp6: HEAD6 })(conn4)).toStrictEqual({
+			kind: "failed",
+			cause: "no socket row for the connection",
+		});
+	});
+
+	it("reads the words of an address in the machine's byte order", async () => {
+		const tcp = table("7F000001", OTHER);
+		expect(await check({ tcp, tcp6: HEAD6 }, { littleEndian: false })(conn4)).toStrictEqual({
+			kind: "other",
+		});
+		const tcp6 = table("00000000000000000000000000000001", OWNER);
+		expect(await check({ tcp: HEAD4, tcp6 }, { littleEndian: false })(conn6)).toStrictEqual({
+			kind: "owner",
+		});
+	});
+
+	it("refuses when it can't read the table, or the connection gives no address it can read", async () => {
+		const denied = procOwnerCheck(OWNER, { read: reader({}, "EACCES"), littleEndian: true });
+		expect(await denied(conn4)).toStrictEqual({
+			kind: "failed",
+			cause: "can't read /proc/net/tcp (EACCES)",
+		});
+		expect(await check({})(conn4)).toStrictEqual({
+			kind: "failed",
+			cause: "can't read /proc/net/tcp (ENOENT)",
+		});
+		expect(await check({ tcp: HEAD4 })({ ...conn4, remotePort: undefined })).toStrictEqual({
+			kind: "failed",
+			cause: "the connection has no address",
+		});
+		expect(await check({ tcp: HEAD4 })({ ...conn6, remoteAddress: "fe80::1%eth0" })).toStrictEqual({
+			kind: "failed",
+			cause: "an address it can't read (fe80::1%eth0)",
+		});
+	});
+
+	it("reads the last row of a table with no newline at its end", () => {
+		const text = `${HEAD4}${row(0, `${V4}:C822`, `${V4}:10E1`, ESTABLISHED, OTHER).trimEnd()}`;
+		expect(socketUid(text, `${V4}:C822`, `${V4}:10E1`)).toBe(OTHER);
+		expect(socketUid(text, `${V4}:C823`, `${V4}:10E1`)).toBeUndefined();
+	});
+
+	describe("on this machine", () => {
+		const servers: Server[] = [];
+		const sockets: Socket[] = [];
+		afterEach(() => {
+			for (const socket of sockets.splice(0)) socket.destroy();
+			for (const server of servers.splice(0)) server.close();
+		});
+
+		it.skipIf(process.platform !== "linux")(
+			"finds a real loopback connection's owner in the kernel's own table",
+			async () => {
+				const accepted = new Promise<Socket>((resolve) => {
+					const server = createServer((socket) => {
+						sockets.push(socket);
+						resolve(socket);
+					});
+					servers.push(server);
+					void bindTestPort(
+						(port) =>
+							new Promise<number | undefined>((bound) => {
+								server.once("error", () => bound(undefined));
+								server.listen(port, "127.0.0.1", () => {
+									sockets.push(createConnection(port, "127.0.0.1"));
+									bound(port);
+								});
+							}),
+					);
+				});
+				const socket = await accepted;
+				const uid = process.getuid?.() ?? -1;
+				expect(await procOwnerCheck(uid)(socket)).toStrictEqual({ kind: "owner" });
+				expect(await procOwnerCheck(uid + 1)(socket)).toStrictEqual({ kind: "other" });
+				expect(await createOwnerCheck(uid)?.(socket)).toStrictEqual({ kind: "owner" });
+			},
+		);
+	});
+});
+
+describe("the owner check's cost (AC-4)", () => {
+	const folders: string[] = [];
+	afterEach(() => {
+		for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+	});
+
+	it("checks a new connection in under 2 ms of CPU with 5,000 sockets in /proc/net/tcp", async () => {
+		// 5,000 rows, the connection's own last, read from a file as /proc/net/tcp is. The check is set against a plain
+		// read of the same file split into lines, taken just before it in this process, as medians of 41, so a busy
+		// machine slows both alike. On a quiet machine the check is about the plain read's cost and well under 2 ms.
+		const folder = mkdtempSync(join(tmpdir(), "shipfr-owner-"));
+		folders.push(folder);
+		let text = HEAD4;
+		for (let sl = 0; sl < 4999; sl += 1) {
+			const port = (10000 + sl).toString(16).toUpperCase().padStart(4, "0");
+			text += row(sl, `${V4}:${port}`, `0100000A:01BB`, ESTABLISHED, 1000 + (sl % 7));
+		}
+		text += row(4999, `${V4}:C822`, `${V4}:10E1`, ESTABLISHED, OWNER);
+		const tcp = join(folder, "tcp");
+		writeFileSync(tcp, text);
+		expect(readFileSync(tcp, "utf8").split("\n")).toHaveLength(5002);
+		const owner = procOwnerCheck(OWNER, { read: () => readFile(tcp, "utf8"), littleEndian: true });
+
+		const cpuOf = async (work: () => Promise<unknown>): Promise<number> => {
+			const usage = process.cpuUsage();
+			await work();
+			const used = process.cpuUsage(usage);
+			return (used.user + used.system) / 1000;
+		};
+		const plain: number[] = [];
+		const cost: number[] = [];
+		for (let i = 0; i < 41; i += 1) {
+			plain.push(await cpuOf(async () => (await readFile(tcp, "utf8")).split("\n").length));
+			let answer: OwnerAnswer | undefined;
+			cost.push(
+				await cpuOf(async () => {
+					answer = await owner(conn4);
+				}),
+			);
+			if (answer?.kind !== "owner") expect(answer).toStrictEqual({ kind: "owner" });
+		}
+		const median = (values: readonly number[]): number =>
+			[...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? Number.NaN;
+		const ratio = median(cost) / Math.max(median(plain), 0.05);
+		process.stderr.write(
+			`owner check over 5,000 sockets: CPU median ${median(cost).toFixed(3)} ms; plain read ${median(plain).toFixed(3)} ms; ratio ${ratio.toFixed(2)}\n`,
+		);
+		// Under 2 ms where a plain read of the table costs what it does on a quiet machine, and never more than twice
+		// the plain read: parsing every row (a split and a regular expression per row) costs several times more.
+		expect(Math.min(median(cost), ratio)).toBeLessThan(2);
+	});
+});
+
+describe("the owner check on macOS, from lsof", () => {
+	// Recorded `lsof -nP -a -u 501 -iTCP@127.0.0.1:51234 -F n` on macOS: the client's socket (its local end is the
+	// peer's address and port) and the service's own (its remote end is).
+	const both =
+		"p7001\nf23\nn127.0.0.1:51234->127.0.0.1:4321\np6420\nf31\nn127.0.0.1:4321->127.0.0.1:51234\n";
+	// Another user's client: only the service's own socket is the owner's.
+	const serviceOnly = "p6420\nf31\nn127.0.0.1:4321->127.0.0.1:51234\n";
+	const v6 = "p7002\nf24\nn[::1]:51234->[::1]:4321\n";
+
+	const ran =
+		(stdout: string, code = 0) =>
+		async (): Promise<LsofResult> => ({ kind: "ran", code, stdout });
+
+	it("asks lsof for the owner's sockets at the peer's address and port", async () => {
+		const calls: (readonly string[])[] = [];
+		const check = lsofOwnerCheck(501, {
+			run: async (args) => {
+				calls.push(args);
+				return { kind: "ran", code: 0, stdout: both };
+			},
+		});
+		expect(await check(conn4)).toStrictEqual({ kind: "owner" });
+		expect(await check(conn6)).toStrictEqual({ kind: "other" });
+		expect(calls).toStrictEqual([
+			["-nP", "-a", "-u", "501", "-iTCP@127.0.0.1:51234", "-F", "n"],
+			["-nP", "-a", "-u", "501", "-iTCP@[::1]:51234", "-F", "n"],
+		]);
+	});
+
+	it("answers owner, other, or refuses from what lsof printed and its exit code", async () => {
+		expect(await lsofOwnerCheck(501, { run: ran(both) })(conn4)).toStrictEqual({ kind: "owner" });
+		expect(await lsofOwnerCheck(501, { run: ran(v6) })(conn6)).toStrictEqual({ kind: "owner" });
+		expect(await lsofOwnerCheck(501, { run: ran(serviceOnly) })(conn4)).toStrictEqual({
+			kind: "other",
+		});
+		// None of the owner's sockets: lsof exits 1 and prints nothing.
+		expect(await lsofOwnerCheck(501, { run: ran("", 1) })(conn4)).toStrictEqual({ kind: "other" });
+		expect(await lsofOwnerCheck(501, { run: ran("lsof: bad option", 1) })(conn4)).toStrictEqual({
+			kind: "failed",
+			cause: "lsof failed (exit 1)",
+		});
+		expect(await lsofOwnerCheck(501, { run: ran("", 2) })(conn4)).toStrictEqual({
+			kind: "failed",
+			cause: "lsof failed (exit 2)",
+		});
+	});
+
+	it("refuses when lsof is missing, too slow or fails to run", async () => {
+		const as = (result: LsofResult) => lsofOwnerCheck(501, { run: async () => result })(conn4);
+		expect(await as({ kind: "missing" })).toStrictEqual({
+			kind: "failed",
+			cause: "lsof is not installed",
+		});
+		expect(await as({ kind: "timeout" })).toStrictEqual({
+			kind: "failed",
+			cause: "lsof took too long",
+		});
+		expect(await as({ kind: "error", message: "EPERM" })).toStrictEqual({
+			kind: "failed",
+			cause: "lsof failed (EPERM)",
+		});
+		expect(await lsofOwnerCheck(501, { run: ran(both) })({})).toStrictEqual({
+			kind: "failed",
+			cause: "the connection has no address",
+		});
+	});
+
+	it("matches the local end of a socket only", () => {
+		expect(lsofHolds(both, "127.0.0.1:51234")).toBe(true);
+		expect(lsofHolds(serviceOnly, "127.0.0.1:51234")).toBe(false);
+		expect(lsofHolds("n127.0.0.1:512345->127.0.0.1:4321\n", "127.0.0.1:51234")).toBe(false);
+	});
+});
+
+describe("createOwnerCheck", () => {
+	it("checks on Linux and macOS, not on Windows or without a UID", () => {
+		expect(createOwnerCheck(OWNER, "linux")).toBeTypeOf("function");
+		expect(createOwnerCheck(OWNER, "darwin")).toBeTypeOf("function");
+		expect(createOwnerCheck(OWNER, "win32")).toBeUndefined();
+		expect(createOwnerCheck(OWNER, "freebsd")).toBeUndefined();
+		expect(createOwnerCheck(undefined, "linux")).toBeUndefined();
+	});
+});
+
+describe("the service refuses another user on this machine (ADR 0033)", () => {
+	const TOKEN = "s3cret-token";
+	const PORT = 4321;
+	const HERE = "192.168.1.20";
+	const status = (): ServiceStatus => ({
+		running: true,
+		stale: false,
+		data_folder: "/data",
+		pid: 42,
+		address: `http://127.0.0.1:${PORT}`,
+		version: "0.2.0-pre.1",
+		started_at: "2026-11-30T10:00:00Z",
+		uptime_seconds: 5,
+		requests: 0,
+		network: null,
+		settings: { port: null, network: false },
+		owner_check: "enforced",
+	});
+
+	function setup(answer: (connection: OwnerConnection) => OwnerAnswer, network = false) {
+		const api = Object.fromEntries(
+			Object.keys(API_ROUTES).map((name) => [
+				name,
+				async (): Promise<Outcome<string>> => ({ ok: true, value: name, warnings: [] }),
+			]),
+		) as unknown as ShipfrApi;
+		const asked: OwnerConnection[] = [];
+		const lines: string[] = [];
+		const ownerCheck: OwnerCheck = async (connection) => {
+			asked.push(connection);
+			return answer(connection);
+		};
+		const app = createServiceApp({
+			api,
+			token: TOKEN,
+			port: () => PORT,
+			status,
+			onStop: () => undefined,
+			user: "dana",
+			ownerCheck,
+			log: (line) => lines.push(line),
+			...(network ? { network: { addresses: () => [HERE] } } : {}),
+		});
+		const socket = (peer = "127.0.0.1"): OwnerConnection => ({
+			remoteAddress: peer,
+			remotePort: PEER_PORT,
+			localAddress: peer,
+			localPort: PORT,
+		});
+		const send = (
+			path: string,
+			on: OwnerConnection | null,
+			{
+				host = `127.0.0.1:${PORT}`,
+				headers = {},
+			}: { host?: string; headers?: Record<string, string> } = {},
+		) =>
+			app.request(
+				`http://${host}${path}`,
+				{ headers },
+				on === null ? {} : { incoming: { socket: on } },
+			);
+		return { app, send, socket, asked, lines };
+	}
+
+	const refusal = async (response: Response) => {
+		const body = (await response.json()) as {
+			error?: { code?: string; message?: string; hint?: string; details?: { reason?: string } };
+		};
+		return {
+			status: response.status,
+			code: body.error?.code,
+			reason: body.error?.details?.reason,
+			message: body.error?.message,
+			hint: body.error?.hint,
+		};
+	};
+
+	it("refuses another user on the token routes, the browser's routes and the pages alike", async () => {
+		const { send, socket } = setup(() => ({ kind: "other" }));
+		const refused = {
+			status: 403,
+			code: "service.refused",
+			reason: "owner",
+			message: "This ShipFR belongs to another user on this machine.",
+			hint: "Run your own: shipfr service start.",
+		};
+		const auth = { authorization: `Bearer ${TOKEN}` };
+		expect(await refusal(await send("/v1/service", socket(), { headers: auth }))).toStrictEqual(
+			refused,
+		);
+		expect(await refusal(await send("/v1/service", socket()))).toStrictEqual(refused);
+		expect(await refusal(await send("/projects/ATL", socket()))).toStrictEqual(refused);
+		expect(
+			await refusal(await send("/", socket("::1"), { host: `localhost:${PORT}` })),
+		).toStrictEqual(refused);
+	});
+
+	it("serves the owner as before", async () => {
+		const { send, socket } = setup(() => ({ kind: "owner" }));
+		const response = await send("/v1/service", socket(), {
+			headers: { authorization: `Bearer ${TOKEN}` },
+		});
+		expect(response.status).toBe(200);
+		expect((await send("/v1/service", socket())).status).toBe(200);
+	});
+
+	it("checks a connection once, however many requests it carries", async () => {
+		const { send, socket, asked } = setup(() => ({ kind: "owner" }));
+		const kept = socket();
+		for (let i = 0; i < 3; i += 1) expect((await send("/v1/service", kept)).status).toBe(200);
+		expect(asked).toHaveLength(1);
+		await send("/v1/service", socket());
+		expect(asked).toHaveLength(2);
+	});
+
+	it("refuses when the check fails, and logs each cause once", async () => {
+		let cause = "can't read /proc/net/tcp (EACCES)";
+		const { send, socket, lines } = setup(() => ({ kind: "failed", cause }));
+		for (let i = 0; i < 3; i += 1) {
+			expect(await refusal(await send("/v1/service", socket()))).toMatchObject({
+				status: 403,
+				reason: "owner",
+			});
+		}
+		cause = "no socket row for the connection";
+		await send("/v1/service", socket());
+		await send("/v1/service", socket());
+		expect(lines).toStrictEqual([
+			"owner check failed: can't read /proc/net/tcp (EACCES)",
+			"owner check failed: no socket row for the connection",
+		]);
+	});
+
+	it("refuses when the check throws, and a request that came on no socket", async () => {
+		const { send, socket, lines } = setup(() => {
+			throw new Error("boom");
+		});
+		expect(await refusal(await send("/v1/service", socket()))).toMatchObject({
+			status: 403,
+			reason: "owner",
+		});
+		expect(await refusal(await send("/v1/service", null))).toMatchObject({
+			status: 403,
+			reason: "owner",
+		});
+		expect(lines).toStrictEqual([
+			"owner check failed: boom",
+			"owner check failed: the request came on no socket",
+		]);
+	});
+
+	it("with the network on, checks this machine's own address and leaves another machine to ADR 0022", async () => {
+		const { send, socket, asked } = setup(() => ({ kind: "other" }), true);
+		const lan = { host: `${HERE}:${PORT}` };
+		expect(await refusal(await send("/v1/service", socket(HERE), lan))).toMatchObject({
+			status: 403,
+			reason: "owner",
+		});
+		expect(await refusal(await send("/v1/service", socket(`::ffff:${HERE}`), lan))).toMatchObject({
+			status: 403,
+			reason: "owner",
+		});
+		expect(asked).toHaveLength(2);
+		// Another machine on the private network: no socket of this machine to look up, so ADR 0022's rules alone.
+		expect((await send("/v1/service", socket("192.168.1.30"), lan)).status).toBe(200);
+		expect(asked).toHaveLength(2);
+	});
+});

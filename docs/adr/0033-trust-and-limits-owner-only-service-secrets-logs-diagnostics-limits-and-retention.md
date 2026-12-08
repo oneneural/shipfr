@@ -1,6 +1,6 @@
 # ADR 0033: Trust and limits: the owner-only service, secrets, logs, diagnostics, size limits and retention
 
-- **Status:** Accepted, 2026-12-08, with the coordinator's go on SHIP-346's plan (calls 1-A to 9-A, as recommended). Each part names the subtask that builds it.
+- **Status:** Accepted, 2026-12-08, with the coordinator's go on SHIP-346's plan (calls 1-A to 9-A, as recommended). Each part names the subtask that builds it. The owner check built 2026-12-08 by SHIP-346.2 ([as built](#2026-12-08-the-owner-check-as-built-ship-3462)).
 - **Date:** 2026-12-08
 - **Task:** SHIP-346.1, the first subtask of M5 slice 2, trust and limits (SHIP-346); the format for SHIP-346.2 to SHIP-346.8 and catalog items SHIP-61, SHIP-104, SHIP-105, SHIP-107 and SHIP-201
 - **Deciders:** the maintainers
@@ -391,3 +391,17 @@ The 90 days and 100,000 entries become defaults, recording can be narrowed or tu
 - The first use of this build rebuilds every project's index once (schema 12) and migrates activity to schema 6 on its first record.
 - Evidence and finished executions stay until a person prunes them; Git keeps the history of what was pruned.
 - Telemetry, analytics and license checks stay out of ShipFR; adding any would need a new record and the founder.
+
+## 2026-12-08: The owner check, as built (SHIP-346.2)
+
+Built as [decided](#only-the-owner-reaches-the-service-ship-61-calls-2-3), in `packages/service/src/owner.ts`:
+
+- **Linux** (`procOwnerCheck`) reads `/proc/net/tcp` for an IPv4 peer and then `tcp6`, where an IPv4 client on an IPv6 socket appears as `::ffff:a.b.c.d`; an IPv6 peer (`::1`) only `tcp6`. A missing `tcp6` (IPv6 off) is skipped. Each 32-bit word of an address is printed in host byte order, so the needle is built for the machine's `endianness()`.
+  The row is found by one string search for ` <peer>:<port> <service>:<port> `, not a parse of every row, and a TIME_WAIT row (UID 0) of an earlier connection on the same ports is skipped.
+- **macOS** (`lsofOwnerCheck`) runs `/usr/sbin/lsof -nP -a -u <uid> -iTCP@<peer>:<port> -F n` with a 2 s timeout. The service's own socket matches the filter too (its remote end is the peer), so only a socket whose local end is the peer's counts. Exit 0, or exit 1 with no output, without such a socket is another user's.
+- **The service** (`createServiceApp`) asks once per socket and keeps the answer in a `WeakMap` keyed by the socket, so a kept-alive connection is checked once. A check that throws, or a request with no socket, fails closed like a failed lookup. Each cause is logged once per service run, with the service log's timestamp.
+- **The order:** with the network on, the peer check (`reason: "peer"`) comes first; then the owner check, before the Host, Origin and token checks, so another user learns nothing from which of those they would fail.
+- **The status:** `run.ts` reports `owner_check: "enforced"` when it has a check and `"unavailable"` when not (Windows, or no UID). `service-control.ts` reports a running service of an older build, which has no `owner_check`, as `"unavailable"`, and a stopped one as null.
+- **AC-4's cost:** a 5,000-row `/proc/net/tcp` written to a file and read through the same reader is set against a plain read of the file split into lines, taken just before in the same run, as medians of 41 (`packages/service/test/owner.test.ts`). The test passes when the check is under 2 ms or under twice the plain read, so a busy machine slows both alike.
+- **The second user** is made without root as UID 1000 of a user namespace (`unshare --user --map-users=auto --map-groups=auto --setuid 1000 --setgid 1000`, kernel UID 101000 from `/etc/subuid`), in the same network namespace. `apps/shipfr/test/owner-second-user.test.ts` sends its requests with curl on loopback and at the network address, and is skipped, with the reason, where `unshare` or curl can't do that.
+

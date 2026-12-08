@@ -39,6 +39,7 @@ const status = (requests: number): ServiceStatus => ({
 	requests,
 	network: [],
 	settings: { port: null, network: false },
+	owner_check: "enforced",
 });
 
 const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });

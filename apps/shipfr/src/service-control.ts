@@ -63,6 +63,8 @@ export interface ServiceControlDeps {
 	readonly web?: WebApp;
 	/** The OS user's name: who a signed-in browser's edits are by (SHIP-271.8). */
 	readonly user?: string;
+	/** The OS user's UID: only their connections from this machine reach the service (ADR 0033). None on Windows. */
+	readonly ownerUid?: number;
 	/** Where the foreground service writes its log lines (the log file, when started in the background). */
 	readonly log: (line: string) => void;
 	/** Whether a pid still runs; the store's check by default (tests slow it down). */
@@ -152,6 +154,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 			requests: null,
 			network: null,
 			settings: saved,
+			owner_check: null,
 		};
 	};
 
@@ -277,6 +280,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 					log: deps.log,
 					...(deps.web === undefined ? {} : { web: deps.web }),
 					...(deps.user === undefined ? {} : { user: deps.user }),
+					...(deps.ownerUid === undefined ? {} : { ownerUid: deps.ownerUid }),
 					...(deps.onShutdownSignal === undefined
 						? {}
 						: { onShutdownSignal: deps.onShutdownSignal }),
@@ -421,7 +425,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 /**
  * A running service's status, whichever shipfr started it. One from before SHIP-318 (0.11.0-pre.5) answers without
  * `network` and `settings`: it listens on 127.0.0.1 only, as a service started with the default settings does
- * (SHIP-322).
+ * (SHIP-322). One from before ADR 0033 answers without `owner_check`: any user on this machine can reach it.
  */
 function fromAnyVersion(status: ServiceStatus): ServiceStatus {
 	const answered: Partial<ServiceStatus> = status;
@@ -429,6 +433,8 @@ function fromAnyVersion(status: ServiceStatus): ServiceStatus {
 		...status,
 		network: answered.network ?? [],
 		settings: answered.settings ?? { port: null, network: false },
+		// One from before ADR 0033 checks no connection's owner.
+		owner_check: answered.owner_check ?? "unavailable",
 	};
 }
 

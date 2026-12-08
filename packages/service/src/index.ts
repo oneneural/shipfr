@@ -13,6 +13,20 @@ export {
 export { DEFAULT_HEARTBEAT_MS } from "./event-stream.ts";
 export { ANY_IPV4, isLocalPeer, isLoopbackPeer, machineAddresses } from "./network.ts";
 export {
+	createOwnerCheck,
+	LSOF_TIMEOUT_MS,
+	type LsofResult,
+	type LsofRunner,
+	lsofHolds,
+	lsofOwnerCheck,
+	type OwnerAnswer,
+	type OwnerCheck,
+	type OwnerConnection,
+	type ProcReader,
+	procOwnerCheck,
+	socketUid,
+} from "./owner.ts";
+export {
 	DEFAULT_IDLE_MS,
 	LOOPBACK,
 	portInUse,

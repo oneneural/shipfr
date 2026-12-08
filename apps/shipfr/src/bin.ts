@@ -10,6 +10,8 @@ const home = homedir();
 startCompileCache({ env: process.env, platform: process.platform, home, version: ownVersion() });
 const { main } = await import("./compose.ts");
 const user = osUser();
+// Only this user's connections from this machine reach the service (ADR 0033); Windows has no UID to check.
+const ownerUid = process.platform === "win32" ? undefined : process.getuid?.();
 process.exitCode = await main({
 	argv: process.argv.slice(2),
 	cwd: process.cwd(),
@@ -17,6 +19,7 @@ process.exitCode = await main({
 	platform: process.platform,
 	home,
 	...(user === undefined ? {} : { user }),
+	...(ownerUid === undefined ? {} : { ownerUid }),
 	stdin: process.stdin,
 	stdout: process.stdout,
 	stderr: process.stderr,

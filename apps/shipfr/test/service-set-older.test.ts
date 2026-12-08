@@ -21,8 +21,11 @@ afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-/** The status a 0.11.0-pre.5 service answers: everything but `network` and `settings`. */
-function olderStatus(data: string, port: number): Omit<ServiceStatus, "network" | "settings"> {
+/** The status a 0.11.0-pre.5 service answers: everything but `network`, `settings` and `owner_check`. */
+function olderStatus(
+	data: string,
+	port: number,
+): Omit<ServiceStatus, "network" | "settings" | "owner_check"> {
 	return {
 		running: true,
 		stale: false,
@@ -134,6 +137,14 @@ describe("shipfr service set while a service from before SHIP-318 runs (SHIP-322
 		expect(start).toMatchObject({
 			outcome: "already_running",
 			status: { running: true, network: [], settings: { port: null, network: false } },
+		});
+	});
+
+	it("reports that an older service checks no connection's owner (ADR 0033)", async () => {
+		const { data } = await olderService();
+		expect(value(await control(data).status())).toMatchObject({
+			running: true,
+			owner_check: "unavailable",
 		});
 	});
 });
