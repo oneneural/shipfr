@@ -43,7 +43,7 @@ const UNSAFE_BODY = `Raw HTML: <script>window.ran = 1</script> <img src="x" oner
 
 ![tracker](https://example.com/pixel.png)
 
-[docs](https://shipfr.sh/docs) [bad](javascript:window.ran=3) [encoded](jav&#x61;script:window.ran=4)`;
+[docs](https://shipfr.dev/docs) [bad](javascript:window.ran=3) [encoded](jav&#x61;script:window.ran=4)`;
 
 /** Records each pushState and replaceState the app makes in `window.__history`. */
 const HISTORY_HOOK = `(() => {
@@ -205,7 +205,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		expect(await js(page, "document.images.length")).toBe(0);
 		expect(
 			await js(page, `[...${page$}.querySelectorAll("article a")].map((a) => [a.href, a.rel])`),
-		).toStrictEqual([["https://shipfr.sh/docs", "noopener noreferrer"]]);
+		).toStrictEqual([["https://shipfr.dev/docs", "noopener noreferrer"]]);
 		await page.keyboard.press("Escape");
 		await backOnList(page, address, "ATL-101", top101);
 

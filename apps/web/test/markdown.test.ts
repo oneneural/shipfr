@@ -105,10 +105,10 @@ describe("Markdown", () => {
 
 	it("keeps http, https and mailto links, opening a new tab with no opener or referrer", () => {
 		const html = render(
-			"[docs](https://shipfr.sh/docs), [plain](http://example.com), [mail](mailto:a@example.com)",
+			"[docs](https://shipfr.dev/docs), [plain](http://example.com), [mail](mailto:a@example.com)",
 		);
 		expect(urls(html)).toStrictEqual([
-			"https://shipfr.sh/docs",
+			"https://shipfr.dev/docs",
 			"http://example.com/",
 			"mailto:a@example.com",
 		]);
@@ -119,8 +119,8 @@ describe("Markdown", () => {
 	});
 
 	it("links a bare URL the way GFM does, with the same rules", () => {
-		const html = render("See https://shipfr.sh/start and www.example.com for more.");
-		expect(urls(html)).toStrictEqual(["https://shipfr.sh/start", "http://www.example.com/"]);
+		const html = render("See https://shipfr.dev/start and www.example.com for more.");
+		expect(urls(html)).toStrictEqual(["https://shipfr.dev/start", "http://www.example.com/"]);
 		expect(html).toContain('rel="noopener noreferrer"');
 	});
 
@@ -262,10 +262,10 @@ describe("Markdown documents", () => {
 				"[code](../src/index.ts)",
 				"[abs](/docs/guide.md)",
 				"[js](javascript:alert(1))",
-				"[web](https://shipfr.sh)",
+				"[web](https://shipfr.dev)",
 			].join("\n\n"),
 		);
-		expect(urls(html)).toStrictEqual(["https://shipfr.sh/"]);
+		expect(urls(html)).toStrictEqual(["https://shipfr.dev/"]);
 		for (const label of ["missing", "up", "code", "abs", "js"])
 			expect(html).toContain(`>${label}</span>`);
 	});
@@ -286,7 +286,7 @@ describe("Markdown documents", () => {
 
 describe("safeHref", () => {
 	it("allows only absolute http, https and mailto addresses", () => {
-		expect(safeHref("https://shipfr.sh")).toBe("https://shipfr.sh/");
+		expect(safeHref("https://shipfr.dev")).toBe("https://shipfr.dev/");
 		expect(safeHref("mailto:a@example.com")).toBe("mailto:a@example.com");
 		expect(safeHref("  javascript:alert(1)")).toBeNull();
 		expect(safeHref("java\nscript:alert(1)")).toBeNull();
