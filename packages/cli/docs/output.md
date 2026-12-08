@@ -16,6 +16,41 @@ What `shipfr` prints, for people and for scripts. Version 1 of the envelope (`EN
   A write (`issue create`, `issue edit`, `project add`, `project relocate`) is complete before anything is printed, so a closed pipe never stops or changes it.
   The same holds for stderr (`2>&1 | head -1`).
 
+## The grammar and usage errors
+
+Every command is `shipfr <noun> <verb> [ref] [flags]`, and names itself in its envelope's `command` as `<noun>.<verb>` ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#one-grammar-and-help-ship-99-call-1)).
+The CLI's command table (`src/commands/table.ts`) gives each command its name, so a usage error is reported under the command it was for, even one its action finds (`--limit` that isn't a number).
+
+- **A usage error** is `invalid_input`, exit 2, and its hint names the help of the command the arguments reach:
+
+  ```text
+  error: Unknown command 'lst' for issue. Did you mean list? (invalid_input)
+  hint: Run `shipfr issue --help`.
+  ```
+
+  An unknown word at the top is `Unknown command 'bogus'.`, with the hint ``Run `shipfr --help`.``, under `command: "shipfr"`.
+- **A noun without its verb** (`shipfr issue`, `shipfr issue dep`) stays a usage error, exit 2: its help goes to stdout.
+  With `--json`, stdout holds only the failure envelope, under `command: "shipfr"`: ``"message": "`shipfr issue` needs a command, such as `shipfr issue list`."``, ``"hint": "Run `shipfr issue --help`."``.
+- **Bare `shipfr`** prints where to start and exits 0: three commands to start with, then `No projects yet.` or `2 projects; you are in ATL.` (`this folder is in none of them` outside one).
+  It reads only, as `project list` does. `--json` gives:
+
+  ```json
+  {
+    "schema_version": 1,
+    "ok": true,
+    "command": "shipfr.start",
+    "data": {
+      "projects": [{ "uid": "019b...", "key": "ATL", "name": "Atlas", "path": "/Users/dana/dev/atlas", "location": "folder", "...": "..." }],
+      "current": { "uid": "019b...", "key": "ATL", "name": "Atlas", "path": "/Users/dana/dev/atlas" }
+    },
+    "meta": { "warnings": [] }
+  }
+  ```
+
+  `projects` is `project list`'s; `current` is the project the folder (or `--project`) resolves to, or null. A registry that can't be read fails as `project list` does.
+- **Help** lists the commands by group (`shipfr --help`); each noun's help ends with its examples and one line for a script (`shipfr issue --help`).
+  `mcp start` and the aliases `doc edit` and `import backlog` are left out of help and run as before.
+
 ## The envelope
 
 Success:
@@ -52,7 +87,7 @@ Failure:
 ```
 
 - `command` is `project.add`, `project.create`, `project.relocate`, `home.show`, `home.set`, `project.list`, `project.show`, `issue.list`, `issue.show`, `issue.create`, `issue.edit`, `workspace`, `service.start`, `service.status`, `service.stop`, `open`, `import.backlog-md`, `import.schema`, `import.check`,
-  or `shipfr` for a usage error before a command is known.
+  `shipfr.start` for bare `shipfr`, or `shipfr` for a usage error before a command is known ([above](#the-grammar-and-usage-errors)). `COMMAND_NAMES` in `@shipfr/contracts` lists every name.
 - `data` is the record from `@shipfr/contracts`:
   `AddProjectResult`, `CreateProjectResult`, `HomeInfo`, `SetHomeResult`, `RelocateProjectResult`, `ProjectList`, `ProjectDetail`, `IssueList`, `IssueShow`, `IssueCreate`, `IssueEdit`, `WorkspaceInfo`, `ServiceStart`, `ServiceStatus`, `ServiceStop` or `WebOpen`.
   Field names are snake_case.
