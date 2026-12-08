@@ -330,26 +330,34 @@ export function createFileSearchIndex(
 				if ((info.mode & 0o077) !== 0) chmodSync(path, 0o600);
 				configure(db);
 				if (found.state === "older") {
-					// An earlier version may hold what this one masks (secrets before schema 12, ADR 0033): its freed
-					// pages are overwritten with zeros, so none of its text stays in the file.
+					// An earlier version may hold what this one masks (secrets before schema 12, ADR 0033). VACUUM first
+					// writes the file again without its free pages (an entry it dropped earlier), then the pages the
+					// rebuild frees are overwritten with zeros, so none of its text stays in the file. Busy, the file is
+					// still the earlier version's, and the next open does it all again.
+					db.exec("VACUUM");
 					db.exec("PRAGMA secure_delete = ON");
 					// Looked at again under the write lock: another process may have just made this file (an empty
 					// one is a file being made, not an earlier version) or already upgraded it.
-					const done = immediate(db, () => {
-						if (
-							pragma(db, "application_id") === APPLICATION_ID &&
-							pragma(db, "user_version") === INDEX_SCHEMA_VERSION
-						) {
-							return "current";
-						}
-						const blank =
-							Number(
-								(db.prepare("SELECT count(*) AS n FROM sqlite_schema").get() as { n: number }).n,
-							) === 0;
-						dropSchema(db);
-						createSchema(db);
-						return blank ? "made" : "emptied";
-					});
+					let done: "current" | "made" | "emptied";
+					try {
+						done = immediate(db, () => {
+							if (
+								pragma(db, "application_id") === APPLICATION_ID &&
+								pragma(db, "user_version") === INDEX_SCHEMA_VERSION
+							) {
+								return "current";
+							}
+							const blank =
+								Number(
+									(db.prepare("SELECT count(*) AS n FROM sqlite_schema").get() as { n: number }).n,
+								) === 0;
+							dropSchema(db);
+							createSchema(db);
+							return blank ? "made" : "emptied";
+						});
+					} finally {
+						db.exec("PRAGMA secure_delete = OFF");
+					}
 					if (done === "emptied") {
 						notes.push({
 							kind: "rebuilt",

@@ -79,6 +79,10 @@ async function put(session: IndexSession, ...entries: IndexEntry[]): Promise<voi
 	});
 }
 
+function pragmaOf(db: DatabaseSync, name: string): unknown {
+	return Object.values(db.prepare(`PRAGMA ${name}`).get() ?? {})[0];
+}
+
 function header(path: string): { id: number; version: number } {
 	const db = new DatabaseSync(path, { readOnly: true });
 	try {
@@ -730,6 +734,42 @@ describe("secrets (SHIP-346.4, ADR 0033)", () => {
 		index.close();
 		expect(readFileSync(path).includes(token)).toBe(false);
 		expect(readFileSync(path).includes("Deploy with")).toBe(false);
+	});
+
+	it("leaves no byte of an entry a version 11 index had already dropped, on its free pages", async () => {
+		const folder = tempFolder();
+		const path = join(folder, INDEX_FILE);
+		const first = createFileSearchIndex(folder);
+		const session = await first.open();
+		// A large entry holding the token, then padding after it, then the entry dropped: its pages are free, not gone.
+		const big = `Deploy with ${token} today.\n${"Plain words for a long page. ".repeat(600)}`;
+		await put(session, entry("docs/deploy.md", big, { stamp: "big" }));
+		for (let i = 0; i < 30; i++) {
+			await put(session, entry(`docs/pad-${i}.md`, `Padding ${i}. ${"More words. ".repeat(80)}`));
+		}
+		await session.commit({
+			updates: [
+				{
+					projectUid: P,
+					indexedAt: "x",
+					put: [],
+					drop: [{ key: "document:docs/deploy.md", expected: "big" }],
+				},
+			],
+		});
+		first.close();
+		const v11 = new DatabaseSync(path);
+		const free = Number(pragmaOf(v11, "freelist_count"));
+		v11.exec("PRAGMA user_version = 11;");
+		v11.close();
+		expect(free).toBeGreaterThan(0);
+		expect(readFileSync(path).includes(token)).toBe(true);
+
+		const index = createFileSearchIndex(folder, { credentials: { live: () => [token] } });
+		expect((await index.open()).notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
+		index.close();
+		expect(readFileSync(path).includes(token)).toBe(false);
+		expect(readFileSync(path).includes("Plain words")).toBe(false);
 	});
 
 	it("takes a version 11 index, which kept secrets, for an older one: emptied and built again", async () => {
