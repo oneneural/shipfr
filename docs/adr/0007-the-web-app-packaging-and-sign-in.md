@@ -1,6 +1,6 @@
 # ADR 0007: The web app: packaging and sign-in
 
-- **Status:** Accepted, 2026-12-02 (the sign-in design is decision-15). Amended 2026-12-05 by SHIP-305.4 ([inline style for diagrams, and the renderer loaded on demand](#2026-12-05-inline-style-for-diagrams-and-the-renderer-loaded-on-demand-ship-3054)). Sign-in superseded 2026-12-05 by [ADR 0023](0023-the-board-opens-without-signing-in.md): the browser no longer signs in; the packaging stands.
+- **Status:** Accepted, 2026-12-02 (the sign-in design is decision-15). Amended 2026-12-05 by SHIP-305.4 ([inline style for diagrams, and the renderer loaded on demand](#2026-12-05-inline-style-for-diagrams-and-the-renderer-loaded-on-demand-ship-3054)). Sign-in superseded 2026-12-05 by [ADR 0023](0023-the-board-opens-without-signing-in.md): the browser no longer signs in; the packaging stands. Amended 2026-12-08 by ADR 0033 ([the cookie case is closed](#2026-12-08-the-cookie-case-is-closed-adr-0033)).
 - **Date:** 2026-11-30
 - **Task:** SHIP-11.4, the See slice (SHIP-11)
 - **Deciders:** the maintainers
@@ -79,3 +79,7 @@ A ```mermaid block in a document or an issue body draws as a diagram ([how](../.
 ## 2026-12-05: Signing in from another machine (SHIP-318)
 
 With network listening on ([ADR 0022](0022-the-service-can-listen-on-the-local-network.md)), `shipfr open --no-browser` prints the same one-time link at each of the machine's network addresses, so a browser on another machine can sign in. Minting a code still needs the token, a code still works once within 60 s, and the cookie is the same `HttpOnly; SameSite=Strict` cookie, kept for the address the link used. It can't be `Secure`, because the network connection is plain HTTP.
+
+## 2026-12-08: The cookie case is closed (ADR 0033)
+
+This record's consequence, "on a shared machine, another user's process could receive it; SHIP-61 keeps that case", is closed by [ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#the-browsers-private-preferences-are-sealed-call-3). No cookie has held a credential since [ADR 0023](0023-the-board-opens-without-signing-in.md); the two cookies with private text, the names a person goes by and where they were in each project, become `shipfr_me_sealed` and `shipfr_recent_views_sealed`, sealed with a per-user `browser.key` the page gets only from its own service. Another user's server on 127.0.0.1 receives only ciphertext.

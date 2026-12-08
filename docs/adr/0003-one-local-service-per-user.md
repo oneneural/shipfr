@@ -1,6 +1,6 @@
 # ADR 0003: One local service per user
 
-- **Status:** Accepted, 2026-11-30
+- **Status:** Accepted, 2026-11-30. Amended 2026-12-08 by ADR 0033 ([the owner, checked on each connection](#2026-12-08-the-owner-checked-on-each-connection-adr-0033)).
 - **Date:** 2026-11-30
 - **Task:** SHIP-10.2, the Agents slice (SHIP-10)
 - **Deciders:** the maintainers
@@ -49,3 +49,7 @@ Doc-3 makes the service the single writer while it runs, with one service per us
 ## 2026-12-05: The local network, opt-in (SHIP-318)
 
 The boundary stays the user, and 127.0.0.1 stays the default. Two settings in the data folder's `config.json`, set with `shipfr service set`, change it only when a person asks (decision-60): a port kept across starts, and listening on the local network too. With the second on, the service answers for this machine's own IPv4 addresses from private peers, every other host and origin is still refused, and it doesn't stop when idle. [ADR 0022](0022-the-service-can-listen-on-the-local-network.md) records the rules.
+
+## 2026-12-08: The owner, checked on each connection (ADR 0033)
+
+[ADR 0023](0023-the-board-opens-without-signing-in.md) let requests without the token reach the browser routes, so the 0600 token file no longer met SHIP-61 alone. [ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#only-the-owner-reaches-the-service-ship-61-calls-2-3) checks each connection from this machine for the OS user at its other end, on Linux (`/proc/net/tcp`) and macOS (`lsof`), and refuses another user's with `403 service.refused`, `details.reason: "owner"`, token or not. A lookup that fails refuses. Windows isn't checked until slice 5, and `ServiceStatus.owner_check` says which. The token file stays as this record decided.

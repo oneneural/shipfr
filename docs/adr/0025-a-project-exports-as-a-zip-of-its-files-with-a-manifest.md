@@ -1,6 +1,6 @@
 # ADR 0025: A project exports as a zip of its files with a manifest
 
-- **Status:** Accepted, 2026-12-06, with the coordinator's go on the plan's ten calls (2026-12-06)
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on the plan's ten calls (2026-12-06). Amended 2026-12-08 by ADR 0033 ([export limits are settings](#2026-12-08-export-limits-are-settings-adr-0033)).
 - **Date:** 2026-12-06
 - **Task:** SHIP-315.2, in M3 (the portable content export of the product brief, sections 14.10 and 21.4)
 - **Deciders:** the maintainers
@@ -151,3 +151,7 @@ For the next tasks:
 - ZIP64, if a project ever needs more than 65,535 files or 4 GiB.
 - Images that issue bodies name outside every mount, once core finds a body's images.
 - Windows is untested, as for the rest of ShipFR; the writer uses `/` in names and the archive opens there.
+
+## 2026-12-08: Export limits are settings (ADR 0033)
+
+[ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8) makes `MAX_IMAGE_BYTES` (10 MiB) and `EXPORT_FILE_MAX_BYTES` (64 MiB) the defaults of the settings `limits.image_bytes` and `limits.asset_bytes` in the data folder's `config.json`. A file over them is still left out of the archive with its reason, as decided here. The zip format's ceilings (65,535 entries and 4 GiB) stay fixed, and `export.too_large` stays their code.
