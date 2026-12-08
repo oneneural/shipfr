@@ -67,7 +67,9 @@ import {
 	type RankIssueInput,
 	type ReadyIssuesInput,
 	type RebuildIndexInput,
+	type ReleaseChangelogInput,
 	type ReleaseClaimInput,
+	type ReleaseNotesInput,
 	type RelocateProjectInput,
 	type RemoveAgentInput,
 	type RenameDocInput,
@@ -770,10 +772,19 @@ const editRelease = exact<EditReleaseInput>()(
 		leave_out: z.boolean().exactOptional(),
 		move_open_to: text.exactOptional(),
 		reason: text.exactOptional(),
+		regenerate_notes: z.boolean().exactOptional(),
 		expected_revision: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
 		actor: text.exactOptional(),
 	}),
+);
+
+const releaseNotes = exact<ReleaseNotesInput>()(
+	z.strictObject({ scope: scope.readonly(), ref: text }),
+);
+
+const releaseChangelog = exact<ReleaseChangelogInput>()(
+	z.strictObject({ scope: scope.readonly() }),
 );
 
 // ADR 0030: what runs an attempt, and a workspace as told; core checks every value.
@@ -1232,6 +1243,8 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	showRelease,
 	createRelease,
 	editRelease,
+	releaseNotes,
+	releaseChangelog,
 	claimIssue,
 	renewClaim: claimIssue,
 	releaseClaim,

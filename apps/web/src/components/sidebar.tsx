@@ -24,6 +24,7 @@ import {
 	PanelLeftOpen,
 	Plus,
 	Rocket,
+	ScrollText,
 	Search,
 	UserRound,
 } from "lucide-react";
@@ -349,12 +350,12 @@ function LocationIcon({
 }
 
 /**
- * Which of a project's views a path shows: its docs, milestones, epics, cycles, releases or overview, its Backlog or Blocked view (with an issue
+ * Which of a project's views a path shows: its docs, milestones, epics, cycles, releases, changelog or overview, its Backlog or Blocked view (with an issue
  * open over it or not), its issues (the list or an issue), or none (search).
  */
 export function projectViewOf(pathname: string): ProjectView | null {
 	const view =
-		/^\/projects\/[^/]+\/(docs|milestones|epics|cycles|releases|overview|backlog|blocked|agents|activity|executions)(?:\/|$)/.exec(
+		/^\/projects\/[^/]+\/(docs|milestones|epics|cycles|releases|changelog|overview|backlog|blocked|agents|activity|executions)(?:\/|$)/.exec(
 			pathname,
 		)?.[1];
 	// An execution's page belongs to the agents view (SHIP-314.1).
@@ -365,6 +366,7 @@ export function projectViewOf(pathname: string): ProjectView | null {
 		view === "epics" ||
 		view === "cycles" ||
 		view === "releases" ||
+		view === "changelog" ||
 		view === "overview" ||
 		view === "backlog" ||
 		view === "blocked" ||
@@ -381,7 +383,7 @@ const VIEW_LINK =
 
 /**
  * The current project's views, nested under it as in wireframes 01 and 04: Overview, Issues, Backlog, Blocked,
- * Milestones, Epics (ADR 0031), Cycles once the project has one (ADR 0031: they are optional), Releases once it has one, Docs, Agents (SHIP-314.1), then Activity (SHIP-314.3). Issues, Backlog and Blocked show how many issues each holds (SHIP-289.6), from the same issue
+ * Milestones, Epics (ADR 0031), Cycles once the project has one (ADR 0031: they are optional), Releases once it has one, Changelog, Docs, Agents (SHIP-314.1), then Activity (SHIP-314.3). Issues, Backlog and Blocked show how many issues each holds (SHIP-289.6), from the same issue
  * list the project's page reads; Backlog has none when the workflow has no backlog state.
  */
 function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
@@ -532,6 +534,24 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 			) : null}
 			<li>
 				<Link
+					to="/projects/$ref/changelog"
+					params={{ ref }}
+					data-view="changelog"
+					aria-current={view === "changelog" ? "page" : undefined}
+					aria-keyshortcuts={ariaKeys("go.changelog")}
+					title={titled("Changelog", "go.changelog")}
+					className={style(view === "changelog")}
+				>
+					<ScrollText
+						className="size-4 text-muted-foreground"
+						strokeWidth={1.5}
+						aria-hidden="true"
+					/>
+					Changelog
+				</Link>
+			</li>
+			<li>
+				<Link
 					to="/projects/$ref/docs"
 					params={{ ref }}
 					data-view="docs"
@@ -591,7 +611,7 @@ function ViewCount({ n }: { n: number | undefined }): ReactElement | null {
  * (SHIP-333.3), G then P the projects page
  * (SHIP-299.3); for the project in view, G then O, I, B, X, M, E, D or A opens its Overview, Issues,
  * Backlog, Blocked, Milestones, Epics, Docs or Agents (every project's agents outside one, SHIP-314.1), G then C its
- * Cycles and G then R its Releases once it has them; G then V its Activity
+ * Cycles and G then R its Releases once it has them, G then L its Changelog; G then V its Activity
  * (every project's outside one, SHIP-314.3); G then S and `/` open search (on the search view, `/` selects what is typed).
  * Focus goes to the new view when the old one took it away.
  */
@@ -631,6 +651,7 @@ function useGoKeys(current: ProjectListItem | undefined): void {
 		"go.cycles": () => (cycles !== undefined && cycles.length > 0 ? go("cycles")() : false),
 		// Releases are optional: a project without one has no Releases view to go to (ADR 0031).
 		"go.releases": () => (releases !== undefined && releases.length > 0 ? go("releases")() : false),
+		"go.changelog": go("changelog"),
 		"go.docs": go("docs"),
 		"go.agents": current === undefined ? open(AGENTS_HREF) : go("agents"),
 		"go.activity": current === undefined ? open(ACTIVITY_HREF) : go("activity"),

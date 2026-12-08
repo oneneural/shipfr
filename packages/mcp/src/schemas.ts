@@ -225,7 +225,11 @@ export type CycleEditArgs = Project &
 	Omit<EditCycleInput, "scope" | "expected_revision" | "actor"> & {
 		readonly expected_revision: string;
 	};
-export type ReleaseListArgs = Project & Paging;
+export type ReleaseListArgs = Project &
+	Paging & {
+		/** `releases` (the default) pages the releases; `changelog` answers the project's changelog instead (ADR 0031). */
+		readonly format?: "releases" | "changelog";
+	};
 export type ReleaseShowArgs = Project & { readonly ref: string };
 export type ReleaseCreateArgs = Project & Omit<CreateReleaseInput, "scope" | "actor">;
 /** As `EditReleaseInput`, but the revision the agent read is required, as for issue_edit. */
@@ -1845,7 +1849,17 @@ export const cycleEditSchema = exact<CycleEditArgs>()(
 );
 
 export const releaseListSchema = exact<ReleaseListArgs>()(
-	z.strictObject({ project, limit, cursor }),
+	z.strictObject({
+		project,
+		limit,
+		cursor,
+		format: z
+			.enum(["releases", "changelog"])
+			.describe(
+				"releases (the default): the releases, paged. changelog: the changelog instead, as data.markdown (released and rolled-back releases newest first, each with its notes) and data.releases; not paged.",
+			)
+			.exactOptional(),
+	}),
 );
 
 export const releaseShowSchema = exact<ReleaseShowArgs>()(
@@ -1907,6 +1921,12 @@ export const releaseEditSchema = exact<ReleaseEditArgs>()(
 			.describe("A ship: first move each open issue to this other planned release.")
 			.exactOptional(),
 		reason: text.describe("A roll back's reason, one line (required for it).").exactOptional(),
+		regenerate_notes: z
+			.boolean()
+			.describe(
+				"Replace the notes (body) with ones regenerated from the issues the release shipped, grouped under Added, Fixed and Changed by type. Only on a released or rolled-back release, and not with body or status. It overwrites what people wrote: do it only when asked.",
+			)
+			.exactOptional(),
 		idempotency_key: idempotencyKey,
 	}),
 );

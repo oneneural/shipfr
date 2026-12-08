@@ -63,6 +63,8 @@ Start here:
   shipfr release create --version 0.12.0   the next ID, release-1 in a new project
   shipfr release ship 0.12.0            freeze what shipped, when and from which commit; open issues refuse it
   shipfr release rollback 0.12.0 --reason "Sign-in broke"   records why; no issue is touched
+  shipfr release notes 0.12.0 --regenerate   rewrite the notes from what shipped, after showing the diff
+  shipfr release changelog --output CHANGELOG.md   released and rolled-back releases, newest first
   shipfr issue edit ATL-42 --release 0.12.0   or --no-release; issue list --release 0.12.0 filters
   shipfr workflow show                  the project's workflow: its states, transitions and gates
   shipfr workflow use software          switch workflow (or simple, or a file in .shipfr/workflows/)

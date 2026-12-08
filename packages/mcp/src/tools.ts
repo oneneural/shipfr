@@ -1463,11 +1463,25 @@ export const TOOLS: readonly Tool[] = [
 		name: "release_list",
 		title: "List releases",
 		description:
-			"The project's releases by ID (release-1), each with its version, status (planned, released or rolled_back), due date, released_at, shipped_count, revision and the progress of the issues planned for it (as `shipfr release list --json`). Paged: pass next_cursor back as cursor.",
+			"The project's releases by ID (release-1), each with its version, status (planned, released or rolled_back), due date, released_at, shipped_count, revision and the progress of the issues planned for it (as `shipfr release list --json`). Paged: pass next_cursor back as cursor. With format changelog, the project's changelog instead (as `shipfr release changelog --json`): data.markdown and data.releases, the released and rolled-back releases newest first.",
 		schema: releaseListSchema,
 		command: "release.list",
 		readOnly: true,
 		async call(api, args, cwd) {
+			if (args.format === "changelog") {
+				if (args.limit !== undefined || args.cursor !== undefined) {
+					return {
+						ok: false,
+						error: {
+							code: "invalid_input",
+							message:
+								"The changelog is not paged: leave out limit and cursor with format changelog.",
+							details: { field: args.limit !== undefined ? "limit" : "cursor" },
+						},
+					};
+				}
+				return api.releaseChangelog({ scope: scopeOf(cwd, args.project) });
+			}
 			const listed = await api.listReleases({ scope: scopeOf(cwd, args.project) });
 			if (!listed.ok) return listed;
 			const page = pageOf(listed.value.releases, "release_list", args.limit, args.cursor);
@@ -1509,7 +1523,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "release_edit",
 		title: "Edit, ship or roll back a release",
 		description:
-			"Changes a release in one write (as `shipfr release edit`, `ship` and `rollback --json`). status released ships it: writes released_at, source and shipped (its done issues); open issues refuse it with release.open_issues (details.issues) unless leave_out or move_open_to, and canceled ones are named in data.ship. status rolled_back with reason rolls a released one back, touching no issue. Another status move is release.wrong_status. Ship and roll back are a person's decision: do them only when asked. expected_revision is required. Pass a new idempotency_key (a UUID).",
+			"Changes a release in one write (as `shipfr release edit`, `ship` and `rollback --json`). status released ships it: writes released_at, source and shipped (its done issues); open issues refuse it with release.open_issues (details.issues) unless leave_out or move_open_to, and canceled ones are named in data.ship. status rolled_back with reason rolls a released one back, touching no issue. Another status move is release.wrong_status. A ship writes notes into an empty body from the issues it shipped; regenerate_notes rewrites them later, over what people wrote. Ship and roll back are a person's decision: do them only when asked. expected_revision is required. Pass a new idempotency_key (a UUID).",
 		schema: releaseEditSchema,
 		command: "release.edit",
 		readOnly: false,

@@ -218,6 +218,8 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			showRelease: through("showRelease"),
 			createRelease: through("createRelease"),
 			editRelease: through("editRelease"),
+			releaseNotes: through("releaseNotes"),
+			releaseChangelog: through("releaseChangelog"),
 			claimIssue: through("claimIssue"),
 			renewClaim: through("renewClaim"),
 			releaseClaim: through("releaseClaim"),

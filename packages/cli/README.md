@@ -136,8 +136,10 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   ([ADR 0031](../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#cycles-ship-157-call-4), [cycles](../core/docs/cycles.md), [output](docs/output.md#cycles)).
 - `shipfr release create <version> [--title T] [--due YYYY-MM-DD] [--tag NAME] [--url URL] [--body-file PATH] [--idempotency-key K]`, `release list`, `release show <ref>`,
   `release edit <ref> [--new-version V] [--title T|--no-title] [--due D|--no-due] [--tag NAME|--no-tag] [--url URL|--no-url] [--body-file PATH] [--expected-revision R] [--idempotency-key K]`,
-  `release ship <ref> [--commit HASH] [--repository KEY] [--leave-out|--move-open-to REF] [--expected-revision R] [--idempotency-key K]` and `release rollback <ref> --reason TEXT`:
-  releases in `.shipfr/releases/release-<n>-<version slug>.md`, found by ID, UID or version. A ship freezes the done issues, the time and the commit (the bound checkout's HEAD unless given; none without a binding) in one write, and open issues refuse it unless left out or moved; a roll back records its reason and changes no issue
+  `release ship <ref> [--commit HASH] [--repository KEY] [--leave-out|--move-open-to REF] [--expected-revision R] [--idempotency-key K]`, `release rollback <ref> --reason TEXT`,
+  `release notes <ref> [--regenerate [--yes|--dry-run] [--expected-revision R] [--idempotency-key K]]` and `release changelog [--output FILE]`:
+  releases in `.shipfr/releases/release-<n>-<version slug>.md`, found by ID, UID or version. A ship freezes the done issues, the time and the commit (the bound checkout's HEAD unless given; none without a binding) in one write, with notes grouped Added, Fixed and Changed when the body is empty, and open issues refuse it unless left out or moved; a roll back records its reason and changes no issue.
+  Notes are rewritten only by `--regenerate`, after the diff and a question (`--yes` off a terminal); the changelog lists released and rolled-back releases newest first, and `--output` replaces only a file ShipFR wrote
   ([ADR 0031](../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-07-releases-as-built-ship-3377), [releases](../core/docs/releases.md), [output](docs/output.md#releases)).
 - `shipfr issue move <ref> --to STATE [--check] [--override --reason TEXT | --reason TEXT] [--expected-revision R]
   [--idempotency-key K] [--actor NAME]`:

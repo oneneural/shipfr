@@ -102,6 +102,8 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 		group: "go",
 		keys: [[["G"], ["R"]]],
 	},
+	// L for changeLog: C is the Cycles' and R the Releases'.
+	{ id: "go.changelog", title: "Changelog", group: "go", keys: [[["G"], ["L"]]] },
 	{ id: "go.docs", title: "Docs", group: "go", keys: [[["G"], ["D"]]] },
 	// The design guide's G then A: the project's agents in a project, else every project's (SHIP-314.1).
 	{ id: "go.agents", title: "Agents", group: "go", keys: [[["G"], ["A"]]] },
@@ -227,6 +229,7 @@ export type ProjectView =
 	| "epics"
 	| "cycles"
 	| "releases"
+	| "changelog"
 	| "docs"
 	| "agents"
 	| "activity";
@@ -245,6 +248,7 @@ export const PROJECT_VIEWS: readonly ViewEntry[] = [
 	{ view: "blocked", label: "Blocked", shortcut: shortcutOf("go.blocked") },
 	{ view: "milestones", label: "Milestones", shortcut: shortcutOf("go.milestones") },
 	{ view: "epics", label: "Epics", shortcut: shortcutOf("go.epics") },
+	{ view: "changelog", label: "Changelog", shortcut: shortcutOf("go.changelog") },
 	{ view: "docs", label: "Docs", shortcut: shortcutOf("go.docs") },
 	{ view: "agents", label: "Agents", shortcut: shortcutOf("go.agents") },
 	{ view: "activity", label: "Activity", shortcut: shortcutOf("go.activity") },

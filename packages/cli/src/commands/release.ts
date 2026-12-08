@@ -1,14 +1,22 @@
-import type { EditReleaseInput } from "@shipfr/contracts";
+import {
+	CHANGELOG_MARKER,
+	type EditReleaseInput,
+	isGeneratedChangelog,
+	type ReleaseChangelog,
+} from "@shipfr/contracts";
 import type { Command } from "commander";
 import * as human from "../human.ts";
 import { byActor, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
 import { readBody } from "./issue-input.ts";
 
-// `release` (ADR 0031, calls 5 and 6): create, list, show, edit, ship and roll back a project's releases, files in
-// .shipfr/releases/. Issues are planned for one with `issue create --release` or `issue edit --release`. Ship and roll
+// `release` (ADR 0031, calls 5 to 7): create, list, show, edit, ship and roll back a project's releases, files in
+// .shipfr/releases/, read and regenerate their notes, and derive the changelog. Issues are planned for one with `issue create --release` or `issue edit --release`. Ship and roll
 // back are status moves of one release file; the version is the create's argument, since `--version` is the CLI's own.
 
 type Shared = { project?: string; expectedRevision?: string; idempotencyKey?: string };
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
 const KEY_HELP =
 	"apply this write at most once: running it again with the same key returns the first result";
@@ -216,6 +224,157 @@ export function registerRelease(cli: Runner, program: Command): void {
 				human.releaseEdit(value, here),
 			);
 		});
+
+	release
+		.command("notes <ref>")
+		.description(
+			"a release's notes, as its ship wrote them or people edited them; --regenerate rewrites them from what it shipped",
+		)
+		.option(
+			"--regenerate",
+			"replace the notes with ones regenerated from the issues it shipped, after showing the diff",
+		)
+		.option("--yes", "with --regenerate: replace them without asking (needed off a terminal)")
+		.option("--dry-run", "with --regenerate: show the diff and write nothing")
+		.option("--expected-revision <revision>", REVISION_HELP)
+		.option("--idempotency-key <key>", KEY_HELP)
+		.action(async (ref: string, _options: unknown, command: Command) => {
+			cli.ran = "release.notes";
+			const options = command.optsWithGlobals<
+				Shared & { regenerate?: boolean; yes?: boolean; dryRun?: boolean }
+			>();
+			const { io } = cli;
+			if (options.regenerate !== true) {
+				const extra = options.yes === true ? "--yes" : options.dryRun === true ? "--dry-run" : null;
+				const writeOnly =
+					extra ??
+					(options.expectedRevision !== undefined
+						? "--expected-revision"
+						: options.idempotencyKey !== undefined
+							? "--idempotency-key"
+							: null);
+				if (writeOnly !== null) {
+					return cli.usage(`${writeOnly} goes only with --regenerate.`);
+				}
+			}
+			const scope = scopeOf(io.cwd, options.project);
+			const read = await io.api.releaseNotes({ scope, ref });
+			if (options.regenerate !== true) {
+				return cli.report("release.notes", read, (value, here) =>
+					human.releaseNotesText(value, here),
+				);
+			}
+			if (!read.ok) return cli.fail("release.notes", read.error);
+			const notes = read.value;
+			if (options.dryRun === true) {
+				return cli.report("release.notes", read, (value, here) =>
+					human.releaseNotesDiff(value, here),
+				);
+			}
+			const changed = notes.diff.some((line) => line.op !== " ");
+			if (notes.generated !== null && changed && options.yes !== true) {
+				const terminal =
+					!cli.json &&
+					io.stdin.isTTY === true &&
+					io.stdout.isTTY === true &&
+					io.stdin.readLine !== undefined;
+				if (!terminal) {
+					return cli.usage(
+						"release notes --regenerate replaces the notes people may have edited: give --yes to replace them, or --dry-run to see the diff first.",
+					);
+				}
+				io.stdout.write(human.releaseNotesDiff(notes, cli.ctx));
+				const shown = notes.release.version ?? notes.release.id ?? ref;
+				io.stdout.write(`\nReplace the notes of ${shown} with the ones above? [y/N] `);
+				const answer = (await io.stdin.readLine?.()) ?? null;
+				if (answer === null || !/^\s*y(es)?\s*$/i.test(answer)) {
+					return cli.fail("release.notes", {
+						code: "invalid_input",
+						message: "Not confirmed, so the notes were not replaced and nothing was written.",
+						hint: "Run it again and answer y, or give --yes.",
+						details: { field: "confirmation" },
+					});
+				}
+			}
+			const expected = options.expectedRevision ?? notes.release.revision ?? undefined;
+			const outcome = await io.api.editRelease({
+				scope,
+				ref,
+				regenerate_notes: true,
+				...(expected === undefined ? {} : { expected_revision: expected }),
+				...keyOf(options),
+				...byActor(cli),
+			});
+			cli.report("release.notes", keyedHint(outcome, options), (value, here) =>
+				human.releaseEdit(value, here),
+			);
+		});
+
+	release
+		.command("changelog")
+		.description(
+			"the project's changelog: each released and rolled-back release newest first, with its notes, as Markdown",
+		)
+		.option(
+			"--output <file>",
+			"write it to this file: a new one, or one ShipFR wrote before (its first line is ShipFR's marker)",
+		)
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "release.changelog";
+			const options = command.optsWithGlobals<{ project?: string; output?: string }>();
+			const { io } = cli;
+			const outcome = await io.api.releaseChangelog({ scope: scopeOf(io.cwd, options.project) });
+			if (options.output === undefined) {
+				return cli.report("release.changelog", outcome, (value) => value.markdown);
+			}
+			if (!outcome.ok) return cli.fail("release.changelog", outcome.error);
+			const refused = await notGenerated(cli, options.output);
+			if (refused !== null) return cli.fail("release.changelog", refused);
+			let output: string;
+			try {
+				output = await io.writeFile(options.output, encoder.encode(outcome.value.markdown));
+			} catch (error) {
+				return cli.fail("release.changelog", {
+					code: "io.failure",
+					message: `${options.output} can't be written: ${error instanceof Error ? error.message : String(error)}.`,
+					hint: "Give --output a file in a folder you can write to.",
+					details: { path: options.output },
+				});
+			}
+			const written: ReleaseChangelog & { readonly output: string } = { ...outcome.value, output };
+			cli.report("release.changelog", { ...outcome, value: written }, (value, here) =>
+				human.changelogWritten(value, here),
+			);
+		});
+}
+
+/**
+ * Why `--output` must not replace the file there (ADR 0031): null when there is none, or its first line is ShipFR's
+ * marker; `changelog.not_generated` for any other file, which people wrote and ShipFR never overwrites.
+ */
+async function notGenerated(
+	cli: Runner,
+	path: string,
+): Promise<Parameters<Runner["fail"]>[1] | null> {
+	let bytes: Uint8Array;
+	try {
+		bytes = await cli.io.readFile(path);
+	} catch (error) {
+		if ((error as { code?: unknown }).code === "ENOENT") return null;
+		return {
+			code: "io.failure",
+			message: `${path} can't be read to check it is a changelog ShipFR wrote: ${error instanceof Error ? error.message : String(error)}.`,
+			hint: "Give --output a file you can read and write, or a new one.",
+			details: { path },
+		};
+	}
+	if (isGeneratedChangelog(decoder.decode(bytes))) return null;
+	return {
+		code: "changelog.not_generated",
+		message: `${path} is not a changelog ShipFR wrote (its first line is not ${CHANGELOG_MARKER}), so it was not replaced.`,
+		hint: "Give --output a new file, or move this one aside; ShipFR replaces only a file it wrote.",
+		details: { path, marker: CHANGELOG_MARKER },
+	};
 }
 
 function revisionOf(options: Shared): { expected_revision?: string } {

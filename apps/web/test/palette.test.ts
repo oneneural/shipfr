@@ -203,6 +203,7 @@ describe("the command registry (SHIP-299.1)", () => {
 			"go.epics": ["G", "E"],
 			"go.cycles": ["G", "C"],
 			"go.releases": ["G", "R"],
+			"go.changelog": ["G", "L"],
 			"go.docs": ["G", "D"],
 			"go.agents": ["G", "A"],
 			"go.activity": ["G", "V"],
