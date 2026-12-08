@@ -1,4 +1,11 @@
-import type { BulkItemInput, IssueBulkEdit, IssueListItem, ShipfrError } from "@shipfr/contracts";
+import {
+	BULK_MAX_ITEMS,
+	type BulkItemInput,
+	type IssueBulkEdit,
+	type IssueListItem,
+	isRetryable,
+	type ShipfrError,
+} from "@shipfr/contracts";
 import { editRefusal } from "./edits.ts";
 import { issueRef } from "./issues.ts";
 
@@ -154,6 +161,14 @@ interface BulkFailure {
 	readonly reasons: readonly string[];
 }
 
+/** A refusal of a whole call (the service refused it, or couldn't be reached or read): said once for its issues. */
+interface BulkRefusal {
+	/** How many issues it held. */
+	readonly count: number;
+	readonly message: string;
+	readonly reasons: readonly string[];
+}
+
 /** What a bulk edit did, in the notice's words. */
 export interface BulkReport {
 	/** How many issues were asked for, those left out included. */
@@ -162,8 +177,64 @@ export interface BulkReport {
 	readonly unchanged: number;
 	/** The items refused, those never reached and the rows left out, in the order shown. */
 	readonly failures: readonly BulkFailure[];
-	/** Of `failures`, the refs Retry failed sends again: all but the rows ShipFR doesn't write. */
+	/** The calls refused as a whole, each once; their issues are none of `failures`. */
+	readonly refused: readonly BulkRefusal[];
+	/**
+	 * The refs Retry failed sends again: the items refused, and a refused call's issues when trying again can change
+	 * the outcome (the service unreachable or busy, the list unread); never the rows ShipFR doesn't write.
+	 */
 	readonly retry: readonly string[];
+}
+
+/** A scope's rows left out, as failures. */
+function skippedOf(scope: BulkScope): BulkFailure[] {
+	return scope.skipped.map((each) => ({
+		ref: each.ref,
+		label: each.label,
+		code: "skipped",
+		message: each.message,
+		reasons: [],
+	}));
+}
+
+/**
+ * A scope as the calls that send it: at most `size` items each (the service's BULK_MAX_ITEMS), in order, so any number
+ * of picked issues can change. The rows left out go with the last call's report.
+ */
+export function bulkCalls(scope: BulkScope, size: number = BULK_MAX_ITEMS): readonly BulkScope[] {
+	const calls: BulkScope[] = [];
+	for (let start = 0; start < scope.items.length; start += size) {
+		const end = start + size;
+		calls.push({
+			items: scope.items.slice(start, end),
+			refs: scope.refs.slice(start, end),
+			labels: scope.labels.slice(start, end),
+			skipped: end >= scope.items.length ? scope.skipped : [],
+		});
+	}
+	return calls;
+}
+
+/** The calls' scopes as one: the items of each in order, and the rows left out. */
+export function joinScopes(scopes: readonly BulkScope[]): BulkScope {
+	return {
+		items: scopes.flatMap((each) => each.items),
+		refs: scopes.flatMap((each) => each.refs),
+		labels: scopes.flatMap((each) => each.labels),
+		skipped: scopes.flatMap((each) => each.skipped),
+	};
+}
+
+/** The calls' reports as one, for one notice. */
+export function joinReports(reports: readonly BulkReport[]): BulkReport {
+	return {
+		total: reports.reduce((sum, each) => sum + each.total, 0),
+		changed: reports.reduce((sum, each) => sum + each.changed, 0),
+		unchanged: reports.reduce((sum, each) => sum + each.unchanged, 0),
+		failures: reports.flatMap((each) => each.failures),
+		refused: reports.flatMap((each) => each.refused),
+		retry: reports.flatMap((each) => each.retry),
+	};
 }
 
 /** The words for an item's failure: a stale revision says what to do, a gate its reasons, the rest its message. */
@@ -207,45 +278,76 @@ export function bulkReport(result: IssueBulkEdit, scope: BulkScope): BulkReport 
 		total: scope.items.length + scope.skipped.length,
 		changed: result.counts.changed,
 		unchanged: result.counts.unchanged,
-		failures: [
-			...failures,
-			...scope.skipped.map((each) => ({
-				ref: each.ref,
-				label: each.label,
-				code: "skipped",
-				message: each.message,
-				reasons: [],
-			})),
-		],
+		failures: [...failures, ...skippedOf(scope)],
+		refused: [],
 		retry: failures.map((each) => each.ref),
 	};
 }
 
-/** The report of a bulk edit that failed as a whole (the service refused the call, or couldn't be reached). */
+/**
+ * The report of a call refused as a whole (the service refused it, or couldn't be reached): its error said once, not
+ * per issue, and its issues kept for Retry failed only when trying again can change the outcome. A call over the
+ * limit or with a change the service rejects would be refused again, so it offers no retry.
+ */
 export function bulkCallFailed(scope: BulkScope, error: ShipfrError): BulkReport {
 	const refusal = editRefusal(error, "the issues");
 	return {
 		total: scope.items.length + scope.skipped.length,
 		changed: 0,
 		unchanged: 0,
-		failures: [
-			...scope.refs.map((ref, index) => ({
-				ref,
-				label: scope.labels[index] ?? ref,
-				code: error.code,
-				message: refusal.message,
-				reasons: refusal.reasons,
-			})),
-			...scope.skipped.map((each) => ({
-				ref: each.ref,
-				label: each.label,
-				code: "skipped",
-				message: each.message,
-				reasons: [],
-			})),
-		],
-		retry: scope.refs,
+		failures: skippedOf(scope),
+		refused:
+			scope.items.length === 0
+				? []
+				: [{ count: scope.items.length, message: refusal.message, reasons: refusal.reasons }],
+		retry: isRetryable(error.code) ? scope.refs : [],
 	};
+}
+
+/** The report of a bulk edit that sent nothing: every picked row was left out, each with why. */
+export function leftOutReport(scope: BulkScope): BulkReport {
+	return {
+		total: scope.skipped.length,
+		changed: 0,
+		unchanged: 0,
+		failures: skippedOf(scope),
+		refused: [],
+		retry: [],
+	};
+}
+
+/**
+ * The report of a Retry failed that couldn't read the project's issues again: nothing was sent, and every issue is
+ * kept to retry, since reading again can work.
+ */
+export function bulkUnread(
+	refs: readonly string[],
+	error: { readonly message: string },
+): BulkReport {
+	return {
+		total: refs.length,
+		changed: 0,
+		unchanged: 0,
+		failures: [],
+		refused: [
+			{
+				count: refs.length,
+				message: `ShipFR couldn't read this project's issues again, so nothing was sent. ${error.message}`,
+				reasons: [],
+			},
+		],
+		retry: refs,
+	};
+}
+
+/** A refused call in the notice's words: `600 issues weren't changed: …`. */
+export function refusalText(refusal: BulkReport["refused"][number]): string {
+	return `${issuesText(refusal.count)} ${refusal.count === 1 ? "wasn't" : "weren't"} changed: ${refusal.message}`;
+}
+
+/** Whether a report has anything that failed. */
+export function reportFailed(report: BulkReport): boolean {
+	return report.failures.length > 0 || report.refused.length > 0;
 }
 
 /** A count of issues: `1 issue`, `4 issues`. */
@@ -258,7 +360,7 @@ function issuesText(count: number): string {
  * change said apart, so a count never claims a write that didn't happen.
  */
 export function reportText(report: BulkReport): string {
-	const failed = report.failures.length;
+	const failed = report.failures.length + report.refused.reduce((sum, each) => sum + each.count, 0);
 	const parts = [
 		failed === 0 && report.unchanged === 0
 			? `Changed ${issuesText(report.changed)}.`

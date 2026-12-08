@@ -133,6 +133,52 @@ export function namesIt(each: MilestoneName, value: string): boolean {
 	);
 }
 
+/** The cycle filter's value for the cycle running today, as IssueQuery names it (ADR 0031). */
+export const CURRENT_CYCLE = "current";
+
+/** What `current` names among a project's cycles: one cycle's ID, or none and the cycles that overlap today. */
+export interface CurrentCycle {
+	readonly id: string | null;
+	/** With no ID: the cycles whose dates both hold today (two or more), or none when no cycle does. */
+	readonly overlap: readonly string[];
+}
+
+/**
+ * The cycle `current` names, as core's cycleWhen resolves `issue list --cycle current`: the one cycle holding today.
+ * None (`not_found.cycle`) or two whose dates overlap (`cycle.overlap`) name no cycle, and the filter keeps nothing.
+ */
+export function currentCycle(
+	cycles: readonly { readonly id: string; readonly current: boolean }[],
+): CurrentCycle {
+	const holding = cycles.filter((each) => each.current).map((each) => each.id);
+	return holding.length === 1
+		? { id: holding[0] ?? null, overlap: [] }
+		: { id: null, overlap: holding.length > 1 ? holding : [] };
+}
+
+/** Why `current` names no cycle, in a sentence; null when it names one. */
+export function currentCycleProblem(current: CurrentCycle): string | null {
+	if (current.id !== null) return null;
+	return current.overlap.length === 0
+		? "No cycle is current: none holds today."
+		: `No cycle is current: ${andList(current.overlap)} both hold today, as their dates overlap.`;
+}
+
+/** The filter chip's words for `current`: the overlap named, so a chip never claims a cycle the list doesn't keep. */
+export function currentCycleText(current: CurrentCycle): string {
+	if (current.id !== null) return "Current cycle";
+	return current.overlap.length === 0
+		? "Current cycle (none today)"
+		: `Current cycle (${andList(current.overlap)} overlap)`;
+}
+
+/** `a`, `a and b`, `a, b and c`. */
+function andList(items: readonly string[]): string {
+	return items.length < 2
+		? (items[0] ?? "")
+		: `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
 /**
  * The issues a filter keeps, in their order. As `issue list` does, a file whose value can't be read is kept by that
  * field's filter (a status, or a key with a problem, or a file that can't be parsed), so a broken file never hides
@@ -151,6 +197,13 @@ export function filterIssues<T extends FilteredIssue>(
 	releases: readonly MilestoneName[] = [],
 ): readonly T[] {
 	if (!isFiltered(filter)) return issues;
+	// `current` naming no cycle (none holds today, or two overlap) keeps nothing, as `issue list --cycle current` fails.
+	if (
+		filter.cycles.some((value) => value?.toLowerCase() === CURRENT_CYCLE) &&
+		!cycles.some((each) => namesIt(each, CURRENT_CYCLE))
+	) {
+		return [];
+	}
 	const uidsOf = (ids: readonly (string | null)[], names: readonly MilestoneName[]) =>
 		new Set(
 			ids.map((id) =>

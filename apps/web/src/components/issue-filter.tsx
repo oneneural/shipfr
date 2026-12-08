@@ -16,7 +16,10 @@ import {
 } from "react";
 import { chooseIssueView, type IssueView, useIssueView } from "../issue-view.ts";
 import {
+	CURRENT_CYCLE,
+	type CurrentCycle,
 	countByStatus,
+	currentCycleText,
 	hasValue,
 	type IssueFilter,
 	isFiltered,
@@ -100,9 +103,6 @@ const FIELD: Readonly<Record<ValueField, { label: string; none: string }>> = {
 	releases: { label: "Release", none: "No release" },
 };
 
-/** The cycle filter's value for the cycle running today, as IssueQuery names it (ADR 0031). */
-export const CURRENT_CYCLE = "current";
-
 /** A milestone, an epic, a cycle or a release the filter can offer: its ID, UID and title (a release's version). */
 export interface MilestoneChoice extends MilestoneName {
 	readonly title: string | null;
@@ -124,6 +124,7 @@ export function IssueFilterMenu({
 	epics = [],
 	cycles = [],
 	releases = [],
+	current = null,
 	filter,
 	onChange,
 	open,
@@ -141,6 +142,8 @@ export function IssueFilterMenu({
 	cycles?: readonly MilestoneChoice[];
 	/** The project's releases; with none, the menu has no Release field (they are optional). */
 	releases?: readonly MilestoneChoice[];
+	/** What `current` names among `cycles`, for its chip; null while the cycles are read. */
+	current?: CurrentCycle | null;
 	filter: IssueFilter;
 	onChange: (filter: IssueFilter) => void;
 	open: boolean;
@@ -216,7 +219,9 @@ export function IssueFilterMenu({
 						? titleIn(epics, value)
 						: field === "cycles"
 							? value.toLowerCase() === CURRENT_CYCLE
-								? "Current cycle"
+								? current === null
+									? "Current cycle"
+									: currentCycleText(current)
 								: titleIn(cycles, value)
 							: field === "releases"
 								? titleIn(releases, value)

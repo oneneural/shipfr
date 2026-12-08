@@ -60,7 +60,7 @@ import {
 	releasesQuery,
 	searchQuery,
 } from "../api.ts";
-import { runBulk } from "../bulk.ts";
+import { runBulk, useBulkRun } from "../bulk.ts";
 import {
 	ACTIVITY_HREF,
 	AGENTS_HREF,
@@ -266,6 +266,7 @@ export function CommandPalette({
 	const issueView = useIssueView();
 	const focused = useFocusedIssue();
 	const picked = usePickedIssues();
+	const pickedSaving = useBulkRun(picked?.projectUid ?? null)?.pending === true;
 	const editor = useRef<Editor | null>(null);
 	const queryClient = useQueryClient();
 
@@ -509,9 +510,11 @@ export function CommandPalette({
 			epics: epicChoices(pickedEpics.data?.epics ?? []),
 			cycles: cycleChoices(pickedCycles.data?.cycles ?? []),
 			releases: releaseChoices(pickedReleases.data?.releases ?? []),
+			saving: pickedSaving,
 		};
 	}, [
 		picked,
+		pickedSaving,
 		pickedList.data,
 		agents.data,
 		pickedMilestones.data,

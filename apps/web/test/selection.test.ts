@@ -2,11 +2,18 @@ import type { IssueBulkEdit, IssueListItem } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import {
 	bulkCallFailed,
+	bulkCalls,
 	bulkReport,
 	bulkScope,
+	bulkUnread,
+	joinReports,
+	joinScopes,
+	leftOutReport,
 	NO_SELECTION,
 	pickedInOrder,
 	pruneSelection,
+	refusalText,
+	reportFailed,
 	reportText,
 	type Selection,
 	selectAll,
@@ -148,7 +155,7 @@ describe("a bulk edit's report", () => {
 		expect(reportText(report)).toBe("Changed 1 of 4 issues. 1 already had it. 2 failed.");
 	});
 
-	it("says a gate's reasons, and a whole call that failed fails every item", () => {
+	it("says a gate's reasons", () => {
 		const refused = bulkReport(
 			{
 				...result,
@@ -168,21 +175,109 @@ describe("a bulk edit's report", () => {
 			bulkScope([row("ATL-1", REV)], "p1"),
 		);
 		expect(refused.failures[0]?.reasons).toStrictEqual(["Its criteria aren't checked."]);
-		const lost = bulkCallFailed(bulkScope([row("ATL-1", REV), row("ATL-2", REV)], "p1"), {
+	});
+
+	it("says a refusal of the whole call once, and retries it only when trying again can work", () => {
+		const two = bulkScope(
+			[row("ATL-1", REV), row("ATL-2", REV), row("ATL-3", null, "invalid")],
+			"p1",
+		);
+		const lost = bulkCallFailed(two, {
 			code: "service.unavailable",
 			message: "unreachable",
 			details: { sent: false },
 		});
+		expect(lost.failures.map((each) => each.ref)).toStrictEqual(["ATL-3"]);
+		expect(lost.refused.map(refusalText)).toStrictEqual([
+			"2 issues weren't changed: ShipFR can't be reached, so nothing was sent.",
+		]);
 		expect(lost.retry).toStrictEqual(["ATL-1", "ATL-2"]);
-		expect(lost.failures[0]?.message).toBe("ShipFR can't be reached, so nothing was sent.");
+		expect(reportText(lost)).toBe("Changed 0 of 3 issues. 3 failed.");
+		// Over the limit, or a change the service rejects: the same call would be refused again, so no Retry failed.
+		for (const code of ["bulk.too_many", "invalid_input"] as const) {
+			const refused = bulkCallFailed(two, { code, message: "The bulk edit can't run." });
+			expect(refused.refused).toHaveLength(1);
+			expect(refused.failures).toHaveLength(1);
+			expect(refused.retry, code).toStrictEqual([]);
+			expect(reportFailed(refused)).toBe(true);
+		}
+	});
+
+	it("keeps every issue to retry when Retry failed couldn't read the project again", () => {
+		const unread = bulkUnread(["ATL-1", "ATL-2"], { message: "ShipFR can't be reached." });
+		expect(unread.refused.map(refusalText)).toStrictEqual([
+			"2 issues weren't changed: ShipFR couldn't read this project's issues again, so nothing was sent. ShipFR can't be reached.",
+		]);
+		expect(unread.failures).toStrictEqual([]);
+		expect(unread.retry).toStrictEqual(["ATL-1", "ATL-2"]);
+	});
+
+	it("reports the rows left out when none could be sent", () => {
+		const report = leftOutReport(bulkScope([row("ATL-4", null, "invalid")], "p1"));
+		expect(report.failures.map((each) => each.ref)).toStrictEqual(["ATL-4"]);
+		expect(report.retry).toStrictEqual([]);
+		expect(reportText(report)).toBe("Changed 0 of 1 issue. 1 failed.");
 	});
 
 	it("says every change in plain words", () => {
-		expect(reportText({ total: 3, changed: 3, unchanged: 0, failures: [], retry: [] })).toBe(
-			"Changed 3 issues.",
-		);
-		expect(reportText({ total: 1, changed: 1, unchanged: 0, failures: [], retry: [] })).toBe(
-			"Changed 1 issue.",
-		);
+		const none = { failures: [], refused: [], retry: [] };
+		expect(reportText({ total: 3, changed: 3, unchanged: 0, ...none })).toBe("Changed 3 issues.");
+		expect(reportText({ total: 1, changed: 1, unchanged: 0, ...none })).toBe("Changed 1 issue.");
+		expect(reportFailed({ total: 1, changed: 1, unchanged: 0, ...none })).toBe(false);
+	});
+});
+
+describe("a bulk edit of more issues than one call takes", () => {
+	const many = bulkScope(
+		[
+			...Array.from({ length: 1201 }, (_, index) => row(`ATL-${index + 1}`, REV)),
+			row("ATL-0", null, "invalid"),
+		],
+		"p1",
+	);
+
+	it("sends them in calls of at most 500, in order, with the rows left out said once, at the end", () => {
+		const calls = bulkCalls(many);
+		expect(calls.map((call) => call.items.length)).toStrictEqual([500, 500, 201]);
+		expect(calls.map((call) => call.refs[0])).toStrictEqual(["ATL-1", "ATL-501", "ATL-1001"]);
+		expect(calls.map((call) => call.skipped.length)).toStrictEqual([0, 0, 1]);
+		expect(joinScopes(calls)).toStrictEqual(many);
+		expect(bulkCalls(many, 1300)).toHaveLength(1);
+	});
+
+	it("joins the calls' reports into one notice", () => {
+		const [first, second, third] = bulkCalls(many);
+		if (first === undefined || second === undefined || third === undefined)
+			throw new Error("calls");
+		const changed = (call: typeof first): IssueBulkEdit => ({
+			dry_run: false,
+			change: { priority: "low" },
+			items: call.refs.map((ref) => ({
+				ref,
+				project: null,
+				issue: null,
+				result: "changed",
+				revision: REV,
+				error: null,
+				warnings: [],
+			})),
+			projects: [],
+			counts: { changed: call.items.length, unchanged: 0, failed: 0, not_reached: 0 },
+		});
+		// The second call is refused as a whole: it covers the rest, as runBulk sends no more after it.
+		const report = joinReports([
+			bulkReport(changed(first), first),
+			bulkCallFailed(joinScopes([second, third]), {
+				code: "service.unavailable",
+				message: "unreachable",
+				details: { sent: true },
+			}),
+		]);
+		expect(report.total).toBe(1202);
+		expect(report.changed).toBe(500);
+		expect(report.refused.map((each) => each.count)).toStrictEqual([701]);
+		expect(report.failures.map((each) => each.ref)).toStrictEqual(["ATL-0"]);
+		expect(report.retry).toHaveLength(701);
+		expect(reportText(report)).toBe("Changed 500 of 1202 issues. 702 failed.");
 	});
 });

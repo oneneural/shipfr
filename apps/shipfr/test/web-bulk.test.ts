@@ -1,3 +1,5 @@
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Envelope, IssueDetail, WebOpen } from "@shipfr/contracts";
 import type { Browser, ConsoleMessage, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -85,6 +87,9 @@ async function accessible(page: Page, where: string): Promise<void> {
 	const lines = found.map((v) => `${v.impact} ${v.rule} (${v.help}):\n  ${v.targets.join("\n  ")}`);
 	expect(lines, where).toStrictEqual([]);
 }
+
+/** Waits two frames: long enough for a key's palette request to have opened the palette, if it did. */
+const settled = `new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))`;
 
 /** A day from today, as `YYYY-MM-DD`: the service judges a cycle's phase by its own (real) clock. */
 const day = (offset: number): string =>
@@ -199,6 +204,17 @@ describe.skipIf(browser === null)("picking issues and changing them together (SH
 		// The selection stays, so another change can follow.
 		await shows(page, `${COUNT} === "3 selected"`);
 
+		// Retry failed reads the project again first; when that read fails, it says so and keeps the issue to retry.
+		await page.route("**/v1/listIssues", (route) => route.abort());
+		await page.click("[data-bulk-retry]");
+		await shows(
+			page,
+			`document.querySelector('[data-bulk-refused]')?.textContent.includes("couldn't read this project's issues again") === true`,
+		);
+		expect(
+			await js<string | null>(page, `document.querySelector("[data-bulk-failure]")`),
+		).toBeNull();
+		await page.unroute("**/v1/listIssues");
 		await page.click("[data-bulk-retry]");
 		await shows(page, `document.querySelector('[data-bulk-notice="done"]') !== null`);
 		expect(
@@ -207,7 +223,16 @@ describe.skipIf(browser === null)("picking issues and changing them together (SH
 		expect(show(m, atlas, stale).priority).toBe("low");
 		expect(show(m, atlas, stale).labels).toContain("ui");
 
-		// The bar's Status: every picked issue's workflow decides for it; ATL-9 is in Review already.
+		// The bar's Status: every picked issue's workflow decides for it; ATL-9 is in Review already. While it is on its
+		// way, S opens nothing and the palette offers no change to the selection: it would be dropped.
+		let letThrough: () => void = () => undefined;
+		const held = new Promise<void>((resolve) => {
+			letThrough = resolve;
+		});
+		await page.route("**/v1/bulkEditIssues", async (route) => {
+			await held;
+			await route.continue();
+		});
 		await page.click('[data-selection-field="status"]');
 		await shows(
 			page,
@@ -215,6 +240,23 @@ describe.skipIf(browser === null)("picking issues and changing them together (SH
 		);
 		await page.keyboard.type("Review");
 		await page.keyboard.press("Enter");
+		await shows(page, `document.querySelector('[data-bulk-notice="pending"]') !== null`);
+		await page.focus('[data-issue="ATL-42"]');
+		await page.keyboard.press("s");
+		await js(page, settled);
+		expect(await js<boolean>(page, `document.querySelector('[role="dialog"]') === null`)).toBe(
+			true,
+		);
+		await page.keyboard.press("ControlOrMeta+k");
+		await page.waitForSelector('[role="dialog"]');
+		await page.keyboard.type("status");
+		await js(page, settled);
+		expect(
+			await js<string>(page, `document.querySelector('[role="dialog"]').textContent`),
+		).not.toContain("selected issues");
+		await page.keyboard.press("Escape");
+		await shows(page, `document.querySelector('[role="dialog"]') === null`);
+		letThrough();
 		await shows(
 			page,
 			`document.querySelector('[data-bulk-notice="done"]')?.textContent.includes("Change status to Review") === true`,
@@ -224,11 +266,14 @@ describe.skipIf(browser === null)("picking issues and changing them together (SH
 		).toContain("Changed 2 of 3 issues. 1 already had it.");
 		expect(show(m, atlas, "ATL-42").status).toBe("review");
 		expect(show(m, atlas, stale).status).toBe("review");
-		expect(errors().filter((each) => !each.includes("409"))).toStrictEqual([]);
+		// The stale item's 409, and the read this test aborted.
+		expect(
+			errors().filter((each) => !each.includes("409") && !each.includes("net::ERR_FAILED")),
+		).toStrictEqual([]);
 	});
 
 	it("keeps the epic, cycle and release filters in the URL, with IssueQuery's values", async () => {
-		const { page, origin, errors } = await openAtlas({
+		const { m, atlas, page, origin, errors } = await openAtlas({
 			setup: (run) => {
 				run("epic", "create", "--title", "Sign-in");
 				run("cycle", "create", "--starts", day(-3), "--ends", day(3));
@@ -266,6 +311,66 @@ describe.skipIf(browser === null)("picking issues and changing them together (SH
 		await page.click('[data-filter-value="cycles:current"]');
 		await shows(page, `location.search === "?cycle=current"`);
 		await shows(page, `${ROWS}.join() === "ATL-42"`);
+
+		// Two cycles holding today (an overlap made by hand): `current` names neither, as `issue list --cycle current`
+		// fails with cycle.overlap. The list keeps nothing, and the chip and the empty list say why.
+		const cycles = join(atlas, ".shipfr", "cycles");
+		const first = readFileSync(join(cycles, "cycle-1.md"), "utf8");
+		writeFileSync(
+			join(cycles, "cycle-2.md"),
+			first
+				.replace(/^uid: .*$/m, 'uid: "019b3fa1-2ce8-7000-8000-0000000c0002"')
+				.replace(/^id: .*$/m, 'id: "cycle-2"'),
+		);
+		expect(shipfr(["issue", "list", "--cycle", "current", "--json"], atlas, m).code).not.toBe(0);
+		await page.goto(`${origin}/projects/ATL?cycle=current`);
+		await shows(
+			page,
+			`document.querySelector("[data-filter-why]")?.textContent === "No cycle is current: cycle-1 and cycle-2 both hold today, as their dates overlap."`,
+		);
+		expect(await js<string[]>(page, ROWS)).toStrictEqual([]);
+		expect(
+			await js<string>(page, `document.querySelector('[data-filter-chip="cycles"]').textContent`),
+		).toBe("Cycle: Current cycle (cycle-1 and cycle-2 overlap)");
+		// None holding today: the same, and it says there is no current cycle.
+		rmSync(join(cycles, "cycle-2.md"));
+		writeFileSync(
+			join(cycles, "cycle-1.md"),
+			first
+				.replace(/^starts: .*$/m, `starts: "${day(5)}"`)
+				.replace(/^ends: .*$/m, `ends: "${day(9)}"`),
+		);
+		await page.goto(`${origin}/projects/ATL?cycle=current`);
+		await shows(
+			page,
+			`document.querySelector("[data-filter-why]")?.textContent === "No cycle is current: none holds today."`,
+		);
+		expect(await js<string[]>(page, ROWS)).toStrictEqual([]);
+		expect(
+			await js<string>(page, `document.querySelector('[data-filter-chip="cycles"]').textContent`),
+		).toBe("Cycle: Current cycle (none today)");
+		expect(errors()).toStrictEqual([]);
+	});
+
+	it("moves focus to the list when a change takes the picked issues out of the filter", async () => {
+		const { page, origin, errors } = await openAtlas();
+		await page.goto(`${origin}/projects/ATL?state=todo`);
+		await page.waitForSelector("[data-issue-filter]");
+		const todo = await js<string[]>(page, ROWS);
+		const [kept, ...moved] = todo;
+		expect(moved.length).toBeGreaterThan(0);
+		for (const ref of moved) {
+			await page.focus(`[data-issue="${ref}"]`);
+			await page.keyboard.press("x");
+		}
+		await shows(page, `${COUNT} === "${moved.length} selected"`);
+		await page.click('[data-selection-field="status"]');
+		await page.waitForSelector('[role="dialog"]');
+		await page.keyboard.type("Review");
+		await page.keyboard.press("Enter");
+		// They leave the filter, the selection with them, and the bar: focus goes to the list, not the page.
+		await shows(page, `document.querySelector("[data-selection-bar]") === null`);
+		await shows(page, `document.activeElement?.dataset.issue === ${JSON.stringify(kept)}`);
 		expect(errors()).toStrictEqual([]);
 	});
 

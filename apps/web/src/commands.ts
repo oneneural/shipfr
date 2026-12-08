@@ -372,6 +372,11 @@ export interface SelectionInFocus {
 	readonly epics: readonly EpicChoice[];
 	readonly cycles: readonly CycleChoice[];
 	readonly releases: readonly ReleaseChoice[];
+	/**
+	 * Whether the project's last bulk edit is still on its way: its notice says it is saving, and the selection's
+	 * commands wait for it (left out, so neither they nor S, P and A offer a change that would be dropped).
+	 */
+	readonly saving?: boolean;
 }
 
 /** The fields a selection's bar and palette offer, in the bar's order (ADR 0031). */
@@ -1146,7 +1151,7 @@ function selectionCommand(
 				: null,
 		when: (context) => {
 			const selection = context.selection ?? null;
-			return selection !== null && selectionOffers(field, selection);
+			return selection !== null && selection.saving !== true && selectionOffers(field, selection);
 		},
 		choose: (context) => choose(context.selection as SelectionInFocus),
 	};

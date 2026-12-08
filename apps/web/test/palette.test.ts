@@ -757,6 +757,14 @@ describe("the selection's commands (SHIP-337.10)", () => {
 		expect(epics).toContain("selection.epic");
 	});
 
+	it("wait while the project's last bulk edit is saving, so S, P and A never offer a change that would be dropped", () => {
+		const saving = ids(context({ issue: focus(), selection: selection({ saving: true }) }));
+		expect(saving.filter((id) => id.startsWith("selection."))).toStrictEqual([]);
+		// Nor do the issue's own edits come back: the picked issues are still what S, P and A mean.
+		expect(saving).not.toContain("issue.status");
+		expect(ids(context({ selection: selection({ saving: false }) }))).toContain("selection.status");
+	});
+
 	it("offers every state, marks one every picked issue has, and sends the change with its words", () => {
 		const command = COMMANDS.find((each) => each.id === "selection.status");
 		const list = command?.choose?.(context({ selection: selection() }));

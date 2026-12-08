@@ -50,7 +50,6 @@ import {
 import { CopyCommand } from "../components/copy-command.tsx";
 import { IssueBoard } from "../components/issue-board.tsx";
 import {
-	CURRENT_CYCLE,
 	IssueFilterMenu,
 	IssueSortMenu,
 	type MilestoneChoice,
@@ -76,6 +75,9 @@ import {
 } from "../issue-focus.ts";
 import { type IssueView, opensAnIssue, opensFromList } from "../issue-view.ts";
 import {
+	CURRENT_CYCLE,
+	currentCycle,
+	currentCycleProblem,
 	filterIssues,
 	findIssue,
 	groupIssues,
@@ -100,6 +102,8 @@ import {
 	NO_SELECTION,
 	pickedInOrder,
 	pruneSelection,
+	refusalText,
+	reportFailed,
 	reportText,
 	type Selection,
 	selectAll,
@@ -218,16 +222,30 @@ export function ProjectIssues({
 		[epicList.data],
 	);
 	const cycleList = useQuery(cyclesQuery(project.uid));
+	/** What `cycle=current` names: the one cycle holding today, or none (null while the cycles are read). */
+	const current = useMemo(
+		() =>
+			cycleList.data === undefined
+				? null
+				: currentCycle(
+						cycleChoices(cycleList.data.cycles).map((each) => ({
+							id: each.id,
+							current: each.phase === "current",
+						})),
+					),
+		[cycleList.data],
+	);
 	const cycles = useMemo<MilestoneChoice[]>(
 		() =>
 			cycleChoices(cycleList.data?.cycles ?? []).map((each) => ({
 				id: each.id,
 				uid: each.uid,
 				title: each.title,
-				// `cycle=current` in the URL keeps the cycle running today, as `issue list --cycle current` does.
-				...(each.phase === "current" ? { names: [CURRENT_CYCLE] } : {}),
+				// `cycle=current` in the URL keeps the cycle running today, as `issue list --cycle current` does;
+				// with none, or two that overlap, it names none and the list keeps nothing, as the CLI fails.
+				...(each.id === current?.id ? { names: [CURRENT_CYCLE] } : {}),
 			})),
-		[cycleList.data],
+		[cycleList.data, current],
 	);
 	const releaseList = useQuery(releasesQuery(project.uid));
 	const releases = useMemo<MilestoneChoice[]>(
@@ -303,6 +321,11 @@ export function ProjectIssues({
 	useEffect(() => () => clearPickedIssues(project.uid), [project.uid]);
 	const bulk = useBulkRun(project.uid);
 	const queryClient = useQueryClient();
+	const retryBulk = useCallback(
+		() => retryFailed(queryClient, project.uid),
+		[queryClient, project.uid],
+	);
+	const dismissNotice = useCallback(() => dismissBulk(project.uid), [project.uid]);
 	/** Which fields the bar offers: Milestone, Epic, Cycle and Release once the project has one or a picked issue names one. */
 	const offers = useCallback(
 		(field: SelectionField): boolean =>
@@ -374,6 +397,18 @@ export function ProjectIssues({
 		row?.focus({ preventScroll: true });
 		row?.scrollIntoView({ block: "nearest" });
 	}, []);
+
+	// The bar goes with the last picked issue (Clear, or a change that moved them out of the filter): focus it held
+	// would fall to the page, so it goes to the list's selected row, or its first.
+	const hadPicked = useRef(false);
+	useEffect(() => {
+		const had = hadPicked.current;
+		hadPicked.current = picked.length > 0;
+		if (!had || picked.length > 0) return;
+		const active = document.activeElement;
+		if (active !== null && active !== document.body) return;
+		focusRow(selected !== null && order.includes(selected) ? selected : (order[0] ?? null));
+	}, [picked.length, selected, order, focusRow]);
 
 	const openIssueAt = useCallback(
 		(key: string, replace: boolean) =>
@@ -666,7 +701,10 @@ export function ProjectIssues({
 	const pickKey = (field: "status" | "priority" | "assignee") => (): boolean => {
 		// With issues picked in the list, S, P and A change them all (ADR 0031's bulk edit).
 		if (picked.length > 0 && !overPage()) {
-			paletteRequest.set({ command: `selection.${field}`, from: document.activeElement });
+			// While the last change is on its way, the notice says it is saving: another waits for it to land.
+			if (bulk?.pending !== true) {
+				paletteRequest.set({ command: `selection.${field}`, from: document.activeElement });
+			}
 			return true;
 		}
 		const waiting = issues === undefined && openRef !== undefined && project.state === "ok";
@@ -860,6 +898,7 @@ export function ProjectIssues({
 								epics={epics}
 								cycles={cycles}
 								releases={releases}
+								current={current}
 								filter={filter}
 								onChange={setFilter}
 								open={filterOpen}
@@ -904,11 +943,7 @@ export function ProjectIssues({
 								<OrderNotice message={orderNotice} onDismiss={dismissOrder} />
 							)}
 							{bulk === null ? null : (
-								<BulkNotice
-									run={bulk}
-									onRetry={() => retryFailed(queryClient)}
-									onDismiss={dismissBulk}
-								/>
+								<BulkNotice run={bulk} onRetry={retryBulk} onDismiss={dismissNotice} />
 							)}
 							{manual || !writable || !hasIssues ? null : (
 								<SortedNote sort={sort} onManual={() => setSort(MANUAL)} />
@@ -933,7 +968,15 @@ export function ProjectIssues({
 									<EmptyView scope={scope} backlog={backlog} />
 								)
 							) : groups.length === 0 && isFiltered(filter) && !board ? (
-								<NoMatch onClear={() => setFilter(NO_FILTER)} />
+								<NoMatch
+									why={
+										current !== null &&
+										filter.cycles.some((value) => value?.toLowerCase() === CURRENT_CYCLE)
+											? currentCycleProblem(current)
+											: null
+									}
+									onClear={() => setFilter(NO_FILTER)}
+								/>
 							) : board ? (
 								<>
 									<IssueBoard
@@ -1289,7 +1332,7 @@ function BulkNotice({
 	onDismiss: () => void;
 }): ReactElement {
 	const report = run.report;
-	const failed = report !== null && report.failures.length > 0;
+	const failed = report !== null && reportFailed(report);
 	useEffect(() => {
 		if (report === null || failed) return;
 		const timer = setTimeout(onDismiss, BULK_DONE_MS);
@@ -1315,6 +1358,19 @@ function BulkNotice({
 				</p>
 				{failed ? (
 					<ul data-bulk-failures="" className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+						{report.refused.map((refusal, index) => (
+							// biome-ignore lint/suspicious/noArrayIndexKey: a refusal has no ID, and the list is never reordered.
+							<li key={`refused-${index}`} data-bulk-refused={refusal.count}>
+								{refusalText(refusal)}
+								{refusal.reasons.length === 0 ? null : (
+									<ul className="list-disc pl-4 text-muted-foreground">
+										{refusal.reasons.map((reason) => (
+											<li key={reason}>{reason}</li>
+										))}
+									</ul>
+								)}
+							</li>
+						))}
 						{report.failures.map((failure) => (
 							<li key={failure.ref} data-bulk-failure={failure.ref}>
 								{failure.message}
@@ -1383,11 +1439,23 @@ function OrderNotice({
 	);
 }
 
-/** The filter leaves nothing: say so, and offer to clear it. */
-function NoMatch({ onClear }: { onClear: () => void }): ReactElement {
+/** The filter leaves nothing: say so (and why, when it can name nothing), and offer to clear it. */
+function NoMatch({
+	why,
+	onClear,
+}: {
+	/** Why the filter can't match, when it names nothing: `current` with no current cycle. */
+	why: string | null;
+	onClear: () => void;
+}): ReactElement {
 	return (
 		<div className="flex flex-col items-start gap-2 px-6 py-8 animate-in fade-in duration-200">
 			<p className="font-medium">No issues match the filter.</p>
+			{why === null ? null : (
+				<p className="text-muted-foreground text-sm" data-filter-why>
+					{why}
+				</p>
+			)}
 			<button
 				type="button"
 				onClick={onClear}
