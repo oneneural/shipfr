@@ -1136,7 +1136,9 @@ export function createFileContentStore({
 			}
 			try {
 				const info = await lstat(at);
-				if (!info.isFile() || info.size > max()) return { kind: "unreadable" };
+				// A settle reads it: up to the highest limit, so lowering the limit while a write is open never turns
+				// its recovery back or blocks it (ADR 0033).
+				if (!info.isFile() || info.size > RECOVERY_MAX_BYTES) return { kind: "unreadable" };
 				return { kind: "read", revision: revisionOf(new Uint8Array(await readFile(at))) };
 			} catch (error) {
 				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };

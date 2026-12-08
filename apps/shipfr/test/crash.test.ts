@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -243,6 +243,34 @@ describe("an interrupted write", () => {
 		const next = await run(m, ["issue", "edit", "ATL-43", "--status", "review"], atlas);
 		expect(next.code, next.stderr).toBe(0);
 		expect(read(atlas, ATL_42)).toBe(original.replace("status: todo", "status: done"));
+		expect(runtime(m)).toStrictEqual({ receipts: [], writes: 0 });
+	});
+
+	it("is settled forward even after limits.document_bytes is lowered below its file (ADR 0033)", async () => {
+		const { m, atlas } = await registered();
+		mkdirSync(join(atlas, "docs"), { recursive: true });
+		writeFileSync(join(atlas, "docs", "guide.md"), "# Guide\n");
+		expect((await run(m, ["doc", "mount", "docs"], atlas)).code).toBe(0);
+		const body = `# Guide\n\n${"Long text. ".repeat((900 * 1024) / 11)}\n`;
+		writeFileSync(join(m.home, "guide.md"), body);
+		await killed(
+			m,
+			["doc", "update", "docs/guide.md", "--body-file", join(m.home, "guide.md")],
+			atlas,
+			"renamed",
+		);
+		expect(readFileSync(join(atlas, "docs", "guide.md"), "utf8")).toBe(body);
+		// Lowered while the write is open: its file is now over the limit.
+		expect((await run(m, ["settings", "set", "limits.document_bytes", "512KiB"], atlas)).code).toBe(
+			0,
+		);
+		const next = await run(m, ["issue", "edit", "ATL-43", "--status", "review"], atlas);
+		expect(next.code, next.stderr).toBe(0);
+		// Settled forward and ended, not rolled back or blocked: recovery reads up to the highest limit.
+		expect(readFileSync(join(atlas, "docs", "guide.md"), "utf8")).toBe(body);
+		expect(readdirSync(join(atlas, "docs")).filter((name) => name.startsWith("."))).toStrictEqual(
+			[],
+		);
 		expect(runtime(m)).toStrictEqual({ receipts: [], writes: 0 });
 	});
 

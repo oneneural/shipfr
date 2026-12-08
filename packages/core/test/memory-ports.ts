@@ -1,6 +1,12 @@
 import { createHmac } from "node:crypto";
 import { posix } from "node:path";
-import type { AgentProfile, Change, HomeGit, Outcome } from "@shipfr/contracts";
+import {
+	type AgentProfile,
+	type Change,
+	DEFAULT_LIMITS,
+	type HomeGit,
+	type Outcome,
+} from "@shipfr/contracts";
 import {
 	appendExecutionEntry,
 	editDocument,
@@ -693,6 +699,9 @@ export class MemoryContent implements ContentStore {
 				: document.fields === null
 					? encoder.encode(document.body)
 					: formatNewFile(document.fields, document.body);
+		// As the store does, before anything is recorded: over limits.document_bytes (ADR 0033).
+		const max = (this.limits?.current() ?? DEFAULT_LIMITS).document_bytes;
+		if (bytes.length > max) return { kind: "too_large", size: bytes.length, max };
 		const name = posix.basename(target.path);
 		await this.begin(journal, {
 			file: target.path,

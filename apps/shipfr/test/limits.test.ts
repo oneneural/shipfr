@@ -1,4 +1,11 @@
-import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+	appendFileSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -14,7 +21,7 @@ import {
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { spawns } from "../../../test/timeouts.ts";
-import { failed, machine, snapshot, success } from "./harness.ts";
+import { failed, machine, type Run, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
 
 // SHIP-346.7, ADR 0033: six size limits a person sets in config.json's `limits` with `shipfr settings`. A write or an
@@ -168,6 +175,116 @@ describe("a hand-made file over the limit (AC-3)", () => {
 		const human = await m.run(["issue", "list"], project);
 		expect(human.stdout + human.stderr).toContain("larger than document_bytes (1,048,576 bytes)");
 		expect(readFileSync(file).equals(edited)).toBe(true);
+	});
+});
+
+describe("an append that crosses document_bytes by a little (ADR 0033)", () => {
+	const LIMIT = 4096;
+
+	/** Grows a file by hand to `LIMIT - room` bytes, ending in a paragraph of its body. */
+	function nearLimit(file: string, room: number): Buffer {
+		const text = readFileSync(file, "utf8");
+		const fill = LIMIT - room - Buffer.byteLength(text) - 2;
+		writeFileSync(file, `${text}\n${"f".repeat(fill)}\n`);
+		const bytes = readFileSync(file);
+		expect(bytes.length).toBe(LIMIT - room);
+		return bytes;
+	}
+
+	function refusedOver(run: Run, path: string): void {
+		expect(run.code, run.stdout).toBe(5);
+		expect(failed(run).error).toMatchObject({
+			code: "limit.exceeded",
+			details: { limit: "document_bytes", max: LIMIT, path },
+		});
+		expect((failed(run).error.details as { size: number }).size).toBeLessThan(LIMIT + 200);
+	}
+
+	it("refuses a section note, a doc append and a comment, writing nothing", async () => {
+		const { m, project } = await atlas();
+		mkdirSync(join(project, "docs"));
+		writeFileSync(join(project, "docs", "guide.md"), "# Guide\n\n## Notes\n\nFirst.\n");
+		success(await m.run(["doc", "mount", "docs", "--json"], project));
+		success(
+			await m.run(["settings", "set", "limits.document_bytes", String(LIMIT), "--json"], project),
+		);
+		const issue = nearLimit(join(project, ISSUE_42), 30);
+		const guide = nearLimit(join(project, "docs", "guide.md"), 30);
+		const before = snapshot(project);
+		const note = "A short note that takes the file past the limit.\n";
+
+		refusedOver(
+			await m.run(
+				[
+					"issue",
+					"note",
+					"ATL-42",
+					"--section",
+					"notes",
+					"--actor",
+					"dana",
+					"--body-file",
+					"-",
+					"--json",
+				],
+				project,
+				undefined,
+				note,
+			),
+			ISSUE_42,
+		);
+		refusedOver(
+			await m.run(
+				["doc", "append", "docs/guide.md", "--heading", "Notes", "--body-file", "-", "--json"],
+				project,
+				undefined,
+				note,
+			),
+			"docs/guide.md",
+		);
+		// A comment is its own file: one that would be over the limit is refused, and no file is left.
+		const comment = await m.run(
+			["issue", "comment", "ATL-42", "--actor", "dana", "--body-file", "-", "--json"],
+			project,
+			undefined,
+			"c".repeat(LIMIT),
+		);
+		expect(comment.code, comment.stdout).toBe(5);
+		expect(failed(comment).error).toMatchObject({
+			code: "limit.exceeded",
+			details: { limit: "document_bytes", max: LIMIT },
+		});
+		expect(snapshot(project)).toStrictEqual(before);
+		expect(readFileSync(join(project, ISSUE_42)).equals(issue)).toBe(true);
+		expect(readFileSync(join(project, "docs", "guide.md")).equals(guide)).toBe(true);
+	});
+
+	it("ends an execution's progress at the limit with execution.full, naming it", async () => {
+		const { m, project } = await atlas();
+		success(
+			await m.run(["issue", "claim", "ATL-42", "--actor", "dana", "--start", "--json"], project),
+		);
+		success(
+			await m.run(["settings", "set", "limits.document_bytes", String(LIMIT), "--json"], project),
+		);
+		const progress = (text: string) =>
+			m.run(
+				["execution", "progress", "ATL-42", "--actor", "dana", "--body-file", "-", "--json"],
+				project,
+				undefined,
+				text,
+			);
+		// Posts that fit, until the next small one would cross the limit.
+		let last = await progress("Started.");
+		while (last.code === 0) last = await progress("p".repeat(400));
+		const error = failed(last).error;
+		expect(error).toMatchObject({
+			code: "execution.full",
+			details: { limit: "document_bytes", max: LIMIT },
+		});
+		const executions = join(project, ".shipfr", "executions");
+		const [file] = readdirSync(executions);
+		expect(statSync(join(executions, file ?? "")).size).toBeLessThanOrEqual(LIMIT);
 	});
 });
 
