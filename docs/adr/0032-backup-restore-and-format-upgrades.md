@@ -409,3 +409,13 @@ All accepted as recommended (A), for the reasons below.
 - **A copy of `.shipfr/` in the project as the snapshot** (call 9 B): visible in the project and in Git, with a record that can disagree with the files.
 - **Holding the project lock for a backup** (call 11 B): an exact moment, but writes wait, and fail with `store.locked` after 2 s on a large project.
 - **A Backups panel in the web** (call 12 B): a new screen in this slice.
+
+## 2026-12-08: The zip reader, as built (SHIP-345.2)
+
+- **`openZipFile(path, options)` in `packages/store`** opens a zip read-only, checks the end record, the central directory and every local header and name, and holds no entry's data. `read(entry, limit)` reads one entry's range and inflates it with `inflateRawSync`, `maxOutputLength` set to the entry's declared size, then checks the length and CRC-32 (`crc32`). Nothing is written.
+- **Caps:** a declared size over `EXPORT_FILE_MAX_BYTES` is refused on opening, and one over the caller's `limit` (the manifest's size, `MAX_IMAGE_BYTES`, 32 for `review.key`) on `read`, before its data is read. The central directory is read whole, so it is capped at `EXPORT_FILE_MAX_BYTES` too, and deflate data larger than its size can need is refused.
+- **Each refusal** is `restore.invalid_backup` with `details.reason` from the codes above, `details.path` and `details.problem`, the exact case (`dot_segment`, `symlink`, `inflates_past_size` and the rest, listed in [the data folder doc](../../packages/store/docs/data-folder.md#the-zip-reader)).
+- **Beyond step 1's list,** it also refuses control characters in names, names that aren't UTF-8, a file used as a folder, a folder with data, a local header that differs from its central record, and overlapping entries, each a way two unzip tools could read one archive differently.
+- **Colliding names** are refused by default; a restore passes `collisions: "list"` to get them and judge them against its volume (step 4).
+- **Times** come from the extended timestamp field when there is one, else the DOS time read as UTC, as ShipFR's writer writes it.
+- **Measured:** it reads back the writer's archives and Python's `zipfile`'s with the same names, bytes and times; `bsdtar`'s zips are refused (`data_descriptor`), as step 1 says. Info-ZIP `zip`'s are read in CI.
