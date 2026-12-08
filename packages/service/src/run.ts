@@ -3,6 +3,7 @@ import type { AddressInfo, Socket } from "node:net";
 import { createAdaptorServer } from "@hono/node-server";
 import type {
 	ImageReader,
+	LogSink,
 	ServiceSettings,
 	ServiceStatus,
 	ShipfrApi,
@@ -99,8 +100,10 @@ export interface RunServiceOptions {
 	readonly now?: () => Date;
 	/** Registers the stop to run on SIGTERM or SIGINT. */
 	readonly onShutdownSignal?: (stop: () => void) => void;
-	/** One line for the service's log: start, stop and errors, never a request body or the token. */
-	readonly log?: (line: string) => void;
+	/** One line for the service's log, through the funnel (ADR 0033): start, stop and errors, never a request body. */
+	readonly log?: LogSink;
+	/** Hands the funnel the token this run made, so no log line ever shows it (ADR 0033). */
+	readonly hold?: (credential: string) => void;
 }
 
 export type RunServiceResult =
@@ -125,10 +128,11 @@ export type RunServiceResult =
 export async function runService(options: RunServiceOptions): Promise<RunServiceResult> {
 	const { files, version, pid } = options;
 	const now = options.now ?? (() => new Date());
-	const log = options.log ?? (() => undefined);
+	const log: LogSink = options.log ?? (() => undefined);
 	const events = options.events ?? createEventLog({ now });
 	const session = randomBytes(16).toString("hex");
 	const token = randomBytes(32).toString("base64url");
+	options.hold?.(token);
 	const startedAt = now();
 
 	const claim = await files.claim(serviceLockFor(session, pid, startedAt));
@@ -192,7 +196,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		...(options.browserKey === undefined ? {} : { browserKey: options.browserKey }),
 		...(network ? { network: { addresses } } : {}),
 		...(ownerCheck === undefined ? {} : { ownerCheck, connections }),
-		log: (line) => log(`${now().toISOString()} ${line}`),
+		log,
 		activity: {
 			begin: () => {
 				inFlight += 1;
@@ -239,7 +243,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 			await withGrace(events.drained());
 			// No connection closes while a call runs on it, so every call that ran gets its answer.
 			if (calling > 0) {
-				log(`${now().toISOString()} stopping: waiting for ${calling} call(s) in flight`);
+				log("service", `stopping: waiting for ${calling} call(s) in flight`);
 				await withGrace(
 					new Promise<void>((resolve) => {
 						callsDone = resolve;
@@ -264,7 +268,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 				});
 			});
 			await files.releaseLock(session).catch(() => undefined);
-			log(`${now().toISOString()} stopped: ${STOP_REASON[reason]}`);
+			log("service", `stopped: ${STOP_REASON[reason]}`);
 			markStopped();
 		})();
 	}
@@ -281,7 +285,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	} catch (error) {
 		await files.releaseLock(session).catch(() => undefined);
 		const reason = error instanceof Error ? error.message : String(error);
-		log(`${now().toISOString()} could not listen: ${reason}`);
+		log("service", "could not listen", error);
 		// A port that is taken is never swapped for another: the address must stay what the settings say (ADR 0022).
 		const taken = (error as { code?: unknown }).code === "EADDRINUSE";
 		return {
@@ -301,10 +305,10 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	}
 	port = (server.address() as AddressInfo).port;
 	await options.recover?.().catch((error: unknown) => {
-		log(`${now().toISOString()} could not settle interrupted writes: ${String(error)}`);
+		log("service", "could not settle interrupted writes", error);
 	});
 	await watching?.start().catch((error: unknown) => {
-		log(`${now().toISOString()} could not watch the projects: ${String(error)}`);
+		log("service", "could not watch the projects", error);
 	});
 
 	try {
@@ -332,11 +336,12 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 
 	options.onShutdownSignal?.(() => stop("signal"));
 	armIdle();
-	log(`${now().toISOString()} started at ${address()} (pid ${pid}, shipfr ${version})`);
+	log("service", `started at ${address()} (pid ${pid}, shipfr ${version})`);
 	if (network) {
 		const reached = status(0).network ?? [];
 		log(
-			`${now().toISOString()} listening on the local network${reached.length === 0 ? " (this machine has no network address yet)" : ` at ${reached.join(", ")}`}`,
+			"service",
+			`listening on the local network${reached.length === 0 ? " (this machine has no network address yet)" : ` at ${reached.join(", ")}`}`,
 		);
 	}
 	return { kind: "started", status: status(0), stopped, stop };

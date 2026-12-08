@@ -13,6 +13,7 @@ import {
 	type Attribution,
 	type ClaimHolder,
 	type ExecutionRunnerInput,
+	type LogSink,
 	type Outcome,
 	type RequestAsk,
 	SECRET_WRITE_METHODS,
@@ -40,8 +41,8 @@ export interface McpServerOptions {
 	readonly runner?: ExecutionRunnerInput;
 	/** The version of the service calls go through, for `server_info`; null when none answers. */
 	readonly serviceVersion?: () => Promise<string | null>;
-	/** One line for stderr, such as the claims kept when the connection closed. */
-	readonly log?: (line: string) => void;
+	/** One line for stderr, through the funnel (ADR 0033), such as the claims kept when the connection closed. */
+	readonly log?: LogSink;
 	/** The user ShipFR runs as: who answered a form shown in the client (ADR 0029, call 3); the service stamps it too. */
 	readonly user?: string;
 	/** How long `issue_ask`'s form waits for its person on a 2025 connection; 10 minutes by default. */
@@ -164,7 +165,8 @@ async function releaseHeld(options: McpServerOptions, state: SessionState): Prom
 				if (shown.ok && mine && execution !== null) {
 					const issue = shown.value.issue.id ?? shown.value.issue.uid ?? ref;
 					options.log?.(
-						`shipfr mcp: kept the claim on ${issue} until ${claim.expires_at}: its execution ${execution.id} is live. A new session resumes it with execution_resume ${execution.id}.`,
+						"mcp",
+						`kept the claim on ${issue} until ${claim.expires_at}: its execution ${execution.id} is live. A new session resumes it with execution_resume ${execution.id}.`,
 					);
 					return;
 				}

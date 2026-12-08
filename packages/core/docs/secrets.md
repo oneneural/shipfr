@@ -13,6 +13,16 @@ How core keeps a secret out of project files and search ([ADR 0033](../../../doc
 - **No guessing:** no entropy rule, so hashes, UUIDs and commit IDs never match, nor a placeholder such as `ghp_<token>`.
 - `maskSecrets(text, credentials?)` replaces every match by `•` repeated to its length, keeping line breaks, so places in the text stay true.
 
+## Log lines
+
+`logLine(code, message, { credentials, error })` (`log-line.ts`, no `node:*`) is the line every log gets, through the app's one funnel ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#private-logs-ship-105-call-6)): `<code>: <message>`.
+
+- **Masked** with `[redacted:<pattern>]` for each match of the detector and of `credentials`. A key's `BEGIN` line with no `END` after it is masked to the end of the message: what follows is the key.
+- **One line:** newlines, tabs, other control characters and U+2028/U+2029 are written as escapes (`\n`, `\u001b`).
+- **Bounded:** at most 500 characters (code points) of message, then `…`, cut after masking, so a secret past the cut is never half shown. Only the first MiB of a message is read.
+- **An error** (`errorText`) is said as its message, then its class and code (`EACCES: … (Error, EACCES)`, a `PortFailure` by its ShipFR code). A parser's error (`SyntaxError`, `YAML…`, any `…ParseError` or `…SyntaxError`) or a schema check's (`ZodError`) loses its message, which can quote what it read: `BAD_INDENT (YAMLParseError)`. A thrown value that isn't an error is said only when it is a string, number or boolean.
+- **A crash** (`crashText`): `uncaught exception` or `unhandled rejection`, the stack's first 5 frames as `file:line` (the file's last path part, never read from the message), then the error as `errorText` says it.
+
 The repository's Markdown, its test fixtures and the 19.7 bench workspace give no match (`apps/shipfr/test/secret-scan.test.ts`); a new pattern must keep that so.
 
 ## Writes

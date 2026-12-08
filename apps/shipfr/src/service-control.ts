@@ -3,6 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { createServiceClient, neverSent } from "@shipfr/client";
 import type {
 	ImageReader,
+	LogSink,
 	Outcome,
 	ServiceControl,
 	ServiceSet,
@@ -66,8 +67,10 @@ export interface ServiceControlDeps {
 	readonly user?: string;
 	/** The OS user's UID: only their connections from this machine reach the service (ADR 0033). None on Windows. */
 	readonly ownerUid?: number;
-	/** Where the foreground service writes its log lines (the log file, when started in the background). */
-	readonly log: (line: string) => void;
+	/** The funnel for the foreground service's log lines (the log file, when started in the background). */
+	readonly log: LogSink;
+	/** Hands the funnel a credential the service holds (its token), so no log line shows it. */
+	readonly hold?: (credential: string) => void;
 	/** Whether a pid still runs; the store's check by default (tests slow it down). */
 	readonly alive?: (pid: number) => boolean;
 }
@@ -279,6 +282,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 					version: deps.version,
 					pid: deps.pid,
 					log: deps.log,
+					...(deps.hold === undefined ? {} : { hold: deps.hold }),
 					...(deps.web === undefined ? {} : { web: deps.web }),
 					...(deps.user === undefined ? {} : { user: deps.user }),
 					...(deps.ownerUid === undefined ? {} : { ownerUid: deps.ownerUid }),

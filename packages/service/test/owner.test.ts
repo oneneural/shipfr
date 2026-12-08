@@ -24,6 +24,7 @@ import {
 	socketUid,
 } from "../src/index.ts";
 import { onTestPort } from "./listen.ts";
+import { logLines } from "./log-lines.ts";
 
 // ADR 0033: only the service's own OS user reaches it from this machine. Linux finds the peer socket's owner in
 // /proc/net/tcp or tcp6, macOS asks lsof, and a check that can't tell refuses (fails closed).
@@ -438,7 +439,7 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 			onStop: () => undefined,
 			user: "dana",
 			ownerCheck,
-			log: (line) => lines.push(line),
+			log: logLines(lines).log,
 			...(network ? { network: { addresses: () => [HERE] } } : {}),
 			...(connections === undefined ? {} : { connections }),
 		});
@@ -542,8 +543,8 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 		await send("/v1/service", socket());
 		await send("/v1/service", socket());
 		expect(lines).toStrictEqual([
-			"owner check failed: can't read /proc/net/tcp (EACCES)",
-			"owner check failed: no socket row for the connection",
+			"owner: check failed: can't read /proc/net/tcp (EACCES)",
+			"owner: check failed: no socket row for the connection",
 		]);
 	});
 
@@ -560,8 +561,8 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 			reason: "owner",
 		});
 		expect(lines).toStrictEqual([
-			"owner check failed: boom",
-			"owner check failed: the request came on no socket",
+			"owner: check failed: boom",
+			"owner: check failed: the request came on no socket",
 		]);
 	});
 
@@ -596,7 +597,7 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 			reason: "owner",
 		});
 		expect(asked).toHaveLength(1);
-		expect(lines).toStrictEqual(["owner check failed: the connection has no address"]);
+		expect(lines).toStrictEqual(["owner: check failed: the connection has no address"]);
 	});
 
 	it("judges a connection by the ends it opened with, kept when it opened", async () => {

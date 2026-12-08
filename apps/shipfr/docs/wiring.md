@@ -13,6 +13,17 @@ The service serves the web app from `web/` beside `dist/`: `apps/shipfr/web/`, w
 The only file of the app that reads `process`: argv, cwd, env, standard input and output.
 It first turns on Node's compile cache (`src/compile-cache.ts`), then imports `compose.ts` and everything behind it, so the cache covers all of that code and the next command starts faster.
 It imports nothing else statically, and the pack fails if the entry grows past those two files.
+It makes the log funnel (`src/log-funnel.ts`) over the process's stderr, passes it to `main`, and sends an `uncaughtException` or `unhandledRejection` through it as one `crash` line, then exits with 1 as Node would.
+
+### `src/log-funnel.ts`
+
+The one funnel every log line goes through ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#private-logs-ship-105-call-6)): core's `logLine`, with the credentials this process holds (`hold`: the service token `runService` made, MCP's claim token and the service token it reads, each holder token the CLI reads).
+
+- `service`: `<ISO time> <code>: <message>`, for `service.log` (the service's stderr).
+- `mcp`: `shipfr <code>: <message>`, for MCP's client.
+- `crash`: an uncaught error, in the service's form.
+
+`test/log-paths.test.ts` fails on a write to stderr, stdout or an appended file anywhere else in the source.
 Where the cache lives and how it is kept: [the data folder](../../../packages/store/docs/data-folder.md#the-compile-cache).
 
 ### `src/compose.ts`

@@ -1631,7 +1631,7 @@ describe("resume and the close rule (ADR 0014, SHIP-277.6)", () => {
 			version: "1.2.3",
 			transport: serverSide,
 			holder: { token: TOKEN, actor: "dana", agent: "ship-cl", session: SESSION },
-			log: (line) => log.push(line),
+			log: (code, message) => log.push(`${code}: ${message}`),
 		});
 		const client = new Client({ name: "claude-code", version: "0" }, {});
 		return {
@@ -1658,7 +1658,7 @@ describe("resume and the close rule (ADR 0014, SHIP-277.6)", () => {
 		expect(calls.map(([name]) => name)).toStrictEqual(["claimIssue", "showIssue"]);
 		expect(calls[1]?.[1]).toStrictEqual({ scope: { cwd: CWD, project: "p1" }, ref: "u1" });
 		expect(log).toStrictEqual([
-			"shipfr mcp: kept the claim on ATL-1 until 2026-12-03T11:00:00.000Z: its execution ATL-1-e1 is live. A new session resumes it with execution_resume ATL-1-e1.",
+			"mcp: kept the claim on ATL-1 until 2026-12-03T11:00:00.000Z: its execution ATL-1-e1 is live. A new session resumes it with execution_resume ATL-1-e1.",
 		]);
 		expect(log.join("\n")).not.toContain(TOKEN);
 	});

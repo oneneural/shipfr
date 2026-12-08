@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { answerLost, createServiceClient, neverSent } from "@shipfr/client";
-import type { Outcome, ServiceControl, ShipfrApi, ShipfrError } from "@shipfr/contracts";
+import type { LogSink, Outcome, ServiceControl, ShipfrApi, ShipfrError } from "@shipfr/contracts";
 import type { ServiceFiles } from "@shipfr/store";
 import { neverRan } from "./routed-api.ts";
 
@@ -9,8 +9,10 @@ export interface McpApiDeps {
 	readonly version: string;
 	/** Starts the service in the background when none runs (`shipfr service start`). */
 	readonly control: ServiceControl;
-	/** One line for stderr, such as the service this MCP server started. */
-	readonly log: (line: string) => void;
+	/** One line for stderr, through the funnel, such as the service this MCP server started. */
+	readonly log: LogSink;
+	/** Hands the funnel the service token each call reads, so no line shows it (ADR 0033). */
+	readonly hold?: (credential: string) => void;
 	/** Tests only: how requests reach the service, to lose an answer. */
 	readonly fetch?: typeof fetch;
 	/** Tests only: how long a lost answer waits for its service to answer again or be gone (default 5 s). */
@@ -48,9 +50,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			if (!started.ok) return started;
 			const { status } = started.value;
 			if (started.value.outcome === "started") {
-				deps.log(
-					`shipfr mcp: started the ShipFR service at ${status.address} (pid ${status.pid}).`,
-				);
+				deps.log("mcp", `started the ShipFR service at ${status.address} (pid ${status.pid}).`);
 			}
 			return { ok: true, value: null, warnings: [] };
 		})().finally(() => {
@@ -65,6 +65,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			const { record, lock, lockDead } = await deps.files.read();
 			if (record !== null && lock !== null && !lockDead && lock.session === record.session) {
 				if (record.version !== deps.version) return mismatch(record.version, deps.version);
+				deps.hold?.(record.token);
 				return {
 					ok: true,
 					value: {

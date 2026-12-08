@@ -7,6 +7,7 @@ import {
 	HTTP_STATUS,
 	IMAGE_ROUTE,
 	type ImageReader,
+	type LogSink,
 	type Outcome,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
@@ -87,8 +88,8 @@ export interface ServiceAppOptions {
 	 * them, and a request whose peer is unknown is refused.
 	 */
 	readonly connections?: ConnectionEnds;
-	/** One line for the service's log, such as an owner check that failed; never a request body or the token. */
-	readonly log?: (line: string) => void;
+	/** One line for the service's log, through the funnel, such as an owner check that failed; never a request body. */
+	readonly log?: LogSink;
 }
 
 /** What the Node adapter passes each request: the socket it came on, whose ends the network and owner checks read. */
@@ -141,7 +142,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	const owners = new WeakMap<NodeSocket, Promise<OwnerAnswer>>();
 	// A failed check is logged once per cause, so a refused flood doesn't fill the log.
 	const failures = new Set<string>();
-	const log = options.log ?? (() => undefined);
+	const log: LogSink = options.log ?? (() => undefined);
 	/** The ends of a request's connection: as it opened, else as its socket says now. */
 	const endsOf = (socket: NodeSocket): OwnerConnection =>
 		options.connections?.of(socket) ?? {
@@ -174,7 +175,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		const found = await answer;
 		if (found.kind === "failed" && !failures.has(found.cause)) {
 			failures.add(found.cause);
-			log(`owner check failed: ${found.cause}`);
+			log("owner", `check failed: ${found.cause}`);
 		}
 		return found.kind === "owner";
 	};
