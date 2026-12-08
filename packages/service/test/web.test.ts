@@ -242,6 +242,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		const writes = [
 			"createIssue",
 			"editIssue",
+			"bulkEditIssues",
 			"rankIssue",
 			"resetClaims",
 			"createProject",
@@ -318,6 +319,52 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			body: JSON.stringify({ scope: { cwd: "/" }, ref: "cycle-1" }),
 		});
 		expect(refused.status).not.toBe(200);
+	});
+
+	it("bulk-edits as the local user, whatever actor or holder the page sent (SHIP-337.9, ADR 0031)", async () => {
+		const page = { origin: BASE, "sec-fetch-site": "same-origin" };
+		const named = setup("dana");
+		const input = {
+			scope: { cwd: "/" },
+			items: [{ ref: "ATL-1", expected_revision: "sha256:abc" }],
+			change: { priority: "high" },
+			actor: "mallory",
+			holder: { token: "t".repeat(43), actor: "agent-x", via: "cli" },
+		};
+		const sent = await named.request(API_ROUTES.bulkEditIssues, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...page },
+			body: JSON.stringify(input),
+		});
+		expect(sent.status).toBe(200);
+		const { holder: _holder, ...rest } = input;
+		expect(named.inputs).toStrictEqual([{ ...rest, actor: "dana" }]);
+
+		// A status change from a page is each reopen's `via: web`, whatever the page sent (ADR 0026).
+		const moved = {
+			scope: { cwd: "/" },
+			items: [{ ref: "ATL-1", expected_revision: "sha256:abc" }],
+			change: { status: "todo" },
+			reopen: { via: "cli" },
+		};
+		const sentMove = await named.request(API_ROUTES.bulkEditIssues, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...page },
+			body: JSON.stringify(moved),
+		});
+		expect(sentMove.status).toBe(200);
+		expect(named.inputs.at(-1)).toStrictEqual({ ...moved, reopen: { via: "web" }, actor: "dana" });
+
+		// A service that can't name its user refuses a page's bulk edit, naming the terminal command.
+		const unnamed = setup();
+		const refused = await unnamed.request(API_ROUTES.bulkEditIssues, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...page },
+			body: JSON.stringify(input),
+		});
+		expect(refused.status).not.toBe(200);
+		expect(JSON.stringify(await refused.json())).toContain("shipfr issue bulk");
+		expect(unnamed.inputs).toStrictEqual([]);
 	});
 
 	it("creates and edits an epic as the local user, whatever actor the page sent, and refuses it with no user (ADR 0031)", async () => {
@@ -416,6 +463,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"listActivity",
 			"createIssue",
 			"editIssue",
+			"bulkEditIssues",
 			"rankIssue",
 			"resetClaims",
 			"createProject",

@@ -14,6 +14,7 @@ import type {
 	EpicEdit,
 	EpicPage,
 	EpicShow,
+	IssueBulkEdit,
 	IssueCreate,
 	IssueEdit,
 	IssueList,
@@ -189,7 +190,7 @@ function registered(fixture = "atlas"): { m: M; project: string } {
 }
 
 describe("shipfr mcp start (AC1)", () => {
-	it("initializes, lists the sixty-nine tools and answers a call, starting the service", () =>
+	it("initializes, lists the seventy tools and answers a call, starting the service", () =>
 		retriedIfPortTaken(async () => {
 			const { m, project } = registered();
 			const agent = await connect(m, project);
@@ -225,6 +226,7 @@ describe("shipfr mcp start (AC1)", () => {
 				"execution_show",
 				"issue_ask",
 				"issue_block",
+				"issue_bulk_edit",
 				"issue_claim",
 				"issue_comment",
 				"issue_comments",
@@ -1181,5 +1183,80 @@ describe("releases over MCP (ADR 0031)", () => {
 		expect(page.releases.map((r) => [r.id, r.status])).toStrictEqual([["release-1", "released"]]);
 		const shown = data(await call<ReleaseShow>(agent, "release_show", { ref: "release-1" }));
 		expect(shown).toStrictEqual(cli<ReleaseShow>(["release", "show", "0.12.0"], project, m).data);
+	});
+});
+
+describe("bulk edits over MCP (ADR 0031, SHIP-337.9)", () => {
+	it("previews, applies with the preview's revisions, fails a stale item alone, and a resend applies each once", async () => {
+		const { m, project } = await running();
+		const agent = await connect(m, project);
+		await servicePid(m);
+		const before = snapshot(project);
+		const preview = data(
+			await call<IssueBulkEdit>(agent, "issue_bulk_edit", {
+				items: [{ ref: "ATL-42" }, { ref: "ATL-43" }],
+				change: { priority: "low" },
+				dry_run: true,
+			}),
+		);
+		expect(preview.items.map((item) => [item.ref, item.result])).toStrictEqual([
+			["ATL-42", "changed"],
+			["ATL-43", "changed"],
+		]);
+		expect(snapshot(project)).toStrictEqual(before);
+
+		// ATL-43 changes after the preview: it fails alone with its current revision.
+		expect(shipfr(["issue", "edit", "ATL-43", "--assignee", "dana"], project, m).code).toBe(0);
+		const args = {
+			items: preview.items.map((item) => ({ ref: item.ref, expected_revision: item.revision })),
+			change: { priority: "low" },
+			idempotency_key: "bulk-mcp-1",
+		};
+		const applied = data(await call<IssueBulkEdit>(agent, "issue_bulk_edit", args));
+		expect(
+			applied.items.map((item) => [item.ref, item.result, item.error?.code ?? null]),
+		).toStrictEqual([
+			["ATL-42", "changed", null],
+			["ATL-43", "failed", "conflict.stale_revision"],
+		]);
+		expect(applied.projects).toMatchObject([{ project: { key: "ATL" }, changed: 1, failed: 1 }]);
+		expect(cli<IssueShow>(["issue", "show", "ATL-42"], project, m).data.issue.priority).toBe("low");
+
+		// The same call again: ATL-42's edit replays, nothing is written twice.
+		const after = snapshot(project);
+		const again = data(await call<IssueBulkEdit>(agent, "issue_bulk_edit", args));
+		// ATL-42's edit replays from its receipt and says so.
+		expect({ ...again.items[0], warnings: [] }).toStrictEqual(applied.items[0]);
+		expect(again.items[0]?.warnings.map((warning) => warning.code)).toStrictEqual([
+			"idempotency.replayed",
+		]);
+		expect(snapshot(project)).toStrictEqual(after);
+
+		const tooMany = await call(agent, "issue_bulk_edit", {
+			items: Array.from({ length: 501 }, (_, n) => ({
+				ref: `ATL-${n + 1}`,
+				expected_revision: "sha256:0",
+			})),
+			change: { priority: "low" },
+		});
+		expect(tooMany.ok ? null : tooMany.error.code).toBe("bulk.too_many");
+	});
+
+	it("lists by the new query fields, as the CLI does", async () => {
+		const { m, project } = await running();
+		const agent = await connect(m, project);
+		await servicePid(m);
+		const query = { priority: ["urgent", "high"], sort: "priority", direction: "asc" };
+		const listed = data(await call<IssueList>(agent, "issue_list", query));
+		const expected = cli<IssueList>(
+			["issue", "list", "--priority", "urgent,high", "--sort", "priority", "--direction", "asc"],
+			project,
+			m,
+		).data;
+		expect(listed.issues.map((issue) => issue.id)).toStrictEqual(["ATL-42", "ATL-31"]);
+		expect(listed.issues.map((issue) => issue.id)).toStrictEqual(
+			expected.issues.map((issue) => issue.id),
+		);
+		expect(listed.sort).toStrictEqual({ key: "priority", direction: "asc" });
 	});
 });

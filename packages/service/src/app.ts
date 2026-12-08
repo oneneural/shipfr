@@ -544,6 +544,8 @@ const BROWSER_METHODS: readonly Method[] = [
 	"listActivity",
 	"createIssue",
 	"editIssue",
+	// ADR 0031's amendment to ADR 0020: the browser changes many issues at once, as the local user.
+	"bulkEditIssues",
 	"rankIssue",
 	"resetClaims",
 	"createProject",
@@ -585,6 +587,7 @@ const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly comman
 	createCycle: { who: "who created the cycle", command: "shipfr cycle create" },
 	editCycle: { who: "who edited the cycle", command: "shipfr cycle edit" },
 	moveUnfinished: { who: "who moved the issues", command: "shipfr cycle move-unfinished" },
+	bulkEditIssues: { who: "who changed the issues", command: "shipfr issue bulk" },
 	createRelease: { who: "who created the release", command: "shipfr release create" },
 	editRelease: {
 		who: "who edited, shipped or rolled back the release",
@@ -729,6 +732,27 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 		// Who saved a document, for the activity log (ADR 0024): the local user, never a name the page sent.
 		const { actor: _actor, ...rest } = input as { readonly actor?: string };
 		return user === undefined ? rest : { ...rest, actor: user };
+	}
+	if (method === "bulkEditIssues") {
+		// A page's bulk edit is the local user's (ADR 0031): it holds no claim, so a holder it sends is dropped.
+		const {
+			actor: _actor,
+			holder: _holder,
+			reopen: _reopen,
+			...rest
+		} = input as {
+			readonly actor?: string;
+			readonly holder?: unknown;
+			readonly reopen?: unknown;
+			readonly change?: { readonly status?: unknown };
+		};
+		// A status change from a page that moves an issue out of Done is a reopen made from the web (ADR 0026), as for
+		// one issue's edit.
+		const web =
+			typeof rest.change === "object" && rest.change !== null && rest.change.status !== undefined
+				? { reopen: { via: "web" } }
+				: {};
+		return user === undefined ? { ...rest, ...web } : { ...rest, ...web, actor: user };
 	}
 	if (method !== "editIssue" && method !== "rankIssue") return input;
 	const {

@@ -78,6 +78,14 @@ shipfr cycle list                        # each cycle's dates, where it is in ti
 shipfr cycle move-unfinished cycle-1     # its issues not done move to the next cycle, each reported
 ```
 
+Change many issues at once with `issue bulk`. It shows each issue and what changes, asks to confirm (`--yes` in a script, `--dry-run` to only look), then edits each on its own; one that fails, say because someone changed it meanwhile, fails alone and the command exits 1:
+
+```bash
+shipfr issue bulk MYP-1 MYP-2 WEB-7 --priority high        # issues of several projects
+shipfr issue bulk --where status=todo --where label=web --cycle current   # issue list's filters as field=values
+shipfr issue list --milestone m-1 --milestone m-2 --sort priority   # several values; sorted as the web sorts
+```
+
 Releases record what shipped: shipping one freezes its done issues, the time and the commit in one write, and writes notes from those issues when it has none.
 
 ```bash

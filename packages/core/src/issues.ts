@@ -11,6 +11,7 @@ import type {
 	Outcome,
 	ProjectDetail,
 	ProjectRef,
+	RefFilter,
 	WorkflowState,
 } from "@shipfr/contracts";
 import { type LiveClaims, liveClaims, shownClaim } from "./claims.ts";
@@ -25,6 +26,7 @@ import {
 	resolveCrossPrerequisite,
 } from "./cross-projects.ts";
 import {
+	type CycleAsk,
 	cycleLinkOf,
 	localToday,
 	parseCycleAsk,
@@ -46,6 +48,18 @@ import {
 	numbersOfId,
 } from "./issue-ids.ts";
 import { type IssueLookup, type LookupPorts, lookupIssues } from "./issue-lookup.ts";
+import {
+	isNone,
+	keepsPriority,
+	keepsRef,
+	oneNamed,
+	oneRef,
+	parseOrder,
+	parsePriorityFilter,
+	parseRefValues,
+	refCursor,
+	sortBy,
+} from "./issue-query.ts";
 import { checkIssueSet } from "./issue-set.ts";
 import {
 	ISSUES_FOLDER,
@@ -58,6 +72,7 @@ import { bodyLinkWarnings } from "./link-problems.ts";
 import { resolveLinks } from "./links.ts";
 import {
 	loadMilestones,
+	type MilestoneRef,
 	milestoneLinkOf,
 	parseMilestoneRef,
 	resolveMilestone,
@@ -66,7 +81,7 @@ import {
 import { failure, success } from "./outcome.ts";
 import { checkPage, pageOf } from "./page.ts";
 import { childrenOf, childrenProgress, parentOf, resolveParent } from "./parents.ts";
-import { resolveRecord } from "./planning-records.ts";
+import { type RecordRef, resolveRecord } from "./planning-records.ts";
 import type {
 	ClaimRead,
 	ClaimReader,
@@ -88,6 +103,7 @@ import {
 	asRecordRef,
 	parseReleaseRef,
 	RELEASE,
+	type ReleaseRef,
 	readReleasesForLinks,
 	releaseLinkOf,
 	shippedInOf,
@@ -109,33 +125,79 @@ export async function listIssues(
 	project: ProjectDetail,
 	ask: Omit<ListIssuesInput, "scope">,
 ): Promise<Outcome<IssueList>> {
-	const { status, blocked } = ask;
+	const { status, blocked, claimed } = ask;
 	if (blocked !== undefined && typeof blocked !== "boolean") {
 		return failure("invalid_input", "The blocked filter must be true or false.", {
 			details: { field: "blocked", value: blocked },
 		});
 	}
+	if (claimed !== undefined && typeof claimed !== "boolean") {
+		return failure("invalid_input", "The claimed filter must be true or false.", {
+			details: { field: "claimed", value: claimed },
+		});
+	}
 	const checked = checkPage(ask);
 	if (!checked.ok) return checked;
-	const parentRef = ask.parent === undefined ? null : parseIssueRef(ask.parent);
-	if (parentRef !== null && !parentRef.ok) return parentRef;
-	const milestoneRef =
-		ask.milestone === undefined ? null : parseMilestoneRef(ask.milestone, "milestone");
-	if (milestoneRef !== null && !milestoneRef.ok) return milestoneRef;
-	// `none` keeps the issues in no epic (ADR 0031); any other value names one epic.
-	const epicNone = typeof ask.epic === "string" && ask.epic.trim().toLowerCase() === "none";
-	const epicRef = ask.epic === undefined || epicNone ? null : parseEpicRef(ask.epic, "epic");
-	if (epicRef !== null && !epicRef.ok) return epicRef;
+	const order = parseOrder(ask.sort, ask.direction);
+	if (!order.ok) return order;
+	// Reference filters (ADR 0031): each a list of references, `none` for the issues without the key. Every value's
+	// form is checked before any file is read.
+	const parentValues = parseRefValues("parent", ask.parent);
+	if (!parentValues.ok) return parentValues;
+	const parentRefs: (IssueRef | "none")[] = [];
+	for (const value of parentValues.value ?? []) {
+		if (isNone(value)) parentRefs.push("none");
+		else {
+			const parsed = parseIssueRef(value);
+			if (!parsed.ok) return parsed;
+			parentRefs.push(parsed.value);
+		}
+	}
+	const milestoneValues = parseRefValues("milestone", ask.milestone);
+	if (!milestoneValues.ok) return milestoneValues;
+	const milestoneRefs: (MilestoneRef | "none")[] = [];
+	for (const value of milestoneValues.value ?? []) {
+		if (isNone(value)) milestoneRefs.push("none");
+		else {
+			const parsed = parseMilestoneRef(value, "milestone");
+			if (!parsed.ok) return parsed;
+			milestoneRefs.push(parsed.value);
+		}
+	}
+	const epicValues = parseRefValues("epic", ask.epic);
+	if (!epicValues.ok) return epicValues;
+	const epicRefs: (RecordRef | "none")[] = [];
+	for (const value of epicValues.value ?? []) {
+		if (isNone(value)) epicRefs.push("none");
+		else {
+			const parsed = parseEpicRef(value, "epic");
+			if (!parsed.ok) return parsed;
+			epicRefs.push(parsed.value);
+		}
+	}
 	// Likewise for cycles; `current` and `next` name one by today's local date.
-	const cycleNone = typeof ask.cycle === "string" && ask.cycle.trim().toLowerCase() === "none";
-	const cycleAsk = ask.cycle === undefined || cycleNone ? null : parseCycleAsk(ask.cycle);
-	if (cycleAsk !== null && !cycleAsk.ok) return cycleAsk;
-	// `none` keeps the issues in no release (ADR 0031); any other value names one release.
-	const releaseNone =
-		typeof ask.release === "string" && ask.release.trim().toLowerCase() === "none";
-	const releaseRef =
-		ask.release === undefined || releaseNone ? null : parseReleaseRef(ask.release, "release");
-	if (releaseRef !== null && !releaseRef.ok) return releaseRef;
+	const cycleValues = parseRefValues("cycle", ask.cycle);
+	if (!cycleValues.ok) return cycleValues;
+	const cycleAsks: (CycleAsk | "none")[] = [];
+	for (const value of cycleValues.value ?? []) {
+		if (isNone(value)) cycleAsks.push("none");
+		else {
+			const parsed = parseCycleAsk(value);
+			if (!parsed.ok) return parsed;
+			if (parsed.value !== null) cycleAsks.push(parsed.value);
+		}
+	}
+	const releaseValues = parseRefValues("release", ask.release);
+	if (!releaseValues.ok) return releaseValues;
+	const releaseRefs: (ReleaseRef | "none")[] = [];
+	for (const value of releaseValues.value ?? []) {
+		if (isNone(value)) releaseRefs.push("none");
+		else {
+			const parsed = parseReleaseRef(value, "release");
+			if (!parsed.ok) return parsed;
+			releaseRefs.push(parsed.value);
+		}
+	}
 	const labels = parseValueFilter("label", ask.label);
 	if (!labels.ok) return labels;
 	const assignees = parseValueFilter("assignee", ask.assignee);
@@ -144,19 +206,22 @@ export async function listIssues(
 	if (!delegates.ok) return delegates;
 	const types = parseValueFilter("type", ask.type);
 	if (!types.ok) return types;
+	const priorities = parsePriorityFilter(ask.priority);
+	if (!priorities.ok) return priorities;
 	const read = await loadProjectIssues(content, project);
 	if (!read.ok) return read;
 	const milestones = await loadMilestones(content, project);
 	if (!milestones.ok) return milestones;
+	const names = (refs: readonly unknown[]): boolean => refs.some((ref) => ref !== "none");
 	// A folder of epics that can't be read is a warning (ADR 0031); only a filter naming an epic needs it.
 	const epics = await readEpicsForLinks(content, project);
-	if (epicRef !== null && !epics.epics.ok) return epics.epics;
+	if (names(epicRefs) && !epics.epics.ok) return epics.epics;
 	// And of cycles; only a filter naming a cycle needs it.
 	const cycles = await readCyclesForLinks(content, project);
-	if (cycleAsk !== null && !cycles.cycles.ok) return cycles.cycles;
+	if (names(cycleAsks) && !cycles.cycles.ok) return cycles.cycles;
 	// Releases likewise: only a filter naming a release needs their folder.
 	const releases = await readReleasesForLinks(content, project);
-	if (releaseRef !== null && !releases.releases.ok) return releases.releases;
+	if (names(releaseRefs) && !releases.releases.ok) return releases.releases;
 	const { workflow } = read.value;
 	const files = withReleaseLinks(
 		withCycleLinks(
@@ -169,77 +234,74 @@ export async function listIssues(
 	const filter = parseStatusFilter(status, workflow);
 	if (!filter.ok) return filter;
 	const wanted = filter.value;
-	// Only one issue's children (ADR 0017): the issues whose `parent_uid` is its UID.
-	let parent: { readonly uid: string; readonly id: string } | null = null;
-	if (parentRef !== null) {
-		const found = resolveParent(files, parentRef.value, project);
-		if (!found.ok) return found;
-		parent = { uid: found.value.uid, id: found.value.id };
-	}
-	// Only one milestone's issues (ADR 0017): the issues whose `milestone_uid` is its UID.
-	let milestone: { readonly uid: string; readonly id: string } | null = null;
-	if (milestoneRef !== null) {
-		const found = resolveMilestone(milestones.value, milestoneRef.value, project);
-		if (!found.ok) return found;
-		milestone = { uid: found.value.uid, id: found.value.id };
-	}
-	// Only one epic's issues (ADR 0031): the issues whose `epic_uid` is its UID; or, for `none`, those without one.
-	let epic: { readonly uid: string; readonly id: string } | "none" | null = epicNone
-		? "none"
-		: null;
-	if (epicRef !== null) {
-		const found = resolveRecord(EPIC, epics.files, epicRef.value, project);
-		if (!found.ok) return found;
-		epic = { uid: found.value.uid, id: found.value.id };
-	}
-	// Only one cycle's issues (ADR 0031): the issues whose `cycle_uid` is its UID; or, for `none`, those without one.
-	// A cycle with problems still filters (reads report them as warnings; only writes refuse).
-	let cycle: { readonly uid: string; readonly id: string } | "none" | null = cycleNone
-		? "none"
-		: null;
-	let cycleWarnings: readonly Diagnostic[] = [];
-	if (cycleAsk !== null && cycleAsk.value !== null) {
-		const found = resolveCycleFilter(
-			cycles.files,
-			cycleAsk.value,
-			localToday(claims.clock),
-			project,
-		);
-		if (!found.ok) return found;
-		cycle = { uid: found.value.uid, id: found.value.id };
-		cycleWarnings = found.value.warnings;
-	}
-	// Only the issues planned for one release (ADR 0031), in any status; or, for `none`, those planned for none.
-	let release: { readonly uid: string; readonly id: string } | "none" | null = releaseNone
-		? "none"
-		: null;
-	if (releaseRef !== null) {
-		const named = asRecordRef(releases.files, releaseRef.value, project);
+	/** Resolves each reference of a filter; null when it wasn't asked. */
+	const resolveAll = <R>(
+		refs: readonly (R | "none")[],
+		resolve: (ref: R) => Outcome<{ readonly uid: string; readonly id: string }>,
+	): Outcome<RefFilter[] | null> => {
+		if (refs.length === 0) return success(null);
+		const resolved: RefFilter[] = [];
+		for (const ref of refs) {
+			if (ref === "none") {
+				resolved.push("none");
+				continue;
+			}
+			const found = resolve(ref);
+			if (!found.ok) return found;
+			resolved.push({ uid: found.value.uid, id: found.value.id });
+		}
+		return success(resolved);
+	};
+	// The children of these issues (ADR 0017): the issues whose `parent_uid` is one of their UIDs; `none`, top level.
+	const parent = resolveAll(parentRefs, (ref) => resolveParent(files, ref, project));
+	if (!parent.ok) return parent;
+	// The issues filed under these milestones (ADR 0017).
+	const milestone = resolveAll(milestoneRefs, (ref) =>
+		resolveMilestone(milestones.value, ref, project),
+	);
+	if (!milestone.ok) return milestone;
+	// The issues in these epics (ADR 0031).
+	const epic = resolveAll(epicRefs, (ref) => resolveRecord(EPIC, epics.files, ref, project));
+	if (!epic.ok) return epic;
+	// The issues in these cycles (ADR 0031). A cycle with problems still filters (reads report them as warnings; only
+	// writes refuse).
+	const cycleWarnings: Diagnostic[] = [];
+	const cycle = resolveAll(cycleAsks, (ref) => {
+		const found = resolveCycleFilter(cycles.files, ref, localToday(claims.clock), project);
+		if (found.ok) cycleWarnings.push(...found.value.warnings);
+		return found;
+	});
+	if (!cycle.ok) return cycle;
+	// The issues planned for these releases (ADR 0031), in any status.
+	const release = resolveAll(releaseRefs, (ref) => {
+		const named = asRecordRef(releases.files, ref, project);
 		if (!named.ok) return named;
-		const found = resolveRecord(RELEASE, releases.files, named.value, project);
-		if (!found.ok) return found;
-		release = { uid: found.value.uid, id: found.value.id };
-	}
+		return resolveRecord(RELEASE, releases.files, named.value, project);
+	});
+	if (!release.ok) return release;
+	// Claims are read once for the filter and the rows, never creating or migrating the runtime store; not at all when
+	// neither needs them.
+	let live: LiveClaims | null =
+		claimed === undefined ? null : await liveClaims(claims.reader, claims.clock, project.uid);
+	const parents = parent.value;
 	// A file whose status can't be read is kept by every filter, so a problem never hides behind one. The order is the
-	// project's manual order (ADR 0018), the same in every view.
-	const kept = [...files]
+	// project's manual order (ADR 0018), the same in every view, unless a sort is asked.
+	const filtered = [...files]
 		.sort(byPlace)
 		.filter(
 			({ detail }) =>
 				(wanted === null || detail.status === null || wanted.includes(detail.status)) &&
 				(blocked === undefined || detail.blocked === blocked || blockedUnknown(detail)) &&
-				(parent === null || (detail.parent_uid === parent.uid && detail.uid !== parent.uid)) &&
-				(milestone === null || detail.milestone_uid === milestone.uid) &&
-				(epic === null ||
-					(epic === "none" ? (detail.epic_uid ?? null) === null : detail.epic_uid === epic.uid)) &&
-				(cycle === null ||
-					(cycle === "none"
-						? (detail.cycle_uid ?? null) === null
-						: detail.cycle_uid === cycle.uid)) &&
-				(release === null ||
-					(release === "none"
-						? (detail.release_uid ?? null) === null
-						: detail.release_uid === release.uid)) &&
+				(parents === null ||
+					(keepsRef(parents, detail.parent_uid) &&
+						!parents.some((each) => each !== "none" && each.uid === detail.uid))) &&
+				keepsRef(milestone.value, detail.milestone_uid) &&
+				keepsRef(epic.value, detail.epic_uid) &&
+				keepsRef(cycle.value, detail.cycle_uid) &&
+				keepsRef(release.value, detail.release_uid) &&
+				(claimed === undefined ||
+					(detail.uid !== null && live?.claims.has(detail.uid) === true) === claimed) &&
+				keepsPriority(priorities.value, detail) &&
 				matches(labels.value, detail.labels, unreadable(detail, "labels")) &&
 				matches(
 					assignees.value,
@@ -253,7 +315,8 @@ export async function listIssues(
 				) &&
 				matches(types.value, detail.type == null ? [] : [detail.type], unreadable(detail, "type")),
 		);
-	// The cursor is bound to the project and the filters as resolved.
+	const kept = sortBy(filtered, order.value, ({ detail }) => detail);
+	// The cursor is bound to the project, the filters as resolved and the order.
 	const page = pageOf(
 		kept,
 		JSON.stringify([
@@ -261,40 +324,55 @@ export async function listIssues(
 			project.uid,
 			wanted,
 			blocked ?? null,
-			...(parent === null ? [] : [parent.uid]),
-			...(milestone === null ? [] : [`milestone:${milestone.uid}`]),
-			...(epic === null ? [] : [`epic:${epic === "none" ? "none" : epic.uid}`]),
-			...(cycle === null ? [] : [`cycle:${cycle === "none" ? "none" : cycle.uid}`]),
-			...(release === null ? [] : [`release:${release === "none" ? "none" : release.uid}`]),
+			...refCursor("parent", parent.value),
+			...refCursor("milestone", milestone.value),
+			...refCursor("epic", epic.value),
+			...refCursor("cycle", cycle.value),
+			...refCursor("release", release.value),
 			...(labels.value === null && assignees.value === null && types.value === null
 				? []
 				: [{ label: labels.value, assignee: assignees.value, type: types.value }]),
 			...(delegates.value === null ? [] : [{ delegate: delegates.value }]),
+			...(priorities.value === null ? [] : [{ priority: priorities.value }]),
+			...(claimed === undefined ? [] : [{ claimed }]),
+			...(order.value.key === "manual" ? [] : [{ sort: order.value }]),
 		]),
 		ask,
 	);
 	if (!page.ok) return page;
 	const { rows } = page.value;
 	// No row a claim could be on: the runtime store isn't read.
-	const live: LiveClaims = rows.some(({ detail }) => detail.uid !== null)
-		? await liveClaims(claims.reader, claims.clock, project.uid)
-		: { claims: new Map(), warnings: [] };
+	if (live === null) {
+		live = rows.some(({ detail }) => detail.uid !== null)
+			? await liveClaims(claims.reader, claims.clock, project.uid)
+			: { claims: new Map(), warnings: [] };
+	}
+	const { key: sortKey, direction } = order.value;
 	return success(
 		{
 			project: refOf(project),
 			status_filter: wanted,
 			blocked_filter: blocked ?? null,
-			...(parent === null ? {} : { parent_filter: parent }),
-			...(milestone === null ? {} : { milestone_filter: milestone }),
-			...(epic === null ? {} : { epic_filter: epic }),
-			...(cycle === null ? {} : { cycle_filter: cycle }),
-			...(release === null ? {} : { release_filter: release }),
+			// The singular filter as before for one value; the list whenever the filter is used (ADR 0031).
+			...optional("parent_filter", oneNamed(parent.value)),
+			...optional("parent_filters", parent.value),
+			...optional("milestone_filter", oneNamed(milestone.value)),
+			...optional("milestone_filters", milestone.value),
+			...optional("epic_filter", oneRef(epic.value)),
+			...optional("epic_filters", epic.value),
+			...optional("cycle_filter", oneRef(cycle.value)),
+			...optional("cycle_filters", cycle.value),
+			...optional("release_filter", oneRef(release.value)),
+			...optional("release_filters", release.value),
 			...(labels.value === null ? {} : { label_filter: labels.value }),
 			...(assignees.value === null ? {} : { assignee_filter: assignees.value }),
 			...(delegates.value === null ? {} : { delegate_filter: delegates.value }),
 			...(types.value === null
 				? {}
 				: { type_filter: types.value.map((type) => type.toLowerCase()) }),
+			...(priorities.value === null ? {} : { priority_filter: priorities.value }),
+			...(claimed === undefined ? {} : { claimed_filter: claimed }),
+			...(sortKey === "manual" ? {} : { sort: { key: sortKey, direction } }),
 			issues: rows.map(({ detail }) => ({
 				...summarizeIssue(detail),
 				type: detail.type ?? null,
@@ -303,7 +381,7 @@ export async function listIssues(
 				...(detail.cycle_uid == null ? {} : { cycle_uid: detail.cycle_uid }),
 				...(detail.release_uid == null ? {} : { release_uid: detail.release_uid }),
 				created_at: detail.created_at,
-				claim: (detail.uid === null ? undefined : live.claims.get(detail.uid)) ?? null,
+				claim: (detail.uid === null ? undefined : live?.claims.get(detail.uid)) ?? null,
 			})),
 			total: files.length,
 			next_cursor: page.value.next_cursor,
@@ -317,6 +395,11 @@ export async function listIssues(
 			...live.warnings,
 		],
 	);
+}
+
+/** `{ [key]: value }`, or nothing when the value is undefined or null. */
+function optional<K extends string, V>(key: K, value: V | undefined | null): { [P in K]?: V } {
+	return value === undefined || value === null ? {} : ({ [key]: value } as { [P in K]?: V });
 }
 
 /**

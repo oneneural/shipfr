@@ -80,6 +80,7 @@ import {
 	executionShowSchema,
 	type IssueAskArgs,
 	type IssueBlockArgs,
+	type IssueBulkEditArgs,
 	type IssueClaimArgs,
 	type IssueCommentArgs,
 	type IssueCommentsArgs,
@@ -104,6 +105,7 @@ import {
 	type IssueUnblockArgs,
 	issueAskSchema,
 	issueBlockSchema,
+	issueBulkEditSchema,
 	issueClaimSchema,
 	issueCommentSchema,
 	issueCommentsSchema,
@@ -351,7 +353,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_list",
 		title: "List issues",
 		description:
-			"A project's issues in its manual order (issue_rank; an issue never ranked sorts at its readable number), each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, delegate (the agent profile its work is handed to, or null), labels, who holds its live claim and until when (claim: actor, via, expires_at; null when no one does), problems and revision (as `shipfr issue list --json`). Filter by status, by blocked, by parent (its children only), by milestone (its issues only), and by label, assignee, delegate and type (any of the values given, any case); filters combine. Paged: pass next_cursor back as cursor; total counts every issue file.",
+			"A project's issues in its manual order (issue_rank; an issue never ranked sorts at its readable number), each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, delegate (the agent profile its work is handed to, or null), labels, who holds its live claim and until when (claim: actor, via, expires_at; null when no one does), problems and revision (as `shipfr issue list --json`). Filter by status, by blocked, by claimed (a live claim or none), by parent (their children only; none for top-level issues), by milestone, epic, cycle and release (one or several references, none for the issues without one; data.<field>_filters names them), and by label, assignee, delegate, type and priority (any of the values given, any case; priority none for no priority); filters combine. sort orders by priority, created, updated, title or id in direction asc or desc (manual, the project's order, by default). Paged: pass next_cursor back as cursor; total counts every issue file.",
 		schema: issueListSchema,
 		command: "issue.list",
 		readOnly: true,
@@ -800,6 +802,22 @@ export const TOOLS: readonly Tool[] = [
 		// The session's holder goes with every edit, so a status change on an issue it holds passes the fence (SHIP-39).
 		call: (api, args, cwd, session) =>
 			api.editIssue({ scope: scopeOf(cwd, args.project), ...rest(args), holder: session.holder() }),
+	}),
+	tool<IssueBulkEditArgs>({
+		name: "issue_bulk_edit",
+		title: "Change many issues at once",
+		description:
+			"Applies one change to 1 to 500 issues (as `shipfr issue bulk --json`): status, priority, assignee, delegate, labels (labels, add_labels, remove_labels), type, milestone, epic, cycle or release, with issue_edit's values. Each item is its own issue_edit in its own project, revision-checked, with the same gates and claim fence; there is no rollback. First send it with dry_run: true: it writes nothing and answers each item's project and revision; then send the items back with project and expected_revision (required on every item unless dry_run). The answer lists every item in the order given, each changed, unchanged, failed (error with code, message and details, such as conflict.stale_revision, conflict.claim_held, project.unavailable or project.archived) or not_reached, with a count per project and in all. One item failing never stops the others. More than 500 items is bulk.too_many and nothing is written. Pass a new idempotency_key (a UUID): each item is keyed with it, so sending the same call again after a lost answer applies each item at most once.",
+		schema: issueBulkEditSchema,
+		command: "issue.bulk",
+		readOnly: false,
+		// The session's holder goes with every item, so a status change on an issue it holds passes the fence.
+		call: (api, args, cwd, session) =>
+			api.bulkEditIssues({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				holder: session.holder(),
+			}),
 	}),
 	tool<IssueMoveArgs>({
 		name: "issue_move",

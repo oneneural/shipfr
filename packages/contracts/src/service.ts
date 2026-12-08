@@ -148,6 +148,7 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	readyIssues: "/v1/readyIssues",
 	nextIssue: "/v1/nextIssue",
 	editIssue: "/v1/editIssue",
+	bulkEditIssues: "/v1/bulkEditIssues",
 	createIssue: "/v1/createIssue",
 	addComment: "/v1/addComment",
 	listComments: "/v1/listComments",

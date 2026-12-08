@@ -15,6 +15,7 @@ import { registerImport } from "./commands/import.ts";
 import { registerInbox } from "./commands/inbox.ts";
 import { registerIssue } from "./commands/issue.ts";
 import { registerBlock } from "./commands/issue-block.ts";
+import { registerBulk } from "./commands/issue-bulk.ts";
 import { registerComment } from "./commands/issue-comment.ts";
 import { registerCriteria } from "./commands/issue-criteria.ts";
 import { registerEvidence } from "./commands/issue-evidence.ts";
@@ -60,6 +61,7 @@ export async function runCli(io: CliIo): Promise<number> {
 	// Commander lists commands in the order they are added: this order is the help's.
 	registerProject(cli, program);
 	const issue = registerIssue(cli, program);
+	registerBulk(cli, issue);
 	registerBlock(cli, issue);
 	registerRelate(cli, issue);
 	registerCriteria(cli, issue);

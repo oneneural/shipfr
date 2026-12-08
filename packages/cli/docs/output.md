@@ -101,6 +101,9 @@ Failure:
   `--label`, `--assignee`, `--delegate` and `--type` (repeated or comma-separated) keep an issue with any of their values, ignoring case, and add `label_filter`, `assignee_filter`, `delegate_filter` and `type_filter` (the values as given, trimmed, each once; types in lowercase), absent without them;
   a file whose key can't be read is kept.
   `--parent` adds `parent_filter`.
+  `--priority` (`none` for no priority) adds `priority_filter`, and `--claimed` or `--no-claimed` (a live claim, or none) `claimed_filter`.
+  `--parent`, `--milestone`, `--epic`, `--cycle` and `--release` may be repeated, any value matching, and each adds a `*_filters` list (`parent_filters` and the rest, each `{ "uid", "id" }` or `"none"`) whenever it is given; the singular `*_filter` is there, as before, only when one value is given. Read the list ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-08-the-issue-query-and-bulk-edits-as-built-ship-3379)).
+  `--sort` (`priority`, `created`, `updated`, `title` or `id`) and `--direction` (`asc` or `desc`) order the issues as the web app does, missing values last and ties in the manual order, and add `sort` (`{ "key", "direction" }`); without `--sort` they are in the manual order.
   Every filter combines with the others, and text output names each after the count (`2 of 5 issues (labelled api) (assigned to dana)`).
 - [Paged](#paging-a-list) with `--limit <n>` and `--cursor <c>`; `next_cursor` is null without them.
 - Each row has the [block](#blocking-an-issue): `blocked`, and `blocked_type`, `blocked_reason`, `blocked_owner` and `blocked_next_action` as the file has them (null when it has none).
@@ -550,8 +553,32 @@ Cycles are optional spans of dates a team plans issues into ([ADR 0031](../../..
 - `cycle create` (`CycleCreate`): `project` and the new `cycle`, `cycle-<n+1>`. A date left out follows the latest cycle; the first needs both (`invalid_input`, exit 2). Dates sharing a day with another cycle are `cycle.overlap` (exit 4, `details.cycle`), and nothing is written.
 - `cycle edit` (`CycleEdit`): `project`, `cycle` after it, `change` (`replaced` or `unchanged`), `changes` (`{ "field", "previous", "value" }` for `title`, `starts`, `ends` and `body`), `previous_revision` and `revision`. `--no-title` removes the title. An overlap is refused as on create, and an invalid file is `validation.failed`; neither is written.
 - `cycle move-unfinished <ref>` (`CycleMoveUnfinished`): `project`, `from` and `to` (each a `CycleLink`), `dry_run`, `issues` (each `{ "issue", "result", "revision", "error" }`, `result` `changed`, `unchanged` or `failed`) and `counts`. Every issue of `from` in neither a `done` nor a `canceled` category is its own `issue edit`, so one that fails (a claim, a stale revision) stays and the others move. `--to` defaults to the first cycle starting after `from` ends, and an invalid one is refused before any issue (`validation.failed`); moving into a past cycle is allowed, with the warning `cycle.past`. `--dry-run` writes nothing. When any issue failed, the command exits 1 with the whole result still printed and in `--json` (`ok: true`). With `--idempotency-key`, running it again returns the first run's result, every issue included, with `idempotency.replayed`. Text output: one line an issue (`ATL-42  Add email sign-in  moved`), then `Moved 1, 0 already there, 0 failed.`
-- `issue list --cycle cycle-1` keeps the issues in it, with `data.cycle_filter` `{ "uid", "id" }`; `--cycle current` and `next` name one by today's date, and `--cycle none` keeps the issues in no cycle, with `cycle_filter: "none"`. A cycle file with problems still filters: its diagnostics are `meta.warnings`, each message naming the file.
+- `issue list --cycle cycle-1` keeps the issues in it, with `data.cycle_filter` `{ "uid", "id" }` and `data.cycle_filters` `[{ "uid", "id" }]` (every value, when `--cycle` is repeated); `--cycle current` and `next` name one by today's date, and `--cycle none` keeps the issues in no cycle, with `cycle_filter: "none"`. A cycle file with problems still filters: its diagnostics are `meta.warnings`, each message naming the file.
 - `issue edit --cycle` and `--no-cycle` change `cycle_uid`, shown in `changes` as that field. `issue create --cycle <ref>` puts the new issue in a cycle; a child isn't put in its parent's. `issue show` names the cycle (`cycle` with its dates and phase).
+
+## Bulk edits
+
+`issue bulk` applies one change to many issues, each its own revision-checked `issue edit` ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#bulk-edits-ship-151-call-10), [rules](../../core/docs/bulk.md)).
+
+- **The issues:** readable IDs (`issue bulk ATL-42 ATL-43 WEB-7`, each in its own project) or `--where field=values`, repeated to combine: `status`, `label`, `assignee`, `delegate`, `type`, `priority`, `parent`, `milestone`, `epic`, `cycle` and `release` take comma-separated values (`none` for none), `blocked` and `claimed` take `yes` or `no`. `--where` reads the current project, as `issue list` does; no issue found prints `No issue matches --where; nothing to change.` and exits 0.
+- **The change:** `issue edit`'s flags for status, priority, assignee, delegate, labels, type, milestone, epic, cycle and release, with their `--no-` and `--clear` forms; any other is a usage error.
+- **Preview, then apply.** It always runs a dry run first. With `--dry-run` it prints that and stops. Otherwise, on a terminal it prints the preview and asks `Apply to N issues? [y/N]`; without a terminal, or with `--json`, it needs `--yes`, and exits 2 writing nothing without it. It then sends only the issues the preview says would change, at the revision and project the preview read, so an issue changed in between fails alone with `conflict.stale_revision`.
+- **`--json`** (`IssueBulkEdit`): `dry_run`, `change`, `items` (each `{ "ref", "project", "issue", "result", "revision", "error", "warnings" }`, `result` `changed`, `unchanged`, `failed` or `not_reached`), `projects` (each `{ "project", "changed", "unchanged", "failed", "not_reached" }`) and `counts`.
+- **Text output:** the change, then each project with a line per issue (its warnings indented under it, such as `warning: idempotency.replayed: ...` on a resend) and a count line, then the totals:
+
+  ```text
+  Changed: priority low
+
+  ATL  Atlas  ~/dev/atlas
+    ATL-42  Add email sign-in  changed
+    ATL-43  Show trip dates in the header  failed: conflict.claim_held: ATL-43 is claimed by agent-a until ...
+    ATL: 1 changed, 0 already so, 1 failed
+
+  In all: 1 changed, 0 already so, 1 failed.
+  ```
+
+- **Exit code:** 1 when any issue failed, with every line still printed and `ok: true` in `--json`; 2 for more than 500 issues (`bulk.too_many`) or a usage error.
+- **`--idempotency-key`** keys each issue's edit `<key>:<issue UID>`. Running the same command again after a lost answer or a kill changes each issue at most once: one already changed is previewed as `already so` and not sent.
 
 ## Releases
 
@@ -1438,7 +1465,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
 - `internal` (`internal`): a bug in ShipFR.
 - `mcp.no_tools` (`internal`): `mcp doctor`: the MCP server listed no tools.
 
-Not an error: `cycle move-unfinished` moved what it could, but some issues failed ([cycles](#cycles)). The envelope is `ok: true` with every issue's result, and `counts.failed` says how many.
+Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` changed what it could, but some issues failed ([cycles](#cycles), [bulk edits](#bulk-edits)). The envelope is `ok: true` with every issue's result, and `counts.failed` says how many.
 
 ### Exit 2
 
@@ -1455,6 +1482,7 @@ Not an error: `cycle move-unfinished` moved what it could, but some issues faile
 - `dependency.cross_project` (`invalid_argument`): `issue dep add`, `issue relate` or `issue duplicate` named a readable ID whose key no registered project has; `details.unavailable` names the projects that couldn't be read, since their keys are unknown.
   Nothing was written.
 - `context.budget_too_small` (`invalid_argument`): `context`: the issue's facts, criteria and completion policy alone take more than `--budget`; `details.required_bytes` is the smallest budget that works.
+- `bulk.too_many` (`invalid_argument`): `issue bulk` (or MCP's `issue_bulk_edit`, HTTP's `bulkEditIssues`) with more than 500 issues; `details.count` and `details.max`. Nothing was written.
 - `project.already_initialized` (`invalid_argument`): `--init` where `.shipfr/project.md` already exists.
 
 ### Exit 3
@@ -1622,6 +1650,9 @@ Not an error: `cycle move-unfinished` moved what it could, but some issues faile
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**New after v0.11.0-pre.8, bulk edits and the issue query** ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-08-the-issue-query-and-bulk-edits-as-built-ship-3379), [above](#bulk-edits)): `issue bulk` (`issue.bulk`; `bulkEditIssues` on `ShipfrApi` and over HTTP, the browser's too; MCP's `issue_bulk_edit`, for 70 tools), `BULK_MAX_ITEMS`, `BULK_FIELDS`, `BulkChange`, `BulkItemInput`, `BulkEditIssuesInput`, `BulkItem`, `BulkItemResult`, `BulkCounts` and `IssueBulkEdit`, and the error code `bulk.too_many`; `issue bulk` exits 1 when any issue failed.
+`priority`, `claimed`, `sort` and `direction` on `ListIssuesInput` (`issue list --priority`, `--claimed`, `--no-claimed`, `--sort`, `--direction`), lists for its `parent`, `milestone`, `epic`, `cycle` and `release` (each flag repeatable), and on `IssueList` `priority_filter`, `claimed_filter`, `sort` and the `parent_filters`, `milestone_filters`, `epic_filters`, `cycle_filters` and `release_filters` lists (`RefFilter`), with `ISSUE_SORT_KEYS`, `IssueSortKey` and `SortDirection`. Every earlier field keeps its shape.
 
 **New after v0.11.0-pre.8, runners and agents act on controls** ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md), [above](#controls)): the state `blocked` with `blocked_reason` on `ControlView` (`CONTROL_BLOCKED_REASONS`); `runner` and `instance` on `ListControlsInput` and `runner` on `ControlList` (`RunnerControls`, `RunnerStop`), `control list --runner` and `--instance`; the warning `execution.control_pending` (`ControlPendingDetails`); `controls` on `ExecutionShow` and so `ExecutionResume`; MCP's `execution_cancel`, `execution_retry`, `control_list` and `control_ack` (61 tools with epics' four), and `control` on `issue_release`. `runtime.sqlite` schema 7 (runner check-ins); an older build refuses the newer file as it does any newer schema.
 

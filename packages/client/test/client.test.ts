@@ -152,6 +152,14 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	],
 	editCycle: [{ scope: { cwd: "/a" }, ref: "cycle-1", title: null, ends: "2026-12-21" }],
 	moveUnfinished: [{ scope: { cwd: "/a" }, ref: "cycle-1", to: "next", dry_run: true }],
+	bulkEditIssues: [
+		{
+			scope: { cwd: "/a" },
+			items: [{ ref: "ATL-1", project: "ATL", expected_revision: "sha256:abc" }],
+			change: { priority: "high", add_labels: ["web"] },
+			idempotency_key: "k-bulk",
+		},
+	],
 	listReleases: [{ scope: { cwd: "/a" } }],
 	showRelease: [{ scope: { cwd: "/a" }, ref: "0.12.0" }],
 	createRelease: [{ scope: { cwd: "/a" }, version: "0.12.0", due: "2026-12-20" }],

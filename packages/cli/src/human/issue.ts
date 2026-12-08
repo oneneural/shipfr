@@ -19,6 +19,7 @@ import {
 	READY_EXCLUSIONS,
 	type ReadyExclusion,
 	type ReadyList,
+	type RefFilter,
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { issueCommentLines } from "./comment.ts";
@@ -62,30 +63,30 @@ export function issueList(list: IssueList, ctx: HumanContext): string {
 	const { issues, total, status_filter: filter } = list;
 	const header = style.bold(projectLine(list.project, ctx));
 	const label = (status: IssueStatus | null): string => statusLabel(status, list.states);
+	/** A reference filter as words: ` (epic epic-1 or none)`; the list, whatever the count (ADR 0031). */
+	const refText = (
+		filters: readonly RefFilter[] | undefined,
+		named: string,
+		none: string,
+	): string =>
+		filters === undefined
+			? ""
+			: ` (${filters.map((each) => (each === "none" ? none : `${named} ${each.id}`)).join(" or ")})`;
 	const parentText = [
-		list.parent_filter === undefined ? "" : ` (children of ${list.parent_filter.id})`,
-		list.milestone_filter === undefined ? "" : ` (milestone ${list.milestone_filter.id})`,
-		list.epic_filter === undefined
-			? ""
-			: list.epic_filter === "none"
-				? " (in no epic)"
-				: ` (epic ${list.epic_filter.id})`,
-		list.cycle_filter === undefined
-			? ""
-			: list.cycle_filter === "none"
-				? " (in no cycle)"
-				: ` (cycle ${list.cycle_filter.id})`,
-		list.release_filter === undefined
-			? ""
-			: list.release_filter === "none"
-				? " (in no release)"
-				: ` (release ${list.release_filter.id})`,
+		refText(list.parent_filters, "children of", "top-level"),
+		refText(list.milestone_filters, "milestone", "in no milestone"),
+		refText(list.epic_filters, "epic", "in no epic"),
+		refText(list.cycle_filters, "cycle", "in no cycle"),
+		refText(list.release_filters, "release", "in no release"),
+		list.priority_filter === undefined ? "" : ` (priority ${list.priority_filter.join(" or ")})`,
+		list.claimed_filter === undefined ? "" : list.claimed_filter ? " (claimed)" : " (not claimed)",
 		list.label_filter === undefined ? "" : ` (labelled ${list.label_filter.join(" or ")})`,
 		list.assignee_filter === undefined ? "" : ` (assigned to ${list.assignee_filter.join(" or ")})`,
 		list.delegate_filter === undefined
 			? ""
 			: ` (delegated to ${list.delegate_filter.join(" or ")})`,
 		list.type_filter === undefined ? "" : ` (type ${list.type_filter.join(" or ")})`,
+		list.sort === undefined ? "" : ` (sorted by ${list.sort.key}, ${list.sort.direction})`,
 	].join("");
 	const filterText = `${filter === null ? "" : ` (${filter.map((s) => label(s)).join(", ")})`}${parentText}`;
 	if (total === 0) {

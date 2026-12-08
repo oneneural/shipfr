@@ -171,6 +171,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			showIssue: through("showIssue"),
 			issueContext: through("issueContext"),
 			editIssue: through("editIssue"),
+			bulkEditIssues: through("bulkEditIssues"),
 			createIssue: through("createIssue"),
 			addComment: through("addComment"),
 			listComments: through("listComments"),
@@ -278,6 +279,7 @@ function isKeyedWrite(method: keyof ShipfrApi, input: unknown): boolean {
 	return (
 		(method === "createIssue" ||
 			method === "editIssue" ||
+			method === "bulkEditIssues" ||
 			method === "addComment" ||
 			method === "addGitLink" ||
 			method === "createMilestone" ||

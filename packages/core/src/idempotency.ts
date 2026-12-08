@@ -1,4 +1,5 @@
 import type { Diagnostic, Outcome } from "@shipfr/contracts";
+import { revisionOf } from "@shipfr/markdown";
 import { failure, success } from "./outcome.ts";
 import type { Clock, KeyedOperation, RuntimeStore } from "./ports.ts";
 
@@ -16,6 +17,19 @@ export function parseIdempotencyKey(value: string | undefined): Outcome<string |
 		);
 	}
 	return success(value);
+}
+
+/**
+ * One item's key in a keyed operation over many issues (ADR 0031's bulk edits, `cycle move-unfinished`): the
+ * operation's key, or its digest when that is over 90 characters, a colon and the issue's UID, so two keys never
+ * collide and the result stays within 128 characters.
+ */
+export function itemKeyOf(key: string, issueUid: string): string {
+	const prefix =
+		key.length <= 90
+			? key
+			: `h${revisionOf(new TextEncoder().encode(key)).slice("sha256:".length)}`;
+	return `${prefix}:${issueUid}`;
 }
 
 /** A keyed write: its key, what it does, to which project, with the input as the caller gave it. */

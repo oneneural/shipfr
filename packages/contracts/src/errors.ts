@@ -65,6 +65,7 @@ export type ErrorCode =
 	| "release.open_issues"
 	| "release.wrong_status"
 	| "release.version_taken"
+	| "bulk.too_many"
 	| "changelog.not_generated"
 	| "validation.failed"
 	| "workflow.invalid"
@@ -187,6 +188,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"release.open_issues": "conflict",
 	"release.wrong_status": "conflict",
 	"release.version_taken": "conflict",
+	"bulk.too_many": "invalid_argument",
 	"changelog.not_generated": "conflict",
 	"validation.failed": "validation_failed",
 	"workflow.invalid": "validation_failed",

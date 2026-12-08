@@ -9,6 +9,8 @@ import {
 	type AnswerRequestInput,
 	type AppendDocInput,
 	type AskRequestInput,
+	BULK_MAX_ITEMS,
+	type BulkEditIssuesInput,
 	type CancelExecutionInput,
 	COMMENT_BODY_MAX,
 	COMMENTS_LIMIT_DEFAULT,
@@ -54,6 +56,7 @@ import {
 	type ExecutionWorkspaceInput,
 	GIT_LINK_NOTE_MAX,
 	GIT_LINK_PATHS_MAX,
+	ISSUE_SORT_KEYS,
 	LIST_PAGE_DEFAULT,
 	LIST_PAGE_MAX,
 	type ListControlsInput,
@@ -331,6 +334,9 @@ export type IssueEditArgs = Project &
 		readonly expected_revision: string;
 	};
 /** Moves an issue along its workflow, or only checks the move (ADR 0012); there is no override over MCP. */
+/** ADR 0031's bulk edit: the session's holder goes with it, and the service names the actor. */
+export type IssueBulkEditArgs = Project &
+	Omit<BulkEditIssuesInput, "scope" | "holder" | "actor" | "reopen">;
 export type IssueMoveArgs = Project & {
 	readonly ref: string;
 	readonly to: string;
@@ -433,6 +439,8 @@ const idempotencyKey = text
 const issueType = text.describe(
 	"A free type slug (1 to 32 characters: a letter, then letters, digits and hyphens), such as feature or bug; written in lowercase.",
 );
+/** One reference or a list of them, each entry possibly comma-separated (ADR 0031's issue query). */
+const refs = z.union([text, list]);
 const milestoneRef = text.describe("A milestone: its ID (m-1, any case) or its UID.");
 const epicRef = text.describe("An epic: its ID (epic-1, any case) or its UID.");
 const cycleRef = text.describe(
@@ -471,29 +479,29 @@ export const issueListSchema = exact<IssueListArgs>()(
 				"true keeps only blocked issues, false only issues not blocked; leave it out for both.",
 			)
 			.exactOptional(),
-		parent: text
+		parent: refs
 			.describe(
-				"Keep only the children of this issue: its readable ID (ATL-42) or UID. data.parent_filter names it.",
+				"Keep only the children of these issues: readable IDs (ATL-42) or UIDs, or none for top-level issues. data.parent_filters names them.",
 			)
 			.exactOptional(),
-		milestone: milestoneRef
+		milestone: refs
 			.describe(
-				"Keep only the issues filed under this milestone: its ID (m-1) or UID. data.milestone_filter names it.",
+				"Keep only the issues filed under these milestones: IDs (m-1) or UIDs, or none for the issues in none. data.milestone_filters names them.",
 			)
 			.exactOptional(),
-		epic: text
+		epic: refs
 			.describe(
-				"Keep only the issues in this epic: its ID (epic-1) or UID, or none for the issues in no epic. data.epic_filter names it.",
+				"Keep only the issues in these epics: IDs (epic-1) or UIDs, or none for the issues in no epic. data.epic_filters names them.",
 			)
 			.exactOptional(),
-		cycle: text
+		cycle: refs
 			.describe(
-				"Keep only the issues in this cycle: its ID (cycle-1) or UID, current or next, or none for the issues in no cycle. data.cycle_filter names it.",
+				"Keep only the issues in these cycles: IDs (cycle-1) or UIDs, current or next, or none for the issues in no cycle. data.cycle_filters names them.",
 			)
 			.exactOptional(),
-		release: text
+		release: refs
 			.describe(
-				"Keep only the issues planned for this release: its ID, UID or version, or none for the issues in no release. data.release_filter names it.",
+				"Keep only the issues planned for these releases: IDs, UIDs or versions, or none for the issues in no release. data.release_filters names them.",
 			)
 			.exactOptional(),
 		label: list
@@ -511,6 +519,27 @@ export const issueListSchema = exact<IssueListArgs>()(
 			.exactOptional(),
 		type: list
 			.describe("Keep only issues of any of these type slugs (feature, bug), any case.")
+			.exactOptional(),
+		priority: list
+			.describe("Keep only issues with any of these priorities: urgent, high, medium, low or none.")
+			.exactOptional(),
+		claimed: z
+			.boolean()
+			.describe(
+				"true keeps only issues with a live claim, false only those without; leave it out for both.",
+			)
+			.exactOptional(),
+		sort: z
+			.enum(ISSUE_SORT_KEYS)
+			.describe(
+				"The order: manual (the project's, the default), priority, created, updated, title or id. Issues without the value go last; ties keep the manual order.",
+			)
+			.exactOptional(),
+		direction: z
+			.enum(["asc", "desc"])
+			.describe(
+				"asc or desc; each sort's first direction when left out (priority, created and updated: desc).",
+			)
 			.exactOptional(),
 		limit,
 		cursor,
@@ -1107,6 +1136,81 @@ export const issueEditSchema = exact<IssueEditArgs>()(
 			.exactOptional(),
 		estimate: estimate.nullable().describe("{ value, unit }; null clears it.").exactOptional(),
 		body: body.describe("The whole new body.").exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const issueBulkEditSchema = exact<IssueBulkEditArgs>()(
+	z.strictObject({
+		project,
+		items: z
+			.array(
+				z
+					.strictObject({
+						ref,
+						project: text
+							.describe(
+								"The issue's project: key, UID or path. Leave it out for a readable ID whose key names a registered project, or an issue of the project above; send back the project UID a dry run answered.",
+							)
+							.exactOptional(),
+						expected_revision: text
+							.describe(
+								"The revision issue_list, issue_show or a dry run showed. Required unless dry_run: the item is written only if its file still has it.",
+							)
+							.exactOptional(),
+					})
+					.readonly(),
+			)
+			.readonly()
+			.describe(
+				`The issues, 1 to ${BULK_MAX_ITEMS}; more is bulk.too_many and nothing is written.`,
+			),
+		change: z
+			.strictObject({
+				status: status.exactOptional(),
+				priority: priority
+					.nullable()
+					.describe("urgent, high, medium or low; null clears it.")
+					.exactOptional(),
+				assignee: assignee
+					.nullable()
+					.describe("One person or agent; null clears it.")
+					.exactOptional(),
+				delegate: delegate.nullable().describe("An agent profile; null clears it.").exactOptional(),
+				labels: labels
+					.nullable()
+					.describe(
+						"The whole new list; [] or null clears it. Not with add_labels or remove_labels.",
+					)
+					.exactOptional(),
+				add_labels: list.describe("Labels to add at the end, in this order.").exactOptional(),
+				remove_labels: list.describe("Labels to remove.").exactOptional(),
+				type: issueType.nullable().describe("A type slug; null clears it.").exactOptional(),
+				milestone: milestoneRef
+					.nullable()
+					.describe("A milestone of each issue's project; null takes it out.")
+					.exactOptional(),
+				epic: epicRef
+					.nullable()
+					.describe("An epic of each issue's project; null takes it out.")
+					.exactOptional(),
+				cycle: cycleRef
+					.nullable()
+					.describe("A cycle of each issue's project; null takes it out.")
+					.exactOptional(),
+				release: releaseRef
+					.nullable()
+					.describe("A planned release of each issue's project; null takes it out.")
+					.exactOptional(),
+			})
+			.readonly()
+			.describe("The one change for every issue: at least one field, with issue_edit's values."),
+		dry_run: z
+			.boolean()
+			.describe(
+				"true: only show what each edit would do, with each issue's project and revision; write nothing.",
+			)
+			.exactOptional(),
 		idempotency_key: idempotencyKey,
 	}),
 );

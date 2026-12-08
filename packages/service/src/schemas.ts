@@ -12,6 +12,7 @@ import {
 	type ArchiveProjectInput,
 	type AskRequestInput,
 	type BindRepositoryInput,
+	type BulkEditIssuesInput,
 	type CancelExecutionInput,
 	type CheckImportBundleInput,
 	type ClaimIssueInput,
@@ -40,6 +41,7 @@ import {
 	type ImportBundleInput,
 	type ImportFileInput,
 	type IndexStatusInput,
+	ISSUE_SORT_KEYS,
 	type IssueContextInput,
 	type ListActivityInput,
 	type ListCommentsInput,
@@ -138,6 +140,9 @@ const list = z.array(text).readonly();
 /** ADR 0030: the shared form of a dispatch key, checked again in core. */
 const dispatchKey = z.string().max(DISPATCH_KEY_MAX).regex(DISPATCH_KEY);
 
+/** A reference filter (ADR 0031): one text, or a list of them. */
+const refs = z.union([text, list]);
+
 const scope = exact<Scope>()(z.strictObject({ cwd: text, project: text.exactOptional() }));
 
 const addProject = exact<AddProjectInput>()(
@@ -197,15 +202,19 @@ const listIssues = exact<ListIssuesInput>()(
 		scope: scope.readonly(),
 		status: list.exactOptional(),
 		blocked: z.boolean().exactOptional(),
-		parent: text.exactOptional(),
-		milestone: text.exactOptional(),
-		epic: text.exactOptional(),
-		cycle: text.exactOptional(),
-		release: text.exactOptional(),
+		parent: refs.exactOptional(),
+		milestone: refs.exactOptional(),
+		epic: refs.exactOptional(),
+		cycle: refs.exactOptional(),
+		release: refs.exactOptional(),
 		label: list.exactOptional(),
 		assignee: list.exactOptional(),
 		delegate: list.exactOptional(),
 		type: list.exactOptional(),
+		priority: list.exactOptional(),
+		claimed: z.boolean().exactOptional(),
+		sort: z.enum(ISSUE_SORT_KEYS).exactOptional(),
+		direction: z.enum(["asc", "desc"]).exactOptional(),
 		limit: z.number().exactOptional(),
 		cursor: text.exactOptional(),
 	}),
@@ -313,6 +322,46 @@ const editIssue = exact<EditIssueInput>()(
 		idempotency_key: text.exactOptional(),
 		holder: holder.exactOptional(),
 		actor: text.exactOptional(),
+	}),
+);
+
+// ADR 0031's bulk edit: the shapes only; core checks the bounds, each value and every item.
+const bulkEditIssues = exact<BulkEditIssuesInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		items: z
+			.array(
+				z
+					.strictObject({
+						ref: text,
+						project: text.exactOptional(),
+						expected_revision: text.exactOptional(),
+					})
+					.readonly(),
+			)
+			.readonly(),
+		change: z
+			.strictObject({
+				status: text.exactOptional(),
+				priority: text.nullable().exactOptional(),
+				assignee: text.nullable().exactOptional(),
+				delegate: text.nullable().exactOptional(),
+				labels: list.nullable().exactOptional(),
+				add_labels: list.exactOptional(),
+				remove_labels: list.exactOptional(),
+				type: text.nullable().exactOptional(),
+				milestone: text.nullable().exactOptional(),
+				epic: text.nullable().exactOptional(),
+				cycle: text.nullable().exactOptional(),
+				release: text.nullable().exactOptional(),
+			})
+			.readonly(),
+		dry_run: z.boolean().exactOptional(),
+		idempotency_key: text.exactOptional(),
+		holder: holder.exactOptional(),
+		actor: text.exactOptional(),
+		// How a reopen was made (ADR 0026); a page's is always `web`.
+		reopen: z.strictObject({ via: text.exactOptional() }).readonly().exactOptional(),
 	}),
 );
 
@@ -1159,6 +1208,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	showIssue,
 	issueContext,
 	editIssue,
+	bulkEditIssues,
 	createIssue,
 	addComment,
 	listComments,

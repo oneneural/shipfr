@@ -402,6 +402,14 @@ export interface IssueListItem extends IssueSummary {
 	readonly claim: ClaimView | null;
 }
 
+/** What `issue list` sorts by (ADR 0031): the project's manual order, or a field, as the web sorts. */
+export const ISSUE_SORT_KEYS = ["manual", "priority", "created", "updated", "title", "id"] as const;
+export type IssueSortKey = (typeof ISSUE_SORT_KEYS)[number];
+export type SortDirection = "asc" | "desc";
+
+/** A reference filter's value as resolved: the record (or issue) by UID and ID, or `none` for the issues without one. */
+export type RefFilter = { readonly uid: string; readonly id: string } | "none";
+
 export interface IssueList {
 	readonly project: ProjectRef;
 	/** The statuses asked for (slugs), in workflow order, or null for every issue. */
@@ -436,8 +444,27 @@ export interface IssueList {
 	/** The types asked for (`type`), in lowercase, as for `label_filter`. Absent when not asked. */
 	readonly type_filter?: readonly string[];
 	/**
+	 * Every reference filter as resolved (ADR 0031), present whenever the filter is used, with one value or several:
+	 * each a `{ uid, id }` or `none`, in the order given. The singular `*_filter` above is present, as before, only
+	 * when exactly one value was given (and, for `parent` and `milestone`, that value isn't `none`).
+	 */
+	readonly parent_filters?: readonly RefFilter[];
+	readonly milestone_filters?: readonly RefFilter[];
+	readonly epic_filters?: readonly RefFilter[];
+	readonly cycle_filters?: readonly RefFilter[];
+	readonly release_filters?: readonly RefFilter[];
+	/** The priorities asked for (`priority`), in lowercase, `none` for no priority. Absent when not asked. */
+	readonly priority_filter?: readonly string[];
+	/** True for only issues with a live claim, false for only those without. Absent when not asked. */
+	readonly claimed_filter?: boolean;
+	/** The order asked for, when it isn't the manual order; absent for the manual order. */
+	readonly sort?: {
+		readonly key: Exclude<IssueSortKey, "manual">;
+		readonly direction: SortDirection;
+	};
+	/**
 	 * In the project's manual order (ADR 0018): by rank, an issue with no rank at its readable number, then by number
-	 * and UID; this page's issues (every one when no limit was asked). A file whose status can't be read is kept by any
+	 * and UID, or by `sort` when asked; this page's issues (every one when no limit was asked). A file whose status can't be read is kept by any
 	 * status filter.
 	 */
 	readonly issues: readonly IssueListItem[];
