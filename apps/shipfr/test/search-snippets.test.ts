@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { DocumentHit, Envelope, SearchHit, SearchResult } from "@shipfr/contracts";
+import { INDEX_SCHEMA_VERSION } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
 import { machine, success } from "./harness.ts";
 import { mcpCall } from "./web-harness.ts";
@@ -172,7 +173,9 @@ describe("search results say why they matched (SHIP-311.1)", () => {
 			expect(again.data, query).toStrictEqual(expected[i]);
 		}
 		const check = new DatabaseSync(join(m.data, "index.sqlite"), { readOnly: true });
-		expect(check.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 11 });
+		expect(check.prepare("PRAGMA user_version").get()).toMatchObject({
+			user_version: INDEX_SCHEMA_VERSION,
+		});
 		check.close();
 	});
 });
