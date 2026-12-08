@@ -35,6 +35,43 @@ describe("the secret patterns", () => {
 		expect(findSecrets(planted.privateKeyHeader())).toMatchObject([{ pattern: "private_key" }]);
 	});
 
+	it("stays linear on many key headers without an END: 1 MiB within 5 times a plain pass over it", () => {
+		const header = planted.privateKeyHeader();
+		const text = `${header}\n`.repeat(Math.ceil(1_048_576 / (header.length + 1)));
+		const cpu = (work: () => unknown): number => {
+			const usage = process.cpuUsage();
+			work();
+			const used = process.cpuUsage(usage);
+			return (used.user + used.system) / 1000;
+		};
+		const median = (values: number[]): number =>
+			values.sort((a, b) => a - b)[values.length >> 1] ?? 0;
+		const plain: number[] = [];
+		const cost: number[] = [];
+		let found = 0;
+		for (let i = 0; i < 5; i += 1) {
+			plain.push(cpu(() => text.replace(/[^\n]/g, "•").length));
+			cost.push(cpu(() => (found = findSecrets(text).length)));
+		}
+		if (found !== text.split("\n").length - 1) expect(found).toBe(text.split("\n").length - 1);
+		if (median(cost) > 5 * median(plain)) {
+			expect({ plain: median(plain), cost: median(cost) }).toBe("within 5 times the plain pass");
+		}
+	});
+
+	it("matches a block only up to the next header, and a header's END only within 16 KiB", () => {
+		const block = planted.privateKeyBlock();
+		const [first, , , end] = block.split("\n");
+		const two = `${first}\n${first}\n${block.split("\n").slice(1).join("\n")}`;
+		expect(findSecrets(two).map((match) => two.slice(match.start, match.end))).toStrictEqual([
+			first,
+			`${first}\n${block.split("\n").slice(1).join("\n")}`,
+		]);
+		const far = `${first}\n${"x".repeat(17_000)}\n${end}`;
+		const [lone] = findSecrets(far);
+		expect(far.slice(lone?.start, lone?.end)).toBe(first);
+	});
+
 	it("matches only a value that stands alone, never one inside a longer word", () => {
 		const github = PLANTED.github_token;
 		for (const text of [

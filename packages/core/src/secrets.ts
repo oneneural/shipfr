@@ -23,11 +23,6 @@ interface Shape {
  * prefix doesn't match. Placeholders such as `ghp_<token>` never match, and nothing is guessed from entropy.
  */
 const SHAPES: readonly Shape[] = [
-	{
-		pattern: "private_key",
-		// The block, through its END line when it has one, so the index masks the key itself too.
-		regex: /-----BEGIN ([A-Z ]*)PRIVATE KEY-----(?:[\s\S]{0,16384}?-----END \1PRIVATE KEY-----)?/g,
-	},
 	{ pattern: "aws_access_key", regex: /(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])/g },
 	{
 		pattern: "github_token",
@@ -51,6 +46,33 @@ const SHAPES: readonly Shape[] = [
 	},
 ];
 
+/** A private key block's first line; the label (`RSA `, `OPENSSH `, `ENCRYPTED `) is short, so its run is bounded. */
+const PRIVATE_KEY_HEADER = /-----BEGIN ([A-Z ]{0,40})PRIVATE KEY-----/g;
+
+/** How far after its header a private key block's END line is looked for. */
+const PRIVATE_KEY_SPAN = 16_384;
+
+/**
+ * Each private key block: its header, through its END line when one follows within `PRIVATE_KEY_SPAN` and before the
+ * next header, so the index masks the key itself too. Linear: the END is found with `indexOf`, never by backtracking.
+ */
+function privateKeys(
+	text: string,
+	found: { pattern: SecretPattern; start: number; end: number }[],
+): void {
+	PRIVATE_KEY_HEADER.lastIndex = 0;
+	const headers = [...text.matchAll(PRIVATE_KEY_HEADER)];
+	for (const [i, header] of headers.entries()) {
+		const start = header.index;
+		const after = start + header[0].length;
+		const limit = Math.min(headers[i + 1]?.index ?? text.length, after + PRIVATE_KEY_SPAN);
+		const close = `-----END ${header[1] ?? ""}PRIVATE KEY-----`;
+		const at = text.slice(after, limit).indexOf(close);
+		const end = at === -1 ? after : after + at + close.length;
+		found.push({ pattern: "private_key", start, end });
+	}
+}
+
 /** A credential shorter than this is never looked for: it would match ordinary words. */
 const CREDENTIAL_MIN = 16;
 
@@ -63,6 +85,7 @@ const CREDENTIAL_CHAR = /[A-Za-z0-9_-]/;
  */
 export function findSecrets(text: string, credentials: readonly string[] = []): SecretMatch[] {
 	const found: { pattern: SecretPattern; start: number; end: number }[] = [];
+	if (mayHold(text, "private_key")) privateKeys(text, found);
 	for (const { pattern, regex } of SHAPES) {
 		// Cheap first: most texts hold no prefix at all.
 		if (!mayHold(text, pattern)) continue;
