@@ -360,6 +360,8 @@ const bulkEditIssues = exact<BulkEditIssuesInput>()(
 		idempotency_key: text.exactOptional(),
 		holder: holder.exactOptional(),
 		actor: text.exactOptional(),
+		// How a reopen was made (ADR 0026); a page's is always `web`.
+		reopen: z.strictObject({ via: text.exactOptional() }).readonly().exactOptional(),
 	}),
 );
 

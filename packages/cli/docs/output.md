@@ -563,8 +563,8 @@ Cycles are optional spans of dates a team plans issues into ([ADR 0031](../../..
 - **The issues:** readable IDs (`issue bulk ATL-42 ATL-43 WEB-7`, each in its own project) or `--where field=values`, repeated to combine: `status`, `label`, `assignee`, `delegate`, `type`, `priority`, `parent`, `milestone`, `epic`, `cycle` and `release` take comma-separated values (`none` for none), `blocked` and `claimed` take `yes` or `no`. `--where` reads the current project, as `issue list` does; no issue found prints `No issue matches --where; nothing to change.` and exits 0.
 - **The change:** `issue edit`'s flags for status, priority, assignee, delegate, labels, type, milestone, epic, cycle and release, with their `--no-` and `--clear` forms; any other is a usage error.
 - **Preview, then apply.** It always runs a dry run first. With `--dry-run` it prints that and stops. Otherwise, on a terminal it prints the preview and asks `Apply to N issues? [y/N]`; without a terminal, or with `--json`, it needs `--yes`, and exits 2 writing nothing without it. It then sends only the issues the preview says would change, at the revision and project the preview read, so an issue changed in between fails alone with `conflict.stale_revision`.
-- **`--json`** (`IssueBulkEdit`): `dry_run`, `change`, `items` (each `{ "ref", "project", "issue", "result", "revision", "error" }`, `result` `changed`, `unchanged`, `failed` or `not_reached`), `projects` (each `{ "project", "changed", "unchanged", "failed", "not_reached" }`) and `counts`.
-- **Text output:** the change, then each project with a line per issue and a count line, then the totals:
+- **`--json`** (`IssueBulkEdit`): `dry_run`, `change`, `items` (each `{ "ref", "project", "issue", "result", "revision", "error", "warnings" }`, `result` `changed`, `unchanged`, `failed` or `not_reached`), `projects` (each `{ "project", "changed", "unchanged", "failed", "not_reached" }`) and `counts`.
+- **Text output:** the change, then each project with a line per issue (its warnings indented under it, such as `warning: idempotency.replayed: ...` on a resend) and a count line, then the totals:
 
   ```text
   Changed: priority low

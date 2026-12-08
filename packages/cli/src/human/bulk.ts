@@ -68,6 +68,10 @@ export function issueBulk(result: IssueBulkEdit, ctx: HumanContext): string {
 			lines.push(
 				`  ${what}  ${item.result === "failed" ? style.bold(outcome) : style.dim(outcome)}`,
 			);
+			// The item's own warnings, under its line, so a replayed or settled write is never mistaken for a fresh one.
+			for (const warning of item.warnings) {
+				lines.push(style.dim(`    warning: ${warning.code}: ${warning.message}`));
+			}
 		}
 		const key =
 			entry.project === null ? "unresolved" : shown(entry.project.key, entry.project.path);

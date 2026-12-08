@@ -335,7 +335,8 @@ export type IssueEditArgs = Project &
 	};
 /** Moves an issue along its workflow, or only checks the move (ADR 0012); there is no override over MCP. */
 /** ADR 0031's bulk edit: the session's holder goes with it, and the service names the actor. */
-export type IssueBulkEditArgs = Project & Omit<BulkEditIssuesInput, "scope" | "holder" | "actor">;
+export type IssueBulkEditArgs = Project &
+	Omit<BulkEditIssuesInput, "scope" | "holder" | "actor" | "reopen">;
 export type IssueMoveArgs = Project & {
 	readonly ref: string;
 	readonly to: string;

@@ -5981,6 +5981,7 @@ describe("issue bulk (ADR 0031, SHIP-337.9)", () => {
 		result,
 		revision: `sha256:${ref.toLowerCase()}`,
 		error: code === undefined ? null : { code: code as never, message: `${ref} is held` },
+		warnings: [],
 	});
 	const answer = (dry: boolean, items: BulkItem[]): IssueBulkEdit => {
 		const counts = { changed: 0, unchanged: 0, failed: 0, not_reached: 0 };
@@ -6065,6 +6066,27 @@ describe("issue bulk (ADR 0031, SHIP-337.9)", () => {
 		);
 		expect(json.code).toBe(2);
 		expect(piped.inputs.every((input) => input.dry_run === true)).toBe(true);
+	});
+
+	it("prints an item's warnings under its line", async () => {
+		const replayed = {
+			...item("ATL-1", "changed"),
+			warnings: [
+				{
+					code: "idempotency.replayed" as const,
+					severity: "warning" as const,
+					message: "Answered from the first edit's receipt.",
+				},
+			],
+		} as BulkItem;
+		const api = fakeApi({ ok: true, value: answer(true, [replayed]), warnings: [] });
+		const shown = await run(["issue", "bulk", "ATL-1", "--priority", "high", "--dry-run"], api, {
+			env: { SHIPFR_ACTOR: "dana", NO_COLOR: "1" },
+		});
+		expect(shown.code).toBe(0);
+		expect(shown.stdout).toContain(
+			"ATL-1  would change\n    warning: idempotency.replayed: Answered from the first edit's receipt.\n",
+		);
 	});
 
 	it("exits 1 when an issue failed, printing every line", async () => {

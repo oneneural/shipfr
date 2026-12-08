@@ -1,5 +1,6 @@
 import type { Scope } from "./api.ts";
 import type { ClaimHolder } from "./claim.ts";
+import type { Diagnostic } from "./diagnostic.ts";
 import type { IssueSummary, ProjectRef } from "./issue.ts";
 
 // Bulk edits (ADR 0031, SHIP-151): one change to many issues, each its own revision-checked write, with a result per
@@ -83,6 +84,11 @@ export interface BulkEditIssuesInput {
 	readonly holder?: ClaimHolder;
 	/** Who edits, named in each change event and the activity log (ADR 0024). */
 	readonly actor?: string;
+	/**
+	 * How a status change that reopens an item was made, for each reopen's review (ADR 0026), as `EditIssueInput`'s
+	 * `reopen.via`; a page's is always `web`. Only with `change.status`.
+	 */
+	readonly reopen?: { readonly via?: string };
 }
 
 /**
@@ -107,6 +113,11 @@ export interface BulkItem {
 		readonly message: string;
 		readonly details?: Readonly<Record<string, unknown>>;
 	} | null;
+	/**
+	 * The item's own warnings, as its `issue edit` gave them: `idempotency.replayed` for an edit a resend answered from
+	 * its receipt, a settled interrupted write's, and the rest. Empty when there are none.
+	 */
+	readonly warnings: readonly Diagnostic[];
 }
 
 export interface BulkCounts {

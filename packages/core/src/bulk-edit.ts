@@ -15,6 +15,7 @@ import {
 	type Scope,
 	type ShipfrError,
 } from "@shipfr/contracts";
+import { parseExpectedRevision } from "./edit-issue.ts";
 import { itemKeyOf, parseIdempotencyKey } from "./idempotency.ts";
 import { keyOfId } from "./issue-ids.ts";
 import { summarizeIssue } from "./issue-view.ts";
@@ -90,6 +91,17 @@ function checkInput(input: Input): Outcome<{ readonly key: string | null }> {
 				);
 			}
 		}
+		// A revision that can't be one refuses the whole bulk, as a missing one does, before any item is written.
+		const revision = parseExpectedRevision(item.expected_revision);
+		if (!revision.ok) {
+			return failure(
+				"invalid_input",
+				`Item ${at + 1} (${ref}): ${revision.error.message} Nothing was written.`,
+				{
+					details: { field: "items.expected_revision", index: at, ref, reason: "bad_revision" },
+				},
+			);
+		}
 		// Revisions come from the scope (ADR 0031): an apply names the revision each item was shown at.
 		if (input.dry_run !== true && item.expected_revision === undefined) {
 			return failure(
@@ -129,6 +141,11 @@ function checkInput(input: Input): Outcome<{ readonly key: string | null }> {
 				details: { field: "change" },
 			},
 		);
+	}
+	if (input.reopen !== undefined && change.status === undefined) {
+		return failure("invalid_input", "reopen is only for a bulk edit that changes status.", {
+			details: { field: "reopen" },
+		});
 	}
 	const key = parseIdempotencyKey(input.idempotency_key);
 	if (!key.ok) return key;
@@ -206,6 +223,7 @@ export async function bulkEditIssues(
 				result: "failed",
 				revision: null,
 				error: errorOf(project.error),
+				warnings: [],
 			};
 			continue;
 		}
@@ -225,6 +243,7 @@ export async function bulkEditIssues(
 				result: "failed",
 				revision: null,
 				error: errorOf(error),
+				warnings: [],
 			};
 		};
 		if (stopped) {
@@ -236,6 +255,7 @@ export async function bulkEditIssues(
 					result: "not_reached",
 					revision: null,
 					error: null,
+					warnings: [],
 				};
 			}
 			continue;
@@ -261,6 +281,7 @@ export async function bulkEditIssues(
 					result: "not_reached",
 					revision: null,
 					error: null,
+					warnings: [],
 				};
 				continue;
 			}
@@ -298,13 +319,12 @@ export async function bulkEditIssues(
 						: { idempotency_key: itemKeyOf(key, uid) }),
 					...(input.holder === undefined ? {} : { holder: input.holder }),
 					...(input.actor === undefined ? {} : { actor: input.actor }),
+					...(input.reopen === undefined ? {} : { reopen: input.reopen }),
 				});
 			} catch (error) {
-				// Something no rule expects: this item failed, and the bulk stops here.
-				const outcome = caught<IssueEdit>(error);
-				if (!outcome.ok) fail(index, outcome.error, shown);
-				stopped = true;
-				continue;
+				// A port's own failure (`store.locked`, `io.failure`, ...) fails this item alone, as a refusal does; only an
+				// error no rule expects (`internal`) stops the bulk.
+				edited = caught<IssueEdit>(error);
 			}
 			if (!edited.ok) {
 				fail(index, edited.error, shown);
@@ -318,6 +338,7 @@ export async function bulkEditIssues(
 				result: edited.value.change === "unchanged" ? "unchanged" : "changed",
 				revision: edited.value.revision,
 				error: null,
+				warnings: edited.warnings,
 			};
 		}
 	}
@@ -332,6 +353,7 @@ export async function bulkEditIssues(
 						result: "not_reached",
 						revision: null,
 						error: null,
+						warnings: [],
 					}
 				: item,
 	);

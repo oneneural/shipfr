@@ -6,7 +6,7 @@ import {
 	type Outcome,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { createShipfr } from "../src/index.ts";
+import { createShipfr, PortFailure } from "../src/index.ts";
 import {
 	ATLAS_UID,
 	descriptorText,
@@ -27,6 +27,8 @@ const WEB_UID = "019b3fa1-2ce8-7000-8000-000000000200";
 const GONE_UID = "019b3fa1-2ce8-7000-8000-000000000300";
 const OLD_UID = "019b3fa1-2ce8-7000-8000-000000000500";
 const KEY = "0b5c2f4e-7a1d-4c3b-9e8f-112233445566";
+/** A revision of the right shape that no file has. */
+const REV = "sha256:000000000000";
 const decoder = new TextDecoder();
 const A: ClaimHolder = { token: "a".repeat(43), actor: "agent-a", via: "cli" };
 
@@ -217,20 +219,39 @@ describe("bulk edits", () => {
 		expect(traces()).toEqual(before);
 	});
 
-	it("refuses a bad input before any write: no items, no change, an unknown field, a missing revision", async () => {
+	it("refuses a bad input before any write: no items, no change, an unknown field, a missing or malformed revision", async () => {
 		const { bulk, traces } = workspace();
 		const before = traces();
 		const asks: [Omit<BulkEditIssuesInput, "scope">, string][] = [
 			[{ items: [], change: { priority: "low" } }, "items"],
-			[{ items: [{ ref: "ATL-1", expected_revision: "sha256:0" }], change: {} }, "change"],
+			[{ items: [{ ref: "ATL-1", expected_revision: REV }], change: {} }, "change"],
 			[
 				{
-					items: [{ ref: "ATL-1", expected_revision: "sha256:0" }],
+					items: [{ ref: "ATL-1", expected_revision: REV }],
 					change: { title: "x" } as unknown as BulkEditIssuesInput["change"],
 				},
 				"change",
 			],
 			[{ items: [{ ref: "ATL-1" }], change: { priority: "low" } }, "items.expected_revision"],
+			// A revision that can't be one, on a later item, refuses the whole bulk before the first is written.
+			[
+				{
+					items: [
+						{ ref: "ATL-1", expected_revision: REV },
+						{ ref: "ATL-2", expected_revision: "nope" },
+					],
+					change: { priority: "low" },
+				},
+				"items.expected_revision",
+			],
+			[
+				{
+					items: [{ ref: "ATL-1", expected_revision: REV }],
+					change: { priority: "low" },
+					reopen: { via: "web" },
+				},
+				"reopen",
+			],
 		];
 		for (const [input, field] of asks) {
 			const refused = await bulk(input);
@@ -271,6 +292,12 @@ describe("bulk edits", () => {
 			await bulk({ items, change: { add_labels: ["urgent-fix"] }, idempotency_key: KEY }),
 		);
 		expect(last.items.map((item) => item.result)).toEqual(["changed", "changed", "changed"]);
+		// Each item says it was answered from its receipt, so a replay never reads as a fresh write.
+		expect(last.items.map((item) => item.warnings.map((warning) => warning.code))).toEqual([
+			["idempotency.replayed"],
+			["idempotency.replayed"],
+			["idempotency.replayed"],
+		]);
 		expect(ports.events.changes.length).toBe(written + 2);
 		expect(text(WEB, "WEB-7-web.md")).toContain("urgent-fix");
 	});
@@ -283,5 +310,60 @@ describe("bulk edits", () => {
 			["changed", null],
 			["failed", "duplicate_item"],
 		]);
+	});
+
+	it("fails an item whose project is locked alone, and goes on with the next project", async () => {
+		const { ports, scoped, text } = workspace();
+		const items = await scoped(["ATL-1", "ATL-2", "WEB-7"], { priority: "low" });
+		const locked = createShipfr({
+			...ports,
+			locks: {
+				withProjectLock: (uid, work) => {
+					if (uid !== ATLAS_UID) return ports.locks.withProjectLock(uid, work);
+					throw new PortFailure({
+						code: "store.locked",
+						message: "Another ShipFR process holds Atlas's lock.",
+					});
+				},
+			},
+		});
+		const result = value(
+			await locked.bulkEditIssues({ scope: { cwd: ATL }, items, change: { priority: "low" } }),
+		);
+		expect(result.items.map((item) => [item.ref, item.result, item.error?.code ?? null])).toEqual([
+			["ATL-1", "failed", "store.locked"],
+			["ATL-2", "failed", "store.locked"],
+			["WEB-7", "changed", null],
+		]);
+		expect(text(WEB, "WEB-7-web.md")).toContain("priority: low");
+		expect(text(ATL, "ATL-1-issue.md")).not.toContain("priority: low");
+	});
+
+	it("stops at an unexpected error: that item fails with internal and the rest are not reached", async () => {
+		const { ports, scoped, text } = workspace();
+		const items = await scoped(["ATL-1", "ATL-2", "WEB-7"], { priority: "low" });
+		const broken = createShipfr({
+			...ports,
+			locks: {
+				withProjectLock: (uid, work) => {
+					if (uid !== ATLAS_UID) return ports.locks.withProjectLock(uid, work);
+					throw new Error("disk on fire");
+				},
+			},
+		});
+		const result = value(
+			await broken.bulkEditIssues({ scope: { cwd: ATL }, items, change: { priority: "low" } }),
+		);
+		expect(result.items.map((item) => [item.ref, item.result, item.error?.code ?? null])).toEqual([
+			["ATL-1", "failed", "internal"],
+			["ATL-2", "not_reached", null],
+			["WEB-7", "not_reached", null],
+		]);
+		expect(result.counts).toEqual({ changed: 0, unchanged: 0, failed: 1, not_reached: 2 });
+		expect(result.projects.map((entry) => [entry.project?.uid, entry.not_reached])).toEqual([
+			[ATLAS_UID, 1],
+			[WEB_UID, 1],
+		]);
+		expect(text(WEB, "WEB-7-web.md")).not.toContain("priority: low");
 	});
 });

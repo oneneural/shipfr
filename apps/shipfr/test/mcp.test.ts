@@ -1225,7 +1225,11 @@ describe("bulk edits over MCP (ADR 0031, SHIP-337.9)", () => {
 		// The same call again: ATL-42's edit replays, nothing is written twice.
 		const after = snapshot(project);
 		const again = data(await call<IssueBulkEdit>(agent, "issue_bulk_edit", args));
-		expect(again.items[0]).toStrictEqual(applied.items[0]);
+		// ATL-42's edit replays from its receipt and says so.
+		expect({ ...again.items[0], warnings: [] }).toStrictEqual(applied.items[0]);
+		expect(again.items[0]?.warnings.map((warning) => warning.code)).toStrictEqual([
+			"idempotency.replayed",
+		]);
 		expect(snapshot(project)).toStrictEqual(after);
 
 		const tooMany = await call(agent, "issue_bulk_edit", {

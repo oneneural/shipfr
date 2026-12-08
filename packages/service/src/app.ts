@@ -587,6 +587,7 @@ const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly comman
 	createCycle: { who: "who created the cycle", command: "shipfr cycle create" },
 	editCycle: { who: "who edited the cycle", command: "shipfr cycle edit" },
 	moveUnfinished: { who: "who moved the issues", command: "shipfr cycle move-unfinished" },
+	bulkEditIssues: { who: "who changed the issues", command: "shipfr issue bulk" },
 	createRelease: { who: "who created the release", command: "shipfr release create" },
 	editRelease: {
 		who: "who edited, shipped or rolled back the release",
@@ -737,12 +738,21 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 		const {
 			actor: _actor,
 			holder: _holder,
+			reopen: _reopen,
 			...rest
 		} = input as {
 			readonly actor?: string;
 			readonly holder?: unknown;
+			readonly reopen?: unknown;
+			readonly change?: { readonly status?: unknown };
 		};
-		return user === undefined ? rest : { ...rest, actor: user };
+		// A status change from a page that moves an issue out of Done is a reopen made from the web (ADR 0026), as for
+		// one issue's edit.
+		const web =
+			typeof rest.change === "object" && rest.change !== null && rest.change.status !== undefined
+				? { reopen: { via: "web" } }
+				: {};
+		return user === undefined ? { ...rest, ...web } : { ...rest, ...web, actor: user };
 	}
 	if (method !== "editIssue" && method !== "rankIssue") return input;
 	const {
