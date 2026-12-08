@@ -18,6 +18,7 @@ import {
 	type ClaimIssueInput,
 	CONTROL_OUTCOMES,
 	CONTROL_STATES,
+	type CreateBackupInput,
 	type CreateCycleInput,
 	type CreateDocInput,
 	type CreateEpicInput,
@@ -1230,6 +1231,16 @@ const exportBundle = exact<ExportBundleInput>()(
 	}),
 );
 
+// `backup create` (ADR 0032): the project, whether the key goes in, and a dry run. No path: the service writes only
+// into the data folder's `backups/`.
+const createBackup = exact<CreateBackupInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		review_key: z.boolean().exactOptional(),
+		dry_run: z.boolean().exactOptional(),
+	}),
+);
+
 // `import bundle` (ADR 0019): its --init, dry run, import (with both revisions the dry run printed) and check.
 const importBundle = exact<ImportBundleInput>()(
 	z.strictObject({
@@ -1363,5 +1374,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	checkImportBundle,
 	importBundle,
 	exportBundle,
+	createBackup,
+	listBackups: none,
 	importFile,
 };

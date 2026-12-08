@@ -184,7 +184,7 @@ export interface ReviewFile {
  * whether its seal checks with this machine's key. A review is never repaired: an invalid or unverified one is shown
  * as it is, and never counts.
  */
-async function viewReview(
+export async function viewReview(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
 	projectUid: string,

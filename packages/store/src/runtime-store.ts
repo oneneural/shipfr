@@ -2,9 +2,11 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
-import { EXECUTION_OUTCOMES } from "@shipfr/contracts";
+import { type BackupRow, EXECUTION_OUTCOMES } from "@shipfr/contracts";
 import {
 	type AllClaimsRead,
+	type BackupRowsRead,
+	type BackupRowsReader,
 	type ClaimDecision,
 	type ClaimEpoch,
 	type ClaimKey,
@@ -178,7 +180,7 @@ export interface RuntimeStoreOptions {
 }
 
 /** The runtime store in `runtime.sqlite`, opened by its first use: the first write. */
-export interface FileRuntimeStore extends RuntimeStore {
+export interface FileRuntimeStore extends RuntimeStore, BackupRowsReader {
 	readonly path: string;
 	/** Closes the database, if it was opened; the next use opens it again. */
 	close(): void;
@@ -332,7 +334,9 @@ export function createFileRuntimeStore(
 		try {
 			if (opened !== undefined) {
 				const db = opened.db;
-				return inReadTransaction(db, () => read({ db, epochs: true, executions: true }));
+				return inReadTransaction(db, () =>
+					read({ db, epochs: true, executions: true, version: RUNTIME_SCHEMA_VERSION }),
+				);
 			}
 			if (!exists(path)) return read(null);
 			reading ??= await openReadOnly(path, busyTimeoutMs);
@@ -350,7 +354,12 @@ export function createFileRuntimeStore(
 			// A file from before claims has none; a read never brings it up.
 			if (version < CLAIMS_SINCE) return read(null);
 			return inReadTransaction(db, () =>
-				read({ db, epochs: version >= EPOCHS_SINCE, executions: version >= EXECUTIONS_SINCE }),
+				read({
+					db,
+					epochs: version >= EPOCHS_SINCE,
+					executions: version >= EXECUTIONS_SINCE,
+					version,
+				}),
 			);
 		} catch (error) {
 			reading?.close();
@@ -746,6 +755,40 @@ export function createFileRuntimeStore(
 						ON CONFLICT (project_uid, runner, instance) DO UPDATE SET seen_at = excluded.seen_at`,
 				).run(projectUid, runner, instance, at);
 				return before?.seen_at ?? null;
+			});
+		},
+		async readBackupRows(projectUid: string): Promise<BackupRowsRead> {
+			return readClaimTables((tables): BackupRowsRead => {
+				if (tables === null) {
+					return {
+						kind: "read",
+						schema: RUNTIME_SCHEMA_VERSION,
+						claimEpochs: [],
+						claims: [],
+						executions: [],
+					};
+				}
+				// Plain objects, in the table's column order, as runtime.json holds them.
+				const rows = (sql: string): BackupRow[] =>
+					(tables.db.prepare(sql).all(projectUid) as unknown as BackupRow[]).map((row) => ({
+						...row,
+					}));
+				return {
+					kind: "read",
+					schema: tables.version,
+					claimEpochs: tables.epochs
+						? rows("SELECT * FROM claim_epochs WHERE project_uid = ?")
+						: [],
+					claims: rows("SELECT * FROM claims WHERE project_uid = ? ORDER BY issue_uid"),
+					// The work tree and the Git folder are this machine's: never in a backup.
+					executions: tables.executions
+						? rows("SELECT * FROM executions WHERE project_uid = ? ORDER BY uid").map((row) => ({
+								...row,
+								worktree_path: null,
+								common_dir: null,
+							}))
+						: [],
+				};
 			});
 		},
 		async readExecutions(projectUid: string): Promise<ExecutionsRead> {
@@ -1262,6 +1305,8 @@ interface ClaimTables {
 	readonly db: DatabaseSync;
 	readonly epochs: boolean;
 	readonly executions: boolean;
+	/** The file's `user_version`. */
+	readonly version: number;
 }
 
 interface Unavailable {

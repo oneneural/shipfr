@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { type Browser, type InputStream, type OutputStream, runCli } from "@shipfr/cli";
 import type { ImageReader, ShipfrApi } from "@shipfr/contracts";
 import {
+	type BackupRowsReader,
 	type Clock,
 	createActivitySink,
 	createReconciler,
@@ -27,6 +28,8 @@ import {
 } from "@shipfr/service";
 import {
 	createBacklogReader,
+	createBackupFolder,
+	createBackupKeyReader,
 	createBundleReader,
 	createFileActivityStore,
 	createFileAgents,
@@ -86,6 +89,8 @@ export interface AppIo {
 	readonly fileOps?: FileOps;
 	/** Tests only: wraps the runtime store, to stop the process at a step of a write (the crash tests). */
 	readonly runtime?: (store: RuntimeStore) => RuntimeStore;
+	/** Tests only: wraps a backup's runtime-rows read, to change a file between its two passes. */
+	readonly backupRows?: (rows: BackupRowsReader) => BackupRowsReader;
 	/** The Node binary and this script, so `shipfr service start` can run the service as a new process. */
 	readonly execPath?: string;
 	readonly entry?: string;
@@ -112,7 +117,10 @@ export interface AppIo {
 	};
 }
 
-type ApiIo = Pick<AppIo, "env" | "platform" | "home" | "clock" | "ids" | "fileOps" | "runtime">;
+type ApiIo = Pick<
+	AppIo,
+	"env" | "platform" | "home" | "clock" | "ids" | "fileOps" | "runtime" | "backupRows"
+>;
 
 /**
  * The real adapters: files, the registry, the project locks, the runtime store and the search index in the data
@@ -137,6 +145,15 @@ function realPorts(
 		},
 		content: createFileContentStore(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
 		seals: createReviewSeals(dataFolder),
+		// Backups (ADR 0032): the service writes them only into `backups/`; `--output` is the CLI's own process's.
+		backup: {
+			files: createShipfrFilesReader(),
+			writer: createZipWriter(),
+			folder: createBackupFolder(dataFolder),
+			rows: io.backupRows === undefined ? runtime : io.backupRows(runtime),
+			key: createBackupKeyReader(dataFolder),
+			version: VERSION,
+		},
 		registry: createFileRegistry(dataFolder),
 		agents: createFileAgents(dataFolder),
 		backlog: createBacklogReader(),
@@ -257,6 +274,11 @@ export function main(io: AppIo): Promise<number> {
 		writeFile: (path, bytes) => writeWhole(resolve(io.cwd, path), bytes),
 		exportArchive: ({ output, ...input }) =>
 			inProcess.exportArchive({
+				...input,
+				...(output === undefined ? {} : { output: resolve(io.cwd, output) }),
+			}),
+		writeBackup: ({ output, ...input }) =>
+			inProcess.writeBackup({
 				...input,
 				...(output === undefined ? {} : { output: resolve(io.cwd, output) }),
 			}),

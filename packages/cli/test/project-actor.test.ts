@@ -40,6 +40,10 @@ async function sent(
 			ok: false,
 			error: { code: "internal", message: "export archive is not used here." },
 		}),
+		writeBackup: async () => ({
+			ok: false,
+			error: { code: "internal", message: "backup --output is not used here." },
+		}),
 		readFile: async () => new TextEncoder().encode("Body.\n"),
 		stdout: { write: () => true, isTTY: false },
 		stderr: { write: () => true, isTTY: false },

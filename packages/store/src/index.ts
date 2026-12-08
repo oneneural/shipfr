@@ -14,6 +14,7 @@ export {
 	type ZipWriterOptions,
 } from "./archive.ts";
 export { createBacklogReader } from "./backlog-folder.ts";
+export { createBackupFolder, createBackupKeyReader } from "./backups.ts";
 export { createBundleReader } from "./bundle-file.ts";
 export {
 	type ClientConfigFile,

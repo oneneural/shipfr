@@ -2,16 +2,8 @@ import { createHash } from "node:crypto";
 import type { ArchiveExport, ExportManifest, Outcome } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { checkLimits } from "../src/export-archive.ts";
-import {
-	type ArchiveEntry,
-	type ArchivePorts,
-	type ArchiveSink,
-	createShipfr,
-	PortFailure,
-	type ShipfrEntry,
-	type ShipfrFileRead,
-	type ShipfrFilesReader,
-} from "../src/index.ts";
+import { type ArchivePorts, createShipfr, PortFailure } from "../src/index.ts";
+import { MemoryArchives, MemoryShipfrFiles } from "./archive-memory.ts";
 import {
 	ATLAS_UID,
 	descriptorText,
@@ -37,89 +29,6 @@ const DESCRIPTOR = descriptorText(ATLAS_UID, "ATL", "Atlas", [
 	"  - key: empty",
 	"    path: notes",
 ]);
-
-type Held = Uint8Array | "symlink" | "other" | "unreadable";
-
-/** `.shipfr/` in memory: each path's bytes, or what else it is. `beforeRead` runs before each read. */
-class MemoryShipfrFiles implements ShipfrFilesReader {
-	readonly files = new Map<string, Held>();
-	reads = 0;
-	lists = 0;
-	beforeRead: ((path: string, read: number) => void) | undefined;
-	beforeList: ((list: number) => void) | undefined;
-
-	set(path: string, held: string | Held): this {
-		this.files.set(
-			path,
-			typeof held === "string" && !KINDS.has(held) ? encoder.encode(held) : (held as Held),
-		);
-		return this;
-	}
-
-	async listShipfrFiles(): Promise<{ kind: "listed"; entries: ShipfrEntry[] }> {
-		this.lists += 1;
-		this.beforeList?.(this.lists);
-		const entries = [...this.files]
-			.sort(([a], [b]) => (a < b ? -1 : 1))
-			.map(
-				([path, held]): ShipfrEntry => ({
-					path,
-					kind: held instanceof Uint8Array ? "file" : held,
-					size: held instanceof Uint8Array ? held.length : 0,
-					modifiedAt: "2026-12-01T10:00:00.000Z",
-				}),
-			);
-		return { kind: "listed", entries };
-	}
-
-	async readShipfrFile(_root: string, path: string, limit: number): Promise<ShipfrFileRead> {
-		this.reads += 1;
-		this.beforeRead?.(path, this.reads);
-		const held = this.files.get(path);
-		if (held === undefined) return { kind: "refused", reason: "missing" };
-		if (!(held instanceof Uint8Array)) return { kind: "refused", reason: "symlink" };
-		if (held.length > limit) return { kind: "refused", reason: "too_large" };
-		return { kind: "read", bytes: held, modifiedAt: "2026-12-01T10:00:00.000Z" };
-	}
-}
-
-const KINDS = new Set(["symlink", "other", "unreadable"]);
-
-/** An archive in memory: what was added, and whether it was committed or aborted. */
-class MemoryArchives {
-	readonly opened: string[] = [];
-	entries: ArchiveEntry[] = [];
-	committed = false;
-	aborted = false;
-	existing = new Set<string>();
-	real: ((target: string) => string) | undefined;
-	failAdd: ((entry: ArchiveEntry) => void) | undefined;
-
-	writer() {
-		return {
-			open: async (target: string) => {
-				this.opened.push(target);
-				if (this.existing.has(target)) return { kind: "exists" as const };
-				this.entries = [];
-				const sink: ArchiveSink = {
-					add: async (entry) => {
-						this.failAdd?.(entry);
-						this.entries.push(entry);
-					},
-					commit: async () => {
-						if (this.existing.has(target)) return { kind: "exists" as const };
-						this.committed = true;
-						return { kind: "written" as const, bytes: 1234 };
-					},
-					abort: async () => {
-						this.aborted = true;
-					},
-				};
-				return { kind: "opened" as const, sink, real: this.real?.(target) ?? target };
-			},
-		};
-	}
-}
 
 function atlas() {
 	const content = new MemoryContent()
@@ -378,6 +287,73 @@ describe("export archive", () => {
 		expect(archives.committed).toBe(false);
 	});
 
+	it("carries the local images an issue body names, as images.ts resolves them (ADR 0032's amendment)", async () => {
+		const { api, archives, files, content } = atlas();
+		const body = [
+			"![sketch](assets/sketch.png)",
+			"![again](./assets/sketch.png)",
+			"![flow](docs/flow.png)",
+			"![up](../outside.png)",
+			"![big](assets/big.png)",
+			"![link](assets/link.png)",
+			"![remote](https://example.com/a.png)",
+			"![hidden](.cache/a.png)",
+			"![gone](assets/missing.png)",
+			"![svg](assets/logo.svg)",
+		].join("\n");
+		files.set(".shipfr/issues/ATL-1-sign-in.md", issueText(1).replace("Body of 1.", body));
+		content
+			.document(ROOT, "assets/sketch.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9]))
+			.document(ROOT, "assets/big.png", new Uint8Array(10 * 1024 * 1024 + 1))
+			.document(ROOT, "assets/link.png", new Uint8Array([1]))
+			.document(ROOT, ".cache/a.png", new Uint8Array([1]))
+			.document(ROOT, "assets/logo.svg", "<svg/>");
+		content.outsideMount.add(`${ROOT}/assets/link.png`);
+		const result = ok(await run(api));
+		const paths = archives.entries.map((e) => e.path);
+		expect(paths).toContain("atlas/assets/");
+		expect(paths).toContain("atlas/assets/sketch.png");
+		// Once, though two addresses name it; the mount's image stays the mount's.
+		expect(paths.filter((p) => p === "atlas/assets/sketch.png")).toHaveLength(1);
+		expect(paths.filter((p) => p === "atlas/docs/flow.png")).toHaveLength(1);
+		for (const left of ["big.png", "link.png", "outside.png", ".cache/a.png", "logo.svg"]) {
+			expect(paths.some((p) => p.endsWith(left))).toBe(false);
+		}
+		expect(result.skipped).toContainEqual({ path: "assets/big.png", reason: "too_large" });
+		expect(result.skipped).toContainEqual({ path: "assets/link.png", reason: "symlink" });
+		expect(result.counts.find((c) => c.role === "image")).toEqual({ role: "image", files: 2 });
+		const listed = manifestOf(archives).files.find((f) => f.path === "assets/sketch.png");
+		expect(listed).toEqual({
+			path: "assets/sketch.png",
+			role: "image",
+			size: 5,
+			sha256: sha(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9])),
+		});
+		const otherFiles = manifestOf(archives).left_out.find((i) => i.what === "other_mount_files");
+		expect(otherFiles?.why).not.toContain("issue body");
+	});
+
+	it("fails with export.changed when an image an issue body names changes between the two passes", async () => {
+		const { api, archives, files, content } = atlas();
+		files.set(
+			".shipfr/issues/ATL-1-sign-in.md",
+			issueText(1).replace("Body of 1.", "![sketch](assets/sketch.png)"),
+		);
+		content.document(ROOT, "assets/sketch.png", new Uint8Array([1, 2, 3]));
+		const { readDocument } = content;
+		let reads = 0;
+		content.readDocument = async (...args) => {
+			if (args[2].path === "assets/sketch.png") {
+				reads += 1;
+				if (reads === 2) content.document(ROOT, "assets/sketch.png", new Uint8Array([4]));
+			}
+			return readDocument.apply(content, args);
+		};
+		const outcome = await run(api);
+		expect(outcome.ok ? null : outcome.error.details).toEqual({ paths: ["assets/sketch.png"] });
+		expect(archives.committed).toBe(false);
+	});
+
 	it("fails with export.changed when a document changes between the two passes", async () => {
 		const { api, archives, content } = atlas();
 		const { readDocument } = content;
@@ -448,6 +424,7 @@ describe("export archive", () => {
 			sha256: "",
 			modifiedAt: "",
 			source: { kind: "shipfr" as const },
+			bytes: null,
 		});
 		const many = Array.from({ length: 65_535 }, (_, n) => file(n, 1));
 		expect(checkLimits("atlas", many, [], 100)?.ok).toBe(false);

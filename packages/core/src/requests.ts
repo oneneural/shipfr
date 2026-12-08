@@ -467,7 +467,7 @@ function checkProject(
  * A resolution file as it is on disk (ADR 0029): its values, every problem, and whether its seal checks with this
  * machine's key. A resolution is never repaired.
  */
-async function viewResolutionFile(
+export async function viewResolutionFile(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
 	projectUid: string,

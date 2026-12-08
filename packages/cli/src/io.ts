@@ -1,10 +1,12 @@
 import type {
 	ArchiveExport,
+	BackupCreated,
 	ExportArchiveInput,
 	McpControl,
 	Outcome,
 	ServiceControl,
 	ShipfrApi,
+	WriteBackupInput,
 } from "@shipfr/contracts";
 
 // Everything the CLI takes from its process.
@@ -51,6 +53,11 @@ export interface CliIo {
 	 * `output` is relative to `cwd`; never replaces a file.
 	 */
 	exportArchive(input: ExportArchiveInput): Promise<Outcome<ArchiveExport>>;
+	/**
+	 * Writes a backup to `--output` (`backup create`, ADR 0032) in this process, never through the service. `output` is
+	 * relative to `cwd`; never replaces a file.
+	 */
+	writeBackup(input: WriteBackupInput): Promise<Outcome<BackupCreated>>;
 	/** Starts, inspects and stops the local service. */
 	readonly service: ServiceControl;
 	/** Serves MCP on standard input and output (`shipfr mcp start`). */
