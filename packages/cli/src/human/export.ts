@@ -93,6 +93,7 @@ export const SKIP_REASON: Readonly<Record<ExportSkipReason, string>> = {
 	not_regular: "not a regular file",
 	too_large: "too large",
 	unreadable: "can't be read",
+	name_too_long: "its name is too long to restore",
 };
 
 /** `export archive` (SHIP-315.2): what the archive holds, where it went, what was skipped and how to unpack it. */

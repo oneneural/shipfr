@@ -561,6 +561,36 @@ describe("backup create", () => {
 		expect(archives.entries.some((e) => e.path === "atlas/docs/guide.md")).toBe(true);
 	});
 
+	it("skips a file whose name in the zip is longer than a restore reads, as name_too_long, and keeps one at the caps", async () => {
+		const { api, files, archives } = atlas();
+		// "atlas/.shipfr/x/" is 16 bytes: three 250-byte levels and a 255-byte one make 1,024 exactly.
+		const atCaps = `.shipfr/x/${"k".repeat(250)}/${"k".repeat(250)}/${"k".repeat(250)}/${"k".repeat(255)}`;
+		const long = `.shipfr/x/${`${"l".repeat(250)}/`.repeat(4)}${"l".repeat(8)}`;
+		const deep = `.shipfr/x/${"d/".repeat(61)}f.md`;
+		const segment = `.shipfr/x/${"s".repeat(253)}.md`;
+		const accented = `.shipfr/x/${"é".repeat(128)}.md`;
+		for (const path of [atCaps, long, deep, segment, accented]) files.set(path, "kept?\n");
+		expect(new TextEncoder().encode(`atlas/${atCaps}`).length).toBe(1024);
+		expect(`atlas/${deep}`.split("/")).toHaveLength(65);
+
+		const dry = ok(await create(api, { dry_run: true }));
+		const tooLong = dry.skipped.filter((s) => s.reason === "name_too_long").map((s) => s.path);
+		expect(tooLong).toEqual([deep, long, segment, accented].sort());
+
+		const made = ok(await create(api));
+		expect(made.skipped).toEqual(dry.skipped);
+		const names = archives.entries.map((e) => e.path);
+		expect(names).toContain(`atlas/${atCaps}`);
+		for (const path of tooLong) expect(names).not.toContain(`atlas/${path}`);
+		for (const name of names) {
+			expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(1024);
+			expect(name.replace(/\/$/, "").split("/").length).toBeLessThanOrEqual(64);
+		}
+		const manifest = json<ExportManifest>(entry(archives, "atlas/shipfr-export.json"));
+		expect(manifest.skipped.filter((s) => s.reason === "name_too_long")).toHaveLength(4);
+		expect(manifest.files.some((f) => f.path === atCaps)).toBe(true);
+	});
+
 	it("is unavailable without the backup ports", async () => {
 		const content = new MemoryContent().descriptor(ROOT, DESCRIPTOR);
 		const registry = new MemoryRegistry().with({

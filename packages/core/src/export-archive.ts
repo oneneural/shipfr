@@ -1,5 +1,8 @@
 import {
 	type ArchiveExport,
+	BACKUP_NAME_MAX_BYTES,
+	BACKUP_NAME_MAX_DEPTH,
+	BACKUP_SEGMENT_MAX_BYTES,
 	EXPORT_FILE_MAX_BYTES,
 	EXPORT_FILE_ROLES,
 	EXPORT_LEFT_OUT,
@@ -203,21 +206,31 @@ export function countsOf(
 }
 
 /**
- * Pass 1 of a content part (ADR 0025): every file listed, read and hashed, and the manifest made. `keep` keeps the
- * Markdown files' bytes for a backup's link audit. A file gone while it read is `export.changed`.
+ * Pass 1 of a content part (ADR 0025): every file listed, read and hashed, and the manifest made. For a backup
+ * (ADR 0032), `backup` keeps the Markdown files' bytes for its link audit and skips a file whose name in the zip is
+ * longer than a restore reads (`name_too_long`), so no backup is made that can't restore. A file gone while it read is
+ * `export.changed`.
  */
 export async function planContent(
 	content: ContentReader,
 	reader: ShipfrFilesReader,
 	version: string,
 	project: ProjectDetail,
-	keep: boolean,
+	backup: boolean,
 ): Promise<Outcome<ContentPlan>> {
 	const root = rootName(project.path);
-	const survey = await surveyFiles(content, reader, project, { hash: true, keep });
+	const survey = await surveyFiles(content, reader, project, { hash: true, keep: backup });
 	if (survey.gone.length > 0) return changedError(project, survey.gone);
-	const files = [...survey.files].sort((a, b) => compare(a.path, b.path));
-	const skipped = [...survey.skipped].sort((a, b) => compare(a.path, b.path));
+	const tooLong = (file: Planned): boolean => backup && !restorable(`${root}/${file.path}`);
+	const files = survey.files
+		.filter((file) => !tooLong(file))
+		.sort((a, b) => compare(a.path, b.path));
+	const skipped = [
+		...survey.skipped,
+		...survey.files
+			.filter(tooLong)
+			.map((file) => ({ path: file.path, reason: "name_too_long" as const })),
+	].sort((a, b) => compare(a.path, b.path));
 	const folders = foldersOf(files, survey.mountFolders);
 	const manifest: ExportManifest = {
 		shipfr_export: EXPORT_MANIFEST_VERSION,
@@ -719,6 +732,16 @@ export function existsError<T = ArchiveExport>(
 }
 
 /** The project root folder's name, the archive's top folder: its last segment, in NFC. */
+/** Whether a restore reads an entry of this name: within `BACKUP_NAME_MAX_BYTES`, the depth and the segment caps. */
+function restorable(name: string): boolean {
+	const segments = name.split("/");
+	return (
+		encoder.encode(name).length <= BACKUP_NAME_MAX_BYTES &&
+		segments.length <= BACKUP_NAME_MAX_DEPTH &&
+		segments.every((segment) => encoder.encode(segment).length <= BACKUP_SEGMENT_MAX_BYTES)
+	);
+}
+
 function rootName(path: string): string {
 	const segments = path.split(/[\\/]+/).filter((segment) => segment !== "");
 	return (segments.at(-1) ?? "project").normalize("NFC");

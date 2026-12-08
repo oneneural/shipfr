@@ -70,7 +70,9 @@ export type ExportSkipReason =
 	/** Larger than `EXPORT_FILE_MAX_BYTES`, or an image larger than `MAX_IMAGE_BYTES`. */
 	| "too_large"
 	/** It couldn't be opened, such as for want of permission. */
-	| "unreadable";
+	| "unreadable"
+	/** A backup only: its name in the zip is longer than a restore reads (`BACKUP_NAME_MAX_BYTES` and the rest). */
+	| "name_too_long";
 
 export interface ExportSkipped {
 	readonly path: string;

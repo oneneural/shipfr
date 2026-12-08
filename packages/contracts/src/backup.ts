@@ -26,6 +26,16 @@ export const BACKUPS_FOLDER = "backups";
 /** The largest `backup.json` `backup list` reads; a larger one lists as unreadable. */
 export const BACKUP_MANIFEST_MAX_BYTES = 16 * 1024 * 1024;
 
+/**
+ * The longest entry name a restore reads (ADR 0032): 1,024 bytes in UTF-8 (macOS's `PATH_MAX`, so a restored path fits
+ * every system ShipFR runs on, with room for the target folder), 64 levels and 255 bytes a level (`NAME_MAX`). A backup
+ * skips a file whose name in the zip (`<root>/<path>`) is longer, as `name_too_long`, so it never makes one that can't
+ * restore; the zip reader refuses one with `unsafe_entry`.
+ */
+export const BACKUP_NAME_MAX_BYTES = 1024;
+export const BACKUP_NAME_MAX_DEPTH = 64;
+export const BACKUP_SEGMENT_MAX_BYTES = 255;
+
 /** The note a backup holding the key carries (ADR 0032). */
 export const BACKUP_KEY_NOTE =
 	"This backup holds the key that seals approvals: keep it like a password";
