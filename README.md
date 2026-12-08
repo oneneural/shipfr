@@ -5,7 +5,8 @@
   </picture>
 </p>
 
-<p align="center">Local-first project management for solo developers and their coding agents.</p>
+<p align="center">Plan, document and ship with your coding agents.</p>
+<p align="center">Issues, docs and decisions in one place. A simple agent harness for solo developers building complex software.</p>
 <p align="center"><sub>Plans are cheap. This ship is for real.</sub></p>
 
 Plan your work in the web app or CLI. Connect your coding agent over MCP and it can pick up a ready issue, claim it and submit its work for your review. The issue itself is a Markdown file you can open in your editor.

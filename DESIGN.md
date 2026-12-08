@@ -205,7 +205,7 @@ How ShipFR looks, moves and speaks, for people and coding agents changing the we
 
 ## Overview
 
-ShipFR is local-first project management for solo developers and their coding agents: issues and docs as Markdown files, one local web app, a CLI and an MCP server over the same files. The interface should feel effortless: the important information is in view, a common action takes one keystroke, and the screen stays quiet until something needs attention. ShipFR has its own identity, layout and brand.
+ShipFR is a local-first way for solo developers to plan, document and ship with their coding agents: issues, docs and decisions as Markdown files, one local web app, a CLI and an MCP server over the same files. The interface should feel effortless: the important information is in view, a common action takes one keystroke, and the screen stays quiet until something needs attention. ShipFR has its own identity, layout and brand.
 
 Principles:
 

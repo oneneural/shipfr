@@ -3,7 +3,7 @@
 	"version": "0.12.0-pre.1",
 	"private": true,
 	"type": "module",
-	"description": "Local-first project management for solo developers and their coding agents, with Markdown issues, a CLI, an MCP server and a web app.",
+	"description": "Plan, document and ship with your coding agents. Issues, docs and decisions in one place. A simple agent harness for solo developers building complex software.",
 	"license": "AGPL-3.0-or-later",
 	"homepage": "https://shipfr.dev",
 	"repository": {
