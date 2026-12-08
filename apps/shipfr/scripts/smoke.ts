@@ -2582,7 +2582,8 @@ try {
 	check(JSON.stringify(listedBackups.data).includes(basename(backupFile)), "backup list lists it");
 	const homeB = join(root, "home-b");
 	mkdirSync(homeB);
-	const envB = { ...shipfrEnv, HOME: homeB, SHIPFR_HOME: join(root, "shipfr-data-b") };
+	const dataB = join(root, "shipfr-data-b");
+	const envB = { ...shipfrEnv, HOME: homeB, SHIPFR_HOME: dataB };
 	const restoreDry = json(
 		["backup", "restore", backupFile, "--dry-run"],
 		homeB,
@@ -2593,7 +2594,8 @@ try {
 	check(
 		restoreDry.registration === "would_register" &&
 			restoreDry.links?.missing?.length === 0 &&
-			!existsSync(join(homeB, "ShipFR")),
+			!existsSync(join(homeB, "ShipFR")) &&
+			!existsSync(dataB),
 		"backup restore --dry-run on the second machine would register IMP, loses no link and writes nothing",
 	);
 	const restoredB = json(["backup", "restore", backupFile], homeB, "backup.restore", true, envB)

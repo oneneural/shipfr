@@ -167,12 +167,17 @@ function versions(root: string): Record<string, number> {
 
 /**
  * Every path under a machine's home, less the compile cache the built binary keeps in `~/.cache` (Node's, not ShipFR's
- * data) and the home folder's own entry, which that cache's folder changes.
+ * data), the home folder's own entry, which that cache's folder changes, and SQLite's `-wal` and `-shm` beside a store,
+ * which a read may add or touch (as backup.test.ts leaves them out).
  */
 function homeState(m: M): Record<string, string> {
 	return Object.fromEntries(
 		Object.entries(snapshot(m.home)).filter(
-			([path]) => path !== "." && !path.startsWith("./.cache"),
+			([path]) =>
+				path !== "." &&
+				!path.startsWith("./.cache") &&
+				!path.endsWith("-shm") &&
+				!path.endsWith("-wal"),
 		),
 	);
 }
@@ -339,9 +344,11 @@ describe("back up, restore and upgrade on two machines (SHIP-345.7)", () => {
 
 		// With a format step, B upgrades Atlas: a dry run with each file and a plan revision, then the apply after a
 		// snapshot. The IDs, links and approval stay; a second dry run finds nothing left.
+		const beforePlan = homeState(b);
 		const plan = data<ProjectUpgrade>(b, ["project", "upgrade", "--dry-run"], target, {
 			upgrading: true,
 		});
+		expect(homeState(b)).toStrictEqual(beforePlan);
 		expect(plan.files.length).toBeGreaterThan(idsA.length);
 		expect(plan.plan_revision).toMatch(/^sha256:[0-9a-f]{64}$/);
 		const applied = data<ProjectUpgrade>(
