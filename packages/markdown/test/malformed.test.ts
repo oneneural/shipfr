@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseIssue, revisionOf } from "../src/index.ts";
+import { parseIssue, parseYamlFile, revisionOf } from "../src/index.ts";
 import { fixture, malformedCases, type RejectCase, refusedCases, setStatus } from "./cases.ts";
 
 function expectNoEdit({ name, code, line }: RejectCase, errorCode: "malformed" | "refused"): void {
@@ -66,3 +66,34 @@ describe("YAML safety", () => {
 		expect(parseIssue(bytes)).toMatchObject({ ok: true, data: { x: "() => 1" } });
 	});
 });
+
+// SHIP-346.5, ADR 0033: a YAML diagnostic's message is the parser's own words with no code frame (`prettyErrors`
+// off), so it never quotes the file, and a log line that names one shows nothing of what the file holds.
+describe("a YAML diagnostic never quotes the file", () => {
+	const planted = ["gh", "p_", "Zx9".repeat(12)].join("");
+	const texts = [
+		`title: a: ${planted}\n`,
+		`title: [${planted}\nnext: x\n`,
+		`title: "${planted}\n`,
+		`title: ${planted}\ntitle: ${planted}\n`,
+		`title: !tag ${planted}\n  bad: indent\n`,
+	];
+	it.each(texts)("%#", (text) => {
+		const encoder = new TextEncoder();
+		const messages = [
+			...diagnosticsOf(parseYamlFile(encoder.encode(text))),
+			...diagnosticsOf(parseIssue(encoder.encode(`---\n${text}---\nBody.\n`))),
+		];
+		expect(messages.length).toBeGreaterThan(0);
+		for (const message of messages) {
+			if (message.includes(planted) || message.includes("\n")) expect(message).toBe("no quote");
+		}
+	});
+});
+
+function diagnosticsOf(result: {
+	ok: boolean;
+	diagnostics?: readonly { message: string }[];
+}): string[] {
+	return result.ok ? [] : (result.diagnostics ?? []).map((d) => d.message);
+}

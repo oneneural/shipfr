@@ -12,6 +12,7 @@ import {
 import { replaceFile } from "./atomic.ts";
 import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
+import { jsonFault } from "./json-fault.ts";
 import { type LockOptions, withLock } from "./lock.ts";
 
 /** The registry format version this ShipFR reads and writes. */
@@ -263,19 +264,24 @@ function indexOf(current: RegistryFile, entry: RegistryEntry, what: string): num
 }
 
 function parseRegistry(path: string, text: string): RegistryFile {
-	const invalid = (why: string): PortFailure =>
-		new PortFailure({
-			code: "store.registry_invalid",
-			message: `The registry ${path} ${why}. ShipFR never overwrites it.`,
-			hint: "Fix the file by hand or move it aside; moving it aside unregisters every project.",
-			details: { path },
-		});
+	const invalid = (why: string, cause?: unknown): PortFailure =>
+		new PortFailure(
+			{
+				code: "store.registry_invalid",
+				message: `The registry ${path} ${why}. ShipFR never overwrites it.`,
+				hint: "Fix the file by hand or move it aside; moving it aside unregisters every project.",
+				details: { path },
+			},
+			// The parser's error, so a log line names it by class and never quotes it (ADR 0033).
+			cause === undefined ? undefined : { cause },
+		);
 
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);
 	} catch (error) {
-		throw invalid(`is not valid JSON (${error instanceof Error ? error.message : String(error)})`);
+		// The position only: the parser's message quotes the text around it (ADR 0033).
+		throw invalid(`is not valid JSON${jsonFault(text, error)}`, error);
 	}
 	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
 		throw invalid("is not a JSON object");

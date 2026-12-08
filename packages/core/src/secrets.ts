@@ -76,12 +76,10 @@ function privateKeys(
 /** A credential shorter than this is never looked for: it would match ordinary words. */
 const CREDENTIAL_MIN = 16;
 
-/** The characters a credential is made of (base64url), so one inside a longer run of them doesn't match. */
-const CREDENTIAL_CHAR = /[A-Za-z0-9_-]/;
-
 /**
- * Every secret in `text`: the patterns, and each of `credentials` (ShipFR's own live ones, passed in by the caller)
- * where it stands alone. Sorted by position; where two overlap, the first (the longer at a tie) is kept.
+ * Every secret in `text`: the patterns, where each stands alone, and each of `credentials` (ShipFR's own live ones,
+ * passed in by the caller) wherever it appears, even inside a longer word: 16 or more random characters are never an
+ * ordinary word, and a token run into other text (`id_<token>`) is still the token. Sorted by position; where two overlap, the first (the longer at a tie) is kept.
  */
 export function findSecrets(text: string, credentials: readonly string[] = []): SecretMatch[] {
 	const found: { pattern: SecretPattern; start: number; end: number }[] = [];
@@ -99,11 +97,8 @@ export function findSecrets(text: string, credentials: readonly string[] = []): 
 		let at = text.indexOf(credential);
 		while (at !== -1) {
 			const end = at + credential.length;
-			const alone =
-				(at === 0 || !CREDENTIAL_CHAR.test(text[at - 1] ?? "")) &&
-				(end === text.length || !CREDENTIAL_CHAR.test(text[end] ?? ""));
-			if (alone) found.push({ pattern: "shipfr_credential", start: at, end });
-			at = text.indexOf(credential, at + 1);
+			found.push({ pattern: "shipfr_credential", start: at, end });
+			at = text.indexOf(credential, end);
 		}
 	}
 	if (found.length === 0) return [];

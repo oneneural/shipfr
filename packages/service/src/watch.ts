@@ -6,6 +6,8 @@
  * here by shape, so the service doesn't import core.
  */
 
+import type { LogSink } from "@shipfr/contracts";
+
 /** A registered project, as the registry has it. */
 export interface WatchedProject {
 	readonly uid: string;
@@ -36,7 +38,8 @@ export type WatchResult =
 			readonly mounts?: readonly WatchMount[];
 	  }
 	| { readonly kind: "locked" }
-	| { readonly kind: "failed"; readonly message: string };
+	/** `error`: what failed, for the log's funnel to say (a parser's message is left out). */
+	| { readonly kind: "failed"; readonly message: string; readonly error?: unknown };
 
 /** Core's reconciler, by shape. */
 export interface WatchReconciler {
@@ -127,8 +130,8 @@ export interface ProjectWatchingOptions {
 	 * of writes (a Backlog.md import) is not taken for dropped events (SHIP-282.10). Default 1 s.
 	 */
 	readonly eventLatencyMs?: number;
-	/** One line for the service's log: a watcher that failed or was started again, never a file's content. */
-	readonly log?: (line: string) => void;
+	/** One line for the service's log, through the funnel: a watcher that failed or was started again, never a file's content. */
+	readonly log?: LogSink;
 	/**
 	 * Tests only: called with the project's folder once the full look `armGraceMs` after one of its watchers started
 	 * has run, so a test can wait for it instead of guessing how long it takes on a busy machine.
@@ -264,7 +267,8 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 		if (count === undefined || w.capLogged || count.total <= count.watched) return;
 		w.capLogged = true;
 		log(
-			`watch: ${w.entry.path}: ${count.total} mount folders, watching ${count.watched}; the rest are checked every ${checkMs} ms`,
+			"watch",
+			`${w.entry.path}: ${count.total} mount folders, watching ${count.watched}; the rest are checked every ${checkMs} ms`,
 		);
 	};
 
@@ -294,7 +298,10 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 					w.armLook ||= armLook;
 					return;
 				}
-				if (result.kind === "failed") log(`watch: ${w.entry.path}: ${result.message}`);
+				if (result.kind === "failed") {
+					if (result.error === undefined) log("watch", `${w.entry.path}: ${result.message}`);
+					else log("watch", w.entry.path, result.error);
+				}
 				if (
 					result.kind === "reconciled" &&
 					result.mounts !== undefined &&
@@ -308,7 +315,7 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 					noteCap(w);
 				}
 			} catch (error) {
-				log(`watch: ${w.entry.path}: ${error instanceof Error ? error.message : String(error)}`);
+				log("watch", w.entry.path, error);
 			}
 			if (armLook) onArmLook(w.entry.path);
 		})();
@@ -371,7 +378,7 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 			}
 			if (lost) {
 				if (Date.now() >= fastUntil) {
-					log(`watch: a change came with no file event; checking every ${fastCheckMs} ms`);
+					log("watch", `a change came with no file event; checking every ${fastCheckMs} ms`);
 				}
 				fastUntil = Date.now() + fastForMs;
 			}
@@ -456,7 +463,7 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 				w.folders?.close();
 				w.folders = null;
 				watchersChanged();
-				log(`watch: ${w.entry.path}: ${h.message}; watching again in ${rearmMs} ms`);
+				log("watch", `${w.entry.path}: ${h.message}; watching again in ${rearmMs} ms`);
 				if (w.rearm !== undefined) clearTimeout(w.rearm);
 				w.rearm = setTimeout(() => {
 					w.rearm = undefined;
@@ -535,7 +542,7 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 		chain = chain
 			.then(() => (closed ? undefined : work()))
 			.catch((error: unknown) => {
-				log(`watch: ${error instanceof Error ? error.message : String(error)}`);
+				log("watch", "", error);
 			});
 		return chain;
 	};

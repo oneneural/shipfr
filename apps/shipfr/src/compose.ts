@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { type Browser, type InputStream, type OutputStream, runCli } from "@shipfr/cli";
-import type { ImageReader, ShipfrApi } from "@shipfr/contracts";
+import type { ImageReader, LogSink, Outcome, ShipfrApi } from "@shipfr/contracts";
 import {
 	type BackupRowsReader,
 	type Clock,
@@ -54,10 +54,15 @@ import {
 	type FileActivityStore,
 	type FileOps,
 	type FileRuntimeStore,
+	type HolderTokens,
 	resolveDataFolder,
 	watchProjectFolders,
 } from "@shipfr/store";
 import { systemBrowser } from "./browser.ts";
+import { createLogFunnel, funnelledOutput, type LogFunnel } from "./log-funnel.ts";
+
+export { createLogFunnel, logModeOf, routeConsole } from "./log-funnel.ts";
+
 import { mcpApi } from "./mcp-api.ts";
 import { createMcpControl } from "./mcp-control.ts";
 import { mcpDoctor } from "./mcp-doctor.ts";
@@ -107,6 +112,11 @@ export interface AppIo {
 	readonly onShutdownSignal?: (stop: () => void) => void;
 	/** The process's own standard input and output, for `shipfr mcp start` to speak MCP over. */
 	readonly stdio?: { readonly input: Readable; readonly output: Writable };
+	/**
+	 * The funnel every log line goes through (ADR 0033); `bin.ts` makes it over the process's stderr, so its uncaught
+	 * error handlers share the credentials it holds. One over `stderr` when left out.
+	 */
+	readonly logs?: LogFunnel;
 	/** Tests only: what `shipfr open` opens links with, instead of the system's browser. */
 	readonly browser?: Browser;
 	/** Tests only: run in-process even while a service runs, to race the two. */
@@ -200,7 +210,7 @@ function realPorts(
  */
 export function createServing(
 	io: ApiIo & Pick<AppIo, "watch">,
-	log: (line: string) => unknown,
+	log: LogSink,
 ): (events: EventSink) => {
 	api: ShipfrApi;
 	images: ImageReader;
@@ -210,13 +220,12 @@ export function createServing(
 } {
 	return (events) => {
 		const ports = realPorts(io);
-		const stamp = (line: string): void => void log(`${new Date().toISOString()} ${line}`);
 		// Each change goes to the event stream and the activity log (ADR 0024); a skipped entry is logged once per reason.
 		const logged = new Set<string>();
 		const recorder = createActivitySink(ports.activity, ports.clock, (skipped) => {
 			if (logged.has(skipped.reason)) return;
 			logged.add(skipped.reason);
-			stamp(`activity not recorded: ${skipped.message}`);
+			log("activity", `not recorded: ${skipped.message}`);
 		});
 		// The watching's reads take turns with the requests (SHIP-148.2).
 		const reconciler = createReconciler(
@@ -230,20 +239,21 @@ export function createServing(
 			// Settled as each project's next write would settle it, its claim changes published like a write's.
 			recover: async () => {
 				for (const result of await settleOnStart({ ...ports, events: reconciler.sink })) {
-					stamp(
+					log(
+						"settle",
 						result.kind === "settled"
 							? `settled ${result.settled} interrupted ${result.settled === 1 ? "write" : "writes"} in ${result.project}${result.blocked > 0 ? ` (${result.blocked} blocked until someone sees the file)` : ""}`
 							: `left interrupted writes in ${result.project} for its next write: ${result.reason}`,
 					);
 					if (result.kind === "settled") {
-						for (const warning of result.warnings) stamp(`${result.project}: ${warning}`);
+						for (const warning of result.warnings) log("settle", `${result.project}: ${warning}`);
 					}
 				}
 			},
 			watching: createProjectWatching({
 				reconciler,
 				watchFolders: io.watch?.folders ?? watchProjectFolders,
-				log: stamp,
+				log,
 				...(io.watch?.sweepMs === undefined ? {} : { sweepMs: io.watch.sweepMs }),
 				...(io.watch?.armLooked === undefined ? {} : { onArmLook: io.watch.armLooked }),
 			}),
@@ -270,15 +280,17 @@ export function main(io: AppIo): Promise<number> {
 		// `export archive` writes its file here, never through the service (ADR 0025).
 		archive: { files: createShipfrFilesReader(), writer: createZipWriter(), version: VERSION },
 	});
-	const log = (line: string): unknown => stderr.write(`${line}\n`);
+	// Every log line goes through the funnel (ADR 0033): the service's to its log, MCP's to its client's stderr.
+	const logs = io.logs ?? createLogFunnel((text) => stderr.write(text));
 	const service = createServiceControl({
 		files,
 		settings: createServiceSettings(dataFolder),
 		version: VERSION,
 		env: io.env,
 		pid: io.pid ?? 0,
-		serving: createServing(io, log),
-		log,
+		serving: createServing(io, logs.service),
+		log: logs.service,
+		hold: logs.hold,
 		web: createWebApp(WEB_ROOT),
 		...(io.user === undefined ? {} : { user: io.user }),
 		...(io.ownerUid === undefined ? {} : { ownerUid: io.ownerUid }),
@@ -293,7 +305,8 @@ export function main(io: AppIo): Promise<number> {
 	const run = runCli({
 		...io,
 		stdout,
-		stderr,
+		// The service's stderr is its log: an `error:` line from a failed serve goes through the funnel (ADR 0033).
+		stderr: logs.mode === "service" ? funnelledOutput(logs.service) : stderr,
 		stdin: inputOf(io.stdin),
 		readFile: async (path) => new Uint8Array(await readFile(resolve(io.cwd, path))),
 		writeFile: (path, bytes) => writeWhole(resolve(io.cwd, path), bytes),
@@ -321,8 +334,10 @@ export function main(io: AppIo): Promise<number> {
 		mcp: createMcpControl({
 			cwd: io.cwd,
 			version: VERSION,
-			api: () => mcpApi({ files, version: VERSION, control: service, log }),
-			log,
+			api: () =>
+				mcpApi({ files, version: VERSION, control: service, log: logs.mcp, hold: logs.hold }),
+			log: logs.mcp,
+			hold: logs.hold,
 			...(io.user === undefined ? {} : { user: io.user }),
 			...(io.stdio === undefined ? {} : { stdio: io.stdio }),
 			...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
@@ -342,11 +357,23 @@ export function main(io: AppIo): Promise<number> {
 				),
 		}),
 		browser: io.browser ?? systemBrowser(io.platform, io.env),
-		holders: createHolderTokens(resolveDataFolder(io)),
+		holders: heldTokens(createHolderTokens(resolveDataFolder(io)), logs.hold),
 		version: VERSION,
 	});
 	// The command has finished with this process's runtime store (a service started here has its own).
 	return run.finally(ports.close);
+}
+
+/** The CLI's holder tokens, each handed to the log funnel as it is read, so no log line shows it (ADR 0033). */
+function heldTokens(tokens: HolderTokens, hold: (credential: string) => void): HolderTokens {
+	const held = <T extends Outcome<string | null>>(outcome: T): T => {
+		if (outcome.ok && outcome.value !== null) hold(outcome.value);
+		return outcome;
+	};
+	return {
+		tokenFor: async (actor) => held(await tokens.tokenFor(actor)),
+		existingToken: async (actor) => held(await tokens.existingToken(actor)),
+	};
 }
 
 /**

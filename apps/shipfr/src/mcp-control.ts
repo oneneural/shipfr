@@ -1,6 +1,7 @@
 import { randomBytes, randomUUIDv7 } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
 import type {
+	LogSink,
 	McpControl,
 	McpDoctor,
 	McpDoctorInput,
@@ -17,7 +18,10 @@ export interface McpControlDeps {
 	readonly cwd: string;
 	readonly version: string;
 	readonly api: () => McpApi;
-	readonly log: (line: string) => void;
+	/** The funnel for MCP's lines to its client's stderr (ADR 0033). */
+	readonly log: LogSink;
+	/** Hands the funnel a credential this process holds (the session's claim token), so no line shows it. */
+	readonly hold?: (credential: string) => void;
 	/** The OS user's name: who answered a form the client showed (ADR 0029, call 3), as the service would stamp it. */
 	readonly user?: string;
 	readonly onShutdownSignal?: (stop: () => void) => void;
@@ -39,10 +43,12 @@ export function createMcpControl(deps: McpControlDeps): McpControl {
 			const { api, ensure, serviceVersion } = deps.api();
 			// This session's claim token: random, held in this process only, never shown to the agent (SHIP-41).
 			const token = randomBytes(32).toString("base64url");
+			deps.hold?.(token);
 			// This session's ID (ADR 0014): not a secret, shown in results and events, so it is logged.
 			const session = randomUUIDv7();
 			deps.log(
-				`shipfr mcp: session ${session}${agent === undefined ? "" : `, agent ${agent}`}, actor ${actor}.`,
+				"mcp",
+				`session ${session}${agent === undefined ? "" : `, agent ${agent}`}, actor ${actor}.`,
 			);
 			const server = runMcpServer({
 				api,
@@ -54,14 +60,15 @@ export function createMcpControl(deps: McpControlDeps): McpControl {
 				...(deps.user === undefined ? {} : { user: deps.user }),
 				log: deps.log,
 				transport: stdioTransport(deps.stdio.input, deps.stdio.output),
-				onError: (error) => deps.log(`shipfr mcp: ${error.message}`),
+				// The transport's errors can quote what the client sent (JSON that isn't a message): the funnel says the error.
+				onError: (error) => deps.log("mcp", "", error),
 			});
 			deps.onShutdownSignal?.(() => {
 				void server.close();
 			});
 			// Start the service now, so it runs as soon as an agent connects; calls start it again if it goes.
 			void ensure().then((outcome) => {
-				if (!outcome.ok) deps.log(`shipfr mcp: ${outcome.error.message} (${outcome.error.code})`);
+				if (!outcome.ok) deps.log("mcp", `${outcome.error.message} (${outcome.error.code})`);
 			});
 			await server.closed;
 			return { ok: true, value: null, warnings: [] };

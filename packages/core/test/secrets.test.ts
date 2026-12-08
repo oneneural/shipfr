@@ -110,12 +110,19 @@ describe("the secret patterns", () => {
 		}
 	});
 
-	it("finds ShipFR's own live credentials where they stand alone, and nothing shorter than 16", () => {
+	it("finds ShipFR's own live credentials wherever they appear, and nothing shorter than 16", () => {
 		const token = planted.serviceToken();
 		expect(findSecrets(`curl -H "Authorization: Bearer ${token}"`, [token])).toMatchObject([
 			{ pattern: "shipfr_credential", line: 1 },
 		]);
-		expect(findSecrets(`x${token}`, [token])).toStrictEqual([]);
+		// Run into other text, a live credential is still found (SHIP-346.5 review): it can't be an ordinary word.
+		for (const text of [`x-${token}-y`, `id_${token}`, `x${token}y`, `${token}${token}`]) {
+			const found = findSecrets(text, [token]);
+			const want = text.split(token).length - 1;
+			if (found.length !== want || found.some((m) => text.slice(m.start, m.end) !== token)) {
+				expect({ text, found }).toBe(`${want} whole matches of the token`);
+			}
+		}
 		expect(findSecrets("a short one", ["short"])).toStrictEqual([]);
 		expect(findSecrets(token)).toStrictEqual([]);
 	});

@@ -616,6 +616,7 @@ export {
 	type TextField,
 	type UnreadProject,
 } from "./issue.ts";
+export { LOG_CODES, type LogCode, type LogSink } from "./log.ts";
 export {
 	type CommentPage,
 	type CyclePage,

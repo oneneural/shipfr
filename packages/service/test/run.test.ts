@@ -9,6 +9,7 @@ import { sharedPorts } from "../../../test/ports.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { type RunServiceResult, runService } from "../src/index.ts";
 import { onTestPort } from "./listen.ts";
+import { logLines } from "./log-lines.ts";
 
 const made: string[] = [];
 const running: Extract<RunServiceResult, { kind: "started" }>[] = [];
@@ -45,7 +46,7 @@ async function start(
 		idleMs,
 		version: "0.2.0-pre.1",
 		pid: process.pid,
-		log: (line) => log.push(line),
+		log: logLines(log).log,
 	});
 	if (result.kind !== "started") throw new Error(result.kind);
 	running.push(result);
@@ -124,7 +125,7 @@ describe("running the service", () => {
 				idleMs: 60_000,
 				version: "x",
 				pid: 1,
-				log: (line) => log.push(line),
+				log: logLines(log).log,
 			});
 			const host = network ? "0.0.0.0" : "127.0.0.1";
 			expect(result).toStrictEqual({
@@ -175,7 +176,7 @@ describe("running the service", () => {
 			idleMs: 60_000,
 			version: "x",
 			pid: process.pid,
-			log: (line) => log.push(line),
+			log: logLines(log).log,
 		});
 		if (result.kind !== "started") throw new Error(result.kind);
 		running.push(result);
@@ -210,7 +211,7 @@ describe("running the service", () => {
 			idleMs: 1,
 			version: "x",
 			pid: process.pid,
-			log: (line) => log.push(line),
+			log: logLines(log).log,
 		});
 		if (result.kind !== "started") throw new Error(result.kind);
 		running.push(result);
@@ -357,14 +358,14 @@ describe("running the service", () => {
 			idleMs: 60_000,
 			version: "0.2.0-pre.1",
 			pid: process.pid,
-			log: (line) => log.push(line),
+			log: logLines(log).log,
 			recover: () => Promise.reject(new Error("runtime.sqlite is damaged")),
 		});
 		if (result.kind !== "started") throw new Error(result.kind);
 		running.push(result);
 		expect((await f.read()).record?.address).toBe(result.status.address);
 		expect(log[0]).toMatch(
-			/ could not settle interrupted writes: Error: runtime\.sqlite is damaged$/,
+			/^service: could not settle interrupted writes: runtime\.sqlite is damaged$/,
 		);
 		expect(log[1]).toMatch(/ started at /);
 	});
@@ -496,9 +497,9 @@ describe("running the service", () => {
 			idleMs: 60_000,
 			version: "0.2.0-pre.1",
 			pid: process.pid,
-			log: (line) => {
-				log.push(line);
-				if (line.includes("stopping: waiting")) waiting();
+			log: (code, message) => {
+				logLines(log).log(code, message);
+				if (message.includes("stopping: waiting")) waiting();
 			},
 		});
 		if (result.kind !== "started") throw new Error(result.kind);
