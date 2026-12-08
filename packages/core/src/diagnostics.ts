@@ -17,6 +17,7 @@ import {
 	type SecretPattern,
 	type ServiceStatus,
 } from "@shipfr/contracts";
+import { pathCleaner } from "./diagnostics-paths.ts";
 import { resolveMounts } from "./docs.ts";
 import { indexStatus } from "./index-admin.ts";
 import { countKeys, currentFiles } from "./index-files.ts";
@@ -60,12 +61,15 @@ export async function collectDiagnostics(
 	const projects = deps.projects ?? [];
 	const suspected = new Map<SecretPattern, number>();
 	const described = await describeProjects(deps, projects, suspected);
-	const keys = projects.flatMap((project) => (project.key === null ? [] : [project.key]));
-	const shorten = pathShortener(
-		ports.homes,
-		projects.map((project) => ({ path: project.path, label: `<${project.key ?? project.uid}>` })),
-		keys,
-	);
+	const paths = pathCleaner({
+		homes: ports.homes,
+		projects: projects.map((project) => ({
+			path: project.path,
+			label: `<${project.key ?? project.uid}>`,
+		})),
+		dataFolder: folder.path,
+		keys: projects.flatMap((project) => (project.key === null ? [] : [project.key])),
+	});
 	const unredacted: Omit<DiagnosticsBundle, "redactions"> = {
 		format: DIAGNOSTICS_FORMAT,
 		version: DIAGNOSTICS_VERSION,
@@ -81,15 +85,29 @@ export async function collectDiagnostics(
 			omitted: log?.omitted ?? 0,
 		},
 	};
-	// Every string and key, the log's lines included: secrets masked as the funnel masks them, paths shortened and file
-	// names cut to their record ID (a log line can name a file whose name is made from its title).
-	const masked = cleaned(unredacted, (text) => shorten(safeText(text, credentials))) as Omit<
+	// Every string and key, the log's lines included: secrets masked as the funnel masks them, and counted before a
+	// path can hide a mask with the rest of its text.
+	const masked = cleaned(unredacted, (text) => safeText(text, credentials)) as Omit<
 		DiagnosticsBundle,
 		"redactions"
 	>;
-	const bundle: DiagnosticsBundle = {
+	const redactions = redactionsOf(JSON.stringify(masked), suspected);
+	// Then each path rebuilt from what ShipFR knows of it (a name made from a title, or chosen by a person, is never
+	// shown). A diagnostic's files and the log's lines write a path relative to its project too.
+	const relative: Omit<DiagnosticsBundle, "redactions"> = {
 		...masked,
-		redactions: redactionsOf(JSON.stringify(masked), suspected),
+		projects: masked.projects.map((project) => ({
+			...project,
+			diagnostics: project.diagnostics.map((count) => ({
+				...count,
+				files: [...new Set(count.files.map(paths.relative))].sort(),
+			})),
+		})),
+		log: { ...masked.log, lines: masked.log.lines.map(paths.relative) },
+	};
+	const bundle: DiagnosticsBundle = {
+		...(cleaned(relative, paths.absolute) as Omit<DiagnosticsBundle, "redactions">),
+		redactions,
 	};
 	// The last pass, over the whole text as the file will hold it: nothing is answered while it finds a secret.
 	const left = findSecrets(JSON.stringify(bundle, null, 2), credentials);
@@ -260,61 +278,6 @@ function countCodes(
 		}));
 }
 
-const RECORD_KEYED = /^([A-Z][A-Z0-9]*)-\d+(?:\.\d+)*$/;
-const RECORD_ID = /^[a-z][a-z0-9]*-[1-9][0-9]*$/;
-/** File names ShipFR or the person's tools give, never made from a title: shown as they are. */
-const KNOWN_NAMES = new Set(["project.md", "AGENTS.md", "README.md"]);
-
-/**
- * A file's name as the bundle gives it: a record's keeps its ID and drops the rest, which is made from its title
- * (`ATL-42-….md`), and any other is `<file>.md`, since a person named it. An issue's ID is one of the projects' `keys`
- * (so a renamed `acme-2024-notes.md` isn't taken for one); another record's (`m-4`) is allowed outside `issues/`.
- */
-function shownName(
-	folder: string | null,
-	name: string,
-	ext: string,
-	keys: ReadonlySet<string>,
-): string {
-	if (folder === null && KNOWN_NAMES.has(`${name}${ext}`)) return `${name}${ext}`;
-	if (folder === ".shipfr" && `${name}${ext}` === "project.md") return `${name}${ext}`;
-	// The longest start of the name, up to a hyphen, that is an ID: `ATL-42.3` of `ATL-42.3-fix-the-login`.
-	for (let cut = name.length; cut > 0; cut = name.lastIndexOf("-", cut - 1)) {
-		const id = name.slice(0, cut);
-		const keyed = RECORD_KEYED.exec(id);
-		const isId =
-			(keyed !== null && keys.has(keyed[1] as string)) ||
-			(folder !== null && folder !== ".shipfr/issues" && RECORD_ID.test(id));
-		if (isId) return cut === name.length ? `${id}${ext}` : `${id}-…${ext}`;
-	}
-	return `<file>${ext}`;
-}
-
-/**
- * Every file name in a text, as `shownName` gives it: a file under `.shipfr/<folder>/` (any extension, a name with
- * spaces included), then any other `.md` file, in a folder or alone. Running it again changes nothing.
- */
-export function fileNames(keys: readonly string[]): (text: string) => string {
-	const known = new Set(keys);
-	return (text) =>
-		text
-			.replace(
-				/(^|[^A-Za-z0-9_.-])(\.shipfr(?:\/[A-Za-z0-9_-]+)?)\/([^/\n\r\t"'<>]*?)(\.[A-Za-z0-9]+)(?=$|[^A-Za-z0-9_-])/g,
-				(_all, before: string, folder: string, name: string, ext: string) =>
-					`${before}${folder}/${shownName(folder, name, ext, known)}`,
-			)
-			.replace(
-				/(\/)([^/\n\r\t"'()[\],;:<>…]+?)(\.md)(?![A-Za-z0-9_])/g,
-				(all, before: string, name: string, ext: string) =>
-					name.startsWith(".") ? all : `${before}${shownName(null, name, ext, known)}`,
-			)
-			.replace(
-				/(^|[\s"'(=[,])([^\s"'()[\],;:<>…/]+)(\.md)(?![A-Za-z0-9_])/g,
-				(all, before: string, name: string, ext: string) =>
-					name.startsWith(".") ? all : `${before}${shownName(null, name, ext, known)}`,
-			);
-}
-
 function secretPatternOf(diagnostic: Counted): SecretPattern | null {
 	const details = diagnostic.details as { readonly pattern?: unknown } | undefined;
 	const pattern = details?.pattern;
@@ -399,47 +362,4 @@ function redactionsOf(
 	return Object.fromEntries(
 		SECRET_PATTERNS.flatMap((p) => (counts.has(p) ? [[p, counts.get(p)]] : [])),
 	);
-}
-
-/**
- * Shortens every absolute path in a text: a project's folder to `<KEY>`, the home to `~`, and any other absolute path
- * to `<path>`; the file names in what follows a project's folder or the home are cut as `fileNames` cuts them. A path
- * runs on through spaces (`/mnt/Client Acme/x`) until a colon and a space, a quote, a bracket, a comma, a semicolon, a
- * line break or the next path; what it takes past its end is hidden with it, never shown. A web address and a route of
- * the API (`/v1/…`) are kept.
- */
-export function pathShortener(
-	homes: readonly string[],
-	projects: readonly { readonly path: string; readonly label: string }[],
-	keys: readonly string[] = [],
-): (text: string) => string {
-	const places = [
-		...projects.map(({ path, label }) => ({ path, label })),
-		...homes.map((home) => ({ path: home, label: "~" })),
-	]
-		.filter(({ path }) => path.length > 1)
-		.map(({ path, label }) => ({ path: trimEnd(path), label }))
-		.sort((a, b) => b.path.length - a.path.length);
-	const names = fileNames(keys);
-	const shown = (path: string): string => {
-		for (const place of places) {
-			if (path === place.path) return place.label;
-			const rest = path.slice(place.path.length);
-			if (path.startsWith(place.path) && (rest.startsWith("/") || rest.startsWith("\\"))) {
-				return `${place.label}/${names(rest.slice(1).replaceAll("\\", "/"))}`;
-			}
-		}
-		return "<path>";
-	};
-	return (text) =>
-		names(
-			text.replace(
-				/(^|[\s"'(=[,])((?:\/(?!v1\/)|[A-Za-z]:[\\/])[^"'()[\],;\n\r\t]*?)(\s*)(?=$|:\s|:$|["'()[\],;\n\r\t]|\s+(?:\/|~\/|[A-Za-z]:[\\/]))/g,
-				(_all, before: string, path: string, space: string) => `${before}${shown(path)}${space}`,
-			),
-		);
-}
-
-function trimEnd(path: string): string {
-	return path.length > 1 && (path.endsWith("/") || path.endsWith("\\")) ? path.slice(0, -1) : path;
 }

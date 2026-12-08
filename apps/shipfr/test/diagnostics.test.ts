@@ -214,7 +214,7 @@ describe("shipfr diagnostics", () => {
 		const bundle = JSON.parse(text) as DiagnosticsBundle;
 		expect(bundle.service.running).toBe(true);
 		expect(bundle.log.lines.at(-1)).toBe(
-			"node: warning: [redacted:aws_access_key] and [redacted:shipfr_credential] for <path> <ATL>/docs",
+			"node: warning: [redacted:aws_access_key] and [redacted:shipfr_credential] for <path> <ATL>/<folder>",
 		);
 		expect(bundle.redactions).toEqual({
 			aws_access_key: 1,
@@ -320,11 +320,11 @@ describe("shipfr diagnostics", () => {
 		const [first] = readdirSync(issues).filter((name) => name.startsWith("ATL-42-"));
 		if (first === undefined) throw new Error("no ATL-42 in the fixture");
 		// A renamed file is still the issue (ADR 0001); its new name is the person's.
-		renameSync(join(issues, first), join(issues, "acme layoffs.md"));
+		renameSync(join(issues, first), join(issues, "Bob's acme, inc (draft).md"));
 		const renamed = await m.run(["diagnostics", "--output", "renamed.json"], atlas);
 		expect(renamed.code, renamed.stderr).toBe(0);
 		const text = readFileSync(join(atlas, "renamed.json"), "utf8");
-		expect(text.includes("acme")).toBe(false);
+		expect(/acme|bob/i.test(text), text).toBe(false);
 		const files = read(join(atlas, "renamed.json")).projects[0]?.diagnostics.flatMap(
 			(count) => count.files,
 		);
@@ -358,6 +358,13 @@ describe("shipfr diagnostics", () => {
 			[
 				`2026-11-29T11:00:00.000Z watch: ${atlas}: Could not read ${path}: EACCES: permission denied, open '${path}' (PortFailure, io.failure)`,
 				`2026-11-29T11:00:01.000Z settle: ATL: Look at ${created.file} and docs/Acme board minutes.md`,
+				// Review r3's repros: punctuation, a document's folders, other files, the home, and paths after a backtick or
+				// a colon, a UNC path and a file URL.
+				`2026-11-29T11:00:02.000Z settle: ATL: Look at docs/Bob's acme, inc (draft).md, then run the write again.`,
+				`2026-11-29T11:00:03.000Z watch: ${atlas}: Could not read ${atlas}/docs/acme-layoffs/org [v2].png: EACCES`,
+				`2026-11-29T11:00:04.000Z watch: ${m.home}/Clients/Acme Corp/legal/plan.md: EACCES`,
+				"2026-11-29T11:00:05.000Z watch: `/mnt/acme/x.txt` and ENOENT:/mnt/acme-deal/x",
+				`2026-11-29T11:00:06.000Z watch: \\\\acme-server\\deal\\x.md and file://${m.home}/acme/x.md`,
 				"",
 			].join("\n"),
 		);
@@ -365,9 +372,15 @@ describe("shipfr diagnostics", () => {
 		expect(run.code, run.stderr).toBe(0);
 		const text = readFileSync(join(atlas, "d.json"), "utf8");
 		expect(text.toLowerCase().includes("acme"), text).toBe(false);
-		expect(read(join(atlas, "d.json")).log.lines.slice(-2)).toEqual([
+		expect(/acme|bob/i.test(text), text).toBe(false);
+		expect(read(join(atlas, "d.json")).log.lines.slice(-7)).toEqual([
 			`2026-11-29T11:00:00.000Z watch: <ATL>: Could not read <ATL>/.shipfr/issues/${created.id}-….md: EACCES: permission denied, open '<ATL>/.shipfr/issues/${created.id}-….md' (PortFailure, io.failure)`,
-			`2026-11-29T11:00:01.000Z settle: ATL: Look at .shipfr/issues/${created.id}-….md and docs/<file>.md`,
+			`2026-11-29T11:00:01.000Z settle: ATL: Look at .shipfr/issues/${created.id}-….md <folder>/<file>.md`,
+			"2026-11-29T11:00:02.000Z settle: ATL: Look at <folder>/<file>.md",
+			"2026-11-29T11:00:03.000Z watch: <ATL>: Could not read <ATL>/<folder>/<folder>/<file>.png: EACCES",
+			"2026-11-29T11:00:04.000Z watch: ~/<path>: EACCES",
+			"2026-11-29T11:00:05.000Z watch: `<path>` and ENOENT:<path>",
+			"2026-11-29T11:00:06.000Z watch: <path> file://~/<path>",
 		]);
 	});
 });
