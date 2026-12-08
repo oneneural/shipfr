@@ -198,6 +198,8 @@ describe("shipfr mcp start (AC1)", () => {
 			const { tools } = await agent.client.listTools();
 			expect(tools.map((t) => t.name).sort()).toStrictEqual([
 				"activity_list",
+				"backup_create",
+				"backup_list",
 				"control_ack",
 				"control_list",
 				"cycle_create",
