@@ -251,7 +251,9 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		}
 		// A credential is never read from a URL (ADR 0033): one in the query string is refused, after the peer and the
 		// owner and before anything else, so no address with a token in it works anywhere, or is worth keeping.
-		const names = [...new URL(c.req.url).searchParams.keys()].map((name) => name.toLowerCase());
+		const names = [...new URL(c.req.url).searchParams.keys()].map((name) =>
+			name.trim().toLowerCase(),
+		);
 		if (names.some((name) => CREDENTIAL_PARAMS.has(name))) {
 			return refuse(
 				c,

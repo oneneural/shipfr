@@ -778,7 +778,15 @@ describe("the service's checks", () => {
 });
 
 describe("a credential in a URL (ADR 0033)", () => {
-	it.each([`?token=${TOKEN}`, "?access_token=x", "?key=x", "?Token=x", "?a=1&TOKEN=x"])(
+	it.each([
+		`?token=${TOKEN}`,
+		"?access_token=x",
+		"?key=x",
+		"?Token=x",
+		"?a=1&TOKEN=x",
+		"?token%20=x",
+		"?%20key=x",
+	])(
 		"is refused with 401 on any route, the API's and the page's, even with the header: %s",
 		async (query) => {
 			const { api, calls } = recordingApi();
