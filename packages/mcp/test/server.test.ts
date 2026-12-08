@@ -121,6 +121,11 @@ function fakeApi(
 		editRelease: answer("editRelease"),
 		releaseNotes: answer("releaseNotes"),
 		releaseChangelog: answer("releaseChangelog"),
+		listViews: answer("listViews"),
+		showView: answer("showView"),
+		saveView: answer("saveView"),
+		editView: answer("editView"),
+		removeView: answer("removeView"),
 		claimIssue: answer("claimIssue"),
 		renewClaim: answer("renewClaim"),
 		releaseClaim: answer("releaseClaim"),
@@ -279,6 +284,7 @@ describe("tools/list", () => {
 			"release_show",
 			"release_create",
 			"release_edit",
+			"view_list",
 			"server_info",
 		]);
 		for (const t of tools) {
@@ -907,6 +913,12 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 			{ epic: "none" },
 			"listIssues",
 			{ scope: { cwd: CWD }, epic: "none", limit: 50 },
+		],
+		[
+			"issue_list",
+			{ view: "view-1", label: ["web"] },
+			"listIssues",
+			{ scope: { cwd: CWD }, view: "view-1", label: ["web"], limit: 50 },
 		],
 		["epic_show", { ref: "epic-1" }, "showEpic", { scope: { cwd: CWD }, ref: "epic-1" }],
 		[
@@ -1924,6 +1936,47 @@ describe("pagination", () => {
 		expect(envelope.data).toStrictEqual(page);
 	});
 
+	it("pages view_list over the whole list the API gives, keeping total (ADR 0031)", async () => {
+		const calls: Calls = [];
+		const view = (n: number) => ({
+			uid: `v${n}`,
+			id: `view-${n}`,
+			name: `View ${n}`,
+			query: null,
+			sort: null,
+			direction: null,
+			layout: null,
+			file: `.shipfr/views/view-${n}-v.md`,
+			state: "ok",
+			valid: true,
+			diagnostics: [],
+			revision: "sha256:abcdefabcdef",
+			updated_at: null,
+		});
+		const list = {
+			project: { uid: "p", key: "ATL", name: "Atlas", path: CWD, state: "ok" },
+			views: [view(1), view(2), view(3)],
+			total: 3,
+		};
+		const client = await connect(fakeApi({ listViews: ok(list) }, calls));
+		const first = await call(client, "view_list", { project: "ATL", limit: 2 });
+		expect(first.envelope.command).toBe("view.list");
+		expect(calls).toStrictEqual([["listViews", { scope: { cwd: CWD, project: "ATL" } }]]);
+		const data = first.envelope.data as {
+			views: { id: string }[];
+			total: number;
+			next_cursor: string;
+		};
+		expect(data.views.map((v) => v.id)).toStrictEqual(["view-1", "view-2"]);
+		expect(data.total).toBe(3);
+		const second = await call(client, "view_list", {
+			project: "ATL",
+			limit: 2,
+			cursor: data.next_cursor,
+		});
+		expect(second.envelope.data).toMatchObject({ views: [{ id: "view-3" }], next_cursor: null });
+	});
+
 	it("asks the API for doc_list's page the same way, keeping mounts, skipped and total (SHIP-13.2)", async () => {
 		const calls: Calls = [];
 		const page = { ...docs(2), total: 5, next_cursor: "c2" };
@@ -2627,7 +2680,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(70);
+		expect(data.tools.count).toBe(71);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

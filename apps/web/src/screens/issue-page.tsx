@@ -6,7 +6,7 @@ import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { fileName } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
-import { type IssueScope, SCOPE_LABEL, SCOPE_LIST } from "../view.ts";
+import { type IssueScope, SCOPE_LABEL, SCOPE_LIST, VIEW_LIST } from "../view.ts";
 import {
 	FieldExtras,
 	goneText,
@@ -32,6 +32,7 @@ export function IssuePage({
 	project,
 	projectName,
 	scope = "all",
+	savedView,
 	issueRef,
 	row,
 	listLoaded,
@@ -44,6 +45,8 @@ export function IssuePage({
 	projectName: string;
 	/** The view the page opened over (SHIP-289.6): the breadcrumb and Back return to it. */
 	scope?: IssueScope;
+	/** The saved view the page opened over (ADR 0031), by its ref in URLs and its name: the breadcrumb returns to it. */
+	savedView?: { readonly ref: string; readonly name: string };
 	/** The issue as the URL names it. */
 	issueRef: string;
 	/** The list's row for it, when the list has one. */
@@ -116,9 +119,20 @@ export function IssuePage({
 							</li>
 							<li className="flex items-center gap-1.5">
 								<span aria-hidden="true">/</span>
-								<ListLink project={project} scope={scope}>
-									{SCOPE_LABEL[scope]}
-								</ListLink>
+								{savedView === undefined ? (
+									<ListLink project={project} scope={scope}>
+										{SCOPE_LABEL[scope]}
+									</ListLink>
+								) : (
+									<Link
+										to={VIEW_LIST}
+										params={{ ref: project, view: savedView.ref }}
+										search
+										className="rounded-sm transition-colors duration-100 ease-out hover:text-foreground"
+									>
+										{savedView.name}
+									</Link>
+								)}
 							</li>
 							{parent?.resolved && parent.id !== null ? (
 								<li className="flex items-center gap-1.5">
@@ -147,7 +161,7 @@ export function IssuePage({
 						</ol>
 					</nav>
 					<Button variant="outline" size="sm" onClick={onBack} aria-keyshortcuts="Escape">
-						{BACK_TEXT[scope]}
+						{savedView === undefined ? BACK_TEXT[scope] : "Back to view"}
 						<Kbd>Esc</Kbd>
 					</Button>
 				</div>

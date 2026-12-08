@@ -409,6 +409,14 @@ describe("FolderWatch.checkDocuments", () => {
 		});
 	});
 
+	it("is no longer current once the saved views folder appears, so it is watched again (ADR 0031)", () => {
+		const { root } = project();
+		const w = watch(root);
+		expect(w.current()).toBe(true);
+		mkdirSync(join(root, ".shipfr", "views"));
+		expect(w.current()).toBe(false);
+	});
+
 	it("follows new mounts in place, and never opens a watcher on an excluded folder (folder by folder)", () => {
 		const { root, docs } = mounted();
 		const opened: string[] = [];
@@ -418,7 +426,7 @@ describe("FolderWatch.checkDocuments", () => {
 		};
 		const w = watchMounts(root, [], { watch: spy, recursive: false });
 		// `.shipfr/comments`, `.shipfr/controls`, `.shipfr/cycles`, `.shipfr/epics`, `.shipfr/evidence`, `.shipfr/git-links`,
-		// `.shipfr/milestones`, `.shipfr/releases`, `.shipfr/requests`, `.shipfr/reviews` and `.shipfr/workflows` are tried
+		// `.shipfr/milestones`, `.shipfr/releases`, `.shipfr/requests`, `.shipfr/reviews`, `.shipfr/views` and `.shipfr/workflows` are tried
 		// too; they don't exist here, so nothing is watched there (SHIP-272, SHIP-282.11, SHIP-300.5, ADR 0026, ADR 0028,
 		// ADR 0029, ADR 0030, ADR 0031).
 		expect(opened.sort()).toStrictEqual([
@@ -434,6 +442,7 @@ describe("FolderWatch.checkDocuments", () => {
 			".shipfr/releases",
 			".shipfr/requests",
 			".shipfr/reviews",
+			".shipfr/views",
 			".shipfr/workflows",
 		]);
 		opened.length = 0;

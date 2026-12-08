@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 70 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 71 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
@@ -24,7 +24,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - `data`: `WorkflowView`: where the workflow comes from (`source`, `file` and its `revision`), its `states` in workflow order (`slug`, `label`, `category`, `order`, `next`, `requires`), `definition_of_done`, `valid` and `diagnostics`
 - `issue_list`, as `shipfr issue list`
   - Arguments: `status?` (a list of slugs or labels), `blocked?` (true: only blocked issues; false: only the others), `claimed?` (true: only issues with a live claim; false: only the others), `parent?` (its children only), `milestone?` (a milestone's ID such as `m-1`, or UID: its issues only), `epic?` (an epic's ID such as `epic-1`, or UID: its issues only; `none`: the issues in no epic), `cycle?` (a cycle's ID such as `cycle-1`, UID, `current` or `next`: its issues only; `none`: the issues in no cycle), `release?` (a release's ID, UID or version: the issues planned for it; `none`: those in no release), each one reference or a list of them, any of which matches, `label?`, `assignee?`, `delegate?`, `type?` and `priority?` (lists: any of the values, ignoring case; `none` for no priority),
-    `sort?` (`manual`, the default, `priority`, `created`, `updated`, `title` or `id`, as the web sorts), `direction?` (`asc` or `desc`; each key has the web's default), `limit?`, `cursor?`
+    `sort?` (`manual`, the default, `priority`, `created`, `updated`, `title` or `id`, as the web sorts), `direction?` (`asc` or `desc`; each key has the web's default), `view?` (a saved view's ID such as `view-1`, or UID: its query first, the other filters narrowing it, `sort` and `direction` replacing its order; `data.view` names it), `limit?`, `cursor?`
   - `data`: `IssueList` with this page's `issues` in the project's manual order (each with its `revision`, `updated_at`, `rank`, `type`, `milestone_uid`, `epic_uid`, `cycle_uid` and `release_uid` (each only when it is in one), `created_at`, block and live `claim`: who holds it and until when, or null), `total` (every issue file), `next_cursor`
 - `issue_ready`, as `shipfr issue ready`
   - Arguments: `limit?` (1 to 100, default 20), `cursor?`
@@ -253,6 +253,10 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - `data`: `ReleaseEdit`: `changes`, `previous_revision`, the new `revision` and, for a ship, `ship` (`shipped`, `canceled`, each open issue's edit in `open`, and `source_from`).
     Open issues refuse a ship with `release.open_issues` (`details.issues`); another status move is `release.wrong_status`. Ship and roll back are a person's decision
     A ship writes the notes into an empty body from the issues it shipped (Added, Fixed, Changed by type). `regenerate_notes` replaces the body with notes regenerated from them, over what people wrote, so it too is done only when asked; on a planned release it is `release.wrong_status`, on one that shipped no issue `invalid_input` (the body is kept), and with `body` or `status` `invalid_input`; a resend with the same `idempotency_key` replays the first result even though the release's revision moved
+- `view_list`, as `shipfr view list` ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-08-saved-views-as-built-ship-33711))
+  - Arguments: `limit?`, `cursor?`
+  - `data`: `ViewList` with this page's `views` (each with `name`, `query`: `issue_list`'s filters as written, `sort`, `direction`, `layout` (`list` or `board`, for the web), `state`, `diagnostics` and `revision`), `total`, `next_cursor`.
+    A view holds a query, never issues: list its issues with `issue_list` and `view`. A query key ShipFR doesn't know is the warning `view.unknown_query_key`, and the view runs without it; a view that breaks a rule doesn't run (`validation.failed`). Saving, changing and removing a view are the CLI's and the web's
 - `server_info` (no CLI command; `shipfr mcp doctor` checks the same from outside)
   - Arguments: none
   - `data`: `ServerInfo`: `shipfr_version`, `protocol_version` (agreed) and `protocol_versions` (pinned), `client` (from `initialize`), `session` (`id`, `agent`, `actor`, `via`; never a token), `cwd`,
@@ -493,7 +497,7 @@ Its cursor holds the project and the last row's place in the order, so an issue 
 
 `issue_list` and `doc_list` are paged by the API itself, the same pages as `shipfr issue list --limit <n> --cursor <c>` and `shipfr doc list` with them:
 the cursor is bound to the project (by UID, however it was named) and the filters as resolved (`status` by slug, so `In Progress` and `in_progress` share one), and a cursor from the CLI works here and the other way round.
-`project_list` is paged by the MCP server.
+`project_list` and `view_list` are paged by the MCP server.
 
 ## Attribution
 

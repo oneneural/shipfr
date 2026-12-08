@@ -139,6 +139,8 @@ describe("the view's URL", () => {
 			epic: "epic-1,none",
 			cycle: "cycle-3",
 			release: "release-4,none",
+			parent: "ATL-3,none",
+			delegate: "claude",
 			sort: "priority",
 			dir: "asc",
 		});
@@ -154,6 +156,8 @@ describe("the view's URL", () => {
 			epics: ["epic-1", null],
 			cycles: ["cycle-3"],
 			releases: ["release-4", null],
+			parents: ["ATL-3", null],
+			delegates: ["claude"],
 		});
 		expect(sort).toStrictEqual({ key: "priority", direction: "asc" });
 	});

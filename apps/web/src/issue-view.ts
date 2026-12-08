@@ -38,21 +38,24 @@ export function chooseIssueView(view: IssueView): void {
 }
 
 /**
- * Whether a path opens an issue (`/projects/<ref>/issues/<issue>`, or under the Backlog or Blocked view,
- * `/projects/<ref>/backlog/issues/<issue>`), whatever view shows it.
+ * Whether a path opens an issue (`/projects/<ref>/issues/<issue>`, or under the Backlog or Blocked view or a saved
+ * view, `/projects/<ref>/backlog/issues/<issue>`, `/projects/<ref>/views/<view>/issues/<issue>`), whatever view shows it.
  */
 export function opensAnIssue(pathname: string): boolean {
-	return /^\/projects\/[^/]+\/(?:(?:backlog|blocked)\/)?issues\/[^/]+\/?$/.test(pathname);
+	return /^\/projects\/[^/]+\/(?:(?:backlog|blocked|views\/[^/]+)\/)?issues\/[^/]+\/?$/.test(
+		pathname,
+	);
 }
 
 /**
- * Which list a path is, or opens an issue over: the project's ref, with the view when it is Backlog or Blocked
- * (`ATL`, `ATL/backlog`, as `listKey` names them); null for any other path.
+ * Which list a path is, or opens an issue over: the project's ref, with the view when it is Backlog, Blocked or a saved
+ * view (`ATL`, `ATL/backlog`, `ATL/views/view-2`, as `listKey` names them); null for any other path.
  */
 function issuesOf(pathname: string): string | null {
-	const match = /^\/projects\/([^/]+)(\/(?:backlog|blocked))?(?:\/issues\/[^/]+)?\/?$/.exec(
-		pathname,
-	);
+	const match =
+		/^\/projects\/([^/]+)(\/(?:backlog|blocked|views\/[^/]+))?(?:\/issues\/[^/]+)?\/?$/.exec(
+			pathname,
+		);
 	return match === null ? null : `${match[1]}${match[2] ?? ""}`;
 }
 

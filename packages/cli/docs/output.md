@@ -119,6 +119,7 @@ Failure:
   It is read, never written: anything that rewrites the file sets it, an editor or a `git checkout` as much as ShipFR, so it is not when the content was last decided.
 - Each row has `type`, `milestone_uid` and `created_at` as `issue show` gives them, each null when the file has none, so a client (the web's filters and sorts) needs no read per issue. Text output doesn't show them.
   A row of an issue in an [epic](#epics) has its `epic_uid` too; a row of one in none has no such key, so a project without epics answers as before.
+  A sub-issue's row has its `parent_uid` too, so a client can filter by parent as `--parent` does; a top-level issue's row has no such key.
   When `.shipfr/epics` can't be read, `issue list` and `issue show` still answer, with `meta.warnings` `epics.unreadable` and each `epic_uid` unresolved; only `issue list --epic <ref>` fails.
   A row of an issue in a [cycle](#cycles) has its `cycle_uid` likewise, absent when it is in none; `.shipfr/cycles` that can't be read gives `cycles.unreadable` in the same way.
 
@@ -610,6 +611,24 @@ Releases record what shipped ([ADR 0031](../../../docs/adr/0031-planning-epics-c
 - `issue create --release <ref>` and `issue edit --release` or `--no-release` change `release_uid`, shown in `changes` as that field. Only a planned release takes an issue: one that shipped or rolled back is `release.wrong_status`.
 - `issue show` adds `release` (`{ "uid", "resolved", "id", "version", "title", "status" }`) when the issue names one, and `shipped_in`, each release whose frozen list has it (`uid`, `id`, `version`, `status`, `released_at`), when any does.
   Text output: `Release  0.13.0  (release-2, planned)` and `Shipped in  0.12.0`, with `, reopened` when the issue is open again and `(rolled back)` after a rolled-back release.
+
+## Saved views
+
+Saved views are named issue queries ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-08-saved-views-as-built-ship-33711)): files in `.shipfr/views/view-<n>-<slug>.md` that hold a query, never issues ([rules](../../core/docs/views.md)).
+A view is found by its ID (`view-1`, any case) or UID.
+
+- `view list` (`ViewList`): `project`, `views` and `total`. Each row (`ViewSummary`) has `uid`, `id`, `name`, `query` (its known fields, as it runs, or null; a key ShipFR doesn't know is a `view.unknown_query_key` warning in `diagnostics`), `sort`, `direction`, `layout` (`list` or `board`), `file`, `state`, `valid`, `diagnostics`, `revision` and `updated_at`.
+  Text output: ID, NAME, QUERY (as the flags read: `status todo, review; label web; not blocked`, or `every issue`) and SORT; with none, a line saying how to save one.
+- `view show <ref>` (`ViewShow`): `project` and `view`, the summary with `project_uid`, `created_at` and `body`. Text output ends with `Run it with \`shipfr issue list --view view-1\`.`
+- `view save --name <name>` (`ViewSave`): `project` and the new `view`, `view-<n+1>`. The query is `issue list`'s filter flags (`--status`, `--blocked`/`--no-blocked`, `--claimed`/`--no-claimed`, `--parent`, `--milestone`, `--epic`, `--cycle`, `--release`, `--priority`, `--label`, `--assignee`, `--delegate`, `--type`), checked as `issue list` checks them but kept as written; with `--sort`, `--direction`, `--layout`, `--body-file` and `--idempotency-key`.
+- `view edit <ref>` (`ViewEdit`): `project`, `view` after it, `change` (`replaced` or `unchanged`), `changes` (`{ "field", "previous", "value" }`, `field` one of `name`, `query`, `sort`, `direction`, `layout` and `body`), `previous_revision` and `revision`.
+  A filter flag replaces that field of the view's query and keeps the others, `--drop <field>` (repeated, or `all`) takes fields out, and the whole query is written at the revision read (or `--expected-revision`); a key ShipFR doesn't know stays. `--sort manual` clears the order; `--no-direction` and `--no-layout` clear those. Without a change it is a usage error (exit 2).
+  A view changed since is `conflict.stale_revision` (exit 4); a query holding a comment, an anchor or a deeper value is `edit.refused` (exit 5) and the file stays as it is.
+- `view remove <ref>` (`ViewRemove`, `change: "removed"`): deletes only the view's file, checked against `--expected-revision` when given. Text output: `Deleted .shipfr/views/view-1-todo-work.md; no issue changed.`
+- `issue list --view <ref>` runs the view: its query, then any filter flag given, which only narrows it; `--sort` replaces its order and `--direction` alone turns it.
+  `data.view` (`IssueListView`) is `{ "uid", "id", "name", "query", "revision" }`, the query as it ran; the `*_filter(s)` fields name only the flags given. Text output starts with `View view-1  Todo work  status todo`.
+  An unknown view is `not_found.view` (exit 3). An unknown query key is the warning `view.unknown_query_key` and the view runs without it; an invalid view is `validation.failed` (exit 5) and never runs.
+- A view written by ShipFR or changed in `.shipfr/views/` outside it gives a `project.edited` event with `fields: ["views"]`. A folder that can't be read is the warning `views.unreadable`.
 
 ## Workflows
 
@@ -1650,6 +1669,9 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**New after v0.11.0-pre.8, saved views** ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-08-saved-views-as-built-ship-33711), [above](#saved-views)): `view list`, `show`, `save`, `edit` and `remove` (`view.list`, `view.show`, `view.save`, `view.edit`, `view.remove`; `listViews`, `showView`, `saveView`, `editView` and `removeView` on `ShipfrApi` and over HTTP, the browser's too; MCP's `view_list`, and `view` on `issue_list`, for 71 tools), `VIEWS_FOLDER`, `ISSUE_QUERY_FIELDS`, `IssueQuery`, `ViewQuery`, `VIEW_LAYOUTS`, `VIEW_FIELDS`, `ViewSummary`, `ViewDetail`, `ViewList`, `ViewShow`, `ViewSave`, `ViewChange`, `ViewEdit`, `ViewRemove` and their inputs;
+`view` on `ListIssuesInput` (`issue list --view <ref>`) and `IssueList` (`IssueListView`), `parent_uid` on a sub-issue's `IssueListItem` (absent on a top-level issue, and from an older service); the error code `not_found.view` and the warnings `view.unknown_query_key` and `views.unreadable`. v0.11.0-pre.8 never reads `.shipfr/views/`.
 
 **New after v0.11.0-pre.8, bulk edits and the issue query** ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#2026-12-08-the-issue-query-and-bulk-edits-as-built-ship-3379), [above](#bulk-edits)): `issue bulk` (`issue.bulk`; `bulkEditIssues` on `ShipfrApi` and over HTTP, the browser's too; MCP's `issue_bulk_edit`, for 70 tools), `BULK_MAX_ITEMS`, `BULK_FIELDS`, `BulkChange`, `BulkItemInput`, `BulkEditIssuesInput`, `BulkItem`, `BulkItemResult`, `BulkCounts` and `IssueBulkEdit`, and the error code `bulk.too_many`; `issue bulk` exits 1 when any issue failed.
 `priority`, `claimed`, `sort` and `direction` on `ListIssuesInput` (`issue list --priority`, `--claimed`, `--no-claimed`, `--sort`, `--direction`), lists for its `parent`, `milestone`, `epic`, `cycle` and `release` (each flag repeatable), and on `IssueList` `priority_filter`, `claimed_filter`, `sort` and the `parent_filters`, `milestone_filters`, `epic_filters`, `cycle_filters` and `release_filters` lists (`RefFilter`), with `ISSUE_SORT_KEYS`, `IssueSortKey` and `SortDirection`. Every earlier field keeps its shape.

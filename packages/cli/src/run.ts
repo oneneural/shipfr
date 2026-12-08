@@ -30,6 +30,7 @@ import { registerRelease } from "./commands/release.ts";
 import { registerAsk, registerRequest } from "./commands/request.ts";
 import { registerSearch } from "./commands/search.ts";
 import { registerService } from "./commands/service.ts";
+import { registerView } from "./commands/view.ts";
 import { registerWorkflow } from "./commands/workflow.ts";
 import { EXIT_OK, EXIT_USAGE } from "./exit-codes.ts";
 import { HELP_AFTER } from "./help.ts";
@@ -78,6 +79,7 @@ export async function runCli(io: CliIo): Promise<number> {
 	registerMilestone(cli, program);
 	registerEpic(cli, program);
 	registerCycle(cli, program);
+	registerView(cli, program);
 	registerRelease(cli, program);
 	registerClaims(cli, issue);
 	registerClaimList(cli, program);

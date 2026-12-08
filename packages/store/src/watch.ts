@@ -152,6 +152,7 @@ export function watchProjectFolders(
 	const epics = join(shipfr, "epics");
 	const cycles = join(shipfr, "cycles");
 	const releases = join(shipfr, "releases");
+	const views = join(shipfr, "views");
 	const comments = join(shipfr, "comments");
 	const reviews = join(shipfr, "reviews");
 	const evidence = join(shipfr, "evidence");
@@ -166,6 +167,7 @@ export function watchProjectFolders(
 	let plans: FSWatcher | null = null;
 	let rounds: FSWatcher | null = null;
 	let ships: FSWatcher | null = null;
+	let lenses: FSWatcher | null = null;
 	let notes: FSWatcher | null = null;
 	let verdicts: FSWatcher | null = null;
 	let proofs: FSWatcher | null = null;
@@ -179,6 +181,7 @@ export function watchProjectFolders(
 	let plansId = identity(epics);
 	let roundsId = identity(cycles);
 	let shipsId = identity(releases);
+	let lensesId = identity(views);
 	let notesId = identity(comments);
 	let verdictsId = identity(reviews);
 	let proofsId = identity(evidence);
@@ -200,6 +203,7 @@ export function watchProjectFolders(
 		plans?.close();
 		rounds?.close();
 		ships?.close();
+		lenses?.close();
 		notes?.close();
 		verdicts?.close();
 		proofs?.close();
@@ -213,6 +217,7 @@ export function watchProjectFolders(
 		plans = null;
 		rounds = null;
 		ships = null;
+		lenses = null;
 		notes = null;
 		verdicts = null;
 		proofs = null;
@@ -309,6 +314,16 @@ export function watchProjectFolders(
 		});
 	};
 
+	// A saved view file (ADR 0031) is the project's own, as a release file is.
+	const armViews = (): void => {
+		lenses?.close();
+		lenses = open(views, (name) => {
+			if (name === null || (!name.startsWith(".") && name.endsWith(".md"))) {
+				onHint({ kind: "names", names: [] });
+			}
+		});
+	};
+
 	const armComments = (): void => {
 		notes?.close();
 		notes = open(comments, (name) => {
@@ -397,6 +412,10 @@ export function watchProjectFolders(
 			shipsId = identity(releases);
 			armReleases();
 			onHint({ kind: "names", names: [] });
+		} else if (name === "views") {
+			lensesId = identity(views);
+			armViews();
+			onHint({ kind: "names", names: [] });
 		} else if (name === "comments") {
 			notesId = identity(comments);
 			armComments();
@@ -438,6 +457,8 @@ export function watchProjectFolders(
 	if (rounds === null) roundsId = null;
 	armReleases();
 	if (ships === null) shipsId = null;
+	armViews();
+	if (lenses === null) lensesId = null;
 	armComments();
 	if (notes === null) notesId = null;
 	armReviews();
@@ -526,6 +547,7 @@ export function watchProjectFolders(
 		epics,
 		cycles,
 		releases,
+		views,
 		comments,
 		reviews,
 		evidence,
@@ -545,6 +567,7 @@ export function watchProjectFolders(
 			identity(epics) === plansId &&
 			identity(cycles) === roundsId &&
 			identity(releases) === shipsId &&
+			identity(views) === lensesId &&
 			identity(comments) === notesId &&
 			identity(reviews) === verdictsId &&
 			identity(evidence) === proofsId &&
@@ -558,6 +581,7 @@ export function watchProjectFolders(
 			(plansId === null) === (plans === null) &&
 			(roundsId === null) === (rounds === null) &&
 			(shipsId === null) === (ships === null) &&
+			(lensesId === null) === (lenses === null) &&
 			(notesId === null) === (notes === null) &&
 			(verdictsId === null) === (verdicts === null) &&
 			(proofsId === null) === (proofs === null) &&
@@ -574,6 +598,7 @@ export function watchProjectFolders(
 				epics,
 				cycles,
 				releases,
+				views,
 				comments,
 				reviews,
 				evidence,
@@ -862,6 +887,7 @@ function statFiles(
 	epics: string,
 	cycles: string,
 	releases: string,
+	views: string,
 	comments: string,
 	reviews: string,
 	evidence: string,
@@ -901,6 +927,7 @@ function statFiles(
 	for (const [name, key] of statFolder(epics)) own.push(`epics/${name}=${key}`);
 	for (const [name, key] of statFolder(cycles)) own.push(`cycles/${name}=${key}`);
 	for (const [name, key] of statFolder(releases)) own.push(`releases/${name}=${key}`);
+	for (const [name, key] of statFolder(views)) own.push(`views/${name}=${key}`);
 	return {
 		descriptor: own.join("\n"),
 		folder,

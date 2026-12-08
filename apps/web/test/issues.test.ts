@@ -325,6 +325,24 @@ describe("filterIssues", () => {
 		});
 	});
 
+	it("keeps a parent's children by its ID or UID, top-level issues for none, and delegates ignoring case (ADR 0031)", () => {
+		const family = [
+			issue(1, "todo"),
+			issue(2, "todo", { parent_uid: "uid-1", delegate: "claude" }),
+			issue(3, "todo", { parent_uid: "uid-1" }),
+			// From a service before parent_uid: no parent as far as the filter can tell.
+			issue(4, "todo", { delegate: "codex" }),
+		];
+		const keep = (filter: Partial<typeof NO_FILTER>): (string | null)[] =>
+			ids(filterIssues(family, { ...NO_FILTER, ...filter }));
+		expect(keep({ parents: ["atl-1"] })).toStrictEqual(["ATL-2", "ATL-3"]);
+		expect(keep({ parents: ["uid-1"] })).toStrictEqual(["ATL-2", "ATL-3"]);
+		expect(keep({ parents: [null] })).toStrictEqual(["ATL-1", "ATL-4"]);
+		expect(keep({ parents: ["ATL-9"] })).toStrictEqual([]);
+		expect(keep({ delegates: ["Claude", "codex"] })).toStrictEqual(["ATL-2", "ATL-4"]);
+		expect(keep({ delegates: [null], parents: ["ATL-1"] })).toStrictEqual(["ATL-3"]);
+	});
+
 	it("counts each status for the menu", () => {
 		expect([...countByStatus(all)]).toStrictEqual([
 			["ready", 2],

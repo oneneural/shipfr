@@ -2,7 +2,6 @@ import {
 	type IssueDeps,
 	type IssueShow,
 	LIST_PAGE_MAX,
-	type ListIssuesInput,
 	type Outcome,
 	READY_PAGE_DEFAULT,
 	READY_PAGE_MAX,
@@ -28,6 +27,7 @@ import {
 	readCreateJson,
 	readEditJson,
 } from "./issue-json.ts";
+import { orderOf, type QueryOptions, queryOf, queryOptions } from "./issue-query.ts";
 
 /** Standard input is read once: one of `--input -` and `--body-file -`. */
 const STDIN_TWICE =
@@ -51,79 +51,16 @@ export function registerIssue(cli: Runner, program: Command): Command {
 		.command("issue")
 		.description("create, list, read and edit a project's issues");
 
-	issue
-		.command("list")
-		.description(
-			"the project's issues in its manual order (issue rank; an issue never ranked sorts at its number), with their problems",
-		)
+	queryOptions(
+		issue
+			.command("list")
+			.description(
+				"the project's issues in its manual order (issue rank; an issue never ranked sorts at its number), with their problems",
+			),
+	)
 		.option(
-			"--status <status>",
-			"keep these statuses, states of the project's workflow (todo, in_progress, review, done, canceled unless it has another; or their labels); repeat or separate with commas",
-			(value: string, previous: string[]) => [...previous, value],
-			[] as string[],
-		)
-		.option("--blocked", "keep only blocked issues")
-		.option("--claimed", "keep only issues with a live claim")
-		.option("--no-claimed", "keep only issues without a live claim")
-		.option(
-			"--parent <ref>",
-			"keep only these issues' children (readable IDs or UIDs), or none for top-level issues; repeat or separate with commas",
-			collect,
-			[] as string[],
-		)
-		.option(
-			"--milestone <ref>",
-			"keep only the issues filed under these milestones (m-1, or a UID), or none for the issues in none; repeat or separate with commas",
-			collect,
-			[] as string[],
-		)
-		.option(
-			"--epic <ref>",
-			"keep only the issues in these epics (epic-1, or a UID), or none for the issues in no epic; repeat or separate with commas",
-			collect,
-			[] as string[],
-		)
-		.option(
-			"--cycle <ref>",
-			"keep only the issues in these cycles (cycle-1, a UID, current or next), or none for the issues in no cycle; repeat or separate with commas",
-			collect,
-			[] as string[],
-		)
-		.option(
-			"--release <ref>",
-			"keep only the issues planned for these releases (release-1, a UID or a version), or none for the issues in no release; repeat or separate with commas",
-			collect,
-			[] as string[],
-		)
-		.option(
-			"--priority <priority>",
-			"keep issues with any of these priorities: urgent, high, medium, low or none; repeat or separate with commas",
-			collect,
-			[] as string[],
-		)
-		.option(
-			"--label <label>",
-			"keep issues with any of these labels, any case; repeat or separate with commas",
-			collect,
-			[] as string[],
-		)
-		.option(
-			"--assignee <name>",
-			"keep issues assigned to any of these people or agents, any case; repeat or separate with commas",
-			collect,
-			[] as string[],
-		)
-		.option(
-			"--delegate <profile>",
-			"keep issues delegated to any of these agent profiles, any case; repeat or separate with commas",
-			collect,
-			[] as string[],
-		)
-		.option(
-			"--type <type>",
-			"keep issues of any of these types (feature, bug); repeat or separate with commas",
-			collect,
-			[] as string[],
+			"--view <ref>",
+			"run this saved view (view-1, or a UID): its query and order, with any filter given here narrowing it further",
 		)
 		.option(
 			"--sort <field>",
@@ -139,64 +76,18 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			cli.ran = "issue.list";
 			const {
 				project: chosen,
-				status,
-				blocked,
-				claimed,
-				parent,
-				milestone,
-				epic,
-				cycle,
-				release,
-				priority,
-				sort,
-				direction,
-				label,
-				assignee,
-				delegate,
-				type,
-				...paging
-			} = command.optsWithGlobals<{
-				project?: string;
-				status: string[];
-				blocked?: true;
-				claimed?: boolean;
-				parent: string[];
-				milestone: string[];
-				epic: string[];
-				cycle: string[];
-				release: string[];
-				priority: string[];
-				sort?: string;
-				direction?: string;
-				label: string[];
-				assignee: string[];
-				delegate: string[];
-				type: string[];
-				limit?: string;
-				cursor?: string;
-			}>();
-			const page = cli.pageOf(paging);
+				view,
+				...options
+			} = command.optsWithGlobals<
+				QueryOptions & { project?: string; view?: string; limit?: string; cursor?: string }
+			>();
+			const page = cli.pageOf(options);
 			if (page === null) return;
 			const outcome = await cli.io.api.listIssues({
 				scope: scopeOf(cli.io.cwd, chosen),
-				...(status.length === 0 ? {} : { status }),
-				...(blocked === true ? { blocked: true } : {}),
-				...(claimed === undefined ? {} : { claimed }),
-				...(parent.length === 0 ? {} : { parent }),
-				...(milestone.length === 0 ? {} : { milestone }),
-				...(epic.length === 0 ? {} : { epic }),
-				...(cycle.length === 0 ? {} : { cycle }),
-				...(release.length === 0 ? {} : { release }),
-				...(priority.length === 0 ? {} : { priority }),
-				// The values are core's to check, so every client gets the same answer for a wrong one.
-				...(sort === undefined ? {} : { sort: sort as ListIssuesInput["sort"] & string }),
-				...(direction === undefined
-					? {}
-					: { direction: direction as ListIssuesInput["direction"] & string }),
-				...(label.length === 0 ? {} : { label }),
-				...(assignee.length === 0 ? {} : { assignee }),
-				...(delegate.length === 0 ? {} : { delegate }),
-				...(type.length === 0 ? {} : { type }),
+				...queryOf(options),
+				...orderOf(options),
+				...(view === undefined ? {} : { view }),
 				...page,
 			});
 			cli.report("issue.list", outcome, (value, here) => human.issueList(value, here));

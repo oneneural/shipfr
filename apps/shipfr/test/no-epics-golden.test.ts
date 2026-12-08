@@ -9,7 +9,8 @@ import { machine } from "./harness.ts";
 // 3b6cf50), parsed and printed again: a key added to an issue without an epic, a changed value or a changed order shows
 // here, a change of whitespace doesn't. Only the machine's folder and the files' modification times differ from run to
 // run, and are replaced. The CLI only: MCP and HTTP answer from the same core results. SHIPFR_GOLDEN_UPDATE=1 records
-// them again.
+// them again. Since then, by decision: a sub-issue's `issue list` row carries its `parent_uid` (SHIP-337.11, call 4-A),
+// so the web can filter by parent as `issue list --parent` does.
 
 const GOLDEN = fileURLToPath(new URL("./fixtures/golden/no-epics/", import.meta.url));
 

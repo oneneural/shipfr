@@ -538,6 +538,12 @@ const BROWSER_METHODS: readonly Method[] = [
 	// ADR 0031: the changelog view, and the notes the browser shows before it regenerates them.
 	"releaseNotes",
 	"releaseChangelog",
+	// ADR 0031's amendment to ADR 0020: the browser saves, edits and removes views (SHIP-337.11).
+	"listViews",
+	"showView",
+	"saveView",
+	"editView",
+	"removeView",
 	"readyIssues",
 	"listExecutions",
 	"showExecution",
@@ -593,6 +599,9 @@ const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly comman
 		who: "who edited, shipped or rolled back the release",
 		command: "shipfr release edit",
 	},
+	saveView: { who: "who saved the view", command: "shipfr view save" },
+	editView: { who: "who edited the view", command: "shipfr view edit" },
+	removeView: { who: "who removed the view", command: "shipfr view remove" },
 	cancelExecution: { who: "who asked to cancel", command: "shipfr execution cancel" },
 	retryExecution: { who: "who asked to retry", command: "shipfr execution retry" },
 	ackControl: { who: "who withdrew it", command: "shipfr control ack --withdraw" },
@@ -682,7 +691,10 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 		method === "editCycle" ||
 		method === "moveUnfinished" ||
 		method === "createRelease" ||
-		method === "editRelease"
+		method === "editRelease" ||
+		method === "saveView" ||
+		method === "editView" ||
+		method === "removeView"
 	) {
 		const { actor: _actor, ...rest } = input as { readonly actor?: string };
 		return user === undefined ? rest : { ...rest, actor: user };

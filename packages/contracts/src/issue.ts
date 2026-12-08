@@ -12,6 +12,7 @@ import type { ProjectSummary } from "./records.ts";
 import type { ReleaseLink, ShippedIn } from "./release.ts";
 import type { RequestView } from "./request.ts";
 import type { IssueReviews, PlanState, UnverifiedReason } from "./review.ts";
+import type { IssueListView } from "./view.ts";
 import type { WorkflowState } from "./workflow.ts";
 
 /**
@@ -393,6 +394,11 @@ export interface IssueListItem extends IssueSummary {
 	readonly cycle_uid?: string | null;
 	/** The UID of the release the issue is planned for, as stored. Absent when it has none (ADR 0031). */
 	readonly release_uid?: string | null;
+	/**
+	 * The UID of the issue's parent, as stored (ADR 0017), so the web filters a saved view's `parent` as `issue list`
+	 * does. Absent when it has none, and from a service older than saved views.
+	 */
+	readonly parent_uid?: string | null;
 	/** When the issue was created, as stored (ISO 8601); null when the file has none. Absent as for `type`. */
 	readonly created_at?: string | null;
 	/**
@@ -412,6 +418,11 @@ export type RefFilter = { readonly uid: string; readonly id: string } | "none";
 
 export interface IssueList {
 	readonly project: ProjectRef;
+	/**
+	 * The saved view the list ran (`view`, ADR 0031): its query applies first, then the filters asked for, which the
+	 * `*_filter` fields below name. Absent when no view was asked.
+	 */
+	readonly view?: IssueListView;
 	/** The statuses asked for (slugs), in workflow order, or null for every issue. */
 	readonly status_filter: readonly IssueStatus[] | null;
 	/** True for only blocked issues, false for only issues not blocked, null for both. */

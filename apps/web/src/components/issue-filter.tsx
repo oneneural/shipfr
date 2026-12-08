@@ -98,6 +98,8 @@ const FIELD: Readonly<Record<ValueField, { label: string; none: string }>> = {
 	epics: { label: "Epic", none: "No epic" },
 	cycles: { label: "Cycle", none: "No cycle" },
 	releases: { label: "Release", none: "No release" },
+	parents: { label: "Parent", none: "Top-level" },
+	delegates: { label: "Delegate", none: "No delegate" },
 };
 
 /** A milestone, an epic, a cycle or a release the filter can offer: its ID, UID and title (a release's version). */
@@ -245,6 +247,8 @@ export function IssueFilterMenu({
 				"epics",
 				"cycles",
 				"releases",
+				"parents",
+				"delegates",
 			] as const
 		).flatMap((field) =>
 			filter[field].length === 0

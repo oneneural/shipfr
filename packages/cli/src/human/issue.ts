@@ -55,13 +55,14 @@ import { milestoneText } from "./milestone.ts";
 import { releaseText, shippedText } from "./release.ts";
 import { requestSummaryLines } from "./request.ts";
 import { issueReviewLines, planStateText } from "./review.ts";
+import { issueListViewLine } from "./view.ts";
 
 // Human output of reading and creating issues: the list, the ready work and one issue.
 
 export function issueList(list: IssueList, ctx: HumanContext): string {
 	const { style } = ctx;
 	const { issues, total, status_filter: filter } = list;
-	const header = style.bold(projectLine(list.project, ctx));
+	const header = `${style.bold(projectLine(list.project, ctx))}${list.view === undefined ? "" : `\n${issueListViewLine(list.view, ctx)}`}`;
 	const label = (status: IssueStatus | null): string => statusLabel(status, list.states);
 	/** A reference filter as words: ` (epic epic-1 or none)`; the list, whatever the count (ADR 0031). */
 	const refText = (

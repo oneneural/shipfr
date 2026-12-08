@@ -35,10 +35,19 @@ interface Fixture {
 		readonly release: string | null;
 		readonly created_at: string;
 		readonly claimed: boolean;
+		readonly parent?: string;
+		readonly delegate?: string;
 	}[];
 	readonly cases: readonly {
 		readonly name: string;
 		readonly cli: readonly string[];
+		readonly expected: readonly string[];
+	}[];
+	readonly views: readonly {
+		readonly name: string;
+		readonly query?: Readonly<Record<string, unknown>>;
+		readonly sort?: string;
+		readonly direction?: string;
 		readonly expected: readonly string[];
 	}[];
 }
@@ -99,6 +108,23 @@ function writeProject(root: string): void {
 			frontmatter([...base(r), `version: "${r.version}"`, "status: planned"]),
 		);
 	}
+	// Each saved view (ADR 0031), its query as JSON, which YAML reads as a flow mapping.
+	for (const [index, view] of fixture.views.entries()) {
+		const n = index + 1;
+		writeFileSync(
+			join(folder("views"), `view-${n}.md`),
+			frontmatter([
+				"schema_version: 1",
+				`uid: "019b3fa1-2ce8-7000-8000-00000000f${String(n).padStart(3, "0")}"`,
+				`id: "view-${n}"`,
+				`project_uid: "${project.uid}"`,
+				`name: ${JSON.stringify(view.name)}`,
+				view.query === undefined ? null : `query: ${JSON.stringify(view.query)}`,
+				view.sort === undefined ? null : `sort: ${view.sort}`,
+				view.direction === undefined ? null : `direction: ${view.direction}`,
+			]),
+		);
+	}
 	const uidOf = (list: readonly PlanningRecord[], id: string | null): string | null =>
 		id === null ? null : (list.find((each) => each.id === id)?.uid ?? null);
 	for (const issue of fixture.issues) {
@@ -121,6 +147,8 @@ function writeProject(root: string): void {
 				link("epic_uid", uidOf(records.epics, issue.epic)),
 				link("cycle_uid", uidOf(records.cycles, issue.cycle)),
 				link("release_uid", uidOf(records.releases, issue.release)),
+				link("parent_uid", fixture.issues.find((each) => each.id === issue.parent)?.uid ?? null),
+				issue.delegate === undefined ? null : `delegate: ${issue.delegate}`,
 				`created_at: "${issue.created_at}"`,
 			]),
 		);
@@ -149,6 +177,17 @@ describe("issue list keeps the same issues as the web's filter", () => {
 			expect(run.code, `${each.name}: ${run.stdout}${run.stderr}`).toBe(0);
 			const ids = success<IssueList>(run).data.issues.map((issue) => issue.id);
 			expect(ids, each.name).toEqual(each.expected);
+		}
+		// Each saved view, run as it is saved (ADR 0031), with no warning.
+		for (const [index, view] of fixture.views.entries()) {
+			const run = await m.run(["issue", "list", "--view", `view-${index + 1}`, "--json"], root);
+			expect(run.code, `${view.name}: ${run.stdout}${run.stderr}`).toBe(0);
+			const listed = success<IssueList>(run);
+			expect(listed.meta.warnings, view.name).toEqual([]);
+			expect(
+				listed.data.issues.map((issue) => issue.id),
+				view.name,
+			).toEqual(view.expected);
 		}
 	});
 });

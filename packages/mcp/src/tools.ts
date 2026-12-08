@@ -20,6 +20,7 @@ import {
 	type SearchPage,
 	type ServerInfo,
 	type ShipfrApi,
+	type ViewPage,
 } from "@shipfr/contracts";
 import type { z } from "zod";
 import { decode, encode, pageOf } from "./page.ts";
@@ -161,6 +162,8 @@ import {
 	type ServerInfoArgs,
 	searchSchema,
 	serverInfoSchema,
+	type ViewListArgs,
+	viewListSchema,
 	type WorkflowShowArgs,
 	workflowShowSchema,
 } from "./schemas.ts";
@@ -353,7 +356,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_list",
 		title: "List issues",
 		description:
-			"A project's issues in its manual order (issue_rank; an issue never ranked sorts at its readable number), each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, delegate (the agent profile its work is handed to, or null), labels, who holds its live claim and until when (claim: actor, via, expires_at; null when no one does), problems and revision (as `shipfr issue list --json`). Filter by status, by blocked, by claimed (a live claim or none), by parent (their children only; none for top-level issues), by milestone, epic, cycle and release (one or several references, none for the issues without one; data.<field>_filters names them), and by label, assignee, delegate, type and priority (any of the values given, any case; priority none for no priority); filters combine. sort orders by priority, created, updated, title or id in direction asc or desc (manual, the project's order, by default). Paged: pass next_cursor back as cursor; total counts every issue file.",
+			"A project's issues in its manual order (issue_rank; an issue never ranked sorts at its readable number), each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, delegate (the agent profile its work is handed to, or null), labels, who holds its live claim and until when (claim: actor, via, expires_at; null when no one does), problems and revision (as `shipfr issue list --json`). Filter by status, by blocked, by claimed (a live claim or none), by parent (their children only; none for top-level issues), by milestone, epic, cycle and release (one or several references, none for the issues without one; data.<field>_filters names them), and by label, assignee, delegate, type and priority (any of the values given, any case; priority none for no priority); filters combine. view runs a saved view (view_list) by ID or UID, its query first, the other filters narrowing it. sort orders by priority, created, updated, title or id in direction asc or desc (manual, the project's order, by default). Paged: pass next_cursor back as cursor; total counts every issue file.",
 		schema: issueListSchema,
 		command: "issue.list",
 		readOnly: true,
@@ -1533,6 +1536,27 @@ export const TOOLS: readonly Tool[] = [
 				...rest(args),
 				actor: session.holder().actor,
 			}),
+	}),
+	tool<ViewListArgs>({
+		name: "view_list",
+		title: "List saved views",
+		description:
+			"The project's saved views by ID (view-1, view-2), each with its name, query (issue_list's filters, values as written), sort, direction, layout (list or board, for the web), problems and revision (as `shipfr view list --json`). A view holds a query, never issues: list its issues with issue_list and view. A query key ShipFR doesn't know is the warning view.unknown_query_key, and the view runs without it. Paged: pass next_cursor back as cursor; total counts every view file.",
+		schema: viewListSchema,
+		command: "view.list",
+		readOnly: true,
+		async call(api, args, cwd) {
+			const listed = await api.listViews({ scope: scopeOf(cwd, args.project) });
+			if (!listed.ok) return listed;
+			const page = pageOf(listed.value.views, "view_list", args.limit, args.cursor);
+			if (!page.ok) return page;
+			const value: ViewPage = {
+				...listed.value,
+				views: page.value.rows,
+				next_cursor: page.value.next_cursor,
+			};
+			return { ...listed, value };
+		},
 	}),
 	tool<ServerInfoArgs>({
 		name: "server_info",

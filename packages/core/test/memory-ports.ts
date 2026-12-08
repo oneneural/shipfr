@@ -1612,6 +1612,120 @@ export class MemoryContent implements ContentStore {
 		this.settled.push({ root, file: write.file, temps: write.temps, direction });
 	}
 
+	/** Saved view files by project root, then name (ADR 0031). */
+	readonly views = new Map<string, Map<string, Uint8Array>>();
+	readonly viewWrites: { name: string; kind: "create" | "edit" | "remove"; locked: boolean }[] = [];
+	/** Runs just before a view file is removed, as an editor changing it at that moment would. */
+	beforeViewRemove?: (root: string, name: string) => void;
+
+	/** Puts a view file in place, as a person would. */
+	view(root: string, name: string, text: string | Uint8Array): this {
+		let files = this.views.get(root);
+		if (files === undefined) {
+			files = new Map();
+			this.views.set(root, files);
+		}
+		files.set(name, typeof text === "string" ? encoder.encode(text) : text);
+		return this;
+	}
+
+	/** The bytes of a view file, as written now. */
+	viewText(root: string, name: string): string {
+		const bytes = this.views.get(root)?.get(name);
+		if (bytes === undefined) throw new Error(`no view file ${name}`);
+		return new TextDecoder().decode(bytes);
+	}
+
+	async listViewFiles(root: string): Promise<IssueFolderRead> {
+		return { kind: "read", names: [...(this.views.get(root)?.keys() ?? [])].sort() };
+	}
+
+	async readViewFile(root: string, name: string): Promise<SourceRead> {
+		const bytes = this.views.get(root)?.get(name);
+		if (bytes === undefined) return { kind: "missing" };
+		return { kind: "read", source: parseSource(bytes), modifiedAt: MEMORY_MTIME };
+	}
+
+	async createViewFile(
+		root: string,
+		name: string,
+		file: NewIssueFile | PreparedFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite> {
+		const bytes = bytesOf(file);
+		await this.begin(journal, {
+			file: name,
+			newRevision: revisionOf(bytes),
+			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
+			edited: keysOf(file),
+			body: null,
+		});
+		this.beforeCreate?.(`.shipfr/views/${name}`);
+		if (this.views.get(root)?.has(name) === true) return { kind: "exists" };
+		this.viewWrites.push({ name, kind: "create", locked: (this.locks?.held.size ?? 0) > 0 });
+		this.view(root, name, bytes);
+		return { kind: "created", revision: revisionOf(bytes) };
+	}
+
+	async editViewFields(
+		root: string,
+		name: string,
+		edit: FieldsEdit,
+		journal?: WriteJournal,
+	): Promise<IssueWrite> {
+		const current = this.views.get(root)?.get(name);
+		if (current === undefined) return { kind: "missing" };
+		const result = editSource(current, edit);
+		if (!result.ok) {
+			const { error } = result;
+			if (error.code === "conflict.stale_revision") {
+				return { kind: "stale", currentRevision: error.currentRevision };
+			}
+			if (error.code === "invalid_input") throw new Error(error.message);
+			return { kind: "refused", diagnostics: error.diagnostics };
+		}
+		if (result.change === "unchanged") return { kind: "unchanged" };
+		await this.begin(journal, {
+			file: name,
+			newRevision: result.revision,
+			temps: [`.${name}.1.0000000a.tmp`],
+			edited: result.edited.map(({ key }) => key),
+			body: result.body,
+		});
+		this.viewWrites.push({ name, kind: "edit", locked: (this.locks?.held.size ?? 0) > 0 });
+		this.view(root, name, result.bytes);
+		return {
+			kind: "written",
+			revision: result.revision,
+			edited: result.edited.map(({ key }) => key),
+			body: result.body,
+			modifiedAt: MEMORY_WRITTEN_MTIME,
+		};
+	}
+
+	async settleViewWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void> {
+		this.settled.push({ root, file: write.file, temps: write.temps, direction });
+	}
+
+	async removeViewFile(
+		root: string,
+		name: string,
+		expectedRevision: string,
+	): Promise<DocumentRemove> {
+		this.beforeViewRemove?.(root, name);
+		const bytes = this.views.get(root)?.get(name);
+		if (bytes === undefined) return { kind: "missing" };
+		const current = revisionOf(bytes);
+		if (current !== expectedRevision) return { kind: "stale", currentRevision: current };
+		this.viewWrites.push({ name, kind: "remove", locked: (this.locks?.held.size ?? 0) > 0 });
+		this.views.get(root)?.delete(name);
+		return { kind: "removed" };
+	}
+
 	/** Cycle files by project root, then name (ADR 0031). */
 	readonly cycles = new Map<string, Map<string, Uint8Array>>();
 	readonly cycleWrites: { name: string; kind: "create" | "edit"; locked: boolean }[] = [];

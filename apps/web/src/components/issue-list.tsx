@@ -20,7 +20,7 @@ import {
 } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { dropIndex } from "../order.ts";
-import { type IssueScope, listKey, SCOPE_ISSUE } from "../view.ts";
+import { type IssueScope, issueTarget, listKey } from "../view.ts";
 import { AssigneeDelegate } from "./assignee-delegate.tsx";
 import { BlockedBadge } from "./blocked-badge.tsx";
 import { ClaimBadge } from "./claim-badge.tsx";
@@ -64,6 +64,8 @@ export interface IssueListProps {
 	 * the issue is blocked, what is next and who does it.
 	 */
 	readonly scope?: IssueScope;
+	/** The saved view the list is (ADR 0031), by the ref in its URL: its rows open issues over it. */
+	readonly savedView?: string;
 	/** The selected row's ref (moved by the keyboard), and the open one's (in the detail). */
 	readonly selected: string | null;
 	readonly open: string | null;
@@ -90,6 +92,7 @@ export function IssueList({
 	groups,
 	project,
 	scope = "all",
+	savedView,
 	selected,
 	open,
 	now,
@@ -181,6 +184,7 @@ export function IssueList({
 											issue={issue}
 											project={project}
 											scope={scope}
+											{...(savedView === undefined ? {} : { savedView })}
 											issueRef={ref}
 											selected={ref === selected}
 											open={ref === open}
@@ -208,6 +212,7 @@ function IssueRow({
 	issue,
 	project,
 	scope,
+	savedView,
 	issueRef: ref,
 	selected,
 	open,
@@ -221,6 +226,7 @@ function IssueRow({
 	issue: IssueListItem;
 	project: string;
 	scope: IssueScope;
+	savedView?: string;
 	issueRef: string;
 	selected: boolean;
 	open: boolean;
@@ -240,10 +246,9 @@ function IssueRow({
 	const blockDetail = scope === "blocked" && issue.blocked;
 	return (
 		<Link
-			to={SCOPE_ISSUE[scope]}
+			{...issueTarget(project, scope, ref, savedView)}
 			search
-			params={{ ref: project, issue: ref }}
-			state={{ fromList: listKey(project, scope) }}
+			state={{ fromList: listKey(project, scope, savedView) }}
 			ref={(element) => rowRef(ref, element)}
 			tabIndex={tabbable ? 0 : -1}
 			aria-current={open ? "page" : undefined}

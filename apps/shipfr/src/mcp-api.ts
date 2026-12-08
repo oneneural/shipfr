@@ -220,6 +220,11 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			editRelease: through("editRelease"),
 			releaseNotes: through("releaseNotes"),
 			releaseChangelog: through("releaseChangelog"),
+			listViews: through("listViews"),
+			showView: through("showView"),
+			saveView: through("saveView"),
+			editView: through("editView"),
+			removeView: through("removeView"),
 			claimIssue: through("claimIssue"),
 			renewClaim: through("renewClaim"),
 			releaseClaim: through("releaseClaim"),
@@ -291,6 +296,9 @@ function isKeyedWrite(method: keyof ShipfrApi, input: unknown): boolean {
 			method === "moveUnfinished" ||
 			method === "createRelease" ||
 			method === "editRelease" ||
+			method === "saveView" ||
+			method === "editView" ||
+			method === "removeView" ||
 			method === "nextIssue" ||
 			method === "createDoc" ||
 			method === "updateDoc" ||
