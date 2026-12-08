@@ -517,6 +517,8 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 				"createBackup",
 				"listBackups",
 				"restoreBackup",
+				// Diagnostics need the token: a page never collects them (ADR 0033).
+				"collectDiagnostics",
 				// Upgrading a project's format needs the token too (ADR 0032).
 				"upgradeProject",
 				"claimIssue",

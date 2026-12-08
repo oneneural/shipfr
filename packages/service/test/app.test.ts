@@ -434,6 +434,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	exportBundle: { scope },
 	createBackup: { scope, review_key: true, dry_run: false },
 	listBackups: {},
+	collectDiagnostics: {},
 	restoreBackup: { scope, backup: "b.zip", folder: "atlas", mode: "dry_run" },
 	upgradeProject: { scope, mode: "dry_run" },
 	importFile: { scope, reader: "csv", file: "tickets.csv", mode: "dry_run" },
@@ -479,7 +480,8 @@ describe("the service's API routes", () => {
 				method === "workspace" ||
 				method === "home" ||
 				method === "listAgents" ||
-				method === "listBackups";
+				method === "listBackups" ||
+				method === "collectDiagnostics";
 			expect(calls).toStrictEqual([[method, noInput ? [] : [validInputs[method]]]]);
 		},
 	);

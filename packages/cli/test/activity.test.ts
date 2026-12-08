@@ -109,6 +109,7 @@ async function run(argv: string[], api: ShipfrApi) {
 		env: { HOME: "/home/dana", TZ: "UTC" },
 		stdin: { isTTY: false, readAll: async () => new Uint8Array() },
 		writeFile: async (path: string) => path,
+		writeNewFile: async (path: string) => path,
 		exportArchive: async () => ({
 			ok: false,
 			error: { code: "internal", message: "export archive is not used here." },

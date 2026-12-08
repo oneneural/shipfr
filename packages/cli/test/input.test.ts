@@ -64,6 +64,7 @@ async function run(
 		env: { HOME: "/home/dana", TZ: "UTC", ...env },
 		stdin: { isTTY: stdinTTY, readAll: async () => stdin },
 		writeFile: async (path: string) => `${CWD}/${path}`,
+		writeNewFile: async (path: string) => path,
 		exportArchive: async () => ({
 			ok: false,
 			error: { code: "internal", message: "export archive is not used here." },

@@ -74,6 +74,7 @@ export type {
 	DescriptorListEdit,
 	DescriptorReplace,
 	DescriptorWrite,
+	DiagnosticsPorts,
 	DocumentCreateWrite,
 	DocumentEdit,
 	DocumentFile,

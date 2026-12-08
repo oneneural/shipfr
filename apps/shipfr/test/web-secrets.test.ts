@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Envelope, WebOpen } from "@shipfr/contracts";
 import type { Browser, ConsoleMessage } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { axeViolations } from "./axe.ts";
+import { axeViolations } from "../../../test/axe.ts";
 import { machine } from "./harness.ts";
 import { GITHUB_TOKEN } from "./secret-values.ts";
 import { shipfr, startService, until } from "./service-harness.ts";

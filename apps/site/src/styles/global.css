@@ -1,0 +1,90 @@
+/*
+ * The site's one stylesheet, for the landing pages (layouts/Site.astro) and the docs (Starlight's customCss): Tailwind
+ * CSS v4 with @astrojs/starlight-tailwind, on the tokens in tokens.css. Components use the semantic names
+ * (`bg-background`, `text-muted-foreground`), never raw values.
+ */
+@layer base, starlight, theme, components, utilities;
+
+@import "@astrojs/starlight-tailwind";
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "./fonts.css";
+@import "./tokens.css";
+
+@theme inline {
+	--color-background: var(--background);
+	--color-surface: var(--surface);
+	--color-card: var(--card);
+	--color-muted: var(--muted);
+	--color-border: var(--border);
+	--color-border-strong: var(--border-strong);
+	--color-foreground: var(--foreground);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-faint: var(--faint);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-accent-text: var(--accent-text);
+}
+
+@theme {
+	--font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+	--font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+/*
+ * Starlight's colours, from the tokens. Unlayered, so they win over Starlight's own and starlight-tailwind's in both
+ * themes; the tokens themselves change with the theme, so one mapping serves both.
+ */
+:root {
+	--sl-color-white: var(--foreground);
+	--sl-color-gray-1: var(--foreground);
+	--sl-color-gray-2: var(--foreground);
+	--sl-color-gray-3: var(--muted-foreground);
+	--sl-color-gray-4: var(--faint);
+	--sl-color-gray-5: var(--muted);
+	--sl-color-gray-6: var(--surface);
+	--sl-color-gray-7: var(--surface);
+	--sl-color-black: var(--background);
+	--sl-color-accent-low: var(--muted);
+	--sl-color-accent: var(--primary);
+	--sl-color-accent-high: var(--accent-text);
+	--sl-color-text: var(--foreground);
+	--sl-color-text-accent: var(--accent-text);
+	--sl-color-text-invert: var(--primary-foreground);
+	--sl-color-bg: var(--background);
+	--sl-color-bg-nav: var(--background);
+	--sl-color-bg-sidebar: var(--background);
+	--sl-color-bg-inline-code: var(--muted);
+	--sl-color-bg-accent: var(--primary);
+	--sl-color-hairline-light: var(--border-strong);
+	--sl-color-hairline: var(--border);
+	--sl-color-hairline-shade: var(--border);
+}
+
+/* Shown in one theme only: the lockup and the mark for it. */
+.dark-only {
+	display: var(--dark-only);
+}
+.light-only {
+	display: var(--light-only);
+}
+
+/*
+ * Starlight's search button: its accessible name is "Search", so its visible text must be too (WCAG 2.5.3). The Ctrl K
+ * hint is hidden; the shortcut still works and is announced (`aria-keyshortcuts`). The docs' own search box replaces
+ * the button with the docs (docs/design/website, "Docs").
+ */
+site-search button[data-open-modal] > kbd {
+	/* biome-ignore lint/complexity/noImportantStyles: Starlight's script sets the hint's display inline */
+	display: none !important;
+}
+
+/* Hover and focus change colour and border over 150 ms; nothing moves with reduced motion. Unlayered, so it wins. */
+@media (prefers-reduced-motion: reduce) {
+	*,
+	::before,
+	::after {
+		transition-duration: 0s;
+		animation-duration: 0s;
+	}
+}

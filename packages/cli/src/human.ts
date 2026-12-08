@@ -10,6 +10,7 @@ export * from "./human/comment.ts";
 export * from "./human/context.ts";
 export * from "./human/control.ts";
 export * from "./human/cycle.ts";
+export * from "./human/diagnostics.ts";
 export * from "./human/doc.ts";
 export * from "./human/edit.ts";
 export * from "./human/epic.ts";

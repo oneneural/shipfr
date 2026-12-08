@@ -1,0 +1,161 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { type Browser, chromium, type Page } from "playwright-core";
+import { afterAll } from "vitest";
+import { bindTestPort } from "../../../test/ports.ts";
+
+// The site's browser tests (`*.e2e.test.ts`) drive the installed Google Chrome with playwright-core (no browser
+// download), as apps/shipfr/test/web-harness.ts does, against the built site in apps/site/dist, served here as
+// Cloudflare serves it: a folder's index.html for its path, and 404.html with status 404 for a miss. A Chrome elsewhere
+// can be named with SHIPFR_TEST_CHROME. In CI (`CI` set) a missing Chrome fails the run; elsewhere the suites skip.
+
+/** The built site. */
+export const DIST = fileURLToPath(new URL("../dist/", import.meta.url));
+
+const TYPES: Record<string, string> = {
+	".html": "text/html; charset=utf-8",
+	".css": "text/css; charset=utf-8",
+	".js": "text/javascript; charset=utf-8",
+	".json": "application/json",
+	".svg": "image/svg+xml",
+	".png": "image/png",
+	".webp": "image/webp",
+	".woff2": "font/woff2",
+	".xml": "application/xml",
+	".txt": "text/plain; charset=utf-8",
+};
+
+/** The file a path serves: itself, its index.html, or `<path>.html`; undefined for a miss. */
+function fileFor(pathname: string): string | undefined {
+	const path = normalize(decodeURIComponent(pathname)).replace(/^(\.\.[/\\])+/, "");
+	for (const candidate of [path, join(path, "index.html"), `${path.replace(/\/$/, "")}.html`]) {
+		const file = join(DIST, candidate);
+		if (file.startsWith(DIST) && existsSync(file) && statSync(file).isFile()) return file;
+	}
+	return undefined;
+}
+
+/** Serves apps/site/dist on a test port (test/ports.ts). Throws when the site isn't built. */
+export async function serveDist(): Promise<{ url: string; close(): Promise<void> }> {
+	if (!existsSync(join(DIST, "index.html"))) {
+		throw new Error(`no built site in ${DIST}: run pnpm build:site first`);
+	}
+	const server = createServer((request, response) => {
+		const { pathname } = new URL(request.url ?? "/", "http://localhost");
+		const file = fileFor(pathname);
+		const status = file === undefined ? 404 : 200;
+		const served = file ?? join(DIST, "404.html");
+		response.writeHead(status, {
+			"content-type": TYPES[extname(served)] ?? "application/octet-stream",
+		});
+		response.end(request.method === "HEAD" ? undefined : readFileSync(served));
+	});
+	const port = await bindTestPort(
+		(candidate) =>
+			new Promise<number | undefined>((resolve, reject) => {
+				const failed = (error: NodeJS.ErrnoException): void => {
+					server.off("listening", listening);
+					if (error.code === "EADDRINUSE") resolve(undefined);
+					else reject(error);
+				};
+				const listening = (): void => {
+					server.off("error", failed);
+					resolve(candidate);
+				};
+				server.once("error", failed);
+				server.once("listening", listening);
+				server.listen(candidate, "127.0.0.1");
+			}),
+	);
+	return { url: `http://127.0.0.1:${port}`, close: () => closeServer(server) };
+}
+
+function closeServer(server: Server): Promise<void> {
+	server.closeAllConnections();
+	return new Promise((resolve, reject) =>
+		server.close((error) => (error ? reject(error) : resolve())),
+	);
+}
+
+async function launch(): Promise<Browser | string> {
+	const path = process.env.SHIPFR_TEST_CHROME;
+	try {
+		return await chromium.launch(
+			path === undefined
+				? { channel: "chrome", headless: true }
+				: { executablePath: path, headless: true },
+		);
+	} catch (error) {
+		const reason = `Chrome could not start: ${(error as Error).message.split("\n")[0]}`;
+		if (process.env.CI !== undefined) throw new Error(`${reason} (CI needs the browser tests)`);
+		return reason;
+	}
+}
+
+const chrome = await launch();
+if (typeof chrome === "string")
+	process.stderr.write(`Skipping the site's browser tests. ${chrome}\n`);
+
+/** This test file's Chrome, or null when there is none here (the suite is then skipped). */
+export const browser: Browser | null = typeof chrome === "string" ? null : chrome;
+
+let site: Promise<{ url: string; close(): Promise<void> }> | undefined;
+
+/** The origin the test file's pages are served from, started on first use and stopped after the file. */
+export function siteUrl(): Promise<string> {
+	site ??= serveDist();
+	return site.then(({ url }) => url);
+}
+
+afterAll(async () => {
+	await browser?.close();
+	await (await site)?.close();
+});
+
+/** How a page opens: the window, the system's settings, JavaScript, and a script run before the page's own. */
+export interface PageOptions {
+	readonly width?: number;
+	readonly height?: number;
+	readonly colorScheme?: "light" | "dark";
+	readonly reducedMotion?: boolean;
+	readonly javaScript?: boolean;
+	readonly init?: string;
+}
+
+/** An open page, every URL it requested (not `data:`), the errors it threw, and how to close it. */
+export interface OpenPage {
+	readonly page: Page;
+	readonly url: string;
+	readonly requests: string[];
+	readonly pageErrors: string[];
+	close(): Promise<void>;
+}
+
+/** Opens `path` of the built site in a fresh browser context (its own storage), and waits for it to load. */
+export async function openPage(path: string, options: PageOptions = {}): Promise<OpenPage> {
+	if (browser === null) throw new Error("no Chrome here");
+	const url = await siteUrl();
+	const context = await browser.newContext({
+		viewport: { width: options.width ?? 1280, height: options.height ?? 800 },
+		colorScheme: options.colorScheme ?? "light",
+		reducedMotion: options.reducedMotion === true ? "reduce" : "no-preference",
+		javaScriptEnabled: options.javaScript ?? true,
+	});
+	if (options.init !== undefined) await context.addInitScript(options.init);
+	const page = await context.newPage();
+	const requests: string[] = [];
+	const pageErrors: string[] = [];
+	page.on("request", (request) => {
+		if (!request.url().startsWith("data:")) requests.push(request.url());
+	});
+	page.on("pageerror", (error) => pageErrors.push(error.message));
+	await page.goto(`${url}${path}`, { waitUntil: "load" });
+	return { page, url, requests, pageErrors, close: () => context.close() };
+}
+
+/** Runs a script in the page and returns its value (the tests compile without the DOM's types). */
+export async function js<T>(page: Page, expression: string): Promise<T> {
+	return (await page.evaluate(expression)) as T;
+}

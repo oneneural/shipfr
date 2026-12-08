@@ -53,7 +53,8 @@ The CLI, the MCP server and the web app are three windows onto the same records,
 shipfr/
 ├── apps/
 │   ├── shipfr/     the `shipfr` binary: wires the packages, routes each command, bundles the web build
-│   └── web/        the web app: React, TanStack Router and Query, Tailwind CSS, shadcn/ui over Base UI
+│   ├── web/        the web app: React, TanStack Router and Query, Tailwind CSS, shadcn/ui over Base UI
+│   └── site/       shipfr.dev, the website and docs: static Astro and Starlight, on the web app's tokens
 ├── packages/
 │   ├── contracts/  shared types and constants: records, error codes, the API, the --json envelope
 │   ├── markdown/   source-preserving frontmatter and body parsing, splicing edits, rendering the context pack
@@ -118,6 +119,10 @@ What an edit may change is the [editing profile](packages/markdown/docs/editing-
 ## Web app
 
 A single-page app built with Vite and served by the service. It needs no sign-in (`shipfr open` opens its address, [ADR 0023](docs/adr/0023-the-board-opens-without-signing-in.md)), never sees the token, keeps server state in TanStack Query and updates it from the event stream. Its files and how they fit: [apps/web/docs/structure.md](apps/web/docs/structure.md).
+
+## Website
+
+`shipfr.dev` is `apps/site`: static pages from Astro, with Starlight for `/docs/`, Tailwind CSS and the product's tokens, in System, Light and Dark. Cloudflare Workers serves the built files and deploys every merge to `main`. It ships nothing to the `shipfr` package and makes no request to another origin ([README](apps/site/README.md)).
 
 ## Shipping
 

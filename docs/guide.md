@@ -577,6 +577,25 @@ shipfr mcp: (ZodError)
 
 Why: [ADR 0033](adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#private-logs-ship-105-call-6).
 
+### Diagnostics, made only when you ask
+
+When something breaks and someone asks what your ShipFR looks like, run this in any folder:
+
+```bash
+shipfr diagnostics
+# Wrote the diagnostics to ~/dev/atlas/shipfr-diagnostics-20261208T104500Z.json (readable only by you):
+#   shipfr       0.12.0, Node v26.13.1, linux x64, installed package
+#   …
+# Nothing was sent. Read it before you share it: ~/dev/atlas/shipfr-diagnostics-20261208T104500Z.json
+```
+
+- It writes one JSON file, readable only by you, and nothing else ever makes one. It never replaces a file (`diagnostics.exists`); `--output <file>` names another, and `--output -` prints it instead.
+- It holds versions, your settings, the data folder's files and their modes (never a key's content), the service's state, each project by key with counts and diagnostic codes, and the service log's last 200 lines.
+- It leaves out titles, bodies, labels, comments, documents, names, tokens and keys. A path reads `<ATL>/…` in a project (a record's file by its ID, `ATL-42-….md`, and any folder or file name you chose as `<folder>` or `<file>.md`), `~/<path>` elsewhere in your home and `<path>` anywhere else, and any secret still found is shown as `[redacted:github_token]` and counted under `redactions`, with those your project files hold.
+- Nothing is sent: you read it and decide whether to share it. An agent asked for diagnostics asks you to run the command; MCP has no tool for it.
+
+Why: [ADR 0033](adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#diagnostics-on-request-ship-105-ship-201-call-7).
+
 ## Size limits
 
 ShipFR keeps files and requests to sizes you can change:

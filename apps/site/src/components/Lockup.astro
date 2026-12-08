@@ -1,0 +1,20 @@
+---
+/**
+ * The Dispatch lockup for the page's theme: `lockup-on-dark.svg` in dark, `lockup.svg` in light (docs/assets/brand),
+ * switched by the tokens (--dark-only, --light-only), so it is right without JavaScript too. One source: the brand
+ * files themselves, never a copy.
+ */
+import lockup from "../../../../docs/assets/brand/lockup.svg?url";
+import lockupOnDark from "../../../../docs/assets/brand/lockup-on-dark.svg?url";
+
+interface Props {
+	/** The height in pixels; the width follows the lockup's 188 by 64. */
+	height: number;
+}
+
+const { height } = Astro.props;
+const width = Math.round((height * 188) / 64);
+---
+
+<img class="dark-only" src={lockupOnDark} alt="ShipFR" width={width} height={height} />
+<img class="light-only" src={lockup} alt="ShipFR" width={width} height={height} />

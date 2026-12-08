@@ -1,0 +1,11 @@
+// shipfr.dev on Cloudflare Workers: static assets only, no Worker script (decision-71). Workers Builds runs the build
+// and deploys dist on every merge to main; README.md gives the build settings.
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "shipfr-site",
+	"compatibility_date": "2026-12-09",
+	"assets": {
+		"directory": "./dist",
+		"not_found_handling": "404-page"
+	}
+}

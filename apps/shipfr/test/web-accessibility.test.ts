@@ -6,7 +6,7 @@ import { createServiceClient } from "@shipfr/client";
 import type { Envelope, IssueDetail, WebOpen } from "@shipfr/contracts";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { axeViolations } from "./axe.ts";
+import { axeViolations } from "../../../test/axe.ts";
 import { machine } from "./harness.ts";
 import { type Machine, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 import { browser, forgetPlaces, js, shows } from "./web-harness.ts";

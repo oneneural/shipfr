@@ -9,3 +9,6 @@ coverage/
 *.log
 scratchpad/
 .DS_Store
+apps/site/dist/
+apps/site/.astro/
+.wrangler/

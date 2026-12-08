@@ -8,3 +8,8 @@ catalog:
 
 # A release must be a day old before it installs.
 minimumReleaseAge: 1440
+
+# Build scripts that don't run. Wrangler (apps/site) only checks and deploys static files, which needs neither.
+allowBuilds:
+  esbuild: false
+  workerd: false

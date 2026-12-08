@@ -16,6 +16,7 @@ const projects = {
 	cli: "packages/cli",
 	shipfr: "apps/shipfr",
 	web: "apps/web",
+	site: "apps/site",
 };
 
 // Tests that wait for file events (test/file-events.ts) run after everything else, one file at a time: the rest of the
@@ -45,8 +46,8 @@ const fileEvents = {
 	},
 } as const;
 
-// Every test of the app starts processes (the binary, the service, Chrome), so its tests and hooks get the process
-// allowance; the packages keep Vitest's defaults and mark their own process tests (test/timeouts.ts).
+// Every test of the app and the site starts processes (the binary, the service, Chrome), so their tests and hooks get
+// the process allowance; the packages keep Vitest's defaults and mark their own process tests (test/timeouts.ts).
 const processes = { testTimeout: PROCESS_TIMEOUT, hookTimeout: PROCESS_TIMEOUT };
 
 // On a machine others share, SHIPFR_TEST_WORKERS caps the run's workers, as a number or a share of the cores (`8`,
@@ -73,7 +74,7 @@ export default defineConfig({
 						...configDefaults.exclude,
 						...(name in fileEvents ? fileEvents[name as keyof typeof fileEvents].files : []),
 					],
-					...(name === "shipfr" ? processes : {}),
+					...(name === "shipfr" || name === "site" ? processes : {}),
 				},
 			})),
 			...Object.entries(fileEvents).map(([package_, { name, files }], index) => ({

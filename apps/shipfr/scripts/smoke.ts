@@ -1808,6 +1808,24 @@ try {
 	);
 	// The same claim race, through the service.
 	await claimRace(work, 5, "through the service");
+	// Diagnostics (ADR 0033): one 0600 file from the installed package, through the service, never over one.
+	const diagnosticsFile = join(home, "smoke-diagnostics.json");
+	const diagnostics = json(["diagnostics", "--output", diagnosticsFile], work, "diagnostics", true);
+	const bundle = JSON.parse(readFileSync(diagnosticsFile, "utf8")) as {
+		format?: string;
+		shipfr?: { install?: string };
+		service?: { running?: boolean };
+	};
+	check(
+		diagnostics.data?.path === diagnosticsFile &&
+			(statSync(diagnosticsFile).mode & 0o777) === 0o600 &&
+			bundle.format === "shipfr-diagnostics" &&
+			bundle.shipfr?.install === "package" &&
+			bundle.service?.running === true,
+		"diagnostics writes one 0600 file through the service, as the installed package",
+	);
+	const refused = json(["diagnostics", "--output", diagnosticsFile], work, "diagnostics", false);
+	check(refused.error?.code === "diagnostics.exists", "diagnostics never writes over a file");
 	// The event stream: an edit through the service arrives as one event, and the stop ends the stream.
 	const evRecord = JSON.parse(readFileSync(join(serviceFolder, "service.json"), "utf8")) as {
 		address: string;

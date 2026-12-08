@@ -166,6 +166,7 @@ function fakeApi(
 		exportBundle: answer("exportBundle"),
 		createBackup: answer("createBackup"),
 		listBackups: answer("listBackups"),
+		collectDiagnostics: answer("collectDiagnostics"),
 		restoreBackup: answer("restoreBackup"),
 		upgradeProject: answer("upgradeProject"),
 		importBundle: answer("importBundle"),

@@ -1457,6 +1457,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	exportBundle,
 	createBackup,
 	listBackups: none,
+	collectDiagnostics: none,
 	restoreBackup,
 	upgradeProject,
 	importFile,
