@@ -71,6 +71,9 @@ describe("agent profiles that aren't JSON", () => {
 			);
 		expect((failure as Error).cause).toBeInstanceOf(SyntaxError);
 		expect(errorText(failure)).toBe("(PortFailure, store.agents_invalid; SyntaxError)");
+		// The person's message names the position, never the parser's quote of the text (review r2).
+		expect((failure as Error).message).toContain("are not valid JSON at line 1, column 34.");
+		expect((failure as Error).message).not.toContain("planted");
 	});
 });
 

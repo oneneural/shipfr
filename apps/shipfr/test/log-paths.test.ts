@@ -28,8 +28,9 @@ const DIRECT = new RegExp(
 	[
 		String.raw`process\s*(?:\.|\[\s*["'\`])\s*std(?:err|out)`,
 		String.raw`std(?:err|out)\s*\.\s*write\s*\(`,
-		String.raw`writeSync\s*\(\s*[12]\b`,
-		String.raw`\bwrite\s*\(\s*[12]\s*,`,
+		// The streams taken apart from process, under any name: `const { stderr: e } = process`, or imported.
+		String.raw`\{[^}]*\bstd(?:err|out)\b[^}]*\}\s*(?:=\s*(?:globalThis\s*\.\s*)?process\b|from\s*["'](?:node:)?process["'])`,
+		String.raw`\bwritev?(?:Sync)?\s*\(\s*[12]\s*[,)]`,
 		"/dev/(?:std(?:err|out)|fd/[12]|tty)",
 		String.raw`emitWarning\s*\(`,
 		"_rawDebug",
@@ -56,12 +57,17 @@ function sources(folder: string): string[] {
 }
 
 describe("the log funnel's guard", () => {
-	it("catches every way around the funnel the review found, and the plain ones", () => {
+	it("catches every way around the funnel the reviews found, and the plain ones", () => {
 		const bypasses = [
 			"process.stderr.write(line)",
 			'process["stderr"].write(line)',
 			"process['stdout'].write(line)",
 			"const { stderr } = process; stderr.write(line)",
+			"const { stderr: e } = process; e.write(line)",
+			"const { stdout: out, env } = globalThis.process",
+			'import { stderr as e } from "node:process"',
+			"writev(2, buffers, cb)",
+			"fs.writevSync(1, buffers)",
 			"writeSync(2, line)",
 			"fs.writeSync(1, line)",
 			"write(2, buffer, cb)",
@@ -80,7 +86,12 @@ describe("the log funnel's guard", () => {
 		expect(missed).toStrictEqual([]);
 		// A plain write of a file isn't one.
 		expect(
-			'await open(path, "w"); writeSync(fd, bytes); writeFile(path, text)'.match(DIRECT),
+			[
+				'await open(path, "w"); writeSync(fd, bytes); writev(fd, buffers); writeFile(path, text)',
+				"const { env, argv } = process; const { stderr } = streams;",
+			]
+				.join("\n")
+				.match(DIRECT),
 		).toBeNull();
 	});
 

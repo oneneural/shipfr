@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ShipfrApi } from "@shipfr/contracts";
 import { runService, type WatchFolders } from "@shipfr/service";
 import { createServiceFiles, createServiceSettings, watchProjectFolders } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
-import { bindTestPort } from "../../../test/ports.ts";
+import { bindTestPort, testPorts } from "../../../test/ports.ts";
 import { createLogFunnel, createServing, main } from "../src/compose.ts";
 import { createServiceControl } from "../src/service-control.ts";
 import { machine, VERSION } from "./harness.ts";
@@ -364,33 +365,44 @@ describe("an uncaught error (AC-2)", () => {
 	}
 });
 
+/**
+ * Starts a service with the preload in console mode on the first of `ports` that it can bind, has it write as a
+ * library would, and checks every line it logged is masked, bounded and one line.
+ */
+async function consoleThroughFunnel(m: M, ports?: readonly number[]): Promise<void> {
+	const service = await startService(
+		m,
+		{ NODE_OPTIONS: `--import=${preload}`, SHIPFR_TEST_THROW: "console" },
+		bin,
+		ports,
+	);
+	const token = serviceFiles(m).read()?.token ?? "";
+	const { log } = serviceFiles(m);
+	writeFileSync(join(m.data, "throw-now"), "");
+	await until(() => readFileSync(log, "utf8").includes(" warning: "), EXIT_MS);
+	expect(shipfr(["service", "stop"], m.home, m).code).toBe(0);
+	await until(() => !alive(service.pid), EXIT_MS);
+
+	const written = readFileSync(log, "utf8");
+	const masked =
+		"a crash\\n[redacted:github_token]\\n[redacted:private_key]\\ntoken [redacted:shipfr_credential]";
+	expect(written).toContain(` console: library: ${masked} (Error)\n`);
+	expect(written).toContain(
+		" console: {\\n  key: '[redacted:github_token]',\\n  token: '[redacted:shipfr_credential]'\\n}\n",
+	);
+	expect(written).toContain(` warning: ${masked} (PlantedWarning)\n`);
+	expect(leaks(written, token)).toStrictEqual([]);
+	expect(longLines(written)).toStrictEqual([]);
+	// Neither the console's nor Node's own printing: no stack line, no `(node:<pid>)` warning.
+	expect(written).not.toMatch(/^\s+at /m);
+	expect(written).not.toContain("(node:");
+	// One service wrote it: each line once.
+	expect(written.split(" console: library: ")).toHaveLength(2);
+}
+
 describe("output that would bypass the funnel (review r1)", () => {
 	it("routes a library's console output and Node's warnings in the service through the funnel", async () => {
-		const m = machine();
-		const service = await startService(m, {
-			NODE_OPTIONS: `--import=${preload}`,
-			SHIPFR_TEST_THROW: "console",
-		});
-		const token = serviceFiles(m).read()?.token ?? "";
-		const { log } = serviceFiles(m);
-		writeFileSync(join(m.data, "throw-now"), "");
-		await until(() => readFileSync(log, "utf8").includes(" warning: "), EXIT_MS);
-		expect(shipfr(["service", "stop"], m.home, m).code).toBe(0);
-		await until(() => !alive(service.pid), EXIT_MS);
-
-		const written = readFileSync(log, "utf8");
-		const masked =
-			"a crash\\n[redacted:github_token]\\n[redacted:private_key]\\ntoken [redacted:shipfr_credential]";
-		expect(written).toContain(` console: library: ${masked} (Error)\n`);
-		expect(written).toContain(
-			" console: {\\n  key: '[redacted:github_token]',\\n  token: '[redacted:shipfr_credential]'\\n}\n",
-		);
-		expect(written).toContain(` warning: ${masked} (PlantedWarning)\n`);
-		expect(leaks(written, token)).toStrictEqual([]);
-		expect(longLines(written)).toStrictEqual([]);
-		// Neither the console's nor Node's own printing: no stack line, no `(node:<pid>)` warning.
-		expect(written).not.toMatch(/^\s+at /m);
-		expect(written).not.toContain("(node:");
+		await consoleThroughFunnel(machine());
 	});
 
 	it("sends the CLI's error line in the service through the funnel, masked", async () => {
@@ -419,6 +431,34 @@ describe("output that would bypass the funnel (review r1)", () => {
 		expect(written).toMatch(/^\S+Z service: error: .*\[redacted:github_token\]/m);
 		expect(written).not.toContain(GITHUB_TOKEN);
 		expect(lines.every((line) => line.indexOf("\n") === line.length - 1)).toBe(true);
+	});
+
+	it("describes a failed serve through errorText: a malformed registry's words never reach the log", async () => {
+		const m = machine();
+		mkdirSync(m.data, { recursive: true });
+		// JSON that isn't, whose parser message would quote the words around the bad token (review r2).
+		writeFileSync(join(m.data, "config.json"), `{"home": "/h", "note": ${BODY_MARK} my words}\n`);
+		const lines: string[] = [];
+		const raw: string[] = [];
+		const output = { write: (text: string) => raw.push(text) > 0 };
+		const code = await main({
+			argv: ["service", "start", "--foreground"],
+			cwd: m.home,
+			env: { HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+			platform: process.platform,
+			home: m.home,
+			stdout: output,
+			stderr: output,
+			logs: createLogFunnel((text) => lines.push(text), { mode: "service" }),
+		});
+		expect(code).not.toBe(0);
+		expect(raw).toStrictEqual([]);
+		const written = lines.join("");
+		expect(written).toMatch(
+			/ service: error: \(PortFailure, store\.registry_invalid; SyntaxError\) in \S*config\.json/,
+		);
+		expect(written).not.toContain(BODY_MARK);
+		expect(written).not.toContain("my words");
 	});
 
 	it("writes MCP's crash line in its own form and exits 1", async () => {
@@ -457,5 +497,26 @@ describe("output that would bypass the funnel (review r1)", () => {
 		);
 		expect(leaks(exited.stderr, "")).toStrictEqual([]);
 		expect(exited.stderr).not.toMatch(/^\s+at /m);
+	});
+});
+
+describe("a start that moves past a taken port (review r2)", () => {
+	it("leaves throw-now to the service that holds the token: a child that lost its port never acts", async () => {
+		const held = await bindTestPort(
+			(port) =>
+				new Promise<{ server: Server; port: number } | undefined>((resolve, reject) => {
+					const server = createServer();
+					server.once("error", (error: NodeJS.ErrnoException) =>
+						error.code === "EADDRINUSE" ? resolve(undefined) : reject(error),
+					);
+					server.listen(port, "127.0.0.1", () => resolve({ server, port }));
+				}),
+		);
+		cleanups.push(() => new Promise<void>((resolve) => held.server.close(() => resolve())));
+		// The held port first: the first child fails to listen, and the harness starts another on the next port.
+		await consoleThroughFunnel(machine(), [
+			held.port,
+			...testPorts().filter((port) => port !== held.port),
+		]);
 	});
 });

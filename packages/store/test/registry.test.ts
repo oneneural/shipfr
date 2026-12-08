@@ -96,6 +96,10 @@ describe("a registry that isn't JSON", () => {
 		expect(failure).toMatchObject({ error: { code: "store.registry_invalid" } });
 		expect((failure as Error).cause).toBeInstanceOf(SyntaxError);
 		expect(errorText(failure)).toBe("(PortFailure, store.registry_invalid; SyntaxError)");
+		// The person's message names the position, never the parser's quote of the text (review r2).
+		const message = (failure as Error).message;
+		expect(message).toContain("is not valid JSON at line 1, column 36.");
+		expect(message).not.toContain(quoted.slice(0, 6));
 	});
 });
 

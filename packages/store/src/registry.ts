@@ -12,6 +12,7 @@ import {
 import { replaceFile } from "./atomic.ts";
 import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
+import { jsonFault } from "./json-fault.ts";
 import { type LockOptions, withLock } from "./lock.ts";
 
 /** The registry format version this ShipFR reads and writes. */
@@ -279,10 +280,8 @@ function parseRegistry(path: string, text: string): RegistryFile {
 	try {
 		parsed = JSON.parse(text);
 	} catch (error) {
-		throw invalid(
-			`is not valid JSON (${error instanceof Error ? error.message : String(error)})`,
-			error,
-		);
+		// The position only: the parser's message quotes the text around it (ADR 0033).
+		throw invalid(`is not valid JSON${jsonFault(text, error)}`, error);
 	}
 	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
 		throw invalid("is not a JSON object");

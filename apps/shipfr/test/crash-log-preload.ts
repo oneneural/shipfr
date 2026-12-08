@@ -34,12 +34,29 @@ function act(token: string): void {
 if (kind !== "" && mcp) {
 	setTimeout(() => act("none"), 200);
 } else if (kind !== "" && data !== "" && service) {
+	// Only the service that service.json names acts: a child that lost its port to a held one, whose start the harness
+	// retries on the next port, never held the token (review r2). Unref'd, so that child still exits as it would.
 	const timer = setInterval(() => {
 		if (!existsSync(join(data, "throw-now"))) return;
+		const record = ownRecord();
+		if (record === undefined) return;
 		clearInterval(timer);
-		const { token } = JSON.parse(readFileSync(join(data, "service", "service.json"), "utf8")) as {
-			token: string;
-		};
-		act(token);
+		act(record.token);
 	}, 20);
+	timer.unref();
+}
+
+/** service.json when it names this process; undefined before it is written whole, or when it names another. */
+function ownRecord(): { token: string } | undefined {
+	try {
+		const record = JSON.parse(readFileSync(join(data, "service", "service.json"), "utf8")) as {
+			pid?: unknown;
+			token?: unknown;
+		};
+		return record.pid === process.pid && typeof record.token === "string"
+			? { token: record.token }
+			: undefined;
+	} catch {
+		return undefined;
+	}
 }

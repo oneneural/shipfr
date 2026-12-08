@@ -15,6 +15,7 @@ import type {
 	ShipfrError,
 	WebOpen,
 } from "@shipfr/contracts";
+import { errorText } from "@shipfr/core";
 import {
 	ANY_IPV4,
 	createEventLog,
@@ -256,58 +257,65 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 		},
 
 		async serve(input) {
-			return guard(async () => {
-				const saved = await settings.read();
-				const port = portOf(input, deps.env, saved);
-				if (!port.ok) return port;
-				const idle = idleOf(deps.env);
-				if (!idle.ok) return idle;
-				const before = await settle();
-				if (before.kind === "running") return already(before.status);
-				if (before.kind === "busy") return unresponsive(before, files);
-				await files.removeStale({ unreachable: before.unreachable });
-				const events = createEventLog();
-				const { api, images, watching, recover, close } = deps.serving(events);
-				const result = await runService({
-					api,
-					...(images === undefined ? {} : { images }),
-					events,
-					...(watching === undefined ? {} : { watching }),
-					...(recover === undefined ? {} : { recover }),
-					files,
-					port: port.value,
-					network: saved.network,
-					settings: saved,
-					idleMs: idle.value,
-					version: deps.version,
-					pid: deps.pid,
-					log: deps.log,
-					...(deps.hold === undefined ? {} : { hold: deps.hold }),
-					...(deps.web === undefined ? {} : { web: deps.web }),
-					...(deps.user === undefined ? {} : { user: deps.user }),
-					...(deps.ownerUid === undefined ? {} : { ownerUid: deps.ownerUid }),
-					// The key the web app seals its private cookies with, in the data folder (ADR 0033).
-					browserKey: createBrowserKey(
-						files.dataFolder,
-						deps.ownerUid === undefined ? {} : { ownerUid: deps.ownerUid },
-					),
-					...(deps.onShutdownSignal === undefined
-						? {}
-						: { onShutdownSignal: deps.onShutdownSignal }),
-				});
-				if (result.kind !== "started") close?.();
-				else void result.stopped.finally(() => close?.());
-				if (result.kind === "failed") return { ok: false, error: result.error };
-				if (result.kind === "held") {
-					// Another start won the lock a moment ago.
-					const now = await settle();
-					if (now.kind === "running") return already(now.status);
-					return now.kind === "busy"
-						? unresponsive(now, files)
-						: failure("service.start_failed", "Another service took the lock and then went away.");
-				}
-				return success({ outcome: "started", status: result.status } satisfies ServiceStart);
-			});
+			return guard(
+				async () => {
+					const saved = await settings.read();
+					const port = portOf(input, deps.env, saved);
+					if (!port.ok) return port;
+					const idle = idleOf(deps.env);
+					if (!idle.ok) return idle;
+					const before = await settle();
+					if (before.kind === "running") return already(before.status);
+					if (before.kind === "busy") return unresponsive(before, files);
+					await files.removeStale({ unreachable: before.unreachable });
+					const events = createEventLog();
+					const { api, images, watching, recover, close } = deps.serving(events);
+					const result = await runService({
+						api,
+						...(images === undefined ? {} : { images }),
+						events,
+						...(watching === undefined ? {} : { watching }),
+						...(recover === undefined ? {} : { recover }),
+						files,
+						port: port.value,
+						network: saved.network,
+						settings: saved,
+						idleMs: idle.value,
+						version: deps.version,
+						pid: deps.pid,
+						log: deps.log,
+						...(deps.hold === undefined ? {} : { hold: deps.hold }),
+						...(deps.web === undefined ? {} : { web: deps.web }),
+						...(deps.user === undefined ? {} : { user: deps.user }),
+						...(deps.ownerUid === undefined ? {} : { ownerUid: deps.ownerUid }),
+						// The key the web app seals its private cookies with, in the data folder (ADR 0033).
+						browserKey: createBrowserKey(
+							files.dataFolder,
+							deps.ownerUid === undefined ? {} : { ownerUid: deps.ownerUid },
+						),
+						...(deps.onShutdownSignal === undefined
+							? {}
+							: { onShutdownSignal: deps.onShutdownSignal }),
+					});
+					if (result.kind !== "started") close?.();
+					else void result.stopped.finally(() => close?.());
+					if (result.kind === "failed") return { ok: false, error: result.error };
+					if (result.kind === "held") {
+						// Another start won the lock a moment ago.
+						const now = await settle();
+						if (now.kind === "running") return already(now.status);
+						return now.kind === "busy"
+							? unresponsive(now, files)
+							: failure(
+									"service.start_failed",
+									"Another service took the lock and then went away.",
+								);
+					}
+					return success({ outcome: "started", status: result.status } satisfies ServiceStart);
+				},
+				// The foreground service's stderr is its log: a thrown failure is said as the log says an error (ADR 0033).
+				logged,
+			);
 		},
 
 		async stop() {
@@ -510,15 +518,35 @@ function failure(
 }
 
 /** A port's expected failure (`PortFailure` carries a `ShipfrError`) as its outcome, anything else as `internal`. */
-async function guard<T>(run: () => Promise<Outcome<T>>): Promise<Outcome<T>> {
+/**
+ * A thrown error as a log line describes it (`errorText`): a parser's error, or one that carries a parser's error as
+ * its cause, loses its message, and then the file it was about is named (SHIP-346.5 review r2).
+ */
+function logged(error: unknown): string {
+	const text = errorText(error);
+	const path = (error as { error?: ShipfrError }).error?.details?.path;
+	return text.startsWith("(") && typeof path === "string" ? `${text} in ${path}` : text;
+}
+
+async function guard<T>(
+	run: () => Promise<Outcome<T>>,
+	describe?: (error: unknown) => string,
+): Promise<Outcome<T>> {
 	try {
 		return await run();
 	} catch (error) {
 		const known = (error as { error?: ShipfrError }).error;
-		if (known !== undefined && typeof known.code === "string") return { ok: false, error: known };
+		if (known !== undefined && typeof known.code === "string") {
+			return {
+				ok: false,
+				error: describe === undefined ? known : { ...known, message: describe(error) },
+			};
+		}
 		return failure(
 			"internal",
-			`Unexpected error: ${error instanceof Error ? error.message : String(error)}`,
+			describe === undefined
+				? `Unexpected error: ${error instanceof Error ? error.message : String(error)}`
+				: `Unexpected error: ${describe(error)}`,
 			{
 				hint: "This is a bug in ShipFR. Please report it with the command you ran.",
 			},
