@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 73 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 74 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
@@ -264,6 +264,10 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 - `backup_list`, as `shipfr backup list`
   - Arguments: none
   - `data`: `BackupList`: the `folder` and its `backups`, newest first, each with `name`, `path`, `size`, `project`, `created_at`, `review_key` and a `problem` when its manifest can't be read
+- `backup_restore`, as `shipfr backup restore --json` ([ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md#restoring-calls-3-4-6-7))
+  - Arguments: `backup` (relative to the server's folder, or absolute; only read), `folder?` (one name directly in the home; default the backup's top folder's name), `mode` (`dry_run` or `apply`)
+  - `data`: `BackupRestored`: the `target`, the `project`, `files` (`written`, `present` on a rerun, or `would_write`), `registration` (`registered`, `relocated` or `already_registered`), `runtime` (`import`, the rows, the epoch moved on, `live_claims`: 0), `review_key` (its `key_id` and `trust`, never its bytes), `seals` (`verified_at_source`, `verified_here`, each `lost` with why), the agent `profiles` added and kept, the `index` entries and one `shipfr project bind` command per repository the source bound.
+    It writes only a new folder in the home and never into one that holds anything (`conflict.folder_exists`); a UID registered here with its folder present is `conflict.project_moved`. It never trusts the backup's review key: approvals verified on the source answer `restore.seal_unverified` with the command a person runs at a terminal, `shipfr backup trust <file>`. Run again after an interruption, it finishes; `dry_run` writes nothing
 - `server_info` (no CLI command; `shipfr mcp doctor` checks the same from outside)
   - Arguments: none
   - `data`: `ServerInfo`: `shipfr_version`, `protocol_version` (agreed) and `protocol_versions` (pinned), `client` (from `initialize`), `session` (`id`, `agent`, `actor`, `via`; never a token), `cwd`,

@@ -279,6 +279,7 @@ Exactly one of `--dry-run` and `--apply` is given, as for `import bundle`.
 | `restore.seal_unverified` (warning) | A review verified on the source and not here, with why and, for a key no person trusted, the `shipfr backup trust <file>` command |
 | `restore.profile_kept` (warning) | A carried profile differs from this machine's of the same name |
 | `restore.relocated` (note) | The UID's registry entry, whose folder was gone, moved to the restored folder |
+| `restore.row_dropped` (warning) | A carried execution whose file isn't in the content part, left out of the import (SHIP-345.4) |
 | `restore.import_skipped` (warning) | The project was already registered at the target and its epoch row isn't `rotated_by: restore`: step 5 never ran (below) |
 | `schema.upgrade_available` (note) | On reads, when a step applies |
 | `upgrade.file_invalid` (warning) | A file an upgrade leaves because it is invalid |
@@ -421,3 +422,15 @@ All accepted as recommended (A), for the reasons below.
 - **Colliding names** (folded by NFC, then upper and lower case, which catches final sigma) are refused by default; a restore passes `collisions: "list"` to get them and judge them against its volume (step 4).
 - **Times** come from the extended timestamp field when there is one, else the DOS time read as UTC, as ShipFR's writer writes it.
 - **Measured:** it reads back the writer's archives and Python's `zipfile`'s with the same names, bytes and times; `bsdtar`'s zips are refused (`data_descriptor`), as step 1 says. Info-ZIP `zip`'s are read in CI.
+
+## 2026-12-08: Restore and trusted keys, as built (SHIP-345.4)
+
+- **Surfaces:** `backup restore <file> [--into <folder>] [--dry-run] [--json]` and `backup trust <file>` in the CLI, `restoreBackup` over HTTP (token only, not a browser route) and MCP's `backup_restore` (74 tools). `mode` is `dry_run` or `apply`; `verify` and the restore report come with SHIP-345.5.
+- **Who runs it:** without `--into` the CLI calls the service, as the table says; with `--into` it runs steps 1 to 10 in its own process. Either way it asks about the key after the restore has answered, so step 7 runs last, after steps 8 to 10. A person who says no, or a failed trust, leaves the restore standing with its approvals unverified.
+- **Step 1** is `checkBackup` in core over `openZipFile(path, { maxTopFolders: 2, collisions: "list" })`. Beyond the list above it ties `shipfr-export.json` to `backup.json` by recomputing the content revision, and refuses a `runtime.json` whose rows aren't the backup's project's as `no_manifest` with problem `runtime_invalid`.
+- **Step 4** writes only the content part's files and folders: neither `shipfr-backup/` nor the content manifest `shipfr-export.json` reaches the target, so the restored folder holds what the project held.
+- **Step 5** keeps its rule in core (registered at the target: no import) and its transaction in the store (`importBackupRows`): rows go in only when the store has no claim, execution or epoch row of the project, by the columns this store has, so a newer source's extra columns are dropped. A row that can't be inserted rolls the whole transaction back as `restore.invalid_backup` (problem `runtime_rows`). An execution whose file isn't in the content part is left out with the warning `restore.row_dropped`. The answer's `runtime.import` is `imported`, `kept` (this machine's rows stood), `done` (a rerun: the epoch row is `rotated_by: restore`) or `skipped` (with `restore.import_skipped`).
+- **Step 6** registers with the `project add` rules, or moves a lost folder's entry (`restore.relocated`). Another project registered at the target's path is refused as `conflict.path_registered`, as `project add` refuses it.
+- **Step 7:** `TrustedKeys` in `packages/store` (`review-keys/`, as the amendment says) is wired only into the CLI's own process. The seal check (`ReviewSeals.check`) now takes the review's subject (project UID, path, SHA-256) and tries the trusted keys whose record lists it, read on each check.
+- **Step 10** publishes `project.restored` only when the run registered or relocated the project, so a rerun adds no second entry. Its fields are the backup's `created_at` and `shipfr_version`.
+- **Restartable, measured:** a test kills the CLI after each of `files`, `rename`, `runtime`, `registry` and `key` (`SHIPFR_TEST_RESTORE` in `test/crash-entry.ts`), and the same command finishes the restore each time.

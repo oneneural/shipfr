@@ -234,6 +234,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		exportBundle: call("exportBundle"),
 		createBackup: call("createBackup"),
 		listBackups: () => call("listBackups")(),
+		restoreBackup: call("restoreBackup"),
 		importBundle: call("importBundle"),
 		importFile: call("importFile"),
 		status: () => request("GET", SERVICE_STATUS_ROUTE),

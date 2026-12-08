@@ -177,6 +177,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		exportBundle: answer,
 		createBackup: answer,
 		listBackups: answer,
+		restoreBackup: answer,
 		importBundle: answer,
 		importFile: answer,
 		bindRepository: answer,
@@ -222,6 +223,14 @@ async function run(
 			ok: false,
 			error: { code: "internal", message: "backup --output is not used here." },
 		}),
+		restore = async () => ({
+			ok: false,
+			error: { code: "internal", message: "restore is not used here." },
+		}),
+		trust = async () => ({
+			ok: false,
+			error: { code: "internal", message: "trust is not used here." },
+		}),
 	}: {
 		tty?: boolean;
 		env?: object;
@@ -238,6 +247,8 @@ async function run(
 		written?: Map<string, Uint8Array>;
 		archive?: CliIo["exportArchive"];
 		backup?: CliIo["writeBackup"];
+		restore?: CliIo["restoreBackupInto"];
+		trust?: CliIo["trustBackupKey"];
 	} = {},
 ) {
 	let stdout = "";
@@ -276,6 +287,8 @@ async function run(
 		api,
 		exportArchive: archive,
 		writeBackup: backup,
+		restoreBackupInto: restore,
+		trustBackupKey: trust,
 		service,
 		mcp,
 		browser,

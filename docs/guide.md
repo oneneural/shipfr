@@ -264,6 +264,16 @@ shipfr backup list                       # the backups in backups/, newest first
 
 A backup file is readable only by you (0600) and holds the review key unless `--no-review-key`: keep it as you keep the data folder. It never replaces a file, and a project file that changes while it runs stops it with `export.changed`. MCP's `backup_create` and `backup_list` and the HTTP API write only into `backups/`.
 
+On the other machine, `shipfr backup restore` brings it back with the same UID, IDs and files, registered, with no claim live:
+
+```bash
+shipfr backup restore ATL-20261208T101500Z.zip --dry-run   # checks every entry and says what it would do; writes nothing
+shipfr backup restore ATL-20261208T101500Z.zip             # into ~/ShipFR/atlas, a new folder; --into <folder> for another
+shipfr backup trust ATL-20261208T101500Z.zip               # later, at a terminal: trust its key for the approvals it carried
+```
+
+It never writes into a folder that holds anything, and run again after an interruption, it finishes. At a terminal it shows the backup's review key and the approvals it would verify, and asks before trusting it; through MCP's `backup_restore`, the HTTP API or `--json` it never does, and the approvals show unverified until you run `backup trust`.
+
 ## Keep projects in the ShipFR home
 
 ```bash

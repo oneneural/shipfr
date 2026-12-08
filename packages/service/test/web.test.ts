@@ -516,6 +516,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 				// Backups need the token: a page never makes or lists one (ADR 0032).
 				"createBackup",
 				"listBackups",
+				"restoreBackup",
 				"claimIssue",
 				"releaseClaim",
 				"revokeClaim",

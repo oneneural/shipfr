@@ -5,6 +5,9 @@ import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { type BackupRow, EXECUTION_OUTCOMES } from "@shipfr/contracts";
 import {
 	type AllClaimsRead,
+	type BackupRowsImport,
+	type BackupRowsImported,
+	type BackupRowsImporter,
 	type BackupRowsRead,
 	type BackupRowsReader,
 	type ClaimDecision,
@@ -180,7 +183,7 @@ export interface RuntimeStoreOptions {
 }
 
 /** The runtime store in `runtime.sqlite`, opened by its first use: the first write. */
-export interface FileRuntimeStore extends RuntimeStore, BackupRowsReader {
+export interface FileRuntimeStore extends RuntimeStore, BackupRowsReader, BackupRowsImporter {
 	readonly path: string;
 	/** Closes the database, if it was opened; the next use opens it again. */
 	close(): void;
@@ -755,6 +758,43 @@ export function createFileRuntimeStore(
 						ON CONFLICT (project_uid, runner, instance) DO UPDATE SET seen_at = excluded.seen_at`,
 				).run(projectUid, runner, instance, at);
 				return before?.seen_at ?? null;
+			});
+		},
+		schema: RUNTIME_SCHEMA_VERSION,
+		async importBackupRows(
+			projectUid: string,
+			rows: BackupRowsImport,
+			rotation: { readonly at: string; readonly by: string },
+		): Promise<BackupRowsImported> {
+			return use(({ db, statements }) => {
+				const has = (table: string): boolean =>
+					db.prepare(`SELECT 1 FROM ${table} WHERE project_uid = ? LIMIT 1`).get(projectUid) !==
+					undefined;
+				// This machine's own history of the project, or an earlier run's import: kept, the backup's not inserted.
+				const inserted = !has("claims") && !has("executions") && !has("claim_epochs");
+				if (inserted) {
+					try {
+						insertRows(db, "claim_epochs", projectUid, rows.claimEpochs);
+						insertRows(db, "claims", projectUid, rows.claims);
+						insertRows(db, "executions", projectUid, rows.executions);
+						// Read as any epoch row: one ShipFR didn't write throws here, inside the transaction.
+						epochOf(statements.epoch.get(projectUid) as EpochRow | undefined, path);
+					} catch (error) {
+						throw new PortFailure({
+							code: "restore.invalid_backup",
+							message: `The backup's runtime rows can't be inserted into ${path} (${reasonOf(error)}), so none were. The files stand; nothing else was changed.`,
+							hint: "Restore a backup ShipFR made, or unregister the project and restore without its runtime state.",
+							details: {
+								reason: "no_manifest",
+								problem: "runtime_rows",
+								path: "shipfr-backup/runtime.json",
+							},
+						});
+					}
+				}
+				const before = epochOf(statements.epoch.get(projectUid) as EpochRow | undefined, path);
+				statements.rotate.run(projectUid, rotation.at, "reset", rotation.by);
+				return { inserted, epoch: { before: before.epoch, after: before.epoch + 1 } };
 			});
 		},
 		async readBackupRows(projectUid: string): Promise<BackupRowsRead> {
@@ -1408,6 +1448,30 @@ const SQLITE_CANTOPEN = 14;
 const SQLITE_NOTADB = 26;
 
 /** An SQLite error as the typed failure it means; a `PortFailure` is passed through. */
+/**
+ * Inserts a backup's rows of one project into a table as read (ADR 0032): only the columns the table has at this
+ * schema, each row's `project_uid` the project's. A value the table refuses (its type, a CHECK) throws.
+ */
+function insertRows(
+	db: DatabaseSync,
+	table: "claim_epochs" | "claims" | "executions",
+	projectUid: string,
+	rows: readonly BackupRow[],
+): void {
+	const columns = new Set(
+		(db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[]).map(
+			(column) => column.name,
+		),
+	);
+	for (const row of rows) {
+		const names = Object.keys(row).filter((name) => columns.has(name) && name !== "project_uid");
+		const values = names.map((name) => row[name] ?? null);
+		db.prepare(
+			`INSERT INTO ${table} (project_uid${names.map((name) => `, "${name}"`).join("")}) VALUES (?${names.map(() => ", ?").join("")})`,
+		).run(projectUid, ...values);
+	}
+}
+
 function asPortFailure(error: unknown, path: string): PortFailure {
 	if (error instanceof PortFailure) return error;
 	const errcode =

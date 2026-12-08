@@ -79,6 +79,7 @@ import {
 	type RemoveViewInput,
 	type RenameDocInput,
 	type ResetClaimsInput,
+	type RestoreBackupInput,
 	type ResumeExecutionInput,
 	type RetryExecutionInput,
 	type ReviewPlanInput,
@@ -1241,6 +1242,18 @@ const createBackup = exact<CreateBackupInput>()(
 	}),
 );
 
+// `backup restore` (ADR 0032): the backup the caller names (relative to scope's cwd, read only), a folder name in the
+// home and the mode. No path to write: the service restores only into a new folder in the home, and never trusts a key.
+const restoreBackup = exact<RestoreBackupInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		backup: text,
+		folder: text.exactOptional(),
+		mode: z.enum(["dry_run", "apply"]),
+		actor: text.exactOptional(),
+	}),
+);
+
 // `import bundle` (ADR 0019): its --init, dry run, import (with both revisions the dry run printed) and check.
 const importBundle = exact<ImportBundleInput>()(
 	z.strictObject({
@@ -1376,5 +1389,6 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	exportBundle,
 	createBackup,
 	listBackups: none,
+	restoreBackup,
 	importFile,
 };

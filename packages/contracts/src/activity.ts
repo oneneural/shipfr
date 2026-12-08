@@ -33,6 +33,7 @@ export type ActivityKind =
 	| "execution.started"
 	| "execution.ended"
 	| "project.added"
+	| "project.restored"
 	| "project.edited"
 	| "project.archived"
 	| "project.unarchived"
@@ -59,6 +60,7 @@ export const ACTIVITY_KINDS: readonly ActivityKind[] = [
 	"execution.started",
 	"execution.ended",
 	"project.added",
+	"project.restored",
 	"project.edited",
 	"project.archived",
 	"project.unarchived",

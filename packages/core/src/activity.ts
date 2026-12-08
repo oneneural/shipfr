@@ -97,7 +97,12 @@ export function activityOf(change: Change, at: Date): ActivityRecord | null {
 			change.execution === undefined
 				? null
 				: { id: change.execution.id, outcome: change.execution.outcome ?? null },
-		fields: change.fields === null ? null : [...change.fields],
+		fields:
+			change.restore !== undefined
+				? [change.restore.backup_created_at, change.restore.shipfr_version]
+				: change.fields === null
+					? null
+					: [...change.fields],
 		move:
 			kind === "issue.moved"
 				? {

@@ -1324,6 +1324,7 @@ export function createReconciler(
 				}
 				if (
 					change.kind === "project.added" ||
+					change.kind === "project.restored" ||
 					change.kind === "project.relocated" ||
 					change.kind === "project.unregistered"
 				) {

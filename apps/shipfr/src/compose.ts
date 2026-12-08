@@ -16,6 +16,7 @@ import {
 	fanOut,
 	type IdGenerator,
 	type Ports,
+	type RestoreStep,
 	type RuntimeStore,
 	settleOnStart,
 } from "@shipfr/core";
@@ -28,6 +29,7 @@ import {
 } from "@shipfr/service";
 import {
 	createBacklogReader,
+	createBackupArchiveReader,
 	createBackupFolder,
 	createBackupKeyReader,
 	createBundleReader,
@@ -41,10 +43,12 @@ import {
 	createGitReader,
 	createHolderTokens,
 	createHomeFolders,
+	createRestoreFolders,
 	createReviewSeals,
 	createServiceFiles,
 	createServiceSettings,
 	createShipfrFilesReader,
+	createTrustedKeys,
 	createZipWriter,
 	type FileActivityStore,
 	type FileOps,
@@ -91,6 +95,8 @@ export interface AppIo {
 	readonly runtime?: (store: RuntimeStore) => RuntimeStore;
 	/** Tests only: wraps a backup's runtime-rows read, to change a file between its two passes. */
 	readonly backupRows?: (rows: BackupRowsReader) => BackupRowsReader;
+	/** Tests only: called after each step of a restore, to stop the process there (the crash tests). */
+	readonly restoreStep?: (step: RestoreStep) => void;
 	/** The Node binary and this script, so `shipfr service start` can run the service as a new process. */
 	readonly execPath?: string;
 	readonly entry?: string;
@@ -119,7 +125,15 @@ export interface AppIo {
 
 type ApiIo = Pick<
 	AppIo,
-	"env" | "platform" | "home" | "clock" | "ids" | "fileOps" | "runtime" | "backupRows"
+	| "env"
+	| "platform"
+	| "home"
+	| "clock"
+	| "ids"
+	| "fileOps"
+	| "runtime"
+	| "backupRows"
+	| "restoreStep"
 >;
 
 /**
@@ -153,6 +167,13 @@ function realPorts(
 			rows: io.backupRows === undefined ? runtime : io.backupRows(runtime),
 			key: createBackupKeyReader(dataFolder),
 			version: VERSION,
+			// Restores (ADR 0032): the service restores only into the home; the CLI's process also into --into, and only
+			// it trusts a key, after a person confirms at its terminal.
+			archive: createBackupArchiveReader(),
+			restore: createRestoreFolders(),
+			importer: runtime,
+			trusted: createTrustedKeys(dataFolder),
+			...(io.restoreStep === undefined ? {} : { restoreStep: io.restoreStep }),
 		},
 		registry: createFileRegistry(dataFolder),
 		agents: createFileAgents(dataFolder),
@@ -282,6 +303,15 @@ export function main(io: AppIo): Promise<number> {
 				...input,
 				...(output === undefined ? {} : { output: resolve(io.cwd, output) }),
 			}),
+		// `backup restore --into` and a key's trust: this process only, never the service (ADR 0032).
+		restoreBackupInto: ({ backup, into, ...input }) =>
+			inProcess.restoreBackupInto({
+				...input,
+				backup: resolve(io.cwd, backup),
+				into: resolve(io.cwd, into),
+			}),
+		trustBackupKey: ({ backup, ...input }) =>
+			inProcess.trustBackupKey({ ...input, backup: resolve(io.cwd, backup) }),
 		api,
 		service,
 		mcp: createMcpControl({
@@ -327,6 +357,7 @@ function ownHome(api: ShipfrApi, inProcess: ShipfrApi, env: AppIo["env"]): Shipf
 		home: inProcess.home,
 		setHome: inProcess.setHome,
 		createProject: inProcess.createProject,
+		restoreBackup: inProcess.restoreBackup,
 		listProjects: inProcess.listProjects,
 		workspace: inProcess.workspace,
 	};

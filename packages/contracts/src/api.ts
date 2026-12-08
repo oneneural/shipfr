@@ -175,6 +175,7 @@ import type {
 	ShowRequestInput,
 	WithdrawRequestInput,
 } from "./request.ts";
+import type { BackupRestored, RestoreBackupInput } from "./restore.ts";
 import type { ListReviewsInput, ReviewAdd, ReviewList, ReviewPlanInput } from "./review.ts";
 import type {
 	IndexRebuild,
@@ -978,6 +979,13 @@ export interface ShipfrApi {
 	createBackup(input: CreateBackupInput): Promise<Outcome<BackupCreated>>;
 	/** `shipfr backup list` (ADR 0032): the data folder's backups, newest first, each read from its `backup.json`. */
 	listBackups(): Promise<Outcome<BackupList>>;
+	/**
+	 * `shipfr backup restore` (ADR 0032, SHIP-345.4): reads the backup the caller names (relative to `scope.cwd`) and
+	 * restores it only into a new folder in the home, registers it, imports its runtime rows and moves its claim epoch
+	 * on, so no old claim is live. Never trusts the backup's review key: only a person at the CLI's terminal does.
+	 * `dry_run` checks the backup and says what it would do, and writes nothing.
+	 */
+	restoreBackup(input: RestoreBackupInput): Promise<Outcome<BackupRestored>>;
 	/**
 	 * `shipfr import csv|json <file>` (ADR 0019 section 3, SHIP-293.4): a CSV or JSON file into a project through its
 	 * config file's `columns` or `paths`, with `importBundle`'s modes, revisions and answers.

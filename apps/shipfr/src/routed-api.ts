@@ -152,6 +152,7 @@ export function routedApi(
 		exportBundle: through("exportBundle"),
 		createBackup: through("createBackup"),
 		listBackups: through("listBackups"),
+		restoreBackup: through("restoreBackup"),
 		importBundle: through("importBundle"),
 		importFile: through("importFile"),
 	};

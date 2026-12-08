@@ -296,7 +296,11 @@ export async function viewReview(
 		const seal = value<string>("seal");
 		if (seal === null) unverified = "no_seal";
 		else {
-			const checked = await seals.check(reviewSealMessage(source.data, source.body), seal);
+			const checked = await seals.check(reviewSealMessage(source.data, source.body), seal, {
+				projectUid,
+				path: file,
+				sha256: source.revision.slice("sha256:".length),
+			});
 			unverified = checked === "verified" ? null : checked;
 		}
 	}
