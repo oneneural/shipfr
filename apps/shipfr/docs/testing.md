@@ -141,6 +141,8 @@ On Atlas, with a mounted doc and an issue full of remote images, links, raw HTML
 - all twelve MCP tools;
 - the web app's issue list, issue page, search view and document page in Chrome (every browser request goes to the service, with no CSP violation).
 
+`backup-journey.test.ts` loads the same guard into every process of a two-machine run: a project backed up on one machine (its own HOME, SHIPFR_HOME and SHIPFR_PROJECTS_HOME), restored, verified, picked up from its handoff and upgraded on the other, each step a real `shipfr` process ([ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md)).
+
 ## The rest
 
 - `claims.test.ts`, `fencing.test.ts` (with `test/clock-entry.ts`, a test-only clock), `idempotency.test.ts` and `worktrees.test.ts` cover claims, stale owners, keyed retries and Git worktrees.

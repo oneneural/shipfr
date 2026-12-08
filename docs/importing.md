@@ -584,3 +584,5 @@ The manifest has no time in it, so the same files give the same archive. `shipfr
 **Unpacking it** with any zip tool (Windows Explorer, macOS Finder, `unzip`, `tar -xf` on macOS and Windows) gives a project folder. Run `shipfr project add` in it: the project has the same UID, issues, documents and revisions, and starts with no claims.
 Modification times come back to the second. On the machine that still has the original registered, `project add` refuses the copy as for any copy: run `shipfr project relocate` in the copy to move the registration to it, or unregister the original first.
 Bind its repositories again with `shipfr project bind`.
+
+**To carry the working state too,** the claims, executions and the key that seals approvals, use `shipfr backup create` and `shipfr backup restore` instead: a backup is this archive plus that state, restored with a report of what it kept ([back up, restore and upgrade](guide.md#back-up-restore-and-upgrade)).

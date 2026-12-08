@@ -27,7 +27,7 @@ shipfr project unregister MYP         # forget it on this machine; `shipfr proje
 
 None of the three touches a project file: they change only this machine's registry, and each prints its undo. The web app's projects page archives and unarchives a project too, from the row's actions menu (Tab from the selected row, or click `…`); unregistering stays in the terminal. A project whose folder is missing or unmounted shows as unavailable, never as empty: name it by its UID or path (`shipfr project list` shows both), since its key is in the folder.
 
-When a later ShipFR changes the file format, `shipfr project upgrade --dry-run` shows each file's diff and a plan revision, and `shipfr project upgrade --apply --plan-revision <revision>` backs the project up first, then upgrades each file, keeping unknown keys, comments and bodies byte for byte; run it again after an interruption to finish. Reads never upgrade a file. This ShipFR has no format change yet, so it answers that there is nothing to upgrade.
+When a later ShipFR changes the file format, `shipfr project upgrade` moves a project's files to it ([Upgrade a project's format](#upgrade-a-projects-format)).
 
 ### Issues
 
@@ -255,7 +255,19 @@ unzip atlas.zip && cd atlas && shipfr project add # on another machine: the same
 
 It holds everything under `.shipfr/`, the mounts' documents, the images in them and the images issues show; claims, activity, the index and this machine's paths stay out, and `shipfr-export.json` lists every file with its SHA-256 and says what is left out.
 
-`shipfr backup create` keeps a recovery copy: the same archive, plus the project's claims and executions from this machine and the review key, so approvals still verify after a restore ([ADR 0032](adr/0032-backup-restore-and-format-upgrades.md)):
+To keep a recovery copy with the project's claims, executions and review key, and restore it on another machine, see [Back up, restore and upgrade](#back-up-restore-and-upgrade).
+
+## Back up, restore and upgrade
+
+Three commands keep a project safe across machines and ShipFR versions ([ADR 0032](adr/0032-backup-restore-and-format-upgrades.md)):
+
+- `shipfr backup create` makes one zip of a project with its working state on this machine.
+- `shipfr backup restore` brings it back on another machine (or this one), and `--verify` checks it at any time later.
+- `shipfr project upgrade` moves a project's files to a newer format, with a dry run first and a backup before it writes.
+
+### Back up a project
+
+A backup is the project's [archive](#exporting-a-project) plus the project's claims and executions from this machine and the review key, so approvals still verify after a restore:
 
 ```bash
 shipfr backup create --dry-run           # what it would hold, every link that leaves it and what it leaves out; writes nothing
@@ -265,6 +277,8 @@ shipfr backup list                       # the backups in backups/, newest first
 ```
 
 A backup file is readable only by you (0600) and holds the review key unless `--no-review-key`: keep it as you keep the data folder. It never replaces a file, and a project file that changes while it runs stops it with `export.changed`. MCP's `backup_create` and `backup_list` and the HTTP API write only into `backups/`.
+
+### Restore it on another machine
 
 On the other machine, `shipfr backup restore` brings it back with the same UID, IDs and files, registered, with no claim live:
 
@@ -278,6 +292,28 @@ shipfr backup trust ATL-20261208T101500Z.zip               # later, at a termina
 Each answers the restore report: the identity of every record, the files, the links, the attachments, the approvals, the runtime state restored and left out, the work to pick up and the index. A link that resolved on the source and won't here is listed with why (another project not registered here, a repository not bound here, a file the backup doesn't hold); one already broken on the source is listed apart, never as a loss. `--verify` exits 5 (`restore.differences`) when it finds a loss, such as a file edited by hand since the restore.
 
 It never writes into a folder that holds anything, and run again after an interruption, it finishes. At a terminal it shows the backup's review key and the approvals it would verify, and asks before trusting it; through MCP's `backup_restore`, the HTTP API or `--json` it never does, and the approvals show unverified until you run `backup trust`.
+
+Moving a project to a new laptop, from its folder on the old one:
+
+```bash
+shipfr backup create                              # prints the backup's path; copy that file to the new laptop
+shipfr backup restore ATL-20261208T101500Z.zip    # there: ~/ShipFR/atlas, registered, its index built
+cd ~/ShipFR/atlas && shipfr issue list            # the same issues, with no claim live
+shipfr issue claim ATL-43 --start                 # pick up the work; execution show ATL-43-e1 has the last handoff
+```
+
+A link to another project's issue, such as a dependency on `BAG-1`, is listed as lost until that project is restored or registered here too; `--verify` then finds nothing lost.
+
+### Upgrade a project's format
+
+When a later ShipFR changes the file format, it upgrades a project only when you ask, never on a read:
+
+```bash
+shipfr project upgrade --dry-run                          # each file's diff, the files it leaves and a plan revision; writes nothing
+shipfr project upgrade --apply --plan-revision sha256:…   # a backup first, then each file
+```
+
+`--apply` backs the project up into `backups/` as `<KEY>-<stamp>-pre-upgrade.zip` (without the review key), then upgrades each file by its own write, keeping unknown keys, comments and bodies byte for byte. A plan that changed since the dry run (`upgrade.stale_plan`) or a file that did (`conflict.stale_revision`) stops it with nothing lost; run it again after an interruption to finish. This ShipFR has no format change yet, so it answers that there is nothing to upgrade.
 
 ## Keep projects in the ShipFR home
 
