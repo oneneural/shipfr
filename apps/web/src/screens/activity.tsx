@@ -397,6 +397,13 @@ function Line({
 						</span>
 					</>
 				)}
+				{/* A write that added a secret because it said so (ADR 0033). */}
+				{entry.allow_secret ? (
+					<span className="text-muted-foreground" data-activity-secret="">
+						{" "}
+						(secret allowed)
+					</span>
+				) : null}
 			</p>
 			<span
 				className="shrink-0 text-muted-foreground text-xs tabular-nums"

@@ -86,6 +86,7 @@ async function openWorkspace(): Promise<Opened> {
 			execution: null,
 			fields: null,
 			move: null,
+			allow_secret: false,
 		});
 	}
 	store.close();

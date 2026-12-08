@@ -151,10 +151,14 @@ const dispatchKey = z.string().max(DISPATCH_KEY_MAX).regex(DISPATCH_KEY);
 /** A reference filter (ADR 0031): one text, or a list of them. */
 const refs = z.union([text, list]);
 
+// ADR 0033: a write that would add a secret is refused unless it says so.
+const allow_secret = z.boolean().exactOptional();
+
 const scope = exact<Scope>()(z.strictObject({ cwd: text, project: text.exactOptional() }));
 
 const addProject = exact<AddProjectInput>()(
 	z.strictObject({
+		allow_secret,
 		cwd: text,
 		path: text.exactOptional(),
 		init: z.strictObject({ key: text, name: text.exactOptional() }).readonly().exactOptional(),
@@ -164,6 +168,7 @@ const addProject = exact<AddProjectInput>()(
 
 const createProject = exact<CreateProjectInput>()(
 	z.strictObject({
+		allow_secret,
 		key: text,
 		name: text.exactOptional(),
 		folder: text.exactOptional(),
@@ -256,6 +261,7 @@ const showView = exact<ShowViewInput>()(z.strictObject({ scope: scope.readonly()
 
 const saveView = exact<SaveViewInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		name: text,
 		query: issueQuery.exactOptional(),
@@ -270,6 +276,7 @@ const saveView = exact<SaveViewInput>()(
 
 const editView = exact<EditViewInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		name: text.exactOptional(),
@@ -330,6 +337,7 @@ const issueContext = exact<IssueContextInput>()(
 
 const editIssue = exact<EditIssueInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		title: text.exactOptional(),
@@ -402,6 +410,7 @@ const editIssue = exact<EditIssueInput>()(
 // ADR 0031's bulk edit: the shapes only; core checks the bounds, each value and every item.
 const bulkEditIssues = exact<BulkEditIssuesInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		items: z
 			.array(
@@ -454,6 +463,7 @@ const rankIssue = exact<RankIssueInput>()(
 
 const createIssue = exact<CreateIssueInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		title: text,
 		parent: text.exactOptional(),
@@ -480,6 +490,7 @@ const createIssue = exact<CreateIssueInput>()(
 // A comment's author is a label, not proof (ADR 0021): no token, so nothing secret.
 const addComment = exact<AddCommentInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		body: text,
@@ -499,6 +510,7 @@ const addComment = exact<AddCommentInput>()(
 // terminal mark, which the dispatch checks before core sees it.
 const reviewPlan = exact<ReviewPlanInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		decision: z.enum(["approved", "changes_requested"]),
@@ -520,6 +532,7 @@ const listReviews = exact<ListReviewsInput>()(
 // taken: core derives it.
 const addEvidence = exact<AddEvidenceInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		criteria: z.array(text).readonly(),
@@ -559,6 +572,7 @@ const requestAuthor = z
 
 const askRequest = exact<AskRequestInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		kind: z.enum(["question", "decision"]),
@@ -594,6 +608,7 @@ const listRequests = exact<ListRequestsInput>()(
 
 const answerRequest = exact<AnswerRequestInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		id: text,
 		request_revision: text,
@@ -606,6 +621,7 @@ const answerRequest = exact<AnswerRequestInput>()(
 
 const withdrawRequest = exact<WithdrawRequestInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		id: text,
 		request_revision: text,
@@ -619,6 +635,7 @@ const withdrawRequest = exact<WithdrawRequestInput>()(
 // makes it the local user, with `web`).
 const cancelExecution = exact<CancelExecutionInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		reason: text.exactOptional(),
@@ -629,6 +646,7 @@ const cancelExecution = exact<CancelExecutionInput>()(
 
 const retryExecution = exact<RetryExecutionInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		reason: text.exactOptional(),
@@ -655,6 +673,7 @@ const listControls = exact<ListControlsInput>()(
 
 const ackControl = exact<AckControlInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		id: text,
 		outcome: z.enum(CONTROL_OUTCOMES),
@@ -677,6 +696,7 @@ const listComments = exact<ListCommentsInput>()(
 // A Git link's author is a label too (ADR 0028); every value is checked again in core.
 const addGitLink = exact<AddGitLinkInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		kind: z.enum(["branch", "commit", "pull_request"]).exactOptional(),
@@ -717,6 +737,7 @@ const showMilestone = exact<ShowMilestoneInput>()(
 
 const createMilestone = exact<CreateMilestoneInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		title: text,
 		status: text.exactOptional(),
@@ -729,6 +750,7 @@ const createMilestone = exact<CreateMilestoneInput>()(
 
 const editMilestone = exact<EditMilestoneInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		title: text.exactOptional(),
@@ -747,6 +769,7 @@ const showEpic = exact<ShowEpicInput>()(z.strictObject({ scope: scope.readonly()
 
 const createEpic = exact<CreateEpicInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		title: text,
 		status: text.exactOptional(),
@@ -759,6 +782,7 @@ const createEpic = exact<CreateEpicInput>()(
 
 const editEpic = exact<EditEpicInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		title: text.exactOptional(),
@@ -777,6 +801,7 @@ const showCycle = exact<ShowCycleInput>()(z.strictObject({ scope: scope.readonly
 
 const createCycle = exact<CreateCycleInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		starts: text.exactOptional(),
 		ends: text.exactOptional(),
@@ -789,6 +814,7 @@ const createCycle = exact<CreateCycleInput>()(
 
 const editCycle = exact<EditCycleInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		title: text.nullable().exactOptional(),
@@ -820,6 +846,7 @@ const showRelease = exact<ShowReleaseInput>()(
 
 const createRelease = exact<CreateReleaseInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		version: text,
 		title: text.exactOptional(),
@@ -834,6 +861,7 @@ const createRelease = exact<CreateReleaseInput>()(
 
 const editRelease = exact<EditReleaseInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		version: text.exactOptional(),
@@ -885,6 +913,7 @@ const workspace = z.strictObject({
 
 const claimIssue = exact<ClaimIssueInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		holder,
@@ -916,7 +945,13 @@ const nextIssue = exact<NextIssueInput>()(
 );
 
 const releaseClaim = exact<ReleaseClaimInput>()(
-	z.strictObject({ scope: scope.readonly(), ref: text, holder, control: text.exactOptional() }),
+	z.strictObject({
+		allow_secret,
+		scope: scope.readonly(),
+		ref: text,
+		holder,
+		control: text.exactOptional(),
+	}),
 );
 
 const revokeClaim = exact<RevokeClaimInput>()(
@@ -960,6 +995,7 @@ const showImage = exact<ShowImageInput>()(
 
 const createDoc = exact<CreateDocInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		path: text,
 		series: text.exactOptional(),
@@ -974,6 +1010,7 @@ const createDoc = exact<CreateDocInput>()(
 // The revision read is required: a write to a document is always guarded (ADR 0017).
 const updateDoc = exact<UpdateDocInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		path: text,
 		expected_revision: text,
@@ -995,6 +1032,7 @@ const updateDoc = exact<UpdateDocInput>()(
 // The revision read is required here too (ADR 0027), and the heading's line is a line number.
 const appendDoc = exact<AppendDocInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		path: text,
 		expected_revision: text,
@@ -1009,6 +1047,7 @@ const appendDoc = exact<AppendDocInput>()(
 // A rename applies only the plan whose digest it names, when it names one (ADR 0027).
 const renameDoc = exact<RenameDocInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		from: text,
 		to: text,
@@ -1095,6 +1134,7 @@ const removeAgent = exact<RemoveAgentInput>()(z.strictObject({ name: text }));
 
 const startExecution = exact<StartExecutionInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		holder,
@@ -1143,11 +1183,17 @@ const showExecution = exact<ShowExecutionInput>()(
 );
 
 const resumeExecution = exact<ResumeExecutionInput>()(
-	z.strictObject({ scope: scope.readonly(), ref: text, holder }),
+	z.strictObject({
+		allow_secret,
+		scope: scope.readonly(),
+		ref: text,
+		holder,
+	}),
 );
 
 const postProgress = exact<PostProgressInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		holder,
@@ -1165,6 +1211,7 @@ const postProgress = exact<PostProgressInput>()(
 
 const postHandoff = exact<PostHandoffInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		holder,
@@ -1189,6 +1236,7 @@ const postHandoff = exact<PostHandoffInput>()(
 
 const submitIssue = exact<SubmitIssueInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		ref: text,
 		holder,
@@ -1208,6 +1256,7 @@ const submitIssue = exact<SubmitIssueInput>()(
 // The Backlog.md import (ADR 0017): its dry run, the import itself (with the dry run's source revision) and its check.
 const importBacklog = exact<ImportBacklogInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		folder: text,
 		mode: z.enum(["dry_run", "apply", "verify"]),
@@ -1257,6 +1306,7 @@ const restoreBackup = exact<RestoreBackupInput>()(
 // `import bundle` (ADR 0019): its --init, dry run, import (with both revisions the dry run printed) and check.
 const importBundle = exact<ImportBundleInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		bundle: text,
 		mode: z.enum(["init", "dry_run", "apply", "verify"]),
@@ -1269,6 +1319,7 @@ const importBundle = exact<ImportBundleInput>()(
 
 const importFile = exact<ImportFileInput>()(
 	z.strictObject({
+		allow_secret,
 		scope: scope.readonly(),
 		reader: z.enum(["csv", "json"]),
 		file: text,

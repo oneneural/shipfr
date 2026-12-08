@@ -6,6 +6,7 @@ import type {
 	ImportProject,
 	ImportReport,
 } from "./import.ts";
+import type { SecretAllowance } from "./secrets.ts";
 import type { WorkflowCategory } from "./workflow.ts";
 
 /**
@@ -287,7 +288,7 @@ export const BUNDLE_MAX_BYTES = 64 * 1024 * 1024;
  * never over one; `dry_run` plans and writes nothing; `apply` writes the plan once, only while the bundle and the config
  * file still have the revisions the dry run printed; `verify` compares the project with the plan.
  */
-export interface ImportBundleInput {
+export interface ImportBundleInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** A bundle file, or a folder holding `bundle.jsonl`, relative to `scope.cwd`. */
 	readonly bundle: string;
@@ -308,7 +309,7 @@ export type BundleImportMode = "init" | "dry_run" | "apply" | "verify";
  * `importFile` (ADR 0019 section 3, SHIP-293.4): a CSV or JSON file into a project through `.shipfr/imports/<name>.md`
  * and its `columns` or `paths`, on the bundle's pipeline. Its modes, revisions and answers are `importBundle`'s.
  */
-export interface ImportFileInput {
+export interface ImportFileInput extends SecretAllowance {
 	readonly scope: Scope;
 	readonly reader: "csv" | "json";
 	/** The CSV or JSON file, relative to `scope.cwd`. */

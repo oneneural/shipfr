@@ -180,6 +180,8 @@ export interface RecordChange {
 	 */
 	readonly agent?: string;
 	readonly session?: string;
+	/** The write added a secret because it said `allow_secret` (ADR 0033); its activity entry records it. */
+	readonly allow_secret?: true;
 	/**
 	 * For an `issue.edited` the service wrote that changed `status`: the state slug it had and has, so an activity entry
 	 * says "moved from To Do to In Progress" (ADR 0024). The only value an event carries; absent otherwise.
@@ -297,6 +299,8 @@ export interface DocumentChange {
 	readonly fields: null;
 	/** Who saved it, for a `doc create` or `doc update` that named an actor (a browser's is the local user, ADR 0024). */
 	readonly actor?: string;
+	/** The save added a secret because it said `allow_secret` (ADR 0033); its activity entry records it. */
+	readonly allow_secret?: true;
 }
 
 /** Why a stream got `resync` instead of the events after its cursor. */

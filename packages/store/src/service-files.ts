@@ -1,3 +1,4 @@
+import { readFileSync, statSync } from "node:fs";
 import {
 	chmod,
 	type FileHandle,
@@ -10,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import type { CredentialSource } from "@shipfr/core";
 import { replaceFile } from "./atomic.ts";
 import { type FileOps, nodeFileOps, type WriteHandle } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
@@ -314,6 +316,36 @@ async function olderThan(path: string): Promise<boolean> {
 	} catch {
 		return false;
 	}
+}
+
+/**
+ * ShipFR's own live credentials for the secret detector (ADR 0033): the running service's token, read from its record
+ * when the record changes (by its stats), never logged. No record, or one that can't be read: none.
+ */
+export function createLiveCredentials(dataFolder: string): CredentialSource {
+	const recordPath = join(dataFolder, "service", "service.json");
+	let seen: { readonly stats: string; readonly tokens: readonly string[] } | undefined;
+	return {
+		live(): readonly string[] {
+			let stats: string;
+			try {
+				const info = statSync(recordPath);
+				stats = `${info.ino}:${info.size}:${info.mtimeMs}`;
+			} catch {
+				seen = undefined;
+				return [];
+			}
+			if (seen?.stats === stats) return seen.tokens;
+			let token: unknown;
+			try {
+				token = parseJson(readFileSync(recordPath, "utf8"))?.token;
+			} catch {
+				token = undefined;
+			}
+			seen = { stats, tokens: typeof token === "string" && token.length > 0 ? [token] : [] };
+			return seen.tokens;
+		},
+	};
 }
 
 function parseJson(text: string | null): Record<string, unknown> | null {

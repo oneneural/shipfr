@@ -498,6 +498,25 @@ shipfr mcp start --agent claude-1     # in the client's configuration
 
 Its claims, every write's result (`meta.attribution`) and the change events then name the profile, the actor and the session. A profile is a label, not proof ([ADR 0014](adr/0014-agent-profiles-executions-handoffs-and-reconnects.md)).
 
+## Keep secrets out of your files
+
+Project files are meant to be committed and shared, so ShipFR refuses to write a secret into one:
+
+```bash
+shipfr issue note ATL-42 --body-file notes.md
+# error: ATL-42's body would hold a secret (github_token, line 14), so nothing was written. (content.secret)
+# hint: Remove it, or run the command again with --allow-secret if it is meant to be there.
+```
+
+- It looks for well-known formats only: private key blocks, AWS, GitHub, GitLab, Slack, Stripe, Anthropic, OpenAI, npm and Google keys, JSON Web Tokens, and the running service's own token. It names the pattern, the file and the line, never the value.
+- Nothing is written on a refusal. `--allow-secret` (MCP's `allow_secret`; the web app asks `This looks like a secret (GitHub token). Save it anyway?`) writes it, warns `content.secret_allowed`, and the activity log marks the entry `(secret allowed)`.
+- Only a new secret is refused: a file that already holds one (written by hand, say) still takes other edits, and `issue show` and `project show` warn `content.secret_suspected` where it is.
+- Search never finds or shows a secret: the index stores it masked.
+- Write examples as placeholders, such as `ghp_<token>` or `sk-ant-<your key>`, which never match.
+- ShipFR never puts its token in a URL, and the service refuses a request with `token`, `access_token` or `key` in its query.
+
+Why: [ADR 0033](adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#secrets-stay-out-ship-104-calls-4-5).
+
 ## Files and folders
 
 - Issues are Markdown files in file format v1 ([ADR 0001](adr/0001-file-format-v1.md)), so they can also be written by hand.

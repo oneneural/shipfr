@@ -1,6 +1,7 @@
 import type { Scope } from "./api.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { ProjectRef } from "./issue.ts";
+import type { SecretAllowance } from "./secrets.ts";
 
 /** The folder of comment files, relative to the project root (ADR 0001 reserved it; ADR 0021). */
 export const COMMENTS_FOLDER = ".shipfr/comments";
@@ -60,7 +61,7 @@ export interface IssueComments {
 }
 
 /** Adds a comment to an issue (ADR 0021): a new file, never over another, numbered under the project lock. */
-export interface AddCommentInput {
+export interface AddCommentInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The issue: a readable ID (`ATL-42`, any case) or a UID. */
 	readonly ref: string;

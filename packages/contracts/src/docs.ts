@@ -1,6 +1,7 @@
 import type { Scope } from "./api.ts";
 import type { Diagnostic, LinkProblemReason } from "./diagnostic.ts";
 import type { IssueStatus, ProjectRef } from "./issue.ts";
+import type { SecretAllowance } from "./secrets.ts";
 
 /**
  * The largest document ShipFR reads, in bytes (SHIP-13.2): the limit it already keeps for project files. A larger
@@ -246,7 +247,7 @@ export interface ShowDocInput {
  * folder and ShipFR numbers the record: `<path>/<series>-<n>-<slug>.md`, with frontmatter `id`, `title`, `date` and
  * `status`; without it, `path` is the new document's path and `body` its whole text.
  */
-export interface CreateDocInput {
+export interface CreateDocInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The new document's path, or the folder of a new record, relative to the project root. */
 	readonly path: string;
@@ -269,7 +270,7 @@ export interface CreateDocInput {
  * keys, each one value splice; or replaces its whole text with `source` (SHIP-305.5). Only if it still has the
  * revision the caller read.
  */
-export interface UpdateDocInput {
+export interface UpdateDocInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The document's path relative to the project root, or its record ID. */
 	readonly path: string;
@@ -323,7 +324,7 @@ export interface DocWriteResult {
  * Appends text at the end of a named heading's section of a document (ADR 0027), as one source-preserving,
  * revision-checked write: every other byte stays.
  */
-export interface AppendDocInput {
+export interface AppendDocInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The document's path relative to the project root, or its record ID. */
 	readonly path: string;
@@ -351,7 +352,7 @@ export interface AppendDocInput {
  * rewritten. Without `plan` and `dry_run` it plans and applies in one call; with `dry_run` it only plans; with `plan` it
  * applies only if planning again gives that digest.
  */
-export interface RenameDocInput {
+export interface RenameDocInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The document's path relative to the project root, or its record ID. */
 	readonly from: string;

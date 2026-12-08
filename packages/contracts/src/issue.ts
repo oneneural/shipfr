@@ -12,6 +12,7 @@ import type { ProjectSummary } from "./records.ts";
 import type { ReleaseLink, ShippedIn } from "./release.ts";
 import type { RequestView } from "./request.ts";
 import type { IssueReviews, PlanState, UnverifiedReason } from "./review.ts";
+import type { SecretDetails } from "./secrets.ts";
 import type { IssueListView } from "./view.ts";
 import type { WorkflowState } from "./workflow.ts";
 
@@ -948,7 +949,9 @@ export type MoveReasonCode =
 	| "evidence"
 	| "observed_evidence"
 	/** A submit for review (ADR 0014) with no state of the `review` category to move to. */
-	| "review_state";
+	| "review_state"
+	/** A submit's summary that would add a secret, as a check lists it (ADR 0033). */
+	| "secret";
 
 /** Why `plan_approval` doesn't hold (ADR 0026): the plan's state, or a review of its revision that doesn't count. */
 export type PlanApprovalProblem =
@@ -1034,7 +1037,15 @@ export type MoveReason =
 			readonly evidence: string | null;
 			/** Why that record is stale, for `stale`; empty otherwise. */
 			readonly stale: readonly EvidenceStaleReason[];
-	  };
+	  }
+	| ({
+			/**
+			 * A submit's summary would add a secret to its execution file (ADR 0033): listed by a check, which writes
+			 * nothing; a submit itself is refused with `content.secret`. Where it is, never the value.
+			 */
+			readonly code: "secret";
+			readonly message: string;
+	  } & SecretDetails);
 
 /** The result of `issue create`: the new issue as `issue show` reads it back, with its revision. */
 export interface IssueCreate {

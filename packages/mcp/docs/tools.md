@@ -448,7 +448,7 @@ To start agents on ready work, claim with `issue_next` and `claim: true` before 
   `to`, or the first state of the `review` category the issue may move to (an issue in one already moves nothing, so a submit sent again after a lost answer finishes the rest).
   Then it appends `## Submitted` (`At`, `Branch`, `Revision`, `To`, and the summary) to the live execution, opening one first when none is live, ends it as `submitted` and releases the claim; `keep_claim: true` keeps the claim, and later work under it opens a new execution.
   A refused submit writes nothing and is `workflow.transition_refused` with every reason in `details.reasons` and `details.submit: true`:
-  `transition`, `prerequisites`, `acceptance_criteria`, `definition_of_done`, `plan_approval`, `evidence` and `observed_evidence` as for `issue_move`, or `review_state` (with `review`, the workflow's review states, and `next`) when no review state can be reached.
+  `transition`, `prerequisites`, `acceptance_criteria`, `definition_of_done`, `plan_approval`, `evidence` and `observed_evidence` as for `issue_move`, or `review_state` (with `review`, the workflow's review states, and `next`) when no review state can be reached; a check also lists `secret` (`path`, `field`, `pattern`, `line`) for a summary that would add a secret, which a submit itself refuses with `content.secret`.
   A `to` that isn't a review state is `invalid_input`.
   Without `revision` the result warns `execution.no_revision`.
 - **After a restart** ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-reconnect-handle)), a new session takes over its work by the execution's ID, the handle, which is not a secret:
@@ -483,7 +483,14 @@ The same key with other arguments, another project or the other tool is `conflic
 A call whose process was killed mid-write can be sent again with its key: the write is settled first, so it is applied once.
 Keys are kept for 7 days ([the runtime store](../../store/docs/data-folder.md#the-runtime-store-runtimesqlite)).
 
-## Results
+## Secrets
+
+Every tool that writes text to a project file (36 of them: each create and edit, comments, notes and criteria, documents, Git links, evidence, requests, executions, claims and controls) takes an optional `allow_secret` ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#project-files-call-4-a)).
+
+- Without it, a call whose write would add a secret (an API key, a private key block, the service's own token) is `content.secret` (`validation_failed`) with `details` `path`, `field`, `pattern` and `line`, never the value, and nothing is written. The hint says to remove it or send the call again with `allow_secret`.
+- With `allow_secret: true`, the same call writes it and warns `content.secret_allowed` in `meta.warnings`; the activity log marks the change ([secrets](../../core/docs/secrets.md)).
+- A secret a file already held doesn't stop an unrelated write; `issue_show` warns `content.secret_suspected` where one is, and `search` never finds or shows one.
+
 
 - `structuredContent` is the envelope: `schema_version`, `ok`, `command` (`project.list`, `issue.edit` and so on, as the CLI), then `data` and `meta.warnings`, or `error` with `code`, `category`, `message`, `hint`, `retryable` and `details`.
 - The one `text` content block holds the same JSON, for clients that read only text, except for a successful `issue_context` in the `markdown` format: its text block is the Markdown pack (ADR 0015, call 5), which holds every fact the envelope has.

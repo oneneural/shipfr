@@ -18,6 +18,7 @@ import {
 import { ISSUE_ID_SOURCE } from "./issue-ids.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, SourceRead } from "./ports.ts";
+import { suspectedInSource } from "./secret-writes.ts";
 import { extensions, singleLine, timestamp, uid, type ValueCheck } from "./values.ts";
 
 /**
@@ -160,6 +161,8 @@ export function viewComment(
 			...at("id"),
 		});
 	}
+	// A secret written outside ShipFR (ADR 0033): warned where it is, never shown.
+	diagnostics.push(...suspectedInSource(file, source));
 	const ordered = sortDiagnostics(diagnostics);
 	return {
 		name,

@@ -43,6 +43,7 @@ import {
 	createGitReader,
 	createHolderTokens,
 	createHomeFolders,
+	createLiveCredentials,
 	createRestoreFolders,
 	createReviewSeals,
 	createServiceFiles,
@@ -146,11 +147,14 @@ function realPorts(
 ): Ports & { readonly activity: FileActivityStore; readonly close: () => void } {
 	const dataFolder = resolveDataFolder(io);
 	const runtime: FileRuntimeStore = createFileRuntimeStore(dataFolder);
-	const index = createFileSearchIndex(dataFolder);
+	// The running service's token, which no project file, index row or snippet may hold (ADR 0033).
+	const credentials = createLiveCredentials(dataFolder);
+	const index = createFileSearchIndex(dataFolder, { credentials });
 	const activity = createFileActivityStore(dataFolder);
 	return {
 		runtime: io.runtime === undefined ? runtime : io.runtime(runtime),
 		index,
+		credentials,
 		activity,
 		close: () => {
 			runtime.close();

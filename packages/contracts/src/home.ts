@@ -1,4 +1,5 @@
 import type { ProjectDetail } from "./records.ts";
+import type { SecretAllowance } from "./secrets.ts";
 
 /**
  * Where the home's path came from (ADR 0016): `SHIPFR_PROJECTS_HOME`, `home` in the data folder's `config.json`
@@ -71,7 +72,7 @@ export interface SetHomeResult {
 }
 
 /** `shipfr project create`: a new project folder in the home, registered (ADR 0016). */
-export interface CreateProjectInput {
+export interface CreateProjectInput extends SecretAllowance {
 	readonly key: string;
 	/** One line; the key when left out. */
 	readonly name?: string;

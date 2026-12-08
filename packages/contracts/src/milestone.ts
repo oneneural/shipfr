@@ -1,6 +1,7 @@
 import type { Scope } from "./api.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { IssueState, IssueStatus, IssueSummary, ProjectRef } from "./issue.ts";
+import type { SecretAllowance } from "./secrets.ts";
 import type { WorkflowState } from "./workflow.ts";
 
 /** The folder of milestone files, relative to the project root (ADR 0001 reserved it, ADR 0017 defines it). */
@@ -133,7 +134,7 @@ export interface ShowMilestoneInput {
  * Creates a milestone file (ADR 0017): the next ID (`m-<n+1>`, `m-1` in a project without one), a new UID,
  * `created_at` now, and the values given.
  */
-export interface CreateMilestoneInput {
+export interface CreateMilestoneInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** A non-empty single line without control characters or surrounding spaces. */
 	readonly title: string;
@@ -156,7 +157,7 @@ export interface CreateMilestoneInput {
  * Changes a milestone's values in one write, rewriting only them. Give at least one; one left out is not touched, and
  * null clears `due`.
  */
-export interface EditMilestoneInput {
+export interface EditMilestoneInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The milestone's ID (`m-1`, any case) or UID. */
 	readonly ref: string;

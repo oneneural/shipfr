@@ -3,6 +3,7 @@ import type { CommentAuthor } from "./comment.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { ExecutionState } from "./execution.ts";
 import type { ProjectRef } from "./issue.ts";
+import type { SecretAllowance } from "./secrets.ts";
 
 // Controls (ADR 0030): a request that an attempt stop (`cancel`) or start again (`retry`), made by anyone and answered
 // by the runner that runs the attempt. One file per control in `.shipfr/controls/`, and at most one acknowledgement
@@ -123,7 +124,7 @@ export interface ControlView {
 }
 
 /** Asks an attempt to stop (ADR 0030): a new control file, numbered under the lock. */
-export interface CancelExecutionInput {
+export interface CancelExecutionInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The attempt: an execution ID (`ATL-44-e1`, any case) or UID, or an issue, for its live attempt. */
 	readonly ref: string;
@@ -236,7 +237,7 @@ export interface RunnerStop {
  * Acknowledges a control (ADR 0030): its acknowledgement file, created under a fixed name, so the first one wins and a
  * second is `control.acknowledged`, naming it. `refused` needs a reason. `withdrawn` is the asker's, or a person's.
  */
-export interface AckControlInput {
+export interface AckControlInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The control's ID (any case) or UID. */
 	readonly id: string;

@@ -8,6 +8,7 @@ import {
 	MILESTONES_FOLDER,
 	type Outcome,
 	type ProjectDetail,
+	type SecretDetails,
 } from "@shipfr/contracts";
 import {
 	addExtensionNamespace,
@@ -24,6 +25,8 @@ import { journaledWrite, type WriteSession } from "./journal.ts";
 import { caught, failure, success } from "./outcome.ts";
 import type { KeyedOperation, Ports, WriteJournal, WrittenFile } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
+import { detailsOf, SECRET_HINT, type SecretPolicy } from "./secret-writes.ts";
+import { findSecrets } from "./secrets.ts";
 import { wholeSeconds } from "./time.ts";
 import { decorate, gateWrite } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
@@ -327,6 +330,14 @@ export async function applyPlan(
 		);
 	}
 
+	// Every file it would write is checked first: a secret in any refuses the whole import, naming each (ADR 0033).
+	const secrets = importSecrets(
+		plan.writes.filter((write) => !existing.has(write.path)),
+		ports.secrets,
+		ports.credentials?.live() ?? [],
+	);
+	if (secrets !== null) return secrets;
+
 	// The folders the planned files need that are missing now: made by this run, so undone with it.
 	const folders: string[] = [];
 	for (const folder of foldersOf(plan.writes.map((w) => w.path))) {
@@ -434,6 +445,38 @@ function descriptorPlace(
 			return replaceDescriptor(ports, current, session, done.bytes, revisionOf(now));
 		},
 	};
+}
+
+/**
+ * `content.secret` for an import whose files would hold a secret, naming each file (path, part, pattern and line,
+ * never the value), unless the call said `allow_secret`; null when none would, or when allowed (each file's write
+ * then warns `content.secret_allowed`).
+ */
+function importSecrets(
+	writes: readonly { readonly path: string; readonly bytes: Uint8Array }[],
+	policy: SecretPolicy | undefined,
+	live: readonly string[],
+): Outcome<never> | null {
+	if (policy?.allow === true) return null;
+	const credentials = policy?.credentials ?? live;
+	const decoder = new TextDecoder();
+	const files: SecretDetails[] = [];
+	for (const write of writes) {
+		const text = decoder.decode(write.bytes);
+		const [match] = findSecrets(text, credentials);
+		if (match !== undefined) files.push(detailsOf(write.path, text, match, credentials));
+	}
+	const [first] = files;
+	if (first === undefined) return null;
+	const named = files
+		.slice(0, 3)
+		.map((file) => `${file.path} (${file.pattern}, line ${file.line})`)
+		.join(", ");
+	return failure(
+		"content.secret",
+		`The import would write ${files.length === 1 ? "a file" : `${files.length} files`} holding a secret: ${named}${files.length > 3 ? ", ..." : ""}; nothing was written.`,
+		{ hint: SECRET_HINT, details: { ...first, files } },
+	);
 }
 
 /** Puts the descriptor's bytes back while it still has the revision the run wrote; returns what it had to leave. */

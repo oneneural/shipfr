@@ -17,6 +17,7 @@ import {
 	memoryPorts,
 	uid,
 } from "./memory-ports.ts";
+import { PLANTED } from "./secret-values.ts";
 
 // ADR 0014, SHIP-277.5: an agent submits an issue for review under its live claim. The issue moves to a review state
 // by the workflow's rule; the summary and source revision go on the execution, which ends as submitted; the claim is
@@ -318,6 +319,68 @@ describe("a submit the workflow refuses", () => {
 			details: { field: "idempotency_key" },
 		});
 		expect(t.issueText()).toContain("\nstatus: todo\n");
+	});
+});
+
+describe("a submit whose summary holds a secret (ADR 0033)", () => {
+	it("is refused before the issue moves or anything is written; allow_secret submits it", async () => {
+		const t = atlas();
+		value(await t.start());
+		const issueBefore = t.issueText();
+		const executionBefore = t.file();
+		const changes = t.ports.events.changes.length;
+		const summary = `Deployed with ${PLANTED.github_token}.`;
+		const refused = error(await t.submit({ summary }));
+		expect(refused).toMatchObject({
+			code: "content.secret",
+			details: { field: "summary", pattern: "github_token" },
+		});
+		expect(refused.message).toContain("nothing was written");
+		expect(JSON.stringify(refused)).not.toContain(PLANTED.github_token);
+		expect(t.issueText()).toBe(issueBefore);
+		expect(t.file()).toBe(executionBefore);
+		expect(t.ports.events.changes).toHaveLength(changes);
+
+		const submitted = await t.submit({ summary, allow_secret: true });
+		expect(submitted.ok && submitted.warnings.map((each) => each.code)).toContain(
+			"content.secret_allowed",
+		);
+		expect(t.issueText()).not.toBe(issueBefore);
+	});
+
+	it("names body when the summary came as body, and is listed as a reason by a check, which writes nothing", async () => {
+		const t = atlas();
+		value(await t.start());
+		const issueBefore = t.issueText();
+		const body = `Deployed with ${PLANTED.github_token}.`;
+		expect(error(await t.submit({ summary: undefined, body }))).toMatchObject({
+			code: "content.secret",
+			message: expect.stringMatching(/^ATL-42's submit body would hold a secret/),
+			details: { path: ".shipfr/executions/ATL-42-e1.md", field: "body", pattern: "github_token" },
+		});
+		const checked = error(await t.submit({ summary: body, check: true }));
+		expect(checked.code).toBe("workflow.transition_refused");
+		expect(checked.details?.reasons).toMatchObject([
+			{ code: "secret", field: "summary", pattern: "github_token", line: 1 },
+		]);
+		expect(JSON.stringify(checked)).not.toContain(PLANTED.github_token);
+		expect(t.issueText()).toBe(issueBefore);
+	});
+
+	it("lets a summary repeat a secret its execution file already holds: it is not new there", async () => {
+		const t = atlas();
+		value(await t.start());
+		value(
+			await t.api.postProgress({
+				scope: t.scope,
+				ref: "ATL-42",
+				holder: A,
+				summary: `Rotated ${PLANTED.github_token}.`,
+				allow_secret: true,
+			}),
+		);
+		const submitted = value(await t.submit({ summary: `Done; ${PLANTED.github_token} rotated.` }));
+		expect(submitted.issue.status).toBe("review");
 	});
 });
 

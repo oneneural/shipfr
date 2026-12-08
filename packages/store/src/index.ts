@@ -62,6 +62,7 @@ export {
 	type RuntimeStoreOptions,
 } from "./runtime-store.ts";
 export {
+	createLiveCredentials,
 	createServiceFiles,
 	type ServiceClaim,
 	type ServiceFiles,

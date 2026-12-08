@@ -138,6 +138,8 @@ export async function renameDoc(
 						issueId: null,
 						expectedRevision: null,
 						operation: "doc.create",
+						// A rename moves the document's text: a secret it held is not new (ADR 0033).
+						held: moved.bytes ?? null,
 					}),
 				);
 				if (created.kind !== "created") {

@@ -1,23 +1,24 @@
-import type {
-	ArchiveExporter,
-	ArchiveProjectInput,
-	BacklogImportResult,
-	BackupCreated,
-	BackupRestorer,
-	BackupWriter,
-	BindingRoute,
-	BundleImportResult,
-	Diagnostic,
-	ExecutionRunner,
-	ExecutionWorkspaceInput,
-	ImageReader,
-	IssueClaim,
-	Outcome,
-	ProjectArchiveResult,
-	ProjectDetail,
-	Scope,
-	ShipfrApi,
-	WriteBackupInput,
+import {
+	type ArchiveExporter,
+	type ArchiveProjectInput,
+	type BacklogImportResult,
+	type BackupCreated,
+	type BackupRestorer,
+	type BackupWriter,
+	type BindingRoute,
+	type BundleImportResult,
+	type Diagnostic,
+	type ExecutionRunner,
+	type ExecutionWorkspaceInput,
+	type ImageReader,
+	type IssueClaim,
+	type Outcome,
+	type ProjectArchiveResult,
+	type ProjectDetail,
+	type Scope,
+	SECRET_WRITE_METHODS,
+	type ShipfrApi,
+	type WriteBackupInput,
 } from "@shipfr/contracts";
 import { type ActivityScope, checkActivityInput, listActivity } from "./activity.ts";
 import { addProject } from "./add-project.ts";
@@ -116,6 +117,7 @@ import { listReviews } from "./review-reads.ts";
 import { reviewPlan } from "./review-writes.ts";
 import { resolveProject } from "./scope.ts";
 import { checkSearchInput, type SearchScope, search } from "./search.ts";
+import { secretPolicy, underPolicy, withAllowed } from "./secret-writes.ts";
 import { submitIssue } from "./submit.ts";
 import { wholeSeconds } from "./time.ts";
 import { trustBackupKey } from "./trust-key.ts";
@@ -138,6 +140,28 @@ interface Prepared {
 }
 
 export function createShipfr(ports: Ports): Shipfr {
+	const shipfr = buildShipfr(ports);
+	const secured: Record<string, unknown> = {};
+	// Each method that writes text to a project file runs under its own call's secret policy (ADR 0033).
+	for (const name of SECRET_WRITE_METHODS) {
+		secured[name] = async (input: Record<string, unknown>): Promise<Outcome<unknown>> => {
+			const plain = shipfr[name] as (input: unknown) => Promise<Outcome<unknown>>;
+			// An input that isn't an object is the method's own to refuse.
+			if (typeof input !== "object" || input === null) return plain(input);
+			const policy = secretPolicy(ports, input);
+			if (!policy.ok) return policy;
+			const { allow_secret: _allow, ...rest } = input;
+			// The method over ports under this call's policy: cheap to build, and nothing in it outlives the call.
+			const method = buildShipfr(underPolicy(ports, policy.value))[name] as (
+				input: unknown,
+			) => Promise<Outcome<unknown>>;
+			return withAllowed(await method(rest), policy.value);
+		};
+	}
+	return { ...shipfr, ...(secured as Partial<Shipfr>) };
+}
+
+function buildShipfr(ports: Ports): Shipfr {
 	// Read operations get only the reading half of each port, so they can't write (SHIP-45).
 	const reader: Readers = { content: ports.content, registry: ports.registry, git: ports.git };
 	const claims: { reader: ClaimReader; clock: Clock } = {
@@ -243,10 +267,17 @@ export function createShipfr(ports: Ports): Shipfr {
 		scope: Scope,
 		mode: "read" | "write",
 		work: (project: ProjectDetail) => Promise<Outcome<T>>,
+		/** ShipFR's live credentials, for a show that warns of them in the descriptor (ADR 0033). */
+		credentials: readonly string[] = [],
 	): Promise<Outcome<T>> => {
 		// One answer per folder for this command's resolution and read warning; a write asks again under its lock.
 		const git = onceEach(reader.git);
-		const resolved = await resolveProject(scope, await loadProjects(reader), reader.content, git);
+		const resolved = await resolveProject(
+			scope,
+			await loadProjects(reader, true, credentials),
+			reader.content,
+			git,
+		);
 		if (!resolved.ok) return resolved;
 		const project = resolved.value;
 		// An archived project is read, never written or claimed (ADR 0013); each write checks again under its lock.
@@ -503,16 +534,22 @@ export function createShipfr(ports: Ports): Shipfr {
 		// With the warnings of mounts that list nothing, read from disk only here and in the doc reads (ADR 0010).
 		showProject: (scope) =>
 			guard(() =>
-				inProject(scope, "read", async (project) => {
-					if (project.state === "missing") return success(project);
-					const mounts = await resolveMounts(reader.content, project);
-					// A binding whose repository is gone from this machine is stale (ADR 0016), read from disk only here.
-					const gone = await goneBindings(reader.content, project);
-					return success(project, [
-						...mounts.flatMap(({ warning }) => (warning === null ? [] : [warning])),
-						...gone,
-					]);
-				}),
+				inProject(
+					scope,
+					"read",
+					async (project) => {
+						if (project.state === "missing") return success(project);
+						const mounts = await resolveMounts(reader.content, project);
+						// A binding whose repository is gone from this machine is stale (ADR 0016), read from disk only here.
+						const gone = await goneBindings(reader.content, project);
+						return success(project, [
+							...mounts.flatMap(({ warning }) => (warning === null ? [] : [warning])),
+							...gone,
+						]);
+					},
+					// ShipFR's live credentials written outside it (ADR 0033): warned in the descriptor's view.
+					ports.credentials?.live() ?? [],
+				),
 			),
 		workspace: () =>
 			guard(async () => {
@@ -545,6 +582,8 @@ export function createShipfr(ports: Ports): Shipfr {
 							seals: ports.seals,
 							check: { git: reader.git, folder: scope.cwd },
 							registry: ports.registry,
+							// ShipFR's live credentials written outside it (ADR 0033): warned in the views it reads.
+							credentials: ports.credentials?.live() ?? [],
 						},
 						claims,
 						project,
@@ -1412,9 +1451,12 @@ interface Readers {
 async function loadProjects(
 	{ content, registry }: Pick<Readers, "content" | "registry">,
 	count = true,
+	credentials: readonly string[] = [],
 ): Promise<ProjectDetail[]> {
 	const { entries } = await registry.read();
-	const projects = await Promise.all(entries.map((entry) => viewProject(content, entry, count)));
+	const projects = await Promise.all(
+		entries.map((entry) => viewProject(content, entry, count, credentials)),
+	);
 	return markDuplicateKeys(projects).sort(
 		(a, b) =>
 			(a.key ?? "\u{10FFFF}").localeCompare(b.key ?? "\u{10FFFF}", "en") ||

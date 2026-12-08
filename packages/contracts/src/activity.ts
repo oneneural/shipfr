@@ -149,6 +149,11 @@ export interface ActivityEntry {
 		readonly to: string | null;
 		readonly override: { readonly reason: string; readonly review: string | null } | null;
 	} | null;
+	/**
+	 * The write added a secret because it said `allow_secret` (ADR 0033). False for every other entry, and for entries
+	 * from before activity schema 6.
+	 */
+	readonly allow_secret: boolean;
 }
 
 export interface ListActivityInput {

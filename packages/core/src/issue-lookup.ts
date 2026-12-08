@@ -21,6 +21,8 @@ export type LookupPorts = {
 	readonly content: ContentReader;
 	readonly index: Pick<SearchIndex, "issueLinks" | "documentLinks" | "open">;
 	readonly clock: Clock;
+	/** ShipFR's live credentials, for a show that has them (ADR 0033): the views it reads warn of them. */
+	readonly credentials?: readonly string[];
 };
 
 /**
@@ -64,9 +66,10 @@ export async function lookupIssues(
 	workflow: ProjectWorkflow,
 ): Promise<Outcome<IssueLookup>> {
 	const { content } = ports;
+	const credentials = ports.credentials ?? [];
 	const stamped = project.state === "missing" ? null : await content.stampIssueFiles(project.path);
 	if (stamped === null || stamped.kind !== "read") {
-		const loaded = await loadProjectIssues(content, project, workflow);
+		const loaded = await loadProjectIssues(content, project, workflow, credentials);
 		if (!loaded.ok) return loaded;
 		return success(readEverything(loaded.value.files));
 	}
@@ -97,7 +100,7 @@ export async function lookupIssues(
 	for (const { name, stamp, read } of reads) {
 		// A file removed between listing and reading is gone, not a problem.
 		if (read.kind !== "missing")
-			fresh.push({ name, stamp, read, file: viewIssue(name, read, slugs) });
+			fresh.push({ name, stamp, read, file: viewIssue(name, read, slugs, credentials) });
 	}
 	const files = sortByNumber([
 		...[...standIns].map(([name, row]) => standInIssue(name, valuesOf(row, slugs))),
@@ -115,7 +118,7 @@ export async function lookupIssues(
 				if (row === undefined) continue;
 				const read = await content.readIssueFile(project.path, name);
 				if (read.kind === "missing") return everything();
-				const file = viewIssue(name, read, slugs);
+				const file = viewIssue(name, read, slugs, credentials);
 				if (!sameValues(file, valuesOf(row, slugs))) return everything();
 				replaced.set(name, file);
 			}
@@ -151,7 +154,7 @@ export async function lookupIssues(
 	});
 
 	async function everything(): Promise<Outcome<IssueFile[]>> {
-		const loaded = await loadProjectIssues(content, project, workflow);
+		const loaded = await loadProjectIssues(content, project, workflow, credentials);
 		return loaded.ok ? success(loaded.value.files) : loaded;
 	}
 }

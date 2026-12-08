@@ -2,6 +2,7 @@ import type { Scope } from "./api.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { IssueState, IssueSummary, ProjectRef } from "./issue.ts";
 import type { MilestoneProgress } from "./milestone.ts";
+import type { SecretAllowance } from "./secrets.ts";
 import type { WorkflowState } from "./workflow.ts";
 
 /** The folder of cycle files, relative to the project root (ADR 0001 reserved it, ADR 0031 defines it). */
@@ -141,7 +142,7 @@ export interface ShowCycleInput {
  * date left out follows the latest cycle: `starts` the day after it ends, `ends` with its length. The first cycle
  * needs both. Dates that overlap another cycle's are `cycle.overlap`, and nothing is written.
  */
-export interface CreateCycleInput {
+export interface CreateCycleInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** A real calendar date, `YYYY-MM-DD`. */
 	readonly starts?: string;
@@ -161,7 +162,7 @@ export interface CreateCycleInput {
  * Changes a cycle's values in one write, rewriting only them. Give at least one; one left out is not touched, and null
  * clears `title`. New dates that overlap another cycle's are `cycle.overlap`, and nothing is written.
  */
-export interface EditCycleInput {
+export interface EditCycleInput extends SecretAllowance {
 	readonly scope: Scope;
 	/** The cycle's ID (`cycle-12`, any case) or UID. */
 	readonly ref: string;

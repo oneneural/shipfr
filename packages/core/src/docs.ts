@@ -33,6 +33,7 @@ import {
 	type WatchMount,
 } from "./ports.ts";
 import { isSeries, parseRecordId, readRecordKeys } from "./record-ids.ts";
+import { suspectedInText } from "./secret-writes.ts";
 import { checkProjectReadable } from "./writable.ts";
 
 /** A mount with what its path holds on disk now. */
@@ -718,10 +719,17 @@ export async function readDocumentFile(
 			frontmatter: parsed.frontmatter,
 			body: parsed.body,
 			frontmatter_source: parsed.frontmatterSource,
-			diagnostics: [...parsed.diagnostics, ...record.diagnostics],
+			diagnostics: [
+				...parsed.diagnostics,
+				...record.diagnostics,
+				// A secret in a document (ADR 0033): warned where it is, never shown.
+				...suspectedInText(file.path, decoder.decode(read.bytes)),
+			],
 		},
 	};
 }
+
+const decoder = new TextDecoder("utf-8", { fatal: false });
 
 const encoder = new TextEncoder();
 

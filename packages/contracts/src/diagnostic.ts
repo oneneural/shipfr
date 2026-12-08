@@ -1,4 +1,5 @@
 import type { LinkDisclosure, LinkEntry, UnreadProject } from "./issue.ts";
+import type { SecretDetails } from "./secrets.ts";
 
 /** Why a file can't be read at all: the file itself is broken. */
 export type MalformedCode =
@@ -176,6 +177,10 @@ export type DiagnosticCode =
 	| "file.unreadable"
 	| "schema.unsupported"
 	| "metadata.unknown_key"
+	/** A project file holds a secret (ADR 0033): `details` names the file, the pattern and the line, never the value. */
+	| "content.secret_suspected"
+	/** A write added a secret because it said `allow_secret` (ADR 0033); `details` as `content.secret_suspected`. */
+	| "content.secret_allowed"
 	| "workflow.invalid"
 	| "service.version_mismatch"
 	/** `service set` changed a setting a running service doesn't use until it restarts (ADR 0022). */
@@ -296,7 +301,8 @@ export interface Diagnostic {
 		| UnreadDiagnosticDetails
 		| EntryDiagnosticDetails
 		| OtherSideDiagnosticDetails
-		| ControlPendingDetails;
+		| ControlPendingDetails
+		| SecretDetails;
 }
 
 /** The control an `execution.control_pending` warning names (ADR 0030). */

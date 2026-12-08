@@ -369,6 +369,7 @@ describe("tools/list", () => {
 		expect(byName.issue_create?.inputSchema.required).toStrictEqual(["title"]);
 		expect(byName.issue_show?.inputSchema.required).toStrictEqual(["ref"]);
 		expect(Object.keys(byName.issue_edit?.inputSchema.properties ?? {})).toStrictEqual([
+			"allow_secret",
 			"project",
 			"ref",
 			"expected_revision",
@@ -426,6 +427,7 @@ describe("tools/list", () => {
 		expect(byName.issue_list?.inputSchema.additionalProperties).toBe(false);
 		// The token and the actor come from the server, never from the agent.
 		expect(Object.keys(byName.issue_claim?.inputSchema.properties ?? {})).toStrictEqual([
+			"allow_secret",
 			"project",
 			"ref",
 			"lease_minutes",
@@ -450,6 +452,7 @@ describe("tools/list", () => {
 		}
 		expect(byName.execution_progress?.inputSchema.required).toStrictEqual(["ref", "summary"]);
 		expect(Object.keys(byName.execution_progress?.inputSchema.properties ?? {})).toStrictEqual([
+			"allow_secret",
 			"project",
 			"ref",
 			"phase",
@@ -468,6 +471,7 @@ describe("tools/list", () => {
 			"next_step",
 		]);
 		expect(Object.keys(byName.execution_handoff?.inputSchema.properties ?? {})).toStrictEqual([
+			"allow_secret",
 			"project",
 			"ref",
 			"branch",
@@ -542,6 +546,7 @@ describe("tools/list", () => {
 			"expected_revision",
 		]);
 		expect(Object.keys(byName.issue_submit?.inputSchema.properties ?? {})).toStrictEqual([
+			"allow_secret",
 			"project",
 			"ref",
 			"summary",
@@ -561,6 +566,7 @@ describe("tools/list", () => {
 			"expected_revision",
 		]);
 		expect(Object.keys(byName.issue_move?.inputSchema.properties ?? {})).toStrictEqual([
+			"allow_secret",
 			"project",
 			"ref",
 			"to",

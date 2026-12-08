@@ -11,6 +11,7 @@ import { childPath, locateHome } from "./home.ts";
 import { failure, success } from "./outcome.ts";
 import type { DescriptorField, Ports } from "./ports.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
+import { checkNewFile } from "./secret-writes.ts";
 import { wholeSeconds } from "./time.ts";
 import { isProjectKey, isSingleLine } from "./values.ts";
 
@@ -62,6 +63,11 @@ export async function createProject(
 	// A registration whose folder is gone holds the path: registering there would be refused after the write.
 	const holder = snapshot.entries.find((entry) => entry.path === root);
 	if (holder !== undefined) return pathRegistered(root, holder);
+
+	// A secret in the name or description refuses the project before anything is made (ADR 0033).
+	const text = ["---", `key: ${key}`, `name: ${name}`];
+	if (description !== undefined) text.push(`description: ${description}`);
+	checkNewFile(ports, DESCRIPTOR_FILE, [...text, "---"]);
 
 	const inside = [...HOME_MOUNTS, ".shipfr"];
 	if ((await ports.home.makeProjectFolder(location.path, folder, inside)) === "exists") {
