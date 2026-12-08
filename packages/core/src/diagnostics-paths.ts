@@ -66,8 +66,22 @@ const DATA_NAMES = new Set([
 	"backups",
 ]);
 
-const ISSUE_ID = /^([A-Z][A-Z0-9]*)-\d+(?:\.\d+)*(?=$|-|\.[A-Za-z])/;
-const RECORD_ID = /^([a-z][a-z0-9]*)-\d+(?=$|-|\.[A-Za-z])/;
+const ISSUE_ID = /^([A-Z][A-Z0-9]*)-\d+(?:\.\d+)*(?=$|-|\.[A-Za-z0-9])/;
+const RECORD_ID = /^([a-z][a-z0-9]*)-\d+(?=$|-|\.[A-Za-z0-9])/;
+/**
+ * What follows an issue's ID in the name of a record about it, an ID itself, never a title: a comment's `-c1`, a piece
+ * of evidence's `-ev3`, an execution's `-e3`, a review's `-r1`, a request's `-q1` and its `-q1-resolution`, each only
+ * in its own folder (an issue titled "R2 launch" is `ATL-42-….md`).
+ */
+const RECORD_SUFFIX: Readonly<Record<string, RegExp>> = {
+	comments: /^-c[1-9][0-9]*(?=$|-|\.[A-Za-z0-9])/,
+	evidence: /^-ev[1-9][0-9]*(?=$|-|\.[A-Za-z0-9])/,
+	executions: /^-e[1-9][0-9]*(?=$|-|\.[A-Za-z0-9])/,
+	reviews: /^-r[1-9][0-9]*(?=$|-|\.[A-Za-z0-9])/,
+	requests: /^-q[1-9][0-9]*(?:-resolution)?(?=$|-|\.[A-Za-z0-9])/,
+};
+/** A record named inside a folder of its issue's ID (`comments/ATL-7/c-3.md`): its own short ID. */
+const NESTED_ID = /^[a-z]{1,3}-?[1-9][0-9]*(?=$|-|\.[A-Za-z0-9])/;
 /** The series of each folder whose records have their own IDs (ADR 0017, ADR 0031). */
 const SERIES: Readonly<Record<string, string>> = {
 	milestones: "m",
@@ -75,10 +89,48 @@ const SERIES: Readonly<Record<string, string>> = {
 	cycles: "cycle",
 	releases: "release",
 	views: "view",
+	requests: "req",
 };
 
-/** The extensions a bundle shows: kinds of file, never words. Any other is hidden with the name. */
+/** The extensions a bundle shows: kinds of file, never words. Any other is hidden with the name: `<file>`. */
 const EXTENSIONS = new Set([
+	"ts",
+	"tsx",
+	"js",
+	"mjs",
+	"cjs",
+	"mdx",
+	"css",
+	"xml",
+	"tar",
+	"gz",
+	"tgz",
+	"7z",
+	"rar",
+	"doc",
+	"docx",
+	"xls",
+	"xlsx",
+	"ppt",
+	"pptx",
+	"odt",
+	"rtf",
+	"mp3",
+	"mp4",
+	"mov",
+	"webm",
+	"wav",
+	"heic",
+	"heif",
+	"bmp",
+	"ico",
+	"tif",
+	"tiff",
+	"sql",
+	"db",
+	"bak",
+	"wal",
+	"shm",
 	"md",
 	"markdown",
 	"txt",
@@ -105,24 +157,43 @@ const EXTENSIONS = new Set([
 ]);
 
 /**
- * A file's extension as the bundle keeps it: the last `.ext` that ends a word and is a kind of file (`EXTENSIONS`),
- * so text after another dot is never taken for one (`Bob.Smith notes.md` is `.md`, `x.AcmeCorp` has none). It comes
- * after the name's first character (`.gitignore` is a name), or anywhere in what follows a record's ID.
+ * A file's extension as the bundle keeps it, lower-cased: the last `.ext` that ends a word and is a kind of file
+ * (`EXTENSIONS`; `.tar.gz` whole), so text after another dot is never taken for one (`Bob.Smith notes.md` is `.md`,
+ * `x.AcmeCorp` has none). It comes after the name's first character (`.gitignore` is a name), or anywhere in what
+ * follows a record's ID.
  */
 function extension(segment: string, afterId = false): string {
 	let found = "";
+	let before = "";
 	for (const match of segment.matchAll(/\.([A-Za-z0-9]{1,10})(?![A-Za-z0-9])/g)) {
-		if ((afterId || match.index > 0) && EXTENSIONS.has((match[1] as string).toLowerCase())) {
-			found = `.${match[1]}`;
+		const ext = (match[1] as string).toLowerCase();
+		if ((afterId || match.index > 0) && EXTENSIONS.has(ext)) {
+			found =
+				before === "tar" &&
+				ext === "gz" &&
+				segment.slice(match.index - 4, match.index).toLowerCase() === ".tar"
+					? ".tar.gz"
+					: `.${ext}`;
 		}
+		before = ext;
 	}
 	return found;
 }
 
-/** A segment that is not ShipFR's: `<file>.<ext>` when it has an extension, else `<folder>`. */
-function hidden(segment: string): string {
+/**
+ * A segment that is not ShipFR's: `<file>.<ext>` when it has an extension the bundle shows, `<file>` when it has
+ * another (a dot after its first character), else `<folder>`.
+ */
+function hidden(segment: string, last = true): string {
+	if (!last) return "<folder>";
 	const ext = extension(segment);
-	return ext === "" ? "<folder>" : `<file>${ext}`;
+	if (ext !== "") return `<file>${ext}`;
+	return /.\.[\p{L}\p{N}]/u.test(segment) ? "<file>" : "<folder>";
+}
+
+/** Each segment hidden: only the last can be a file. */
+function allHidden(segments: readonly string[]): string[] {
+	return segments.map((segment, i) => hidden(segment, i === segments.length - 1));
 }
 
 /** Path segments after a project's folder, rebuilt: only `.shipfr/`'s structure and the fixed names stay. */
@@ -132,15 +203,32 @@ function projectRest(keys: ReadonlySet<string>): (segments: readonly string[]) =
 		if (first === undefined) return "";
 		if (first !== ".shipfr") {
 			if (segments.length === 1 && ROOT_NAMES.has(first)) return first;
-			return segments.map(hidden).join("/");
+			return allHidden(segments).join("/");
 		}
 		if (folder === undefined) return ".shipfr";
 		if (name === undefined) {
 			if (folder === "project.md" || SHIPFR_FOLDERS.has(folder)) return `.shipfr/${folder}`;
 			return `.shipfr/${hidden(folder)}`;
 		}
-		if (!SHIPFR_FOLDERS.has(folder)) return [".shipfr", ...segments.slice(1).map(hidden)].join("/");
-		if (deeper.length > 0) return [".shipfr", folder, ...[name, ...deeper].map(hidden)].join("/");
+		if (!SHIPFR_FOLDERS.has(folder)) return [".shipfr", ...allHidden(segments.slice(1))].join("/");
+		const [inner, ...deepest] = deeper;
+		// A record in a folder of its issue's ID (`comments/ATL-7/c-3.md`): the folder is an ID, and so is its own name.
+		const keyed = ISSUE_ID.exec(name);
+		if (
+			inner !== undefined &&
+			deepest.length === 0 &&
+			keyed !== null &&
+			keyed[0] === name &&
+			keys.has(keyed[1] as string)
+		) {
+			const own = NESTED_ID.exec(inner);
+			if (own !== null) {
+				const ext = extension(inner.slice(own[0].length), true);
+				const whole = inner.length === own[0].length + ext.length;
+				return `.shipfr/${folder}/${name}/${own[0]}${whole ? "" : "-…"}${ext}`;
+			}
+		}
+		if (deeper.length > 0) return [".shipfr", folder, ...allHidden([name, ...deeper])].join("/");
 		return `.shipfr/${folder}/${recordName(folder, name, keys)}`;
 	};
 }
@@ -162,15 +250,25 @@ function recordName(folder: string, name: string, keys: ReadonlySet<string>): st
 				? series[0]
 				: null;
 	if (id === null) return hidden(name);
-	const ext = extension(name.slice(id.length), true);
-	return name.length === id.length + ext.length && name.endsWith(ext)
-		? `${id}${ext}`
-		: `${id}-…${ext}`;
+	// A record about an issue keeps what follows its ID, an ID too (`ATL-7-c1`, `ATL-44-q1-resolution`).
+	const suffix =
+		keyed !== null && id === keyed[0]
+			? (RECORD_SUFFIX[folder]?.exec(name.slice(id.length))?.[0] ?? "")
+			: "";
+	const named = `${id}${suffix}`;
+	const ext = extension(name.slice(named.length), true);
+	return name.length === named.length + ext.length && name.toLowerCase().endsWith(ext)
+		? `${named}${ext}`
+		: `${named}-…${ext}`;
 }
 
 /** Path segments in the data folder: its own names stay, any other (a backup's name, a holder's) is hidden. */
 function dataRest(segments: readonly string[]): string {
-	return segments.map((segment) => (DATA_NAMES.has(segment) ? segment : hidden(segment))).join("/");
+	return segments
+		.map((segment, i) =>
+			DATA_NAMES.has(segment) ? segment : hidden(segment, i === segments.length - 1),
+		)
+		.join("/");
 }
 
 /** A path with `/` between its parts, whichever it was written with. */
@@ -182,26 +280,39 @@ function trimEnd(path: string): string {
 	return path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
 }
 
+/** The home written as `~` or a variable of a shell: read as the home. */
+const HOME_FORMS = String.raw`(?:~|\$HOME|\$\{HOME\}|\$USERPROFILE|\$\{USERPROFILE\}|\$env:USERPROFILE|\$env:HOME|%USERPROFILE%|%HOMEPATH%|%HOME%)[\\\/]`;
 /**
- * Where a path starts: an absolute one (`//host` too), a Windows or UNC one, `~/` and the home's variables, a
- * `file://` URL in any case, and `./` or `../`, relative to a folder the bundle can't name.
+ * Where a path starts: an absolute one (`//host` too), a Windows or UNC one, the home's forms, another user's home
+ * (`~bob/`), a `file://` URL in any case, and `./` or `../`, relative to a folder the bundle can't name.
  */
-const ABSOLUTE_START = String.raw`[Ff][Ii][Ll][Ee]:\/\/|\\\\|~\/|\$HOME\/|\$\{HOME\}\/|%USERPROFILE%[\\\/]|\/(?!v1\/)|[A-Za-z]:[\\\/]|\.\.?[\\\/](?=[^\s\/\\])`;
-/** Where a project-relative path starts, in a log line or a diagnostic's file: `.shipfr/`, `docs/`, any `word/`. */
-const RELATIVE_START = String.raw`\.shipfr\/|[A-Za-z0-9_][A-Za-z0-9._-]*\/(?=[^\s\/])`;
+const ABSOLUTE_START = String.raw`[Ff][Ii][Ll][Ee]:\/\/|\\\\|${HOME_FORMS}|~[\p{L}\p{N}._-]+[\\\/]|\/(?!v1\/)|[A-Za-z]:[\\\/]|\.\.?[\\\/](?=[^\s\/\\])`;
+/**
+ * Where a project-relative path starts, in a log line or a diagnostic's file: `.shipfr/`, `docs/`, any `word/` in
+ * any script (`Dökümanlar/`, `日本語/`).
+ */
+const RELATIVE_START = String.raw`\.shipfr\/|[\p{L}\p{N}_][\p{L}\p{N}\p{M}._-]*\/(?=[^\s\/])`;
 /** A document's name alone (`plan.md`), with no folder: it starts a path, but never ends the one before it. */
-const DOCUMENT_NAME = String.raw`[^\s"'\x60()[\]<>:,;=\/\\]+\.(?:md|markdown)(?![A-Za-z0-9])`;
-/** What may come right before a path. */
-const BEFORE = String.raw`(?<=^|[\s"'\x60(\[=,:<])`;
-/** A web address (any scheme but `file:`), kept as it is. */
-const ADDRESS = /\b(?![Ff][Ii][Ll][Ee]:)[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'\x60<>]*/g;
+const DOCUMENT_NAME = String.raw`[^\s"'\x60()[\]{}<>:,;=|*!?&\/\\]+\.(?:md|markdown)(?![\p{L}\p{N}])`;
+/**
+ * What may come right before a path: the text's start, or any character that can't be part of one (not a letter, a
+ * digit, `.`, `_`, `-`, `~`, `$`, `%`, `/` or `\`). A `>` counts, but not the end of the bundle's own `<ATL>` or
+ * `<folder>`, so a path shown is never found again.
+ */
+const BEFORE = String.raw`(?<=^|[^\p{L}\p{N}\p{M}._~$%\/\\>-]|(?<!<[^<>\s]*)>)`;
 const CLOSERS: Readonly<Record<string, string>> = {
 	"'": "'",
 	'"': '"',
 	"`": "`",
 	"(": ")",
 	"[": "]",
+	"{": "}",
+	"<": ">",
 };
+/** A word's character: a closing mark followed by one is part of a name (`Bob's`), never its end. */
+const WORD = /[\p{L}\p{N}\p{M}_]/u;
+/** How long a scheme can be (`https`, `git+ssh`): longer, `://` is not an address's. */
+const SCHEME_MAX = 32;
 
 /**
  * The bundle's paths, shown as `PathPlaces` says. `absolute` cleans any text; `relative` also takes each
@@ -247,7 +358,7 @@ export function pathCleaner(places: PathPlaces): {
 		if (raw.startsWith("\\\\") || raw.startsWith(".")) return "<path>";
 		// The home written as `~` or a variable is read as the home, so a path under it, the data folder's say, is shown
 		// as any other: `~/.local/share/shipfr/runtime.sqlite-wal` keeps its place, cleaning it again included.
-		const homeVariable = /^(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%)[\\/]/.exec(raw);
+		const homeVariable = new RegExp(`^${HOME_FORMS}`).exec(raw);
 		if (homeVariable !== null) {
 			const rest = raw.slice(homeVariable[0].length);
 			// Each home it may be (as given, as its real path): the first under which it is a known place.
@@ -257,6 +368,8 @@ export function pathCleaner(places: PathPlaces): {
 			}
 			return rest === "" ? "~" : "~/<path>";
 		}
+		// Another user's home (`~bob/`) names them.
+		if (raw.startsWith("~")) return "<path>";
 		const path = slashed(raw);
 		for (const place of known) {
 			const label = place.label === "" ? dataLabel(place.path) : place.label;
@@ -283,12 +396,12 @@ export function pathCleaner(places: PathPlaces): {
 			relative
 				? `${BEFORE}(?:${ABSOLUTE_START}|${RELATIVE_START}|${DOCUMENT_NAME})|(?<=\\bLook at )(?=\\S)`
 				: `${BEFORE}(?:${ABSOLUTE_START})`,
-			"g",
+			"gu",
 		);
-		const startsAbsolute = new RegExp(`(?:${ABSOLUTE_START})`, "y");
-		const nextAbsolute = new RegExp(`(?:${ABSOLUTE_START})`, "y");
+		const startsAbsolute = new RegExp(`(?:${ABSOLUTE_START})`, "yu");
+		const nextAbsolute = new RegExp(`(?:${ABSOLUTE_START})`, "yu");
 		// A relative path also ends where another starts (`… and docs/x.md`); an absolute one runs on through its folders.
-		const nextAny = new RegExp(`(?:${ABSOLUTE_START}|${RELATIVE_START})`, "y");
+		const nextAny = new RegExp(`(?:${ABSOLUTE_START}|${RELATIVE_START})`, "yu");
 		let out = "";
 		let at = 0;
 		for (;;) {
@@ -312,12 +425,7 @@ export function pathCleaner(places: PathPlaces): {
 				if (c === "\n" || c === "\r" || c === "\t") break;
 				if (c === ":" && (next === undefined || /\s/.test(next))) break;
 				if (closer !== undefined && c === "\\" && next === closer) break;
-				if (
-					closer !== undefined &&
-					c === closer &&
-					(next === undefined || /[\s:,;.)\]'"`\\]/.test(next))
-				)
-					break;
+				if (closer !== undefined && c === closer && (next === undefined || !WORD.test(next))) break;
 				if (c === " " || c === "\u00a0" || c === "\f" || c === "\v") {
 					let after = end + 1;
 					while (after < text.length && /[ \u00a0\f\v]/.test(text[after] as string)) after += 1;
@@ -338,15 +446,55 @@ export function pathCleaner(places: PathPlaces): {
 		return out + text.slice(at);
 	};
 
-	/** Cleans the text between web addresses, which are kept as they are. */
+	/**
+	 * Cleans the text between web addresses, each shown as its scheme and host only (`https://github.com/<path>`): its
+	 * path and query can name a private repository or a person's folder. An API route (`/v1/…`) stays. Each `://` is
+	 * found with `indexOf` and its scheme read back at most `SCHEME_MAX` characters, so a text costs one pass.
+	 */
 	const outsideAddresses = (text: string, relative: boolean): string => {
 		let out = "";
 		let at = 0;
-		for (const match of text.matchAll(ADDRESS)) {
-			out += clean(text.slice(at, match.index), relative) + match[0];
-			at = match.index + match[0].length;
+		let look = 0;
+		for (;;) {
+			const mark = text.indexOf("://", look);
+			if (mark === -1) break;
+			let from = mark;
+			while (
+				from > at &&
+				mark - from < SCHEME_MAX &&
+				/[A-Za-z0-9+.-]/.test(text[from - 1] as string)
+			) {
+				from -= 1;
+			}
+			const scheme = text.slice(from, mark);
+			const isAddress =
+				/^[A-Za-z]/.test(scheme) &&
+				scheme.toLowerCase() !== "file" &&
+				(from === 0 || !/[A-Za-z0-9+.-]/.test(text[from - 1] as string));
+			if (!isAddress) {
+				look = mark + 3;
+				continue;
+			}
+			let end = mark + 3;
+			while (end < text.length && !/[\s"'`<>]/.test(text[end] as string)) end += 1;
+			out += clean(text.slice(at, from), relative) + address(text.slice(from, end));
+			at = end;
+			look = end;
 		}
 		return out + clean(text.slice(at), relative);
+	};
+
+	/** An address as its scheme and host (without any user or password), then `<path>` for anything after them. */
+	const address = (url: string): string => {
+		const mark = url.indexOf("://");
+		const rest = url.slice(mark + 3);
+		const cut = rest.search(/[/?#]/);
+		const authority = cut === -1 ? rest : rest.slice(0, cut);
+		const host = authority.slice(authority.lastIndexOf("@") + 1);
+		const after = cut === -1 ? "" : rest.slice(cut);
+		const shown =
+			after === "" || after === "/" ? after : /^\/v1\/[A-Za-z]+$/.test(after) ? after : "/<path>";
+		return `${url.slice(0, mark)}://${host}${shown}`;
 	};
 
 	return {

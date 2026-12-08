@@ -369,6 +369,11 @@ describe("shipfr diagnostics", () => {
 				"2026-11-29T11:00:07.000Z settle: ATL: Look at docs/Bob.Smith notes.md, then run the write again.",
 				`2026-11-29T11:00:08.000Z service: could not open ${m.data}/runtime.sqlite-wal: EACCES`,
 				"2026-11-29T11:00:09.000Z watch: ../acme/x.md and $HOME/Acme/x.md and FILE:///mnt/acme",
+				// Review r5's forms: a folder in another script, a web address's path, a path after `{`, a comment's ID.
+				"2026-11-29T11:00:10.000Z watch: Acmeçà/plan.md: E and 日本語/計画.md changed",
+				"2026-11-29T11:00:11.000Z git: https://github.com/acme-corp/secret-repo/issues/4?q=acme",
+				`2026-11-29T11:00:12.000Z watch{${atlas}/docs/acme.md} ${JSON.stringify({ path: `${m.home}/Acme/x` })}`,
+				"2026-11-29T11:00:13.000Z settle: ATL: Look at .shipfr/comments/ATL-1-c1.md",
 				"",
 			].join("\n"),
 		);
@@ -377,7 +382,7 @@ describe("shipfr diagnostics", () => {
 		const text = readFileSync(join(atlas, "d.json"), "utf8");
 		expect(text.toLowerCase().includes("acme"), text).toBe(false);
 		expect(/acme|bob|smith/i.test(text), text).toBe(false);
-		expect(read(join(atlas, "d.json")).log.lines.slice(-10)).toEqual([
+		expect(read(join(atlas, "d.json")).log.lines.slice(-14)).toEqual([
 			`2026-11-29T11:00:00.000Z watch: <ATL>: Could not read <ATL>/.shipfr/issues/${created.id}-….md: EACCES: permission denied, open '<ATL>/.shipfr/issues/${created.id}-….md' (PortFailure, io.failure)`,
 			`2026-11-29T11:00:01.000Z settle: ATL: Look at .shipfr/issues/${created.id}-….md <folder>/<file>.md`,
 			"2026-11-29T11:00:02.000Z settle: ATL: Look at <folder>/<file>.md",
@@ -388,6 +393,10 @@ describe("shipfr diagnostics", () => {
 			"2026-11-29T11:00:07.000Z settle: ATL: Look at <folder>/<file>.md",
 			"2026-11-29T11:00:08.000Z service: could not open ~/shipfr-data/runtime.sqlite-wal: EACCES",
 			"2026-11-29T11:00:09.000Z watch: <path> ~/<path> file://<path>",
+			"2026-11-29T11:00:10.000Z watch: <folder>/<file>.md: E and <folder>/<file>.md",
+			"2026-11-29T11:00:11.000Z git: https://github.com/<path>",
+			'2026-11-29T11:00:12.000Z watch{<ATL>/<folder>/<file>.md} {"path":"~/<path>"}',
+			"2026-11-29T11:00:13.000Z settle: ATL: Look at .shipfr/comments/ATL-1-c1.md",
 		]);
 		expect(read(join(atlas, "d.json")).data_folder.path).toBe("~/shipfr-data");
 	});

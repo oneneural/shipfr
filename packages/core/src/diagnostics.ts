@@ -92,18 +92,21 @@ export async function collectDiagnostics(
 		"redactions"
 	>;
 	const redactions = redactionsOf(JSON.stringify(masked), suspected);
+	// Every string bounded (config.json's limits and retention are as long as the person wrote them), after the
+	// masks are counted and before any path is looked for.
+	const bounded = cleaned(masked, boundedText) as Omit<DiagnosticsBundle, "redactions">;
 	// Then each path rebuilt from what ShipFR knows of it (a name made from a title, or chosen by a person, is never
 	// shown). A diagnostic's files and the log's lines write a path relative to its project too.
 	const relative: Omit<DiagnosticsBundle, "redactions"> = {
-		...masked,
-		projects: masked.projects.map((project) => ({
+		...bounded,
+		projects: bounded.projects.map((project) => ({
 			...project,
 			diagnostics: project.diagnostics.map((count) => ({
 				...count,
 				files: [...new Set(count.files.map(paths.relative))].sort(),
 			})),
 		})),
-		log: { ...masked.log, lines: masked.log.lines.map(paths.relative) },
+		log: { ...bounded.log, lines: bounded.log.lines.map(paths.relative) },
 	};
 	const bundle: DiagnosticsBundle = {
 		...(cleaned(relative, paths.absolute) as Omit<DiagnosticsBundle, "redactions">),
@@ -334,6 +337,18 @@ function safeText(text: string, credentials: readonly string[]): string {
 		if (pattern === "private_key" && !text.slice(start, end).includes("-----END ")) return out;
 	}
 	return out + text.slice(at);
+}
+
+/** The most of one string a bundle holds, in UTF-16 code units; past it, `…`. */
+export const DIAGNOSTICS_STRING_MAX = 4096;
+
+/** A string cut to `DIAGNOSTICS_STRING_MAX`, never through a character's two halves. */
+function boundedText(text: string): string {
+	if (text.length <= DIAGNOSTICS_STRING_MAX) return text;
+	let cut = DIAGNOSTICS_STRING_MAX;
+	const last = text.charCodeAt(cut - 1);
+	if (last >= 0xd800 && last <= 0xdbff) cut -= 1;
+	return `${text.slice(0, cut)}…`;
 }
 
 /** Every string and object key of a JSON value through `clean`. */

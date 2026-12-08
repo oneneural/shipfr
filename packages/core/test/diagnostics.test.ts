@@ -5,7 +5,7 @@ import {
 	type ServiceStatus,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { againThroughFunnel } from "../src/diagnostics.ts";
+import { againThroughFunnel, DIAGNOSTICS_STRING_MAX } from "../src/diagnostics.ts";
 import { pathCleaner } from "../src/diagnostics-paths.ts";
 import { createShipfr, type DiagnosticsPorts, type ShipfrListing } from "../src/index.ts";
 import {
@@ -306,6 +306,28 @@ describe("collectDiagnostics", () => {
 		expect(bundle.log).toEqual({ present: false, lines: [], omitted: 0 });
 	});
 
+	it("bounds every string it holds, settings included, and still counts what it masked (review r5, 2)", async () => {
+		const long = `${"a ".repeat(100_000)}${PLANTED.github_token} ${HOME}/Acme/x.md`;
+		const bundle = ok(
+			await atlas(
+				diagnosticsPorts({
+					readSettings: async () => ({
+						readable: true,
+						service: { port: null, network: false },
+						limits: { note: `${PLANTED.npm_token} ${long}` },
+						retention: null,
+					}),
+				}),
+			).collectDiagnostics(),
+		);
+		const note = (bundle.settings.limits as { note: string }).note;
+		expect(note.length).toBeLessThanOrEqual(DIAGNOSTICS_STRING_MAX + 1);
+		expect(note.endsWith("…")).toBe(true);
+		expect(note.startsWith("[redacted:npm_token]")).toBe(true);
+		// The token past the cut is masked and counted before the cut (with the issue's and the log's).
+		expect(bundle.redactions.github_token).toBe(3);
+	});
+
 	it("still answers when the registry can't be read, with no project", async () => {
 		const content = new MemoryContent();
 		const registry = new MemoryRegistry();
@@ -357,7 +379,7 @@ describe("what the bundle shows of a text", () => {
 		expect(paths.absolute(HOME)).toBe("~");
 		expect(paths.absolute(`${HOME}x/y`)).toBe("<path>");
 		expect(paths.absolute("http://127.0.0.1:50445/projects/ATL and GET /v1/listIssues")).toBe(
-			"http://127.0.0.1:50445/projects/ATL and GET /v1/listIssues",
+			"http://127.0.0.1:50445/<path> and GET /v1/listIssues",
 		);
 	});
 
@@ -369,7 +391,7 @@ describe("what the bundle shows of a text", () => {
 		expect(shown(".shipfr/issues/ATL-42.3-sub.md")).toBe("<ATL>/.shipfr/issues/ATL-42.3-….md");
 		expect(shown(".shipfr/issues/ATL-42.md")).toBe("<ATL>/.shipfr/issues/ATL-42.md");
 		expect(shown(".shipfr/evidence/SHIP-346.6-ev1.md")).toBe(
-			"<ATL>/.shipfr/evidence/SHIP-346.6-….md",
+			"<ATL>/.shipfr/evidence/SHIP-346.6-ev1.md",
 		);
 		expect(shown(".shipfr/milestones/m-4-m5-public-beta.md")).toBe(
 			"<ATL>/.shipfr/milestones/m-4-….md",
@@ -464,9 +486,9 @@ describe("what the bundle shows of a text", () => {
 	it("shows an extension only when it is a kind of file, the last one (review r4, 1)", () => {
 		for (const [path, shown] of [
 			["docs/Bob.Smith notes.md", "<folder>/<file>.md"],
-			["docs/x.AcmeCorp", "<folder>/<folder>"],
+			["docs/x.AcmeCorp", "<folder>/<file>"],
 			["docs/acme.v2.notes.md", "<folder>/<file>.md"],
-			["docs/acme.PNG", "<folder>/<file>.PNG"],
+			["docs/acme.PNG", "<folder>/<file>.png"],
 			[".shipfr/issues/ATL-42-acme.Corp.md", ".shipfr/issues/ATL-42-….md"],
 			[".shipfr/issues/ATL-42.acme.md", ".shipfr/issues/ATL-42-….md"],
 			[".shipfr/issues/ATL-42.Acmecorp", ".shipfr/issues/ATL-42-…"],
@@ -484,7 +506,8 @@ describe("what the bundle shows of a text", () => {
 			["open FILE:///mnt/acme", "open file://<path>"],
 			["open //acme/x", "open <path>"],
 			["open $HOME/Acme/x.md", "open ~/<path>"],
-			["open ${HOME}/Acme/x.md", "open ~/<path>"],
+			// The shell's `${HOME}`, written out.
+			[`open ${"$"}{HOME}/Acme/x.md`, "open ~/<path>"],
 			["open %USERPROFILE%\\Acme\\x.md", "open ~/<path>"],
 		] as const) {
 			expect(paths.absolute(text), text).toBe(shown);
@@ -531,6 +554,125 @@ describe("what the bundle shows of a text", () => {
 			[],
 		);
 		expect(line.length).toBeLessThan(560);
+	});
+
+	it("finds a relative path whose folders are in any script (review r5, 1)", () => {
+		for (const [line, shown] of [
+			["watch: Dökümanlar/plan.md: E", "watch: <folder>/<file>.md: E"],
+			["日本語/計画.md changed", "<folder>/<file>.md"],
+			["watch: Ünterlagen/Ärger.md and Δ/x.md", "watch: <folder>/<file>.md <folder>/<file>.md"],
+		] as const) {
+			expect(paths.relative(line), line).toBe(shown);
+		}
+	});
+
+	it("cleans each slow shape in one pass (review r5, 2)", () => {
+		const cpu = (work: () => unknown): number => {
+			const usage = process.cpuUsage();
+			work();
+			const used = process.cpuUsage(usage);
+			return (used.user + used.system) / 1000;
+		};
+		const median = (values: number[]): number =>
+			values.sort((a, b) => a - b)[values.length >> 1] ?? 0;
+		// A linear pass over 100 KB, to compare with: quadratic, each shape took seconds.
+		const plain = "b".repeat(100_000);
+		const base: number[] = [];
+		for (let i = 0; i < 5; i += 1) base.push(cpu(() => plain.replace(/./g, "x").length));
+		for (const shape of [
+			"a-".repeat(50_000),
+			`/x${".a".repeat(50_000)}`,
+			`.shipfr/issues/ATL-1${".md".repeat(33_333)}`,
+			"a.".repeat(50_000),
+			`x${"://".repeat(33_333)}`,
+			`/a${" ".repeat(100_000)}x`,
+			`=${"a=".repeat(50_000)}`,
+			`${"日".repeat(50_000)}/x.md`,
+		]) {
+			const cost: number[] = [];
+			for (let i = 0; i < 3; i += 1) cost.push(cpu(() => paths.absolute(paths.relative(shape))));
+			if (median(cost) > median(base) * 25 + 50) {
+				expect({ shape: shape.slice(0, 12), cost: median(cost), base: median(base) }).toBe(
+					"within 25 times a plain pass",
+				);
+			}
+		}
+	});
+
+	it("shows a web address as its scheme and host only (review r5, 3)", () => {
+		for (const [text, shown] of [
+			[
+				"see https://github.com/acme-corp/secret-repo/issues/4?q=acme",
+				"see https://github.com/<path>",
+			],
+			["from ssh://git@acme-host/home/u/acme", "from ssh://acme-host/<path>"],
+			["at https://user:pa55@example.com#acme", "at https://example.com/<path>"],
+			[
+				"at http://127.0.0.1:50445 and http://127.0.0.1:50445/",
+				"at http://127.0.0.1:50445 and http://127.0.0.1:50445/",
+			],
+			["POST http://127.0.0.1:50445/v1/listIssues", "POST http://127.0.0.1:50445/v1/listIssues"],
+		] as const) {
+			expect(paths.absolute(text), text).toBe(shown);
+			expect(paths.relative(text), text).toBe(shown);
+		}
+	});
+
+	it("finds a path after any mark, and every form of the home (review r5, 4)", () => {
+		for (const [text, shown] of [
+			[`watch{${ROOT}/docs/carol.md}`, "watch{<ATL>/<folder>/<file>.md}"],
+			...[";", "|", ">", "*", "!", "?", "&", "+", "@", "}", ")"].map(
+				(mark) => [`a${mark}${HOME}/Acme/x.md`, `a${mark}~/<path>`] as const,
+			),
+			// Paths joined with no space read as one, all hidden.
+			[`a;${HOME}/x|${HOME}/y>${HOME}/z`, "a;~/<path>"],
+			["[redacted:github_token]/acme/x.md", "[redacted:github_token]<path>"],
+			["open ~\\acme\\x.md", "open ~/<path>"],
+			["open ~bob/acme", "open <path>"],
+			["open $USERPROFILE/Acme/x", "open ~/<path>"],
+			["open %HOMEPATH%\\Acme\\x", "open ~/<path>"],
+			["open $env:USERPROFILE\\Acme\\x", "open ~/<path>"],
+		] as const) {
+			expect(paths.absolute(text), text).toBe(shown);
+		}
+		// The bundle's own `<ATL>/…` and `<folder>/…` are never found again.
+		const once = paths.absolute(`${ROOT}/docs/x.md`);
+		expect(paths.absolute(paths.relative(once))).toBe(once);
+	});
+
+	it("hides an unlisted extension with the name, and keeps a record's own suffix (review r5, 6 and 7)", () => {
+		for (const [path, shown] of [
+			["docs/acme.AcmeCorp", "<folder>/<file>"],
+			["docs/acme.TS", "<folder>/<file>.ts"],
+			["docs/acme.tar.gz", "<folder>/<file>.tar.gz"],
+			["docs/acme plan.docx", "<folder>/<file>.docx"],
+			["docs/acme.7z", "<folder>/<file>.7z"],
+			["docs/clip.WEBM", "<folder>/<file>.webm"],
+			["docs/acme.v2/x", "<folder>/<folder>/<folder>"],
+			[".shipfr/comments/ATL-7-c1.md", ".shipfr/comments/ATL-7-c1.md"],
+			[".shipfr/evidence/ATL-7-ev3.md", ".shipfr/evidence/ATL-7-ev3.md"],
+			[".shipfr/executions/ATL-7-e3.md", ".shipfr/executions/ATL-7-e3.md"],
+			[".shipfr/reviews/ATL-7-r1.md", ".shipfr/reviews/ATL-7-r1.md"],
+			[".shipfr/requests/ATL-7-q1.md", ".shipfr/requests/ATL-7-q1.md"],
+			[".shipfr/requests/ATL-7-q1-resolution.md", ".shipfr/requests/ATL-7-q1-resolution.md"],
+			[".shipfr/requests/req-4-acme.md", ".shipfr/requests/req-4-….md"],
+			[".shipfr/comments/ATL-7/c-3.md", ".shipfr/comments/ATL-7/c-3.md"],
+			[".shipfr/comments/ATL-7/c-3-acme.md", ".shipfr/comments/ATL-7/c-3-….md"],
+			[".shipfr/comments/ATL-7/acme.md", ".shipfr/comments/<folder>/<file>.md"],
+			// A suffix counts only in its own folder: an issue titled "R2 launch" shows no part of its title.
+			[".shipfr/issues/ATL-42-r2-launch.md", ".shipfr/issues/ATL-42-….md"],
+			[".shipfr/comments/ATL-7-c1-acme.md", ".shipfr/comments/ATL-7-c1-….md"],
+		] as const) {
+			expect(paths.relative(path), path).toBe(shown);
+		}
+	});
+
+	it("ends a path at a closing quote that a word doesn't follow, as in JSON's own text (review r5, 8)", () => {
+		const text = JSON.stringify({ path: `${HOME}/Acme/x`, doc: `${ROOT}/docs/Bob's.md` });
+		expect(JSON.parse(paths.absolute(text))).toEqual({
+			path: "~/<path>",
+			doc: "<ATL>/<folder>/<file>.md",
+		});
 	});
 
 	it("masks, escapes and bounds a log line again, keeping its time and code", () => {
