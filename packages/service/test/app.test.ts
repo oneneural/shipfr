@@ -435,6 +435,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	listBackups: {},
 	collectDiagnostics: {},
 	restoreBackup: { scope, backup: "b.zip", folder: "atlas", mode: "dry_run" },
+	upgradeProject: { scope, mode: "dry_run" },
 	importFile: { scope, reader: "csv", file: "tickets.csv", mode: "dry_run" },
 	rankIssue: {
 		scope,

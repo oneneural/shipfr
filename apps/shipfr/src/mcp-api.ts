@@ -268,6 +268,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			listBackups: through("listBackups"),
 			collectDiagnostics: through("collectDiagnostics"),
 			restoreBackup: through("restoreBackup"),
+			upgradeProject: through("upgradeProject"),
 			importBundle: through("importBundle"),
 			importFile: through("importFile"),
 		},

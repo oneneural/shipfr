@@ -11,16 +11,21 @@
 // SHIPFR_TEST_RESTORE kills a `backup restore` after one of its steps (ADR 0032): `files` (written in the temporary
 // folder), `rename`, `runtime`, `registry` or `key` (trusted at the terminal). SHIPFR_TEST_TTY=1 makes standard input
 // and output read as a terminal, for a restore that asks to trust its key.
+// SHIPFR_TEST_UPGRADE=1 gives `project upgrade` the test-only step (`upgrade-step.ts`, ADR 0032 call 8), and
+// SHIPFR_TEST_UPGRADE_KILL=N kills it once it has written N files.
 import { link, open, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import process from "node:process";
 import type { RuntimeStore } from "@shipfr/core";
 import type { FileOps } from "@shipfr/store";
 import { main } from "../src/compose.ts";
+import { TEST_STEP } from "./upgrade-step.ts";
 
 const at = process.env.SHIPFR_TEST_CRASH ?? "";
 const restoreAt = process.env.SHIPFR_TEST_RESTORE ?? "";
 const tty = process.env.SHIPFR_TEST_TTY === "1";
+const upgrading = process.env.SHIPFR_TEST_UPGRADE === "1";
+const upgradeKill = Number(process.env.SHIPFR_TEST_UPGRADE_KILL ?? "0");
 const die = (): never => {
 	process.kill(process.pid, "SIGKILL");
 	throw new Error("unreachable");
@@ -94,6 +99,16 @@ process.exitCode = await main({
 		process.once("SIGINT", stop);
 	},
 	...(at === "" ? {} : { fileOps, runtime }),
+	...(upgrading
+		? {
+				upgrade: {
+					steps: [TEST_STEP],
+					afterFile: (written: number) => {
+						if (written === upgradeKill) die();
+					},
+				},
+			}
+		: {}),
 	...(restoreAt === ""
 		? {}
 		: {

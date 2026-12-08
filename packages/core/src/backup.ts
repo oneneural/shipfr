@@ -80,6 +80,8 @@ export interface BackupAsk {
 	readonly dryRun: boolean;
 	/** `--output`, absolute: only the CLI's process gives one. `backups/` otherwise. */
 	readonly output?: string;
+	/** What the name in `backups/` ends with after its stamp: `pre-upgrade` for an upgrade's snapshot (ADR 0032). */
+	readonly suffix?: "pre-upgrade";
 }
 
 /** What a backup reads between pass 1 and pass 2: the runtime rows, the key and the open journal entries. */
@@ -202,7 +204,7 @@ async function backUp(
 		return success(answer(part, null, null), part.warnings);
 	}
 
-	const target = given ?? (await openInFolder(backup, project, rows.createdAt));
+	const target = given ?? (await openInFolder(backup, project, rows.createdAt, ask.suffix));
 	if (target.kind !== "opened") {
 		return target.kind === "exists"
 			? existsError(target.path, "backup")
@@ -263,16 +265,17 @@ function outsideError(path: string): Outcome<BackupCreated> {
 }
 
 /**
- * Opens `<KEY>-<YYYYMMDDTHHMMSSZ>.zip` in `backups/`, or `-2`, `-3` and so on when the name is taken: created
- * exclusively, never over a file, and only directly in `backups/`.
+ * Opens `<KEY>-<YYYYMMDDTHHMMSSZ>.zip` in `backups/` (`<KEY>-<stamp>-pre-upgrade.zip` for an upgrade's snapshot), or
+ * `-2`, `-3` and so on when the name is taken: created exclusively, never over a file, and only directly in `backups/`.
  */
 async function openInFolder(
 	backup: BackupPorts,
 	project: ProjectDetail,
 	createdAt: string,
+	suffix: BackupAsk["suffix"],
 ): Promise<Target | { readonly kind: "exists" | "outside"; readonly path: string }> {
 	const stamp = createdAt.replace(/[-:]/g, "").replace(/\.\d+/, "");
-	const name = `${fileKey(project)}-${stamp}`;
+	const name = `${fileKey(project)}-${stamp}${suffix === undefined ? "" : `-${suffix}`}`;
 	const base = `${backup.folder.path}/${name}`;
 	// fileKey gives only letters, digits, `.`, `_` and `-`; this holds the line however it is changed.
 	if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(name) || name.includes("..")) {

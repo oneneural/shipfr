@@ -123,6 +123,7 @@ import { secretPolicy, underPolicy, withAllowed } from "./secret-writes.ts";
 import { submitIssue } from "./submit.ts";
 import { wholeSeconds } from "./time.ts";
 import { trustBackupKey } from "./trust-key.ts";
+import { upgradeNote, upgradeProject } from "./upgrade.ts";
 import { showWorkflow, useWorkflow, validateWorkflow } from "./use-workflow.ts";
 import { listViews, showView } from "./view-reads.ts";
 import { editView, removeView, saveView } from "./view-writes.ts";
@@ -291,8 +292,11 @@ function buildShipfr(ports: Ports): Shipfr {
 				resolved.binding,
 			);
 		}
+		// A read notes a format upgrade that applies (ADR 0032), and never runs one.
 		const warnings: Diagnostic[] =
-			mode === "read" && project.state !== "missing" ? await readWarnings(git, project) : [];
+			mode === "read" && project.state !== "missing"
+				? [...(await readWarnings(git, project)), ...(await upgradeNote(ports, project))]
+				: [];
 		return decorate(await work(project), warnings, resolved.worktree, resolved.binding);
 	};
 
@@ -1349,6 +1353,18 @@ function buildShipfr(ports: Ports): Shipfr {
 					actor: actor ?? null,
 				});
 			}),
+		// `project upgrade` (ADR 0032): the dry run only reads; apply takes a snapshot, then writes each file it planned.
+		upgradeProject: ({ scope, mode, plan_revision, actor }) =>
+			guard(() =>
+				as(actor, (acting) =>
+					inProject(scope, "write", (project) =>
+						upgradeProject(acting, project, {
+							mode,
+							...(plan_revision === undefined ? {} : { planRevision: plan_revision }),
+						}),
+					),
+				),
+			),
 		// `backup restore --into`: only the CLI's own process names a path (ADR 0032).
 		restoreBackupInto: ({ backup, into, mode, actor }) =>
 			guard(async () => {

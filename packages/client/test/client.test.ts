@@ -243,6 +243,7 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	listBackups: [],
 	collectDiagnostics: [],
 	restoreBackup: [{ scope: { cwd: "/a" }, backup: "b.zip", folder: "atlas", mode: "dry_run" }],
+	upgradeProject: [{ scope: { cwd: "/a" }, mode: "dry_run" }],
 	importBundle: [{ scope: { cwd: "/a" }, bundle: "bundle.jsonl", mode: "dry_run" }],
 	importFile: [{ scope: { cwd: "/a" }, reader: "csv", file: "tickets.csv", mode: "dry_run" }],
 	rankIssue: [{ scope: { cwd: "/a" }, ref: "ATL-1", to: "after", anchor: "ATL-2" }],

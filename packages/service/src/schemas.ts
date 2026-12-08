@@ -107,6 +107,7 @@ import {
 	type UnbindRepositoryInput,
 	type UnmountDocsInput,
 	type UpdateDocInput,
+	type UpgradeProjectInput,
 	type UseWorkflowInput,
 	type ValidateWorkflowInput,
 	type WithdrawRequestInput,
@@ -1304,6 +1305,16 @@ const restoreBackup = exact<RestoreBackupInput>()(
 	}),
 );
 
+// `project upgrade` (ADR 0032): the project, the mode and, for apply, the dry run's plan revision. Not a browser route.
+const upgradeProject = exact<UpgradeProjectInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		mode: z.enum(["dry_run", "apply"]),
+		plan_revision: text.exactOptional(),
+		actor: text.exactOptional(),
+	}),
+);
+
 // `import bundle` (ADR 0019): its --init, dry run, import (with both revisions the dry run printed) and check.
 const importBundle = exact<ImportBundleInput>()(
 	z.strictObject({
@@ -1443,5 +1454,6 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	listBackups: none,
 	collectDiagnostics: none,
 	restoreBackup,
+	upgradeProject,
 	importFile,
 };

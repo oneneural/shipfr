@@ -241,7 +241,7 @@ const sealValue: ValueCheck = (value) =>
 			: { code: "validation.bad_value", expected: "hmac-sha256: and 64 lowercase hex digits" };
 
 /** ADR 0029's frontmatter of a request file; `options` against `kind` is checked after. */
-const REQUEST_RULES: FileRules = {
+export const REQUEST_RULES: FileRules = {
 	noun: "The request",
 	keys: {
 		uid: { required: true, check: uid },

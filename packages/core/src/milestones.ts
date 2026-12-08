@@ -46,7 +46,7 @@ const milestoneId: ValueCheck = (value) =>
 				};
 
 /** ADR 0017's keys of a milestone file. */
-const MILESTONE_RULES: FileRules = {
+export const MILESTONE_RULES: FileRules = {
 	noun: "The milestone",
 	keys: {
 		uid: { required: true, check: uid },

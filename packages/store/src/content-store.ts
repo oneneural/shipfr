@@ -102,6 +102,8 @@ export function createFileContentStore({
 		name: string,
 		replace: DescriptorReplace,
 		journal: WriteJournal | undefined,
+		/** What the journal's names start with: `issues/` for `project upgrade`'s record files, none otherwise. */
+		prefix = "",
 	): Promise<DescriptorWrite> {
 		const current = await readForWrite(path);
 		if (current === null) return { kind: "missing" };
@@ -113,9 +115,9 @@ export function createFileContentStore({
 		const revision = revisionOf(replace.bytes);
 		const temp = tempPath(path);
 		await journal?.begin({
-			file: name,
+			file: `${prefix}${name}`,
 			newRevision: revision,
-			temps: [basename(temp)],
+			temps: [`${prefix}${basename(temp)}`],
 			edited: [],
 			body: null,
 			text: { path: shipfrPath(path), before: current.bytes, after: replace.bytes },
@@ -1238,6 +1240,74 @@ export function createFileContentStore({
 			return replaceWhole(descriptorPath(root), DESCRIPTOR_NAME, replace, journal);
 		},
 
+		async replaceShipfrFile(
+			root,
+			file,
+			replace: DescriptorReplace,
+			journal?: WriteJournal,
+		): Promise<DescriptorWrite> {
+			const where = shipfrFileOf(root, file);
+			if (where === null) {
+				throw refusal(join(root, ".shipfr", file), "is not a ShipFR file an upgrade writes");
+			}
+			// No folder on the way may be a link, as readShipfrFile reads: the file is replaced where it was read.
+			const folder = await shipfrFolderRefusal(root, where.prefix);
+			if (folder !== null) throw refusal(folder.path, folder.why);
+			return replaceWhole(where.path, where.name, replace, journal, where.prefix);
+		},
+
+		async shipfrFileRefusal(root, file): Promise<string | null> {
+			const where = shipfrFileOf(root, file);
+			if (where === null) return "is not a ShipFR file an upgrade writes";
+			const folder = await shipfrFolderRefusal(root, where.prefix);
+			if (folder !== null) return `can't be written: ${folder.path} ${folder.why}`;
+			let info: Awaited<ReturnType<typeof lstat>>;
+			try {
+				info = await lstat(where.path);
+			} catch (error) {
+				if (NOT_THERE.has(errorCode(error) ?? "")) return null;
+				return `can't be read (${errorCode(error) ?? "unknown error"})`;
+			}
+			// The checks readForWrite makes before a replace, so the plan leaves a file the write would refuse.
+			if (info.isSymbolicLink()) return "is a symbolic link; ShipFR doesn't write through links";
+			if (!info.isFile()) return "is not a regular file";
+			if (info.nlink > 1) {
+				return `has ${info.nlink} hard links; replacing it would split them, so ShipFR leaves it as it is`;
+			}
+			try {
+				await access(where.path, constants.W_OK);
+			} catch {
+				return "is read-only for this user; ShipFR leaves it as it is";
+			}
+			return null;
+		},
+
+		async shipfrFileRevision(root, file): Promise<DocumentRevisionRead> {
+			const where = shipfrFileOf(root, file);
+			if (where === null) return { kind: "unreadable" };
+			try {
+				const info = await lstat(where.path);
+				if (!info.isFile() || info.size > MAX_FILE_BYTES) return { kind: "unreadable" };
+				return { kind: "read", revision: revisionOf(new Uint8Array(await readFile(where.path))) };
+			} catch (error) {
+				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
+				return { kind: "unreadable" };
+			}
+		},
+
+		async settleShipfrWrite(
+			root,
+			write: Pick<WritePlan, "file" | "temps">,
+			direction: "back" | "forward",
+		): Promise<void> {
+			const where = shipfrFileOf(root, write.file);
+			if (where === null) return;
+			const temps = write.temps
+				.filter((temp) => temp.startsWith(where.prefix))
+				.map((temp) => temp.slice(where.prefix.length));
+			await settleIn(dirname(where.path), { file: where.name, temps }, direction);
+		},
+
 		async setModifiedTimes(root, times: readonly ModifiedTime[]): Promise<void> {
 			for (const { path, at } of times) {
 				const location = join(root, ...documentSegments(path));
@@ -1660,6 +1730,68 @@ function shipfrPath(path: string): string {
 	const parts = path.split(sep);
 	const at = parts.lastIndexOf(".shipfr");
 	return (at === -1 ? parts.slice(-1) : parts.slice(at)).join("/");
+}
+
+/** The record folders of `.shipfr/` whose files `project upgrade` may replace (ADR 0032). */
+const UPGRADE_FOLDERS = new Set([
+	"issues",
+	"milestones",
+	"epics",
+	"cycles",
+	"releases",
+	"views",
+	"comments",
+	"evidence",
+	"git-links",
+	"requests",
+	"controls",
+	"executions",
+	"imports",
+	"workflows",
+]);
+
+/**
+ * Where a file `replaceShipfrFile` writes is, from its name relative to `.shipfr/`: `project.md`, or `<folder>/<name>.md`
+ * of one record folder, the name never starting with `.`. Anything else is null, refused before the disk is touched.
+ */
+function shipfrFileOf(
+	root: string,
+	file: string,
+): { readonly path: string; readonly name: string; readonly prefix: string } | null {
+	if (file === DESCRIPTOR_NAME) return { path: descriptorPath(root), name: file, prefix: "" };
+	const parts = file.split("/");
+	if (parts.length !== 2) return null;
+	const [folder, name] = parts as [string, string];
+	if (!UPGRADE_FOLDERS.has(folder) || name.startsWith(".") || !name.endsWith(".md")) return null;
+	if (name.includes("\\") || name === ".md") return null;
+	// A request's resolution is sealed, as a review is: never upgraded (ADR 0032).
+	if (folder === "requests" && name.endsWith("-resolution.md")) return null;
+	return { path: join(root, ".shipfr", folder, name), name, prefix: `${folder}/` };
+}
+
+/**
+ * `.shipfr/` and, for a record, its folder (`prefix`, `issues/`): each must be a real folder, never a link, so a
+ * replace never lands outside the project. Null when both are; a missing one is left for the write to find.
+ */
+async function shipfrFolderRefusal(
+	root: string,
+	prefix: string,
+): Promise<{ readonly path: string; readonly why: string } | null> {
+	const folders = [join(root, ".shipfr")];
+	if (prefix !== "") folders.push(join(root, ".shipfr", prefix.slice(0, -1)));
+	for (const folder of folders) {
+		try {
+			const info = await lstat(folder);
+			if (info.isSymbolicLink()) {
+				return { path: folder, why: "is a symbolic link; ShipFR doesn't write through links" };
+			}
+			if (!info.isDirectory()) return { path: folder, why: "is not a folder" };
+		} catch (error) {
+			if (NOT_THERE.has(errorCode(error) ?? "")) return null;
+			throw ioFailure("read", folder, error);
+		}
+	}
+	return null;
 }
 
 function descriptorPath(root: string): string {

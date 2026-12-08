@@ -91,7 +91,6 @@ import type {
 	Place,
 	PlaceAsk,
 	PlacesRead,
-	PortFailure,
 	Ports,
 	PreparedFile,
 	ProjectLocks,
@@ -112,6 +111,7 @@ import type {
 	WritePlan,
 	WrittenFile,
 } from "../src/index.ts";
+import { PortFailure } from "../src/index.ts";
 
 const encoder = new TextEncoder();
 
@@ -1981,6 +1981,81 @@ export class MemoryContent implements ContentStore {
 
 	async readDescriptorBytes(root: string): Promise<Uint8Array | null> {
 		return this.descriptors.get(this.real(root)) ?? null;
+	}
+
+	/**
+	 * `.shipfr/` files `project upgrade` replaces, by path relative to the root: the backup's reader's map
+	 * (`MemoryShipfrFiles.files`), so a replace is what the next plan reads. None: every file is missing.
+	 */
+	shipfrFiles: Map<string, Uint8Array | string> | undefined;
+	/** Every upgrade replace that was written, in order, with whether the project lock was held. */
+	readonly shipfrReplaces: { file: string; locked: boolean }[] = [];
+	/** Runs in each upgrade replace after the journal recorded the plan, as if another program wrote in between. */
+	beforeShipfrReplace: ((file: string) => void) | undefined;
+	/**
+	 * Files the store refuses to replace, by path relative to `.shipfr/`, with why (a read-only or hard-linked file):
+	 * `shipfrFileRefusal` answers it, and `replaceShipfrFile` throws it as the store's refusal does.
+	 */
+	readonly shipfrRefused = new Map<string, string>();
+
+	async shipfrFileRefusal(_root: string, file: string): Promise<string | null> {
+		return this.shipfrRefused.get(file) ?? null;
+	}
+
+	async replaceShipfrFile(
+		root: string,
+		file: string,
+		replace: DescriptorReplace,
+		journal?: WriteJournal,
+	): Promise<DescriptorWrite> {
+		const path = `.shipfr/${file}`;
+		const refused = this.shipfrRefused.get(file);
+		if (refused !== undefined) {
+			throw new PortFailure({
+				code: "io.failure",
+				message: `${path} ${refused}.`,
+				details: { path },
+			});
+		}
+		const bytes = this.shipfrFiles?.get(path);
+		if (!(bytes instanceof Uint8Array)) return { kind: "missing" };
+		const before = revisionOf(bytes);
+		if (before !== replace.expectedRevision) return { kind: "stale", currentRevision: before };
+		const slash = file.lastIndexOf("/");
+		await this.begin(journal, {
+			file,
+			newRevision: revisionOf(replace.bytes),
+			temps: [`${file.slice(0, slash + 1)}.${file.slice(slash + 1)}.1.0000000a.tmp`],
+			edited: [],
+			body: null,
+			text: { path, before: bytes, after: replace.bytes },
+		});
+		this.beforeShipfrReplace?.(file);
+		const now = this.shipfrFiles?.get(path);
+		if (!(now instanceof Uint8Array)) return { kind: "missing" };
+		if (revisionOf(now) !== replace.expectedRevision) {
+			return { kind: "stale", currentRevision: revisionOf(now) };
+		}
+		this.shipfrReplaces.push({ file, locked: (this.locks?.held.size ?? 0) > 0 });
+		this.shipfrFiles?.set(path, replace.bytes);
+		if (file === "project.md") this.descriptors.set(this.real(root), replace.bytes);
+		return { kind: "written", revision: revisionOf(replace.bytes) };
+	}
+
+	async shipfrFileRevision(_root: string, file: string): Promise<DocumentRevisionRead> {
+		const bytes = this.shipfrFiles?.get(`.shipfr/${file}`);
+		if (bytes === undefined) return { kind: "missing" };
+		return bytes instanceof Uint8Array
+			? { kind: "read", revision: revisionOf(bytes) }
+			: { kind: "unreadable" };
+	}
+
+	async settleShipfrWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void> {
+		this.settled.push({ root, file: write.file, temps: write.temps, direction });
 	}
 
 	async replaceDescriptor(

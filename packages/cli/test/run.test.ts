@@ -179,6 +179,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		listBackups: answer,
 		collectDiagnostics: answer,
 		restoreBackup: answer,
+		upgradeProject: answer,
 		importBundle: answer,
 		importFile: answer,
 		bindRepository: answer,

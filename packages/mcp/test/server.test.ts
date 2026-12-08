@@ -168,6 +168,7 @@ function fakeApi(
 		listBackups: answer("listBackups"),
 		collectDiagnostics: answer("collectDiagnostics"),
 		restoreBackup: answer("restoreBackup"),
+		upgradeProject: answer("upgradeProject"),
 		importBundle: answer("importBundle"),
 		importFile: answer("importFile"),
 		bindRepository: answer("bindRepository"),
@@ -215,7 +216,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the seventy-four tools with titles, annotations and object input schemas", async () => {
+	it("lists the seventy-five tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -292,6 +293,7 @@ describe("tools/list", () => {
 			"backup_create",
 			"backup_list",
 			"backup_restore",
+			"project_upgrade",
 			"server_info",
 		]);
 		for (const t of tools) {
@@ -2709,7 +2711,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(74);
+		expect(data.tools.count).toBe(75);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

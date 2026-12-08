@@ -1247,6 +1247,7 @@ const OPERATIONS: ReadonlySet<string> = new Set<KeyedOperation>([
 	"request.resolve",
 	"control.create",
 	"control.ack",
+	"project.upgrade",
 ]);
 
 /** A journal row as core sees it; a row ShipFR could not have written means the file is damaged. */
