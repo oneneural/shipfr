@@ -215,6 +215,51 @@ export function registerProject(cli: Runner, program: Command): void {
 			});
 			cli.report("project.reset-claims", outcome, (value, here) => human.claimsReset(value, here));
 		});
+
+	project
+		.command("upgrade")
+		.description(
+			"move the project's files to the newest file format this ShipFR knows: --dry-run shows each file's diff and a plan revision, --apply takes a snapshot in backups/ and writes that plan",
+		)
+		.option("--dry-run", "show what would change, file by file, and write nothing")
+		.option(
+			"--apply",
+			"upgrade: take a snapshot, then write each file (needs --plan-revision from the dry run)",
+		)
+		.option(
+			"--plan-revision <revision>",
+			"with --apply: the plan revision the dry run printed; a project changed since is refused",
+		)
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "project.upgrade";
+			const options = command.optsWithGlobals<{
+				project?: string;
+				dryRun?: true;
+				apply?: true;
+				planRevision?: string;
+			}>();
+			if ((options.dryRun === true) === (options.apply === true)) {
+				return cli.usage(
+					"project upgrade needs one of --dry-run (show what would change) or --apply (upgrade).",
+				);
+			}
+			const mode = options.apply === true ? "apply" : "dry_run";
+			if (options.planRevision !== undefined && mode !== "apply") {
+				return cli.usage("--plan-revision goes with --apply only.");
+			}
+			if (mode === "apply" && options.planRevision === undefined) {
+				return cli.usage(
+					"--apply needs --plan-revision: run project upgrade --dry-run first and give the revision it prints.",
+				);
+			}
+			const outcome = await cli.io.api.upgradeProject({
+				scope: scopeOf(cli.io.cwd, options.project),
+				mode,
+				...(options.planRevision === undefined ? {} : { plan_revision: options.planRevision }),
+				...(mode === "apply" ? byActor(cli) : {}),
+			});
+			cli.report("project.upgrade", outcome, (value, here) => human.projectUpgrade(value, here));
+		});
 }
 
 export function registerWorkspace(cli: Runner, program: Command): void {

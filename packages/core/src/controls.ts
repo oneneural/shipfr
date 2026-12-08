@@ -157,7 +157,7 @@ const runnerName: ValueCheck = (value) =>
 				};
 
 /** ADR 0030's frontmatter of a control file. */
-const CONTROL_RULES: FileRules = {
+export const CONTROL_RULES: FileRules = {
 	noun: "The control",
 	keys: {
 		uid: { required: true, check: uid },
@@ -177,7 +177,7 @@ const CONTROL_RULES: FileRules = {
 };
 
 /** ADR 0030's frontmatter of an acknowledgement file. */
-const ACK_RULES: FileRules = {
+export const ACK_RULES: FileRules = {
 	noun: "The acknowledgement",
 	keys: {
 		uid: { required: true, check: uid },

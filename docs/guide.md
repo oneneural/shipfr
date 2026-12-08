@@ -27,6 +27,8 @@ shipfr project unregister MYP         # forget it on this machine; `shipfr proje
 
 None of the three touches a project file: they change only this machine's registry, and each prints its undo. The web app's projects page archives and unarchives a project too, from the row's actions menu (Tab from the selected row, or click `…`); unregistering stays in the terminal. A project whose folder is missing or unmounted shows as unavailable, never as empty: name it by its UID or path (`shipfr project list` shows both), since its key is in the folder.
 
+When a later ShipFR changes the file format, `shipfr project upgrade --dry-run` shows each file's diff and a plan revision, and `shipfr project upgrade --apply --plan-revision <revision>` backs the project up first, then upgrades each file, keeping unknown keys, comments and bodies byte for byte; run it again after an interruption to finish. Reads never upgrade a file. This ShipFR has no format change yet, so it answers that there is nothing to upgrade.
+
 ### Issues
 
 ```bash

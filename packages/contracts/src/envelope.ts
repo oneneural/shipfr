@@ -21,6 +21,7 @@ export type CommandName =
 	| "project.archive"
 	| "project.unarchive"
 	| "project.unregister"
+	| "project.upgrade"
 	| "issue.list"
 	| "issue.show"
 	| "issue.deps"

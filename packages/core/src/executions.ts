@@ -139,7 +139,7 @@ const runner: ValueCheck = () => null;
 const dispatch: ValueCheck = () => null;
 
 /** ADR 0014's frontmatter of an execution file, with ADR 0030's runner. */
-const EXECUTION_RULES: FileRules = {
+export const EXECUTION_RULES: FileRules = {
 	noun: "The execution",
 	keys: {
 		uid: { required: true, check: uid },

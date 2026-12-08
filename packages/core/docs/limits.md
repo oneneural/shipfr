@@ -16,6 +16,7 @@ How core applies the six size limits a person sets ([ADR 0033](../../../docs/adr
 | --- | --- |
 | `document_bytes` | the content store, at any write whose file would be larger (thrown as a `PortFailure`); a document's create, update and append, before the write; a rename that would grow a linking document |
 | `bulk_items` | `bulkEditIssues`, before any item |
+| `document_bytes`, in `project upgrade` | the plan leaves a file over it `invalid` and one a step would take past it `refused`, so the apply never meets the store's refusal unless the limit was lowered since |
 | `import_bytes` | `checkImportBundle`, `importBundle` and `importFile`, from the file's size before it is read |
 | `request_bytes` | the service, as a 413, before any method runs |
 

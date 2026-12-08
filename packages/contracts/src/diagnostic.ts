@@ -278,6 +278,13 @@ export type DiagnosticCode =
 	| "restore.import_skipped"
 	/** A carried execution row whose file isn't in the backup was left out (ADR 0032, call 11). */
 	| "restore.row_dropped"
+	/**
+	 * A step of `project upgrade` applies to the project's files (ADR 0032): a read notes it with the command, and
+	 * changes nothing.
+	 */
+	| "schema.upgrade_available"
+	/** A file `project upgrade` leaves because it is invalid, or a step would make it so (ADR 0032). */
+	| "upgrade.file_invalid"
 	/** A link that resolved on the source doesn't here (ADR 0032, the link audit): its kind, from, to and why. */
 	| "restore.link_missing";
 

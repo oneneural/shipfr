@@ -95,6 +95,7 @@ export type ErrorCode =
 	| "export.too_large"
 	| "restore.invalid_backup"
 	| "restore.runtime_conflict"
+	| "upgrade.stale_plan"
 	| "restore.differences"
 	| "schema.unsupported"
 	| "store.registry_invalid"
@@ -224,6 +225,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"export.too_large": "validation_failed",
 	"restore.invalid_backup": "validation_failed",
 	"restore.runtime_conflict": "conflict",
+	"upgrade.stale_plan": "conflict",
 	"restore.differences": "validation_failed",
 	"schema.unsupported": "schema_unsupported",
 	"store.registry_invalid": "store_unavailable",

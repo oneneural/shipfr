@@ -435,6 +435,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	createBackup: { scope, review_key: true, dry_run: false },
 	listBackups: {},
 	restoreBackup: { scope, backup: "b.zip", folder: "atlas", mode: "dry_run" },
+	upgradeProject: { scope, mode: "dry_run" },
 	importFile: { scope, reader: "csv", file: "tickets.csv", mode: "dry_run" },
 	showSettings: {},
 	setSettings: { name: "limits.document_bytes", value: "2MiB" },

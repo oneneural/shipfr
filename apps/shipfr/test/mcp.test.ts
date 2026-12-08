@@ -259,6 +259,7 @@ describe("shipfr mcp start (AC1)", () => {
 				"milestone_show",
 				"project_list",
 				"project_show",
+				"project_upgrade",
 				"release_create",
 				"release_edit",
 				"release_list",

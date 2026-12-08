@@ -146,8 +146,10 @@ import {
 	milestoneShowSchema,
 	type ProjectListArgs,
 	type ProjectShowArgs,
+	type ProjectUpgradeArgs,
 	projectListSchema,
 	projectShowSchema,
+	projectUpgradeSchema,
 	type ReleaseCreateArgs,
 	type ReleaseEditArgs,
 	type ReleaseListArgs,
@@ -1605,6 +1607,22 @@ export const TOOLS: readonly Tool[] = [
 				backup: args.backup,
 				...(args.folder === undefined ? {} : { folder: args.folder }),
 				mode: args.mode,
+				actor: session.holder().actor,
+			}),
+	}),
+	tool<ProjectUpgradeArgs>({
+		name: "project_upgrade",
+		title: "Upgrade a project's file format",
+		description:
+			"Moves the project's files to the newest file format this ShipFR knows (as `shipfr project upgrade --json`, ADR 0032). dry_run reads each file's schema_version and answers the versions by folder, the steps that apply, each file they change with a line diff, the files left (newer, invalid) and plan_revision, writing nothing. apply, given that plan_revision, plans again (upgrade.stale_plan when anything changed), takes a snapshot (a backup without the review key in the data folder's backups/), then replaces each file by a journaled write, record files first and the descriptor last, keeping unknown keys, extensions, comments and bodies byte for byte; a file changed since the dry run stops it (conflict.stale_revision) with the files already done kept. Run again after an interruption (dry_run, then apply), it finishes. Reviews and request resolutions are sealed and never upgraded. Today no step exists: every project is at format 1.",
+		schema: projectUpgradeSchema,
+		command: "project.upgrade",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.upgradeProject({
+				scope: scopeOf(cwd, args.project),
+				mode: args.mode,
+				...(args.plan_revision === undefined ? {} : { plan_revision: args.plan_revision }),
 				actor: session.holder().actor,
 			}),
 	}),

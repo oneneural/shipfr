@@ -114,7 +114,7 @@ function patterns(kind: RecordKind<string>) {
 }
 
 /** ADR 0031's keys of a record file of the kind. */
-function rulesOf(kind: RecordKind<string>): FileRules {
+export function rulesOf(kind: RecordKind<string>): FileRules {
 	const shared = sharedRules(kind);
 	return kind.rules === undefined ? shared : kind.rules(shared);
 }
