@@ -979,7 +979,7 @@ function noun(
 }
 
 /** The file an entry writes, relative to the project root. */
-function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
+export function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
 	if (isDescriptorWrite(entry)) return DESCRIPTOR_FILE;
 	if (isUpgradeWrite(entry)) return `.shipfr/${entry.file}`;
 	if (isDocumentWrite(entry) || entry.operation === "doc.rename") return entry.file;

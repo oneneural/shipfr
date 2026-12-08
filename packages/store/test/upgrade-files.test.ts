@@ -1,9 +1,11 @@
 import {
 	chmodSync,
 	existsSync,
+	linkSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	renameSync,
 	statSync,
 	symlinkSync,
 	writeFileSync,
@@ -111,6 +113,8 @@ describe("the files an upgrade replaces", () => {
 			"issues/sub/ATL-1-a.md",
 			"issues/ATL-1-a.txt",
 			"config.json",
+			// A request's resolution is sealed, as a review is (review r1).
+			"requests/ATL-1-q1-resolution.md",
 		]) {
 			await expect(store.replaceShipfrFile(root, name, replace)).rejects.toMatchObject({
 				error: { code: "io.failure" },
@@ -136,6 +140,58 @@ describe("the files an upgrade replaces", () => {
 		expect(await store.shipfrFileRevision(root, "issues/ATL-2-link.md")).toStrictEqual({
 			kind: "unreadable",
 		});
+	});
+
+	it("never writes through a folder that is a link (review r1)", async () => {
+		const root = project();
+		const store = createFileContentStore();
+		const elsewhere = join(tempFolder(), "issues");
+		renameSync(join(root, ".shipfr", "issues"), elsewhere);
+		symlinkSync(elsewhere, join(root, ".shipfr", "issues"));
+		await expect(
+			store.replaceShipfrFile(root, "issues/ATL-1-a.md", {
+				bytes: bytes(UPGRADED),
+				expectedRevision: revisionOf(bytes(ISSUE)),
+			}),
+		).rejects.toMatchObject({ error: { code: "io.failure" } });
+		expect(readFileSync(join(elsewhere, "ATL-1-a.md"), "utf8")).toBe(ISSUE);
+		expect(await store.shipfrFileRefusal(root, "issues/ATL-1-a.md")).toMatch(
+			/^can't be written: .*issues is a symbolic link/,
+		);
+	});
+
+	it("says why it would refuse a file before any write: read-only, hard links, a name it never writes (review r1)", async () => {
+		const root = project();
+		const store = createFileContentStore();
+		const issues = join(root, ".shipfr", "issues");
+		expect(await store.shipfrFileRefusal(root, "issues/ATL-1-a.md")).toBeNull();
+		expect(await store.shipfrFileRefusal(root, "project.md")).toBeNull();
+		// A file gone is the write's to find, as stale or missing.
+		expect(await store.shipfrFileRefusal(root, "issues/ATL-9-gone.md")).toBeNull();
+		expect(await store.shipfrFileRefusal(root, "reviews/ATL-1-r1.md")).toBe(
+			"is not a ShipFR file an upgrade writes",
+		);
+
+		writeFileSync(join(issues, "ATL-2-b.md"), ISSUE);
+		linkSync(join(issues, "ATL-2-b.md"), join(root, "elsewhere.md"));
+		expect(await store.shipfrFileRefusal(root, "issues/ATL-2-b.md")).toBe(
+			"has 2 hard links; replacing it would split them, so ShipFR leaves it as it is",
+		);
+
+		if (process.getuid?.() !== 0) {
+			writeFileSync(join(issues, "ATL-3-c.md"), ISSUE);
+			chmodSync(join(issues, "ATL-3-c.md"), 0o444);
+			expect(await store.shipfrFileRefusal(root, "issues/ATL-3-c.md")).toBe(
+				"is read-only for this user; ShipFR leaves it as it is",
+			);
+			// The write refuses it too, so what the plan leaves is what the write would refuse.
+			await expect(
+				store.replaceShipfrFile(root, "issues/ATL-3-c.md", {
+					bytes: bytes(UPGRADED),
+					expectedRevision: revisionOf(bytes(ISSUE)),
+				}),
+			).rejects.toMatchObject({ error: { code: "io.failure" } });
+		}
 	});
 
 	it("settles a stopped replace: its own temporary files go, and nothing else", async () => {

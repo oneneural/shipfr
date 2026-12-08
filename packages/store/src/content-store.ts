@@ -1250,7 +1250,36 @@ export function createFileContentStore({
 			if (where === null) {
 				throw refusal(join(root, ".shipfr", file), "is not a ShipFR file an upgrade writes");
 			}
+			// No folder on the way may be a link, as readShipfrFile reads: the file is replaced where it was read.
+			const folder = await shipfrFolderRefusal(root, where.prefix);
+			if (folder !== null) throw refusal(folder.path, folder.why);
 			return replaceWhole(where.path, where.name, replace, journal, where.prefix);
+		},
+
+		async shipfrFileRefusal(root, file): Promise<string | null> {
+			const where = shipfrFileOf(root, file);
+			if (where === null) return "is not a ShipFR file an upgrade writes";
+			const folder = await shipfrFolderRefusal(root, where.prefix);
+			if (folder !== null) return `can't be written: ${folder.path} ${folder.why}`;
+			let info: Awaited<ReturnType<typeof lstat>>;
+			try {
+				info = await lstat(where.path);
+			} catch (error) {
+				if (NOT_THERE.has(errorCode(error) ?? "")) return null;
+				return `can't be read (${errorCode(error) ?? "unknown error"})`;
+			}
+			// The checks readForWrite makes before a replace, so the plan leaves a file the write would refuse.
+			if (info.isSymbolicLink()) return "is a symbolic link; ShipFR doesn't write through links";
+			if (!info.isFile()) return "is not a regular file";
+			if (info.nlink > 1) {
+				return `has ${info.nlink} hard links; replacing it would split them, so ShipFR leaves it as it is`;
+			}
+			try {
+				await access(where.path, constants.W_OK);
+			} catch {
+				return "is read-only for this user; ShipFR leaves it as it is";
+			}
+			return null;
 		},
 
 		async shipfrFileRevision(root, file): Promise<DocumentRevisionRead> {
@@ -1735,7 +1764,34 @@ function shipfrFileOf(
 	const [folder, name] = parts as [string, string];
 	if (!UPGRADE_FOLDERS.has(folder) || name.startsWith(".") || !name.endsWith(".md")) return null;
 	if (name.includes("\\") || name === ".md") return null;
+	// A request's resolution is sealed, as a review is: never upgraded (ADR 0032).
+	if (folder === "requests" && name.endsWith("-resolution.md")) return null;
 	return { path: join(root, ".shipfr", folder, name), name, prefix: `${folder}/` };
+}
+
+/**
+ * `.shipfr/` and, for a record, its folder (`prefix`, `issues/`): each must be a real folder, never a link, so a
+ * replace never lands outside the project. Null when both are; a missing one is left for the write to find.
+ */
+async function shipfrFolderRefusal(
+	root: string,
+	prefix: string,
+): Promise<{ readonly path: string; readonly why: string } | null> {
+	const folders = [join(root, ".shipfr")];
+	if (prefix !== "") folders.push(join(root, ".shipfr", prefix.slice(0, -1)));
+	for (const folder of folders) {
+		try {
+			const info = await lstat(folder);
+			if (info.isSymbolicLink()) {
+				return { path: folder, why: "is a symbolic link; ShipFR doesn't write through links" };
+			}
+			if (!info.isDirectory()) return { path: folder, why: "is not a folder" };
+		} catch (error) {
+			if (NOT_THERE.has(errorCode(error) ?? "")) return null;
+			throw ioFailure("read", folder, error);
+		}
+	}
+	return null;
 }
 
 function descriptorPath(root: string): string {

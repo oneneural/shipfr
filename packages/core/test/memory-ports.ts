@@ -91,7 +91,6 @@ import type {
 	Place,
 	PlaceAsk,
 	PlacesRead,
-	PortFailure,
 	Ports,
 	PreparedFile,
 	ProjectLocks,
@@ -112,6 +111,7 @@ import type {
 	WritePlan,
 	WrittenFile,
 } from "../src/index.ts";
+import { PortFailure } from "../src/index.ts";
 
 const encoder = new TextEncoder();
 
@@ -1992,6 +1992,15 @@ export class MemoryContent implements ContentStore {
 	readonly shipfrReplaces: { file: string; locked: boolean }[] = [];
 	/** Runs in each upgrade replace after the journal recorded the plan, as if another program wrote in between. */
 	beforeShipfrReplace: ((file: string) => void) | undefined;
+	/**
+	 * Files the store refuses to replace, by path relative to `.shipfr/`, with why (a read-only or hard-linked file):
+	 * `shipfrFileRefusal` answers it, and `replaceShipfrFile` throws it as the store's refusal does.
+	 */
+	readonly shipfrRefused = new Map<string, string>();
+
+	async shipfrFileRefusal(_root: string, file: string): Promise<string | null> {
+		return this.shipfrRefused.get(file) ?? null;
+	}
 
 	async replaceShipfrFile(
 		root: string,
@@ -2000,6 +2009,14 @@ export class MemoryContent implements ContentStore {
 		journal?: WriteJournal,
 	): Promise<DescriptorWrite> {
 		const path = `.shipfr/${file}`;
+		const refused = this.shipfrRefused.get(file);
+		if (refused !== undefined) {
+			throw new PortFailure({
+				code: "io.failure",
+				message: `${path} ${refused}.`,
+				details: { path },
+			});
+		}
 		const bytes = this.shipfrFiles?.get(path);
 		if (!(bytes instanceof Uint8Array)) return { kind: "missing" };
 		const before = revisionOf(bytes);

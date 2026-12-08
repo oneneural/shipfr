@@ -46,7 +46,20 @@ const ISSUE_1 = issueText(1, {}, ["obsolete: yes", "x-tool: { keep: [1, 2] }"]).
 	"A body with ---\nschema_version: 1\nthat no step touches.",
 );
 const ISSUE_2 = issueText(2);
-const COMMENT = `---\nschema_version: 1\nissue_uid: "${uid(1)}"\n---\nHi.\n`;
+const COMMENT = [
+	"---",
+	"schema_version: 1",
+	`uid: "${uid(91)}"`,
+	"id: ATL-1-c1",
+	`project_uid: "${ATLAS_UID}"`,
+	`issue_uid: "${uid(1)}"`,
+	"actor: dana",
+	"via: cli",
+	"created_at: 2026-11-02T09:00:00Z",
+	"---",
+	"Hi.",
+	"",
+].join("\n");
 const REVIEW = `---\nschema_version: 1\nissue_uid: "${uid(1)}"\n---\n`;
 
 function atlas(steps: readonly UpgradeStep[] = [STEP]) {
@@ -108,6 +121,37 @@ function atlas(steps: readonly UpgradeStep[] = [STEP]) {
 }
 
 const warningsOf = <T>(outcome: Outcome<T>) => (outcome.ok ? outcome.warnings : []);
+
+/** A valid issue whose frontmatter is one flow mapping, which the editing profile can't splice into. */
+function flowIssue(n: number): string {
+	const lines = issueText(n).split("\n");
+	const end = lines.indexOf("---", 1);
+	return ["---", `{${lines.slice(1, end).join(", ")}}`, ...lines.slice(end)].join("\n");
+}
+
+/** A journal entry a killed or stopped write left on a file, blocked: its file changed meanwhile. */
+async function blockedEntry(
+	ports: ReturnType<typeof atlas>["ports"],
+	operation: "issue.edit" | "project.upgrade",
+	file: string,
+	revision: string,
+): Promise<string> {
+	const id = ports.runtime.interrupted({
+		projectUid: ATLAS_UID,
+		operation,
+		key: null,
+		issueUid: operation === "issue.edit" ? uid(2) : null,
+		issueId: operation === "issue.edit" ? "ATL-2" : null,
+		file,
+		expectedRevision: revision,
+		newRevision: `sha256:${"b".repeat(64)}`,
+		temps: [],
+		planned: null,
+		startedAt: "2026-12-08T09:00:00.000Z",
+	});
+	await ports.runtime.blockWrite(id, revision, new Date("2026-12-08T09:00:01.000Z"));
+	return id;
+}
 
 function ok<T>(outcome: Outcome<T>): T {
 	if (!outcome.ok) throw new Error(`${outcome.error.code}: ${outcome.error.message}`);
@@ -196,7 +240,7 @@ describe("project upgrade --dry-run", () => {
 			.set(".shipfr/issues/ATL-4-broken.md", "---\nschema_version: [\n---\n")
 			.set(".shipfr/issues/ATL-5-no-version.md", issueText(5, { schema_version: null }))
 			.set(".shipfr/issues/ATL-6-link.md", "symlink")
-			.set(".shipfr/issues/ATL-7-flow.md", '---\n{schema_version: 1, uid: "x"}\n---\n');
+			.set(".shipfr/issues/ATL-7-flow.md", flowIssue(7));
 		const outcome = await dryRun(api);
 		const plan = ok(outcome);
 		expect(plan.left.map((l) => [l.path, l.reason, l.version])).toEqual([
@@ -205,9 +249,12 @@ describe("project upgrade --dry-run", () => {
 			[".shipfr/issues/ATL-5-no-version.md", "invalid", null],
 			[".shipfr/issues/ATL-6-link.md", "invalid", null],
 			[".shipfr/issues/ATL-7-flow.md", "refused", 1],
+			// A valid file a step can't change holds the descriptor back: it moves last, once every such file is there.
+			[".shipfr/project.md", "refused", 1],
 		]);
 		expect(warningsOf(outcome).map((w) => w.code)).toEqual([
 			"schema.unsupported",
+			"upgrade.file_invalid",
 			"upgrade.file_invalid",
 			"upgrade.file_invalid",
 			"upgrade.file_invalid",
@@ -484,5 +531,145 @@ describe("an upgrade stopped mid-write", () => {
 		expect(ports.runtime.writes.size).toBe(0);
 		expect(text(files, ".shipfr/issues/ATL-2-api.md")).toContain('title: "Edited meanwhile"');
 		expect(text(files, ".shipfr/issues/ATL-2-api.md")).toContain("schema_version: 2");
+	});
+});
+
+describe("files an upgrade leaves (review r1)", () => {
+	it("leaves a file the store would refuse, holds the descriptor back, and finishes once it can be written", async () => {
+		const { api, content, files } = atlas();
+		content.shipfrRefused.set(
+			"issues/ATL-2-api.md",
+			"is read-only for this user; ShipFR leaves it as it is",
+		);
+		const plan = ok(await dryRun(api));
+		expect(plan.files.map((f) => f.path)).toEqual([
+			".shipfr/comments/ATL-1-c1.md",
+			".shipfr/issues/ATL-1-sign-in.md",
+		]);
+		expect(plan.left.map((l) => [l.path, l.reason])).toEqual([
+			[".shipfr/issues/ATL-2-api.md", "refused"],
+			[".shipfr/project.md", "refused"],
+		]);
+		expect(plan.left[0]?.message).toBe(
+			".shipfr/issues/ATL-2-api.md is read-only for this user; ShipFR leaves it as it is, so it is left as it is.",
+		);
+		expect(plan.left[1]?.message).toContain("moves last");
+
+		const applied = ok(await apply(api, plan.plan_revision));
+		expect(content.shipfrReplaces.map((r) => r.file)).toEqual([
+			"comments/ATL-1-c1.md",
+			"issues/ATL-1-sign-in.md",
+		]);
+		expect(applied.left).toEqual(plan.left);
+		expect(text(files, ".shipfr/project.md")).toContain("schema_version: 1");
+
+		// Writable again: the next dry run plans the rest, the descriptor last.
+		content.shipfrRefused.clear();
+		const rest = ok(await dryRun(api));
+		expect(rest.files.map((f) => f.path)).toEqual([
+			".shipfr/issues/ATL-2-api.md",
+			".shipfr/project.md",
+		]);
+		ok(await apply(api, rest.plan_revision));
+		expect(ok(await dryRun(api)).up_to_date).toBe(true);
+	});
+
+	it("stops where the store refuses a file during the run, telling what it upgraded and where the snapshot is", async () => {
+		const { api, content, files, ports } = atlas();
+		const plan = ok(await dryRun(api));
+		const issue2 = files.files.get(".shipfr/issues/ATL-2-api.md");
+		// Made hard-linked after the plan under the lock was read, while the first file was being written.
+		content.beforeShipfrReplace = (file) => {
+			if (file === "comments/ATL-1-c1.md") {
+				content.shipfrRefused.set(
+					"issues/ATL-2-api.md",
+					"has 2 hard links; replacing it would split them, so ShipFR leaves it as it is",
+				);
+			}
+		};
+		const outcome = await apply(api, plan.plan_revision);
+		expect(outcome.ok).toBe(false);
+		if (outcome.ok) return;
+		expect(outcome.error.code).toBe("io.failure");
+		expect(outcome.error.message).toMatch(
+			/^The upgrade stopped at \.shipfr\/issues\/ATL-2-api\.md: .*has 2 hard links.* 2 files were upgraded before it and stay upgraded\.$/,
+		);
+		expect(outcome.error.details).toMatchObject({
+			file: ".shipfr/issues/ATL-2-api.md",
+			upgraded: [".shipfr/comments/ATL-1-c1.md", ".shipfr/issues/ATL-1-sign-in.md"],
+			snapshot: `${BACKUPS}/ATL-20261129T123456Z-pre-upgrade.zip`,
+		});
+		// The files done stay done and are told to clients; nothing is left open in the journal.
+		expect(ports.events.changes.filter((c) => c.kind === "project.edited")).toHaveLength(1);
+		expect(ports.runtime.writes.size).toBe(0);
+		expect(files.files.get(".shipfr/issues/ATL-2-api.md")).toBe(issue2);
+		expect(text(files, ".shipfr/project.md")).toContain("schema_version: 1");
+	});
+
+	it("leaves a file that breaks a rule, and a file a step would make break one", async () => {
+		const { api, files } = atlas();
+		files.set(".shipfr/issues/ATL-8-no-status.md", issueText(8, { status: null }));
+		const plan = ok(await dryRun(api));
+		const broken = plan.left.find((l) => l.path === ".shipfr/issues/ATL-8-no-status.md");
+		expect(broken?.reason).toBe("invalid");
+		expect(broken?.message).toMatch(
+			/breaks a rule, so it is left as it is: .*status.* is required/,
+		);
+		// An invalid file doesn't hold the descriptor back: it is not a valid file left behind.
+		expect(plan.files.map((f) => f.path)).toContain(".shipfr/project.md");
+
+		const clearsTitle: UpgradeStep = {
+			id: "test.clears-title",
+			from: 1,
+			to: 2,
+			applies: (path) => path.startsWith(".shipfr/issues/"),
+			edits: () => [{ key: "title", value: null }],
+		};
+		const bad = atlas([clearsTitle]);
+		const refused = ok(await dryRun(bad.api));
+		expect(refused.files).toEqual([]);
+		expect(refused.left.map((l) => [l.path, l.reason])).toEqual([
+			[".shipfr/issues/ATL-1-sign-in.md", "refused"],
+			[".shipfr/issues/ATL-2-api.md", "refused"],
+		]);
+		expect(refused.left[0]?.message).toMatch(
+			/^The upgrade step test\.clears-title would make .* break a rule \(.*title.* is required\.\)/,
+		);
+	});
+
+	it("leaves a file another write left blocked, and keeps that write's entry", async () => {
+		const { api, ports, files, content } = atlas();
+		const issue2 = files.files.get(".shipfr/issues/ATL-2-api.md") as Uint8Array;
+		const id = await blockedEntry(ports, "issue.edit", "ATL-2-api.md", revisionOf(issue2));
+		const plan = ok(await dryRun(api));
+		expect(plan.left.map((l) => [l.path, l.reason])).toEqual([
+			[".shipfr/issues/ATL-2-api.md", "refused"],
+			[".shipfr/project.md", "refused"],
+		]);
+		expect(plan.left[0]?.message).toContain("left blocked");
+		ok(await apply(api, plan.plan_revision));
+		expect(content.shipfrReplaces.map((r) => r.file)).not.toContain("issues/ATL-2-api.md");
+		expect(files.files.get(".shipfr/issues/ATL-2-api.md")).toBe(issue2);
+		expect(ports.runtime.writes.has(id)).toBe(true);
+	});
+
+	it("keeps a blocked upgrade entry when the snapshot fails, and drops it once the snapshot stands", async () => {
+		const { api, ports, files, failSnapshot } = atlas();
+		const issue2 = files.files.get(".shipfr/issues/ATL-2-api.md") as Uint8Array;
+		const id = await blockedEntry(
+			ports,
+			"project.upgrade",
+			"issues/ATL-2-api.md",
+			revisionOf(issue2),
+		);
+		const plan = ok(await dryRun(api));
+		// The upgrade's own blocked entry doesn't leave the file: the plan reads it as it is.
+		expect(plan.files.map((f) => f.path)).toContain(".shipfr/issues/ATL-2-api.md");
+		failSnapshot(
+			new PortFailure({ code: "io.failure", message: "backups/ is full.", details: {} }),
+		);
+		const failed = await apply(api, plan.plan_revision);
+		expect(failed.ok).toBe(false);
+		expect(ports.runtime.writes.has(id)).toBe(true);
 	});
 });

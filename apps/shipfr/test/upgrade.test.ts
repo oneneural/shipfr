@@ -1,5 +1,15 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	linkSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -87,8 +97,11 @@ const COMMENT = [
 	"---",
 	"schema_version: 1",
 	'uid: "019b3fa1-2ce8-7000-8000-0000000000c1"',
+	"id: ATL-42-c1",
+	'project_uid: "019b3fa1-2ce8-7000-8000-000000000001"',
 	'issue_uid: "019b3fa1-2ce8-7000-8000-000000000042"',
-	'author: "dana"',
+	'actor: "dana"',
+	"via: cli",
 	'created_at: "2026-11-29T11:00:00Z"',
 	"---",
 	"",
@@ -580,6 +593,57 @@ describe("project upgrade, with the test step", () => {
 		expect(fileOf(atlas, ".shipfr/issues/ATL-50-keep-every-byte.md")).toBe(KEPT_UPGRADED);
 		expect((await call({ mode: "dry_run" })).ok).toBe(true);
 		shipfr(["service", "stop"], atlas, m);
+	});
+});
+
+describe("project upgrade, files it can't write (review r1)", () => {
+	it("leaves a read-only and a hard-linked file, holds the descriptor back, and finishes once they can be written", async () => {
+		const m = machine();
+		const atlas = await upgradable(m);
+		const linked = join(atlas, ".shipfr", "issues", "ATL-41-plan-the-trip-page.md");
+		const readOnly = join(atlas, ".shipfr", "issues", "ATL-9-write-the-readme.md");
+		const outside = join(m.home, "linked-copy.md");
+		linkSync(linked, outside);
+		const asRoot = process.getuid?.() === 0;
+		if (!asRoot) chmodSync(readOnly, 0o444);
+		const before = { linked: readFileSync(linked), readOnly: readFileSync(readOnly) };
+
+		const plan = await dryRun(m, atlas);
+		const held = [
+			".shipfr/issues/ATL-41-plan-the-trip-page.md",
+			...(asRoot ? [] : [".shipfr/issues/ATL-9-write-the-readme.md"]),
+			".shipfr/project.md",
+		];
+		expect(plan.files.map((f) => f.path)).toEqual(PLANNED.filter((p) => !held.includes(p)));
+		const refused = plan.left.filter((l) => l.reason === "refused");
+		expect(refused.map((l) => l.path).sort()).toEqual([...held].sort());
+		expect(refused.find((l) => l.path.includes("ATL-41"))?.message).toContain("hard links");
+
+		const applied = await m.runUpgrading(
+			["project", "upgrade", "--apply", "--plan-revision", plan.plan_revision],
+			atlas,
+		);
+		expect(applied.code, applied.stdout + applied.stderr).toBe(0);
+		expect(applied.stdout).toContain("Left as they are");
+		// Neither file nor the outside link changed, and the descriptor waits at format 1.
+		expect(readFileSync(linked)).toEqual(before.linked);
+		expect(readFileSync(outside)).toEqual(before.linked);
+		expect(readFileSync(readOnly)).toEqual(before.readOnly);
+		expect(versions(atlas)[".shipfr/project.md"]).toBe(1);
+		expect(readdirSync(join(m.data, "backups"))).toHaveLength(1);
+
+		// Writable again: a new dry run plans the rest, the descriptor last, and apply finishes.
+		rmSync(outside);
+		if (!asRoot) chmodSync(readOnly, 0o644);
+		const rest = await dryRun(m, atlas);
+		expect(rest.files.map((f) => f.path)).toEqual(held);
+		const finished = await m.runUpgrading(
+			["project", "upgrade", "--apply", "--plan-revision", rest.plan_revision],
+			atlas,
+		);
+		expect(finished.code, finished.stdout + finished.stderr).toBe(0);
+		expect(versions(atlas)[".shipfr/project.md"]).toBe(2);
+		expect((await dryRun(m, atlas)).up_to_date).toBe(true);
 	});
 });
 

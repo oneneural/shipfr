@@ -961,6 +961,11 @@ export interface ContentWriter {
 	): Promise<DescriptorWrite>;
 	/** The revision of a file `replaceShipfrFile` writes (`file` relative to `.shipfr/`), never following a link. */
 	shipfrFileRevision(root: string, file: string): Promise<DocumentRevisionRead>;
+	/**
+	 * Why `replaceShipfrFile` would refuse `file` as it is now, as a phrase after its name ("is read-only for this
+	 * user"), or null when it would replace it (a missing file included: the write finds it gone). Reads only.
+	 */
+	shipfrFileRefusal(root: string, file: string): Promise<string | null>;
 	/** `settleWrite` for `replaceShipfrFile`: only its temporary files remain to settle. */
 	settleShipfrWrite(
 		root: string,

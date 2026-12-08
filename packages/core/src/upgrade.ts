@@ -15,11 +15,12 @@ import {
 import { editSource, type FieldValue, parseSource, revisionOf } from "@shipfr/markdown";
 import { createBackup } from "./backup.ts";
 import { publish } from "./events.ts";
-import { journaledWrite } from "./journal.ts";
+import { journaledFile, journaledWrite } from "./journal.ts";
 import { diffLines } from "./line-diff.ts";
 import { caught, failure, success } from "./outcome.ts";
-import type { Ports, ShipfrFilesReader, UpgradeStep } from "./ports.ts";
+import type { InterruptedWrite, Ports, ShipfrFilesReader, UpgradeStep } from "./ports.ts";
 import { DESCRIPTOR_FILE, entryOf, viewProject } from "./project-view.ts";
+import { upgradeErrors } from "./upgrade-rules.ts";
 import { decorate, gateWrite } from "./worktree.ts";
 import { archivedError, unavailableError } from "./writable.ts";
 
@@ -119,7 +120,14 @@ export async function upgradeProject(
 		// Refused as the write would be (a paused project, ADR 0008), without the lock or recording a home branch.
 		const gate = await gateWrite(ports, project, undefined, true);
 		if (!gate.ok) return gate;
-		const plan = await planUpgrade(backup.files, project, steps);
+		// The journal as it is, read only: a file another write left blocked is left, as apply will leave it.
+		const entries = await ports.runtime.peekInterruptedWrites(project.uid);
+		const plan = await planUpgrade(
+			{ files: backup.files, content: ports.content },
+			project,
+			steps,
+			entries,
+		);
 		if (!plan.ok) return plan;
 		const newer = newerDescriptor(project, plan.value);
 		if (newer !== null) return newer;
@@ -151,7 +159,12 @@ function apply(
 ): Promise<Outcome<ProjectUpgrade>> {
 	const backup = ports.backup as NonNullable<Ports["backup"]>;
 	return journaledWrite(ports, project, "project.upgrade", null, async (session) => {
-		const planned = await planUpgrade(backup.files, project, steps);
+		const planned = await planUpgrade(
+			{ files: backup.files, content: ports.content },
+			project,
+			steps,
+			session.blocked,
+		);
 		if (!planned.ok) return planned;
 		const plan = planned.value;
 		const newer = newerDescriptor(project, plan);
@@ -169,14 +182,6 @@ function apply(
 		if (plan.files.length === 0) {
 			return success(answerOf(project, "apply", plan, null, false), leftWarnings(plan));
 		}
-		// A write that stopped on one of these files and found it changed is seen now: the plan read the file as it is.
-		const paths = new Set(plan.files.map((file) => file.path));
-		for (const block of session.blocked) {
-			if (block.operation === "project.upgrade" && paths.has(`.shipfr/${block.file}`)) {
-				await ports.runtime.dropWrite(block.id);
-			}
-		}
-
 		// The snapshot first (call 9): if it can't be written, nothing else is.
 		const snapshot = await createBackup({ ...ports, backup }, project, {
 			reviewKey: false,
@@ -194,6 +199,14 @@ function apply(
 			);
 		}
 		const taken = { path: snapshot.value.path ?? "", size: snapshot.value.size ?? 0 };
+		// An upgrade that stopped on one of these files and found it changed is seen now: the plan read the file as it
+		// is. Dropped only once the snapshot stands, so a run that writes nothing keeps every record.
+		const paths = new Set(plan.files.map((file) => file.path));
+		for (const block of session.blocked) {
+			if (block.operation === "project.upgrade" && paths.has(`.shipfr/${block.file}`)) {
+				await ports.runtime.dropWrite(block.id);
+			}
+		}
 
 		const done: string[] = [];
 		for (const file of plan.files) {
@@ -205,28 +218,55 @@ function apply(
 				// The file's own text is moved, not added: only what a step adds is checked for secrets (ADR 0033).
 				held: file.before,
 			});
-			const written = await ports.content.replaceShipfrFile(
-				project.path,
-				name,
-				{ bytes: file.after, expectedRevision: file.revision },
-				journal,
-			);
-			if (written.kind !== "written") {
+			let begun = false;
+			const tracked = {
+				begin: async (plan: Parameters<typeof journal.begin>[0]): Promise<void> => {
+					await journal.begin(plan);
+					begun = true;
+				},
+			};
+			const written = await ports.content
+				.replaceShipfrFile(
+					project.path,
+					name,
+					{ bytes: file.after, expectedRevision: file.revision },
+					tracked,
+				)
+				.then(
+					(value) => success(value),
+					(error: unknown) => {
+						// Once the journal holds the attempt, a failure is the journal's to settle, as for any write.
+						if (begun) throw error;
+						return caught<Awaited<ReturnType<Ports["content"]["replaceShipfrFile"]>>>(error);
+					},
+				);
+			if (!written.ok) {
+				// Refused before anything was recorded or written (a file made read-only or hard-linked since the plan, a
+				// folder made a link, a secret the step would add): the run stops there as for a changed file, the files
+				// done stay done and are told.
 				await session.discard();
 				if (done.length > 0) changed(ports, project);
-				const current =
-					written.kind === "stale"
-						? written.currentRevision
-						: written.kind === "missing"
-							? null
-							: null;
+				return failure(
+					written.error.code,
+					`The upgrade stopped at ${file.path}: ${written.error.message} ${doneText(done)}`,
+					{
+						hint: "Fix what it names, then run `shipfr project upgrade --dry-run` again: it lists only the files still to upgrade.",
+						details: {
+							...written.error.details,
+							file: file.path,
+							upgraded: done,
+							snapshot: taken.path,
+						},
+					},
+				);
+			}
+			if (written.value.kind !== "written") {
+				await session.discard();
+				if (done.length > 0) changed(ports, project);
+				const current = written.value.kind === "stale" ? written.value.currentRevision : null;
 				return failure(
 					"conflict.stale_revision",
-					`${file.path} changed since the dry run, so the upgrade stopped there. ${
-						done.length === 0
-							? "No file was upgraded."
-							: `${done.length} ${done.length === 1 ? "file was" : "files were"} upgraded before it and stay upgraded.`
-					}`,
+					`${file.path} changed since the dry run, so the upgrade stopped there. ${doneText(done)}`,
 					{
 						hint: "Run `shipfr project upgrade --dry-run` again: it lists only the files still to upgrade, and the file as it is now.",
 						details: {
@@ -247,6 +287,13 @@ function apply(
 		changed(ports, project);
 		return success(answerOf(project, "apply", plan, taken, false), leftWarnings(plan));
 	});
+}
+
+/** What a stopped run says of the files it upgraded first. */
+function doneText(done: readonly string[]): string {
+	return done.length === 0
+		? "No file was upgraded."
+		: `${done.length} ${done.length === 1 ? "file was" : "files were"} upgraded before it and stay upgraded.`;
 }
 
 /**
@@ -323,10 +370,21 @@ function checkSteps(steps: readonly UpgradeStep[]): string | null {
 
 /** Reads every file an upgrade looks at and plans each one's steps. Reads only. */
 async function planUpgrade(
-	files: ShipfrFilesReader,
+	ports: {
+		readonly files: ShipfrFilesReader;
+		readonly content: Pick<Ports["content"], "shipfrFileRefusal">;
+	},
 	project: ProjectDetail,
 	steps: readonly UpgradeStep[],
+	journal: readonly InterruptedWrite[],
 ): Promise<Outcome<Plan>> {
+	const { files } = ports;
+	// A file another write stopped on and left blocked: that write's owner decides it, not an upgrade (ADR 0032).
+	const blocked = new Set(
+		journal
+			.filter((entry) => entry.state === "blocked" && entry.operation !== "project.upgrade")
+			.map((entry) => journaledFile(entry)),
+	);
 	const listing = await files.listShipfrFiles(project.path);
 	if (listing.kind === "unreadable") {
 		return failure(
@@ -386,14 +444,38 @@ async function planUpgrade(
 		const judged = judge(entry.path, read.bytes, steps, latest);
 		count(folder, judged.version);
 		if (kind === "descriptor") descriptorVersion = judged.version;
-		if (judged.kind === "left") left.push(judged.left);
-		else if (judged.kind === "planned") {
-			if (kind === "descriptor") descriptor = judged.file;
-			else planned.push(judged.file);
+		if (judged.kind === "left") {
+			left.push(judged.left);
+			continue;
 		}
+		if (judged.kind !== "planned") continue;
+		const held = blocked.has(entry.path)
+			? "has a write ShipFR stopped on and left blocked; that write's command settles it first"
+			: await ports.content.shipfrFileRefusal(project.path, entry.path.slice(".shipfr/".length));
+		if (held !== null) {
+			left.push({
+				path: entry.path,
+				version: judged.version,
+				reason: "refused",
+				message: `${entry.path} ${held}, so it is left as it is.`,
+			});
+			continue;
+		}
+		if (kind === "descriptor") descriptor = judged.file;
+		else planned.push(judged.file);
 	}
 	planned.sort((a, b) => compare(a.path, b.path));
-	if (descriptor !== null) planned.push(descriptor);
+	// The descriptor moves last, and only once every valid record a step applies to is there (ADR 0032): a project whose
+	// descriptor is at the new version has every unsealed, valid file there.
+	const waiting = left.filter((each) => each.reason === "refused" || each.reason === "no_step");
+	if (descriptor !== null && waiting.length > 0) {
+		left.push({
+			path: DESCRIPTOR_FILE,
+			version: descriptor.from,
+			reason: "refused",
+			message: `${DESCRIPTOR_FILE} moves last, once every file a step applies to is upgraded: ${waiting.length} ${waiting.length === 1 ? "is" : "are"} left, so it waits.`,
+		});
+	} else if (descriptor !== null) planned.push(descriptor);
 	left.sort((a, b) => compare(a.path, b.path));
 
 	const uses = new Map<string, number>();
@@ -485,6 +567,16 @@ function judge(
 	for (;;) {
 		const step = steps.find((each) => each.from === at && each.applies(path));
 		if (step === undefined) break;
+		if (through.length === 0) {
+			// A file that already breaks a rule is left and listed, never upgraded: a person fixes it first.
+			const broken = upgradeErrors(path, parsed);
+			if (broken.length > 0) {
+				return invalid(
+					version,
+					`${path} breaks a rule, so it is left as it is: ${broken[0]?.message ?? "it is invalid"}`,
+				);
+			}
+		}
 		const edits = step.edits(data, path);
 		const fields: FieldValue[] = [];
 		for (const edit of edits) {
@@ -517,6 +609,15 @@ function judge(
 			return invalid(
 				version,
 				`The upgrade step ${step.id} would leave ${path} unreadable at schema_version ${step.to}, so it is left as it is.`,
+				"refused",
+			);
+		}
+		// A step never writes a file that fails validation afterwards (ADR 0032).
+		const breaks = upgradeErrors(path, reread);
+		if (breaks.length > 0) {
+			return invalid(
+				version,
+				`The upgrade step ${step.id} would make ${path} break a rule (${breaks[0]?.message ?? "it would be invalid"}), so it is left as it is.`,
 				"refused",
 			);
 		}
