@@ -35,7 +35,7 @@ ShipFR skips the ceremony: issues in Markdown, agents that claim work, and you r
 You need Node 24.16.0 or later. Pick the newest version on the [releases page](https://github.com/oneneural/shipfr/releases), then download, check and install it:
 
 ```bash
-VERSION=0.11.0-pre.8
+VERSION=0.12.0-pre.1
 URL=https://github.com/oneneural/shipfr/releases/download/v$VERSION
 curl -fLO "$URL/shipfr-$VERSION.tgz" -O "$URL/shipfr-$VERSION.tgz.sha256"
 shasum -a 256 -c "shipfr-$VERSION.tgz.sha256"   # optional: check the download
