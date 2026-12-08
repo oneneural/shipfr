@@ -1,6 +1,6 @@
 # ADR 0016: The ShipFR home and repository bindings
 
-- **Status:** Proposed, 2026-12-03. It follows decisions 42 and 43
+- **Status:** Proposed, 2026-12-03. It follows decisions 42 and 43 Amended 2026-12-09 by ADR 0034 ([A copy has a command](#2026-12-09-a-copy-has-a-command-adr-0034)).
 - **Date:** 2026-12-03
 - **Task:** SHIP-282.1, in M2.1's slice A (SHIP-282); the rules for SHIP-282.3 (the home) and SHIP-282.4 (bindings)
 - **Deciders:** the maintainers
@@ -471,3 +471,7 @@ Limits accepted for M2.1:
 - A branch switch in the home pauses every home project at once, not one.
 - `project create` refuses a key any registered project uses, but `project add` doesn't: a key can still be ambiguous across projects added from repositories.
 - A home on a network share is untested; the data folder's local-disk rule applies only to the data folder.
+
+## 2026-12-09: A copy has a command (ADR 0034)
+
+[ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#where-the-question-is-asked): the `registered_elsewhere` state's hint names `shipfr project add` in the copy, which asks whether to attach it as another checkout or fork it as a new project. The accepted limit "Two clones of one repository on one machine are two repositories to ShipFR" still holds for bindings: a clone attached as a checkout shares the project's queue, not its binding.

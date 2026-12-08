@@ -1,6 +1,6 @@
 # ADR 0019: Importing from any source, known or not
 
-- **Status:** Accepted, 2026-12-04 (every recommendation, with the Backlog.md source named `backlog-md`)
+- **Status:** Accepted, 2026-12-04 (every recommendation, with the Backlog.md source named `backlog-md`) Amended 2026-12-09 by ADR 0034 ([The markdown reader](#2026-12-09-the-markdown-reader-adr-0034)).
 - **Date:** 2026-12-04
 - **Task:** SHIP-291; the design behind SHIP-232 (more importers), and the base SHIP-203 (relationship-level audit) builds on
 - **Deciders:** the maintainers
@@ -538,3 +538,7 @@ Section 3's second built-in readers: `shipfr import csv <file>` and `shipfr impo
 - **Surfaces:** `ShipfrApi.importFile` (`reader`, `file`, then `importBundle`'s mode, name and revisions), over the service's HTTP API (not a browser route) and in-process; not an MCP tool. CLI commands `import.csv` and `import.json`.
 - **Also:** a dry run whose plan collides with the project now says why it prints no import line, and that a UID collision means another namespace makes new records.
 - **Fixed in SHIP-293.3's plan revision:** it hashed the planned files with the import's start time in them, which a record without `created_at` takes and which is the clock's second until an origin records it. A dry run and an import a second apart into a project in use were refused as `conflict.target_changed`. The start time is now left out of the revision; any change to the project still moves it.
+
+## 2026-12-09: The markdown reader (ADR 0034)
+
+[ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#generic-markdown-import-ship-232-call-9) adds section 3's last generic reader, `shipfr import markdown <path>`: a folder of Markdown files or one file, split into issues by file, by heading or by task-list item (`split`, `heading_level`), with frontmatter or section keys mapped by `keys` onto the CSV reader's targets. It runs on this record's pipeline, config file and level 1 check unchanged. Named sources keep decision-48's rule: built when a pilot asks, each from its own export file.

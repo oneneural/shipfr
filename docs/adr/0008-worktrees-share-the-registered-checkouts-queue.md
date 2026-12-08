@@ -1,6 +1,6 @@
 # ADR 0008: Worktrees share the registered checkout's issue queue
 
-- **Status:** Accepted, 2026-12-03
+- **Status:** Accepted, 2026-12-03 Amended 2026-12-09 by ADR 0034 ([Attached checkouts](#2026-12-09-attached-checkouts-adr-0034)).
 - **Date:** 2026-12-02
 - **Task:** SHIP-12.1 (the decision for SHIP-20 and SHIP-21), the Coordinate slice (SHIP-12); SHIP-12.4 builds it
 - **Deciders:** the maintainers
@@ -213,3 +213,7 @@ Run on 2026-12-02 in new `mktemp -d` folders with a temporary `HOME` and `SHIPFR
 - **A repository binding** is a fourth way to find a folder's project, tried after `--project`, the nearest descriptor and this record's two worktree rules: a folder in any worktree of a bound repository, inside the binding's `path_base`, is the binding's project. It reuses this record's one `git rev-parse` per folder, now asked also when the registry has bindings. Through a binding, `meta.binding` names the route and `meta.worktree` keeps this record's meaning only.
 
 "Committing issue changes on the user's behalf" stays out of scope, in the home too: ShipFR never writes Git.
+
+## 2026-12-09: Attached checkouts (ADR 0034)
+
+[ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#attach-call-6) settles this record's out-of-scope "attaching or forking a copied project" (SHIP-73). A copy that the person attaches with `shipfr project add --attach` is listed in the registry entry's `checkouts` and shares the registered checkout's queue as another worktree does, with or without Git; the output names it as `meta.checkout`. A copy forked with `--fork` becomes a new project with a new UID. A copy that is neither is still `conflict.project_moved`, now with a hint that names both.
