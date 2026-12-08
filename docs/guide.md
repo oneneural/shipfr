@@ -267,10 +267,13 @@ A backup file is readable only by you (0600) and holds the review key unless `--
 On the other machine, `shipfr backup restore` brings it back with the same UID, IDs and files, registered, with no claim live:
 
 ```bash
-shipfr backup restore ATL-20261208T101500Z.zip --dry-run   # checks every entry and says what it would do; writes nothing
+shipfr backup restore ATL-20261208T101500Z.zip --dry-run   # checks every entry, says what it would do and which links it would lose; writes nothing
 shipfr backup restore ATL-20261208T101500Z.zip             # into ~/ShipFR/atlas, a new folder; --into <folder> for another
+shipfr backup restore ATL-20261208T101500Z.zip --verify    # any time later: is anything the source had lost here? writes nothing
 shipfr backup trust ATL-20261208T101500Z.zip               # later, at a terminal: trust its key for the approvals it carried
 ```
+
+Each answers the restore report: the identity of every record, the files, the links, the attachments, the approvals, the runtime state restored and left out, the work to pick up and the index. A link that resolved on the source and won't here is listed with why (another project not registered here, a repository not bound here, a file the backup doesn't hold); one already broken on the source is listed apart, never as a loss. `--verify` exits 5 (`restore.differences`) when it finds a loss, such as a file edited by hand since the restore.
 
 It never writes into a folder that holds anything, and run again after an interruption, it finishes. At a terminal it shows the backup's review key and the approvals it would verify, and asks before trusting it; through MCP's `backup_restore`, the HTTP API or `--json` it never does, and the approvals show unverified until you run `backup trust`.
 
