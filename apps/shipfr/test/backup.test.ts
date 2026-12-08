@@ -9,7 +9,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type {
@@ -22,7 +22,7 @@ import type {
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { failed, machine, snapshot, success } from "./harness.ts";
-import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
+import { bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
 // SHIP-345.3, ADR 0032: `shipfr backup create` and `backup list` from a project folder, through the service's HTTP API
 // and over MCP. A backup is the content part as `export archive` writes it and shipfr-backup/ beside it, written only
@@ -62,7 +62,7 @@ function expectNoKeyInDataFolder(m: M): void {
 /** The atlas fixture registered, with an issue body naming a local image, a claim and the review key. */
 async function atlas(m: M): Promise<string> {
 	const root = m.project("atlas");
-	expect((await m.run(["project", "add", "--actor", "dana"], root)).code).toBe(0);
+	expect((await m.run(["project", "add"], root)).code).toBe(0);
 	mkdirSync(join(root, "assets"));
 	writeFileSync(join(root, "assets", "shot.png"), Buffer.from("89504e470d0a1a0a0000000d", "hex"));
 	appendFileSync(
@@ -74,6 +74,14 @@ async function atlas(m: M): Promise<string> {
 	writeFileSync(join(m.data, "review.key"), KEY, { mode: 0o600 });
 	return root;
 }
+
+/** The data folder's files, less SQLite's `-wal` and `-shm`, which a read may add beside a store (as other reads do). */
+const dataFiles = (m: M): Record<string, string> =>
+	Object.fromEntries(
+		Object.entries(snapshot(m.data)).filter(
+			([path]) => path !== "." && !path.endsWith("-shm") && !path.endsWith("-wal"),
+		),
+	);
 
 /** One entry's bytes, through unzip. */
 const unzipped = (zip: string, entry: string): Buffer =>
@@ -99,7 +107,7 @@ describe("shipfr backup create and backup list", () => {
 			const envelope = success<BackupCreated>(run);
 			const result = envelope.data;
 			const backups = join(m.data, "backups");
-			expect(result.path).toBe(join(backups, "ATL-20261129T123456Z.zip"));
+			expect(result.path).toBe(join(backups, "ATL-20261129T120000Z.zip"));
 			expect(envelope.meta.warnings.map((w) => w.code)).toContain("backup.holds_review_key");
 			const zip = result.path as string;
 			expect(statSync(backups).mode & 0o777).toBe(0o700);
@@ -168,14 +176,14 @@ describe("shipfr backup create and backup list", () => {
 			expect(human.code, human.stderr).toBe(0);
 			expectNoKey(human.stdout + human.stderr, "backup create");
 			expect(human.stdout).toContain(`included, key ID ${KEY_ID}`);
-			expect(human.stdout).toContain("ATL-20261129T123456Z-2.zip");
+			expect(human.stdout).toContain("ATL-20261129T120000Z-2.zip");
 			expect(human.stderr).toContain("keep it like a password");
 
 			const list = success<BackupList>(await m.run(["backup", "list", "--json"], root)).data;
 			expect(list.folder).toBe(backups);
 			expect(list.backups.map((b) => [b.name, b.review_key, b.problem])).toEqual([
-				["ATL-20261129T123456Z-2.zip", true, null],
-				["ATL-20261129T123456Z.zip", true, null],
+				["ATL-20261129T120000Z-2.zip", true, null],
+				["ATL-20261129T120000Z.zip", true, null],
 			]);
 			const listed = await m.run(["backup", "list"], root);
 			expect(listed.stdout).toContain("2 backups in");
@@ -189,8 +197,15 @@ describe("shipfr backup create and backup list", () => {
 		const root = await atlas(m);
 		const out = m.folder("out");
 		const run = await m.run(
-			["backup", "create", "--output", "../out/atlas.zip", "--no-review-key", "--json"],
-			join(root, "docs"),
+			[
+				"backup",
+				"create",
+				"--output",
+				relative(join(root, "src"), join(out, "atlas.zip")),
+				"--no-review-key",
+				"--json",
+			],
+			join(root, "src"),
 		);
 		expect(run.code, run.stderr).toBe(0);
 		const result = success<BackupCreated>(run).data;
@@ -226,11 +241,11 @@ describe("shipfr backup create and backup list", () => {
 			"![up](../outside.png)\n",
 		);
 		const project = snapshot(root);
-		const data = snapshot(m.data);
+		const data = dataFiles(m);
 		const run = await m.run(["backup", "create", "--dry-run", "--json"], root);
 		expect(run.code, run.stderr).toBe(0);
 		expect(snapshot(root)).toStrictEqual(project);
-		expect(snapshot(m.data)).toStrictEqual(data);
+		expect(dataFiles(m)).toStrictEqual(data);
 		expectNoKey(run.stdout + run.stderr, "backup create --dry-run");
 		const result = success<BackupCreated>(run).data;
 		expect(result).toMatchObject({
@@ -266,7 +281,7 @@ describe("shipfr backup create and backup list", () => {
 		expect(human.stdout).toContain("A backup of ATL  Atlas would hold");
 		expect(human.stdout).toContain("Links leaving the backup (1)");
 		expect(human.stdout).toContain("Nothing was written.");
-		expect(snapshot(m.data)).toStrictEqual(data);
+		expect(dataFiles(m)).toStrictEqual(data);
 	});
 
 	it.skipIf(!UNZIP)(
@@ -290,6 +305,25 @@ describe("shipfr backup create and backup list", () => {
 					body: JSON.parse(text) as Envelope<unknown> & { ok: boolean },
 				};
 			};
+
+			// Every event the service sends while backups are made, read to the end below.
+			const stream = new AbortController();
+			const events = await fetch(`${service.address}/v1/events`, {
+				headers: { authorization: `Bearer ${record.token}` },
+				signal: stream.signal,
+			});
+			expect(events.status).toBe(200);
+			let eventText = "";
+			const reading = (async () => {
+				const decoder = new TextDecoder();
+				try {
+					for await (const chunk of events.body as unknown as AsyncIterable<Uint8Array>) {
+						eventText += decoder.decode(chunk, { stream: true });
+					}
+				} catch {
+					// Aborted at the end of the test.
+				}
+			})();
 
 			const made = await post("createBackup", { scope: { cwd: root } });
 			expect(made.status).toBe(200);
@@ -357,6 +391,19 @@ describe("shipfr backup create and backup list", () => {
 			await client.close();
 			agents.splice(0);
 			expectNoKey(mcpStderr, "mcp start's standard error");
+
+			// A write still arrives on the stream, so it was open throughout.
+			const comment = await post("addComment", {
+				scope: { cwd: root },
+				ref: "ATL-42",
+				body: "Backed up.",
+				author: { actor: "dana", via: "cli" },
+			});
+			expect(comment.status).toBe(200);
+			await until(() => eventText.includes("ATL-42"), 30_000);
+			stream.abort();
+			await reading;
+			expectNoKey(eventText, "the event stream");
 
 			// The service's log and event files, and every other file of the data folder.
 			shipfr(["service", "stop"], root, m);
