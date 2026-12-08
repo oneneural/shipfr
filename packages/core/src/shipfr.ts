@@ -11,7 +11,6 @@ import {
 	type ExecutionWorkspaceInput,
 	type ImageReader,
 	type IssueClaim,
-	type IssueShow,
 	type Outcome,
 	type ProjectArchiveResult,
 	type ProjectDetail,
@@ -73,7 +72,6 @@ import { resumeExecution } from "./execution-resume.ts";
 import { claimAndRecord, findTarget, type Opening, startExecution } from "./execution-writes.ts";
 import { exportArchive } from "./export-archive.ts";
 import { exportBundle } from "./export-bundle.ts";
-import { sortDiagnostics } from "./frontmatter-rules.ts";
 import { listGitLinks } from "./git-link-reads.ts";
 import { addGitLink } from "./git-link-writes.ts";
 import { inHome, locateHome, resolveHome, setHome, showHome } from "./home.ts";
@@ -103,7 +101,7 @@ import type {
 	Ports,
 	RegistryReader,
 } from "./ports.ts";
-import { DESCRIPTOR_FILE, markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
+import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
 import { rankIssue } from "./rank-issue.ts";
 import { readyIssues } from "./ready.ts";
 import { listReleases, releaseChangelog, releaseNotes, showRelease } from "./release-views.ts";
@@ -117,7 +115,7 @@ import { listReviews } from "./review-reads.ts";
 import { reviewPlan } from "./review-writes.ts";
 import { resolveProject } from "./scope.ts";
 import { checkSearchInput, type SearchScope, search } from "./search.ts";
-import { credentialsIn, secretPolicy, underPolicy, withAllowed } from "./secret-writes.ts";
+import { secretPolicy, underPolicy, withAllowed } from "./secret-writes.ts";
 import { submitIssue } from "./submit.ts";
 import { wholeSeconds } from "./time.ts";
 import { showWorkflow, useWorkflow, validateWorkflow } from "./use-workflow.ts";
@@ -163,20 +161,6 @@ export function createShipfr(ports: Ports): Shipfr {
 function buildShipfr(ports: Ports): Shipfr {
 	// Read operations get only the reading half of each port, so they can't write (SHIP-45).
 	const reader: Readers = { content: ports.content, registry: ports.registry, git: ports.git };
-	// An issue show with the warnings for ShipFR's live credentials in its file (ADR 0033), which only this call can see.
-	const withLiveCredentials = async (
-		shown: Outcome<IssueShow>,
-		project: ProjectDetail,
-	): Promise<Outcome<IssueShow>> => {
-		if (!shown.ok || project.state === "missing") return shown;
-		const { issue } = shown.value;
-		const live = await credentialsIn(ports.credentials, issue.file, () =>
-			reader.content.readIssueFile(project.path, issue.file.slice(issue.file.lastIndexOf("/") + 1)),
-		);
-		if (live.length === 0) return shown;
-		const diagnostics = sortDiagnostics([...issue.diagnostics, ...live]);
-		return { ...shown, value: { ...shown.value, issue: { ...issue, diagnostics } } };
-	};
 	const claims: { reader: ClaimReader; clock: Clock } = {
 		reader: ports.runtime,
 		clock: ports.clock,
@@ -280,10 +264,17 @@ function buildShipfr(ports: Ports): Shipfr {
 		scope: Scope,
 		mode: "read" | "write",
 		work: (project: ProjectDetail) => Promise<Outcome<T>>,
+		/** ShipFR's live credentials, for a show that warns of them in the descriptor (ADR 0033). */
+		credentials: readonly string[] = [],
 	): Promise<Outcome<T>> => {
 		// One answer per folder for this command's resolution and read warning; a write asks again under its lock.
 		const git = onceEach(reader.git);
-		const resolved = await resolveProject(scope, await loadProjects(reader), reader.content, git);
+		const resolved = await resolveProject(
+			scope,
+			await loadProjects(reader, true, credentials),
+			reader.content,
+			git,
+		);
 		if (!resolved.ok) return resolved;
 		const project = resolved.value;
 		// An archived project is read, never written or claimed (ADR 0013); each write checks again under its lock.
@@ -540,24 +531,22 @@ function buildShipfr(ports: Ports): Shipfr {
 		// With the warnings of mounts that list nothing, read from disk only here and in the doc reads (ADR 0010).
 		showProject: (scope) =>
 			guard(() =>
-				inProject(scope, "read", async (project) => {
-					if (project.state === "missing") return success(project);
-					const mounts = await resolveMounts(reader.content, project);
-					// A binding whose repository is gone from this machine is stale (ADR 0016), read from disk only here.
-					const gone = await goneBindings(reader.content, project);
-					// ShipFR's live credentials written outside it (ADR 0033): only a call that has them can look.
-					const live = await credentialsIn(ports.credentials, DESCRIPTOR_FILE, () =>
-						reader.content.readDescriptor(project.path),
-					);
-					const shown =
-						live.length === 0
-							? project
-							: { ...project, diagnostics: sortDiagnostics([...project.diagnostics, ...live]) };
-					return success(shown, [
-						...mounts.flatMap(({ warning }) => (warning === null ? [] : [warning])),
-						...gone,
-					]);
-				}),
+				inProject(
+					scope,
+					"read",
+					async (project) => {
+						if (project.state === "missing") return success(project);
+						const mounts = await resolveMounts(reader.content, project);
+						// A binding whose repository is gone from this machine is stale (ADR 0016), read from disk only here.
+						const gone = await goneBindings(reader.content, project);
+						return success(project, [
+							...mounts.flatMap(({ warning }) => (warning === null ? [] : [warning])),
+							...gone,
+						]);
+					},
+					// ShipFR's live credentials written outside it (ADR 0033): warned in the descriptor's view.
+					ports.credentials?.live() ?? [],
+				),
 			),
 		workspace: () =>
 			guard(async () => {
@@ -581,22 +570,21 @@ function buildShipfr(ports: Ports): Shipfr {
 		// the rows of files read here are brought up to date; never a project file or the runtime store.
 		showIssue: ({ scope, ref }) =>
 			guard(() =>
-				inProject(scope, "read", async (project) =>
-					withLiveCredentials(
-						await showIssue(
-							{
-								content: reader.content,
-								index: ports.index,
-								clock: ports.clock,
-								seals: ports.seals,
-								check: { git: reader.git, folder: scope.cwd },
-								registry: ports.registry,
-							},
-							claims,
-							project,
-							ref,
-						),
+				inProject(scope, "read", (project) =>
+					showIssue(
+						{
+							content: reader.content,
+							index: ports.index,
+							clock: ports.clock,
+							seals: ports.seals,
+							check: { git: reader.git, folder: scope.cwd },
+							registry: ports.registry,
+							// ShipFR's live credentials written outside it (ADR 0033): warned in the views it reads.
+							credentials: ports.credentials?.live() ?? [],
+						},
+						claims,
 						project,
+						ref,
 					),
 				),
 			),
@@ -1403,9 +1391,12 @@ interface Readers {
 async function loadProjects(
 	{ content, registry }: Pick<Readers, "content" | "registry">,
 	count = true,
+	credentials: readonly string[] = [],
 ): Promise<ProjectDetail[]> {
 	const { entries } = await registry.read();
-	const projects = await Promise.all(entries.map((entry) => viewProject(content, entry, count)));
+	const projects = await Promise.all(
+		entries.map((entry) => viewProject(content, entry, count, credentials)),
+	);
 	return markDuplicateKeys(projects).sort(
 		(a, b) =>
 			(a.key ?? "\u{10FFFF}").localeCompare(b.key ?? "\u{10FFFF}", "en") ||

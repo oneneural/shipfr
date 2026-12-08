@@ -19,8 +19,10 @@ export async function viewProject(
 	content: ContentReader,
 	entry: RegistryEntry,
 	count = true,
+	/** ShipFR's live credentials, for a show that has them (ADR 0033): the descriptor's warnings say so. */
+	credentials: readonly string[] = [],
 ): Promise<ProjectDetail> {
-	const project = await readProject(content, entry);
+	const project = await readProject(content, entry, credentials);
 	if (project.state === "missing" || !count) return { ...project, issue_count: null };
 	// Counted from the folder listing, without reading the files: every issue file, valid or not.
 	const folder = await content.listIssueFiles(entry.path);
@@ -30,6 +32,7 @@ export async function viewProject(
 async function readProject(
 	content: ContentReader,
 	entry: RegistryEntry,
+	credentials: readonly string[],
 ): Promise<Omit<ProjectDetail, "issue_count">> {
 	const read = await content.readDescriptor(entry.path);
 	// Key order is the JSON order: identity first, then where, then the rest.
@@ -134,7 +137,7 @@ async function readProject(
 			...validation.diagnostics,
 			...stale,
 			// A secret written outside ShipFR (ADR 0033): warned where it is, never shown.
-			...suspectedInSource(DESCRIPTOR_FILE, source),
+			...suspectedInSource(DESCRIPTOR_FILE, source, credentials),
 		]),
 		descriptor: descriptor(source.revision),
 	};

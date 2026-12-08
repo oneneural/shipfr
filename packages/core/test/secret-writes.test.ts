@@ -441,4 +441,42 @@ describe("a project file other than an issue that holds a secret (ADR 0033)", ()
 		]);
 		expect(JSON.stringify([issue.diagnostics, project.diagnostics])).not.toContain(TOKEN);
 	});
+
+	it("looks for the live credential in the show's own read of each file, never a second one", async () => {
+		const reads = async (live: readonly string[]): Promise<Record<string, number>> => {
+			const content = new MemoryContent().descriptor(
+				ROOT,
+				`${descriptorText(ATLAS_UID, "ATL", "Atlas")}Token: ${TOKEN}\n`,
+			);
+			content.issue(ROOT, "ATL-1-one.md", `${issueText(1)}Token: ${TOKEN}\n`);
+			const count: Record<string, number> = { descriptor: 0, issue: 0 };
+			const readDescriptor = content.readDescriptor.bind(content);
+			const readIssueFile = content.readIssueFile.bind(content);
+			content.readDescriptor = (root) => {
+				count.descriptor = (count.descriptor ?? 0) + 1;
+				return readDescriptor(root);
+			};
+			content.readIssueFile = (root, name) => {
+				count.issue = (count.issue ?? 0) + 1;
+				return readIssueFile(root, name);
+			};
+			const ports = memoryPorts(
+				content,
+				new MemoryRegistry().with({ uid: ATLAS_UID, path: ROOT, added_at: "2026-11-01T09:00:00Z" }),
+			);
+			const api = createShipfr({ ...ports, credentials: { live: () => live } });
+			const warned = (diagnostics: readonly { code: string }[]) =>
+				diagnostics.filter((each) => each.code === "content.secret_suspected").length;
+			const issue = value(await api.showIssue({ scope, ref: "ATL-1" })).issue;
+			const project = value(await api.showProject(scope));
+			expect([warned(issue.diagnostics), warned(project.diagnostics)]).toStrictEqual(
+				live.length === 0 ? [0, 0] : [1, 1],
+			);
+			return count;
+		};
+		const withLive = await reads([TOKEN]);
+		expect(withLive.issue).toBeGreaterThan(0);
+		expect(withLive.descriptor).toBeGreaterThan(0);
+		expect(withLive).toStrictEqual(await reads([]));
+	});
 });

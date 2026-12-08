@@ -54,6 +54,8 @@ interface KeptViews {
 	readonly views: {
 		readonly name: string;
 		readonly states: readonly string[] | null;
+		/** The live credentials it was checked for, joined. */
+		readonly credentials: string;
 		readonly view: IssueFile;
 	}[];
 }
@@ -79,8 +81,13 @@ export function viewIssue(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
 	states?: readonly string[] | null,
+	/** ShipFR's live credentials, for a show that has them (ADR 0033): its file's `content.secret_suspected` says so. */
+	credentials: readonly string[] = [],
 ): IssueFile {
-	if (read.kind !== "read" || !Object.isFrozen(read.source)) return checkIssue(name, read, states);
+	if (read.kind !== "read" || !Object.isFrozen(read.source)) {
+		return checkIssue(name, read, states, credentials);
+	}
+	const joined = credentials.join("\n");
 	const { source } = read;
 	const wanted = states ?? null;
 	let views = kept.get(source);
@@ -89,12 +96,18 @@ export function viewIssue(
 		kept.set(source, views);
 	}
 	let view = views.views.find(
-		(entry) => entry.name === name && sameStates(entry.states, wanted),
+		(entry) =>
+			entry.name === name && sameStates(entry.states, wanted) && entry.credentials === joined,
 	)?.view;
 	if (view === undefined) {
-		view = freezeView(checkIssue(name, read, wanted));
+		view = freezeView(checkIssue(name, read, wanted, credentials));
 		if (views.views.length >= VIEWS_PER_PARSE) views.views.shift();
-		views.views.push({ name, states: wanted === null ? null : [...wanted], view });
+		views.views.push({
+			name,
+			states: wanted === null ? null : [...wanted],
+			credentials: joined,
+			view,
+		});
 	}
 	if (view.detail.updated_at === read.modifiedAt) return view;
 	return Object.freeze({
@@ -125,6 +138,7 @@ function checkIssue(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
 	states?: readonly string[] | null,
+	credentials: readonly string[] = [],
 ): IssueFile {
 	const file = `${ISSUES_FOLDER}/${name}`;
 	const empty = emptyFields(file);
@@ -257,7 +271,7 @@ function checkIssue(
 				...(relatedSelf ? [selfEntryDiagnostic(source, "related")] : []),
 				...criteriaDiagnostics(criteria, source.bodyLine),
 				// A secret written outside ShipFR (ADR 0033): warned where it is, never shown.
-				...suspectedInSource(file, source),
+				...suspectedInSource(file, source, credentials),
 			],
 			validation.newerSchema,
 		),

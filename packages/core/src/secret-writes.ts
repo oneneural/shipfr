@@ -6,13 +6,7 @@ import {
 	type SecretDetails,
 } from "@shipfr/contracts";
 import { failure } from "./outcome.ts";
-import {
-	type EventSink,
-	PortFailure,
-	type Ports,
-	type SourceRead,
-	type WrittenText,
-} from "./ports.ts";
+import { type EventSink, PortFailure, type Ports, type WrittenText } from "./ports.ts";
 import { findSecrets, newSecrets, type SecretMatch } from "./secrets.ts";
 
 /**
@@ -114,25 +108,29 @@ export function checkNewFile(ports: Ports, path: string, lines: readonly string[
 }
 
 /**
- * Refuses text a write will add to a file before the write starts, for a write that changes another file first (a
- * submit moves the issue before its Submitted entry): a secret in it is `content.secret` unless the policy allows it.
- * The entry's own write checks again and warns `content.secret_allowed` when allowed.
+ * The first secret text adds to a file that held `before` (null: a new file), for a write that changes another file
+ * first (a submit moves the issue before its Submitted entry), so it can refuse before anything is written: none when
+ * the policy allows it, whose own write then warns `content.secret_allowed`. A secret the file already held is not new.
  */
-export function refusedText(
+export function newSecretIn(
 	policy: SecretPolicy,
-	where: { readonly label: string; readonly path: string; readonly field: string },
+	before: string | null,
 	text: string,
-): Outcome<never> | null {
+): SecretMatch | null {
 	if (policy.allow) return null;
-	const [first] = findSecrets(text, policy.credentials);
-	if (first === undefined) return null;
+	return newSecrets(before, text, policy.credentials)[0] ?? null;
+}
+
+/** `content.secret` for a secret `newSecretIn` found, named by `label` (`ATL-42's submit summary`). */
+export function secretRefusal(
+	policy: SecretPolicy,
+	label: string,
+	details: SecretDetails,
+): Outcome<never> {
 	return failure(
 		"content.secret",
-		`${where.label} would hold a secret (${first.pattern}, line ${first.line}), so nothing was written.`,
-		{
-			hint: hintOf(policy),
-			details: { path: where.path, field: where.field, pattern: first.pattern, line: first.line },
-		},
+		`${label} would hold a secret (${details.pattern}, line ${details.line}), so nothing was written.`,
+		{ hint: hintOf(policy), details: { ...details } },
 	);
 }
 
@@ -203,48 +201,29 @@ interface ParsedFile {
 /**
  * The `content.secret_suspected` warnings for a parsed project file (ADR 0033): its body's secrets on their own lines,
  * and each frontmatter value that holds one on its key's line. Never the value, and never a key that is one.
- * `credentials` are ShipFR's live ones, when the caller has them; `keep` picks the matches to warn about.
+ * `credentials` are ShipFR's live ones, when the caller has them (a show through the service).
  */
 export function suspectedInSource(
 	path: string,
 	source: ParsedFile,
 	credentials: readonly string[] = [],
-	keep: (match: SecretMatch) => boolean = () => true,
 ): Diagnostic[] {
 	const warnings: Diagnostic[] = [];
 	for (const [key, value] of Object.entries(source.data)) {
-		const texts = [...(findSecrets(key, credentials).some(keep) ? [key] : []), ...stringsOf(value)];
+		const texts = [...(findSecrets(key, credentials).length > 0 ? [key] : []), ...stringsOf(value)];
 		if (texts.length === 0) continue;
-		const [match] = findSecrets(texts.join("\n"), credentials).filter(keep);
+		const [match] = findSecrets(texts.join("\n"), credentials);
 		if (match === undefined) continue;
 		const line = source.keyLines.get(key) ?? 1;
 		warnings.push(
 			suspected({ path, field: keyName(key, credentials), pattern: match.pattern, line }),
 		);
 	}
-	for (const match of findSecrets(source.body, credentials).filter(keep)) {
+	for (const match of findSecrets(source.body, credentials)) {
 		const line = source.bodyLine + match.line - 1;
 		warnings.push(suspected({ path, field: "body", pattern: match.pattern, line }));
 	}
 	return warnings;
-}
-
-/**
- * The warnings for ShipFR's own live credentials in a parsed project file, which only a call that has them (a show
- * through the service) can look for: the views warn of the patterns alone.
- */
-function suspectedCredentials(
-	path: string,
-	source: ParsedFile,
-	credentials: readonly string[],
-): Diagnostic[] {
-	if (credentials.length === 0) return [];
-	return suspectedInSource(
-		path,
-		source,
-		credentials,
-		(match) => match.pattern === "shipfr_credential",
-	);
 }
 
 /** The `content.secret_suspected` warnings for a file read as text (a mounted document), each on its own line. */
@@ -260,7 +239,7 @@ function suspected(details: SecretDetails): Diagnostic {
 		severity: "warning",
 		message: `${details.path} holds what looks like a ${SECRET_PATTERN_LABELS[details.pattern]} (${details.pattern}) on line ${details.line}.`,
 		line: details.line,
-		...(details.field === "body" || details.field === undefined ? {} : { key: details.field }),
+		// No `key`: a warning must never make a field count as unreadable to a filter; `details.field` names it.
 		details,
 	};
 }
@@ -334,20 +313,4 @@ export function underPolicy<P extends { readonly events?: EventSink | undefined 
 export function withAllowed<T>(outcome: Outcome<T>, policy: SecretPolicy): Outcome<T> {
 	if (!outcome.ok || policy.allowed.length === 0) return outcome;
 	return { ...outcome, warnings: [...outcome.warnings, ...policy.allowed] };
-}
-
-/**
- * The warnings for ShipFR's live credentials in one file a show read (ADR 0033), read again only when there are live
- * credentials (through the service): none when the file can't be read or parsed, whose problem the view already says.
- */
-export async function credentialsIn(
-	credentials: Ports["credentials"],
-	path: string,
-	read: () => Promise<SourceRead>,
-): Promise<Diagnostic[]> {
-	const live = credentials?.live() ?? [];
-	if (live.length === 0) return [];
-	const got = await read();
-	if (got.kind !== "read" || !got.source.ok) return [];
-	return suspectedCredentials(path, got.source, live);
 }
