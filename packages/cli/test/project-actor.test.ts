@@ -36,6 +36,7 @@ async function sent(
 		env: { HOME: "/home/dana", TZ: "UTC", ...env },
 		stdin: { isTTY: false, readAll: async () => new Uint8Array() },
 		writeFile: async (path: string) => path,
+		writeNewFile: async (path: string) => path,
 		exportArchive: async () => ({
 			ok: false,
 			error: { code: "internal", message: "export archive is not used here." },

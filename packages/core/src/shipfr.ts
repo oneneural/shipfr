@@ -52,6 +52,7 @@ import { createIssue } from "./create-issue.ts";
 import { createProject } from "./create-project.ts";
 import { listCycles, showCycle } from "./cycle-views.ts";
 import { createCycle, editCycle, moveUnfinished } from "./cycle-writes.ts";
+import { collectDiagnostics } from "./diagnostics.ts";
 import { type DispatchAsk, parseDispatch } from "./dispatch.ts";
 import { listDocs, resolveMounts, showDoc } from "./docs.ts";
 import { editIssue } from "./edit-issue.ts";
@@ -93,14 +94,15 @@ import { createMilestone, editMilestone } from "./milestone-writes.ts";
 import { mountDocs, unmountDocs } from "./mount-docs.ts";
 import { claimNext, peekNext } from "./next.ts";
 import { caught, failure, success } from "./outcome.ts";
-import type {
-	ClaimReader,
-	Clock,
-	ContentReader,
-	GitRead,
-	GitReader,
-	Ports,
-	RegistryReader,
+import {
+	type ClaimReader,
+	type Clock,
+	type ContentReader,
+	type GitRead,
+	type GitReader,
+	PortFailure,
+	type Ports,
+	type RegistryReader,
 } from "./ports.ts";
 import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
 import { rankIssue } from "./rank-issue.ts";
@@ -1386,6 +1388,34 @@ function buildShipfr(ports: Ports): Shipfr {
 		// `import check` (ADR 0019): reads the bundle, never a project, and writes nothing.
 		checkImportBundle: ({ scope, ...input }) =>
 			guard(() => checkImportBundle(ports.bundle, input, scope.cwd)),
+		// `shipfr diagnostics` (ADR 0033): reads the machine and counts in the projects; the CLI writes the file.
+		collectDiagnostics: () =>
+			guard(async () => {
+				const diagnostics = ports.diagnostics;
+				if (diagnostics === undefined) {
+					return failure(
+						"internal",
+						"This ShipFR can't collect diagnostics: run `shipfr diagnostics`.",
+					);
+				}
+				const credentials = ports.credentials?.live() ?? [];
+				let projects: ProjectDetail[] | null;
+				try {
+					projects = await loadProjects(reader, true, credentials);
+				} catch (error) {
+					// A registry that can't be read is itself a finding: the settings say so, and no project is listed.
+					if (!(error instanceof PortFailure)) throw error;
+					projects = null;
+				}
+				return collectDiagnostics({
+					diagnostics,
+					content: reader.content,
+					index: ports.index,
+					clock: ports.clock,
+					credentials,
+					projects,
+				});
+			}),
 	};
 
 	/** The ports a restore needs, when this ShipFR has them. */

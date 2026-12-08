@@ -53,6 +53,7 @@ import type {
 	ShowCycleInput,
 } from "./cycle.ts";
 import type { Diagnostic } from "./diagnostic.ts";
+import type { DiagnosticsBundle } from "./diagnostics.ts";
 import type {
 	AppendDocInput,
 	CreateDocInput,
@@ -1003,4 +1004,10 @@ export interface ShipfrApi {
 	 * config file's `columns` or `paths`, with `importBundle`'s modes, revisions and answers.
 	 */
 	importFile(input: ImportFileInput): Promise<Outcome<BundleImportResult>>;
+	/**
+	 * `shipfr diagnostics` (ADR 0033, SHIP-346.6): this machine's ShipFR, settings, data folder, service, projects (by
+	 * key and UID, counts and diagnostic codes only) and the service log's last lines, with every secret masked and no
+	 * content or absolute path. Reads only; the CLI writes the file. Token only, never a browser route; no MCP tool.
+	 */
+	collectDiagnostics(): Promise<Outcome<DiagnosticsBundle>>;
 }

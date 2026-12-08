@@ -1,11 +1,19 @@
 import { randomUUIDv7 } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { chmod, link, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { type Browser, type InputStream, type OutputStream, runCli } from "@shipfr/cli";
-import type { ImageReader, LogSink, Outcome, ShipfrApi } from "@shipfr/contracts";
+import type {
+	ImageReader,
+	InstallKind,
+	LogSink,
+	Outcome,
+	ServiceControl,
+	ServiceStatus,
+	ShipfrApi,
+} from "@shipfr/contracts";
 import {
 	type BackupRowsReader,
 	type Clock,
@@ -34,6 +42,7 @@ import {
 	createBackupFolder,
 	createBackupKeyReader,
 	createBundleReader,
+	createDiagnosticsFiles,
 	createFileActivityStore,
 	createFileAgents,
 	createFileContentStore,
@@ -82,6 +91,9 @@ export interface AppIo {
 	readonly cwd: string;
 	readonly env: Readonly<Record<string, string | undefined>>;
 	readonly platform: NodeJS.Platform;
+	/** The Node version and the processor's architecture (`process.version`, `process.arch`), for diagnostics. */
+	readonly node?: string;
+	readonly arch?: string;
 	readonly home: string;
 	/** The OS user's name: who claims when neither --actor nor SHIPFR_ACTOR says. */
 	readonly user?: string;
@@ -144,6 +156,8 @@ type ApiIo = Pick<
 	AppIo,
 	| "env"
 	| "platform"
+	| "node"
+	| "arch"
 	| "home"
 	| "clock"
 	| "ids"
@@ -161,8 +175,11 @@ type ApiIo = Pick<
  */
 function realPorts(
 	io: ApiIo,
+	/** The local service as `shipfr service status` finds it, for diagnostics. */
+	serviceStatus: () => Promise<ServiceStatus | null>,
 ): Ports & { readonly activity: FileActivityStore; readonly close: () => void } {
 	const dataFolder = resolveDataFolder(io);
+	const diagnosticsFiles = createDiagnosticsFiles(dataFolder);
 	const runtime: FileRuntimeStore = createFileRuntimeStore(dataFolder);
 	// The running service's token, which no project file, index row or snippet may hold (ADR 0033).
 	const credentials = createLiveCredentials(dataFolder);
@@ -196,6 +213,22 @@ function realPorts(
 			trusted: createTrustedKeys(dataFolder),
 			...(io.restoreStep === undefined ? {} : { restoreStep: io.restoreStep }),
 		},
+		// `shipfr diagnostics` (ADR 0033): this machine's facts, read the same way in-process and in the service.
+		diagnostics: {
+			shipfr: {
+				version: VERSION,
+				node: io.node ?? "unknown",
+				platform: io.platform,
+				arch: io.arch ?? "unknown",
+				install: INSTALL,
+			},
+			homes: homesOf(io.home),
+			inspectDataFolder: diagnosticsFiles.inspectDataFolder,
+			readSettings: diagnosticsFiles.readSettings,
+			readLog: diagnosticsFiles.readLog,
+			serviceStatus,
+			files: createShipfrFilesReader(),
+		},
 		// No format upgrade step exists yet (ADR 0032, call 8); tests give their own.
 		...(io.upgrade === undefined ? {} : { upgrade: io.upgrade }),
 		registry: createFileRegistry(dataFolder),
@@ -220,6 +253,8 @@ function realPorts(
 export function createServing(
 	io: ApiIo & Pick<AppIo, "watch">,
 	log: LogSink,
+	/** For diagnostics; none answers that the service's state can't be told. */
+	serviceStatus: () => Promise<ServiceStatus | null> = async () => null,
 ): (events: EventSink) => {
 	api: ShipfrApi;
 	images: ImageReader;
@@ -228,7 +263,7 @@ export function createServing(
 	close: () => void;
 } {
 	return (events) => {
-		const ports = realPorts(io);
+		const ports = realPorts(io, serviceStatus);
 		// Each change goes to the event stream and the activity log (ADR 0024); a skipped entry is logged once per reason.
 		const logged = new Set<string>();
 		const recorder = createActivitySink(ports.activity, ports.clock, (skipped) => {
@@ -281,7 +316,13 @@ export function main(io: AppIo): Promise<number> {
 	const stderr = dropOnceClosed(io.stderr);
 	const dataFolder = resolveDataFolder(io);
 	const files = createServiceFiles(dataFolder);
-	const ports = realPorts(io);
+	// The service's status, for diagnostics: asked of the service control made below, the same in either path.
+	let control: ServiceControl | undefined;
+	const serviceStatus = async (): Promise<ServiceStatus | null> => {
+		const status = await control?.status();
+		return status?.ok === true ? status.value : null;
+	};
+	const ports = realPorts(io, serviceStatus);
 	// In-process, a write's change is told only to the activity log (ADR 0024): no stream, nothing watched.
 	const inProcess = createShipfr({
 		...ports,
@@ -297,7 +338,7 @@ export function main(io: AppIo): Promise<number> {
 		version: VERSION,
 		env: io.env,
 		pid: io.pid ?? 0,
-		serving: createServing(io, logs.service),
+		serving: createServing(io, logs.service, serviceStatus),
 		log: logs.service,
 		hold: logs.hold,
 		web: createWebApp(WEB_ROOT),
@@ -307,6 +348,7 @@ export function main(io: AppIo): Promise<number> {
 		...(io.entry === undefined ? {} : { entry: io.entry }),
 		...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
 	});
+	control = service;
 	const api =
 		io.service === "off"
 			? inProcess
@@ -319,6 +361,7 @@ export function main(io: AppIo): Promise<number> {
 		stdin: inputOf(io.stdin),
 		readFile: async (path) => new Uint8Array(await readFile(resolve(io.cwd, path))),
 		writeFile: (path, bytes) => writeWhole(resolve(io.cwd, path), bytes),
+		writeNewFile: (path, bytes) => writeNew(resolve(io.cwd, path), bytes),
 		exportArchive: ({ output, ...input }) =>
 			inProcess.exportArchive({
 				...input,
@@ -453,6 +496,24 @@ function inputOf(stream: AppIo["stdin"]): InputStream {
 	};
 }
 
+/** The home as given and as its real path, each shown as `~` in diagnostics. */
+function homesOf(home: string): string[] {
+	try {
+		const real = realpathSync(home);
+		return real === home ? [home] : [home, real];
+	} catch {
+		return [home];
+	}
+}
+
+/**
+ * Where this `shipfr` runs from: a checkout's build has the sources beside it (`src/bin.ts`); the installed package
+ * holds only `dist/`.
+ */
+const INSTALL: InstallKind = existsSync(fileURLToPath(new URL("../src/bin.ts", import.meta.url)))
+	? "checkout"
+	: "package";
+
 const VERSION: string = (
 	JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
 		version: string;
@@ -473,4 +534,32 @@ async function writeWhole(target: string, bytes: Uint8Array): Promise<string> {
 		throw error;
 	}
 	return target;
+}
+
+/**
+ * A new file readable only by the user (`diagnostics`, ADR 0033): written whole to a temporary file made exclusively at
+ * 0600, flushed, then linked to its name, which fails when anything is there. Answers its path, or null then.
+ */
+async function writeNew(target: string, bytes: Uint8Array): Promise<string | null> {
+	const temporary = join(dirname(target), `.${basename(target)}.${randomUUIDv7()}.tmp`);
+	try {
+		const handle = await open(temporary, "wx", 0o600);
+		try {
+			await handle.writeFile(bytes);
+			await handle.sync();
+		} finally {
+			await handle.close();
+		}
+		// The process's umask can only take bits away; set it plainly all the same.
+		await chmod(temporary, 0o600);
+		try {
+			await link(temporary, target);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "EEXIST") return null;
+			throw error;
+		}
+		return target;
+	} finally {
+		await rm(temporary, { force: true });
+	}
 }

@@ -98,6 +98,7 @@ Start here:
   shipfr service status                 whether it runs, where, and since when
   shipfr service stop
   shipfr mcp start --actor ship-cl      serve MCP on stdio for a coding agent (in its MCP config)
+  shipfr diagnostics                    one JSON file to read before you share it; secrets and content left out, nothing sent
 
 In scripts, every command takes --json and prints one envelope on stdout:
   shipfr project show --project ATL --json | jq -r .data.path

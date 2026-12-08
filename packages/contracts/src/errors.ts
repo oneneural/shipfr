@@ -93,6 +93,7 @@ export type ErrorCode =
 	| "export.changed"
 	| "export.exists"
 	| "export.too_large"
+	| "diagnostics.exists"
 	| "restore.invalid_backup"
 	| "restore.runtime_conflict"
 	| "upgrade.stale_plan"
@@ -223,6 +224,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"export.changed": "conflict",
 	"export.exists": "conflict",
 	"export.too_large": "validation_failed",
+	"diagnostics.exists": "conflict",
 	"restore.invalid_backup": "validation_failed",
 	"restore.runtime_conflict": "conflict",
 	"upgrade.stale_plan": "conflict",

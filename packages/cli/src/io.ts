@@ -49,6 +49,12 @@ export interface CliIo {
 	 * all, replacing a file there. Answers the file's absolute path; throws with the system's message when it can't.
 	 */
 	writeFile(path: string, bytes: Uint8Array): Promise<string>;
+	/**
+	 * Writes a new file a command names (`diagnostics --output`), relative to `cwd`: whole, readable only by the user
+	 * (0600), and never over anything there. Answers its absolute path, or null when something is already there (left
+	 * as it was); throws with the system's message when it can't.
+	 */
+	writeNewFile(path: string, bytes: Uint8Array): Promise<string | null>;
 	readonly stdout: OutputStream;
 	readonly stderr: OutputStream;
 	readonly api: ShipfrApi;

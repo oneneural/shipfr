@@ -237,6 +237,26 @@ export type {
 	ValidationCode,
 } from "./diagnostic.ts";
 export {
+	DIAGNOSTICS_FORMAT,
+	DIAGNOSTICS_LOG_LINES,
+	DIAGNOSTICS_SECTIONS,
+	DIAGNOSTICS_VERSION,
+	type DiagnosticsBundle,
+	type DiagnosticsCount,
+	type DiagnosticsDataFile,
+	type DiagnosticsDataFolder,
+	type DiagnosticsLog,
+	type DiagnosticsProject,
+	type DiagnosticsRedactions,
+	type DiagnosticsSection,
+	type DiagnosticsSectionSummary,
+	type DiagnosticsService,
+	type DiagnosticsSettings,
+	type DiagnosticsShipfr,
+	type DiagnosticsWritten,
+	type InstallKind,
+} from "./diagnostics.ts";
+export {
 	type AppendDocInput,
 	type CreateDocInput,
 	DECISION_STATUSES,

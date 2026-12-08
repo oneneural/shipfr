@@ -505,6 +505,16 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
   Over 5 s old it is a crash's and is stale (above).
 - The service writes project files through the same project locks (above) as an in-process CLI, so the two never write at once.
 
+## Diagnostics
+
+`createDiagnosticsFiles(dataFolder)` is what `shipfr diagnostics` reads here ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#diagnostics-on-request-ship-105-ship-201-call-7)). It writes nothing: the bundle goes where the person runs the command, never into the data folder.
+
+- **Known files:** `config.json`, `agents.json`, the three SQLite files, `review.key`, `browser.key`, `holders/`, `service/` and its three files, `locks/`, `review-keys/` and `backups/` (`DIAGNOSTICS_DATA_FILES`), each looked at with `lstat` (a link is reported as one, with no mode, never followed): its kind, mode, whether this user owns it, and a file's size.
+  The credential store (`review.key`, `browser.key`, `holders/`, `service/service.json`) gives its mode and owner only: it is never opened, and its size isn't given.
+- **Schema versions:** the `user_version` of `runtime.sqlite`, `index.sqlite` and `activity.sqlite`, read from the file's header (byte 60) without opening it as a database, so no `-wal`, `-shm` or lock is made; a version still in the write-ahead log shows after its checkpoint. A missing file, or one that isn't SQLite, reads as null.
+- **Settings:** `config.json`'s `service` with its defaults, and `limits` and `retention` as written; a file that can't be read gives the defaults and `readable: false`.
+- **The log:** the last lines of `service/service.log`, reading at most its last MiB.
+
 ## The compile cache
 
 Every `shipfr` process, a command, the service or the MCP server, starts by turning on Node's compile cache (`module.enableCompileCache`) for the code it then loads, so the next start skips compiling it: about 35 ms of each command's start ([performance](../../../docs/performance.md#the-process-start)).

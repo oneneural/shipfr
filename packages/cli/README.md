@@ -317,6 +317,8 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   Writes nothing.
 - `shipfr index rebuild`: empties the search index (or `--project`'s part) and builds it again from the files.
 - `shipfr workspace`: the data folder, the registry path, the project count and the home.
+- `shipfr diagnostics [--output FILE | --output -]`: writes one JSON file about this machine's ShipFR to read before sharing it, `shipfr-diagnostics-<UTC time>.json` here by default, readable only by you: versions, settings, the data folder's files and modes, the service, each project by key with counts and codes, the service log's last 200 lines ([output](docs/output.md#diagnostics)).
+  Secrets masked, no content, names or absolute paths; never replaces a file (`diagnostics.exists`, exit 4); nothing is sent.
 - `shipfr service start [--port N] [--foreground]`: starts one background service for the user on 127.0.0.1 and prints its address and pid; when one runs, reports it and changes nothing.
   The port is `--port`, else `SHIPFR_SERVICE_PORT`, else the port setting, else one the OS picks; a taken port is `service.start_failed` with `details.reason: "port_in_use"`, never another port.
   `--foreground` runs the service in this process until it stops (what the background start runs).

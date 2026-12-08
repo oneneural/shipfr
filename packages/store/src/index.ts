@@ -33,6 +33,11 @@ export {
 } from "./client-config.ts";
 export { type ContentStoreOptions, createFileContentStore } from "./content-store.ts";
 export { type DataFolderInput, resolveDataFolder } from "./data-folder.ts";
+export {
+	createDiagnosticsFiles,
+	DIAGNOSTICS_DATA_FILES,
+	type DiagnosticsFiles,
+} from "./diagnostics-files.ts";
 export type { FileOps, WriteHandle } from "./file-ops.ts";
 export { createGitReader, type GitReaderOptions } from "./git.ts";
 export { createHolderTokens, HOLDERS_FOLDER, type HolderTokens } from "./holder-tokens.ts";

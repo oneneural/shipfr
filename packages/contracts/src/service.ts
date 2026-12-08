@@ -244,6 +244,7 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	restoreBackup: "/v1/restoreBackup",
 	upgradeProject: "/v1/upgradeProject",
 	importFile: "/v1/importFile",
+	collectDiagnostics: "/v1/collectDiagnostics",
 };
 
 /**

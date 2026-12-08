@@ -110,3 +110,33 @@ describe("the CLI's call cut off with no answer", () => {
 		expect(ran).toStrictEqual(["editIssue"]);
 	});
 });
+
+describe("a call an older service doesn't have", () => {
+	it("collectDiagnostics runs in-process, with a warning, when the running service is another version", async () => {
+		// A service from before diagnostics has no /v1/collectDiagnostics; another version is never asked anything.
+		const older = { ...old, version: "0.11.0" };
+		const state = {
+			record: older,
+			lock: older,
+			lockDead: false,
+			lockBroken: false,
+			lockStarting: false,
+		};
+		const fetch = (async () => {
+			throw new Error("an older service is never asked");
+		}) as typeof globalThis.fetch;
+		const ran: string[] = [];
+		const outcome = await routedApi(
+			inProcess(ran),
+			{ read: async () => state } as unknown as ServiceFiles,
+			VERSION,
+			{ fetch },
+		).collectDiagnostics();
+		expect(outcome).toMatchObject({
+			ok: true,
+			value: "collectDiagnostics in-process",
+			warnings: [expect.objectContaining({ code: "service.version_mismatch" })],
+		});
+		expect(ran).toStrictEqual(["collectDiagnostics"]);
+	});
+});
