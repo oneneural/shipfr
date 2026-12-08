@@ -296,6 +296,24 @@ function checkValue(value: FieldData | null): string | null {
 	return null;
 }
 
+/**
+ * Why one entry of a mapping written whole can't be written (a key that isn't plain, or a value that isn't a single
+ * line, a finite number, a boolean or a non-empty list of single lines), or null when it can.
+ */
+export function wholeEntryProblem(name: string, entry: unknown): string | null {
+	if (!SIMPLE_KEY.test(name)) return `has a key "${name}" ShipFR doesn't write`;
+	const fine =
+		typeof entry === "boolean" ||
+		(typeof entry === "number" && Number.isFinite(entry)) ||
+		(typeof entry === "string" && isSafeString(entry)) ||
+		(Array.isArray(entry) &&
+			entry.length > 0 &&
+			entry.every((item) => typeof item === "string" && isSafeString(item)));
+	return fine
+		? null
+		: `has an entry "${name}" that is not a single line, number, boolean or list of lines`;
+}
+
 /** A mapping to write whole: at least one entry, each a plain key and a single line, number, boolean or list of lines. */
 function checkWhole(value: FieldData | WholeMapping | null): string | null {
 	if (value === null) return null;
@@ -304,16 +322,8 @@ function checkWhole(value: FieldData | WholeMapping | null): string | null {
 	const entries = Object.entries(value);
 	if (entries.length === 0) return "must have at least one entry (null clears it)";
 	for (const [name, entry] of entries) {
-		if (!SIMPLE_KEY.test(name)) return `has a key "${name}" ShipFR doesn't write`;
-		const fine =
-			typeof entry === "boolean" ||
-			(typeof entry === "number" && Number.isFinite(entry)) ||
-			(typeof entry === "string" && isSafeString(entry)) ||
-			(Array.isArray(entry) &&
-				entry.length > 0 &&
-				entry.every((item) => typeof item === "string" && isSafeString(item)));
-		if (!fine)
-			return `has an entry "${name}" that is not a single line, number, boolean or list of lines`;
+		const problem = wholeEntryProblem(name, entry);
+		if (problem !== null) return problem;
 	}
 	return null;
 }

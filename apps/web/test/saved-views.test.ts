@@ -45,7 +45,7 @@ describe("saved views in the web", () => {
 		expect(viewRef({ id: null, uid: "u-9" })).toBe("u-9");
 	});
 
-	it("reads a query as the filter: a status by its slug or label, none as each field's none choice", () => {
+	it("reads a query as the filter: a status by its slug or label, a value it lacks as written, none as each field's none choice", () => {
 		const filter = filterOfQuery(
 			{
 				status: ["To Do", "review", "someday"],
@@ -65,7 +65,8 @@ describe("saved views in the web", () => {
 			blocked: false,
 			claimed: true,
 			labels: ["web", null],
-			priorities: ["high", null],
+			// "later" isn't a priority: kept as written, it keeps no issue, as issue list --view does.
+			priorities: ["high", "later", null],
 			parents: ["ATL-3"],
 			delegates: [null],
 			releases: ["0.1.0"],

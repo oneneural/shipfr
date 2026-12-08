@@ -185,6 +185,89 @@ describe.skipIf(browser === null)("saved views in the browser (ADR 0031)", () =>
 	);
 
 	it(
+		"refuses Save changes and Remove over a change made elsewhere, and lists views naming records as the CLI does",
+		async () => {
+			const { m, atlas, address, page } = await setup("light");
+			const label = (name: string): string =>
+				`document.querySelector('[data-saved-view="view-1"]')?.textContent === ${JSON.stringify(name)}`;
+			const refusal = `document.querySelector("[data-view-refusal]")?.textContent ?? ""`;
+			await page.click('[data-saved-view="view-1"]');
+			await page.waitForURL(`${address}/projects/ATL/views/view-1`);
+			await shows(page, `document.querySelector('[data-view-title="saved"]') !== null`);
+
+			// The page changes the view; meanwhile the CLI changes it too, and the page reads it again (its name).
+			await page.click('[data-filter-chip="state"] button');
+			await shows(page, `document.querySelector("[data-view-save-changes]") !== null`);
+			const elsewhere = shipfr(
+				["view", "edit", "view-1", "--label", "web", "--name", "Todo web work"],
+				atlas,
+				m,
+			);
+			expect(elsewhere.code, elsewhere.stderr).toBe(0);
+			await showsLive(page, label("Todo web work"));
+			// Save changes goes under the revision the page's change started from, so it is refused, not written over.
+			await page.click("[data-view-save-changes]");
+			await shows(page, `(${refusal}).includes("changed elsewhere")`);
+			expect(data<ViewShow>(m, atlas, ["view", "show", "view-1"]).view.query).toStrictEqual({
+				status: ["todo"],
+				label: ["web"],
+			});
+			await accessible(page, "a save refused as stale");
+			// Show as saved: the view as it is now, with the CLI's label.
+			await page.click("[data-view-reload]");
+			await page.waitForURL(`${address}/projects/ATL/views/view-1`);
+			await shows(
+				page,
+				`document.querySelector('[data-filter-chip="labels"]') !== null && document.querySelector("[data-view-save-changes]") === null`,
+			);
+
+			// Remove, the same way: changed elsewhere since the page's change started, the file stays.
+			await page.click('[data-filter-chip="labels"] button');
+			await shows(page, `document.querySelector("[data-view-save-changes]") !== null`);
+			expect(shipfr(["view", "edit", "view-1", "--name", "Todo, web"], atlas, m).code).toBe(0);
+			await showsLive(page, label("Todo, web"));
+			await page.click("[data-view-menu]");
+			await page.click("[data-view-remove]");
+			await page.click("[data-view-remove-confirm]");
+			await shows(page, `(${refusal}).includes("changed elsewhere")`);
+			expect(data<ViewList>(m, atlas, ["view", "list"]).views.map((view) => view.id)).toStrictEqual(
+				["view-1"],
+			);
+
+			// A view naming an epic by its UID, and one naming the current cycle, list what issue list --view lists.
+			const epic = data<{ epic: { uid: string } }>(m, atlas, [
+				"epic",
+				"create",
+				"--title",
+				"Sign in",
+			]);
+			expect(shipfr(["issue", "edit", "ATL-42", "--epic", "epic-1"], atlas, m).code).toBe(0);
+			const today = new Date().toLocaleDateString("sv");
+			const week = new Date(Date.now() + 6 * 86_400_000).toLocaleDateString("sv");
+			expect(shipfr(["cycle", "create", "--starts", today, "--ends", week], atlas, m).code).toBe(0);
+			expect(shipfr(["issue", "edit", "ATL-9", "--cycle", "current"], atlas, m).code).toBe(0);
+			expect(
+				shipfr(["view", "save", "--name", "By UID", "--epic", epic.epic.uid], atlas, m).code,
+			).toBe(0);
+			expect(shipfr(["view", "save", "--name", "Now", "--cycle", "current"], atlas, m).code).toBe(
+				0,
+			);
+			for (const [view, issue] of [
+				["view-2", "ATL-42"],
+				["view-3", "ATL-9"],
+			] as const) {
+				const expected = cliIds(m, atlas, view);
+				expect(expected, view).toContain(issue);
+				await page.goto(`${address}/projects/ATL/views/${view}`);
+				await shows(page, `document.querySelector('[data-issue="${issue}"]') !== null`);
+				expect((await rows(page)).sort(), view).toStrictEqual([...expected].sort());
+			}
+			await accessible(page, "a view naming the current cycle");
+		},
+		2 * PROCESS_TIMEOUT,
+	);
+
+	it(
 		"fits at 820 px, opens an issue over the view and goes back to it",
 		async () => {
 			const { address, page } = await setup("light", 820);

@@ -1,19 +1,18 @@
 import { answerLost } from "@shipfr/client";
-import {
-	type EditViewInput,
-	type IssueQuery,
-	type Outcome,
-	PRIORITIES,
-	type Priority,
-	type SaveViewInput,
-	type ViewEdit,
-	type ViewLayout,
-	type ViewList,
-	type ViewQuery,
-	type ViewRemove,
-	type ViewSave,
-	type ViewSummary,
-	type WorkflowState,
+import type {
+	EditViewInput,
+	IssueQuery,
+	Outcome,
+	Priority,
+	SaveViewInput,
+	ViewEdit,
+	ViewLayout,
+	ViewList,
+	ViewQuery,
+	ViewRemove,
+	ViewSave,
+	ViewSummary,
+	WorkflowState,
 } from "@shipfr/contracts";
 import { queryOptions } from "@tanstack/react-query";
 import { NO_FOLDER, service } from "./api.ts";
@@ -62,8 +61,9 @@ export function isEdited(params: ViewParams): boolean {
 
 /**
  * The web's filter for a view's query (ADR 0031, call 4). A status is a state's slug or label, any case; one the
- * workflow lacks is kept as written, so it filters to nothing as `issue list --view` does. `none` is the
- * filter's "none" choice; references stay as written, so the filter matches them by ID, UID or a release's version.
+ * workflow lacks is kept as written, so it filters to nothing as `issue list --view` does, and so is a priority that
+ * isn't one. `none` is the filter's "none" choice; references stay as written, and the issues screen names each record
+ * by its ID and UID (a release by its version, a cycle by `current` or `next`), so they match as core resolves them.
  */
 export function filterOfQuery(
 	query: ViewQuery | null,
@@ -84,12 +84,10 @@ export function filterOfQuery(
 		blocked: q.blocked ?? null,
 		claimed: q.claimed ?? null,
 		labels: list(q.label),
-		priorities: list(q.priority)
-			.map((value) => (value === null ? null : value.toLowerCase()))
-			.filter(
-				(value): value is Priority | null =>
-					value === null || PRIORITIES.includes(value as Priority),
-			),
+		// A value that isn't a priority stays as written, so it keeps no issue, as `issue list --view` does.
+		priorities: list(q.priority).map((value) =>
+			value === null ? null : (value.toLowerCase() as Priority),
+		),
 		types: list(q.type),
 		assignees: list(q.assignee),
 		milestones: list(q.milestone),

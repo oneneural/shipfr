@@ -1,6 +1,14 @@
 import type { CycleSummary } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { cycleChoices, cycleSections, datesText, nextDates, whenText } from "../src/cycles.ts";
+import {
+	cycleChoices,
+	cycleNames,
+	cycleSections,
+	datesText,
+	nextDates,
+	relativeCycles,
+	whenText,
+} from "../src/cycles.ts";
 
 // ADR 0031, "Cycles": how the app words a cycle's dates and phase, orders them and fills in a new one's dates.
 
@@ -86,5 +94,37 @@ describe("cycles in the app", () => {
 			starts: "2027-01-01",
 			ends: "2027-01-07",
 		});
+	});
+});
+
+describe("current and next in a filter, as issue list --cycle resolves them (ADR 0031)", () => {
+	const at = (uid: string | null, phase: CycleSummary["phase"], starts: string | null) => ({
+		uid,
+		phase,
+		starts,
+	});
+
+	it("names the one current cycle and the first upcoming one", () => {
+		const when = relativeCycles([
+			at("past", "past", "2026-11-01"),
+			at("later", "upcoming", "2026-12-21"),
+			at("now", "current", "2026-11-23"),
+			at("soon", "upcoming", "2026-12-07"),
+			at("undated", null, null),
+		]);
+		expect(when).toStrictEqual({ current: "now", next: "soon" });
+		expect(cycleNames("now", when)).toStrictEqual(["now", "current"]);
+		expect(cycleNames("soon", when)).toStrictEqual(["soon", "next"]);
+		expect(cycleNames("later", when)).toStrictEqual(["later"]);
+	});
+
+	it("names no cycle current when two overlap, and none next when none is upcoming", () => {
+		expect(
+			relativeCycles([at("a", "current", "2026-11-20"), at("b", "current", "2026-11-25")]),
+		).toStrictEqual({ current: null, next: null });
+		// A next cycle whose UID can't be read is still the one `next` names: a filter by it keeps nothing.
+		expect(
+			relativeCycles([at(null, "upcoming", "2026-12-07"), at("x", "upcoming", "2026-12-21")]),
+		).toStrictEqual({ current: null, next: null });
 	});
 });

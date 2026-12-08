@@ -44,6 +44,7 @@ export {
 	type FieldValue,
 	type ListItem,
 	type StaleRevisionConflict,
+	wholeEntryProblem,
 } from "./edit-source.ts";
 export {
 	type AppendEntryResult,

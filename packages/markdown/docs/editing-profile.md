@@ -119,7 +119,7 @@ What ShipFR writes, by what the file has:
   Without `replaceCollection` it is `refused.value_not_scalar`, and either way a list or mapping with a comment inside, an anchor, a tag or a nested value is refused as for any edit of it.
 - **A whole mapping, with `whole` (only a saved view's `query`, ADR 0031):** the mapping given replaces the old one, whatever keys either has.
   A block mapping's entry lines become the new entries at the first entry's indent, with the file's newline, each value a plain or double-quoted scalar or a one-line flow list (`status: [todo, review]`); a flow mapping is replaced where it stands, on its line.
-  A missing key is inserted as block lines (`query:`, then each entry two columns in) before the closing `---`; a null one gets a flow mapping in place of the null; `null` clears it as for any mapping; a mapping that already holds the values, in any order or style, is unchanged.
+  A missing key is inserted as block lines (`query:`, then each entry two columns in) before the closing `---`; a null one, or an empty `{}` on one line, gets a flow mapping in its place; `null` clears it as for any mapping; a mapping that already holds the values, in any order or style, is unchanged.
   An old value with a comment inside, an anchor, a tag, an alias or anything deeper than a list of values is refused, as is a new value that isn't a mapping of such values. Every byte outside the mapping stays.
 - **A body:** the text after the closing `---` line is replaced; every frontmatter byte stays.
   The new body's line breaks (LF or CRLF) become the newline that ends the closing line, so a CRLF file stays CRLF; a lone CR is left as it is.

@@ -194,6 +194,23 @@ describe("shipfr view save, list, show, edit and remove", () => {
 		).toBe("not_found.view");
 	});
 
+	it("answers a view edit resent with the same key with the first answer, though it reads the view again", async () => {
+		const { m, project, json } = await atlas();
+		await json<ViewSave>("view", "save", "--name", "Bugs", "--type", "bug", "--status", "todo");
+		const args = ["view", "edit", "view-1", "--label", "web", "--drop", "status"];
+		const edited = await json<ViewEdit>(...args, "--idempotency-key", "edit-web");
+		expect(edited.view.query).toStrictEqual({ label: ["web"], type: ["bug"] });
+		const file = readdirSync(join(project, ".shipfr/views"))[0] ?? "";
+		const bytes = readFileSync(join(project, ".shipfr/views", file), "utf8");
+		// The answer was lost: the same command again reads the view at its new revision and replays the first answer.
+		const again = success<ViewEdit>(
+			await m.run([...args, "--idempotency-key", "edit-web", "--json"], project),
+		);
+		expect(again.data).toStrictEqual(edited);
+		expect(again.meta.warnings.map((w) => w.code)).toStrictEqual(["idempotency.replayed"]);
+		expect(readFileSync(join(project, ".shipfr/views", file), "utf8")).toBe(bytes);
+	});
+
 	it("removes only the view's file, once, with the same answer for a resend with the same key", async () => {
 		const { m, project, json } = await atlas();
 		await json<ViewSave>("view", "save", "--name", "One");

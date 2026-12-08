@@ -7,6 +7,7 @@ import {
 	type ViewSummary,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
+import { cycleNames, relativeCycles } from "../src/cycles.ts";
 import { filterIssues, type MilestoneName } from "../src/issues.ts";
 import { filterOfQuery, sortOfView } from "../src/saved-views.ts";
 import { sortIssues, type ViewParams, viewFromParams } from "../src/view.ts";
@@ -85,7 +86,33 @@ const issues = fixture.issues.map(
 		}) as unknown as IssueListItem,
 );
 
-/** The records as the issues screen names them: a release by its ID, UID or version too. */
+/** The day `issue list` runs on in apps/shipfr's test (its fixed clock), and the service's phases for it. */
+const TODAY = "2026-11-29";
+const phaseOf = (cycle: { starts?: string; ends?: string }) =>
+	cycle.starts === undefined || cycle.ends === undefined
+		? null
+		: TODAY < cycle.starts
+			? ("upcoming" as const)
+			: TODAY > cycle.ends
+				? ("past" as const)
+				: ("current" as const);
+
+/**
+ * The records as the issues screen names them: each by its ID and UID, a release by its version too, and a cycle by
+ * `current` or `next` when it is the one they name.
+ */
+const milestones = fixture.records.milestones.map((each) => ({ ...each, names: [each.uid] }));
+const epics = fixture.records.epics.map((each) => ({ ...each, names: [each.uid] }));
+const when = relativeCycles(
+	fixture.records.cycles.map((each) => {
+		const dated = each as { uid: string; starts?: string; ends?: string };
+		return { uid: dated.uid, phase: phaseOf(dated), starts: dated.starts ?? null };
+	}),
+);
+const cycles = fixture.records.cycles.map((each) => ({
+	...each,
+	names: cycleNames(each.uid, when),
+}));
 const releases = fixture.records.releases.map((each) => ({
 	...each,
 	names: [each.uid, (each as { version?: string }).version ?? null],
@@ -107,15 +134,7 @@ describe("a saved view keeps the same issues in the web as issue list --view (AD
 		it(view.name, () => {
 			const filter = filterOfQuery(asServed(view.query), SIMPLE_WORKFLOW.states);
 			const sort = sortOfView({ sort: view.sort ?? null, direction: view.direction ?? null });
-			const kept = filterIssues(
-				issues,
-				filter,
-				fixture.records.milestones,
-				NOW,
-				fixture.records.epics,
-				fixture.records.cycles,
-				releases,
-			);
+			const kept = filterIssues(issues, filter, milestones, NOW, epics, cycles, releases);
 			expect(sortIssues(kept, sort).map((issue) => issue.id)).toEqual(view.expected);
 		});
 	}
@@ -125,19 +144,7 @@ describe("the web's filter and issue list keep the same issues", () => {
 	for (const each of fixture.cases) {
 		it(each.name, () => {
 			const { filter, sort } = viewFromParams(each.web);
-			const kept = filterIssues(
-				issues,
-				filter,
-				fixture.records.milestones,
-				NOW,
-				fixture.records.epics,
-				fixture.records.cycles,
-				// As the issues screen names a release: by ID, UID or version.
-				fixture.records.releases.map((each) => ({
-					...each,
-					names: [each.uid, (each as { version?: string }).version ?? null],
-				})),
-			);
+			const kept = filterIssues(issues, filter, milestones, NOW, epics, cycles, releases);
 			expect(sortIssues(kept, sort).map((issue) => issue.id)).toEqual(each.expected);
 		});
 	}

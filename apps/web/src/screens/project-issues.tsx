@@ -41,7 +41,7 @@ import { SavedViewActions, SaveViewButton } from "../components/saved-view-contr
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
-import { cycleChoices } from "../cycles.ts";
+import { cycleChoices, cycleNames, relativeCycles } from "../cycles.ts";
 import {
 	clearFocusedIssue,
 	setFocusedIssue,
@@ -217,7 +217,7 @@ export function ProjectIssues({
 			(milestoneList.data?.milestones ?? []).flatMap((each) =>
 				each.id === null || each.uid === null
 					? []
-					: [{ id: each.id, uid: each.uid, title: each.title }],
+					: [{ id: each.id, uid: each.uid, title: each.title, names: [each.uid] }],
 			),
 		[milestoneList.data],
 	);
@@ -227,20 +227,22 @@ export function ProjectIssues({
 			(epicList.data?.epics ?? []).flatMap((each) =>
 				each.id === null || each.uid === null
 					? []
-					: [{ id: each.id, uid: each.uid, title: each.title }],
+					: [{ id: each.id, uid: each.uid, title: each.title, names: [each.uid] }],
 			),
 		[epicList.data],
 	);
 	const cycleList = useQuery(cyclesQuery(project.uid));
-	const cycles = useMemo<MilestoneChoice[]>(
-		() =>
-			cycleChoices(cycleList.data?.cycles ?? []).map((each) => ({
-				id: each.id,
-				uid: each.uid,
-				title: each.title,
-			})),
-		[cycleList.data],
-	);
+	// A filter names a record by its ID or UID, and a cycle by `current` or `next` too, as `issue list` does (ADR 0031).
+	const cycles = useMemo<MilestoneChoice[]>(() => {
+		const all = cycleList.data?.cycles ?? [];
+		const when = relativeCycles(all);
+		return cycleChoices(all).map((each) => ({
+			id: each.id,
+			uid: each.uid,
+			title: each.title,
+			names: cycleNames(each.uid, when),
+		}));
+	}, [cycleList.data]);
 	const releaseList = useQuery(releasesQuery(project.uid));
 	const releases = useMemo<MilestoneChoice[]>(
 		() =>
@@ -803,6 +805,8 @@ export function ProjectIssues({
 						)}
 						{saved === undefined || !writable ? null : (
 							<SavedViewActions
+								// Another view starts from its own revision.
+								key={saved.uid ?? saved.file}
 								projectUid={project.uid}
 								project={ref}
 								view={saved}

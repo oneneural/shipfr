@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { editSource, type FieldValue, parseIssue, revisionOf } from "../src/index.ts";
 
@@ -93,6 +94,34 @@ describe("replacing a mapping whole", () => {
 			{ key: "query", value: { type: "bug", status: ["todo", "in_progress"] }, whole: true },
 		]);
 		expect(result.ok && result.change).toBe("unchanged");
+	});
+
+	it("replaces an empty mapping where it stands, keeping a comment after it, and clears one with null", () => {
+		expect(
+			edited(file(["query: {}"]), [{ key: "query", value: { label: ["web"] }, whole: true }]),
+		).toBe(file(["query: { label: [web] }"]));
+		expect(
+			edited(file(["query: { } # none yet"], "\r\n"), [
+				{ key: "query", value: { type: ["bug"], blocked: true }, whole: true },
+			]),
+		).toBe(file(["query: { type: [bug], blocked: true } # none yet"], "\r\n"));
+		expect(edited(file(["query: {}"]), [{ key: "query", value: null, whole: true }])).toBe(
+			file(["query: null"]),
+		);
+		expect(
+			refusedCode(file(["query: {", "  }"]), [
+				{ key: "query", value: { label: ["web"] }, whole: true },
+			]),
+		).toBe("refused.value_shape");
+	});
+
+	it("fills a hand-written empty query in a view file, byte for byte (golden)", () => {
+		const at = (name: string): string =>
+			readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+		const value = { type: ["bug"], status: ["todo", "in_progress"] };
+		expect(edited(at("view-empty-query.md"), [{ key: "query", value, whole: true }])).toBe(
+			at("view-empty-query.expected.md"),
+		);
 	});
 
 	it("clears it with null in place of its entry lines", () => {

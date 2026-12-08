@@ -128,10 +128,11 @@ export function parseViewRef(ref: string, field = "ref"): Outcome<RecordRef> {
 /**
  * A view's query as it runs (ADR 0031): each known key, a list field as a list of texts as written (a single value a
  * list of one, numbers as text, an empty list left out), `blocked` and `claimed` as true or false. Null when the file
- * has no query, or one that isn't a mapping.
+ * has no query, an empty one, or one that isn't a mapping.
  */
 function viewQueryOf(raw: unknown): ViewQuery | null {
-	if (!isPlainMapping(raw)) return null;
+	// An empty mapping (`query: {}`, by hand) is no query, as a missing one is.
+	if (!isPlainMapping(raw) || Object.keys(raw).length === 0) return null;
 	const query: Record<string, unknown> = {};
 	for (const field of ISSUE_QUERY_FIELDS) {
 		const value = raw[field];

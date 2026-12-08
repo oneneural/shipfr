@@ -435,6 +435,85 @@ describe("view edit", () => {
 		expect(content.viewWrites).toStrictEqual([]);
 	});
 
+	it("refuses, naming the key, a query whose unknown key ShipFR can't write back, and writes nothing", async () => {
+		for (const unknown of ['"x.y": z', 'foo: " a"', 'foo: ""']) {
+			const text = viewText("view-1", V1_UID, [
+				'name: "A"',
+				"query:",
+				"  type: [bug]",
+				`  ${unknown}`,
+			]);
+			const { api, content } = atlas({ "view-1-a.md": text });
+			const refused = error(
+				await api.editView({ scope, ref: "view-1", query: { label: ["web"] } }),
+			);
+			expect(refused, unknown).toMatchObject({
+				code: "edit.refused",
+				details: { key: `query.${unknown.startsWith('"x.y"') ? "x.y" : "foo"}` },
+			});
+			expect(content.viewWrites).toStrictEqual([]);
+			expect(content.viewText(ROOT, "view-1-a.md")).toBe(text);
+			// A change that leaves the query alone still lands.
+			expect(value(await api.editView({ scope, ref: "view-1", layout: "board" })).change).toBe(
+				"replaced",
+			);
+		}
+	});
+
+	it("reads a hand-written empty query as none, and edits around it or fills it", async () => {
+		const text = viewText("view-1", V1_UID, ['name: "A"', "query: {}", "layout: list"]);
+		const { api, content } = atlas({ "view-1-a.md": text });
+		expect(value(await api.showView({ scope, ref: "view-1" })).view).toMatchObject({
+			query: null,
+			valid: true,
+		});
+		expect(await ids(api, { view: "view-1" })).toHaveLength(6);
+		// The web saves the whole state: a null query is no change, so only the layout's line is written.
+		const board = value(await api.editView({ scope, ref: "view-1", query: null, layout: "board" }));
+		expect(board.changes.map((change) => change.field)).toStrictEqual(["layout"]);
+		expect(content.viewText(ROOT, "view-1-a.md")).toBe(
+			text.replace("layout: list", "layout: board"),
+		);
+		value(await api.editView({ scope, ref: "view-1", query: { label: ["web"] } }));
+		expect(content.viewText(ROOT, "view-1-a.md")).toBe(
+			text.replace("query: {}", "query: { label: [web] }").replace("layout: list", "layout: board"),
+		);
+	});
+
+	it("replays a keyed edit resent at a newer revision, as the CLI's resend reads it, and checks only the first", async () => {
+		const { api, content } = atlas({ "view-2-open-bugs.md": OPEN_BUGS });
+		const read = value(await api.showView({ scope, ref: "view-2" })).view.revision ?? "";
+		const first = await api.editView({
+			scope,
+			ref: "view-2",
+			query: { label: ["web"] },
+			expected_revision: read,
+			idempotency_key: KEY,
+		});
+		const landed = value(first);
+		const again = await api.editView({
+			scope,
+			ref: "view-2",
+			query: { label: ["web"] },
+			expected_revision: landed.revision,
+			idempotency_key: KEY,
+		});
+		expect(value(again)).toStrictEqual(landed);
+		expect(warned(again)).toContain("idempotency.replayed");
+		expect(content.viewWrites).toHaveLength(1);
+		// What is asked is still the key's: another change under it is refused.
+		expect(
+			error(
+				await api.editView({
+					scope,
+					ref: "view-2",
+					query: { label: ["api"] },
+					idempotency_key: KEY,
+				}),
+			).code,
+		).toBe("conflict.idempotency_reused");
+	});
+
 	it("settles an edit that landed before its process stopped, and answers its key", async () => {
 		const { api, ports, content } = atlas({ "view-2-open-bugs.md": OPEN_BUGS });
 		ports.runtime.endFailure = new PortFailure({ code: "store.locked", message: "stopped here" });
@@ -506,6 +585,23 @@ describe("view remove", () => {
 		expect(content.settled).toMatchObject([{ file: "view-2-open-bugs.md", direction: "forward" }]);
 		const third = value(await api.removeView({ scope, ref: "view-2", idempotency_key: KEY }));
 		expect(third).toStrictEqual(again);
+		expect(content.viewWrites).toHaveLength(1);
+	});
+
+	it("replays a keyed remove resent with another revision", async () => {
+		const { api, content } = atlas({ "view-2-open-bugs.md": OPEN_BUGS });
+		const read = value(await api.showView({ scope, ref: "view-2" })).view.revision ?? "";
+		const first = value(
+			await api.removeView({ scope, ref: "view-2", expected_revision: read, idempotency_key: KEY }),
+		);
+		const again = await api.removeView({
+			scope,
+			ref: "view-2",
+			expected_revision: "sha256:0123456789ab",
+			idempotency_key: KEY,
+		});
+		expect(value(again)).toStrictEqual(first);
+		expect(warned(again)).toContain("idempotency.replayed");
 		expect(content.viewWrites).toHaveLength(1);
 	});
 

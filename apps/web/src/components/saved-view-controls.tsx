@@ -207,13 +207,29 @@ export function SavedViewActions({
 	const [asNew, setAsNew] = useState(false);
 	const [renaming, setRenaming] = useState(false);
 	const [removing, setRemoving] = useState(false);
+	/** A refusal because the view changed elsewhere since the page started from it: offers to show it as saved. */
+	const [stale, setStale] = useState(false);
 	const saveAsNew = useSaveAsNew(projectUid, project, state);
+	// The revision the page's changes started from: the view as shown when its filter, sort or layout first changed.
+	// The view is read again on every change elsewhere, but the changes stay in the URL, so a save under the newest
+	// revision would write over that change unseen; under this one, it is refused as stale.
+	const [started, setStarted] = useState(view.revision);
+	if (!edited && started !== view.revision) setStarted(view.revision);
 	const ref = viewRef(view);
-	const revision = view.revision;
+	const revision = edited ? started : view.revision;
 	if (ref === null || revision === null) return null;
 	const name = viewName(view);
 	const reread = (): Promise<void> =>
 		queryClient.invalidateQueries({ queryKey: viewsQuery(projectUid).queryKey });
+
+	/** A refusal in words; one for a change made elsewhere says so and offers the view as saved. */
+	const refused = (outcome: Extract<Outcome<unknown>, { ok: false }>, what: string): string => {
+		const isStale = outcome.error.code === "conflict.stale_revision";
+		setStale(isStale);
+		return isStale
+			? `${name} changed elsewhere since you started changing it, so it wasn't ${what}. Show it as saved to see the change, or save yours as a new view.`
+			: messageOf(outcome);
+	};
 
 	const saveChanges = async (): Promise<void> => {
 		setSaving(true);
@@ -222,11 +238,12 @@ export function SavedViewActions({
 		const outcome = await editView(projectUid, ref, { kind: "state", state }, revision);
 		setSaving(false);
 		if (!outcome.ok) {
-			const message = messageOf(outcome);
+			const message = refused(outcome, "saved");
 			save.failed(message, answerLost(outcome));
 			setRefusal(message);
 			return;
 		}
+		setStale(false);
 		save.saved();
 		await reread();
 		onReset();
@@ -234,7 +251,13 @@ export function SavedViewActions({
 
 	const rename = async (next: string): Promise<string | null> => {
 		const save = beginProjectSave();
-		const outcome = await editView(projectUid, ref, { kind: "name", name: next }, revision);
+		// Only the name changes, and the page shows the view's name as it is now: the newest revision.
+		const outcome = await editView(
+			projectUid,
+			ref,
+			{ kind: "name", name: next },
+			view.revision ?? revision,
+		);
 		if (!outcome.ok) {
 			const message = messageOf(outcome);
 			save.failed(message, answerLost(outcome));
@@ -249,7 +272,7 @@ export function SavedViewActions({
 		const save = beginProjectSave();
 		const outcome = await removeView(projectUid, ref, revision);
 		if (!outcome.ok) {
-			const message = messageOf(outcome);
+			const message = refused(outcome, "removed");
 			save.failed(message, answerLost(outcome));
 			setRefusal(message);
 			setRemoving(false);
@@ -282,9 +305,25 @@ export function SavedViewActions({
 				</>
 			) : null}
 			{refusal === null ? null : (
-				<p role="alert" data-view-refusal="" className="basis-full text-destructive text-xs">
-					{refusal}
-				</p>
+				<div className="flex basis-full items-center gap-2">
+					<p role="alert" data-view-refusal="" className="text-destructive text-xs">
+						{refusal}
+					</p>
+					{stale ? (
+						<Button
+							size="sm"
+							variant="outline"
+							data-view-reload=""
+							onClick={() => {
+								setRefusal(null);
+								setStale(false);
+								onReset();
+							}}
+						>
+							Show as saved
+						</Button>
+					) : null}
+				</div>
 			)}
 			<Menu>
 				<MenuTrigger

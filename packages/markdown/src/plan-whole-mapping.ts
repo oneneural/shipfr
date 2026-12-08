@@ -37,6 +37,22 @@ export function renderWholeFlow(next: WholeMapping): string {
  * a value deeper than a list of single values, a flow form over several lines, or a comment anywhere inside it, since
  * replacing it would drop them.
  */
+/**
+ * An empty mapping (`query: {}`, written by hand): the new entries in flow form where it stands, or `null` for a clear.
+ * Only `{}` on one line, with nothing but spaces inside, is replaced; anything else in its braces would be dropped.
+ */
+function planEmpty(plan: KeyPlan, node: YAMLMap, next: WholeMapping | null): Planned {
+	const { key } = plan;
+	const [from, to] = node.range as [number, number, number];
+	const start = plan.at(from);
+	const end = plan.at(to);
+	if (node.flow !== true || !/^\{[ \t]*\}$/.test(plan.source.text.slice(start, end))) {
+		return plan.refuse("refused.value_shape", `\`${key}\` has no entries ShipFR can locate.`);
+	}
+	if (next === null) return planCollectionAs(plan, node, "null");
+	return { kind: "replace", splices: [{ start, end, insert: renderWholeFlow(next) }] };
+}
+
 export function planWholeMapping(plan: KeyPlan, node: YAMLMap, next: WholeMapping | null): Planned {
 	const { key } = plan;
 	if (node.anchor !== undefined) {
@@ -48,9 +64,10 @@ export function planWholeMapping(plan: KeyPlan, node: YAMLMap, next: WholeMappin
 	if (node.tag !== undefined) {
 		return plan.refuse("refused.value_tag", `\`${key}\` carries an explicit tag (!tag).`);
 	}
-	if (node.range === undefined || node.range === null || node.items.length === 0) {
+	if (node.range === undefined || node.range === null) {
 		return plan.refuse("refused.value_shape", `\`${key}\` has no entries ShipFR can locate.`);
 	}
+	if (node.items.length === 0) return planEmpty(plan, node, next);
 	const scalars: Scalar[] = [];
 	for (const pair of node.items as Pair[]) {
 		const name = `\`${key}\``;

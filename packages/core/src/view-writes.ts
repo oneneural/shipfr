@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import {
 	type EditViewInput,
 	FORMAT_VERSION,
@@ -22,6 +21,7 @@ import {
 	type ViewRemove,
 	type ViewSave,
 } from "@shipfr/contracts";
+import { wholeEntryProblem } from "@shipfr/markdown";
 import { slugOf } from "./create-issue.ts";
 import { parseExpectedRevision, short } from "./edit-issue.ts";
 import { parseBody, text } from "./edit-values.ts";
@@ -397,7 +397,9 @@ export async function editView(
 	if (!expected.ok) return expected;
 	const key = parseIdempotencyKey(input.idempotency_key);
 	if (!key.ok) return key;
-	const { idempotency_key: _key, ...submitted } = input;
+	// The revision is a precondition, not part of what is asked, as for `editRelease`: a resend after a lost answer
+	// (the CLI reads the view again for it, at the revision the first write left) still replays the first result.
+	const { idempotency_key: _key, expected_revision: _revision, ...submitted } = input;
 	const keyed =
 		key.value === null
 			? null
@@ -579,9 +581,32 @@ function changesOf(asked: EditValues, before: ViewDetail): ViewChange[] {
 		const value = asked[field];
 		if (value === undefined) continue;
 		const previous = before[field];
-		if (!isDeepStrictEqual(value, previous)) changes.push({ field, previous, value });
+		if (!sameValue(value, previous)) changes.push({ field, previous, value });
 	}
 	return changes;
+}
+
+/** Whether two values a view holds are the same: texts, lists of them and query mappings, in any key order. */
+function sameValue(a: unknown, b: unknown): boolean {
+	if (a === b) return true;
+	if (Array.isArray(a) || Array.isArray(b)) {
+		return (
+			Array.isArray(a) &&
+			Array.isArray(b) &&
+			a.length === b.length &&
+			a.every((each, i) => sameValue(each, b[i]))
+		);
+	}
+	if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+	const keys = Object.keys(a);
+	return (
+		keys.length === Object.keys(b).length &&
+		keys.every(
+			(key) =>
+				key in b &&
+				sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
+		)
+	);
 }
 
 /** A value of the query mapping as it is written whole. */
@@ -604,12 +629,9 @@ function fieldEdit(change: ViewChange, file: ViewFile): Outcome<FieldEdit[]> {
 		case "query": {
 			const kept: Record<string, WrittenValue> = {};
 			for (const [key, value] of unknownQueryEntries(file.values.query)) {
-				const fine =
-					typeof value === "string" ||
-					typeof value === "boolean" ||
-					(typeof value === "number" && Number.isFinite(value)) ||
-					(Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === "string"));
-				if (!fine) {
+				// The writer's own rule, checked here so the refusal names the key: a plain key and a single line, a
+				// number, a boolean or a list of single lines (not `x.y`, `" a"` or `""`).
+				if (wholeEntryProblem(key, value) !== null) {
 					return failure(
 						"edit.refused",
 						`${file.fields.file}'s query has \`${key}\`, which ShipFR doesn't know and can't write again as it is, so the query was not replaced.`,
@@ -665,7 +687,13 @@ export async function removeView(
 	if (!expected.ok) return expected;
 	const key = parseIdempotencyKey(input.idempotency_key);
 	if (!key.ok) return key;
-	const { idempotency_key: _key, actor: _actor, ...submitted } = input;
+	// As for an edit, the revision is a precondition and not part of the key's input.
+	const {
+		idempotency_key: _key,
+		actor: _actor,
+		expected_revision: _revision,
+		...submitted
+	} = input;
 	const keyed =
 		key.value === null
 			? null
