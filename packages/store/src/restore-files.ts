@@ -70,7 +70,6 @@ function isLeftover(target: string, name: string): boolean {
 	return name.startsWith(prefix) && /^[0-9a-f]{8}$/.test(name.slice(prefix.length));
 }
 
-/** A path inside `root` from a `/`-separated relative one, refused if it would leave it. */
 /**
  * Opens a regular file at `path` below `target` following no link at any segment: each folder on the way must be a
  * folder (`lstat`), and the file itself is opened with `O_NOFOLLOW`. Null when any of them isn't.
@@ -93,6 +92,7 @@ async function openPlain(target: string, path: string): Promise<FileHandle | nul
 	return handle;
 }
 
+/** A path inside `root` from a `/`-separated relative one, refused if it would leave it. */
 function inside(root: string, path: string): string {
 	const segments = path.split("/");
 	if (

@@ -44,6 +44,7 @@ import type {
 	RestoreFolders,
 	TrustedKeys,
 } from "./ports.ts";
+import { isRepositoryKey } from "./repositories.ts";
 import { viewResolutionFile } from "./requests.ts";
 import {
 	attachmentsOf,
@@ -458,9 +459,12 @@ async function readTarget(
 				continue;
 			}
 			if (read.kind === "too_large") {
-				// Grown past what any backup holds: changed, and its identity unread rather than read as gone.
+				// Grown past what any backup holds: changed, unread, and standing on the backup's identity, so links to it
+				// and its handoff still find it.
 				changed.push(file.path);
 				unread.push(file.path);
+				const kept = checked.identities.get(file.path);
+				if (kept !== undefined) identities.set(file.path, kept);
 				continue;
 			}
 			const { bytes } = read;
@@ -1044,7 +1048,7 @@ async function answerOf(
 		seals,
 		profiles: { added: [...done.profiles.added], kept: [...done.profiles.kept] },
 		index: done.index === null ? null : { entries: done.index },
-		bindings: manifest.bindings.map((key) => ({
+		bindings: manifest.bindings.filter(isRepositoryKey).map((key) => ({
 			key,
 			command: `shipfr project bind ${key} <path to its checkout>`,
 		})),

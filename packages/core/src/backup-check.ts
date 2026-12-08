@@ -24,6 +24,7 @@ import { isImageName } from "./images.ts";
 import { isBackupLink } from "./link-audit.ts";
 import { failure, success } from "./outcome.ts";
 import type { BackupArchive, BackupArchiveEntry } from "./ports.ts";
+import { isRepositoryKey } from "./repositories.ts";
 import { type FileIdentity, identityOf } from "./restore-report.ts";
 import { AGENT_NAME, isProjectKey, isSingleLine } from "./values.ts";
 
@@ -450,7 +451,7 @@ function asManifest(data: unknown): BackupManifest | null {
 		!nullableString(registry.archived_at ?? null) ||
 		(typeof registry.archived_at === "string" && !TIME.test(registry.archived_at)) ||
 		!Array.isArray(bindings) ||
-		!bindings.every((binding) => typeof binding === "string") ||
+		!bindings.every((binding) => typeof binding === "string" && isRepositoryKey(binding)) ||
 		!Array.isArray(seals) ||
 		!seals.every(
 			(seal) =>

