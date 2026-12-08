@@ -274,6 +274,53 @@ describe("an interrupted write", () => {
 		expect(runtime(m)).toStrictEqual({ receipts: [], writes: 0 });
 	});
 
+	it("with a key answers its own result after the limit is lowered below its file, not not_found (ADR 0033)", async () => {
+		const { m, atlas } = await registered();
+		mkdirSync(join(atlas, "docs"), { recursive: true });
+		// 900 KB, under the default limit: a small keyed append to it, killed once its file is in place.
+		const guide = `# Guide\n\n${"Long text. ".repeat((900 * 1024) / 11)}\n\n## Notes\n\nFirst.\n`;
+		writeFileSync(join(atlas, "docs", "guide.md"), guide);
+		expect((await run(m, ["doc", "mount", "docs"], atlas)).code).toBe(0);
+		const shown = await run(m, ["doc", "show", "docs/guide.md", "--json"], atlas);
+		const { revision } = success<{ document: { revision: string } }>(shown).data.document;
+		writeFileSync(join(m.home, "note.md"), "Second.\n");
+		// The revision it read, given as a resend gives its first input again.
+		const args = [
+			"doc",
+			"append",
+			"docs/guide.md",
+			"--heading",
+			"Notes",
+			"--body-file",
+			join(m.home, "note.md"),
+			"--expected-revision",
+			revision,
+			"--idempotency-key",
+			KEY,
+			"--json",
+		];
+		await killed(m, args, atlas, "renamed");
+		const appended = readFileSync(join(atlas, "docs", "guide.md"), "utf8");
+		expect(appended).toContain("First.\n\nSecond.\n");
+		expect((await run(m, ["settings", "set", "limits.document_bytes", "512KiB"], atlas)).code).toBe(
+			0,
+		);
+		// The resend settles the write forward and answers from the receipt it records: the document as written.
+		const retry = await run(m, args, atlas);
+		expect(retry.code, retry.stdout).toBe(0);
+		const answered = success<{ change: string; document: { path: string; size: number } }>(
+			retry,
+		).data;
+		expect(answered).toMatchObject({
+			change: "updated",
+			document: { path: "docs/guide.md", size: Buffer.byteLength(appended) },
+		});
+		expect(readFileSync(join(atlas, "docs", "guide.md"), "utf8")).toBe(appended);
+		expect(runtime(m)).toStrictEqual({ receipts: [{ key: KEY, state: "done" }], writes: 0 });
+		// Once more: the same answer, nothing written.
+		expect(success(await run(m, args, atlas)).data).toStrictEqual(answered);
+	});
+
 	it("whose file then changed in an editor is left alone; that issue waits, others don't (AC 4)", async () => {
 		const { m, atlas } = await registered();
 		const args = [

@@ -154,7 +154,7 @@ a SHA-256 of the request (the operation, the project and every value as given, a
 3. **Lock order** is always the project lock, then the database, and a transaction is never held across file I/O or with the registry lock, so the two can't deadlock.
    Two keyed writes to different projects that use the same key are settled by SQLite: one takes it, the other gets `conflict.idempotency_reused`.
    A transaction that waits more than 5 s for another process is `store.locked` (retryable).
-4. **Retention:** a receipt is kept for 7 days from when its key was taken (`RECEIPT_RETENTION_MS`), then deleted the next time any key is taken. The same key then counts as new. A receipt is a few kB, up to about 2 MB for an edit that replaces a 1 MiB body.
+4. **Retention:** a receipt is kept for 7 days from when its key was taken (`RECEIPT_RETENTION_MS`), then deleted the next time any key is taken. The same key then counts as new. A receipt is a few kB, up to about twice `limits.document_bytes` for an edit that replaces a body that large.
 
 **A keyed write that stopped mid-way** (its process was killed) leaves its key `pending` and its journal entry.
 The next write to the project settles the entry, and with it the key: a write that landed completes the key with the result it would have returned, one that didn't frees it, so the same call runs again.

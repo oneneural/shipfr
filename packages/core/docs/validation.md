@@ -156,7 +156,7 @@ These compare a registry entry with the disk, in `src/project-view.ts`:
 | Code | Severity | When | State |
 | --- | --- | --- | --- |
 | `registry.project_missing` | error | No `.shipfr/project.md` at the registered path | `missing` |
-| `registry.project_unreadable` | error | The descriptor can't be read (permissions, a folder, over 1 MiB) | `missing` |
+| `registry.project_unreadable` | error | The descriptor can't be read (permissions, a folder, over `limits.document_bytes`) | `missing` |
 | `registry.uid_mismatch` | error | The descriptor at the path has another `uid` | `missing` |
 
 The `registry.project_missing` and `registry.uid_mismatch` messages end with "If it moved, run `shipfr project relocate` in its new folder."

@@ -10,6 +10,7 @@ import {
 	EXECUTIONS_FOLDER,
 	GIT_LINKS_FOLDER,
 	type IssueEdit,
+	LIMIT_SPECS,
 	MILESTONES_FOLDER,
 	type MilestoneEdit,
 	type Outcome,
@@ -749,7 +750,9 @@ async function documentReceipt(
 	entry: InterruptedWrite,
 ): Promise<Outcome<unknown>> {
 	const current = await viewProject(content, entryOf(project));
-	const found = await findDocument(content, current, entry.file);
+	// Read as the settle did, up to the highest document_bytes: a limit lowered since the write never makes the file
+	// it landed look gone (ADR 0033).
+	const found = await findDocument(content, current, entry.file, LIMIT_SPECS.document_bytes.max);
 	if (found.kind === "refused") {
 		return failure(
 			"not_found.document",

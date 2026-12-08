@@ -3,6 +3,7 @@ import type {
 	BundleExport,
 	BundleRecordKind,
 	ExportFileRole,
+	ExportSkipped,
 	ExportSkipReason,
 } from "@shipfr/contracts";
 import { columns, count, type HumanContext, labelled, shortRevision, tilde } from "./format.ts";
@@ -88,13 +89,21 @@ export const ROLE_NOUN: Readonly<Record<ExportFileRole, [string, string]>> = {
 	other: ["other file", "other files"],
 };
 
-export const SKIP_REASON: Readonly<Record<ExportSkipReason, string>> = {
+const SKIP_REASON: Readonly<Record<ExportSkipReason, string>> = {
 	symlink: "a symbolic link, not followed",
 	not_regular: "not a regular file",
-	too_large: "too large",
+	too_large: "larger than the size limit",
 	unreadable: "can't be read",
 	name_too_long: "its name is too long to restore",
 };
+
+/** Why a file was left out; one over a limit names it and its value (ADR 0033): `larger than asset_bytes (1,024 bytes)`. */
+export function exportSkipText(file: ExportSkipped): string {
+	if (file.reason !== "too_large" || file.limit === undefined || file.max === undefined) {
+		return SKIP_REASON[file.reason];
+	}
+	return `larger than ${file.limit} (${file.max.toLocaleString("en-US")} bytes)`;
+}
 
 /** `export archive` (SHIP-315.2): what the archive holds, where it went, what was skipped and how to unpack it. */
 export function archiveExport(result: ArchiveExport, ctx: HumanContext): string {
@@ -124,7 +133,7 @@ export function archiveExport(result: ArchiveExport, ctx: HumanContext): string 
 	];
 	if (result.skipped.length > 0) {
 		lines.push("", `Skipped (${result.skipped.length})`);
-		lines.push(...columns(result.skipped.map((s) => [`  ${s.path}`, SKIP_REASON[s.reason]])));
+		lines.push(...columns(result.skipped.map((s) => [`  ${s.path}`, exportSkipText(s)])));
 	}
 	lines.push(
 		"",

@@ -548,7 +548,7 @@ Without `--output` it writes `<project folder>.zip` in the current folder. It ne
 
 - every file under `.shipfr/`: the descriptor, issues, milestones, workflows, comments, executions and import configs, valid or not, except names starting with `.` (editor and temporary files);
 - every document the mounts list, as `shipfr doc list` finds them;
-- images in folder mounts (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, at most 10 MiB each), so a document's pictures travel with it;
+- images in folder mounts (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, each at most `limits.image_bytes`, 10 MiB by default), so a document's pictures travel with it;
 - images an issue's body shows from inside the project folder, by the same rules, so an issue's pictures travel too (one outside the project folder, through a link or not, is listed as skipped);
 - `shipfr-export.json`, the manifest, beside `.shipfr/`.
 

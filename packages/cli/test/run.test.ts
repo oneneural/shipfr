@@ -5524,7 +5524,11 @@ describe("export archive (SHIP-315.2)", () => {
 			{ role: "other", files: 0 },
 		],
 		file_bytes: 2201,
-		skipped: [{ path: "docs/out.md", reason: "symlink" }],
+		skipped: [
+			{ path: "docs/out.md", reason: "symlink" },
+			{ path: "assets/big.bin", reason: "too_large", limit: "asset_bytes", max: 1024 },
+			{ path: "assets/old.bin", reason: "too_large" },
+		],
 		left_out: ["claims", "search_index"],
 	};
 
@@ -5548,7 +5552,10 @@ describe("export archive (SHIP-315.2)", () => {
 		expect(result.stdout).toContain(
 			"Archive  ~/out/atlas.zip  4023 bytes  5 files of 2201 bytes  sha256:cdcdcdcdcdcd",
 		);
-		expect(result.stdout).toContain("docs/out.md  a symbolic link, not followed");
+		expect(result.stdout).toMatch(/docs\/out\.md\s+a symbolic link, not followed/);
+		// A file over a limit names it and its value (ADR 0033); one without them says only the limit.
+		expect(result.stdout).toMatch(/assets\/big\.bin\s+larger than asset_bytes \(1,024 bytes\)/);
+		expect(result.stdout).toMatch(/assets\/old\.bin\s+larger than the size limit\n/);
 		expect(result.stdout).toContain("unzip atlas.zip && cd atlas && shipfr project add");
 	});
 

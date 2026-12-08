@@ -140,13 +140,13 @@ export function docShow(
 	return `${lines.join("\n")}\n`;
 }
 
-/** Why a link names no document, in words (ADR 0027). */
 /** Why a file was skipped; one over a limit names it and its value (ADR 0033): `larger than document_bytes (4,096 bytes)`. */
 function skipText(file: DocList["skipped"][number]): string {
 	const why = SKIP_REASON[file.reason];
 	return file.max === undefined ? why : `${why} (${file.max.toLocaleString("en-US")} bytes)`;
 }
 
+/** Why a link names no document, in words (ADR 0027). */
 const LINK_REASON: Readonly<Record<NonNullable<DocLink["reason"]>, string>> = {
 	missing: "no such document",
 	outside_mount: "outside every mount",

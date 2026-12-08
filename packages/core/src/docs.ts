@@ -544,6 +544,7 @@ export async function findDocument(
 	content: ContentReader,
 	project: ProjectDetail,
 	asked: string,
+	max?: number,
 ): Promise<FoundDocument> {
 	const refused = (reason: DocumentRefusal, why: string, near?: string): FoundDocument =>
 		near === undefined ? { kind: "refused", reason, why } : { kind: "refused", reason, why, near };
@@ -587,7 +588,7 @@ export async function findDocument(
 		return refused("excluded", "its mount's exclusions leave it out");
 	}
 	if (!isMarkdownName(listed)) return refused("not_markdown", "it is not a .md or .markdown file");
-	const read = await readDocumentFile(content, project, mount, located.file);
+	const read = await readDocumentFile(content, project, mount, located.file, max);
 	if (read.kind === "skipped") {
 		if (read.limit !== undefined) {
 			return {
@@ -717,8 +718,10 @@ export async function readDocumentFile(
 	project: ProjectDetail,
 	mount: DocMount,
 	file: DocumentFile,
+	/** Read up to this many bytes, not `limits.document_bytes`: a settle's receipt reads past a lowered limit. */
+	cap?: number,
 ): Promise<ReadOne> {
-	const max = documentBytes(content);
+	const max = cap ?? documentBytes(content);
 	if (file.size > max) return tooLargeSkip(max, file);
 	const read = await content.readDocument(project.path, mount.path, file, max);
 	if (read.kind === "refused") {
