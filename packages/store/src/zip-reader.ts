@@ -663,11 +663,29 @@ function quote(name: string): string {
 	return escapeText(JSON.stringify(name.length > 200 ? `${name.slice(0, 200)}…` : name));
 }
 
-/** Escapes what JSON.stringify leaves raw and a terminal would act on: C1 controls, bidi and invisible marks. */
+/**
+ * Escapes, as `\uXXXX`, every character a terminal could act on or a reader couldn't see: C0 and C1 controls, DEL,
+ * bidi marks and invisible ones. Used on names (after JSON.stringify) and on the archive's own path.
+ */
 function escapeText(text: string): string {
-	return text.replace(
-		/[\u0080-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g,
-		(character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+	let escaped = "";
+	for (const character of text) {
+		const code = character.codePointAt(0) ?? 0;
+		escaped += hidden(code) ? `\\u${code.toString(16).padStart(4, "0")}` : character;
+	}
+	return escaped;
+}
+
+function hidden(code: number): boolean {
+	return (
+		code < 0x20 ||
+		(code >= 0x7f && code <= 0x9f) ||
+		code === 0xad ||
+		code === 0x061c ||
+		(code >= 0x200b && code <= 0x200f) ||
+		(code >= 0x2028 && code <= 0x202e) ||
+		(code >= 0x2060 && code <= 0x2069) ||
+		code === 0xfeff
 	);
 }
 

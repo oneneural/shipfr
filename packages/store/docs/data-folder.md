@@ -605,7 +605,7 @@ It reads the zip subset the writer makes, and what `zip` and Python's `zipfile` 
   | `bad_checksum` | `crc`, `short_data`, `damaged_data` |
   | `name_collision` | `case` or `normalization`, with `details.paths`: two names, entries or the folders they imply, equal after NFC or case folding (upper then lower case, which folds final sigma; it may count `ß` and `ss` as one, never miss a pair a volume folds) |
 
-  A message quotes a name in JSON quotes, cut at 200 characters, with C1 controls, bidi and invisible marks escaped too; `details.path` holds the name as stored.
+  A message quotes a name in JSON quotes, cut at 200 characters, and escapes as `\uXXXX` in it and in the archive's own path every C0 and C1 control, DEL, bidi mark and invisible mark (U+00AD, U+200B to U+200F, U+2060 to U+2069, U+FEFF); `details.path` holds the name as stored.
   With `collisions: "list"` the reader lists colliding names on `collisions` instead of refusing them, so a restore can judge them against its target's volume (step 4).
 - **`read(entry, limit)`** reads one entry's compressed range and nothing else, inflates it with `inflateRawSync` whose `maxOutputLength` is the entry's declared size, so a bomb stops there, and checks the length and CRC-32.
   `limit` is the caller's cap (a manifest's size, `MAX_IMAGE_BYTES`, 32 for `review.key`), never above `EXPORT_FILE_MAX_BYTES`; an entry declaring more is refused before its data is read, and a `limit` that isn't a safe non-negative integer is a `TypeError`.

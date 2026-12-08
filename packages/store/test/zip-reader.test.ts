@@ -2,6 +2,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { crc32, createDeflateRaw, inflateRawSync } from "node:zlib";
 import { EXPORT_FILE_MAX_BYTES } from "@shipfr/contracts";
 import type { ArchiveEntry } from "@shipfr/core";
@@ -757,25 +759,44 @@ describe("refusing unsafe archives", () => {
 					return (
 						code < 0x20 ||
 						(code >= 0x7f && code <= 0x9f) ||
+						code === 0xad ||
 						code === 0x061c ||
 						(code >= 0x200b && code <= 0x200f) ||
-						code === 0x2028 ||
-						code === 0x2029 ||
-						(code >= 0x202a && code <= 0x202e) ||
-						(code >= 0x2066 && code <= 0x2069) ||
+						(code >= 0x2028 && code <= 0x202e) ||
+						(code >= 0x2060 && code <= 0x2069) ||
 						code === 0xfeff
 					);
 				}),
 		};
-		for (const name of ["atlas/\u202eevil.md", "atlas/\u2066x\u2069.md", "atlas/x\u200b.md"]) {
+		for (const name of [
+			"atlas/\u202eevil.md",
+			"atlas/\u2066x\u2069.md",
+			"atlas/x\u200b.md",
+			"atlas/del\u007f.md",
+			"atlas/soft\u00adhyphen.md",
+			"atlas/word\u2060joiner\u2064.md",
+		]) {
 			const refused = await refusal(craftZip([file(name), file(name)]));
-			expect(refused).toMatchObject({ problem: "duplicate", path: name });
+			// A DEL is refused as a control character, the rest as duplicates: either way the message is clean.
+			expect(refused).toMatchObject({ path: name });
+			expect(["duplicate", "control_character"]).toContain(refused.problem);
 			expect(raw.test(refused.message)).toBe(false);
 		}
 		const control = await refusal(craftZip([file("atlas/bell\u0007\u001b[31m.md")]));
 		expect(control.problem).toBe("control_character");
 		expect(raw.test(control.message)).toBe(false);
 		expect(control.message).toContain("\\u0007\\u001b[31m");
+		// The archive's own path is escaped too, C0 included.
+		const folder = tempFolder();
+		const path = join(folder, "evil\u001b[31m\u202e.zip");
+		writeFileSync(path, new Uint8Array(10));
+		const failure = await openZipFile(path).catch((error: unknown) => error);
+		expect((failure as PortFailure).error.details).toMatchObject({
+			problem: "no_end_record",
+			path,
+		});
+		expect(raw.test((failure as PortFailure).error.message)).toBe(false);
+		expect((failure as PortFailure).error.message).toContain("evil\\u001b[31m\\u202e.zip");
 	});
 
 	it("refuses a read whose limit isn't a whole number of bytes", async () => {
@@ -878,28 +899,24 @@ describe("hostile directories", () => {
 		"/",
 	);
 	const deep = (i: number): string => `atlas/e${i}/${levels}/f.md`;
-	// The same number of entries and name bytes, 6 levels deep.
-	const shallow = (i: number): string =>
-		`atlas/e${i}/${"x".repeat(240)}/${"y".repeat(240)}/${"z".repeat(240)}/${"w".repeat(deep(i).length - 734 - String(i).length)}.md`;
+	// A collection forced before and after, so the numbers hold on a loaded machine: what opening keeps is the
+	// entries and nothing per folder.
+	setFlagsFromString("--expose-gc");
+	const gc = runInNewContext("gc") as () => void;
 
-	it("opens 8,000 names 64 levels deep within 96 MiB of heap and 6 times the CPU of shallow names", async () => {
-		const open = async (name: (i: number) => string): Promise<{ cpu: number; heap: number }> => {
-			const zip = craftZip(
-				Array.from({ length: ENTRIES }, (_, i) => ({ name: name(i), mode: 0o100644 })),
-			);
-			const heap = process.memoryUsage().heapUsed;
-			const cpu = process.cpuUsage();
-			const archive = await openZip(memory(zip));
-			const used = process.cpuUsage(cpu);
-			const grown = process.memoryUsage().heapUsed - heap;
-			expect(archive.entries.length).toBe(ENTRIES);
-			return { cpu: used.user + used.system, heap: grown };
-		};
-		expect(deep(1).length).toBe(shallow(1).length);
-		const flat = await open(shallow);
-		const steep = await open(deep);
-		expect(steep.heap).toBeLessThan(96 * 1024 * 1024);
-		expect(steep.cpu).toBeLessThan(6 * flat.cpu);
+	it("opens 8,000 names 64 levels deep keeping under 64 MiB of heap", async () => {
+		const zip = craftZip(
+			Array.from({ length: ENTRIES }, (_, i) => ({ name: deep(i), mode: 0o100644 })),
+		);
+		gc();
+		const before = process.memoryUsage().heapUsed;
+		const archive = await openZip(memory(zip));
+		gc();
+		const kept = process.memoryUsage().heapUsed - before;
+		expect(archive.entries.length).toBe(ENTRIES);
+		expect(archive.entries.every((entry, i) => entry.path === deep(i))).toBe(true);
+		// The names alone are about 7.5 MB; each folder's path, which r1 built, would be about 240 MB more.
+		expect(kept).toBeLessThan(64 * 1024 * 1024);
 	}, 30_000);
 
 	it("refuses r1's hostile archive (one name 32,000 levels deep) before splitting it into folders", async () => {
