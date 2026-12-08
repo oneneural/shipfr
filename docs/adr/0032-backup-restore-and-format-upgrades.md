@@ -1,6 +1,6 @@
 # ADR 0032: Back up a project, restore it on another machine, and upgrade its format
 
-- **Status:** Accepted, 2026-12-08, with the coordinator's go on SHIP-345's plan (calls 1-A to 12-A, as recommended). Each part names the subtask that builds it.
+- **Status:** Accepted, 2026-12-08, with the coordinator's go on SHIP-345's plan (calls 1-A to 12-A, as recommended), with call 4 narrowed in the coordinator's review of the same day: only the CLI at a terminal trusts a backup's review key, and only for the projects restored with it. Each part names the subtask that builds it.
 - **Date:** 2026-12-08
 - **Task:** SHIP-345.1, the first subtask of M5 slice 1, backup, restore and upgrade (SHIP-345); the format for SHIP-345.2 to SHIP-345.7 and catalog items SHIP-195, SHIP-196, SHIP-203 and SHIP-204
 - **Deciders:** the maintainers
@@ -12,7 +12,7 @@ A person or an agent backs up one project with its working state into one zip fi
 
 - **A backup is one project** (call 1): an [ADR 0025](0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md) archive of its files, plus a `shipfr-backup/` folder beside the project folder holding the backup's manifest, the project's runtime rows and the review key (call 2).
 - **Runtime state travels and is ended on arrival** (call 3): claims, the claim epoch, executions and the agent profiles they name are carried; the restore imports them and rotates the project's claim epoch in the same transaction, so no old claim is live and every unfinished execution reads `reset`.
-- **Approvals stay verified** (call 4): the review key is carried unless `--no-review-key`. A restore installs it as `review.key` when the machine has none, and otherwise adds it read-only under `review-keys/`, which the seal check also tries.
+- **Approvals stay verified when a person says so** (call 4): the review key is carried unless `--no-review-key`. Only the CLI's `backup restore` (or `backup trust`) at a terminal, after the person confirms, trusts it: read-only under `review-keys/`, for the project UIDs restored with it and no other. A restore through MCP, HTTP or a CLI without a terminal never trusts a key: it reports the restored approvals unverified, with the terminal command that trusts them.
 - **Activity stays the machine's** (call 5): the restore records one `project.restored` entry.
 - **Nothing writes a path a caller names over HTTP or MCP** (call 6): those surfaces back up into the data folder's `backups/` and restore into a new folder in the home. The CLI may also use `--output` and `--into` from its own process.
 - **A restore never overwrites:** a new folder only, and a UID already registered here is refused while its folder exists, or relocated when it is gone (call 7).
@@ -26,7 +26,7 @@ A person or an agent backs up one project with its working state into one zip fi
 | This record | SHIP-345.1 |
 | The safe zip reader | SHIP-345.2 |
 | `backup create` and `backup list`, the source audit, body images in archives and backups | SHIP-345.3 |
-| `backup restore`, the runtime import, trusted review keys, `project.restored` | SHIP-345.4 |
+| `backup restore`, the runtime import, `backup trust` and trusted review keys, `project.restored` | SHIP-345.4 |
 | The link audit, `RestoreReport` and `--verify`, the target's dry run | SHIP-345.5 |
 | `project upgrade` and its engine | SHIP-345.6 |
 | The two-machine end-to-end test, the release smoke, the guide and the CHANGELOG | SHIP-345.7 |
@@ -52,7 +52,7 @@ The backup's layout, its manifests, the restore's steps, the trusted keys and th
 
 - **Backup:** a zip of one project and its runtime state. **Content part:** the ADR 0025 archive inside it, unchanged. **Runtime part:** the `shipfr-backup/` folder beside it.
 - **Source** is the machine that made the backup; **target** the machine that restores it. They may be the same machine.
-- **Trusted key:** a review key from another data folder, kept read-only in `review-keys/`, used to check seals and never to make them.
+- **Trusted key:** a review key from another data folder, kept read-only in `review-keys/` for the projects a person trusted it for, used to check those projects' seals and never to make one.
 
 ### The backup file (calls 1, 2, 10)
 
@@ -72,6 +72,8 @@ shipfr-backup/review.key      the 32-byte review key, unless --no-review-key
 - **Two top folders, in this order:** the project's (its root folder's name, as ADR 0025) and `shipfr-backup/`. Unpacked by hand, the project folder is a project that `project add` registers, and the runtime part lands beside it, never inside it, so the key can't be committed with the project.
 - **The content part** is the archive ADR 0025 describes, with this record's [amendment](#amendment-to-adr-0025-images-issue-bodies-name-call-10): every file under `.shipfr/`, the mounts' documents and images, and the images issue bodies name. `atlas/shipfr-export.json` lists and checks all of it.
 - **The file is created at mode 0600.** A backup holding the key is a secret: the command's answer carries the note `backup.holds_review_key`, "This backup holds the key that seals approvals: keep it like a password".
+- **The key's bytes go only into `shipfr-backup/review.key`** in a backup, and into `review-keys/` on a terminal restore. They are never printed, logged, returned in an answer, put in an error or its `details`, or sent in an event, in any encoding. The tests of SHIP-345.3 and SHIP-345.4 grep every output, `--json` envelope, service log line, event and error of backup, list, restore and trust for the key's bytes in hexadecimal, base64 and base64url, and fail on a match. Only `key_id`, a fingerprint, is ever shown.
+- **Case and normalisation collisions** (`Doc.md` and `doc.md`, or one name in NFC and NFD) are valid on Linux and can't both exist on a case-insensitive or normalising volume. A backup keeps both and warns `backup.name_collision`, naming each pair, so a Linux project round-trips to Linux. A restore refuses only on a target that can't tell them apart ([step 1](#restoring-calls-3-4-6-7)). Refusing at backup time would stop a valid Linux backup from ever being made; checking only at restore would surprise the person later, so both happen.
 
 #### `backup.json`
 
@@ -102,7 +104,7 @@ UTF-8 JSON indented by two spaces, ending in a line feed, keys in this order. Ea
 | Key | Holds |
 | --- | --- |
 | `runtime_schema` | The source store's `user_version` (7 today) |
-| `claim_epochs` | The project's row (`project_uid`, `epoch`, `rotated_at`, `reason`, `rotated_by`), or an empty list for a project at epoch 1 |
+| `claim_epochs` | Always a list of zero or one rows: the project's row (`project_uid`, `epoch`, `rotated_at`, `reason`, `rotated_by`), or none for a project at epoch 1 |
 | `claims` | Every claim row of the project, ended ones included: `project_uid`, `issue_uid`, `generation`, `state`, `actor`, `via`, `holder` (the SHA-256 of the holder's token, never a token), `lease_ms`, `claimed_at`, `renewed_at`, `expires_at`, `ended_at`, `ended_by`, `epoch`, `agent` and `session` |
 | `executions` | Every execution row of the project: `uid`, `project_uid`, `issue_uid`, `id`, `file`, `generation`, `agent`, `session`, `started_at`, `last_seen_at`, `ended_at`, `outcome`, and `worktree_path` and `common_dir` always null (machine paths) |
 | `agents` | The profiles of `agents.json` a claim's or execution's `agent` names, as stored there (`name`, `added_at`, and `client` and `notes` when present), sorted by name |
@@ -137,36 +139,40 @@ Without `--dry-run` or `--verify` the CLI applies. The steps, in order:
 
 1. **Read and check the backup.** Nothing is written. The zip reader (SHIP-345.2) refuses, before any byte is written:
    - an entry outside the two top folders, an absolute name, a `..`, a backslash or an empty segment;
-   - a symbolic link or special file entry, a duplicate name, or two names equal after NFC normalisation or case folding;
-   - an entry larger than its header or the manifest says, more entries or bytes than the format holds, an unsupported method, encryption or a data descriptor;
+   - a symbolic link or special file entry, or a duplicate name;
+   - an unsupported method, encryption or a data descriptor, or more entries than the format holds;
+   - **an entry larger than its cap:** the size the content manifest gives it (or `backup.json`'s, for `runtime.json`), and never more than `EXPORT_FILE_MAX_BYTES` (64 MiB) for any file, `MAX_IMAGE_BYTES` (10 MiB) for an image, 32 bytes for `review.key` and `EXPORT_FILE_MAX_BYTES` for each manifest. The reader stops inflating an entry at its cap, so a small archive can't expand into the format's 4 GiB;
    - then any manifest file missing, of another size or SHA-256, an entry no manifest lists, a `shipfr_backup` or `shipfr_export` newer than this ShipFR, a `runtime_schema` newer than its store, or a `runtime.json` whose SHA-256 isn't `backup.json`'s.
-   - Each is `restore.invalid_backup` with `details.reason` and the entry's path.
-2. **Choose the target.** The CLI: `--into <path>`, a folder that doesn't exist, else `<home>/<root>`. HTTP and MCP: `<home>/<folder>`, `folder` a name directly in the home (default `root`), as `createProject` makes one. An existing folder is `conflict.folder_exists`.
-3. **Check the UID (call 7).** Registered here with its folder present: refused with `conflict.project_moved` and its hint (unregister it, or restore elsewhere and relocate). Registered here with its folder gone: the restore moves that entry to the new folder in step 5, as `project relocate` does, keeping its other keys, and the report says so (`restore.relocated`). A file whose `project_uid` differs from the descriptor's is restored as read, and reported as ShipFR reports it anywhere (`validation.project_mismatch`).
-4. **Write the files.** Into a hidden temporary folder beside the target, `.<root>.restore-<8 hex>`: each file created exclusively, written, fsynced, hashed again against the manifest, and given its modification time; folders made as the zip lists them. Then the temporary folder is renamed to the target, the commit point, which never replaces a folder holding files (`ENOTEMPTY`). Any failure removes the temporary folder. `shipfr-backup/` is never written to the target.
-5. **Register** the folder as `project add` does: its `git` read from this machine, and `archived_at` from `backup.json`. Bindings are not made: the report gives one `shipfr project bind` command per repository key.
-6. **Import the runtime rows (call 3),** in one `BEGIN IMMEDIATE` transaction under the project lock:
-   - only when this machine's store has no claim, execution or epoch row for the project: the claims, the epoch row and the executions are inserted as read, a row whose execution file isn't in the content part dropped;
-   - in every case, in the same transaction, the project's claim epoch moves on by one, with `reason: reset` and `rotated_by: restore`. A new reason would break the CHECK and make older builds read the store as damaged, so the existing one is used.
-   - So every carried claim is ended, and every execution without an end reads `reset`, and is closed in its file by the next write that touches its issue ([ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md#states-and-liveness)). With rows already here (the same machine, or a second run), this machine's rows are kept and the epoch still moves on.
+   - Each is `restore.invalid_backup` with `details.reason` and the entry's path. Names that are equal after case folding or NFC normalisation are listed here and judged in step 4.
+2. **Choose the target.** The CLI: `--into <path>`, else `<home>/<root>`. HTTP and MCP: `<home>/<folder>`, `folder` a name directly in the home (default `root`), as `createProject` makes one. An existing folder is `conflict.folder_exists`, **unless** it holds exactly the content part's files (the same paths and SHA-256s, nothing else): that is an earlier run of this restore, and the steps go on from there.
+3. **Check the UID (call 7).** Registered here with its folder present: refused with `conflict.project_moved` and its hint (unregister it, or restore elsewhere and relocate), **unless** it is registered at this same target, an earlier run of this restore. Registered here with its folder gone: the restore moves that entry to the new folder in step 6, as `project relocate` does, keeping its other keys, and the report says so (`restore.relocated`). A file whose `project_uid` differs from the descriptor's is restored as read, and reported as ShipFR reports it anywhere (`validation.project_mismatch`).
+4. **Write the files.** Into a hidden temporary folder beside the target, `.<root>.restore-<8 hex>`. When step 1 listed colliding names, two probe files made there first tell whether the volume folds case or normalises names; if it does, the restore stops with `restore.invalid_backup` (`details.reason: name_collision`, each pair named), the temporary folder removed and nothing else written. Then each file is created exclusively, written, fsynced, hashed again against the manifest, and given its modification time; folders are made as the zip lists them. The temporary folder is renamed to the target, the commit point, which never replaces a folder holding files (`ENOTEMPTY`). Any failure removes the temporary folder. `shipfr-backup/` is never written to the target. A target that already holds exactly the files (step 2) skips this step.
+5. **Import the runtime rows (call 3), before registering,** in one `BEGIN IMMEDIATE` transaction under the project's lock (the lock is named by the UID, so it needs no registration):
+   - **Only while the project isn't registered at the target.** Once it is (a rerun after step 6), this step is skipped, so a claim granted after the restore is never ended.
+   - When this machine's store has no claim, execution or epoch row for the project, the backup's claims, epoch row and executions are inserted as read, a row whose execution file isn't in the content part dropped. When it has rows (this machine's own history of the project, or an earlier run that stopped before step 6), they are kept and the backup's are not inserted.
+   - In the same transaction the project's claim epoch moves on by one, with `reason: reset` and `rotated_by: restore`. A new reason would break the CHECK and make older builds read the store as damaged, so the existing one is used.
+   - So every carried claim and every claim this machine held on the project is ended, and every execution without an end reads `reset` and is closed in its file by the next write that touches its issue ([ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md#states-and-liveness)).
+   - Moving the epoch on again in a run that stopped between steps 5 and 6 ends nothing new: no one can claim an issue of a project that isn't registered at a readable folder (step 3 refuses a registered UID whose folder is present).
    - Holder tokens and `claim_holders` never travel, so nothing here can act as an old holder.
-7. **The review key (call 4).** When `backup.json` says `included`:
-   - no `review.key` here: it is installed as `review.key`, created at 0600 under a temporary name and linked into place as ADR 0026's first seal makes it;
-   - a key here with the same `key_id`: nothing to do;
-   - a different key here: the key is written read-only (0400) as `review-keys/<key_id>.key` in a 0700 folder, created exclusively. This machine's own key still seals ([amendment](#amendment-to-adr-0026-trusted-review-keys)).
+6. **Register** the folder as `project add` does: its `git` read from this machine, and `archived_at` from `backup.json`. Bindings are not made: the report gives one `shipfr project bind` command per repository key.
+7. **The review key (call 4).** When `backup.json` says `included`, the key is trusted only by a person, at a terminal:
+   - **Only the CLI's `backup restore`** with standard input and standard output terminals and no `--json`, as `issue approve` is ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#reviews)), after it shows the key's `key_id`, the project and how many of its reviews the key verifies, and the person types `yes`. The CLI writes the trust in its own process, never through the service, so no HTTP route or MCP tool can trust a key.
+   - **What it writes:** the key, read-only (0400), as `review-keys/<key_id>.key` in a 0700 folder, created exclusively when missing; and the project's UID added to `review-keys/<key_id>.json` ([the trust record](#amendment-to-adr-0026-trusted-review-keys)). The key is trusted for the projects that record lists and no other. It is never installed as `review.key`, so it never seals, and never verifies another project's reviews.
+   - **A key with this machine's own `review.key` fingerprint** (a restore on the machine that made the backup) is not written: the reviews already verify.
+   - **Every other restore** (MCP `backup_restore`, HTTP `restoreBackup`, the CLI without a terminal or with `--json`, or a person who doesn't confirm) trusts nothing and writes nothing for the key. The report lists each review verified on the source as unverified here, with the warning `restore.seal_unverified` and the command a person runs at a terminal to trust it: `shipfr backup trust <file>`.
 8. **Agent profiles:** each one missing from `agents.json` is added under its lock. One with the same name and other fields keeps this machine's, with the warning `restore.profile_kept`.
 9. **Rebuild the project's index** (`rebuildIndex` for its scope).
 10. **Record `project.restored`** in activity ([amendment](#amendment-to-adr-0024-a-restores-entry-call-5)), then **verify** and answer the report ([the restore report](#the-restore-report)).
 
 - **Restartable.** Each step finds its own work done and goes on:
-  - the target holds exactly the content part's files: go on; other bytes there: `conflict.folder_exists`, naming them;
-  - already registered at the target: skip;
-  - runtime rows present: keep them, and move the epoch on again (harmless: no claim is live);
-  - the key present by `key_id`: skip; profiles present: skip.
+  - the target holds exactly the content part's files: steps 2 to 4 go on without writing (step 2's and step 3's exceptions); other bytes there: `conflict.folder_exists`, naming them;
+  - not yet registered at the target: step 5 runs (rows kept if present, the epoch moved on); registered there: steps 5 and 6 are skipped;
+  - the key already trusted for the project: skip; profiles present: skip.
   - A restore killed at any step is finished by running the same command again, and a leftover `.<root>.restore-*` folder is removed by it.
+- **`shipfr backup trust <file>`** (CLI only, at a terminal, as step 7): trusts a backup's key for its project later, after a restore through MCP, HTTP or a script. It checks the backup as step 1 does, needs its project's UID registered here, shows the same confirmation and writes the same files. Without a terminal or with `--json` it is `review.person_required`, and nothing is written. It writes only in the data folder, never in the project.
 - **`--dry-run`** (`dry_run`) runs steps 1 to 3 and reports what steps 4 to 9 would do (the target folder, a relocation, the runtime rows, the key, the profiles), with the transfer audit. It writes nothing, not even the data folder.
 - **`--verify`** (`verify`) reads a restored project against the backup at any later time ([below](#the-restore-report)). It writes nothing.
-- **Who runs it.** With `--into`, the CLI runs the restore in its own process; otherwise through the service, as any write. The service reads the backup the caller names, as `importBundle` reads its bundle, and writes only a new folder in the home.
+- **Who runs it.** With `--into`, the CLI runs the restore in its own process; otherwise through the service, as any write. The service reads the backup the caller names, as `importBundle` reads its bundle, and writes only a new folder in the home. Step 7 always runs in the CLI's own process, after the service has answered steps 1 to 6.
 
 ### The link audit
 
@@ -200,13 +206,13 @@ One core module lists a project's links from its files:
 | `files` | Every manifest file present with the same SHA-256: `checked`, `missing[]`, `changed[]` |
 | `links` | Counts by kind; `missing[]` (`kind`, `from`, `to`, `why`); `already_unresolved[]` |
 | `attachments` | Images and documents in the backup present here with the same hash, and images named but never carried, with why |
-| `seals` | Counts verified on the source and here; `lost[]`, each review verified on the source and not here, with why |
+| `seals` | Counts verified on the source and here; `lost[]`, each review verified on the source and not here, with why (`not_trusted` when the key came in the backup and no person trusted it, with the `shipfr backup trust <file>` command) |
 | `runtime` | Restored: claims (all ended), the epoch before and after, executions by state; dropped rows; and `left_out`, as `backup.json` lists it |
 | `handoffs` | Each execution without an end in its file: its state here (`reset`), whether its last handoff reads, whether its issue can be claimed now, and the commands to go on (`shipfr issue claim ATL-42 --start`, then `shipfr execution show ATL-42`) |
 | `index` | Rebuilt, with its entry count |
 | `relocated` | The registry entry moved, or null |
 | `bindings` | One `shipfr project bind` command per repository key |
-| `ok` | True when no identity differs, no file is missing or changed, no link that resolved on the source is missing, every review verified on the source is verified here, and no claim of the project is live |
+| `ok` | True when no identity differs, no file is missing or changed, no link that resolved on the source is missing, every review verified on the source is verified here or waits only for a person's trust (`not_trusted`, counted apart), and no claim of the project is live |
 
 - **`apply`** answers the report as data, with a warning for each problem (`restore.link_missing`, `restore.seal_unverified`). The files and the registration stand whatever the report says.
 - **`verify`** with `ok: false` is the error `restore.differences` (`validation_failed`, exit 5) with the whole report in `details.report`, as `import bundle --verify` answers `import.differences`.
@@ -244,29 +250,32 @@ Exactly one of `--dry-run` and `--apply` is given, as for `import bundle`.
 | Back up | `backup create` | `backup_create` | `createBackup` | No |
 | List backups | `backup list` | `backup_list` | `listBackups` | No |
 | Restore, dry-run, verify | `backup restore` | `backup_restore` | `restoreBackup` | No |
+| Trust a backup's review key | `backup trust`, and `backup restore` at a terminal | No | No | No |
 | Upgrade | `project upgrade` | `project_upgrade` | `upgradeProject` | No |
 
 - One CLI group, `backup`, for the brief's `backup` and `restore` families (16.4), and `upgrade` under `project`.
-- MCP grows from 72 tools to 76. The HTTP methods need the token and are not browser routes ([ADR 0020](0020-browser-writes.md) is unchanged). The web app gets nothing new (call 12): a restored project appears in its project list as any registered project does.
+- MCP grows from 71 tools (`TOOLS` in `packages/mcp/src/tools.ts` on main) to 75. The HTTP methods need the token and are not browser routes ([ADR 0020](0020-browser-writes.md) is unchanged). The web app gets nothing new (call 12): a restored project appears in its project list as any registered project does.
 
 ### Codes
 
 | Code | Category (exit) | When |
 | --- | --- | --- |
-| `restore.invalid_backup` | `validation_failed` (5) | The file isn't a backup ShipFR can restore; `details.reason`: `not_zip`, `unsafe_entry`, `no_manifest`, `newer_format`, `missing_file`, `extra_file`, `bad_checksum` or `too_large`, and `details.path` |
+| `restore.invalid_backup` | `validation_failed` (5) | The file isn't a backup ShipFR can restore; `details.reason`: `not_zip`, `unsafe_entry`, `no_manifest`, `newer_format`, `missing_file`, `extra_file`, `bad_checksum`, `too_large` (an entry over its cap) or `name_collision` (names the target's volume can't tell apart), and `details.path` |
 | `restore.differences` | `validation_failed` (5) | `--verify` found a loss; `details.report` is the report |
 | `upgrade.stale_plan` | `conflict` (4) | The project changed since the dry run's `plan_revision` |
 | `export.exists`, `export.changed`, `export.too_large` | As in ADR 0025 | A backup's target exists, a file changed while backing up, or the zip would be too large |
 | `conflict.folder_exists` | `conflict` (4) | A restore's target exists, or holds other bytes than the backup's |
 | `conflict.project_moved` | `recovery_required` (4) | The backup's UID is registered here and its folder is present |
 | `conflict.stale_revision` | `conflict` (4) | An upgraded file changed since the dry run |
+| `review.person_required` | `validation_failed` (5) | `backup trust` without a terminal or with `--json`, as for an approval (ADR 0026) |
 | `schema.unsupported`, `io.failure`, `invalid_input` | As today | A newer file; a disk error (`details.errno`); a bad argument |
 
 | Warning or note | When |
 | --- | --- |
 | `backup.holds_review_key` (note) | A backup made with the key |
+| `backup.name_collision` (warning) | Two files whose names are equal after case folding or NFC normalisation, which a case-insensitive or normalising volume can't restore |
 | `restore.link_missing` (warning) | A link resolved on the source and not here |
-| `restore.seal_unverified` (warning) | A review verified on the source and not here |
+| `restore.seal_unverified` (warning) | A review verified on the source and not here, with why and, for a key no person trusted, the `shipfr backup trust <file>` command |
 | `restore.profile_kept` (warning) | A carried profile differs from this machine's of the same name |
 | `restore.relocated` (note) | The UID's registry entry, whose folder was gone, moved to the restored folder |
 | `schema.upgrade_available` (note) | On reads, when a step applies |
@@ -278,7 +287,7 @@ Exactly one of `--dry-run` and `--apply` is given, as for `import bundle`.
 | --- | --- | --- |
 | Files under `.shipfr/`, mount documents and images | Kept, byte for byte | Written, the same bytes and times to the second |
 | Images issue bodies name | Kept (call 10) | Written |
-| `review.key` | Kept unless `--no-review-key` | Installed, or added as a trusted key |
+| `review.key` | Kept unless `--no-review-key` | Trusted for this project only, and only by a person at a terminal (`backup restore` or `backup trust`); otherwise not used |
 | Claims, the claim epoch, executions | Kept, machine paths nulled | Imported, then the epoch moves on: no claim live, executions `reset` |
 | Agent profiles they name | Kept | Added when missing |
 | `archived_at` | Kept | Set |
@@ -337,10 +346,12 @@ Activity is not carried in a backup: it stays each machine's log, and old rows i
 
 ## Amendment to ADR 0026: trusted review keys
 
-A seal is checked with `review.key` and then each trusted key in `review-keys/` in the data folder: `verified` if any of them verifies it, `bad_seal` if there are keys and none does, `no_key` if there is none. Only `review.key` ever seals.
+A seal is checked with `review.key` and then each trusted key whose trust record lists the review's project: `verified` if any of them verifies it, `bad_seal` if there are keys for the project and none does, `no_key` if there is none. Only `review.key` ever seals.
 
-- **`review-keys/`** is 0700, each key `<key_id>.key`, 32 bytes, 0400, written only by a restore (created exclusively, never replaced). A file there that isn't a regular file of 32 bytes is skipped, as a bad `review.key` is never used.
-- **What it trusts:** any review sealed with that key, as on the machine that made it. Whoever holds a backup with its key can make reviews that verify wherever the key is trusted, as they could on the source. A backup is kept like a password, and `--no-review-key` leaves the key out (restored approvals then show unverified and stop satisfying `plan_approval` until a person approves again).
+- **`review-keys/`** is a folder of the data folder, mode 0700. For each trusted key it holds `<key_id>.key`, the 32 bytes at 0400, and `<key_id>.json`, its trust record. A `.key` file that isn't a regular file of 32 bytes, one without a readable record, and a record that doesn't parse are never used.
+- **The trust record** (`<key_id>.json`), UTF-8 JSON indented by two spaces, keys in this order: `schema_version` (`1`), `key_id`, and `projects`, a list sorted by `uid` of `uid` (the project's UID), `trusted_at` (a UTC timestamp), `trusted_by` (the actor) and `backup_created_at` (the backup's `created_at`). It is written under its own lock (`review-keys.lock`, the rules of `config.lock`) to a temporary file, fsynced and renamed, keeping the entries and keys it doesn't know. A key is trusted for a project only while the record lists the project's UID.
+- **Who writes it:** only the CLI's `backup restore` and `backup trust`, with standard input and standard output terminals and no `--json`, after the person confirms, in the CLI's own process. MCP, HTTP and every other call never write `review-keys/`, so an agent can't make its own sealed reviews verify by restoring a key it knows ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#reviews): ShipFR never records an approval through an agent's interface and never trusts one written into a file).
+- **What it trusts:** reviews of the listed projects sealed with that key, as on the machine that made them. Whoever holds the backup with its key can make reviews for those projects that verify here, as they could on the source, so a backup is kept like a password. `--no-review-key` leaves the key out: restored approvals then show unverified and stop satisfying `plan_approval` until a person approves again.
 - **Older builds** read only `review.key`, so on them a review checked by a trusted key shows unverified ([measured](#what-the-current-release-does-with-a-backup)).
 
 ADR 0026 links here.
@@ -354,7 +365,7 @@ All accepted as recommended (A), for the reasons below.
 | 1. What a backup covers | One project, with only its runtime rows | Matches `export archive` and the restore unit; a person moves projects one at a time | B: the whole data folder and every project in one file |
 | 2. The backup file | An ADR 0025 archive plus `shipfr-backup/` beside the project folder | One writer, one reader, one manifest rule; unpacked by hand it is still a project, and the key never lands inside the project folder | B: a new container (a tar, an SQLite file) |
 | 3. Runtime state | Claims, the epoch, executions (paths nulled) and their profiles, then the epoch moved on with `reason: reset`, `rotated_by: restore` | Executions read `reset` and are closed in their files; old leases visibly ended; no store schema change, and a new reason would make older builds read the store as damaged | B: nothing carried; unended executions `orphaned` forever |
-| 4. The review key | Carried unless `--no-review-key`; installed when none, else a read-only trusted key | Restored approvals stay verified; a machine with its own reviews loses nothing; older builds show them unverified, the safe side | B: installed only when none, else unverified; C: never carried |
+| 4. The review key (narrowed in review) | Carried unless `--no-review-key`; trusted read-only under `review-keys/`, for the restored project's UID only, and only by the CLI at a terminal after the person confirms | Restored approvals stay verified when a person says so; an agent can't restore a zip carrying a key it knows and make its own reviews verify (ADR 0026: never an approval through an agent's interface, never one trusted from a file); a machine with its own reviews loses nothing; older builds show them unverified, the safe side | B: installed only when none, else unverified; C: never carried; the plan's A: trusted by any restore, and installed as `review.key` when none |
 | 5. Activity | Left out, one `project.restored` entry | ADR 0024's machine log; old rows would sort as new by `seq` | B: carried and inserted |
 | 6. Where writes go | MCP and HTTP: `backups/` and a new folder in the home; the CLI also `--output` and `--into` from its own process | AC-4's three surfaces without a route that writes a caller's path (ADR 0025); `createProject`'s rule | B: backup and restore from the CLI only |
 | 7. A registered UID | Refused while its folder exists; relocated when gone | Never two copies of one UID on a machine; a lost disk restores in one step | B: always refused |
@@ -366,13 +377,14 @@ All accepted as recommended (A), for the reasons below.
 
 ## Consequences
 
-- **One file moves a project with its working state,** and the restore says what came through and what didn't. Approvals keep counting on the new machine, and no agent appears to still hold work.
+- **One file moves a project with its working state,** and the restore says what came through and what didn't. Approvals keep counting on the new machine once a person trusts the backup's key at a terminal (the restore asks), and no agent appears to still hold work.
+- **A restore by an agent or a script** leaves approvals unverified until a person runs `shipfr backup trust <file>`, and the report says so.
 - **A backup with its key is a secret.** It lives at 0600 in a 0700 folder by default; the guide and the answer say so.
 - **Backups accumulate** in `backups/`, one per run and per upgrade, with no pruning. `backup list` shows their sizes; a retention rule can come later.
 - **Unfinished work is continued, not resumed:** an execution that was running reads `reset`, and the next agent claims the issue, which opens a new execution, and reads the old handoff with `execution show`, as after a reset today.
-- **Undoing an upgrade on the same machine is two steps:** `project unregister`, then `backup restore` of the pre-upgrade snapshot, because a restore never writes over a registered folder (call 7).
+- **Undoing an upgrade on the same machine:** `project unregister`, then either move the upgraded folder aside and `backup restore` the pre-upgrade snapshot, or restore it with `--into` a new folder (HTTP and MCP name a new `folder` in the home). After unregistering, the old folder is still there, and a restore never writes over a folder that holds files (step 2) or a registered one whose folder is present (call 7).
 - **Links to other projects stay as written.** On a machine without those projects they are listed as missing, never rewritten.
-- **MCP grows to 76 tools.**
+- **MCP grows from 71 to 75 tools.**
 - **Windows is untested,** as for the rest of ShipFR. Names use `/`, and the reader refuses names that collide under case folding.
 - **Performance:** backup and restore of the bench fixture are measured by SHIP-345.7 and recorded here. No budget is set.
 
@@ -384,6 +396,8 @@ All accepted as recommended (A), for the reasons below.
 - **Carrying no runtime state** (call 3 B): unfinished executions stay `orphaned` and are never closed, and generations start again at 1.
 - **A `restore` epoch reason** (call 3): clearer, but `claim_epochs`' CHECK refuses it, and older builds would read the whole store as damaged.
 - **Replacing the target's review key** (call 4): every review the target sealed would show unverified.
+- **Installing the key as `review.key`, or trusting it for the whole data folder** (the plan's call 4): it would seal new reviews and verify every project's, so whoever holds the backup could make reviews that verify for projects the backup never held.
+- **Trusting a key from any restore** (the plan's call 4): an agent could restore a zip carrying a key it knows, and its own sealed reviews would then verify and satisfy `plan_approval`.
 - **Re-sealing restored reviews with the target's key** (call 4): reviews are never edited, and a seal made by the target would vouch for what it never saw.
 - **Carrying activity** (call 5 B): full history, but a new ordering rule for the log.
 - **Backup and restore from the CLI only** (call 6 B): narrows AC-4.
