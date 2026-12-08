@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { privateValue, subscribePrivate, updatePrivate } from "./private-cookies.ts";
+import { boundLegacy, privateValue, subscribePrivate, updatePrivate } from "./private-cookies.ts";
 
 /**
  * Who "you" are for My work (SHIP-299.4): the names this browser's person goes by, as an assignee or a claim's holder
@@ -56,6 +56,9 @@ export function meValue(names: readonly string[]): string | null {
 	}
 	return kept.length === 0 ? null : encodeURIComponent(kept.join("\n"));
 }
+
+// An old plain cookie kept names under no byte bound: it is sealed within this one.
+boundLegacy(ME_COOKIE, (text) => meValue(meFromValue(text)));
 
 let cached: { readonly value: string | undefined; readonly names: readonly string[] } | null = null;
 

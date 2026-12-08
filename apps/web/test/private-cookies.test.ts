@@ -265,7 +265,8 @@ describe("the private cookies", () => {
 	it("go on in memory when the key doesn't come in time, so the page still opens", async () => {
 		vi.useFakeTimers();
 		try {
-			const { jar, document } = cookieJar({ shipfr_recent_views: "1|abc::::" });
+			const places = recentViewsValue([view()]) ?? "";
+			const { jar, document } = cookieJar({ shipfr_recent_views: places });
 			const { cookies } = await page(document);
 			const loading = cookies.loadPrivateCookies(
 				() => new Promise<Outcome<WebKey>>(() => undefined),
@@ -275,11 +276,74 @@ describe("the private cookies", () => {
 			expect(cookies.privateMode()).toMatchObject({ kind: "memory" });
 			const mode = cookies.privateMode();
 			if (mode.kind === "memory") expect(mode.why).toContain("within 2.5 s");
-			expect(cookies.privateValue("shipfr_recent_views")).toBe("1|abc::::");
+			expect(cookies.privateValue("shipfr_recent_views")).toBe(places);
 			expect([...jar]).toStrictEqual([]);
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("seal from then on with a key that comes after the wait, what the page holds over what the cookies hold", async () => {
+		const key = await importSealKey(KEY);
+		const places = recentViewsValue([view()]) ?? "";
+		const { jar, document } = cookieJar({
+			shipfr_me: "Dana",
+			shipfr_recent_views_sealed: await sealValue(key, "shipfr_recent_views_sealed", places),
+		});
+		const { cookies, me } = await page(document);
+		let give: (answer: Outcome<WebKey>) => void = () => undefined;
+		vi.useFakeTimers();
+		try {
+			const loading = cookies.loadPrivateCookies(
+				() => new Promise<Outcome<WebKey>>((resolve) => (give = resolve)),
+			);
+			await vi.advanceTimersByTimeAsync(2500);
+			await loading;
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(cookies.privateMode()).toMatchObject({ kind: "memory" });
+		expect(cookies.privateValue("shipfr_recent_views")).toBeUndefined();
+		me.setMe(["Kim"]);
+
+		give(await keyAnswer()());
+		await vi.waitFor(() => expect(cookies.privateMode()).toStrictEqual({ kind: "sealed" }));
+		await cookies.privateWritten();
+		// The names chosen meanwhile are sealed; the places come from the sealed cookie.
+		expect(await openValue(key, "shipfr_me_sealed", jar.get("shipfr_me_sealed") ?? "")).toBe(
+			meValue(["Kim"]),
+		);
+		expect(cookies.privateValue("shipfr_recent_views")).toBe(places);
+		expect([...jar.keys()].sort()).toStrictEqual([
+			"shipfr_me_sealed",
+			"shipfr_recent_views_sealed",
+		]);
+	});
+
+	it("seal an old plain cookie within today's bounds, so the sealed one stays under 4,000 bytes", async () => {
+		// Before ADR 0033 the names had no byte bound and the places up to 3,072 bytes.
+		const names = Array.from({ length: 4 }, (_, n) => `${n}${"漢".repeat(99)}`);
+		const oldNames = encodeURIComponent(names.join("\n"));
+		const oldPlaces = `1|${Array.from(
+			{ length: MAX_RECENT_VIEWS },
+			(_, n) =>
+				`${n.toString(16).padStart(16, "0")}:b:PRJ${n}-128:PRJ${n}-131:12480:${encodeURIComponent("state=todo,in_progress&label=web,api&priority=urgent,high&sort=updated&assignee=dana")}`,
+		).join("|")}`;
+		expect(oldNames.length).toBeGreaterThan(MAX_ME_BYTES);
+		expect(oldPlaces.length).toBeGreaterThan(2800);
+		const { jar, document } = cookieJar({ shipfr_me: oldNames, shipfr_recent_views: oldPlaces });
+		const { cookies } = await page(document);
+		await cookies.loadPrivateCookies(keyAnswer());
+		expect(cookies.privateMode()).toStrictEqual({ kind: "sealed" });
+		for (const name of ["shipfr_me_sealed", "shipfr_recent_views_sealed"] as const) {
+			expect(`${name}=${jar.get(name)}`.length).toBeLessThan(4000);
+		}
+		const kept = meFromValue(cookies.privateValue("shipfr_me"));
+		expect(kept.length).toBeGreaterThan(0);
+		expect(kept).toStrictEqual(names.slice(0, kept.length));
+		const places = decodeRecentViews(cookies.privateValue("shipfr_recent_views"));
+		expect(places.length).toBeGreaterThan(0);
+		expect(places[0]?.project).toBe("0000000000000000");
 	});
 
 	it("go on in memory, not sealed, when opening the cookies fails", async () => {

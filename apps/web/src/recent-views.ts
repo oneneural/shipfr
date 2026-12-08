@@ -1,5 +1,5 @@
 import type { ProjectSummary } from "@shipfr/contracts";
-import { privateValue, updatePrivate } from "./private-cookies.ts";
+import { boundLegacy, privateValue, updatePrivate } from "./private-cookies.ts";
 import { projectRef } from "./state.ts";
 
 /**
@@ -227,6 +227,9 @@ export function recoveredTarget(
 // A scroll waiting to settle before it is kept. Each change is applied to the newest states, another tab's too
 // (`updatePrivate`), so two tabs don't undo each other's.
 let pendingScroll: { view: RecentView; timer: ReturnType<typeof setTimeout> } | null = null;
+
+// An old plain cookie held up to 3,072 bytes: it is sealed within today's budget.
+boundLegacy(RECENT_VIEWS_COOKIE, (text) => recentViewsValue(decodeRecentViews(text)));
 
 /** The states this browser keeps. */
 export function readRecentViews(): RecentView[] {

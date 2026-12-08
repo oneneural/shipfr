@@ -41,6 +41,24 @@ function changed(): void {
 	for (const listener of listeners) listener();
 }
 
+/** How each preference's owner keeps an old plain value within its own bounds: `me.ts`, `recent-views.ts`. */
+const legacyBounds = new Map<PrivateCookie, (text: string) => string | null>();
+
+/**
+ * Keeps an old plain cookie's text (from before ADR 0033, under older limits) within the preference's bounds now, so
+ * what is sealed from it stays under 4,000 bytes. Null drops it.
+ */
+export function boundLegacy(name: PrivateCookie, bound: (text: string) => string | null): void {
+	legacyBounds.set(name, bound);
+}
+
+/** An old plain cookie's text as kept: within its bounds, or undefined when there is nothing to keep. */
+function legacyText(name: PrivateCookie, plain: string | undefined): string | undefined {
+	if (plain === undefined || plain === "") return undefined;
+	const bound = legacyBounds.get(name);
+	return (bound === undefined ? plain : bound(plain)) ?? undefined;
+}
+
 /** Runs `work` after every sealing before it, one at a time. */
 function inTurn(work: () => Promise<void>): Promise<void> {
 	turn = turn.then(work).catch(() => undefined);
@@ -68,9 +86,12 @@ export async function loadPrivateCookies(
 	}
 	let why: string;
 	try {
-		const answer = await withinTime(fetchKey(), waitMs);
+		const pending = fetchKey();
+		const answer = await withinTime(pending, waitMs);
 		if (answer === undefined) {
 			why = `ShipFR didn't give this page its browser key within ${waitMs / 1000} s, so the names you go by and your recent lists last only while this page is open.`;
+			// A key that comes later still seals them, from then on.
+			void pending.then(lateKey, () => undefined);
 		} else if (answer.ok) {
 			key = await importSealKey(answer.value.key);
 			// The queue swallows a failure, so it is kept here: a page that couldn't open its cookies isn't sealed.
@@ -114,6 +135,41 @@ function messageOf(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * A key that came after the first render gave up waiting: the page seals from then on. What it holds in memory is
+ * newer than the sealed cookies, so it is sealed over them; what it doesn't hold is opened from them. A refusal, or a
+ * failure while sealing, leaves the page in memory.
+ */
+async function lateKey(answer: Outcome<WebKey>): Promise<void> {
+	if (!answer.ok || mode.kind !== "memory") return;
+	let late: CryptoKey;
+	try {
+		late = await importSealKey(answer.value.key);
+	} catch {
+		return;
+	}
+	const sealed: { ok?: true } = {};
+	await inTurn(async () => {
+		key = late;
+		try {
+			for (const name of NAMES) {
+				const held = values.get(name);
+				if (held !== undefined) await seal(name, held);
+				else {
+					const text = await openCookie(name);
+					if (text !== undefined) values.set(name, text);
+				}
+			}
+			sealed.ok = true;
+		} catch {
+			key = null;
+		}
+	});
+	if (sealed.ok !== true) return;
+	mode = { kind: "sealed" };
+	changed();
+}
+
 function keepInMemory(why: string): void {
 	key = null;
 	// The old plain cookies are read into memory and cleared: every server on this host receives them, and without a
@@ -121,7 +177,8 @@ function keepInMemory(why: string): void {
 	for (const name of NAMES) {
 		const plain = cookieValue(document.cookie, name);
 		if (plain === undefined) continue;
-		if (plain !== "") values.set(name, plain);
+		const text = legacyText(name, plain);
+		if (text !== undefined) values.set(name, text);
 		writeCookie(cookieText(name, null));
 	}
 	mode = { kind: "memory", why };
@@ -133,9 +190,10 @@ async function adopt(name: PrivateCookie): Promise<void> {
 	const text = await openCookie(name);
 	const plain = cookieValue(document.cookie, name);
 	if (plain !== undefined) {
-		if (text === undefined && plain !== "") {
-			values.set(name, plain);
-			await seal(name, plain);
+		const legacy = legacyText(name, plain);
+		if (text === undefined && legacy !== undefined) {
+			values.set(name, legacy);
+			await seal(name, legacy);
 		} else if (text !== undefined) values.set(name, text);
 		writeCookie(cookieText(name, null));
 	} else if (text !== undefined) values.set(name, text);
