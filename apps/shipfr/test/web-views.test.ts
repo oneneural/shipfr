@@ -1,8 +1,8 @@
 import type { Envelope, IssueList, ViewList, ViewShow, WebOpen } from "@shipfr/contracts";
 import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { axeViolations } from "../../../test/axe.ts";
 import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
-import { axeViolations } from "./axe.ts";
 import { machine } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsLive } from "./web-harness.ts";

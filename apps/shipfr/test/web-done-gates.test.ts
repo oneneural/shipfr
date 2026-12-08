@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Envelope, IssueCreate, IssueShow, WebOpen } from "@shipfr/contracts";
 import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { axeViolations } from "./axe.ts";
+import { axeViolations } from "../../../test/axe.ts";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";

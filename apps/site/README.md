@@ -1,0 +1,64 @@
+# @shipfr/site
+
+`shipfr.dev`: ShipFR's landing page and docs. A static [Astro](https://astro.build/) site with [Starlight](https://starlight.astro.build/) for `/docs/`, Tailwind CSS v4 and shadcn/ui on the product's tokens, served by Cloudflare Workers as static assets, free plan, deployed from `main`. It follows the product's design system ([DESIGN.md](../../DESIGN.md)): the same tokens, fonts and logo, in System, Light and Dark.
+
+## Run and test
+
+```bash
+pnpm install
+pnpm build:site                                   # writes apps/site/dist
+pnpm --filter @shipfr/site dev                    # http://localhost:4321, live reload
+pnpm build:site && pnpm vitest run --project site # unit and browser tests, against dist
+pnpm --filter @shipfr/site typecheck              # astro check
+pnpm --filter @shipfr/site deploy:check           # wrangler deploy --dry-run, after a build
+```
+
+`pnpm check` at the root builds, typechecks, lints and tests the site with everything else. The browser tests (`test/*.e2e.test.ts`) drive the installed Google Chrome against `dist` (`test/harness.ts`), and share axe with the web app's (`test/axe.ts` at the root).
+
+## Where things are
+
+| Path | What |
+| --- | --- |
+| `src/styles/tokens.css` | The tokens, on `[data-theme]`, with a `prefers-color-scheme` fallback for a page without JavaScript |
+| `src/styles/global.css` | Tailwind, `@astrojs/starlight-tailwind`, the fonts, and Starlight's colours from the tokens |
+| `src/lib/theme.ts` | The System, Light and Dark choice, stored under Starlight's key `starlight-theme` |
+| `src/components/` | `ThemeScript` (Starlight's ThemeProvider too), `ThemeSwitch` (Starlight's ThemeSelect too), `Nav`, `Footer`, `DocsFooter` (Starlight's Footer) |
+| `src/layouts/Site.astro` | The pages outside `/docs/`: `src/pages/` |
+| `src/content/docs/docs/` | The docs, served at `/docs/` |
+| `src/data/site.ts` | The addresses and the copy every page shares |
+
+## Deploy: Cloudflare Workers Builds
+
+Cloudflare builds the site from GitHub and deploys every merge to `main`; other branches and pull requests get preview links. `wrangler.jsonc` names the Worker (`shipfr-site`) and serves `dist` with `404.html` for a miss. Nothing is deployed from a laptop.
+
+| Setting | Value |
+| --- | --- |
+| Git repository | `oneneural/shipfr` |
+| Production branch (Git branch) | `main` |
+| Root directory | `apps/site` |
+| Build command | `pnpm install --frozen-lockfile --filter "@shipfr/site..." && pnpm build` |
+| Deploy command | `npx wrangler deploy` (the default) |
+| Preview command | `npx wrangler preview` (the default) |
+| Branch control | Enable Preview Builds: on |
+| Build variables | `NODE_VERSION` = `26.13.1`, `PNPM_VERSION` = `12.23.0`, `SKIP_DEPENDENCY_INSTALL` = `1` |
+| Build watch paths, include | `apps/site/*`, `docs/assets/brand/*`, `packages/cli/src/*`, `packages/mcp/docs/*`, `packages/service/docs/*`, `CHANGELOG.md`, `pnpm-lock.yaml` |
+| Build watch paths, exclude | none |
+| API token | the one Cloudflare generates |
+
+Why these:
+
+- **Node and pnpm:** Cloudflare's [build image](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/) (page updated 2026-10-29, read 2026-12-09) defaults to Node 24.22.1 and pnpm 9.10.0 and says "All versions are available for override": Node through `NODE_VERSION` (or a `.node-version` or `.nvmrc` file in the root directory), pnpm through Corepack from `packageManager` or `PNPM_VERSION`. It names no version list or limit, and preinstalls only Node 22 and 24, so Node 26 is fetched at build time; the first build after connecting the repo shows both versions in its log. The root directory has neither `.node-version` nor `packageManager` (they are at the repo root), so the variables pin the repo's versions.
+- **The install:** Cloudflare's automatic install doesn't document where it runs or which lockfile it reads, so it is off (`SKIP_DEPENDENCY_INSTALL`) and the build command runs pnpm itself. In the workspace, pnpm installs the site and the packages it uses, from the root lockfile, with the repo's `minimumReleaseAge`.
+- **Watch paths:** the site, the brand files its lockups come from, and what the reference pages and the changelog will be generated from.
+- **Wrangler** is a dev dependency of the site, so `npx wrangler` runs the locked version.
+
+## Connect the repo (the maintainers, once)
+
+1. In the Cloudflare dashboard, go to **Workers & Pages** and select **Create application**.
+2. Choose to import an existing Git repository, and select **GitHub**.
+3. When GitHub asks, install Cloudflare's GitHub app on `oneneural` with **Only select repositories**, and pick `oneneural/shipfr` alone.
+4. Select `oneneural/shipfr`. Name the Worker `shipfr-site` (it must match `name` in `wrangler.jsonc`, or the build fails).
+5. Enter the settings in the table above, then select **Save and Deploy**.
+6. Check: the first build passes, a pull request gets a preview link, and a merge to `main` deploys.
+
+The custom domain `shipfr.dev` and the redirect from `www.shipfr.dev` are added on the day the repo is published, not before.

@@ -1,0 +1,83 @@
+---
+/**
+ * The System, Light and Dark switch: three icon buttons in one group, each with its label and `aria-pressed`. On the
+ * landing pages (components/Nav.astro) and, as Starlight's ThemeSelect, in the docs, so every page shares one choice.
+ * Without JavaScript the page follows the system, and System shows pressed.
+ */
+const options = [
+	{ value: "system", label: "System" },
+	{ value: "light", label: "Light" },
+	{ value: "dark", label: "Dark" },
+] as const;
+---
+
+<div class="theme-switch inline-flex gap-0.5 rounded-lg border border-border-strong p-0.5" role="group" aria-label="Theme">
+	{
+		options.map(({ value, label }) => (
+			<button
+				type="button"
+				class="grid h-[26px] w-7 cursor-pointer place-items-center rounded-md border-0 bg-transparent p-0 text-faint transition-colors duration-150 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary aria-pressed:bg-muted aria-pressed:text-foreground"
+				data-theme-option={value}
+				aria-label={label}
+				title={label}
+				aria-pressed={value === "system" ? "true" : "false"}
+			>
+				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+					{value === "system" && (
+						<Fragment set:html={'<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>'} />
+					)}
+					{value === "light" && (
+						<Fragment set:html={'<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>'} />
+					)}
+					{value === "dark" && <Fragment set:html={'<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'} />}
+				</svg>
+			</button>
+		))
+	}
+</div>
+
+<script>
+	import { fromStored, resolveTheme, THEME_KEY, type ThemeChoice, toStored } from "../lib/theme.ts";
+
+	// One handler for every switch on the page (the docs show one in the header and one in the phone menu). A choice
+	// is stored where Starlight keeps it; with storage blocked it holds for the visit only.
+	const root = document.documentElement;
+	const dark = matchMedia("(prefers-color-scheme: dark)");
+
+	const current = (): ThemeChoice => {
+		const choice = root.dataset.themeChoice;
+		return choice === "light" || choice === "dark" ? choice : "system";
+	};
+
+	function apply(choice: ThemeChoice): void {
+		root.dataset.themeChoice = choice;
+		root.dataset.theme = resolveTheme(choice, dark.matches);
+		for (const button of document.querySelectorAll<HTMLButtonElement>("[data-theme-option]")) {
+			button.setAttribute("aria-pressed", String(button.dataset.themeOption === choice));
+		}
+	}
+
+	function store(choice: ThemeChoice): void {
+		try {
+			localStorage.setItem(THEME_KEY, toStored(choice));
+		} catch {
+			// Storage is blocked: the choice holds until the page is left.
+		}
+	}
+
+	document.addEventListener("click", (event) => {
+		const button = (event.target as Element | null)?.closest<HTMLButtonElement>("[data-theme-option]");
+		if (button === null || button === undefined) return;
+		const choice = fromStored(button.dataset.themeOption ?? null);
+		apply(choice);
+		store(choice);
+	});
+	// System follows the operating system live, and another tab's choice applies here too.
+	dark.addEventListener("change", () => {
+		if (current() === "system") apply("system");
+	});
+	addEventListener("storage", (event) => {
+		if (event.key === THEME_KEY) apply(fromStored(event.newValue));
+	});
+	apply(current());
+</script>

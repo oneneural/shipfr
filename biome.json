@@ -48,7 +48,12 @@
 	},
 	"overrides": [
 		{
-			"includes": ["vitest.config.ts", "apps/web/vite.config.ts", "**/test/**"],
+			"includes": [
+				"vitest.config.ts",
+				"apps/web/vite.config.ts",
+				"apps/site/astro.config.mjs",
+				"**/test/**"
+			],
 			"linter": {
 				"rules": {
 					"style": {
@@ -64,6 +69,17 @@
 				"rules": {
 					"style": {
 						"noProcessEnv": "off"
+					}
+				}
+			}
+		},
+		{
+			"includes": ["**/*.astro"],
+			"linter": {
+				"rules": {
+					"correctness": {
+						"noUnusedImports": "off",
+						"noUnusedVariables": "off"
 					}
 				}
 			}

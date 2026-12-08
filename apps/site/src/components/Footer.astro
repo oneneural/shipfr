@@ -1,0 +1,65 @@
+---
+/**
+ * The landing pages' footer (docs/design/website, "10. Footer"): the lockup, the tagline, the line and the license,
+ * then the product, learn and community columns.
+ */
+import { SITE } from "../data/site.ts";
+import Lockup from "./Lockup.astro";
+import Tagline from "./Tagline.astro";
+
+const columns = [
+	{
+		heading: "product",
+		links: [
+			{ label: "Docs", href: "/docs/" },
+			{ label: "Install", href: "/docs/install/" },
+			{ label: "Changelog", href: "/changelog/" },
+		],
+	},
+	{
+		heading: "learn",
+		links: [
+			{ label: "Quickstart", href: "/docs/quickstart/" },
+			{ label: "MCP setup", href: "/docs/connect-an-agent/" },
+			{ label: "File format", href: `${SITE.repo}/blob/main/docs/adr/0001-file-format-v1.md` },
+		],
+	},
+	{
+		heading: "community",
+		links: [
+			{ label: "GitHub", href: SITE.repo },
+			{ label: "YouTube", href: SITE.youtube },
+			{ label: "Report an issue", href: `${SITE.repo}/issues` },
+		],
+	},
+];
+---
+
+<footer class="border-t border-border" data-site-footer>
+	<div class="mx-auto grid max-w-[1280px] grid-cols-2 gap-6 px-[18px] pt-8 pb-12 text-sm md:grid-cols-[1.5fr_1fr_1fr_1fr] md:px-12 md:pt-12 md:pb-14">
+		<div class="col-span-2 md:col-span-1">
+			<a href="/" class="inline-block rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary"><Lockup height={24} /></a>
+			<div class="mt-4"><Tagline /></div>
+			<p class="mt-2.5 mb-0 text-[13px] leading-relaxed text-faint">
+				Issues, docs and decisions in one place, for solo developers and their coding agents. Made by OneNeural.
+				AGPL-3.0-or-later.
+			</p>
+		</div>
+		{
+			columns.map(({ heading, links }) => (
+				<div>
+					<h2 class="mt-0 mb-3 font-mono text-xs font-normal lowercase text-faint">{heading}</h2>
+					<ul class="m-0 list-none p-0">
+						{links.map(({ label, href }) => (
+							<li class="mb-2">
+								<a class="text-muted-foreground transition-colors duration-150 hover:text-foreground" href={href}>
+									{label}
+								</a>
+							</li>
+						))}
+					</ul>
+				</div>
+			))
+		}
+	</div>
+</footer>

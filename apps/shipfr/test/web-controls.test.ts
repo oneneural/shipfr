@@ -4,7 +4,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { ControlShow, Envelope, IssueClaim, WebOpen } from "@shipfr/contracts";
 import type { Browser, Page } from "playwright-core";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
-import { axeViolations } from "./axe.ts";
+import { axeViolations } from "../../../test/axe.ts";
 import { machine } from "./harness.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsLive } from "./web-harness.ts";

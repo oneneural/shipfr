@@ -15,11 +15,12 @@
 	"scripts": {
 		"build": "tsc -b",
 		"build:web": "pnpm --filter @shipfr/web build",
+		"build:site": "pnpm --filter @shipfr/site build",
 		"typecheck": "pnpm -r --workspace-concurrency=1 run typecheck",
 		"lint": "biome ci . && sherif && knip && node apps/shipfr/scripts/private-refs.ts",
 		"format": "biome check --write .",
 		"test": "vitest run",
-		"check": "pnpm build && pnpm build:web && pnpm typecheck && pnpm lint && pnpm test",
+		"check": "pnpm build && pnpm build:web && pnpm build:site && pnpm typecheck && pnpm lint && pnpm test",
 		"release:pack": "pnpm build && pnpm build:web && node apps/shipfr/scripts/pack.ts",
 		"release:smoke": "node apps/shipfr/scripts/smoke.ts",
 		"docs:images": "node apps/shipfr/scripts/screenshots.ts",
@@ -29,7 +30,9 @@
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.9",
 		"@types/node": "^26.6.11",
+		"axe-core": "4.14.1",
 		"knip": "^6.49.0",
+		"playwright-core": "1.65.1",
 		"sherif": "^1.13.0",
 		"typescript": "^7.0.2",
 		"vitest": "^5.1.2"
