@@ -551,7 +551,7 @@ describe("files an upgrade leaves (review r1)", () => {
 			[".shipfr/project.md", "refused"],
 		]);
 		expect(plan.left[0]?.message).toBe(
-			".shipfr/issues/ATL-2-api.md is read-only for this user; ShipFR leaves it as it is, so it is left as it is.",
+			".shipfr/issues/ATL-2-api.md is read-only for this user; ShipFR leaves it as it is.",
 		);
 		expect(plan.left[1]?.message).toContain("moves last");
 

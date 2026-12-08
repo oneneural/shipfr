@@ -450,14 +450,16 @@ async function planUpgrade(
 		}
 		if (judged.kind !== "planned") continue;
 		const held = blocked.has(entry.path)
-			? "has a write ShipFR stopped on and left blocked; that write's command settles it first"
+			? "has a write ShipFR stopped on and left blocked; that write's command settles it, and an upgrade leaves it as it is"
 			: await ports.content.shipfrFileRefusal(project.path, entry.path.slice(".shipfr/".length));
 		if (held !== null) {
 			left.push({
 				path: entry.path,
 				version: judged.version,
 				reason: "refused",
-				message: `${entry.path} ${held}, so it is left as it is.`,
+				message: held.endsWith("leaves it as it is")
+					? `${entry.path} ${held}.`
+					: `${entry.path} ${held}, so it is left as it is.`,
 			});
 			continue;
 		}
