@@ -21,7 +21,13 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { createEventLog, type EventLog } from "./event-log.ts";
 import { DEFAULT_HEARTBEAT_MS, eventStream } from "./event-stream.ts";
 import { isLocalPeer, isLoopbackPeer } from "./network.ts";
-import { createOwnerCheck, type OwnerAnswer, type OwnerCheck } from "./owner.ts";
+import {
+	type ConnectionEnds,
+	createOwnerCheck,
+	type OwnerAnswer,
+	type OwnerCheck,
+	type OwnerConnection,
+} from "./owner.ts";
 import { INPUT_SCHEMAS } from "./schemas.ts";
 import { NO_WEB_APP, PAGE_HEADERS, type WebApp, type WebFile } from "./web.ts";
 
@@ -71,6 +77,12 @@ export interface ServiceAppOptions {
 	readonly ownerUid?: number;
 	/** Finds who holds a connection's other end; this platform's check for `ownerUid` by default (tests fake it). */
 	readonly ownerCheck?: OwnerCheck;
+	/**
+	 * The ends each connection opened with (`runService` keeps them from the server's `connection` event), which the
+	 * peer and owner checks read: a reset socket no longer knows its own. None: the socket's ends as the request finds
+	 * them, and a request whose peer is unknown is refused.
+	 */
+	readonly connections?: ConnectionEnds;
 	/** One line for the service's log, such as an owner check that failed; never a request body or the token. */
 	readonly log?: (line: string) => void;
 }
@@ -126,16 +138,27 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	// A failed check is logged once per cause, so a refused flood doesn't fill the log.
 	const failures = new Set<string>();
 	const log = options.log ?? (() => undefined);
+	/** The ends of a request's connection: as it opened, else as its socket says now. */
+	const endsOf = (socket: NodeSocket): OwnerConnection =>
+		options.connections?.of(socket) ?? {
+			remoteAddress: socket.remoteAddress,
+			remotePort: socket.remotePort,
+			localAddress: socket.localAddress,
+			localPort: socket.localPort,
+		};
 	/** Whether a connection's other end is the owner: asked once per socket, fail closed (ADR 0033). */
-	const isOwner = async (socket: NodeSocket | undefined): Promise<boolean> => {
+	const isOwner = async (
+		socket: NodeSocket | undefined,
+		ends: OwnerConnection | undefined,
+	): Promise<boolean> => {
 		if (ownerCheck === undefined) return true;
 		let answer: Promise<OwnerAnswer> | undefined;
-		if (socket === undefined) {
+		if (socket === undefined || ends === undefined) {
 			answer = Promise.resolve({ kind: "failed", cause: "the request came on no socket" });
 		} else {
 			answer = owners.get(socket);
 			if (answer === undefined) {
-				answer = ownerCheck(socket).catch(
+				answer = ownerCheck(ends).catch(
 					(error: unknown): OwnerAnswer => ({
 						kind: "failed",
 						cause: error instanceof Error ? error.message : String(error),
@@ -200,7 +223,8 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		// On the network, every request's peer is checked first, whatever Host it names (ADR 0022). Off it, the
 		// service listens on 127.0.0.1 only, so every peer is this machine.
 		const socket = (c.env as NodeBindings | undefined)?.incoming?.socket;
-		const peer = socket?.remoteAddress;
+		const ends = socket === undefined ? undefined : endsOf(socket);
+		const peer = ends?.remoteAddress;
 		if (network !== undefined && !isLocalPeer(peer)) {
 			return refuse(
 				c,
@@ -210,11 +234,12 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			);
 		}
 		// A connection from this machine (loopback, or one of its own network addresses) must be the owner's, with the
-		// token or without, for the API and the pages alike (ADR 0033). Another machine keeps ADR 0022's rules.
+		// token or without, for the API and the pages alike (ADR 0033). Another machine keeps ADR 0022's rules. A peer
+		// that can't be told (no socket, or one reset before its ends were kept) is checked, and so refused.
 		if (
 			ownerCheck !== undefined &&
-			(socket === undefined || isThisMachine(peer, network)) &&
-			!(await isOwner(socket))
+			(peer === undefined || isThisMachine(peer, network)) &&
+			!(await isOwner(socket, ends))
 		) {
 			return refuse(
 				c,

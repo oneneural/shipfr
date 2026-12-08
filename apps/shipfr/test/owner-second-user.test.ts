@@ -1,7 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, statSync } from "node:fs";
 import { networkInterfaces } from "node:os";
-import type { Envelope, ServiceSet, ServiceStart, ServiceStatus } from "@shipfr/contracts";
+import type {
+	Envelope,
+	ProjectList,
+	ServiceSet,
+	ServiceStart,
+	ServiceStatus,
+} from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { bindTestPort } from "../../../test/ports.ts";
 import { spawns } from "../../../test/timeouts.ts";
@@ -37,6 +43,23 @@ function noSecondUser(): string | undefined {
 }
 
 const skip = noSecondUser();
+const python = spawnSync("python3", ["--version"]).status === 0;
+
+/**
+ * The second user's writes as another page would forge them, each on its own connection reset (RST) as soon as it is
+ * sent, so the service reads the request from a socket that no longer knows its peer. Python, since the second user
+ * can't reach this test's Node (it lives in the owner's home).
+ */
+const RESET_WRITES = `
+import socket, struct, sys
+port = int(sys.argv[1])
+for i in range(int(sys.argv[2])):
+    body = ('{"key":"R%s"}' % chr(65 + i)).encode()
+    s = socket.create_connection(("127.0.0.1", port))
+    s.sendall(b"POST /v1/createProject HTTP/1.1\\r\\nHost: 127.0.0.1:%d\\r\\nOrigin: http://127.0.0.1:%d\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\n\\r\\n" % (port, port, len(body)) + body)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    s.close()
+`;
 const here = Object.values(networkInterfaces())
 	.flat()
 	.find((i) => i !== undefined && i.family === "IPv4" && !i.internal)?.address;
@@ -124,6 +147,29 @@ describe.skipIf(skip !== undefined)(
 				expect(shipfr(["service", "status"], m.home, m).stdout).toContain(
 					"Owner check  enforced\n",
 				);
+			},
+		);
+
+		it.skipIf(!python)(
+			`can't write by resetting its connection once the request is sent${python ? "" : ": python3 is not installed"}`,
+			spawns,
+			async () => {
+				const m = machine();
+				const started = await startService(m);
+				const writes = spawnSync(
+					"unshare",
+					[...AS_SECOND_USER, "python3", "-I", "-c", RESET_WRITES, String(started.port), "20"],
+					{ encoding: "utf8", cwd: "/" },
+				);
+				expect(writes.stderr).toBe("");
+				expect(writes.status).toBe(0);
+				// A request on an open connection after them, refused as every one is.
+				expect(get("second", `${started.address}/v1/service`)).toStrictEqual(owner);
+				const list = JSON.parse(
+					shipfr(["project", "list", "--json"], m.home, m).stdout,
+				) as Envelope<ProjectList>;
+				if (!list.ok) throw new Error("project list failed");
+				expect(list.data.projects).toStrictEqual([]);
 			},
 		);
 

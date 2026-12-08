@@ -121,11 +121,12 @@ Before any route runs, each new connection from loopback (127/8, `::1`, `::ffff:
 | Platform | How |
 | --- | --- |
 | Linux | The row of `/proc/net/tcp` (an IPv4 peer) or `/proc/net/tcp6` (`::1`, a mapped peer, or an IPv4 client on an IPv6 socket) whose local address is the peer's and whose remote address is the service's; its `uid` column is compared with the owner's. A TIME_WAIT row is skipped. |
-| macOS | `lsof -nP -a -u <owner uid> -iTCP@<peer>:<port> -F n`, with a 2 s limit: the owner's socket whose local end is the peer's. lsof shows only the owner's own processes, so another user's socket isn't found. |
+| macOS | `lsof -nP -a -u <owner uid> -iTCP@<peer>:<port> -F n`, with a 2 s limit: the owner's socket whose local end is the peer's (an IPv6 socket's mapped `[::ffff:a.b.c.d]` form too). lsof shows only the owner's own processes, so another user's socket isn't found. |
 | Windows | Not checked: Node can't read a socket's owner. `GET /v1/service` says `owner_check: "unavailable"`. |
 
 - **Refused:** `403 service.refused`, `details.reason: "owner"`, message `This ShipFR belongs to another user on this machine.`, hint `Run your own: shipfr service start.`, before the token is judged.
 - **Fails closed:** an unreadable table, no row for the connection, or lsof missing, failing or too slow refuses the connection the same way and logs `owner check failed: <cause>` once per cause.
+- **The ends a connection opened with:** `runService` keeps each connection's addresses and ports from the server's `connection` event (`createConnectionEnds`), and both the peer and owner checks read those. A peer that resets its connection right after sending a request leaves a socket that no longer knows its peer; it is still judged by the ends it opened with, and a request whose peer can't be told at all is checked, and so refused.
 - **The owner's UID** comes from `apps/shipfr/src/bin.ts` as `ownerUid` (`RunServiceOptions`, `ServiceAppOptions`); a test passes its own `ownerCheck`. `GET /v1/service` says `owner_check: "enforced"` when it is checked.
 - **Its cost:** one read of the table and a string search per connection, under 2 ms of CPU with 5,000 sockets (`test/owner.test.ts` measures it against a plain read).
 - **A peer on another machine** of the private network keeps [the network rules](#on-the-local-network): there is no socket of this machine to look up.

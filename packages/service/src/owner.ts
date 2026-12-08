@@ -26,6 +26,32 @@ export interface OwnerConnection {
 /** Finds who holds the other end of one connection. */
 export type OwnerCheck = (connection: OwnerConnection) => Promise<OwnerAnswer>;
 
+/**
+ * The ends of each connection, kept when it opens. A socket the peer resets before its request is read forgets its
+ * own ends (`getpeername` fails), so the service judges every request by the ends its connection opened with.
+ */
+export interface ConnectionEnds {
+	/** Keeps a new connection's ends: the server's `connection` event calls it. */
+	opened(socket: OwnerConnection & object): void;
+	/** The ends kept for a socket; none for one `opened` never saw. */
+	of(socket: object): OwnerConnection | undefined;
+}
+
+export function createConnectionEnds(): ConnectionEnds {
+	const kept = new WeakMap<object, OwnerConnection>();
+	return {
+		opened(socket) {
+			kept.set(socket, {
+				remoteAddress: socket.remoteAddress,
+				remotePort: socket.remotePort,
+				localAddress: socket.localAddress,
+				localPort: socket.localPort,
+			});
+		},
+		of: (socket) => kept.get(socket),
+	};
+}
+
 /** How long `lsof` may take before the check gives up and refuses (ADR 0033). */
 export const LSOF_TIMEOUT_MS = 2000;
 
@@ -197,12 +223,16 @@ export function lsofOwnerCheck(
 	};
 }
 
-/** Whether `lsof -F n` output has a socket whose local end is `local` (`127.0.0.1:51234` or `[::1]:51234`). */
+/**
+ * Whether `lsof -F n` output has a socket whose local end is `local` (`127.0.0.1:51234` or `[::1]:51234`). An IPv6
+ * socket connected to an IPv4 address is printed mapped (`[::ffff:127.0.0.1]:51234`), and is the same end.
+ */
 export function lsofHolds(stdout: string, local: string): boolean {
 	for (const line of stdout.split("\n")) {
 		if (!line.startsWith("n")) continue;
-		const [from] = line.slice(1).trim().split("->");
-		if (from === local) return true;
+		const [from = ""] = line.slice(1).trim().split("->");
+		const mapped = /^\[::ffff:(\d+\.\d+\.\d+\.\d+)\](:\d+)$/i.exec(from);
+		if ((mapped === null ? from : `${mapped[1]}${mapped[2]}`) === local) return true;
 	}
 	return false;
 }

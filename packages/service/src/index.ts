@@ -13,6 +13,8 @@ export {
 export { DEFAULT_HEARTBEAT_MS } from "./event-stream.ts";
 export { ANY_IPV4, isLocalPeer, isLoopbackPeer, machineAddresses } from "./network.ts";
 export {
+	type ConnectionEnds,
+	createConnectionEnds,
 	createOwnerCheck,
 	LSOF_TIMEOUT_MS,
 	type LsofResult,

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { createAdaptorServer } from "@hono/node-server";
 import type {
 	ImageReader,
@@ -13,7 +13,7 @@ import { type ServiceFiles, type ServiceLock, serviceLockFor } from "@shipfr/sto
 import { createServiceApp } from "./app.ts";
 import { createEventLog, type EventLog } from "./event-log.ts";
 import { ANY_IPV4, machineAddresses } from "./network.ts";
-import { createOwnerCheck, type OwnerCheck } from "./owner.ts";
+import { createConnectionEnds, createOwnerCheck, type OwnerCheck } from "./owner.ts";
 import type { ProjectWatching } from "./watch.ts";
 import type { WebApp } from "./web.ts";
 
@@ -170,6 +170,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	};
 
 	const { watching } = options;
+	const connections = createConnectionEnds();
 	const app = createServiceApp({
 		api: watching === undefined ? options.api : followProjects(options.api, watching),
 		token,
@@ -182,7 +183,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		...(options.user === undefined ? {} : { user: options.user }),
 		...(options.images === undefined ? {} : { images: options.images }),
 		...(network ? { network: { addresses } } : {}),
-		...(ownerCheck === undefined ? {} : { ownerCheck }),
+		...(ownerCheck === undefined ? {} : { ownerCheck, connections }),
 		log: (line) => log(`${now().toISOString()} ${line}`),
 		activity: {
 			begin: () => {
@@ -209,6 +210,8 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		},
 	});
 	const server = createAdaptorServer({ fetch: app.fetch });
+	// Each connection's ends, kept as it opens, so a peer that resets it can't hide who it was (ADR 0033).
+	server.on("connection", (socket: Socket) => connections.opened(socket));
 
 	function stop(reason: StoppedReason): void {
 		if (stopping) return;

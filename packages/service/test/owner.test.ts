@@ -4,9 +4,12 @@ import { createConnection, createServer, type Server, type Socket } from "node:n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { API_ROUTES, type Outcome, type ServiceStatus, type ShipfrApi } from "@shipfr/contracts";
+import { createServiceFiles } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { bindTestPort } from "../../../test/ports.ts";
 import {
+	type ConnectionEnds,
+	createConnectionEnds,
 	createOwnerCheck,
 	createServiceApp,
 	type LsofResult,
@@ -17,8 +20,10 @@ import {
 	type OwnerConnection,
 	type ProcReader,
 	procOwnerCheck,
+	type RunServiceResult,
 	socketUid,
 } from "../src/index.ts";
+import { onTestPort } from "./listen.ts";
 
 // ADR 0033: only the service's own OS user reaches it from this machine. Linux finds the peer socket's owner in
 // /proc/net/tcp or tcp6, macOS asks lsof, and a check that can't tell refuses (fails closed).
@@ -355,6 +360,28 @@ describe("the owner check on macOS, from lsof", () => {
 		expect(lsofHolds(serviceOnly, "127.0.0.1:51234")).toBe(false);
 		expect(lsofHolds("n127.0.0.1:512345->127.0.0.1:4321\n", "127.0.0.1:51234")).toBe(false);
 	});
+
+	it("reads an IPv6 socket connected to an IPv4 address, which lsof prints mapped", async () => {
+		// Recorded form: a client's IPv6 socket to 127.0.0.1, and the service's own socket.
+		const mapped =
+			"p7003\nf25\nn[::ffff:127.0.0.1]:51234->[::ffff:127.0.0.1]:4321\np6420\nf31\nn127.0.0.1:4321->127.0.0.1:51234\n";
+		expect(lsofHolds(mapped, "127.0.0.1:51234")).toBe(true);
+		expect(lsofHolds(mapped, "127.0.0.1:51235")).toBe(false);
+		expect(await lsofOwnerCheck(501, { run: ran(mapped) })(conn4)).toStrictEqual({ kind: "owner" });
+		const peerMapped = {
+			...conn4,
+			remoteAddress: "::ffff:127.0.0.1",
+			localAddress: "::ffff:127.0.0.1",
+		};
+		expect(await lsofOwnerCheck(501, { run: ran(mapped) })(peerMapped)).toStrictEqual({
+			kind: "owner",
+		});
+		// Only the service's own mapped socket: another user's client.
+		const serviceOnly = "p6420\nf31\nn[::ffff:127.0.0.1]:4321->[::ffff:127.0.0.1]:51234\n";
+		expect(await lsofOwnerCheck(501, { run: ran(serviceOnly) })(conn4)).toStrictEqual({
+			kind: "other",
+		});
+	});
 });
 
 describe("createOwnerCheck", () => {
@@ -386,7 +413,11 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 		owner_check: "enforced",
 	});
 
-	function setup(answer: (connection: OwnerConnection) => OwnerAnswer, network = false) {
+	function setup(
+		answer: (connection: OwnerConnection) => OwnerAnswer,
+		network = false,
+		connections?: ConnectionEnds,
+	) {
 		const api = Object.fromEntries(
 			Object.keys(API_ROUTES).map((name) => [
 				name,
@@ -409,6 +440,7 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 			ownerCheck,
 			log: (line) => lines.push(line),
 			...(network ? { network: { addresses: () => [HERE] } } : {}),
+			...(connections === undefined ? {} : { connections }),
 		});
 		const socket = (peer = "127.0.0.1"): OwnerConnection => ({
 			remoteAddress: peer,
@@ -534,5 +566,125 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 		// Another machine on the private network: no socket of this machine to look up, so ADR 0022's rules alone.
 		expect((await send("/v1/service", socket("192.168.1.30"), lan)).status).toBe(200);
 		expect(asked).toHaveLength(2);
+	});
+
+	it("refuses a request whose socket no longer knows its peer (reset before the request was read)", async () => {
+		// The real check can't place a connection with no address; the owner's own connections pass.
+		const { send, asked, lines } = setup((c) =>
+			c.remoteAddress === undefined
+				? { kind: "failed", cause: "the connection has no address" }
+				: { kind: "owner" },
+		);
+		const reset: OwnerConnection = { localAddress: "127.0.0.1", localPort: PORT };
+		const page = { origin: `http://127.0.0.1:${PORT}`, "sec-fetch-site": "same-origin" };
+		expect(await refusal(await send("/v1/service", reset, { headers: page }))).toMatchObject({
+			status: 403,
+			reason: "owner",
+		});
+		expect(asked).toHaveLength(1);
+		expect(lines).toStrictEqual(["owner check failed: the connection has no address"]);
+	});
+
+	it("judges a connection by the ends it opened with, kept when it opened", async () => {
+		const connections = createConnectionEnds();
+		const { send, asked } = setup(() => ({ kind: "other" }), false, connections);
+		const live: { -readonly [K in keyof OwnerConnection]: OwnerConnection[K] } = {
+			remoteAddress: "127.0.0.1",
+			remotePort: PEER_PORT,
+			localAddress: "127.0.0.1",
+			localPort: PORT,
+		};
+		connections.opened(live);
+		// The peer resets the connection: its socket forgets the peer's end before the request is read.
+		live.remoteAddress = undefined;
+		live.remotePort = undefined;
+		expect(await refusal(await send("/v1/service", live))).toMatchObject({
+			status: 403,
+			reason: "owner",
+		});
+		expect(asked).toStrictEqual([
+			{
+				remoteAddress: "127.0.0.1",
+				remotePort: PEER_PORT,
+				localAddress: "127.0.0.1",
+				localPort: PORT,
+			},
+		]);
+		expect(connections.of(live)).toStrictEqual(asked[0]);
+		expect(connections.of({})).toBeUndefined();
+	});
+});
+
+describe("a running service and a connection reset after its request (ADR 0033)", () => {
+	const folders: string[] = [];
+	const running: Extract<RunServiceResult, { kind: "started" }>[] = [];
+	afterEach(async () => {
+		for (const service of running.splice(0)) {
+			service.stop("asked");
+			await service.stopped;
+		}
+		for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+	});
+
+	it("checks the connection by the ends it opened with, and never runs the request", async () => {
+		const root = mkdtempSync(join(tmpdir(), "shipfr-owner-reset-"));
+		folders.push(root);
+		const ran: string[] = [];
+		let reachedApi = (): void => undefined;
+		const atApi = new Promise<"api">((resolve) => {
+			reachedApi = () => resolve("api");
+		});
+		const api = Object.fromEntries(
+			Object.keys(API_ROUTES).map((name) => [
+				name,
+				async (): Promise<Outcome<string>> => {
+					ran.push(name);
+					reachedApi();
+					return { ok: true, value: name, warnings: [] };
+				},
+			]),
+		) as unknown as ShipfrApi;
+		const asked: OwnerConnection[] = [];
+		let answered = (): void => undefined;
+		const atGate = new Promise<"gate">((resolve) => {
+			answered = () => resolve("gate");
+		});
+		const result = await onTestPort({
+			api,
+			files: createServiceFiles(join(root, "data")),
+			idleMs: 60_000,
+			version: "0.2.0-pre.1",
+			pid: process.pid,
+			// Every connection is another user's.
+			ownerCheck: async (connection) => {
+				asked.push(connection);
+				queueMicrotask(answered);
+				return { kind: "other" };
+			},
+		});
+		if (result.kind !== "started") throw new Error(result.kind);
+		running.push(result);
+		const port = Number(new URL(result.status.address ?? "").port);
+
+		// A browser's write as another page would forge it, then a reset (RST) instead of waiting for the answer.
+		const client = createConnection(port, "127.0.0.1");
+		await new Promise<void>((resolve) => client.once("connect", resolve));
+		const clientPort = client.localPort;
+		client.write(
+			`POST /v1/listProjects HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: http://127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}`,
+			() => client.resetAndDestroy(),
+		);
+		// The request reaches the owner check (refused there) or, through a hole, the API.
+		expect(await Promise.race([atGate, atApi])).toBe("gate");
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		expect(ran).toStrictEqual([]);
+		expect(asked).toStrictEqual([
+			{
+				remoteAddress: "127.0.0.1",
+				remotePort: clientPort,
+				localAddress: "127.0.0.1",
+				localPort: port,
+			},
+		]);
 	});
 });
