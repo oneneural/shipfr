@@ -1,0 +1,488 @@
+import type { Outcome, ProjectUpgrade } from "@shipfr/contracts";
+import { revisionOf } from "@shipfr/markdown";
+import { describe, expect, it } from "vitest";
+import { type BackupPorts, createShipfr, PortFailure, type UpgradeStep } from "../src/index.ts";
+import { MemoryArchives, MemoryShipfrFiles } from "./archive-memory.ts";
+import {
+	ATLAS_UID,
+	descriptorText,
+	issueText,
+	MemoryContent,
+	MemoryRegistry,
+	memoryPorts,
+	uid,
+} from "./memory-ports.ts";
+
+// SHIP-345.6: `project upgrade` (ADR 0032, "Format upgrades", calls 8 and 9), its engine proven by a test-only step. A
+// dry run shows each file's diff and a plan revision and writes nothing; apply plans again under the lock, takes a
+// snapshot before its first write, writes each file by a journaled replace (records first, the descriptor last), stops
+// at a file changed meanwhile with the files done kept, and leaves newer and invalid files listed.
+
+const ROOT = "/home/dana/ShipFR/atlas";
+const BACKUPS = "/home/dana/.local/share/shipfr/backups";
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** The test-only step (ADR 0032, call 8): inserts `upgraded_by`, clears `obsolete`, and moves `schema_version`. */
+const STEP: UpgradeStep = {
+	id: "test.1-to-2",
+	from: 1,
+	to: 2,
+	applies: () => true,
+	edits: (data) => [
+		{ key: "upgraded_by", value: "test.1-to-2" },
+		...(Object.hasOwn(data, "obsolete") ? [{ key: "obsolete", value: null }] : []),
+	],
+};
+
+const DESCRIPTOR = descriptorText(ATLAS_UID, "ATL", "Atlas", [
+	"# a comment the upgrade keeps",
+	"extensions:",
+	"  acme:",
+	"    team: 'platform'   # and this one",
+]);
+const ISSUE_1 = issueText(1, {}, ["obsolete: yes", "x-tool: { keep: [1, 2] }"]).replace(
+	"Body of 1.",
+	"A body with ---\nschema_version: 1\nthat no step touches.",
+);
+const ISSUE_2 = issueText(2);
+const COMMENT = `---\nschema_version: 1\nissue_uid: "${uid(1)}"\n---\nHi.\n`;
+const REVIEW = `---\nschema_version: 1\nissue_uid: "${uid(1)}"\n---\n`;
+
+function atlas(steps: readonly UpgradeStep[] = [STEP]) {
+	const content = new MemoryContent()
+		.descriptor(ROOT, DESCRIPTOR)
+		.issue(ROOT, "ATL-1-sign-in.md", ISSUE_1)
+		.issue(ROOT, "ATL-2-api.md", ISSUE_2);
+	const files = new MemoryShipfrFiles()
+		.set(".shipfr/project.md", DESCRIPTOR)
+		.set(".shipfr/issues/ATL-1-sign-in.md", ISSUE_1)
+		.set(".shipfr/issues/ATL-2-api.md", ISSUE_2)
+		.set(".shipfr/comments/ATL-1-c1.md", COMMENT)
+		.set(".shipfr/reviews/ATL-1-r1.md", REVIEW)
+		.set(".shipfr/requests/ATL-1-q1-resolution.md", REVIEW);
+	content.shipfrFiles = files.files as Map<string, Uint8Array | string>;
+	const archives = new MemoryArchives();
+	let ensure: () => Promise<string> = async () => BACKUPS;
+	const backup: BackupPorts = {
+		files,
+		writer: archives.writer(),
+		folder: { path: BACKUPS, ensure: () => ensure(), list: async () => [] },
+		rows: {
+			readBackupRows: async () => ({
+				kind: "read",
+				schema: 7,
+				claimEpochs: [],
+				claims: [],
+				executions: [],
+			}),
+		},
+		key: { readKey: async () => ({ kind: "none" }) },
+		version: "0.12.0-test",
+	};
+	const registry = new MemoryRegistry().with({
+		uid: ATLAS_UID,
+		path: ROOT,
+		added_at: "2026-11-01T09:00:00Z",
+	});
+	const ports = memoryPorts(content, registry);
+	const written: number[] = [];
+	const api = createShipfr({
+		...ports,
+		backup,
+		upgrade: { steps, afterFile: (n) => written.push(n) },
+	});
+	return {
+		api,
+		ports,
+		content,
+		files,
+		archives,
+		written,
+		failSnapshot: (error: PortFailure) => {
+			ensure = async () => {
+				throw error;
+			};
+		},
+	};
+}
+
+const warningsOf = <T>(outcome: Outcome<T>) => (outcome.ok ? outcome.warnings : []);
+
+function ok<T>(outcome: Outcome<T>): T {
+	if (!outcome.ok) throw new Error(`${outcome.error.code}: ${outcome.error.message}`);
+	return outcome.value;
+}
+
+const text = (files: MemoryShipfrFiles, path: string): string =>
+	decoder.decode(files.files.get(path) as Uint8Array);
+
+const dryRun = (api: ReturnType<typeof atlas>["api"]): Promise<Outcome<ProjectUpgrade>> =>
+	api.upgradeProject({ scope: { cwd: ROOT }, mode: "dry_run" });
+
+const apply = (
+	api: ReturnType<typeof atlas>["api"],
+	plan_revision: string,
+): Promise<Outcome<ProjectUpgrade>> =>
+	api.upgradeProject({ scope: { cwd: ROOT }, mode: "apply", plan_revision, actor: "dana" });
+
+describe("project upgrade --dry-run", () => {
+	it("shows each file's diff and a plan revision, record files first and the descriptor last, and writes nothing", async () => {
+		const { api, content, files, archives } = atlas();
+		const before = new Map(files.files);
+		const plan = ok(await dryRun(api));
+
+		expect(plan.mode).toBe("dry_run");
+		expect(plan.latest).toBe(2);
+		expect(plan.descriptor_version).toBe(1);
+		expect(plan.up_to_date).toBe(false);
+		expect(plan.files.map((f) => f.path)).toEqual([
+			".shipfr/comments/ATL-1-c1.md",
+			".shipfr/issues/ATL-1-sign-in.md",
+			".shipfr/issues/ATL-2-api.md",
+			".shipfr/project.md",
+		]);
+		expect(plan.steps).toEqual([{ id: "test.1-to-2", from: 1, to: 2, files: 4 }]);
+		// Reviews and resolutions are sealed: counted, never planned.
+		expect(plan.sealed).toBe(2);
+		expect(plan.versions).toEqual([
+			{ folder: ".shipfr", version: 1, files: 1 },
+			{ folder: ".shipfr/comments", version: 1, files: 1 },
+			{ folder: ".shipfr/issues", version: 1, files: 2 },
+		]);
+		const issue = plan.files[1];
+		expect(issue?.revision).toBe(revisionOf(encoder.encode(ISSUE_1)));
+		expect(issue?.diff).toEqual([
+			{ op: " ", line: 1, text: "---" },
+			{ op: "-", line: 2, text: "schema_version: 1" },
+			{ op: "+", line: 2, text: "schema_version: 2" },
+			{ op: " ", line: 3, text: `uid: "${uid(1)}"` },
+			{ op: " ", line: 8, text: 'created_at: "2026-11-29T10:00:00Z"' },
+			{ op: "-", line: 9, text: "obsolete: yes" },
+			{ op: "+", line: 9, text: "obsolete: null" },
+			{ op: " ", line: 10, text: "x-tool: { keep: [1, 2] }" },
+			{ op: "+", line: 11, text: "upgraded_by: test.1-to-2" },
+			{ op: " ", line: 11, text: "---" },
+		]);
+		expect(plan.plan_revision).toMatch(/^sha256:[0-9a-f]{64}$/);
+		expect(plan.snapshot).toBeNull();
+
+		// Nothing written: no file, no snapshot, no journal entry.
+		expect(files.files).toEqual(before);
+		expect(content.shipfrReplaces).toEqual([]);
+		expect(archives.opened).toEqual([]);
+		expect(content.plans).toEqual([]);
+		// The same project plans the same revision.
+		expect(ok(await dryRun(api)).plan_revision).toBe(plan.plan_revision);
+	});
+
+	it("without a step answers that the project is at the newest format (call 8)", async () => {
+		const { api, archives } = atlas([]);
+		const plan = ok(await dryRun(api));
+		expect(plan.up_to_date).toBe(true);
+		expect(plan.latest).toBe(1);
+		expect(plan.files).toEqual([]);
+		expect(plan.steps).toEqual([]);
+		// Apply with that plan writes nothing, and takes no snapshot.
+		const applied = ok(await apply(api, plan.plan_revision));
+		expect(applied.snapshot).toBeNull();
+		expect(archives.opened).toEqual([]);
+	});
+
+	it("leaves newer and invalid files as they are, and lists each with why", async () => {
+		const { api, files } = atlas();
+		files
+			.set(".shipfr/issues/ATL-3-newer.md", issueText(3, { schema_version: "3" }))
+			.set(".shipfr/issues/ATL-4-broken.md", "---\nschema_version: [\n---\n")
+			.set(".shipfr/issues/ATL-5-no-version.md", issueText(5, { schema_version: null }))
+			.set(".shipfr/issues/ATL-6-link.md", "symlink")
+			.set(".shipfr/issues/ATL-7-flow.md", '---\n{schema_version: 1, uid: "x"}\n---\n');
+		const outcome = await dryRun(api);
+		const plan = ok(outcome);
+		expect(plan.left.map((l) => [l.path, l.reason, l.version])).toEqual([
+			[".shipfr/issues/ATL-3-newer.md", "newer", 3],
+			[".shipfr/issues/ATL-4-broken.md", "invalid", null],
+			[".shipfr/issues/ATL-5-no-version.md", "invalid", null],
+			[".shipfr/issues/ATL-6-link.md", "invalid", null],
+			[".shipfr/issues/ATL-7-flow.md", "refused", 1],
+		]);
+		expect(warningsOf(outcome).map((w) => w.code)).toEqual([
+			"schema.unsupported",
+			"upgrade.file_invalid",
+			"upgrade.file_invalid",
+			"upgrade.file_invalid",
+			"upgrade.file_invalid",
+		]);
+		expect(plan.files.map((f) => f.path)).not.toContain(".shipfr/issues/ATL-3-newer.md");
+
+		// Apply leaves them byte for byte.
+		const newer = files.files.get(".shipfr/issues/ATL-3-newer.md");
+		const broken = files.files.get(".shipfr/issues/ATL-4-broken.md");
+		const applied = ok(await apply(api, plan.plan_revision));
+		expect(applied.left).toEqual(plan.left);
+		expect(files.files.get(".shipfr/issues/ATL-3-newer.md")).toBe(newer);
+		expect(files.files.get(".shipfr/issues/ATL-4-broken.md")).toBe(broken);
+	});
+
+	it("never runs from a read: a read notes the upgrade and changes nothing", async () => {
+		const { api, files, content, archives } = atlas();
+		const before = new Map(files.files);
+		const shown = await api.showProject({ cwd: ROOT });
+		expect(shown.ok ? null : shown.error).toBeNull();
+		const note = warningsOf(shown).find((w) => w.code === "schema.upgrade_available");
+		expect(note?.severity).toBe("note");
+		expect(note?.message).toContain("shipfr project upgrade --dry-run");
+		const listed = await api.listIssues({ scope: { cwd: ROOT } });
+		expect(warningsOf(listed).map((w) => w.code)).toContain("schema.upgrade_available");
+		expect(files.files).toEqual(before);
+		expect(content.shipfrReplaces).toEqual([]);
+		expect(archives.opened).toEqual([]);
+
+		// Without a step, no note and nothing read for it.
+		const plain = atlas([]);
+		const none = await plain.api.showProject({ cwd: ROOT });
+		expect(warningsOf(none).map((w) => w.code)).not.toContain("schema.upgrade_available");
+	});
+});
+
+describe("project upgrade --apply", () => {
+	it("takes the snapshot before its first write, then writes each file, records first and the descriptor last", async () => {
+		const { api, content, files, archives, written, ports } = atlas();
+		const plan = ok(await dryRun(api));
+		// The snapshot is committed before any file is replaced.
+		let committedAtFirstWrite: boolean | undefined;
+		content.beforeShipfrReplace = () => {
+			committedAtFirstWrite ??= archives.committed;
+		};
+		const applied = ok(await apply(api, plan.plan_revision));
+
+		expect(committedAtFirstWrite).toBe(true);
+		expect(archives.opened).toEqual([`${BACKUPS}/ATL-20261129T123456Z-pre-upgrade.zip`]);
+		expect(archives.private).toBe(true);
+		// The snapshot holds the files as they were, and no review key.
+		const snapIssue = archives.entries.find(
+			(e) => e.path === "atlas/.shipfr/issues/ATL-1-sign-in.md",
+		);
+		expect(decoder.decode(snapIssue?.bytes ?? new Uint8Array())).toBe(ISSUE_1);
+		expect(archives.entries.map((e) => e.path)).not.toContain("shipfr-backup/review.key");
+		expect(applied.snapshot).toEqual({
+			path: `${BACKUPS}/ATL-20261129T123456Z-pre-upgrade.zip`,
+			size: 1234,
+		});
+
+		expect(content.shipfrReplaces).toEqual([
+			{ file: "comments/ATL-1-c1.md", locked: true },
+			{ file: "issues/ATL-1-sign-in.md", locked: true },
+			{ file: "issues/ATL-2-api.md", locked: true },
+			{ file: "project.md", locked: true },
+		]);
+		expect(written).toEqual([1, 2, 3, 4]);
+		// Each write went through the journal's begin, as `project.upgrade`, named relative to .shipfr/.
+		expect(content.plans.map((p) => p.file)).toEqual([
+			"comments/ATL-1-c1.md",
+			"issues/ATL-1-sign-in.md",
+			"issues/ATL-2-api.md",
+			"project.md",
+		]);
+		expect(ports.runtime.writes.size).toBe(0);
+		expect(applied.files.map((f) => f.new_revision)).toEqual(plan.files.map((f) => f.new_revision));
+		expect(applied.files.every((f) => f.diff === undefined)).toBe(true);
+		// Every byte but the edits kept: comments, extensions, unknown keys and the body.
+		expect(text(files, ".shipfr/issues/ATL-1-sign-in.md")).toBe(
+			ISSUE_1.replace("schema_version: 1\nuid", "schema_version: 2\nuid")
+				.replace("obsolete: yes", "obsolete: null")
+				.replace(
+					"x-tool: { keep: [1, 2] }\n",
+					"x-tool: { keep: [1, 2] }\nupgraded_by: test.1-to-2\n",
+				),
+		);
+		expect(text(files, ".shipfr/project.md")).toBe(
+			DESCRIPTOR.replace("schema_version: 1", "schema_version: 2").replace(
+				"    team: 'platform'   # and this one\n",
+				"    team: 'platform'   # and this one\nupgraded_by: test.1-to-2\n",
+			),
+		);
+		// Sealed files are never written.
+		expect(text(files, ".shipfr/reviews/ATL-1-r1.md")).toBe(REVIEW);
+		// One change for the whole upgrade, so clients read the project again.
+		expect(ports.events.changes.filter((c) => c.kind === "project.edited")).toHaveLength(1);
+
+		// Done: a new dry run has nothing left.
+		const after = ok(await dryRun(api));
+		expect(after.up_to_date).toBe(true);
+		expect(after.versions.every((v) => v.version === 2)).toBe(true);
+	});
+
+	it("writes nothing when the snapshot can't be taken", async () => {
+		const { api, content, files, failSnapshot } = atlas();
+		const before = new Map(files.files);
+		const plan = ok(await dryRun(api));
+		failSnapshot(
+			new PortFailure({ code: "io.failure", message: "backups/ is not a folder.", details: {} }),
+		);
+		const outcome = await apply(api, plan.plan_revision);
+		expect(outcome.ok).toBe(false);
+		if (outcome.ok) return;
+		expect(outcome.error.code).toBe("io.failure");
+		expect(outcome.error.message).toMatch(
+			/^No file was upgraded: the snapshot couldn't be taken\./,
+		);
+		expect(content.shipfrReplaces).toEqual([]);
+		expect(content.plans).toEqual([]);
+		expect(files.files).toEqual(before);
+	});
+
+	it("refuses a plan that changed since the dry run, writing nothing (upgrade.stale_plan)", async () => {
+		const { api, content, files, archives } = atlas();
+		const plan = ok(await dryRun(api));
+		files.set(".shipfr/issues/ATL-2-api.md", issueText(2, { title: '"Changed"' }));
+		const outcome = await apply(api, plan.plan_revision);
+		expect(outcome.ok).toBe(false);
+		if (outcome.ok) return;
+		expect(outcome.error.code).toBe("upgrade.stale_plan");
+		expect(outcome.error.details).toEqual({
+			expected: plan.plan_revision,
+			current: expect.stringMatching(/^sha256:/),
+		});
+		expect(content.shipfrReplaces).toEqual([]);
+		expect(archives.opened).toEqual([]);
+
+		// A new file at the old version changes the plan too.
+		const second = atlas();
+		const again = ok(await dryRun(second.api));
+		second.files.set(".shipfr/issues/ATL-9-new.md", issueText(9));
+		const refused = await apply(second.api, again.plan_revision);
+		expect(refused.ok ? null : refused.error.code).toBe("upgrade.stale_plan");
+	});
+
+	it("needs the plan revision, and a mode it knows", async () => {
+		const { api } = atlas();
+		const missing = await api.upgradeProject({ scope: { cwd: ROOT }, mode: "apply" });
+		expect(missing.ok ? null : missing.error.code).toBe("invalid_input");
+		const mode = await api.upgradeProject({
+			scope: { cwd: ROOT },
+			mode: "verify" as "apply",
+			plan_revision: "sha256:x",
+		});
+		expect(mode.ok ? null : mode.error.code).toBe("invalid_input");
+	});
+
+	it("stops at a file changed during the run, keeping the files done and losing nothing", async () => {
+		const { api, content, files, written } = atlas();
+		const plan = ok(await dryRun(api));
+		const changed = issueText(2, { title: '"Edited in an editor"' });
+		content.beforeShipfrReplace = (file) => {
+			if (file === "issues/ATL-2-api.md") files.set(".shipfr/issues/ATL-2-api.md", changed);
+		};
+		const outcome = await apply(api, plan.plan_revision);
+		expect(outcome.ok).toBe(false);
+		if (outcome.ok) return;
+		expect(outcome.error.code).toBe("conflict.stale_revision");
+		expect(outcome.error.message).toContain(
+			".shipfr/issues/ATL-2-api.md changed since the dry run",
+		);
+		expect(outcome.error.details).toMatchObject({
+			file: ".shipfr/issues/ATL-2-api.md",
+			upgraded: [".shipfr/comments/ATL-1-c1.md", ".shipfr/issues/ATL-1-sign-in.md"],
+		});
+		expect(written).toEqual([1, 2]);
+		// The person's edit is kept, the descriptor is still at 1, and no journal entry is left.
+		expect(text(files, ".shipfr/issues/ATL-2-api.md")).toBe(changed);
+		expect(text(files, ".shipfr/project.md")).toBe(DESCRIPTOR);
+		expect(content.shipfrReplaces.map((r) => r.file)).toEqual([
+			"comments/ATL-1-c1.md",
+			"issues/ATL-1-sign-in.md",
+		]);
+
+		// A new dry run lists only the files still to upgrade, and apply finishes them.
+		content.beforeShipfrReplace = undefined;
+		const rest = ok(await dryRun(api));
+		expect(rest.files.map((f) => f.path)).toEqual([
+			".shipfr/issues/ATL-2-api.md",
+			".shipfr/project.md",
+		]);
+		expect(rest.versions).toContainEqual({ folder: ".shipfr/issues", version: 1, files: 1 });
+		expect(rest.versions).toContainEqual({ folder: ".shipfr/issues", version: 2, files: 1 });
+		ok(await apply(api, rest.plan_revision));
+		expect(text(files, ".shipfr/issues/ATL-2-api.md")).toContain('title: "Edited in an editor"');
+		expect(text(files, ".shipfr/issues/ATL-2-api.md")).toContain("schema_version: 2");
+		expect(ok(await dryRun(api)).up_to_date).toBe(true);
+	});
+
+	it("refuses a project whose descriptor is newer than any step knows", async () => {
+		const { api, content, files } = atlas();
+		const newer = DESCRIPTOR.replace("schema_version: 1", "schema_version: 3");
+		content.descriptor(ROOT, newer);
+		files.set(".shipfr/project.md", newer);
+		const outcome = await dryRun(api);
+		expect(outcome.ok ? null : outcome.error.code).toBe("schema.unsupported");
+	});
+
+	it("refuses steps a bug could give", async () => {
+		const { api } = atlas([{ ...STEP, to: 3 }]);
+		const outcome = await dryRun(api);
+		expect(outcome.ok ? null : outcome.error.code).toBe("internal");
+		const twice = atlas([
+			STEP,
+			{ ...STEP, id: "test.2-to-3", from: 2, to: 3 },
+			{ ...STEP, id: "test.3-to-4", from: 3, to: 4 },
+		]);
+		// Three steps chain: 1 to 4 in one run.
+		const plan = ok(await dryRun(twice.api));
+		expect(plan.latest).toBe(4);
+		expect(plan.files[0]?.steps).toEqual(["test.1-to-2", "test.2-to-3", "test.3-to-4"]);
+	});
+});
+
+describe("an upgrade stopped mid-write", () => {
+	it("is settled by the next write: forward when its file landed, back when it didn't, blocked when it changed", async () => {
+		const { api, ports, content, files } = atlas();
+		const plan = ok(await dryRun(api));
+		const [comment, issue1, issue2] = plan.files;
+		if (comment === undefined || issue1 === undefined || issue2 === undefined)
+			throw new Error("plan");
+		// Three entries a killed process left: the comment landed, issue 1 didn't, issue 2 was edited meanwhile.
+		const entry = (file: string, expected: string, next: string) =>
+			ports.runtime.interrupted({
+				projectUid: ATLAS_UID,
+				operation: "project.upgrade",
+				key: null,
+				issueUid: null,
+				issueId: null,
+				file,
+				expectedRevision: expected,
+				newRevision: next,
+				temps: [`${file.replace(/[^/]+$/, "")}.${file.replace(/^.*\//, "")}.9.0000000b.tmp`],
+				planned: null,
+				startedAt: "2026-12-08T09:00:00.000Z",
+			});
+		// The comment's new bytes are in place, as after the rename.
+		files.set(
+			".shipfr/comments/ATL-1-c1.md",
+			COMMENT.replace("schema_version: 1", "schema_version: 2"),
+		);
+		const landedRevision = revisionOf(
+			files.files.get(".shipfr/comments/ATL-1-c1.md") as Uint8Array,
+		);
+		entry("comments/ATL-1-c1.md", comment.revision, landedRevision);
+		entry("issues/ATL-1-sign-in.md", issue1.revision, issue1.new_revision);
+		files.set(".shipfr/issues/ATL-2-api.md", issueText(2, { title: '"Edited meanwhile"' }));
+		const blockedId = entry("issues/ATL-2-api.md", issue2.revision, issue2.new_revision);
+
+		// The next write to the project settles them; a dry run never does.
+		const again = ok(await dryRun(api));
+		expect(ports.runtime.writes.size).toBe(3);
+		const applied = await apply(api, again.plan_revision);
+		expect(applied.ok ? null : applied.error).toBeNull();
+		expect(content.settled.map((s) => [s.file, s.direction])).toEqual([
+			["comments/ATL-1-c1.md", "forward"],
+			["issues/ATL-1-sign-in.md", "back"],
+			["issues/ATL-2-api.md", "back"],
+		]);
+		// The blocked entry is the upgrade's own, on a file the plan read as it is now: the apply drops it.
+		expect(ports.runtime.writes.has(blockedId)).toBe(false);
+		expect(ports.runtime.writes.size).toBe(0);
+		expect(text(files, ".shipfr/issues/ATL-2-api.md")).toContain('title: "Edited meanwhile"');
+		expect(text(files, ".shipfr/issues/ATL-2-api.md")).toContain("schema_version: 2");
+	});
+});

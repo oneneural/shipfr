@@ -186,6 +186,7 @@ import type {
 	SearchResult,
 } from "./search.ts";
 import type { SecretAllowance } from "./secrets.ts";
+import type { ProjectUpgrade, UpgradeProjectInput } from "./upgrade.ts";
 import type {
 	EditViewInput,
 	ListViewsInput,
@@ -987,6 +988,16 @@ export interface ShipfrApi {
 	 * `dry_run` checks the backup and says what it would do, and writes nothing.
 	 */
 	restoreBackup(input: RestoreBackupInput): Promise<Outcome<BackupRestored>>;
+	/**
+	 * `shipfr project upgrade` (ADR 0032, SHIP-345.6): moves the project's files to the newest format this ShipFR knows.
+	 * `dry_run` reads each file's `schema_version` and answers the files each step changes, with a line diff, the files
+	 * it leaves (newer, invalid) and `plan_revision`, and writes nothing. `apply`, under the project lock, plans again
+	 * (`upgrade.stale_plan` when the plan changed), takes a snapshot (a backup without the key in `backups/`), then
+	 * replaces each file by a journaled write expecting the dry run's revision, record files first and the descriptor
+	 * last; a file changed meanwhile stops it (`conflict.stale_revision`), with the files already done kept. Never runs
+	 * from a read.
+	 */
+	upgradeProject(input: UpgradeProjectInput): Promise<Outcome<ProjectUpgrade>>;
 	/**
 	 * `shipfr import csv|json <file>` (ADR 0019 section 3, SHIP-293.4): a CSV or JSON file into a project through its
 	 * config file's `columns` or `paths`, with `importBundle`'s modes, revisions and answers.

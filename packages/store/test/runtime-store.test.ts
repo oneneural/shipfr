@@ -302,6 +302,7 @@ describe("the runtime store", () => {
 			"request.resolve",
 			"control.create",
 			"control.ack",
+			"project.upgrade",
 		] as const)("reads back a %s entry left by a killed write", async (operation) => {
 			const store = open(tempFolder());
 			const id = await store.beginWrite(entry({ operation }));

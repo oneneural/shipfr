@@ -242,6 +242,7 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	createBackup: "/v1/createBackup",
 	listBackups: "/v1/listBackups",
 	restoreBackup: "/v1/restoreBackup",
+	upgradeProject: "/v1/upgradeProject",
 	importFile: "/v1/importFile",
 };
 

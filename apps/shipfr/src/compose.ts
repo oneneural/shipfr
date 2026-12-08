@@ -19,6 +19,7 @@ import {
 	type RestoreStep,
 	type RuntimeStore,
 	settleOnStart,
+	type UpgradePorts,
 } from "@shipfr/core";
 import {
 	createProjectWatching,
@@ -98,6 +99,11 @@ export interface AppIo {
 	readonly backupRows?: (rows: BackupRowsReader) => BackupRowsReader;
 	/** Tests only: called after each step of a restore, to stop the process there (the crash tests). */
 	readonly restoreStep?: (step: RestoreStep) => void;
+	/**
+	 * Tests only: the format upgrade's steps (ADR 0032, call 8: production has none) and a call after each file it
+	 * writes, to stop the process there.
+	 */
+	readonly upgrade?: UpgradePorts;
 	/** The Node binary and this script, so `shipfr service start` can run the service as a new process. */
 	readonly execPath?: string;
 	readonly entry?: string;
@@ -135,6 +141,7 @@ type ApiIo = Pick<
 	| "runtime"
 	| "backupRows"
 	| "restoreStep"
+	| "upgrade"
 >;
 
 /**
@@ -179,6 +186,8 @@ function realPorts(
 			trusted: createTrustedKeys(dataFolder),
 			...(io.restoreStep === undefined ? {} : { restoreStep: io.restoreStep }),
 		},
+		// No format upgrade step exists yet (ADR 0032, call 8); tests give their own.
+		...(io.upgrade === undefined ? {} : { upgrade: io.upgrade }),
 		registry: createFileRegistry(dataFolder),
 		agents: createFileAgents(dataFolder),
 		backlog: createBacklogReader(),

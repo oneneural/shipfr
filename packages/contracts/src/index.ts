@@ -873,6 +873,18 @@ export {
 	type WebOpenInput,
 } from "./service.ts";
 export type { ParsedSource } from "./source.ts";
+export type {
+	ProjectUpgrade,
+	UpgradeDiffLine,
+	UpgradeFile,
+	UpgradeLeft,
+	UpgradeLeftReason,
+	UpgradeMode,
+	UpgradeProjectInput,
+	UpgradeSnapshot,
+	UpgradeStepUse,
+	UpgradeVersionCount,
+} from "./upgrade.ts";
 export {
 	type EditViewInput,
 	ISSUE_QUERY_FIELDS,
