@@ -433,6 +433,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	exportBundle: { scope },
 	createBackup: { scope, review_key: true, dry_run: false },
 	listBackups: {},
+	restoreBackup: { scope, backup: "b.zip", folder: "atlas", mode: "dry_run" },
 	importFile: { scope, reader: "csv", file: "tickets.csv", mode: "dry_run" },
 	rankIssue: {
 		scope,

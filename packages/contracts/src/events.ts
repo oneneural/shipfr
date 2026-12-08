@@ -7,7 +7,7 @@ import type { ReviewDecision } from "./review.ts";
 
 /**
  * What changed. The service's own writes give one per successful write that wrote something (none for a failed or
- * unchanged one): `issue.created`, `issue.edited`, `project.added`, `project.relocated`, `project.archived`, `project.unarchived` and
+ * unchanged one): `issue.created`, `issue.edited`, `project.added`, `project.restored` (ADR 0032), `project.relocated`, `project.archived`, `project.unarchived` and
  * `project.unregistered` (ADR 0013); its claim calls give
  * `issue.claimed`, `issue.claim_renewed`, `issue.claim_released` and `issue.claim_revoked`, which change no file, and
  * `project.claims_reset` (issue null) when a project's claim epoch moves on and live claims end. Files changed outside
@@ -39,6 +39,7 @@ export type ChangeKind =
 	| "issue.claim_released"
 	| "issue.claim_revoked"
 	| "project.added"
+	| "project.restored"
 	| "project.edited"
 	| "project.claims_reset"
 	| "project.relocated"
@@ -157,6 +158,11 @@ export interface RecordChange {
 	 * the `override` review written with it (ADR 0026). Absent otherwise.
 	 */
 	readonly override?: MoveOverride;
+	/**
+	 * For a `project.restored` (ADR 0032): the backup's `created_at` and the ShipFR that wrote it. The activity entry
+	 * keeps them as its `fields`, in that order. Absent otherwise.
+	 */
+	readonly restore?: { readonly backup_created_at: string; readonly shipfr_version: string };
 	/**
 	 * Who made an `issue.edited` the service wrote, when the edit named someone: the claim holder's actor, else the
 	 * edit's `actor` (for a signed-in browser, the local user the service runs as); who made an `issue.created`, when

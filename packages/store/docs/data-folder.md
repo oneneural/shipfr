@@ -444,6 +444,7 @@ There is no function to change or remove a review. Core decides every value and 
 - **Read on every call,** never kept in memory, never printed, logged, sent or put in a project or an answer. A check never makes it.
 - **Never used or replaced** when `review.key` isn't a regular file of 32 bytes (a link, a folder, the wrong length): a seal is refused (`io.failure`, nothing written) and a check answers `no_key`. A looser mode is set back to 0600.
 - **Deleting it** makes every review this machine sealed unverified (`no_key`, then `bad_seal` once a new key is made with the next review). Copying it to another machine makes that machine trust these reviews.
+- **Trusted keys:** `check(message, seal, subject)` also tries the keys in [`review-keys/`](#trusted-review-keys-review-keys) whose record lists the subject. Only `review.key` ever seals.
 - **A backup carries it** as `shipfr-backup/review.key` (mode 0600 in a 0600 zip) unless `--no-review-key`, read through `createBackupKeyReader` ([backups](#backups-backups)); answers name it by `key_id` only.
 
 ## Evidence files
@@ -599,9 +600,9 @@ Without `--output` (and always from MCP and HTTP) it goes into the data folder's
 - **Only directly in `backups/`:** the name is the project key only when it is a valid key (letters and digits), else the project folder's name with every character but letters, digits, `.`, `_` and `-` replaced, and core checks that the opened file's real folder is `backups/` itself before writing, so a key written by hand in the descriptor (`../x`, `a/b`) never places a backup elsewhere.
 - **`list()`** reads each `*.zip` regular file in `backups/` (not a `.`-led name, never through a link): its size and `shipfr-backup/backup.json` alone, found through the zip's central directory and inflated with a cap of 16 MiB. A file it can't read is listed with why (`it is not a zip file`, `it has no shipfr-backup/backup.json`); nothing is written.
 - **`createBackupKeyReader(dataFolder)`** reads `review.key` for the backup: none when it isn't there, else its 32 bytes and `key_id`, the first 16 hex digits of their SHA-256. It never makes the key, and an error never holds its bytes.
-- **`readBackupRows(projectUid)`** on the runtime store reads the project's claim epoch row, its claims and its executions in one read transaction, as plain rows; the executions' worktree path and common Git directory are null, as machine paths. With no `runtime.sqlite` it answers empty rows. It never creates, migrates or writes the store.
+- **`readBackupRows(projectUid)`** on the runtime store reads the project's claim epoch row, its claims and its executions in one read transaction, as plain rows; the claims without their holder's digest, and the executions' worktree path and common Git directory null, as machine paths. With no `runtime.sqlite` it answers empty rows. It never creates, migrates or writes the store.
 
-## Reading a Backlog.md folder
+## Restoring a backup
 
 ### The zip reader
 
@@ -629,6 +630,32 @@ It reads the zip subset the writer makes, and what `zip` and Python's `zipfile` 
   `limit` is the caller's cap (a manifest's size, `MAX_IMAGE_BYTES`, 32 for `review.key`), never above `EXPORT_FILE_MAX_BYTES`; an entry declaring more is refused before its data is read, and a `limit` that isn't a safe non-negative integer is a `TypeError`.
   The `inflate` option is for tests that record each inflate.
   The archive keeps no entry's bytes: each `read` reads again, so a restore holds one entry at a time.
+
+### The restore's adapters
+
+`shipfr backup restore` ([ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md#restoring-calls-3-4-6-7)) uses these; core decides every step.
+
+- **`createBackupArchiveReader()`** opens the backup the caller names, relative to its folder, with `openZipFile(path, { maxTopFolders: 2, collisions: "list" })`. A missing file is `invalid_input`.
+- **`createRestoreFolders()`** is core's `RestoreFolders`:
+  - `inspect(target)` answers `missing`, `other` (not a folder) or `folder` with every entry below it, read with `lstat` (a link is `other`, never followed); `hash(target, path)` hashes one regular file.
+  - `stage(target)` makes `.<name>.restore-<8 hex>` beside the target (and the target's parents). Its `file` creates each file exclusively, writes, fsyncs, sets the modification time and hashes what is on disk; `tellsApart("case" | "normalization")` creates two probe files there to learn whether the volume folds names.
+  - `commit()` syncs the folders and renames the temporary folder to the target. Anything at the target just before the rename, even an empty folder, and a rename that would replace a folder holding files (`ENOTEMPTY`, `EEXIST`) or a file, answer `exists` and remove the temporary folder.
+  - `clearLeftovers(target)` removes only folders named exactly `.<name>.restore-<8 hex>` beside the target, which an earlier killed run left.
+  - `withTargetLock(target, work)` holds `locks/restore-<16 hex>.lock` (the SHA-256 of the target's path) while `work` runs, waiting up to 30 s for another restore of that target; a dead holder's lock is taken over, as every lock is.
+- **`importBackupRows(projectUid, rows, rotation)`** on the runtime store runs in one `BEGIN IMMEDIATE` transaction: it inserts the backup's epoch row, claims and executions only when the store has no claim, execution or epoch row of the project, using the columns this store has, then moves the project's claim epoch on by one with `reason: reset` and `rotated_by`. A row it can't insert rolls everything back as `restore.invalid_backup` (problem `runtime_rows`). `schema` is the store's version, which a backup's `runtime_schema` may not exceed.
+  A claim's `holder` is written empty (no token matches it) and an execution's `worktree_path` and `common_dir` null, whatever the rows hold, and the epoch moves past the highest imported claim's too, so none is live. `takenExecutions(projectUid, uids)` names the UIDs the store holds for another project, which an import would collide with; core refuses them before writing anything.
+
+### Trusted review keys, `review-keys/`
+
+`createTrustedKeys(dataFolder)` is core's `TrustedKeys`, wired only into the CLI's own process ([ADR 0032's amendment to ADR 0026](../../../docs/adr/0032-backup-restore-and-format-upgrades.md#amendment-to-adr-0026-trusted-review-keys)).
+
+- **`trust(key, keyId, project)`** makes `review-keys/` at 0700 (an existing one set back to 0700; one that isn't a folder is `io.failure`), then under `review-keys.lock`:
+  - creates `<key_id>.key` exclusively at 0400 and fsyncs it. One already there must be a regular file of the same 32 bytes, else `io.failure` and nothing more is written;
+  - writes `<key_id>.json`, the trust record, at 0600 through a temporary file and a rename, with this project's entry in place of an earlier one, every other project's entry and every key it doesn't know kept. A record it can't read is left as it is (`io.failure`).
+  - A key whose SHA-256 doesn't start with `keyId` is refused before anything is written.
+- **`read(keyId)`** answers the record, or null when there is none or it can't be used. **`verifies(key, message, seal)`** checks a backup's key before it is trusted.
+- **The seal check** (`createReviewSeals`) tries `review.key`, then each key in `review-keys/` whose record lists the review's project UID, path and SHA-256 and whose `.key` is a regular file of 32 bytes with that fingerprint. It parses the records again only when `review-keys/` changed (its inode, modification and change times), since every write there creates or renames a file in it, so a trust counts at once and a check doesn't parse every record.
+- **The key's bytes** are never in a message, an error's details or an answer: only `key_id`.
 
 ## Reading a Backlog.md folder
 

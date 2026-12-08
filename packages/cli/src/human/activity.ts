@@ -134,6 +134,10 @@ function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] = []): st
 		}
 		case "project.added":
 			return "added the project";
+		case "project.restored":
+			return entry.fields === null || entry.fields.length < 2
+				? "restored the project from a backup"
+				: `restored the project from a backup of ${entry.fields[0]} (ShipFR ${entry.fields[1]})`;
 		case "project.edited":
 			return entry.fields === null
 				? "changed the project"

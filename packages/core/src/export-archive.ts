@@ -648,7 +648,7 @@ function differences(before: Survey, after: Survey): string[] {
 	].sort(compare);
 }
 
-function shipfrRole(path: string): ExportFileRole {
+export function shipfrRole(path: string): ExportFileRole {
 	if (path === ".shipfr/project.md") return "descriptor";
 	const match = /^\.shipfr\/([^/]+)\/[^/]+\.md$/.exec(path);
 	return (match?.[1] === undefined ? undefined : SHIPFR_ROLES[match[1]]) ?? "other";

@@ -263,7 +263,20 @@ export type DiagnosticCode =
 	 * Two backed-up files whose names are equal after case folding or NFC normalisation (ADR 0032): kept, and a
 	 * case-insensitive or normalising volume can't restore both. The message names the pair.
 	 */
-	| "backup.name_collision";
+	| "backup.name_collision"
+	/** A review verified on the source isn't here (ADR 0032): why, and for an untrusted key, `shipfr backup trust`. */
+	| "restore.seal_unverified"
+	/** A carried agent profile differs from this machine's of the same name, which is kept (ADR 0032). */
+	| "restore.profile_kept"
+	/** The UID's registry entry, whose folder was gone, moved to the restored folder (ADR 0032). */
+	| "restore.relocated"
+	/**
+	 * The project was registered at the target before the restore imported its runtime rows (ADR 0032, step 5): the
+	 * rows weren't imported and the epoch didn't move on; the message says what to run.
+	 */
+	| "restore.import_skipped"
+	/** A carried execution row whose file isn't in the backup was left out (ADR 0032, call 11). */
+	| "restore.row_dropped";
 
 /** Errors make a file invalid; warnings and notes are shown and block nothing (ADR 0001). */
 export type Severity = "error" | "warning" | "note";

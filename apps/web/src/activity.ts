@@ -42,7 +42,13 @@ export const ACTIVITY_GROUPS: readonly {
 	{
 		group: "projects",
 		label: "Projects",
-		kinds: ["project.added", "project.edited", "project.archived", "project.unarchived"],
+		kinds: [
+			"project.added",
+			"project.restored",
+			"project.edited",
+			"project.archived",
+			"project.unarchived",
+		],
 	},
 ];
 
@@ -183,6 +189,11 @@ export function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] | 
 			};
 		case "project.added":
 			return { verb: "added the project", after: null };
+		case "project.restored":
+			return {
+				verb: "restored the project from a backup",
+				after: entry.fields === null || entry.fields.length < 1 ? null : `of ${entry.fields[0]}`,
+			};
 		case "project.edited":
 			return {
 				verb: "changed the project",

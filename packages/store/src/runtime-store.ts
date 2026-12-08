@@ -5,6 +5,9 @@ import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { type BackupRow, EXECUTION_OUTCOMES } from "@shipfr/contracts";
 import {
 	type AllClaimsRead,
+	type BackupRowsImport,
+	type BackupRowsImported,
+	type BackupRowsImporter,
 	type BackupRowsRead,
 	type BackupRowsReader,
 	type ClaimDecision,
@@ -180,7 +183,7 @@ export interface RuntimeStoreOptions {
 }
 
 /** The runtime store in `runtime.sqlite`, opened by its first use: the first write. */
-export interface FileRuntimeStore extends RuntimeStore, BackupRowsReader {
+export interface FileRuntimeStore extends RuntimeStore, BackupRowsReader, BackupRowsImporter {
 	readonly path: string;
 	/** Closes the database, if it was opened; the next use opens it again. */
 	close(): void;
@@ -757,6 +760,78 @@ export function createFileRuntimeStore(
 				return before?.seen_at ?? null;
 			});
 		},
+		schema: RUNTIME_SCHEMA_VERSION,
+		async importBackupRows(
+			projectUid: string,
+			rows: BackupRowsImport,
+			rotation: { readonly at: string; readonly by: string },
+		): Promise<BackupRowsImported> {
+			return use(({ db, statements }) => {
+				const has = (table: string): boolean =>
+					db.prepare(`SELECT 1 FROM ${table} WHERE project_uid = ? LIMIT 1`).get(projectUid) !==
+					undefined;
+				// This machine's own history of the project, or an earlier run's import: kept, the backup's not inserted.
+				const inserted = !has("claims") && !has("executions") && !has("claim_epochs");
+				if (inserted) {
+					try {
+						insertRows(db, "claim_epochs", projectUid, rows.claimEpochs);
+						insertRows(db, "claims", projectUid, rows.claims);
+						insertRows(db, "executions", projectUid, rows.executions);
+						// Read as any epoch row: one ShipFR didn't write throws here, inside the transaction.
+						epochOf(statements.epoch.get(projectUid) as EpochRow | undefined, path);
+					} catch (error) {
+						throw new PortFailure({
+							code: "restore.invalid_backup",
+							message: `The backup's runtime rows can't be inserted into ${path} (${reasonOf(error)}), so none were. The files stand; nothing else was changed.`,
+							hint: "Restore a backup ShipFR made, or unregister the project and restore without its runtime state.",
+							details: {
+								reason: "no_manifest",
+								problem: "runtime_rows",
+								path: "shipfr-backup/runtime.json",
+							},
+						});
+					}
+				}
+				const before = epochOf(statements.epoch.get(projectUid) as EpochRow | undefined, path);
+				// Past every claim's epoch, so none is live after the rotation, whatever the rows said.
+				const highest = Number(
+					(
+						db
+							.prepare("SELECT MAX(epoch) AS epoch FROM claims WHERE project_uid = ?")
+							.get(projectUid) as { epoch: number | null } | undefined
+					)?.epoch ?? 0,
+				);
+				const from = Math.max(before.epoch, highest);
+				if (from > before.epoch) {
+					db.prepare(
+						`INSERT INTO claim_epochs (project_uid, epoch, rotated_at, reason, rotated_by) VALUES (?, ?, ?, 'reset', ?)
+							ON CONFLICT (project_uid) DO UPDATE SET epoch = excluded.epoch`,
+					).run(projectUid, from, rotation.at, rotation.by);
+				}
+				statements.rotate.run(projectUid, rotation.at, "reset", rotation.by);
+				return { inserted, epoch: { before: before.epoch, after: from + 1 } };
+			});
+		},
+		async takenExecutions(
+			projectUid: string,
+			uids: readonly string[],
+		): Promise<readonly { readonly uid: string; readonly project_uid: string }[]> {
+			if (uids.length === 0) return [];
+			const read = await readClaimTables((tables) => {
+				if (tables === null || !tables.executions) return [];
+				const taken: { uid: string; project_uid: string }[] = [];
+				const find = tables.db.prepare(
+					"SELECT uid, project_uid FROM executions WHERE uid = ? AND project_uid != ?",
+				);
+				for (const uid of uids) {
+					const row = find.get(uid, projectUid) as { uid: string; project_uid: string } | undefined;
+					if (row !== undefined) taken.push({ uid: row.uid, project_uid: row.project_uid });
+				}
+				return taken;
+			});
+			// A store that can't be read fails the import itself, with its own error.
+			return Array.isArray(read) ? read : [];
+		},
 		async readBackupRows(projectUid: string): Promise<BackupRowsRead> {
 			return readClaimTables((tables): BackupRowsRead => {
 				if (tables === null) {
@@ -779,7 +854,10 @@ export function createFileRuntimeStore(
 					claimEpochs: tables.epochs
 						? rows("SELECT * FROM claim_epochs WHERE project_uid = ?")
 						: [],
-					claims: rows("SELECT * FROM claims WHERE project_uid = ? ORDER BY issue_uid"),
+					// A holder's digest stays this machine's (ADR 0032): a backup never carries it.
+					claims: rows("SELECT * FROM claims WHERE project_uid = ? ORDER BY issue_uid").map(
+						({ holder: _holder, ...row }) => row,
+					),
 					// The work tree and the Git folder are this machine's: never in a backup.
 					executions: tables.executions
 						? rows("SELECT * FROM executions WHERE project_uid = ? ORDER BY uid").map((row) => ({
@@ -1408,6 +1486,43 @@ const SQLITE_CANTOPEN = 14;
 const SQLITE_NOTADB = 26;
 
 /** An SQLite error as the typed failure it means; a `PortFailure` is passed through. */
+/**
+ * Inserts a backup's rows of one project into a table as read (ADR 0032): only the columns the table has at this
+ * schema, each row's `project_uid` the project's. A value the table refuses (its type, a CHECK) throws.
+ */
+function insertRows(
+	db: DatabaseSync,
+	table: "claim_epochs" | "claims" | "executions",
+	projectUid: string,
+	rows: readonly BackupRow[],
+): void {
+	const columns = new Set(
+		(db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[]).map(
+			(column) => column.name,
+		),
+	);
+	// This machine's values in place of the backup's: a holder's digest never travels, and a machine path is never
+	// another machine's (ADR 0032).
+	const own: Readonly<Record<string, string | null>> =
+		table === "claims"
+			? { holder: "" }
+			: table === "executions"
+				? { worktree_path: null, common_dir: null }
+				: {};
+	for (const row of rows) {
+		const names = [
+			...Object.keys(row).filter(
+				(name) => columns.has(name) && name !== "project_uid" && !(name in own),
+			),
+			...Object.keys(own).filter((name) => columns.has(name)),
+		];
+		const values = names.map((name) => (name in own ? (own[name] ?? null) : (row[name] ?? null)));
+		db.prepare(
+			`INSERT INTO ${table} (project_uid${names.map((name) => `, "${name}"`).join("")}) VALUES (?${names.map(() => ", ?").join("")})`,
+		).run(projectUid, ...values);
+	}
+}
+
 function asPortFailure(error: unknown, path: string): PortFailure {
 	if (error instanceof PortFailure) return error;
 	const errcode =

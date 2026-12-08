@@ -8,6 +8,9 @@
 // - `renamed`: just after that rename or link;
 // - `receipt`: after the write and its read-back, just before the entry ends with the receipt.
 // Without the variable it is `shipfr`. A service it starts runs this file too, with the same variable.
+// SHIPFR_TEST_RESTORE kills a `backup restore` after one of its steps (ADR 0032): `files` (written in the temporary
+// folder), `rename`, `runtime`, `registry` or `key` (trusted at the terminal). SHIPFR_TEST_TTY=1 makes standard input
+// and output read as a terminal, for a restore that asks to trust its key.
 import { link, open, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import process from "node:process";
@@ -16,6 +19,8 @@ import type { FileOps } from "@shipfr/store";
 import { main } from "../src/compose.ts";
 
 const at = process.env.SHIPFR_TEST_CRASH ?? "";
+const restoreAt = process.env.SHIPFR_TEST_RESTORE ?? "";
+const tty = process.env.SHIPFR_TEST_TTY === "1";
 const die = (): never => {
 	process.kill(process.pid, "SIGKILL");
 	throw new Error("unreachable");
@@ -77,8 +82,8 @@ process.exitCode = await main({
 	env: process.env,
 	platform: process.platform,
 	home: homedir(),
-	stdin: process.stdin,
-	stdout: process.stdout,
+	stdin: tty ? Object.assign(process.stdin, { isTTY: true }) : process.stdin,
+	stdout: tty ? Object.assign(process.stdout, { isTTY: true }) : process.stdout,
 	stderr: process.stderr,
 	stdio: { input: process.stdin, output: process.stdout },
 	execPath: process.execPath,
@@ -89,4 +94,11 @@ process.exitCode = await main({
 		process.once("SIGINT", stop);
 	},
 	...(at === "" ? {} : { fileOps, runtime }),
+	...(restoreAt === ""
+		? {}
+		: {
+				restoreStep: (step: string) => {
+					if (step === restoreAt) die();
+				},
+			}),
 });

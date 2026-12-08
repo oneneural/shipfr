@@ -1980,6 +1980,7 @@ try {
 				"activity_list",
 				"backup_create",
 				"backup_list",
+				"backup_restore",
 				"control_ack",
 				"control_list",
 				"cycle_create",

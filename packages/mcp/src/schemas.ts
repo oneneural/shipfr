@@ -155,6 +155,11 @@ export type BackupCreateArgs = Project & {
 	readonly dry_run?: boolean;
 };
 export type BackupListArgs = Record<string, never>;
+export type BackupRestoreArgs = {
+	readonly backup: string;
+	readonly folder?: string;
+	readonly mode: "dry_run" | "apply";
+};
 export type WorkflowShowArgs = Project;
 export type IssueListArgs = Project & Omit<ListIssuesInput, "scope"> & Paging;
 export type IssueReadyArgs = Project & Omit<ReadyIssuesInput, "scope">;
@@ -508,6 +513,29 @@ export const backupCreateSchema = exact<BackupCreateArgs>()(
 );
 
 export const backupListSchema = exact<BackupListArgs>()(z.strictObject({}));
+
+export const backupRestoreSchema = exact<BackupRestoreArgs>()(
+	z.strictObject({
+		backup: z
+			.string()
+			.min(1)
+			.describe(
+				"The backup file to restore, relative to the server's folder or absolute, such as one backup_list names. Read only.",
+			),
+		folder: z
+			.string()
+			.min(1)
+			.describe(
+				"The new folder in the home to restore into: one name, not starting with a dot. Default: the backup's top folder's name.",
+			)
+			.exactOptional(),
+		mode: z
+			.enum(["dry_run", "apply"])
+			.describe(
+				"dry_run checks the backup and says what a restore would do, writing nothing; apply restores.",
+			),
+	}),
+);
 
 export const workflowShowSchema = exact<WorkflowShowArgs>()(z.strictObject({ project }));
 

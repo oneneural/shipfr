@@ -15,6 +15,7 @@ import type {
 	Outcome,
 	ParsedSource,
 	ShipfrError,
+	TrustRecord,
 } from "@shipfr/contracts";
 import type { BodyLineEdit, NestedMapping, NewExecutionEntry } from "@shipfr/markdown";
 import type { SecretPolicy } from "./secret-writes.ts";
@@ -2300,8 +2301,22 @@ export interface ReviewSeals {
 	 * `PortFailure` when the key can't be read or made; a key file that isn't 32 bytes is never replaced.
 	 */
 	seal(message: string): Promise<string>;
-	/** Whether `seal` is the message's seal under the key here. Never makes a key; a key it can't read is `no_key`. */
-	check(message: string, seal: string): Promise<SealCheck>;
+	/**
+	 * Whether `seal` is the message's seal under the key here, or, for a `subject` a trusted key's record lists, under
+	 * that key (ADR 0032's amendment to ADR 0026): `verified` if a key verifies it, `bad_seal` if a key could check it and
+	 * none does, `no_key` if none could. Never makes a key; a key it can't read is `no_key`.
+	 */
+	check(message: string, seal: string, subject?: SealSubject): Promise<SealCheck>;
+}
+
+/** The file a seal is checked for: a trusted key verifies only the reviews its record lists, by these. */
+export interface SealSubject {
+	/** The registered project the file is read in: never the file's own `project_uid`. */
+	readonly projectUid: string;
+	/** Relative to the project root (`.shipfr/reviews/ATL-1-r1.md`). */
+	readonly path: string;
+	/** The hexadecimal SHA-256 of the file's bytes. */
+	readonly sha256: string;
 }
 
 export interface Ports {
@@ -2497,6 +2512,153 @@ export interface BackupPorts {
 	readonly key: BackupKeyReader;
 	/** The ShipFR version the manifests name. */
 	readonly version: string;
+	/** Restores (ADR 0032, SHIP-345.4): reading a backup, writing its folder, importing its rows, trusting its key. */
+	readonly archive?: BackupArchiveReader;
+	readonly restore?: RestoreFolders;
+	readonly importer?: BackupRowsImporter;
+	readonly trusted?: TrustedKeys;
+	/** Tests only: called after each step of a restore, to stop the process there (the crash tests). */
+	readonly restoreStep?: (step: RestoreStep) => void;
+}
+
+/** The steps a restore can be stopped after, in order (ADR 0032): `key` is the terminal's trust, in the CLI. */
+export type RestoreStep = "files" | "rename" | "runtime" | "registry" | "key";
+
+/** One entry of a backup, as the safe zip reader gives it (SHIP-345.2). */
+export interface BackupArchiveEntry {
+	/** The name as stored, `/`-separated; a folder's ends in `/`. */
+	readonly path: string;
+	readonly kind: "file" | "folder";
+	/** The size it declares, which a read never inflates beyond. */
+	readonly size: number;
+	/** ISO 8601 in UTC, to the second. */
+	readonly modifiedAt: string;
+}
+
+/** A backup opened read-only, every header and name checked; no entry's data held. */
+export interface BackupArchive {
+	/** The backup's absolute path. */
+	readonly path: string;
+	readonly entries: readonly BackupArchiveEntry[];
+	/** The top folders, in the order they first appear. */
+	readonly topFolders: readonly string[];
+	/** Names a case-insensitive or normalising volume can't tell apart, judged against the target (step 4). */
+	readonly collisions: readonly {
+		readonly paths: readonly [string, string];
+		readonly kind: "normalization" | "case";
+	}[];
+	/**
+	 * One entry's bytes, checked against its size and CRC-32, never more than `limit`; throws `PortFailure`
+	 * (`restore.invalid_backup`) otherwise.
+	 */
+	read(entry: BackupArchiveEntry, limit: number): Promise<Uint8Array>;
+	close(): Promise<void>;
+}
+
+/**
+ * Opens a backup with the safe zip reader: at most two top folders, colliding names listed. An unsafe or damaged zip
+ * throws `PortFailure` (`restore.invalid_backup`); a file that can't be opened, `io.failure`.
+ */
+export interface BackupArchiveReader {
+	/** The backup at `path` resolved against `base`. */
+	open(base: string, path: string): Promise<BackupArchive>;
+}
+
+/** What is at a restore's target. `files` lists every entry but folders, `/`-separated, relative to it. */
+export type RestoreTargetState =
+	| { readonly kind: "missing" }
+	| {
+			readonly kind: "folder";
+			readonly entries: readonly {
+				readonly path: string;
+				/** `other`: a link, a pipe or anything but a regular file. */
+				readonly kind: "file" | "other";
+				readonly size: number;
+			}[];
+	  }
+	/** A file, a link or anything but a folder. */
+	| { readonly kind: "other" };
+
+/** A hidden temporary folder beside the target, `.<name>.restore-<8 hex>`, that becomes it by one rename. */
+export interface RestoreStaging {
+	readonly path: string;
+	/** Makes a folder (and its parents) inside it. */
+	folder(path: string): Promise<void>;
+	/**
+	 * Creates the file exclusively, writes and flushes it, gives it `modifiedAt`, reads it back and answers the
+	 * hexadecimal SHA-256 of what is on disk.
+	 */
+	file(path: string, bytes: Uint8Array, modifiedAt: string): Promise<string>;
+	/** Whether the volume tells two names apart that differ only in case (`case`) or Unicode normalisation. */
+	tellsApart(kind: "case" | "normalization"): Promise<boolean>;
+	/** Renames it to the target, never over a folder or file there: `exists` then, and it is removed. */
+	commit(): Promise<"committed" | "exists">;
+	/** Removes it and everything in it. */
+	discard(): Promise<void>;
+}
+
+/** A restore's folders (ADR 0032, step 4). Paths are absolute. */
+export interface RestoreFolders {
+	inspect(target: string): Promise<RestoreTargetState>;
+	/** The hexadecimal SHA-256 of a regular file in the target, read without following a link; null when it isn't one. */
+	hash(target: string, path: string): Promise<string | null>;
+	/** Removes every `.<name>.restore-<8 hex>` folder an earlier run left beside the target; answers how many. */
+	clearLeftovers(target: string): Promise<number>;
+	/** Makes the temporary folder, and the target's parents when missing. */
+	stage(target: string): Promise<RestoreStaging>;
+	/** Runs `work` holding this target's restore lock, so two restores of one target never run at once. */
+	withTargetLock<T>(target: string, work: () => Promise<T>): Promise<T>;
+}
+
+/** A backup's rows of one project, as `runtime.json` holds them. */
+export interface BackupRowsImport {
+	readonly claimEpochs: readonly BackupRow[];
+	readonly claims: readonly BackupRow[];
+	readonly executions: readonly BackupRow[];
+}
+
+/** What a restore's runtime transaction did (ADR 0032, step 5). */
+export interface BackupRowsImported {
+	/** False when the store had rows of the project: they were kept and the backup's not inserted. */
+	readonly inserted: boolean;
+	readonly epoch: { readonly before: number; readonly after: number };
+}
+
+/** Imports a backup's runtime rows into `runtime.sqlite` (ADR 0032, step 5). */
+export interface BackupRowsImporter {
+	/** The schema this store is at, which a backup's `runtime_schema` may not exceed. */
+	readonly schema: number;
+	/**
+	 * In one `BEGIN IMMEDIATE` transaction: inserts the rows only when the store has no claim, execution or epoch row
+	 * of the project, a claim's holder digest and an execution's machine paths this machine's (none), then moves its
+	 * claim epoch past the epoch row and every claim's, with `reason: reset` and `rotated_by`.
+	 */
+	importBackupRows(
+		projectUid: string,
+		rows: BackupRowsImport,
+		rotation: { readonly at: string; readonly by: string },
+	): Promise<BackupRowsImported>;
+	/** Of these execution UIDs, the ones this store holds for another project: an import of them would collide. */
+	takenExecutions(
+		projectUid: string,
+		uids: readonly string[],
+	): Promise<readonly { readonly uid: string; readonly project_uid: string }[]>;
+}
+
+/**
+ * The data folder's trusted review keys (ADR 0032's amendment to ADR 0026): `review-keys/<key_id>.key`, the 32 bytes
+ * at 0400, and `<key_id>.json`, its trust record. Only the CLI's process at a person's terminal writes them.
+ */
+export interface TrustedKeys {
+	/** The trust record of a key; null when there is none, or it can't be used. */
+	read(keyId: string): Promise<TrustRecord | null>;
+	/** Whether `key` makes `seal` of `message`: a backup's key, before it is trusted. */
+	verifies(key: Uint8Array, message: string, seal: string): Promise<boolean>;
+	/**
+	 * Under `review-keys.lock`: creates the key file exclusively (an existing one must hold the same bytes) and writes
+	 * the record with this project's entry in place of any earlier one, keeping entries and keys it doesn't know.
+	 */
+	trust(key: Uint8Array, keyId: string, project: TrustRecord["projects"][number]): Promise<void>;
 }
 
 /** An expected failure inside a port, such as an unreadable registry or a held lock. */

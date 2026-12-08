@@ -29,8 +29,10 @@ import {
 	activityListSchema,
 	type BackupCreateArgs,
 	type BackupListArgs,
+	type BackupRestoreArgs,
 	backupCreateSchema,
 	backupListSchema,
+	backupRestoreSchema,
 	type ControlAckArgs,
 	type ControlListArgs,
 	type CycleCreateArgs,
@@ -1586,6 +1588,23 @@ export const TOOLS: readonly Tool[] = [
 		command: "backup.list",
 		readOnly: true,
 		call: (api) => api.listBackups(),
+	}),
+	tool<BackupRestoreArgs>({
+		name: "backup_restore",
+		title: "Restore a backup",
+		description:
+			"Restores a backup (as `shipfr backup restore --json`, ADR 0032) into a new folder in the home, never into one that holds anything: the same UID, IDs and files, registered (a registration whose folder is gone moves here; one whose folder is there refuses), its claims and executions imported with the claim epoch moved on so no claim is live, missing agent profiles added, the index rebuilt. Never trusts the backup's review key: approvals verified on the source stay unverified (restore.seal_unverified) until a person runs `shipfr backup trust <file>` at a terminal. Run again after an interruption, it finishes. dry_run checks the backup and says what it would do, writing nothing.",
+		schema: backupRestoreSchema,
+		command: "backup.restore",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.restoreBackup({
+				scope: { cwd },
+				backup: args.backup,
+				...(args.folder === undefined ? {} : { folder: args.folder }),
+				mode: args.mode,
+				actor: session.holder().actor,
+			}),
 	}),
 	tool<ServerInfoArgs>({
 		name: "server_info",

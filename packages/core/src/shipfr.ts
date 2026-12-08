@@ -3,6 +3,7 @@ import {
 	type ArchiveProjectInput,
 	type BacklogImportResult,
 	type BackupCreated,
+	type BackupRestorer,
 	type BackupWriter,
 	type BindingRoute,
 	type BundleImportResult,
@@ -111,6 +112,7 @@ import { renameDoc } from "./rename-doc.ts";
 import { staleWarning } from "./repositories.ts";
 import { listRequests, showRequest } from "./request-reads.ts";
 import { answerRequest, askRequest, withdrawRequest } from "./request-writes.ts";
+import { type RestorePorts, restoreBackup } from "./restore.ts";
 import { listReviews } from "./review-reads.ts";
 import { reviewPlan } from "./review-writes.ts";
 import { resolveProject } from "./scope.ts";
@@ -118,6 +120,7 @@ import { checkSearchInput, type SearchScope, search } from "./search.ts";
 import { secretPolicy, underPolicy, withAllowed } from "./secret-writes.ts";
 import { submitIssue } from "./submit.ts";
 import { wholeSeconds } from "./time.ts";
+import { trustBackupKey } from "./trust-key.ts";
 import { showWorkflow, useWorkflow, validateWorkflow } from "./use-workflow.ts";
 import { listViews, showView } from "./view-reads.ts";
 import { editView, removeView, saveView } from "./view-writes.ts";
@@ -126,7 +129,7 @@ import { archivedError, checkProjectReadable } from "./writable.ts";
 import { createDoc, updateDoc } from "./write-docs.ts";
 
 /** ShipFR in-process, and the image reader the service's image route uses (SHIP-305.3). */
-export type Shipfr = ShipfrApi & ImageReader & ArchiveExporter & BackupWriter;
+export type Shipfr = ShipfrApi & ImageReader & ArchiveExporter & BackupWriter & BackupRestorer;
 
 /** ShipFR in-process: every operation over the given ports, with the same results a remote client will return. */
 /** A start's checked runner, place and dispatch (ADR 0030), before the project lock. */
@@ -1330,10 +1333,67 @@ function buildShipfr(ports: Ports): Shipfr {
 				if (backup === undefined) return noBackups();
 				return listBackups(backup);
 			}),
+		// `backup restore` (ADR 0032): reads the caller's backup and restores it only into a new folder in the home. Never
+		// trusts its key: that is a person's, at the CLI's terminal (`trustBackupKey`).
+		restoreBackup: ({ scope, backup, folder, mode, actor }) =>
+			guard(async () => {
+				const restoring = restorePorts();
+				if (restoring === null) return noBackups();
+				return restoreBackup(restoring, {
+					backup,
+					cwd: scope.cwd,
+					target: { kind: "home", ...(folder === undefined ? {} : { folder }) },
+					mode,
+					actor: actor ?? null,
+				});
+			}),
+		// `backup restore --into`: only the CLI's own process names a path (ADR 0032).
+		restoreBackupInto: ({ backup, into, mode, actor }) =>
+			guard(async () => {
+				const restoring = restorePorts();
+				if (restoring === null) return noBackups();
+				return restoreBackup(restoring, {
+					backup,
+					cwd: into,
+					target: { kind: "into", path: into },
+					mode,
+					actor: actor ?? null,
+				});
+			}),
+		// `backup trust` and a terminal restore's step 7: only the CLI's own process, after a person confirms.
+		trustBackupKey: (input) =>
+			guard(async () => {
+				const restoring = restorePorts();
+				if (restoring === null) return noBackups();
+				return trustBackupKey(restoring, input);
+			}),
 		// `import check` (ADR 0019): reads the bundle, never a project, and writes nothing.
 		checkImportBundle: ({ scope, ...input }) =>
 			guard(() => checkImportBundle(ports.bundle, input, scope.cwd)),
 	};
+
+	/** The ports a restore needs, when this ShipFR has them. */
+	function restorePorts(): RestorePorts | null {
+		const backup = ports.backup;
+		if (
+			backup?.archive === undefined ||
+			backup.restore === undefined ||
+			backup.importer === undefined ||
+			backup.trusted === undefined
+		) {
+			return null;
+		}
+		return {
+			...ports,
+			backup: {
+				...backup,
+				archive: backup.archive,
+				restore: backup.restore,
+				importer: backup.importer,
+				trusted: backup.trusted,
+			},
+		};
+	}
 
 	function backingUp(input: WriteBackupInput): Promise<Outcome<BackupCreated>> {
 		return guard(() =>
