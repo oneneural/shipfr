@@ -114,6 +114,10 @@ A Git link file created, edited or removed outside ShipFR ([ADR 0028](0028-git-l
 
 A move out of Done that reopened the issue ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-07-reopening-as-built-ship-3296)) stays one `issue.moved` entry, and keeps the `reopened` review written with it in `review` (`{ id, decision: "reopened" }`, the schema 3 column). The CLI says "reopened ATL-44, moving it from Done to In Progress (ATL-44-r4)"; the web says "reopened" with the same move after the issue. An override that reopened says both: the entry's `review` is the reopen's, and `move.override.review` the override's. No schema change: an older ShipFR of schema 5 shows the entry as a move.
 
+## 2026-12-08: A restore's entry (ADR 0032)
+
+[ADR 0032](0032-backup-restore-and-format-upgrades.md#amendment-to-adr-0024-a-restores-entry-call-5) keeps activity out of backups: it stays each machine's log, and old rows inserted after newer ones would sort as new by `seq`. A restore records one entry of the new kind `project.restored` (the backup's `created_at` and `shipfr_version` in its fields) in place of `project.added`. No schema change: a build that doesn't know the kind skips the row.
+
 ## 2026-12-08: Retention is chosen, and schema 6 (ADR 0033)
 
 [ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#retention-ship-201-call-9) makes the 90 days and 100,000 entries the defaults of the settings `retention.activity_days` (0 turns recording off) and `retention.activity_entries`, and adds `retention.activity_kinds`, the kinds recorded, all in the data folder's `config.json`. `listActivity`'s `retention` gains `recording` and `kinds`.
