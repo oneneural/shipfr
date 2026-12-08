@@ -1,6 +1,6 @@
 # ADR 0001: File format v1 for projects and issues
 
-- **Status:** Accepted, 2026-11-29 Amended 2026-12-09 by ADR 0034 ([`forked_from`](#2026-12-09-forked_from-adr-0034)).
+- **Status:** Accepted, 2026-11-29. Amended 2026-12-09 by ADR 0034 ([`forked_from`](#2026-12-09-forked_from-adr-0034)).
 - **Date:** 2026-11-29
 - **Task:** SHIP-9.1, in the Read slice (SHIP-9)
 - **Deciders:** the maintainers
@@ -381,4 +381,4 @@ A project may also live in the ShipFR home (`~/ShipFR/<folder>/`), made by `ship
 
 ## 2026-12-09: `forked_from` (ADR 0034)
 
-[ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#amendment-to-adr-0001-forked_from) adds `forked_from` to the descriptor: an optional list of the UIDs a project was forked from, newest first. A record whose `project_uid` is in it belongs to the project, as one whose `project_uid` is the `uid` does; every other mismatch is still `validation.project_mismatch`. Only a fork, which makes a new project, gives a descriptor a new `uid`. Format v1 holds: an older ShipFR keeps the key as an unknown one and shows the carried records as invalid, writing none of them.
+[ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#amendment-to-adr-0001-forked_from) adds `forked_from` to the descriptor: an optional list, newest first, of the UIDs a project was forked from and when (`{ uid, at }`). A record whose `project_uid` is in it belongs to the project, as one whose `project_uid` is the `uid` does; every other mismatch is still `validation.project_mismatch`. Only a fork, which makes a new project, gives a descriptor a new `uid`. Format v1 holds: an older ShipFR keeps the key as an unknown one and shows the carried records as invalid, writing none of them.

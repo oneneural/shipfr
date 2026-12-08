@@ -1,6 +1,6 @@
 # ADR 0008: Worktrees share the registered checkout's issue queue
 
-- **Status:** Accepted, 2026-12-03 Amended 2026-12-09 by ADR 0034 ([Attached checkouts](#2026-12-09-attached-checkouts-adr-0034)).
+- **Status:** Accepted, 2026-12-03. Amended 2026-12-09 by ADR 0034 ([Attached checkouts](#2026-12-09-attached-checkouts-adr-0034)).
 - **Date:** 2026-12-02
 - **Task:** SHIP-12.1 (the decision for SHIP-20 and SHIP-21), the Coordinate slice (SHIP-12); SHIP-12.4 builds it
 - **Deciders:** the maintainers

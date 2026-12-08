@@ -1,6 +1,6 @@
 # ADR 0019: Importing from any source, known or not
 
-- **Status:** Accepted, 2026-12-04 (every recommendation, with the Backlog.md source named `backlog-md`) Amended 2026-12-09 by ADR 0034 ([The markdown reader](#2026-12-09-the-markdown-reader-adr-0034)).
+- **Status:** Accepted, 2026-12-04 (every recommendation, with the Backlog.md source named `backlog-md`). Amended 2026-12-09 by ADR 0034 ([The markdown reader](#2026-12-09-the-markdown-reader-adr-0034)).
 - **Date:** 2026-12-04
 - **Task:** SHIP-291; the design behind SHIP-232 (more importers), and the base SHIP-203 (relationship-level audit) builds on
 - **Deciders:** the maintainers
