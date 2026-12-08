@@ -64,6 +64,8 @@ export interface ZipReaderOptions {
 	readonly maxTopFolders?: number;
 	/** `refuse` (the default): names that collide are `name_collision`; `list`: the caller judges them. */
 	readonly collisions?: "refuse" | "list";
+	/** Inflates raw deflate data, stopping past `maxOutputLength` bytes; tests pass one that records each call. */
+	readonly inflate?: (data: Uint8Array, maxOutputLength: number) => Uint8Array;
 }
 
 /** Why an archive is refused, as `details.reason` of `restore.invalid_backup` (ADR 0032). */
@@ -141,15 +143,15 @@ export async function openZip(
 		);
 	}
 
-	checkNames(parsed, options, refuse);
-	const collisions = collisionsOf(parsed);
+	const collisions = checkNames(parsed, options, refuse);
+	const inflate = options.inflate ?? inflateCapped;
 	const first = collisions[0];
 	if (first !== undefined && options.collisions !== "list") {
 		throw refuse(
 			"name_collision",
 			first.paths[0],
 			first.kind,
-			`has the names "${first.paths[0]}" and "${first.paths[1]}", which a ${first.kind === "case" ? "case-insensitive" : "normalising"} volume can't tell apart`,
+			`has the names ${quote(first.paths[0])} and ${quote(first.paths[1])}, which a ${first.kind === "case" ? "case-insensitive" : "normalising"} volume can't tell apart`,
 			{ paths: first.paths },
 		);
 	}
@@ -164,7 +166,7 @@ export async function openZip(
 				"not_zip",
 				entry.entry.path,
 				"overlap",
-				`has entries that overlap ("${entry.entry.path}")`,
+				`has entries that overlap (${quote(entry.entry.path)})`,
 			);
 		}
 	}
@@ -172,7 +174,7 @@ export async function openZip(
 	const places = new Map<ZipEntry, Parsed>(parsed.map((record) => [record.entry, record]));
 	const topFolders: string[] = [];
 	for (const record of parsed) {
-		const top = record.segments[0] ?? "";
+		const top = topOf(record.key);
 		if (!topFolders.includes(top)) topFolders.push(top);
 	}
 	let closed = false;
@@ -181,10 +183,16 @@ export async function openZip(
 		topFolders,
 		collisions,
 		async read(entry, limit) {
+			if (!Number.isSafeInteger(limit) || limit < 0) {
+				throw new TypeError(
+					`The limit for ${quote(entry.path)} must be a whole number of bytes, not ${String(limit)}.`,
+				);
+			}
 			const record = places.get(entry);
-			if (record === undefined) throw new Error(`The entry ${entry.path} isn't from this archive.`);
-			if (closed) throw new Error(`The archive ${source.name} is closed.`);
-			return readEntry(source, record, Math.min(limit, EXPORT_FILE_MAX_BYTES), refuse);
+			if (record === undefined)
+				throw new Error(`The entry ${quote(entry.path)} isn't from this archive.`);
+			if (closed) throw new Error(`The archive ${escapeText(source.name)} is closed.`);
+			return readEntry(source, record, Math.min(limit, EXPORT_FILE_MAX_BYTES), refuse, inflate);
 		},
 		async close() {
 			if (closed) return;
@@ -196,7 +204,8 @@ export async function openZip(
 
 interface Parsed {
 	readonly entry: ZipEntry;
-	readonly segments: readonly string[];
+	/** The path without a folder's trailing `/`. */
+	readonly key: string;
 	readonly rawName: Uint8Array;
 	readonly flags: number;
 	readonly methodCode: number;
@@ -217,7 +226,7 @@ function refuser(name: string): Refuse {
 	return (reason, path, problem, what, extra) =>
 		new PortFailure({
 			code: "restore.invalid_backup",
-			message: `The archive ${name} can't be read safely: it ${what}.`,
+			message: `The archive ${escapeText(name)} can't be read safely: it ${what}.`,
 			hint: "Nothing was written. Check where the file came from, or make it again with ShipFR.",
 			details: { reason, path, problem, ...extra },
 		});
@@ -238,6 +247,14 @@ const FLAG_MASKED_HEADERS = 0x2000;
 /** The flags a local header must share with its central record. */
 const SHARED_FLAGS =
 	FLAG_ENCRYPTED | FLAG_DATA_DESCRIPTOR | FLAG_STRONG_ENCRYPTION | FLAG_UTF8 | FLAG_MASKED_HEADERS;
+
+/**
+ * The longest name ShipFR restores: 1,024 bytes (macOS's PATH_MAX, so a restored path fits every system ShipFR runs on
+ * with room for the target folder), 64 levels and 255 bytes a level (NAME_MAX). Opening refuses a longer one first.
+ */
+const NAME_MAX_BYTES = 1024;
+const NAME_MAX_DEPTH = 64;
+const SEGMENT_MAX_BYTES = 255;
 
 const S_IFMT = 0o170000;
 const S_IFREG = 0o100000;
@@ -323,7 +340,20 @@ function centralRecord(
 		throw refuse("unsafe_entry", archive, "name_encoding", "has an entry name that isn't UTF-8");
 	}
 	const fail = (reason: ZipRefusal, problem: string, what: string): PortFailure =>
-		refuse(reason, path, problem, `has the entry "${path}", which ${what}`);
+		refuse(reason, path, problem, `has the entry ${quote(path)}, which ${what}`);
+	// Before any work on the name's folders, so that work stays linear in the directory's size.
+	const segments = (path.endsWith("/") ? path.slice(0, -1) : path).split("/");
+	if (
+		Buffer.byteLength(path) > NAME_MAX_BYTES ||
+		segments.length > NAME_MAX_DEPTH ||
+		segments.some((segment) => Buffer.byteLength(segment) > SEGMENT_MAX_BYTES)
+	) {
+		throw fail(
+			"unsafe_entry",
+			"name_too_long",
+			`is longer than a name ShipFR restores (${NAME_MAX_BYTES} bytes, ${NAME_MAX_DEPTH} levels, ${SEGMENT_MAX_BYTES} bytes a level)`,
+		);
+	}
 
 	if (
 		compressedSize === 0xffff_ffff ||
@@ -397,7 +427,7 @@ function centralRecord(
 			crc32: crc,
 			modifiedAt: timeOf(extras.get(0x5455), dosTime, dosDate),
 		},
-		segments: (folder ? path.slice(0, -1) : path).split("/"),
+		key: folder ? path.slice(0, -1) : path,
 		rawName,
 		flags,
 		methodCode,
@@ -429,7 +459,8 @@ function extraFields(bytes: Uint8Array): Map<number, Uint8Array> | null {
 	return fields;
 }
 
-const UTF8 = new TextDecoder("utf-8", { fatal: true });
+// `ignoreBOM` keeps a leading U+FEFF in the name, where the name checks refuse it, instead of dropping it unseen.
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
  * The name as UTF-8: by flag bit 11, as ASCII, or from the Info-ZIP Unicode path field (0x7075) when it matches the
@@ -471,27 +502,31 @@ function timeOf(extended: Uint8Array | undefined, time: number, date: number): s
 	).toISOString();
 }
 
-/** Every name check that looks at one name, then duplicates, a file used as a folder, and the top folders. */
-function checkNames(parsed: readonly Parsed[], options: ZipReaderOptions, refuse: Refuse): void {
-	const files = new Set<string>();
-	const seen = new Set<string>();
+/** Every name check that looks at one name, then the top folders, then the tree of names. */
+function checkNames(
+	parsed: readonly Parsed[],
+	options: ZipReaderOptions,
+	refuse: Refuse,
+): ZipNameCollision[] {
 	const tops: string[] = [];
-	for (const { entry, segments } of parsed) {
+	for (const { entry, key } of parsed) {
 		const path = entry.path;
+		const segments = key.split("/");
 		const fail = (problem: string, what: string): PortFailure =>
-			refuse("unsafe_entry", path, problem, `has the entry "${path}", which ${what}`);
+			refuse("unsafe_entry", path, problem, `has the entry ${quote(path)}, which ${what}`);
 		if (path.includes("\\")) throw fail("backslash", "has a backslash");
 		if (path.startsWith("/") || /^[A-Za-z]:/.test(path))
 			throw fail("absolute", "is an absolute path");
 		// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses.
-		if (/[\u0000-\u001f\u007f]/.test(path))
+		if (/[\u0000-\u001f\u007f-\u009f]/.test(path))
 			throw fail("control_character", "has a control character");
+		if (path.includes("\ufeff")) throw fail("byte_order_mark", "has a byte order mark (U+FEFF)");
 		if (segments.some((segment) => segment === "." || segment === "..")) {
 			throw fail("dot_segment", 'has a "." or ".." segment');
 		}
 		if (segments.some((segment) => segment === ""))
 			throw fail("empty_segment", "has an empty segment");
-		const top = segments[0] ?? "";
+		const top = topOf(key);
 		if (entry.kind === "file" && segments.length === 1)
 			throw fail("outside_top", "is outside every top folder");
 		if (options.topFolders !== undefined && !options.topFolders.includes(top)) {
@@ -506,53 +541,133 @@ function checkNames(parsed: readonly Parsed[], options: ZipReaderOptions, refuse
 				);
 			}
 		}
-		const key = segments.join("/");
-		if (seen.has(key)) throw fail("duplicate", "is in the archive twice");
-		seen.add(key);
-		if (entry.kind === "file") files.add(key);
 	}
-	for (const { entry, segments } of parsed) {
-		for (let i = 1; i < segments.length; i++) {
-			const folder = segments.slice(0, i).join("/");
-			if (files.has(folder)) {
-				throw refuse(
-					"unsafe_entry",
-					entry.path,
-					"file_as_folder",
-					`has the entry "${entry.path}" inside "${folder}", which is a file`,
-				);
-			}
-		}
-	}
+	return checkOrder(parsed, refuse);
 }
 
-/** Pairs of names, entries and the folders they imply, equal after NFC normalisation or case folding. */
-function collisionsOf(parsed: readonly Parsed[]): ZipNameCollision[] {
-	const names = new Set<string>();
-	for (const { segments } of parsed) {
-		for (let i = 1; i <= segments.length; i++) names.add(segments.slice(0, i).join("/"));
-	}
-	const byFold = new Map<string, string[]>();
-	for (const name of names) {
-		const fold = name.normalize("NFC").toLowerCase();
-		const group = byFold.get(fold);
-		if (group === undefined) byFold.set(fold, [name]);
-		else group.push(name);
-	}
-	const collisions: ZipNameCollision[] = [];
-	for (const group of byFold.values()) {
-		const sorted = group.sort(compare);
-		for (let i = 1; i < sorted.length; i++) {
-			const a = sorted[i - 1] ?? "";
-			const b = sorted[i] ?? "";
-			collisions.push({
-				paths: [a, b],
-				kind: a.normalize("NFC") === b.normalize("NFC") ? "normalization" : "case",
-			});
+/** A path's first segment. */
+function topOf(key: string): string {
+	const slash = key.indexOf("/");
+	return slash === -1 ? key : key.slice(0, slash);
+}
+
+/**
+ * Duplicates, an entry inside a file and colliding names, found between neighbours once the names are sorted, so no
+ * folder's path is ever built: memory is two keys per entry, and time is a sort. In each key `/` is NUL, which sorts
+ * first (names never hold one), so a name is followed by every name inside it.
+ */
+function checkOrder(parsed: readonly Parsed[], refuse: Refuse): ZipNameCollision[] {
+	const exact = parsed.map((record) => record.key.replaceAll("/", "\0"));
+	const order = parsed.map((_, index) => index);
+	order.sort((a, b) => compare(exact[a] ?? "", exact[b] ?? ""));
+	for (let i = 1; i < order.length; i++) {
+		const before = order[i - 1] ?? 0;
+		const index = order[i] ?? 0;
+		const entry = parsed[index]?.entry;
+		const previous = parsed[before]?.entry;
+		if (entry === undefined || previous === undefined) continue;
+		const fail = (problem: string, what: string): PortFailure =>
+			refuse(
+				"unsafe_entry",
+				entry.path,
+				problem,
+				`has the entry ${quote(entry.path)}, which ${what}`,
+			);
+		const key = exact[index] ?? "";
+		const prior = exact[before] ?? "";
+		if (key === prior) throw fail("duplicate", "is in the archive twice");
+		if (previous.kind === "file" && key.startsWith(`${prior}\0`)) {
+			throw fail("file_as_folder", `is inside ${quote(previous.path)}, which is a file`);
 		}
+	}
+
+	// Folded the same way, two neighbours whose folded names share whole segments that differ as written collide there.
+	const folded = parsed.map((record) => foldName(record.key).replaceAll("/", "\0"));
+	order.sort(
+		(a, b) => compare(folded[a] ?? "", folded[b] ?? "") || compare(exact[a] ?? "", exact[b] ?? ""),
+	);
+	const seen = new Set<string>();
+	const collisions: ZipNameCollision[] = [];
+	for (let i = 1; i < order.length; i++) {
+		const a = order[i - 1] ?? 0;
+		const b = order[i] ?? 0;
+		const pair = collisionOf(
+			exact[a] ?? "",
+			exact[b] ?? "",
+			sharedLevels(folded[a] ?? "", folded[b] ?? ""),
+		);
+		if (pair === null) continue;
+		const paths = pair.map((key) => key.replaceAll("\0", "/")).sort(compare) as [string, string];
+		const id = paths.join("\0");
+		if (seen.has(id)) continue;
+		seen.add(id);
+		collisions.push({
+			paths,
+			kind: paths[0].normalize("NFC") === paths[1].normalize("NFC") ? "normalization" : "case",
+		});
 	}
 	return collisions.sort(
 		(x, y) => compare(x.paths[0], y.paths[0]) || compare(x.paths[1], y.paths[1]),
+	);
+}
+
+/** How many whole segments two NUL-separated keys share from the start. */
+function sharedLevels(a: string, b: string): number {
+	let levels = 0;
+	const length = Math.min(a.length, b.length);
+	let i = 0;
+	for (; i < length && a.charCodeAt(i) === b.charCodeAt(i); i++)
+		if (a.charCodeAt(i) === 0) levels++;
+	// Equal up to where one ends: that segment is shared too when the other ends or goes on into a folder there.
+	if (
+		i === length &&
+		(i === a.length || a.charCodeAt(i) === 0) &&
+		(i === b.length || b.charCodeAt(i) === 0)
+	) {
+		levels++;
+	}
+	return levels;
+}
+
+/** The first of the first `levels` segments where two keys differ as written: their paths to it, or null. */
+function collisionOf(a: string, b: string, levels: number): [string, string] | null {
+	let startA = 0;
+	let startB = 0;
+	for (let level = 0; level < levels; level++) {
+		const endA = segmentEnd(a, startA);
+		const endB = segmentEnd(b, startB);
+		if (endA - startA !== endB - startB || !a.startsWith(b.slice(startB, endB), startA)) {
+			return [a.slice(0, endA), b.slice(0, endB)];
+		}
+		startA = endA + 1;
+		startB = endB + 1;
+	}
+	return null;
+}
+
+function segmentEnd(key: string, start: number): number {
+	const end = key.indexOf("\0", start);
+	return end === -1 ? key.length : end;
+}
+
+/**
+ * A name as a case-insensitive, normalising volume may see it: NFC, then upper and lower case, which folds final
+ * sigma and the like. It may count two names as one where a volume wouldn't (`ß` and `ss`), never the other way.
+ */
+function foldName(name: string): string {
+	return name.normalize("NFC").toUpperCase().toLowerCase();
+}
+
+/** A name for a message: in JSON quotes, cut at 200 characters, with no control, bidi or invisible character raw. */
+function quote(name: string): string {
+	return escapeText(JSON.stringify(name.length > 200 ? `${name.slice(0, 200)}…` : name));
+}
+
+/** Escapes what JSON.stringify leaves raw and a terminal would act on: C1 controls, bidi and invisible marks. */
+function escapeText(text: string): string {
+	return text.replace(
+		/[\u0080-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g,
+		(character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
 	);
 }
 
@@ -567,7 +682,12 @@ async function checkLocal(
 	const header = await readAll(source, record.offset, 30);
 	const view = viewOf(header);
 	if (header.length < 30 || view.getUint32(0, true) !== LOCAL_SIGNATURE) {
-		throw refuse("not_zip", entry.path, "local_header", `has no local header for "${entry.path}"`);
+		throw refuse(
+			"not_zip",
+			entry.path,
+			"local_header",
+			`has no local header for ${quote(entry.path)}`,
+		);
 	}
 	const nameLength = view.getUint16(26, true);
 	const extraLength = view.getUint16(28, true);
@@ -584,7 +704,7 @@ async function checkLocal(
 			"unsafe_entry",
 			entry.path,
 			"header_mismatch",
-			`has the entry "${entry.path}", whose local header differs from its central record`,
+			`has the entry ${quote(entry.path)}, whose local header differs from its central record`,
 		);
 	}
 	record.dataAt = record.offset + 30 + nameLength + extraLength;
@@ -594,7 +714,7 @@ async function checkLocal(
 			"not_zip",
 			entry.path,
 			"overlap",
-			`has the entry "${entry.path}" running into the central directory`,
+			`has the entry ${quote(entry.path)} running into the central directory`,
 		);
 	}
 }
@@ -605,6 +725,7 @@ async function readEntry(
 	record: Parsed,
 	cap: number,
 	refuse: Refuse,
+	inflate: (data: Uint8Array, maxOutputLength: number) => Uint8Array,
 ): Promise<Uint8Array> {
 	const { entry } = record;
 	const fail = (
@@ -613,7 +734,7 @@ async function readEntry(
 		what: string,
 		extra?: Record<string, unknown>,
 	): PortFailure =>
-		refuse(reason, entry.path, problem, `has the entry "${entry.path}", which ${what}`, extra);
+		refuse(reason, entry.path, problem, `has the entry ${quote(entry.path)}, which ${what}`, extra);
 	if (entry.kind === "folder") return new Uint8Array(0);
 	if (entry.size > cap) {
 		throw fail(
@@ -633,7 +754,7 @@ async function readEntry(
 	else {
 		try {
 			// Inflating stops as soon as the output passes the declared size: a bomb is never expanded.
-			bytes = new Uint8Array(inflateRawSync(data, { maxOutputLength: Math.max(entry.size, 1) }));
+			bytes = inflate(data, Math.max(entry.size, 1));
 		} catch (error) {
 			if (
 				error instanceof RangeError &&
@@ -659,6 +780,11 @@ async function readEntry(
 		throw fail("bad_checksum", "short_data", "is shorter than it declares");
 	if (crc32(bytes) !== entry.crc32) throw fail("bad_checksum", "crc", "doesn't match its CRC-32");
 	return bytes;
+}
+
+/** `inflateRawSync`, which stops as soon as its output passes `maxOutputLength` (`ERR_BUFFER_TOO_LARGE`). */
+function inflateCapped(data: Uint8Array, maxOutputLength: number): Uint8Array {
+	return new Uint8Array(inflateRawSync(data, { maxOutputLength }));
 }
 
 /** A file opened read-only, never following it if it is a pipe or device: only a regular file is read. */

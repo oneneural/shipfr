@@ -592,20 +592,24 @@ It reads the zip subset the writer makes, and what `zip` and Python's `zipfile` 
 
 - **Opening** reads the end record (its comment must reach the end of the file), the central directory (at most `EXPORT_FILE_MAX_BYTES`) and each local header, and checks them all before any entry's data is read.
   It gives each entry's `path`, `kind`, declared `size`, `method`, `crc32` and `modifiedAt`: the extended timestamp (0x5455) when there is one, else the DOS time read as UTC, as the writer writes it.
-  Names are UTF-8 by flag bit 11, ASCII, or the Info-ZIP Unicode path field (0x7075) when its CRC matches the stored name.
+  Names are UTF-8 by flag bit 11 (a leading U+FEFF kept, so it is refused, never dropped), ASCII, or the Info-ZIP Unicode path field (0x7075) when its CRC matches the stored name.
+- **Names are capped** before any work on their folders: 1,024 bytes, 64 levels and 255 bytes a level (`name_too_long`).
+  Duplicates, an entry inside a file and colliding names are then found between neighbours of two sorts of the names (each with `/` as NUL, so a name is followed by every name inside it), so opening costs two keys per entry and a sort, whatever the names' depth.
 - **Refusals** are `restore.invalid_backup` with `details.reason` (ADR 0032's), `details.path` (the entry, or the archive) and `details.problem`:
 
   | `reason` | `problem` |
   | --- | --- |
   | `not_zip` | `no_end_record`, `directory` (not where or what the end record says, as after a self-extractor's stub), `multi_disk`, `local_header`, `overlap` (an entry inside another's data, or running into the directory), `truncated`, `not_a_file` (a pipe or a folder, opened with `O_NONBLOCK`) |
-  | `unsafe_entry` | `outside_top` (a file at the top, or outside `topFolders`, or past `maxTopFolders`), `absolute` (`/` or a drive letter), `dot_segment`, `backslash`, `empty_segment`, `control_character`, `name_encoding`, `symlink` and `special_file` (by the Unix mode, whichever system made the entry), `kind_mismatch`, `folder_data`, `duplicate`, `file_as_folder`, `encrypted`, `method` (not stored or deflate), `data_descriptor` (as `bsdtar` writes), `zip64`, `header_mismatch` (a local header that differs from its central record) |
+  | `unsafe_entry` | `outside_top` (a file at the top, or outside `topFolders`, or past `maxTopFolders`), `absolute` (`/` or a drive letter), `dot_segment`, `backslash`, `empty_segment`, `control_character` (C0 or C1), `byte_order_mark`, `name_encoding`, `name_too_long`, `symlink` and `special_file` (by the Unix mode, whichever system made the entry), `kind_mismatch`, `folder_data`, `duplicate`, `file_as_folder`, `encrypted`, `method` (not stored or deflate), `data_descriptor` (as `bsdtar` writes), `zip64`, `header_mismatch` (a local header that differs from its central record) |
   | `too_large` | `archive_too_large`, `directory_too_large`, `over_cap` (a declared size over `EXPORT_FILE_MAX_BYTES` at opening, or over the caller's `limit` on `read`, with `details.limit`), `compressed_too_large` (more deflate data than the size can need), `inflates_past_size` |
   | `bad_checksum` | `crc`, `short_data`, `damaged_data` |
-  | `name_collision` | `case` or `normalization`, with `details.paths`: two names, entries or the folders they imply, equal after NFC or case folding |
+  | `name_collision` | `case` or `normalization`, with `details.paths`: two names, entries or the folders they imply, equal after NFC or case folding (upper then lower case, which folds final sigma; it may count `ß` and `ss` as one, never miss a pair a volume folds) |
 
+  A message quotes a name in JSON quotes, cut at 200 characters, with C1 controls, bidi and invisible marks escaped too; `details.path` holds the name as stored.
   With `collisions: "list"` the reader lists colliding names on `collisions` instead of refusing them, so a restore can judge them against its target's volume (step 4).
 - **`read(entry, limit)`** reads one entry's compressed range and nothing else, inflates it with `inflateRawSync` whose `maxOutputLength` is the entry's declared size, so a bomb stops there, and checks the length and CRC-32.
-  `limit` is the caller's cap (a manifest's size, `MAX_IMAGE_BYTES`, 32 for `review.key`), never above `EXPORT_FILE_MAX_BYTES`; an entry declaring more is refused before its data is read.
+  `limit` is the caller's cap (a manifest's size, `MAX_IMAGE_BYTES`, 32 for `review.key`), never above `EXPORT_FILE_MAX_BYTES`; an entry declaring more is refused before its data is read, and a `limit` that isn't a safe non-negative integer is a `TypeError`.
+  The `inflate` option is for tests that record each inflate.
   The archive keeps no entry's bytes: each `read` reads again, so a restore holds one entry at a time.
 
 ## Reading a Backlog.md folder

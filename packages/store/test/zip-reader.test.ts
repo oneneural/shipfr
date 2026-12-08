@@ -680,6 +680,55 @@ describe("refusing unsafe archives", () => {
 			reason: "not_zip",
 			problem: "overlap",
 		},
+		{
+			title: "a name 32,000 levels deep (r1's hostile name)",
+			zip: () => craftZip([file(`atlas/${"a/".repeat(32_000)}f`)]),
+			reason: "unsafe_entry",
+			problem: "name_too_long",
+		},
+		{
+			title: "a name of 65 levels",
+			zip: () => craftZip([file(`atlas/${"a/".repeat(63)}f`)]),
+			reason: "unsafe_entry",
+			problem: "name_too_long",
+		},
+		{
+			title: "a name over 1,024 bytes",
+			zip: () => craftZip([file(`atlas/${"abcdefgh/".repeat(113)}f.md`)]),
+			reason: "unsafe_entry",
+			problem: "name_too_long",
+		},
+		{
+			title: "a segment over 255 bytes",
+			zip: () => craftZip([file(`atlas/${"é".repeat(128)}.md`)]),
+			reason: "unsafe_entry",
+			problem: "name_too_long",
+		},
+		{
+			title: "a leading byte order mark",
+			zip: () =>
+				craftZip([file(new Uint8Array([0xef, 0xbb, 0xbf, ...encoder.encode("atlas/x.md")]))]),
+			reason: "unsafe_entry",
+			problem: "byte_order_mark",
+		},
+		{
+			title: "a byte order mark inside a name",
+			zip: () => craftZip([file("atlas/\ufeffx.md")]),
+			reason: "unsafe_entry",
+			problem: "byte_order_mark",
+		},
+		{
+			title: "a C1 control character",
+			zip: () => craftZip([file("atlas/a\u0085.md")]),
+			reason: "unsafe_entry",
+			problem: "control_character",
+		},
+		{
+			title: "names that differ only in a final sigma",
+			zip: () => craftZip([file("atlas/σασ.md"), file("atlas/σας.md")]),
+			reason: "name_collision",
+			problem: "case",
+		},
 	];
 
 	for (const { title, zip, options, reason, problem } of cases) {
@@ -697,6 +746,45 @@ describe("refusing unsafe archives", () => {
 			paths: ["atlas/Doc.md", "atlas/doc.md"],
 		});
 		expect(refused.message).toContain('"atlas/Doc.md" and "atlas/doc.md"');
+	});
+
+	it("never puts a control, bidi or invisible character from a name into a message", async () => {
+		// The characters a message must never hold raw: C0 and C1 controls, bidi and invisible marks.
+		const raw = {
+			test: (text: string): boolean =>
+				[...text].some((character) => {
+					const code = character.codePointAt(0) ?? 0;
+					return (
+						code < 0x20 ||
+						(code >= 0x7f && code <= 0x9f) ||
+						code === 0x061c ||
+						(code >= 0x200b && code <= 0x200f) ||
+						code === 0x2028 ||
+						code === 0x2029 ||
+						(code >= 0x202a && code <= 0x202e) ||
+						(code >= 0x2066 && code <= 0x2069) ||
+						code === 0xfeff
+					);
+				}),
+		};
+		for (const name of ["atlas/\u202eevil.md", "atlas/\u2066x\u2069.md", "atlas/x\u200b.md"]) {
+			const refused = await refusal(craftZip([file(name), file(name)]));
+			expect(refused).toMatchObject({ problem: "duplicate", path: name });
+			expect(raw.test(refused.message)).toBe(false);
+		}
+		const control = await refusal(craftZip([file("atlas/bell\u0007\u001b[31m.md")]));
+		expect(control.problem).toBe("control_character");
+		expect(raw.test(control.message)).toBe(false);
+		expect(control.message).toContain("\\u0007\\u001b[31m");
+	});
+
+	it("refuses a read whose limit isn't a whole number of bytes", async () => {
+		const archive = await openZip(memory(craftZip([file("atlas/a.md")])));
+		const entry = archive.entries[0] ?? fail();
+		for (const limit of [Number.NaN, undefined, -1, 1.5, Number.POSITIVE_INFINITY]) {
+			await expect(archive.read(entry, limit as number)).rejects.toThrow(TypeError);
+		}
+		expect(await archive.read(entry, 2)).toEqual(encoder.encode("x\n"));
 	});
 
 	it("refuses an entry over the caller's cap with the cap, before reading its data", async () => {
@@ -782,6 +870,48 @@ async function deflatedZeros(size: number): Promise<Uint8Array> {
 	return new Uint8Array(Buffer.concat(chunks));
 }
 
+describe("hostile directories", () => {
+	// Opening is linear in the directory's size whatever the names' depth: two keys per entry, then a sort. Before r1
+	// it built every folder of every name, so 8,000 names 64 levels deep made about 475 MB of strings.
+	const ENTRIES = 8000;
+	const levels = Array.from({ length: 61 }, (_, l) => `level-${String(l).padStart(8, "0")}`).join(
+		"/",
+	);
+	const deep = (i: number): string => `atlas/e${i}/${levels}/f.md`;
+	// The same number of entries and name bytes, 6 levels deep.
+	const shallow = (i: number): string =>
+		`atlas/e${i}/${"x".repeat(240)}/${"y".repeat(240)}/${"z".repeat(240)}/${"w".repeat(deep(i).length - 734 - String(i).length)}.md`;
+
+	it("opens 8,000 names 64 levels deep within 96 MiB of heap and 6 times the CPU of shallow names", async () => {
+		const open = async (name: (i: number) => string): Promise<{ cpu: number; heap: number }> => {
+			const zip = craftZip(
+				Array.from({ length: ENTRIES }, (_, i) => ({ name: name(i), mode: 0o100644 })),
+			);
+			const heap = process.memoryUsage().heapUsed;
+			const cpu = process.cpuUsage();
+			const archive = await openZip(memory(zip));
+			const used = process.cpuUsage(cpu);
+			const grown = process.memoryUsage().heapUsed - heap;
+			expect(archive.entries.length).toBe(ENTRIES);
+			return { cpu: used.user + used.system, heap: grown };
+		};
+		expect(deep(1).length).toBe(shallow(1).length);
+		const flat = await open(shallow);
+		const steep = await open(deep);
+		expect(steep.heap).toBeLessThan(96 * 1024 * 1024);
+		expect(steep.cpu).toBeLessThan(6 * flat.cpu);
+	}, 30_000);
+
+	it("refuses r1's hostile archive (one name 32,000 levels deep) before splitting it into folders", async () => {
+		const zip = craftZip([file(`atlas/${"a/".repeat(32_000)}f`)]);
+		expect(zip.length).toBeLessThan(160 * 1024);
+		const failure = await openZip(memory(zip)).catch((error: unknown) => error);
+		expect((failure as PortFailure).error.details).toMatchObject({ problem: "name_too_long" });
+		// The message quotes at most 200 characters of the name.
+		expect((failure as PortFailure).error.message.length).toBeLessThan(400);
+	});
+});
+
 describe("one entry at a time, never past its size", () => {
 	it("refuses a central directory larger than the largest file before reading it", async () => {
 		// An end record at the end of a 70 MiB source, giving a 65 MiB directory just before it.
@@ -844,24 +974,32 @@ describe("one entry at a time, never past its size", () => {
 		const zip = craftZip([
 			file("atlas/bomb.md", "", { method: 8, compressed: bomb, declaredSize: 128 * 1024 }),
 		]);
-		const archive = await openZip(memory(zip));
-		const entry = archive.entries[0] ?? fail();
-
-		// The baseline, in the same run: inflating it all.
-		const full = process.cpuUsage();
-		expect(inflateRawSync(bomb).length).toBe(64 * 1024 * 1024);
-		const fullCpu = cpuSince(full);
-
-		const capped = process.cpuUsage();
+		// The reader's inflate, recorded: the cap it asks for, and how it ended.
+		const calls: { input: number; maxOutputLength: number; ended: string }[] = [];
+		const archive = await openZip(memory(zip), {
+			inflate: (data, maxOutputLength) => {
+				const call = { input: data.length, maxOutputLength, ended: "returned" };
+				calls.push(call);
+				try {
+					return new Uint8Array(inflateRawSync(data, { maxOutputLength }));
+				} catch (error) {
+					call.ended = (error as { code?: string }).code ?? "threw";
+					throw error;
+				}
+			},
+		});
 		const failure = await archive
-			.read(entry, EXPORT_FILE_MAX_BYTES)
+			.read(archive.entries[0] ?? fail(), EXPORT_FILE_MAX_BYTES)
 			.catch((error: unknown) => error);
-		const cappedCpu = cpuSince(capped);
 		expect((failure as PortFailure).error.details).toMatchObject({
 			reason: "too_large",
 			problem: "inflates_past_size",
 		});
-		expect(cappedCpu).toBeLessThan(fullCpu / 10);
+		// One inflate of the whole compressed entry, capped at the declared size, stopped by zlib past it: no more
+		// than 128 KiB and one 16 KiB output chunk was ever inflated, of the 64 MiB the data holds.
+		expect(calls).toEqual([
+			{ input: bomb.length, maxOutputLength: 128 * 1024, ended: "ERR_BUFFER_TOO_LARGE" },
+		]);
 	});
 
 	it("refuses an entry declaring more than the largest file before reading any of its data", async () => {
@@ -881,8 +1019,3 @@ describe("one entry at a time, never past its size", () => {
 		expect(reads.length).toBe(2);
 	});
 });
-
-function cpuSince(start: NodeJS.CpuUsage): number {
-	const used = process.cpuUsage(start);
-	return used.user + used.system;
-}
