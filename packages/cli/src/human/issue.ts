@@ -20,6 +20,7 @@ import {
 	type ReadyExclusion,
 	type ReadyList,
 	type RefFilter,
+	type ViewQuery,
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { issueCommentLines } from "./comment.ts";
@@ -59,37 +60,163 @@ import { issueListViewLine } from "./view.ts";
 
 // Human output of reading and creating issues: the list, the ready work and one issue.
 
+/** The filters a list names after its count: each field's values (a reference as its ID or `none`), null when not asked. */
+interface ListFilters {
+	readonly status: readonly IssueStatus[] | null;
+	readonly blocked: boolean | null;
+	readonly claimed: boolean | null;
+	readonly parent: readonly string[] | null;
+	readonly milestone: readonly string[] | null;
+	readonly epic: readonly string[] | null;
+	readonly cycle: readonly string[] | null;
+	readonly release: readonly string[] | null;
+	readonly priority: readonly string[] | null;
+	readonly label: readonly string[] | null;
+	readonly assignee: readonly string[] | null;
+	readonly delegate: readonly string[] | null;
+	readonly type: readonly string[] | null;
+}
+
+/** The fields in the order `issue list` names them; then the sort, then `blocked`. */
+const FILTER_FIELDS = [
+	"status",
+	"parent",
+	"milestone",
+	"epic",
+	"cycle",
+	"release",
+	"priority",
+	"claimed",
+	"label",
+	"assignee",
+	"delegate",
+	"type",
+] as const satisfies readonly (keyof ListFilters)[];
+
+/** A reference filter's words, after the record's noun and for none: `children of ATL-1`, `top-level`. */
+const REF_WORDS = {
+	parent: ["children of", "top-level"],
+	milestone: ["milestone", "in no milestone"],
+	epic: ["epic", "in no epic"],
+	cycle: ["cycle", "in no cycle"],
+	release: ["release", "in no release"],
+} as const;
+
+/** The flags' filters, as core resolved them. */
+function flagFilters(list: IssueList): ListFilters {
+	const refs = (filters: readonly RefFilter[] | undefined): string[] | null =>
+		filters === undefined ? null : filters.map((each) => (each === "none" ? "none" : each.id));
+	return {
+		status: list.status_filter,
+		blocked: list.blocked_filter,
+		claimed: list.claimed_filter ?? null,
+		parent: refs(list.parent_filters),
+		milestone: refs(list.milestone_filters),
+		epic: refs(list.epic_filters),
+		cycle: refs(list.cycle_filters),
+		release: refs(list.release_filters),
+		priority: list.priority_filter ?? null,
+		label: list.label_filter ?? null,
+		assignee: list.assignee_filter ?? null,
+		delegate: list.delegate_filter ?? null,
+		type: list.type_filter ?? null,
+	};
+}
+
+/**
+ * A saved view's filters from its query as written, split at commas as `issue list --view` reads them: a status as its
+ * slug when the workflow has it, `none` in any case as `none`, priorities and types in lowercase.
+ */
+function viewFilters(query: ViewQuery, states: readonly WorkflowState[]): ListFilters {
+	const values = (field: keyof ViewQuery): string[] | null => {
+		const given = query[field];
+		if (!Array.isArray(given)) return null;
+		return given
+			.flatMap((entry) => entry.split(","))
+			.map((part) => part.trim())
+			.filter((part) => part !== "");
+	};
+	const refs = (field: keyof typeof REF_WORDS): string[] | null =>
+		values(field)?.map((value) => (value.toLowerCase() === "none" ? "none" : value)) ?? null;
+	const lower = (field: "priority" | "type"): string[] | null =>
+		values(field)?.map((value) => value.toLowerCase()) ?? null;
+	return {
+		status:
+			values("status")?.map((value) => {
+				const word = value.toLowerCase();
+				return (
+					states.find((s) => s.slug.toLowerCase() === word || s.label.toLowerCase() === word)
+						?.slug ?? value
+				);
+			}) ?? null,
+		blocked: query.blocked ?? null,
+		claimed: query.claimed ?? null,
+		parent: refs("parent"),
+		milestone: refs("milestone"),
+		epic: refs("epic"),
+		cycle: refs("cycle"),
+		release: refs("release"),
+		priority: lower("priority"),
+		label: values("label"),
+		assignee: values("assignee"),
+		delegate: values("delegate"),
+		type: lower("type"),
+	};
+}
+
+/** One field of a list's filters as words after its count: ` (priority high or urgent)`; nothing when not asked. */
+function filterWords(
+	filters: ListFilters | null,
+	field: keyof ListFilters,
+	label: (status: IssueStatus) => string,
+): string {
+	if (filters === null) return "";
+	if (field === "blocked" || field === "claimed") {
+		const value = filters[field];
+		return value === null ? "" : ` (${value ? "" : "not "}${field})`;
+	}
+	const values = filters[field];
+	if (values === null || values.length === 0) return "";
+	switch (field) {
+		case "status":
+			return ` (${values.map(label).join(", ")})`;
+		case "parent":
+		case "milestone":
+		case "epic":
+		case "cycle":
+		case "release": {
+			const [named, none] = REF_WORDS[field];
+			return ` (${values.map((each) => (each === "none" ? none : `${named} ${each}`)).join(" or ")})`;
+		}
+		case "priority":
+			return ` (priority ${values.join(" or ")})`;
+		case "label":
+			return ` (labelled ${values.join(" or ")})`;
+		case "assignee":
+			return ` (assigned to ${values.join(" or ")})`;
+		case "delegate":
+			return ` (delegated to ${values.join(" or ")})`;
+		case "type":
+			return ` (type ${values.join(" or ")})`;
+	}
+}
+
 export function issueList(list: IssueList, ctx: HumanContext): string {
 	const { style } = ctx;
-	const { issues, total, status_filter: filter } = list;
+	const { issues, total } = list;
 	const header = `${style.bold(projectLine(list.project, ctx))}${list.view === undefined ? "" : `\n${issueListViewLine(list.view, ctx)}`}`;
 	const label = (status: IssueStatus | null): string => statusLabel(status, list.states);
-	/** A reference filter as words: ` (epic epic-1 or none)`; the list, whatever the count (ADR 0031). */
-	const refText = (
-		filters: readonly RefFilter[] | undefined,
-		named: string,
-		none: string,
-	): string =>
-		filters === undefined
-			? ""
-			: ` (${filters.map((each) => (each === "none" ? none : `${named} ${each.id}`)).join(" or ")})`;
-	const parentText = [
-		refText(list.parent_filters, "children of", "top-level"),
-		refText(list.milestone_filters, "milestone", "in no milestone"),
-		refText(list.epic_filters, "epic", "in no epic"),
-		refText(list.cycle_filters, "cycle", "in no cycle"),
-		refText(list.release_filters, "release", "in no release"),
-		list.priority_filter === undefined ? "" : ` (priority ${list.priority_filter.join(" or ")})`,
-		list.claimed_filter === undefined ? "" : list.claimed_filter ? " (claimed)" : " (not claimed)",
-		list.label_filter === undefined ? "" : ` (labelled ${list.label_filter.join(" or ")})`,
-		list.assignee_filter === undefined ? "" : ` (assigned to ${list.assignee_filter.join(" or ")})`,
-		list.delegate_filter === undefined
-			? ""
-			: ` (delegated to ${list.delegate_filter.join(" or ")})`,
-		list.type_filter === undefined ? "" : ` (type ${list.type_filter.join(" or ")})`,
+	const flags = flagFilters(list);
+	// A saved view's query names its filters as the flags that ask for it would (SHIP-343): each field's before the
+	// same field's flags, so `--view` of `priority high` reads as `--priority high`.
+	const fromView = list.view === undefined ? null : viewFilters(list.view.query, list.states);
+	const filterText = [
+		...FILTER_FIELDS.map((field) =>
+			[fromView, flags].map((filters) => filterWords(filters, field, label)).join(""),
+		),
 		list.sort === undefined ? "" : ` (sorted by ${list.sort.key}, ${list.sort.direction})`,
+		...[fromView, flags].map((filters) => filterWords(filters, "blocked", label)),
 	].join("");
-	const filterText = `${filter === null ? "" : ` (${filter.map((s) => label(s)).join(", ")})`}${parentText}`;
 	if (total === 0) {
 		return `${header}
 
@@ -99,7 +226,7 @@ No issues yet: each issue is a Markdown file in .shipfr/issues/ (file format v1)
 	if (issues.length === 0) {
 		return `${header}
 
-No issues match${filterText}${list.blocked_filter === true ? " (blocked)" : list.blocked_filter === false ? " (not blocked)" : ""}; the project has ${count(total, "issue")}.
+No issues match${filterText}; the project has ${count(total, "issue")}.
 `;
 	}
 
@@ -137,9 +264,11 @@ No issues match${filterText}${list.blocked_filter === true ? " (blocked)" : list
 	});
 
 	const troubled = issues.filter((issue) => issue.diagnostics.some((d) => d.severity !== "note"));
-	const filtered = filter !== null || list.blocked_filter !== null || parentText !== "";
+	// A view with any query key filters, though one whose values name nothing has no words for it.
+	const filtered =
+		filterText !== "" || (list.view !== undefined && Object.keys(list.view.query).length > 0);
 	const counted = filtered
-		? `${issues.length} of ${count(total, "issue")}${filterText}${list.blocked_filter === null ? "" : list.blocked_filter ? " (blocked)" : " (not blocked)"}`
+		? `${issues.length} of ${count(total, "issue")}${filterText}`
 		: count(total, "issue");
 	// Each blocked issue's type and note, then what unblocks it and who acts next (ADR 0012).
 	const blocked = issues

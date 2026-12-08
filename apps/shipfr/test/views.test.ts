@@ -94,6 +94,38 @@ describe("shipfr view save, list, show, edit and remove", () => {
 		expect(shown).toContain("issue list --view view-1");
 	});
 
+	it("counts the issues a view shows and names its filters, as issue list with the same flags (SHIP-343)", async () => {
+		const { json, text } = await atlas();
+		await json<ViewSave>("view", "save", "--name", "High", "--priority", "high");
+		const footer = (out: string): string =>
+			out.split("\n").find((line) => /^\d+ (of \d+ )?issues/.test(line)) ?? out;
+
+		// Without a sort or flags: the view's filter, as `--priority high` says it.
+		const flags = await text("issue", "list", "--priority", "high");
+		expect(footer(flags)).toBe("1 of 5 issues (priority high)");
+		expect(footer(await text("issue", "list", "--view", "view-1"))).toBe(footer(flags));
+		// A flag narrows it and a sort orders it: each named, the count still the issues shown.
+		expect(footer(await text("issue", "list", "--view", "view-1", "--label", "security"))).toBe(
+			footer(await text("issue", "list", "--priority", "high", "--label", "security")),
+		);
+		expect(footer(await text("issue", "list", "--view", "view-1", "--sort", "id"))).toBe(
+			"1 of 5 issues (priority high) (sorted by id, asc)",
+		);
+		expect(await text("issue", "list", "--view", "view-1", "--label", "nothing")).toContain(
+			"No issues match (priority high) (labelled nothing); the project has 5 issues.",
+		);
+		// A view of every issue counts them all.
+		await json<ViewSave>("view", "save", "--name", "All");
+		expect(footer(await text("issue", "list", "--view", "view-2"))).toBe("5 issues");
+
+		// The JSON is the view's, its filters only the flags.
+		const run = await json<IssueList>("issue", "list", "--view", "view-1");
+		expect(ids(run)).toStrictEqual(["ATL-42"]);
+		expect(run.view?.query).toStrictEqual({ priority: ["high"] });
+		expect(run).not.toHaveProperty("priority_filter");
+		expect(run).not.toHaveProperty("sort");
+	});
+
 	it("edits one filter at a time, keeps the rest, and checks the revision", async () => {
 		const { m, project, json } = await atlas();
 		const { view } = await json<ViewSave>(
