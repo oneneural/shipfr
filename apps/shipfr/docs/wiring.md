@@ -140,6 +140,7 @@ Then:
 - the journey helper twice, the second time with no `git` on PATH;
 - a project in the ShipFR home bound to a repository and reached from its worktree, with a sub-issue, a milestone and a note there;
 - the synthetic Backlog.md fixture imported: dry run, apply, verify with zero differences.
+- a backup of that project with a live claim, restored on a second HOME and SHIPFR_HOME with the same files and IDs, no claim live, a verify that finds nothing lost and nothing to upgrade.
 
 ### `scripts/journey.ts`
 
