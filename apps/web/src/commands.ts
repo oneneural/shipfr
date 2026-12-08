@@ -13,6 +13,7 @@ import { allowedMoves, type EditField, type FieldValue } from "./edits.ts";
 import type { EpicChoice } from "./epics.ts";
 import type { IssueView } from "./issue-view.ts";
 import type { LinkChange } from "./linking.ts";
+import { type RecoverFrom, recoverView } from "./recent-views.ts";
 import type { ReleaseChoice } from "./releases.ts";
 import { isArchived, projectName, projectRef } from "./state.ts";
 import type { Theme } from "./theme.ts";
@@ -472,8 +473,11 @@ interface SavedViewLink {
 
 /** What a command can make the app do: each is something the web already does. */
 export interface CommandActions {
-	/** Goes to a path of the app. */
-	readonly open: (href: string) => void;
+	/**
+	 * Goes to a path of the app; with `recover`, to where this browser last was in that project or list instead, when
+	 * it kept a place (SHIP-337.12).
+	 */
+	readonly open: (href: string, recover?: RecoverFrom) => void;
 	/** Opens the search view, in the project in view when there is one. */
 	readonly search: (project: ProjectSummary | null) => void;
 	/** Opens the project's quick create row (ADR 0020), on its Issues view unless the Backlog is in view. */
@@ -1203,7 +1207,7 @@ function projectChoices(context: CommandContext): ChoiceList {
 			keywords: [project.key ?? "", "project"].filter((word) => word !== ""),
 			icon: symbol("project"),
 			current: project.uid === context.project?.uid,
-			run: (actions) => actions.open(viewHref(project, "issues")),
+			run: (actions) => actions.open(viewHref(project, "issues"), { project }),
 		})),
 	};
 }
@@ -1218,7 +1222,12 @@ const goTo = (entry: ViewEntry): Command => ({
 	// Any view but the one in view; with an issue open over a list, that list is still a way back to it.
 	when: (context) => context.project !== null && (context.view !== entry.view || context.issueOpen),
 	run: (context, actions) => {
-		if (context.project !== null) actions.open(viewHref(context.project, entry.view));
+		if (context.project === null) return;
+		const href = viewHref(context.project, entry.view);
+		// Issues, Backlog and Blocked come back as they were left (SHIP-337.12).
+		const recover = recoverView(context.project, entry.view);
+		if (recover === undefined) actions.open(href);
+		else actions.open(href, recover);
 	},
 });
 

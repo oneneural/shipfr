@@ -74,7 +74,7 @@ import {
 	useCreateRequest,
 	useSelectRequest,
 } from "../issue-focus.ts";
-import { type IssueView, opensAnIssue, opensFromList } from "../issue-view.ts";
+import { type IssueView, isListPath, opensAnIssue, opensFromList } from "../issue-view.ts";
 import {
 	CURRENT_CYCLE,
 	currentCycle,
@@ -100,6 +100,16 @@ import { useStatusMoves } from "../moving.ts";
 import { IssueDetailPanel, IssuePage } from "../open-issue.ts";
 import { keyTarget, movedText, placeInGroup } from "../order.ts";
 import { rankRef, useRanking } from "../ranking.ts";
+import {
+	flushRecentViews,
+	forgetRecentView,
+	type ListRoute,
+	projectTag,
+	type RecentView,
+	readRecentViews,
+	recentView,
+	recordView,
+} from "../recent-views.ts";
 import { releaseChoices } from "../releases.ts";
 import {
 	editedParams,
@@ -367,7 +377,21 @@ export function ProjectIssues({
 	const openIssue =
 		openRef === undefined || issues === undefined ? undefined : findIssue(issues, openRef);
 	const open = openIssue === undefined ? (openRef ?? null) : issueRef(openIssue);
-	const [selected, setSelected] = useState<string | null>(open);
+	/** The saved view the URL names isn't one (yet, or any more) (ADR 0031). */
+	const viewMissing = savedView !== undefined && viewList.data !== undefined && saved === undefined;
+	/** This list's own path after the project's ref: what this browser keeps its place by (SHIP-337.12). */
+	const listRoute: ListRoute =
+		savedView !== undefined ? `views/${savedView}` : scope === "all" ? "" : scope;
+	/**
+	 * The place this browser kept for the list, when going to the project or the list recovered it (`recent-views.ts`):
+	 * read once, before this list's first record replaces it. An explicit link recovers nothing.
+	 */
+	const [recovered] = useState<RecentView | null>(() =>
+		historyState?.recovered === listKey(ref, scope, savedView)
+			? (recentView(readRecentViews(), project.uid, listRoute) ?? null)
+			: null,
+	);
+	const [selected, setSelected] = useState<string | null>(open ?? recovered?.selected ?? null);
 	const pageOpen = view === "page" && openRef !== undefined;
 	/**
 	 * The issues picked for a bulk edit (ADR 0031, SHIP-337.10): X, Shift-click, Shift and an arrow, Mod+A; Esc clears.
@@ -489,6 +513,8 @@ export function ProjectIssues({
 		(key: string, replace: boolean) =>
 			navigate({
 				...issueTarget(ref, scope, key, savedView),
+				// The list's filter and sort stay in the URL, as a row's link keeps them.
+				search: true,
 				replace,
 				state: { fromList: listKey(ref, scope, savedView) },
 			}),
@@ -500,11 +526,12 @@ export function ProjectIssues({
 			router.history.back();
 			return;
 		}
+		// The list comes back with the filter and sort the issue's URL kept, a recovered one's too (SHIP-337.12).
 		if (savedView !== undefined) {
-			void navigate({ to: VIEW_LIST, params: { ref, view: savedView } });
+			void navigate({ to: VIEW_LIST, params: { ref, view: savedView }, search: true });
 			return;
 		}
-		void navigate({ to: SCOPE_LIST[scope], params: { ref } });
+		void navigate({ to: SCOPE_LIST[scope], params: { ref }, search: true });
 	}, [navigate, router, historyState, pageOpen, ref, scope, savedView]);
 
 	/**
@@ -892,6 +919,69 @@ export function ProjectIssues({
 	// The panel: beside the list, resizable, or over the whole list when both don't fit (SHIP-299.6).
 	const area = useRef<HTMLDivElement>(null);
 	const areaWidth = useWidth(area);
+
+	// Where you were (SHIP-337.12): the list's URL, selected row and scroll are kept in this browser as they change, so
+	// going back to the project or the list puts them back. Clear filters and Esc are kept the same way.
+	const searchText = useLocation({ select: (location) => location.searchStr.replace(/^\?/, "") });
+	// The router moves its location before the page's routes: a list on its way out sees the next page's search for a
+	// moment, which is never its own.
+	const onThisList = useLocation({
+		select: (location) => isListPath(location.pathname, listKey(ref, scope, savedView)),
+	});
+	const scrolled = useRef(recovered?.scroll ?? 0);
+	const kept = useRef<RecentView | null>(null);
+	/** The open issue the URL names isn't in the project's list (removed, or never one): no place keeps it open. */
+	const openMissing = openRef !== undefined && issues !== undefined && openIssue === undefined;
+	useEffect(() => {
+		if (!onThisList) return;
+		// A saved view that is gone is never where you were: its place is forgotten, so the project's plain address
+		// shows a list again rather than this page.
+		if (viewMissing) {
+			kept.current = null;
+			forgetRecentView(project.uid, listRoute);
+			return;
+		}
+		const place: RecentView = {
+			project: projectTag(project.uid),
+			list: listRoute,
+			search: searchText,
+			open: openMissing ? null : (openRef ?? null),
+			selected: openMissing && selected === openRef ? null : selected,
+			scroll: scrolled.current,
+		};
+		kept.current = place;
+		recordView(place);
+	}, [project.uid, listRoute, searchText, openRef, openMissing, selected, onThisList, viewMissing]);
+	useEffect(() => {
+		const element = area.current;
+		if (element === null) return;
+		const onScroll = (event: Event): void => {
+			if (!(event.target instanceof HTMLElement) || !event.target.matches("[data-issue-list]"))
+				return;
+			scrolled.current = event.target.scrollTop;
+			if (kept.current === null) return;
+			kept.current = { ...kept.current, scroll: scrolled.current };
+			recordView(kept.current, true);
+		};
+		element.addEventListener("scroll", onScroll, { capture: true, passive: true });
+		return () => {
+			element.removeEventListener("scroll", onScroll, { capture: true });
+			flushRecentViews();
+		};
+	}, []);
+	// A recovered place goes back once the list has its rows: the scroll, and the selected row while it is still in
+	// the list (an issue that left it selects nothing, so the first row takes Tab again).
+	const restoring = useRef(recovered !== null);
+	useEffect(() => {
+		if (!restoring.current || issues === undefined) return;
+		if (savedView !== undefined && saved === undefined) return;
+		const element = area.current?.querySelector<HTMLElement>("[data-issue-list]") ?? null;
+		if (element === null && !board && flat.length > 0) return;
+		restoring.current = false;
+		const at = recovered?.scroll ?? 0;
+		if (element !== null && at > 0) element.scrollTop = at;
+		if (open === null) setSelected((now) => (now === null || order.includes(now) ? now : null));
+	});
 	const [wanted, setWanted] = useState<number | null>(storedWidth);
 	const layout = panelLayout(areaWidth, wanted);
 	useEffect(() => {
@@ -926,8 +1016,7 @@ export function ProjectIssues({
 			: saved === undefined
 				? savedView
 				: viewName(saved);
-	/** The saved view the URL names isn't one (yet, or any more), or breaks a rule so it never runs (ADR 0031, call 3). */
-	const viewMissing = savedView !== undefined && viewList.data !== undefined && saved === undefined;
+	/** The saved view the URL names breaks a rule, so it never runs (ADR 0031, call 3). */
 	const viewBroken = saved !== undefined && !saved.valid;
 	/** What the page saves as a view: its filter, sort and layout. */
 	const viewState = { filter, sort, layout: shownAs };

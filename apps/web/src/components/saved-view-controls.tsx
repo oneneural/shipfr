@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Bookmark, MoreHorizontal } from "lucide-react";
 import { type ReactElement, useId, useRef, useState } from "react";
+import { forgetRecentView } from "../recent-views.ts";
 import {
 	editView,
 	removeView,
@@ -280,6 +281,10 @@ export function SavedViewActions({
 		save.saved();
 		setRemoving(false);
 		await navigate({ to: "/projects/$ref", params: { ref: project } });
+		// Nothing goes back to a view that is gone (SHIP-337.12), by whichever ref its page had.
+		for (const gone of [ref, view.id, view.uid]) {
+			if (gone !== null && gone !== undefined) forgetRecentView(projectUid, `views/${gone}`);
+		}
 		await reread();
 	};
 

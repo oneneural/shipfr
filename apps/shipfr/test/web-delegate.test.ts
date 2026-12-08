@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "./axe.ts";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService, until } from "./service-harness.ts";
-import { browser, js, shows } from "./web-harness.ts";
+import { browser, forgetPlaces, js, shows } from "./web-harness.ts";
 
 // ADR 0029, The agent delegate (call 7): in a real browser (web-harness.ts) against the built binary and web build, in
 // light and dark with axe (axe.ts). The issue page's Delegate picker sets, clears and sets the delegate again byte for
@@ -120,6 +120,7 @@ describe.skipIf(browser === null)("the delegate in the browser (ADR 0029)", () =
 			await shot(page, `delegate-page-${colorScheme}`);
 
 			// The list's row and the board's card: the assignee, then the delegate.
+			await forgetPlaces(page);
 			await page.goto(`${address}/projects/ATL`);
 			const inRow = `document.querySelector('[data-issue="${REF}"] [data-delegate="codex"]')`;
 			await shows(page, `${inRow} !== null`);

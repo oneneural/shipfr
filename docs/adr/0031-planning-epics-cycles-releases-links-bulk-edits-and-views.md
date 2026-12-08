@@ -328,6 +328,7 @@ created_at: "2026-12-08T10:00:00Z"
 - **Kept per project and per view route, in this browser:** the last issues URL (filters, sort, open issue), the selected row and the list's scroll position. Going to the project from the sidebar, switcher or palette restores it. An explicit link (an issue URL, a saved view) wins over it. "Clear filters" and Esc reset it.
 - **One cookie, `shipfr_recent_views`:** the last 20 project and route states, compact, at most 3 KB, oldest out first. It survives a service restart on a new port, which localStorage would not.
 - **No service call and no file:** two browsers recover independently, as Linear does per device.
+- Built by SHIP-337.12 ([as built](#2026-12-08-view-recovery-as-built-ship-33712)).
 
 ### Active agents across projects (SHIP-327; call 15)
 
@@ -592,3 +593,14 @@ The first part of this record is built: cross-project `blocked_by`, as [ADR 0013
 - **MCP:** `view_list` makes 71 tools, counted from main after the issue query (SHIP-337.9: 70). `issue_list` gains `view`.
 - **After review (r1).** An unknown query key ShipFR can't write back refuses an edit as `edit.refused` naming it, before writing. An edit's and a remove's idempotency key leaves out `expected_revision`, as `editRelease`'s does, so the CLI's resend replays. The web resolves a view's references as core does (ID, UID, a release's version, a cycle's `current` and `next`) and keeps a value that names nothing, a priority too, filtering to nothing. Save changes and Remove go under the revision the page's change started from. A hand-written `query: {}` reads as no query and can be filled.
 - **After review (r2), with SHIP-337.10 merged.** A rename from the page moves the revision its unsaved changes started from; a view's values are split at commas and trimmed as core reads them. `current` and `next` have one resolver in the web, `currentCycle` and `nextCycle` in `apps/web/src/issues.ts`, for the URL and saved views alike; a saved view's page runs its query leniently (`filterIssues`' `lenient`), so `current` or `next` naming no cycle keeps nothing for that value alone, as `issue list --view` does, where the URL's keeps nothing at all, as `issue list --cycle current` fails.
+
+## 2026-12-08: View recovery, as built (SHIP-337.12)
+
+[View recovery](#view-recovery-ship-178-call-12) is built in the web only (`apps/web/src/recent-views.ts`): no contract, file or service call changed.
+
+- **What is kept,** per project and list (Issues, Backlog, Blocked, a saved view by the ref in its URL): the search values, the open issue, the selected row and the list's scroll, recorded as they change, so Clear and Esc are kept as they leave the list.
+- **The cookie** is scoped as the other preferences are (host only, `Path=/`, `SameSite=Strict`, 400 days). Its value is `1|` and up to 20 states, newest first, each `project:list:open:selected:scroll:search` URL-encoded (but for `=` and `&`), the project as the last 16 letters and digits of its UID; at most 3072 bytes for `name=value`, older states dropped first. Twenty projects, each with four filter fields and a sort, an issue open, another row selected and a scroll, take 2,484 bytes (the unit test's states, measured 2026-12-08).
+- **Going to a project** (sidebar row, switcher, palette, projects page) recovers its newest list with the open issue; **going to a list** (sidebar's Issues, Backlog and Blocked, G chords, the palette's Go to) recovers that list without reopening the issue. A page loaded at a project's plain address counts as going to the project, so `shipfr open` comes back to it after a restart on a new port; a test that wants the fresh list first clears the cookie.
+- **A link wins:** an issue's URL, a filtered URL and a saved view's URL, including the sidebar's and the palette's saved views, which open as saved.
+- **Closing an issue keeps the URL's filter.** Esc on an issue not opened from the list, and the pane following the selection, now keep the search values, which they dropped before.
+- **After review (r1).** A saved view the project's list doesn't have, removed in this browser or anywhere else, is never recorded and is forgotten as the page learns it; an open issue the project's issues don't have is recorded as the list without it. Either way the next plain address shows a list, not the missing page. `forgetPlaces` keeps a scroll the page still holds back before it clears the cookie.

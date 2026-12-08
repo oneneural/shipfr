@@ -8,7 +8,7 @@ import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
 import { axeViolations } from "./axe.ts";
 import { machine } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
-import { browser, js, PANE_COOKIE, shows, showsLive } from "./web-harness.ts";
+import { browser, forgetPlaces, js, PANE_COOKIE, shows, showsLive } from "./web-harness.ts";
 
 // SHIP-333.3 (ADR 0029, call 9): the inbox in a real browser (web-harness.ts) against the built binary and web build.
 // Requests asked from the CLI show across projects with who asked, about what and since when; a decision is answered
@@ -331,6 +331,7 @@ describe.skipIf(browser === null)("the inbox (SHIP-333.3)", () => {
 		// shortcuts aren't held back, unlike in a text field) must keep the draft and the pane.
 		await page.setViewportSize({ width: 1440, height: 900 });
 		await page.context().addCookies([PANE_COOKIE]);
+		await forgetPlaces(page);
 		await page.goto(`${address}/projects/ATL`);
 		await page.click('[data-issue="ATL-31"]');
 		const inPane = `aside[aria-label="Issue"] [data-request="${asked.request.id}"]`;

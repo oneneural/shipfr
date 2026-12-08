@@ -60,6 +60,20 @@ function issuesOf(pathname: string): string | null {
 }
 
 /**
+ * Whether a path is the list `list` names (`listKey` in `view.ts`), or opens an issue over it: the project's ref in
+ * any case or encoding.
+ */
+export function isListPath(pathname: string, list: string): boolean {
+	const at = issuesOf(pathname);
+	if (at === null) return false;
+	try {
+		return decodeURIComponent(at).toLowerCase() === list.toLowerCase();
+	} catch {
+		return false;
+	}
+}
+
+/**
  * Whether a navigation goes between one list (a project's Issues, Backlog or Blocked) and the issues opened over it.
  * The list stays mounted then, under the full page or beside the pane, and keeps its own scroll, so the router's
  * scroll restoration must leave it alone: the router saves a position only after a scroll event, which comes with the

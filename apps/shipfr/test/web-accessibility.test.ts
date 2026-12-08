@@ -9,7 +9,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "./axe.ts";
 import { machine } from "./harness.ts";
 import { type Machine, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
-import { browser, js, shows } from "./web-harness.ts";
+import { browser, forgetPlaces, js, shows } from "./web-harness.ts";
 
 // SHIP-149: accessibility in a real browser (web-harness.ts). axe's WCAG 2.2 AA rules over every main screen in light
 // and dark, color contrast included (axe.ts); the core actions by keyboard alone with the focus ring in view; motion off
@@ -525,6 +525,7 @@ describe.skipIf(browser === null)("accessibility of the passing states (SHIP-149
 			expect(shipfr(["issue", "claim", "ATL-43"], atlas, m, { SHIPFR_ACTOR: "agent-a" }).code).toBe(
 				0,
 			);
+			await forgetPlaces(page);
 			await page.goto(`${origin}/projects/ATL`);
 			await page.click('[data-layout="board"]');
 			await page.waitForSelector('[data-issue-board] [data-issue="ATL-43"]');
@@ -612,6 +613,7 @@ describe.skipIf(browser === null)("accessibility of the passing states (SHIP-149
 				shipfr(["issue", "release", "ATL-43"], atlas, m, { SHIPFR_ACTOR: "agent-a" }).code,
 			).toBe(0);
 			run("project", "archive", "ATL");
+			await forgetPlaces(page);
 			await page.goto(`${origin}/projects/ATL`);
 			await page.waitForSelector("[data-archived-notice]");
 			await page.waitForSelector('[data-issue="ATL-42"]');
