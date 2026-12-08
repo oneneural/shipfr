@@ -75,6 +75,8 @@ export async function runCli(io: CliIo): Promise<number> {
 		if (error.code === "commander.helpDisplayed" || error.code === "commander.version") {
 			return EXIT_OK;
 		}
+		// `shipfr help issue` prints the help it asked for (exit 0); a noun without its verb is help as an error.
+		if (error.code === "commander.help" && error.exitCode === 0) return EXIT_OK;
 		if (error.code === "commander.help") {
 			await noVerb(cli, table, program, held);
 			return cli.exitCode;
@@ -83,8 +85,8 @@ export async function runCli(io: CliIo): Promise<number> {
 		const reached = table.reached(io.argv);
 		const message = usageMessage(error.message);
 		cli.usage(
-			error.code === "commander.unknownCommand" && reached !== null
-				? message.replace(/^(Unknown command '[^']*')/, `$1 for ${reached.path.join(" ")}`)
+			error.code === "commander.unknownCommand"
+				? unknownCommand(message, table, reached?.path ?? [])
 				: message,
 		);
 	}
@@ -191,8 +193,64 @@ async function noVerb(
 		);
 		return;
 	}
-	cli.io.stdout.write(help);
+	// `shipfr mcp` alone: stdout is the protocol's (`isMcp`), so its help goes to stderr.
+	(isMcp(cli.io.argv) ? cli.io.stderr : cli.io.stdout).write(help);
 	cli.exitCode = EXIT_USAGE;
+}
+
+/**
+ * An unknown command's message, naming the noun it was under; a word close to a hidden command (`mcp strat`) is
+ * pointed to it too, since Commander suggests only what help lists.
+ */
+function unknownCommand(message: string, table: CommandTable, path: readonly string[]): string {
+	const named =
+		path.length === 0
+			? message
+			: message.replace(/^(Unknown command '[^']*')/, `$1 for ${path.join(" ")}`);
+	if (named.includes("Did you mean")) return named;
+	const word = /^Unknown command '([^']*)'/.exec(message)?.[1] ?? "";
+	const hidden = table.entries.find(
+		(entry) =>
+			entry.hidden &&
+			entry.path.length === path.length + 1 &&
+			entry.path.slice(0, -1).join(" ") === path.join(" ") &&
+			similar(word, entry.path.at(-1) ?? ""),
+	);
+	return hidden === undefined
+		? named
+		: `${named.replace(/\.$/, "")}. Did you mean ${hidden.path.at(-1)}?`;
+}
+
+/** Whether a typed word is close to a command's: at most a third of its letters off, as Commander judges. */
+function similar(typed: string, word: string): boolean {
+	if (typed.length < 2) return false;
+	let previous = Array.from({ length: word.length + 1 }, (_, j) => j);
+	for (let i = 1; i <= typed.length; i += 1) {
+		const row = [i];
+		for (let j = 1; j <= word.length; j += 1) {
+			const cost = typed[i - 1] === word[j - 1] ? 0 : 1;
+			row.push(
+				Math.min((previous[j] ?? 0) + 1, (row[j - 1] ?? 0) + 1, (previous[j - 1] ?? 0) + cost),
+			);
+		}
+		previous = row;
+	}
+	const distance = previous[word.length] ?? word.length;
+	return distance <= Math.max(1, Math.floor(word.length / 3)) || isTransposed(typed, word);
+}
+
+/** Two neighbouring letters swapped: `strat` for `start`. */
+function isTransposed(typed: string, word: string): boolean {
+	if (typed.length !== word.length) return false;
+	const differ = [...typed].flatMap((letter, i) => (letter === word[i] ? [] : [i]));
+	const [a, b] = differ;
+	return (
+		differ.length === 2 &&
+		a !== undefined &&
+		b === a + 1 &&
+		typed[a] === word[b] &&
+		typed[b] === word[a]
+	);
 }
 
 /** The first verb help lists under a noun. */

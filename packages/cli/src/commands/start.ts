@@ -13,9 +13,13 @@ export async function runStart(
 	if (!list.ok) return cli.fail("shipfr.start", list.error);
 	// The project this folder resolves to; a folder in none (or one ShipFR can't read) is null, never a failure.
 	const shown =
-		list.value.projects.length === 0
+		list.value.projects.length === 0 && about.project === undefined
 			? null
 			: await cli.io.api.showProject(scopeOf(cli.io.cwd, about.project));
+	// A project named with --project that can't be shown is that error; a folder in none is only null.
+	if (shown !== null && !shown.ok && about.project !== undefined) {
+		return cli.fail("shipfr.start", shown.error);
+	}
 	const current =
 		shown?.ok === true
 			? {

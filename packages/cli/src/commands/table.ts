@@ -88,9 +88,6 @@ export const ALSO_NAMED: Readonly<Record<string, CommandName>> = {
 	"issue evidence": "issue.evidence-list",
 };
 
-/** A command that has subcommands and also runs alone. */
-const RUNS_ALONE: ReadonlySet<string> = new Set(["home"]);
-
 interface CommandArgument {
 	readonly name: string;
 	readonly required: boolean;
@@ -158,7 +155,7 @@ export function commandTable(program: Command): CommandTable {
 			const path = [...prefix, command.name()];
 			const own = group ?? GROUPS[command.name()] ?? "machine";
 			const key = path.join(" ");
-			const runs = command.commands.length === 0 || RUNS_ALONE.has(key);
+			const runs = hasAction(command);
 			const entry: CommandEntry = {
 				path,
 				name: runs ? nameOf(key) : null,
@@ -279,6 +276,10 @@ function optionOf(option: {
  * commands by name, never by position.
  */
 function groupForHelp(program: Command): void {
+	// `help [command]` is listed under This machine, so the shortcuts stay the last group; it still runs as before.
+	program
+		.commandsGroup(GROUP_HEADINGS.machine)
+		.helpCommand("help [command]", "display help for command");
 	const order = Object.keys(GROUP_HEADINGS);
 	const rank = (command: Command): number => order.indexOf(GROUPS[command.name()] ?? "machine");
 	(program.commands as Command[]).sort((a, b) => rank(a) - rank(b));
@@ -287,4 +288,12 @@ function groupForHelp(program: Command): void {
 		const of = SHORTCUTS[command.name()];
 		if (of !== undefined) command.description(`as \`shipfr ${of}\`: ${command.description()}`);
 	}
+}
+
+/**
+ * Whether `shipfr <path>` runs something: the command has an action, as `home` has beside `home set`, rather than
+ * being a noun that only holds verbs. Commander keeps the action in a field it doesn't type, read here only.
+ */
+function hasAction(command: Command): boolean {
+	return (command as unknown as { readonly _actionHandler: unknown })._actionHandler != null;
 }

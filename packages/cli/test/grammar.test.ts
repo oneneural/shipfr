@@ -87,6 +87,48 @@ function table(): CommandTable {
 	return buildProgram(cli, { writeOut: () => undefined, writeErr: () => undefined }).table;
 }
 
+/** An API whose every method answers ok with an empty value: each command then reports its own name. */
+function okApi(): ShipfrApi {
+	return new Proxy({} as ShipfrApi, {
+		get: () => async () => ({ ok: true, value: {}, warnings: [] }),
+	});
+}
+
+/**
+ * What is wrong with an example line, by the table: its words must reach a command that runs, with no more arguments
+ * than it takes, and each flag must be that command's or the program's. The shell part after `|` or `>` is left out.
+ */
+function exampleProblems(commands: CommandTable, line: string): string[] {
+	const words = line.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+	const end = words.findIndex((word) => ["|", "||", "&&", ">", "<"].includes(word));
+	const [program, ...argv] = end === -1 ? words : words.slice(0, end);
+	if (program !== "shipfr") return [`${line} doesn't start with shipfr`];
+	const entry = commands.reached(argv);
+	if (entry === null || !entry.runs) return [`${argv.join(" ")} reaches no command that runs`];
+	const options = [...entry.options, ...commands.globals];
+	const problems: string[] = [];
+	const positional: string[] = [];
+	for (let i = 0; i < argv.length; i += 1) {
+		const word = argv[i] ?? "";
+		if (!word.startsWith("--")) {
+			positional.push(word);
+			continue;
+		}
+		const flag = word.split("=")[0];
+		const option = options.find((candidate) => candidate.long === flag);
+		if (option === undefined) problems.push(`${entry.path.join(" ")} takes no ${flag}`);
+		else if (option.value !== null && !word.includes("=")) i += 1;
+	}
+	const extra = positional.length - entry.path.length;
+	const variadic = entry.arguments.at(-1)?.variadic === true;
+	if (!variadic && extra > entry.arguments.length) {
+		problems.push(
+			`${entry.path.join(" ")} takes ${entry.arguments.length} arguments, not ${extra}`,
+		);
+	}
+	return problems;
+}
+
 /** The names no CLI command has: MCP's own, and the two the program itself reports. */
 const NOT_COMMANDS: readonly CommandName[] = ["server.info", "shipfr", "shipfr.start"];
 
@@ -191,14 +233,52 @@ describe("usage errors", () => {
 		});
 	});
 
-	it("names the command a usage error in its action is for", async () => {
-		// `context` takes `issue context`'s name, and the hint is the word the person ran.
-		const result = await run(["context", "ATL-1", "--budget", "lots", "--json"]);
-		expect(result.code).toBe(2);
-		expect(JSON.parse(result.stdout)).toMatchObject({
-			command: "issue.context",
-			error: { code: "invalid_input", hint: "Run `shipfr context --help`." },
+	// A usage error the action itself finds is reported under the name the same command reports on success: the
+	// name comes from the command's own report, not from the table the usage error reads.
+	it.each([
+		[
+			["issue", "list"],
+			["issue", "list", "--limit", "x"],
+		],
+		[
+			["issue", "ready"],
+			["issue", "ready", "--limit", "x"],
+		],
+		[
+			["doc", "list"],
+			["doc", "list", "--limit", "x"],
+		],
+		[
+			["execution", "list"],
+			["execution", "list", "--limit", "x"],
+		],
+		[
+			["context", "ATL-1"],
+			["context", "ATL-1", "--budget", "lots"],
+		],
+		[["home"], ["home", "extra"]],
+		[
+			["settings", "unset", "limits.bulk_items"],
+			["settings", "unset", "limits.bulk_items", "--project", "ATL"],
+		],
+	] as const)("%j and its usage error share one name", async (ok, usage) => {
+		const success = await run([...ok, "--json"], okApi());
+		expect(success.code, success.stdout).toBe(0);
+		const name = JSON.parse(success.stdout).command;
+		const failed = await run([...usage, "--json"], okApi());
+		expect(failed.code).toBe(2);
+		expect(JSON.parse(failed.stdout)).toMatchObject({
+			command: name,
+			error: { code: "invalid_input" },
 		});
+		expect(name).not.toBe("shipfr");
+	});
+
+	it("points a word close to a hidden command to it", async () => {
+		// Under `mcp`, stdout is the protocol's, so the error is text on stderr.
+		const result = await run(["mcp", "strat"]);
+		expect(result.code).toBe(2);
+		expect(result.stderr).toContain("Unknown command 'strat' for mcp. Did you mean start?");
 	});
 });
 
@@ -219,9 +299,13 @@ describe("help", () => {
 			"Import and export:",
 			"This machine:",
 			"Shortcuts:",
-			"Commands:",
 			"Start here:",
 		]);
+		const machine = stdout.slice(stdout.indexOf("This machine:"), stdout.indexOf("Shortcuts:"));
+		expect(machine).toMatch(/\n {2}help \[command\] +display help for command\n/);
+		const asked = await run(["help", "issue"]);
+		expect(asked.code).toBe(0);
+		expect(asked.stdout).toMatch(/^Usage: shipfr issue .*\n[\s\S]*\nExamples:\n/);
 		expect(stdout).toMatch(/\n {2}next \[options\] +as `shipfr issue next`: /);
 		expect(stdout).toContain("--json | jq -r .data.path");
 	});
@@ -262,6 +346,32 @@ describe("help", () => {
 			expect(stdout).toContain(`):\n  ${examples.script[0]}\n`);
 		},
 	);
+
+	// An example names a command and flags the table has, so a renamed command or flag fails here (ADR 0034).
+	const all = Object.entries(EXAMPLES).flatMap(([noun, examples]) =>
+		[...examples.happy.map(([command]) => command), examples.script[0]].map(
+			(command) => [noun, command] as const,
+		),
+	);
+	it.each(all)("%s: %s runs as written", (_noun, line) => {
+		expect(exampleProblems(table(), line)).toStrictEqual([]);
+	});
+
+	it("finds a renamed command, an unknown flag and an extra argument in an example", () => {
+		const commands = table();
+		expect(exampleProblems(commands, "shipfr issue lst --json | jq .")).toStrictEqual([
+			"issue lst --json reaches no command that runs",
+		]);
+		expect(exampleProblems(commands, "shipfr issue show ATL-1 --stauts=todo")).toStrictEqual([
+			"issue show takes no --stauts",
+		]);
+		expect(exampleProblems(commands, "shipfr issue show ATL-1 ATL-2")).toStrictEqual([
+			"issue show takes 1 arguments, not 2",
+		]);
+		expect(
+			exampleProblems(commands, 'shipfr issue list --status todo --project "My one"'),
+		).toStrictEqual([]);
+	});
 
 	it("has examples only for commands that exist", () => {
 		const words = new Set(nouns.map((entry) => entry.path[0]));
@@ -333,6 +443,22 @@ describe("bare shipfr", () => {
 		expect(JSON.parse((await run(["--json"], api)).stdout).data.current).toBe(null);
 	});
 
+	it("fails with the error of a --project that names no project", async () => {
+		const { api } = fakeApi({
+			listProjects: list([project("WEB", "/w")]),
+			showProject: {
+				ok: false,
+				error: { code: "not_found.project", message: "No registered project is BAD." },
+			},
+		});
+		const result = await run(["--project", "BAD", "--json"], api);
+		expect(result.code).toBe(3);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			command: "shipfr.start",
+			error: { code: "not_found.project" },
+		});
+	});
+
 	it("fails as project list does when the registry can't be read", async () => {
 		const { api } = fakeApi({
 			listProjects: {
@@ -357,6 +483,13 @@ describe("a noun without its verb", () => {
 		expect(result.stderr).toBe("");
 		expect(result.stdout).toMatch(/^Usage: shipfr issue \[options\] \[command\]\n/);
 		expect(result.stdout).toContain("\nExamples:\n");
+	});
+
+	it("keeps mcp's help off stdout, which is the protocol's", async () => {
+		const result = await run(["mcp"]);
+		expect(result.code).toBe(2);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toMatch(/^Usage: shipfr mcp /);
 	});
 
 	it("prints only the failure envelope with --json, naming the noun's help", async () => {

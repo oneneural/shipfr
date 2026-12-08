@@ -47,7 +47,7 @@ The CLI's command table (`src/commands/table.ts`) gives each command its name, s
   }
   ```
 
-  `projects` is `project list`'s; `current` is the project the folder (or `--project`) resolves to, or null. A registry that can't be read fails as `project list` does.
+  `projects` is `project list`'s; `current` is the project the folder (or `--project`) resolves to, or null; a `--project` that names no project fails with its error, and a registry that can't be read fails as `project list` does (exit 6).
 - **Help** lists the commands by group (`shipfr --help`); each noun's help ends with its examples and one line for a script (`shipfr issue --help`).
   `mcp start` and the aliases `doc edit` and `import backlog` are left out of help and run as before.
 

@@ -7,7 +7,7 @@ export const examples: Examples = {
 		["shipfr index rebuild", "build it again from the files"],
 	],
 	script: [
-		"shipfr index status --json | jq -r '.data.projects[] | select(.out_of_date) | .project.key'",
+		"shipfr index status --json | jq -r '.data.projects[] | select(.out_of_date > 0) | .project.key'",
 		"the projects whose index is behind",
 	],
 };
