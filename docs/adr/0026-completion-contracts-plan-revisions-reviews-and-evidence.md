@@ -641,3 +641,7 @@ SHIP-329.6 builds [Reopening](#reopening) and call D, as decided above, on the o
 ## 2026-12-07: Release links (ADR 0031)
 
 [ADR 0031](0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#amendment-to-adr-0026-release-links) fills the open row of [Reopening](#reopening), "Release links": a reopened issue stays in the `shipped` list of every release that holds it and keeps its `release_uid`, so no release file is edited. The reopen's consequences name each such release ("It shipped in 0.12.0; the release keeps it"), and the issue shows "Shipped in 0.12.0, reopened". Filing it into a later release moves its `release_uid` and never edits the earlier one. Built by SHIP-337.7.
+
+## 2026-12-08: Trusted review keys (ADR 0032)
+
+[ADR 0032](0032-backup-restore-and-format-upgrades.md#amendment-to-adr-0026-trusted-review-keys) carries `review.key` in a backup (unless `--no-review-key`), so approvals restored on another machine stay verified. A restore installs it as `review.key` when the machine has none; otherwise it adds it read-only as `review-keys/<key_id>.key` (`key_id`: the first 16 hexadecimal digits of the key's SHA-256). A seal is then checked with `review.key` and each trusted key: `verified` if any verifies it, `bad_seal` if there are keys and none does, `no_key` if there is none. Only `review.key` seals. A trusted key trusts any review sealed with it, as on its own machine, so a backup with its key is kept like a password. Older builds read only `review.key` and show such reviews unverified, as measured in ADR 0032.
