@@ -28,11 +28,11 @@ describe("the shortcut map (SHIP-299.2)", () => {
 		expect(new Set(keys).size).toBe(keys.length);
 	});
 
-	it("takes ⌘ or Ctrl only in ⌘K and ⌘⇧P, which fire anywhere; every other key is plain or Alt and an arrow", () => {
+	it("takes ⌘ or Ctrl only in ⌘K and ⌘⇧P, which fire anywhere, and ⌘A, which selects every issue in view but never while typing; every other key is plain or Alt and an arrow", () => {
 		for (const each of SHORTCUTS) {
 			for (const shortcut of each.keys) {
 				const mod = shortcut.some((step) => step.includes("Mod"));
-				expect(mod).toBe(each.anywhere === true);
+				expect(mod).toBe(each.anywhere === true || each.id === "select.all");
 				if (shortcut.some((step) => step.includes("Alt"))) {
 					expect(shortcut[0]?.at(-1)).toMatch(/^Arrow/);
 				}

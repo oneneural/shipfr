@@ -25,6 +25,7 @@ import { BlockedBadge } from "./blocked-badge.tsx";
 import { ClaimBadge } from "./claim-badge.tsx";
 import { FieldNoticeView } from "./edit-fields.tsx";
 import { DRAG_START_PX, SCROLL_EDGE_PX, SCROLL_STEP_PX } from "./issue-list.tsx";
+import { PickBox } from "./pick-box.tsx";
 import { PriorityIcon } from "./priority-icon.tsx";
 import { Progress } from "./progress.tsx";
 import { StatusIcon } from "./status-icon.tsx";
@@ -79,6 +80,10 @@ export interface IssueBoardProps {
 	readonly onDismissNotice: () => void;
 	/** The element that says how to move a card from the keyboard, for the cards' `aria-describedby`. */
 	readonly hintId?: string;
+	/** The cards picked for a bulk edit (SHIP-337.10), by ref; with `onPick`, each card has its box. */
+	readonly picked?: ReadonlySet<string>;
+	/** Picks the card or unpicks it, or with `range` picks every card from the anchor to it (Shift-click). */
+	readonly onPick?: (key: string, range: boolean) => void;
 }
 
 /**
@@ -101,7 +106,10 @@ export function IssueBoard({
 	notice,
 	onDismissNotice,
 	hintId,
+	picked,
+	onPick,
 }: IssueBoardProps): ReactElement {
+	const picking = picked !== undefined && picked.size > 0;
 	const first = columns.find((column) => column.issues.length > 0)?.issues[0];
 	const tabbable = selected ?? (first === undefined ? null : issueRef(first));
 	const { drag, startDrag, swallowClick } = useCardDrag(states, onReorder, onMove);
@@ -206,8 +214,18 @@ export function IssueBoard({
 											onPointerDown={
 												movable ? (event) => startDrag(event, ref, column.status) : undefined
 											}
-											className={cn("relative", drag?.key === ref && "opacity-40")}
+											className={cn("group/pick relative", drag?.key === ref && "opacity-40")}
 										>
+											{onPick === undefined ? null : (
+												// Over the card's status, which its column already says.
+												<PickBox
+													label={issue.id ?? issue.title ?? ref}
+													checked={picked?.has(ref) === true}
+													shown={picking}
+													onPick={(range) => onPick(ref, range)}
+													className="top-[11px] left-[13px]"
+												/>
+											)}
 											{line === null ? null : (
 												<span
 													aria-hidden="true"
@@ -228,6 +246,9 @@ export function IssueBoard({
 												rowRef={rowRef}
 												onFocusRow={onFocusRow}
 												movable={movable}
+												picked={picked?.has(ref) === true}
+												boxShown={onPick === undefined ? "never" : picking ? "always" : "hover"}
+												{...(onPick === undefined ? {} : { onPick })}
 												{...(movable && hintId !== undefined ? { describedBy: hintId } : {})}
 											/>
 											{notice?.ref === ref ? (
@@ -278,6 +299,9 @@ function IssueCard({
 	onFocusRow,
 	movable,
 	describedBy,
+	picked,
+	boxShown,
+	onPick,
 }: {
 	issue: IssueListItem;
 	project: string;
@@ -290,6 +314,11 @@ function IssueCard({
 	onFocusRow: IssueBoardProps["onFocusRow"];
 	movable: boolean;
 	describedBy?: string;
+	/** Picked for a bulk edit: tinted, and said so. */
+	picked: boolean;
+	/** When the pick box covers the status icon: never, on hover, or always (something is picked). */
+	boxShown: "never" | "hover" | "always";
+	onPick?: (key: string, range: boolean) => void;
 }): ReactElement {
 	return (
 		<Link
@@ -304,15 +333,35 @@ function IssueCard({
 			data-selected={selected ? "" : undefined}
 			aria-describedby={describedBy}
 			draggable={movable ? false : undefined}
+			data-picked={picked ? "" : undefined}
 			onFocus={() => onFocusRow(ref)}
+			// Shift-click picks every card from the anchor to this one (SHIP-337.10), never opening a window.
+			onMouseDown={
+				onPick === undefined
+					? undefined
+					: (event) => {
+							if (event.shiftKey) event.preventDefault();
+						}
+			}
+			onClick={
+				onPick === undefined
+					? undefined
+					: (event) => {
+							if (!event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+							event.preventDefault();
+							event.currentTarget.focus({ preventScroll: true });
+							onPick(ref, true);
+						}
+			}
 			className={cn(
 				"block rounded-md border bg-background outline-none transition-colors duration-100 ease-out animate-in fade-in [animation-duration:150ms]",
 				"hover:border-ring/40 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-1 focus-visible:outline-ring",
 				(selected || open) && "border-ring/60 bg-muted/60",
+				picked && "border-ring",
 				movable && "select-none",
 			)}
 		>
-			<CardBody issue={issue} now={now} />
+			<CardBody issue={issue} now={now} picked={picked} boxShown={boxShown} />
 		</Link>
 	);
 }
@@ -320,7 +369,17 @@ function IssueCard({
 /** What the list says about a file that isn't fine. */
 const STATE_TEXT = { ok: null, read_only: "Read-only", invalid: "Invalid" } as const;
 
-function CardBody({ issue, now }: { issue: IssueListItem; now: number }): ReactElement {
+function CardBody({
+	issue,
+	now,
+	picked = false,
+	boxShown = "never",
+}: {
+	issue: IssueListItem;
+	now: number;
+	picked?: boolean;
+	boxShown?: "never" | "hover" | "always";
+}): ReactElement {
 	const labels = visibleLabels(issue.labels);
 	const progress = progressText(issue.criteria_progress);
 	const stateText = STATE_TEXT[issue.state];
@@ -329,7 +388,15 @@ function CardBody({ issue, now }: { issue: IssueListItem; now: number }): ReactE
 	return (
 		<span className="flex flex-col gap-1.5 rounded-md bg-background px-3 py-2.5 text-sm">
 			<span className="flex items-center gap-2">
-				<StatusIcon status={issue.status} blocked={issue.blocked} />
+				<span
+					className={cn(
+						"flex",
+						(picked || boxShown === "always") && "invisible",
+						boxShown === "hover" && "group-hover/pick:invisible group-focus-within/pick:invisible",
+					)}
+				>
+					<StatusIcon status={issue.status} blocked={issue.blocked} />
+				</span>
 				<span className="truncate font-mono text-muted-foreground text-xs">{issue.id ?? "-"}</span>
 				<PriorityIcon priority={issue.priority} className="ml-auto" />
 			</span>
@@ -337,6 +404,7 @@ function CardBody({ issue, now }: { issue: IssueListItem; now: number }): ReactE
 				className={cn("line-clamp-2 font-medium", issue.title === null && "text-muted-foreground")}
 			>
 				{issue.title ?? fileName(issue.file)}
+				{picked ? <span className="sr-only"> (selected)</span> : null}
 			</span>
 			<span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
 				{stateText !== null || troubled ? (

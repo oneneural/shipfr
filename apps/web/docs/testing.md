@@ -31,6 +31,7 @@ They cover:
 - a claim's owner shown live;
 - a software-preset project's states, filter, blocks and criteria;
 - filtering and sorting, with reordering off under a sort (`web-filter-sort`);
+- picking issues by X, Shift and an arrow, Shift-click, the boxes, ⌘A and Esc in the list and the board, a bulk edit with one issue changed meanwhile failing alone with Retry failed (and a Retry failed whose read fails keeping it), nothing offered while one is saving, focus back on the list when the bar goes, the epic, cycle (`current` too, and with no current cycle or two overlapping) and release filters from the URL, with axe in light, dark and at 820 px (`web-bulk`);
 - the Backlog and Blocked views with their counts, filters on top and live changes (`web-views`);
 - ticking checklist boxes;
 - creating and editing issues, with a refused move and conflicts (`web-edits`);

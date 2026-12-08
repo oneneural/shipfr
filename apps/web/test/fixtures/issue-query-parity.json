@@ -1,5 +1,5 @@
 {
-  "about": "ADR 0031's one issue query: the same issues, filtered and sorted by `issue list` (apps/shipfr/test/issue-query-parity.test.ts) and by the web's filterIssues and sortIssues (apps/web/test/issue-query-parity.test.ts), must give `expected`, in order.",
+  "about": "ADR 0031's one issue query: the same issues, filtered and sorted by `issue list` (apps/shipfr/test/issue-query-parity.test.ts) and by the web's filterIssues and sortIssues (apps/web/test/issue-query-parity.test.ts), must give `expected`, in order. A case's `cycles` replace the records' cycles for it (today is 2026-11-29); `cli_error` is the code `issue list` fails with, and `web_why` what the web says under its empty list.",
   "project": { "uid": "019b3fa1-2ce8-7000-8000-000000000071", "key": "QRY", "name": "Query" },
   "records": {
     "milestones": [
@@ -9,14 +9,15 @@
     "epics": [{ "id": "epic-1", "uid": "019b3fa1-2ce8-7000-8000-000000000b01" }],
     "cycles": [
       { "id": "cycle-1", "uid": "019b3fa1-2ce8-7000-8000-000000000c01", "starts": "2026-01-01", "ends": "2026-01-14" },
-      { "id": "cycle-2", "uid": "019b3fa1-2ce8-7000-8000-000000000c02", "starts": "2026-02-01", "ends": "2026-02-14" }
+      { "id": "cycle-2", "uid": "019b3fa1-2ce8-7000-8000-000000000c02", "starts": "2026-02-01", "ends": "2026-02-14" },
+      { "id": "cycle-3", "uid": "019b3fa1-2ce8-7000-8000-000000000c03", "starts": "2026-11-23", "ends": "2026-12-06" }
     ],
     "releases": [{ "id": "release-1", "uid": "019b3fa1-2ce8-7000-8000-000000000d01", "version": "0.1.0" }]
   },
   "issues": [
     { "id": "QRY-1", "uid": "019b3fa1-2ce8-7000-8000-000000000e01", "title": "beta", "status": "todo", "priority": "high", "labels": ["web"], "type": "feature", "assignee": "dana", "milestone": "m-1", "epic": "epic-1", "cycle": "cycle-1", "release": "release-1", "created_at": "2026-11-20T10:00:00Z", "claimed": false },
     { "id": "QRY-2", "uid": "019b3fa1-2ce8-7000-8000-000000000e02", "title": "Alpha", "status": "in_progress", "priority": "urgent", "labels": ["api"], "type": "bug", "assignee": null, "milestone": "m-2", "epic": null, "cycle": "cycle-2", "release": null, "created_at": "2026-11-22T10:00:00Z", "claimed": false },
-    { "id": "QRY-3", "uid": "019b3fa1-2ce8-7000-8000-000000000e03", "title": "gamma", "status": "todo", "priority": null, "labels": [], "type": "feature", "assignee": "dana", "milestone": null, "epic": "epic-1", "cycle": null, "release": "release-1", "created_at": "2026-11-21T10:00:00Z", "claimed": true },
+    { "id": "QRY-3", "uid": "019b3fa1-2ce8-7000-8000-000000000e03", "title": "gamma", "status": "todo", "priority": null, "labels": [], "type": "feature", "assignee": "dana", "milestone": null, "epic": "epic-1", "cycle": "cycle-3", "release": "release-1", "created_at": "2026-11-21T10:00:00Z", "claimed": true },
     { "id": "QRY-4", "uid": "019b3fa1-2ce8-7000-8000-000000000e04", "title": "Delta", "status": "done", "priority": "low", "labels": ["web", "api"], "type": null, "assignee": "lee", "milestone": "m-1", "epic": null, "cycle": "cycle-1", "release": null, "created_at": "2026-11-25T10:00:00Z", "claimed": false },
     { "id": "QRY-5", "uid": "019b3fa1-2ce8-7000-8000-000000000e05", "title": "alpha 2", "status": "todo", "priority": "high", "labels": [], "type": "bug", "assignee": null, "milestone": null, "epic": null, "cycle": null, "release": "release-1", "created_at": "2026-11-24T10:00:00Z", "claimed": false },
     { "id": "QRY-6", "uid": "019b3fa1-2ce8-7000-8000-000000000e06", "title": "Epsilon", "status": "canceled", "priority": "medium", "labels": ["web"], "type": "chore", "assignee": "dana", "milestone": "m-2", "epic": "epic-1", "cycle": "cycle-2", "release": null, "created_at": "2026-11-23T10:00:00Z", "claimed": false }
@@ -30,6 +31,9 @@
     { "name": "no epic", "cli": ["--epic", "none"], "web": { "epic": "none" }, "expected": ["QRY-2", "QRY-4", "QRY-5"] },
     { "name": "an epic and a priority", "cli": ["--epic", "epic-1", "--priority", "high"], "web": { "epic": "epic-1", "priority": "high" }, "expected": ["QRY-1"] },
     { "name": "two cycles", "cli": ["--cycle", "cycle-1", "--cycle", "cycle-2"], "web": { "cycle": "cycle-1,cycle-2" }, "expected": ["QRY-1", "QRY-2", "QRY-4", "QRY-6"] },
+    { "name": "the current cycle", "cli": ["--cycle", "current"], "web": { "cycle": "current" }, "expected": ["QRY-3"] },
+    { "name": "the current cycle when none holds today", "cycles": [{ "id": "cycle-1", "uid": "019b3fa1-2ce8-7000-8000-000000000c01", "starts": "2026-01-01", "ends": "2026-01-14" }, { "id": "cycle-2", "uid": "019b3fa1-2ce8-7000-8000-000000000c02", "starts": "2026-02-01", "ends": "2026-02-14" }, { "id": "cycle-3", "uid": "019b3fa1-2ce8-7000-8000-000000000c03", "starts": "2026-12-07", "ends": "2026-12-20" }], "cli": ["--cycle", "current"], "web": { "cycle": "current" }, "expected": [], "cli_error": "not_found.cycle", "web_why": "No cycle is current: none holds today." },
+    { "name": "the current cycle when two overlap today", "cycles": [{ "id": "cycle-1", "uid": "019b3fa1-2ce8-7000-8000-000000000c01", "starts": "2026-01-01", "ends": "2026-01-14" }, { "id": "cycle-2", "uid": "019b3fa1-2ce8-7000-8000-000000000c02", "starts": "2026-02-01", "ends": "2026-02-14" }, { "id": "cycle-3", "uid": "019b3fa1-2ce8-7000-8000-000000000c03", "starts": "2026-11-23", "ends": "2026-12-06" }, { "id": "cycle-4", "uid": "019b3fa1-2ce8-7000-8000-000000000c04", "starts": "2026-11-28", "ends": "2026-12-11" }], "cli": ["--cycle", "current"], "web": { "cycle": "current" }, "expected": [], "cli_error": "cycle.overlap", "web_why": "No cycle is current: cycle-3 and cycle-4 both hold today, as their dates overlap." },
     { "name": "a release", "cli": ["--release", "release-1"], "web": { "release": "release-1" }, "expected": ["QRY-1", "QRY-3", "QRY-5"] },
     { "name": "a release by its version", "cli": ["--release", "0.1.0"], "web": { "release": "0.1.0" }, "expected": ["QRY-1", "QRY-3", "QRY-5"] },
     { "name": "no release", "cli": ["--release", "none"], "web": { "release": "none" }, "expected": ["QRY-2", "QRY-4", "QRY-6"] },

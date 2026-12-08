@@ -16,7 +16,10 @@ import {
 } from "react";
 import { chooseIssueView, type IssueView, useIssueView } from "../issue-view.ts";
 import {
+	CURRENT_CYCLE,
+	type CurrentCycle,
 	countByStatus,
+	currentCycleText,
 	hasValue,
 	type IssueFilter,
 	isFiltered,
@@ -121,6 +124,7 @@ export function IssueFilterMenu({
 	epics = [],
 	cycles = [],
 	releases = [],
+	current = null,
 	filter,
 	onChange,
 	open,
@@ -138,6 +142,8 @@ export function IssueFilterMenu({
 	cycles?: readonly MilestoneChoice[];
 	/** The project's releases; with none, the menu has no Release field (they are optional). */
 	releases?: readonly MilestoneChoice[];
+	/** What `current` names among `cycles`, for its chip; null while the cycles are read. */
+	current?: CurrentCycle | null;
 	filter: IssueFilter;
 	onChange: (filter: IssueFilter) => void;
 	open: boolean;
@@ -180,8 +186,13 @@ export function IssueFilterMenu({
 	const cycleCounts = useMemo(() => {
 		const count = (uid: string | null): number =>
 			issues.filter((issue) => (issue.cycle_uid ?? null) === uid).length;
+		// `current` is IssueQuery's name for the cycle running today (ADR 0031): offered while one is.
+		const running = cycles.find((each) => namesIt(each, CURRENT_CYCLE));
 		return [
 			{ value: null, count: count(null), title: null },
+			...(running === undefined
+				? []
+				: [{ value: CURRENT_CYCLE, count: count(running.uid), title: "Current cycle" }]),
 			...cycles.map((each) => ({ value: each.id, count: count(each.uid), title: each.title })),
 		];
 	}, [issues, cycles]);
@@ -207,7 +218,11 @@ export function IssueFilterMenu({
 					: field === "epics"
 						? titleIn(epics, value)
 						: field === "cycles"
-							? titleIn(cycles, value)
+							? value.toLowerCase() === CURRENT_CYCLE
+								? current === null
+									? "Current cycle"
+									: currentCycleText(current)
+								: titleIn(cycles, value)
 							: field === "releases"
 								? titleIn(releases, value)
 								: value;

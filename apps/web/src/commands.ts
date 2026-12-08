@@ -1,5 +1,6 @@
 import {
 	type Blocker,
+	type BulkChange,
 	type IssueStatus,
 	PRIORITIES,
 	PRIORITY_LABEL,
@@ -144,8 +145,35 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 		repeats: true,
 	},
 	{ id: "list.open", title: "Open the selected issue", group: "list", keys: [[["Enter"]]] },
-	{ id: "list.close", title: "Close the open issue", group: "list", keys: [[["Escape"]]] },
+	{
+		id: "list.close",
+		title: "Close the open issue, or clear the selection",
+		group: "list",
+		keys: [[["Escape"]]],
+	},
 	{ id: "list.filter", title: "Filter", group: "list", keys: [[["F"]]] },
+	// A bulk edit's selection (ADR 0031, SHIP-337.10): S, P and A then act on it, and Esc clears it.
+	{
+		id: "select.toggle",
+		title: "Select the issue for a bulk edit",
+		group: "list",
+		keys: [[["X"]]],
+	},
+	{
+		id: "select.down",
+		title: "Extend the selection down",
+		group: "list",
+		keys: [[["Shift", "ArrowDown"]], [["Shift", "J"]]],
+		repeats: true,
+	},
+	{
+		id: "select.up",
+		title: "Extend the selection up",
+		group: "list",
+		keys: [[["Shift", "ArrowUp"]], [["Shift", "K"]]],
+		repeats: true,
+	},
+	{ id: "select.all", title: "Select every issue in view", group: "list", keys: [[["Mod", "A"]]] },
 	// Saving (⌘S) and leaving (Escape) belong to the editor itself (SHIP-305.5): it has focus while they matter.
 	{ id: "doc.edit", title: "Edit the document's source", group: "document", keys: [[["E"]]] },
 	{
@@ -306,6 +334,106 @@ interface OtherIssue {
 	readonly status: IssueStatus | null;
 }
 
+/** A picked issue's values, as the list reads them: a choice every picked issue has is marked. */
+export interface PickedRow {
+	readonly status: IssueStatus | null;
+	readonly priority: Priority | null;
+	readonly assignee: string | null;
+	readonly labels: readonly string[];
+	readonly milestoneUid: string | null;
+	readonly epicUid: string | null;
+	readonly cycleUid: string | null;
+	readonly releaseUid: string | null;
+}
+
+/** A milestone as Set milestone offers it. */
+interface MilestoneOption {
+	readonly uid: string;
+	readonly id: string;
+	readonly title: string | null;
+}
+
+/**
+ * The issues picked in a project's list or board (ADR 0031, SHIP-337.10), which the palette's bulk commands change
+ * together: S, P and A and the bar's fields open them.
+ */
+export interface SelectionInFocus {
+	readonly projectUid: string;
+	/** The list's refs, in the order shown. */
+	readonly refs: readonly string[];
+	readonly rows: readonly PickedRow[];
+	/** The project's workflow states, in order: every one is offered, and each issue's gates apply to it alone. */
+	readonly states: readonly WorkflowState[];
+	/** The names the assignee picker suggests. */
+	readonly assignees: readonly string[];
+	/** The labels the project's issues use. */
+	readonly labels: readonly string[];
+	readonly milestones: readonly MilestoneOption[];
+	readonly epics: readonly EpicChoice[];
+	readonly cycles: readonly CycleChoice[];
+	readonly releases: readonly ReleaseChoice[];
+	/**
+	 * Whether the project's last bulk edit is still on its way: its notice says it is saving, and the selection's
+	 * commands wait for it (left out, so neither they nor S, P and A offer a change that would be dropped).
+	 */
+	readonly saving?: boolean;
+}
+
+/** The fields a selection's bar and palette offer, in the bar's order (ADR 0031). */
+export const SELECTION_FIELDS = [
+	"status",
+	"priority",
+	"assignee",
+	"labels",
+	"milestone",
+	"epic",
+	"cycle",
+	"release",
+] as const;
+
+export type SelectionField = (typeof SELECTION_FIELDS)[number];
+
+export const SELECTION_FIELD_LABEL: Readonly<Record<SelectionField, string>> = {
+	status: "Status",
+	priority: "Priority",
+	assignee: "Assignee",
+	labels: "Labels",
+	milestone: "Milestone",
+	epic: "Epic",
+	cycle: "Cycle",
+	release: "Release",
+};
+
+/**
+ * Whether a selection's bar and palette offer the field: milestones, epics, cycles and releases once the project has
+ * one or a picked issue names one, as the single issue's commands do, so a project without them reads as before.
+ */
+export function selectionOffers(
+	field: SelectionField,
+	selection: {
+		readonly rows: readonly PickedRow[];
+		readonly milestones: readonly unknown[];
+		readonly epics: readonly unknown[];
+		readonly cycles: readonly unknown[];
+		readonly releases: readonly unknown[];
+	},
+): boolean {
+	const named = (key: "milestoneUid" | "epicUid" | "cycleUid" | "releaseUid"): boolean =>
+		selection.rows.some((row) => row[key] !== null);
+	switch (field) {
+		case "milestone":
+			return selection.milestones.length > 0 || named("milestoneUid");
+		case "epic":
+			return selection.epics.length > 0 || named("epicUid");
+		case "cycle":
+			return selection.cycles.length > 0 || named("cycleUid");
+		case "release":
+			return selection.releases.length > 0 || named("releaseUid");
+		default:
+			return true;
+	}
+}
+
 /** What is in view when the palette opens. */
 export interface CommandContext {
 	readonly projects: readonly ProjectSummary[];
@@ -329,6 +457,8 @@ export interface CommandContext {
 	readonly hasCycles?: boolean;
 	/** Whether the project in view has a release (ADR 0031): Go to Releases is offered only then. */
 	readonly hasReleases?: boolean;
+	/** The issues picked in the list in view for a bulk edit (SHIP-337.10); null or left out when none are. */
+	readonly selection?: SelectionInFocus | null;
 }
 
 /** What a command can make the app do: each is something the web already does. */
@@ -359,6 +489,11 @@ export interface CommandActions {
 	readonly createProject: () => void;
 	/** Collapses the sidebar to its rail or opens it again, and keeps the choice (SHIP-299.6). */
 	readonly toggleSidebar: () => void;
+	/**
+	 * Changes every picked issue at once (ADR 0031's bulk edit, `bulk.ts`), with the revisions the list holds; `what`
+	 * is the change in words for its notice.
+	 */
+	readonly bulkEdit?: (selection: SelectionInFocus, change: BulkChange, what: string) => void;
 }
 
 /** What draws beside an item: a status or priority as the list draws it, or a symbol (`palette.tsx` maps them). */
@@ -379,6 +514,7 @@ export type SymbolName =
 	| "inbox"
 	| "issue"
 	| "keyboard"
+	| "label"
 	| "link"
 	| "duplicate"
 	| "new"
@@ -448,6 +584,9 @@ export type Command = CommandBase &
 	);
 
 const issueName = (issue: IssueInFocus): string => issue.id ?? issue.title ?? "the issue";
+
+/** Whether issues are picked in the list in view: the bulk commands act on them instead of the issue in focus. */
+const picking = (context: CommandContext): boolean => (context.selection ?? null) !== null;
 
 /** The issue in focus when ShipFR would write it. */
 const editable = (context: CommandContext): IssueInFocus | null =>
@@ -718,6 +857,306 @@ function duplicateChoices(issue: IssueInFocus, keepStatus: boolean): ChoiceList 
 	};
 }
 
+/** The selection's count in words: `4 issues`. */
+const pickedName = (selection: SelectionInFocus): string =>
+	`${selection.refs.length} ${selection.refs.length === 1 ? "issue" : "issues"}`;
+
+/** A bulk choice: `phrase` is also the notice's words for the change. */
+function bulkChoice(
+	selection: SelectionInFocus,
+	id: string,
+	title: string,
+	phrase: string,
+	keywords: readonly string[],
+	icon: ItemIcon,
+	current: boolean,
+	change: BulkChange,
+): Choice {
+	return {
+		id,
+		title,
+		phrase,
+		keywords,
+		icon,
+		current,
+		run: (actions) => {
+			if (!current) actions.bulkEdit?.(selection, change, phrase);
+		},
+	};
+}
+
+/** Whether every picked issue has the value. */
+const everyHas = <T>(selection: SelectionInFocus, read: (row: PickedRow) => T, value: T): boolean =>
+	selection.rows.length > 0 && selection.rows.every((row) => read(row) === value);
+
+function bulkStatusChoices(selection: SelectionInFocus): ChoiceList {
+	return {
+		title: `Change status of ${pickedName(selection)}`,
+		placeholder: "Change status to…",
+		// Every state: each issue's workflow and gates decide for it alone, and a refusal is listed with its reason.
+		choices: selection.states.map((state) =>
+			bulkChoice(
+				selection,
+				`status:${state.slug}`,
+				state.label,
+				`Change status to ${state.label}`,
+				[state.slug, "status", "move"],
+				{ kind: "status", status: state.slug },
+				everyHas(selection, (row) => row.status, state.slug),
+				{ status: state.slug },
+			),
+		),
+	};
+}
+
+function bulkPriorityChoices(selection: SelectionInFocus): ChoiceList {
+	const values: readonly (Priority | null)[] = [...PRIORITIES, null];
+	return {
+		title: `Change priority of ${pickedName(selection)}`,
+		placeholder: "Set priority to…",
+		choices: values.map((priority) => {
+			const label = priority === null ? "No priority" : PRIORITY_LABEL[priority];
+			return bulkChoice(
+				selection,
+				`priority:${priority ?? "none"}`,
+				label,
+				priority === null ? "Remove the priority" : `Set priority to ${label}`,
+				["priority"],
+				{ kind: "priority", priority },
+				everyHas(selection, (row) => row.priority, priority),
+				{ priority },
+			);
+		}),
+	};
+}
+
+function bulkAssigneeChoice(selection: SelectionInFocus, name: string | null): Choice {
+	return bulkChoice(
+		selection,
+		`assignee:${name ?? ""}`,
+		name ?? "Unassigned",
+		name === null ? "Unassign" : `Assign to ${name}`,
+		["assign", "assignee"],
+		symbol("assignee"),
+		everyHas(selection, (row) => row.assignee, name),
+		{ assignee: name },
+	);
+}
+
+function bulkAssigneeChoices(selection: SelectionInFocus): ChoiceList {
+	return {
+		title: `Change assignee of ${pickedName(selection)}`,
+		placeholder: "Assign to…",
+		choices: [
+			...selection.assignees.map((name) => bulkAssigneeChoice(selection, name)),
+			bulkAssigneeChoice(selection, null),
+		],
+		typed: (text) => {
+			const name = text.replace(/\s+/g, " ").trim();
+			if (name === "") return null;
+			const known = selection.assignees.some((each) => each.toLowerCase() === name.toLowerCase());
+			return known
+				? null
+				: { ...bulkAssigneeChoice(selection, name), title: `Assign to “${name}”` };
+		},
+	};
+}
+
+/** Add a label every picked issue lacks some of, remove one any has; a typed new label is added. */
+function bulkLabelChoices(selection: SelectionInFocus): ChoiceList {
+	const has = (row: PickedRow, label: string): boolean =>
+		row.labels.some((each) => each.toLowerCase() === label.toLowerCase());
+	const add = (label: string, title: string): Choice =>
+		bulkChoice(
+			selection,
+			`label-add:${label}`,
+			title,
+			`Add label ${label}`,
+			["label", "add", label],
+			symbol("label"),
+			false,
+			{ add_labels: [label] },
+		);
+	const choices: Choice[] = [];
+	for (const label of selection.labels) {
+		if (!selection.rows.every((row) => has(row, label))) choices.push(add(label, `Add ${label}`));
+	}
+	for (const label of selection.labels) {
+		if (selection.rows.some((row) => has(row, label))) {
+			choices.push(
+				bulkChoice(
+					selection,
+					`label-remove:${label}`,
+					`Remove ${label}`,
+					`Remove label ${label}`,
+					["label", "remove", label],
+					symbol("label"),
+					false,
+					{ remove_labels: [label] },
+				),
+			);
+		}
+	}
+	return {
+		title: `Change labels of ${pickedName(selection)}`,
+		placeholder: "Add or remove a label…",
+		choices,
+		typed: (text) => {
+			const label = text.trim();
+			if (label === "" || /[\s,]/.test(label)) return null;
+			const known = selection.labels.some((each) => each.toLowerCase() === label.toLowerCase());
+			return known ? null : add(label, `Add label “${label}”`);
+		},
+	};
+}
+
+/** Set milestone, epic, cycle or release: the project's records that take issues, then none. */
+function bulkRecordChoices(
+	selection: SelectionInFocus,
+	field: "milestone" | "epic" | "cycle" | "release",
+	records: readonly {
+		readonly uid: string;
+		readonly id: string;
+		readonly label: string;
+		readonly keywords: readonly string[];
+	}[],
+	read: (row: PickedRow) => string | null,
+): ChoiceList {
+	const noun = SELECTION_FIELD_LABEL[field].toLowerCase();
+	const none: Readonly<Record<typeof field, string>> = {
+		milestone: "No milestone",
+		epic: "No epic",
+		cycle: "No cycle",
+		release: "No release",
+	};
+	const clear: Readonly<Record<typeof field, string>> = {
+		milestone: "Remove from their milestone",
+		epic: "Remove from their epic",
+		cycle: "Remove from their cycle",
+		release: "Take out of their release",
+	};
+	const choose = (
+		uid: string | null,
+		id: string,
+		label: string,
+		keywords: readonly string[],
+	): Choice =>
+		bulkChoice(
+			selection,
+			`${field}:${id}`,
+			label,
+			uid === null
+				? clear[field]
+				: field === "release"
+					? `Plan for release ${label}`
+					: `Set ${noun} to ${label}`,
+			[noun, ...keywords],
+			symbol(field === "milestone" ? "milestones" : field),
+			everyHas(selection, read, uid),
+			{ [field]: uid },
+		);
+	return {
+		title: `Set ${noun} of ${pickedName(selection)}`,
+		placeholder: `Set ${noun} to…`,
+		choices: [
+			...records.map((record) =>
+				choose(record.uid, record.id, record.label, [record.id, ...record.keywords]),
+			),
+			choose(null, "none", none[field], ["none", "remove"]),
+		],
+	};
+}
+
+const recordLabel = (id: string, title: string | null): string => `${id} ${title ?? ""}`.trim();
+
+function bulkMilestoneChoices(selection: SelectionInFocus): ChoiceList {
+	return bulkRecordChoices(
+		selection,
+		"milestone",
+		selection.milestones.map((each) => ({
+			uid: each.uid,
+			id: each.id,
+			label: recordLabel(each.id, each.title),
+			keywords: [],
+		})),
+		(row) => row.milestoneUid,
+	);
+}
+
+function bulkEpicChoices(selection: SelectionInFocus): ChoiceList {
+	return bulkRecordChoices(
+		selection,
+		"epic",
+		selection.epics.map((each) => ({
+			uid: each.uid,
+			id: each.id,
+			label: recordLabel(each.id, each.title),
+			keywords: [],
+		})),
+		(row) => row.epicUid,
+	);
+}
+
+function bulkCycleChoices(selection: SelectionInFocus): ChoiceList {
+	return bulkRecordChoices(
+		selection,
+		"cycle",
+		// A cycle the service would refuse (an invalid file) isn't offered.
+		selection.cycles
+			.filter((each) => each.unusable === null)
+			.map((each) => ({
+				uid: each.uid,
+				id: each.id,
+				label: recordLabel(each.id, each.title),
+				keywords: [each.phase ?? ""],
+			})),
+		(row) => row.cycleUid,
+	);
+}
+
+function bulkReleaseChoices(selection: SelectionInFocus): ChoiceList {
+	return bulkRecordChoices(
+		selection,
+		"release",
+		// Only a planned release takes issues (ADR 0031).
+		selection.releases
+			.filter((each) => each.unusable === null)
+			.map((each) => ({
+				uid: each.uid,
+				id: each.id,
+				label: `${each.version ?? each.id} ${each.title ?? ""}`.trim(),
+				keywords: [each.version ?? ""],
+			})),
+		(row) => row.releaseUid,
+	);
+}
+
+/** The palette's bulk command for a field: S, P and A open the first three, and the bar opens each. */
+function selectionCommand(
+	field: SelectionField,
+	choose: (selection: SelectionInFocus) => ChoiceList,
+	keywords: readonly string[],
+	icon: ItemIcon,
+): Command {
+	const label = SELECTION_FIELD_LABEL[field].toLowerCase();
+	return {
+		id: `selection.${field}`,
+		title: `${field === "status" || field === "priority" || field === "assignee" ? "Change" : "Set"} ${label} of the selected issues…`,
+		group: "issue",
+		keywords: [...keywords, "selection", "selected", "bulk", "many"],
+		icon,
+		shortcut:
+			field === "status" || field === "priority" || field === "assignee"
+				? shortcutOf(`issue.${field}`)
+				: null,
+		when: (context) => {
+			const selection = context.selection ?? null;
+			return selection !== null && selection.saving !== true && selectionOffers(field, selection);
+		},
+		choose: (context) => choose(context.selection as SelectionInFocus),
+	};
+}
+
 const THEME_LABEL: Readonly<Record<Theme, string>> = {
 	light: "Light",
 	dark: "Dark",
@@ -775,6 +1214,27 @@ const goTo = (entry: ViewEntry): Command => ({
 
 /** Every command, in the order the palette lists each group. */
 export const COMMANDS: readonly Command[] = [
+	selectionCommand("status", bulkStatusChoices, ["status", "move", "state"], symbol("issue")),
+	selectionCommand("priority", bulkPriorityChoices, ["priority"], {
+		kind: "priority",
+		priority: "high",
+	}),
+	selectionCommand(
+		"assignee",
+		bulkAssigneeChoices,
+		["assign", "assignee", "owner"],
+		symbol("assignee"),
+	),
+	selectionCommand("labels", bulkLabelChoices, ["label", "labels", "tag"], symbol("label")),
+	selectionCommand("milestone", bulkMilestoneChoices, ["milestone"], symbol("milestones")),
+	selectionCommand("epic", bulkEpicChoices, ["epic", "group"], symbol("epic")),
+	selectionCommand("cycle", bulkCycleChoices, ["cycle", "sprint", "iteration"], symbol("cycle")),
+	selectionCommand(
+		"release",
+		bulkReleaseChoices,
+		["release", "version", "ship"],
+		symbol("release"),
+	),
 	{
 		id: "issue.status",
 		title: "Change status…",
@@ -782,7 +1242,8 @@ export const COMMANDS: readonly Command[] = [
 		keywords: ["status", "move", "state"],
 		icon: symbol("issue"),
 		shortcut: shortcutOf("issue.status"),
-		when: (context) => editable(context) !== null,
+		// With issues picked in the list, the selection's command takes its place and its key.
+		when: (context) => !picking(context) && editable(context) !== null,
 		choose: (context) => statusChoices(editable(context) as IssueInFocus),
 	},
 	{
@@ -792,7 +1253,8 @@ export const COMMANDS: readonly Command[] = [
 		keywords: ["priority"],
 		icon: { kind: "priority", priority: "high" },
 		shortcut: shortcutOf("issue.priority"),
-		when: (context) => editable(context) !== null,
+		// With issues picked in the list, the selection's command takes its place and its key.
+		when: (context) => !picking(context) && editable(context) !== null,
 		choose: (context) => priorityChoices(editable(context) as IssueInFocus),
 	},
 	{
@@ -802,7 +1264,8 @@ export const COMMANDS: readonly Command[] = [
 		keywords: ["assign", "assignee", "owner"],
 		icon: symbol("assignee"),
 		shortcut: shortcutOf("issue.assignee"),
-		when: (context) => editable(context) !== null,
+		// With issues picked in the list, the selection's command takes its place and its key.
+		when: (context) => !picking(context) && editable(context) !== null,
 		choose: (context) => assigneeChoices(editable(context) as IssueInFocus),
 	},
 	{
@@ -814,7 +1277,7 @@ export const COMMANDS: readonly Command[] = [
 		shortcut: null,
 		// Only once the project has an epic (or the issue names one), so a project without epics reads as before.
 		when: (context) => {
-			const issue = editable(context);
+			const issue = picking(context) ? null : editable(context);
 			return issue !== null && (issue.epics.length > 0 || issue.epicUid !== null);
 		},
 		choose: (context) => epicChoices(editable(context) as IssueInFocus),
@@ -828,7 +1291,7 @@ export const COMMANDS: readonly Command[] = [
 		shortcut: null,
 		// Only once the project has a cycle (or the issue names one): cycles are optional.
 		when: (context) => {
-			const issue = editable(context);
+			const issue = picking(context) ? null : editable(context);
 			return (
 				issue !== null && ((issue.cycles ?? []).length > 0 || (issue.cycleUid ?? null) !== null)
 			);
@@ -844,7 +1307,7 @@ export const COMMANDS: readonly Command[] = [
 		shortcut: null,
 		// Only once the project has a release (or the issue names one): releases are optional.
 		when: (context) => {
-			const issue = editable(context);
+			const issue = picking(context) ? null : editable(context);
 			return (
 				issue !== null && ((issue.releases ?? []).length > 0 || (issue.releaseUid ?? null) !== null)
 			);

@@ -12,7 +12,11 @@ import {
 	activeHolders,
 	activeLabel,
 	agentsLabel,
+	CURRENT_CYCLE,
 	countByStatus,
+	currentCycle,
+	currentCycleProblem,
+	currentCycleText,
 	filterIssues,
 	findIssue,
 	groupIssues,
@@ -756,5 +760,43 @@ describe("panelLayout", () => {
 		expect(panelLayout(839, 400)).toStrictEqual({ mode: "sheet", width: 839 });
 		expect(panelLayout(584, null)).toStrictEqual({ mode: "sheet", width: 584 });
 		expect(panelLayout(400, null)).toStrictEqual({ mode: "sheet", width: 400 });
+	});
+});
+
+describe("the current cycle (ADR 0031's cycle=current, as core's cycleWhen)", () => {
+	const cycle = (id: string, current: boolean) => ({ id, current });
+	const held = issue(1, "ready", { cycle_uid: "c3" });
+	const filter = { ...NO_FILTER, cycles: [CURRENT_CYCLE] };
+
+	it("names the one cycle holding today, and the filter keeps its issues", () => {
+		const current = currentCycle([cycle("cycle-1", false), cycle("cycle-3", true)]);
+		expect(current).toStrictEqual({ id: "cycle-3", overlap: [] });
+		expect(currentCycleProblem(current)).toBeNull();
+		expect(currentCycleText(current)).toBe("Current cycle");
+		const named = [{ id: "cycle-3", uid: "c3", names: [CURRENT_CYCLE] }];
+		expect(filterIssues([held], filter, [], 0, [], named)).toStrictEqual([held]);
+	});
+
+	it("names none when none holds today, or two overlap, and the filter keeps nothing, as `issue list` fails", () => {
+		const none = currentCycle([cycle("cycle-1", false)]);
+		expect(currentCycleProblem(none)).toBe("No cycle is current: none holds today.");
+		expect(currentCycleText(none)).toBe("Current cycle (none today)");
+		const overlap = currentCycle([cycle("cycle-3", true), cycle("cycle-4", true)]);
+		expect(overlap).toStrictEqual({ id: null, overlap: ["cycle-3", "cycle-4"] });
+		expect(currentCycleProblem(overlap)).toBe(
+			"No cycle is current: cycle-3 and cycle-4 both hold today, as their dates overlap.",
+		);
+		expect(currentCycleText(overlap)).toBe("Current cycle (cycle-3 and cycle-4 overlap)");
+		// An issue whose cycle can't be read is kept by a cycle filter, but not when `current` names no cycle.
+		const unreadable = issue(2, "ready", {
+			diagnostics: [
+				{ code: "schema.invalid", severity: "error", message: "", key: "cycle_uid" },
+			] as unknown as IssueListItem["diagnostics"],
+		});
+		const unnamed = [{ id: "cycle-3", uid: "c3" }];
+		expect(filterIssues([unreadable], filter, [], 0, [], unnamed)).toStrictEqual([]);
+		expect(
+			filterIssues([held, unreadable], { ...NO_FILTER, cycles: ["cycle-3"] }, [], 0, [], unnamed),
+		).toStrictEqual([held, unreadable]);
 	});
 });
