@@ -5,18 +5,3 @@
 @layer base, starlight, theme, components, utilities;
 
 @import "tailwindcss/preflight.css" layer(base);
-
-/*
- * The phone's theme button (components/Nav.astro) shows the icon of the current choice, from `data-theme-choice`, which
- * the theme script sets before the first paint; System until then, and without JavaScript.
- */
-[data-theme-cycle] > [data-icon] {
-	display: none;
-}
-:root:not([data-theme-choice="light"], [data-theme-choice="dark"])
-	[data-theme-cycle]
-	> [data-icon="system"],
-:root[data-theme-choice="light"] [data-theme-cycle] > [data-icon="light"],
-:root[data-theme-choice="dark"] [data-theme-cycle] > [data-icon="dark"] {
-	display: block;
-}
