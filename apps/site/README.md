@@ -67,4 +67,4 @@ Why these:
 5. Enter the settings in the table above, then select **Save and Deploy**.
 6. Check: the first build passes, a pull request gets a preview link, and a merge to `main` deploys.
 
-The custom domain `shipfr.dev` and the redirect from `www.shipfr.dev` are added on the day the repo is published, not before.
+`shipfr.dev` is the Worker's custom domain (`wrangler.jsonc`). The redirect from `www.shipfr.dev` is still to be added: a proxied `www` record and a redirect rule in the `shipfr.dev` zone.
