@@ -16,7 +16,7 @@ Start here:
   shipfr issue bulk ATL-42 ATL-43 --priority high      preview, confirm, then edit each, revision-checked
   shipfr issue bulk --where status=todo --where label=web --add-label launch --yes
   shipfr issue ready                    what you can start: ready issues, in order, with what was left out
-  shipfr next --claim --actor ship-cl   take the first ready issue and claim it in one step
+  shipfr next --claim --actor agent-1   take the first ready issue and claim it in one step
   shipfr issue show ATL-42              one issue: fields, body and problems
   shipfr issue edit ATL-42 --status in_progress
   shipfr issue edit ATL-42 --priority high --assignee dana --due 2026-12-15
@@ -38,10 +38,10 @@ Start here:
   shipfr issue ac add ATL-42 "A revoked link says so"   also uncheck, remove; issue dod for Definition of Done
   shipfr issue note ATL-42 --body-file - < note.md   append "2026-12-03 dana: ..." to ## Notes
   shipfr issue note ATL-42 --section plan --set --body-file plan.md   replace ## Plan (or summary)
-  shipfr issue claim ATL-42 --actor ship-cl   claim it for an hour; others get a conflict
+  shipfr issue claim ATL-42 --actor agent-1   claim it for an hour; others get a conflict
   shipfr issue renew ATL-42 --for 2h    renew your claim; release ends it, revoke takes it back
   shipfr claim list --all               who holds what in every project, and how many agents are active
-  shipfr execution start ATL-42 --actor ship-cl   claim it and open an execution, a record of the work
+  shipfr execution start ATL-42 --actor agent-1   claim it and open an execution, a record of the work
   shipfr execution progress ATL-42 --phase build --summary "The route works"   renews the claim
   shipfr execution handoff ATL-42 --body-file handoff.md   ### Done, ### Remaining, ### Next step
   shipfr execution show ATL-42          its state, the last handoff and every entry
@@ -60,7 +60,7 @@ Start here:
   shipfr cycle list                     upcoming, current or past, with days left and progress
   shipfr issue edit ATL-42 --cycle current   or next, cycle-2, --no-cycle; issue list --cycle current
   shipfr cycle move-unfinished current  the issues not done to the next cycle, reported one by one
-  shipfr release create --version 0.12.0   the next ID, release-1 in a new project
+  shipfr release create 0.12.0          the next ID, release-1 in a new project
   shipfr release ship 0.12.0            freeze what shipped, when and from which commit; open issues refuse it
   shipfr release rollback 0.12.0 --reason "Sign-in broke"   records why; no issue is touched
   shipfr release notes 0.12.0 --regenerate   rewrite the notes from what shipped, after showing the diff
@@ -97,7 +97,7 @@ Start here:
   shipfr service start                  run the local service; commands then go through it
   shipfr service status                 whether it runs, where, and since when
   shipfr service stop
-  shipfr mcp start --actor ship-cl      serve MCP on stdio for a coding agent (in its MCP config)
+  shipfr mcp start --actor agent-1      serve MCP on stdio for a coding agent (in its MCP config)
   shipfr doctor                         what is wrong and how to fix it; changes nothing (exit 5 on a problem)
   shipfr diagnostics                    one JSON file to read before you share it; secrets and content left out, nothing sent
 

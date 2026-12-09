@@ -13,3 +13,5 @@ scratchpad/
 apps/site/dist/
 apps/site/.astro/
 .wrangler/
+apps/site/src/content/docs/docs/reference/
+apps/site/src/content/generated/
