@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Bookmark, MoreHorizontal } from "lucide-react";
 import { type ReactElement, useId, useRef, useState } from "react";
+import type { Said } from "../next-step.ts";
 import { forgetRecentView } from "../recent-views.ts";
 import {
 	editView,
@@ -16,6 +17,7 @@ import {
 } from "../saved-views.ts";
 import { beginProjectSave } from "../saves.ts";
 import { VIEW_LIST } from "../view.ts";
+import { CodedText, Hint } from "./hint.tsx";
 import {
 	AlertDialog,
 	AlertDialogClose,
@@ -31,10 +33,22 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "./ui/menu.tsx";
 // Each write goes as the local user, with an idempotency key, and the view's revision for a change.
 
 /** A refusal in words: the service's message and hint, or that the answer was lost. */
-function messageOf(outcome: Extract<Outcome<unknown>, { ok: false }>): string {
-	if (answerLost(outcome)) return "ShipFR didn't answer, so this may not have been saved.";
-	const { message, hint } = outcome.error;
-	return hint === undefined ? message : `${message} ${hint}`;
+function saidOf(outcome: Extract<Outcome<unknown>, { ok: false }>): Said {
+	if (answerLost(outcome))
+		return { message: "ShipFR didn't answer, so this may not have been saved.", hint: null };
+	return { message: outcome.error.message, hint: outcome.error.hint ?? null };
+}
+
+/** A refusal under a view's field or controls: the message in `destructive`, then its hint. */
+function ViewRefusal({ said }: { said: Said }): ReactElement {
+	return (
+		<div role="alert" data-view-refusal="" className="flex flex-col gap-0.5 text-xs">
+			<p className="text-destructive">
+				<CodedText text={said.message} />
+			</p>
+			{said.hint === null ? null : <Hint text={said.hint} />}
+		</div>
+	);
 }
 
 /** A dialog that asks for a view's name, then runs `onSubmit`; a refusal shows under the field and keeps it open. */
@@ -53,12 +67,12 @@ function NameDialog({
 	description: string;
 	initial: string;
 	action: string;
-	/** Saves under the name; a message when it was refused, null when it landed. */
-	onSubmit: (name: string) => Promise<string | null>;
+	/** Saves under the name; what the refusal said when it was refused, null when it landed. */
+	onSubmit: (name: string) => Promise<Said | null>;
 }): ReactElement {
 	const [name, setName] = useState(initial);
 	const [busy, setBusy] = useState(false);
-	const [refusal, setRefusal] = useState<string | null>(null);
+	const [refusal, setRefusal] = useState<Said | null>(null);
 	const field = useId();
 	const input = useRef<HTMLInputElement>(null);
 	const trimmed = name.trim();
@@ -106,11 +120,7 @@ function NameDialog({
 						onChange={(event) => setName(event.target.value)}
 						className="w-full rounded-sm border border-input bg-background px-2 py-1.5 text-sm outline-none focus-visible:border-ring"
 					/>
-					{refusal === null ? null : (
-						<p role="alert" data-view-refusal="" className="text-destructive text-xs">
-							{refusal}
-						</p>
-					)}
+					{refusal === null ? null : <ViewRefusal said={refusal} />}
 					<div className="flex justify-end gap-2">
 						<AlertDialogClose render={<Button variant="outline" size="sm" type="button" />}>
 							Cancel
@@ -125,21 +135,21 @@ function NameDialog({
 	);
 }
 
-/** Saves `state` as a new view and opens it; a message when it was refused. */
+/** Saves `state` as a new view and opens it; what the refusal said when it was refused. */
 function useSaveAsNew(
 	projectUid: string,
 	project: string,
 	state: ViewState,
-): (name: string) => Promise<string | null> {
+): (name: string) => Promise<Said | null> {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	return async (name) => {
 		const save = beginProjectSave();
 		const outcome = await saveView(projectUid, name, state);
 		if (!outcome.ok) {
-			const message = messageOf(outcome);
-			save.failed(message, answerLost(outcome));
-			return message;
+			const said = saidOf(outcome);
+			save.failed(said.message, answerLost(outcome));
+			return said;
 		}
 		save.saved();
 		await queryClient.invalidateQueries({ queryKey: viewsQuery(projectUid).queryKey });
@@ -204,7 +214,7 @@ export function SavedViewActions({
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const [saving, setSaving] = useState(false);
-	const [refusal, setRefusal] = useState<string | null>(null);
+	const [refusal, setRefusal] = useState<Said | null>(null);
 	const [asNew, setAsNew] = useState(false);
 	const [renaming, setRenaming] = useState(false);
 	const [removing, setRemoving] = useState(false);
@@ -224,12 +234,15 @@ export function SavedViewActions({
 		queryClient.invalidateQueries({ queryKey: viewsQuery(projectUid).queryKey });
 
 	/** A refusal in words; one for a change made elsewhere says so and offers the view as saved. */
-	const refused = (outcome: Extract<Outcome<unknown>, { ok: false }>, what: string): string => {
+	const refused = (outcome: Extract<Outcome<unknown>, { ok: false }>, what: string): Said => {
 		const isStale = outcome.error.code === "conflict.stale_revision";
 		setStale(isStale);
 		return isStale
-			? `${name} changed elsewhere since you started changing it, so it wasn't ${what}. Show it as saved to see the change, or save yours as a new view.`
-			: messageOf(outcome);
+			? {
+					message: `${name} changed elsewhere since you started changing it, so it wasn't ${what}. Show it as saved to see the change, or save yours as a new view.`,
+					hint: null,
+				}
+			: saidOf(outcome);
 	};
 
 	const saveChanges = async (): Promise<void> => {
@@ -239,9 +252,9 @@ export function SavedViewActions({
 		const outcome = await editView(projectUid, ref, { kind: "state", state }, revision);
 		setSaving(false);
 		if (!outcome.ok) {
-			const message = refused(outcome, "saved");
-			save.failed(message, answerLost(outcome));
-			setRefusal(message);
+			const said = refused(outcome, "saved");
+			save.failed(said.message, answerLost(outcome));
+			setRefusal(said);
 			return;
 		}
 		setStale(false);
@@ -250,15 +263,15 @@ export function SavedViewActions({
 		onReset();
 	};
 
-	const rename = async (next: string): Promise<string | null> => {
+	const rename = async (next: string): Promise<Said | null> => {
 		const save = beginProjectSave();
 		// Only the name changes, and the page shows the view's name as it is now: the newest revision.
 		const base = view.revision ?? revision;
 		const outcome = await editView(projectUid, ref, { kind: "name", name: next }, base);
 		if (!outcome.ok) {
-			const message = messageOf(outcome);
-			save.failed(message, answerLost(outcome));
-			return message;
+			const said = saidOf(outcome);
+			save.failed(said.message, answerLost(outcome));
+			return said;
 		}
 		save.saved();
 		// The page's own rename is no change made elsewhere: when the page's changes started from the revision it
@@ -272,9 +285,9 @@ export function SavedViewActions({
 		const save = beginProjectSave();
 		const outcome = await removeView(projectUid, ref, revision);
 		if (!outcome.ok) {
-			const message = refused(outcome, "removed");
-			save.failed(message, answerLost(outcome));
-			setRefusal(message);
+			const said = refused(outcome, "removed");
+			save.failed(said.message, answerLost(outcome));
+			setRefusal(said);
 			setRemoving(false);
 			return;
 		}
@@ -310,9 +323,7 @@ export function SavedViewActions({
 			) : null}
 			{refusal === null ? null : (
 				<div className="flex basis-full items-center gap-2">
-					<p role="alert" data-view-refusal="" className="text-destructive text-xs">
-						{refusal}
-					</p>
+					<ViewRefusal said={refusal} />
 					{stale ? (
 						<Button
 							size="sm"

@@ -162,6 +162,31 @@ export async function openPage(path: string, options: PageOptions = {}): Promise
 	return { page, url, requests, pageErrors, close: () => context.close() };
 }
 
+/**
+ * An init script that refuses the page's first `play()` as a browser does when it won't play a video unasked (iOS Low
+ * Power Mode, Safari's "Never Auto-Play"): it rejects with a `NotAllowedError`, at once (a microtask) when `delay` is 0,
+ * else after `delay` ms. `window.__refused` settles once the page's own handlers have had the refusal. Later calls play,
+ * as a press of Play does.
+ */
+export function refuseAutoplay(delay: number): string {
+	return `(() => {
+		const play = HTMLMediaElement.prototype.play;
+		let refused = false;
+		let delivered = () => {};
+		window.__refused = new Promise((resolve) => { delivered = resolve; });
+		HTMLMediaElement.prototype.play = function () {
+			if (refused) return play.call(this);
+			refused = true;
+			const error = new DOMException("The browser won't play this video unasked.", "NotAllowedError");
+			const refusal = ${delay} === 0
+				? Promise.reject(error)
+				: new Promise((resolve, reject) => setTimeout(() => reject(error), ${delay}));
+			refusal.catch(() => setTimeout(delivered));
+			return refusal;
+		};
+	})();`;
+}
+
 /** Runs a script in the page and returns its value (the tests compile without the DOM's types). */
 export async function js<T>(page: Page, expression: string): Promise<T> {
 	return (await page.evaluate(expression)) as T;

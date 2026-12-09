@@ -1,4 +1,5 @@
 import {
+	COMMAND_ARGUMENTS,
 	ERROR_CATEGORY,
 	type ErrorCode,
 	type McpControl,
@@ -136,6 +137,19 @@ describe("a next step for every error code", () => {
 			].map((problem) => `${code}: ${problem}`);
 		});
 		if (problems.length > 0) expect(problems).toEqual([]);
+	});
+
+	// SHIP-357.12: the web copies a hint's command only when it names a command with all its arguments, by this table.
+	it("keeps the contracts' count of each command's arguments equal to the command table", () => {
+		const counted = Object.fromEntries(
+			table()
+				.entries.filter((entry) => entry.runs)
+				.map((entry) => [
+					entry.path.join(" "),
+					entry.arguments.filter((argument) => argument.required).length,
+				]),
+		);
+		expect(COMMAND_ARGUMENTS).toStrictEqual(counted);
 	});
 
 	it("keeps core's hint, and gives the fallback only when core gave none", () => {

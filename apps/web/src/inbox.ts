@@ -178,6 +178,8 @@ export function inboxParams(raw: Record<string, unknown>): InboxParams {
 /** What a refused answer or withdrawal says, and whether someone else's resolution won the race. */
 export interface RequestProblem {
 	readonly text: string;
+	/** The service's next step, shown under the text (SHIP-357.12); null when the page's own words say it. */
+	readonly hint: string | null;
 	/**
 	 * True when another resolution counts, so the request is no longer pending and the card gives way to a notice.
 	 * False for every other refusal, an ignored resolution file included: the request is still pending.
@@ -189,6 +191,7 @@ export interface RequestProblem {
  * The words for a refused answer or withdrawal (ADR 0029). A stale revision asks for a fresh read. A `request.resolved`
  * whose winner counts names who answered or withdrew it first; one whose resolution file doesn't count (it can't be
  * vouched for, so the request is still pending) gives core's message and hint, which say to remove the file by hand.
+ * Any other refusal gives the service's message and its next step.
  */
 export function requestProblem(error: {
 	readonly code: string;
@@ -200,6 +203,7 @@ export function requestProblem(error: {
 	if (code === "conflict.stale_revision") {
 		return {
 			text: "The request changed since this page showed it, so nothing was written. Read it as it is now, then answer.",
+			hint: null,
 			lost: false,
 		};
 	}
@@ -210,13 +214,13 @@ export function requestProblem(error: {
 			| null
 			| undefined;
 		if (resolution?.counts === false) {
-			return { text: hint === undefined ? message : `${message} ${hint}`, lost: false };
+			return { text: message, hint: hint ?? null, lost: false };
 		}
 		const who = typeof resolution?.actor === "string" ? resolution.actor : "Someone";
 		const verb = details?.state === "withdrawn" ? "withdrew" : "answered";
-		return { text: `${who} ${verb} it first, so yours wasn't recorded.`, lost: true };
+		return { text: `${who} ${verb} it first, so yours wasn't recorded.`, hint: null, lost: true };
 	}
-	return { text: message, lost: false };
+	return { text: message, hint: hint ?? null, lost: false };
 }
 
 /**

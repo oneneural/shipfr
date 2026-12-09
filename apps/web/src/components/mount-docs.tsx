@@ -10,6 +10,7 @@ import { mountInput, mountPathProblem, shortRevision } from "../mounts.ts";
 import { mountDocsFor } from "../shortcuts.ts";
 import { projectRef } from "../state.ts";
 import { CopyCommand } from "./copy-command.tsx";
+import { CodedText, Hint } from "./hint.tsx";
 import {
 	AlertDialog,
 	AlertDialogClose,
@@ -265,8 +266,10 @@ function MountForm({
 			</p>
 			{refusal === null ? null : (
 				<div role="alert" data-mount-refusal="" className="flex flex-col gap-1 text-sm">
-					<p className="text-destructive">{refusal.message}</p>
-					{refusal.hint === null ? null : <p className="text-muted-foreground">{refusal.hint}</p>}
+					<p className="text-destructive">
+						<CodedText text={refusal.message} />
+					</p>
+					{refusal.hint === null ? null : <Hint text={refusal.hint} />}
 					{refusal.command === null ? null : <CopyCommand command={refusal.command} />}
 				</div>
 			)}
@@ -381,8 +384,10 @@ export function UnmountButton({
 				</AlertDialogDescription>
 				{refusal === null ? null : (
 					<div role="alert" data-unmount-refusal="" className="mt-3 flex flex-col gap-1 text-sm">
-						<p className="text-destructive">{refusal.message}</p>
-						{refusal.hint === null ? null : <p className="text-muted-foreground">{refusal.hint}</p>}
+						<p className="text-destructive">
+							<CodedText text={refusal.message} />
+						</p>
+						{refusal.hint === null ? null : <Hint text={refusal.hint} />}
 						{refusal.command === null ? null : <CopyCommand command={refusal.command} />}
 					</div>
 				)}
@@ -391,8 +396,10 @@ export function UnmountButton({
 						Cancel
 					</AlertDialogClose>
 					<Button
-						variant="destructive"
+						variant="outline"
 						size="sm"
+						// A filled destructive button falls below 4.5:1 in dark: the word carries the colour.
+						className="text-destructive"
 						disabled={sending || revision === null}
 						data-unmount-confirm=""
 						onClick={() => void unmount()}
