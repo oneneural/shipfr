@@ -163,8 +163,8 @@ export function planEntry(
 	if (!after.ok || !deepEqual(after.value, expected)) {
 		return fail({
 			code: "internal",
-			message: `ShipFR planned an edit of a ${file.format === "json" ? "JSON" : "TOML"} file of ${file.bytes?.length ?? 0} bytes that doesn't add only its entry, so nothing was written.`,
-			hint: "This is a bug in ShipFR. Please report it with the client and the file's size (not its content).",
+			message: `ShipFR planned an edit of a ${file.format === "json" ? "JSON" : "TOML"} file of ${file.bytes?.length ?? 0} bytes that doesn't add only its entry, so nothing was written. This is a bug in ShipFR.`,
+			hint: "Run `shipfr diagnostics` and include the file in a report, with the client and the file's size (not its content); nothing is sent.",
 		});
 	}
 	return ok({

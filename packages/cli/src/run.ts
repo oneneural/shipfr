@@ -74,7 +74,16 @@ export async function runCli(io: CliIo): Promise<number> {
 	try {
 		await program.parseAsync([...io.argv], { from: "user" });
 	} catch (error) {
-		if (!(error instanceof CommanderError)) throw error;
+		if (!(error instanceof CommanderError)) {
+			// A bug in a command. Where stderr is a log (the service, MCP), the crash handler logs it with its frames and
+			// exits, as a process serving must; in a terminal it is a calm `internal` error, with no stack (ADR 0034).
+			if (mcp || io.stderrIsLog === true) throw error;
+			cli.fail(cli.ran, {
+				code: "internal",
+				message: `Unexpected error: ${error instanceof Error ? error.message : String(error)}`,
+			});
+			return cli.exitCode;
+		}
 		if (error.code === "commander.helpDisplayed" || error.code === "commander.version") {
 			return EXIT_OK;
 		}

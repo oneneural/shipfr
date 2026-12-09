@@ -6,6 +6,7 @@ import {
 	ERROR_CATEGORY,
 	isRetryable,
 	type Outcome,
+	withNextStep,
 } from "@shipfr/contracts";
 
 /** An outcome as the `--json` envelope `shipfr` prints for the same command (decision-11). */
@@ -29,7 +30,8 @@ export function envelopeOf<T>(
 			},
 		};
 	}
-	const { error } = outcome;
+	// The error as the CLI prints it: core's hint, or the code's next step (ADR 0034).
+	const error = withNextStep(outcome.error);
 	return {
 		schema_version: ENVELOPE_VERSION,
 		ok: false,

@@ -444,6 +444,7 @@ export function main(io: AppIo): Promise<number> {
 		stdout,
 		// The service's stderr is its log: an `error:` line from a failed serve goes through the funnel (ADR 0033).
 		stderr: logs.mode === "service" ? funnelledOutput(logs.service) : stderr,
+		stderrIsLog: logs.mode !== "cli",
 		stdin: inputOf(io.stdin),
 		readFile: async (path) => new Uint8Array(await readFile(resolve(io.cwd, path))),
 		writeFile: (path, bytes) => writeWhole(resolve(io.cwd, path), bytes),

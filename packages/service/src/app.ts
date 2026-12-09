@@ -19,6 +19,7 @@ import {
 	type ShipfrApi,
 	type ShipfrError,
 	WEB_KEY_ROUTE,
+	withNextStep,
 } from "@shipfr/contracts";
 import type { BrowserKey } from "@shipfr/store";
 import { type Context, Hono } from "hono";
@@ -661,9 +662,9 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			c,
 			fail(
 				"internal",
-				`Unexpected error: ${error instanceof Error ? error.message : String(error)}`,
+				unexpected(error instanceof Error ? error.message : String(error)),
 				{},
-				"This is a bug in ShipFR. Please report it with the command you ran.",
+				"Run `shipfr diagnostics` and include the file in a report; nothing is sent.",
 			),
 		),
 	);
@@ -694,7 +695,9 @@ function call(api: ShipfrApi, method: Method, input: unknown): Promise<Outcome<u
 
 function answer(c: Context, outcome: Outcome<unknown>, status?: number): Response {
 	const code = status ?? (outcome.ok ? 200 : HTTP_STATUS[ERROR_CATEGORY[outcome.error.code]]);
-	return c.json(outcome, code as ContentfulStatusCode);
+	// Every error names its next step, as the CLI and MCP give it (ADR 0034).
+	const answered = outcome.ok ? outcome : { ...outcome, error: withNextStep(outcome.error) };
+	return c.json(answered, code as ContentfulStatusCode);
 }
 
 /** The query names a credential could be sent under, refused on every route (ADR 0033), the read token's too (ADR 0035). */
@@ -1194,4 +1197,10 @@ function tooLargeBody(max: number, size: number): ShipfrError {
 		hint: "Raise it with shipfr settings set limits.request_bytes <size>, then restart the service.",
 		details: { limit: "request_bytes", max, size },
 	};
+}
+
+/** An unexpected error's message: what it said, then that it is a bug in ShipFR (ADR 0034). */
+function unexpected(text: string): string {
+	const said = text.trim();
+	return `Unexpected error: ${/[.!?]$/.test(said) ? said : `${said}.`} This is a bug in ShipFR.`;
 }

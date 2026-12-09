@@ -760,6 +760,7 @@ export {
 	type MilestoneSummary,
 	type ShowMilestoneInput,
 } from "./milestone.ts";
+export { NEXT_STEPS, withNextStep } from "./next-steps.ts";
 export type {
 	ProjectPrune,
 	PruneExpected,

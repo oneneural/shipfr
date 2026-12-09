@@ -21,7 +21,7 @@ The types and constants every ShipFR package shares, so the CLI, the MCP server 
   `editIssue`, `createIssue` with `CreateIssueInput`), each returning an `Outcome<T>`: a value with warnings (and `worktree`, the Git worktree a command reached its project from), or one `ShipfrError`.
 - **Diagnostics:** `Diagnostic` (`code`, `severity`, `message`, `key`, `line`, `column`, and for a body's link to a document `details`, `LinkDiagnosticDetails` with a `LinkProblemReason`) and its codes: `malformed.*` and `refused.*` from the editing profile; ADR 0001's `validation.*`, `identity.*`, `link.*`, `schema.unsupported` and `metadata.unknown_key`;
   `file.unreadable` for an issue entry that can't be read; and `registry.*` for registrations that no longer match the disk.
-- **Errors:** `ErrorCode`, each with one `ErrorCategory` from the product brief's taxonomy (`ERROR_CATEGORY`), and `isRetryable`.
+- **Errors:** `ErrorCode`, each with one `ErrorCategory` from the product brief's taxonomy (`ERROR_CATEGORY`), and `isRetryable`; `NEXT_STEPS`, each code's next step, and `withNextStep`, which gives an error without a hint its code's step, as every client shows it (`next-steps.ts`, ADR 0034).
 - **Parsed files:** `ParsedSource`, what `@shipfr/markdown` returns for a file and the content store hands to core.
 - **The service:** `ServiceStatus`, `ServiceStart`, `ServiceStop`, `ServiceStartInput` and `ServiceControl` (what the `service` commands call); the route table `API_ROUTES` with `SERVICE_STATUS_ROUTE` and `SERVICE_STOP_ROUTE`;
   `HTTP_STATUS`, the HTTP status for each error category ([the HTTP API](../service/docs/http-api.md)).

@@ -21,7 +21,13 @@ export function failure<T>(
 export function caught<T>(error: unknown): Outcome<T> {
 	if (error instanceof PortFailure) return { ok: false, error: error.error };
 	const message = error instanceof Error ? error.message : String(error);
-	return failure("internal", `Unexpected error: ${message}`, {
-		hint: "This is a bug in ShipFR. Please report it with the command you ran.",
+	return failure("internal", `Unexpected error: ${withStop(message)} This is a bug in ShipFR.`, {
+		hint: "Run `shipfr diagnostics` and include the file in a report; nothing is sent.",
 	});
+}
+
+/** A sentence's text with its full stop, so another sentence can follow it. */
+function withStop(text: string): string {
+	const trimmed = text.trim();
+	return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }

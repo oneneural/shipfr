@@ -60,6 +60,16 @@ mkdir -p ~/.config/fish/completions && shipfr completion fish > ~/.config/fish/c
 
 The script never runs ShipFR when you press Tab, so it doesn't complete project keys or issue IDs. Make it again after an upgrade; `shipfr completion --help` has the other ways to load it.
 
+When a command fails, it says what happened, whether anything was written, and ends with the next step to take:
+
+```text
+error: Unknown command 'lst' for issue. Did you mean list? (invalid_input)
+hint: Run `shipfr issue --help`.
+```
+
+A mistyped command or flag names that command's help. An error that is a bug in ShipFR says so and asks you to run `shipfr diagnostics`, which writes a file for you to read before you share it in a report; nothing is sent.
+With `--json`, the envelope's `hint` holds the same step, and the code and exit code tell a script what failed. Your agents get the same step over MCP.
+
 ## Check your setup
 
 When something doesn't work, or after you install ShipFR, run the doctor first, in a project's folder or anywhere:
