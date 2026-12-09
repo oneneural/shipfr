@@ -4,6 +4,7 @@ import { registerActivity } from "./commands/activity.ts";
 import { registerAgent } from "./commands/agent.ts";
 import { registerBackup } from "./commands/backup.ts";
 import { registerClaimList, registerClaims, registerNext } from "./commands/claim.ts";
+import { registerCompletion } from "./commands/completion.ts";
 import { registerContext } from "./commands/context.ts";
 import { registerControl } from "./commands/control.ts";
 import { registerCycle } from "./commands/cycle.ts";
@@ -161,6 +162,7 @@ export function buildProgram(
 	registerService(cli, program);
 	registerSettings(cli, program);
 	registerPrune(cli, program);
+	registerCompletion(cli, program, () => table);
 	registerMcp(cli, program);
 	const secret = addSecretFlag(program);
 	const table = commandTable(program);

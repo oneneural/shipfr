@@ -744,6 +744,8 @@ export type {
 	AddProjectOutcome,
 	AddProjectResult,
 	CheckoutDifferences,
+	CompletionScript,
+	CompletionShell,
 	DetachCheckoutResult,
 	ForkedFrom,
 	PreviousPathState,
@@ -762,6 +764,7 @@ export type {
 	StartInfo,
 	WorkspaceInfo,
 } from "./records.ts";
+export { COMPLETION_SHELLS } from "./records.ts";
 export {
 	CHANGELOG_MARKER,
 	type ChangelogEntry,
