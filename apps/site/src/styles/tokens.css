@@ -5,13 +5,18 @@
  * `data-theme-choice` and follows the system's `prefers-color-scheme`, even where Starlight wrote `data-theme="dark"`.
  * --dark-only and --light-only are the `display` of what shows in one theme only, such as the lockup for it.
  * --status-progress and --status-done are the product's status colours (DESIGN.md, `status`), for the landing page's
- * issue file. --video-band is the hero video's band, near black in both themes, and --video-band-focus the focus ring
- * of a control on it: the dark theme's lime in both themes, since the light theme's green is under 3:1 on the band.
+ * issue file. --video-band is the hero's window and terminal, near black in both themes, with the dark theme's text
+ * and border on it (--video-band-*), and --video-band-focus the focus ring of a control on it: the dark theme's
+ * lime in both themes, since the light theme's green is under 3:1 on the band. --hero-glow is the lime glow behind the
+ * window, fainter in the light theme, and --hero-shadow the shadow under the window and the terminal.
  */
 
 :root {
 	--video-band: #0e110c;
 	--video-band-focus: oklch(0.913 0.18 124);
+	--video-band-text: oklch(0.97 0.015 123);
+	--video-band-muted: oklch(0.72 0.015 125);
+	--video-band-border: oklch(1 0 0 / 14%);
 }
 
 :root,
@@ -31,6 +36,8 @@
 	--accent-text: oklch(0.913 0.18 124);
 	--status-progress: oklch(0.8 0.15 80);
 	--status-done: oklch(0.72 0.15 150);
+	--hero-glow: oklch(0.913 0.18 124 / 14%);
+	--hero-shadow: 0 40px 120px -40px oklch(0 0 0 / 80%);
 	--dark-only: block;
 	--light-only: none;
 }
@@ -51,6 +58,8 @@
 	--accent-text: oklch(0.46 0.12 132);
 	--status-progress: oklch(0.54 0.13 70);
 	--status-done: oklch(0.52 0.13 150);
+	--hero-glow: oklch(0.913 0.18 124 / 9%);
+	--hero-shadow: 0 30px 80px -30px oklch(0.2 0.02 130 / 45%);
 	--dark-only: none;
 	--light-only: block;
 }
@@ -73,6 +82,8 @@
 		--accent-text: oklch(0.46 0.12 132);
 		--status-progress: oklch(0.54 0.13 70);
 		--status-done: oklch(0.52 0.13 150);
+		--hero-glow: oklch(0.913 0.18 124 / 9%);
+		--hero-shadow: 0 30px 80px -30px oklch(0.2 0.02 130 / 45%);
 		--dark-only: none;
 		--light-only: block;
 	}

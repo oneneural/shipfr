@@ -227,6 +227,7 @@ describe("shipfr mcp start (AC1)", () => {
 				"execution_resume",
 				"execution_retry",
 				"execution_show",
+				"health_check",
 				"issue_ask",
 				"issue_block",
 				"issue_bulk_edit",

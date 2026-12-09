@@ -147,12 +147,13 @@ describe("the private-refs script", () => {
 		expect(result.stdout).toBe("private-refs: 2 Markdown files, no private references\n");
 	});
 
-	it("fails on a reference added to a tracked or a new file, naming the file, line and rule", () => {
+	it("fails on a reference added to a tracked or a new file, MDX too, naming the file, line and rule", () => {
 		const root = gitRepo(
 			{
 				...clean,
 				"README.md": `${clean["README.md"]}\nAsk acme-cl7.\n`,
 				"docs/new/guide.markdown": "# Guide\n\nCloned in /Users/sam/code\n",
+				"site/docs/page.mdx": "# Page\n\nSee SHIP-12.\n",
 			},
 			["README.md"],
 		);
@@ -161,7 +162,8 @@ describe("the private-refs script", () => {
 		expect(result.stdout).toBe("");
 		expect(result.stderr).toContain("README.md:5:5  agent-name  acme-cl7");
 		expect(result.stderr).toContain("docs/new/guide.markdown:3:11  home-path  /Users/sam");
-		expect(result.stderr).toContain("private-refs: 2 private references in 2 Markdown files");
+		expect(result.stderr).toContain("site/docs/page.mdx:3:5  tracker-id  SHIP-12");
+		expect(result.stderr).toContain("private-refs: 3 private references in 3 Markdown files");
 	});
 
 	it("finds no private reference in this repository", () => {

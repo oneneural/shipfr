@@ -156,6 +156,7 @@ export type BackupCreateArgs = Project & {
 };
 export type BackupListArgs = Record<string, never>;
 export type SettingsShowArgs = Record<string, never>;
+export type HealthCheckArgs = Project & { readonly links?: boolean };
 export type BackupRestoreArgs = {
 	readonly backup: string;
 	readonly folder?: string;
@@ -537,6 +538,21 @@ export const projectUpgradeSchema = exact<ProjectUpgradeArgs>()(
 	}),
 );
 export const settingsShowSchema = exact<SettingsShowArgs>()(z.strictObject({}));
+export const healthCheckSchema = exact<HealthCheckArgs>()(
+	z.strictObject({
+		project: text
+			.describe(
+				"The project to check: its key (ATL), UID or folder path. Default: the project the server's working folder is in, else every registered project.",
+			)
+			.exactOptional(),
+		links: z
+			.boolean()
+			.describe(
+				"Also audit every record link (blocked_by, parent, milestone, comment's issue, ...), which reads every file of the project. Default false.",
+			)
+			.exactOptional(),
+	}),
+);
 
 export const backupRestoreSchema = exact<BackupRestoreArgs>()(
 	z.strictObject({

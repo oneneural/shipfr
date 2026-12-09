@@ -123,7 +123,7 @@ To make the check exact, the reader keeps a source value in `extensions.backlog`
 
 ## Checking a bundle
 
-`shipfr import check <bundle>` (`checkImportBundle`, `bundle-check.ts`) checks an import bundle a converter wrote ([ADR 0019](../../../docs/adr/0019-importing-from-any-source.md#2-the-interchange-form-the-import-bundle), [for converter authors](../../../docs/importing.md)).
+`shipfr import check <bundle>` (`checkImportBundle`, `bundle-check.ts`) checks an import bundle a converter wrote ([ADR 0019](../../../docs/adr/0019-importing-from-any-source.md#2-the-interchange-form-the-import-bundle), [for converter authors](https://shipfr.dev/docs/importing/#import-from-any-tracker)).
 It reads the bundle through the `BundleReader` port (the store's `createBundleReader`, [data folder](../../store/docs/data-folder.md#reading-an-import-bundle)), needs no project, and writes nothing.
 
 - **One source of truth.** `IMPORT_BUNDLE_SCHEMA` in `@shipfr/contracts` is the published JSON Schema, and `parseBundle` checks each line by reading it: `$ref`, `oneOf` (the header, or a record told apart by its `kind` constant), `type`, `const`, `enum`, `pattern`, `minLength`, `exclusiveMinimum`, `required`, `properties`, `additionalProperties: false` and `items`.
@@ -136,7 +136,7 @@ It reads the bundle through the `BundleReader` port (the store's `createBundleRe
 
 ## Importing a bundle
 
-`shipfr import bundle <bundle>` (`importBundle`, `import-bundle.ts`) imports a checked bundle through the config file `.shipfr/imports/<name>.md` ([ADR 0019](../../../docs/adr/0019-importing-from-any-source.md), [for converter authors](../../../docs/importing.md#importing-the-bundle)).
+`shipfr import bundle <bundle>` (`importBundle`, `import-bundle.ts`) imports a checked bundle through the config file `.shipfr/imports/<name>.md` ([ADR 0019](../../../docs/adr/0019-importing-from-any-source.md), [for converter authors](https://shipfr.dev/docs/importing/#import-a-bundle)).
 `<name>` is `--name`, else the header's `source.name`. The bundle is read and checked first (`readCheckedBundle`): a bundle with any error is refused as `import check` refuses it.
 
 - **The config file** (`import-config.ts`): `readImportConfig` reads every key, refuses an unknown key or a value it can't use as `import.config_invalid` with its key and line, and records each `"?"`.
@@ -158,7 +158,7 @@ It reads the bundle through the `BundleReader` port (the store's `createBundleRe
 
 ## Importing a CSV or JSON file
 
-`shipfr import csv <file>` and `shipfr import json <file>` (`importFile`) read a spreadsheet saved as CSV or a JSON export through the config file's `columns` or `paths`, then run the bundle import's steps above with `reader` `csv` or `json` ([for people importing](../../../docs/importing.md#importing-a-spreadsheet-or-a-json-export)).
+`shipfr import csv <file>` and `shipfr import json <file>` (`importFile`) read a spreadsheet saved as CSV or a JSON export through the config file's `columns` or `paths`, then run the bundle import's steps above with `reader` `csv` or `json` ([for people importing](https://shipfr.dev/docs/importing/#import-a-spreadsheet-or-a-json-export)).
 `<name>` is `--name`, else the reader; the namespace `--init` writes follows the name.
 
 - **Reading** (`import-file.ts`, through `BundleReader.readFile`): `readTable` decodes UTF-8 and reads a table, its columns and records. CSV goes through `parseCsv` (`csv.ts`: RFC 4180 as spreadsheets write it, a byte order mark read past, CRLF or LF, quoted delimiters, quotes and line breaks, blank rows skipped but counted). JSON flattens each record into leaf paths (keys joined with `.`, a `.` or `\` in a key escaped with `\`, a list one value), the records found at `records`. A file that can't be read is `import.source_invalid` with the line.
@@ -171,7 +171,7 @@ It reads the bundle through the `BundleReader` port (the store's `createBundleRe
 
 ## Importing Markdown
 
-`shipfr import markdown <path>` (`importFile` with `reader` `markdown`, [ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#generic-markdown-import-ship-232-call-9)) reads a folder of Markdown files, or one, into the same table the CSV and JSON readers make, so `fileBundle`, the planner, apply and the check run unchanged ([for people importing](../../../docs/importing.md#importing-markdown)).
+`shipfr import markdown <path>` (`importFile` with `reader` `markdown`, [ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#generic-markdown-import-ship-232-call-9)) reads a folder of Markdown files, or one, into the same table the CSV and JSON readers make, so `fileBundle`, the planner, apply and the check run unchanged ([for people importing](https://shipfr.dev/docs/importing/#import-markdown)).
 
 - **Reading** (`BundleReader.readMarkdown`, in the store): one Markdown file (`.md` or `.markdown`, in any case), or every one under a folder sorted by path, dot names skipped, and every symbolic link (to a file or a folder, of any name) and entry neither a file nor a folder never followed but listed in `skipped`, which `readMarkdownSource` puts in the source summary (`source.skipped`) and the dry run and `--verify` report as the lossy item `unread`. More than `MARKDOWN_MAX_FILES` (10,000) is `too_many_files` and more than `limits.import_bytes` together is `too_large`, both found while listing, before any file is read. The revision is a SHA-256 over each file's path, a line feed, its hash and a line feed.
 - **Splitting** (`import-markdown.ts`, `markdownTable`): `split: file` makes a record per file, its frontmatter's leaf paths as columns (`leaves`, as JSON's); `heading` a record per heading of `heading_level` (`readHeadings`), its opening `key: value` lines as columns, those whose name `knownKey` knows or the config's `keys` names (`MarkdownOptions.keys`); `task` a record per top-level task item (`readTaskItems` in `@shipfr/markdown`), with no columns. Each record carries `given`: its source ID (`<file>` or `<file>#<n>`), the title and body it has without a key, and its status word (`open`, `checked`, `unchecked`). The text outside every record is each file's `preamble`, reported as the lossy item `preamble`.
@@ -182,7 +182,7 @@ It reads the bundle through the `BundleReader` port (the store's `createBundleRe
 
 ## Exporting a bundle
 
-`shipfr export bundle` (`exportBundle`, `export-bundle.ts`) is the pipeline run the other way: a project written as a bundle that `import check` accepts and `import bundle` takes back with no differences ([for users](../../../docs/importing.md#exporting-a-project)).
+`shipfr export bundle` (`exportBundle`, `export-bundle.ts`) is the pipeline run the other way: a project written as a bundle that `import check` accepts and `import bundle` takes back with no differences ([for users](https://shipfr.dev/docs/importing/#export-a-project-as-a-bundle)).
 
 - **Reads only,** through the content reader: issues (each file read once, for its checked values and its frontmatter as data), milestones, the workflow, documents through the walk `doc list` makes, comments and the executions folder's names. Nothing is written, and the clock is never read.
 - **The same project, the same bytes:** a fixed record order (header, people, milestones by number, documents by path, issues by readable number, comments by issue, time and number), keys in a fixed order, one `JSON.stringify` line each, ended by a line feed.

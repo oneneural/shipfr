@@ -54,7 +54,7 @@ export function registerMcp(cli: Runner, program: Command): void {
 	mcp
 		.command("doctor")
 		.description(
-			"check, in this folder, everything an MCP client needs: shipfr on PATH, the project, the service, mcp start and its tools",
+			"check, in this folder, everything an MCP client needs: shipfr on PATH, the project, the service, mcp start and its tools (it starts the service and a server to test them; `shipfr doctor` checks everything else)",
 		)
 		.option(
 			"--client <client>",

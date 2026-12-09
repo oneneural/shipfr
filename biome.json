@@ -53,6 +53,7 @@
 				"apps/web/vite.config.ts",
 				"apps/web/vite.static.config.ts",
 				"apps/site/astro.config.mjs",
+				"apps/site/vitest.config.ts",
 				"**/test/**"
 			],
 			"linter": {

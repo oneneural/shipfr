@@ -1841,6 +1841,25 @@ try {
 	);
 	const refused = json(["diagnostics", "--output", diagnosticsFile], work, "diagnostics", false);
 	check(refused.error?.code === "diagnostics.exists", "diagnostics never writes over a file");
+	// Doctor (ADR 0034): the installed binary checks itself in its own process, beside the running service, and
+	// changes nothing; a fail is exit 5 with the whole report in details.
+	const doctorRun = shipfr(["doctor", "--json"], work);
+	const doctorEnvelope = JSON.parse(doctorRun.stdout || "{}") as Envelope;
+	const doctorReport = (
+		doctorEnvelope.ok ? doctorEnvelope.data : doctorEnvelope.error?.details?.report
+	) as { ran_in?: string; checks?: { group: string; name: string; status: string }[] } | undefined;
+	const doctorChecks = doctorReport?.checks ?? [];
+	check(
+		doctorEnvelope.command === "doctor" &&
+			doctorReport?.ran_in === "cli" &&
+			(doctorEnvelope.ok
+				? doctorRun.code === 0
+				: doctorRun.code === 5 && doctorEnvelope.error?.code === "doctor.problems_found") &&
+			doctorChecks.some((c) => c.group === "service" && c.status === "ok") &&
+			doctorChecks.some((c) => c.name === "state" && c.status === "ok"),
+		"doctor runs in the CLI's process beside the service, finding the project and the service",
+		doctorRun,
+	);
 	// The event stream: an edit through the service arrives as one event, and the stop ends the stream.
 	const evRecord = JSON.parse(readFileSync(join(serviceFolder, "service.json"), "utf8")) as {
 		address: string;
@@ -1966,9 +1985,12 @@ try {
 		mcp.kill("SIGKILL");
 		return fail(`${message}\n  mcp stdout:\n${indent(mcpOut)}\n  mcp stderr:\n${indent(mcpErr)}`);
 	};
+	// Only whole lines: a long answer (tools/list) can arrive in several chunks, and its last line isn't one until its
+	// newline does.
 	const lines = (): Record<string, unknown>[] =>
 		mcpOut
 			.split("\n")
+			.slice(0, -1)
 			.filter((line) => line !== "")
 			.map((line) => {
 				try {
@@ -2051,6 +2073,7 @@ try {
 				"execution_resume",
 				"execution_retry",
 				"execution_show",
+				"health_check",
 				"issue_ask",
 				"issue_block",
 				"issue_bulk_edit",
@@ -2099,6 +2122,13 @@ try {
 				"workflow_show",
 			]),
 		`tools/list gives the seventy tools (${toolNames.join(", ")})`,
+	);
+	const mcpHealth = await tool("health_check", {});
+	check(
+		mcpHealth.ok &&
+			mcpHealth.command === "doctor" &&
+			(mcpHealth.data as { ran_in?: string } | undefined)?.ran_in !== undefined,
+		"health_check over MCP answers the doctor report, ok",
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

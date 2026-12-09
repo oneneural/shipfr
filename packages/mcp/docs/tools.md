@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 76 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 77 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
@@ -276,6 +276,11 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: none
   - `data`: `SettingsShow`: the size limits' and the retention settings' values, each with its default and bounds, and the `config.json` path. Read-only: no tool changes a setting, so an agent can't raise its own limits or change what is kept, and no tool prunes.
   - With `retention.transcripts` `refuse`, `issue_evidence`'s `artifact` and `execution_progress`'s `links` that name a place outside the project are refused with `retention.transcript_refused`.
+- `health_check`, as `shipfr doctor --json` ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#shipfr-doctor-ship-147-call-3-go-note-2), [doctor](../../core/docs/doctor.md))
+  - Arguments: `project?`, `links?` (adds the record link audit, which reads every document)
+  - `data`: `HealthReport`: `checks` (each `group`, `name`, `status` `ok`, `warn`, `fail` or `skipped`, `code`, `message`, `fix` and `details`), `summary`, the `projects` checked and `ran_in`.
+    Failed checks are in the answer, which is `ok`. It reads only: no file written, no service started, no index rebuilt, no journal settled.
+    Through a running service (`ran_in: "service"`) the install checks are `skipped` (`in_service`); with none running it runs in this server's process (`ran_in: "mcp"`) and judges the environment the client started it with. Each fix is a command for the person's terminal, or one step.
 - `server_info` (no CLI command; `shipfr mcp doctor` checks the same from outside)
   - Arguments: none
   - `data`: `ServerInfo`: `shipfr_version`, `protocol_version` (agreed) and `protocol_versions` (pinned), `client` (from `initialize`), `session` (`id`, `agent`, `actor`, `via`; never a token), `cwd`,
@@ -546,6 +551,7 @@ Every step an agent takes is attributable to a named agent profile ([ADR 0014](.
 ## The service
 
 Every call goes through the one local service, never in-process, so any number of agents share one write authority ([architecture](../../../ARCHITECTURE.md)).
+The one exception is `health_check` with no service of this version running: it runs in this server's process and starts nothing, since it only reads ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#surfaces)).
 `mcp start` starts the service when none runs, at once in the background and again on any call that finds none (after `service stop`, a crash or the idle exit).
 A call that never reached the service is sent once more after the start.
 One that was sent and lost its answer (a reset, a 30 s timeout) may have been applied: with an `idempotency_key` it is sent once more (starting the service again if it is gone), and the key makes it apply at most once; without one it is `service.unavailable` and never sent again.

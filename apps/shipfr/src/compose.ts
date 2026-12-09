@@ -6,6 +6,7 @@ import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { type Browser, type InputStream, type OutputStream, runCli } from "@shipfr/cli";
 import type {
+	HealthRanIn,
 	ImageReader,
 	InstallKind,
 	LogSink,
@@ -23,6 +24,7 @@ import {
 	createShipfr,
 	type EventSink,
 	fanOut,
+	type HealthPorts,
 	type IdGenerator,
 	type LimitsSource,
 	PortFailure,
@@ -57,11 +59,13 @@ import {
 	createFileRuntimeStore,
 	createFileSearchIndex,
 	createGitReader,
+	createHealthFiles,
 	createHolderTokens,
 	createHomeFolders,
 	createLiveCredentials,
 	createRestoreFolders,
 	createReviewSeals,
+	createSealChecks,
 	createServiceFiles,
 	createServiceSettings,
 	createSettingsFile,
@@ -72,6 +76,7 @@ import {
 	type FileActivityStore,
 	type FileOps,
 	type FileRuntimeStore,
+	findShipfr,
 	type HolderTokens,
 	resolveDataFolder,
 	watchProjectFolders,
@@ -82,6 +87,7 @@ import { createLogFunnel, funnelledOutput, type LogFunnel } from "./log-funnel.t
 export { createLogFunnel, logModeOf, routeConsole } from "./log-funnel.ts";
 
 import { mcpApi } from "./mcp-api.ts";
+import { readMcpClients } from "./mcp-clients.ts";
 import { createMcpControl } from "./mcp-control.ts";
 import { mcpDoctor } from "./mcp-doctor.ts";
 import { mcpSetup } from "./mcp-setup.ts";
@@ -174,6 +180,7 @@ type ApiIo = Pick<
 	| "backupRows"
 	| "restoreStep"
 	| "upgrade"
+	| "entry"
 >;
 
 /**
@@ -185,7 +192,10 @@ function realPorts(
 	io: ApiIo,
 	/** The local service as `shipfr service status` finds it, for diagnostics. */
 	serviceStatus: () => Promise<ServiceStatus | null>,
+	/** The process `shipfr doctor`'s checks run in (ADR 0034): the service's judges no install. */
+	ranIn: HealthRanIn,
 ): Ports & {
+	readonly health: HealthPorts;
 	readonly activity: FileActivityStore;
 	readonly limits: LimitsSource;
 	readonly retention: RetentionSource;
@@ -257,6 +267,7 @@ function realPorts(
 			serviceStatus,
 			files: createShipfrFilesReader(),
 		},
+		health: healthPorts(io, dataFolder, ranIn),
 		// No format upgrade step exists yet (ADR 0032, call 8); tests give their own.
 		...(io.upgrade === undefined ? {} : { upgrade: io.upgrade }),
 		registry: createFileRegistry(dataFolder),
@@ -269,6 +280,31 @@ function realPorts(
 		locks: createFileProjectLocks(dataFolder),
 		clock: io.clock ?? { now: () => new Date() },
 		ids: io.ids ?? { uuid: () => randomUUIDv7() },
+	};
+}
+
+/**
+ * `shipfr doctor`'s own reads (ADR 0034): the data folder's facts in every process, and the install's (Node, PATH, the
+ * MCP clients' files) only in the process whose environment is the caller's, never in the service's.
+ */
+function healthPorts(io: ApiIo, dataFolder: string, ranIn: HealthRanIn): HealthPorts {
+	const files = createHealthFiles(dataFolder);
+	return {
+		ranIn,
+		inspectFolder: files.inspectFolder,
+		schemas: files.schemas,
+		readJournal: files.readJournal,
+		seals: createSealChecks(dataFolder),
+		...(ranIn === "service"
+			? {}
+			: {
+					install: {
+						node: io.node ?? null,
+						findShipfr: () =>
+							findShipfr({ path: io.env.PATH ?? "", entry: io.entry, version: VERSION }),
+						readMcpClients: (ask) => readMcpClients({ home: io.home, env: io.env }, ask),
+					},
+				}),
 	};
 }
 
@@ -292,7 +328,7 @@ export function createServing(
 	requestBytes: number;
 } {
 	return (events) => {
-		const base = realPorts(io, serviceStatus);
+		const base = realPorts(io, serviceStatus, "service");
 		// Read once as the service starts (ADR 0033): a change needs a restart, which setSettings says.
 		const requestBytes = base.limits.current().request_bytes;
 		const ports = { ...base, runningService: async () => ({ request_bytes: requestBytes }) };
@@ -360,7 +396,7 @@ export function main(io: AppIo): Promise<number> {
 		const status = await control?.status();
 		return status?.ok === true ? status.value : null;
 	};
-	const ports = realPorts(io, serviceStatus);
+	const ports = realPorts(io, serviceStatus, "cli");
 	// In-process, a write's change is told only to the activity log (ADR 0024): no stream, nothing watched.
 	const inProcess = createShipfr({
 		...ports,
@@ -442,7 +478,15 @@ export function main(io: AppIo): Promise<number> {
 			cwd: io.cwd,
 			version: VERSION,
 			api: () =>
-				mcpApi({ files, version: VERSION, control: service, log: logs.mcp, hold: logs.hold }),
+				mcpApi({
+					files,
+					version: VERSION,
+					control: service,
+					log: logs.mcp,
+					hold: logs.hold,
+					// `health_check` with no service running judges this MCP server's own environment (ADR 0034).
+					local: createShipfr({ ...ports, health: { ...ports.health, ranIn: "mcp" } }),
+				}),
 			log: logs.mcp,
 			hold: logs.hold,
 			...(io.user === undefined ? {} : { user: io.user }),

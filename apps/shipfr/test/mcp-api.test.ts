@@ -209,3 +209,60 @@ describe("mcpApi and a stopping service", () => {
 		expect(readsWhileStopping).toBeGreaterThan(2);
 	});
 });
+
+describe("mcpApi's health_check (ADR 0034)", () => {
+	const report = (ran_in: string) => ({ ok: true, value: { ran_in }, warnings: [] }) as never;
+	const input = { scope: { cwd: "/dev/atlas" } };
+
+	function setup(current: ServiceRecord | null) {
+		const sent: string[] = [];
+		let starts = 0;
+		const state = (): ServiceFilesState => ({
+			record: current,
+			lock: current,
+			lockDead: false,
+			lockBroken: false,
+			lockStarting: false,
+		});
+		const api = mcpApi({
+			files: { read: async () => state() } as unknown as ServiceFiles,
+			version: VERSION,
+			control: {
+				start: async () => {
+					starts += 1;
+					throw new Error("health_check never starts the service");
+				},
+			} as unknown as ServiceControl,
+			log: () => undefined,
+			local: { checkHealth: async () => report("mcp") },
+			fetch: (async (url: string | URL | Request) => {
+				sent.push(new URL(String(url)).pathname);
+				return answer(report("service"));
+			}) as typeof fetch,
+		});
+		return { api, sent, starts: () => starts };
+	}
+
+	it("runs in this process when no service runs, and starts none", async () => {
+		const { api, sent, starts } = setup(null);
+		expect(await api.api.checkHealth(input)).toMatchObject({ ok: true, value: { ran_in: "mcp" } });
+		expect(sent).toStrictEqual([]);
+		expect(starts()).toBe(0);
+	});
+
+	it("goes through a running service of this version", async () => {
+		const { api, sent, starts } = setup(record("live", 4392));
+		expect(await api.api.checkHealth(input)).toMatchObject({
+			ok: true,
+			value: { ran_in: "service" },
+		});
+		expect(sent).toStrictEqual([API_ROUTES.checkHealth]);
+		expect(starts()).toBe(0);
+	});
+
+	it("runs in this process beside a service of another version, which it can't call", async () => {
+		const { api, sent } = setup({ ...record("old", 4393), version: "0.0.1-other" });
+		expect(await api.api.checkHealth(input)).toMatchObject({ ok: true, value: { ran_in: "mcp" } });
+		expect(sent).toStrictEqual([]);
+	});
+});

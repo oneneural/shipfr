@@ -150,6 +150,7 @@ export const NEXT_STEPS: Readonly<Record<ErrorCode, string>> = {
 		"The project changed while it was being written out. Run the same command again.",
 	"export.exists": "Remove it, or give `--output` another name.",
 	"export.too_large": "Export less at once, or use `shipfr export bundle` for the records alone.",
+	"doctor.problems_found": "Run each fix `shipfr doctor` lists, then run `shipfr doctor` again.",
 	"diagnostics.exists": "Give `--output` another name, or move that file away first.",
 	"restore.invalid_backup": "Restore another backup; `shipfr backup list` shows them.",
 	"restore.runtime_conflict":
@@ -162,7 +163,7 @@ export const NEXT_STEPS: Readonly<Record<ErrorCode, string>> = {
 		"Fix the agent profiles file the message names; ShipFR never overwrites it.",
 	"store.locked": "Another ShipFR is writing here. Run the same command again in a moment.",
 	"store.runtime_invalid":
-		"Restore the runtime store from a backup, or move it aside; `shipfr diagnostics` shows its state.",
+		"Run `shipfr doctor`: it checks the runtime store and says how to fix it.",
 	"store.browser_key_invalid":
 		"Remove the browser key file the message names; ShipFR makes a new one.",
 	"store.git_unavailable": "Install Git, or check that `git` runs in this folder.",

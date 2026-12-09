@@ -144,20 +144,30 @@ describe("shipfr import check", () => {
 	});
 });
 
-describe("the converter author's guide (docs/importing.md)", () => {
-	/** The fenced block whose info string is `<language> title=<name>`. */
+describe("the converter author's guide (the site's Importing page)", () => {
+	/** The fenced block whose info string is `<language> title="<name>"`. */
 	const block = (doc: string, language: string, name: string): string => {
 		const found = new RegExp(
-			`\`\`\`${language} title=${name.replace(".", "\\.")}\n([\\s\\S]*?)\n\`\`\`\n`,
+			`\`\`\`${language} title="${name.replace(".", "\\.")}"\n([\\s\\S]*?)\n\`\`\`\n`,
 		).exec(doc);
-		if (found === null) throw new Error(`docs/importing.md has no ${name} block`);
+		if (found === null) throw new Error(`the Importing page has no ${name} block`);
 		return `${found[1]}\n`;
 	};
 
 	it("converts its example export into a bundle that checks clean, as the guide shows (AC-8)", async () => {
 		const m = machine();
 		const doc = readFileSync(
-			join(import.meta.dirname, "..", "..", "..", "docs", "importing.md"),
+			join(
+				import.meta.dirname,
+				"..",
+				"..",
+				"site",
+				"src",
+				"content",
+				"docs",
+				"docs",
+				"importing.mdx",
+			),
 			"utf8",
 		);
 		const folder = join(m.home, "ops");
@@ -181,7 +191,7 @@ describe("the converter author's guide (docs/importing.md)", () => {
 			{ kind: "issue", records: 3 },
 			{ kind: "person", records: 2 },
 		]);
-		// The text the guide prints is what the command prints.
+		// The text the page prints is what the command prints.
 		const text = await m.run(["import", "check", "bundle.jsonl"], folder);
 		const shown =
 			/```console\n\$ node to-bundle\.mjs export\.csv > bundle\.jsonl\n\$ shipfr import check bundle\.jsonl\n([\s\S]*?)```/.exec(

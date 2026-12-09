@@ -58,6 +58,10 @@ export const READS: readonly (readonly string[])[] = [
 	["index", "status"],
 	["index", "status", "--project", "ATL"],
 	["index", "status", "--project", "NOPE"],
+	// SHIP-357.5, ADR 0034: doctor reads everything and writes nothing, whatever it finds.
+	["doctor"],
+	["doctor", "--all", "--links"],
+	["doctor", "--project", "MSY"],
 ];
 
 /** The reads that may write index.sqlite, and nothing else (SHIP-300.3). */

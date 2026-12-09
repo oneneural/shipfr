@@ -115,9 +115,10 @@ type Via = "token" | "browser";
 
 /**
  * Why a request was refused, in `details.reason`: no valid token for its route, a foreign Host, a foreign page, (on
- * the local network) a peer outside it, or a connection from this machine that isn't the owner's (ADR 0033).
+ * the local network) a peer outside it, a connection from this machine that isn't the owner's (ADR 0033), or a page
+ * off loopback asking for what this machine's own pages alone may read (ADR 0034).
  */
-type RefusedReason = "token" | "host" | "origin" | "peer" | "owner";
+type RefusedReason = "token" | "host" | "origin" | "peer" | "owner" | "local_only";
 
 /** Old sign-in links (`/signin?code=...&to=...`, ADR 0007) still work: they redirect to their page (ADR 0023). */
 const OLD_SIGN_IN_ROUTE = "/signin";
@@ -208,6 +209,19 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		}
 		if (!BROWSER_ROUTES.has(`${c.req.method} ${c.req.path}`)) {
 			return refuse(c, 401, "token", `${c.req.method} ${c.req.path} needs the service token.`);
+		}
+		// What only this machine's own pages may read (ADR 0034): off the network every peer is loopback.
+		if (LOCAL_ONLY_ROUTES.has(`${c.req.method} ${c.req.path}`) && options.network !== undefined) {
+			const socket = (c.env as NodeBindings | undefined)?.incoming?.socket;
+			if (!isLoopbackPeer(socket === undefined ? undefined : endsOf(socket).remoteAddress)) {
+				return refuse(
+					c,
+					403,
+					"local_only",
+					`${c.req.path} is shown on this machine only: it reads paths, PATH and file modes a network peer has no need of.`,
+					"Open ShipFR at http://127.0.0.1 on the machine it runs on, or run `shipfr doctor` there.",
+				);
+			}
 		}
 		return "browser";
 	};
@@ -730,7 +744,15 @@ const BROWSER_METHODS: readonly Method[] = [
 	"cancelExecution",
 	"retryExecution",
 	"ackControl",
+	// ADR 0034: the settings screen's health, from this machine's own pages only (`LOCAL_ONLY_ROUTES`).
+	"checkHealth",
 ];
+
+/**
+ * The browser routes a page may call only from loopback (ADR 0034, `local_only`): they show the data folder, the
+ * registry's paths, PATH, MCP client files and file modes. A token call is unchanged.
+ */
+const LOCAL_ONLY_ROUTES: ReadonlySet<string> = new Set([`POST ${API_ROUTES.checkHealth}`]);
 
 /**
  * The browser writes that must name the local user, and the terminal command to use instead: a service that can't

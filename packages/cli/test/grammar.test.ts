@@ -406,7 +406,10 @@ describe("bare shipfr", () => {
 		const result = await run([], api);
 		expect(result).toMatchObject({ code: 0, stderr: "" });
 		expect(result.stdout).toContain("Start here:\n  shipfr project add --init --key ATL");
-		expect(result.stdout).toContain("\nNo projects yet.\n`shipfr --help` lists every command.\n");
+		// With doctor registered (SHIP-357.5), the start text names it first.
+		expect(result.stdout).toContain(
+			"\nNo projects yet.\n`shipfr doctor` checks everything; `shipfr --help` lists every command.\n",
+		);
 		expect(calls).toStrictEqual(["listProjects"]);
 	});
 

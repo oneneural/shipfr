@@ -98,6 +98,7 @@ Start here:
   shipfr service status                 whether it runs, where, and since when
   shipfr service stop
   shipfr mcp start --actor ship-cl      serve MCP on stdio for a coding agent (in its MCP config)
+  shipfr doctor                         what is wrong and how to fix it; changes nothing (exit 5 on a problem)
   shipfr diagnostics                    one JSON file to read before you share it; secrets and content left out, nothing sent
 
 In scripts, every command takes --json and prints one envelope on stdout:

@@ -15,7 +15,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 ## Commands
 
 The grammar is `shipfr <noun> <verb> [ref] [flags]` ([ADR 0034](../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#one-grammar-and-help-ship-99-call-1)).
-A noun with one action is its word alone (`open`, `search`, `inbox`, `activity`, `workspace`, `home`, `diagnostics`, `prune`).
+A noun with one action is its word alone (`open`, `search`, `inbox`, `activity`, `workspace`, `home`, `doctor`, `diagnostics`, `prune`).
 `next` and `context` are shortcuts of `issue next` and `issue context`, listed last in help.
 The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients run, are left out of help and still run.
 
@@ -338,6 +338,8 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
 - `shipfr workspace`: the data folder, the registry path, the project count and the home.
 - `shipfr settings show`, `shipfr settings set NAME VALUE`, `shipfr settings unset NAME`: the size limits (`limits.*`) and what ShipFR keeps (`retention.*`) in the data folder's `config.json`, every other key kept ([output](docs/output.md#settings)).
 - `shipfr prune [--evidence] [--executions] [--older-than DAYS] [--dry-run] [--yes] [--actor NAME]`: lists old evidence and finished executions of done or canceled issues, asks (or `--yes`), then removes each only if it is still the file listed; one activity entry each, exit 1 when any was kept ([output](docs/output.md#pruning-old-records)).
+- `shipfr doctor [--project REF | --all] [--links]`: what is wrong with this machine's ShipFR and how to fix it: Node, PATH, MCP client entries, the data folder, the registry, the stores, the service, each project (state, format, Git, copies, the write journal, bindings), document links (and with `--links`, record links) and the index ([output](docs/output.md#doctor)).
+  Each finding has a code and a fix; it changes nothing, starts no service, and exits 5 (`doctor.problems_found`) when one fails.
 - `shipfr diagnostics [--output FILE | --output -]`: writes one JSON file about this machine's ShipFR to read before sharing it, `shipfr-diagnostics-<UTC time>.json` here by default, readable only by you: versions, settings, the data folder's files and modes, the service, each project by key with counts and codes, the service log's last 200 lines ([output](docs/output.md#diagnostics)).
   Secrets masked, no content, names or absolute paths; never replaces a file (`diagnostics.exists`, exit 4); nothing is sent.
 - `shipfr service start [--port N] [--foreground]`: starts one background service for the user on 127.0.0.1 and prints its address and pid; when one runs, reports it and changes nothing.
@@ -361,7 +363,7 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
   Takes no `--json` or `--project` (exit 2).
   The tools: [the MCP tools](../mcp/docs/tools.md).
 - `shipfr mcp setup claude-code|codex [--write] [--replace] [--name NAME] [--agent NAME]`: prints the client's own command and the entry for its file (Claude Code's project `.mcp.json`, Codex's `config.toml`); `--write` adds the entry and keeps every other byte, and a second run changes nothing.
-  An entry of that name running something else is exit 4 unless `--replace`; a file it can't parse is exit 5 and never written ([setting up a client](docs/output.md#setting-up-an-mcp-client), [the guide](../../docs/mcp-setup.md)).
+  An entry of that name running something else is exit 4 unless `--replace`; a file it can't parse is exit 5 and never written ([setting up a client](docs/output.md#setting-up-an-mcp-client), [the docs](https://shipfr.dev/docs/connect-an-agent/)).
 - `shipfr mcp doctor [--client claude-code|codex] [--agent NAME]`: in the folder a client starts the server in: `shipfr` on `PATH`, the project, the service, `shipfr mcp start` from `PATH` with its handshake, tools and `server_info`, and with `--client` that client's entry (read only).
   One line per check; the first failed check is the error, with its fix and exit code.
 
@@ -401,6 +403,7 @@ Global options: `--json`, `--project <ref>` (a key, a UID or a path), `--version
 | bare `shipfr` | `start.ts` | `start.ts` |
 | `completion` | `completion.ts` (the scripts are made in `src/completion.ts`, the part each shell runs at Tab is `src/completion-engines.ts`) | none |
 | `mcp setup`, `mcp doctor` | `mcp.ts` | `mcp.ts` |
+| `doctor` | `doctor.ts` | `doctor.ts` |
 
 A new command goes in its group's module and its renderer in the matching `src/human/` module (re-exported by `src/human.ts`, so commands call `human.<renderer>`).
 Its `CommandName` is its path joined with dots (`issue.dep.add`), added to `COMMAND_NAMES` in `@shipfr/contracts`; a command named otherwise has a line in `NAMES` in `src/commands/table.ts`.

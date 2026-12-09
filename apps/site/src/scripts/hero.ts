@@ -1,77 +1,97 @@
 /**
- * The hero video's timeline and its play button (components/landing/HeroVideo.astro). The video has no `autoplay`:
+ * The hero video, its terminal and its play button (components/landing/HeroWindow.astro). The video has no `autoplay`:
  * this script starts it, muted and inline, unless motion is reduced, so without JavaScript nothing moves. While it
- * plays, the current chapter is marked (`aria-current`) and its bar fills; the play button pauses it (WCAG 2.2.2) and
- * plays it again. The timeline stays static, every chapter shown in full, under reduced motion and when the video can't
- * play: its files fail, break while playing or show no frame in time (the poster stays and the button goes), or the
- * browser refuses to play it unasked (the button waits). A video that can't play is marked `data-failed`, the one
- * signal the page's styles and any other script read.
+ * plays, the terminal types an agent's turn from the video's own time (lib/terminal.ts), so it keeps in step when the
+ * video loops, stalls, is sought or paused; the play button pauses the video and the typing together (WCAG 2.2.2) and
+ * plays them again. The terminal stays static, its whole text shown, under reduced motion and when the browser refuses
+ * to play the video unasked (the button waits). When the video can't play (its files fail, break while playing or show
+ * no frame in time), the poster stays, the button goes and the window straightens; the terminal, typing by then, keeps
+ * its place and size and shows the turn's last lines, still, so the page doesn't move under the reader. A video that can't play is marked
+ * `data-failed`, the one signal the page's styles and any other script read.
  */
-import { CHAPTERS, LOOP_SECONDS } from "../data/hero.ts";
-import { chapterAt, chapterProgress } from "../lib/chapters.ts";
+import { CHAPTERS } from "../data/hero.ts";
+import { TERMINAL } from "../data/terminal.ts";
 import { watchFirstFrame } from "../lib/first-frame.ts";
+import { terminalAt, terminalHtml } from "../lib/terminal.ts";
 
-const video = document.querySelector<HTMLVideoElement>("[data-hero-video]");
-const timeline = document.querySelector<HTMLElement>("[data-timeline]");
-const button = document.querySelector<HTMLButtonElement>("[data-hero-play]");
-if (video !== null && timeline !== null && button !== null) follow(video, timeline, button);
+const visual = document.querySelector<HTMLElement>("[data-hero-visual]");
+const video = visual?.querySelector<HTMLVideoElement>("[data-hero-video]");
+const terminal = visual?.querySelector<HTMLElement>("[data-terminal]");
+const live = visual?.querySelector<HTMLElement>("[data-terminal-live]");
+const button = visual?.querySelector<HTMLButtonElement>("[data-hero-play]");
+if (visual && video && terminal && live && button) follow(visual, video, terminal, live, button);
 
-function follow(video: HTMLVideoElement, timeline: HTMLElement, button: HTMLButtonElement): void {
-	const chapters = [...timeline.querySelectorAll<HTMLElement>("[data-chapter]")];
+function follow(
+	visual: HTMLElement,
+	video: HTMLVideoElement,
+	terminal: HTMLElement,
+	live: HTMLElement,
+	button: HTMLButtonElement,
+): void {
 	const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 	// Whether the video should be playing: yes unless motion is reduced, until the person or the browser says otherwise.
 	let playing = !still;
 	let failed = false;
 	let refused = false;
 	let frame = 0;
+	// What the typed copy shows now, so a frame that changes nothing writes nothing.
+	let shown = "";
+	// The video failed once the typed copy was showing: that copy stays, at the turn's end, in place of the whole text.
+	let ended = false;
 	// Ends the watch for the first frame of the current start (lib/first-frame.ts).
 	let unwatch = (): void => {};
 
 	function paint(): void {
-		const t = video.currentTime;
-		const duration =
-			Number.isFinite(video.duration) && video.duration > 0 ? video.duration : LOOP_SECONDS;
-		const current = chapterAt(t, CHAPTERS);
-		for (const [index, chapter] of chapters.entries()) {
-			const fill =
-				index < current ? 1 : index > current ? 0 : chapterProgress(t, index, CHAPTERS, duration);
-			const bar = chapter.querySelector<HTMLElement>("[data-bar]");
-			if (bar !== null) bar.style.scale = `${fill} 1`;
-			if (index === current) chapter.setAttribute("aria-current", "step");
-			else chapter.removeAttribute("aria-current");
-		}
+		if (visual.hasAttribute("data-static")) return;
+		const t = ended ? Number.POSITIVE_INFINITY : video.currentTime;
+		const lines = terminalAt(t, TERMINAL, CHAPTERS);
+		const now = `${ended}:${lines.length}:${lines.at(-1)?.text.length ?? 0}`;
+		if (now === shown) return;
+		shown = now;
+		// No cursor once the turn has ended with the video: nothing is going to type.
+		live.innerHTML = terminalHtml(lines, !ended);
+		live.scrollTop = live.scrollHeight;
 	}
 
-	// Smooth bars while the video plays; timeupdate alone moves them four times a second.
+	// Typing at the screen's pace while the video plays; timeupdate alone moves it four times a second.
 	function tick(): void {
 		paint();
 		frame = video.paused ? 0 : requestAnimationFrame(tick);
 	}
 
 	function show(): void {
-		timeline.toggleAttribute("data-static", failed || still || refused);
+		// The whole text, not typed, whenever the video isn't going to play on its own.
+		const whole = (failed && !ended) || still || refused;
+		if (visual.hasAttribute("data-static") !== whole) {
+			visual.toggleAttribute("data-static", whole);
+			shown = "";
+		}
+		visual.toggleAttribute("data-failed", failed);
+		visual.toggleAttribute("data-playing", playing);
 		button.hidden = failed;
 		button.dataset.state = playing ? "playing" : "paused";
 		const label = playing ? "Pause the video" : "Play the video";
 		button.setAttribute("aria-label", label);
 		button.title = label;
+		paint();
 	}
 
 	function fail(): void {
 		if (failed) return;
-		// The mark may already be there (HeroVideo.astro's last source). The video stops, so a frame that arrives late
+		// The mark may already be there (HeroWindow.astro's last source). The video stops, so a frame that arrives late
 		// can't start moving once the button that pauses it has gone.
 		video.dataset.failed = "";
-		// The button goes with the video; if it had focus (Play pressed with no cut to load), the timeline under it takes
+		// The button goes with the video; if it had focus (Play pressed with no cut to load), the terminal under it takes
 		// focus, so a keyboard user keeps their place instead of starting again from the top of the page.
 		const focused = document.activeElement === button;
 		failed = true;
+		ended = !visual.hasAttribute("data-static");
 		playing = false;
 		unwatch();
 		video.pause();
 		cancelAnimationFrame(frame);
 		show();
-		if (focused) timeline.focus();
+		if (focused) terminal.focus();
 	}
 
 	function start(): void {
@@ -99,7 +119,7 @@ function follow(video: HTMLVideoElement, timeline: HTMLElement, button: HTMLButt
 		});
 	}
 
-	// The last <source> is the one every screen falls back to: its error means no cut can play. HeroVideo.astro marks
+	// The last <source> is the one every screen falls back to: its error means no cut can play. HeroWindow.astro marks
 	// the video `data-failed` when it comes, which may be before this script runs.
 	video.querySelector("source:last-of-type")?.addEventListener("error", fail);
 	// A cut that loads but breaks (a decoding error, the network gone mid-file) fails on the video itself.
@@ -126,7 +146,6 @@ function follow(video: HTMLVideoElement, timeline: HTMLElement, button: HTMLButt
 		} else start();
 	});
 
-	paint();
 	show();
 	if (video.dataset.failed !== undefined) fail();
 	else if (playing) start();

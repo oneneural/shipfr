@@ -1,6 +1,7 @@
 // Fails when a Markdown file in the repo holds a private reference: `node apps/shipfr/scripts/private-refs.ts [root]`.
-// `pnpm lint` runs it, so `pnpm check` does. It reads every Markdown file Git tracks or would add (an untracked file
-// counts, an ignored one doesn't), except test fixtures, and prints each finding as `file:line:column  rule  match`.
+// `pnpm lint` runs it, so `pnpm check` does. It reads every Markdown file, the site's MDX pages too, that Git tracks or
+// would add (an untracked file counts, an ignored one doesn't), except test fixtures, and prints each finding as
+// `file:line:column  rule  match`.
 // The rules are shapes, so this public file names nothing private itself. It imports only `node:*`.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -119,11 +120,21 @@ export function findPrivateRefs(file: string, text: string): Finding[] {
 	return findings.sort((a, b) => a.line - b.line || a.column - b.column);
 }
 
-/** The repo's Markdown files that Git tracks or would add, without test fixtures, from the repo root. */
+/** The repo's Markdown and MDX files that Git tracks or would add, without test fixtures, from the repo root. */
 export function markdownFiles(root: string): string[] {
 	const run = spawnSync(
 		"git",
-		["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md", "*.markdown"],
+		[
+			"ls-files",
+			"-z",
+			"--cached",
+			"--others",
+			"--exclude-standard",
+			"--",
+			"*.md",
+			"*.mdx",
+			"*.markdown",
+		],
 		{ cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
 	);
 	if (run.status !== 0) {
