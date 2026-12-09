@@ -1,8 +1,11 @@
+import { spawn } from "node:child_process";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import process from "node:process";
 import type { SiteExport, SiteManifest } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { failed, machine, snapshot, success } from "./harness.ts";
+import { bin } from "./service-harness.ts";
 import { brokenLinks, filesUnder, HOSTILE, PNG, siteProject } from "./site-fixture.ts";
 
 // SHIP-357.8, ADR 0034: `shipfr export site` writes the selected issues, documents and decisions as static pages whose
@@ -164,6 +167,7 @@ describe("shipfr export site", () => {
 		expect(allowed.code, allowed.stderr).toBe(0);
 		expect(success<SiteExport>(allowed).data.allowed_secrets).toEqual([
 			{ path: "docs/docs/keys.html", pattern: "github_token" },
+			{ path: "index.html", pattern: "github_token" },
 		]);
 		const before = snapshot(target);
 		const exists = await m.run(["export", "site", ...p, "--all-issues"]);
@@ -184,5 +188,101 @@ describe("shipfr export site", () => {
 		expect(run.stdout).toContain("Exported Atlas to ~/out-site: 1 issue, 0 documents, 1 image.");
 		expect(run.stdout).toContain("index.html in a browser");
 		expect(run.stdout).toContain("ATL-2");
+	});
+
+	it("leaves out a document it can't read, naming it, and links and searches pages named with # and ? (review r1)", async () => {
+		const m = machine();
+		const root = await siteProject(m);
+		writeFileSync(join(root, "docs", "100% done.md"), "# Done\n\nAll of it.\n");
+		writeFileSync(
+			join(root, "docs", "q#a?.md"),
+			"# Odd name\n\nBefore <!-- never closed\n\nAfter it.\n",
+		);
+		const target = join(m.root, "site");
+		const run = await m.run([
+			"export",
+			"site",
+			"--project",
+			"ATL",
+			"--docs",
+			"docs",
+			"--output",
+			target,
+			"--json",
+		]);
+		expect(run.code, run.stderr).toBe(0);
+		const warnings = success<SiteExport>(run).meta?.warnings ?? [];
+		expect(
+			warnings.map((warning) => [warning.code, warning.message.split(" was")[0]]),
+		).toContainEqual(["file.unreadable", "docs/100% done.md"]);
+		expect(filesUnder(target)).toContain("docs/docs/q#a?.html");
+		expect(brokenLinks(target)).toEqual([]);
+		const index = readFileSync(join(target, "index.html"), "utf8");
+		expect(index).toContain('href="docs/docs/q%23a%3F.html"');
+		expect(index).toContain(
+			'"page":"docs/docs/q%23a%3F.html","text":"Odd name\\nBefore \\u003c!-- never closed\\nAfter it."',
+		);
+	});
+
+	it("leaves nothing at the target when Ctrl-C or SIGTERM stops it, and the next export clears a killed one's folder (review r1)", async () => {
+		const m = machine();
+		await siteProject(m);
+		/** Starts an export, signals it once its hidden folder appears, and answers the signal it ended by. */
+		const stopped = async (target: string, signal: NodeJS.Signals): Promise<string | null> => {
+			const child = spawn(
+				process.execPath,
+				[
+					bin,
+					"export",
+					"site",
+					"--project",
+					"ATL",
+					"--all-issues",
+					"--docs",
+					"docs",
+					"--output",
+					target,
+				],
+				{
+					cwd: m.home,
+					env: { PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+					stdio: "ignore",
+				},
+			);
+			const ended = new Promise<string | null>((done) =>
+				child.on("close", (_code, by) => done(by)),
+			);
+			const mark = `.site-${signal}.${child.pid}.`;
+			let seen = false;
+			const deadline = Date.now() + 30_000;
+			while (!seen && Date.now() < deadline && child.exitCode === null) {
+				seen = readdirSync(m.root).some((name) => name.startsWith(mark));
+				if (seen) child.kill(signal);
+				else await new Promise((next) => setImmediate(next));
+			}
+			const by = await ended;
+			expect(seen, `${signal}: the export finished before its hidden folder was seen`).toBe(true);
+			return by;
+		};
+		for (const signal of ["SIGINT", "SIGTERM"] as const) {
+			expect(await stopped(join(m.root, `site-${signal}`), signal)).toBe(signal);
+			expect(readdirSync(m.root).filter((name) => name.includes(`site-${signal}`))).toEqual([]);
+		}
+		const target = join(m.root, "site-SIGKILL");
+		expect(await stopped(target, "SIGKILL")).toBe("SIGKILL");
+		expect(readdirSync(m.root).filter((name) => name.startsWith(".site-SIGKILL."))).toHaveLength(1);
+		const again = await m.run([
+			"export",
+			"site",
+			"--project",
+			"ATL",
+			"--all-issues",
+			"--output",
+			target,
+		]);
+		expect(again.code, again.stderr).toBe(0);
+		expect(readdirSync(m.root).filter((name) => name.includes("site-SIGKILL"))).toEqual([
+			"site-SIGKILL",
+		]);
 	});
 });

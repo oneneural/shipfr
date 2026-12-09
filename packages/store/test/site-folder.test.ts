@@ -1,7 +1,17 @@
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
+import process from "node:process";
 import { PortFailure } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
+import { spawns } from "../../../test/timeouts.ts";
 import { createSiteFolderWriter } from "../src/index.ts";
 import { tempFolder } from "./temp.ts";
 
@@ -40,18 +50,69 @@ describe("the site folder writer", () => {
 		writeFileSync(join(parent, "file"), "x");
 		expect(await writer.open(join(parent, "folder"))).toEqual({ kind: "exists" });
 		expect(await writer.open(join(parent, "file"))).toEqual({ kind: "exists" });
+		symlinkSync(join(parent, "nowhere"), join(parent, "dangling"));
+		expect(await writer.open(join(parent, "dangling"))).toEqual({ kind: "exists" });
 		expect(await writer.locate(join(parent, ".", "new"))).toBe(join(parent, "new"));
 		await expect(writer.locate(join(parent, "missing", "new"))).rejects.toBeInstanceOf(PortFailure);
 	});
 
-	it("refuses a second export to the same target while the first writes", async () => {
+	it("makes nothing at the target until it commits; of two exports to one target, the second gets exists", async () => {
 		const parent = tempFolder();
 		const target = join(parent, "site");
 		const writer = createSiteFolderWriter();
 		const first = await opened(target, writer);
-		expect(await writer.open(target)).toEqual({ kind: "exists" });
-		await first.abort();
-		expect(readdirSync(parent)).toEqual([]);
+		const second = await opened(target, writer);
+		await first.add("index.html", encoder.encode("first"));
+		await second.add("index.html", encoder.encode("second"));
+		expect(readdirSync(parent).filter((name) => !name.startsWith("."))).toEqual([]);
+		expect(await first.commit(AT)).toEqual({ kind: "written" });
+		expect(await second.commit(AT)).toEqual({ kind: "exists" });
+		expect(readdirSync(parent)).toEqual(["site"]);
+		expect(readFileSync(join(target, "index.html"), "utf8")).toBe("first");
+	});
+
+	it(
+		"removes what a killed export left beside the target, and never one whose process still runs",
+		spawns,
+		async () => {
+			const parent = tempFolder();
+			const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+			const stale = join(parent, `.site.${dead}.0badf00d.tmp`);
+			const running = join(parent, `.site.${process.pid}.0badf00d.tmp`);
+			const other = join(parent, `.other.${dead}.0badf00d.tmp`);
+			for (const folder of [stale, running, other])
+				mkdirSync(join(folder, "issues"), { recursive: true });
+			const sink = await opened(join(parent, "site"));
+			await sink.abort();
+			expect(readdirSync(parent).sort()).toEqual(
+				[`.other.${dead}.0badf00d.tmp`, `.site.${process.pid}.0badf00d.tmp`].sort(),
+			);
+		},
+	);
+
+	it("removes its hidden folder on SIGINT and SIGTERM", async () => {
+		for (const signal of ["SIGINT", "SIGTERM"] as const) {
+			const parent = tempFolder();
+			const sink = await opened(join(parent, "site"));
+			await sink.add("index.html", encoder.encode("x"));
+			expect(readdirSync(parent)).toHaveLength(1);
+			// What the writer's handler does, without ending the test's process: run it, then catch its re-raise.
+			const raised: string[] = [];
+			const kill = process.kill;
+			process.kill = ((pid: number, sig?: string | number) => {
+				if (pid === process.pid) raised.push(String(sig));
+				else kill(pid, sig);
+				return true;
+			}) as typeof process.kill;
+			try {
+				process.emit(signal, signal);
+			} finally {
+				process.kill = kill;
+			}
+			expect(raised).toEqual([signal]);
+			expect(readdirSync(parent)).toEqual([]);
+			expect(process.listenerCount(signal)).toBe(0);
+		}
 	});
 
 	it("never replaces what appeared at the target while it wrote, and removes its own folder", async () => {
@@ -59,6 +120,7 @@ describe("the site folder writer", () => {
 		const target = join(parent, "site");
 		const sink = await opened(target);
 		await sink.add("index.html", encoder.encode("mine"));
+		mkdirSync(target);
 		writeFileSync(join(target, "theirs.txt"), "theirs");
 		expect(await sink.commit(AT)).toEqual({ kind: "exists" });
 		expect(readdirSync(parent)).toEqual(["site"]);

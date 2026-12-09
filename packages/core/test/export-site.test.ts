@@ -418,14 +418,86 @@ describe("export site", () => {
 			docs: ["docs"],
 			allow_secret: true,
 		});
-		expect(value(allowed).allowed_secrets).toEqual([
+		// The page, and the index, whose search data holds the page's text.
+		const both = [
 			{ path: "docs/docs/notes.html", pattern: "github_token" },
-		]);
+			{ path: "index.html", pattern: "github_token" },
+		];
+		expect(value(allowed).allowed_secrets).toEqual(both);
 		expect((allowed.ok ? allowed.warnings : []).map((warning) => warning.code)).toEqual([
 			"content.secret_allowed",
+			"content.secret_allowed",
 		]);
-		expect(manifestOf(sites).allowed_secrets).toEqual([
-			{ path: "docs/docs/notes.html", pattern: "github_token" },
+		expect(manifestOf(sites).allowed_secrets).toEqual(both);
+	});
+
+	it("checks every text a page shows: a secret in a milestone's title refuses too (review r1)", async () => {
+		const { api, content, sites, scope } = atlas();
+		const token = `ghp_${"A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"}`;
+		content.milestone(
+			ROOT,
+			"m-1-launch.md",
+			`---\nschema_version: 1\nuid: "${uid(500)}"\nid: "m-1"\nproject_uid: "${ATLAS_UID}"\ntitle: "Launch ${token}"\nstatus: open\n---\n`,
+		);
+		content.issue(
+			ROOT,
+			"ATL-1-sign-in.md",
+			issue(1, "Signs in.\n", { status: "done", milestone_uid: `"${uid(500)}"` }),
+		);
+		const refused = await api.exportSite({ scope, output: OUT, issues: ["ATL-1"] });
+		expect(refused.ok ? null : refused.error).toMatchObject({
+			code: "content.secret",
+			details: { path: "issues/ATL-1.html", field: "milestone", pattern: "github_token", line: 1 },
+		});
+		expect(JSON.stringify(refused)).not.toContain(token);
+		expect(sites.committed).toBeNull();
+
+		const allowed = await api.exportSite({
+			scope,
+			output: OUT,
+			issues: ["ATL-1"],
+			allow_secret: true,
+		});
+		expect(value(allowed).allowed_secrets).toEqual([
+			{ path: "issues/ATL-1.html", pattern: "github_token" },
+		]);
+	});
+
+	it("names a parent, child or blocker outside the selection by its ID alone (review r1)", async () => {
+		const { api, content, sites, scope } = atlas();
+		content.issue(ROOT, "ATL-2-later.md", issue(2, "Later.\n", { title: '"Secret plans"' }));
+		content.issue(
+			ROOT,
+			"ATL-3-child.md",
+			issueText(3, { parent_uid: `"${uid(2)}"` }, [`blocked_by:\n  - "${uid(2)}"`]),
+		);
+		value(await api.exportSite({ scope, output: OUT, issues: ["ATL-3"] }));
+		const page = pageOf(sites, "issues/ATL-3.html");
+		if (page.kind !== "issue") throw new Error("not an issue page");
+		expect(page.parent).toEqual({ id: "ATL-2", title: null, href: null });
+		expect(page.blocked_by).toEqual([{ id: "ATL-2", title: null, href: null }]);
+		expect(
+			[...sites.files.values()].some((bytes) => decoder.decode(bytes).includes("Secret plans")),
+		).toBe(false);
+		value(await api.exportSite({ scope, output: `${OUT}-2`, issues: ["ATL-2"] }));
+		const parent = pageOf(sites, "issues/ATL-2.html");
+		if (parent.kind !== "issue") throw new Error("not an issue page");
+		expect(parent.children).toEqual([{ id: "ATL-3", title: null, href: null }]);
+	});
+
+	it("encodes each page's address on the index and in search, and keeps raw HTML as search text (review r1)", async () => {
+		const { api, content, sites, scope } = atlas();
+		content.document(ROOT, "docs/a#b?.md", "# Odd name\n\nBefore <!-- never closed\n\nAfter it.\n");
+		value(await api.exportSite({ scope, output: OUT, docs: ["docs/a#b?.md"] }));
+		expect(manifestOf(sites).pages.map((page) => page.path)).toEqual([
+			"docs/docs/a#b?.html",
+			"index.html",
+		]);
+		const index = pageOf(sites, "index.html");
+		if (index.kind !== "index") throw new Error("not the index");
+		expect(index.documents.map((doc) => doc.href)).toEqual(["docs/docs/a%23b%3F.html"]);
+		expect(index.search.map((entry) => [entry.page, entry.text])).toEqual([
+			["docs/docs/a%23b%3F.html", "Odd name\nBefore <!-- never closed\nAfter it."],
 		]);
 	});
 

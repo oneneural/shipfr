@@ -645,10 +645,10 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
 `shipfr export site` ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#the-folder-call-11)) writes its folder with `createSiteFolderWriter()` (`site-folder.ts`):
 
 - **`locate(target)`** answers the target with its parent folder's real path, so core can refuse one inside `.shipfr/` before anything is made; a parent that isn't there is `io.failure`.
-- **`open(target)`** claims the target with `mkdir` (anything there, or a second export claiming it, is `exists`) and makes a hidden temporary folder beside it (`tempPath`).
-- **`add(path, bytes)`** writes each file under the temporary folder with `wx`, making its folders; a path with an empty, `.` or `..` segment is refused.
-- **`commit(at)`** sets every file's and folder's modification time to `at` (the newest selected record's), then renames the temporary folder over the empty claim. Anything that appeared in the claim meanwhile is never replaced: the answer is `exists` and the temporary folder is removed.
-- A failed write or rename, and `abort`, remove the temporary folder and the claim, so nothing is left.
+- **`open(target)`** answers `exists` for anything at the target (a dangling link too) and makes a hidden folder beside it (`tempPath`: `.<name>.<pid>.<8 hex>.tmp`); nothing is made at the target itself until `commit`. First it removes any such folder for the same target whose process is gone, which a killed export left.
+- **`add(path, bytes)`** writes each file under the hidden folder with `wx`, making its folders; a path with an empty, `.` or `..` segment is refused.
+- **`commit(at)`** sets every file's and folder's modification time to `at` (the newest selected record's), looks at the target again and renames the hidden folder to it. Anything there by then, or arriving before the rename (a folder holding anything, a file), is `exists`, never replaced, and the hidden folder is removed.
+- A failed write or rename, `abort`, and Ctrl-C or SIGTERM while it writes remove the hidden folder, so nothing is left; on a signal the writer removes it, then lets the signal end the process as it would have.
 
 ## Backups, `backups/`
 

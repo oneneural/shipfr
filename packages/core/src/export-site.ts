@@ -190,9 +190,19 @@ async function writeSite(
 	if (!pickedDocs.ok) return pickedDocs;
 	const docs: ReadDoc[] = [];
 	const pages = new Set<string>();
+	const skipped: Diagnostic[] = [];
 	for (const path of pickedDocs.value) {
 		const shown = await reads.showDoc(path);
-		if (!shown.ok) return shown;
+		if (!shown.ok) {
+			// A document named by its own path must be readable; one a mount or folder brought in is left out, said.
+			if (selection.docs.includes(path)) return shown;
+			skipped.push({
+				code: "file.unreadable",
+				severity: "warning",
+				message: `${path} was left out of the site (${shown.error.code}): ${shown.error.message}`,
+			});
+			continue;
+		}
 		let page = `docs/${path.replace(/\.(md|markdown)$/i, ".html")}`;
 		if (pages.has(page)) page = `docs/${path}.html`;
 		pages.add(page);
@@ -214,6 +224,16 @@ async function writeSite(
 	sitePages.push(
 		indexPage(project, title, selection, issues, docs, states, searchEntries(issues, docs)),
 	);
+	// Every text a page shows, from whatever file it came (a milestone's or an epic's title, a view, the site's
+	// title, the search index), is checked too: the files above name the line, this names the page and its field.
+	const shown = checkPageTexts(
+		sitePages,
+		reads.credentials,
+		input.allow_secret,
+		secrets.value.allowed,
+		secrets.value.warnings,
+	);
+	if (!shown.ok) return shown;
 
 	const renderer = await site.renderer();
 	const rendered = await renderer.render(sitePages);
@@ -295,7 +315,7 @@ async function writeSite(
 			},
 			newest,
 		},
-		secrets.value.warnings,
+		[...skipped, ...secrets.value.warnings],
 	);
 }
 
@@ -476,8 +496,61 @@ async function checkSecrets(
 		const refused = check(doc.page, path, `${frontmatter_source ?? ""}${body}`);
 		if (refused !== null) return refused;
 	}
-	allowed.sort((a, b) => compare(a.path, b.path) || compare(a.pattern, b.pattern));
 	return success({ allowed, warnings });
+}
+
+/**
+ * Every string of every page, by its field (`milestone`, `children.0.title`, `search.2.text`): a secret in one is
+ * `content.secret` naming the page and the field, unless `allow` writes it, listed once per page and pattern.
+ */
+function checkPageTexts(
+	pages: readonly SitePage[],
+	credentials: readonly string[],
+	allow: boolean | undefined,
+	allowed: SiteAllowedSecret[],
+	warnings: Diagnostic[],
+): Outcome<null> {
+	for (const page of pages) {
+		const texts: [string, string][] = [];
+		const walk = (value: unknown, field: string): void => {
+			if (typeof value === "string") texts.push([field, value]);
+			else if (Array.isArray(value)) {
+				for (const [i, each] of value.entries()) walk(each, `${field}.${i}`);
+			} else if (value !== null && typeof value === "object") {
+				for (const [key, each] of Object.entries(value)) {
+					walk(each, field === "" ? key : `${field}.${key}`);
+				}
+			}
+		};
+		walk(page, "");
+		for (const [field, text] of texts) {
+			const [first] = findSecrets(text, credentials);
+			if (first === undefined) continue;
+			const details = { path: page.path, field, pattern: first.pattern, line: first.line };
+			if (allow !== true) {
+				return failure(
+					"content.secret",
+					`${page.path} would show a secret in its ${field} (${first.pattern}), so no site was written.`,
+					{
+						hint: "Leave it out of the selection, remove the secret, or give --allow-secret if it is meant to be shared.",
+						details,
+					},
+				);
+			}
+			if (allowed.some((each) => each.path === page.path && each.pattern === first.pattern))
+				continue;
+			allowed.push({ path: page.path, pattern: first.pattern });
+			warnings.push({
+				code: "content.secret_allowed",
+				severity: "warning",
+				message: `${page.path} shows a secret in its ${field} (${first.pattern}), written because of --allow-secret.`,
+				line: first.line,
+				details,
+			});
+		}
+	}
+	allowed.sort((a, b) => compare(a.path, b.path) || compare(a.pattern, b.pattern));
+	return success(null);
 }
 
 /** What every page's links are decided from. */
@@ -670,10 +743,12 @@ async function issuePage(
 	}): SiteIssueLink | null => {
 		if (other.id === null) return null;
 		const known = context.issues.get(other.id);
+		// One outside the selection shows its ID alone, as a reference in a body does (ADR 0034).
+		if (known?.page == null) return { id: other.id, title: null, href: null };
 		return {
 			id: other.id,
-			title: other.title ?? known?.title ?? null,
-			href: known?.page == null ? null : relativeHref(page, known.page),
+			title: other.title ?? known.title ?? null,
+			href: relativeHref(page, known.page),
 		};
 	};
 	const named = (
@@ -766,13 +841,13 @@ function indexPage(
 		id: issue.id,
 		title: issue.show.issue.title ?? issue.id,
 		status: statusLabel(issue.show.issue.status, states),
-		href: issue.page,
+		href: relativeHref("index.html", issue.page),
 	}));
 	const docList: SiteListed[] = docs.map((doc) => ({
 		id: doc.show.document.id,
 		title: doc.show.document.title,
 		status: doc.show.document.status,
-		href: doc.page,
+		href: relativeHref("index.html", doc.page),
 	}));
 	return {
 		kind: "index",
@@ -793,17 +868,29 @@ function searchEntries(issues: readonly ReadIssue[], docs: readonly ReadDoc[]): 
 			id: issue.id,
 			kind: "issue" as const,
 			title: issue.show.issue.title ?? issue.id,
-			page: issue.page,
-			text: capped(plainText(issue.show.issue.body ?? "").text),
+			page: relativeHref("index.html", issue.page),
+			text: capped(searchText(issue.show.issue.body ?? "")),
 		})),
 		...docs.map((doc) => ({
 			id: doc.show.document.id,
 			kind: "document" as const,
 			title: doc.show.document.title,
-			page: doc.page,
-			text: capped(plainText(doc.show.document.body).text),
+			page: relativeHref("index.html", doc.page),
+			text: capped(searchText(doc.show.document.body)),
 		})),
 	];
+}
+
+/** A character no Markdown parser reads as markup, standing in for `<` while `plainText` runs. */
+const LESS_THAN = "\uE000";
+
+/**
+ * A body's text as its page shows it: `plainText`, except that raw HTML (a tag, `<!--` closed or not) stays text, as
+ * the static pages render it, rather than being dropped.
+ */
+function searchText(body: string): string {
+	const text = plainText(body.replaceAll("<", LESS_THAN)).text;
+	return text.replaceAll(LESS_THAN, "<");
 }
 
 /** At most `SITE_SEARCH_TEXT_MAX` bytes of UTF-8, cut at a character. */
