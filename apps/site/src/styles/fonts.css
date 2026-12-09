@@ -68,7 +68,8 @@
  * such as the pager's arrows, still comes from the system font. Without these fonts the stack goes on as before. From
  * Android 12, Roboto is one variable file, and no local() name for its bold could be confirmed: there, bold text may
  * fall through to the unsized system font.
- */ @font-face {
+ */
+@font-face {
 	font-family: "Inter fallback";
 	font-style: normal;
 	font-weight: 100 599;
