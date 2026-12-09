@@ -39,6 +39,7 @@ import {
 	type ExecutionControl,
 	type ExecutionIsolation,
 	type ExportBundleInput,
+	IMPORT_FILE_READERS,
 	type ImportBacklogInput,
 	type ImportBundleInput,
 	type ImportFileInput,
@@ -1335,7 +1336,7 @@ const importFile = exact<ImportFileInput>()(
 	z.strictObject({
 		allow_secret,
 		scope: scope.readonly(),
-		reader: z.enum(["csv", "json"]),
+		reader: z.enum(IMPORT_FILE_READERS),
 		file: text,
 		mode: z.enum(["init", "dry_run", "apply", "verify"]),
 		name: text.exactOptional(),

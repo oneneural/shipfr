@@ -3,7 +3,8 @@
 ShipFR imports from a tracker it doesn't know through one file, the **import bundle**: you (or your coding agent) write a short converter that turns the tracker's export into a bundle, check it with `shipfr import check`, and import it.
 ShipFR never runs your converter and never opens the network: the bundle is the snapshot every later step reads ([ADR 0019](adr/0019-importing-from-any-source.md)).
 
-`shipfr import bundle` imports a checked bundle into a project, new or [already in use](#importing-into-a-project-in-use), through a mapping file kept in the project, `.shipfr/imports/<name>.md`, with a dry run before anything is written and a check after that nothing was lost. A Backlog.md folder imports without a converter ([the guide](guide.md#importing-from-backlogmd)), and so does a spreadsheet saved as CSV or a JSON export, whose mapping file says which column or path is which field ([below](#importing-a-spreadsheet-or-a-json-export)).
+`shipfr import bundle` imports a checked bundle into a project, new or [already in use](#importing-into-a-project-in-use), through a mapping file kept in the project, `.shipfr/imports/<name>.md`, with a dry run before anything is written and a check after that nothing was lost. A Backlog.md folder imports without a converter ([the guide](guide.md#importing-from-backlogmd)), and so does a spreadsheet saved as CSV or a JSON export, whose mapping file says which column or path is which field ([below](#importing-a-spreadsheet-or-a-json-export)), and a folder of Markdown notes or one TODO file ([importing Markdown](#importing-markdown)).
+Linear's and Jira's CSV exports import through the CSV reader ([recipes](#recipes-linear-and-jira)).
 `shipfr export bundle` writes a ShipFR project as a bundle ([exporting a project](#exporting-a-project)), and `shipfr export archive` writes its files as they are, in one zip with a manifest ([exporting an archive](#exporting-an-archive)).
 
 ## The bundle
@@ -431,9 +432,126 @@ Refused or invalid records
 
 Fix the file and run the dry run again: the file's revision changed, so the import needs the new one.
 
+## Importing Markdown
+
+A folder of Markdown notes, or one Markdown file such as a plan or a TODO list, imports as issues with `shipfr import markdown <path>`: the bundle's modes, revisions, dry run, import and check, through `.shipfr/imports/markdown.md` (or `--name`), into an empty project or [one in use](#importing-into-a-project-in-use) ([ADR 0034](adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#generic-markdown-import-ship-232-call-9)).
+The source is only read: nothing in it is ever written, moved or renamed.
+
+```text
+shipfr import markdown notes --project OPS --init      write .shipfr/imports/markdown.md, pre-filled
+shipfr import markdown notes --project OPS --dry-run   report the plan; write nothing
+shipfr import markdown notes --project OPS --apply --source-revision sha256:… --config-revision sha256:…
+shipfr import markdown notes --project OPS --verify    compare every imported record with the source
+```
+
+### What becomes an issue
+
+`<path>` is a folder or one `.md` file. A folder gives every `*.md` file under it, sorted by path; names starting with `.` and what is under them are skipped, and a symbolic link is never followed. `split` in the mapping file says what one issue is:
+
+| `split` | One issue per | Title | Body | Source ID |
+| --- | --- | --- | --- | --- |
+| `file` (a folder's default) | file | the key mapped to `title`, else the first heading, else the file name without `.md` | the file after its frontmatter and that heading | the key mapped to `id`, else the path in the folder (`auth/rotate-keys.md`) |
+| `heading` (one file's default) | heading of `heading_level` (2 unless set) | the heading's text | the section under it, up to the next heading of that level or higher | the key mapped to `id`, else `<file>#<n>`, the heading's place from 1 |
+| `task` | top-level task-list item (`- [ ]`, `- [x]`) | the item's first line | its nested lines, unindented | `<file>#<n>`, the item's place from 1 |
+
+- **Bodies are kept byte for byte,** less the heading or item marker taken off, the indentation a task item's lines lose, and blank lines at the start and end. Links and wiki links in them are never rewritten.
+- **Text outside every issue** (before the first heading or task item, or between them) is not imported: the dry run lists it as the lossy item `preamble`, with each file's line count.
+- **Keys:** with `split: file`, a file's frontmatter keys, nested ones joined with `.` as JSON paths are (`meta.owner`). With `split: heading`, the `key: value` lines that open a section, before its first blank line (they stay in the body too). With `split: task`, none.
+- **Status:** the value of the key mapped to `status`. With no key mapped to it, every record has the word `open`, or with `split: task` the words `unchecked` and `checked`, and `statuses` maps the words. A record without the key mapped to `status` is refused, as a row with an empty status cell is.
+- **Links:** a key mapped to `parent` or `blocked_by` names another record by its source ID, and a relative path to another imported file (`parent: ../harden.md`) names that file's issue.
+
+```markdown title=TODO.md
+# TODO
+
+- [ ] Rotate the keys
+  Every key, then check.
+- [x] Renew the cert
+```
+
+`shipfr import markdown TODO.md --init` writes `split: task` for a file with task items and no heading to split at, and maps the words for you: `unchecked` to the workflow's first backlog state (else its first state, where a new issue starts) and `checked` to its first done state:
+
+```yaml
+source: markdown
+namespace: markdown
+split: task
+heading_level: 2
+keys: {}
+statuses:
+  "unchecked": "todo" # 1 record, the first state
+  "checked": "done" # 1 record, the first done state
+```
+
+### The keys
+
+`--init` lists each key with how many records give it and a few samples, as it lists a CSV file's columns, and maps the ones it can match by name. `keys` takes the CSV reader's targets (`id`, `key`, `title`, `status`, `priority`, `type`, `labels`, `assignee`, `created_at`, `updated_at`, `due`, `estimate.points`, `estimate.hours`, `estimate.days`, `parent`, `milestone`, `blocked_by`, `url`, `field`, `skip`), but not `body`: the body is the text.
+
+- **Every key found is listed,** and one the mapping file leaves out or marks `"?"` is `import.config_incomplete`, as for a column.
+- **Lists:** a frontmatter list is a list; a key line's labels or `blocked_by` are split on commas.
+- **Refused for `markdown`,** by name (`import.config_invalid`): `columns`, `paths`, `delimiter`, `list_separator`, `records`, `comments`, `attachments` and `relations`.
+
+### Limits
+
+- A file over `limits.document_bytes` is refused on its own as `limit.exceeded`, listed in the dry run's refused records, and nothing is imported until it is split or the limit raised.
+- The files together are bounded by `limits.import_bytes`, and a folder holds at most 10,000 Markdown files (`import.source_invalid`, `reason: "too_many_files"`). Both are checked while listing, before any file is read.
+- A file that is not UTF-8, or whose frontmatter can't be read (with `split: file`), is refused on its own.
+
+## Recipes: Linear and Jira
+
+Linear and Jira export CSV, and the CSV reader imports it ([above](#importing-a-spreadsheet-or-a-json-export)). `--init` matches most columns by name; the steps below say what to decide. The column names are the ones each tool wrote when this guide was written: `--init` lists the file's own, so map a renamed column the same way.
+
+### Linear
+
+Export from Linear's settings (Import/Export, Export CSV), then:
+
+```text
+shipfr import csv linear.csv --project ENG --name linear --init
+```
+
+| Column | Map to | Why |
+| --- | --- | --- |
+| `ID` (`ENG-123`) | `key` | the readable ID; `ids: keep` keeps it when it fits the project's key |
+| `Title` | `title` | |
+| `Description` | `body` | Markdown already |
+| `Status` | `status` | then map each status in `statuses` |
+| `Priority` | `priority` | `Urgent`, `High`, `Medium` and `Low` match by name; map `No priority` to `null` in `priorities` |
+| `Assignee` | `assignee` | then `people` if your handles differ |
+| `Labels` | `labels` | one cell, comma-separated |
+| `Estimate` | `estimate.points` | |
+| `Due Date` | `due` | |
+| `Created`, `Updated` | `created_at`, `updated_at` | |
+| `Parent issue` | `parent` | names the parent's `ID`, which is its key |
+| `Project Milestone` | `milestone` | one milestone per name |
+| `Team`, `Project`, `Cycle Name` and the rest | `field` or `skip` | `field` keeps a value in the issue's extension |
+
+### Jira
+
+Export from an issue search (Export, Export Excel CSV, all fields). Jira repeats a column's name for each value of a field with several (`Labels`, `Labels`, `Sprint`, `Sprint`), and a CSV header may not repeat a name (`import.source_invalid`): rename the repeats in a spreadsheet (`Labels`, `Labels 2`), or export only the fields you need. Then:
+
+```text
+shipfr import csv jira.csv --project OPS --name jira --init
+```
+
+| Column | Map to | Why |
+| --- | --- | --- |
+| `Issue key` (`OPS-12`) | `key` | the readable ID |
+| `Issue id` | `id` | the number other columns link by |
+| `Summary` | `title` | |
+| `Description` | `body` | Jira's wiki markup is kept as written |
+| `Status` | `status` | then map each status in `statuses` |
+| `Priority` | `priority` | `Highest` and `Lowest` need a value in `priorities` |
+| `Issue Type` | `type` | written in lowercase (`Story` is `story`); `types` renames one (`Story` to `feature`) |
+| `Assignee` | `assignee` | |
+| `Labels`, `Labels 2`, ... | `labels` | several columns may map to `labels` |
+| `Parent`, or `Parent id` | `parent` | names the parent's `Issue id` |
+| `Custom field (Story Points)` | `estimate.points` | |
+| `Created`, `Updated`, `Due date` | `field` | Jira writes dates such as `09/Dec/26 10:15 AM`, which are not ISO dates; keep them as fields, or convert them in the spreadsheet first and map them to `created_at`, `updated_at` and `due` |
+| `Sprint`, `Reporter`, the other custom fields | `field` or `skip` | |
+
+Comments, attachments and issue links other than the parent are not read from a CSV file. To bring them, write a converter that makes a [bundle](#the-bundle) from Jira's JSON or XML export.
+
 ## Importing into a project in use
 
-A project that already has issues, milestones or comments takes an import as additions only: the import writes new files and never changes or removes one that is there. The same commands do it, for a bundle, a CSV or JSON file, and a Backlog.md folder.
+A project that already has issues, milestones or comments takes an import as additions only: the import writes new files and never changes or removes one that is there. The same commands do it, for a bundle, a CSV or JSON file, Markdown, and a Backlog.md folder.
 
 - **The dry run says so.** Its Target line reads `in use: 4 issues, 1 milestone, 2 documents, 3 comments (the import adds records only)`, and an "IDs" section lists each record's source ID and the ID it gets.
 - **IDs:**

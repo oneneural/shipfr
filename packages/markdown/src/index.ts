@@ -74,7 +74,13 @@ export {
 	type NestedMapping,
 	type NestedValue,
 } from "./format-new-file.ts";
-export { type BodyHeading, openFence, readHeadings } from "./headings.ts";
+export {
+	type BodyHeading,
+	openFence,
+	readHeadings,
+	readTaskItems,
+	type TaskItem,
+} from "./headings.ts";
 export { type BodyLink, type BodyWikiLink, readLinks, readWikiLinks } from "./links.ts";
 export { documentRevision, type ParsedDocument, parseDocument } from "./parse-document.ts";
 export { type ParseIssueResult, parseIssue, parseSource } from "./parse-issue.ts";

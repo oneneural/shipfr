@@ -176,6 +176,8 @@ export type DiagnosticCode =
 	| LinkCode
 	| DocumentationCode
 	| "file.unreadable"
+	/** A source file over a limit, refused on its own (ADR 0034: a Markdown file over `limits.document_bytes`). */
+	| "limit.exceeded"
 	| "schema.unsupported"
 	| "metadata.unknown_key"
 	/** A project file holds a secret (ADR 0033): `details` names the file, the pattern and the line, never the value. */

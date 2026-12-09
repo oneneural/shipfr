@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { posix } from "node:path";
 import {
 	type AgentProfile,
@@ -87,6 +87,7 @@ import type {
 	IssueWrite,
 	KeyRequest,
 	KeyState,
+	MarkdownRead,
 	ModifiedTime,
 	MountEntry,
 	MountFilter,
@@ -3407,6 +3408,35 @@ export class MemoryBundles implements BundleReader {
 		if (bytes === undefined) return { kind: "missing" };
 		const file = this.files.has(absolute) ? absolute : `${absolute}/bundle.jsonl`;
 		return { kind: "read", path: file, bytes, files: 0, skipped: [], revision: revisionOf(bytes) };
+	}
+
+	/** ADR 0034: a file the map holds, or every `.md` file under a folder, sorted by path. */
+	async readMarkdown(base: string, path: string): Promise<MarkdownRead> {
+		this.reads += 1;
+		const absolute = path.startsWith("/") ? path : `${base.replace(/\/$/, "")}/${path}`;
+		const one = this.files.get(absolute);
+		const name = absolute.slice(absolute.lastIndexOf("/") + 1);
+		const files =
+			one !== undefined
+				? [{ path: name, bytes: one }]
+				: [...this.files]
+						.filter(([file]) => file.startsWith(`${absolute}/`) && file.endsWith(".md"))
+						.map(([file, bytes]) => ({ path: file.slice(absolute.length + 1), bytes }))
+						.filter((f) => !f.path.split("/").some((part) => part.startsWith(".")))
+						.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+		if (files.length === 0 && one === undefined) return { kind: "missing" };
+		const hash = createHash("sha256");
+		for (const file of files) {
+			hash.update(`${file.path}\n${createHash("sha256").update(file.bytes).digest("hex")}\n`);
+		}
+		return {
+			kind: "read",
+			path: absolute,
+			folder: one === undefined,
+			files,
+			skipped: [],
+			revision: `sha256:${hash.digest("hex")}`,
+		};
 	}
 
 	async readFile(base: string, path: string): Promise<BundleRead> {

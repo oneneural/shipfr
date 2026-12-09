@@ -303,6 +303,14 @@ describe("the runtime store", () => {
 			"control.create",
 			"control.ack",
 			"project.upgrade",
+			// ADR 0034, SHIP-357.7: a killed import, issue next, cycle move and workflow create were read as damaged.
+			"import.backlog",
+			"import.bundle",
+			"import.config",
+			"import.init",
+			"issue.next",
+			"cycle.move-unfinished",
+			"workflow.create",
 		] as const)("reads back a %s entry left by a killed write", async (operation) => {
 			const store = open(tempFolder());
 			const id = await store.beginWrite(entry({ operation }));

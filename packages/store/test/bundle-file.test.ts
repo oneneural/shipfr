@@ -145,3 +145,71 @@ describe("createBundleReader", () => {
 		expect(await reader.readFile(root, "small.jsonl")).toMatchObject({ kind: "read" });
 	});
 });
+
+// ADR 0034: the `markdown` reader's source, a folder of `*.md` files or one, read only.
+describe("readMarkdown", () => {
+	it("reads every .md under a folder by path, skipping dot names and links, writing nothing", async () => {
+		const root = realpathSync(tempFolder());
+		write(root, "notes/b.md", "# B\n");
+		write(root, "notes/a.md", "# A\n");
+		write(root, "notes/deep/c.md", "# C\n");
+		write(root, "notes/readme.txt", "not Markdown");
+		write(root, "notes/.hidden.md", "hidden");
+		write(root, "notes/.drafts/d.md", "under a dot folder");
+		write(root, "outside.md", "# Outside\n");
+		symlinkSync(join(root, "outside.md"), join(root, "notes", "link.md"));
+		const before = snapshot(root);
+		const read = await createBundleReader().readMarkdown(root, "notes");
+		expect(snapshot(root)).toStrictEqual(before);
+		const files: [string, string][] = [
+			["a.md", "# A\n"],
+			["b.md", "# B\n"],
+			["deep/c.md", "# C\n"],
+		];
+		expect(read).toStrictEqual({
+			kind: "read",
+			path: join(root, "notes"),
+			folder: true,
+			files: files.map(([path, text]) => ({ path, bytes: new Uint8Array(Buffer.from(text)) })),
+			skipped: [{ path: "link.md", reason: expect.stringContaining("symbolic link") }],
+			revision: revision(files),
+		});
+	});
+
+	it("reads one .md file, its revision over its name; refuses another kind of file", async () => {
+		const root = realpathSync(tempFolder());
+		write(root, "TODO.md", "- [ ] One\n");
+		write(root, "todo.txt", "- [ ] One\n");
+		const reader = createBundleReader();
+		expect(await reader.readMarkdown(root, "TODO.md")).toMatchObject({
+			kind: "read",
+			path: join(root, "TODO.md"),
+			folder: false,
+			files: [{ path: "TODO.md" }],
+			revision: revision([["TODO.md", "- [ ] One\n"]]),
+		});
+		expect(await reader.readMarkdown(root, "todo.txt")).toStrictEqual({
+			kind: "unreadable",
+			message: "it is not a Markdown file (.md) or a folder",
+		});
+		expect(await reader.readMarkdown(root, "none")).toStrictEqual({ kind: "missing" });
+	});
+
+	it("refuses too many files, or more than limits.import_bytes together, before reading any", async () => {
+		const root = realpathSync(tempFolder());
+		for (const name of ["a", "b", "c"]) write(root, `notes/${name}.md`, "12345");
+		expect(
+			await createBundleReader({ markdownFiles: 2 }).readMarkdown(root, "notes"),
+		).toStrictEqual({ kind: "too_many_files", path: join(root, "notes"), files: 3, max: 2 });
+		const limits = { current: () => ({ ...DEFAULT_LIMITS, import_bytes: 14 }) };
+		expect(await createBundleReader({ limits }).readMarkdown(root, "notes")).toStrictEqual({
+			kind: "too_large",
+			path: join(root, "notes"),
+			size: 15,
+			max: 14,
+		});
+		expect(
+			await createBundleReader({ markdownFiles: 3 }).readMarkdown(root, "notes"),
+		).toMatchObject({ kind: "read" });
+	});
+});

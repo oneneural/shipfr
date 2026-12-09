@@ -3,7 +3,13 @@ import { constants, type Dirent } from "node:fs";
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { DEFAULT_LIMITS } from "@shipfr/contracts";
-import type { BundleRead, BundleReader, LimitsSource } from "@shipfr/core";
+import {
+	type BundleRead,
+	type BundleReader,
+	type LimitsSource,
+	MARKDOWN_MAX_FILES,
+	type MarkdownRead,
+} from "@shipfr/core";
 import { errorCode } from "./io-failure.ts";
 
 const NOT_THERE = new Set(["ENOENT", "ENOTDIR"]);
@@ -21,9 +27,12 @@ export function createBundleReader(
 	options: {
 		/** `limits.import_bytes` (ADR 0033); none: its default. */
 		readonly limits?: LimitsSource;
+		/** The most Markdown files a folder gives (tests lower it); none: `MARKDOWN_MAX_FILES`. */
+		readonly markdownFiles?: number;
 	} = {},
 ): BundleReader {
 	const max = (): number => (options.limits?.current() ?? DEFAULT_LIMITS).import_bytes;
+	const maxFiles = options.markdownFiles ?? MARKDOWN_MAX_FILES;
 	return {
 		async readBundle(base, path): Promise<BundleRead> {
 			let file: string;
@@ -120,7 +129,115 @@ export function createBundleReader(
 				revision: `sha256:${revision.digest("hex")}`,
 			};
 		},
+		async readMarkdown(base, path): Promise<MarkdownRead> {
+			let root: string;
+			let folder: boolean;
+			try {
+				root = await realpath(resolve(base, path));
+				folder = (await stat(root)).isDirectory();
+			} catch (error) {
+				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
+				return { kind: "unreadable", message: reasonOf(error) };
+			}
+			const limit = max();
+			// Listed first, by size, so a folder too large or too full is refused before any file is read.
+			const listed: { path: string; size: number }[] = [];
+			const skipped: { path: string; reason: string }[] = [];
+			if (folder) {
+				try {
+					const counted = await listMarkdown(root, "", maxFiles, listed, skipped);
+					if (!counted) {
+						return { kind: "too_many_files", path: root, files: listed.length, max: maxFiles };
+					}
+				} catch (error) {
+					return { kind: "unreadable", message: reasonOf(error) };
+				}
+			} else {
+				if (!root.endsWith(".md")) {
+					return { kind: "unreadable", message: "it is not a Markdown file (.md) or a folder" };
+				}
+				try {
+					const info = await stat(root);
+					if (!info.isFile()) return { kind: "unreadable", message: "it is not a regular file" };
+					listed.push({ path: basename(root), size: info.size });
+				} catch (error) {
+					return { kind: "unreadable", message: reasonOf(error) };
+				}
+			}
+			const size = listed.reduce((sum, file) => sum + file.size, 0);
+			if (size > limit) return { kind: "too_large", path: root, size, max: limit };
+			listed.sort((a, b) => compare(a.path, b.path));
+			const files: { path: string; bytes: Uint8Array }[] = [];
+			const revision = createHash("sha256");
+			let total = 0;
+			for (const entry of listed) {
+				const file = folder ? join(root, entry.path) : root;
+				let bytes: Uint8Array;
+				try {
+					const handle = await open(file, READ_FLAGS);
+					try {
+						if (!(await handle.stat()).isFile()) {
+							skipped.push({ path: entry.path, reason: "it is not a regular file" });
+							continue;
+						}
+						bytes = new Uint8Array(await handle.readFile());
+					} finally {
+						await handle.close();
+					}
+				} catch (error) {
+					if (errorCode(error) === "ELOOP") {
+						skipped.push({ path: entry.path, reason: LINK });
+						continue;
+					}
+					return { kind: "unreadable", message: `${entry.path}: ${reasonOf(error)}` };
+				}
+				// A file that grew after the listing still keeps the whole source under the limit.
+				total += bytes.length;
+				if (total > limit) return { kind: "too_large", path: root, size: total, max: limit };
+				files.push({ path: entry.path, bytes });
+				revision.update(`${entry.path}\n${createHash("sha256").update(bytes).digest("hex")}\n`);
+			}
+			skipped.sort((a, b) => compare(a.path, b.path));
+			return {
+				kind: "read",
+				path: root,
+				folder,
+				files,
+				skipped,
+				revision: `sha256:${revision.digest("hex")}`,
+			};
+		},
 	};
+}
+
+/**
+ * Every `*.md` file under `root/inside` with its size, by path relative to `root`; names starting with `.` are left out
+ * and symbolic links are never followed. False as soon as more than `most` are found.
+ */
+async function listMarkdown(
+	root: string,
+	inside: string,
+	most: number,
+	listed: { path: string; size: number }[],
+	skipped: { path: string; reason: string }[],
+): Promise<boolean> {
+	const entries = await readdir(inside === "" ? root : join(root, inside), {
+		withFileTypes: true,
+	});
+	entries.sort((a, b) => compare(a.name, b.name));
+	for (const entry of entries) {
+		if (entry.name.startsWith(".")) continue;
+		const path = inside === "" ? entry.name : `${inside}/${entry.name}`;
+		if (entry.isSymbolicLink()) {
+			if (entry.name.endsWith(".md")) skipped.push({ path, reason: LINK });
+		} else if (entry.isDirectory()) {
+			if (!(await listMarkdown(root, path, most, listed, skipped))) return false;
+		} else if (entry.isFile() && entry.name.endsWith(".md")) {
+			listed.push({ path, size: (await lstat(join(root, path))).size });
+			if (listed.length > most) return false;
+		}
+	}
+	return true;
 }
 
 /** Every regular file under `inside` (relative to `root`), hashed as a stream; a missing folder holds none. */

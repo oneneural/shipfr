@@ -10,10 +10,14 @@ export const examples: Examples = {
 			"import it, once, all or nothing",
 		],
 		["shipfr import csv issues.csv --verify", "check that nothing was lost"],
+		[
+			"shipfr import markdown notes --init",
+			"the same steps for a folder of Markdown notes, or one TODO.md",
+		],
 		["shipfr import backlog-md backlog --dry-run", "the same steps for a Backlog.md folder"],
 	],
 	script: [
-		"shipfr import csv issues.csv --dry-run --json | jq -r .data.source.revision",
+		"shipfr import markdown notes --dry-run --json | jq -r .data.source.revision",
 		"the revision --apply needs",
 	],
 };

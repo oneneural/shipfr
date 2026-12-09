@@ -1,6 +1,6 @@
 # ADR 0034: First run: help, completion, doctor, guided screens, settings, copied projects, Markdown import and static sites
 
-- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-357's plan (calls 1-A to 12-A, as recommended, and the go note's three additions). Each part names the subtask that builds it. The grammar and help built 2026-12-09 by SHIP-357.2 ([as built](#2026-12-09-the-grammar-and-help-as-built-ship-3572)).
+- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-357's plan (calls 1-A to 12-A, as recommended, and the go note's three additions). Each part names the subtask that builds it. The grammar and help built 2026-12-09 by SHIP-357.2 ([as built](#2026-12-09-the-grammar-and-help-as-built-ship-3572)). The Markdown import built 2026-12-09 by SHIP-357.7 ([as built](#2026-12-09-the-markdown-import-as-built-ship-3577)).
 - **Date:** 2026-12-09
 - **Task:** SHIP-357.1, the first subtask of M5 slice 3, first run (SHIP-357); the format for SHIP-357.2 to SHIP-357.11 and catalog items SHIP-99, SHIP-147, SHIP-192, SHIP-193, SHIP-73, SHIP-232 and SHIP-202
 - **Deciders:** the maintainers
@@ -753,6 +753,18 @@ Built as [decided](#one-grammar-and-help-ship-99-call-1), with these choices the
 - **Help:** `help [command]` is listed under This machine, so Shortcuts is the last group. Each shortcut's line starts with what it runs as (``as `shipfr issue next`: ``).
   An unknown word close to a hidden command (`shipfr mcp strat`) is still pointed to it.
 - **`shipfr mcp` alone** writes its help to stderr, since stdout is the protocol's under `mcp`; every other noun without its verb writes it to stdout.
+
+## 2026-12-09: The Markdown import, as built (SHIP-357.7)
+
+Built as [decided](#generic-markdown-import-ship-232-call-9), with these choices the decision left open:
+
+- **`--init`'s status words:** `open` and `unchecked` go to the workflow's first `backlog` state, else to its first state, where a new issue starts (the default Simple workflow has no `backlog` state); `checked` to its first `done` state; `"?"` when there is none.
+- **`--init` on one file** writes `split: task` when the file has no heading of `heading_level` but has task items, so a TODO list needs no edit; the default when `split` is absent stays `heading`.
+- **Key lines** (`split: heading`) are found after any blank lines that follow the heading, and every line of that first block must be `key: value`, or the section has none. They stay in the body, which is kept byte for byte.
+- **Bodies** lose the blank lines at their start and end, and the line break that ends them.
+- **`preamble`** counts the non-blank lines outside every record: before the first split point, a frontmatter in `heading` and `task` mode, a heading above the level with the text under it, and lines between task items. Its `records` is the number of files, its `values` each file with its line count.
+- **A refused file** (over `limits.document_bytes`, not UTF-8, or with `split: file` a frontmatter that can't be read) is a record in the report's `invalid`, with `limit.exceeded` or `import.source_invalid`; `limit.exceeded` is now a `DiagnosticCode` too.
+- **The store's journal** read an interrupted `import.*` entry (and `issue.next`, `cycle.move-unfinished`, `workflow.create`) as damaged, so a killed import blocked every write. Its list of operations is now a table over the whole `KeyedOperation` union, and a killed `import markdown --apply` resumes.
 
 ## Sources
 
