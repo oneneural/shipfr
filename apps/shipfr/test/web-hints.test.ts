@@ -150,7 +150,8 @@ describe.skipIf(browser === null)("error hints read cleanly in the web (SHIP-357
 			await readsCleanly(
 				page,
 				"[data-add-folder-dialog]",
-				["shipfr project add --init --key KEY"],
+				// Its command has a placeholder, KEY, so it is code to read, with no copy button.
+				[],
 				"add folder",
 			);
 			await page.keyboard.press("Escape");
@@ -201,7 +202,8 @@ describe.skipIf(browser === null)("error hints read cleanly in the web (SHIP-357
 		await readsCleanly(
 			page,
 			"[data-unmount-refusal]",
-			["shipfr doc list", "shipfr doc mount"],
+			// `shipfr doc mount` needs its folder, so only the list is copied.
+			["shipfr doc list"],
 			"unmount",
 		);
 		await page.unroute("**/v1/unmountDocs");
@@ -238,7 +240,7 @@ describe.skipIf(browser === null)("error hints read cleanly in the web (SHIP-357
 		await readsCleanly(
 			page,
 			"[data-view-dialog] [data-view-refusal]",
-			["shipfr settings show", "shipfr settings set"],
+			["shipfr settings show"],
 			"save view",
 		);
 		await page.keyboard.press("Escape");

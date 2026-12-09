@@ -24,14 +24,46 @@ describe("stepParts", () => {
 	});
 
 	it("copies only a whole command to run as it is", () => {
-		const code = (hint: string) => stepParts(hint).filter((part) => part.kind === "code");
-		expect(code("`shipfr`")).toStrictEqual([{ kind: "code", text: "shipfr", command: true }]);
-		expect(code("`shipfr project unbind --local <key>`")[0]).toMatchObject({ command: false });
-		expect(code("`shipfrx run`")[0]).toMatchObject({ command: false });
-		expect(code("a `.git` in it")[0]).toMatchObject({ command: false });
-		expect(code("`shipfr project reset-claims --project STU`")[0]).toMatchObject({
-			command: true,
-		});
+		const copies = (code: string): boolean => {
+			const part = stepParts(`\`${code}\``)[0];
+			return part?.kind === "code" && part.command;
+		};
+		const runnable = [
+			"shipfr",
+			"shipfr --help",
+			"shipfr project list",
+			"shipfr project reset-claims --project STU",
+			"shipfr issue revoke ATL-42",
+			"shipfr doc unmount docs",
+			"shipfr issue dep add ATL-1 ATL-2",
+			"shipfr service start",
+		];
+		const not = [
+			// A placeholder to fill in, in capitals or in angle brackets.
+			"shipfr project add --init --key KEY",
+			"shipfr project unbind --local <key>",
+			// A command that can't run without its argument.
+			"shipfr issue claim",
+			"shipfr doc mount",
+			"shipfr settings set",
+			"shipfr issue dep add ATL-1",
+			// Not a command of the CLI, or not ShipFR.
+			"shipfr frobnicate",
+			"shipfr issue",
+			"shipfrx run",
+			".git",
+			// Shell syntax a pasted value could carry.
+			"shipfr project detach /tmp/a;rm -rf ~",
+			"shipfr project detach /tmp/$(id)",
+			"shipfr project detach /tmp/a | sh",
+			"shipfr project detach /tmp/a && echo",
+			"shipfr project detach /tmp/a\nrm",
+		];
+		const wrong = [
+			...runnable.filter((code) => !copies(code)).map((code) => `not copied: ${code}`),
+			...not.filter(copies).map((code) => `copied: ${code}`),
+		];
+		if (wrong.length > 0) expect(wrong).toStrictEqual([]);
 	});
 
 	it("keeps plain text whole, and loses nothing the service said", () => {
@@ -67,7 +99,8 @@ describe("Hint", () => {
 		expect(out.match(/data-copy-command="[^"]*"/g)).toStrictEqual([
 			'data-copy-command="shipfr doc list"',
 		]);
-		expect(out).toContain('aria-label="Copy shipfr doc list"');
+		// Just "Copy": the command beside it is read already.
+		expect(out).toContain('aria-label="Copy"');
 	});
 
 	it("shows plain text as it is, with no code and no button", () => {

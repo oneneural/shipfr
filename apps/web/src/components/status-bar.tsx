@@ -8,6 +8,7 @@ import { AGENTS_HREF } from "../commands.ts";
 import { activeHolders, activeLabel, agentsLabel, heldIssues } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useNow } from "../lib/hooks.ts";
+import { stepText } from "../next-step.ts";
 import { usePrivateMode } from "../private-cookies.ts";
 import {
 	dismissFailure,
@@ -21,6 +22,7 @@ import {
 } from "../saves.ts";
 import { indexLabel } from "../search.ts";
 import { type Connection, projectRef } from "../state.ts";
+import { CodedText } from "./hint.tsx";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "./ui/popover.tsx";
 
 const CONNECTION: Readonly<Record<Connection, { label: string; dot: string }>> = {
@@ -165,7 +167,7 @@ function SaveState({ connection }: { connection: Connection }): ReactElement {
 			<span
 				data-save-state={shown.kind}
 				aria-hidden="true"
-				title={failed ? shown.message : undefined}
+				title={failed ? stepText(shown.message) : undefined}
 				className={cn(
 					"flex min-w-0 items-center gap-1.5",
 					failed && "text-destructive",
@@ -183,7 +185,7 @@ function SaveState({ connection }: { connection: Connection }): ReactElement {
 				<span className="shrink-0">{saveLabel(shown)}</span>
 				{failed ? (
 					<span data-save-reason="" className="max-w-96 truncate">
-						{shown.message}
+						<CodedText text={shown.message} copy={false} />
 					</span>
 				) : null}
 			</span>

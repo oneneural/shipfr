@@ -140,16 +140,15 @@ export function ResetClaimsDialog({
 		<AlertDialog open={open} onOpenChange={onOpenChange}>
 			<AlertDialogContent initialFocus={cancel} data-reset-claims={phase.kind}>
 				<AlertDialogTitle className="mb-2 font-medium text-base">{title}</AlertDialogTitle>
-				<AlertDialogDescription
-					data-reset-message=""
-					className="text-muted-foreground"
-					aria-live="polite"
-				>
-					<CodedText text={body} />
-				</AlertDialogDescription>
-				{phase.kind === "said" && phase.hint !== undefined ? (
-					<Hint text={phase.hint} className="mt-1" />
-				) : null}
+				{/* One live region: a refusal's next step is heard with its message. */}
+				<div aria-live="polite">
+					<AlertDialogDescription data-reset-message="" className="text-muted-foreground">
+						<CodedText text={body} />
+					</AlertDialogDescription>
+					{phase.kind === "said" && phase.hint !== undefined ? (
+						<Hint text={phase.hint} className="mt-1" />
+					) : null}
+				</div>
 				<div className="mt-4 flex justify-end gap-2">
 					<AlertDialogClose
 						ref={cancel}
@@ -160,8 +159,10 @@ export function ResetClaimsDialog({
 					</AlertDialogClose>
 					{confirm === null ? null : (
 						<Button
-							variant="destructive"
+							variant="outline"
 							size="sm"
+							// A filled destructive button falls below 4.5:1 in dark: the word carries the colour.
+							className="text-destructive"
 							data-reset-confirm=""
 							disabled={phase.kind === "resetting"}
 							onClick={() => void reset()}

@@ -18,9 +18,9 @@ export function Hint({ text, className }: { text: string; className?: string }):
 /**
  * The service's words as a person reads them in the page: each backticked span as inline code, and a `shipfr` command
  * with a small copy button after it, so no refusal's message or hint shows a raw backtick. Inline: it goes in the
- * element that colours the text.
+ * element that colours the text. `copy={false}` leaves the buttons out, for a one-line place such as the status bar.
  */
-export function CodedText({ text }: { text: string }): ReactElement {
+export function CodedText({ text, copy = true }: { text: string; copy?: boolean }): ReactElement {
 	return (
 		<>
 			{stepParts(text).map((part, index) =>
@@ -34,7 +34,7 @@ export function CodedText({ text }: { text: string }): ReactElement {
 						<code className="rounded-[4px] bg-muted px-1 py-px font-mono text-[0.92em] text-foreground [overflow-wrap:anywhere]">
 							{part.text}
 						</code>
-						{part.command ? <CopyButton command={part.text} small /> : null}
+						{copy && part.command ? <CopyButton command={part.text} small /> : null}
 					</span>
 				),
 			)}

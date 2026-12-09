@@ -112,6 +112,7 @@ export {
 	type ResetClaimsInput,
 	type RevokeClaimInput,
 } from "./claim.ts";
+export { COMMAND_ARGUMENTS } from "./command-arguments.ts";
 export {
 	type AddCommentInput,
 	COMMENT_BODY_MAX,

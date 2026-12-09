@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { EditField, FieldValue } from "./edits.ts";
+import { stepText } from "./next-step.ts";
 import type { Connection } from "./state.ts";
 
 /**
@@ -223,7 +224,7 @@ export function saveLabel(shown: SaveShown): string {
 export function saveAnnouncement(shown: SaveShown, saves: Saves): string {
 	if (shown.kind === "idle") return saves.savedAt === null ? "" : "Saved";
 	if (shown.kind === "failed" || shown.kind === "lost") {
-		return `${saveLabel(shown)}: ${shown.message}`;
+		return `${saveLabel(shown)}: ${stepText(shown.message)}`;
 	}
 	return saveLabel(shown);
 }
