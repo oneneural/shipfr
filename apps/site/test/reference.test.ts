@@ -37,11 +37,16 @@ test("adds edit metadata and rewrites Markdown links without editing code", () =
 		sourcePath: FROM,
 		title: "MCP tools",
 		description: "Tools for coding agents.",
+		things: "tools",
 		pages: PAGES,
 	});
 	expect(page).toContain('title: "MCP tools"');
 	expect(page).toContain(`editUrl: "https://github.com/oneneural/shipfr/edit/main/${FROM}"`);
 	expect(page).not.toContain("# Source title");
+	// The note on unreleased tools comes first, under the front matter.
+	expect(page.split("---\n")[2]?.trimStart()).toMatch(
+		/^:::note\[Built from the latest code\]\nThis page follows the code on `main`, so it can list tools that no release has yet\. Those are under Unreleased in \[`CHANGELOG\.md`\]\(https:\/\/github\.com\/oneneural\/shipfr\/blob\/main\/CHANGELOG\.md#unreleased\)\.\n:::\n/,
+	);
 	expect(page).toContain("[HTTP API][http]");
 	expect(page).toContain("[http]: /docs/reference/http-api/#routes");
 	expect(page).toContain("[Example](../../service/docs/http-api.md)");

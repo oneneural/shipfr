@@ -37,12 +37,26 @@ export function rewriteLinks(
 	});
 }
 
+/**
+ * The site rebuilds from main, so a reference page can show what no release has yet. Say so above the
+ * reference, and point to the changelog's Unreleased section, which only CHANGELOG.md shows.
+ */
+function unreleasedNote(things: string): string {
+	return [
+		":::note[Built from the latest code]",
+		`This page follows the code on \`main\`, so it can list ${things} that no release has yet. Those are under Unreleased in [\`CHANGELOG.md\`](${SITE.repo}/blob/main/CHANGELOG.md#unreleased).`,
+		":::",
+	].join("\n");
+}
+
 /** Keep the source document's headings below a Starlight title, with an edit link to the source. */
 export function toDocsPage(input: {
 	markdown: string;
 	sourcePath: string;
 	title: string;
 	description: string;
+	/** What the page lists, in the plural, for the note on unreleased surface: "commands". */
+	things: string;
 	pages: ReadonlyMap<string, string>;
 }): string {
 	const tree = markdown.parse(input.markdown);
@@ -56,6 +70,8 @@ export function toDocsPage(input: {
 		`description: ${JSON.stringify(input.description)}`,
 		`editUrl: ${JSON.stringify(editUrl)}`,
 		"---",
+		"",
+		unreleasedNote(input.things),
 		"",
 		markdown.stringify(tree),
 	].join("\n");

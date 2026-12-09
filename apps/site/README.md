@@ -63,6 +63,9 @@ The dev command does the same at startup. Restart it to pick up changes to the s
 
 Links to rendered sources point to their pages. Other relative links point to their source files on GitHub. Edit the sources and leave the generated Markdown to the build.
 
+The live site rebuilds only on a change to its [watch paths](#deploy-cloudflare-workers-builds): a change to CLI help, `tools.md`, `http-api.md` or `CHANGELOG.md` alone shows at the next release or the next site change.
+Because the reference follows `main`, each reference page opens with a note that what no release has yet is under Unreleased in `CHANGELOG.md` (`/changelog/` shows released entries only).
+
 ## Deploy: Cloudflare Workers Builds
 
 Cloudflare builds the site from GitHub and deploys every merge to `main`; other branches and pull requests get preview links. `wrangler.jsonc` names the Worker (`shipfr-site`) and serves `dist` with `404.html` for a miss. Nothing is deployed from a laptop.

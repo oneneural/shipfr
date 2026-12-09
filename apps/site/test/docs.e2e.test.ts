@@ -167,8 +167,8 @@ describe.skipIf(browser === null)("the docs", () => {
 		const { page, pageErrors, close } = await openPage(QUICKSTART);
 		try {
 			await page.locator("button[data-open-modal]").click();
-			// "Labelled" is in the body of Claims and leases.
-			await page.locator("#starlight__search input").fill("labelled");
+			// "Collides" is in the body of Claims and leases and on no other page.
+			await page.locator("#starlight__search input").fill("collides");
 			const first = page.locator("#starlight__search .pagefind-ui__result-link").first();
 			await first.waitFor();
 			expect(new URL((await first.getAttribute("href")) ?? "", "http://x").pathname).toBe(

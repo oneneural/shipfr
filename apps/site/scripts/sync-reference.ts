@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { type CliIo, runCli } from "@shipfr/cli";
 import { releasedChangelog } from "../src/lib/changelog.ts";
 import { cliReference, toDocsPage } from "../src/lib/reference.ts";
@@ -13,18 +13,21 @@ const sources = [
 		sourcePath: "packages/cli/src/run.ts",
 		title: "CLI",
 		description: "Commands, options and examples from the ShipFR CLI.",
+		things: "commands",
 	},
 	{
 		slug: "mcp-tools",
 		sourcePath: "packages/mcp/docs/tools.md",
 		title: "MCP tools",
 		description: "The tools coding agents can call over the Model Context Protocol.",
+		things: "tools",
 	},
 	{
 		slug: "http-api",
 		sourcePath: "packages/service/docs/http-api.md",
 		title: "The service's HTTP API",
 		description: "Routes, responses and events from the local ShipFR service.",
+		things: "routes",
 	},
 ] as const;
 
@@ -71,7 +74,11 @@ async function help(argv: readonly string[]): Promise<string> {
 	return output;
 }
 
-await Promise.all([mkdir(reference, { recursive: true }), mkdir(generated, { recursive: true })]);
+// Start from empty folders, so a page dropped or renamed at its source doesn't linger in a local build.
+await Promise.all(
+	[reference, generated].map((folder) => rm(folder, { recursive: true, force: true })),
+);
+await Promise.all([reference, generated].map((folder) => mkdir(folder, { recursive: true })));
 for (const source of sources) {
 	const markdown =
 		source.slug === "cli"
