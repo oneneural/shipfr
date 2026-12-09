@@ -275,7 +275,7 @@ describe.skipIf(browser === null)("the settings screen (SHIP-357.10)", () => {
 			).toBe("shipfr settings set limits.document_bytes 2MiB");
 
 			// Unregistering the moved project, as its fix says, clears its problem.
-			run(m, m.home, "project", "unregister", "GON");
+			run(m, m.home, "project", "unregister", gone);
 			await showsLive(
 				page,
 				`document.querySelector('[data-health-check="project/state"]') === null`,

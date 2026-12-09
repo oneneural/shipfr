@@ -246,7 +246,6 @@ function SettingsLink({
 				to={settingsHrefFor(current)}
 				data-settings-open=""
 				aria-keyshortcuts={ariaKeys("settings.open")}
-				aria-label="Settings"
 				aria-current={active ? "page" : undefined}
 				className={cn(
 					"flex h-7 w-full items-center gap-2 rounded-sm px-2 text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 rail:justify-center",
@@ -254,7 +253,7 @@ function SettingsLink({
 				)}
 			>
 				<Settings className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-				<span className="flex-1 text-left rail:hidden">Settings</span>
+				<span className="flex-1 text-left rail:sr-only">Settings</span>
 				{keys === null ? null : (
 					<Kbd className="rail:hidden" aria-hidden="true">
 						{shortcutSteps(keys, mac()).join(" ")}
