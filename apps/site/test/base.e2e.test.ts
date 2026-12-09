@@ -5,7 +5,7 @@ import { describe, expect, test } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { browser, DIST, js, openPage, serveDist, siteUrl } from "./harness.ts";
 
-// SHIP-351: the site's base, in Chrome against the built site (harness.ts). The System, Light and Dark choice is shared
+// The site's base, in Chrome against the built site (harness.ts). The System, Light and Dark choice is shared
 // by the landing pages and the docs and painted before anything else; every page ends with "Ship. For real."; the 404
 // page, the sitemap and robots.txt are served; both themes pass axe; and no page asks anything of another origin.
 
@@ -160,6 +160,28 @@ describe.skipIf(browser === null)("the site's base", () => {
 			);
 		} finally {
 			await close();
+		}
+	});
+
+	test("keeps the 404 page out of search", async () => {
+		const headOf = (page: Page): Promise<{ canonical: string[]; robots: string[] }> =>
+			js(
+				page,
+				`({
+					canonical: [...document.querySelectorAll('link[rel="canonical"]')].map((link) => link.getAttribute("href")),
+					robots: [...document.querySelectorAll('meta[name="robots"]')].map((meta) => meta.getAttribute("content")),
+				})`,
+			);
+		for (const [path, head] of [
+			["/nope", { canonical: [], robots: ["noindex"] }],
+			["/", { canonical: ["https://shipfr.dev/"], robots: [] }],
+		] as const) {
+			const { page, close } = await openPage(path);
+			try {
+				expect(await headOf(page), path).toEqual(head);
+			} finally {
+				await close();
+			}
 		}
 	});
 

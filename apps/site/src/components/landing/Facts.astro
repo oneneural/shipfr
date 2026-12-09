@@ -1,0 +1,44 @@
+---
+/**
+ * The facts (docs/design/website, "8. Facts"), worded as the site's claims must be: "once installed" for offline,
+ * "no ShipFR account", and the local tool's exact license for "free". The section's heading is for screen readers only,
+ * so the outline doesn't put the four titles under "Three ways in, one queue".
+ */
+const facts = [
+	{
+		label: "offline",
+		title: "Your machine",
+		line: "Once installed, ShipFR works on your machine without an internet connection.",
+	},
+	{
+		label: "files",
+		title: "Plain Markdown",
+		line: "Issues, docs and decisions are files on your disk. Keep them in Git and every change is a diff.",
+	},
+	{
+		label: "no account",
+		title: "Nothing to sign up for",
+		line: "Install it and start. You don't need a ShipFR account.",
+	},
+	{
+		label: "open source",
+		title: "Yours to keep",
+		line: "ShipFR is free to use locally and open source under AGPL-3.0-or-later.",
+	},
+];
+---
+
+<section class="border-b border-border">
+	<h2 class="sr-only">Facts</h2>
+	<ul class="mx-auto m-0 grid max-w-[1280px] list-none p-0 md:grid-cols-2 lg:grid-cols-4">
+		{
+			facts.map(({ label, title, line }) => (
+				<li class="border-b border-border px-[18px] pt-7 pb-8 last:border-b-0 md:odd:border-r md:[&:nth-child(n+3)]:border-b-0 lg:border-r lg:border-b-0 lg:pt-10 lg:pr-12 lg:pb-12 lg:pl-8 lg:first:pl-12 lg:last:border-r-0 md:px-12 md:even:pl-8">
+					<p class="m-0 font-mono text-xs text-accent-text">{label}</p>
+					<h3 class="mt-3 mb-0 text-lg font-[650]">{title}</h3>
+					<p class="mt-2 mb-0 text-[14.5px] leading-[1.6] text-muted-foreground">{line}</p>
+				</li>
+			))
+		}
+	</ul>
+</section>

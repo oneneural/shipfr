@@ -9,6 +9,6 @@ export const SITE = {
 	install: "npm install -g @oneneural/shipfr",
 	nodeNote: "Needs Node 24.16 or later. macOS, Linux and Windows.",
 	headline: "Plan, document and ship with your coding agents.",
-	line: "Issues, docs and decisions in one place. A simple agent harness for solo developers building complex software.",
+	line: "Issues, docs and decisions in one place. A powerful agent harness for solo developers building complex software.",
 	kicker: "Plans are cheap. This ship is for real.",
 } as const;

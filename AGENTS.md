@@ -4,7 +4,7 @@ Rules for every agent and person changing this repo. Everything you need is in t
 
 ## What this repo is
 
-ShipFR is a local-first way to plan, document and ship with your coding agents: issues, docs and decisions in one place, a simple agent harness for solo developers building complex software. One engine holds every rule, and three clients use it: a CLI, an MCP server and a web app. The data is Markdown files in the user's project, and they stay the user's: ShipFR changes only the bytes it means to change.
+ShipFR is a local-first way to plan, document and ship with your coding agents: issues, docs and decisions in one place, a powerful agent harness for solo developers building complex software. One engine holds every rule, and three clients use it: a CLI, an MCP server and a web app. The data is Markdown files in the user's project, and they stay the user's: ShipFR changes only the bytes it means to change.
 
 ## Setup and commands
 
