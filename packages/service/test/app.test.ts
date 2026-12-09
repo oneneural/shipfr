@@ -1,6 +1,7 @@
 import {
 	API_ROUTES,
 	MAX_REQUEST_BYTES,
+	NEXT_STEPS,
 	type Outcome,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
@@ -512,7 +513,12 @@ describe("the service's API routes", () => {
 		const { send } = setup(recordingApi(failure as Outcome<unknown>).api);
 		const response = await send(API_ROUTES.showIssue, { body: validInputs.showIssue });
 		expect(response.status).toBe(httpStatus);
-		expect(await response.json()).toStrictEqual(failure);
+		// Core's hint stands; an internal error says it is a bug in ShipFR (ADR 0034).
+		const message = code === "internal" ? "m. This is a bug in ShipFR." : "m";
+		expect(await response.json()).toStrictEqual({
+			...failure,
+			error: { ...failure.error, message },
+		});
 	});
 
 	it("passes warnings through", async () => {
@@ -657,7 +663,11 @@ describe("the service's API routes", () => {
 		const { send } = setup(recordingApi(failure as Outcome<unknown>).api);
 		const response = await send(API_ROUTES.answerRequest, { body: validInputs.answerRequest });
 		expect(response.status).toBe(httpStatus);
-		expect(await response.json()).toStrictEqual(failure);
+		// Without core's hint, the code's next step (ADR 0034).
+		expect(await response.json()).toStrictEqual({
+			...failure,
+			error: { ...failure.error, hint: NEXT_STEPS[code as keyof typeof NEXT_STEPS] },
+		});
 	});
 
 	it("names the fields a body gets wrong", async () => {
@@ -764,7 +774,34 @@ describe("the service's API routes", () => {
 		expect(response.status).toBe(500);
 		expect(await response.json()).toMatchObject({
 			ok: false,
-			error: { code: "internal", message: "Unexpected error: boom" },
+			error: {
+				code: "internal",
+				message: "Unexpected error: boom. This is a bug in ShipFR.",
+				hint: NEXT_STEPS.internal,
+			},
+		});
+	});
+
+	it("gives a failure without a hint its code's next step, as the CLI and MCP do (ADR 0034)", async () => {
+		const api = recordingApi().api;
+		const failing = {
+			...api,
+			listIssues: async () => ({
+				ok: false as const,
+				error: { code: "scope.no_project" as const, message: "No project here." },
+			}),
+		};
+		const response = await setup(failing).send(API_ROUTES.listIssues, {
+			body: validInputs.listIssues,
+		});
+		expect(response.status).toBe(404);
+		expect(await response.json()).toStrictEqual({
+			ok: false,
+			error: {
+				code: "scope.no_project",
+				message: "No project here.",
+				hint: NEXT_STEPS["scope.no_project"],
+			},
 		});
 	});
 

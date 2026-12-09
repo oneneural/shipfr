@@ -238,9 +238,9 @@ async function runTool(
 	} catch (error) {
 		outcome = failure(
 			"internal",
-			`Unexpected error: ${error instanceof Error ? error.message : String(error)}`,
+			unexpected(error instanceof Error ? error.message : String(error)),
 			{},
-			"This is a bug in ShipFR. Please report it with the tool call you made.",
+			"Run `shipfr diagnostics` and include the file in a report, with the tool call you made; nothing is sent.",
 		);
 	}
 	const result = toolResult(tool.commandOf?.(parsed.data) ?? tool.command, outcome, by);
@@ -315,9 +315,9 @@ async function runAsk(
 			tool.command,
 			failure(
 				"internal",
-				`Unexpected error: ${error instanceof Error ? error.message : String(error)}`,
+				unexpected(error instanceof Error ? error.message : String(error)),
 				{},
-				"This is a bug in ShipFR. Please report it with the tool call you made.",
+				"Run `shipfr diagnostics` and include the file in a report, with the tool call you made; nothing is sent.",
 			),
 		);
 	}
@@ -423,4 +423,10 @@ function failure(
 			...(Object.keys(details).length === 0 ? {} : { details }),
 		},
 	};
+}
+
+/** An unexpected error's message: what it said, then that it is a bug in ShipFR (ADR 0034). */
+function unexpected(text: string): string {
+	const said = text.trim();
+	return `Unexpected error: ${/[.!?]$/.test(said) ? said : `${said}.`} This is a bug in ShipFR.`;
 }

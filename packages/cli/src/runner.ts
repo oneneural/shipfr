@@ -9,6 +9,7 @@ import {
 	type Outcome,
 	type ShipfrError,
 	type SuccessEnvelope,
+	withNextStep,
 } from "@shipfr/contracts";
 import { EXIT_CODE, EXIT_OK } from "./exit-codes.ts";
 import * as human from "./human.ts";
@@ -117,7 +118,9 @@ export function createRunner(io: CliIo, json: boolean): Runner {
 			}
 			cli.fail(command, outcome.error);
 		},
-		fail(command, error) {
+		fail(command, failed) {
+			// Every error names its next step: core's hint, or the code's own, as MCP and the HTTP API give it (ADR 0034).
+			const error = withNextStep(failed);
 			const category = ERROR_CATEGORY[error.code];
 			if (json) {
 				const envelope: FailureEnvelope = {
