@@ -1156,6 +1156,11 @@ export function createReconciler(
 	return {
 		sink: {
 			publish(change) {
+				// A setting's change names no project and no file the watcher follows.
+				if (change.kind === "settings.changed") {
+					publish(events, change);
+					return;
+				}
 				const state = seen.get(change.project.uid);
 				// A claim change writes no file (its revision is null), so it says nothing about what the file holds.
 				// Nor does a comment or an execution write: its revision is its own file's (SHIP-300.5).

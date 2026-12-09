@@ -35,6 +35,7 @@ Anyone who can reach the service can read and edit every project in it: see [Ope
 - **Backlog, Blocked, Milestones, Epics, Cycles (once a project has one), Docs, Overview and Projects** views, and search across issues, documents and comments (`/`). The Projects view creates a project or adds a folder you have, and archives or unarchives one from its row's actions menu; a project's Overview and Docs mount and unmount doc folders.
 - **Agents:** each agent holding a claim, what it works on, when it was last heard from (`12 s ago`), whether it waits for you and its question, its phase and latest progress report; then recent handoffs and submits, each with its full record. An issue shows its agent's work the same way. Every project's agents, or one project's (G then A).
 - **Activity:** who changed what and when, newest first, each change linked to its issue or document, live as changes happen, filtered by project, person or agent and kind. Every project's, or one project's (G then V).
+- **Settings:** one screen for the workspace and each project, at the sidebar's foot (G then `,`); [below](#settings).
 - **The status bar** says whether your edits saved, which conflicts wait, whether the page is live, the index's state and how many agents hold claims in the project (outside one, how many agent profiles you have), with a link to the agents view, where Reset claims… is.
 
 It follows your system's light or dark theme, or the one you pick, and updates live.
@@ -45,7 +46,19 @@ How it works: [ADR 0007](https://github.com/oneneural/shipfr/blob/main/docs/adr/
 - ⌘K (Ctrl+K) opens the command palette.
 - `?` lists every shortcut.
 - `C` creates an issue.
-- G then a letter goes to a view.
+- G then a letter goes to a view, and G then `,` to settings.
+
+## Settings
+
+`/settings` shows how this machine's ShipFR is set up, and `/settings/projects/<key>` each project's:
+
+- **Workspace:** health, the problems `shipfr doctor --all` finds, failures first, each with its fix to copy (Check again reads it again); the service's address, port, network setting and owner check; the data folder and your ShipFR home; the size limits and what is kept; your agent profiles; and this browser's theme and how issues open, which you change here.
+- **A project:** its name, key, UID and description; its folder, home branch, attached checkouts and the project it was forked from; its workflow's states; its doc mounts, with Mount a folder and Unmount; its repositories and this machine's bindings; and Archive.
+- **Everything else is read-only,** with the command that changes it and a copy button, such as `shipfr settings set limits.document_bytes 2MiB` or `shipfr service set --network`. No page changes a limit: only you do, from a terminal.
+- **Live:** a value set with `shipfr settings set`, a mount, a relocate or a checkout shows on an open screen without a reload.
+- **On this machine only:** a page opened from another machine shows the limits and retention, but not health, the home, the data folder or where the settings are kept, which name paths on this machine.
+
+Templates and custom fields have no file format yet, so a project has none to set ([ADR 0034](https://github.com/oneneural/shipfr/blob/main/docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#one-settings-screen-ship-193-call-5)).
 
 ## The local service
 

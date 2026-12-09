@@ -123,8 +123,11 @@ export interface SettingEntry {
 export interface SettingsShow {
 	readonly settings: Settings;
 	readonly entries: readonly SettingEntry[];
-	/** The data folder's `config.json`, which holds them. */
-	readonly path: string;
+	/**
+	 * The data folder's `config.json`, which holds them. Left out of a page's answer (ADR 0034): any page the service
+	 * answers may read the settings, and a page on the network is told no path on this machine.
+	 */
+	readonly path?: string;
 }
 
 /**

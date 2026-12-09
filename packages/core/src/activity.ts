@@ -38,9 +38,11 @@ const CURSOR = /^[1-9][0-9]{0,15}$/;
 /**
  * The activity entry a change makes (ADR 0024), or null for a change that isn't recorded: a claim renewal and an
  * execution's progress (heartbeats; the agents view shows them), and a project's relocation or unregistration (they
- * name machine paths). `at` is when the change happened, to the second.
+ * name machine paths), and a setting's change, which is the machine's, not a project's. `at` is when the change happened,
+ * to the second.
  */
 export function activityOf(change: Change, at: Date): ActivityRecord | null {
+	if (change.kind === "settings.changed") return null;
 	const base = {
 		at: at.toISOString().replace(/\.\d{3}Z$/, "Z"),
 		origin: change.origin,
@@ -126,14 +128,16 @@ export function activityOf(change: Change, at: Date): ActivityRecord | null {
 
 /** What an `evidence.*` entry records of its evidence (ADR 0026). */
 function evidenceOf(
-	change: Exclude<Change, { kind: "document.changed" }>,
+	change: Exclude<Change, { kind: "document.changed" | "settings.changed" }>,
 ): ActivityRecord["evidence"] {
 	if (change.evidence === undefined) return null;
 	const { id, outcome, provenance, criteria } = change.evidence;
 	return { id, outcome, provenance, criteria: [...criteria] };
 }
 
-function kindOf(change: Exclude<Change, { kind: "document.changed" }>): ActivityKind | null {
+function kindOf(
+	change: Exclude<Change, { kind: "document.changed" | "settings.changed" }>,
+): ActivityKind | null {
 	switch (change.kind) {
 		case "issue.edited":
 			return change.fields?.includes("status") === true ? "issue.moved" : "issue.edited";

@@ -15,6 +15,7 @@ import {
 	SERVICE_STOP_ROUTE,
 	type ServiceStatus,
 	type ServiceStop,
+	type SettingsShow,
 	type ShipfrApi,
 	type ShipfrError,
 	WEB_KEY_ROUTE,
@@ -538,7 +539,8 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 				);
 			}
 			try {
-				return answer(c, await call(api, method, input));
+				const outcome = await call(api, method, input);
+				return answer(c, browser ? forPage(method, outcome) : outcome);
 			} finally {
 				options.calls?.end();
 			}
@@ -696,6 +698,17 @@ function call(api: ShipfrApi, method: Method, input: unknown): Promise<Outcome<u
 	}
 }
 
+/**
+ * What a page is told of an answer (ADR 0034): `showSettings` leaves out `path`, the data folder's `config.json`, since
+ * any page the service answers may read the settings, one on the network included. `workspace` and `home` name the
+ * data folder and the home to a page on this machine only (`LOCAL_ONLY`).
+ */
+function forPage(method: Method, outcome: Outcome<unknown>): Outcome<unknown> {
+	if (method !== "showSettings" || !outcome.ok) return outcome;
+	const { path: _path, ...rest } = outcome.value as SettingsShow;
+	return { ...outcome, value: rest };
+}
+
 function answer(c: Context, outcome: Outcome<unknown>, status?: number): Response {
 	const code = status ?? (outcome.ok ? 200 : HTTP_STATUS[ERROR_CATEGORY[outcome.error.code]]);
 	// Every error names its next step, as the CLI and MCP give it (ADR 0034).
@@ -780,8 +793,9 @@ function isThisMachine(
  * (ADR 0031),
  * and a person's cancel, retry or withdrawal of a control on an agent's attempt (ADR 0030's amendment; a page never
  * answers one as its runner), and, from this machine's loopback only, adding a folder that already holds a project
- * and mounting and unmounting docs (ADR 0034).
- * Everything else, initialising a folder, unregistering a project, the home,
+ * and mounting and unmounting docs (ADR 0034), and the settings screen's reads (ADR 0034): health, the home and the
+ * data folder from this machine's loopback only, the limits and retention from any page.
+ * Everything else, initialising a folder, unregistering a project, changing the home or a setting,
  * binding, import, workflow, document create, milestone, agent and execution writes, every other claim write
  * and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
  */
@@ -863,8 +877,12 @@ const BROWSER_METHODS: readonly Method[] = [
 	"addProject",
 	"mountDocs",
 	"unmountDocs",
-	// ADR 0034: the settings screen's health, from this machine's own pages only (`LOCAL_ONLY`).
+	// ADR 0034: the settings screen's health, home and data folder, from this machine's own pages only (`LOCAL_ONLY`),
+	// and its limits and retention, from any page the service answers. `setSettings` stays token-only (ADR 0033).
 	"checkHealth",
+	"home",
+	"workspace",
+	"showSettings",
 ];
 
 /** A browser route only this machine's own pages may call, and what a page elsewhere is told (`LOCAL_ONLY`). */
@@ -889,11 +907,21 @@ function localWrite(what: string, command: string): LocalOnly {
 	};
 }
 
+/** A read of this machine's paths (ADR 0034): shown on this machine only, with the command that shows it there. */
+function localRead(what: string, command: string): LocalOnly {
+	return {
+		what: `read ${what}`,
+		offLoopback: `${what[0]?.toUpperCase()}${what.slice(1)} is shown on this machine only: it names paths a network peer has no need of.`,
+		hint: `Open ShipFR at http://127.0.0.1 on the machine it runs on, or run \`${command}\` there.`,
+		owner: false,
+	};
+}
+
 /**
  * The browser routes only this machine's loopback may call (ADR 0034), by route, checked before a body is read: a page
  * elsewhere is refused with `local_only` and told what to run instead. `checkHealth` shows the data folder, the
- * registry's paths, PATH, MCP client files and file modes; the writes reach the user's folders and registry, and also
- * need the owner check. A token call is unchanged.
+ * registry's paths, PATH, MCP client files and file modes, and `home` and `workspace` the home's and the data folder's
+ * paths; the writes reach the user's folders and registry, and also need the owner check. A token call is unchanged.
  */
 const LOCAL_ONLY: ReadonlyMap<string, LocalOnly> = new Map([
 	[
@@ -905,6 +933,8 @@ const LOCAL_ONLY: ReadonlyMap<string, LocalOnly> = new Map([
 			owner: false,
 		},
 	],
+	[`POST ${API_ROUTES.home}`, localRead("the ShipFR home", "shipfr home")],
+	[`POST ${API_ROUTES.workspace}`, localRead("the data folder", "shipfr workspace")],
 	[
 		`POST ${API_ROUTES.addProject}`,
 		localWrite("add a project folder", "shipfr project add <folder>"),

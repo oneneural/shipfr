@@ -748,10 +748,18 @@ describe("the service's API routes", () => {
 		expect(calls.map(([name]) => name)).toStrictEqual(["editIssue"]);
 	});
 
-	it("keeps the settings to the token: a page can neither read nor change them (ADR 0033)", async () => {
+	it("lets a page read the settings but never change them (ADR 0033, ADR 0034)", async () => {
 		const { api, calls } = recordingApi();
 		const { app } = setup(api);
-		for (const path of [API_ROUTES.showSettings, API_ROUTES.setSettings, API_ROUTES.pruneProject]) {
+		const read = await app.request(`${BASE}${API_ROUTES.showSettings}`, {
+			method: "POST",
+			headers: { origin: BASE, "content-type": "application/json" },
+			body: "{}",
+		});
+		expect(read.status).toBe(200);
+		expect(calls.map(([name]) => name)).toStrictEqual(["showSettings"]);
+		calls.length = 0;
+		for (const path of [API_ROUTES.setSettings, API_ROUTES.pruneProject]) {
 			const fromPage = await app.request(`${BASE}${path}`, {
 				method: "POST",
 				headers: { origin: BASE, "content-type": "application/json" },

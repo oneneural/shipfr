@@ -6,6 +6,7 @@ import {
 	DEFAULT_LIMITS,
 	type HomeGit,
 	type Outcome,
+	type SettingsChange,
 } from "@shipfr/contracts";
 import {
 	appendExecutionEntry,
@@ -2587,13 +2588,21 @@ export class MemoryLocks implements ProjectLocks {
 	}
 }
 
-/** An event sink in memory: every change, with whether a project lock was held when it was published. */
+/**
+ * An event sink in memory: every project's change, with whether a project lock was held when it was published, and
+ * apart from them each setting's change (ADR 0034), which names no project.
+ */
 export class MemoryEvents implements EventSink {
-	readonly changes: Change[] = [];
+	readonly changes: Exclude<Change, SettingsChange>[] = [];
+	readonly settings: SettingsChange[] = [];
 	readonly publishedWhileLocked: boolean[] = [];
 	locks: MemoryLocks | undefined;
 
 	publish(change: Change): void {
+		if (change.kind === "settings.changed") {
+			this.settings.push(change);
+			return;
+		}
 		this.changes.push(change);
 		this.publishedWhileLocked.push((this.locks?.held.size ?? 0) > 0);
 	}

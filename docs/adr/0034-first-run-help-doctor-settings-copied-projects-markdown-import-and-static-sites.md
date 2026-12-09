@@ -804,9 +804,23 @@ As decided, with these details the decision left open:
 - **2026-12-09, review r1: a departure, no dry answer.** "The dialogs show the dry answer first" is not built: the service has no dry run of `addProject`, `mountDocs` or `unmountDocs`, and none was added. The mount dialog and the unmount confirmation say what will be written (the mount, the file, the descriptor revision read) before anything is sent; Add a folder you have registers on its first submit, and a copy's question (`project.copy_found`) stops it before anything is written. A dry run for these writes is left for a later change.
 - **A page names a folder by its whole path,** sent with `cwd: "/"`, as every page call is. The dialog says so before anything is sent: no `~`, no relative path.
 - **The revision a dialog read is kept while it is open.** The mount dialog and the unmount confirmation send the descriptor's revision as it was when they opened, even after a live event moves it on, so a change made meanwhile is `conflict.stale_revision` with nothing written; the dialog then reads it again. Each attempt has its own idempotency key.
-- **Where unmount is:** each mount on the overview, and a missing mount under the docs tree, until the settings screen (SHIP-357.10) adds its own.
+- **Where unmount is:** each mount on the overview, and a missing mount under the docs tree; the settings screen (SHIP-357.10) adds its own.
 - **Empty sections too:** Home's sections, My work, the overview's sections and the issue list's no-match use the same component, as a section: a short title and one sentence.
 - **The import commands** show each kind's first step (`--init`, or `--dry-run` for Backlog.md), with `--project` inside a project.
+
+## 2026-12-09: The settings screen, as built (SHIP-357.10)
+
+As decided, with these details the decision left open:
+
+- **The go-to key is G then `,`,** the comma as settings goes in most apps; G then S was search's already. The shortcut and the palette's command share the ID `settings.open`. In a project, the sidebar's Settings, the key and the palette open that project's settings; elsewhere the workspace's.
+- **`settings.changed` is a change with no project:** `project`, `issue`, `revision` and `fields` are null, and `name`, `previous` and `value` are the values in effect before and after. `setSettings` publishes it only when the value in effect changed (a set to the same value, or an unset of an unset setting, sends none), and the activity log doesn't keep it.
+- **2026-12-09, review r1: a page is told no path.** `showSettings` answers any page, one on the network included, so a page's answer leaves out `path`, the data folder's `config.json`; a token call still has it, as the CLI shows it. The data folder and the home stay `local_only` through `workspace` and `home`.
+- **This machine only is the service's refusal, not `local`.** `home` and `workspace` are browser reads refused off loopback with `local_only`, as `checkHealth` is, and read even where the service has no owner check, since they write nothing. The screen says "Shown on this machine only" with the command when a section's read is refused that way, and never uses `GET /v1/service`'s `local` to hide one: `local` says whether the page may write.
+- **Live without a reload:** the limits and retention are read again on `settings.changed`, and health, the home and the data folder when the registry or a project's place changes (`project.added`, `restored`, `relocated`, `checkouts_changed`, `archived`, `unarchived`, `unregistered`; review r1), not on every `project.edited`, since health runs `doctor --all` and agents write milestones, views and mounts often. `GET /v1/service` is read afresh as the screen opens, since `shipfr service set` publishes nothing; Health has Check again.
+- **The commands name their placeholders** (`<folder>`, `<workflow>`, `<name> --client <client>`) where the screen can't know the value, and a limit's command carries its value now. The browser test runs `--help` for each command shown and checks its words and flags.
+- **The name and description show no command:** no command edits a project's name or description yet, so the screen points to its descriptor, `.shipfr/project.md`.
+- **Archive** is the projects page's, shared (`useArchive`); unregistering shows its command.
+- **A project's settings are in that project (review r1).** On `/settings/projects/$ref` the shell takes the project as current, as on its other views: the sidebar shows its views, the palette acts on it, and its Paused and Archived notices show, since they hold for the page's project.
 
 ## 2026-12-09: Shell completion, as built (SHIP-357.3)
 

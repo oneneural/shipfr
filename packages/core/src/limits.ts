@@ -20,8 +20,10 @@ import {
 	type SettingsSet,
 	type SettingsSetInput,
 	type SettingsShow,
+	type SettingValue,
 	type ShipfrError,
 } from "@shipfr/contracts";
+import { publish } from "./events.ts";
 import { failure, success } from "./outcome.ts";
 import { type ContentReader, PortFailure, type Ports, type RetentionValue } from "./ports.ts";
 import { retentionValue } from "./retention.ts";
@@ -224,10 +226,10 @@ export async function showSettings(ports: Pick<Ports, "settings">): Promise<Outc
 /**
  * `setSettings` (ADR 0033): one setting to a value, or back to its default (`value` null). The name and the value are
  * checked before anything is written; `restart_needed` is true only for `limits.request_bytes` while a service runs
- * that reads another value.
+ * that reads another value. A write that changed the value in effect publishes `settings.changed` (ADR 0034).
  */
 export async function setSettings(
-	ports: Pick<Ports, "settings" | "runningService">,
+	ports: Pick<Ports, "settings" | "runningService" | "events">,
 	input: SettingsSetInput,
 ): Promise<Outcome<SettingsSet>> {
 	const name = SETTING_NAMES.find((known) => known === input.name);
@@ -284,12 +286,43 @@ export async function setSettings(
 				},
 			]
 		: [];
+	changed(ports, name, previous, settings);
 	return success({ name, previous, settings, restart_needed: restart }, warnings);
+}
+
+/** A setting's value in effect, as `settings show` lists it. */
+function settingValueOf(settings: Settings, name: SettingName): SettingValue {
+	return name.startsWith("retention.")
+		? settings.retention[name.slice("retention.".length) as RetentionName]
+		: settings.limits[limitOf(name)];
+}
+
+/** Tells the clients that a setting's value in effect changed (ADR 0034); a write that left it as it was tells none. */
+function changed(
+	ports: Pick<Ports, "events">,
+	name: SettingName,
+	before: Settings,
+	after: Settings,
+): void {
+	const previous = settingValueOf(before, name);
+	const value = settingValueOf(after, name);
+	if (JSON.stringify(previous) === JSON.stringify(value)) return;
+	publish(ports.events, {
+		kind: "settings.changed",
+		origin: "shipfr",
+		project: null,
+		issue: null,
+		revision: null,
+		fields: null,
+		name,
+		previous,
+		value,
+	});
 }
 
 /** `setSettings` for `retention.<name>`: the value checked by its kind and bounds, then written. */
 async function setRetention(
-	ports: Pick<Ports, "settings">,
+	ports: Pick<Ports, "settings" | "events">,
 	name: SettingName,
 	given: SettingsSetInput["value"],
 ): Promise<Outcome<SettingsSet>> {
@@ -329,6 +362,7 @@ async function setRetention(
 	const written = await store.setRetention(key, value);
 	const previous = settingsOf({ limits: before.limits, retention: written.previous });
 	const settings = settingsOf({ limits: before.limits, retention: written.next });
+	changed(ports, name, previous, settings);
 	return success({ name, previous, settings, restart_needed: false });
 }
 

@@ -582,7 +582,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		await diagnosed(() => until(() => rest().length >= 3));
 		await sleep(700);
 		const gaps = stream.changes().filter(gap);
-		expect(gaps.map((c) => [c.project.path, c.revision === null])).toStrictEqual(
+		expect(gaps.map((c) => [c.project?.path, c.revision === null])).toStrictEqual(
 			gaps.length === 0
 				? []
 				: [

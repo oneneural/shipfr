@@ -15,6 +15,7 @@ The `web` project covers the pure parts:
 - `src/palette.ts`, with the command registry `src/commands.ts`;
 - Home and My work's rules, `src/home.ts`, the inbox's, `src/inbox.ts`, and the names you go by, `src/me.ts`;
 - the shortcut map's reading, `src/keys.ts`;
+- the settings screen's words and commands, `src/settings.ts`;
 - the first-paint script, `public/theme.js`;
 - the theme's text colours against every surface in both themes, and the highlight bar at 3:1, `src/styles.css` (`contrast.test.ts`);
 - the Markdown rendering's safety, highlighting and extras: `src/components/markdown.tsx`, `src/components/markdown-extras.ts` and `src/components/highlight.ts`.
@@ -38,6 +39,7 @@ They cover:
 - Done's completion gates: a drag to Done and the status picker refused with every reason in both themes, then let through by a person's approval and observation from the page (`web-done-gates`);
 - the command palette: opening, finding each kind, its issue edits, New issue, settings and focus (`web-palette`);
 - every empty screen: one sentence and its step through `EmptyState`, in light and dark with axe; adding a folder from the browser, with a copy forked from the question; mounting and unmounting docs at the revision read, a descriptor changed meanwhile refused; and a page on the network shown the commands instead (`web-empty-states`);
+- the settings screen: the workspace's and a project's settings in light and dark with axe, every command shown checked against the CLI's own help, doctor's problems with their fixes, a limit set and a mount added by the CLI shown without a reload, Archive, the sidebar, G then `,` and the palette, and a page on the network shown "Shown on this machine only" for health, home and data folder (`web-settings`);
 - Home and My work: the sections across projects, an unavailable project, the keys, the names you go by and live changes from the CLI (`web-home`);
 - the inbox: requests from the CLI listed, a decision, a question and a withdrawal written as the local user from the web and read back by the CLI, a second page following live, For you and Resolved, an answer someone else beat, the plan to review, the issue's Requests panel, the sidebar's count, G then N and the palette, with axe in light, dark and at 820 px (`web-inbox`);
 - cancel and retry: a cancel from the Agent work panel written as the local user from the web, acknowledged by an MCP runner and done when it releases, shown live without a reload; a retry from the palette, started by the runner with the control as its dispatch key, and the attempts chain with the retry of e1 and e1 kept, on the panel and the record page; a runner that takes cancel only shown unable to retry, with no Retry in the palette; a withdrawal; no Retry, with a line saying why, on an issue held by another claim or canceled, live; with axe in light, dark, and light and dark at 820 px (`web-controls`);
