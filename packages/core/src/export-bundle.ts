@@ -240,9 +240,11 @@ export async function exportBundle(
 		for (const blocker of detail.blocked_by) {
 			relations.push({ type: "blocked_by", target: linkTo(issueOfUid, blocker, id) });
 		}
-		// Another project's issue isn't in the bundle (ADR 0013): its UID is kept as written, noted unresolved.
+		// Another project's issue isn't in the bundle (ADR 0013): its UID is kept as written, noted unresolved, and never
+		// looked up among this project's issues, since a fork's issues have the same UIDs as the original's (ADR 0034).
 		for (const entry of detail.cross_project_blocked_by ?? []) {
-			relations.push({ type: "blocked_by", target: linkTo(issueOfUid, entry.issue_uid, id) });
+			note("unresolved_link", id);
+			relations.push({ type: "blocked_by", target: entry.issue_uid });
 		}
 		for (const path of detail.documents) {
 			const target = documentIds.get(path);
@@ -488,7 +490,7 @@ async function readIssues(
 	for (const [name, read] of reads) {
 		if (read.kind === "missing") continue;
 		data.set(name, dataOf(read));
-		files.push(viewIssue(name, read, slugs));
+		files.push(viewIssue(name, read, project.uid, slugs));
 	}
 	return success(
 		sortByNumber(checkIssueSet(project, files)).map((file) => ({

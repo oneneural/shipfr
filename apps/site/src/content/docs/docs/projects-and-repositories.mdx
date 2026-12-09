@@ -140,6 +140,7 @@ Answer 1 or 2:
 
 - **Another checkout** (`shipfr project add --attach`): commands in the copy read and write the registered folder's `.shipfr/`, as a Git worktree's do, with or without Git, and say `(from checkout ~/work/my-project-clone)`. Nothing in either folder changes; the copy's own `.shipfr/` is ignored while it is attached, and ShipFR says how many of its files differ. `shipfr project detach` undoes it.
 - **A fork** (`shipfr project add --fork`, with `--name "My fork"` to name it): the copy becomes a new project with its own issues from here on. Only its `.shipfr/project.md` changes: a new `uid`, and the old one under `forked_from`. Every issue, comment, link, document and approved plan it carried stays as it is and is its own. It keeps the key, so name it by its path or UID with `--project`.
+  A dependency written as a plain issue UID stays inside the fork; one that names a project by its UID keeps naming that project, the original included.
 
 Without a terminal, `project add` needs `--attach` or `--fork` (`project.copy_found`, exit 4), and every other command in the copy says to run it. `shipfr project relocate` in an attached checkout moves the queue there and attaches the old folder in its place; when the two `.shipfr/` differ it asks first (`--accept-differences` without a terminal).
 

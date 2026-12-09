@@ -501,6 +501,25 @@ describe("export bundle", () => {
 		});
 	});
 
+	it("keeps another project's issue as its UID, even when an issue here has that UID, as in a fork", async () => {
+		const { api, content } = atlas();
+		// ATL-2 waits on Ops' issue whose UID is ATL-1's: a fork's carried entry naming the original's issue reads so.
+		content.issue(
+			ROOT,
+			"ATL-2-mail.md",
+			issueText(2, { title: '"Mail"', status: "todo" }, [
+				"blocked_by:",
+				`  - project_uid: "${OPS_UID}"`,
+				`    issue_uid: "${uid(1)}"`,
+			]),
+		);
+		const { bundle, not_held } = await exported(api);
+		expect(record(bundle, "issue", "ATL-2").relations).toEqual([
+			{ type: "blocked_by", target: uid(1) },
+		]);
+		expect(not_held.find((n) => n.item === "unresolved_link")?.examples).toContain("ATL-2");
+	});
+
 	it("refuses a project that isn't there", async () => {
 		const { api } = atlas();
 		const outcome = await api.exportBundle({ scope: { cwd: ROOT, project: "NOPE" } });

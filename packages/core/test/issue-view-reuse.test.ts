@@ -78,17 +78,19 @@ function read(text: string, modifiedAt = MEMORY_MTIME): Extract<SourceRead, { ki
 describe("viewIssue on a parse that can't change", () => {
 	it("gives the same frozen view while the parse is the same, with each read's modification time", () => {
 		const one = read(issueText(1));
-		const first = viewIssue("ATL-1-one.md", one, ["todo", "done"]);
-		expect(viewIssue("ATL-1-one.md", { ...one }, ["todo", "done"])).toBe(first);
+		const first = viewIssue("ATL-1-one.md", one, ATLAS_UID, ["todo", "done"]);
+		expect(viewIssue("ATL-1-one.md", { ...one }, ATLAS_UID, ["todo", "done"])).toBe(first);
 		expect(Object.isFrozen(first)).toBe(true);
 		expect(Object.isFrozen(first.detail)).toBe(true);
 		expect(Object.isFrozen(first.detail.diagnostics)).toBe(true);
 		expect(() => (first.detail.diagnostics as unknown[]).push({})).toThrow(TypeError);
 
-		const touched = viewIssue("ATL-1-one.md", { ...one, modifiedAt: "2026-12-01T00:00:00.000Z" }, [
-			"todo",
-			"done",
-		]);
+		const touched = viewIssue(
+			"ATL-1-one.md",
+			{ ...one, modifiedAt: "2026-12-01T00:00:00.000Z" },
+			ATLAS_UID,
+			["todo", "done"],
+		);
 		expect(touched).not.toBe(first);
 		expect(touched.detail).toStrictEqual({
 			...first.detail,
@@ -99,15 +101,33 @@ describe("viewIssue on a parse that can't change", () => {
 
 	it("checks the parse again for another name or another workflow", () => {
 		const one = read(issueText(1, { status: "review" }));
-		const named = viewIssue("ATL-1-one.md", one, ["todo", "review"]);
+		const named = viewIssue("ATL-1-one.md", one, ATLAS_UID, ["todo", "review"]);
 		expect(named.detail.diagnostics).toStrictEqual([]);
-		const other = viewIssue("ATL-1-renamed.md", one, ["todo", "review"]);
+		const other = viewIssue("ATL-1-renamed.md", one, ATLAS_UID, ["todo", "review"]);
 		expect(other.detail.file).toBe(".shipfr/issues/ATL-1-renamed.md");
-		const strict = viewIssue("ATL-1-one.md", one, ["todo", "done"]);
+		const strict = viewIssue("ATL-1-one.md", one, ATLAS_UID, ["todo", "done"]);
 		expect(strict.detail.status).toBeNull();
 		expect(strict.detail.diagnostics.map(({ code }) => code)).toContain("validation.bad_value");
-		expect(viewIssue("ATL-1-one.md", one, ["todo", "review"])).toBe(named);
-		expect(viewIssue("ATL-1-one.md", one)).toStrictEqual(viewIssue("ATL-1-one.md", one, null));
+		expect(viewIssue("ATL-1-one.md", one, ATLAS_UID, ["todo", "review"])).toBe(named);
+		expect(viewIssue("ATL-1-one.md", one, ATLAS_UID)).toStrictEqual(
+			viewIssue("ATL-1-one.md", one, ATLAS_UID, null),
+		);
+	});
+
+	it("checks the parse again for another project, which judges its link mappings", () => {
+		const other = "019b3fa1-2ce8-7000-8000-00000000ffff";
+		const one = read(
+			issueText(1, { blocked_by: `[{ project_uid: "${other}", issue_uid: "${uid(2)}" }]` }),
+		);
+		const here = viewIssue("ATL-1-one.md", one, ATLAS_UID);
+		expect(here.detail.blocked_by).toStrictEqual([]);
+		expect(here.detail.cross_project_blocked_by).toStrictEqual([
+			{ project_uid: other, issue_uid: uid(2) },
+		]);
+		const there = viewIssue("ATL-1-one.md", one, other);
+		expect(there).not.toBe(here);
+		expect(there.detail.blocked_by).toStrictEqual([uid(2)]);
+		expect(viewIssue("ATL-1-one.md", one, ATLAS_UID)).toBe(here);
 	});
 
 	it("never reuses a view of a parse that could change", () => {
@@ -117,8 +137,8 @@ describe("viewIssue on a parse that can't change", () => {
 			source: parseSource(new TextEncoder().encode(text)),
 			modifiedAt: MEMORY_MTIME,
 		};
-		const first = viewIssue("ATL-1-one.md", loose);
-		expect(viewIssue("ATL-1-one.md", loose)).not.toBe(first);
+		const first = viewIssue("ATL-1-one.md", loose, ATLAS_UID);
+		expect(viewIssue("ATL-1-one.md", loose, ATLAS_UID)).not.toBe(first);
 		expect(Object.isFrozen(first)).toBe(false);
 		expect(revisionOf(new TextEncoder().encode(text))).toBe(first.detail.revision);
 	});

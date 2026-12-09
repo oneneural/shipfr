@@ -474,13 +474,15 @@ function checkProject(
 
 /**
  * A resolution file as it is on disk (ADR 0029): its values, every problem, and whether its seal checks with this
- * machine's key. A resolution is never repaired.
+ * machine's key. A resolution is never repaired. With its `request`, a `request_uid` or `issue_uid` naming another is
+ * `validation.bad_value`, so the file is invalid and resolves nothing.
  */
 export async function viewResolutionFile(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
 	owner: ProjectOwner,
 	seals: ReviewSeals,
+	request?: Pick<RequestFile, "uid" | "issueUid">,
 ): Promise<ResolutionFile> {
 	const file = `${REQUESTS_FOLDER}/${name}`;
 	const none = {
@@ -531,6 +533,21 @@ export async function viewResolutionFile(
 			message: "A withdrawal names no `option`.",
 			...at("option"),
 		});
+	}
+	if (request !== undefined) {
+		for (const [key, want] of [
+			["request_uid", request.uid],
+			["issue_uid", request.issueUid],
+		] as const) {
+			const given = value<string>(key);
+			if (given === null || want === null || given === want) continue;
+			diagnostics.push({
+				code: "validation.bad_value",
+				severity: "error",
+				message: `\`${key}\` is ${given}, but the request's ${key === "request_uid" ? "`uid`" : "`issue_uid`"} is ${want}: the resolution resolves nothing.`,
+				...at(key),
+			});
+		}
 	}
 	// A secret written outside ShipFR (ADR 0033): warned where it is, never shown.
 	diagnostics.push(...suspectedInSource(file, source));
@@ -593,9 +610,8 @@ function faultOf(request: RequestFile, resolution: ResolutionFile): ResolutionFa
 	return resolution.option === null && resolution.body !== null ? null : "bad_answer";
 }
 
-const FAULT_MESSAGE: Readonly<Record<ResolutionFault, string>> = {
-	invalid:
-		"The resolution file breaks a rule or names another request, so it doesn't resolve the request.",
+/** Each fault's note; an invalid resolution has none, since its errors say what is wrong. */
+const FAULT_MESSAGE: Readonly<Record<Exclude<ResolutionFault, "invalid">, string>> = {
 	no_seal:
 		"The resolution has no seal: ShipFR didn't write it, so it doesn't resolve the request. Remove it by hand to answer here.",
 	bad_seal:
@@ -754,7 +770,7 @@ export async function loadRecord(
 		resolution:
 			answered.kind === "missing"
 				? null
-				: await viewResolutionFile(answer, answered, owner, ports.seals),
+				: await viewResolutionFile(answer, answered, owner, ports.seals, request),
 	};
 }
 

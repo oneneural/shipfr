@@ -5,7 +5,7 @@ Reads report every problem and never refuse or change a file; writes refuse inva
 
 The shared checks (`schema_version`, required keys, value rules, unknown keys) are in `src/frontmatter-rules.ts`; the key tables in `src/validate-descriptor.ts` and `src/validate-issue.ts`; the value checks in `src/values.ts`; the cross-file rules in `src/issue-set.ts`.
 
-An issue file's own checks are made once per revision: when the content reader gives back the same frozen parse (the store does while the file's bytes are the same), `viewIssue` gives back the view it made for that parse, file name and workflow, with the modification time of this read. Views are frozen and kept only as long as their parse. The checks across files run on every read.
+An issue file's own checks are made once per revision: when the content reader gives back the same frozen parse (the store does while the file's bytes are the same), `viewIssue` gives back the view it made for that parse, file name, project `uid` and workflow, with the modification time of this read. Views are frozen and kept only as long as their parse. The checks across files run on every read.
 
 ## Every file
 
@@ -70,7 +70,7 @@ Reserved: `path_base`, `aliases`.
 | `labels` | no | A list of single-line strings |
 | `estimate` | no | A mapping of exactly `value`, a positive number, and `unit`, one of `points`, `hours`, `days` |
 | `due` | no | A `YYYY-MM-DD` string that is a real calendar date |
-| `blocked_by` | no | A list of entries, each a UID (an issue of this project) or a mapping of exactly `project_uid` and `issue_uid`, each a UID (an issue of another project, ADR 0013), in block or flow style and in any order. A mapping naming this project reads as the plain UID; the same issue twice counts once |
+| `blocked_by` | no | A list of entries, each a UID (an issue of this project) or a mapping of exactly `project_uid` and `issue_uid`, each a UID (an issue of another project, ADR 0013), in block or flow style and in any order. A mapping naming the descriptor's `uid` reads as the plain UID; any other `project_uid` names another project, a `forked_from` one included, whatever the file's own `project_uid`. The same issue twice counts once. An entry naming the issue itself, in either form or both, is one `validation.bad_value` |
 | `documents` | no | A list of strings: linked document paths (ADR 0010). Only the shape is an error; an entry that is not a document of the project is the warning `link.document_unresolved`, reported by `issue show` ([documents](documents.md#links)) |
 | `extensions` | no | As for the descriptor |
 
@@ -107,7 +107,6 @@ Checked over every file in `.shipfr/issues/` each time issues are read. A value 
 | `identity.duplicate_uid` | error | Another file has the same `uid`; on every file that shares it |
 | `identity.duplicate_id` | warning | Another file has the same `id`; on each. Lookups by that ID fail with `identity.ambiguous_id` |
 | `identity.file_name_mismatch` | warning | The file name doesn't start with `id` (`ATL-7-x.md` for `ATL-70`, or `untitled.md`). The name is only a hint |
-| `validation.bad_value` | error | `blocked_by` lists the issue itself, as a UID or as a mapping naming its own project |
 | `link.unresolved` | warning | A `blocked_by` entry matches no file's `uid` (invalid files count) |
 | `link.cycle` | warning | `blocked_by` entries lead back to the issue; on every issue in the cycle |
 | `link.parent_unresolved` | warning | `parent_uid` matches no file's `uid` (ADR 0017) |
