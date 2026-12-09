@@ -1,6 +1,6 @@
 # ADR 0002: Ship shipfr as one bundled file
 
-- **Status:** Accepted, 2026-11-30. Amended 2026-12-05 by SHIP-307 ([the package runs on Node 24.16.0 or later](#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307)) and 2026-12-06 by SHIP-148.4 ([the bundle is an entry and the code it loads](#2026-12-06-the-bundle-is-an-entry-and-the-code-it-loads-ship-1484)).
+- **Status:** Accepted, 2026-11-30. Amended 2026-12-05 by SHIP-307 ([the package runs on Node 24.16.0 or later](#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307)) and 2026-12-06 by SHIP-148.4 ([the bundle is an entry and the code it loads](#2026-12-06-the-bundle-is-an-entry-and-the-code-it-loads-ship-1484)). Amended 2026-12-09 by ADR 0036 ([npm, the beta's version and the Release](#2026-12-09-npm-the-betas-version-and-the-release-adr-0036)).
 - **Date:** 2026-11-30
 - **Task:** SHIP-9.5, the Read slice's pre-release (SHIP-9)
 - **Deciders:** the maintainers
@@ -80,3 +80,9 @@ The bundle is two files: `dist/bin.js`, the entry, and `dist/compose.js`, everyt
 **Alternatives.** Setting `NODE_COMPILE_CACHE` before Node starts would cache the one file, but a `bin` can't set its own environment portably, and the variable would reach every process ShipFR starts. Re-importing the one file after turning the cache on would compile it twice on the first run and keep both copies in memory.
 
 The [decision](#decision) and [consequences](#consequences) above say "one file" as they stood on 2026-11-30.
+
+## 2026-12-09: npm, the beta's version and the Release (ADR 0036)
+
+The package goes to npm as `@oneneural/shipfr` under `latest`, published by the Release workflow through npm's trusted publishing with a staged publish the founder approves with 2FA. The staged manifest drops `private: true` and gains `publishConfig.access` and an exact `repository.url`; the Release keeps `shipfr-<version>.tgz` and its `.sha256`, the same bytes npm holds. The beta's version is `0.13.0-beta.<n>`, and its Release is marked latest, not pre-release. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#the-npm-package-ship-198-decision-71) records the rules.
+
+"Never on npm" and "every release is marked pre-release" in the [decision](#decision) above stand as they were on 2026-11-30, and the Windows paragraph of the [2026-12-05 section](#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307) holds until ADR 0036's claim is made.

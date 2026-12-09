@@ -1,0 +1,318 @@
+# ADR 0036: Windows support, the release channels and the publishing method
+
+- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-364's plan (calls 4 and 7 to 12, as recommended) and the founder's calls 1, 2, 3, 5 and 6 (decision-77, each as recommended). Actions minutes are spent only within the founder's spending limit (decision-76). Each part names the subtask that builds it. Nothing in this record has run on Windows yet: each Windows behaviour it names is to be confirmed by the first runner run, which SHIP-364.2 records.
+- **Date:** 2026-12-09
+- **Task:** SHIP-364.1, the first subtask of M5 slice 5, install anywhere (SHIP-364); the format for SHIP-364.2 to SHIP-364.11 and catalog items SHIP-197, SHIP-198 and SHIP-321
+- **Deciders:** the maintainers
+- **Amends:**
+  - [ADR 0002](0002-ship-shipfr-as-one-bundled-file.md): the package goes to npm as `@oneneural/shipfr`, the beta's version form, and the Release no longer marked pre-release
+  - [ADR 0003](0003-one-local-service-per-user.md): the service on Windows, its spawn and a port Windows reserves
+  - [ADR 0006](0006-watching-project-files.md): recursive watching on Windows too
+  - [ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-path.md): project paths keep `/`, and reserved Windows names are refused everywhere
+  - [ADR 0016](0016-the-shipfr-home-and-repository-bindings.md): machine paths on Windows are native, compared case-insensitively
+  - [ADR 0032](0032-backup-restore-and-format-upgrades.md): the names a backup refuses are refused when a file is made, too
+  - [ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md): the owner check on Windows, and the data folder's ACL
+
+## Summary
+
+ShipFR installs with one line on macOS, Linux and Windows, from npm or a GitHub Release, and behaves the same on each. Windows is claimed only once it is proven. As decided:
+
+- **Windows, area by area.** Locking, safe file replacement, paths, file watching, the service and its IPC, and the owner check each get a named change for Windows, and a failure-case test that runs on a real Windows machine. So do the private files, line endings, completion, opening the browser, MCP entries, npm's shims, the smoke test and the test tooling ([the table](#what-windows-support-means-ship-197-calls-4-7-to-11)).
+- **One platform suite, run on all three systems.** A named Vitest group holds the tests of the seven areas. It runs on Linux at home, on macOS on the founder's Mac when asked, and on Windows on GitHub's `windows-latest` by manual dispatch, within a cap the founder names (call 1). No minutes are spent until the founder raises the spending limit (decision-76).
+- **The claim waits for the proof.** Every page keeps "Windows hasn't been tested yet" until the platform suite, the full suite once and the smoke test pass on the runner. Then the claim is macOS, Linux and Windows 10 and 11 on x64, Node 24.16 or later.
+- **npm as `@oneneural/shipfr`, under `latest`.** The staged manifest is public and scoped, every publish passes `--tag latest`, and the GitHub Release keeps `shipfr-<version>.tgz` and its `.sha256`, the same bytes npm holds.
+- **The beta is `0.13.0-beta.1`,** published under `latest`, its GitHub Release marked latest, not pre-release (call 6).
+- **Trusted publishing with a staged publish.** The Release workflow publishes through npm's OIDC trust, with no token stored anywhere. The version stays private on npm until the founder approves it with 2FA (call 2).
+- **Two channels for the beta:** npm and GitHub Releases. Homebrew and Scoop wait as a later channel (call 3).
+- **The repo goes public on publication day,** after M5 is done (call 5).
+- **The release checks run on GitHub again:** typecheck, lint, the site build, the tests and the smoke test, before any release is made (call 12).
+- **Formats.** No project file changes. The registry's machine paths take Windows' native form on Windows. The npm manifest, the version form and the workflow files change, as below.
+
+| Part | Built by |
+| --- | --- |
+| The `platform` group, `platforms.yml`, `.gitattributes`, the tests' port picker past EACCES, the skips with their reasons, the first runner runs and their minutes | SHIP-364.2 |
+| The path port, native machine paths compared case-insensitively, long paths, reserved and invalid names refused | SHIP-364.3 |
+| The Windows retry for a held file, locks on Windows, the crash kill points on Windows | SHIP-364.4 |
+| Recursive watching on Windows, `windowsHide` on the service's spawn, a reserved port's message | SHIP-364.5 |
+| The owner check on Windows (or its fallback), the data folder's ACL, `doctor`'s check of it | SHIP-364.6 |
+| `shipfr open` on Windows, the MCP entry on Windows, `shipfr completion powershell` | SHIP-364.7 |
+| The smoke test on Windows | SHIP-364.8 |
+| The Release and CI workflows' checks back on, with Windows | SHIP-364.9 |
+| The `@oneneural/shipfr` manifest, the beta's version, the publish job, the release steps | SHIP-364.10 |
+| The claim on every page, the publication-day steps, the CHANGELOG | SHIP-364.11 |
+
+## Context
+
+M5's slice 5 (doc-1) is about installing: a stranger installs ShipFR on macOS, Linux or Windows from a channel they trust and gets the same behaviour. It holds three catalog items:
+
+- **SHIP-197:** cross-platform support, macOS and Linux first, Windows tested before it is claimed.
+- **SHIP-198:** release channels: npm as `@oneneural/shipfr` under the `latest` tag (decision-71; the 0.0.2 placeholder holds the name), GitHub Releases with checksums; Homebrew and Scoop only if the plan justifies them; a publishing method npm still allows.
+- **SHIP-321:** the Release workflow's tests and smoke test back on in GitHub Actions (decision-61 turned them off).
+
+The beta is published only when M5 is done, with no scope cut (decision-74).
+
+What exists on main (74806457):
+
+- **No Windows machine has ever run ShipFR.** [ADR 0002](0002-ship-shipfr-as-one-bundled-file.md#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307) lists what the code relies on there and says it wasn't tested. The install page says "Windows hasn't been tested yet".
+- **Locks** are files made with `open(path, "wx")`, holding the holder's pid, host and token; one is stale when its host is this one and `process.kill(pid, 0)` says the process is gone (`packages/store/src/lock.ts`).
+- **Safe writes** write a temporary file, fsync it, rename it over the target and fsync the folder, which is skipped where the platform can't (`packages/store/src/atomic.ts`); a new file is made with a hard link. `nodeFileOps` (`packages/store/src/file-ops.ts`) does each call once.
+- **Machine paths** are worked out as POSIX text in core: `lexicalPath` (`packages/core/src/scope.ts`) builds `/C:\...` from a Windows path. Project files use `/` only ([ADR 0001](0001-file-format-v1.md), [ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-path.md#path-rules)).
+- **Watching** is recursive only on macOS; elsewhere one watcher per folder, up to 256 (`packages/store/src/watch.ts`).
+- **The service** listens on loopback TCP with a token ([ADR 0003](0003-one-local-service-per-user.md)), and stops through an HTTP call, so it needs no signals. Its spawn is `detached` with no `windowsHide` (`apps/shipfr/src/service-control.ts`). A bind refused with EACCES is an error, not a taken port (`packages/service/src/run.ts`, `test/ports.ts`).
+- **The owner check** reads `/proc/net/tcp` on Linux and `lsof` on macOS, and has none on Windows, where `bin.ts` passes no UID; `service status` says `owner_check: unavailable`, and browser writes are refused there ([ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#only-the-owner-reaches-the-service-ship-61-calls-2-3), [ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md)).
+- **Private files** are 0600 in 0700 folders; on Windows `chmod` only sets read-only, and `doctor` reports the permission checks `skipped`.
+- **The data folder** on Windows is `%LOCALAPPDATA%\shipfr` (`packages/store/src/data-folder.ts`).
+- **Opening the browser** runs `open` on macOS and `xdg-open` elsewhere (`apps/shipfr/src/browser.ts`). **Completion** has bash, zsh and fish. **MCP entries** name the command `shipfr` (`apps/shipfr/src/mcp-setup.ts`).
+- **The package** is staged by `apps/shipfr/scripts/pack.ts` as `name: "shipfr"` with `private: true`, so npm refuses to publish it. The Release workflow packs, then makes a GitHub pre-release with `shipfr-<version>.tgz` and its `.sha256`; its tests and smoke test are commented out (decision-61). CI is off (decision-25). `release-tag.ts` accepts any semver version that the tag names exactly.
+- **The smoke test** denies the network with `sandbox-exec` or `unshare`, otherwise prints one "NOT denied" line; it uses a POSIX `PATH` and SIGKILL.
+- **About 20 test files** call `sh`, `chmod`, `unshare` or `sandbox-exec`, and the Info-ZIP test fails rather than skips under `CI` without `zip`.
+
+What npm says, as read for the plan on 2026-12-09:
+
+- **2FA-bypass tokens lose publishing.** GitHub's changelog of 2026-07-31 (the page https://gh.io/npm-gat-bypass2fa-deprecation leads to): granular tokens that bypass 2FA can no longer manage accounts, packages or trusted-publishing settings, and from a January 2027 target they lose direct publishing. npm recommends trusted publishing or staged publishing.
+- **Trusted publishing** ([docs](https://docs.npmjs.com/trusted-publishers)): OIDC from GitHub-hosted runners only; npm CLI 11.5.1 or later and Node 22.14 or later; `permissions: id-token: write`; the workflow's file name registered on the package's settings page; `repository.url` must match; provenance only from a public repository; a new trusted publisher must publish within 2 days or it expires. "Require two-factor authentication and disallow tokens" can then be set, and trusted publishing keeps working.
+- **Staged publishing** ([docs](https://docs.npmjs.com/staged-publishing)): `npm stage publish` (CLI 11.15.0 or later) uploads a version that stays private until a maintainer approves it with 2FA on npmjs.com or with `npm stage approve`. It works with trusted publishing.
+
+What GitHub Actions costs while the repo is private: a Windows minute counts double against the org's allowance and a macOS minute ten times; a public repo's standard runners are free. The allowance is used up until 2027-01-01 (decision-76).
+
+## Decision
+
+### Words
+
+- **The runner:** GitHub Actions' `windows-latest`, the only Windows machine ShipFR is tested on.
+- **The first runner run:** the first dispatched run of the platform suite on the runner (SHIP-364.2). Every Windows behaviour below that hasn't run there is marked **to be confirmed by the first runner run**. It is a design, not a result, until SHIP-364.2 records the run on SHIP-364.
+- **The seven areas:** locking, atomic replace, paths, watching, IPC, the service and the owner check (SHIP-364's AC-1).
+- **A held file:** a file another program has open without delete sharing (an editor, an indexer, Defender).
+
+### What Windows support means (SHIP-197; calls 4, 7 to 11)
+
+Each row is what differs on Windows, the change and its test. Every row is to be confirmed by the first runner run.
+
+| Area | What differs on Windows | Change | Test | Call | Built by |
+| --- | --- | --- | --- | --- | --- |
+| Locking | `wx` maps to CREATE_NEW, and libuv answers signal 0, so the lock works as on POSIX. PIDs are reused sooner, so a dead holder's pid may belong to a live process. Unlinking a lock can fail with EPERM while a scanner has it open | The unlink goes through the [held-file retry](#a-held-file-ship-197-call-8). No format change | A holder killed with TerminateProcess: the next write breaks the lock. A live holder: waited for, then `store.locked`. A pid reused by a live process: waited for, then `store.locked` with the delete hint. Another host's lock: never broken | 8 | SHIP-364.4 |
+| Atomic replace | A rename over a held file fails with EPERM, EACCES or EBUSY. Node opens files with delete sharing, so ShipFR's own readers don't block. The folder fsync is already skipped. Hard links work on NTFS, not on FAT32 or exFAT | On win32 only, `nodeFileOps` retries rename, unlink and link ([a held file](#a-held-file-ship-197-call-8)) | A PowerShell child holds the issue file with `FileShare.Read` only: the edit fails after the bound with nothing changed; released within the bound, the edit lands. `crash.test.ts`'s kill points. A refused link gives a clear error | 8 | SHIP-364.4 |
+| Long paths | Node's fs works past 260 characters. A child process's `cwd` past MAX_PATH fails, and Git needs `core.longpaths` | [Long paths](#long-paths-ship-197) | A project whose issue file path is over 260 characters: create, edit, claim, a watch event, backup, restore, export, a Git link | none | SHIP-364.3 |
+| Paths, separators and case | Drive letters, `\`, UNC paths, case-insensitive names, `subst` drives and junctions; reserved names (`CON`, `NUL`, `COM1`), trailing dots and spaces, `<>:"|?*` | [Machine paths](#machine-paths-on-windows-ship-197-call-7) and [names refused](#names-windows-refuses-ship-197) | Scope from `C:\...` and `c:\...`, a subst drive, a junction and a UNC path; `doc create` titled "con"; a case-only rename | 7 | SHIP-364.3 |
+| File watching | Windows watches recursively itself. A watcher per folder holds a handle on every folder, which can block renaming or deleting a parent (relocate, restore). An overflow gives an event with no name | [Recursive on Windows](#watching-on-windows-ship-197-call-10) | `watch.test.ts` and the external-edit tests; relocate and restore with the service running; 1,000 quick writes | 10 | SHIP-364.5 |
+| The service and its IPC | A detached child opens a console window. Windows reserves port ranges (Hyper-V, WSL, Docker), and a bind there fails with EACCES | `windowsHide: true` on the service's spawn. EACCES on a chosen port has its own message and hint (`netsh interface ipv4 show excludedportrange protocol=tcp`). The tests' port picker moves on from it | `service-lifecycle.test.ts`, `service-locks.test.ts`, the event stream and MCP tests; a killed service's stale record and lock | none | SHIP-364.2, SHIP-364.5 |
+| The owner check | Node can't read a socket's owner | [The owner check on Windows](#the-owner-check-on-windows-ship-61-call-4) | A second local user made on the runner is refused, token or not; the owner is let in; a lookup timeout refuses | 4 | SHIP-364.6 |
+| Private files | `chmod` only sets read-only. `%LOCALAPPDATA%` is private by its default ACL; a `SHIPFR_HOME` elsewhere may let Users read the service token | [The data folder's ACL](#the-data-folders-acl-ship-197-call-9) | `doctor` in `%LOCALAPPDATA%` and in a folder Users can read | 9 | SHIP-364.6 |
+| Line endings | Git for Windows defaults to `core.autocrlf=true`: users' issue files arrive CRLF, and a Windows checkout of this repo gets CRLF source, which `biome ci` refuses | `.gitattributes` gains `* text=auto eol=lf`; `test/fixtures/` stays `-text`. ADR 0001 already keeps a file's LF, CRLF or mixed newlines | The CRLF format tests; a CRLF issue edited by each write path stays CRLF | none | SHIP-364.2 |
+| Shell completion | PowerShell is the default shell | `shipfr completion powershell` (`Register-ArgumentCompleter`), from the same command table as the others. Git Bash uses bash's | `completion.test.ts` for the new script; loading it in `pwsh` on the runner | none | SHIP-364.7 |
+| Opening the browser | No `xdg-open` | `rundll32.exe url.dll,FileProtocolHandler <url>`, with no shell parsing the link, as now; `$BROWSER` still wins | `open.test.ts` with a fake opener on win32 | none | SHIP-364.7 |
+| MCP client entries | npm installs `shipfr.cmd`, which a client that starts a process without a shell can't run. A project's `.mcp.json` is shared with teammates on other systems | [The MCP entry on Windows](#the-mcp-entry-on-windows-ship-197-call-11) | `mcp-setup.test.ts`; `mcp doctor` on the runner | 11 | SHIP-364.7 |
+| npm's shims | npm writes `shipfr.cmd` and `shipfr.ps1`; a strict PowerShell execution policy blocks the `.ps1` | The install page names `shipfr.cmd` as the fallback | The smoke test runs the installed `.cmd` | none | SHIP-364.8, SHIP-364.11 |
+| The smoke test | No sandbox; `PATH` uses `;`; the binary is `shipfr.cmd`; a closed pipe ends differently | Runs on win32 with the `.cmd` and `path.delimiter`. On the runner, an outbound Windows Firewall rule blocks that `node.exe` (loopback is exempt), and the last line names it; elsewhere on Windows, "NOT denied", as on Linux without namespaces | `Smoke test passed` on the runner on both Node versions | none | SHIP-364.8 |
+| Test tooling | The runner has no `zip` or `sh` on the default `PATH` | Each test that needs them skips on win32 with its reason, or gains a Windows form where it guards one of the seven areas. The Info-ZIP test skips on win32 with its reason and runs on Ubuntu | A run's skips each name their reason, and none is in the seven areas | none | SHIP-364.2 |
+
+#### A held file (SHIP-197; call 8)
+
+- **On win32 only,** `nodeFileOps` retries rename, unlink and link on EPERM, EACCES and EBUSY, with backoff, up to a bound. Other systems keep one try.
+- **The bound** starts at about one second for a CLI write. It is to be confirmed by the first runner run, and SHIP-364.4 records the bound it sets, with the measurement, in a dated section of this record.
+- **After the bound,** the write fails with `io.failure` and a hint to close the file in the other program. The old file is kept byte for byte, the temporary file is removed and no idempotency receipt is written. No new error code.
+- **The cost:** a write can take up to the bound longer on Windows.
+
+#### Long paths (SHIP-197)
+
+The plan left the choice per call site to this record:
+
+- **File calls** need no change: Node's fs uses `\\?\` paths on Windows.
+- **Git calls** (`packages/store/src/git.ts`, `packages/store/src/home.ts`) run from a short `cwd`, the data folder, with `git -C <path> -c core.longpaths=true`. If the first runner run shows Git refuses a `-C` path past 260 characters, the call is refused before it runs, with `io.failure` naming the path, and SHIP-364.3 records that in a dated section.
+- **The service's spawn** keeps the data folder as its `cwd`. A data folder whose path is too long for a `cwd` is refused with a message naming it.
+- **Never a half-written file:** a refused call fails before anything is written.
+
+#### Machine paths on Windows (SHIP-197; call 7)
+
+- **Native form.** A machine path on Windows (the registry's project paths, checkouts, bindings, the home) is what `fs.realpath.native` gives, such as `D:\work\atlas` or `\\server\share\atlas`.
+- **Compared case-insensitively,** with the drive letter upper-cased, as people type `c:\` and Windows prints `C:\`. Two paths that differ only in case name the same project.
+- **A path port in core.** Core gets the path rules (win32 or posix) from `apps/shipfr/src/bin.ts`, as the data folder already gets `platform`, so core still imports no `node:*`. `lexicalPath` and the registry's checks use it; the registry accepts drive and UNC paths on Windows.
+- **Project files keep `/`.** A path written in a project file (a mount, a document link, a backup entry) stays `/`-separated and refuses `\`, drive letters and UNC prefixes, on every system ([ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-path.md#path-rules)).
+- **This is a lasting format:** a registry written on Windows holds native paths. A registry written on macOS or Linux is unchanged.
+
+#### Names Windows refuses (SHIP-197)
+
+ShipFR refuses to make a file or folder whose name Windows can't hold, on every system, so a project made on macOS or Linux can be checked out on Windows:
+
+- reserved device names, with or without an extension, in any case: `CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`;
+- a name ending in a dot or a space;
+- the characters `<>:"|?*`, and control characters.
+
+The refusal is `invalid_input` with a reason that names the rule. Files already in a project are read as they are; only making one is refused. [ADR 0032](0032-backup-restore-and-format-upgrades.md) already refuses these names in a backup.
+
+#### Watching on Windows (SHIP-197; call 10)
+
+On win32, each folder mount is watched by one recursive watcher on its folder, as on macOS, and a path under an excluded folder is dropped before anything else. An overflow, an event with no name, is handled as `all`, as now. One handle per mount means no handle on each folder to block a move. Events from excluded folders are filtered in JavaScript.
+
+#### The owner check on Windows (SHIP-61; call 4)
+
+- **Built, if the spike shows it works.** For a new connection from this machine, the service finds the peer socket's PID with `netstat -ano` (no admin needed), then asks `tasklist /fi "PID eq <pid>" /fi "USERNAME eq <domain>\<user>"`, which lists the process only if it is the owner's.
+- **Fail closed,** within 2 s, as on macOS: a lookup that fails or times out refuses, with `403 service.refused`, `details.reason: "owner"`, token or not ([ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#only-the-owner-reaches-the-service-ship-61-calls-2-3)).
+- **What shows it:** `service status` says `Owner check  enforced` on Windows, and browser writes are allowed there as on Linux and macOS.
+- **The spike.** SHIP-364.6 first makes a second local user on the runner (`net user`, `Start-Process -Credential`) and checks the lookup refuses it and lets the owner in. If it can't (no Secondary Logon service on the runner, or `tasklist` too slow), call 4-B holds: Windows keeps `owner_check: unavailable`, is claimed for single-user machines only, browser writes stay refused, and the install and web-app pages say so. SHIP-364.6 records which in a dated section.
+- **The cost:** one or two process starts per new connection, measured; browsers keep connections alive.
+
+#### The data folder's ACL (SHIP-197; call 9)
+
+When ShipFR creates the data folder on Windows, it sets its ACL with `icacls` to the user, SYSTEM and Administrators only, without inheritance. `doctor` reads the ACL and reports a folder other users can read, where it reports `skipped` today. One `icacls` run at creation.
+
+#### The MCP entry on Windows (SHIP-197; call 11)
+
+- **Shared files keep `shipfr mcp start`.** A project's `.mcp.json`, shared through the repository with teammates on other systems, is written the same on every system.
+- **On Windows, `mcp setup`** writes, or prints the client's own command for, the user's machine-local entry, `cmd /c shipfr mcp start`: Codex's user config, Claude Code's local scope.
+- **`mcp doctor`** on Windows names a project entry that can't start there, with the command that adds the local one.
+
+### The platform suite and where it runs (SHIP-197; call 1)
+
+- **The suite.** A named Vitest group, `platform` in `vitest.config.ts`, of the tests for the seven areas: the existing ones plus the Windows failure cases [above](#what-windows-support-means-ship-197-calls-4-7-to-11). It runs on Linux, macOS and Windows, so "the same tests" is literal.
+- **Windows** runs only on the runner. While the repo is private, a run is a manual dispatch of `.github/workflows/platforms.yml` (`workflow_dispatch` only), within a cap in billed minutes the founder names for the slice (call 1-A). Each run's wall-clock and billed minutes go on SHIP-364; work stops at the cap and asks.
+- **No run before the limit is raised.** The org's Actions allowance is used up until 2027-01-01 (decision-76). The runs wait for the founder to raise the spending limit, and the workflow is never worked around (no self-hosted runner, no other account). Code fixes that can be tested on Linux go ahead.
+- **macOS** runs on the founder's Mac when the founder asks (decision-74), not on a paid macOS runner.
+- **Linux** runs on the maintainers' home server, as now.
+- **The full suite runs once on Windows** before support is claimed, so failures outside the seven areas are found. Each becomes an M5 issue, never a silent skip.
+- **After the repo is public,** CI on every pull request runs the full suite on Ubuntu and the platform suite on Windows and macOS, and the Release workflow smoke-tests on Ubuntu and Windows on both Node versions and on macOS on the toolchain Node.
+
+### The support claim (SHIP-197)
+
+- **What is claimed:** macOS, Linux and Windows 10 and 11 on x64, Node 24.16 or later, each release tested on GitHub's `ubuntu-latest`, `windows-latest` and `macos-latest`. WSL counts as Linux.
+- **What is said to be untested or unsupported:** Windows on ARM is untested, and said so. Projects on network drives, FAT32 or exFAT volumes, or in OneDrive-synced folders are not supported, and said so (hard links, watching, placeholder files).
+- **Where:** the site's install page and web-app page, the README, `apps/shipfr/README.md`, `packages/store/docs/data-folder.md` (today "Windows (later target)"), this record's table and the CHANGELOG.
+- **When:** only after SHIP-364.2 to SHIP-364.9 have passed on the runner (SHIP-364.11). Until then every page keeps "Windows hasn't been tested yet".
+
+### The npm package (SHIP-198; decision-71)
+
+- **The staged manifest.** `pack.ts`'s staged `package.json` becomes:
+  - `name: "@oneneural/shipfr"`;
+  - no `private`;
+  - `publishConfig: { "access": "public" }`, which the first public publish of a scoped name needs;
+  - the same `bin: { "shipfr": "./dist/bin.js" }`, `engines.node` and no dependencies, as [ADR 0002](0002-ship-shipfr-as-one-bundled-file.md) decided;
+  - `repository.url` exactly `git+https://github.com/oneneural/shipfr.git`, which trusted publishing checks.
+- **The workspace name stays `shipfr`.** Only the staged manifest is scoped.
+- **The tag.** Every publish passes `--tag latest` explicitly, so the 0.0.2 placeholder leaves `latest` whatever the version's form.
+- **The tarball and its checksum.** `npm pack` names a scoped tarball `oneneural-shipfr-<version>.tgz`. `pack.ts` renames it, so the Release's assets keep their names: `shipfr-<version>.tgz` and `shipfr-<version>.tgz.sha256`.
+- **One tarball for both channels.** The publish job publishes that very tarball, not a fresh pack, so the GitHub checksum matches the bytes on npm.
+- **Pinned versions:** `npm install -g @oneneural/shipfr@<version>`, or the Release's tarball checked with `shasum -a 256 -c`. The docs show both.
+- **Moving from a tarball install.** The old install's package is `shipfr` and the new one `@oneneural/shipfr`, and both own the `shipfr` command, so npm refuses the second until `npm uninstall -g shipfr`. The install page and the CHANGELOG say so, and the smoke test covers it on a prefix holding the old package.
+- **The placeholders** 0.0.1 and 0.0.2 are deprecated after the beta publishes (`npm deprecate`, which npm gates behind interactive 2FA: the founder does it).
+
+### The version form and the Release (SHIP-198; call 6)
+
+- **The beta's version** is `0.<next minor>.0-beta.<n>`, the first `0.13.0-beta.1`. It says beta, sorts after `0.12.0-pre.<n>` and pins exactly.
+- **It is published under `latest`.**
+- **Its GitHub Release is marked latest, not pre-release,** so `/releases/latest` finds it. The Release workflow drops `--prerelease` for a `-beta.<n>` version and keeps it for `-pre.<n>`.
+- **What changes:** `release-tag.ts` already accepts any semver version that the tag names exactly; its test gains a `-beta.<n>` case, and the versions section of `docs/releasing.md` gives the form.
+
+### The publishing method (SHIP-198; call 2)
+
+- **Trusted publishing with a staged publish.** The Release workflow gains a `publish` job after the `release` job, on `ubuntu-latest`, with `permissions: id-token: write`.
+  It checks `npm --version` is 11.15.0 or later (installing a pinned npm if not) and runs `npm stage publish shipfr-<version>.tgz --tag latest --access public`.
+- **The founder approves** each staged version on npmjs.com with 2FA (or `npm stage approve`). A version not approved never reaches `latest`.
+- **No token is stored anywhere,** and the method is unaffected by npm's January 2027 change. Provenance comes once the repo is public.
+- **The first OIDC publish happens after the repo is public,** since npm's docs don't say a private repository works.
+- **What the founder does,** on publication day, on npmjs.com with 2FA: add the trusted publisher for `@oneneural/shipfr` (GitHub Actions, org `oneneural`, repo `shipfr`, workflow `release.yml`) right before the tag, since an unused setting expires in 2 days; then set "Require two-factor authentication and disallow tokens"; approve the staged version; deprecate the placeholders.
+
+### The channels (SHIP-198; call 3)
+
+- **npm and GitHub Releases** are the beta's two channels.
+- **Homebrew and Scoop wait.** ShipFR needs Node either way, so both would wrap the same tarball, and each adds a repository, a checksum bump per release and a token, where SHIP-198 asks for few channels until releases are reliable. A later issue records both with this reason, and SHIP-198 keeps them as a later channel.
+
+### When the repo goes public (call 5)
+
+On publication day, after M5 is done, as decision-71 and decision-74 say, in the order SHIP-364.11 writes into `docs/releasing.md`: the license (doc-2), the repo public, `gh workflow enable CI`, the trusted publisher, the tag, the approval, `npm view @oneneural/shipfr dist-tags` showing the beta under `latest`, the placeholders deprecated, the site check. Windows runs before then are paid (call 1).
+
+### The Release and CI workflows (SHIP-321; call 12)
+
+- **`release.yml`:** Typecheck, Lint, Test, the `nodes` output and the `smoke` job come back, and `release` needs `smoke` again. `pnpm build:site` runs before Test, as `pnpm check` builds the site for its browser tests. The smoke matrix gains Windows on both Node versions, and macOS on the toolchain Node once the repo is public. The `publish` job is [above](#the-publishing-method-ship-198-call-2). The header comment no longer says nothing is published to npm.
+- **"Both Node versions"** (call 12-A): the tests run on the toolchain Node, since the source runs as TypeScript on Node 26; the smoke test runs on the minimum and the toolchain Node, since the installed package is what runs on 24.16.
+- **`ci.yml`:** `pnpm build:site` before Test; the platform suite on `windows-latest` and `macos-latest` as a matrix job; `timeout-minutes` checked against a measured run. It is turned on with `gh workflow enable CI` on publication day (decision-25).
+- **The Info-ZIP test** runs, not skips, on Ubuntu, and the first Release run's log is checked for it by name as passed. On Windows it skips with its reason.
+- **`docs/releasing.md`** drops the local-only checks of decision-61 and gains publishing, approving and checking from npm.
+
+### Formats at a glance
+
+| Format | Change | Built by |
+| --- | --- | --- |
+| Project files | None. Paths keep `/`; names Windows can't hold are refused when made | SHIP-364.3 |
+| The registry (`config.json`) | On Windows, machine paths are native and compared case-insensitively. `schema_version` stays 1 | SHIP-364.3 |
+| The data folder on Windows | Its ACL is the user, SYSTEM and Administrators only | SHIP-364.6 |
+| The npm manifest | `@oneneural/shipfr`, public, `publishConfig.access`, `repository.url` exact | SHIP-364.10 |
+| The version | `0.13.0-beta.<n>` for the beta | SHIP-364.10 |
+| The Release's assets | Unchanged names: `shipfr-<version>.tgz` and `.sha256` | SHIP-364.10 |
+| `.gitattributes` | `* text=auto eol=lf`, fixtures `-text` | SHIP-364.2 |
+| Workflows | `platforms.yml` new; `release.yml` and `ci.yml` checks back on, with Windows and a publish job | SHIP-364.2, SHIP-364.9, SHIP-364.10 |
+| Error codes | None new. A held file is `io.failure`; a reserved port has its own message under the existing code | SHIP-364.4, SHIP-364.5 |
+
+## Amendment to ADR 0002: npm, the beta's version and the Release
+
+The package goes to npm as `@oneneural/shipfr` under `latest`, through trusted publishing with a staged publish ([the npm package](#the-npm-package-ship-198-decision-71), [the publishing method](#the-publishing-method-ship-198-call-2)). The staged manifest drops `private: true`. The beta's version is `0.13.0-beta.<n>`, and its Release is marked latest, not pre-release ([the version form](#the-version-form-and-the-release-ship-198-call-6)). The bundle, the notices and the allowlist are unchanged.
+
+## Amendment to ADR 0003: the service on Windows
+
+The service's spawn sets `windowsHide`, and a port Windows reserves is reported with its own message and hint ([the table](#what-windows-support-means-ship-197-calls-4-7-to-11)). "macOS and Linux only; Windows is untested" holds until the claim is made ([the support claim](#the-support-claim-ship-197)).
+
+## Amendment to ADR 0006: recursive watching on Windows
+
+Folder mounts are watched recursively on Windows too, as on macOS ([watching on Windows](#watching-on-windows-ship-197-call-10)).
+
+## Amendment to ADR 0010: paths keep `/`, and Windows' names are refused
+
+Project paths keep the path rules on every system. Making a file or folder whose name Windows can't hold is refused everywhere ([names Windows refuses](#names-windows-refuses-ship-197)).
+
+## Amendment to ADR 0016: machine paths on Windows
+
+The home, checkouts and registered paths on Windows are native and compared case-insensitively with the drive letter upper-cased ([machine paths](#machine-paths-on-windows-ship-197-call-7)). The default home stays `%USERPROFILE%\ShipFR`.
+
+## Amendment to ADR 0032: the names a backup refuses
+
+The Windows names a backup already refuses are now refused when a file or folder is made, so a project's files stay restorable on Windows ([names Windows refuses](#names-windows-refuses-ship-197)).
+
+## Amendment to ADR 0033: the owner check and the data folder on Windows
+
+Call 2-A's "Windows serves as today until slice 5" ends: Windows gets the owner check, failing closed within 2 s, or, if the spike fails, stays `unavailable` and is claimed for single-user machines only ([the owner check on Windows](#the-owner-check-on-windows-ship-61-call-4)). The data folder's ACL is set at creation and checked by `doctor` ([the ACL](#the-data-folders-acl-ship-197-call-9)).
+
+## Calls
+
+Calls 1, 2, 3, 5 and 6 are the founder's (decision-77); the others the coordinator's, as the plan recommends (decision-34).
+
+| # | Call | Who | Chosen |
+| --- | --- | --- | --- |
+| 1 | How Windows and macOS are tested while the repo is private | Founder | A: Windows on `windows-latest` by manual dispatch only, within a cap the founder names; macOS on the founder's Mac when asked. B added a macOS runner at ten times the minutes; C waited for a public repo, so the beta would wait |
+| 2 | How npm releases are published | Founder | A: trusted publishing from `release.yml` with a staged publish the founder approves with 2FA. B published directly with no approval; C published by hand with no provenance; D, a token in secrets, loses publishing from January 2027 |
+| 3 | Homebrew and Scoop | Founder | A: not for the beta; npm and GitHub Releases only, both kept as a later channel. B, a tap now, and C, both now, add repositories and release steps before the beta |
+| 4 | The owner check on Windows | Coordinator | A: `netstat -ano` and `tasklist` by PID and user, failing closed within 2 s, if the spike refuses a second user; else B. B kept it unavailable and claimed single-user Windows; C, `Get-NetTCPConnection`, is slower and needs admin to name the user |
+| 5 | When the repo goes public | Founder | A: on publication day, after M5 is done. B, as soon as the license is decided, makes runs free sooner but moves publication day |
+| 6 | The beta's version form and Release | Founder | A: `0.13.0-beta.1` under `latest`, the Release marked latest, not pre-release. B, `0.13.0`, reads as stable; C, `-pre.<n>`, marks nothing as the beta |
+| 7 | Machine paths on Windows | Coordinator | A: native, compared case-insensitively with the drive letter upper-cased; project files keep `/`. B, forward slashes, differs from what Windows shows |
+| 8 | A held file on Windows | Coordinator | A: retry EPERM, EACCES and EBUSY on win32 up to a bound, then `io.failure` with a hint. B added `store.file_busy`; C, no retry, fails at random while a scanner looks |
+| 9 | The data folder's privacy on Windows | Coordinator | A: `icacls` at creation, checked by `doctor`. B relied on `%LOCALAPPDATA%`'s default and warned elsewhere |
+| 10 | Watching on Windows | Coordinator | A: recursive, one watcher per mount, excluded paths dropped. B kept a handle on every folder |
+| 11 | The MCP entry on Windows | Coordinator | A: shared files keep `shipfr mcp start`; the user's local entry is `cmd /c shipfr mcp start`; `mcp doctor` names a project entry that can't start. B broke `.mcp.json` for teammates; C, absolute paths, broke on a Node upgrade |
+| 12 | SHIP-321's "both Node versions" | Coordinator | A: the tests on the toolchain Node, the smoke test on the minimum and the toolchain Node. B ran the tests on 24.16 too, against built output, a large change for little |
+
+## Alternatives considered
+
+| Option | Trade-off | Outcome |
+| --- | --- | --- |
+| **Claim Windows only after the platform suite passes on a real Windows machine** | Paid runner minutes while private; the claim waits | **Chosen** |
+| Claim Windows from code review and Linux tests | No minutes, but locking, renames and watching differ on Windows in ways only a run shows | Rejected |
+| Windows through WSL only | No Windows code paths, but most Windows users run Node natively | Rejected; WSL counts as Linux |
+| A self-hosted Windows runner, or another account's minutes | Free, but works around the spending limit (decision-76) | Rejected |
+| Keep `shipfr` unscoped on npm | The name isn't ShipFR's to take; `@oneneural/shipfr` is held by the placeholder (decision-71) | Rejected |
+| Publish a fresh pack in the publish job | Simpler, but npm's bytes could differ from the Release's checksum | Rejected |
+
+## Consequences
+
+- One install line, `npm install -g @oneneural/shipfr`, on macOS, Linux and Windows once the claim is made; an exact version can be pinned from npm or checked from the Release.
+- A Windows behaviour in this record is a design until the first runner run; SHIP-364.2 to SHIP-364.6 record what it showed in dated sections here.
+- Nothing runs on the runner until the founder raises the spending limit, so the slice's Windows subtasks build and test what they can on Linux, then wait.
+- A write on Windows can take up to the held-file bound longer, and a new connection to the service one or two process starts longer.
+- A project made on macOS or Linux can't contain a name Windows can't hold, so making such a file is refused there too.
+- Each release waits for the founder's approval on npmjs.com; switching to a direct publish later is one step.
+- The tarball install's users run `npm uninstall -g shipfr` once before installing `@oneneural/shipfr`.
+- No project file, `--json` envelope or HTTP API version changes.
+
+## Sources
+
+- SHIP-364's plan, the coordinator's go and the founder's calls (decision-77), 2026-12-09, in the tracker; decision-76 on Actions minutes.
+- The code on main at 74806457.
+- npm's docs on [trusted publishers](https://docs.npmjs.com/trusted-publishers) and [staged publishing](https://docs.npmjs.com/staged-publishing), and GitHub's changelog of 2026-07-31, as read for the plan on 2026-12-09.
