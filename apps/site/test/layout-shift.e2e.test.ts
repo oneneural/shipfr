@@ -54,7 +54,11 @@ const SITE_SANS = /--font-sans:\s*([^;]+);/
 	?.replace(/\s+/g, " ")
 	.trim();
 
-/** The layout shifts the page has had, and a script that records them, and the first paint, from the start. */
+/**
+ * The layout shifts the page has had, and a script that records them, and the first paint, from the start. At the first
+ * paint it also notes whether the landing page's hero script (scripts/hero.ts) had already run: only it gives the play
+ * button a `data-state`. On other pages that is null.
+ */
 const RECORD = `(() => {
 	window.__shifts = [];
 	new PerformanceObserver((list) => {
@@ -70,7 +74,11 @@ const RECORD = `(() => {
 			});
 		}
 	}).observe({ type: "layout-shift", buffered: true });
-	new PerformanceObserver(() => window.__shipfrPainted?.()).observe({ type: "paint", buffered: true });
+	new PerformanceObserver(() => {
+		if (window.__heroAtPaint === undefined)
+			window.__heroAtPaint = document.querySelector("[data-hero-play]")?.hasAttribute("data-state") ?? null;
+		window.__shipfrPainted?.();
+	}).observe({ type: "paint", buffered: true });
 })();`;
 
 /** Sets the page's sans-serif stack, from the start: a style added to the head as soon as there is one. */
@@ -242,8 +250,11 @@ describe.skipIf(browser === null)("the landing page, its scripts late", () => {
 				init: RECORD,
 				before: async (page) => {
 					await page.exposeFunction("__shipfrPainted", () => painted());
-					// Every script waits until the page has painted and a little more, as on a slow phone whose first paint
-					// comes before its scripts have arrived. The page's load waits for them, so they have run by the end.
+					// Every external script waits until the page has painted and a little more, as on a slow phone whose first
+					// paint comes before its scripts have arrived. The hero's script is an inline module, which no route sees:
+					// it waits because module scripts run in document order, behind the page's external module (Astro's
+					// prefetch script). The test checks that it did, so a build that ships the scripts otherwise fails here
+					// instead of passing without holding the hero back. The page's load waits for them all.
 					await page.route(/\.js$/, async (route) => {
 						await firstPaint;
 						await new Promise((resolve) => setTimeout(resolve, 200));
@@ -253,13 +264,18 @@ describe.skipIf(browser === null)("the landing page, its scripts late", () => {
 			});
 			try {
 				const { total, shifts } = await shiftsAfterFonts(opened.page);
-				// The hero's script has run: the terminal types.
+				// The hero's script had not run at the first paint, and has run by the end.
+				const hero = await js<{ atPaint: boolean | null; atEnd: boolean }>(
+					opened.page,
+					`({ atPaint: window.__heroAtPaint, atEnd: document.querySelector("[data-hero-play]").hasAttribute("data-state") })`,
+				);
 				expect(
-					await js<boolean>(
-						opened.page,
-						`document.querySelector("[data-hero-visual]").hasAttribute("data-static")`,
-					),
-				).toBe(false);
+					hero,
+					"the hero's script ran before the first paint, so this load held nothing back",
+				).toEqual({
+					atPaint: false,
+					atEnd: true,
+				});
 				expect(total, describeShifts(shifts)).toBeLessThan(0.01);
 			} finally {
 				await opened.close();
