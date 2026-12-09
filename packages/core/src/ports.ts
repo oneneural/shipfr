@@ -2352,7 +2352,53 @@ export interface BundleReader {
 	 * over that file alone, in the bundle's form; `files` is 0. A folder is `unreadable`.
 	 */
 	readFile(base: string, path: string): Promise<BundleRead>;
+	/**
+	 * The `markdown` reader's source (ADR 0034): one Markdown file at `path` resolved against `base`, or every Markdown
+	 * file under that folder, sorted by path; a Markdown file's name ends in `.md` or `.markdown`, in any case. Names starting with `.` and what is under them are skipped; a symbolic link inside
+	 * the folder (to a file or a folder, of any name) is never followed, and goes in `skipped` with any entry that is
+	 * neither a file nor a folder. More than `MARKDOWN_MAX_FILES` files is `too_many_files`, and more than
+	 * `limits.import_bytes` together is `too_large`, both found while listing, before any file is read.
+	 */
+	readMarkdown(base: string, path: string): Promise<MarkdownRead>;
 }
+
+/** The most Markdown files one folder may give the `markdown` reader (ADR 0034). */
+export const MARKDOWN_MAX_FILES = 10_000;
+
+/** One Markdown file of the source: its path relative to the folder (for one file, its name), and its bytes. */
+export interface MarkdownFile {
+	readonly path: string;
+	readonly bytes: Uint8Array;
+}
+
+export type MarkdownRead =
+	| {
+			readonly kind: "read";
+			/** The folder's or the file's real path. */
+			readonly path: string;
+			readonly folder: boolean;
+			readonly files: readonly MarkdownFile[];
+			/** Entries left out: a symbolic link, or anything that is not a file or folder. */
+			readonly skipped: readonly { readonly path: string; readonly reason: string }[];
+			/** `sha256:` over each file, sorted by path: its path, a line feed, its hexadecimal SHA-256 and a line feed. */
+			readonly revision: string;
+	  }
+	| { readonly kind: "missing" }
+	/** Together larger than `limits.import_bytes` (ADR 0033), `max`: never read. */
+	| {
+			readonly kind: "too_large";
+			readonly path: string;
+			readonly size: number;
+			readonly max: number;
+	  }
+	/** A folder holding more than `max` Markdown files: never read. */
+	| {
+			readonly kind: "too_many_files";
+			readonly path: string;
+			readonly files: number;
+			readonly max: number;
+	  }
+	| { readonly kind: "unreadable"; readonly message: string };
 
 export interface IdGenerator {
 	/** A new UUIDv7 in lowercase canonical form. */

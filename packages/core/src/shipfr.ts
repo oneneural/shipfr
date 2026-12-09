@@ -12,6 +12,7 @@ import {
 	type Diagnostic,
 	type ExecutionRunner,
 	type ExecutionWorkspaceInput,
+	IMPORT_FILE_READERS,
 	type ImageReader,
 	type IssueClaim,
 	type Outcome,
@@ -1302,13 +1303,14 @@ function buildShipfr(ports: Ports): Shipfr {
 		// `export bundle` (SHIP-315.1): reads the project and writes nothing.
 		exportBundle: ({ scope }) =>
 			guard(() => inProject(scope, "read", (project) => exportBundle(reader.content, project))),
-		// `import csv|json` (ADR 0019 section 3, SHIP-293.4): a file through the config's columns or paths.
+		// `import csv|json` (ADR 0019 section 3, SHIP-293.4): a file through the config's columns or paths; `import
+		// markdown` (ADR 0034): a folder of Markdown files, or one, through its keys.
 		importFile: ({ scope, reader: kind, file, ...rest }) =>
 			guard(async (): Promise<Outcome<BundleImportResult>> => {
 				const readers = { content: reader.content, bundle: ports.bundle, clock: ports.clock };
-				if (kind !== "csv" && kind !== "json") {
-					return failure("invalid_input", "Choose the csv or json reader.", {
-						details: { field: "reader", allowed: ["csv", "json"] },
+				if (!(IMPORT_FILE_READERS as readonly string[]).includes(kind)) {
+					return failure("invalid_input", "Choose the csv, json or markdown reader.", {
+						details: { field: "reader", allowed: [...IMPORT_FILE_READERS] },
 					});
 				}
 				const input = { ...rest, bundle: file };

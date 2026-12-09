@@ -25,8 +25,18 @@ import {
 	tilde,
 } from "./format.ts";
 
-/** The readers of a file through `columns` or `paths` (SHIP-293.4). */
-type ImportFileReader = "csv" | "json";
+/** The readers of a file through `columns` or `paths` (SHIP-293.4), or of Markdown through `keys` (ADR 0034). */
+type ImportFileReader = "csv" | "json" | "markdown";
+
+/** How output names a file reader's source: `the CSV file`, `the Markdown source`. */
+function sourceName(reader: ImportFileReader): string {
+	return reader === "markdown" ? "the Markdown source" : `the ${reader.toUpperCase()} file`;
+}
+
+/** The config key a file reader's columns are under. */
+function columnsKey(reader: ImportFileReader): "columns" | "paths" | "keys" {
+	return reader === "csv" ? "columns" : reader === "json" ? "paths" : "keys";
+}
 
 // Human output of `import backlog-md` (ADR 0017) and `import bundle` (ADR 0019): the dry run's whole plan, in the order
 // a person checks it; what the import wrote; and every difference the check found. `import bundle --init` says what it
@@ -118,13 +128,21 @@ function bundleView(
 						"Bundle",
 						`${source.name}${source.converter === null ? "" : `, written by ${source.converter}`}${source.exported_at === null ? "" : ` on ${source.exported_at}`}`,
 					]
-				: [
-						"Reader",
-						`${reader}, through the config file's ${reader === "csv" ? "columns" : "paths"}`,
-					],
+				: ["Reader", `${reader}, through the config file's ${columnsKey(reader)}`],
 			...(config === null
 				? []
 				: ([["Config", `${config.path}  ${shortRevision(config.revision)}`]] as const)),
+			// Each entry of a Markdown source left unread (a symbolic link), in every mode, so none goes unnoticed.
+			...(source.skipped === undefined || source.skipped.length === 0
+				? []
+				: ([
+						[
+							"Not read",
+							ctx.style.warning(
+								`${count(source.skipped.length, "entry", "entries")}: ${source.skipped.map((e) => `${e.path} (${e.reason})`).join(", ")}`,
+							),
+						],
+					] as const)),
 		],
 		ownWorkflow: "the project's own (statuses mapped by the config file)",
 		statusHead: "SOURCE",
@@ -136,7 +154,7 @@ function bundleView(
 		equal:
 			reader === "bundle"
 				? "every issue, milestone, document and comment is what the import makes of the bundle."
-				: `every issue and milestone is what the import makes of the ${reader.toUpperCase()} file.`,
+				: `every issue and milestone is what the import makes of ${sourceName(reader)}.`,
 		again: (flags) => {
 			const project = result.project.key ?? tilde(result.project.path, ctx.home);
 			const name = config === null ? "" : config.path.slice(config.path.lastIndexOf("/") + 1, -3);
@@ -183,24 +201,31 @@ function bundleInit(
 ): string {
 	const { style } = ctx;
 	const view = bundleView(init, ctx, reader);
-	const source = reader === "bundle" ? "the bundle" : `the ${reader.toUpperCase()} file`;
+	const source = reader === "bundle" ? "the bundle" : sourceName(reader);
 	// A file's columns or paths, with what the config maps each to and a few values, shown here and never written.
 	const fileColumns =
 		init.columns === undefined
 			? []
-			: [
-					"",
-					style.bold(reader === "csv" ? "Columns" : "Paths"),
-					...columns([
-						[reader === "csv" ? "COLUMN" : "PATH", "MAPS TO", "RECORDS", "SAMPLES"],
-						...init.columns.map((c) => [
-							c.name,
-							c.target === "?" ? style.warning("?") : c.target,
-							String(c.records),
-							c.samples.join(" | "),
-						]),
-					]).map((line, i) => `  ${i === 0 ? style.dim(line) : line}`),
-				];
+			: init.columns.length === 0
+				? ["", `${style.bold("Keys")}  none`]
+				: [
+						"",
+						style.bold(reader === "csv" ? "Columns" : reader === "json" ? "Paths" : "Keys"),
+						...columns([
+							[
+								reader === "csv" ? "COLUMN" : reader === "json" ? "PATH" : "KEY",
+								"MAPS TO",
+								"RECORDS",
+								"SAMPLES",
+							],
+							...init.columns.map((c) => [
+								c.name,
+								c.target === "?" ? style.warning("?") : c.target,
+								String(c.records),
+								c.samples.join(" | "),
+							]),
+						]).map((line, i) => `  ${i === 0 ? style.dim(line) : line}`),
+					];
 	const gaps = (title: string, list: readonly ImportConfigGap[]): string[] =>
 		list.length === 0
 			? []
@@ -371,6 +396,15 @@ function importCheck(
 					d.path ?? d.source ?? "-",
 				]),
 			]).map((line, i) => `  ${i === 0 ? style.dim(line) : line}`),
+		);
+	}
+	const lossy = "lossy" in check ? (check.lossy ?? []) : [];
+	for (const item of lossy) {
+		lines.push(
+			"",
+			style.bold(`Not compared (${count(item.records, "entry", "entries")})`),
+			`  ${item.message}`,
+			...(item.values ?? []).map((value) => `  ${style.warning(value)}`),
 		);
 	}
 	lines.push(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { openFence, readHeadings } from "../src/index.ts";
+import { openFence, readHeadings, readTaskItems } from "../src/index.ts";
 
 // ADR 0027, append under a heading: the headings a body writes, with where they are.
 
@@ -95,5 +95,57 @@ describe("openFence", () => {
 		expect(openFence("- ```\n  code\n\nAfter\n")).toBeNull();
 		expect(openFence("")).toBeNull();
 		expect(openFence("```js\r\nlet a;\r\n```")).toBeNull();
+	});
+});
+
+// ADR 0034, the Markdown import's `split: task`: the task items a body's top-level lists hold.
+describe("readTaskItems", () => {
+	const items = (body: string) =>
+		readTaskItems(body).map((t) => [t.checked, t.text, t.nested, t.line, t.endLine]);
+
+	it("finds top-level task items with their nested lines unindented", () => {
+		const body = [
+			"# TODO",
+			"",
+			"- [ ] Rotate the keys",
+			"  Every key, then check.",
+			"",
+			"  ```sh",
+			"    make rotate",
+			"  ```",
+			"  - [ ] a nested task stays in the body",
+			"- [x] Renew the cert   ",
+			"- plain item",
+			"",
+			"1. [X] Numbered",
+			"",
+			"Text after.",
+			"",
+		].join("\n");
+		expect(items(body)).toStrictEqual([
+			[
+				false,
+				"Rotate the keys",
+				"Every key, then check.\n\n```sh\n  make rotate\n```\n- [ ] a nested task stays in the body",
+				3,
+				9,
+			],
+			[true, "Renew the cert", "", 10, 10],
+			[true, "Numbered", "", 13, 13],
+		]);
+	});
+
+	it("leaves out task items in code, quotes and nested lists, and keeps CRLF", () => {
+		const body = "```\n- [ ] code\n```\n> - [ ] quoted\n\n* [ ] One\r\n  under\r\n+ [x]\r\n";
+		expect(items(body)).toStrictEqual([
+			[false, "One", "under", 6, 7],
+			[true, "", "", 8, 8],
+		]);
+	});
+
+	it("gives offsets from the start of the item's first line", () => {
+		const body = "Intro\n\n  - [ ] Indented\n";
+		const [item] = readTaskItems(body);
+		expect(item === undefined ? "" : body.slice(item.start, item.end)).toBe("  - [ ] Indented");
 	});
 });

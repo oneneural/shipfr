@@ -222,7 +222,11 @@ export type ImportLossyItem =
 	/** A CSV or JSON record with no id or key takes its row or record number as its id (SHIP-293.4). */
 	| "row_id"
 	/** Columns or paths the config maps to `skip` are not imported (SHIP-293.4). */
-	| "skipped";
+	| "skipped"
+	/** Markdown text before the first split point (a heading or task item), or between them, is not imported (ADR 0034). */
+	| "preamble"
+	/** An entry of a Markdown source the reader doesn't read, such as a symbolic link (ADR 0034). */
+	| "unread";
 
 /** One file the import would write, relative to the project's root. */
 export interface ImportPlannedFile {

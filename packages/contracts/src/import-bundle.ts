@@ -3,6 +3,7 @@ import type { Diagnostic } from "./diagnostic.ts";
 import type {
 	BacklogImportApplied,
 	BacklogImportCheck,
+	ImportLossy,
 	ImportProject,
 	ImportReport,
 } from "./import.ts";
@@ -305,17 +306,22 @@ export interface ImportBundleInput extends SecretAllowance {
 
 export type BundleImportMode = "init" | "dry_run" | "apply" | "verify";
 
+/** The readers `importFile` has: a CSV or JSON file (SHIP-293.4), or Markdown (ADR 0034). */
+export const IMPORT_FILE_READERS = ["csv", "json", "markdown"] as const;
+export type ImportFileReader = (typeof IMPORT_FILE_READERS)[number];
+
 /**
- * `importFile` (ADR 0019 section 3, SHIP-293.4): a CSV or JSON file into a project through `.shipfr/imports/<name>.md`
- * and its `columns` or `paths`, on the bundle's pipeline. Its modes, revisions and answers are `importBundle`'s.
+ * `importFile` (ADR 0019 section 3, SHIP-293.4; ADR 0034 for `markdown`): a CSV or JSON file, or Markdown, into a
+ * project through `.shipfr/imports/<name>.md` and its `columns`, `paths` or `keys`, on the bundle's pipeline. Its modes,
+ * revisions and answers are `importBundle`'s.
  */
 export interface ImportFileInput extends SecretAllowance {
 	readonly scope: Scope;
-	readonly reader: "csv" | "json";
-	/** The CSV or JSON file, relative to `scope.cwd`. */
+	readonly reader: ImportFileReader;
+	/** The file, or for `markdown` the folder or file, to read, relative to `scope.cwd`. */
 	readonly file: string;
 	readonly mode: BundleImportMode;
-	/** The config file's name, `.shipfr/imports/<name>.md`; the reader's (`csv`, `json`) when absent. */
+	/** The config file's name, `.shipfr/imports/<name>.md`; the reader's (`csv`, `json`, `markdown`) when absent. */
 	readonly name?: string;
 	readonly source_revision?: string;
 	readonly config_revision?: string;
@@ -340,6 +346,14 @@ export interface BundleImportSource extends ImportBundleSummary {
 	readonly title: string | null;
 	readonly converter: string | null;
 	readonly exported_at: string | null;
+	/** For `markdown`: each entry under the source the reader did not read (a symbolic link), by path, with why. */
+	readonly skipped?: readonly ImportSkippedEntry[];
+}
+
+/** An entry of a Markdown source left unread, relative to the source folder, and why. */
+export interface ImportSkippedEntry {
+	readonly path: string;
+	readonly reason: string;
 }
 
 /** A value the config leaves undecided (`"?"`) or doesn't place, and how many records hold it. */
@@ -397,6 +411,8 @@ export interface BundleImportApplied extends Omit<BacklogImportApplied, "source"
 export interface BundleImportCheck extends Omit<BacklogImportCheck, "source"> {
 	readonly source: BundleImportSource;
 	readonly config: ImportConfigFile;
+	/** For `markdown`: what of the source the check can't compare because it was never read (`unread`). */
+	readonly lossy?: readonly ImportLossy[];
 }
 
 /** What `importBundle` answers, told apart by `mode`. */

@@ -49,6 +49,7 @@ import {
 	type InitEntry,
 	initConfigText,
 	isImportName,
+	type MarkdownSplit,
 	namespaceOf,
 	readImportConfig,
 } from "./import-config.ts";
@@ -64,6 +65,7 @@ import {
 	readTable,
 	suggestColumns,
 } from "./import-file.ts";
+import { defaultSplit, markdownTable } from "./import-markdown.ts";
 import {
 	type BundleEntry,
 	type GeneratedWorkflow,
@@ -82,10 +84,10 @@ import {
 } from "./import-plan.ts";
 import { checked, compareImport } from "./import-verify.ts";
 import { journaledWrite, type WriteSession } from "./journal.ts";
-import { limitExceeded } from "./limits.ts";
+import { documentBytes, limitExceeded } from "./limits.ts";
 import { nameUid } from "./name-uid.ts";
 import { failure, success } from "./outcome.ts";
-import type { BundleReader, Clock, ContentReader, Ports } from "./ports.ts";
+import type { BundleReader, Clock, ContentReader, MarkdownFile, Ports } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
 import { wholeSeconds } from "./time.ts";
 import { isIssueType } from "./values.ts";
@@ -110,16 +112,18 @@ const SOURCE_REVISION = /^sha256:[0-9a-f]{64}$/;
 const UNDECIDED = "?";
 const RECORD_KINDS: readonly ImportRecordKind[] = ["issue", "milestone", "document", "comment"];
 
-/** How messages name the source and its command: a bundle, or a CSV or JSON file (SHIP-293.4). */
+/** How messages name the source and its command: a bundle, a CSV or JSON file (SHIP-293.4), or Markdown (ADR 0034). */
 function wordsOf(reader: ImportReader): { readonly noun: string; readonly command: string } {
-	return reader === "bundle"
-		? { noun: "bundle", command: "shipfr import bundle <bundle>" }
-		: { noun: `${reader.toUpperCase()} file`, command: `shipfr import ${reader} <file>` };
+	if (reader === "bundle") return { noun: "bundle", command: "shipfr import bundle <bundle>" };
+	if (reader === "markdown") {
+		return { noun: "Markdown source", command: "shipfr import markdown <path>" };
+	}
+	return { noun: `${reader.toUpperCase()} file`, command: `shipfr import ${reader} <file>` };
 }
 
 /** The config key a file reader's columns are under. */
-function columnsKeyOf(reader: FileReader): "columns" | "paths" {
-	return reader === "csv" ? "columns" : "paths";
+function columnsKeyOf(reader: FileReader): "columns" | "paths" | "keys" {
+	return reader === "csv" ? "columns" : reader === "json" ? "paths" : "keys";
 }
 
 /** What the bundle holds of each value a config maps, with record counts. */
@@ -698,9 +702,21 @@ function readBundle(
 			values: file.skipped,
 		});
 	}
+	if (file !== undefined && file.preamble.length > 0) {
+		lossy.push({
+			item: "preamble",
+			message: lossyMessage("preamble"),
+			records: file.preamble.length,
+			values: file.preamble.map(
+				(p) => `${p.file} (${p.lines} ${p.lines === 1 ? "line" : "lines"})`,
+			),
+		});
+	}
 	if (stats.comments > 0 && config.comments === "skip") {
 		lossy.push({ item: "comment", message: lossyMessage("comment"), records: stats.comments });
 	}
+	const unread = unreadLossy(summary);
+	if (unread !== null) lossy.push(unread);
 	return {
 		header,
 		entries,
@@ -741,13 +757,22 @@ async function readSource(
 	});
 }
 
+/** A file reader's source: a CSV or JSON file's bytes, or the Markdown files (ADR 0034). */
+type FileSource =
+	| { readonly bytes: Uint8Array; readonly markdown?: undefined }
+	| {
+			readonly bytes?: undefined;
+			readonly markdown: { readonly files: readonly MarkdownFile[]; readonly folder: boolean };
+	  };
+
 /** A CSV or JSON file as every mode reads it: its bytes and its summary, named by the reader (SHIP-293.4). */
 async function readFileSource(
 	reader: BundleReader,
 	kind: FileReader,
 	given: unknown,
 	cwd: string,
-): Promise<Outcome<{ bytes: Uint8Array; summary: BundleImportSource }>> {
+): Promise<Outcome<FileSource & { summary: BundleImportSource }>> {
+	if (kind === "markdown") return readMarkdownSource(reader, given, cwd);
 	if (typeof given !== "string" || given.trim() === "") {
 		return failure(
 			"invalid_input",
@@ -787,14 +812,98 @@ async function readFileSource(
 	});
 }
 
+/**
+ * The `markdown` reader's source (ADR 0034): a folder's `*.md` files or one file, only read. Too many files, or more
+ * than `limits.import_bytes` together, is refused before any file is read.
+ */
+async function readMarkdownSource(
+	reader: BundleReader,
+	given: unknown,
+	cwd: string,
+): Promise<Outcome<FileSource & { summary: BundleImportSource }>> {
+	if (typeof given !== "string" || given.trim() === "") {
+		return failure(
+			"invalid_input",
+			"Give the folder of Markdown files, or the one Markdown file, such as notes or TODO.md.",
+			{ details: { field: "file" } },
+		);
+	}
+	const read = await reader.readMarkdown(cwd, given);
+	if (read.kind === "too_large") {
+		return limitExceeded("import_bytes", read.max, read.size, given, read.path);
+	}
+	if (read.kind === "too_many_files") {
+		return failure(
+			"import.source_invalid",
+			`${given} holds more than ${read.max.toLocaleString("en-US")} Markdown files, more than one import reads; nothing was read.`,
+			{
+				hint: "Import its folders one at a time, each with its own --name.",
+				details: { path: given, reason: "too_many_files", max: read.max },
+			},
+		);
+	}
+	if (read.kind !== "read") {
+		const why = read.kind === "missing" ? "there is nothing there" : `${read.message}`;
+		return failure("import.source_invalid", `${given} can't be read: ${why}.`, {
+			details: { path: given, reason: read.kind },
+		});
+	}
+	if (read.files.length === 0) {
+		return failure(
+			"import.source_invalid",
+			`${given} holds no Markdown files (*.md or *.markdown).${read.skipped.length === 0 ? "" : ` It holds ${read.skipped.length === 1 ? "an entry" : `${read.skipped.length} entries`} the reader doesn't read: ${read.skipped.map((e) => `${e.path} (${e.reason})`).join(", ")}.`}`,
+			{
+				details: { path: given, reason: "no_files" },
+			},
+		);
+	}
+	return success({
+		markdown: { files: read.files, folder: read.folder },
+		summary: {
+			path: read.path,
+			revision: read.revision,
+			lines: read.files.reduce((sum, file) => sum + fileLines(file.bytes), 0),
+			files: read.files.length,
+			name: "markdown",
+			title: read.path.slice(read.path.lastIndexOf("/") + 1),
+			converter: null,
+			exported_at: null,
+			// Never silent: each entry left unread is in every mode's source, and a lossy item of the plan and the check.
+			skipped: read.skipped.map((entry) => ({ path: entry.path, reason: entry.reason })),
+		},
+	});
+}
+
+/** How a file reader reads its source: CSV's delimiter, JSON's records path, Markdown's split. */
+interface TableReading {
+	readonly delimiter: string;
+	readonly records: string | null;
+	readonly split: MarkdownSplit | null;
+	readonly headingLevel: number;
+	/** The config's `columns`, `paths` or `keys`; none at `--init`. */
+	readonly columns?: ReadonlyMap<string, FileTarget | "?">;
+}
+
 /** The file read as a table with the config's delimiter or records path; `import.source_invalid` when it can't be. */
 function tableOf(
 	kind: FileReader,
-	bytes: Uint8Array,
+	source: FileSource,
 	summary: BundleImportSource,
-	options: { readonly delimiter: string; readonly records: string | null },
+	options: TableReading,
+	documentBytes: number,
 ): Outcome<FileTable> {
-	const read = readTable(kind, bytes, options);
+	if (source.markdown !== undefined) {
+		return success(
+			markdownTable(source.markdown.files, {
+				split: options.split ?? defaultSplit(source.markdown.folder),
+				headingLevel: options.headingLevel,
+				documentBytes,
+				keys: new Set([...(options.columns?.keys() ?? [])].map((key) => key.toLowerCase())),
+			}),
+		);
+	}
+	if (kind === "markdown") return failure("internal", "The Markdown source was not read.");
+	const read = readTable(kind, source.bytes, options);
 	if (read.ok) return success(read.table);
 	const first = read.diagnostics[0];
 	return failure(
@@ -986,7 +1095,13 @@ export async function initBundleImport(
 						stats = statsOf(parsed);
 					} else {
 						const kind = reader as FileReader;
-						const table = tableOf(kind, source.value.bytes, summary, read.config);
+						const table = tableOf(
+							kind,
+							source.value,
+							summary,
+							read.config,
+							documentBytes(ports.content),
+						);
 						if (!table.ok) return table;
 						// The columns the file gained or lost are answered, not refused.
 						const coverage = coverageOf(table.value, read.config.columns);
@@ -1028,9 +1143,36 @@ export async function initBundleImport(
 				else {
 					// The delimiter or records path found in the file, and each column matched by name, else "?".
 					const kind = reader as FileReader;
-					const options = optionsOf(kind, source.value.bytes);
-					const table = tableOf(kind, source.value.bytes, summary, options);
+					const markdown = source.value.markdown;
+					let options: TableReading =
+						markdown === undefined
+							? {
+									...optionsOf(kind as "csv" | "json", source.value.bytes ?? new Uint8Array()),
+									split: null,
+									headingLevel: 2,
+								}
+							: {
+									delimiter: ",",
+									records: null,
+									split: defaultSplit(markdown.folder),
+									headingLevel: 2,
+								};
+					let table = tableOf(kind, source.value, summary, options, documentBytes(ports.content));
 					if (!table.ok) return table;
+					// One file with no heading to split at but task items is a TODO list: --init writes split: task.
+					if (markdown !== undefined && !markdown.folder && table.value.records.length === 0) {
+						const tasks = tableOf(
+							kind,
+							source.value,
+							summary,
+							{ ...options, split: "task" },
+							documentBytes(ports.content),
+						);
+						if (tasks.ok && tasks.value.records.length > 0) {
+							options = { ...options, split: "task" };
+							table = tasks;
+						}
+					}
 					const suggested = suggestColumns(kind, table.value.columns);
 					parsed = builtParsed(
 						fileBundle(table.value, { columns: suggested, listSeparator: "," }, summary),
@@ -1040,6 +1182,9 @@ export async function initBundleImport(
 						reader: kind,
 						delimiter: options.delimiter,
 						records: options.records,
+						...(options.split === null
+							? {}
+							: { split: options.split, headingLevel: options.headingLevel }),
 						columns: columns.map((c) => ({
 							from: c.name,
 							to: c.target,
@@ -1049,7 +1194,22 @@ export async function initBundleImport(
 					};
 				}
 				const stats = statsOf(parsed);
-				const made = initContent(parsed, stats, target.value, namespace);
+				let made = initContent(parsed, stats, target.value, namespace);
+				// Markdown's status words (ADR 0034): with no key mapped to status, every status is a word; with one, `open` is
+				// the word of a record without the key (ADR 0034, as built), unless the source gives a status of that name.
+				if (file?.reader === "markdown") {
+					const keyed = file.columns.some((c) => c.to === "status");
+					made = {
+						...made,
+						statuses: keyed
+							? made.statuses.map((e) =>
+									e.from === "open" && e.to === UNDECIDED
+										? (wordStatuses([e], target.value)[0] ?? e)
+										: e,
+								)
+							: wordStatuses(made.statuses, target.value),
+					};
+				}
 				const content: InitContent = file === undefined ? made : { ...made, file };
 				const bytes = new TextEncoder().encode(initConfigText(content));
 				const created = await ports.content.createImportConfig(
@@ -1090,6 +1250,30 @@ export async function initBundleImport(
 			},
 		);
 		return decorate(made, gate.value, undefined);
+	});
+}
+
+/**
+ * The status words a Markdown record takes without a key (ADR 0034), as `--init` writes them: `open` to the
+ * workflow's first state, where a new issue starts (ADR 0034, as built); `unchecked` to its first backlog state, else its
+ * first state; `checked` to its first done state; `"?"` when the workflow has none.
+ */
+function wordStatuses(entries: readonly InitEntry[], target: ImportTarget): InitEntry[] {
+	const states = target.workflow.states ?? [];
+	const first = (category: WorkflowCategory): string | undefined =>
+		states.find((s) => s.category === category)?.slug;
+	return entries.map((entry) => {
+		const backlog = entry.from === "unchecked" ? first("backlog") : undefined;
+		const to = entry.from === "checked" ? first("done") : (backlog ?? states[0]?.slug);
+		const note =
+			entry.from === "checked"
+				? "the first done state"
+				: backlog === undefined
+					? "the first state"
+					: "the first backlog state";
+		return to === undefined
+			? { from: entry.from, to: UNDECIDED, records: entry.records }
+			: { from: entry.from, to, records: entry.records, note };
 	});
 }
 
@@ -1193,7 +1377,7 @@ async function planBundle(
 		stats = statsOf(parsed);
 	} else {
 		const kind = reader as FileReader;
-		const table = tableOf(kind, source.value.bytes, summary, config);
+		const table = tableOf(kind, source.value, summary, config, documentBytes(readers.content));
 		if (!table.ok) return table;
 		const records = fileRecords(kind, table.value, summary, config, path, keyLines);
 		if (!records.ok) return records;
@@ -1590,6 +1774,7 @@ export async function verifyBundleImport(
 			`${line ?? "A line"} can't be read as a record, so nothing of it was imported.`,
 		level2: [],
 	});
+	const unread = unreadLossy(report.source);
 	return checked<BundleImportCheck>({
 		mode: "verify",
 		project: projectOf(project),
@@ -1600,5 +1785,18 @@ export async function verifyBundleImport(
 		counts: compared.counts,
 		differences: compared.differences,
 		equal: compared.differences.length === 0,
+		...(unread === null ? {} : { lossy: [unread] }),
 	});
+}
+
+/** The lossy `unread` of a Markdown source with entries left unread (a symbolic link), each with why; else null. */
+function unreadLossy(source: BundleImportSource): ImportLossy | null {
+	const skipped = source.skipped ?? [];
+	if (skipped.length === 0) return null;
+	return {
+		item: "unread",
+		message: lossyMessage("unread"),
+		records: skipped.length,
+		values: skipped.map((entry) => `${entry.path} (${entry.reason})`),
+	};
 }

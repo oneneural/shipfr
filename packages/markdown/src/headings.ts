@@ -85,3 +85,100 @@ export function openFence(body: string): number | null {
 	}
 	return null;
 }
+
+/**
+ * A task-list item at the top level of a Markdown body (`- [ ] Ship it`, `- [x] Done`), as the Markdown import splits a
+ * file by task (ADR 0034). Positions are in the body as given.
+ */
+export interface TaskItem {
+	readonly checked: boolean;
+	/** The item's first line after its `[ ]` or `[x]`, trailing spaces trimmed. */
+	readonly text: string;
+	/** The item's lines after the first, each without the indentation that nests it under the item; blank lines and the line break at the end left out. */
+	readonly nested: string;
+	/** Where the item is: `[start, end)` in UTF-16 code units of the body, from the start of its first line. */
+	readonly start: number;
+	readonly end: number;
+	/** Its first line in the body, from 1, and its last. */
+	readonly line: number;
+	readonly endLine: number;
+}
+
+/** A task item's first line: up to three spaces, a bullet or a number, then `[ ]` or `[x]`. */
+const TASK_LINE = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+)\[([ xX])\](?=[ \t]|$)[ \t]*/;
+
+/**
+ * Every task-list item of a list at the top level of a Markdown body, in order (CommonMark lists, as `readHeadings`
+ * reads headings). An item of a nested list, or in a quote or code, is not one; neither is a list item without `[ ]` or
+ * `[x]`. Reads only.
+ */
+export function readTaskItems(body: string): TaskItem[] {
+	if (!/\[[ xX]\]/.test(body)) return [];
+	const items: TaskItem[] = [];
+	for (const node of fromMarkdown(body).children) {
+		if (node.type !== "list") continue;
+		for (const item of node.children) {
+			const position = (item as BlockNode).position;
+			if (position === undefined) continue;
+			const { start, end } = position;
+			if (start.offset === undefined || end.offset === undefined) continue;
+			const lineStart = Math.max(
+				body.lastIndexOf("\n", start.offset - 1),
+				body.lastIndexOf("\r", start.offset - 1),
+			);
+			const from = lineStart + 1;
+			const lines = linesOf(body.slice(from, end.offset));
+			const first = lines[0];
+			if (first === undefined) continue;
+			const task = TASK_LINE.exec(first.text);
+			if (task === null) continue;
+			const indent = (task[1] ?? "").length + (task[2] ?? "").length + widthOf(task[3] ?? "");
+			const nested = lines.slice(1).map((l) => ({ ...l, text: unindent(l.text, indent) }));
+			while (nested.length > 0 && (nested.at(-1)?.text ?? "").trim() === "") nested.pop();
+			items.push({
+				checked: task[4] !== " ",
+				text: first.text.slice(task[0].length).trimEnd(),
+				nested: nested
+					.map((l, i) => (i === nested.length - 1 ? l.text : l.text + l.ending))
+					.join(""),
+				start: from,
+				end: end.offset,
+				line: start.line,
+				endLine: end.line,
+			});
+		}
+	}
+	return items;
+}
+
+/** A text's lines, each with its line ending (none for the last when the text doesn't end with one). */
+function linesOf(text: string): { text: string; ending: string }[] {
+	const out: { text: string; ending: string }[] = [];
+	const pattern = /([^\r\n]*)(\r\n|\r|\n|$)/g;
+	for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
+		if (match[0] === "") break;
+		out.push({ text: match[1] ?? "", ending: match[2] ?? "" });
+	}
+	return out;
+}
+
+/** How many columns leading whitespace takes: a tab to the next multiple of four. */
+function widthOf(space: string): number {
+	let width = 0;
+	for (const char of space) width = char === "\t" ? width + 4 - (width % 4) : width + 1;
+	return width;
+}
+
+/** A line without up to `columns` columns of leading whitespace (a tab that overshoots is taken whole). */
+function unindent(line: string, columns: number): string {
+	let width = 0;
+	let i = 0;
+	while (i < line.length && width < columns) {
+		const char = line[i];
+		if (char === " ") width++;
+		else if (char === "\t") width += 4 - (width % 4);
+		else break;
+		i++;
+	}
+	return line.slice(i);
+}

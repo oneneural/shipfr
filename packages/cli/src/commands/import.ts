@@ -196,28 +196,45 @@ export function registerImport(cli: Runner, program: Command): void {
 		});
 
 	// `import csv` and `import json` (ADR 0019 section 3, SHIP-293.4): a file through the config's columns or paths, with
-	// the bundle's modes, revisions and output.
-	for (const reader of ["csv", "json"] as const) {
-		const what = reader === "csv" ? "columns" : "paths";
+	// the bundle's modes, revisions and output; `import markdown` (ADR 0034): a folder of Markdown files, or one, through
+	// its keys.
+	for (const reader of ["csv", "json", "markdown"] as const) {
+		const what = reader === "csv" ? "columns" : reader === "json" ? "paths" : "keys";
+		const source = {
+			csv: "a spreadsheet saved as CSV (a header row, then one issue per row)",
+			json: "a JSON export (an array of objects, or an object holding one)",
+			markdown:
+				"a folder of Markdown files (an issue per file), or one file (an issue per heading, or per task item)",
+		}[reader];
+		const which = {
+			csv: "which column is which key",
+			json: "which path is which key",
+			markdown: "how it splits and which frontmatter key or key line is which",
+		}[reader];
 		group
-			.command(`${reader} <file>`)
+			.command(`${reader} <${reader === "markdown" ? "path" : "file"}>`)
 			.description(
-				`import a ${reader === "csv" ? "spreadsheet saved as CSV (a header row, then one issue per row)" : "JSON export (an array of objects, or an object holding one)"} into a project through .shipfr/imports/<name>.md, whose ${what} say which ${reader === "csv" ? "column" : "path"} is which key, adding records only: --init writes that file pre-filled, --dry-run reports every file it would write, --apply writes them, --verify proves nothing was lost`,
+				`import ${source} into a project through .shipfr/imports/<name>.md, whose ${what} say ${which}, adding records only and never changing the source: --init writes that file pre-filled, --dry-run reports every file it would write, --apply writes them, --verify proves nothing was lost`,
 			)
 			.option(
 				"--init",
-				`write .shipfr/imports/<name>.md pre-filled from the file's ${what} and the project; never overwrites it`,
+				`write .shipfr/imports/<name>.md pre-filled from the ${reader === "markdown" ? "source's" : "file's"} ${what} and the project; never overwrites it`,
 			)
 			.option("--dry-run", "report the plan and write nothing")
 			.option(
 				"--apply",
 				"import, once, all or nothing, adding records only (needs --source-revision and --config-revision from the dry run, and --plan-revision in a project in use)",
 			)
-			.option("--verify", "compare every imported record with the file and list each difference")
+			.option(
+				"--verify",
+				`compare every imported record with the ${reader === "markdown" ? "source" : "file"} and list each difference`,
+			)
 			.option("--name <name>", `the config file's name (default: ${reader})`)
 			.option(
 				"--source-revision <revision>",
-				"with --apply: the file revision the dry run printed; a file changed since is refused",
+				reader === "markdown"
+					? "with --apply: the source revision the dry run printed; a source changed since is refused"
+					: "with --apply: the file revision the dry run printed; a file changed since is refused",
 			)
 			.option(
 				"--config-revision <revision>",

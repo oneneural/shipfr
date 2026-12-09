@@ -241,6 +241,12 @@ shipfr import bundle bundle.jsonl --verify  # the project against what the impor
 ```
 
 The mapping file is yours to edit and commit; it also records the import's origin.
+A spreadsheet or a JSON export needs no converter (`shipfr import csv`, `shipfr import json`, with recipes for Linear's and Jira's CSV), and neither does Markdown: a folder of notes imports an issue per file, and one file an issue per heading or per task item, with the same steps ([importing Markdown](importing.md#importing-markdown)):
+
+```bash
+shipfr import markdown TODO.md --init      # split: task for a TODO list; maps unchecked and checked for you
+shipfr import markdown TODO.md --dry-run   # each issue with its source, TODO.md#1, TODO.md#2, ...
+```
 
 ### Exporting a project
 
