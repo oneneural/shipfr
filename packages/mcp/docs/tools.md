@@ -558,7 +558,7 @@ Every step an agent takes is attributable to a named agent profile ([ADR 0014](.
 - **`server_info` says `access: "read"`**, and the instructions end with one more line: this session is read-only, so read, then tell the person what to change.
 - **No claim token:** the session makes none, since every claim is refused, and an answer given in the client's form (`issue_ask`) is a write too.
 - **Another version's service, or one without a read token** (from before it), is `service.version_mismatch`: the session never sends the full token instead.
-- **Not a sandbox:** it stops ShipFR's own connections. An agent that runs a shell as you can still edit the Markdown files, read the full token from `service/service.json` or call the service as the board's page does ([what read-only does not stop](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#what-read-only-does-not-stop)). Use the client's own sandbox for that.
+- **Not a sandbox:** it stops ShipFR's own connections. An agent that runs a shell as you can still edit the Markdown files, read the full token from `service/service.json` or call the service as the board's page does ([what read-only does not stop](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#what-read-only-does-not-stop)). `SHIPFR_READ_ONLY` and `--read-only` guard an agent's mistakes, not an agent that sets them itself, or rewrites its own entry with `mcp setup`. Use the client's own sandbox for that.
 
 ## The service
 

@@ -3,6 +3,7 @@ import { answerLost, createServiceClient, neverSent } from "@shipfr/client";
 import type { LogSink, Outcome, ServiceControl, ShipfrApi, ShipfrError } from "@shipfr/contracts";
 import type { ServiceFiles, ServiceRecord } from "@shipfr/store";
 import { neverRan } from "./routed-api.ts";
+import { noReadToken, READ_ONLY_RESTART_HINT } from "./service-control.ts";
 
 export interface McpApiDeps {
 	readonly files: ServiceFiles;
@@ -421,8 +422,6 @@ function tokenOf(
 
 /** The person stops the service of another version; a read-only caller may not (ADR 0035), so it asks them to. */
 const RESTART_HINT = "Run `shipfr service stop`; the next call starts the service of this version.";
-const READ_ONLY_RESTART_HINT =
-	"Ask the person you work with to run `shipfr service stop`; the next call starts the service of this version.";
 
 function mismatch(running: string, mine: string, readOnly: boolean): Outcome<never> {
 	return {
@@ -432,22 +431,6 @@ function mismatch(running: string, mine: string, readOnly: boolean): Outcome<nev
 			message: `The running ShipFR service is version ${running} and this shipfr is ${mine}, so the call was not sent. Nothing was written.`,
 			hint: readOnly ? READ_ONLY_RESTART_HINT : RESTART_HINT,
 			details: { service_version: running, version: mine },
-		},
-	};
-}
-
-/**
- * A running service whose record has no read token: one from before ADR 0035, which a read-only caller never uses with
- * the full token.
- */
-function noReadToken(running: string, mine: string): Outcome<never> {
-	return {
-		ok: false,
-		error: {
-			code: "service.version_mismatch",
-			message: `The running ShipFR service (version ${running}) has no read token, so this read-only connection can't use it and the call was not sent. Nothing was written.`,
-			hint: READ_ONLY_RESTART_HINT,
-			details: { service_version: running, version: mine, reason: "no_read_token" },
 		},
 	};
 }

@@ -61,7 +61,13 @@ export async function runCli(io: CliIo): Promise<number> {
 		allowing(io.readOnlyApi ?? refusingApi(), () => allowSecret()),
 		() => cli.readOnly !== null,
 	);
-	const cli = createRunner({ ...io, api }, json);
+	// Its service control too: the read-only one sends the read token, never the token, even to see the service answer.
+	const service = switching(
+		io.service,
+		io.readOnlyService ?? refusingApi<CliIo["service"]>(),
+		() => cli.readOnly !== null,
+	);
+	const cli = createRunner({ ...io, api, service }, json);
 	// Help Commander prints for a noun without its verb (`shipfr issue`), held until the run knows where it goes.
 	let held = "";
 	const { program, table, secret } = buildProgram(cli, {

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Envelope, FailureEnvelope } from "@shipfr/contracts";
+import { CHANGELOG_MARKER, type Envelope, type FailureEnvelope } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { testPorts } from "../../../test/ports.ts";
 import { machine, snapshot, VERSION } from "./harness.ts";
@@ -166,10 +166,11 @@ describe("the read-only CLI (AC-5)", () => {
 		const codex = m.folder("codex");
 		const env = { ...ENV, CODEX_HOME: codex };
 		const before = snapshot(project);
-		const registry = m.registry();
+		const config = join(m.data, "config.json");
+		const settings = readFileSync(config);
 		const refusals = [
 			[["service", "stop"], "service stop"],
-			[["service", "set", "--port", "auto"], "service set"],
+			[["service", "set", "--port", "4839"], "service set"],
 			[["backup", "restore", "atlas.zip", "--into", "restored"], "backup restore"],
 			[["backup", "restore", "atlas.zip", "--dry-run"], "backup restore"],
 			[["backup", "trust", "atlas.zip"], "backup trust"],
@@ -194,10 +195,45 @@ describe("the read-only CLI (AC-5)", () => {
 		expect(existsSync(join(project, "atlas.zip"))).toBe(false);
 		expect(existsSync(join(codex, "config.toml"))).toBe(false);
 		expect(snapshot(project)).toStrictEqual(before);
-		// The service was not stopped, and its settings were not written.
+		// The service was not stopped, and its settings (config.json's `service`) were not written.
 		const record = serviceFiles(m).read();
 		expect(record !== null && alive(record.pid)).toBe(true);
-		expect(m.registry()).toStrictEqual(registry);
+		expect(readFileSync(config).equals(settings)).toBe(true);
+	});
+
+	it("never writes an export over a file there, a ShipFR record or any other", async () => {
+		const { m, project } = await running();
+		const out = m.folder("out");
+		const issue = join(project, ".shipfr", "issues", "ATL-42-add-email-sign-in.md");
+		const changelog = join(out, "CHANGELOG.md");
+		writeFileSync(changelog, `${CHANGELOG_MARKER}\n\nWritten by ShipFR before.\n`);
+		for (const name of ["a.zip", "b.zip", "d.json"]) writeFileSync(join(out, name), "there\n");
+		m.folder("out/site");
+		const projectBefore = snapshot(project);
+		const outBefore = snapshot(out);
+		const attempts = [
+			[["export", "bundle", "--output", issue], "export.exists"],
+			[["release", "changelog", "--output", changelog], "export.exists"],
+			[["export", "archive", "--output", join(out, "a.zip")], "export.exists"],
+			[["export", "site", "--issues", "ATL-42", "--output", join(out, "site")], "export.exists"],
+			[["backup", "create", "--output", join(out, "b.zip"), "--no-review-key"], "export.exists"],
+			[["diagnostics", "--output", join(out, "d.json")], "diagnostics.exists"],
+		] as const;
+		for (const [args, code] of attempts) {
+			const run = shipfr([...args, "--json"], project, m, ENV);
+			expect([args.slice(0, 2).join(" "), run.code === 0, refusal(run).code]).toStrictEqual([
+				args.slice(0, 2).join(" "),
+				false,
+				code,
+			]);
+		}
+		expect(snapshot(project)).toStrictEqual(projectBefore);
+		expect(snapshot(out)).toStrictEqual(outBefore);
+		// Without read-only, the bundle still replaces its file, as `export bundle --output` always has.
+		const target = join(out, "bundle.jsonl");
+		writeFileSync(target, "old\n");
+		expect(shipfr(["export", "bundle", "--output", target, "--json"], project, m).code).toBe(0);
+		expect(readFileSync(target, "utf8")).not.toBe("old\n");
 	});
 
 	it("runs doctor and the exports to a new file in this process", async () => {
@@ -228,11 +264,23 @@ describe("the read-only CLI (AC-5)", () => {
 			ENV,
 		);
 		expect(envelope(diagnostics).ok).toBe(true);
-		expect(["a.zip", "b.zip", "d.json"].map((name) => existsSync(join(out, name)))).toStrictEqual([
-			true,
-			true,
-			true,
-		]);
+		const bundle = shipfr(
+			["export", "bundle", "--output", join(out, "e.jsonl"), "--json"],
+			project,
+			m,
+			ENV,
+		);
+		expect(envelope(bundle).ok).toBe(true);
+		const changelog = shipfr(
+			["release", "changelog", "--output", join(out, "c.md"), "--json"],
+			project,
+			m,
+			ENV,
+		);
+		expect(envelope(changelog).ok).toBe(true);
+		expect(
+			["a.zip", "b.zip", "d.json", "e.jsonl", "c.md"].map((name) => existsSync(join(out, name))),
+		).toStrictEqual([true, true, true, true, true]);
 	});
 });
 

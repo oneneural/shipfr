@@ -21,27 +21,33 @@ export function readOnlyFromEnv(env: Readonly<Record<string, string | undefined>
 	return value !== undefined && value !== "" && value !== "0";
 }
 
-/** The API a command calls: the read-only one once `readOnly()` says so, the full one otherwise. */
-export function switching(full: ShipfrApi, readOnly: ShipfrApi, on: () => boolean): ShipfrApi {
+/**
+ * The API (or service control) a command calls: the read-only one once `on()` says so, the full one otherwise.
+ */
+export function switching<T extends object>(full: T, readOnly: T, on: () => boolean): T {
 	return new Proxy(full, {
 		get: (_target, property) => Reflect.get(on() ? readOnly : full, property),
 	});
 }
 
 /**
- * The read-only API of a CLI given none (a test's, or the site's help reader): every call is refused, so a run asked to
- * be read-only never falls back to the full one.
+ * The read-only API (or service control) of a CLI given none (a test's, or the site's help reader): every call is
+ * refused, so a run asked to be read-only never falls back to the full one.
  */
-export function refusingApi(): ShipfrApi {
-	return new Proxy({} as ShipfrApi, {
-		get: (_target, property) => async (): Promise<Outcome<never>> => ({
-			ok: false,
-			error: {
-				code: "access.read_only",
-				message: `This shipfr has no read-only connection to the service, so ${String(property)} was refused. Nothing was written.`,
-				details: { method: String(property), access: "read", where: "cli" },
-			},
-		}),
+export function refusingApi<T extends object = ShipfrApi>(): T {
+	return new Proxy({} as T, {
+		// Not a thenable: `await` on it, or a promise resolved with it, gets the API itself.
+		get: (_target, property) =>
+			property === "then"
+				? undefined
+				: async (): Promise<Outcome<never>> => ({
+						ok: false,
+						error: {
+							code: "access.read_only",
+							message: `This shipfr has no read-only connection to the service, so ${String(property)} was refused. Nothing was written.`,
+							details: { method: String(property), access: "read", where: "cli" },
+						},
+					}),
 	});
 }
 
@@ -70,5 +76,18 @@ export function reviewKeyRefused(): ShipfrError {
 			where: "cli",
 			reason: "review_key",
 		},
+	};
+}
+
+/**
+ * A read-only run's `--output` naming a file already there (ADR 0035, call 4-A): its exports make a new file only, so
+ * that file, a ShipFR record or any other, is left as it was.
+ */
+export function outputExists(command: string, path: string): ShipfrError {
+	return {
+		code: "export.exists",
+		message: `${path} is already there, and a read-only \`shipfr ${command}\` writes only a new file, so nothing was written and it was left as it was.`,
+		hint: "Give --output the name of a file that isn't there yet.",
+		details: { path, command, access: "read", where: "cli" },
 	};
 }

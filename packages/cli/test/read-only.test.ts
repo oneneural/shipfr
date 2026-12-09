@@ -35,6 +35,7 @@ async function run(
 	const full: string[] = [];
 	const readOnly: string[] = [];
 	const service: string[] = [];
+	const readOnlyService: string[] = [];
 	const mcp: string[] = [];
 	const local: string[] = [];
 	let stdout = "";
@@ -52,7 +53,12 @@ async function run(
 		stdout: { write: (text: string) => (stdout += text) },
 		stderr: { write: () => true },
 		api: recording(full),
-		...(readOnlyApi ? { readOnlyApi: recording(readOnly) } : {}),
+		...(readOnlyApi
+			? {
+					readOnlyApi: recording(readOnly),
+					readOnlyService: control<ServiceControl>(readOnlyService),
+				}
+			: {}),
 		exportArchive: unused,
 		exportSite: unused,
 		writeBackup: async () => {
@@ -78,7 +84,7 @@ async function run(
 		version: "1.2.3",
 	};
 	const code = await runCli(io);
-	return { code, stdout, full, readOnly, service, mcp, local };
+	return { code, stdout, full, readOnly, service, readOnlyService, mcp, local };
 }
 
 describe("SHIPFR_READ_ONLY", () => {
@@ -116,6 +122,25 @@ describe("a read-only run", () => {
 			ok: false,
 			error: { code: "access.read_only", details: { method: "showIssue", where: "cli" } },
 		});
+	});
+
+	it("starts and asks the service through the read-only control, and with none given refuses", async () => {
+		const status = await run(["service", "status", "--read-only"]);
+		const start = await run(["service", "start"], { env: { SHIPFR_READ_ONLY: "1" } });
+		expect([
+			status.service,
+			status.readOnlyService,
+			start.service,
+			start.readOnlyService,
+		]).toStrictEqual([[], ["status null"], [], ["start {}"]]);
+		const plain = await run(["service", "status"]);
+		expect([plain.service, plain.readOnlyService]).toStrictEqual([["status null"], []]);
+		const none = await run(["service", "status", "--read-only", "--json"], { readOnlyApi: false });
+		expect([none.code, none.service, JSON.parse(none.stdout).error.code]).toStrictEqual([
+			5,
+			[],
+			"access.read_only",
+		]);
 	});
 
 	it("refuses the CLI's own writes before making them", async () => {

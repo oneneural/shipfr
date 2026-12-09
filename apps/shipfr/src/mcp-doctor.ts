@@ -109,7 +109,7 @@ export async function mcpDoctor(
 		);
 	}
 
-	// service: running, or started now, at this ShipFR's version.
+	// service: running, or started now, at this ShipFR's version (read-only, a control that sends the read token).
 	const service = await deps.service.start({});
 	ran.push(
 		service.ok

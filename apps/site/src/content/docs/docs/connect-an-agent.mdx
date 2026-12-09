@@ -112,7 +112,10 @@ An agent that can run a shell as you can still:
 
 - edit, move or delete the Markdown files themselves, as any editor can;
 - read the full token from the service's record (`service/service.json` in the data folder), which your user can read;
-- run `shipfr` with `SHIPFR_READ_ONLY` empty, or call the service the way the board's page does.
+- run `shipfr` with `SHIPFR_READ_ONLY` empty, or call the service the way the board's page does;
+- rewrite its own MCP entry, even under `SHIPFR_READ_ONLY`: the variable refuses `mcp setup --write`, but `--read-only --write --replace` is allowed, and the agent can drop the variable first.
+
+`SHIPFR_READ_ONLY` and `--read-only` guard an agent's mistakes, not an agent that sets them itself.
 
 To fence such an agent, use the client's own sandbox and permissions: deny it writes to the project and reads of ShipFR's data folder.
 The rules are in [ADR 0035](https://github.com/oneneural/shipfr/blob/main/docs/adr/0035-read-only-agents-and-a-versioned-http-api.md).

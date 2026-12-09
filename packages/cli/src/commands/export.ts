@@ -2,6 +2,7 @@ import type { BundleExport } from "@shipfr/contracts";
 import type { Command } from "commander";
 import { wantsJson } from "../argv.ts";
 import * as human from "../human.ts";
+import { outputExists } from "../read-only.ts";
 import { collect, type Runner, scopeOf } from "../runner.ts";
 
 const encoder = new TextEncoder();
@@ -24,7 +25,7 @@ export function registerExport(cli: Runner, program: Command): void {
 		)
 		.option(
 			"--output <file>",
-			"write the bundle to this file (replacing one there) instead of standard output",
+			"write the bundle to this file (replacing one there; under --read-only, a new file only) instead of standard output",
 		)
 		.action(async (_options: unknown, command: Command) => {
 			cli.ran = "export.bundle";
@@ -47,9 +48,13 @@ export function registerExport(cli: Runner, program: Command): void {
 					cli.io.stderr.write(human.warnings(outcome.warnings, cli.ctx));
 				return;
 			}
-			let output: string;
+			let output: string | null;
 			try {
-				output = await cli.io.writeFile(options.output, encoder.encode(bundle));
+				// Read-only (ADR 0035, call 4-A), a new file only: never over a file there, a ShipFR record or any other.
+				output =
+					cli.readOnly === null
+						? await cli.io.writeFile(options.output, encoder.encode(bundle))
+						: await cli.io.writeNewFile(options.output, encoder.encode(bundle), { shared: true });
 			} catch (error) {
 				return cli.fail("export.bundle", {
 					code: "io.failure",
@@ -58,6 +63,8 @@ export function registerExport(cli: Runner, program: Command): void {
 					details: { path: options.output },
 				});
 			}
+			if (output === null)
+				return cli.fail("export.bundle", outputExists("export bundle", options.output));
 			const written: BundleExportWritten = { ...summary, output };
 			cli.report("export.bundle", { ...outcome, value: written }, (value, here) =>
 				human.bundleExport(value, value.output, here),
