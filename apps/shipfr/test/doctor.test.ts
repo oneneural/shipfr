@@ -22,7 +22,7 @@ import type {
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { main } from "../src/compose.ts";
-import { machine, type Run, snapshot } from "./harness.ts";
+import { machine, type Run, revisionIn, snapshot } from "./harness.ts";
 import { alive, shipfr, startService } from "./service-harness.ts";
 import { mcpCall } from "./web-harness.ts";
 
@@ -592,7 +592,13 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 	it("project/reviews: a fork's review verified only by a restored key warns; approving again is ok", async () => {
 		const { m: a, atlas } = await registered();
 		const plan = ["issue", "note", "ATL-42", "--section", "plan", "--set", "--body-file", "-"];
-		const noted = await a.run(plan, atlas, undefined, "1. Send a code.\n");
+		const read = await revisionIn(a, "issue", "ATL-42", atlas);
+		const noted = await a.run(
+			[...plan, "--expected-revision", read],
+			atlas,
+			undefined,
+			"1. Send a code.\n",
+		);
 		expect(noted.code, noted.stdout + noted.stderr).toBe(0);
 		const approved = await inTerminal(a, ["issue", "approve", "ATL-42"], atlas, "yes\n");
 		expect(approved.code, approved.stdout + approved.stderr).toBe(0);

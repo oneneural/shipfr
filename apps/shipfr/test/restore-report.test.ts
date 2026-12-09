@@ -14,7 +14,7 @@ import {
 import { createZipWriter, openZipFile } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { main } from "../src/compose.ts";
-import { failed, machine, type Run, snapshot, success } from "./harness.ts";
+import { failed, machine, type Run, revisionIn, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
 
 // SHIP-345.5, ADR 0032's link audit and restore report, on two temporary HOME and SHIPFR_HOME pairs: the report the
@@ -172,7 +172,18 @@ async function cleanSource(): Promise<{ a: M; root: string; backup: string }> {
 	expect((await a.run(["project", "add"], root)).code).toBe(0);
 	writeFileSync(join(a.data, "review.key"), KEY, { mode: 0o600 });
 	const noted = await a.run(
-		["issue", "note", "ATL-42", "--section", "plan", "--set", "--body-file", "-"],
+		[
+			"issue",
+			"note",
+			"ATL-42",
+			"--section",
+			"plan",
+			"--set",
+			"--body-file",
+			"-",
+			"--expected-revision",
+			await revisionIn(a, "issue", "ATL-42", root),
+		],
 		root,
 		undefined,
 		"1. Pack the bags.\n",

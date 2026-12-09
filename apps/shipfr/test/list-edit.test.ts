@@ -261,6 +261,16 @@ function oracle(original: Buffer, { replace }: Case): Buffer {
 
 const idOf = (file: string): string => file.split("-").slice(0, 2).join("-");
 
+/** The revision of the issue file whose name starts with `ref`, as its bytes are now: a new body names it (ADR 0035). */
+const at = (root: string, ref: string): string => {
+	const name = readdirSync(join(root, ISSUES)).find((file) => file.startsWith(`${ref}-`)) ?? ref;
+	return revision(readFileSync(join(root, ISSUES, name)));
+};
+
+/** `--expected-revision` with the file's revision, for args that replace the body. */
+const read = (root: string, ref: string, args: readonly string[]): string[] =>
+	args.includes("--body-file") ? ["--expected-revision", at(root, ref)] : [];
+
 describe("shipfr issue edit: labels, estimate and body", () => {
 	it("has a golden file for every case", () => {
 		const goldens = readdirSync(new URL("./fixtures/lists-expected/", import.meta.url));
@@ -278,7 +288,7 @@ describe("shipfr issue edit: labels, estimate and body", () => {
 			.title;
 
 		const run = await m.run(
-			["issue", "edit", id, ...testCase.args],
+			["issue", "edit", id, ...testCase.args, ...read(lists, id, testCase.args)],
 			lists,
 			undefined,
 			testCase.stdin,
@@ -325,6 +335,8 @@ describe("shipfr issue edit: labels, estimate and body", () => {
 				"2.5 days",
 				"--body-file",
 				"-",
+				"--expected-revision",
+				before,
 			],
 			join(atlas, "src"),
 			undefined,
@@ -348,7 +360,18 @@ describe("shipfr issue edit: labels, estimate and body", () => {
 		});
 
 		const json = await m.run(
-			["issue", "edit", "ATL-42", "--clear", "labels,estimate", "--body-file", "-", "--json"],
+			[
+				"issue",
+				"edit",
+				"ATL-42",
+				"--clear",
+				"labels,estimate",
+				"--body-file",
+				"-",
+				"--expected-revision",
+				after,
+				"--json",
+			],
 			atlas,
 			undefined,
 			"Short.\n",
@@ -377,7 +400,15 @@ describe("shipfr issue edit: labels, estimate and body", () => {
 		const { m, atlas } = await registered();
 		writeFileSync(join(atlas, "src", "notes.md"), "From a file.\n");
 		const run = await m.run(
-			["issue", "edit", "ATL-43", "--body-file", "notes.md"],
+			[
+				"issue",
+				"edit",
+				"ATL-43",
+				"--body-file",
+				"notes.md",
+				"--expected-revision",
+				at(atlas, "ATL-43"),
+			],
 			join(atlas, "src"),
 		);
 		expect(run.code).toBe(0);
@@ -404,6 +435,8 @@ describe("shipfr issue edit: labels, estimate and body", () => {
 				"3 points",
 				"--body-file",
 				"-",
+				"--expected-revision",
+				at(atlas, "ATL-42"),
 				"--json",
 			],
 			atlas,
@@ -493,7 +526,12 @@ describe("shipfr issue edit: labels, estimate and body", () => {
 				["--estimate", "1 day"],
 				["--body-file", "-"],
 			]) {
-				const run = await m.run(["issue", "edit", ref, ...args, "--json"], messy, undefined, "x\n");
+				const run = await m.run(
+					["issue", "edit", ref, ...args, ...read(messy, ref, args), "--json"],
+					messy,
+					undefined,
+					"x\n",
+				);
 				expect(run.code).toBe(5);
 				expect(failed(run).error.code).toBe(code);
 			}
@@ -532,10 +570,11 @@ describe("shipfr issue edit: labels, estimate and body", () => {
 			const { m, atlas } = await registered();
 			const folder = join(atlas, ISSUES);
 			const before = snapshot(atlas);
+			const rev = at(atlas, "ATL-43");
 			chmodSync(folder, 0o555);
 			try {
 				const run = await m.run(
-					["issue", "edit", "ATL-43", "--body-file", "-", "--json"],
+					["issue", "edit", "ATL-43", "--body-file", "-", "--expected-revision", rev, "--json"],
 					atlas,
 					undefined,
 					"x\n",

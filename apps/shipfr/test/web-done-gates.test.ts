@@ -4,7 +4,7 @@ import type { Envelope, IssueCreate, IssueShow, WebOpen } from "@shipfr/contract
 import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
-import { machine } from "./harness.ts";
+import { machine, revisionIn } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
@@ -117,7 +117,18 @@ describe.skipIf(browser === null)("Done's completion gates in the browser (SHIP-
 			const ref = created.issue.id ?? "";
 			const file = join(atlas, created.issue.file);
 			const plan = await m.run(
-				["issue", "note", ref, "--section", "plan", "--set", "--body-file", "-"],
+				[
+					"issue",
+					"note",
+					ref,
+					"--section",
+					"plan",
+					"--set",
+					"--body-file",
+					"-",
+					"--expected-revision",
+					await revisionIn(m, "issue", ref, atlas),
+				],
 				atlas,
 				undefined,
 				"1. Add a share token.\n2. Render the trip read-only.\n",

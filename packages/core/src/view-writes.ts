@@ -45,6 +45,7 @@ import type {
 	RuntimeStore,
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
+import { revisionRequired, WHOLE_BODY } from "./revision-required.ts";
 import { wholeSeconds } from "./time.ts";
 import { createdView } from "./view-reads.ts";
 import {
@@ -395,6 +396,16 @@ export async function editView(
 	if (!ref.ok) return ref;
 	const expected = parseExpectedRevision(input.expected_revision);
 	if (!expected.ok) return expected;
+	// A whole body replaces what the caller must have read (ADR 0035).
+	if (input.body !== undefined) {
+		const refused = revisionRequired<ViewEdit>(
+			input.expected_revision,
+			"view",
+			input.ref,
+			WHOLE_BODY,
+		);
+		if (refused !== undefined) return refused;
+	}
 	const key = parseIdempotencyKey(input.idempotency_key);
 	if (!key.ok) return key;
 	// The revision is a precondition, not part of what is asked, as for `editRelease`: a resend after a lost answer
@@ -685,6 +696,14 @@ export async function removeView(
 	if (!ref.ok) return ref;
 	const expected = parseExpectedRevision(input.expected_revision);
 	if (!expected.ok) return expected;
+	// It deletes the whole file, which the caller must have read (ADR 0035).
+	const refused = revisionRequired<ViewRemove>(
+		input.expected_revision,
+		"view",
+		input.ref,
+		"Removing a view deletes its file, which you must have read",
+	);
+	if (refused !== undefined) return refused;
 	const key = parseIdempotencyKey(input.idempotency_key);
 	if (!key.ok) return key;
 	// As for an edit, the revision is a precondition and not part of the key's input.

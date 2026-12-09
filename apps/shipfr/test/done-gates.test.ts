@@ -16,7 +16,7 @@ import type {
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { main } from "../src/compose.ts";
-import { machine } from "./harness.ts";
+import { machine, revisionIn } from "./harness.ts";
 import { bin, shipfr } from "./service-harness.ts";
 
 // SHIP-329.4 (ADR 0026, Gates): a workflow file's `plan_approval`, `evidence` and `observed_evidence` gates, refused
@@ -144,8 +144,20 @@ async function gated(): Promise<W> {
 		]).envelope,
 	);
 	const ref = created.issue.id ?? "";
+	const read = await revisionIn(m, "issue", ref, atlas);
 	const plan = await m.run(
-		["issue", "note", ref, "--section", "plan", "--set", "--body-file", "-"],
+		[
+			"issue",
+			"note",
+			ref,
+			"--section",
+			"plan",
+			"--set",
+			"--body-file",
+			"-",
+			"--expected-revision",
+			read,
+		],
 		atlas,
 		undefined,
 		"1. Add a share token.\n2. Render the trip read-only.\n",
@@ -361,8 +373,20 @@ describe("a move short of the completion gates (ADR 0026)", () => {
 				"--observed",
 			]).envelope,
 		);
+		const read = await revisionIn(w.m, "issue", w.ref, w.atlas);
 		const plan = await w.m.run(
-			["issue", "note", w.ref, "--section", "plan", "--set", "--body-file", "-"],
+			[
+				"issue",
+				"note",
+				w.ref,
+				"--section",
+				"plan",
+				"--set",
+				"--body-file",
+				"-",
+				"--expected-revision",
+				read,
+			],
 			w.atlas,
 			undefined,
 			"1. Add a share token.\n2. Render the trip read-only.\n3. Expire it.\n",

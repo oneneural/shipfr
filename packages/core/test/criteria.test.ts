@@ -17,6 +17,7 @@ import {
 	MemoryContent,
 	MemoryRegistry,
 	memoryPorts,
+	readFor,
 } from "./memory-ports.ts";
 
 // SHIP-84, ADR 0012 (Acceptance criteria and Definition of Done): task lists with stable IDs in the issue's body.
@@ -71,9 +72,13 @@ function atlas(text = withBody(BODY), descriptorExtra: readonly string[] = []) {
 		ports,
 		api,
 		text: (name = FILE): string => decoder.decode(content.issueBytes(ROOT, name)),
-		edit: (
+		// A whole body replaces only the text read (ADR 0035): the issue's revision as it is now, unless given.
+		edit: async (
 			input: Omit<EditIssueInput, "scope" | "ref"> & { ref?: string },
-		): Promise<Outcome<IssueEdit>> => api.editIssue({ scope, ref: "ATL-1", ...input }),
+		): Promise<Outcome<IssueEdit>> => {
+			const ref = input.ref ?? "ATL-1";
+			return api.editIssue({ scope, ref, ...(await readFor(api, scope, ref, input)), ...input });
+		},
 		criteria: (
 			section: "acceptance_criteria" | "definition_of_done",
 			action: "add" | "check" | "uncheck" | "remove",

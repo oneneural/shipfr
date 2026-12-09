@@ -980,7 +980,7 @@ export const TOOLS: readonly Tool[] = [
 						code: "invalid_input",
 						message: "Setting a section replaces its text, so it needs the revision you read.",
 						hint: "Pass expected_revision from issue_show, or use mode append to add an entry.",
-						details: { field: "expected_revision" },
+						details: { field: "expected_revision", reason: "revision_required" },
 					},
 				};
 			}

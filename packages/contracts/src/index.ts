@@ -988,8 +988,13 @@ export {
 export {
 	API_ACCESS,
 	API_ACCESS_WRITE_WHEN,
+	API_GUARD,
 	API_ROUTES,
 	type ApiAccess,
+	type ApiGuard,
+	type ApiGuardClass,
+	type ApiGuardMode,
+	type ApiGuardWhen,
 	type BrowserKeyInvalidReason,
 	HTTP_STATUS,
 	IMAGE_ROUTE,
@@ -1011,6 +1016,7 @@ export {
 	type WebKey,
 	type WebOpen,
 	type WebOpenInput,
+	type WriteMethod,
 } from "./service.ts";
 export type { ParsedSource } from "./source.ts";
 export type {

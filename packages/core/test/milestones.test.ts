@@ -294,6 +294,17 @@ describe("milestone edit", () => {
 
 	it("sets and clears the due date, retitles and replaces the body", async () => {
 		const { api, content } = sprint();
+		const read = value(await api.showMilestone({ scope, ref: "m-1" })).milestone.revision ?? "";
+		const before = content.milestoneText(ROOT, "m-1-email-sign-in.md");
+		// A whole body replaces what the caller must have read (ADR 0035).
+		expect(error(await api.editMilestone({ scope, ref: "m-1", body: "\nBlind.\n" }))).toMatchObject(
+			{
+				code: "invalid_input",
+				details: { field: "expected_revision", reason: "revision_required" },
+				hint: "Run `shipfr milestone show m-1` and pass its revision with --expected-revision.",
+			},
+		);
+		expect(content.milestoneText(ROOT, "m-1-email-sign-in.md")).toBe(before);
 		value(
 			await api.editMilestone({
 				scope,
@@ -301,6 +312,7 @@ describe("milestone edit", () => {
 				title: "Sign-in by email",
 				due: "2027-01-15",
 				body: "\nNew scope.\n",
+				expected_revision: read,
 			}),
 		);
 		const text = content.milestoneText(ROOT, "m-1-email-sign-in.md");

@@ -286,7 +286,17 @@ describe("shipfr release notes (ADR 0031, call 7)", () => {
 		expect(t.release().endsWith(`\n---\n\n${GENERATED}`)).toBe(true);
 		expect(await t.text("release", "notes", "0.12.0")).toBe(GENERATED);
 		writeFileSync(join(t.project, "notes.md"), `\n${PEOPLE}`);
-		const edit = await t.json<ReleaseEdit>("release", "edit", "0.12.0", "--body-file", "notes.md");
+		const read = (await t.json<{ release: { revision: string } }>("release", "show", "0.12.0"))
+			.release.revision;
+		const edit = await t.json<ReleaseEdit>(
+			"release",
+			"edit",
+			"0.12.0",
+			"--body-file",
+			"notes.md",
+			"--expected-revision",
+			read,
+		);
 		expect(edit.changes.map((c) => c.field)).toStrictEqual(["body"]);
 		return t;
 	}

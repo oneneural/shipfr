@@ -355,7 +355,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 		.option("--due <date>", "the due date, YYYY-MM-DD")
 		.option(
 			"--body-file <path>",
-			"replace the body with this file's text, or standard input with -",
+			"replace the body with this file's text, or standard input with -; needs --expected-revision",
 		)
 		.option(
 			"--clear <fields>",

@@ -44,6 +44,7 @@ import type {
 	RuntimeStore,
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
+import { revisionRequired, WHOLE_BODY } from "./revision-required.ts";
 import { wholeSeconds } from "./time.ts";
 import { decorate, gateWrite } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
@@ -173,6 +174,16 @@ export async function editMilestone(
 	if (!ref.ok) return ref;
 	const expected = parseExpectedRevision(input.expected_revision);
 	if (!expected.ok) return expected;
+	// A whole body replaces what the caller must have read (ADR 0035).
+	if (input.body !== undefined) {
+		const refused = revisionRequired<MilestoneEdit>(
+			input.expected_revision,
+			"milestone",
+			input.ref,
+			WHOLE_BODY,
+		);
+		if (refused !== undefined) return refused;
+	}
 	const key = parseIdempotencyKey(input.idempotency_key);
 	if (!key.ok) return key;
 	const { idempotency_key: _key, ...submitted } = input;
