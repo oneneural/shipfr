@@ -132,6 +132,8 @@ interface Envelope {
 }
 
 let passed = 0;
+/** Set when the first run passed without Chrome, so the last line says so too. */
+let firstRunWarning = "";
 let kept = "";
 /** The service this script started, stopped if a check fails. */
 let servicePid: number | undefined;
@@ -2738,10 +2740,16 @@ try {
 			stderr: firstRun.stderr,
 		},
 	);
+	// Outside CI a machine without Chrome passes with the browser parts done through the CLI: say so where it shows.
+	const browserSkipped = /browser parts skipped: (.*)\)$/m.exec(firstRun.stdout)?.[1];
+	if (browserSkipped !== undefined) {
+		firstRunWarning = `the first run's browser parts were skipped (${browserSkipped})`;
+		process.stdout.write(`smoke: WARNING: ${firstRunWarning}\n`);
+	}
 } finally {
 	rmSync(root, { recursive: true, force: true });
 }
 
 process.stdout.write(
-	`Smoke test passed: ${passed} checks on shipfr ${version}, outbound network ${denied === "none" ? "NOT denied" : `denied (${denied})`}\n`,
+	`Smoke test passed: ${passed} checks on shipfr ${version}, outbound network ${denied === "none" ? "NOT denied" : `denied (${denied})`}${firstRunWarning === "" ? "" : `; WARNING: ${firstRunWarning}`}\n`,
 );

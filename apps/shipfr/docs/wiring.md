@@ -177,7 +177,7 @@ A stranger's first run, end to end, on the packed tarball installed into a prefi
 - a copy of the project forked;
 - a site exported and opened from `file://`: search, a result's page, a link between documents, no request outside the folder.
 
-Without Chrome the browser parts go through the CLI and are named as skipped, and in CI they fail, as the browser tests do. `smoke.ts` runs it last; `node apps/shipfr/scripts/first-run.ts [tarball] [--port <n>]` runs it alone.
+Without Chrome the browser parts go through the CLI and are named as skipped (smoke then prints a warning), and in CI they fail, as the browser tests do. Its PATH holds only Node and Git, so no system-wide `shipfr` stands in for the installed one; each shell runs by its absolute path. SIGTERM or SIGINT stops the service and Chrome before it exits. `smoke.ts` runs it last; `node apps/shipfr/scripts/first-run.ts [tarball] [--port <n>]` runs it alone.
 
 ### `scripts/offline-install.ts`
 

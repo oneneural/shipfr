@@ -25,6 +25,8 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+	accessSync,
+	constants,
 	cpSync,
 	existsSync,
 	mkdirSync,
@@ -37,7 +39,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -99,7 +101,9 @@ const IMPORTED = ["Pick the trip dates", "Choose a city", "Book the train"];
 let checks = 0;
 let current = "";
 let browser: Browser | null = null;
-let serviceStarted = false;
+/** Set once `shipfr open` is run: from then on a service may run, even when `open` failed after starting it. */
+let serviceMayRun = false;
+const began = Date.now();
 
 function check(condition: boolean, what: string, run?: Run): void {
 	if (!condition) throw new StepFailed(what, run);
@@ -133,12 +137,30 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-first-run-")));
 const home = join(root, "home");
 const prefix = join(root, "prefix");
 const data = join(root, "shipfr-data");
-const nodeOnly = join(root, "node-bin");
-for (const folder of [home, prefix, nodeOnly]) mkdirSync(folder);
-symlinkSync(process.execPath, join(nodeOnly, "node"));
-const system = process.platform === "win32" ? [] : ["/usr/bin", "/bin"];
-/** A PATH with Node and the system's tools, but not the folder npm installed shipfr into. */
-const withoutShipfr = [nodeOnly, ...system].join(":");
+const tools = join(root, "tools");
+for (const folder of [home, prefix, tools]) mkdirSync(folder);
+
+/** `name`'s absolute path on the caller's PATH, or null when it isn't there. */
+function onPath(name: string): string | null {
+	for (const folder of (process.env.PATH ?? "").split(delimiter)) {
+		if (folder === "") continue;
+		try {
+			accessSync(join(folder, name), constants.X_OK);
+			return join(folder, name);
+		} catch {
+			// Not here: the next folder.
+		}
+	}
+	return null;
+}
+
+// The person's PATH holds Node and Git and nothing else of the machine's, so no system-wide `shipfr` (in /usr/bin, say)
+// can stand in for the one npm installs: ShipFR runs no other program by name.
+symlinkSync(process.execPath, join(tools, "node"));
+const git = onPath("git");
+if (git !== null) symlinkSync(git, join(tools, "git"));
+/** A PATH with Node and Git, but not the folder npm installed shipfr into. */
+const withoutShipfr = tools;
 const bin = join(prefix, "bin", "shipfr");
 const env: Record<string, string> = {
 	PATH: withoutShipfr,
@@ -161,8 +183,11 @@ function run(command: string, args: readonly string[], cwd: string, input = ""):
 /** `shipfr args` in `cwd`, never at a terminal (standard input is a pipe). */
 const shipfr = (args: readonly string[], cwd: string): Run => run(bin, args, cwd);
 
-/** `shipfr args --json` in `cwd`: its envelope, failing the step on an exit other than `code`. */
-function json(args: readonly string[], cwd: string, code = 0): Envelope {
+/**
+ * `shipfr args --json` in `cwd`: its envelope and the run, to show with a failed check; fails the step on an exit
+ * other than `code`.
+ */
+function json(args: readonly string[], cwd: string, code = 0): Envelope & { readonly run: Run } {
 	const result = shipfr([...args, "--json"], cwd);
 	let envelope: Envelope | undefined;
 	try {
@@ -172,7 +197,7 @@ function json(args: readonly string[], cwd: string, code = 0): Envelope {
 	}
 	if (result.code !== code || envelope === undefined)
 		throw new StepFailed(`shipfr ${args.join(" ")} --json exits ${code} with an envelope`, result);
-	return envelope;
+	return { ...envelope, run: result };
 }
 
 /** Every file under `folder` and its bytes' hash, so a check sees any change. */
@@ -200,10 +225,17 @@ async function launchChrome(): Promise<Browser | string> {
 	const path = process.env.SHIPFR_TEST_CHROME;
 	try {
 		const { chromium } = await import("playwright-core");
+		// Chrome keeps its own files under the temporary home, and this script, not Playwright, handles the signals
+		// that stop it (see the end).
+		const options = {
+			headless: true,
+			env: { ...process.env, HOME: home },
+			handleSIGINT: false,
+			handleSIGTERM: false,
+			handleSIGHUP: false,
+		};
 		return await chromium.launch(
-			path === undefined
-				? { channel: "chrome", headless: true }
-				: { executablePath: path, headless: true },
+			path === undefined ? { ...options, channel: "chrome" } : { ...options, executablePath: path },
 		);
 	} catch (error) {
 		const reason = `Chrome could not start: ${(error as Error).message.split("\n")[0]}`;
@@ -281,9 +313,12 @@ async function journey(): Promise<string> {
 			JSON.stringify(started.data?.projects) === "[]" &&
 			started.data?.current === null,
 		"shipfr --json answers shipfr.start with no projects",
+		started.run,
 	);
 
 	step(3, "Tab completion in bash, zsh and fish");
+	// Each shell by its absolute path, found once on the caller's PATH: the person's PATH (Node and Git) has none.
+	const shells = Object.fromEntries(SHELLS.map((shell) => [shell, onPath(shell)]));
 	for (const shell of SHELLS) {
 		const script = shipfr(["completion", shell], home);
 		check(
@@ -293,19 +328,20 @@ async function journey(): Promise<string> {
 		);
 		const file = join(root, `shipfr.${shell}`);
 		writeFileSync(file, script.stdout);
-		const installed = spawnSync(shell, ["-c", "exit 0"], { stdio: "ignore" });
-		if (installed.error !== undefined || installed.status !== 0) {
+		const program = shells[shell];
+		if (program === null || program === undefined) {
 			process.stdout.write(`  --  ${shell} parses it (skipped: ${shell} isn't installed)\n`);
 			continue;
 		}
-		const parsed = run(shell, shell === "fish" ? ["--no-execute", file] : ["-n", file], home);
+		const parsed = run(program, shell === "fish" ? ["--no-execute", file] : ["-n", file], home);
 		check(parsed.code === 0 && parsed.stderr === "", `${shell} parses it`, parsed);
 	}
-	if (spawnSync("bash", ["-c", "exit 0"], { stdio: "ignore" }).status === 0) {
+	const bashPath = shells.bash;
+	if (bashPath !== null && bashPath !== undefined) {
 		const completes = (words: readonly string[]): string =>
 			`COMP_WORDS=(${words.join(" ")}); COMP_CWORD=${words.length - 1}; COMPREPLY=(); _shipfr; echo "\${COMPREPLY[*]}"`;
 		const bash = run(
-			"bash",
+			bashPath,
 			["--norc", "--noprofile", "-s"],
 			home,
 			[
@@ -315,9 +351,9 @@ async function journey(): Promise<string> {
 				completes(["shipfr", "completion", "''"]),
 			].join("\n"),
 		);
-		const [noun, verb, shells] = bash.stdout.split("\n");
+		const [noun, verb, names] = bash.stdout.split("\n");
 		check(
-			bash.code === 0 && noun === "issue" && verb === "show" && shells === "bash zsh fish",
+			bash.code === 0 && noun === "issue" && verb === "show" && names === "bash zsh fish",
 			"bash completes `shipfr is` to issue, `shipfr issue sh` to show and `shipfr completion` to the shells",
 			bash,
 		);
@@ -336,6 +372,7 @@ async function journey(): Promise<string> {
 			path.code === "mcp.not_on_path" &&
 			(path.fix ?? "").includes("PATH"),
 		"doctor fails with mcp.not_on_path, exit 5, and a fix that names PATH",
+		sick.run,
 	);
 	const told = shipfr(["doctor"], home);
 	check(
@@ -349,11 +386,13 @@ async function journey(): Promise<string> {
 	env.PATH = [join(prefix, "bin"), withoutShipfr].join(":");
 	const well = json(["doctor"], home);
 	const wellChecks = (well.data?.checks as Check[] | undefined) ?? [];
+	const failing = wellChecks
+		.filter((c) => c.status === "fail")
+		.map((c) => `${c.group}/${c.name} ${c.code}`);
 	check(
-		well.ok &&
-			wellChecks.find((c) => c.name === "path")?.status === "ok" &&
-			wellChecks.every((c) => c.status !== "fail"),
-		"with the prefix on PATH, doctor passes (exit 0, no fail)",
+		well.ok && wellChecks.find((c) => c.name === "path")?.status === "ok" && failing.length === 0,
+		`with the prefix on PATH, doctor passes (exit 0, failing: ${failing.join(", ") || "none"})`,
+		well.run,
 	);
 
 	step(5, "The web's first run: add a folder you have");
@@ -364,10 +403,14 @@ async function journey(): Promise<string> {
 	browser = typeof chrome === "string" ? null : chrome;
 	const skipped = typeof chrome === "string" ? chrome : null;
 	if (skipped !== null) process.stdout.write(`  --  the browser parts are skipped: ${skipped}\n`);
+	serviceMayRun = true;
 	const opened = json(["open", "--no-browser"], home);
-	serviceStarted = opened.data?.started === true;
 	const url = String(opened.data?.url ?? "");
-	check(url.startsWith("http://127.0.0.1:"), `shipfr open starts the service and gives ${url}`);
+	check(
+		opened.data?.started === true && url.startsWith("http://127.0.0.1:"),
+		`shipfr open starts the service and gives ${url}`,
+		opened.run,
+	);
 	const origin = new URL(url).origin;
 	const board = browser === null ? null : await newPage(browser);
 	if (board !== null) {
@@ -403,13 +446,13 @@ async function journey(): Promise<string> {
 			added,
 		);
 	}
-	const listed = json(["project", "list"], home).data?.projects as
-		| readonly { key: string; path: string }[]
-		| undefined;
+	const listing = json(["project", "list"], home);
+	const listed = listing.data?.projects as readonly { key: string; path: string }[] | undefined;
 	check(
 		JSON.stringify(listed?.map((p) => [p.key, p.path])) === JSON.stringify([["ATL", atlas]]) &&
 			readFileSync(descriptor, "utf8") === descriptorBefore,
 		"project list has ATL at the repository, and its descriptor is unchanged",
+		listing.run,
 	);
 
 	step(6, "Mount the docs");
@@ -426,13 +469,13 @@ async function journey(): Promise<string> {
 		check(mounted.code === 0, "doc mount docs mounts the folder (the CLI's way)", mounted);
 	}
 	const after = readFileSync(descriptor, "utf8");
-	const shown = json(["project", "show"], atlas).data as
-		| { documentation?: readonly { key: string }[] }
-		| undefined;
+	const showing = json(["project", "show"], atlas);
+	const shown = showing.data as { documentation?: readonly { key: string }[] } | undefined;
 	check(
 		JSON.stringify(shown?.documentation?.map((m) => m.key)) === '["docs"]' &&
 			after.startsWith(descriptorBefore.slice(0, descriptorBefore.indexOf("\n---\n"))),
 		"the descriptor gained the docs mount, every byte before it kept",
+		showing.run,
 	);
 
 	step(7, "Import a Markdown backlog");
@@ -444,7 +487,8 @@ async function journey(): Promise<string> {
 		"import markdown TODO.md --init writes its config",
 		init,
 	);
-	const dry = json(["import", "markdown", "TODO.md", "--dry-run"], atlas).data as {
+	const planned = json(["import", "markdown", "TODO.md", "--dry-run"], atlas);
+	const dry = planned.data as {
 		source: { revision: string };
 		config: { revision: string };
 		plan_revision: string;
@@ -453,6 +497,7 @@ async function journey(): Promise<string> {
 	check(
 		dry.files.map((f) => f.status).join(" ") === "todo done todo",
 		`the dry run plans an issue per task, the checked one done (${dry.files.map((f) => f.id).join(", ")})`,
+		planned.run,
 	);
 	const applied = json(
 		[
@@ -472,6 +517,7 @@ async function journey(): Promise<string> {
 	check(
 		applied.data?.written === 3,
 		"--apply with the dry run's revisions writes the three issues",
+		applied.run,
 	);
 	const verified = shipfr(["import", "markdown", "TODO.md", "--verify"], atlas);
 	check(
@@ -502,8 +548,10 @@ async function journey(): Promise<string> {
 			(asked.error.hint ?? "").includes("--fork") &&
 			snapshot(copy) === carried,
 		"project add in the copy asks attach or fork (project.copy_found, exit 4), naming both flags, and writes nothing",
+		asked.run,
 	);
-	const forked = json(["project", "add", "--fork", "--name", "Atlas fork"], copy).data as {
+	const forking = json(["project", "add", "--fork", "--name", "Atlas fork"], copy);
+	const forked = forking.data as {
 		outcome?: string;
 		project?: { uid?: string; name?: string };
 		forked_from?: { uid?: string };
@@ -515,13 +563,16 @@ async function journey(): Promise<string> {
 			forked.project.uid !== atlasUid &&
 			forked.forked_from?.uid === atlasUid,
 		"project add --fork makes Atlas fork with a new UID, forked from Atlas",
+		forking.run,
 	);
 	check(snapshot(atlas) === original, "the original's folder is unchanged, byte for byte");
-	const forkIssues = JSON.stringify(json(["issue", "list"], copy).data);
+	const forkList = json(["issue", "list"], copy);
+	const forkIssues = JSON.stringify(forkList.data);
 	check(
 		IMPORTED.every((title) => forkIssues.includes(title)) &&
 			!forkIssues.includes("validation.project_mismatch"),
 		"the fork lists the imported issues as its own",
+		forkList.run,
 	);
 
 	step(9, "Export a site and open it");
@@ -539,6 +590,7 @@ async function journey(): Promise<string> {
 			existsSync(join(site, "issues", `${todoIssue}.html`)) &&
 			existsSync(join(site, "docs", "docs", "guide.html")),
 		"export site writes index.html, a page for each of the 8 issues and each of the 2 documents",
+		exported.run,
 	);
 	check(snapshot(atlas) === original, "the export changed nothing in the project");
 	if (browser !== null) {
@@ -585,26 +637,50 @@ async function journey(): Promise<string> {
 	return skipped === null ? "browser: Chrome" : `browser parts skipped: ${skipped}`;
 }
 
+/** Stops the service, if `shipfr open` was run: `service stop` is a no-op when none runs. Synchronous, for a signal. */
+function stopService(): void {
+	if (!serviceMayRun || !existsSync(bin)) return;
+	const stopped = shipfr(["service", "stop"], home);
+	if (stopped.code !== 0)
+		process.stderr.write(`first-run: could not stop the service:\n${indent(stopped.stderr)}\n`);
+	serviceMayRun = false;
+}
+
 /** Stops what the run started: Chrome and the service. */
 async function cleanUp(): Promise<void> {
 	await browser?.close().catch(() => undefined);
 	browser = null;
-	if (serviceStarted) {
-		const stopped = shipfr(["service", "stop"], home);
-		if (stopped.code !== 0)
-			process.stderr.write(`first-run: could not stop the service:\n${indent(stopped.stderr)}\n`);
-		serviceStarted = false;
-	}
+	stopService();
+}
+
+// Stopped from outside (smoke.ts's timeout sends SIGTERM, a person presses Ctrl-C): the service and Chrome go too, and
+// the temporary folder stays for a look.
+/** The signal that stopped the run, once one came: the journey's own failure is then only its echo. */
+let stoppedBy: NodeJS.Signals | null = null;
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+	process.once(signal, () => {
+		stoppedBy = signal;
+		process.stderr.write(
+			`first-run: stopped by ${signal} in ${current || "setup"}; temporary files kept in ${root}\n`,
+		);
+		stopService();
+		const closing = browser?.close().catch(() => undefined) ?? Promise.resolve();
+		const limit = new Promise((done) => setTimeout(done, 5_000));
+		void Promise.race([closing, limit]).then(() => process.exit(signal === "SIGINT" ? 130 : 143));
+	});
 }
 
 try {
 	const how = await journey();
 	await cleanUp();
 	rmSync(root, { recursive: true, force: true });
+	const seconds = Math.round((Date.now() - began) / 1000);
 	process.stdout.write(
-		`First run passed: ${checks} checks in 9 steps on shipfr ${version} (${how})\n`,
+		`First run passed: ${checks} checks in 9 steps in ${seconds} s on shipfr ${version} (${how})\n`,
 	);
 } catch (error) {
+	// The handler closed Chrome under the journey: leave the exit to it.
+	if (stoppedBy !== null) await new Promise(() => undefined);
 	await cleanUp();
 	const failure =
 		error instanceof StepFailed ? error : new StepFailed(String((error as Error).stack ?? error));
