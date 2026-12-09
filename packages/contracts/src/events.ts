@@ -2,6 +2,7 @@ import type { ControlState } from "./control.ts";
 import type { EvidenceOutcome, EvidenceProvenance } from "./evidence.ts";
 import type { GitLinkKind, PullRequestState } from "./git-link.ts";
 import type { EditableField, MoveOverride } from "./issue.ts";
+import type { SettingName, SettingValue } from "./limits.ts";
 import type { ForkedFrom, ProjectCheckout } from "./records.ts";
 import type { RequestState } from "./request.ts";
 import type { ReviewDecision } from "./review.ts";
@@ -28,7 +29,8 @@ import type { ReviewDecision } from "./review.ts";
  * attempt to stop or start again gives `control.created`, and acknowledging it `control.acknowledged` (ADR 0030),
  * naming the control, its attempt and its issue; a control or acknowledgement file created, edited or removed outside
  * ShipFR gives `control.changed`. `shipfr prune` gives `evidence.removed` or `execution.removed` for each file it
- * removed (ADR 0033), naming the record, its file and its issue. A client
+ * removed (ADR 0033), naming the record, its file and its issue. `setSettings` through the service gives
+ * `settings.changed` (ADR 0034), naming the setting with its value before and after, and no project. A client
  * meeting a kind it doesn't know reads the project again.
  */
 export type ChangeKind =
@@ -69,7 +71,9 @@ export type ChangeKind =
 	| "control.created"
 	| "control.acknowledged"
 	| "control.changed"
-	| "document.changed";
+	| "document.changed"
+	/** A machine-wide setting set or unset through the service (ADR 0034): `config.json` changed, no project. */
+	| "settings.changed";
 
 /** Who made a change: the service itself (through the CLI, MCP or the API), or something else (an editor, git). */
 export type ChangeOrigin = "shipfr" | "external";
@@ -97,14 +101,15 @@ export interface ChangedDocument {
 
 /**
  * What one write did, as core reports it to its `EventSink`, or one file changed outside ShipFR. It names what changed
- * and carries no values: a client that shows the record reads it again through the API. A client tells the two shapes
- * apart by `kind`: `document.changed` is a `DocumentChange`, every other kind a `RecordChange`.
+ * and carries no values: a client that shows the record reads it again through the API. A client tells the shapes
+ * apart by `kind`: `document.changed` is a `DocumentChange`, `settings.changed` a `SettingsChange` (the one change with
+ * no project, and one that carries its values), every other kind a `RecordChange`.
  */
-export type Change = RecordChange | DocumentChange;
+export type Change = RecordChange | DocumentChange | SettingsChange;
 
 /** A change to an issue or a project. */
 export interface RecordChange {
-	readonly kind: Exclude<ChangeKind, "document.changed">;
+	readonly kind: Exclude<ChangeKind, "document.changed" | "settings.changed">;
 	readonly origin: ChangeOrigin;
 	readonly project: {
 		readonly uid: string;
@@ -311,6 +316,26 @@ export interface DocumentChange {
 	readonly actor?: string;
 	/** The save added a secret because it said `allow_secret` (ADR 0033); its activity entry records it. */
 	readonly allow_secret?: true;
+}
+
+/**
+ * A machine-wide setting (`limits.*` or `retention.*`) that `setSettings` changed through the service (ADR 0034): the
+ * settings screen shows the new value without a reload. Not in the activity log, which is per project. A write that
+ * leaves the value as it was gives none.
+ */
+export interface SettingsChange {
+	readonly kind: "settings.changed";
+	readonly origin: "shipfr";
+	/** None: a setting is the machine's, not a project's. */
+	readonly project: null;
+	readonly issue: null;
+	readonly revision: null;
+	readonly fields: null;
+	readonly name: SettingName;
+	/** The value in effect before, its default when it wasn't set. */
+	readonly previous: SettingValue;
+	/** The value in effect now, its default once unset. */
+	readonly value: SettingValue;
 }
 
 /** Why a stream got `resync` instead of the events after its cursor. */

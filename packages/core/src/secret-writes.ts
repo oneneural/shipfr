@@ -302,7 +302,9 @@ export function underPolicy<P extends { readonly events?: EventSink | undefined 
 					events: {
 						publish: (change: Change): void =>
 							events.publish(
-								policy.allowed.length > 0 ? { ...change, allow_secret: true } : change,
+								policy.allowed.length > 0 && change.kind !== "settings.changed"
+									? { ...change, allow_secret: true }
+									: change,
 							),
 					},
 				}),

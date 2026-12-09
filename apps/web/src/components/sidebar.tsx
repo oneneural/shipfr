@@ -27,6 +27,7 @@ import {
 	Rocket,
 	ScrollText,
 	Search,
+	Settings,
 	UserRound,
 } from "lucide-react";
 import { type ReactElement, type ReactNode, useMemo } from "react";
@@ -39,6 +40,7 @@ import {
 	MY_WORK_HREF,
 	PROJECTS_HREF,
 	type ProjectView,
+	SETTINGS_HREF,
 	shortcutOf,
 	shortcutSteps,
 	shortcutWords,
@@ -180,6 +182,7 @@ export function Sidebar({
 				)}
 			</ul>
 			<div className="flex shrink-0 flex-col gap-px px-2 py-2">
+				<SettingsLink collapsed={collapsed} current={current} />
 				<ShortcutsButton collapsed={collapsed} />
 				<ThemeMenu collapsed={collapsed} />
 				<CollapseButton collapsed={collapsed} />
@@ -218,6 +221,54 @@ function ProjectsHeading(): ReactElement {
 			</Tooltip>
 		</div>
 	);
+}
+
+/**
+ * The settings screen (ADR 0034), as G then , opens it: in a project, that project's settings; elsewhere the
+ * workspace's. Active on every settings page.
+ */
+function SettingsLink({
+	collapsed,
+	current,
+}: {
+	collapsed: boolean;
+	current: ProjectListItem | undefined;
+}): ReactElement {
+	const keys = shortcutOf("settings.open");
+	const active = useRouterState({
+		select: (state) =>
+			state.location.pathname === SETTINGS_HREF ||
+			state.location.pathname.startsWith(`${SETTINGS_HREF}/`),
+	});
+	return (
+		<Tooltip content={titled("Settings", "settings.open")} className={railTooltip(collapsed)}>
+			<Link
+				to={settingsHrefFor(current)}
+				data-settings-open=""
+				aria-keyshortcuts={ariaKeys("settings.open")}
+				aria-current={active ? "page" : undefined}
+				className={cn(
+					"flex h-7 w-full items-center gap-2 rounded-sm px-2 text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 rail:justify-center",
+					active && "bg-muted text-foreground",
+				)}
+			>
+				<Settings className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+				<span className="flex-1 text-left rail:sr-only">Settings</span>
+				{keys === null ? null : (
+					<Kbd className="rail:hidden" aria-hidden="true">
+						{shortcutSteps(keys, mac()).join(" ")}
+					</Kbd>
+				)}
+			</Link>
+		</Tooltip>
+	);
+}
+
+/** Where Settings goes from here: the project in view's own, else the workspace's. */
+function settingsHrefFor(current: ProjectListItem | undefined): string {
+	return current === undefined
+		? SETTINGS_HREF
+		: `${SETTINGS_HREF}/projects/${encodeURIComponent(projectRef(current))}`;
 }
 
 /** Opens the shortcut reference, as `?` does (SHIP-299.2). */
@@ -704,6 +755,7 @@ function useGoKeys(current: ProjectListItem | undefined): void {
 		"go.docs": go("docs"),
 		"go.agents": current === undefined ? open(AGENTS_HREF) : go("agents"),
 		"go.activity": current === undefined ? open(ACTIVITY_HREF) : go("activity"),
+		"settings.open": open(settingsHrefFor(current)),
 		"go.search": () => {
 			if (focusSearchInput()) return true;
 			void navigate({ to: "/search", search: { q: "", project } }).then(() => {

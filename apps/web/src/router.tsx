@@ -80,6 +80,7 @@ const ProjectOverview = lazyScreen(() =>
 );
 const Projects = lazyScreen(() => import("./screens/projects.tsx").then((m) => m.Projects));
 const SearchView = lazyScreen(() => import("./screens/search.tsx").then((m) => m.SearchView));
+const SettingsView = lazyScreen(() => import("./screens/settings.tsx").then((m) => m.SettingsView));
 
 /** A project's issues with one open: the list's chunk and the open issue's. */
 function issueOpen(): Promise<void> | undefined {
@@ -367,6 +368,27 @@ const projectsRoute = createRoute({
 	loader: Projects.preload,
 });
 
+/** `/settings`: the workspace's settings, and the list of every project's (ADR 0034). */
+const settingsRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/settings",
+	component: () => <SettingsView projectRef={null} />,
+	loader: SettingsView.preload,
+});
+
+/** `/settings/projects/$ref`: one project's settings, by its key in any case or its UID (ADR 0034). */
+const projectSettingsRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/settings/projects/$ref",
+	component: ProjectSettingsScreen,
+	loader: SettingsView.preload,
+});
+
+function ProjectSettingsScreen(): ReactElement {
+	const { ref } = projectSettingsRoute.useParams();
+	return <SettingsView projectRef={ref} />;
+}
+
 /**
  * Whether the navigation under way is the page's first: the address it was loaded at (`shipfr open`, a bookmark, a
  * reload). Cleared once that navigation resolves.
@@ -595,6 +617,8 @@ export function createAppRouter(queryClient: QueryClient) {
 			agentsRoute,
 			activityRoute,
 			projectsRoute,
+			settingsRoute,
+			projectSettingsRoute,
 			searchRoute,
 			projectRoute.addChildren([
 				projectIndexRoute,

@@ -348,6 +348,7 @@ export {
 	SERVICE_EVENT_TYPES,
 	type ServiceEvent,
 	type ServiceEventType,
+	type SettingsChange,
 	type StoppedReason,
 } from "./events.ts";
 export {

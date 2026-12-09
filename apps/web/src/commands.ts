@@ -111,6 +111,8 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 	{ id: "go.agents", title: "Agents", group: "go", keys: [[["G"], ["A"]]] },
 	// V for the events it lists: A is the Agents' (SHIP-314.3).
 	{ id: "go.activity", title: "Activity", group: "go", keys: [[["G"], ["V"]]] },
+	// The comma, as settings goes in most apps: S is search's (ADR 0034).
+	{ id: "settings.open", title: "Settings", group: "go", keys: [[["G"], [","]]] },
 	{ id: "create.issue", title: "New issue", group: "issue", keys: [[["C"]]] },
 	{ id: "issue.status", title: "Change status", group: "issue", keys: [[["S"]]] },
 	{ id: "issue.priority", title: "Change priority", group: "issue", keys: [[["P"]]] },
@@ -247,6 +249,9 @@ export const AGENTS_HREF = "/agents";
 
 /** The activity across every project (SHIP-314.3): what changed and who changed it, newest first. */
 export const ACTIVITY_HREF = "/activity";
+
+/** The settings screen (ADR 0034): the workspace's settings, and each project's beside them. */
+export const SETTINGS_HREF = "/settings";
 
 /** A project's views, in the sidebar's order. */
 export type ProjectView =
@@ -450,7 +455,7 @@ export interface CommandContext {
 	 * Whether Home, My work, every project's agents or every project's activity is in view (SHIP-299.4, SHIP-314.1,
 	 * SHIP-314.3); null for any other screen.
 	 */
-	readonly workspacePage: "home" | "my-work" | "inbox" | "agents" | "activity" | null;
+	readonly workspacePage: "home" | "my-work" | "inbox" | "agents" | "activity" | "settings" | null;
 	readonly issue: IssueInFocus | null;
 	readonly theme: Theme;
 	readonly issueView: IssueView;
@@ -542,6 +547,7 @@ export type SymbolName =
 	| "theme-light"
 	| "theme-dark"
 	| "theme-system"
+	| "settings"
 	| ProjectView;
 
 const symbol = (name: SymbolName): ItemIcon => ({ kind: "symbol", name });
@@ -1600,6 +1606,31 @@ export const COMMANDS: readonly Command[] = [
 		shortcut: shortcutOf("sidebar.toggle"),
 		when: () => true,
 		run: (_context, actions) => actions.toggleSidebar(),
+	},
+	{
+		id: "settings.open",
+		title: "Open settings",
+		group: "settings",
+		keywords: [
+			"settings",
+			"preferences",
+			"limits",
+			"retention",
+			"health",
+			"doctor",
+			"workflow",
+			"mounts",
+		],
+		icon: symbol("settings"),
+		shortcut: shortcutOf("settings.open"),
+		when: (context) => context.workspacePage !== "settings",
+		// In a project, its own settings; elsewhere the workspace's.
+		run: (context, actions) =>
+			actions.open(
+				context.project === null
+					? SETTINGS_HREF
+					: `${SETTINGS_HREF}/projects/${encodeURIComponent(projectRef(context.project))}`,
+			),
 	},
 	{
 		id: "settings.theme",

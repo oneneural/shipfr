@@ -23,8 +23,9 @@
  * slow phone): the window's glow, sized from the hero's height, would move down, and from 1024 px the words beside it
  * would move up. So the typing state is there from the first paint: an inline script right after the hero takes
  * `data-static` off before anything paints, wherever hero.ts is going to type (JavaScript on, motion not reduced), and
- * the typed copy starts with what hero.ts types first, the turn at 0 s. Without JavaScript and under reduced motion
- * the whole text shows, as before.
+ * the typed copy starts with what hero.ts types first, the turn at 0 s. It stays so when the browser refuses to play
+ * the video unasked: the play button waits over it. Without JavaScript and under reduced motion the whole text shows,
+ * as before.
  */
 import { PauseIcon, PlayIcon } from "lucide-react";
 import { CHAPTERS, HERO } from "../../data/hero.ts";
