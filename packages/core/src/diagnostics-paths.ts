@@ -250,14 +250,16 @@ function recordName(folder: string, name: string, keys: ReadonlySet<string>): st
 	const id =
 		keyed !== null && keys.has(keyed[1] as string)
 			? keyed[0]
-			: series !== null && SERIES[folder] === series[1]
+			: series !== null && Object.hasOwn(SERIES, folder) && SERIES[folder] === series[1]
 				? series[0]
 				: null;
 	if (id === null) return hidden(name);
 	// A record about an issue keeps what follows its ID, an ID too (`ATL-7-c1`, `ATL-44-q1-resolution`).
 	const suffix =
 		keyed !== null && id === keyed[0]
-			? (RECORD_SUFFIX[folder]?.exec(name.slice(id.length))?.[0] ?? "")
+			? ((Object.hasOwn(RECORD_SUFFIX, folder) ? RECORD_SUFFIX[folder] : undefined)?.exec(
+					name.slice(id.length),
+				)?.[0] ?? "")
 			: "";
 	const named = `${id}${suffix}`;
 	const ext = extension(name.slice(named.length), true);
@@ -419,7 +421,8 @@ export function pathCleaner(places: PathPlaces): {
 			startsAbsolute.lastIndex = from;
 			const isAbsolute = startsAbsolute.test(text);
 			const nextPath = isAbsolute ? nextAbsolute : nextAny;
-			const closer = CLOSERS[text[from - 1] ?? ""];
+			const opener = text[from - 1] ?? "";
+			const closer = Object.hasOwn(CLOSERS, opener) ? CLOSERS[opener] : undefined;
 			let end = from + 1;
 			// A path ends only where nothing in a name can be: a line's end, a colon and a space, a line break, the
 			// next path, or the closing mark of a quote or bracket it was opened in (escaped, `\"`, in JSON's text),

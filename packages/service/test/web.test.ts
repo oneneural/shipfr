@@ -1405,3 +1405,16 @@ describe("a control asked or withdrawn from a page (ADR 0030, SHIP-335.6)", () =
 		expect(context.inputs).toStrictEqual([accept]);
 	});
 });
+
+describe("the web app's files", () => {
+	it("serves no file whose extension is a name every object inherits", async () => {
+		const web = createWebApp(root);
+		for (const name of ["x.constructor", "x.__proto__", "x.toString", "toString", "constructor"]) {
+			writeFileSync(join(root, name), "no");
+			writeFileSync(join(root, "assets", name), "no");
+			expect(await web.file(`/${name}`), name).toBeUndefined();
+			expect(await web.file(`/assets/${name}`), name).toBeUndefined();
+		}
+		expect((await web.file("/assets/index-1a2b.js"))?.type).toBe("text/javascript; charset=utf-8");
+	});
+});

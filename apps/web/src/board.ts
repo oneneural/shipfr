@@ -84,10 +84,13 @@ export function boardStep(
 	key: string,
 ): string | null {
 	const keys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"];
-	const letter = { j: "ArrowDown", k: "ArrowUp", h: "ArrowLeft", l: "ArrowRight" } as const;
-	const move = keys.includes(key)
-		? key
-		: (letter[key.toLowerCase() as keyof typeof letter] as string | undefined);
+	const letter = new Map([
+		["j", "ArrowDown"],
+		["k", "ArrowUp"],
+		["h", "ArrowLeft"],
+		["l", "ArrowRight"],
+	]);
+	const move = keys.includes(key) ? key : letter.get(key.toLowerCase());
 	if (move === undefined) return null;
 	const column = columns.findIndex((cards) => current !== null && cards.includes(current));
 	const cards = columns[column];

@@ -631,12 +631,12 @@ function replaceToml(text: string, name: string, entry: McpEntry): Edit {
 			break;
 		}
 	}
-	const wanted: Record<string, string> = {
-		command: JSON.stringify(entry.command),
-		args: `[${entry.args.map((arg) => JSON.stringify(arg)).join(", ")}]`,
-	};
+	const wanted = new Map([
+		["command", JSON.stringify(entry.command)],
+		["args", `[${entry.args.map((arg) => JSON.stringify(arg)).join(", ")}]`],
+	]);
 	const changed: number[] = [];
-	for (const key of ["command", "args"]) {
+	for (const [key, text] of wanted) {
 		const at = lines
 			.slice(start + 1, end)
 			.findIndex((line) => new RegExp(`^\\s*(?:${key}|"${key}")\\s*=`).test(line));
@@ -649,7 +649,7 @@ function replaceToml(text: string, name: string, entry: McpEntry): Edit {
 				`The ${name} entry's ${key} isn't on one line, so ShipFR can't change it in place.`,
 			);
 		}
-		lines[index] = line.slice(0, value.start) + wanted[key] + line.slice(value.end);
+		lines[index] = line.slice(0, value.start) + text + line.slice(value.end);
 		changed.push(index);
 	}
 	const next = lines.join("\n");

@@ -111,7 +111,7 @@ export function allowing(api: ShipfrApi, allowed: () => boolean): ShipfrApi {
 	}
 	return new Proxy(api, {
 		get: (target, property, receiver) =>
-			typeof property === "string" && property in wrapped
+			typeof property === "string" && Object.hasOwn(wrapped, property)
 				? wrapped[property]
 				: Reflect.get(target, property, receiver),
 	});

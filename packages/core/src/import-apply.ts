@@ -750,8 +750,9 @@ export function readOrigin(
 ): ReadOrigin {
 	if (read.kind !== "read" || !read.source.ok) return { namespace: false, origin: null };
 	const extensions = read.source.data.extensions;
+	// The descriptor's own key only: a namespace named `constructor` is no mapping every object has.
 	const backlog =
-		typeof extensions === "object" && extensions !== null
+		typeof extensions === "object" && extensions !== null && Object.hasOwn(extensions, namespace)
 			? (extensions as Record<string, unknown>)[namespace]
 			: undefined;
 	if (backlog === undefined) return { namespace: false, origin: null };

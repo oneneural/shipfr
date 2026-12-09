@@ -334,6 +334,34 @@ describe("export site", () => {
 		]);
 	});
 
+	it("links a wiki target named after a name every object inherits like any other", async () => {
+		const { api, content, sites, scope } = atlas();
+		content
+			.document(
+				ROOT,
+				"docs/notes.md",
+				"# Notes\n\nSee [[constructor]], [[__proto__]] and [[toString]].\n",
+			)
+			.document(ROOT, "docs/constructor.md", "# `constructor`\n")
+			.document(ROOT, "docs/__proto__.md", "# `__proto__`\n")
+			.document(ROOT, "docs/toString.md", "# `toString`\n");
+		value(
+			await api.exportSite({
+				scope,
+				output: OUT,
+				docs: ["docs/notes.md", "docs/constructor.md", "docs/__proto__.md", "docs/toString.md"],
+			}),
+		);
+		const notes = pageOf(sites, "docs/docs/notes.html");
+		if (notes.kind !== "document") throw new Error("not a document page");
+		expect(Object.entries(notes.links.wiki)).toStrictEqual(
+			["constructor", "__proto__", "toString"].map((name) => [
+				name,
+				{ kind: "page", href: `${name}.html`, title: name, status: null },
+			]),
+		);
+	});
+
 	it("gives the same bytes for the same selection, and the files the newest record's time", async () => {
 		const first = atlas();
 		value(

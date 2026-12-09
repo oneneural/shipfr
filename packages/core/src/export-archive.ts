@@ -671,7 +671,9 @@ function differences(before: Survey, after: Survey): string[] {
 export function shipfrRole(path: string): ExportFileRole {
 	if (path === ".shipfr/project.md") return "descriptor";
 	const match = /^\.shipfr\/([^/]+)\/[^/]+\.md$/.exec(path);
-	return (match?.[1] === undefined ? undefined : SHIPFR_ROLES[match[1]]) ?? "other";
+	const folder = match?.[1] ?? "";
+	// Only the table's own folders: `.shipfr/constructor/` is `other`.
+	return (Object.hasOwn(SHIPFR_ROLES, folder) ? SHIPFR_ROLES[folder] : undefined) ?? "other";
 }
 
 /** Every folder that holds an archived file, and the folder mounts', each with its parents; sorted. */

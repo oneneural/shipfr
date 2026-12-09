@@ -785,7 +785,9 @@ function parseEstimate(
 			{ details: { field: "estimate", value, allowed: ESTIMATE_UNITS } },
 		);
 	}
-	const slug = typeof unit === "string" ? UNIT_WORDS[unit.toLowerCase()] : undefined;
+	const word = typeof unit === "string" ? unit.toLowerCase() : "";
+	// Only the table's own words: `constructor` or `__proto__` is no unit.
+	const slug = Object.hasOwn(UNIT_WORDS, word) ? UNIT_WORDS[word] : undefined;
 	if (slug === undefined) {
 		return failure(
 			"invalid_input",

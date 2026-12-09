@@ -265,7 +265,14 @@ export function bothWays(
 	if (twice.length === 0) return null;
 	const from = path === "-" ? "standard input" : path;
 	const named = twice
-		.map((key) => `"${key}" (${flags[key] ?? FLAGS[key] ?? `--${key}`})`)
+		.map((key) => {
+			const flag = Object.hasOwn(flags, key)
+				? flags[key]
+				: Object.hasOwn(FLAGS, key)
+					? FLAGS[key]
+					: undefined;
+			return `"${key}" (${flag ?? `--${key}`})`;
+		})
 		.join(", ");
 	return `Give each value once: ${named} ${twice.length === 1 ? "is" : "are"} in ${from} and in a flag too. Nothing was written.`;
 }

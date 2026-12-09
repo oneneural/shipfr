@@ -142,7 +142,7 @@ async function describeProjects(
 		};
 		for (const diagnostic of project.diagnostics) add(DESCRIPTOR_FILE, diagnostic);
 		let mounts = 0;
-		const records: Record<string, number> = {};
+		let records: Record<string, number> = {};
 		let schemaVersion: number | null = null;
 		if (project.state !== "missing") {
 			for (const { warning } of await resolveMounts(deps.content, project)) {
@@ -164,7 +164,8 @@ async function describeProjects(
 			}
 			const counted = await recordCounts(deps, project);
 			if (counted.unreadable) add(".shipfr", { code: "io.failure", severity: "error" });
-			Object.assign(records, counted.counts);
+			// Taken as built, own keys and all: assigning a folder named `__proto__` would set the prototype.
+			records = counted.counts;
 			schemaVersion = await schemaVersionOf(deps.content, project.path);
 		}
 		described.push({
@@ -219,21 +220,20 @@ async function recordCounts(
 	deps: DiagnosticsDeps,
 	project: ProjectDetail,
 ): Promise<{ readonly counts: Record<string, number>; readonly unreadable: boolean }> {
-	const counts: Record<string, number> = {};
+	// A Map, so a folder named `constructor` or `__proto__` counts like any other.
+	const counts = new Map<string, number>();
 	const listing = await deps.diagnostics.files.listShipfrFiles(project.path);
 	if (listing.kind === "listed") {
 		for (const entry of listing.entries) {
 			const match = /^\.shipfr\/([^/]+)\/[^/]+\.md$/.exec(entry.path);
 			if (entry.kind !== "file" || match?.[1] === undefined) continue;
-			counts[match[1]] = (counts[match[1]] ?? 0) + 1;
+			counts.set(match[1], (counts.get(match[1]) ?? 0) + 1);
 		}
 	}
 	const files = await currentFiles(deps.content, project);
-	if (files.kind === "listed") counts.documents = countKeys(files.files.keys()).documents;
+	if (files.kind === "listed") counts.set("documents", countKeys(files.files.keys()).documents);
 	return {
-		counts: Object.fromEntries(
-			Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-		),
+		counts: Object.fromEntries([...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
 		unreadable: listing.kind !== "listed",
 	};
 }

@@ -272,7 +272,11 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
 };
 
 function fieldLabel(field: string): string {
-	return FIELD_LABELS[field] ?? field.replaceAll("_", " ");
+	// Only the table's own fields: a field named `constructor` is shown as written.
+	return (
+		(Object.hasOwn(FIELD_LABELS, field) ? FIELD_LABELS[field] : undefined) ??
+		field.replaceAll("_", " ")
+	);
 }
 
 /** "title", "title and labels", "title, labels and priority". */

@@ -410,6 +410,52 @@ describe("--init", () => {
 	});
 });
 
+describe("names every object inherits", () => {
+	// `constructor`, `__proto__` and `toString` are a source's own words, never JavaScript's.
+	const BUILT_IN = ["constructor", "__proto__", "toString"];
+	const records = BUILT_IN.map((name, i) => ({
+		kind: "issue",
+		id: `b-${i + 1}`,
+		title: `Named ${name}`,
+		status: name,
+		created_at: "2026-11-01T09:00:00Z",
+		relations: [{ type: name, target: "b-1" }],
+	}));
+	const header = { ...HEADER, statuses: BUILT_IN.map((name) => ({ name, category: "unstarted" })) };
+
+	it("--init keeps a relation type named after one as an extension", async () => {
+		const { api, content } = setup({ config: null, bundle: bundleText(records, header) });
+		value(await init(api));
+		const text = configText(content);
+		expect(text).toContain(
+			[
+				"relations:",
+				'  "constructor": "extension" # 1 record',
+				'  "__proto__": "extension" # 1 record',
+				'  "toString": "extension" # 1 record',
+			].join("\n"),
+		);
+		expect(text).not.toContain("function");
+	});
+
+	it("the dry run counts a status named after one like any other", async () => {
+		const config = CONFIG_TEXT.replace(
+			'  "Won\'t do": canceled\n',
+			'  "Won\'t do": canceled\n  "constructor": todo\n  "__proto__": todo\n  "toString": todo\n',
+		).replace('  "related": extension\n', BUILT_IN.map((n) => `  "${n}": extension\n`).join(""));
+		const { api } = setup({ config, bundle: bundleText(records, header) });
+		const report = value(await dryRun(api));
+		expect(report.invalid).toStrictEqual([]);
+		const issues = report.counts.find((c) => c.kind === "issue");
+		expect(issues?.total).toBe(3);
+		expect(Object.entries(issues?.statuses ?? {})).toStrictEqual([
+			["constructor", 1],
+			["__proto__", 1],
+			["toString", 1],
+		]);
+	});
+});
+
 describe("the config file's writes", () => {
 	it("settles a --init that landed before its process stopped, and never writes it twice", async () => {
 		const { api, ports, content } = setup({ config: null });

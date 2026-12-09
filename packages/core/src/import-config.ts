@@ -178,6 +178,11 @@ const READER_KEYS: Readonly<Record<string, { readers: readonly ImportReader[]; w
 	keys: { readers: ["markdown"], why: "it maps a Markdown file's keys" },
 };
 
+/** The readers a key is only for, by the table's own names: a `constructor:` key is no reader's. */
+function readersOf(key: string): (typeof READER_KEYS)[string] | undefined {
+	return Object.hasOwn(READER_KEYS, key) ? READER_KEYS[key] : undefined;
+}
+
 /** Why the `markdown` reader refuses a key another reader takes (ADR 0034). */
 const NOT_MARKDOWN: Readonly<Record<string, string>> = {
 	columns: "Markdown has keys, mapped in keys",
@@ -224,17 +229,20 @@ export function readImportConfig(
 		});
 	};
 	const keys = KEYS.filter(
-		(k) => k !== "origin" && (READER_KEYS[k]?.readers.includes(reader) ?? true),
+		(k) => k !== "origin" && (readersOf(k)?.readers.includes(reader) ?? true),
 	);
 	for (const key of Object.keys(data)) {
-		const only = READER_KEYS[key];
+		const only = readersOf(key);
 		if (!(KEYS as readonly string[]).includes(key)) {
 			wrong(
 				key,
 				`\`${key}\` is not a key of an import config file; the keys are ${keys.join(", ")}.`,
 			);
 		} else if (only !== undefined && !only.readers.includes(reader)) {
-			const why = (reader === "markdown" ? NOT_MARKDOWN[key] : undefined) ?? only.why;
+			const why =
+				(reader === "markdown" && Object.hasOwn(NOT_MARKDOWN, key)
+					? NOT_MARKDOWN[key]
+					: undefined) ?? only.why;
 			wrong(key, `\`${key}\` has no meaning for a ${reader} import: ${why}.`);
 		}
 	}
