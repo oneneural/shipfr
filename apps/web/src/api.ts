@@ -36,6 +36,7 @@ import {
 	type ReviewList,
 	type SearchInput,
 	type SearchResult,
+	type ServiceStatus,
 } from "@shipfr/contracts";
 import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
 import type { ImageSource } from "./images.ts";
@@ -319,6 +320,17 @@ export const imageQuery = (source: ImageSource, src: string) =>
 			),
 		retry: false,
 	});
+
+/**
+ * The service's own status (`GET /v1/service`), read once: `local` says whether this page came over this machine's
+ * loopback, so it may add a folder or change a project's mounts (ADR 0034).
+ */
+export const serviceStatusQuery = queryOptions({
+	queryKey: ["service-status"],
+	queryFn: (): Promise<ServiceStatus> => unwrap(service.status()),
+	staleTime: Number.POSITIVE_INFINITY,
+	retry: false,
+});
 
 /** A project's descriptor as `showProject` reads it: its overview, repositories and mounts (SHIP-282.11). */
 export const projectQuery = (projectUid: string) =>

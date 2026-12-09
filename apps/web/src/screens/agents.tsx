@@ -12,6 +12,8 @@ import {
 	HeartbeatAgo,
 	WaitingBadge,
 } from "../components/agent-parts.tsx";
+import { CopyCommand } from "../components/copy-command.tsx";
+import { EmptyState } from "../components/empty-state.tsx";
 import { ResetClaimsDialog } from "../components/reset-claims.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
@@ -119,13 +121,23 @@ export function AgentsView({ project }: { project: ProjectListItem | null }): Re
 						<Skeleton />
 					) : null
 				) : rows.length === 0 ? (
-					<p data-agents-empty="" className="mt-6 max-w-prose text-muted-foreground text-sm">
-						No agent holds a claim{project === null ? "" : ` in ${projectRef(project)}`}. An agent
-						shows here as it claims an issue (
-						<code className="font-mono text-xs">shipfr issue claim --start</code>, or{" "}
-						<code className="font-mono text-xs">issue_claim</code> with{" "}
-						<code className="font-mono text-xs">start</code> over MCP).
-					</p>
+					<div className="mt-6">
+						<EmptyState
+							name="agents"
+							data-agents-empty=""
+							variant="section"
+							title={`No agent holds a claim${project === null ? "" : ` in ${projectRef(project)}`}`}
+							sentence="An agent shows here as it claims an issue, from the terminal or over MCP (issue_claim with start)."
+						>
+							<CopyCommand
+								command={
+									project === null
+										? "shipfr issue claim <issue> --start"
+										: `shipfr issue claim <issue> --start --project ${projectRef(project)}`
+								}
+							/>
+						</EmptyState>
+					</div>
 				) : (
 					<AgentTable rows={rows} now={Math.max(now, across.now)} showProject={project === null} />
 				)}

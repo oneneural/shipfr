@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 import { PROCESS_TIMEOUT } from "./test/timeouts.ts";
+import { testWorkers } from "./test/workers.ts";
 
 const here = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
 
@@ -50,11 +51,8 @@ const fileEvents = {
 // project is its own config file, apps/site/vitest.config.ts, which runs its tests in Astro's Vite setup.
 const processes = { testTimeout: PROCESS_TIMEOUT, hookTimeout: PROCESS_TIMEOUT };
 
-// On a machine others share, SHIPFR_TEST_WORKERS caps the run's workers, as a number or a share of the cores (`8`,
-// `40%`), so two checkouts' runs fit in its memory side by side (docs/releasing.md). Unset, Vitest picks.
-const workers = process.env.SHIPFR_TEST_WORKERS?.trim() ?? "";
-const maxWorkers =
-	workers === "" ? {} : { maxWorkers: /^\d+$/.test(workers) ? Number(workers) : workers };
+// SHIPFR_TEST_WORKERS caps the run's workers on a shared machine (test/workers.ts).
+const maxWorkers = testWorkers();
 
 export default defineConfig({
 	test: {

@@ -2,6 +2,7 @@ import {
 	API_ROUTES,
 	EVENTS_ROUTE,
 	type Outcome,
+	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
 	type ServiceStatus,
 	type ShipfrApi,
@@ -35,7 +36,11 @@ const status = (requests: number): ServiceStatus => ({
 	owner_check: "enforced",
 });
 
-function setup(options: { network?: boolean; addresses?: string[] } = {}) {
+/**
+ * `owner`: the service has an owner check, here one that finds every connection the owner's (ADR 0033), as on Linux
+ * and macOS; without it, as on Windows.
+ */
+function setup(options: { network?: boolean; addresses?: string[]; owner?: boolean } = {}) {
 	const calls: [string, unknown][] = [];
 	const api = Object.fromEntries(
 		Object.keys(API_ROUTES).map((name) => [
@@ -56,6 +61,7 @@ function setup(options: { network?: boolean; addresses?: string[] } = {}) {
 		onStop,
 		user: "dana",
 		...(options.network === false ? {} : { network: { addresses: () => addresses } }),
+		...(options.owner === true ? { ownerCheck: async () => ({ kind: "owner" }) as const } : {}),
 	});
 	/** A request as the Node adapter hands it over: from `peer`'s socket (none: no socket at all). */
 	const send = (
@@ -359,7 +365,7 @@ describe("the network setting on", () => {
 
 	it("refuses routes outside ADR 0020's list without the token, on the network address too", async () => {
 		const { send, calls, fromPage, onStop, withToken } = setup();
-		for (const path of [SERVICE_STOP_ROUTE, API_ROUTES.claimIssue, API_ROUTES.addProject]) {
+		for (const path of [SERVICE_STOP_ROUTE, API_ROUTES.claimIssue, API_ROUTES.setHome]) {
 			const response = await send(`${NETWORK}${path}`, { headers: fromPage(NETWORK) });
 			expect(await refusal(response)).toStrictEqual({ status: 401, reason: "token" });
 		}
@@ -407,4 +413,195 @@ describe("the network setting on", () => {
 		}
 		expect(calls).toStrictEqual([]);
 	});
+});
+
+// ADR 0034: a page adds a folder that holds a project, and mounts and unmounts docs, only from this machine's loopback,
+// as the local user. A page anywhere else, this machine's own network address included, is refused with `local_only`.
+describe("this machine's own browser routes (ADR 0034)", () => {
+	const writes = [
+		["addProject", { cwd: "/", path: "/home/dana/atlas", actor: "mallory" }],
+		[
+			"mountDocs",
+			{
+				scope: { cwd: "/", project: "ATL" },
+				path: "docs",
+				expected_revision: "sha256:abcdef012345",
+				actor: "mallory",
+			},
+		],
+		[
+			"unmountDocs",
+			{
+				scope: { cwd: "/", project: "ATL" },
+				key: "docs",
+				expected_revision: "sha256:abcdef012345",
+				actor: "mallory",
+			},
+		],
+	] as const;
+
+	it.each(writes)("runs %s from a page on loopback as the local user", async (method, body) => {
+		const { send, calls, fromPage } = setup({ owner: true });
+		const response = await send(`${LOOPBACK}${API_ROUTES[method]}`, {
+			peer: "127.0.0.1",
+			headers: fromPage(LOOPBACK),
+			body: JSON.stringify(body),
+		});
+		expect(response.status).toBe(200);
+		expect(calls).toStrictEqual([[method, { ...body, actor: "dana" }]]);
+	});
+
+	it.each(writes)(
+		"refuses %s from a page on another machine, and on this machine's network address, with local_only",
+		async (method, body) => {
+			for (const peer of [PEER, HERE]) {
+				const { send, calls, fromPage } = setup({ owner: true });
+				const response = await send(`${NETWORK}${API_ROUTES[method]}`, {
+					peer,
+					headers: fromPage(NETWORK),
+					body: JSON.stringify(body),
+				});
+				expect(response.status).toBe(403);
+				const { error } = (await response.json()) as {
+					error: { code: string; details: { reason: string }; hint: string };
+				};
+				expect(error.code).toBe("service.refused");
+				expect(error.details.reason).toBe("local_only");
+				expect(error.hint).toContain("shipfr ");
+				expect(calls).toStrictEqual([]);
+			}
+		},
+	);
+
+	it("lets the token call them from anywhere the service answers, as before", async () => {
+		const { send, calls, withToken } = setup();
+		for (const [method, body] of writes) {
+			const response = await send(`${NETWORK}${API_ROUTES[method]}`, {
+				headers: withToken,
+				body: JSON.stringify(body),
+			});
+			expect(response.status, method).toBe(200);
+		}
+		// A token call names its own actor.
+		expect(calls.map(([, input]) => (input as { actor: string }).actor)).toStrictEqual([
+			"mallory",
+			"mallory",
+			"mallory",
+		]);
+	});
+
+	it("never initialises a folder from a page", async () => {
+		const { send, calls, fromPage } = setup({ owner: true });
+		const response = await send(`${LOOPBACK}${API_ROUTES.addProject}`, {
+			peer: "127.0.0.1",
+			headers: fromPage(LOOPBACK),
+			body: JSON.stringify({ cwd: "/", path: "/home/dana/new", init: { key: "NEW" } }),
+		});
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({
+			error: {
+				code: "invalid_input",
+				details: { field: "init" },
+				hint: "Initialise a folder with `shipfr project add --init`.",
+			},
+		});
+		expect(calls).toStrictEqual([]);
+	});
+
+	it("tells a page whether it is on this machine's loopback in GET /v1/service", async () => {
+		const { send, fromPage } = setup({ owner: true });
+		const local = async (base: string, peer: string): Promise<unknown> => {
+			const response = await send(`${base}${SERVICE_STATUS_ROUTE}`, {
+				peer,
+				method: "GET",
+				headers: fromPage(base),
+			});
+			return ((await response.json()) as { value: ServiceStatus }).value.local;
+		};
+		expect(await local(LOOPBACK, "127.0.0.1")).toBe(true);
+		expect(await local(NETWORK, PEER)).toBe(false);
+		expect(await local(NETWORK, HERE)).toBe(false);
+		// Off the network every peer is this machine's loopback.
+		const off = setup({ network: false, owner: true });
+		const response = await off.send(`${LOOPBACK}${SERVICE_STATUS_ROUTE}`, {
+			peer: "127.0.0.1",
+			method: "GET",
+		});
+		expect(((await response.json()) as { value: ServiceStatus }).value.local).toBe(true);
+		// Without an owner check (Windows) no page may, loopback or not.
+		const windows = setup({ owner: false });
+		expect(
+			await (async () => {
+				const answer = await windows.send(`${LOOPBACK}${SERVICE_STATUS_ROUTE}`, {
+					peer: "127.0.0.1",
+					method: "GET",
+					headers: windows.fromPage(LOOPBACK),
+				});
+				return ((await answer.json()) as { value: ServiceStatus }).value.local;
+			})(),
+		).toBe(false);
+	});
+
+	it.each(writes)(
+		"refuses %s from a loopback page with local_only where the owner check is unavailable",
+		async (method, body) => {
+			for (const network of [true, false]) {
+				const { send, calls, fromPage } = setup({ network, owner: false });
+				const response = await send(`${LOOPBACK}${API_ROUTES[method]}`, {
+					peer: "127.0.0.1",
+					headers: fromPage(LOOPBACK),
+					body: JSON.stringify(body),
+				});
+				expect(response.status).toBe(403);
+				expect(await response.json()).toMatchObject({
+					error: { code: "service.refused", details: { reason: "local_only" } },
+				});
+				expect(calls).toStrictEqual([]);
+			}
+		},
+	);
+
+	it.each(writes)(
+		"refuses %s from a page on another machine with local_only before reading a body that isn't JSON",
+		async (method) => {
+			const { send, calls, fromPage } = setup({ owner: true });
+			const response = await send(`${NETWORK}${API_ROUTES[method]}`, {
+				peer: PEER,
+				headers: fromPage(NETWORK),
+				body: "{not json",
+			});
+			expect(response.status).toBe(403);
+			expect(await response.json()).toMatchObject({
+				error: { code: "service.refused", details: { reason: "local_only" } },
+			});
+			expect(calls).toStrictEqual([]);
+		},
+	);
+
+	it.each(["mountDocs", "unmountDocs"] as const)(
+		"refuses a page's %s without the descriptor revision it read, and lets the token leave it out",
+		async (method) => {
+			const { send, calls, fromPage, withToken } = setup({ owner: true });
+			const body = {
+				scope: { cwd: "/", project: "ATL" },
+				...(method === "mountDocs" ? { path: "docs" } : { key: "docs" }),
+			};
+			const page = await send(`${LOOPBACK}${API_ROUTES[method]}`, {
+				peer: "127.0.0.1",
+				headers: fromPage(LOOPBACK),
+				body: JSON.stringify(body),
+			});
+			expect(page.status).toBe(400);
+			expect(await page.json()).toMatchObject({
+				error: { code: "invalid_input", details: { field: "expected_revision" } },
+			});
+			expect(calls).toStrictEqual([]);
+			const token = await send(`${LOOPBACK}${API_ROUTES[method]}`, {
+				peer: "127.0.0.1",
+				headers: withToken,
+				body: JSON.stringify(body),
+			});
+			expect(token.status).toBe(200);
+		},
+	);
 });

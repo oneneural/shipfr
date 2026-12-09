@@ -1,6 +1,6 @@
 # ADR 0034: First run: help, completion, doctor, guided screens, settings, copied projects, Markdown import and static sites
 
-- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-357's plan (calls 1-A to 12-A, as recommended, and the go note's three additions). Each part names the subtask that builds it. The grammar and help built 2026-12-09 by SHIP-357.2 ([as built](#2026-12-09-the-grammar-and-help-as-built-ship-3572)). The Markdown import built 2026-12-09 by SHIP-357.7 ([as built](#2026-12-09-the-markdown-import-as-built-ship-3577)). Completion built 2026-12-09 by SHIP-357.3 ([as built](#2026-12-09-shell-completion-as-built-ship-3573)).
+- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-357's plan (calls 1-A to 12-A, as recommended, and the go note's three additions). Each part names the subtask that builds it. The grammar and help built 2026-12-09 by SHIP-357.2 ([as built](#2026-12-09-the-grammar-and-help-as-built-ship-3572)). The Markdown import built 2026-12-09 by SHIP-357.7 ([as built](#2026-12-09-the-markdown-import-as-built-ship-3577)). Completion built 2026-12-09 by SHIP-357.3 ([as built](#2026-12-09-shell-completion-as-built-ship-3573)). The empty screens and their three browser writes built 2026-12-09 by SHIP-357.9 ([as built](#2026-12-09-empty-screens-as-built-ship-3579)).
 - **Date:** 2026-12-09
 - **Task:** SHIP-357.1, the first subtask of M5 slice 3, first run (SHIP-357); the format for SHIP-357.2 to SHIP-357.11 and catalog items SHIP-99, SHIP-147, SHIP-192, SHIP-193, SHIP-73, SHIP-232 and SHIP-202
 - **Deciders:** the maintainers
@@ -792,6 +792,21 @@ As decided, with these details the decision left open:
 - **One check never ends the report:** a read that throws makes that check `skipped`, with the failure's code in `details.reason`. A record folder under `.shipfr/` that can't be listed fails `project/state` (`io.failure`), since every command reading it fails.
 - **Doctor changes no mode either:** `project/reviews` checks seals without `review.key`'s repair, which would set a looser key back to 0600.
 - **2026-12-09, a fresh machine is not a failure** (the coordinator's decision): with no data folder yet, `data/folder` warns that ShipFR isn't set up yet, with the fix `shipfr project add` (or `--init` to start one), and doctor exits 0. An absent index with no project is ok. The start text already names `shipfr doctor`.
+
+## 2026-12-09: Empty screens, as built (SHIP-357.9)
+
+As decided, with these details the decision left open:
+
+- **Where `local_only` is checked:** one list of routes (`LOCAL_ONLY`), `checkHealth` and the three writes, checked as the request is let in, before its body is read, so a page elsewhere is refused even with a body that isn't JSON. Off loopback only with the network setting on, since off it every peer is loopback. A write's hint is the command to run on this machine.
+- **`local` is optional** on `ServiceStatus`: only `GET /v1/service` answers it, never `shipfr service status`.
+- **2026-12-09, review r1: no owner check, no browser writes.** Where the service has no owner check (Windows, or a UID it can't tell, [ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md)), nothing says a page on this machine is the owner's, so a browser's `addProject`, `mountDocs` and `unmountDocs` are refused with `local_only` even from loopback, and `local` is false: the page shows the commands to copy.
+- **2026-12-09, review r1: a page's revision is required.** A browser's `mountDocs` or `unmountDocs` without `expected_revision` is `invalid_input` (`details.field: "expected_revision"`); a token call may still leave it out, as the CLI's `doc mount` does.
+- **2026-12-09, review r1: a departure, no dry answer.** "The dialogs show the dry answer first" is not built: the service has no dry run of `addProject`, `mountDocs` or `unmountDocs`, and none was added. The mount dialog and the unmount confirmation say what will be written (the mount, the file, the descriptor revision read) before anything is sent; Add a folder you have registers on its first submit, and a copy's question (`project.copy_found`) stops it before anything is written. A dry run for these writes is left for a later change.
+- **A page names a folder by its whole path,** sent with `cwd: "/"`, as every page call is. The dialog says so before anything is sent: no `~`, no relative path.
+- **The revision a dialog read is kept while it is open.** The mount dialog and the unmount confirmation send the descriptor's revision as it was when they opened, even after a live event moves it on, so a change made meanwhile is `conflict.stale_revision` with nothing written; the dialog then reads it again. Each attempt has its own idempotency key.
+- **Where unmount is:** each mount on the overview, and a missing mount under the docs tree, until the settings screen (SHIP-357.10) adds its own.
+- **Empty sections too:** Home's sections, My work, the overview's sections and the issue list's no-match use the same component, as a section: a short title and one sentence.
+- **The import commands** show each kind's first step (`--init`, or `--dry-run` for Backlog.md), with `--project` inside a project.
 
 ## 2026-12-09: Shell completion, as built (SHIP-357.3)
 

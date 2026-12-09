@@ -363,7 +363,8 @@ describe.skipIf(browser === null)("accessibility in a browser (SHIP-149)", () =>
 		await page.keyboard.press("Escape");
 		await shows(page, `document.activeElement?.dataset.issue === "ATL-43"`);
 
-		// The shortcuts reference likewise.
+		// The shortcuts reference likewise, once the palette's closing dialog has left the page.
+		await shows(page, `document.querySelector('[role="dialog"]') === null`);
 		await page.keyboard.press("?");
 		expect(await named('[role="dialog"]')).toBe("dialog: Keyboard shortcuts");
 		await page.keyboard.press("Escape");

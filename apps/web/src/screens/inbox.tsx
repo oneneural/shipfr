@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { AlertTriangle, FileCheck } from "lucide-react";
 import { type ReactElement, type ReactNode, useState } from "react";
 import { reviewsQuery } from "../api.ts";
+import { EMPTY_LINK, EmptyState } from "../components/empty-state.tsx";
 import { RequestCard } from "../components/request-card.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import type { UnavailableProject } from "../home.ts";
@@ -168,13 +169,29 @@ export function InboxView({ params }: { params: InboxParams }): ReactElement | n
 							))}
 						</Section>
 						{settled && rows.length === 0 ? (
-							<p data-inbox-empty={tab} className="px-6 py-2 text-muted-foreground text-sm">
-								{tab === "pending"
-									? scope === "mine"
-										? `No requests for ${me.join(", ")} are waiting.`
-										: "No requests are waiting. An agent's question or decision shows here when it asks one (shipfr issue ask, or MCP's issue_ask)."
-									: "No requests were answered or withdrawn in the last 14 days."}
-							</p>
+							<div className="px-6 py-2">
+								<EmptyState
+									name={`inbox-${tab}`}
+									data-inbox-empty={tab}
+									variant="section"
+									title={
+										tab === "pending"
+											? scope === "mine"
+												? `No requests for ${me.join(", ")} are waiting`
+												: "No requests are waiting"
+											: "Nothing resolved lately"
+									}
+									sentence={
+										tab === "pending"
+											? "An agent's question or decision shows here when it asks one."
+											: "Requests answered or withdrawn in the last 14 days show here."
+									}
+								>
+									<Link to="/my-work" className={EMPTY_LINK}>
+										Go to My work
+									</Link>
+								</EmptyState>
+							</div>
 						) : null}
 					</>
 				)}

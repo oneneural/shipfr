@@ -11,6 +11,7 @@ import { AlertTriangle, Flag } from "lucide-react";
 import { type ReactElement, useEffect, useMemo } from "react";
 import { milestoneQuery, milestonesQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
+import { EmptyState } from "../components/empty-state.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { MilestoneProgressBar } from "../components/milestone-progress.tsx";
 import { PriorityIcon } from "../components/priority-icon.tsx";
@@ -79,13 +80,15 @@ function MilestoneList({ project }: { project: ProjectSummary }): ReactElement {
 					<RowsSkeleton />
 				) : null
 			) : milestones.length === 0 ? (
-				<div className="flex max-w-xl flex-col gap-3 px-6 py-6">
-					<p>
-						{name} has no milestones yet. A milestone groups issues toward one outcome, and shows
-						how far they are.
-					</p>
-					<CopyCommand command={'shipfr milestone create --title "First release"'} />
-				</div>
+				<EmptyState
+					name="milestones"
+					title="No milestones yet"
+					sentence={`A milestone groups issues of ${name} toward one outcome, and shows how far they are.`}
+				>
+					<CopyCommand
+						command={`shipfr milestone create --title "First release" --project ${ref}`}
+					/>
+				</EmptyState>
 			) : (
 				<div data-milestone-list="" className="min-h-0 flex-1 overflow-y-auto pb-4">
 					<div

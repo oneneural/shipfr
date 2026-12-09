@@ -1,19 +1,8 @@
-import { Dialog } from "@base-ui/react/dialog";
 import { answerLost } from "@shipfr/client";
 import type { ProjectList } from "@shipfr/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
-import { X } from "lucide-react";
-import {
-	cloneElement,
-	type FormEvent,
-	type ReactElement,
-	type ReactNode,
-	useEffect,
-	useId,
-	useRef,
-	useState,
-} from "react";
+import { type FormEvent, type ReactElement, type ReactNode, useId, useRef, useState } from "react";
 import { projectsQuery, service } from "../api.ts";
 import { cn } from "../lib/cn.ts";
 import {
@@ -29,8 +18,10 @@ import {
 } from "../projects.ts";
 import { newProject } from "../shortcuts.ts";
 import { projectRef } from "../state.ts";
-import { CopyCommand } from "./copy-command.tsx";
+import { AddFolderAction } from "./add-folder.tsx";
 import { Button } from "./ui/button.tsx";
+import { Field, INPUT } from "./ui/field.tsx";
+import { FormDialog } from "./ui/form-dialog.tsx";
 
 const EMPTY: NewProject = { key: "", name: "", folder: "" };
 
@@ -234,59 +225,15 @@ export function NewProjectForm({
 	);
 }
 
-const INPUT =
-	"h-8 w-full rounded-sm border border-input bg-background px-2.5 text-sm outline-none transition-colors duration-100 placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring/40 aria-invalid:border-destructive";
-
-/** A labelled field, with its note, or the problem with what is typed and what to do. */
-function Field({
-	id,
-	label,
-	problem,
-	hint,
-	note,
-	children,
-}: {
-	id: string;
-	label: string;
-	problem: string | null;
-	hint: string | null;
-	note: ReactNode;
-	children: ReactElement<{ "aria-invalid"?: boolean | undefined; "aria-describedby"?: string }>;
-}): ReactElement {
-	const described = `${id}-note`;
+/**
+ * Beneath the new-project form: the other way in, a folder that already holds a project. On this machine the web adds
+ * it (ADR 0034); a page elsewhere shows the command to run on the machine ShipFR runs on.
+ */
+function AddFolderFooter({ onAdd }: { onAdd?: () => void }): ReactElement {
 	return (
-		<div className="flex flex-col gap-1.5" data-field={id.split("-").at(-1)}>
-			<label htmlFor={id} className="font-medium text-sm">
-				{label}
-			</label>
-			{cloneElement(children, {
-				"aria-invalid": problem !== null || undefined,
-				"aria-describedby": described,
-			})}
-			<div id={described} className="flex flex-col gap-0.5 text-xs">
-				{problem === null ? (
-					<p className="text-muted-foreground">{note}</p>
-				) : (
-					<>
-						<p role="alert" data-field-problem="" className="text-destructive">
-							{problem}
-						</p>
-						{hint === null ? null : <p className="text-muted-foreground">{hint}</p>}
-					</>
-				)}
-			</div>
-		</div>
-	);
-}
-
-/** The ways to add a folder that holds a project, or to start one in any folder: the terminal's. */
-export function AddFolderInTerminal(): ReactElement {
-	return (
-		<div className="flex flex-col gap-2 border-t pt-4">
-			<p className="text-muted-foreground text-sm">
-				Already have a project folder? In a terminal, from that folder:
-			</p>
-			<CopyCommand command="shipfr project add" />
+		<div className="flex flex-col items-start gap-2 border-t pt-4">
+			<p className="text-muted-foreground text-sm">Already have a project folder?</p>
+			<AddFolderAction {...(onAdd === undefined ? {} : { onOpen: onAdd })} variant="outline" />
 		</div>
 	);
 }
@@ -297,52 +244,19 @@ export function AddFolderInTerminal(): ReactElement {
  */
 export function NewProjectDialog(): ReactElement {
 	const open = newProject.use();
-	const returnTo = useRef<Element | null>(null);
-	useEffect(() => {
-		if (open) {
-			returnTo.current = document.activeElement;
-			return;
-		}
-		const back = returnTo.current;
-		returnTo.current = null;
-		if (back instanceof HTMLElement && back.isConnected && back !== document.body) {
-			back.focus({ preventScroll: true });
-		}
-	}, [open]);
 	return (
-		<Dialog.Root open={open} onOpenChange={(next) => newProject.set(next)}>
-			<Dialog.Portal>
-				<Dialog.Backdrop className="fixed inset-0 z-50 bg-black/20 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
-				<Dialog.Popup
-					data-new-project-dialog=""
-					finalFocus={false}
-					className={cn(
-						"fixed top-[14vh] left-1/2 z-50 flex w-[30rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground text-sm shadow-popover outline-none",
-						"transition-[opacity,scale] duration-150 ease-out-expo data-ending-style:duration-100 data-ending-style:ease-in",
-						"data-ending-style:scale-[0.98] data-starting-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:opacity-0",
-					)}
-				>
-					<div className="flex h-12 shrink-0 items-center gap-3 border-b px-5">
-						<Dialog.Title className="flex-1 font-medium text-sm">New project</Dialog.Title>
-						<Dialog.Close
-							aria-label="Close (Escape)"
-							className="flex size-7 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-						>
-							<X className="size-4" strokeWidth={1.5} aria-hidden="true" />
-						</Dialog.Close>
-					</div>
-					<div className="px-5 py-4">
-						{open ? (
-							<NewProjectForm
-								autoFocus
-								onCancel={() => newProject.set(false)}
-								onCreated={() => newProject.set(false)}
-								footer={<AddFolderInTerminal />}
-							/>
-						) : null}
-					</div>
-				</Dialog.Popup>
-			</Dialog.Portal>
-		</Dialog.Root>
+		<FormDialog
+			open={open}
+			onOpenChange={(next) => newProject.set(next)}
+			title="New project"
+			marker="new-project-dialog"
+		>
+			<NewProjectForm
+				autoFocus
+				onCancel={() => newProject.set(false)}
+				onCreated={() => newProject.set(false)}
+				footer={<AddFolderFooter onAdd={() => newProject.set(false)} />}
+			/>
+		</FormDialog>
 	);
 }

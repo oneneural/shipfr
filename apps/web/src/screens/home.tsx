@@ -1,7 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { AlertTriangle, Clock, Eye, UserRound } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 import { agentsQuery } from "../api.ts";
+import { CopyCommand } from "../components/copy-command.tsx";
+import { EMPTY_LINK } from "../components/empty-state.tsx";
 import { PriorityIcon } from "../components/priority-icon.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
@@ -84,7 +87,13 @@ export function Home(): ReactElement | null {
 					title="Needs attention"
 					count={readsSettled ? attention.length : null}
 					failed={reads.executionsFailed}
-					empty="Nothing needs you. Issues blocked on a person, claims whose lease ran out, issues in review and projects ShipFR can't read show here."
+					emptyTitle="Nothing needs you"
+					empty="Issues blocked on a person, expired claims, issues in review and projects ShipFR can't read show here."
+					emptyAction={
+						<Link to="/my-work" className={EMPTY_LINK}>
+							Go to My work
+						</Link>
+					}
 					more={moreText(attention.length)}
 				>
 					{shownAttention.map((item) => (
@@ -101,13 +110,9 @@ export function Home(): ReactElement | null {
 					title="Next ready"
 					count={readsSettled && reads.readyFailed.length === 0 ? ready.total : null}
 					failed={reads.readyFailed}
-					empty={
-						<>
-							No ready work. An issue is ready when it is in a To Do state, isn't blocked, waits on
-							nothing unfinished and no one holds it;{" "}
-							<code className="font-mono text-xs">shipfr issue ready</code> lists the same.
-						</>
-					}
+					emptyTitle="No ready work"
+					empty="An issue is ready when it is in a To Do state, isn't blocked, waits on nothing unfinished and no one holds it."
+					emptyAction={<CopyCommand command="shipfr issue ready" />}
 					more={moreText(ready.total)}
 				>
 					{shownReady.map((row) => {
@@ -119,7 +124,13 @@ export function Home(): ReactElement | null {
 					id="recent"
 					title="Recent changes"
 					count={settled ? recent.length : null}
-					empty="No issues yet. Each issue whose file changes, from the browser, the CLI, an agent or an editor, shows here, newest first."
+					emptyTitle="No issues yet"
+					empty="Each issue whose file changes, from the browser, the CLI, an agent or an editor, shows here."
+					emptyAction={
+						<Link to="/projects" className={EMPTY_LINK}>
+							Go to Projects
+						</Link>
+					}
 					more={moreText(recent.length)}
 				>
 					{shownRecent.map((row) => {
