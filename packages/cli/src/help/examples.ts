@@ -4,6 +4,7 @@ import { examples as activity } from "./activity.ts";
 import { examples as agent } from "./agent.ts";
 import { examples as backup } from "./backup.ts";
 import { examples as claim } from "./claim.ts";
+import { examples as completion } from "./completion.ts";
 import { examples as context } from "./context.ts";
 import { examples as control } from "./control.ts";
 import { examples as cycle } from "./cycle.ts";
@@ -49,6 +50,7 @@ export const EXAMPLES: Readonly<Record<string, Examples>> = {
 	agent,
 	backup,
 	claim,
+	completion,
 	context,
 	control,
 	cycle,

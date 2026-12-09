@@ -24,6 +24,8 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
 - `shipfr --help` lists the commands by group: Projects, Issues, Planning, Docs, Agents and runs, Import and export, This machine, then Shortcuts.
   `shipfr <noun> --help` ends with examples: the noun's happy path and one `--json` line read with `jq`.
 - `shipfr <noun>` without its verb prints the noun's help on stdout and exits 2; with `--json`, only the failure envelope.
+- `shipfr completion bash|zsh|fish`: prints a script that completes commands, subcommands, flags and fixed values, made from the command table; `shipfr completion --help` says how to load it in each shell.
+  Nothing runs at Tab: project keys, issue IDs and workflow states aren't completed. `--json` gives `completion` with `data: { shell, version, script }` ([output](docs/output.md#completion)).
 
 - `shipfr project add [path]`: registers the project at or above the folder (default: here).
   Writes only the registry.
@@ -398,6 +400,7 @@ Global options: `--json`, `--project <ref>` (a key, a UID or a path), `--version
 | `search`, `index` | `search.ts` | `search.ts` |
 | `open`, `service`, `mcp start` | `service.ts` | `service.ts` |
 | bare `shipfr` | `start.ts` | `start.ts` |
+| `completion` | `completion.ts` (the scripts are made in `src/completion.ts`, the part each shell runs at Tab is `src/completion-engines.ts`) | none |
 | `mcp setup`, `mcp doctor` | `mcp.ts` | `mcp.ts` |
 | `doctor` | `doctor.ts` | `doctor.ts` |
 
@@ -406,7 +409,8 @@ Its `CommandName` is its path joined with dots (`issue.dep.add`), added to `COMM
 A new group gets its own pair of modules, one `register...` call in `run.ts`'s `buildProgram`, its word in `GROUPS` (`src/commands/table.ts`) and its examples in `src/help/<noun>.ts`; `test/grammar.test.ts` fails until each is there.
 
 The command table (`src/commands/table.ts`) reads Commander's tree once, after registration: each command's path, `CommandName`, group, arguments, options (with their fixed values) and whether it is hidden.
-Help, usage errors and the command a failed parse names all read it, so the grammar is written once, in the `register...` functions.
+Help, completion, usage errors and the command a failed parse names all read it, so the grammar is written once, in the `register...` functions.
+A flag's fixed values come from Commander's `.choices()`, or from `VALUES` in the table for a flag that checks its values itself; `test/completion.test.ts` fails for a `VALUES` key that names no flag.
 What every command shares is in `src/runner.ts` (reporting an outcome, usage errors, `--limit` and `--cursor`, the actor, claim and lease options, `--idempotency-key`) and `src/human/format.ts` (columns, labels, diagnostics, failures, values).
 Keep each file under 600 lines.
 

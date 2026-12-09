@@ -131,6 +131,7 @@ export const COMMAND_NAMES = [
 	"backup.trust",
 	"diagnostics",
 	"doctor",
+	"completion",
 	"import.csv",
 	"import.json",
 	"import.markdown",
