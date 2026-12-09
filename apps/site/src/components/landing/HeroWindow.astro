@@ -18,6 +18,13 @@
  * prompt last, up to five; the slot it sits in keeps five lines' room, so the page never moves as it grows, nor when
  * the video fails after the typing began: that copy then stays, at the turn's last lines. Without JavaScript the
  * window is flat. The terminal takes focus from a script only (`tabindex="-1"`), when the play button goes while focused.
+ *
+ * The whole text is taller than the slot, so the page would move when hero.ts starts typing after the first paint (a
+ * slow phone): the window's glow, sized from the hero's height, would move down, and from 1024 px the words beside it
+ * would move up. So the typing state is there from the first paint: an inline script right after the hero takes
+ * `data-static` off before anything paints, wherever hero.ts is going to type (JavaScript on, motion not reduced), and
+ * the typed copy starts with what hero.ts types first, the turn at 0 s. Without JavaScript and under reduced motion
+ * the whole text shows, as before.
  */
 import { PauseIcon, PlayIcon } from "lucide-react";
 import { CHAPTERS, HERO } from "../../data/hero.ts";
@@ -25,6 +32,8 @@ import { TERMINAL } from "../../data/terminal.ts";
 import { terminalAt, terminalHtml } from "../../lib/terminal.ts";
 
 const transcript = terminalHtml(terminalAt(Number.POSITIVE_INFINITY, TERMINAL, CHAPTERS), false);
+/** What scripts/hero.ts types first: the turn as the video starts, with the cursor. */
+const start = terminalHtml(terminalAt(0, TERMINAL, CHAPTERS), true);
 ---
 
 <div class="hero-visual min-w-0" data-hero-visual data-static>
@@ -74,10 +83,17 @@ const transcript = terminalHtml(terminalAt(Number.POSITIVE_INFINITY, TERMINAL, C
 		<figure class="hero-term" tabindex="-1" data-terminal>
 			<figcaption class="sr-only">An agent's turn in the terminal</figcaption>
 			<pre class="term-text" data-terminal-text set:html={transcript} />
-			<pre class="term-live" aria-hidden="true" data-terminal-live />
+			<pre class="term-live" aria-hidden="true" data-terminal-live set:html={start} />
 		</figure>
 	</div>
 </div>
+<script is:inline>
+	// The hero types its terminal from the first paint wherever scripts/hero.ts will (its own test for reduced motion),
+	// so the hero keeps its height when that module runs. Without JavaScript, the whole text stays.
+	if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+		document.currentScript.previousElementSibling.removeAttribute("data-static");
+	}
+</script>
 
 <style>
 	/* The glow behind the window: lime, fainter in the light theme (--hero-glow). It never takes the pointer. */

@@ -18,10 +18,16 @@ import { browser, DIST, js, openPage } from "./harness.ts";
 //   width, not every line break, so on a few pages one line still rewraps and this load leaves them out (HELD_SKIPS).
 //
 // The wide font is Verdana (macOS, Windows) or DejaVu Sans (Linux), the family Linux's default sans-serif comes from.
-// The landing page is left out: its hero has a shift of its own, older than this test and dependent on timing.
+//
+// SHIP-355.2: the landing page is in both loads, and in a third of its own: its scripts held back until the page has
+// painted, at a phone's and a laptop's size. PageSpeed Insights gave it 0.042 as its scripts first ran: the hero's
+// terminal showed its whole text until scripts/hero.ts switched to the five lines it types, so the hero got shorter,
+// the glow behind its window moved down (a phone) and the words beside it moved up (a laptop). Its first paint now
+// shows the typing state (components/landing/HeroWindow.astro).
 
-/** Every docs page and the changelog, as the build wrote them. */
+/** The landing page, every docs page and the changelog, as the build wrote them. */
 const PAGES = [
+	"/",
 	"/docs/",
 	...readdirSync(join(DIST, "docs"), { recursive: true, encoding: "utf8" })
 		.filter((entry) => entry.endsWith("/index.html"))
@@ -147,12 +153,13 @@ afterAll(() => {
 		process.stderr.write(`Skipping layout-shift loads: ${skipped.join("; ")}.\n`);
 });
 
-describe.skipIf(browser === null)("a docs page on a phone, loading slowly", () => {
+describe.skipIf(browser === null)("a page on a phone, loading slowly", () => {
 	test("the site's sans-serif stack is where the test reads it", () => {
 		expect(SITE_SANS).toMatch(/^"Inter Variable", .*ui-sans-serif, system-ui, sans-serif$/);
 	});
 
 	test("every docs page and the changelog are in the list", () => {
+		expect(PAGES).toContain("/");
 		expect(PAGES).toContain("/docs/quickstart/");
 		expect(PAGES.length).toBeGreaterThan(10);
 		for (const path of Object.keys(HELD_SKIPS)) expect(PAGES).toContain(path);
@@ -210,6 +217,49 @@ describe.skipIf(browser === null)("a docs page on a phone, loading slowly", () =
 			});
 			try {
 				const { total, shifts } = await shiftsAfterFonts(opened.page);
+				expect(total, describeShifts(shifts)).toBeLessThan(0.01);
+			} finally {
+				await opened.close();
+			}
+		},
+	);
+});
+
+describe.skipIf(browser === null)("the landing page, its scripts late", () => {
+	test.each([
+		{ width: 412, height: 823 },
+		{ width: 1280, height: 800 },
+	])(
+		"/ doesn't move when its scripts start after the first paint, at $width px",
+		async ({ width, height }) => {
+			let painted: () => void = () => {};
+			const firstPaint = new Promise<void>((resolve) => {
+				painted = resolve;
+			});
+			const opened = await openPage("/", {
+				width,
+				height,
+				init: RECORD,
+				before: async (page) => {
+					await page.exposeFunction("__shipfrPainted", () => painted());
+					// Every script waits until the page has painted and a little more, as on a slow phone whose first paint
+					// comes before its scripts have arrived. The page's load waits for them, so they have run by the end.
+					await page.route(/\.js$/, async (route) => {
+						await firstPaint;
+						await new Promise((resolve) => setTimeout(resolve, 200));
+						await route.continue();
+					});
+				},
+			});
+			try {
+				const { total, shifts } = await shiftsAfterFonts(opened.page);
+				// The hero's script has run: the terminal types.
+				expect(
+					await js<boolean>(
+						opened.page,
+						`document.querySelector("[data-hero-visual]").hasAttribute("data-static")`,
+					),
+				).toBe(false);
 				expect(total, describeShifts(shifts)).toBeLessThan(0.01);
 			} finally {
 				await opened.close();
