@@ -1,9 +1,10 @@
 ---
 /**
  * Starlight's Header for the docs (docs/design/website, "Docs"): the lockup, Docs and Changelog, the search box, the
- * theme switch and GitHub. The lockup is the site's own (components/Lockup.astro), switched by the tokens, so it is
- * right without JavaScript too. Below 50rem, where Starlight folds the sidebar into its menu button, the header keeps
- * the lockup and the search button, and GitHub and the theme switch move into the menu (MobileMenuFooter.astro).
+ * theme button (components/ThemeSwitch.astro, one button with a menu) and GitHub. The lockup is the site's own
+ * (components/Lockup.astro), switched by the tokens, so it is right without JavaScript too. Below 50rem, where Starlight
+ * folds the sidebar into its menu button, the header keeps the lockup, the search button and the theme button, and
+ * GitHub moves into the menu (MobileMenuFooter.astro).
  */
 import Search from "@astrojs/starlight/components/Search.astro";
 import { SITE } from "../../data/site.ts";
@@ -26,10 +27,10 @@ import GitHubMark from "./GitHubMark.astro";
 	</nav>
 	<div class="flex-1"></div>
 	<div class="docs-search flex justify-end min-[50rem]:w-[300px]"><Search /></div>
-	<div class="hidden items-center gap-5 min-[50rem]:flex">
+	<div class="flex items-center gap-5">
 		<ThemeSwitch />
 		<a
-			class="grid size-8 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
+			class="hidden size-8 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary min-[50rem]:grid"
 			href={SITE.repo}
 			aria-label="GitHub"
 			title="GitHub"

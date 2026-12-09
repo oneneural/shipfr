@@ -12,16 +12,17 @@ import { browser, DIST, js, openPage, serveDist, siteUrl } from "./harness.ts";
 const LIGHT_BACKGROUND = "oklch(0.99 0.003 120)";
 const DARK_BACKGROUND = "oklch(0.145 0.01 128)";
 
-/** Clicks the visible switch button for a choice (the docs have a second switch in the phone menu). */
+/** Opens the visible theme menu and chooses (the docs have a second theme button in the phone menu). */
 async function choose(page: Page, choice: "system" | "light" | "dark"): Promise<void> {
-	await page.locator(`[data-theme-option="${choice}"]:visible`).first().click();
+	await page.locator("[data-theme-button]:visible").click();
+	await page.locator(`[data-theme-option="${choice}"]:visible`).click();
 }
 
-/** The theme the page paints in, and the `aria-pressed` of every switch button for `choice`. */
-async function themeOf(page: Page, choice: string): Promise<{ theme: string; pressed: string[] }> {
+/** The theme the page paints in, and the `aria-checked` of every theme menu's row for `choice`. */
+async function themeOf(page: Page, choice: string): Promise<{ theme: string; checked: string[] }> {
 	return js(
 		page,
-		`({ theme: document.documentElement.dataset.theme, pressed: [...document.querySelectorAll('[data-theme-option="${choice}"]')].map((b) => b.getAttribute("aria-pressed")) })`,
+		`({ theme: document.documentElement.dataset.theme, checked: [...document.querySelectorAll('[data-theme-option="${choice}"]')].map((row) => row.getAttribute("aria-checked")) })`,
 	);
 }
 
@@ -33,17 +34,17 @@ describe.skipIf(browser === null)("the site's base", () => {
 		const { page, url, pageErrors, close } = await openPage("/", { colorScheme: "light" });
 		try {
 			await choose(page, "dark");
-			expect(await themeOf(page, "dark")).toEqual({ theme: "dark", pressed: ["true"] });
+			expect(await themeOf(page, "dark")).toEqual({ theme: "dark", checked: ["true"] });
 			await page.goto(`${url}/docs/`);
 			const docs = await themeOf(page, "dark");
 			expect(docs.theme).toBe("dark");
-			expect(docs.pressed.length).toBeGreaterThan(0);
-			expect(docs.pressed.every((pressed) => pressed === "true")).toBe(true);
+			expect(docs.checked.length).toBeGreaterThan(0);
+			expect(docs.checked.every((checked) => checked === "true")).toBe(true);
 			expect(await backgroundOf(page)).toBe(DARK_BACKGROUND);
 
 			await choose(page, "light");
 			await page.goto(`${url}/`);
-			expect(await themeOf(page, "light")).toEqual({ theme: "light", pressed: ["true"] });
+			expect(await themeOf(page, "light")).toEqual({ theme: "light", checked: ["true"] });
 			expect(await backgroundOf(page)).toBe(LIGHT_BACKGROUND);
 
 			// System follows the operating system, live.
@@ -68,16 +69,53 @@ describe.skipIf(browser === null)("the site's base", () => {
 			expect(script, file).toBeGreaterThan(0);
 			expect(script, file).toBeLessThan(firstStyle);
 		}
-		for (const path of ["/", "/docs/"]) {
-			const { page, close } = await openPage(path, {
-				colorScheme: "dark",
-				init: `localStorage.setItem("starlight-theme", "light");
-					document.addEventListener("DOMContentLoaded", () => { window.themeAtLoad = document.documentElement.dataset.theme; });`,
-			});
-			try {
-				expect(await js(page, "window.themeAtLoad"), path).toBe("light");
-			} finally {
-				await close();
+		// Each page is served cut right after the head's theme script, so no stylesheet, module or later script exists:
+		// whatever theme the page has, that script set, before anything could paint.
+		const cut = async (page: Page): Promise<void> => {
+			await page.route(
+				(url) => !/\.\w+$/.test(url.pathname) || url.pathname.endsWith(".html"),
+				async (route) => {
+					const response = await route.fetch();
+					const html = await response.text();
+					const end =
+						html.indexOf("</script>", html.indexOf("starlight-theme")) + "</script>".length;
+					await route.fulfill({ response, body: html.slice(0, end) });
+				},
+			);
+		};
+		for (const path of ["/", "/docs/", "/docs/quickstart/", "/nope"]) {
+			for (const [stored, colorScheme, theme, choice] of [
+				["light", "dark", "light", "light"],
+				["dark", "light", "dark", "dark"],
+				[null, "dark", "dark", "system"],
+				[null, "light", "light", "system"],
+			] as const) {
+				const where = `${path}, stored ${stored}, system ${colorScheme}`;
+				const { page, close } = await openPage(path, {
+					colorScheme,
+					before: cut,
+					...(stored === null
+						? {}
+						: { init: `localStorage.setItem("starlight-theme", "${stored}");` }),
+				});
+				try {
+					expect(
+						await js(
+							page,
+							`document.querySelectorAll('link[rel="stylesheet"], style, script[type="module"]').length`,
+						),
+						where,
+					).toBe(0);
+					expect(
+						await js(
+							page,
+							"[document.documentElement.dataset.theme, document.documentElement.dataset.themeChoice]",
+						),
+						where,
+					).toEqual([theme, choice]);
+				} finally {
+					await close();
+				}
 			}
 		}
 	});
@@ -120,7 +158,7 @@ describe.skipIf(browser === null)("the site's base", () => {
 			try {
 				expect(await themeOf(page, "system"), path).toEqual({
 					theme: "light",
-					pressed: expect.arrayContaining(["true"]),
+					checked: expect.arrayContaining(["true"]),
 				});
 				await choose(page, "dark");
 				expect((await themeOf(page, "dark")).theme, path).toBe("dark");

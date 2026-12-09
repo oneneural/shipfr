@@ -73,7 +73,7 @@ describe.skipIf(browser === null)("the docs", () => {
 		try {
 			const header = page.locator("header.header");
 			expect(await header.locator("button[data-open-modal]").isVisible()).toBe(true);
-			expect(await header.locator('[role="group"][aria-label="Theme"]').isVisible()).toBe(true);
+			expect(await header.locator("[data-theme-button]").isVisible()).toBe(true);
 
 			// "reference" joins between them once SHIP-354 generates its pages; until then no group shows empty.
 			const sidebar = page.locator("#starlight__sidebar");
@@ -194,16 +194,13 @@ describe.skipIf(browser === null)("the docs", () => {
 			expect(await page.locator("#starlight__sidebar").isVisible()).toBe(false);
 			await menu.click();
 			expect(await page.locator("#starlight__sidebar").isVisible()).toBe(true);
-			// The menu ends with GitHub and the theme switch, which the phone's header leaves out.
+			// The menu ends with GitHub, which the phone's header leaves out; the theme button stays in the header
+			// (SHIP-361), so the menu has none of its own.
 			const github = page.locator("#starlight__sidebar").getByRole("link", { name: "GitHub" });
 			expect(await github.isVisible()).toBe(true);
 			expect(await github.getAttribute("href")).toBe("https://github.com/oneneural/shipfr");
-			expect(
-				await page
-					.locator("#starlight__sidebar")
-					.locator('[role="group"][aria-label="Theme"]')
-					.isVisible(),
-			).toBe(true);
+			expect(await page.locator("header.header [data-theme-button]").isVisible()).toBe(true);
+			expect(await page.locator("#starlight__sidebar [data-theme-button]").count()).toBe(0);
 			await page.keyboard.press("Escape");
 
 			const onThisPage = page.locator("mobile-starlight-toc summary");
