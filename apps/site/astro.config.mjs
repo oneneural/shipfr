@@ -15,7 +15,7 @@ export default defineConfig({
 		starlight({
 			title: "ShipFR",
 			description:
-				"Issues, docs and decisions in one place. A simple agent harness for solo developers building complex software.",
+				"Issues, docs and decisions in one place. A powerful agent harness for solo developers building complex software.",
 			favicon: "/favicon.svg",
 			head: [
 				{
