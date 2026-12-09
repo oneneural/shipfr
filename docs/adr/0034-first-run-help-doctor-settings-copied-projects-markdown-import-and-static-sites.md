@@ -833,6 +833,10 @@ Built as [decided](#calm-errors-that-name-the-next-step-ship-99), with these cho
   `withNextStep` adds the sentence to any other `internal` message.
 - **The text and the envelope agree:** the CLI applies the hint before printing either.
 
+## 2026-12-09: Two codes, and these routes in API 1.0 (ADR 0035)
+
+[ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#amendment-to-adr-0034-two-codes-and-its-routes-in-10) adds `access.read_only` and `api.version_unsupported`, each with its fallback next step, as [calm errors](#calm-errors-that-name-the-next-step-ship-99) asks of every code. The routes this record added (`checkHealth` as a read, `addProject`, `mountDocs` and `unmountDocs` as writes, with `local_only`) are part of the HTTP API's version 1.0. Under a read-only connection `checkHealth` is answered and the three writes are refused.
+
 ## Sources
 
 - The product brief, sections 7.1, 7.3, 8.4, 16.1, 16.4, 16.9, 21.3.

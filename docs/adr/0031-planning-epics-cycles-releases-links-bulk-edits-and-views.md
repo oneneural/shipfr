@@ -604,3 +604,7 @@ The first part of this record is built: cross-project `blocked_by`, as [ADR 0013
 - **A link wins:** an issue's URL, a filtered URL and a saved view's URL, including the sidebar's and the palette's saved views, which open as saved.
 - **Closing an issue keeps the URL's filter.** Esc on an issue not opened from the list, and the pane following the selection, now keep the search values, which they dropped before.
 - **After review (r1).** A saved view the project's list doesn't have, removed in this browser or anywhere else, is never recorded and is forgotten as the page learns it; an open issue the project's issues don't have is recorded as the list without it. Either way the next plain address shows a list, not the missing page. `forgetPlaces` keeps a scroll the page still holds back before it clears the cookie.
+
+## 2026-12-09: Removing a view, and replacing a body, need the revision (ADR 0035)
+
+`removeView` (`view remove`) deletes a whole file, so it now needs `expected_revision`, where it was checked only when given ([ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#a-guard-on-every-write-ship-194-call-9)). So do `editEpic`, `editCycle`, `editRelease` and `editView` with `body`, and `editRelease` with `regenerate_notes`, which replace a whole body. Without it the call is `invalid_input`, `details.reason: "revision_required"`, and the hint names `shipfr <noun> show <ref>`. The web already sends the revision it showed wherever it makes one of these; an edit of other fields keeps its optional revision.
