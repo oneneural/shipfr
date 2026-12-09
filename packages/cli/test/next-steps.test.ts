@@ -2,14 +2,15 @@ import {
 	ERROR_CATEGORY,
 	type ErrorCode,
 	type McpControl,
+	NEXT_STEPS,
 	type Outcome,
 	type ServiceControl,
 	type ShipfrApi,
+	withNextStep,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import type { CommandTable } from "../src/commands/table.ts";
 import { runCli } from "../src/index.ts";
-import { calm, NEXT_STEPS } from "../src/next-steps.ts";
 import { buildProgram } from "../src/run.ts";
 import { createRunner } from "../src/runner.ts";
 
@@ -31,6 +32,7 @@ function answering(outcome: Outcome<unknown>): ShipfrApi {
 async function run(
 	argv: readonly string[],
 	api: ShipfrApi = answering({ ok: true, value: {}, warnings: [] }),
+	extra: { readonly stderrIsLog?: boolean } = {},
 ): Promise<{ code: number; stdout: string; stderr: string }> {
 	let stdout = "";
 	let stderr = "";
@@ -56,6 +58,7 @@ async function run(
 		browser: { open: async () => true },
 		holders: { tokenFor: unused, existingToken: unused },
 		version: "1.2.3",
+		...extra,
 	});
 	return { code, stdout, stderr };
 }
@@ -114,14 +117,22 @@ describe("a next step for every error code", () => {
 			expect({ missing, extra }).toEqual({ missing: [], extra: [] });
 	});
 
-	it("writes each fallback plainly, naming only commands that exist", () => {
+	it("writes each fallback plainly, naming only commands and flags that exist", () => {
 		const commands = table();
+		// A flag named alone (`--attach`) must be some command's, since a fallback doesn't know which command ran.
+		const flags = new Set(
+			[...commands.globals, ...commands.entries.flatMap((entry) => entry.options)].map(
+				(option) => option.long,
+			),
+		);
 		const problems = codes.flatMap((code) => {
 			const hint = NEXT_STEPS[code];
 			const named = [...hint.matchAll(/`(shipfr[^`]*)`/g)].map((match) => match[1] ?? "");
+			const alone = [...hint.matchAll(/`(--[a-z][a-z-]*)[^`]*`/g)].map((match) => match[1] ?? "");
 			return [
 				...wordingProblems(hint),
 				...named.flatMap((text) => commandProblems(commands, text)),
+				...alone.filter((flag) => !flags.has(flag)).map((flag) => `no command takes ${flag}`),
 			].map((problem) => `${code}: ${problem}`);
 		});
 		if (problems.length > 0) expect(problems).toEqual([]);
@@ -129,10 +140,11 @@ describe("a next step for every error code", () => {
 
 	it("keeps core's hint, and gives the fallback only when core gave none", () => {
 		expect(
-			calm({ code: "not_found.issue", message: "No issue ATL-9.", hint: "Try ATL-8." }).hint,
+			withNextStep({ code: "not_found.issue", message: "No issue ATL-9.", hint: "Try ATL-8." })
+				.hint,
 		).toBe("Try ATL-8.");
 		expect(
-			calm({ code: "scope.no_project", message: `No registered project contains ${CWD}.` }),
+			withNextStep({ code: "scope.no_project", message: `No registered project contains ${CWD}.` }),
 		).toEqual({
 			code: "scope.no_project",
 			message: `No registered project contains ${CWD}.`,
@@ -159,19 +171,16 @@ describe("a next step for every error code", () => {
 		});
 	});
 
-	it("names the command's help for an invalid_input core gave no hint, as a usage error does", async () => {
+	it("gives an invalid_input core returned without a hint the code's own step, as MCP and the API do", async () => {
 		const result = await run(
-			["epic", "show", "EP-9"],
+			["epic", "show", "EP-9", "--json"],
 			answering({
 				ok: false,
 				error: { code: "invalid_input", message: '"EP-9" is not an epic reference.' },
 			}),
 		);
 		expect(result.code).toBe(2);
-		expect(result.stderr).toBe(
-			'error: "EP-9" is not an epic reference. (invalid_input)\nhint: Run `shipfr epic show --help`.\n',
-		);
-		expect(calm({ code: "invalid_input", message: "m" }).hint).toBe(NEXT_STEPS.invalid_input);
+		expect(JSON.parse(result.stdout).error.hint).toBe(NEXT_STEPS.invalid_input);
 	});
 
 	it("prints the fallback as the hint line in text", async () => {
@@ -228,6 +237,38 @@ describe("an internal error", () => {
 
 	it("is the fallback for internal", () => {
 		expect(NEXT_STEPS.internal).toBe(DIAGNOSTICS);
+	});
+});
+
+describe("a command that throws", () => {
+	// Review r1: a bug in a command reaches a person as a calm internal error, never a crash line with frames.
+	const throwing = new Proxy({} as ShipfrApi, {
+		get: () => async () => {
+			throw new TypeError("Cannot read properties of undefined (reading 'uid')");
+		},
+	});
+
+	it("is an internal error in a terminal, exit 1, with no stack", async () => {
+		const text = await run(["issue", "list"], throwing);
+		expect(text).toStrictEqual({
+			code: 1,
+			stdout: "",
+			stderr: `error: Unexpected error: Cannot read properties of undefined (reading 'uid'). This is a bug in ShipFR. (internal)\nhint: ${DIAGNOSTICS}\n`,
+		});
+		const json = await run(["issue", "list", "--json"], throwing);
+		expect(json.code).toBe(1);
+		expect(JSON.parse(json.stdout)).toMatchObject({
+			ok: false,
+			command: "issue.list",
+			error: { code: "internal", category: "internal", hint: DIAGNOSTICS },
+		});
+		expect(json.stderr).toBe("");
+	});
+
+	it("is thrown on where stderr is a log, so the crash handler logs it and the process exits", async () => {
+		await expect(run(["issue", "list"], throwing, { stderrIsLog: true })).rejects.toThrow(
+			TypeError,
+		);
 	});
 });
 

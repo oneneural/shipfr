@@ -1,12 +1,14 @@
-import type { ErrorCode, ShipfrError } from "@shipfr/contracts";
+import type { ErrorCode, ShipfrError } from "./errors.ts";
 
 /**
- * The next step for every error code (ADR 0034, calm errors): the hint the CLI gives when core gave none. Core's hint
- * wins, since it knows the case; these say what to do for any case of the code. Each is plain text in one or two short
- * sentences, and every `shipfr` command one names is a real command (`test/next-steps.test.ts`).
+ * The next step for every error code (ADR 0034, calm errors): the hint every client gives when core gave none, so the
+ * CLI, MCP and the HTTP API answer alike. Core's hint wins, since it knows the case; these say what to do for any case
+ * of the code. Each is plain text in one or two short sentences, and every `shipfr` command and flag one names is real
+ * (`packages/cli/test/next-steps.test.ts`).
  */
 export const NEXT_STEPS: Readonly<Record<ErrorCode, string>> = {
-	invalid_input: "Check the command's arguments with `shipfr --help`, then run it again.",
+	invalid_input:
+		"Fix the input the message names, then try again; `shipfr --help` lists every command.",
 	"not_found.project": "See the registered projects with `shipfr project list`.",
 	"not_found.issue": "Find the issue with `shipfr issue list` or `shipfr search`.",
 	"not_found.document": "Find the document with `shipfr doc list` or `shipfr search`.",
@@ -137,7 +139,8 @@ export const NEXT_STEPS: Readonly<Record<ErrorCode, string>> = {
 	"import.unmapped_status":
 		"Map each status to a state of the project's workflow, then run the dry run again.",
 	"import.records_invalid": "Fix each record listed in the source, then run the dry run again.",
-	"import.differences": "Read each difference listed; nothing was imported.",
+	"import.differences":
+		"Read each difference listed: it names the record, the field and both values. Fix the project or the source, then check again.",
 	"import.bundle_invalid":
 		"Check the bundle with `shipfr import check`, fix each line it lists, then import again.",
 	"import.config_missing":
@@ -169,7 +172,7 @@ export const NEXT_STEPS: Readonly<Record<ErrorCode, string>> = {
 	"store.git_unavailable": "Install Git, or check that `git` runs in this folder.",
 	"store.index_unavailable": "Rebuild the search index with `shipfr index rebuild`.",
 	"io.failure":
-		"Check that the file or folder the message names is there and yours to write; nothing else was changed.",
+		"Check that the file or folder the message names is there and yours to write, then run the command again.",
 	"service.unavailable": "Run the same command again; with `--idempotency-key` a write runs once.",
 	"service.refused": "Restart the service with `shipfr service stop`, then `shipfr service start`.",
 	"service.start_failed":
@@ -192,19 +195,16 @@ export const NEXT_STEPS: Readonly<Record<ErrorCode, string>> = {
 const BUG = "This is a bug in ShipFR.";
 
 /**
- * The error as the CLI prints it, in text and in the `--json` envelope: core's hint when it gave one, otherwise the
- * code's next step. `help` is the help of the command the arguments reach (`Run \`shipfr issue --help\`.`), which an
- * `invalid_input` names, as a usage error does. An `internal` error also says it is a bug in ShipFR. The code never
- * changes.
+ * The error a client shows: core's hint when it gave one, otherwise the code's next step, and an `internal` error says
+ * it is a bug in ShipFR. Its code and details, and so its category and exit code, never change. Applying it twice
+ * changes nothing, so a client may apply it to an error the service already did.
  */
-export function calm(error: ShipfrError, help?: string): ShipfrError {
+export function withNextStep(error: ShipfrError): ShipfrError {
 	const message =
 		error.code === "internal" && !error.message.includes("a bug in ShipFR")
 			? `${withStop(error.message)} ${BUG}`
 			: error.message;
-	const fallback =
-		error.code === "invalid_input" && help !== undefined ? help : NEXT_STEPS[error.code];
-	return { ...error, message, hint: error.hint ?? fallback };
+	return { ...error, message, hint: error.hint ?? NEXT_STEPS[error.code] };
 }
 
 function withStop(text: string): string {

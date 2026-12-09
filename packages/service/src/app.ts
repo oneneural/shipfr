@@ -17,6 +17,7 @@ import {
 	type ShipfrApi,
 	type ShipfrError,
 	WEB_KEY_ROUTE,
+	withNextStep,
 } from "@shipfr/contracts";
 import type { BrowserKey } from "@shipfr/store";
 import { type Context, Hono } from "hono";
@@ -622,7 +623,9 @@ function call(api: ShipfrApi, method: Method, input: unknown): Promise<Outcome<u
 
 function answer(c: Context, outcome: Outcome<unknown>, status?: number): Response {
 	const code = status ?? (outcome.ok ? 200 : HTTP_STATUS[ERROR_CATEGORY[outcome.error.code]]);
-	return c.json(outcome, code as ContentfulStatusCode);
+	// Every error names its next step, as the CLI and MCP give it (ADR 0034).
+	const answered = outcome.ok ? outcome : { ...outcome, error: withNextStep(outcome.error) };
+	return c.json(answered, code as ContentfulStatusCode);
 }
 
 /** The query names a credential could be sent under, refused on every route (ADR 0033). */

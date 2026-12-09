@@ -67,8 +67,8 @@ error: Unknown command 'lst' for issue. Did you mean list? (invalid_input)
 hint: Run `shipfr issue --help`.
 ```
 
-A mistake in a command's arguments names that command's help. An error that is a bug in ShipFR says so and asks you to run `shipfr diagnostics`, which writes a file for you to read before you share it in a report; nothing is sent.
-With `--json`, the envelope's `hint` holds the same step, and the code and exit code tell a script what failed.
+A mistyped command or flag names that command's help. An error that is a bug in ShipFR says so and asks you to run `shipfr diagnostics`, which writes a file for you to read before you share it in a report; nothing is sent.
+With `--json`, the envelope's `hint` holds the same step, and the code and exit code tell a script what failed. Your agents get the same step over MCP.
 
 ## Check your setup
 

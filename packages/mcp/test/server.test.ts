@@ -11,7 +11,7 @@ import type {
 	ServerInfo,
 	ShipfrApi,
 } from "@shipfr/contracts";
-import { REQUEST_WAIT_SECONDS_MAX } from "@shipfr/contracts";
+import { NEXT_STEPS, REQUEST_WAIT_SECONDS_MAX } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { MCP_PROTOCOL_VERSIONS, runMcpServer, TOOLS } from "../src/index.ts";
 
@@ -1823,7 +1823,8 @@ describe("results are the --json envelopes", () => {
 				code: "conflict.stale_revision",
 				category: "conflict",
 				message: "Changed.",
-				hint: null,
+				// The code's next step, as the CLI prints it, since the API gave none (ADR 0034).
+				hint: NEXT_STEPS["conflict.stale_revision"],
 				retryable: false,
 				details: { current_revision: "sha256:b" },
 			},

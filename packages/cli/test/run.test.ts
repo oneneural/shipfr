@@ -32,6 +32,7 @@ import {
 	type McpControl,
 	type McpDoctor,
 	type McpSetup,
+	NEXT_STEPS,
 	type Outcome,
 	type ProjectDetail,
 	type ReadyList,
@@ -52,7 +53,6 @@ import {
 import { describe, expect, it } from "vitest";
 import { tilde } from "../src/human.ts";
 import { type Browser, type CliIo, type HolderTokens, runCli } from "../src/index.ts";
-import { NEXT_STEPS } from "../src/next-steps.ts";
 
 /** A token as the holder files would give it, made from the actor so a test can find it in output. */
 const tokenOf = (actor: string): string =>
@@ -368,7 +368,7 @@ describe("exit codes follow the error's category", () => {
 			category: ERROR_CATEGORY[code],
 			// Each code's next step, when core gave none (ADR 0034); an internal error says it is a bug.
 			message: code === "internal" ? "m. This is a bug in ShipFR." : "m",
-			hint: code === "invalid_input" ? "Run `shipfr project list --help`." : NEXT_STEPS[code],
+			hint: NEXT_STEPS[code],
 			retryable: ["store.locked", "service.unavailable", "export.changed"].includes(code),
 			details: {},
 		});

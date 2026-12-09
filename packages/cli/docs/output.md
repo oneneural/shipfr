@@ -29,7 +29,6 @@ The CLI's command table (`src/commands/table.ts`) gives each command its name, s
   ```
 
   An unknown word at the top is `Unknown command 'bogus'.`, with the hint ``Run `shipfr --help`.``, under `command: "shipfr"`.
-  An `invalid_input` a command's own checks return without a hint names that command's help the same way (``Run `shipfr epic show --help`.``).
 - **A noun without its verb** (`shipfr issue`, `shipfr issue dep`) stays a usage error, exit 2: its help goes to stdout.
   With `--json`, stdout holds only the failure envelope, under `command: "shipfr"`: ``"message": "`shipfr issue` needs a command, such as `shipfr issue list`."``, ``"hint": "Run `shipfr issue --help`."``.
 - **Bare `shipfr`** prints where to start and exits 0: three commands to start with, then `No projects yet.` or `2 projects; you are in ATL.` (`this folder is in none of them` outside one).
@@ -1726,15 +1725,16 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
 Every failure ends with a `hint:` line in text, and the envelope's `hint` carries the same text ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#calm-errors-that-name-the-next-step-ship-99)).
 
 - **Core's hint wins** when it gave one, since it knows the case.
-- **Otherwise the code's next step,** from `src/next-steps.ts`, which has one for every `ErrorCode`:
+- **Otherwise the code's next step,** from `NEXT_STEPS` in `@shipfr/contracts`, which has one for every `ErrorCode`. MCP and the HTTP API give the same text, so a hint reads the same everywhere:
 
   ```text
   error: No registered project contains /home/dana/notes. (scope.no_project)
   hint: Run `shipfr project add` in the project's folder, or pass `--project <key>`.
   ```
 
-- **An `invalid_input`** without a hint names the help of the command it was for, as a usage error does.
+- **A usage error** names the help of the command it was for ([above](#the-grammar-and-usage-errors)).
 - **An `internal` error** says it is a bug in ShipFR and points to `shipfr diagnostics`, which writes a file for you to read and share; nothing is sent.
+  A command that throws is reported the same way, exit 1, with the error's message and no stack. Where stderr is a log (`service start --foreground`, `mcp start`), it is thrown on instead: the crash handler logs one line with its frames and the process exits ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#private-logs-ship-105-call-6)).
 
 The code, its category and the exit code never change with the hint; hints are text and may improve in any release.
 `test/next-steps.test.ts` fails on a code without a next step, on a hint that isn't plain sentences, and on a `shipfr` command in a hint that the command table doesn't have.

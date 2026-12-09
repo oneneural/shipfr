@@ -98,6 +98,8 @@ Core still checks every value.
 | 413 | A body over `limits.request_bytes` (8 MiB by default, read when the service starts): `limit.exceeded` with `limit`, `max` and `size` (from `Content-Length`, or `max + 1` without one) |
 | 422 | `validation_failed` (`content.secret` among them), `schema_unsupported` |
 | 503 | `store_unavailable` |
+
+Every failure's `error.hint` names the next step: core's hint, or the code's own from `NEXT_STEPS` in `@shipfr/contracts`, the same text the CLI and MCP give; an `internal` error's message says it is a bug in ShipFR ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#calm-errors-that-name-the-next-step-ship-99)).
 | 500 | `io_failure`, `internal` (a method that throws is `internal`) |
 
 ### What 403 refuses

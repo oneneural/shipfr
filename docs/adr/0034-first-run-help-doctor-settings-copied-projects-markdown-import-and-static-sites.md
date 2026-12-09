@@ -812,9 +812,10 @@ Built as [decided](#completion-ship-99-call-2), with these choices the decision 
 Built as [decided](#calm-errors-that-name-the-next-step-ship-99), with these choices the decision left open:
 
 - **Every code has a fallback,** so the test (`packages/cli/test/next-steps.test.ts`) needs no list of raise sites: it fails on a code without one, on a hint that isn't plain sentences, and on a `shipfr` command or flag in a hint that the command table doesn't have.
-- **An `invalid_input` without a hint** names the help of the command it was for (``Run `shipfr epic show --help`.``), as a usage error does; the code's own fallback is for a run with no command.
+- **One table for every client.** `NEXT_STEPS` and `withNextStep` are in `@shipfr/contracts`, beside `isRetryable`: the CLI's runner, MCP's envelope and the service's answers apply it, so a hint reads the same on each, and MCP's envelope equals the CLI's `--json` one. Applying it twice changes nothing.
+- **A command that throws** is `internal` in a terminal, with no stack. Where stderr is a log (`service start --foreground`, `mcp start`), the CLI throws it on, so the crash handler logs it with its frames and the process exits, as a process serving must.
 - **`internal` at the source.** The places that catch an unexpected error (core's `caught`, the service, MCP's server, service control, `mcp doctor`'s `mcp.no_tools`, the MCP client config's self-check) now say "This is a bug in ShipFR." in the message and point to `shipfr diagnostics` in the hint, so MCP and the web say what the CLI says.
-  The CLI adds the sentence to any other `internal` message.
+  `withNextStep` adds the sentence to any other `internal` message.
 - **The text and the envelope agree:** the CLI applies the hint before printing either.
 
 ## Sources
