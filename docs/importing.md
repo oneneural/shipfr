@@ -446,18 +446,20 @@ shipfr import markdown notes --project OPS --verify    compare every imported re
 
 ### What becomes an issue
 
-`<path>` is a folder or one `.md` file. A folder gives every `*.md` file under it, sorted by path; names starting with `.` and what is under them are skipped, and a symbolic link is never followed. `split` in the mapping file says what one issue is:
+`<path>` is a folder or one Markdown file: a name ending in `.md` or `.markdown`, in any case (`NOTES.MD` too). A folder gives every Markdown file under it, sorted by path, and names starting with `.` and what is under them are skipped.
+A symbolic link is never followed, and never dropped silently: every mode names it on a `Not read` line (`source.skipped` with `--json`), and the dry run and the check list it as the lossy item `unread`.
+`split` in the mapping file says what one issue is:
 
 | `split` | One issue per | Title | Body | Source ID |
 | --- | --- | --- | --- | --- |
-| `file` (a folder's default) | file | the key mapped to `title`, else the first heading, else the file name without `.md` | the file after its frontmatter and that heading | the key mapped to `id`, else the path in the folder (`auth/rotate-keys.md`) |
+| `file` (a folder's default) | file | the key mapped to `title`, else the first heading, else the file name without its extension | the file after its frontmatter and that heading | the key mapped to `id`, else the path in the folder (`auth/rotate-keys.md`) |
 | `heading` (one file's default) | heading of `heading_level` (2 unless set) | the heading's text | the section under it, up to the next heading of that level or higher | the key mapped to `id`, else `<file>#<n>`, the heading's place from 1 |
 | `task` | top-level task-list item (`- [ ]`, `- [x]`) | the item's first line | its nested lines, unindented | `<file>#<n>`, the item's place from 1 |
 
-- **Bodies are kept byte for byte,** less the heading or item marker taken off, the indentation a task item's lines lose, and blank lines at the start and end. Links and wiki links in them are never rewritten.
+- **Bodies keep their text,** less the heading or item marker taken off, the indentation a task item's lines lose, and blank lines at the start and end. Line endings become LF (`\n`), as in every ShipFR file. Links and wiki links in them are never rewritten.
 - **Text outside every issue** (before the first heading or task item, or between them) is not imported: the dry run lists it as the lossy item `preamble`, with each file's line count.
-- **Keys:** with `split: file`, a file's frontmatter keys, nested ones joined with `.` as JSON paths are (`meta.owner`). With `split: heading`, the `key: value` lines that open a section, before its first blank line (they stay in the body too). With `split: task`, none.
-- **Status:** the value of the key mapped to `status`. With no key mapped to it, every record has the word `open`, or with `split: task` the words `unchecked` and `checked`, and `statuses` maps the words. A record without the key mapped to `status` is refused, as a row with an empty status cell is.
+- **Keys:** with `split: file`, a file's frontmatter keys, nested ones joined with `.` as JSON paths are (`meta.owner`). With `split: heading`, the `key: value` lines that open a section, before its first blank line, whose key ShipFR knows by name (`Status`, `Labels`, `Assignee`, `Due date`, as `--init` matches columns) or the mapping file's `keys` names. So a first paragraph such as `Note: check a real export first.` stays prose, and a key of your own (`Sprint: 4`) is read once you add it to `keys`. Every line stays in the body either way. With `split: task`, none.
+- **Status:** the value of the key mapped to `status`. With no key mapped to it, every record has the word `open`, or with `split: task` the words `unchecked` and `checked`, and `statuses` maps the words. Key lines are optional, so a record without the key mapped to `status` takes the word `open` too, which `--init` maps to the workflow's first state, where a new issue starts. (A CSV row with an empty status cell is still refused.)
 - **Links:** a key mapped to `parent` or `blocked_by` names another record by its source ID, and a relative path to another imported file (`parent: ../harden.md`) names that file's issue.
 
 A `TODO.md` such as this one:
@@ -470,7 +472,7 @@ A `TODO.md` such as this one:
 - [x] Renew the cert
 ```
 
-`shipfr import markdown TODO.md --init` writes `split: task` for a file with task items and no heading to split at, and maps the words for you: `unchecked` to the workflow's first backlog state (else its first state, where a new issue starts) and `checked` to its first done state:
+`shipfr import markdown TODO.md --init` writes `split: task` for a file with task items and no heading to split at, and maps the words for you: `unchecked` to the workflow's first backlog state (else its first state, where a new issue starts), `checked` to its first done state, and `open` to its first state:
 
 ```yaml
 source: markdown
@@ -499,7 +501,8 @@ statuses:
 
 ## Recipes: Linear and Jira
 
-Linear and Jira export CSV, and the CSV reader imports it ([above](#importing-a-spreadsheet-or-a-json-export)). `--init` matches most columns by name; the steps below say what to decide. The column names are the ones each tool wrote when this guide was written: `--init` lists the file's own, so map a renamed column the same way.
+Linear and Jira export CSV, and the CSV reader imports it ([above](#importing-a-spreadsheet-or-a-json-export)). `--init` matches most columns by name; the steps below say what to decide.
+The column names and date formats below were not checked against a real export. Check your export's header (`--init` lists every column with samples), map a column by the name it has there, and map `created_at`, `updated_at` or `due` only if its cells hold ISO dates (`2026-12-09` or `2026-12-09T10:15:00Z`); otherwise map it to `field`.
 
 ### Linear
 
@@ -519,15 +522,15 @@ shipfr import csv linear.csv --project ENG --name linear --init
 | `Assignee` | `assignee` | then `people` if your handles differ |
 | `Labels` | `labels` | one cell, comma-separated |
 | `Estimate` | `estimate.points` | |
-| `Due Date` | `due` | |
-| `Created`, `Updated` | `created_at`, `updated_at` | |
+| `Due Date` | `due` | only if its cells are ISO dates; else `field` |
+| `Created`, `Updated` | `created_at`, `updated_at` | only if their cells are ISO dates; else `field` |
 | `Parent issue` | `parent` | names the parent's `ID`, which is its key |
 | `Project Milestone` | `milestone` | one milestone per name |
 | `Team`, `Project`, `Cycle Name` and the rest | `field` or `skip` | `field` keeps a value in the issue's extension |
 
 ### Jira
 
-Export from an issue search (Export, Export Excel CSV, all fields). Jira repeats a column's name for each value of a field with several (`Labels`, `Labels`, `Sprint`, `Sprint`), and a CSV header may not repeat a name (`import.source_invalid`): rename the repeats in a spreadsheet (`Labels`, `Labels 2`), or export only the fields you need. Then:
+Export from an issue search (Export, Export Excel CSV, all fields). If your export repeats a column's name for a field with several values (`Labels`, `Labels`), note that a CSV header may not repeat a name (`import.source_invalid`): rename the repeats in a spreadsheet (`Labels`, `Labels 2`), or export only the fields you need. Then:
 
 ```text
 shipfr import csv jira.csv --project OPS --name jira --init
@@ -546,7 +549,7 @@ shipfr import csv jira.csv --project OPS --name jira --init
 | `Labels`, `Labels 2`, ... | `labels` | several columns may map to `labels` |
 | `Parent`, or `Parent id` | `parent` | names the parent's `Issue id` |
 | `Custom field (Story Points)` | `estimate.points` | |
-| `Created`, `Updated`, `Due date` | `field` | Jira writes dates such as `09/Dec/26 10:15 AM`, which are not ISO dates; keep them as fields, or convert them in the spreadsheet first and map them to `created_at`, `updated_at` and `due` |
+| `Created`, `Updated`, `Due date` | `field`, or `created_at`, `updated_at` and `due` | Jira writes dates in its site's own format, often not ISO; map them to the dates only if they are ISO, or once you convert them in a spreadsheet |
 | `Sprint`, `Reporter`, the other custom fields | `field` or `skip` | |
 
 Comments, attachments and issue links other than the parent are not read from a CSV file. To bring them, write a converter that makes a [bundle](#the-bundle) from Jira's JSON or XML export.

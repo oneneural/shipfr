@@ -2323,8 +2323,8 @@ export interface BundleReader {
 	 */
 	readFile(base: string, path: string): Promise<BundleRead>;
 	/**
-	 * The `markdown` reader's source (ADR 0034): one `.md` file at `path` resolved against `base`, or every `*.md` file
-	 * under that folder, sorted by path. Names starting with `.` and what is under them are skipped, and a symbolic link
+	 * The `markdown` reader's source (ADR 0034): one Markdown file at `path` resolved against `base`, or every Markdown
+	 * file under that folder, sorted by path; a Markdown file's name ends in `.md` or `.markdown`, in any case. Names starting with `.` and what is under them are skipped, and a symbolic link
 	 * inside the folder is never followed. More than `MARKDOWN_MAX_FILES` files is `too_many_files`, and more than
 	 * `limits.import_bytes` together is `too_large`, both found while listing, before any file is read.
 	 */

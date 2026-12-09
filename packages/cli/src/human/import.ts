@@ -132,6 +132,17 @@ function bundleView(
 			...(config === null
 				? []
 				: ([["Config", `${config.path}  ${shortRevision(config.revision)}`]] as const)),
+			// Each entry of a Markdown source left unread (a symbolic link), in every mode, so none goes unnoticed.
+			...(source.skipped === undefined || source.skipped.length === 0
+				? []
+				: ([
+						[
+							"Not read",
+							ctx.style.warning(
+								`${count(source.skipped.length, "entry", "entries")}: ${source.skipped.map((e) => `${e.path} (${e.reason})`).join(", ")}`,
+							),
+						],
+					] as const)),
 		],
 		ownWorkflow: "the project's own (statuses mapped by the config file)",
 		statusHead: "SOURCE",
@@ -385,6 +396,15 @@ function importCheck(
 					d.path ?? d.source ?? "-",
 				]),
 			]).map((line, i) => `  ${i === 0 ? style.dim(line) : line}`),
+		);
+	}
+	const lossy = "lossy" in check ? (check.lossy ?? []) : [];
+	for (const item of lossy) {
+		lines.push(
+			"",
+			style.bold(`Not compared (${count(item.records, "entry", "entries")})`),
+			`  ${item.message}`,
+			...(item.values ?? []).map((value) => `  ${style.warning(value)}`),
 		);
 	}
 	lines.push(

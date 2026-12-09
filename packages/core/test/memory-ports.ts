@@ -3399,6 +3399,8 @@ export class MemoryBacklog implements BacklogReader {
 /** Bundles by their absolute path: a file's bytes; `reads` counts every read. */
 export class MemoryBundles implements BundleReader {
 	readonly files = new Map<string, Uint8Array>();
+	/** Absolute paths `readMarkdown` finds as symbolic links: listed as skipped, never read. */
+	readonly links = new Set<string>();
 	reads = 0;
 
 	async readBundle(base: string, path: string): Promise<BundleRead> {
@@ -3420,11 +3422,19 @@ export class MemoryBundles implements BundleReader {
 			one !== undefined
 				? [{ path: name, bytes: one }]
 				: [...this.files]
-						.filter(([file]) => file.startsWith(`${absolute}/`) && file.endsWith(".md"))
+						.filter(
+							([file]) =>
+								file.startsWith(`${absolute}/`) &&
+								/\.(?:md|markdown)$/i.test(file) &&
+								!this.links.has(file),
+						)
 						.map(([file, bytes]) => ({ path: file.slice(absolute.length + 1), bytes }))
 						.filter((f) => !f.path.split("/").some((part) => part.startsWith(".")))
 						.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-		if (files.length === 0 && one === undefined) return { kind: "missing" };
+		const under = (file: string): boolean => file.startsWith(`${absolute}/`);
+		if (one === undefined && ![...this.files.keys(), ...this.links].some(under)) {
+			return { kind: "missing" };
+		}
 		const hash = createHash("sha256");
 		for (const file of files) {
 			hash.update(`${file.path}\n${createHash("sha256").update(file.bytes).digest("hex")}\n`);
@@ -3434,7 +3444,13 @@ export class MemoryBundles implements BundleReader {
 			path: absolute,
 			folder: one === undefined,
 			files,
-			skipped: [],
+			skipped: [...this.links]
+				.filter((file) => file.startsWith(`${absolute}/`))
+				.map((file) => ({
+					path: file.slice(absolute.length + 1),
+					reason: "it is a symbolic link, which the import doesn't follow",
+				}))
+				.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
 			revision: `sha256:${hash.digest("hex")}`,
 		};
 	}

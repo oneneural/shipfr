@@ -373,6 +373,15 @@ const NAMES: Readonly<Record<string, FileTarget>> = {
 };
 
 /**
+ * Whether a Markdown key line's name is one ShipFR knows (`Status`, `Assignee`, `Due date`): a target `--init` maps it
+ * to by name, other than the body.
+ */
+export function knownKey(name: string): boolean {
+	const target = NAMES[name.toLowerCase().replace(/[\s_-]+/g, "")];
+	return target !== undefined && target !== "body";
+}
+
+/**
  * `--init`'s first guess for each column or path: a target where its name matches one (each target once, but labels and
  * blocked_by), otherwise `"?"`.
  */
@@ -638,7 +647,9 @@ export function fileBundle(
 			const body = issue.title === undefined ? md.body : md.keyedBody;
 			if (issue.title === undefined) issue.title = md.title;
 			if (body !== null) issue.body = { format: "markdown", text: body };
-			if (![...mapping.columns.values()].includes("status")) issue.status = md.status;
+			// A record without the status key (key lines are optional, unlike a CSV column) takes the word too: `open`, the
+			// workflow's first state, where a new issue starts (ADR 0034, as built).
+			if (issue.status === undefined) issue.status = md.status;
 		}
 		const unique = (list: string[]) => [...new Set(list)];
 		if (labels.length > 0) issue.labels = unique(labels);
@@ -794,12 +805,16 @@ export function fileBundle(
 }
 
 /**
- * A relative `.md` path written in `file`'s record, as a path from the source folder (`../b.md` from `epics/a.md` is
+ * A relative `.md` (or `.markdown`) path written in `file`'s record, as a path from the source folder (`../b.md` from `epics/a.md` is
  * `b.md`); null when it is not one or leaves the folder.
  */
 function relativeMarkdown(file: string, target: string): string | null {
 	const written = target.trim();
-	if (!written.endsWith(".md") || written.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(written)) {
+	if (
+		!/\.(?:md|markdown)$/i.test(written) ||
+		written.startsWith("/") ||
+		/^[a-z][a-z0-9+.-]*:/i.test(written)
+	) {
 		return null;
 	}
 	const parts = file.split("/").slice(0, -1);

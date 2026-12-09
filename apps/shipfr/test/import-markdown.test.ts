@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -40,7 +40,7 @@ const NOTES: Record<string, string> = {
 	".drafts/not-this.md": "# Skipped: under a dot folder\n",
 };
 
-/** One plan split by `##`, each section opening with key lines; the intro is the preamble. */
+/** One plan split by `##`, the first section opening with key lines, the second with none; the intro is the preamble. */
 const PLAN = [
 	"# Q1 plan",
 	"",
@@ -53,7 +53,6 @@ const PLAN = [
 	"Build it on the pipeline.",
 	"",
 	"## Write the docs",
-	"Status: todo",
 	"",
 	"The reader and the recipes.",
 	"",
@@ -77,6 +76,8 @@ async function setUp(): Promise<{ m: M; work: string; imports: string }> {
 		writeFileSync(join(work, "notes", path), text);
 	}
 	writeFileSync(join(work, "plan.md"), PLAN);
+	// A symbolic link in the notes: never followed, and named in every mode.
+	symlinkSync(join(work, "plan.md"), join(work, "notes", "link.md"));
 	writeFileSync(join(work, "TODO.md"), TODO);
 	expect((await m.run(["project", "create", "OPS", "--name", "Ops"])).code).toBe(0);
 	return { m, work, imports: join(m.home, "ShipFR", "ops", ".shipfr", "imports") };
@@ -129,9 +130,12 @@ describe("shipfr import markdown", () => {
 		const init = await m.run([...notes, "--init"], work);
 		expect(init.code).toBe(0);
 		expect(init.stdout).toContain("Wrote .shipfr/imports/markdown.md for notes into OPS.");
-		expect(init.stdout).toContain("Reader  markdown, through the config file's keys");
+		expect(init.stdout).toMatch(/Reader +markdown, through the config file's keys/);
 		expect(init.stdout).toMatch(/KEY +MAPS TO +RECORDS +SAMPLES/);
 		expect(init.stdout).toMatch(/parent +parent +1 +\.\.\/harden\.md/);
+		expect(init.stdout).toMatch(
+			/Not read +1 entry: link\.md \(it is a symbolic link, which the import doesn't follow\)/,
+		);
 		same();
 		const config = join(imports, "markdown.md");
 		expect(readFileSync(config, "utf8")).toContain("split: file #");
@@ -142,6 +146,10 @@ describe("shipfr import markdown", () => {
 		expect(report.files.map((f) => [f.id, f.source])).toStrictEqual([
 			["OPS-1", "auth/rotate-keys.md"],
 			["OPS-2", "harden.md"],
+		]);
+		expect(report.source.skipped?.map((e) => e.path)).toStrictEqual(["link.md"]);
+		expect(report.lossy.find((l) => l.item === "unread")?.values).toStrictEqual([
+			"link.md (it is a symbolic link, which the import doesn't follow)",
 		]);
 		same();
 		const applied = success<BundleImportApplied>(
@@ -155,6 +163,7 @@ describe("shipfr import markdown", () => {
 		expect(rotate.stdout).toMatch(/Parent +OPS-2 +Harden ops/);
 		const check = await m.run([...notes, "--verify"], work);
 		expect(check.code).toBe(0);
+		expect(check.stdout).toContain("Not compared (1 entry)");
 		expect(check.stdout).toContain(
 			"No differences: every issue and milestone is what the import makes of the Markdown source.",
 		);
@@ -168,7 +177,9 @@ describe("shipfr import markdown", () => {
 		expect((await m.run([...plan, "--init"], work)).code).toBe(0);
 		const planConfig = readFileSync(join(imports, "plan.md"), "utf8");
 		expect(planConfig).toContain("split: heading #");
-		expect(planConfig).toContain('  "Status": "status" # 2 records, by name\n');
+		expect(planConfig).toContain('  "Status": "status" # 1 record, by name\n');
+		// Write the docs has no Status line: the word open, the workflow's first state (ADR 0034, as built).
+		expect(planConfig).toContain('  "open": "todo" # 1 record, the first state\n');
 		decide(join(imports, "plan.md"), { doing: "in_progress" });
 		const planReport = success<BundleImportReport>(
 			await m.run([...plan, "--dry-run", "--json"], work),
@@ -252,7 +263,9 @@ describe("shipfr import markdown", () => {
 			),
 		);
 		expect(refused.error.code).toBe("import.source_invalid");
-		expect(refused.error.message).toContain("it is not a Markdown file (.md) or a folder");
+		expect(refused.error.message).toContain(
+			"it is not a Markdown file (.md or .markdown) or a folder",
+		);
 		await startService(m);
 		const via = (args: readonly string[]) => {
 			const run = shipfr(args, work, m);

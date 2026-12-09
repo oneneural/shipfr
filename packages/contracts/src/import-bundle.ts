@@ -3,6 +3,7 @@ import type { Diagnostic } from "./diagnostic.ts";
 import type {
 	BacklogImportApplied,
 	BacklogImportCheck,
+	ImportLossy,
 	ImportProject,
 	ImportReport,
 } from "./import.ts";
@@ -345,6 +346,14 @@ export interface BundleImportSource extends ImportBundleSummary {
 	readonly title: string | null;
 	readonly converter: string | null;
 	readonly exported_at: string | null;
+	/** For `markdown`: each entry under the source the reader did not read (a symbolic link), by path, with why. */
+	readonly skipped?: readonly ImportSkippedEntry[];
+}
+
+/** An entry of a Markdown source left unread, relative to the source folder, and why. */
+export interface ImportSkippedEntry {
+	readonly path: string;
+	readonly reason: string;
 }
 
 /** A value the config leaves undecided (`"?"`) or doesn't place, and how many records hold it. */
@@ -402,6 +411,8 @@ export interface BundleImportApplied extends Omit<BacklogImportApplied, "source"
 export interface BundleImportCheck extends Omit<BacklogImportCheck, "source"> {
 	readonly source: BundleImportSource;
 	readonly config: ImportConfigFile;
+	/** For `markdown`: what of the source the check can't compare because it was never read (`unread`). */
+	readonly lossy?: readonly ImportLossy[];
 }
 
 /** What `importBundle` answers, told apart by `mode`. */

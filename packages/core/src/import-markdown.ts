@@ -3,6 +3,7 @@ import type { MarkdownSplit } from "./import-config.ts";
 import {
 	type FileRecord,
 	type FileTable,
+	knownKey,
 	leaves,
 	type MarkdownGiven,
 	type Preamble,
@@ -14,7 +15,8 @@ import type { MarkdownFile } from "./ports.ts";
 /**
  * The `markdown` reader (ADR 0034): a folder of Markdown files, or one file, split into records by file, heading or
  * task item, as the table the `csv` and `json` readers make. Each record's keys are its columns (`file`: the
- * frontmatter's, nested ones joined with `.`; `heading`: the `key: value` lines that open its section; `task`: none),
+ * frontmatter's, nested ones joined with `.`; `heading`: the known `key: value` lines that open its section; `task`:
+ * none),
  * and what it gives without a key (its title, body, source ID and status word) rides along, so `fileBundle`, the
  * planner, apply and the check run unchanged. Pure: the files' bytes in, a table out. Bodies are kept byte for byte,
  * apart from the heading or item marker taken off, the indentation a task item's lines lose, and blank lines at a
@@ -26,6 +28,11 @@ export interface MarkdownOptions {
 	readonly headingLevel: number;
 	/** `limits.document_bytes`: a larger file is refused on its own, as `limit.exceeded`. */
 	readonly documentBytes: number;
+	/**
+	 * The keys the config's `keys` names, lowercased: with the names ShipFR knows, the only key lines a section's first
+	 * paragraph gives (a prose line such as `Note: see the docs.` is not a key).
+	 */
+	readonly keys?: ReadonlySet<string>;
 }
 
 /** The split a source takes when the config names none: `file` for a folder, `heading` for one file. */
@@ -106,7 +113,7 @@ export function markdownTable(files: readonly MarkdownFile[], options: MarkdownO
 					file: file.path,
 					title:
 						heading === undefined || heading.text === ""
-							? file.path.slice(file.path.lastIndexOf("/") + 1).replace(/\.md$/, "")
+							? file.path.slice(file.path.lastIndexOf("/") + 1).replace(/\.(?:md|markdown)$/i, "")
 							: heading.text,
 					body:
 						heading === undefined || heading.text === ""
@@ -121,7 +128,11 @@ export function markdownTable(files: readonly MarkdownFile[], options: MarkdownO
 		// `heading` and `task`: the parts of the body that are records; the rest (and any frontmatter) is preamble.
 		const parts =
 			options.split === "heading"
-				? sections(parsed.body, options.headingLevel)
+				? sections(
+						parsed.body,
+						options.headingLevel,
+						(name) => knownKey(name) || (options.keys?.has(name.toLowerCase()) ?? false),
+					)
 				: readTaskItems(parsed.body).map((item) => ({
 						start: item.start,
 						end: item.end,
@@ -180,7 +191,7 @@ interface Part {
  * Each heading of `level` with its section: the text under it up to the next heading of that level or higher. A
  * heading above the level ends a section and starts none, so what follows it is outside every record.
  */
-function sections(body: string, level: number): Part[] {
+function sections(body: string, level: number, known: (name: string) => boolean): Part[] {
 	const headings = readHeadings(body).filter((h) => h.level <= level);
 	const parts: Part[] = [];
 	headings.forEach((heading, i) => {
@@ -193,7 +204,7 @@ function sections(body: string, level: number): Part[] {
 			line: heading.line,
 			title: heading.text,
 			body: text,
-			keys: keyLines(text),
+			keys: keyLines(text, known),
 			status: "open",
 		});
 	});
@@ -202,9 +213,11 @@ function sections(body: string, level: number): Part[] {
 
 /**
  * The `key: value` lines that open a section, before its first blank line (blank lines after the heading skipped):
- * every line of that first block must be one, or the section has no keys. A name is a path segment (`.` escaped).
+ * every line of that first block must be one, or the section has no keys. Of those, only the `known` names are keys
+ * (ADR 0034, as built): an unknown one, such as a prose line `Note: see the docs.`, is body text only. Every line stays in the
+ * body either way. A name is a path segment (`.` escaped).
  */
-function keyLines(section: string): Map<string, string> {
+function keyLines(section: string, known: (name: string) => boolean): Map<string, string> {
 	const keys = new Map<string, string>();
 	const block: string[] = [];
 	for (const line of section.split(/\r\n|\r|\n/)) {
@@ -217,7 +230,8 @@ function keyLines(section: string): Map<string, string> {
 	for (const line of block) {
 		const match = KEY_LINE.exec(line);
 		if (match === null) return new Map();
-		keys.set(segment((match[1] ?? "").trim()), match[2] ?? "");
+		const name = segment((match[1] ?? "").trim());
+		if (known(name)) keys.set(name, match[2] ?? "");
 	}
 	return keys;
 }

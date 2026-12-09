@@ -758,12 +758,15 @@ Built as [decided](#one-grammar-and-help-ship-99-call-1), with these choices the
 
 Built as [decided](#generic-markdown-import-ship-232-call-9), with these choices the decision left open:
 
-- **`--init`'s status words:** `open` and `unchecked` go to the workflow's first `backlog` state, else to its first state, where a new issue starts (the default Simple workflow has no `backlog` state); `checked` to its first `done` state; `"?"` when there is none.
+- **`--init`'s status words:** `open` goes to the workflow's first state, where a new issue starts; `unchecked` to its first `backlog` state, else its first state (the default Simple workflow has no `backlog` state); `checked` to its first `done` state; `"?"` when there is none.
 - **`--init` on one file** writes `split: task` when the file has no heading of `heading_level` but has task items, so a TODO list needs no edit; the default when `split` is absent stays `heading`.
-- **Key lines** (`split: heading`) are found after any blank lines that follow the heading, and every line of that first block must be `key: value`, or the section has none. They stay in the body, which is kept byte for byte.
-- **Bodies** lose the blank lines at their start and end, and the line break that ends them.
+- **Key lines** (`split: heading`) are found after any blank lines that follow the heading, and every line of that first block must be `key: value`, or the section has none. They stay in the body.
+- **Bodies** lose the blank lines at their start and end, and the line break that ends them; their line endings become LF, as in every ShipFR file.
 - **`preamble`** counts the non-blank lines outside every record: before the first split point, a frontmatter in `heading` and `task` mode, a heading above the level with the text under it, and lines between task items. Its `records` is the number of files, its `values` each file with its line count.
 - **A refused file** (over `limits.document_bytes`, not UTF-8, or with `split: file` a frontmatter that can't be read) is a record in the report's `invalid`, with `limit.exceeded` or `import.source_invalid`; `limit.exceeded` is now a `DiagnosticCode` too.
+- **2026-12-09, review r1 (decision-63):** a record without the key mapped to `status` is not refused: key lines are optional in Markdown, unlike a CSV column, so it takes the word `open`, the workflow's first state. A CSV row with an empty status cell is still refused.
+- **2026-12-09, review r1: key names.** Of a section's key lines, only a key ShipFR knows by name (as `--init` matches columns, `body` aside) or one the config's `keys` names is a key, so a one-line paragraph such as `Note: see the docs.` stays prose and blocks nothing.
+- **2026-12-09, review r1: file names and links.** A Markdown file's name ends in `.md` or `.markdown`, in any case. A symbolic link under the folder is never followed and never silent: every mode's `source.skipped` names it (the CLI's `Not read` line), and the dry run and `--verify` list it as the lossy item `unread`.
 - **The store's journal** read an interrupted `import.*` entry (and `issue.next`, `cycle.move-unfinished`, `workflow.create`) as damaged, so a killed import blocked every write. Its list of operations is now a table over the whole `KeyedOperation` union, and a killed `import markdown --apply` resumes.
 
 ## Sources

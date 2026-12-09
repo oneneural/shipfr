@@ -74,6 +74,8 @@ const PLAN_TEXT = [
 	"",
 	"## Write the docs",
 	"",
+	"Note: check a real export first.",
+	"",
 	"Docs for the reader and the recipes.",
 	"",
 	"# Later",
@@ -419,34 +421,28 @@ describe("importFile with the markdown reader", () => {
 		expect(sourceOf(bundles)).toBe(source);
 	});
 
-	it("imports one file by heading, the preamble listed as lossy, the status from its key lines", async () => {
+	it("imports one file by heading: the status from its key lines, else the first state; a prose line is no key", async () => {
 		const { api, content, bundles } = setup();
 		const source = sourceOf(bundles);
-		value(await init(api, PLAN, "plan"));
+		const made = value(await init(api, PLAN, "plan"));
 		const text = configText(content, "plan.md");
 		expect(text).toContain("split: heading #");
 		expect(text).toContain("heading_level: 2 #");
 		expect(text).toContain('  "Status": "status" # 1 record, by name\n');
 		expect(text).toContain('  "Labels": "labels" # 1 record, by name\n');
-		// Write the docs has no Status line while a key is mapped to status: it is refused until it has one.
+		// `Note: check a real export first.` opens Write the docs, but Note is no key ShipFR knows: it stays prose.
+		expect(text).not.toContain('"Note"');
+		expect(made.columns?.map((c) => c.name)).toStrictEqual(["Status", "Labels"]);
+		// Write the docs has no Status line (ADR 0034, as built): it takes the word open, the workflow's first state.
+		expect(text).toContain('  "open": "todo" # 1 record, the first state\n');
+		expect(made.undecided.map((g) => [g.key, g.value])).toStrictEqual([["statuses", "doing"]]);
 		content.importConfig(ROOT, "plan.md", text.replace('"doing": "?"', '"doing": "in_progress"'));
-		const refused = error(await dryRun(api, PLAN, "plan"));
-		expect(refused.code).toBe("import.records_invalid");
-		const invalid = (
-			refused.details as { invalid: { source: string; diagnostics: { message: string }[] }[] }
-		).invalid;
-		expect(invalid.map((i) => [i.source, i.diagnostics[0]?.message])).toStrictEqual([
-			["plan.md#2", 'plan.md#2 has no status: its "Status" is not given.'],
-		]);
-		// Mapped to skip instead, every section takes the word open.
-		content.importConfig(
-			ROOT,
-			"plan.md",
-			text
-				.replace('"Status": "status"', '"Status": "skip"')
-				.replace('"doing": "?"', '"open": "todo"'),
-		);
 		const report = value(await dryRun(api, PLAN, "plan"));
+		expect(report.invalid).toStrictEqual([]);
+		expect(report.files.map((f) => [f.id, f.status])).toStrictEqual([
+			["OPS-1", "in_progress"],
+			["OPS-2", "todo"],
+		]);
 		expect(report.lossy).toContainEqual({
 			item: "preamble",
 			message: expect.stringContaining("before the first heading or task item"),
@@ -456,10 +452,92 @@ describe("importFile with the markdown reader", () => {
 		value(await applyWith(api, PLAN, report, "plan"));
 		const ship = issueFile(content, "OPS-1");
 		expect(ship).toContain('title: "Ship the importer"');
+		expect(ship).toContain("status: in_progress");
 		expect(ship).toContain("  - import\n  - cli\n");
 		expect(ship).toContain("Status: doing\nLabels: import, cli\n\nBuild it on the pipeline.");
+		const docs = issueFile(content, "OPS-2");
+		expect(docs).toContain("status: todo");
+		expect(docs).toMatch(
+			/\n---\nNote: check a real export first.\n\nDocs for the reader and the recipes.\n$/,
+		);
 		expect(value(await verify(api, PLAN, "plan")).equal).toBe(true);
 		expect(sourceOf(bundles)).toBe(source);
+	});
+
+	it("reads a key line ShipFR doesn't know only when the config's keys names it", async () => {
+		const files = {
+			[PLAN]: ["## One", "Sprint: 4", "Status: doing", "", "Text.", ""].join("\n"),
+		};
+		const { api, content } = setup({ files });
+		value(await init(api, PLAN, "plan"));
+		const text = configText(content, "plan.md");
+		expect(text).not.toContain('"Sprint"');
+		content.importConfig(
+			ROOT,
+			"plan.md",
+			text
+				.replace('"Status": "status"', '"Sprint": "field"\n  "Status": "status"')
+				.replace('"doing": "?"', '"doing": "in_progress"'),
+		);
+		const report = value(await dryRun(api, PLAN, "plan"));
+		expect(report.fields).toContainEqual({
+			kind: "issue",
+			from: "fields: Sprint",
+			to: "extensions.plan.sprint",
+			kept: "extension",
+			records: 1,
+		});
+		value(await applyWith(api, PLAN, report, "plan"));
+		const one = issueFile(content, "OPS-1");
+		expect(one).toContain("Sprint: 4\nStatus: doing\n\nText.");
+	});
+
+	it("reads .markdown and .MD files; names each entry left unread in --init, the dry run and verify", async () => {
+		const files = {
+			[`${NOTES}/a.md`]: "# Alpha\n\nThe first.\n",
+			[`${NOTES}/Beta.markdown`]: "No heading: the file name is the title.\n",
+			[`${NOTES}/C.MD`]: "---\nparent: Beta.markdown\n---\n# Gamma\n",
+		};
+		const { api, content, bundles } = setup({ files });
+		bundles.links.add(`${NOTES}/link.md`);
+		const unread = [
+			{ path: "link.md", reason: "it is a symbolic link, which the import doesn't follow" },
+		];
+		const made = value(await init(api, NOTES));
+		expect(made.source.skipped).toStrictEqual(unread);
+		const text = configText(content, "markdown.md");
+		expect(text).toContain('  "open": "todo" # 3 records, the first state\n');
+		const report = value(await dryRun(api, NOTES));
+		expect(report.source.skipped).toStrictEqual(unread);
+		expect(report.files.map((f) => [f.id, f.source])).toStrictEqual([
+			["OPS-1", "Beta.markdown"],
+			["OPS-2", "C.MD"],
+			["OPS-3", "a.md"],
+		]);
+		const lossy = {
+			item: "unread",
+			message: expect.stringContaining("symbolic link"),
+			records: 1,
+			values: ["link.md (it is a symbolic link, which the import doesn't follow)"],
+		};
+		expect(report.lossy).toContainEqual(lossy);
+		value(await applyWith(api, NOTES, report));
+		expect(issueFile(content, "OPS-1")).toContain('title: "Beta"');
+		const betaUid = /uid: "([0-9a-f-]{36})"/.exec(issueFile(content, "OPS-1"))?.[1];
+		expect(issueFile(content, "OPS-2")).toContain(`parent_uid: "${betaUid}"`);
+		const check = value(await verify(api, NOTES));
+		expect(check.equal).toBe(true);
+		expect(check.lossy).toStrictEqual([lossy]);
+	});
+
+	it("names the entries left unread when a folder holds no Markdown file it reads", async () => {
+		const { api, bundles } = setup({ files: { [`${NOTES}/x.txt`]: "not Markdown" } });
+		bundles.links.add(`${NOTES}/link.md`);
+		bundles.files.set(`${NOTES}/link.md`, encoder.encode("# Through a link\n"));
+		const refused = error(await init(api, NOTES));
+		expect(refused.code).toBe("import.source_invalid");
+		expect(refused.message).toContain("holds no Markdown files (*.md or *.markdown)");
+		expect(refused.message).toContain("link.md (it is a symbolic link");
 	});
 
 	it("imports a TODO by task: checked and unchecked as --init maps them; a killed apply resumes", async () => {

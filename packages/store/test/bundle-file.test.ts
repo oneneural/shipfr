@@ -148,11 +148,13 @@ describe("createBundleReader", () => {
 
 // ADR 0034: the `markdown` reader's source, a folder of `*.md` files or one, read only.
 describe("readMarkdown", () => {
-	it("reads every .md under a folder by path, skipping dot names and links, writing nothing", async () => {
+	it("reads every .md and .markdown, in any case, under a folder by path, skipping dot names and links, writing nothing", async () => {
 		const root = realpathSync(tempFolder());
 		write(root, "notes/b.md", "# B\n");
 		write(root, "notes/a.md", "# A\n");
 		write(root, "notes/deep/c.md", "# C\n");
+		write(root, "notes/E.MD", "# E\n");
+		write(root, "notes/f.markdown", "# F\n");
 		write(root, "notes/readme.txt", "not Markdown");
 		write(root, "notes/.hidden.md", "hidden");
 		write(root, "notes/.drafts/d.md", "under a dot folder");
@@ -162,9 +164,11 @@ describe("readMarkdown", () => {
 		const read = await createBundleReader().readMarkdown(root, "notes");
 		expect(snapshot(root)).toStrictEqual(before);
 		const files: [string, string][] = [
+			["E.MD", "# E\n"],
 			["a.md", "# A\n"],
 			["b.md", "# B\n"],
 			["deep/c.md", "# C\n"],
+			["f.markdown", "# F\n"],
 		];
 		expect(read).toStrictEqual({
 			kind: "read",
@@ -176,9 +180,10 @@ describe("readMarkdown", () => {
 		});
 	});
 
-	it("reads one .md file, its revision over its name; refuses another kind of file", async () => {
+	it("reads one .md or .markdown file, its revision over its name; refuses another kind of file", async () => {
 		const root = realpathSync(tempFolder());
 		write(root, "TODO.md", "- [ ] One\n");
+		write(root, "PLAN.Markdown", "## One\n");
 		write(root, "todo.txt", "- [ ] One\n");
 		const reader = createBundleReader();
 		expect(await reader.readMarkdown(root, "TODO.md")).toMatchObject({
@@ -188,9 +193,13 @@ describe("readMarkdown", () => {
 			files: [{ path: "TODO.md" }],
 			revision: revision([["TODO.md", "- [ ] One\n"]]),
 		});
+		expect(await reader.readMarkdown(root, "PLAN.Markdown")).toMatchObject({
+			kind: "read",
+			files: [{ path: "PLAN.Markdown" }],
+		});
 		expect(await reader.readMarkdown(root, "todo.txt")).toStrictEqual({
 			kind: "unreadable",
-			message: "it is not a Markdown file (.md) or a folder",
+			message: "it is not a Markdown file (.md or .markdown) or a folder",
 		});
 		expect(await reader.readMarkdown(root, "none")).toStrictEqual({ kind: "missing" });
 	});

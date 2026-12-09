@@ -153,8 +153,11 @@ export function createBundleReader(
 					return { kind: "unreadable", message: reasonOf(error) };
 				}
 			} else {
-				if (!root.endsWith(".md")) {
-					return { kind: "unreadable", message: "it is not a Markdown file (.md) or a folder" };
+				if (!isMarkdownName(root)) {
+					return {
+						kind: "unreadable",
+						message: "it is not a Markdown file (.md or .markdown) or a folder",
+					};
 				}
 				try {
 					const info = await stat(root);
@@ -210,8 +213,13 @@ export function createBundleReader(
 	};
 }
 
+/** A Markdown file's name: it ends in `.md` or `.markdown`, in any case (`NOTES.MD`). */
+function isMarkdownName(name: string): boolean {
+	return /\.(?:md|markdown)$/i.test(name);
+}
+
 /**
- * Every `*.md` file under `root/inside` with its size, by path relative to `root`; names starting with `.` are left out
+ * Every Markdown file (`isMarkdownName`) under `root/inside` with its size, by path relative to `root`; names starting with `.` are left out
  * and symbolic links are never followed. False as soon as more than `most` are found.
  */
 async function listMarkdown(
@@ -229,10 +237,10 @@ async function listMarkdown(
 		if (entry.name.startsWith(".")) continue;
 		const path = inside === "" ? entry.name : `${inside}/${entry.name}`;
 		if (entry.isSymbolicLink()) {
-			if (entry.name.endsWith(".md")) skipped.push({ path, reason: LINK });
+			if (isMarkdownName(entry.name)) skipped.push({ path, reason: LINK });
 		} else if (entry.isDirectory()) {
 			if (!(await listMarkdown(root, path, most, listed, skipped))) return false;
-		} else if (entry.isFile() && entry.name.endsWith(".md")) {
+		} else if (entry.isFile() && isMarkdownName(entry.name)) {
 			listed.push({ path, size: (await lstat(join(root, path))).size });
 			if (listed.length > most) return false;
 		}

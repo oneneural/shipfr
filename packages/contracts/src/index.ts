@@ -564,6 +564,7 @@ export {
 	type ImportFileColumn,
 	type ImportFileInput,
 	type ImportFileReader,
+	type ImportSkippedEntry,
 } from "./import-bundle.ts";
 export {
 	type BundleSchemaNode,

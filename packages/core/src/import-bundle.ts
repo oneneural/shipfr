@@ -710,6 +710,8 @@ function readBundle(
 	if (stats.comments > 0 && config.comments === "skip") {
 		lossy.push({ item: "comment", message: lossyMessage("comment"), records: stats.comments });
 	}
+	const unread = unreadLossy(summary);
+	if (unread !== null) lossy.push(unread);
 	return {
 		header,
 		entries,
@@ -842,9 +844,13 @@ async function readMarkdownSource(
 		});
 	}
 	if (read.files.length === 0) {
-		return failure("import.source_invalid", `${given} holds no Markdown files (*.md).`, {
-			details: { path: given, reason: "no_files" },
-		});
+		return failure(
+			"import.source_invalid",
+			`${given} holds no Markdown files (*.md or *.markdown).${read.skipped.length === 0 ? "" : ` It holds ${read.skipped.length === 1 ? "an entry" : `${read.skipped.length} entries`} the reader doesn't read: ${read.skipped.map((e) => `${e.path} (${e.reason})`).join(", ")}.`}`,
+			{
+				details: { path: given, reason: "no_files" },
+			},
+		);
 	}
 	return success({
 		markdown: { files: read.files, folder: read.folder },
@@ -857,6 +863,8 @@ async function readMarkdownSource(
 			title: read.path.slice(read.path.lastIndexOf("/") + 1),
 			converter: null,
 			exported_at: null,
+			// Never silent: each entry left unread is in every mode's source, and a lossy item of the plan and the check.
+			skipped: read.skipped.map((entry) => ({ path: entry.path, reason: entry.reason })),
 		},
 	});
 }
@@ -867,6 +875,8 @@ interface TableReading {
 	readonly records: string | null;
 	readonly split: MarkdownSplit | null;
 	readonly headingLevel: number;
+	/** The config's `columns`, `paths` or `keys`; none at `--init`. */
+	readonly columns?: ReadonlyMap<string, FileTarget | "?">;
 }
 
 /** The file read as a table with the config's delimiter or records path; `import.source_invalid` when it can't be. */
@@ -883,6 +893,7 @@ function tableOf(
 				split: options.split ?? defaultSplit(source.markdown.folder),
 				headingLevel: options.headingLevel,
 				documentBytes,
+				keys: new Set([...(options.columns?.keys() ?? [])].map((key) => key.toLowerCase())),
 			}),
 		);
 	}
@@ -1179,10 +1190,20 @@ export async function initBundleImport(
 				}
 				const stats = statsOf(parsed);
 				let made = initContent(parsed, stats, target.value, namespace);
-				// Markdown's status words with no key mapped to status (ADR 0034): open and unchecked to the workflow's first
-				// backlog state, checked to its first done state, else "?".
-				if (file?.reader === "markdown" && !file.columns.some((c) => c.to === "status")) {
-					made = { ...made, statuses: wordStatuses(made.statuses, target.value) };
+				// Markdown's status words (ADR 0034): with no key mapped to status, every status is a word; with one, `open` is
+				// the word of a record without the key (ADR 0034, as built), unless the source gives a status of that name.
+				if (file?.reader === "markdown") {
+					const keyed = file.columns.some((c) => c.to === "status");
+					made = {
+						...made,
+						statuses: keyed
+							? made.statuses.map((e) =>
+									e.from === "open" && e.to === UNDECIDED
+										? (wordStatuses([e], target.value)[0] ?? e)
+										: e,
+								)
+							: wordStatuses(made.statuses, target.value),
+					};
 				}
 				const content: InitContent = file === undefined ? made : { ...made, file };
 				const bytes = new TextEncoder().encode(initConfigText(content));
@@ -1228,20 +1249,21 @@ export async function initBundleImport(
 }
 
 /**
- * The status words a Markdown record takes without a key (ADR 0034), as `--init` writes them: `open` and `unchecked`
- * to the workflow's first backlog state (else its first state, where a new issue starts), `checked` to its first done
- * state; `"?"` when the workflow has none.
+ * The status words a Markdown record takes without a key (ADR 0034), as `--init` writes them: `open` to the
+ * workflow's first state, where a new issue starts (ADR 0034, as built); `unchecked` to its first backlog state, else its
+ * first state; `checked` to its first done state; `"?"` when the workflow has none.
  */
 function wordStatuses(entries: readonly InitEntry[], target: ImportTarget): InitEntry[] {
 	const states = target.workflow.states ?? [];
 	const first = (category: WorkflowCategory): string | undefined =>
 		states.find((s) => s.category === category)?.slug;
 	return entries.map((entry) => {
-		const to = entry.from === "checked" ? first("done") : (first("backlog") ?? states[0]?.slug);
+		const backlog = entry.from === "unchecked" ? first("backlog") : undefined;
+		const to = entry.from === "checked" ? first("done") : (backlog ?? states[0]?.slug);
 		const note =
 			entry.from === "checked"
 				? "the first done state"
-				: first("backlog") === undefined
+				: backlog === undefined
 					? "the first state"
 					: "the first backlog state";
 		return to === undefined
@@ -1743,6 +1765,7 @@ export async function verifyBundleImport(
 			`${line ?? "A line"} can't be read as a record, so nothing of it was imported.`,
 		level2: [],
 	});
+	const unread = unreadLossy(report.source);
 	return checked<BundleImportCheck>({
 		mode: "verify",
 		project: projectOf(project),
@@ -1753,5 +1776,18 @@ export async function verifyBundleImport(
 		counts: compared.counts,
 		differences: compared.differences,
 		equal: compared.differences.length === 0,
+		...(unread === null ? {} : { lossy: [unread] }),
 	});
+}
+
+/** The lossy `unread` of a Markdown source with entries left unread (a symbolic link), each with why; else null. */
+function unreadLossy(source: BundleImportSource): ImportLossy | null {
+	const skipped = source.skipped ?? [];
+	if (skipped.length === 0) return null;
+	return {
+		item: "unread",
+		message: lossyMessage("unread"),
+		records: skipped.length,
+		values: skipped.map((entry) => `${entry.path} (${entry.reason})`),
+	};
 }
