@@ -145,7 +145,7 @@ A request whose bearer is the record's `read_token` is a read-only connection ([
 Everything else answers 403 `access.read_only` (`validation_failed`, exit 5 in the CLI), with nothing run, written or published:
 
 - every method classed `write`, `checkImportBundle` among them (it reads a file at a path the caller names), and a dry run or `verify` with its method. It is refused right after the body parses as JSON, before every other check of the body and before the call is counted in, so a stopping service, an unknown key or a bad value doesn't change the answer;
-- `POST /v1/service/stop` and `GET /v1/web/key`, refused before the body is read.
+- `POST /v1/service/stop` and `GET /v1/web/key` (`HEAD` too, which runs the `GET` route), refused before the body is read, and again in their own handlers.
 
 The answer: message `This connection is read-only, and <method> isn't open to it, so the service refused it. Nothing was written.`, hint `Ask the person you work with to make this change.`, `details: { method, access: "read" }` (for the stop and the key, `details.route`, such as `POST /v1/service/stop`, in place of `method`).
 The owner, Host, Origin, peer and URL checks run first, as for every request. A service with no read token (a test's) refuses one as a wrong token (401, `reason: "token"`).

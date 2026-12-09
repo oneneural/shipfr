@@ -394,6 +394,19 @@ export const API_ACCESS_WRITE_WHEN: Readonly<Partial<Record<keyof ShipfrApi, str
 };
 
 /**
+ * Whether a call writes, as the service judges a read-only connection's (ADR 0035): a method `API_ACCESS` classes
+ * `write`, or one of `API_ACCESS_WRITE_WHEN`'s reads given its key with any value but `false` or `null`. Only that key
+ * of the input is read. The service refuses such a call to the read token; MCP's drift test checks tool hints by it.
+ */
+export function isWriteCall(method: keyof ShipfrApi, input: unknown): boolean {
+	if (API_ACCESS[method] === "write") return true;
+	const key = API_ACCESS_WRITE_WHEN[method];
+	if (key === undefined || typeof input !== "object" || input === null) return false;
+	const value = (input as Readonly<Record<string, unknown>>)[key];
+	return value !== undefined && value !== false && value !== null;
+}
+
+/**
  * `GET ?project=<ref>&src=<address>[&document=<path>]`: an image's bytes, by `showImage`'s rules (SHIP-305.3); a
  * refusal answers its `Outcome` as JSON.
  */

@@ -539,6 +539,8 @@ For the next tasks:
 
 Built as recorded: `read_token` in the record, `API_ACCESS` and `API_ACCESS_WRITE_WHEN` in `packages/contracts/src/service.ts`, `access.read_only`, and the refusal in `packages/service/src/app.ts`. How it answers is in the [HTTP API guide](../../packages/service/docs/http-api.md#the-read-token). Refinements, within the record:
 
+- **`HEAD` is judged as `GET`.** Hono runs a `HEAD` request through the `GET` handler with its method unchanged, so the read token's `HEAD /v1/web/key` would have read the key (and made its file on a first read). The refused routes are matched with `HEAD` as `GET`, and the stop's and the web key's handlers refuse the read token themselves too (review r1).
+- **One rule for what writes:** `isWriteCall(method, input)` in `@shipfr/contracts`, used by the service's refusal and by MCP's drift test (review r1).
 - **The stop and the web key name a route, not a method.** Their refusal has `details: { route, access: "read" }`, such as `route: "POST /v1/service/stop"`, and the message names the route.
 - **`ServiceRecord.read_token` is optional** in `@shipfr/store`: a record without it, or with one that isn't a string, reads as an older service's, with no read token. A record never reads as a full one with a bad read token.
 - **Both digests are compared on every bearer,** so the time an answer takes doesn't say which token a guess was near.
@@ -551,5 +553,5 @@ What tests it:
 
 - `packages/service/test/app.test.ts`, driven by `API_ACCESS`: every write is refused with a valid body, an empty one and one with an unknown key, the api never called and `calls.begin` never asked; every read is answered; the two reads in each writing form are refused and in their reading form answered; the stop, the web key and `read_token` in a URL are refused.
 - `apps/shipfr/test/read-token.test.ts`, on the built binary and a real project: every write and both writing forms answer `access.read_only` with the project's files byte for byte the same, no live claim, the service still running, and no event on the read token's own stream until the token's write. Every read is answered.
-- `packages/mcp/test/read-only.test.ts` runs every tool against a recording api, with no arguments and with every argument given, and fails when a tool's `readOnly` disagrees with `API_ACCESS` for a method it calls.
+- `packages/mcp/test/read-only.test.ts` runs every tool against a recording api, with no arguments and with every argument given, once with every call failing and once with every call answered by a value any use accepts (so a write after a read is seen), and also reads the `api.<method>` calls in each tool's source. It fails when a tool's `readOnly` disagrees with `API_ACCESS` for a method it calls.
 - The masking tests now plant the read token too: `secrets.test.ts` (refused in a write and a URL, never found by search, printed by no command), `private-logs.test.ts` (the service log and MCP's stderr) and `diagnostics.test.ts`.

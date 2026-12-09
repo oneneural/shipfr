@@ -992,6 +992,7 @@ export {
 	type BrowserKeyInvalidReason,
 	HTTP_STATUS,
 	IMAGE_ROUTE,
+	isWriteCall,
 	type OwnerCheckState,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,

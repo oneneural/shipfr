@@ -1,7 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
-	API_ACCESS,
-	API_ACCESS_WRITE_WHEN,
 	API_ROUTES,
 	ERROR_CATEGORY,
 	type ErrorCode,
@@ -9,6 +7,7 @@ import {
 	HTTP_STATUS,
 	IMAGE_ROUTE,
 	type ImageReader,
+	isWriteCall,
 	type LogSink,
 	MAX_REQUEST_BYTES,
 	type Outcome,
@@ -370,7 +369,8 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		const via = authenticate(c);
 		if (typeof via !== "string") return via;
 		// A read-only connection's refused routes (ADR 0035), before anything is read: the stop, and the web app's key.
-		const route = `${c.req.method} ${c.req.path}`;
+		// HEAD runs the GET handler (Hono) with its method unchanged, so it is judged as the GET it is.
+		const route = `${c.req.method === "HEAD" ? "GET" : c.req.method} ${c.req.path}`;
 		if (via === "read" && READ_REFUSED_ROUTES.has(route)) return readOnly(c, { route });
 		vias.set(c, via);
 		await next();
@@ -400,7 +400,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			}
 			// A read-only connection calls the reads only (ADR 0035): a write, or a read in its writing form, is refused
 			// here, before every other check and before `calls.begin`, so nothing runs, is written or is published.
-			if (vias.get(c) === "read" && writes(method, body)) return readOnly(c, { method });
+			if (vias.get(c) === "read" && isWriteCall(method, body)) return readOnly(c, { method });
 			// Only a person approves a plan or asks for changes (ADR 0026): a page is one (its author is the local user,
 			// `web`), and a token call only when it carries the CLI's terminal mark. Any other is refused before it runs.
 			if (method === "reviewPlan" && vias.get(c) !== "browser" && !terminalMarked(body)) {
@@ -603,6 +603,8 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	// cache keeps a copy (the middleware above). On the network (ADR 0022) a browser gets it only from this machine's
 	// loopback: a page on another machine has no WebCrypto over plain HTTP, and its peer is no one the key protects.
 	app.get(WEB_KEY_ROUTE, async (c) => {
+		// Never the read token's (ADR 0035), whatever reached here: reading the key may create its file.
+		if (vias.get(c) === "read") return readOnly(c, { route: `GET ${WEB_KEY_ROUTE}` });
 		const { browserKey, network } = options;
 		if (browserKey === undefined) {
 			return answer(c, fail("invalid_input", `No route GET ${WEB_KEY_ROUTE}.`), 404);
@@ -630,6 +632,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	});
 
 	app.post(SERVICE_STOP_ROUTE, (c) => {
+		if (vias.get(c) === "read") return readOnly(c, { route: `POST ${SERVICE_STOP_ROUTE}` });
 		const { pid, address } = options.status(requests);
 		const stopped: ServiceStop = { outcome: "stopped", pid, address, removed_stale: false };
 		// The service closes once requests in flight, this one included, have been answered.
@@ -716,18 +719,6 @@ const READ_REFUSED_ROUTES: ReadonlySet<string> = new Set([
 	`POST ${SERVICE_STOP_ROUTE}`,
 	`GET ${WEB_KEY_ROUTE}`,
 ]);
-
-/**
- * Whether a call writes, for a read-only connection (ADR 0035): a method `API_ACCESS` classes `write`, or one of
- * `API_ACCESS_WRITE_WHEN`'s two reads given its key with any value but false or null. Only that key of the body is read.
- */
-function writes(method: Method, body: unknown): boolean {
-	if (API_ACCESS[method] === "write") return true;
-	const key = API_ACCESS_WRITE_WHEN[method];
-	if (key === undefined || typeof body !== "object" || body === null) return false;
-	const value = (body as Readonly<Record<string, unknown>>)[key];
-	return value !== undefined && value !== false && value !== null;
-}
 
 /**
  * A read-only connection's refusal (ADR 0035): 403 `access.read_only`, naming the method (or, for the stop and the web

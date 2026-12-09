@@ -1148,6 +1148,18 @@ describe("the read token (ADR 0035)", () => {
 		});
 		expect(key.headers.get("cache-control")).toBe("no-store");
 		expect(read).not.toHaveBeenCalled();
+		// HEAD runs the GET handler: refused the same, with no body and the key never read (its file never made).
+		for (const path of [WEB_KEY_ROUTE, "/v1/web/key/", "/v1/web//key"]) {
+			const head = await send(path, { method: "HEAD", headers: asReader });
+			expect([403, 404]).toContain(head.status);
+		}
+		const head = await send(WEB_KEY_ROUTE, { method: "HEAD", headers: asReader });
+		expect(head.status).toBe(403);
+		expect(await head.text()).toBe("");
+		expect(read).not.toHaveBeenCalled();
+		const headStop = await send(SERVICE_STOP_ROUTE, { method: "HEAD", headers: asReader });
+		expect(headStop.status).not.toBe(200);
+		expect(onStop).not.toHaveBeenCalled();
 		const shown = await send(SERVICE_STATUS_ROUTE, { method: "GET", headers: asReader });
 		expect(shown.status).toBe(200);
 		// The full token still does both.

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServiceClient } from "@shipfr/client";
 import {
@@ -67,7 +67,7 @@ function bodyOf(method: keyof ShipfrApi, cwd: string): unknown {
 
 describe("a read-only connection (AC-1)", () => {
 	it("is refused every write, the stop and the web key, with nothing written or published", async () => {
-		const { project, service, record, send } = await readOnlyService();
+		const { m, project, service, record, send } = await readOnlyService();
 		expect(record.read_token).toMatch(/^[A-Za-z0-9_-]{43}$/);
 		expect(record.read_token).not.toBe(record.token);
 
@@ -122,6 +122,16 @@ describe("a read-only connection (AC-1)", () => {
 		expect(await key.json()).toMatchObject({
 			error: { code: "access.read_only", details: { route: `GET ${WEB_KEY_ROUTE}` } },
 		});
+
+		// HEAD runs the GET handler: refused too, and the web app's key file is left as it was (none made).
+		const keyFile = join(m.data, "browser.key");
+		const hadKey = existsSync(keyFile);
+		const head = await fetch(`${service.address}${WEB_KEY_ROUTE}`, {
+			method: "HEAD",
+			headers: { authorization: `Bearer ${record.read_token}` },
+		});
+		expect(head.status).toBe(403);
+		expect(existsSync(keyFile)).toBe(hadKey);
 
 		// Nothing was written: the project's files are the same bytes, no claim is live, and the service still runs.
 		expect(snapshot(project)).toStrictEqual(before);

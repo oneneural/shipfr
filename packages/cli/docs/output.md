@@ -1946,7 +1946,7 @@ Not an error: `issue ask --wait` or `request show --wait` ran out of time with t
 
 ## Changes by version
 
-**New after v0.12.0-pre.1, the read token** ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#2026-12-09-the-read-token-and-the-refusal-as-built-ship-3632)): `API_ACCESS`, `API_ACCESS_WRITE_WHEN` and `ApiAccess`; the error `access.read_only`; `read_token` in the service's record.
+**New after v0.12.0-pre.1, the read token** ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#2026-12-09-the-read-token-and-the-refusal-as-built-ship-3632)): `API_ACCESS`, `API_ACCESS_WRITE_WHEN`, `ApiAccess` and `isWriteCall`; the error `access.read_only`; `read_token` in the service's record.
 
 **New after v0.12.0-pre.1, doctor** ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#shipfr-doctor-ship-147-call-3-go-note-2), [above](#doctor)): `doctor` (`doctor`; `checkHealth` on `ShipfrApi` and over HTTP, a browser route from loopback only (`service.refused` with `reason: "local_only"` from another peer); MCP's `health_check`, for 77 tools), `HealthReport`, `HealthCheck`, `HealthSummary`, `HealthProject`, `CheckHealthInput`, `HEALTH_GROUPS`, `HEALTH_CHECK_NAMES` and `DOCTOR_FINDINGS` (`doctor.node_old`, `doctor.data_folder`, `doctor.duplicate_uid`, `doctor.store`, `doctor.link_unresolved`); the error codes `doctor.problems_found` (exit 5) and `project.copy_found`.
 
