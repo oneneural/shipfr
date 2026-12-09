@@ -38,6 +38,8 @@ export type ErrorCode =
 	| "conflict.project_moved"
 	| "conflict.path_registered"
 	| "conflict.project_present"
+	/** `project relocate` into an attached checkout whose `.shipfr/` differs from the registered one (ADR 0034). */
+	| "conflict.checkout_differs"
 	| "conflict.stale_revision"
 	| "conflict.issue_exists"
 	| "conflict.request_exists"
@@ -173,6 +175,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"conflict.project_moved": "recovery_required",
 	"conflict.path_registered": "recovery_required",
 	"conflict.project_present": "recovery_required",
+	"conflict.checkout_differs": "conflict",
 	"conflict.stale_revision": "conflict",
 	"conflict.issue_exists": "conflict",
 	"conflict.request_exists": "conflict",

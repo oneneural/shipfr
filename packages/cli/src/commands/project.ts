@@ -1,3 +1,4 @@
+import type { ShipfrError } from "@shipfr/contracts";
 import type { Command } from "commander";
 import * as human from "../human.ts";
 import { byActor, type ClaimOptions, NO_ACTOR, type Runner, scopeOf } from "../runner.ts";
@@ -10,24 +11,49 @@ export function registerProject(cli: Runner, program: Command): void {
 	project
 		.command("add [path]")
 		.description(
-			"register the project at or above a folder (default: here); with --init, start a new one there",
+			"register the project at or above a folder (default: here); with --init, start a new one there; in a copy of a registered project, --attach or --fork",
 		)
 		.option("--init", "write a new .shipfr/project.md first, only where none exists")
 		.option("--key <key>", "with --init: the project key, such as ATL")
-		.option("--name <name>", "with --init: the project name (default: the folder name)")
+		.option(
+			"--name <name>",
+			"with --init: the project name (default: the folder name); with --fork: the fork's new name",
+		)
+		.option(
+			"--attach",
+			"in a copy of a registered project: another checkout of it, sharing its issues (nothing in the folder changes)",
+		)
+		.option(
+			"--fork",
+			"in a copy of a registered project: a new project with its own issues (its .shipfr/project.md gets a new uid)",
+		)
 		.action(async (path: string | undefined, _options: unknown, command: Command) => {
 			cli.ran = "project.add";
 			const options = command.optsWithGlobals<{
 				init?: true;
 				key?: string;
 				name?: string;
+				attach?: true;
+				fork?: true;
 				project?: string;
 			}>();
 			if (options.project !== undefined) {
 				return cli.usage("project add takes a path, not --project.");
 			}
-			if (options.init !== true && (options.key !== undefined || options.name !== undefined)) {
-				return cli.usage("--key and --name go with --init.");
+			if (options.attach === true && options.fork === true) {
+				return cli.usage("Give one of --attach (another checkout) or --fork (a new project).");
+			}
+			const copy = options.attach === true ? "attach" : options.fork === true ? "fork" : undefined;
+			if (copy !== undefined && options.init === true) {
+				return cli.usage(`--${copy} is for a copy of a registered project, not with --init.`);
+			}
+			if (options.init !== true && options.key !== undefined) {
+				return cli.usage("--key goes with --init.");
+			}
+			// `--name` alone is a fork's name, given before the question: only a person at a terminal answers it.
+			const named = options.init !== true && copy === undefined && options.name !== undefined;
+			if (options.name !== undefined && (copy === "attach" || (named && !terminal(cli)))) {
+				return cli.usage("--name goes with --init or --fork.");
 			}
 			if (options.init === true && options.key === undefined) {
 				return cli.usage("--init needs --key KEY, such as --key ATL.");
@@ -36,13 +62,74 @@ export function registerProject(cli: Runner, program: Command): void {
 				options.init === true && options.key !== undefined
 					? { key: options.key, ...(options.name === undefined ? {} : { name: options.name }) }
 					: undefined;
-			const outcome = await cli.io.api.addProject({
+			const base = {
 				cwd: cli.io.cwd,
 				...(path === undefined ? {} : { path }),
+				...byActor(cli),
+			};
+			const fork = async (revision: unknown) =>
+				cli.io.api.addProject({
+					...base,
+					copy: "fork",
+					...(typeof revision === "string" ? { expected_revision: revision } : {}),
+					...(options.name === undefined ? {} : { name: options.name }),
+				});
+			let outcome = await cli.io.api.addProject({
+				...base,
 				...(init === undefined ? {} : { init }),
+				// With `--name` alone, ask as a fork without a revision: a copy answers project.copy_found, and nothing
+				// else is registered under a name it doesn't take.
+				...(copy === undefined && !named ? {} : { copy: copy ?? "fork" }),
+				...((copy === "fork" || named) && options.name !== undefined ? { name: options.name } : {}),
+			});
+			// A folder that isn't a copy at all: --name alone was a mistake of flags. Every other refusal (a moved
+			// folder, an attached one, a bad name) keeps core's message and next step.
+			if (
+				named &&
+				!outcome.ok &&
+				outcome.error.code === "invalid_input" &&
+				outcome.error.details?.["reason"] === "none"
+			) {
+				return cli.usage(
+					"--name goes with --init, or with a fork in a copy of a registered project.",
+				);
+			}
+			// A copy (ADR 0034): --fork reads the copy's revision first; with neither flag, a person is asked.
+			if (!outcome.ok && outcome.error.code === "project.copy_found") {
+				const { details } = outcome.error;
+				if (copy === "fork") outcome = await fork(details?.revision);
+				else if ((copy === undefined || named) && terminal(cli)) {
+					const answer = await askCopy(cli, outcome.error);
+					if (answer === "attach" && named) {
+						return cli.usage(
+							"--name is a fork's new name, so it doesn't go with attaching. Nothing was changed.",
+						);
+					}
+					if (answer === "attach")
+						outcome = await cli.io.api.addProject({ ...base, copy: "attach" });
+					else if (answer === "fork") outcome = await fork(details?.revision);
+				}
+			}
+			cli.report("project.add", outcome, (value, here) => human.addResult(value, here));
+		});
+
+	project
+		.command("detach [path]")
+		.description(
+			"stop a folder attached as another checkout from reaching its project's queue (default: here); no file changes",
+		)
+		.action(async (path: string | undefined, _options: unknown, command: Command) => {
+			cli.ran = "project.detach";
+			const { project: flag } = command.optsWithGlobals<{ project?: string }>();
+			if (flag !== undefined) {
+				return cli.usage("project detach takes a checkout's path, not --project.");
+			}
+			const outcome = await cli.io.api.detachCheckout({
+				cwd: cli.io.cwd,
+				...(path === undefined ? {} : { path }),
 				...byActor(cli),
 			});
-			cli.report("project.add", outcome, (value, here) => human.addResult(value, here));
+			cli.report("project.detach", outcome, (value, here) => human.detachResult(value, here));
 		});
 
 	registerCreate(cli, project);
@@ -52,17 +139,37 @@ export function registerProject(cli: Runner, program: Command): void {
 		.description(
 			"after moving or renaming a project's folder: point its registration at the folder (default: here)",
 		)
+		.option(
+			"--accept-differences",
+			"in an attached checkout whose .shipfr/ differs: make this checkout's files the queue",
+		)
 		.action(async (path: string | undefined, _options: unknown, command: Command) => {
 			cli.ran = "project.relocate";
-			const { project: flag } = command.optsWithGlobals<{ project?: string }>();
+			const { project: flag, acceptDifferences } = command.optsWithGlobals<{
+				project?: string;
+				acceptDifferences?: true;
+			}>();
 			if (flag !== undefined) {
 				return cli.usage("project relocate takes a path, not --project.");
 			}
-			const outcome = await cli.io.api.relocateProject({
+			const input = {
 				cwd: cli.io.cwd,
 				...(path === undefined ? {} : { path }),
 				...byActor(cli),
+			};
+			let outcome = await cli.io.api.relocateProject({
+				...input,
+				...(acceptDifferences === true ? { accept_differences: true } : {}),
 			});
+			// Moving the queue into an attached checkout that differs needs a person's yes (ADR 0034).
+			if (
+				!outcome.ok &&
+				outcome.error.code === "conflict.checkout_differs" &&
+				terminal(cli) &&
+				(await confirmDifferences(cli, outcome.error))
+			) {
+				outcome = await cli.io.api.relocateProject({ ...input, accept_differences: true });
+			}
 			cli.report("project.relocate", outcome, (value, here) => human.relocateResult(value, here));
 		});
 
@@ -271,4 +378,31 @@ export function registerWorkspace(cli: Runner, program: Command): void {
 				human.workspace(value, here),
 			);
 		});
+}
+
+/** Standard input and output are a terminal, and the output isn't JSON: a person is there to answer. */
+function terminal(cli: Runner): boolean {
+	const { io } = cli;
+	return (
+		!cli.json &&
+		io.stdin.isTTY === true &&
+		io.stdout.isTTY === true &&
+		io.stdin.readLine !== undefined
+	);
+}
+
+/** Asks whether a copy is another checkout or a fork (ADR 0034); null when the person answers neither. */
+async function askCopy(cli: Runner, error: ShipfrError): Promise<"attach" | "fork" | null> {
+	cli.io.stdout.write(human.copyQuestion(error, cli.ctx));
+	const answer = ((await cli.io.stdin.readLine?.()) ?? "").trim().toLowerCase();
+	if (answer === "1" || answer === "attach") return "attach";
+	if (answer === "2" || answer === "fork") return "fork";
+	return null;
+}
+
+/** Asks whether to make an attached checkout's differing files the queue (ADR 0034). */
+async function confirmDifferences(cli: Runner, error: ShipfrError): Promise<boolean> {
+	cli.io.stdout.write(human.differencesQuestion(error, cli.ctx));
+	const answer = (await cli.io.stdin.readLine?.()) ?? null;
+	return answer !== null && /^\s*y(es)?\s*$/i.test(answer);
 }

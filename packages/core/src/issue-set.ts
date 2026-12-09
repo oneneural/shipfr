@@ -1,4 +1,5 @@
 import type { Diagnostic, ProjectRef } from "@shipfr/contracts";
+import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
 import { locate } from "./frontmatter-rules.ts";
 import { fileNameId, keyOfId } from "./issue-ids.ts";
 import { type IssueFile, withDiagnostics } from "./issue-view.ts";
@@ -9,7 +10,7 @@ import { isProjectKey } from "./values.ts";
  * `blocked_by` links, and the parents (ADR 0017). Values that broke their own rule are null in the views, so they are not compared again.
  */
 export function checkIssueSet(
-	project: Pick<ProjectRef, "uid" | "key">,
+	project: Pick<ProjectRef, "uid" | "key"> & ProjectOwner,
 	files: readonly IssueFile[],
 ): IssueFile[] {
 	const found = new Map<IssueFile, Diagnostic[]>(files.map((file) => [file, []]));
@@ -21,11 +22,11 @@ export function checkIssueSet(
 	for (const file of files) {
 		const { detail } = file;
 		const at = locate(file);
-		if (detail.project_uid !== null && detail.project_uid !== project.uid) {
+		if (detail.project_uid !== null && !ownsProjectUid(project, detail.project_uid)) {
 			add(file, {
 				code: "validation.project_mismatch",
 				severity: "error",
-				message: `\`project_uid\` is ${detail.project_uid}, but this project's uid is ${project.uid}; the file may have been copied from another project.`,
+				message: `\`project_uid\` is ${detail.project_uid}, but this project's uid is ${ownedText(project)}; the file may have been copied from another project.`,
 				...at("project_uid"),
 			});
 		}

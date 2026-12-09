@@ -47,7 +47,7 @@ export async function listComments(
 	const found = findIssue(issues.value, ref.value, project);
 	if (!found.ok) return found;
 	const { uid, id } = found.value.detail;
-	const loaded = await loadIssueComments(content, project.path, project.uid, { uid, id });
+	const loaded = await loadIssueComments(content, project.path, project, { uid, id });
 	if (!loaded.ok) return loaded;
 	const all = loaded.value;
 	return success({

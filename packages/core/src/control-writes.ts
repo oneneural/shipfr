@@ -373,7 +373,7 @@ export async function ackControl(
 				const current = await viewProject(ports.content, entryOf(project));
 				const writable = checkProjectWritable(current);
 				if (!writable.ok) return writable;
-				const found = await findControl(ports.content, current.path, current.uid, ref.value);
+				const found = await findControl(ports.content, current.path, current, ref.value);
 				if (!found.ok) return found;
 				const record = found.value;
 				const shownId = ref.value.kind === "id" ? ref.value.id : ref.value.uid;
@@ -487,11 +487,11 @@ export async function ackControl(
 				if (write.kind === "exists") {
 					// Another answer won meanwhile: the name taken is the first answer winning (ADR 0030).
 					await session.discard();
-					const winner = await loadRecord(ports.content, current.path, current.uid, control.name);
+					const winner = await loadRecord(ports.content, current.path, current, control.name);
 					return acknowledged(winner ?? record, controlId, context.value);
 				}
 				session.wrote();
-				const again = await loadRecord(ports.content, current.path, current.uid, control.name);
+				const again = await loadRecord(ports.content, current.path, current, control.name);
 				const answer =
 					again === null
 						? settled(write.revision)
@@ -641,7 +641,7 @@ async function openControl(
 	attempt: AttemptFacts,
 	kind: ControlKind,
 ): Promise<Outcome<{ id: string; state: string } | null>> {
-	const loaded = await loadControls(ports.content, project.path, project.uid);
+	const loaded = await loadControls(ports.content, project.path, project);
 	if (!loaded.ok) return loaded;
 	for (const record of loaded.value) {
 		if (record.control.kind !== kind || record.control.executionUid !== attempt.uid) continue;
@@ -758,7 +758,7 @@ export async function releaseControl(
 ): Promise<Outcome<string>> {
 	const ref = parseControlRef(given);
 	if (!ref.ok) return { ...ref, error: { ...ref.error, details: { field: "control" } } };
-	const found = await findControl(ports.content, project.path, project.uid, ref.value);
+	const found = await findControl(ports.content, project.path, project, ref.value);
 	if (!found.ok) return found;
 	const shownId = ref.value.kind === "id" ? ref.value.id : ref.value.uid;
 	if (found.value === null) {

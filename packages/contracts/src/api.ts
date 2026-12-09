@@ -147,6 +147,7 @@ import type { IssueRank, RankIssueInput } from "./rank.ts";
 import type { NextIssue, NextIssueInput, ReadyIssuesInput, ReadyList } from "./ready.ts";
 import type {
 	AddProjectResult,
+	DetachCheckoutResult,
 	ProjectArchiveResult,
 	ProjectDetail,
 	ProjectList,
@@ -216,6 +217,8 @@ import type {
  * ran in another Git worktree of the project's repository and reached the registered checkout's queue from there
  * (ADR 0008): the root of the worktree it ran in. Envelopes print it as `meta.worktree`. `binding` is set when the
  * command reached its project through a repository binding (ADR 0016); envelopes print it as `meta.binding`.
+ * `checkout` is set when the command ran in an attached checkout (ADR 0034) and reached the registered checkout's
+ * queue from there: the attached folder. Envelopes print it as `meta.checkout`.
  */
 export type Outcome<T> =
 	| {
@@ -224,6 +227,7 @@ export type Outcome<T> =
 			readonly warnings: readonly Diagnostic[];
 			readonly worktree?: string;
 			readonly binding?: BindingRoute;
+			readonly checkout?: string;
 	  }
 	| { readonly ok: false; readonly error: ShipfrError };
 
@@ -245,6 +249,27 @@ export interface AddProjectInput extends SecretAllowance {
 	};
 	/** Who adds it, named in its change event and the activity log, never written to a file (ADR 0024). */
 	readonly actor?: string;
+	/**
+	 * For a copy of a project registered at another path (ADR 0034): attach it as another checkout of that project, or
+	 * fork it into a new project. Without it, a copy is `project.copy_found`.
+	 */
+	readonly copy?: "attach" | "fork";
+	/** With `copy: "fork"`, required: the copy's descriptor revision, as `project.copy_found` gave it. */
+	readonly expected_revision?: string;
+	/** With `copy: "fork"` only: the fork's new name; the descriptor's `name` is kept without it. */
+	readonly name?: string;
+}
+
+/**
+ * Removes a folder from the checkouts attached to a registered project (ADR 0034). The folder is the attached
+ * checkout at or above `path`. Writes only the registry.
+ */
+export interface DetachCheckoutInput {
+	readonly cwd: string;
+	/** A folder in the attached checkout, relative to `cwd`. Defaults to `cwd`. */
+	readonly path?: string;
+	/** Who detaches it, named in its change event and the activity log, never written to a file (ADR 0024). */
+	readonly actor?: string;
 }
 
 /**
@@ -257,6 +282,11 @@ export interface RelocateProjectInput {
 	readonly path?: string;
 	/** Who relocates it, named in its change event and the activity log, never written to a file (ADR 0024). */
 	readonly actor?: string;
+	/**
+	 * Relocating into an attached checkout whose `.shipfr/` differs from the registered checkout's (ADR 0034): go on,
+	 * making this checkout's files the queue. Without it, that is `conflict.checkout_differs`.
+	 */
+	readonly accept_differences?: boolean;
 }
 
 /**
@@ -667,6 +697,11 @@ export interface CreateIssueInput extends SecretAllowance {
 export interface ShipfrApi {
 	addProject(input: AddProjectInput): Promise<Outcome<AddProjectResult>>;
 	relocateProject(input: RelocateProjectInput): Promise<Outcome<RelocateProjectResult>>;
+	/**
+	 * Removes an attached checkout from its project's registry entry (ADR 0034): commands in that folder no longer reach
+	 * the project's queue. Writes nothing in either folder.
+	 */
+	detachCheckout(input: DetachCheckoutInput): Promise<Outcome<DetachCheckoutResult>>;
 	/**
 	 * Archives a project on this machine (ADR 0013): sets `archived_at` on its registry entry and writes no project
 	 * file. Refused while it has a live claim or a write that never finished. Archiving an archived one changes nothing.

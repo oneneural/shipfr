@@ -241,6 +241,21 @@ describe("project bind", () => {
 		return { ports, content, registry, api: createShipfr(ports) };
 	}
 
+	it("refuses a folder attached as another project's checkout, writing nothing (ADR 0034: one place per path)", async () => {
+		const t = fresh();
+		t.registry.entries = t.registry.entries.map((entry) =>
+			entry.uid === ATL ? { ...entry, checkouts: [{ path: CODE, added_at: ADDED }] } : entry,
+		);
+		const before = read(t.content, `${HOME}/shipfr`);
+		const refused = error(await t.api.bindRepository({ cwd: CODE, project: "SHIP" }));
+		expect(refused).toMatchObject({
+			code: "conflict.path_registered",
+			details: { path: CODE, registered_uid: ATL },
+		});
+		expect(read(t.content, `${HOME}/shipfr`)).toBe(before);
+		expect(t.registry.writes).toBe(0);
+	});
+
 	it("writes the descriptor's item and this machine's half, then resolves from a worktree", async () => {
 		const t = fresh();
 		const bound = value(await t.api.bindRepository({ cwd: CODE, project: "SHIP" }));

@@ -877,7 +877,7 @@ async function showFound(
 	const reviewFiles = await loadIssueReviews(
 		{ content, seals },
 		project.path,
-		project.uid,
+		project,
 		match.detail,
 	);
 	const reviews = reviewFiles.ok

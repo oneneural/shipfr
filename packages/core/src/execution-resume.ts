@@ -233,14 +233,14 @@ async function findExecution(
 	// By ID, the file of that name, else (renamed by hand) any file whose frontmatter says it; by UID, every file.
 	const named =
 		parsed.kind === "id"
-			? await loadExecutions(ports.content, project.path, project.uid, (name) =>
+			? await loadExecutions(ports.content, project.path, project, (name) =>
 					sameName(name, parsed.id),
 				)
 			: null;
 	if (named !== null && !named.ok) return named;
 	let candidates = named?.value ?? [];
 	if (candidates.length === 0) {
-		const all = await loadExecutions(ports.content, project.path, project.uid);
+		const all = await loadExecutions(ports.content, project.path, project);
 		if (!all.ok) return all;
 		candidates = all.value.filter((file) =>
 			parsed.kind === "uid" ? file.uid === parsed.uid : file.id === parsed.id,

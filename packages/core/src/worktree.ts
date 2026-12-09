@@ -256,14 +256,15 @@ function headOf(read: GitWorktree): string {
 }
 
 /**
- * An outcome with warnings added before its own and, when set, the worktree it ran from or the repository binding it
- * reached the project through (ADR 0016).
+ * An outcome with warnings added before its own and, when set, the worktree it ran from, the repository binding it
+ * reached the project through (ADR 0016) or the attached checkout it ran in (ADR 0034).
  */
 export function decorate<T>(
 	outcome: Outcome<T>,
 	warnings: readonly Diagnostic[],
 	worktree: string | undefined,
 	binding?: BindingRoute,
+	checkout?: string,
 ): Outcome<T> {
 	if (!outcome.ok) return outcome;
 	return {
@@ -271,5 +272,6 @@ export function decorate<T>(
 		warnings: [...warnings, ...outcome.warnings],
 		...(worktree === undefined ? {} : { worktree }),
 		...(binding === undefined ? {} : { binding }),
+		...(checkout === undefined ? {} : { checkout }),
 	};
 }

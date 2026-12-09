@@ -19,6 +19,7 @@ import { isWithin, relativeTo } from "./doc-paths.ts";
 import { collectDocuments, readDocumentRevision, resolveMounts, watchMountOf } from "./docs.ts";
 import { publish } from "./events.ts";
 import { exclusionsOf } from "./exclusions.ts";
+import type { ProjectOwner } from "./forks.ts";
 import { gitLinkTarget, viewGitLink } from "./git-links.ts";
 import { viewIssue } from "./issue-view.ts";
 import type {
@@ -38,7 +39,7 @@ import {
 	REQUESTS_SCOPE,
 	REVIEWS_SCOPE,
 } from "./ports.ts";
-import { viewProject } from "./project-view.ts";
+import { DESCRIPTOR_FILE, viewProject } from "./project-view.ts";
 import { readWorkflow } from "./workflow.ts";
 
 /** The changes to an issue's claim, which live in the runtime store and touch no project file. */
@@ -385,14 +386,14 @@ export function createReconciler(
 		if (kind === COMMENT_RECORDS) {
 			const read = await content.readCommentFile(entry.path, name);
 			if (read.kind === "missing") return "gone";
-			const file = viewComment(name, read, entry.uid);
+			const file = viewComment(name, read, identityOnly(entry));
 			const view = commentViewOf(file, []);
 			return { revision: file.revision, uid: file.uid, id: view.id, issueUid: file.issueUid };
 		}
 		if (kind === GIT_LINK_RECORDS) {
 			const read = await content.readGitLinkFile(entry.path, name);
 			if (read.kind === "missing") return "gone";
-			const { view, issueUid } = viewGitLink(name, read, entry.uid);
+			const { view, issueUid } = viewGitLink(name, read, identityOnly(entry));
 			return {
 				revision: view.revision,
 				uid: view.uid,
@@ -1453,4 +1454,12 @@ function renames(
 		}
 	}
 	return pairs;
+}
+
+/**
+ * The project a watched record is read against when only its identity is used (its UID, ID and issue), never whether
+ * it belongs: the reconciler names what changed, and every reader judges it against the descriptor (ADR 0034).
+ */
+function identityOnly(entry: RegistryEntry): ProjectOwner {
+	return { uid: entry.uid, descriptor: { file: DESCRIPTOR_FILE, revision: null } };
 }

@@ -62,14 +62,14 @@ describe("addProject without init", () => {
 		expect(ports.registry.entries).toHaveLength(2);
 	});
 
-	it("refuses the same UID at another path", async () => {
+	it("asks about the same UID at another path that still holds it (ADR 0034)", async () => {
 		const ports = twoProjects();
 		ports.content.descriptor("/copy/atlas", descriptorText(ATLAS_UID, "ATL", "Atlas"));
 		const result = await createShipfr(ports).addProject({ cwd: "/copy/atlas" });
 		expect(result).toMatchObject({
 			ok: false,
 			error: {
-				code: "conflict.project_moved",
+				code: "project.copy_found",
 				details: { registered_path: "/dev/atlas", path: "/copy/atlas" },
 			},
 		});

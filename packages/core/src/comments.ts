@@ -8,6 +8,7 @@ import {
 	type ProjectDetail,
 } from "@shipfr/contracts";
 import { AGENT_NAME } from "./agents.ts";
+import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
 import {
 	type FileRules,
 	hasError,
@@ -104,7 +105,7 @@ export interface CommentFile {
 export function viewComment(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
-	projectUid: string,
+	owner: ProjectOwner,
 ): CommentFile {
 	const file = `${COMMENTS_FOLDER}/${name}`;
 	const none = {
@@ -138,11 +139,11 @@ export function viewComment(
 	const value = <T>(key: string): T | null =>
 		validation.brokenKeys.has(key) ? null : ((source.data[key] as T | undefined) ?? null);
 	const project = value<string>("project_uid");
-	if (project !== null && project !== projectUid) {
+	if (project !== null && !ownsProjectUid(owner, project)) {
 		diagnostics.push({
 			code: "validation.project_mismatch",
 			severity: "error",
-			message: `\`project_uid\` is ${project}, but the project's descriptor has ${projectUid}.`,
+			message: `\`project_uid\` is ${project}, but the project's descriptor has ${ownedText(owner)}.`,
 			...at("project_uid"),
 		});
 	}
@@ -203,7 +204,7 @@ function namesIssueComment(issueId: string): (name: string) => boolean {
 export async function loadIssueComments(
 	content: ContentReader,
 	root: string,
-	projectUid: string,
+	owner: ProjectOwner,
 	issue: { readonly id: string | null; readonly uid: string | null },
 ): Promise<Outcome<CommentFile[]>> {
 	if (issue.id === null) return success([]);
@@ -231,7 +232,7 @@ export async function loadIssueComments(
 	const files: CommentFile[] = [];
 	for (const [name, read] of reads) {
 		if (read.kind === "missing") continue;
-		const file = viewComment(name, read, projectUid);
+		const file = viewComment(name, read, owner);
 		if (file.issueUid !== null && issue.uid !== null && file.issueUid !== issue.uid) continue;
 		files.push(file);
 	}
@@ -312,7 +313,7 @@ export async function issueCommentsOf(
 	project: ProjectDetail,
 	issue: { readonly uid: string | null; readonly id: string | null },
 ): Promise<Outcome<IssueComments>> {
-	const loaded = await loadIssueComments(content, project.path, project.uid, issue);
+	const loaded = await loadIssueComments(content, project.path, project, issue);
 	if (!loaded.ok) return loaded;
 	const all = loaded.value;
 	return success({

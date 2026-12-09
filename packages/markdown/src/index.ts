@@ -64,6 +64,8 @@ export {
 	type AddTopLevelInput,
 	addExtensionNamespace,
 	addTopLevelMapping,
+	type ForkDescriptorInput,
+	forkDescriptor,
 	type InsertNestedInput,
 	insertNestedKey,
 } from "./extension-edits.ts";

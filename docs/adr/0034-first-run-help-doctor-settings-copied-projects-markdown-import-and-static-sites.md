@@ -754,6 +754,17 @@ Built as [decided](#one-grammar-and-help-ship-99-call-1), with these choices the
   An unknown word close to a hidden command (`shipfr mcp strat`) is still pointed to it.
 - **`shipfr mcp` alone** writes its help to stderr, since stdout is the protocol's under `mcp`; every other noun without its verb writes it to stdout.
 
+## 2026-12-09: Copied projects, as built (SHIP-357.6)
+
+As decided, with these details the decision left open:
+
+- **Imports carried into a fork.** The first `forked_from` UID an import's records are found under names its record UIDs only (`namedUnder`); every file it writes and its report carry the fork's own `uid`.
+  So `--verify` accepts a carried record's `project_uid` when it is one the project owns, and a resume takes a file the stopped run wrote before the fork as written when its bytes are the plan's with that `project_uid`. Files written by the resume get the fork's `uid`.
+- **One folder, one change at a time.** A fork and an attach of the same folder both take the lock of the UID the folder holds, and read the descriptor again under it: a second fork finds it stale (`conflict.stale_revision`), an attach finds it no longer holds the project. The fork then takes the new UID's lock for its journaled write, and holds the original's lock until it is registered, so a write to the original project waits for the fork to finish.
+- **Differences that can't be checked** (a `.shipfr/` that can't be listed) count as differences: attach warns `project.checkout_differs` without a list, and relocating into the checkout needs the same yes (`conflict.checkout_differs`, `details.differs` null).
+- **A path in one place:** relocating to a folder drops it from the entry's checkouts on every path (the registered folder gone too), and `project bind` refuses an attached checkout's path (`conflict.path_registered`).
+- **`forked_from` items** keep keys other than `uid` and `at` as written, as ADR 0001 keeps unknown keys.
+
 ## Sources
 
 - The product brief, sections 7.1, 7.3, 8.4, 16.1, 16.4, 16.9, 21.3.

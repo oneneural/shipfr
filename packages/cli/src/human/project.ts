@@ -1,11 +1,14 @@
 import type {
 	AddProjectResult,
+	CheckoutDifferences,
+	DetachCheckoutResult,
 	ProjectArchiveResult,
 	ProjectDetail,
 	ProjectList,
 	ProjectSummary,
 	ProjectUnregisterResult,
 	RelocateProjectResult,
+	ShipfrError,
 	WorkspaceInfo,
 } from "@shipfr/contracts";
 import { repositoryPlace } from "./binding.ts";
@@ -91,6 +94,22 @@ export function projectDetail(project: ProjectDetail, ctx: HumanContext): string
 						string,
 					],
 				]),
+		...(ctx.checkout === undefined
+			? []
+			: [
+					[
+						"Checkout",
+						`${tilde(ctx.checkout, ctx.home)} (attached: reaches the queue at Path)`,
+					] as [string, string],
+				]),
+		...((project.forked_from ?? []).length === 0
+			? []
+			: [
+					[
+						"Forked from",
+						(project.forked_from ?? []).map((from) => `${from.uid} (${from.at})`).join(", "),
+					] as [string, string],
+				]),
 		...(ctx.binding === undefined
 			? []
 			: [
@@ -133,6 +152,19 @@ export function projectDetail(project: ProjectDetail, ctx: HumanContext): string
 			).map((line) => `  ${line}`),
 		);
 	}
+	const checkouts = project.checkouts ?? [];
+	if (checkouts.length > 0) {
+		lines.push(
+			"",
+			style.bold("Checkouts"),
+			...columns(
+				checkouts.map((checkout) => [
+					tilde(checkout.path, ctx.home),
+					`attached ${checkout.added_at}`,
+				]),
+			).map((line) => `  ${line}`),
+		);
+	}
 	if (project.diagnostics.length > 0) {
 		lines.push("", style.bold("Problems"), diagnosticLines(project.diagnostics, ctx));
 	}
@@ -141,7 +173,8 @@ export function projectDetail(project: ProjectDetail, ctx: HumanContext): string
 	return `${lines.join("\n")}\n`;
 }
 
-export function addResult({ outcome, project }: AddProjectResult, ctx: HumanContext): string {
+export function addResult(result: AddProjectResult, ctx: HumanContext): string {
+	const { outcome, project } = result;
 	const { style } = ctx;
 	const path = tilde(project.path, ctx.home);
 	const name = style.bold(title(project));
@@ -160,10 +193,91 @@ export function addResult({ outcome, project }: AddProjectResult, ctx: HumanCont
 				style,
 			).join("\n")}\n`;
 		case "already_registered":
-			return ctx.worktree === undefined
-				? `${name} is already registered at ${path}. Nothing changed.\n`
-				: `${name} is registered at ${path}. ${tilde(ctx.worktree, ctx.home)} is another Git worktree of its repository, so commands here use that queue. Nothing changed.\n`;
+			return ctx.worktree !== undefined
+				? `${name} is registered at ${path}. ${tilde(ctx.worktree, ctx.home)} is another Git worktree of its repository, so commands here use that queue. Nothing changed.\n`
+				: result.checkout !== undefined
+					? `${name} is registered at ${path}. ${tilde(result.checkout, ctx.home)} is attached as another checkout of it, so commands here use that queue. Nothing changed.\n`
+					: `${name} is already registered at ${path}. Nothing changed.\n`;
+		case "attached": {
+			const here = tilde(result.checkout ?? "", ctx.home);
+			const count = (result.differs?.paths.length ?? 0) + (result.differs?.more ?? 0);
+			return `${style.ok("Attached")} ${here} as another checkout of ${name}\n${labelled(
+				[
+					["Queue", path],
+					["UID", project.uid],
+					...(result.differs === undefined
+						? [["Ignored", "its .shipfr/, which couldn't be compared"] as const]
+						: count === 0
+							? []
+							: [
+									[
+										"Ignored",
+										`${count} ${count === 1 ? "file" : "files"} in its .shipfr/ that ${count === 1 ? "differs" : "differ"}`,
+									] as const,
+								]),
+				],
+				style,
+			).join(
+				"\n",
+			)}\nCommands in ${here} read and write the issues at ${path}. Undo with \`shipfr project detach\`.\n`;
+		}
+		case "forked":
+			return `${style.ok("Forked")} ${name}: a new project with its own issues from here on\n${labelled(
+				[
+					["Path", path],
+					["UID", project.uid],
+					["Forked from", result.forked_from?.uid ?? ""],
+				],
+				style,
+			).join(
+				"\n",
+			)}\nOnly ${project.descriptor.file} changed. It keeps the key ${project.key ?? ""}: name it by its path or UID with --project.\n`;
 	}
+}
+
+/**
+ * The question `project add` asks at a terminal in a copy (ADR 0034), from `project.copy_found`'s details, with how
+ * many files of the copy's `.shipfr/` would be ignored if it is attached.
+ */
+export function copyQuestion(error: ShipfrError, ctx: HumanContext): string {
+	const details = (error.details ?? {}) as {
+		key?: string | null;
+		uid?: string;
+		registered_path?: string;
+		path?: string;
+		differs?: CheckoutDifferences;
+	};
+	const key = details.key ?? "the project";
+	const count = (details.differs?.paths.length ?? 0) + (details.differs?.more ?? 0);
+	const differ =
+		details.differs === undefined
+			? `\n   ${ctx.style.dim("(its .shipfr/ couldn't be compared; it would be ignored)")}`
+			: count === 0
+				? ""
+				: `\n   ${ctx.style.dim(`(${count} ${count === 1 ? "file" : "files"} in its .shipfr/ ${count === 1 ? "differs" : "differ"} and would be ignored)`)}`;
+	return [
+		`${key} (uid ${details.uid ?? ""}) is registered at ${tilde(details.registered_path ?? "", ctx.home)}, which still holds it.`,
+		`Is ${tilde(details.path ?? "", ctx.home)}`,
+		`  1) another checkout of ${key}, sharing its issues, or${differ}`,
+		"  2) a fork: a new project with its own issues from here on?",
+		"Answer 1 or 2: ",
+	].join("\n");
+}
+
+/** The question `project relocate` asks at a terminal before an attached checkout's files become the queue. */
+export function differencesQuestion(error: ShipfrError, ctx: HumanContext): string {
+	const differs = (error.details?.differs ?? { paths: [], more: 0 }) as CheckoutDifferences;
+	const shown = differs.paths.map((path) => `  ${path}`);
+	const more = differs.more === 0 ? [] : [ctx.style.dim(`  and ${differs.more} more`)];
+	return [error.message, ...shown, ...more, "Make this checkout's files the queue? [y/N] "].join(
+		"\n",
+	);
+}
+
+/** What `project detach` did (ADR 0034). */
+export function detachResult(result: DetachCheckoutResult, ctx: HumanContext): string {
+	const name = ctx.style.bold(title(result.project));
+	return `${ctx.style.ok("Detached")} ${tilde(result.path, ctx.home)} from ${name}\nCommands there no longer reach the issues at ${tilde(result.project.path, ctx.home)}. Nothing was written in either folder.\n`;
 }
 
 export function relocateResult(result: RelocateProjectResult, ctx: HumanContext): string {
@@ -184,7 +298,9 @@ export function relocateResult(result: RelocateProjectResult, ctx: HumanContext)
 			? `The old path ${previous} now leads to this folder.`
 			: result.previous_state === "other_worktree"
 				? `${previous} is another Git worktree of the same repository: the queue now lives here.`
-				: `The old folder ${previous} no longer holds this project.`;
+				: result.previous_state === "attached_checkout"
+					? `This was an attached checkout: the queue now lives here, and ${previous} is attached in its place.`
+					: `The old folder ${previous} no longer holds this project.`;
 	return `${style.ok("Relocated")} ${name}\n${labelled(
 		[
 			["From", previous],

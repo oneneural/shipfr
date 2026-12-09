@@ -303,10 +303,30 @@ describe("the runtime store", () => {
 			"control.create",
 			"control.ack",
 			"project.upgrade",
+			"project.fork",
 		] as const)("reads back a %s entry left by a killed write", async (operation) => {
 			const store = open(tempFolder());
 			const id = await store.beginWrite(entry({ operation }));
 			expect(await store.interruptedWrites(PROJECT)).toMatchObject([{ id, operation }]);
+		});
+
+		it("lists the open forks of a folder, whichever new UID they were begun under (ADR 0034)", async () => {
+			const store = open(tempFolder());
+			const fork = (projectUid: string, folder: string) =>
+				entry({
+					projectUid,
+					operation: "project.fork",
+					file: "project.md",
+					planned: { folder, from: PROJECT },
+				});
+			const id = await store.beginWrite(fork(OTHER, "/copy/a"));
+			await store.beginWrite(fork(PROJECT, "/copy/b"));
+			await store.beginWrite(entry({ planned: { folder: "/copy/a" } }));
+			expect(await store.openForks("/copy/a")).toMatchObject([
+				{ id, projectUid: OTHER, operation: "project.fork", state: "open" },
+			]);
+			await store.endWrite(id, { key: null, receipt: null }, NOW);
+			expect(await store.openForks("/copy/a")).toStrictEqual([]);
 		});
 
 		it("completes the key with the receipt, or frees it, as it removes the entry", async () => {

@@ -149,7 +149,7 @@ export async function homeProjects(
 				: {
 						...identity,
 						state: "registered_elsewhere",
-						hint: `Registered at ${elsewhere.path}. If you moved it here, run \`shipfr project relocate\` in ${quoted(path)}; if it is a copy, give it a new uid first.`,
+						hint: `Registered at ${elsewhere.path}. If you moved it here, run \`shipfr project relocate\` in ${quoted(path)}; if it is a copy, run \`shipfr project add\` there to attach it as another checkout or fork it.`,
 					},
 		);
 	}

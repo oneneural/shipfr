@@ -1175,8 +1175,8 @@ async function sealsHere(
 			continue;
 		}
 		const viewed = review
-			? await viewReview(name, read, project.uid, ports.seals)
-			: await viewResolutionFile(name, read, project.uid, ports.seals);
+			? await viewReview(name, read, project, ports.seals)
+			: await viewResolutionFile(name, read, project, ports.seals);
 		if (viewed === null || !viewed.valid) {
 			lost.push({ path: seal.path, id: seal.id, why: "invalid" });
 			continue;

@@ -29,7 +29,7 @@ export async function showRequest(
 ): Promise<Outcome<RequestShow>> {
 	const ref = parseRequestRef(input.id);
 	if (!ref.ok) return ref;
-	const found = await findRequest(ports, project.path, project.uid, ref.value);
+	const found = await findRequest(ports, project.path, project, ref.value);
 	if (!found.ok) return found;
 	if (found.value === null) {
 		const shown = ref.value.kind === "id" ? ref.value.id : ref.value.uid;
@@ -77,7 +77,7 @@ export async function listRequests(
 		keep = namesIssueRequest(id);
 		issueUid = uid;
 	}
-	const loaded = await loadRequests(ports, project.path, project.uid, keep);
+	const loaded = await loadRequests(ports, project.path, project, keep);
 	if (!loaded.ok) return loaded;
 	const requests = loaded.value
 		.filter(

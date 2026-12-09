@@ -193,7 +193,7 @@ async function frontmatterIds(
 	for (const name of names) {
 		if (!name.toLowerCase().startsWith(prefix)) continue;
 		const read = await ports.content.readCommentFile(project.path, name);
-		if (read.kind !== "missing") files.push(viewComment(name, read, project.uid));
+		if (read.kind !== "missing") files.push(viewComment(name, read, project));
 	}
 	return files;
 }

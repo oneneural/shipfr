@@ -33,6 +33,8 @@ export interface HumanContext {
 	readonly worktree?: string;
 	/** The repository binding the command reached its project through (ADR 0016). */
 	readonly binding?: BindingRoute;
+	/** The attached checkout the command ran in, when it reached the project's registered checkout from one (ADR 0034). */
+	readonly checkout?: string;
 	/** The IANA time zone lease ends are shown in (`TZ`); the system's when unset or unknown (SHIP-261). */
 	readonly timeZone?: string;
 }
@@ -204,9 +206,11 @@ export function projectLine(project: ProjectRef, ctx: HumanContext): string {
 	const from =
 		ctx.worktree !== undefined
 			? `  (from worktree ${tilde(ctx.worktree, ctx.home)})`
-			: ctx.binding !== undefined
-				? `  (bound repository ${ctx.binding.key}, ${tilde(ctx.binding.root, ctx.home)})`
-				: "";
+			: ctx.checkout !== undefined
+				? `  (from checkout ${tilde(ctx.checkout, ctx.home)})`
+				: ctx.binding !== undefined
+					? `  (bound repository ${ctx.binding.key}, ${tilde(ctx.binding.root, ctx.home)})`
+					: "";
 	return `${title(project)}  ${tilde(project.path, ctx.home)}${state}${from}`;
 }
 

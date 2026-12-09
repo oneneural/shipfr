@@ -506,8 +506,8 @@ async function sealsOf(
 		};
 		const viewed =
 			review !== null
-				? await viewReview(name, read, project.uid, seals)
-				: await viewResolutionFile(name, read, project.uid, seals);
+				? await viewReview(name, read, project, seals)
+				: await viewResolutionFile(name, read, project, seals);
 		found.push({
 			path: file.path,
 			id: viewed.id,
