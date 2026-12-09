@@ -51,6 +51,21 @@ The CLI's command table (`src/commands/table.ts`) gives each command its name, s
 - **Help** lists the commands by group (`shipfr --help`); each noun's help ends with its examples and one line for a script (`shipfr issue --help`).
   `mcp start` and the aliases `doc edit` and `import backlog` are left out of help and run as before.
 
+## Completion
+
+`shipfr completion bash|zsh|fish` prints a shell script on stdout, made from the command table ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#completion-ship-99-call-2)); its first line names the ShipFR version it came from.
+Another shell is a usage error (`invalid_input`, exit 2). `--json` gives the script in an envelope:
+
+```json
+{
+  "schema_version": 1,
+  "ok": true,
+  "command": "completion",
+  "data": { "shell": "bash", "version": "0.12.0", "script": "# shipfr completion for bash, from ShipFR 0.12.0. ..." },
+  "meta": { "warnings": [] }
+}
+```
+
 ## The envelope
 
 Success:

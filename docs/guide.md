@@ -10,6 +10,16 @@ Every command is `shipfr <noun> <verb>`, such as `shipfr issue list`. Run `shipf
 `shipfr --help` lists the commands by group, and `shipfr <noun> --help` ends with examples: the noun's usual steps and one line for a script.
 `next` and `context` are shortcuts of `issue next` and `issue context`.
 
+Turn on Tab completion for commands, flags and fixed values once, in the shell you use:
+
+```bash
+echo 'eval "$(shipfr completion bash)"' >> ~/.bashrc   # bash
+echo 'eval "$(shipfr completion zsh)"' >> ~/.zshrc     # zsh, after compinit in that file
+mkdir -p ~/.config/fish/completions && shipfr completion fish > ~/.config/fish/completions/shipfr.fish   # fish
+```
+
+The script never runs ShipFR when you press Tab, so it doesn't complete project keys or issue IDs. Make it again after an upgrade; `shipfr completion --help` has the other ways to load it.
+
 ### Projects
 
 ```bash

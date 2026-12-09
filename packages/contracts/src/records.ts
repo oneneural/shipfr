@@ -110,6 +110,19 @@ export interface StartInfo {
 	readonly current: Pick<ProjectSummary, "uid" | "key" | "name" | "path"> | null;
 }
 
+/** The shells `shipfr completion` writes a script for (ADR 0034). */
+export const COMPLETION_SHELLS = ["bash", "zsh", "fish"] as const;
+
+export type CompletionShell = (typeof COMPLETION_SHELLS)[number];
+
+/** What `shipfr completion <shell> --json` reports (ADR 0034): the script, and the ShipFR it came from. */
+export interface CompletionScript {
+	readonly shell: CompletionShell;
+	/** The ShipFR version the script was made from, also named in its first line. */
+	readonly version: string;
+	readonly script: string;
+}
+
 export interface WorkspaceInfo {
 	readonly data_folder: string;
 	readonly registry_path: string;
