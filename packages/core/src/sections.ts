@@ -65,7 +65,8 @@ export function parseSectionAsk(given: SectionEditInput): Outcome<SectionAsk> {
 		);
 	}
 	const key = sectionKey(name);
-	const criteria = CRITERIA_KEYS[key];
+	// Only the tables' own names have meaning: `constructor` or `__proto__` is a section like any other (ADR 0037 C7).
+	const criteria = Object.hasOwn(CRITERIA_KEYS, key) ? CRITERIA_KEYS[key] : undefined;
 	if (criteria !== undefined) {
 		const command = criteria === "acceptance_criteria" ? "ac" : "dod";
 		return failure(
@@ -107,7 +108,7 @@ export function parseSectionAsk(given: SectionEditInput): Outcome<SectionAsk> {
 			},
 		);
 	}
-	const short = SECTION_SHORT_NAMES[key];
+	const short = Object.hasOwn(SECTION_SHORT_NAMES, key) ? SECTION_SHORT_NAMES[key] : undefined;
 	const heading = name.trim();
 	return success({
 		mode,

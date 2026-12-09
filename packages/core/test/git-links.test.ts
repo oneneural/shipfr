@@ -516,6 +516,32 @@ describe("reading Git links", () => {
 		]);
 	});
 
+	it("warns when a file's name, in any case, is another ID than its id (ADR 0037 C9)", async () => {
+		const { api, content } = atlas();
+		const at = (minute: number): Record<string, string> => ({
+			created_at: `"2026-11-30T10:0${minute}:00Z"`,
+			branch: `"atl-1-work-${minute}"`,
+		});
+		content
+			.gitLink(ROOT, "atl-1-g1.md", linkText("ATL-1-g1", 1, at(1)))
+			.gitLink(ROOT, "atl-1-g2.md", linkText("ATL-1-g7", 1, at(2)))
+			.gitLink(ROOT, "ATL-1-G3.md", linkText("ATL-1-g3", 1, at(3)))
+			.gitLink(ROOT, "ATL-1-g4.md", linkText("ATL-1-g8", 1, at(4)));
+		const listed = value(await api.listGitLinks({ scope, ref: "ATL-1" }));
+		expect(
+			listed.records.map((link) => [link.file, link.id, link.diagnostics.map((d) => d.code)]),
+		).toStrictEqual([
+			[".shipfr/git-links/atl-1-g1.md", "ATL-1-g1", []],
+			[".shipfr/git-links/atl-1-g2.md", "ATL-1-g7", ["identity.file_name_mismatch"]],
+			[".shipfr/git-links/ATL-1-G3.md", "ATL-1-g3", []],
+			[".shipfr/git-links/ATL-1-g4.md", "ATL-1-g8", ["identity.file_name_mismatch"]],
+		]);
+		expect(listed.records[1]?.diagnostics[0]).toMatchObject({
+			severity: "warning",
+			message: "The file is named atl-1-g2.md, but its `id` is ATL-1-g7.",
+		});
+	});
+
 	it("carries them on issue show, warns of a record with errors, and never changes the revision", async () => {
 		const { api } = linked();
 		const before = value(await api.showIssue({ scope, ref: "ATL-1" }));

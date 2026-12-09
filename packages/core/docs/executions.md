@@ -156,3 +156,5 @@ A write to an execution file blocked by a person's change doesn't block the issu
 `listExecutions` and `showExecution` read the files' frontmatter (and, for show, the body) and the runtime store once through `readExecutions`, read-only: every row of the project, every claim (ended ones too), the high-water time and the epoch.
 They never create or migrate `runtime.sqlite`; an unreadable store gives `claims.unavailable` and every execution without an end in its file reads as `orphaned`.
 `issue show` reuses the claim read it already makes (`readClaim` now returns the issue's rows) and reads at most one execution file.
+`loadExecutions` compares the files it reads, as `checkIssueSet` does for issues: each that shares a `uid` with another gets `identity.duplicate_uid` (an error, so it is never written), and each that shares an `id` gets `identity.duplicate_id` (a warning), naming the others.
+A list reads every file (or the issue's, filtered by issue), and `showExecution` by ID reads the files named for its issue, so a copy beside the original shows on both.

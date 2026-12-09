@@ -662,6 +662,42 @@ describe("files an upgrade leaves (review r1)", () => {
 		);
 	});
 
+	it("judges an import config by the reader its source names, markdown included (ADR 0037 C11)", async () => {
+		const onlyMoves: UpgradeStep = {
+			id: "test.moves-imports",
+			from: 1,
+			to: 2,
+			applies: (path) => path.startsWith(".shipfr/imports/"),
+			edits: () => [],
+		};
+		const { api, files } = atlas([onlyMoves]);
+		const markdown = (extra: readonly string[] = []): string =>
+			[
+				"---",
+				"schema_version: 1",
+				"source: markdown",
+				"namespace: markdown",
+				"split: heading",
+				"heading_level: 3",
+				"keys:",
+				'  "Status": status',
+				"statuses:",
+				'  "doing": in_progress',
+				...extra,
+				"---",
+				"",
+			].join("\n");
+		files.set(".shipfr/imports/markdown.md", markdown());
+		// The markdown reader's own rules still hold: `columns` is a csv import's.
+		files.set(".shipfr/imports/notes.md", markdown(["columns: {}"]));
+		const plan = ok(await dryRun(api));
+		expect(plan.files.map((f) => f.path)).toContain(".shipfr/imports/markdown.md");
+		expect(plan.left.find((l) => l.path === ".shipfr/imports/markdown.md")).toBeUndefined();
+		const broken = plan.left.find((l) => l.path === ".shipfr/imports/notes.md");
+		expect(broken?.reason).toBe("invalid");
+		expect(broken?.message).toMatch(/`columns` has no meaning for a markdown import/);
+	});
+
 	it("leaves a file another write left blocked, and keeps that write's entry", async () => {
 		const { api, ports, files, content } = atlas();
 		const issue2 = files.files.get(".shipfr/issues/ATL-2-api.md") as Uint8Array;

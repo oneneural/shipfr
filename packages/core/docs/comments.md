@@ -5,7 +5,7 @@ How core writes, orders and reads comments ([ADR 0021](../../../docs/adr/0021-co
 ## Files
 
 - `comments.ts`: the rules.
-  `viewComment` checks a file's frontmatter against `COMMENT_RULES` (`validateFrontmatter`, as for issues and executions), the project's UID and the name against `id`.
+  `viewComment` checks a file's frontmatter against `COMMENT_RULES` (`validateFrontmatter`, as for issues and executions), the project's UID, and the name's ID against `id` ignoring case, as the file was found (`identity.file_name_mismatch`).
   `namesIssueComment` picks an issue's candidate names; `loadIssueComments` reads them, keeps those whose `issue_uid` is the issue's, and sorts them (`sortComments`).
   `nextCommentId` numbers a new one; `commentViewOf` makes the `CommentView` a reader gets (`reply_to` as the answered comment's ID); `issueCommentsOf` gives `issue show`'s `comments`.
 - `comment-writes.ts`: `addComment`, with `parseCommentBody` and the author's checks.

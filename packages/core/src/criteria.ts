@@ -106,7 +106,8 @@ export function readCriteria(body: string): ReadCriteria {
 				.replace(/(?:^|[ \t]+)#+[ \t]*$/, "")
 				.trim()
 				.toLowerCase();
-			const found = TITLES[title];
+			// Only the table's own names: `## Constructor` or `## __proto__` is no section (ADR 0037 C7).
+			const found = Object.hasOwn(TITLES, title) ? TITLES[title] : undefined;
 			last = null;
 			if (found !== undefined) {
 				section = found;

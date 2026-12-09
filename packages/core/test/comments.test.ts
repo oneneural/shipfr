@@ -360,6 +360,28 @@ describe("reading comments", () => {
 		expect(blind.ok && blind.warnings.map((w) => w.code)).toContain("comments.unreadable");
 	});
 
+	it("warns when a file's name, in any case, is another ID than its id (ADR 0037 C9)", async () => {
+		const { api, content } = atlas();
+		content
+			.comment(ROOT, "atl-1-c1.md", commentText("ATL-1-c1", 1))
+			.comment(ROOT, "atl-1-c2.md", commentText("ATL-1-c7", 1))
+			.comment(ROOT, "ATL-1-C3.md", commentText("ATL-1-c3", 1))
+			.comment(ROOT, "ATL-1-c4.md", commentText("ATL-1-c8", 1));
+		const listed = value(await api.listComments({ scope, ref: "ATL-1" }));
+		expect(
+			listed.comments.map((c) => [c.file, c.id, c.diagnostics.map((d) => d.code)]),
+		).toStrictEqual([
+			[".shipfr/comments/atl-1-c1.md", "ATL-1-c1", []],
+			[".shipfr/comments/ATL-1-C3.md", "ATL-1-c3", []],
+			[".shipfr/comments/atl-1-c2.md", "ATL-1-c7", ["identity.file_name_mismatch"]],
+			[".shipfr/comments/ATL-1-c4.md", "ATL-1-c8", ["identity.file_name_mismatch"]],
+		]);
+		expect(listed.comments[2]?.diagnostics[0]).toMatchObject({
+			severity: "warning",
+			message: "The file is named atl-1-c2.md, but its `id` is ATL-1-c7.",
+		});
+	});
+
 	it("puts the latest comments in the context pack, newest kept first, and says what was left out", async () => {
 		const { api, content } = atlas();
 		for (let n = 1; n <= 22; n += 1) {

@@ -48,21 +48,23 @@ const BRANCH_MAX = 255;
 const URL_MAX = 2048;
 const PATH_MAX = 1024;
 
+const GIT_LINK_ID_ANY_CASE = new RegExp(GIT_LINK_ID.source, "i");
+
 /** Whether the text is a Git link ID (`ATL-42-g1`, any case). */
 export function isGitLinkId(text: string): boolean {
-	return new RegExp(GIT_LINK_ID.source, "i").test(text);
+	return GIT_LINK_ID_ANY_CASE.test(text);
 }
 
-/** The Git link ID a file name is, `ATL-44-g1` for `ATL-44-g1.md`, or null. */
+/** The Git link ID a file name is, in any case, `atl-44-g1` for `atl-44-g1.md`, or null: links are found by name ignoring case. */
 function gitLinkNameId(name: string): string | null {
 	if (!name.endsWith(".md")) return null;
 	const id = name.slice(0, -3);
-	return GIT_LINK_ID.test(id) ? id : null;
+	return GIT_LINK_ID_ANY_CASE.test(id) ? id : null;
 }
 
-/** The number of a Git link ID, or null when it isn't one. */
+/** The number of a Git link ID in any case, or null when it isn't one. */
 function numberOf(id: string | null): number | null {
-	const match = id === null ? null : GIT_LINK_ID.exec(id);
+	const match = id === null ? null : GIT_LINK_ID_ANY_CASE.exec(id);
 	return match === null || match === undefined ? null : Number(match[2]);
 }
 
@@ -376,8 +378,9 @@ export function viewGitLink(
 		});
 	}
 	const id = value<string>("id");
+	// The name's ID compared ignoring case, as the file was found (ADR 0037 C9).
 	const named = gitLinkNameId(name);
-	if (id !== null && named !== null && named !== id) {
+	if (id !== null && named !== null && named.toLowerCase() !== id.toLowerCase()) {
 		diagnostics.push({
 			code: "identity.file_name_mismatch",
 			severity: "warning",

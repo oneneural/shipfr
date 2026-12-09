@@ -9,7 +9,7 @@ Plans, notes and final summaries live in an issue's body as `##` sections ([ADR 
 - **A section** starts at a line, outside fenced code, that starts with `## `, and runs to the next level-1 or level-2 heading outside fenced code, or to the end of the body: ADR 0012's rule for criteria sections, for any name.
   Headings compare trimmed, closing `#`s left out, ignoring case.
   When a heading appears twice, the first is used.
-- **Short names:** `plan`, `notes` and `summary` (any case) try ShipFR's heading first, then Backlog.md's: `Plan` or `Implementation Plan`, `Notes` or `Implementation Notes`, `Summary` or `Final Summary` (`SECTION_SHORT_NAMES` in contracts).
+- **Short names:** `plan`, `notes` and `summary` (any case) try ShipFR's heading first, then Backlog.md's: `Plan` or `Implementation Plan`, `Notes` or `Implementation Notes`, `Summary` or `Final Summary` (`SECTION_SHORT_NAMES` in contracts). Only the table's own names match: `constructor` or `__proto__` is a heading like any other.
   So `--section notes` appends to an imported task's notes.
   A missing one is written as `## Plan`, `## Notes` or `## Summary`.
   Any other name is matched and written as given, trimmed.
