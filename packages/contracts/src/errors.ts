@@ -99,6 +99,8 @@ export type ErrorCode =
 	| "export.exists"
 	| "export.too_large"
 	| "diagnostics.exists"
+	/** `shipfr doctor` found a failed check (ADR 0034): the CLI's only; `details.report` holds the whole report. */
+	| "doctor.problems_found"
 	| "restore.invalid_backup"
 	| "restore.runtime_conflict"
 	| "upgrade.stale_plan"
@@ -233,6 +235,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"export.exists": "conflict",
 	"export.too_large": "validation_failed",
 	"diagnostics.exists": "conflict",
+	"doctor.problems_found": "validation_failed",
 	"restore.invalid_backup": "validation_failed",
 	"restore.runtime_conflict": "conflict",
 	"upgrade.stale_plan": "conflict",

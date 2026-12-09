@@ -1,0 +1,208 @@
+import type { Stats } from "node:fs";
+import { constants } from "node:fs";
+import { access, copyFile, lstat, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { HealthFolder, HealthJournal, HealthJournalEntry, ShipfrOnPath } from "@shipfr/core";
+import { ACTIVITY_SCHEMA_VERSION } from "./activity-store.ts";
+import { INDEX_SCHEMA_VERSION } from "./index-store.ts";
+import { RUNTIME_FILE, RUNTIME_SCHEMA_VERSION } from "./runtime-store.ts";
+
+// What `shipfr doctor` reads of the data folder and the install (ADR 0034, SHIP-357.5). Nothing here creates, changes
+// or removes a file in the data folder: not even a SQLite store's `-wal` or `-shm` file, which a read-only open of a
+// WAL store adds beside it.
+
+export interface HealthFiles {
+	inspectFolder(): Promise<HealthFolder>;
+	readonly schemas: { readonly runtime: number; readonly index: number; readonly activity: number };
+	readJournal(): Promise<HealthJournal>;
+}
+
+export function createHealthFiles(dataFolder: string): HealthFiles {
+	const uid = process.getuid?.();
+	return {
+		async inspectFolder() {
+			const info = await look(dataFolder);
+			if (info === null) return { path: dataFolder, kind: null, mode: null, owned: null };
+			const kind = info.isDirectory()
+				? "folder"
+				: info.isSymbolicLink()
+					? "link"
+					: info.isFile()
+						? "file"
+						: "other";
+			return {
+				path: dataFolder,
+				kind,
+				// A link's own mode says nothing (0777 on Linux).
+				mode: kind === "link" ? null : `0${(info.mode & 0o777).toString(8).padStart(3, "0")}`,
+				owned: uid === undefined ? null : info.uid === uid,
+			};
+		},
+		schemas: {
+			runtime: RUNTIME_SCHEMA_VERSION,
+			index: INDEX_SCHEMA_VERSION,
+			activity: ACTIVITY_SCHEMA_VERSION,
+		},
+		readJournal: () => readJournal(join(dataFolder, RUNTIME_FILE)),
+	};
+}
+
+/**
+ * The journal's entries (the `writes` table), read without a file appearing or changing in the data folder. With no
+ * write-ahead log beside the store (no process has it open), the file alone is the whole store: it is opened
+ * `immutable`, which takes no lock and adds no file. With one (the service runs, or a process died holding it), the
+ * store and its log are copied to a private temporary folder and the copy is read, so the log's entries are seen and
+ * its `-shm` file is never touched. A store from before the journal has none.
+ */
+async function readJournal(path: string): Promise<HealthJournal> {
+	const info = await look(path);
+	if (info === null) return { kind: "read", entries: [] };
+	if (!info.isFile()) return { kind: "unreadable", message: `${path} is not a regular file` };
+	const wal = await look(`${path}-wal`);
+	let copy: string | null = null;
+	try {
+		let url: URL;
+		if (wal === null || !wal.isFile() || wal.size === 0) {
+			url = pathToFileURL(path);
+			url.searchParams.set("immutable", "1");
+		} else {
+			copy = await mkdtemp(join(tmpdir(), "shipfr-doctor-"));
+			const target = join(copy, RUNTIME_FILE);
+			await copyFile(path, target);
+			await copyFile(`${path}-wal`, `${target}-wal`);
+			url = pathToFileURL(target);
+		}
+		const { DatabaseSync } = await import("node:sqlite");
+		const db = new DatabaseSync(url, { readOnly: true });
+		try {
+			const table = db
+				.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'writes'")
+				.get();
+			if (table === undefined) return { kind: "read", entries: [] };
+			const rows = db
+				.prepare(
+					// An older store, not yet migrated, may have no `planned` column.
+					`SELECT project_uid, operation, file, state, started_at, ${
+						(db.prepare("PRAGMA table_info(writes)").all() as { name: string }[]).some(
+							(column) => column.name === "planned",
+						)
+							? "planned"
+							: "NULL AS planned"
+					} FROM writes ORDER BY id`,
+				)
+				.all() as unknown as {
+				project_uid: string;
+				operation: string;
+				file: string;
+				state: string;
+				started_at: string;
+				planned: string | null;
+			}[];
+			const entries: HealthJournalEntry[] = rows.map((row) => ({
+				projectUid: row.project_uid,
+				operation: row.operation,
+				file: row.file,
+				state: row.state === "blocked" ? "blocked" : "open",
+				startedAt: row.started_at,
+				fork: row.operation === "project.fork" ? forkOf(row.planned) : null,
+			}));
+			return { kind: "read", entries };
+		} finally {
+			db.close();
+		}
+	} catch (error) {
+		return { kind: "unreadable", message: error instanceof Error ? error.message : String(error) };
+	} finally {
+		if (copy !== null) await rm(copy, { recursive: true, force: true });
+	}
+}
+
+/** A `project.fork` entry's planned copy (ADR 0034): `{ folder, from }`, or null when it can't be read. */
+function forkOf(planned: string | null): { folder: string; from: string } | null {
+	if (planned === null) return null;
+	try {
+		const value = JSON.parse(planned) as { folder?: unknown; from?: unknown };
+		return typeof value.folder === "string" && typeof value.from === "string"
+			? { folder: value.folder, from: value.from }
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * This `shipfr` and the first one on `path` (a PATH value), as a client that starts `shipfr mcp start` finds it. The
+ * one on PATH is this one when it is the same file, or a wrapper script naming it (version managers' and package
+ * managers' shims).
+ */
+export async function findShipfr(input: {
+	readonly path: string;
+	readonly entry: string | undefined;
+	readonly version: string;
+}): Promise<ShipfrOnPath> {
+	const self =
+		input.entry === undefined || input.entry === ""
+			? null
+			: await realpath(input.entry).catch(() => input.entry ?? null);
+	const found = await onPath("shipfr", input.path);
+	if (found === null) return { version: input.version, self, onPath: null, same: false };
+	const real = await realpath(found).catch(() => found);
+	const same = self === null || real === self || (await wraps(found, self));
+	return { version: input.version, self, onPath: found, same };
+}
+
+/** The most of a wrapper script `wraps` reads: shims are a few hundred bytes. */
+const WRAPPER_BYTES = 64 * 1024;
+
+/**
+ * Whether `script` is a wrapper that runs `entry`: a text file starting with `#!` that names it, by an absolute path
+ * or one relative to the script's folder (`$basedir/...`, as pnpm's and npm's shims write it), symlinks resolved.
+ */
+async function wraps(script: string, entry: string): Promise<boolean> {
+	let text: string;
+	try {
+		if ((await stat(script)).size > WRAPPER_BYTES) return false;
+		text = await readFile(script, "utf8");
+	} catch {
+		return false;
+	}
+	if (!text.startsWith("#!")) return false;
+	const folder = dirname(script);
+	const named = new Set<string>();
+	for (const [, base, path] of text.matchAll(
+		/(\$\{?basedir\}?|\$\(dirname "\$0"\))?(\/[^\s"'`;|&<>()$]+)/g,
+	)) {
+		if (path === undefined) continue;
+		named.add(base === undefined ? path : resolve(folder, `.${path}`));
+	}
+	for (const path of named) {
+		if ((await realpath(path).catch(() => null)) === entry) return true;
+	}
+	return false;
+}
+
+/** The first executable `name` on a PATH, as a shell finds it; null when there is none. */
+async function onPath(name: string, path: string): Promise<string | null> {
+	for (const folder of path.split(delimiter)) {
+		if (folder === "") continue;
+		const candidate = join(folder, name);
+		try {
+			if (!(await stat(candidate)).isFile()) continue;
+			await access(candidate, constants.X_OK);
+			return candidate;
+		} catch {
+			// Not here.
+		}
+	}
+	return null;
+}
+
+async function look(path: string): Promise<Stats | null> {
+	try {
+		return await lstat(path);
+	} catch {
+		return null;
+	}
+}

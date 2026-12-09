@@ -267,6 +267,7 @@ describe.skipIf(!HAS.bash)(named("bash", "bash completes"), () => {
 		]);
 		expect(is).toStrictEqual(["issue"]);
 		expect(top).toContain("completion");
+		expect(top).toContain("doctor");
 		expect(top).toContain("next");
 		expect(top).not.toContain("help");
 		expect(show).toStrictEqual(["show"]);
@@ -365,6 +366,10 @@ describe.skipIf(!HAS.bash)(named("bash", "bash completes"), () => {
 	it("every visible command, flag and fixed value in the table", spawns, () => {
 		const commands = table();
 		const visible = commands.entries.filter((entry) => !entry.hidden);
+		// The walk covers each command the table has, doctor and export site among them.
+		expect(visible.map((entry) => entry.path.join(" "))).toEqual(
+			expect.arrayContaining(["doctor", "export site", "completion"]),
+		);
 		const lines: string[][] = [];
 		const expected: {
 			readonly line: string[];

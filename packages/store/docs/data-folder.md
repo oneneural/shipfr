@@ -544,6 +544,17 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 - **Settings:** `config.json`'s `service` with its defaults, and `limits` and `retention` as written; a file that can't be read gives the defaults and `readable: false`.
 - **The log:** the last lines of `service/service.log`, reading at most its last MiB.
 
+## Doctor
+
+`createHealthFiles(dataFolder)`, `createSealChecks(dataFolder)` and `findShipfr` are what `shipfr doctor` reads here beyond `createDiagnosticsFiles` ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#shipfr-doctor-ship-147-call-3-go-note-2), [core's doctor](../../core/docs/doctor.md)). Nothing they do creates, changes or removes a file in the data folder.
+
+- **`inspectFolder()`:** the data folder through `lstat`: its kind (a folder, a link, a file, something else, or none), its mode and whether this user owns it.
+- **`readJournal()`:** the write journal's rows (`writes` in `runtime.sqlite`): project, operation, file, `open` or `blocked`, and when it started. A read-only open of a write-ahead-logged store adds `-wal` and `-shm` files beside it, so it opens the file with `immutable=1` when there is no `-wal` file or an empty one, and otherwise copies the database and its `-wal` into a new private temporary folder, reads the copy and removes it. A store it can't read is `unreadable`, with the reason.
+- **`readJournal()`'s fork entries** also give the `project.fork` entry's planned copy folder and former UID, from its `planned` column (`NULL` read for a store older than that column).
+- **`createSealChecks(dataFolder)`:** `ReviewSeals.check` without its repair: a `review.key` whose mode is looser than 0600 is read as it is, never set back, so `project/reviews` changes no mode.
+- **`schemas`:** the runtime, index and activity schema versions this build knows, to compare with the headers `createDiagnosticsFiles` reads.
+- **`findShipfr({ path, entry, version })`:** the first executable `shipfr` on a PATH value, as a client starting `shipfr mcp start` finds it, and whether it is this one: the same file after links, or a wrapper script (a version manager's or package manager's shim) that names this entry. `mcp doctor` uses it too.
+
 ## The compile cache
 
 Every `shipfr` process, a command, the service or the MCP server, starts by turning on Node's compile cache (`module.enableCompileCache`) for the code it then loads, so the next start skips compiling it: about 35 ms of each command's start ([performance](../../../docs/performance.md#the-process-start)).

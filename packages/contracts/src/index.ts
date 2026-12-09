@@ -500,6 +500,22 @@ export {
 	PULL_REQUEST_STATES,
 	type PullRequestState,
 } from "./git-link.ts";
+export {
+	type CheckHealthInput,
+	DOCTOR_FINDINGS,
+	type DoctorFinding,
+	HEALTH_CHECK_NAMES,
+	HEALTH_GROUPS,
+	type HealthCheck,
+	type HealthCheckName,
+	type HealthCode,
+	type HealthGroup,
+	type HealthProject,
+	type HealthRanIn,
+	type HealthReport,
+	type HealthStatus,
+	type HealthSummary,
+} from "./health.ts";
 export type {
 	CreateProjectInput,
 	CreateProjectResult,

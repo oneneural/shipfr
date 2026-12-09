@@ -40,6 +40,7 @@ export {
 } from "./diagnostics-files.ts";
 export type { FileOps, WriteHandle } from "./file-ops.ts";
 export { createGitReader, type GitReaderOptions } from "./git.ts";
+export { createHealthFiles, findShipfr, type HealthFiles } from "./health-files.ts";
 export { createHolderTokens, HOLDERS_FOLDER, type HolderTokens } from "./holder-tokens.ts";
 export { createHomeFolders, type HomeFoldersOptions } from "./home.ts";
 export {
@@ -61,7 +62,7 @@ export {
 	type ServiceSettingsFile,
 } from "./registry.ts";
 export { createBackupArchiveReader, createRestoreFolders } from "./restore-files.ts";
-export { createReviewSeals, REVIEW_KEY_FILE } from "./review-key.ts";
+export { createReviewSeals, createSealChecks, REVIEW_KEY_FILE } from "./review-key.ts";
 export {
 	createFileRuntimeStore,
 	type FileRuntimeStore,

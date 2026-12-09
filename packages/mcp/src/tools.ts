@@ -85,6 +85,8 @@ import {
 	executionResumeSchema,
 	executionRetrySchema,
 	executionShowSchema,
+	type HealthCheckArgs,
+	healthCheckSchema,
 	type IssueAskArgs,
 	type IssueBlockArgs,
 	type IssueBulkEditArgs,
@@ -1635,6 +1637,20 @@ export const TOOLS: readonly Tool[] = [
 		command: "settings.show",
 		readOnly: true,
 		call: (api) => api.showSettings(),
+	}),
+	tool<HealthCheckArgs>({
+		name: "health_check",
+		title: "Check ShipFR's health",
+		description:
+			"What is wrong with this machine's ShipFR and how to fix it (as `shipfr doctor --json`, ADR 0034): each check with group, name, status (ok, warn, fail or skipped), code, message, fix (a command or one step) and details. Groups: install (node, path, mcp), data (folder, registry, stores), service, project (state, format, git, copies, checkouts, journal, bindings, and in a fork reviews and fork), links (documents; records with links) and index. Reads only: it writes no file, starts no service, rebuilds no index and settles no journal. Failed checks are in the answer, which is ok; ran_in says where it ran: through the running service (install checks skipped, in_service) or in this server's own process when none runs. Call it when a call fails and the error doesn't say why; tell the person each fix, since most need their terminal.",
+		schema: healthCheckSchema,
+		command: "doctor",
+		readOnly: true,
+		call: (api, args, cwd) =>
+			api.checkHealth({
+				scope: scopeOf(cwd, args.project),
+				...(args.links === undefined ? {} : { links: args.links }),
+			}),
 	}),
 	tool<ServerInfoArgs>({
 		name: "server_info",

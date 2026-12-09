@@ -100,6 +100,7 @@ import type {
 	SubmitIssueInput,
 } from "./execution.ts";
 import type { AddGitLinkInput, GitLinkAdd, GitLinkList, ListGitLinksInput } from "./git-link.ts";
+import type { CheckHealthInput, HealthReport } from "./health.ts";
 import type {
 	CreateProjectInput,
 	CreateProjectResult,
@@ -1057,6 +1058,13 @@ export interface ShipfrApi {
 	 * content or absolute path. Reads only; the CLI writes the file. Token only, never a browser route; no MCP tool.
 	 */
 	collectDiagnostics(): Promise<Outcome<DiagnosticsBundle>>;
+	/**
+	 * `shipfr doctor` (ADR 0034, SHIP-357.5): the install, the data folder, the service, each project, its links and the
+	 * index, each check with its status, code and fix. Reads only: it writes no file, starts no service, rebuilds no
+	 * index and settles no journal. Failed checks are in the report, `ok: true`; only the CLI turns one into
+	 * `doctor.problems_found`. A token route, a browser route from loopback only, and MCP's `health_check`.
+	 */
+	checkHealth(input: CheckHealthInput): Promise<Outcome<HealthReport>>;
 	/**
 	 * `shipfr prune` (ADR 0033, SHIP-346.8): evidence files and finished executions the rules name, older than the age
 	 * asked or set. `dry_run` lists each with its ID, issue, age and digest, and writes nothing. Otherwise, under the

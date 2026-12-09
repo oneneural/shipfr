@@ -10,6 +10,7 @@ import { examples as control } from "./control.ts";
 import { examples as cycle } from "./cycle.ts";
 import { examples as diagnostics } from "./diagnostics.ts";
 import { examples as doc } from "./doc.ts";
+import { examples as doctor } from "./doctor.ts";
 import { examples as epic } from "./epic.ts";
 import { examples as execution } from "./execution.ts";
 import { examples as exportExamples } from "./export.ts";
@@ -55,6 +56,7 @@ export const EXAMPLES: Readonly<Record<string, Examples>> = {
 	cycle,
 	diagnostics,
 	doc,
+	doctor,
 	epic,
 	execution,
 	export: exportExamples,

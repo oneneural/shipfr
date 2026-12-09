@@ -168,6 +168,7 @@ function fakeApi(
 		createBackup: answer("createBackup"),
 		listBackups: answer("listBackups"),
 		collectDiagnostics: answer("collectDiagnostics"),
+		checkHealth: answer("checkHealth"),
 		restoreBackup: answer("restoreBackup"),
 		upgradeProject: answer("upgradeProject"),
 		importBundle: answer("importBundle"),
@@ -299,6 +300,7 @@ describe("tools/list", () => {
 			"backup_restore",
 			"project_upgrade",
 			"settings_show",
+			"health_check",
 			"server_info",
 		]);
 		for (const t of tools) {
@@ -330,6 +332,11 @@ describe("tools/list", () => {
 		]);
 		expect(byName.workflow_show?.annotations?.readOnlyHint).toBe(true);
 		expect(byName.server_info?.annotations?.readOnlyHint).toBe(true);
+		expect(byName.health_check?.annotations?.readOnlyHint).toBe(true);
+		expect(Object.keys(byName.health_check?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"links",
+		]);
 		// A backup writes only into the data folder's backups/, never a path the caller names (ADR 0032).
 		expect(byName.backup_create?.annotations?.readOnlyHint).toBe(false);
 		expect(Object.keys(byName.backup_create?.inputSchema.properties ?? {})).toStrictEqual([
@@ -2735,7 +2742,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(76);
+		expect(data.tools.count).toBe(77);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});
