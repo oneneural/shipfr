@@ -500,7 +500,7 @@ describe("issue edit --input", () => {
 			stdin: new TextEncoder().encode(input),
 		});
 		expect(calls).toStrictEqual(["showSettings", "editIssue"]);
-		expect(envelope(taken.stdout).error?.message).toBe("stop");
+		expect(envelope(taken.stdout).error?.message).toBe("stop. This is a bug in ShipFR.");
 		calls.length = 0;
 		const over = await run(["issue", "edit", "ATL-42", "--input", "-", "--json"], api, {
 			stdin: new Uint8Array(8 * 1024 * 1024 + 1),

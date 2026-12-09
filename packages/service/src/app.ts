@@ -575,9 +575,9 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			c,
 			fail(
 				"internal",
-				`Unexpected error: ${error instanceof Error ? error.message : String(error)}`,
+				unexpected(error instanceof Error ? error.message : String(error)),
 				{},
-				"This is a bug in ShipFR. Please report it with the command you ran.",
+				"Run `shipfr diagnostics` and include the file in a report; nothing is sent.",
 			),
 		),
 	);
@@ -1001,4 +1001,10 @@ function tooLargeBody(max: number, size: number): ShipfrError {
 		hint: "Raise it with shipfr settings set limits.request_bytes <size>, then restart the service.",
 		details: { limit: "request_bytes", max, size },
 	};
+}
+
+/** An unexpected error's message: what it said, then that it is a bug in ShipFR (ADR 0034). */
+function unexpected(text: string): string {
+	const said = text.trim();
+	return `Unexpected error: ${/[.!?]$/.test(said) ? said : `${said}.`} This is a bug in ShipFR.`;
 }

@@ -216,7 +216,13 @@ describe("mounting documentation over MCP", () => {
 			) as Envelope<DocMountResult>;
 			if (viaMcp.structuredContent.ok || viaCli.ok) throw new Error(`${tool} was not refused`);
 			expect(viaMcp.isError, tool).toBe(true);
-			expect(viaMcp.structuredContent.error, JSON.stringify(args)).toStrictEqual(viaCli.error);
+			// The same error, but where core gave no hint the CLI names the code's next step (ADR 0034) and MCP gives none.
+			const fromMcp = viaMcp.structuredContent.error;
+			expect(fromMcp, JSON.stringify(args)).toStrictEqual({
+				...viaCli.error,
+				hint: fromMcp.hint === null ? null : viaCli.error.hint,
+			});
+			expect(viaCli.error.hint, JSON.stringify(args)).toEqual(expect.any(String));
 		}
 		expect(descriptor(atlas)).toBe(before);
 	});

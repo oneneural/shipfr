@@ -1841,7 +1841,10 @@ describe("results are the --json envelopes", () => {
 		);
 		const { envelope, isError } = await call(client, "project_show");
 		expect(isError).toBe(true);
-		expect(envelope.error).toMatchObject({ code: "internal", message: "Unexpected error: boom" });
+		expect(envelope.error).toMatchObject({
+			code: "internal",
+			message: "Unexpected error: boom. This is a bug in ShipFR.",
+		});
 	});
 });
 

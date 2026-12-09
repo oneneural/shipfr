@@ -755,7 +755,7 @@ describe("the service's API routes", () => {
 		expect(response.status).toBe(500);
 		expect(await response.json()).toMatchObject({
 			ok: false,
-			error: { code: "internal", message: "Unexpected error: boom" },
+			error: { code: "internal", message: "Unexpected error: boom. This is a bug in ShipFR." },
 		});
 	});
 

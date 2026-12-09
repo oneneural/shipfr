@@ -29,6 +29,7 @@ The CLI's command table (`src/commands/table.ts`) gives each command its name, s
   ```
 
   An unknown word at the top is `Unknown command 'bogus'.`, with the hint ``Run `shipfr --help`.``, under `command: "shipfr"`.
+  An `invalid_input` a command's own checks return without a hint names that command's help the same way (``Run `shipfr epic show --help`.``).
 - **A noun without its verb** (`shipfr issue`, `shipfr issue dep`) stays a usage error, exit 2: its help goes to stdout.
   With `--json`, stdout holds only the failure envelope, under `command: "shipfr"`: ``"message": "`shipfr issue` needs a command, such as `shipfr issue list`."``, ``"hint": "Run `shipfr issue --help`."``.
 - **Bare `shipfr`** prints where to start and exits 0: three commands to start with, then `No projects yet.` or `2 projects; you are in ATL.` (`this folder is in none of them` outside one).
@@ -115,7 +116,7 @@ Failure:
 - Every project record (`ProjectSummary`, `ProjectDetail`) has `git`: `{ "common_dir", "home_branch" }` as the registry records them for a checkout in Git, or null.
 - `meta.warnings` holds diagnostics with severity `warning` that didn't stop the command, such as `registry.duplicate_key`, `schema.unsupported` when `project add` or `project relocate` takes a newer-schema project read-only, or `service.version_mismatch` when a running service is another version,
   so the command ran in-process (in text, one `warning:` line on stderr).
-- `hint` is null when there is no obvious next step.
+- `hint` is never null for a known code: it is core's hint for the case, or the code's next step ([below](#every-error-names-the-next-step)).
   `details` is always an object; `validation.failed`, `schema.unsupported` (from a write) and `edit.refused` put the `file` and its `diagnostics` there, `conflict.stale_revision` the `file`, `expected_revision` and `current_revision`, `conflict.issue_exists` the `file`,
   `scope.ambiguous` and `identity.ambiguous_id` their `candidates`, `conflict.project_moved` the `uid`, `key`, `registered_path` and `path`, `project.copy_found` those and the copy's descriptor `revision`, `conflict.checkout_differs` the `path` and `differs`, `conflict.project_present` the `uid`, `registered_path`, `path` and, for an unreadable old descriptor, the `reason`.
 
@@ -1690,6 +1691,24 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
 - `network_urls`: when the service listens on the network, the same page at each network address (`http://192.168.1.20:50445/projects/ATL`), for a browser on another machine; empty otherwise.
   Text prints them after `From another machine on your network:`; with `--no-browser`, `url` comes first after `On this machine:`.
 
+## Every error names the next step
+
+Every failure ends with a `hint:` line in text, and the envelope's `hint` carries the same text ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#calm-errors-that-name-the-next-step-ship-99)).
+
+- **Core's hint wins** when it gave one, since it knows the case.
+- **Otherwise the code's next step,** from `src/next-steps.ts`, which has one for every `ErrorCode`:
+
+  ```text
+  error: No registered project contains /home/dana/notes. (scope.no_project)
+  hint: Run `shipfr project add` in the project's folder, or pass `--project <key>`.
+  ```
+
+- **An `invalid_input`** without a hint names the help of the command it was for, as a usage error does.
+- **An `internal` error** says it is a bug in ShipFR and points to `shipfr diagnostics`, which writes a file for you to read and share; nothing is sent.
+
+The code, its category and the exit code never change with the hint; hints are text and may improve in any release.
+`test/next-steps.test.ts` fails on a code without a next step, on a hint that isn't plain sentences, and on a `shipfr` command in a hint that the command table doesn't have.
+
 ## Error codes and exit codes
 
 The exit code comes from the error's category, so scripts can branch without parsing.
@@ -1701,7 +1720,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
 
 ### Exit 1
 
-- `internal` (`internal`): a bug in ShipFR.
+- `internal` (`internal`): a bug in ShipFR. The message ends with `This is a bug in ShipFR.` and the hint is ``Run `shipfr diagnostics` and include the file in a report; nothing is sent.``; no stack trace is printed.
 - `mcp.no_tools` (`internal`): `mcp doctor`: the MCP server listed no tools.
 
 Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` changed what it could, but some issues failed ([cycles](#cycles), [bulk edits](#bulk-edits)). The envelope is `ok: true` with every issue's result, and `counts.failed` says how many.

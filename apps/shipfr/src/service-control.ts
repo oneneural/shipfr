@@ -548,11 +548,17 @@ async function guard<T>(
 		return failure(
 			"internal",
 			describe === undefined
-				? `Unexpected error: ${error instanceof Error ? error.message : String(error)}`
-				: `Unexpected error: ${describe(error)}`,
+				? unexpected(error instanceof Error ? error.message : String(error))
+				: unexpected(describe(error)),
 			{
-				hint: "This is a bug in ShipFR. Please report it with the command you ran.",
+				hint: "Run `shipfr diagnostics` and include the file in a report; nothing is sent.",
 			},
 		);
 	}
+}
+
+/** An unexpected error's message: what it said, then that it is a bug in ShipFR (ADR 0034). */
+function unexpected(text: string): string {
+	const said = text.trim();
+	return `Unexpected error: ${/[.!?]$/.test(said) ? said : `${said}.`} This is a bug in ShipFR.`;
 }
