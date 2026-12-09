@@ -10,8 +10,27 @@ import type { FileReader, FileTarget } from "./import-config.ts";
  * become a valid record is named by its row (CSV, as a spreadsheet numbers it) or record (JSON, from 1).
  */
 
+/**
+ * What a Markdown record gives without its keys (ADR 0034): its name in messages, its file, its source ID, its title
+ * and body, and the fixed status word.
+ */
+export interface MarkdownGiven {
+	/** Its name in messages and its default source ID: `notes/a.md`, `TODO.md#3`. */
+	readonly label: string;
+	/** The file it is in, relative to the source folder (for one file, its name). */
+	readonly file: string;
+	/** The title when no key gives one: the heading or task item, else (`file`) the first heading or the file name. */
+	readonly title: string;
+	/** The body that goes with that title; null when empty. */
+	readonly body: string | null;
+	/** The body when a key gives the title (`file`: the whole text after the frontmatter); null when empty. */
+	readonly keyedBody: string | null;
+	/** The status word when no key is mapped to status: `open`, or `checked` and `unchecked`. */
+	readonly status: string;
+}
+
 /** One record of the file: its number, the line it starts on (CSV), and each column's or path's value. */
-interface FileRecord {
+export interface FileRecord {
 	readonly n: number;
 	readonly line: number | null;
 	/** CSV: each column's cell. JSON: each leaf path's value (a scalar, null, or an array). */
@@ -20,6 +39,16 @@ interface FileRecord {
 	readonly raw: unknown;
 	/** Why the record can't be read at all (a JSON element that is not an object). */
 	readonly problem: string | null;
+	/** The problem's code: `import.bundle_value` unless given (`limit.exceeded` for a Markdown file too large). */
+	readonly problemCode?: Diagnostic["code"];
+	/** For `markdown`: what the record gives besides its keys. */
+	readonly given?: MarkdownGiven;
+}
+
+/** Markdown text not imported (ADR 0034): before the first split point, or between them; its file and line count. */
+export interface Preamble {
+	readonly file: string;
+	readonly lines: number;
 }
 
 /** The file as a table: its columns (CSV header) or leaf paths (JSON, in first-seen order), and its records. */
@@ -29,6 +58,8 @@ export interface FileTable {
 	readonly records: readonly FileRecord[];
 	/** How many lines the file has. */
 	readonly lines: number;
+	/** For `markdown`: the text each file holds outside its records. */
+	readonly preamble?: readonly Preamble[];
 }
 
 export type TableRead =
@@ -41,9 +72,20 @@ export interface TableOptions {
 	readonly records: string | null;
 }
 
-/** What a record is called in a message: `Row 7`, `Record 3`. */
-function recordLabel(reader: FileReader, n: number): string {
+/** What a record is called in a message: `Row 7`, `Record 3`, or a Markdown record's file and position. */
+function recordLabel(reader: FileReader, n: number, record?: FileRecord): string {
+	if (record?.given !== undefined) return record.given.label;
 	return `${reader === "csv" ? "Row" : "Record"} ${n}`;
+}
+
+/** A record's name in the report's lists: `row 7`, `record 3`, `notes/a.md`. */
+function sourceLabel(reader: FileReader, record: FileRecord): string {
+	return record.given?.label ?? recordLabel(reader, record.n).toLowerCase();
+}
+
+/** What a column of the table is called: a CSV column, a JSON path, a Markdown key. */
+function columnWord(reader: FileReader): "column" | "path" | "key" {
+	return reader === "csv" ? "column" : reader === "json" ? "path" : "key";
 }
 
 function invalidSource(message: string, line = 1): TableRead {
@@ -73,7 +115,11 @@ function lineCount(text: string): number {
 }
 
 /** Reads the file into a table: `import.source_invalid` when it is not UTF-8, not CSV, or not JSON records. */
-export function readTable(reader: FileReader, bytes: Uint8Array, options: TableOptions): TableRead {
+export function readTable(
+	reader: "csv" | "json",
+	bytes: Uint8Array,
+	options: TableOptions,
+): TableRead {
 	const text = decode(bytes);
 	if (text === null) return invalidSource("The file is not UTF-8 text.");
 	const lines = lineCount(text);
@@ -158,7 +204,7 @@ export function readTable(reader: FileReader, bytes: Uint8Array, options: TableO
 }
 
 /** A key as a path segment: a `.` or `\` in it written with a `\` before it. */
-function segment(key: string): string {
+export function segment(key: string): string {
 	return key.replace(/\\/g, "\\\\").replace(/\./g, "\\.");
 }
 
@@ -190,7 +236,11 @@ function valueAt(data: unknown, keys: readonly string[]): unknown {
 }
 
 /** Every leaf under an object: scalars, nulls and arrays (not descended), by dotted path. */
-function leaves(value: Record<string, unknown>, prefix: string, out: Map<string, unknown>): void {
+export function leaves(
+	value: Record<string, unknown>,
+	prefix: string,
+	out: Map<string, unknown>,
+): void {
 	for (const [key, inner] of Object.entries(value)) {
 		const path = prefix === "" ? segment(key) : `${prefix}.${segment(key)}`;
 		if (inner !== null && typeof inner === "object" && !Array.isArray(inner)) {
@@ -224,7 +274,7 @@ export function recordsPathOf(data: unknown): string | null {
 }
 
 /** For `--init`: how the file reads with no config, the delimiter and records path found in it. */
-export function optionsOf(reader: FileReader, bytes: Uint8Array): TableOptions {
+export function optionsOf(reader: "csv" | "json", bytes: Uint8Array): TableOptions {
 	const text = decode(bytes) ?? "";
 	if (reader === "csv") return { delimiter: detectDelimiter(text), records: null };
 	try {
@@ -323,6 +373,15 @@ const NAMES: Readonly<Record<string, FileTarget>> = {
 };
 
 /**
+ * Whether a Markdown key line's name is one ShipFR knows (`Status`, `Assignee`, `Due date`): a target `--init` maps it
+ * to by name, other than the body.
+ */
+export function knownKey(name: string): boolean {
+	const target = NAMES[name.toLowerCase().replace(/[\s_-]+/g, "")];
+	return target !== undefined && target !== "body";
+}
+
+/**
  * `--init`'s first guess for each column or path: a target where its name matches one (each target once, but labels and
  * blocked_by), otherwise `"?"`.
  */
@@ -335,6 +394,8 @@ export function suggestColumns(
 	const take = (column: string, name: string | undefined): void => {
 		if (name === undefined || out.get(column) !== "?") return;
 		const target = NAMES[name.toLowerCase().replace(/[\s_-]+/g, "")];
+		// A Markdown record's body is its text, never a key.
+		if (target === "body" && reader === "markdown") return;
 		if (
 			target !== undefined &&
 			(!used.has(target) || target === "labels" || target === "blocked_by")
@@ -345,8 +406,9 @@ export function suggestColumns(
 	};
 	// By the column's name, or a path's last key; then a path still undecided by the key above it (`state.name` is
 	// the status, `owner.login` the assignee).
-	for (const column of columns) take(column, reader === "json" ? splitPath(column).at(-1) : column);
-	if (reader === "json") for (const column of columns) take(column, splitPath(column).at(-2));
+	const paths = reader !== "csv";
+	for (const column of columns) take(column, paths ? splitPath(column).at(-1) : column);
+	if (paths) for (const column of columns) take(column, splitPath(column).at(-2));
 	return out;
 }
 
@@ -392,13 +454,13 @@ export function coverageOf(
 	}
 	const invalid: { value: string; message: string }[] = [];
 	const stale: string[] = [];
-	const what = table.reader === "csv" ? "column" : "path";
+	const what = columnWord(table.reader);
 	for (const [entry, target] of columns) {
 		if (!covered.has(entry)) {
 			stale.push(entry);
 			invalid.push({
 				value: entry,
-				message: `\`${table.reader === "csv" ? "columns" : "paths"}\` names ${JSON.stringify(entry)}, a ${what} the file doesn't hold${table.reader === "csv" ? ` (its columns are ${table.columns.map((c) => JSON.stringify(c)).join(", ")})` : ""}.`,
+				message: `\`${what}s\` names ${JSON.stringify(entry)}, a ${what} the ${table.reader === "markdown" ? "source" : "file"} doesn't hold${table.reader === "csv" ? ` (its columns are ${table.columns.map((c) => JSON.stringify(c)).join(", ")})` : ""}.`,
 			});
 			continue;
 		}
@@ -408,7 +470,7 @@ export function coverageOf(
 		if (above && target !== "field" && target !== "skip" && target !== "?") {
 			invalid.push({
 				value: entry,
-				message: `\`paths\` maps ${JSON.stringify(entry)}, which holds an object, to ${target}; a path above others takes field or skip.`,
+				message: `\`${what}s\` maps ${JSON.stringify(entry)}, which holds an object, to ${target}; a ${what} above others takes field or skip.`,
 			});
 		}
 	}
@@ -429,6 +491,8 @@ export interface FileBundle {
 	readonly skippedRecords: number;
 	/** For `--init`: every issue built, valid or not, to count statuses, priorities, types and people. */
 	readonly built: readonly Record<string, unknown>[];
+	/** For `markdown`: the text each file holds outside its records (the lossy `preamble`). */
+	readonly preamble: readonly Preamble[];
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -468,7 +532,7 @@ export function fileBundle(
 		readonly gave: Map<string, string>;
 	};
 	const rows: Row[] = [];
-	const ids = new Map<string, number>();
+	const ids = new Map<string, FileRecord>();
 	let numbered = 0;
 	const listOf = (value: unknown): string[] | string => {
 		if (Array.isArray(value)) {
@@ -488,14 +552,15 @@ export function fileBundle(
 			.map((s) => s.trim())
 			.filter((s) => s !== "");
 	};
+	const what = columnWord(reader);
 	for (const record of table.records) {
-		const label = recordLabel(reader, record.n);
+		const label = recordLabel(reader, record.n, record);
 		const diagnostics: Diagnostic[] = [];
 		const wrong = (column: string | null, key: string, message: string): void => {
 			diagnostics.push({
 				code: "import.bundle_value",
 				severity: "error",
-				message: `${label}${column === null ? "" : `, ${reader === "csv" ? "column" : "path"} ${JSON.stringify(column)} (${key})`}: ${message}`,
+				message: `${label}${column === null ? "" : `, ${what} ${JSON.stringify(column)} (${key})`}: ${message}`,
 				key,
 				...(record.line === null ? {} : { line: record.line }),
 			});
@@ -504,9 +569,15 @@ export function fileBundle(
 			problems.push({
 				record: null,
 				kind: "issue",
-				source: label.toLowerCase(),
+				source: sourceLabel(reader, record),
 				path: null,
-				diagnostics: [{ code: "import.bundle_value", severity: "error", message: record.problem }],
+				diagnostics: [
+					{
+						code: record.problemCode ?? "import.bundle_value",
+						severity: "error",
+						message: record.problem,
+					},
+				],
 			});
 			continue;
 		}
@@ -570,14 +641,26 @@ export function fileBundle(
 			}
 			issue[target] = text;
 		}
+		// A Markdown record's title, body and status where no key gives them (ADR 0034).
+		const md = record.given;
+		if (md !== undefined) {
+			const body = issue.title === undefined ? md.body : md.keyedBody;
+			if (issue.title === undefined) issue.title = md.title;
+			if (body !== null) issue.body = { format: "markdown", text: body };
+			// A record without the status key (key lines are optional, unlike a CSV column) takes the word too: `open`, the
+			// workflow's first state, where a new issue starts (ADR 0034, as built).
+			if (issue.status === undefined) issue.status = md.status;
+		}
 		const unique = (list: string[]) => [...new Set(list)];
 		if (labels.length > 0) issue.labels = unique(labels);
 		if (blocked.length > 0) {
 			issue.relations = unique(blocked).map((target) => ({ type: "blocked_by", target }));
 		}
 		if (Object.keys(fields).length > 0) issue.fields = fields;
-		// The id: the id column, else the key, else the record's number.
-		const id = (issue.id as string | undefined) ?? (issue.key as string | undefined);
+		// The id: the id column, else the key, else the record's number; a Markdown record's own source ID.
+		const id =
+			(issue.id as string | undefined) ??
+			(md === undefined ? (issue.key as string | undefined) : md.label);
 		if (id === undefined) numbered++;
 		issue.id = id ?? `${reader === "csv" ? "row" : "record"}-${record.n}`;
 		const same = ids.get(issue.id as string);
@@ -585,16 +668,16 @@ export function fileBundle(
 			wrong(
 				gave.get("id") ?? gave.get("key") ?? null,
 				"id",
-				`it has the id ${JSON.stringify(issue.id)}, as ${recordLabel(reader, same).toLowerCase()} does; an id is used once.`,
+				`it has the id ${JSON.stringify(issue.id)}, as ${sourceLabel(reader, same)} does; an id is used once.`,
 			);
-		} else ids.set(issue.id as string, record.n);
+		} else ids.set(issue.id as string, record);
 		for (const required of ["title", "status"] as const) {
 			if (issue[required] === undefined) {
 				const column = [...mapping.columns].find(([, t]) => t === required)?.[0];
 				diagnostics.push({
 					code: "import.bundle_key_missing",
 					severity: "error",
-					message: `${label} has no ${required}${column === undefined ? "" : `: ${reader === "csv" ? "its cell in" : "its"} ${JSON.stringify(column)} is empty`}.`,
+					message: `${label} has no ${required}${column === undefined ? "" : `: ${reader === "csv" ? "its cell in" : "its"} ${JSON.stringify(column)} is ${reader === "markdown" ? "not given" : "empty"}`}.`,
 					key: required,
 					...(record.line === null ? {} : { line: record.line }),
 				});
@@ -605,7 +688,7 @@ export function fileBundle(
 			problems.push({
 				record: typeof issue.id === "string" && id !== undefined ? issue.id : null,
 				kind: "issue",
-				source: label.toLowerCase(),
+				source: sourceLabel(reader, record),
 				path: null,
 				diagnostics,
 			});
@@ -620,12 +703,26 @@ export function fileBundle(
 		if (typeof issue.key !== "string" || issue.key === issue.id) continue;
 		byKey.set(issue.key, byKey.has(issue.key) ? null : (issue.id as string));
 	}
-	const linked = (target: string): string =>
-		ids.has(target) ? target : (byKey.get(target) ?? target);
-	for (const { issue } of rows) {
-		if (typeof issue.parent === "string") issue.parent = linked(issue.parent);
+	// A Markdown link may name another imported file by its relative `.md` path (ADR 0034): that file's record.
+	const byFile = new Map<string, string | null>();
+	for (const { record, issue } of rows) {
+		const file = record.given?.file;
+		if (file === undefined) continue;
+		byFile.set(file, byFile.has(file) ? null : (issue.id as string));
+	}
+	const linked = (target: string, from: FileRecord): string => {
+		if (ids.has(target)) return target;
+		const keyed = byKey.get(target);
+		if (keyed !== undefined && keyed !== null) return keyed;
+		const file = from.given === undefined ? null : relativeMarkdown(from.given.file, target);
+		return (file === null ? null : byFile.get(file)) ?? target;
+	};
+	for (const { issue, record } of rows) {
+		if (typeof issue.parent === "string") issue.parent = linked(issue.parent, record);
 		if (Array.isArray(issue.relations)) {
-			const targets = (issue.relations as { target: string }[]).map((r) => linked(r.target));
+			const targets = (issue.relations as { target: string }[]).map((r) =>
+				linked(r.target, record),
+			);
 			issue.relations = [...new Set(targets)].map((target) => ({ type: "blocked_by", target }));
 		}
 	}
@@ -651,7 +748,7 @@ export function fileBundle(
 	const rowAt = new Map<number, Row>();
 	for (const row of rows) {
 		lines.push(JSON.stringify(row.issue));
-		from.set(lines.length, recordLabel(reader, row.record.n).toLowerCase());
+		from.set(lines.length, sourceLabel(reader, row.record));
 		rowAt.set(lines.length, row);
 	}
 	const parsed = parseBundle(new TextEncoder().encode(`${lines.join("\n")}\n`));
@@ -666,11 +763,11 @@ export function fileBundle(
 		const label =
 			row === undefined
 				? (from.get(problem.line) ?? `line ${problem.line}`)
-				: recordLabel(reader, row.record.n);
+				: recordLabel(reader, row.record.n, row.record);
 		const diagnostic: Diagnostic = {
 			code: problem.code,
 			severity: "error",
-			message: `${label}${column === undefined ? "" : `, ${reader === "csv" ? "column" : "path"} ${JSON.stringify(column)}`}: ${problem.message}`,
+			message: `${label}${column === undefined ? "" : `, ${what} ${JSON.stringify(column)}`}: ${problem.message}`,
 			...(problem.key === undefined ? {} : { key: problem.key }),
 			...(row?.record.line == null ? {} : { line: row.record.line }),
 		};
@@ -687,11 +784,48 @@ export function fileBundle(
 			diagnostics,
 		});
 	}
-	problems.sort((a, b) => order(a.source) - order(b.source));
+	if (reader !== "markdown") problems.sort((a, b) => order(a.source) - order(b.source));
+	else {
+		const at = new Map(table.records.map((r, i) => [sourceLabel(reader, r), i]));
+		problems.sort((a, b) => (at.get(a.source ?? "") ?? 0) - (at.get(b.source ?? "") ?? 0));
+	}
 	const skippedRecords = table.records.filter((r) =>
 		skipped.some((column) => given(r.values.get(column))),
 	).length;
-	return { parsed, problems, from, numbered, skipped, skippedRecords, built };
+	return {
+		parsed,
+		problems,
+		from,
+		numbered,
+		skipped,
+		skippedRecords,
+		built,
+		preamble: table.preamble ?? [],
+	};
+}
+
+/**
+ * A relative `.md` (or `.markdown`) path written in `file`'s record, as a path from the source folder (`../b.md` from `epics/a.md` is
+ * `b.md`); null when it is not one or leaves the folder.
+ */
+function relativeMarkdown(file: string, target: string): string | null {
+	const written = target.trim();
+	if (
+		!/\.(?:md|markdown)$/i.test(written) ||
+		written.startsWith("/") ||
+		/^[a-z][a-z0-9+.-]*:/i.test(written)
+	) {
+		return null;
+	}
+	const parts = file.split("/").slice(0, -1);
+	for (const part of written.split("/")) {
+		if (part === "" || part === ".") continue;
+		if (part === "..") {
+			if (parts.length === 0) return null;
+			parts.pop();
+		} else parts.push(part);
+	}
+	return parts.join("/");
 }
 
 /** A problem's place in the report: by its row or record number. */

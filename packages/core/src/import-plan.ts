@@ -336,6 +336,10 @@ const LOSSY_MESSAGES: Readonly<Record<ImportLossyItem, string>> = {
 	row_id:
 		"A record with no id or key takes its row (CSV) or record (JSON) number as its id: the same file in another order gives other UIDs.",
 	skipped: "Columns or paths mapped to skip are not imported.",
+	preamble:
+		"Markdown text before the first heading or task item that splits a file, or between them, is not imported.",
+	unread:
+		"An entry of the Markdown source the reader doesn't read, such as a symbolic link, is not imported, and the check can't compare it.",
 };
 
 /** What a lossy item means, as the report says it. */

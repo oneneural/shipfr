@@ -555,6 +555,7 @@ export {
 	type ExportNotHeld,
 	type ExportNotHeldItem,
 	IMPORT_BUNDLE_VERSION,
+	IMPORT_FILE_READERS,
 	type ImportBundleHeader,
 	type ImportBundleInput,
 	type ImportBundleStatus,
@@ -563,6 +564,8 @@ export {
 	type ImportConfigGap,
 	type ImportFileColumn,
 	type ImportFileInput,
+	type ImportFileReader,
+	type ImportSkippedEntry,
 } from "./import-bundle.ts";
 export {
 	type BundleSchemaNode,
