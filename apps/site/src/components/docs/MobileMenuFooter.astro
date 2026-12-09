@@ -1,0 +1,20 @@
+---
+/**
+ * Starlight's MobileMenuFooter, at the foot of the phone's menu: GitHub, as the landing pages' phone menu lists it
+ * (docs/design/website, "On a phone"), and the theme switch, which the header shows only from 50rem.
+ */
+import { SITE } from "../../data/site.ts";
+import ThemeSwitch from "../ThemeSwitch.astro";
+import GitHubMark from "./GitHubMark.astro";
+---
+
+<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border py-3">
+	<a
+		class="inline-flex items-center gap-1.5 rounded-sm text-sm text-muted-foreground no-underline transition-colors duration-150 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+		href={SITE.repo}
+	>
+		<GitHubMark size={16} />
+		GitHub
+	</a>
+	<ThemeSwitch />
+</div>

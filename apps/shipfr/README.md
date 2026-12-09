@@ -18,7 +18,7 @@ shipfr mcp setup claude-code --write  # let a coding agent use the same issues
 `shipfr --help` lists every command.
 
 - Install, upgrade and a two-minute start: [the ShipFR README](https://github.com/oneneural/shipfr#readme).
-- Every command, the web app and agents: [the guide](https://github.com/oneneural/shipfr/blob/main/docs/guide.md).
+- Every command, the web app and agents: [the docs](https://shipfr.dev/docs/).
 - The package is one bundle (an entry and the code it loads) with no dependencies, the web app, `LICENSE` (AGPL-3.0-or-later), `THIRD-PARTY-NOTICES.md` and this README ([what it holds](https://github.com/oneneural/shipfr/blob/main/apps/shipfr/docs/wiring.md#the-installable-package)).
 
 ## For contributors

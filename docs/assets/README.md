@@ -1,13 +1,13 @@
 # Docs images
 
-The pictures in the README and the docs. Each comes in a light and a dark variant, and a `<picture>` element picks the one that matches the reader's GitHub theme. The logo files are in [brand/](brand/README.md).
+The pictures in the README and the docs on shipfr.dev. Each comes in a light and a dark variant: in the README a `<picture>` element picks the one that matches the reader's GitHub theme, and on the site the docs' `Screenshot` component ([apps/site](../../apps/site/README.md)) picks the page's theme. The logo files are in [brand/](brand/README.md).
 
 | Files | What it shows | Used in |
 | --- | --- | --- |
 | `hero-light.webp`, `hero-dark.webp` | The issues of a demo project, Atlas, by status, with one issue open beside the list | [README](../../README.md) |
-| `board-light.webp`, `board-dark.webp` | The same issues as a board | [The guide](../guide.md#open-the-web-app) |
-| `doc-light.webp`, `doc-dark.webp` | A mounted document with the issues that link to it and its table of contents | [The guide](../guide.md#documents-decisions-and-search) |
-| `mcp-doctor-light.webp`, `mcp-doctor-dark.webp` | The output of `shipfr mcp doctor` in a terminal | [Connect a coding agent](../mcp-setup.md#check) |
+| `board-light.webp`, `board-dark.webp` | The same issues as a board | [The web app](https://shipfr.dev/docs/web-app/#whats-in-it) |
+| `doc-light.webp`, `doc-dark.webp` | A mounted document with the issues that link to it and its table of contents | [Docs and decisions](https://shipfr.dev/docs/docs-and-decisions/#docs-in-the-web-app) |
+| `mcp-doctor-light.webp`, `mcp-doctor-dark.webp` | The output of `shipfr mcp doctor` in a terminal | [Connect an agent](https://shipfr.dev/docs/connect-an-agent/#set-up-and-check) |
 | `architecture-light.svg`, `architecture-dark.svg` | How the clients, the service, core and the files fit together | [ARCHITECTURE.md](../../ARCHITECTURE.md#shape) |
 
 ## How they look

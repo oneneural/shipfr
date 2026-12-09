@@ -73,9 +73,9 @@
 }
 
 /*
- * Starlight's search button: its accessible name is "Search", so its visible text must be too (WCAG 2.5.3). The Ctrl K
- * hint is hidden; the shortcut still works and is announced (`aria-keyshortcuts`). The docs' own search box replaces
- * the button with the docs (docs/design/website, "Docs").
+ * Starlight's search button: its accessible name is its visible text, "Search the docs" (WCAG 2.5.3), so the Ctrl K
+ * or ⌘K hint is hidden; the shortcut still works and is announced (`aria-keyshortcuts`). styles/docs.css styles the
+ * button as the design's search box.
  */
 site-search button[data-open-modal] > kbd {
 	/* biome-ignore lint/complexity/noImportantStyles: Starlight's script sets the hint's display inline */

@@ -362,7 +362,7 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
   Takes no `--json` or `--project` (exit 2).
   The tools: [the MCP tools](../mcp/docs/tools.md).
 - `shipfr mcp setup claude-code|codex [--write] [--replace] [--name NAME] [--agent NAME]`: prints the client's own command and the entry for its file (Claude Code's project `.mcp.json`, Codex's `config.toml`); `--write` adds the entry and keeps every other byte, and a second run changes nothing.
-  An entry of that name running something else is exit 4 unless `--replace`; a file it can't parse is exit 5 and never written ([setting up a client](docs/output.md#setting-up-an-mcp-client), [the guide](../../docs/mcp-setup.md)).
+  An entry of that name running something else is exit 4 unless `--replace`; a file it can't parse is exit 5 and never written ([setting up a client](docs/output.md#setting-up-an-mcp-client), [the docs](https://shipfr.dev/docs/connect-an-agent/)).
 - `shipfr mcp doctor [--client claude-code|codex] [--agent NAME]`: in the folder a client starts the server in: `shipfr` on `PATH`, the project, the service, `shipfr mcp start` from `PATH` with its handshake, tools and `server_info`, and with `--client` that client's entry (read only).
   One line per check; the first failed check is the error, with its fix and exit code.
 

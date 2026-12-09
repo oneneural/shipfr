@@ -1,0 +1,136 @@
+---
+title: Install
+description: Install the shipfr command with npm, check that it runs, and see where ShipFR keeps its files.
+---
+
+import { Steps } from "@astrojs/starlight/components";
+import ComingSoon from "../../../components/docs/ComingSoon.astro";
+
+One install gives you the `shipfr` command: the CLI, an MCP server for your coding agents and a web app.
+
+Needs Node 24.16 or later. macOS, Linux and Windows. Windows hasn't been tested yet.
+
+## Install ShipFR
+
+<Steps>
+
+1. Check your Node version. It must print `v24.16.0` or later.
+
+   ```sh
+   node --version
+   ```
+
+2. Install the package from npm.
+
+   ```sh
+   npm install -g @oneneural/shipfr
+   ```
+
+   The package is `@oneneural/shipfr`. The command it installs is `shipfr`.
+
+3. Check that the command runs.
+
+   ```sh
+   shipfr --version
+   ```
+
+   It prints the version you installed. `shipfr help` lists every command, and `shipfr <command> help <subcommand>` explains one, such as `shipfr issue help create`.
+
+</Steps>
+
+Once installed, ShipFR works on your machine without an internet connection. You don't need a ShipFR account.
+
+Next: the [Quickstart](/docs/quickstart/).
+
+## Find your way around
+
+<ComingSoon />
+
+Every command is `shipfr <noun> <verb>`, such as `shipfr issue list`. Run `shipfr` alone first: it says where to start, how many projects are registered and which one you are in.
+`shipfr --help` lists the commands by group, and `shipfr <noun> --help` ends with examples: the noun's usual steps and one line for a script.
+`next` and `context` are shortcuts of `issue next` and `issue context`.
+
+Turn on Tab completion for commands, flags and fixed values once, in the shell you use. For bash, zsh (after `compinit` in that file) and fish:
+
+```sh
+echo 'eval "$(shipfr completion bash)"' >> ~/.bashrc
+echo 'eval "$(shipfr completion zsh)"' >> ~/.zshrc
+mkdir -p ~/.config/fish/completions && shipfr completion fish > ~/.config/fish/completions/shipfr.fish
+```
+
+The script never runs ShipFR when you press Tab, so it doesn't complete project keys or issue IDs. Make it again after an upgrade; `shipfr completion --help` has the other ways to load it.
+
+## Check your setup
+
+When something doesn't work, or after you install ShipFR, run the doctor first, in a project's folder or anywhere:
+
+```sh
+shipfr doctor            # this project, or every project outside one
+shipfr doctor --all      # every registered project
+shipfr doctor --links    # also every record link (blocked_by, related, parents), which reads every document
+```
+
+```text
+ok      install/node      Node 26.13.1.
+warn    install/mcp       No MCP client has an entry that starts shipfr mcp start (claude-code and codex looked at), so your agents don't reach ShipFR. (mcp.client_not_configured)
+                          fix: Run `shipfr mcp setup claude-code --write` or `shipfr mcp setup codex --write`; then `shipfr mcp doctor` to test a live connection.
+ok      data/folder       The data folder ~/.local/share/shipfr is yours alone.
+…
+No problems found, 1 warning, 14 ok; nothing was changed.
+```
+
+- It checks Node, `shipfr` on `PATH`, your MCP clients' entries, the data folder and its stores, the service, each project (its files, format, Git branch, copies in the home, attached checkouts, unfinished writes and forks, repository bindings, and in a fork its carried reviews and records), its document links and the search index.
+- Each problem has a code and a fix: a command to run, or one step. Run each, then `shipfr doctor` again.
+- It changes nothing: no file, no service started or stopped, no index rebuilt. It exits 5 when something fails, and 0 when there are only warnings.
+- On a new machine it warns that ShipFR isn't set up yet, until your first `shipfr project add`.
+- `shipfr mcp doctor` is the next step for agents: it starts the MCP server as a client would and tests a live connection ([Connect an agent](/docs/connect-an-agent/)).
+- An agent can run the same checks with MCP's `health_check`; through the running service it skips the checks of your terminal's Node, `PATH` and client files, which only `shipfr doctor` sees.
+
+The rules are in [ADR 0034](https://github.com/oneneural/shipfr/blob/main/docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#shipfr-doctor-ship-147-call-3-go-note-2).
+
+## Upgrade or remove it
+
+Upgrade by running the install command again. npm installs the release tagged `latest`.
+
+```sh
+npm install -g @oneneural/shipfr
+```
+
+Remove it with npm. Your projects and their files stay where they are.
+
+```sh
+npm uninstall -g @oneneural/shipfr
+```
+
+## Where ShipFR keeps its files
+
+ShipFR keeps two kinds of files apart.
+
+**Your projects** hold your issues, docs and decisions. A project lives in a folder of its own, in a code repository or in the ShipFR home, `~/ShipFR` by default. These files are yours to commit and share. See [Projects and repositories](/docs/projects-and-repositories/).
+
+**The data folder** holds what belongs to this machine: the registry of your projects, claims, the activity log, the search index and the local service's files.
+
+| System | Data folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/shipfr` |
+| Linux and other Unix | `$XDG_DATA_HOME/shipfr` when it is absolute, otherwise `~/.local/share/shipfr` |
+| Windows | `%LOCALAPPDATA%\shipfr` |
+
+Read commands never create the data folder; the first write does.
+Every file ShipFR writes there is listed in [the data folder](https://github.com/oneneural/shipfr/blob/main/packages/store/docs/data-folder.md).
+
+Two environment variables move them:
+
+- `SHIPFR_HOME` moves the data folder, for example to a temporary folder while you try ShipFR.
+- `SHIPFR_PROJECTS_HOME`, an absolute path, moves the ShipFR home where new projects are made.
+
+`SHIPFR_HOME` is the data folder, not the home where projects live. To try ShipFR without touching your own projects, point both somewhere new in one shell:
+
+```sh
+export SHIPFR_HOME="$(mktemp -d)"
+export SHIPFR_PROJECTS_HOME="$(mktemp -d)"
+```
+
+## Nothing leaves your machine
+
+Nothing ShipFR does reaches beyond your machine: the CLI, the service, MCP and the web app work with the network off.
