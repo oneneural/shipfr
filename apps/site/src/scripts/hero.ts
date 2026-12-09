@@ -3,13 +3,14 @@
  * this script starts it, muted and inline, unless motion is reduced, so without JavaScript nothing moves. While it
  * plays, the terminal types an agent's turn from the video's own time (lib/terminal.ts), so it keeps in step when the
  * video loops, stalls, is sought or paused; the play button pauses the video and the typing together (WCAG 2.2.2) and
- * plays them again. The terminal stays static, its whole text shown, under reduced motion and when the browser refuses
- * to play the video unasked (the button waits). When the video can't play (its files fail, break while playing or show
- * no frame in time), the poster stays, the button goes and the window straightens; the terminal, typing by then, keeps
- * its place and size and shows the turn's last lines, still, so the page doesn't move under the reader. A video that can't play is marked
- * `data-failed`, the one signal the page's styles and any other script read. Where this script will type, an inline
- * script in HeroWindow.astro has already taken `data-static` off before the first paint, so the hero keeps its height
- * when this module runs late.
+ * plays them again. The terminal stays static, its whole text shown, under reduced motion. When the browser refuses to
+ * play the video unasked (NotAllowedError), the button waits and the terminal keeps its typed copy at the turn's start,
+ * the prompt and a resting cursor, so the hero keeps its height; Play starts the video and the typing from there. When
+ * the video can't play (its files fail, break while playing or show no frame in time), the poster stays, the button goes
+ * and the window straightens; the terminal, typing by then, keeps its place and size and shows the turn's last lines,
+ * still, so the page doesn't move under the reader. A video that can't play is marked `data-failed`, the one signal the
+ * page's styles and any other script read. Where this script will type, an inline script in HeroWindow.astro has already
+ * taken `data-static` off before the first paint, so the hero keeps its height when this module runs late.
  */
 import { CHAPTERS } from "../data/hero.ts";
 import { TERMINAL } from "../data/terminal.ts";
@@ -34,7 +35,6 @@ function follow(
 	// Whether the video should be playing: yes unless motion is reduced, until the person or the browser says otherwise.
 	let playing = !still;
 	let failed = false;
-	let refused = false;
 	let frame = 0;
 	// What the typed copy shows now, so a frame that changes nothing writes nothing.
 	let shown = "";
@@ -62,8 +62,9 @@ function follow(
 	}
 
 	function show(): void {
-		// The whole text, not typed, whenever the video isn't going to play on its own.
-		const whole = (failed && !ended) || still || refused;
+		// The whole text, not typed, under reduced motion and when the video failed before the typing began. A refused
+		// video keeps the typed copy, at the turn's start, so the hero keeps its height.
+		const whole = (failed && !ended) || still;
 		if (visual.hasAttribute("data-static") !== whole) {
 			visual.toggleAttribute("data-static", whole);
 			shown = "";
@@ -98,7 +99,6 @@ function follow(
 
 	function start(): void {
 		playing = true;
-		refused = false;
 		show();
 		video.muted = true;
 		video.playsInline = true;
@@ -108,7 +108,8 @@ function follow(
 		video.play().catch((error: unknown) => {
 			// NotSupportedError: no source can play. Any other refusal (NotAllowedError: the browser won't play it
 			// unasked; AbortError: a pause or a reload came first) leaves the button showing what the video really does,
-			// and a video that isn't playing isn't waited for.
+			// and a video that isn't playing isn't waited for. The typed copy stays at the video's time: the turn's start
+			// when it never played.
 			const name = error instanceof DOMException ? error.name : "";
 			if (name === "NotSupportedError") {
 				fail();
@@ -116,7 +117,6 @@ function follow(
 			}
 			if (video.paused) unwatch();
 			playing = !video.paused;
-			refused = name === "NotAllowedError";
 			show();
 		});
 	}

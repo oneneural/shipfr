@@ -6,7 +6,7 @@ import { SITE } from "../src/data/site.ts";
 import { TERMINAL } from "../src/data/terminal.ts";
 import { FIRST_FRAME_MS } from "../src/lib/first-frame.ts";
 import { terminalAt } from "../src/lib/terminal.ts";
-import { browser, js, openPage } from "./harness.ts";
+import { browser, js, openPage, refuseAutoplay } from "./harness.ts";
 
 // The landing page, in Chrome against the built site (harness.ts): the approved copy in its order and within its rules,
 // the install command's copy button, the split hero (its layout for the screen, the tilted window, the hero video and
@@ -461,6 +461,49 @@ describe.skipIf(browser === null)("the landing page", () => {
 			expect(
 				await js(page, `getComputedStyle(document.querySelector(".term-cursor")).animationName`),
 			).not.toBe("none");
+			expect(pageErrors).toEqual([]);
+		} finally {
+			await close();
+		}
+	});
+
+	test("waits at the turn's start when the browser won't play the video unasked", async () => {
+		const normal = await openPage("/");
+		const typedHeight = await heroHeight(normal.page).finally(() => normal.close());
+		const { page, pageErrors, close } = await openPage("/", { init: refuseAutoplay(50) });
+		try {
+			await js(page, "window.__refused");
+			await page.waitForTimeout(300);
+			// The hero keeps its typed size: the prompt and a resting cursor, the Play button waiting over the video.
+			expect(await terminalOf(page)).toMatchObject({
+				static: false,
+				playing: false,
+				typed: typedAt(0),
+				typedShows: true,
+				wholeShows: false,
+				whole: WHOLE,
+			});
+			expect(await page.locator("[data-terminal-live] .term-cursor").count()).toBe(1);
+			expect(
+				await js(page, `getComputedStyle(document.querySelector(".term-cursor")).animationName`),
+			).toBe("none");
+			expect(await heroHeight(page)).toBe(typedHeight);
+			expect(await js(page, `document.querySelector("video").paused`)).toBe(true);
+			// Play starts the video and the typing from the beginning.
+			await page.getByRole("button", { name: "Play the video" }).click();
+			await expect
+				.poll(() => js<boolean>(page, `!document.querySelector("video").paused`))
+				.toBe(true);
+			expect(await page.getByRole("button", { name: "Pause the video" }).isVisible()).toBe(true);
+			expect((await terminalOf(page)).playing).toBe(true);
+			await expect
+				.poll(async () => (await terminalOf(page)).typed, { timeout: 5000 })
+				.toContain("shipfr issue next");
+			await page.getByRole("button", { name: "Pause the video" }).click();
+			const t = await js<number>(page, `document.querySelector("video").currentTime`);
+			expect(t).toBeLessThan(5);
+			expect((await terminalOf(page)).typed).toBe(typedAt(t));
+			expect(await heroHeight(page)).toBe(typedHeight);
 			expect(pageErrors).toEqual([]);
 		} finally {
 			await close();
