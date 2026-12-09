@@ -513,7 +513,7 @@ describe("failures inside ports", () => {
 		};
 		expect(await createShipfr(ports).listProjects()).toMatchObject({
 			ok: false,
-			error: { code: "internal", message: "Unexpected error: boom" },
+			error: { code: "internal", message: "Unexpected error: boom. This is a bug in ShipFR." },
 		});
 	});
 });

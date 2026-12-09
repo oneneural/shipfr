@@ -141,8 +141,8 @@ export async function mcpDoctor(
 			ran.push(
 				failure("mcp", {
 					code: "mcp.no_tools",
-					message: "ShipFR's MCP server started and listed no tools.",
-					hint: "This is a bug in ShipFR. Please report it with `shipfr --version`.",
+					message: "ShipFR's MCP server started and listed no tools. This is a bug in ShipFR.",
+					hint: "Run `shipfr diagnostics` and include the file in a report; nothing is sent.",
 				}),
 			);
 		} else if (result.value.info?.project?.uid !== project.value.uid) {

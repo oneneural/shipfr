@@ -32,6 +32,7 @@ import {
 	type McpControl,
 	type McpDoctor,
 	type McpSetup,
+	NEXT_STEPS,
 	type Outcome,
 	type ProjectDetail,
 	type ReadyList,
@@ -365,8 +366,9 @@ describe("exit codes follow the error's category", () => {
 		expect(JSON.parse(result.stdout).error).toStrictEqual({
 			code,
 			category: ERROR_CATEGORY[code],
-			message: "m",
-			hint: null,
+			// Each code's next step, when core gave none (ADR 0034); an internal error says it is a bug.
+			message: code === "internal" ? "m. This is a bug in ShipFR." : "m",
+			hint: NEXT_STEPS[code],
 			retryable: ["store.locked", "service.unavailable", "export.changed"].includes(code),
 			details: {},
 		});
@@ -1892,6 +1894,7 @@ describe("issue commands", () => {
 				"error: 2 files have the id ATL-3. (identity.ambiguous_id)",
 				"  ATL-3  .shipfr/issues/ATL-3-a.md  u1",
 				"  ATL-3  .shipfr/issues/ATL-3-b.md  u2",
+				`hint: ${NEXT_STEPS["identity.ambiguous_id"]}`,
 				"",
 			].join("\n"),
 		});
@@ -3103,7 +3106,7 @@ describe("service commands", () => {
 		expect(text).toStrictEqual({
 			code: 6,
 			stdout: "",
-			stderr: "error: Gone. (service.unavailable)\n",
+			stderr: `error: Gone. (service.unavailable)\nhint: ${NEXT_STEPS["service.unavailable"]}\n`,
 		});
 		const json = await run(["service", "stop", "--json"], fakeApi(ok(null)), { service });
 		expect(JSON.parse(json.stdout)).toMatchObject({
@@ -3296,7 +3299,9 @@ describe("agent profiles (ADR 0014)", () => {
 			recording({ ok: false, error: { code: "not_found.agent", message: "None." } }).api,
 		);
 		expect(missing.code).toBe(3);
-		expect(missing.stderr).toBe("error: None. (not_found.agent)\n");
+		expect(missing.stderr).toBe(
+			`error: None. (not_found.agent)\nhint: ${NEXT_STEPS["not_found.agent"]}\n`,
+		);
 	});
 
 	it.each([
@@ -3360,7 +3365,7 @@ describe("mcp start", () => {
 		expect(result).toStrictEqual({
 			code: 6,
 			stdout: "",
-			stderr: "error: No service. (service.start_failed)\n",
+			stderr: `error: No service. (service.start_failed)\nhint: ${NEXT_STEPS["service.start_failed"]}\n`,
 		});
 	});
 

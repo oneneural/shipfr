@@ -58,6 +58,12 @@ export interface CliIo {
 	 */
 	writeNewFile(path: string, bytes: Uint8Array): Promise<string | null>;
 	readonly stdout: OutputStream;
+	/**
+	 * True when stderr is a log rather than a person's terminal: the service's (`service start --foreground`) or an MCP
+	 * client's. A command that throws there is thrown on, so the process's crash handler logs it with its frames and
+	 * exits; in a terminal the CLI reports it as `internal`, with no stack (ADR 0034).
+	 */
+	readonly stderrIsLog?: boolean;
 	readonly stderr: OutputStream;
 	readonly api: ShipfrApi;
 	/**

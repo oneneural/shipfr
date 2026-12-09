@@ -822,6 +822,17 @@ Built as [decided](#completion-ship-99-call-2), with these choices the decision 
 - **The scripts:** bash's uses `case` lookups, no associative arrays, so it loads in macOS's bash 3.2, and joins a `--flag=value` bash split at `=`. zsh's works sourced after `compinit` or saved as `_shipfr` in `fpath`, and keeps compsys's options. fish's walks `commandline` tokens; fish 4 reads `?` as itself in a pattern, so the script never relies on it.
 - **Tests:** bash through `COMP_WORDS` and `COMPREPLY`, with a walk of the whole table; zsh through compsys on a terminal (`zpty`); fish through `complete -C`; a `shipfr` on `PATH` that fails the run if any completion starts it.
 
+## 2026-12-09: Calm errors, as built (SHIP-357.4)
+
+Built as [decided](#calm-errors-that-name-the-next-step-ship-99), with these choices the decision left open:
+
+- **Every code has a fallback,** so the test (`packages/cli/test/next-steps.test.ts`) needs no list of raise sites: it fails on a code without one, on a hint that isn't plain sentences, and on a `shipfr` command or flag in a hint that the command table doesn't have.
+- **One table for every client.** `NEXT_STEPS` and `withNextStep` are in `@shipfr/contracts`, beside `isRetryable`: the CLI's runner, MCP's envelope and the service's answers apply it, so a hint reads the same on each, and MCP's envelope equals the CLI's `--json` one. Applying it twice changes nothing.
+- **A command that throws** is `internal` in a terminal, with no stack. Where stderr is a log (`service start --foreground`, `mcp start`), the CLI throws it on, so the crash handler logs it with its frames and the process exits, as a process serving must.
+- **`internal` at the source.** The places that catch an unexpected error (core's `caught`, the service, MCP's server, service control, `mcp doctor`'s `mcp.no_tools`, the MCP client config's self-check) now say "This is a bug in ShipFR." in the message and point to `shipfr diagnostics` in the hint, so MCP and the web say what the CLI says.
+  `withNextStep` adds the sentence to any other `internal` message.
+- **The text and the envelope agree:** the CLI applies the hint before printing either.
+
 ## 2026-12-09: Two codes, and these routes in API 1.0 (ADR 0035)
 
 [ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#amendment-to-adr-0034-two-codes-and-its-routes-in-10) adds `access.read_only` and `api.version_unsupported`, each with its fallback next step, as [calm errors](#calm-errors-that-name-the-next-step-ship-99) asks of every code. The routes this record added (`checkHealth` as a read, `addProject`, `mountDocs` and `unmountDocs` as writes, with `local_only`) are part of the HTTP API's version 1.0. Under a read-only connection `checkHealth` is answered and the three writes are refused.

@@ -507,6 +507,7 @@ Every tool that writes text to a project file (36 of them: each create and edit,
 
 
 - `structuredContent` is the envelope: `schema_version`, `ok`, `command` (`project.list`, `issue.edit` and so on, as the CLI), then `data` and `meta.warnings`, or `error` with `code`, `category`, `message`, `hint`, `retryable` and `details`.
+  `hint` is never null for a known code: core's hint, or the code's next step from `NEXT_STEPS` in `@shipfr/contracts`, as the CLI prints it.
 - The one `text` content block holds the same JSON, for clients that read only text, except for a successful `issue_context` in the `markdown` format: its text block is the Markdown pack (ADR 0015, call 5), which holds every fact the envelope has.
 - A failed call sets `isError: true`.
 - There is no `outputSchema` yet; the records are described in [output](../../cli/docs/output.md).
