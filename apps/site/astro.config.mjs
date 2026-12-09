@@ -1,18 +1,11 @@
 // @ts-check
 
-import { existsSync, readdirSync } from "node:fs";
 import react from "@astrojs/react";
 import sitemap from "@astrojs/sitemap";
 import starlight from "@astrojs/starlight";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "astro/config";
 import { docsRegionsPlugin } from "./src/lib/docs-regions.ts";
-
-/** The reference pages, generated from the code (SHIP-354). Until one is there, the sidebar has no reference group. */
-const REFERENCE = new URL("./src/content/docs/docs/reference/", import.meta.url);
-const hasReference =
-	existsSync(REFERENCE) &&
-	readdirSync(REFERENCE, { recursive: true }).some((file) => /\.mdx?$/.test(String(file)));
 
 /** The shell languages whose code blocks show as a terminal, as Expressive Code's frames plugin counts them. */
 const TERMINAL = "sh,bash,shell,zsh,console";
@@ -68,9 +61,14 @@ export default defineConfig({
 						"docs/importing",
 					],
 				},
-				...(hasReference
-					? [{ label: "reference", items: [{ autogenerate: { directory: "docs/reference" } }] }]
-					: []),
+				{
+					label: "reference",
+					items: [
+						"docs/reference/cli",
+						"docs/reference/mcp-tools",
+						{ label: "HTTP API", slug: "docs/reference/http-api" },
+					],
+				},
 				{ label: "more", items: [{ label: "Changelog", link: "/changelog/" }] },
 			],
 			expressiveCode: {

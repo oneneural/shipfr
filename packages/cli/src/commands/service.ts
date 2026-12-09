@@ -156,7 +156,7 @@ export function registerService(cli: Runner, program: Command): void {
 		)
 		.option(
 			"--actor <name>",
-			"who this agent's claims are shown as (default: SHIPFR_ACTOR, else your user name), such as ship-cl",
+			"who this agent's claims are shown as (default: SHIPFR_ACTOR, else your user name), such as agent-1",
 		)
 		.option(
 			"--agent <name>",

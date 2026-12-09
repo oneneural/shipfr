@@ -14,7 +14,7 @@ export function registerAgent(cli: Runner, program: Command): void {
 	agent
 		.command("add <name>")
 		.description(
-			"add a profile: a lowercase name of letters, digits and - (such as ship-cl), unique",
+			"add a profile: a lowercase name of letters, digits and - (such as agent-1), unique",
 		)
 		.option("--client <client>", "what the agent runs in, such as claude-code or codex")
 		.option("--notes <text>", "notes for people, at most 1,000 characters")
