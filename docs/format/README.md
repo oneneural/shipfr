@@ -83,9 +83,12 @@ A JSON Schema can't say everything: a real calendar date, the rules that compare
 - **A file is valid** when it has no error.
   A file with a newer `schema_version` is read-only: shown as far as format 1 reads it, never written ([versioning](versioning.md)).
 
-A reader must give every error and warning the spec gives for a file, with its code, severity and key, and no other error or warning.
+A reader must give every error and warning the spec gives for a file, with its code, severity and key, and no other error.
 It may give notes the spec doesn't list.
 A diagnostic's message and line are for people, and a reader may word them as it likes.
+
+**Warnings of a reader's own** (informative): a reader may give further warnings of its own, such as ShipFR's `content.secret_suspected` for a file that looks like it holds a secret.
+They are never errors, never change a file's validity, and no corpus case triggers one. Conformance compares only the codes the spec lists.
 
 ## Diagnostics
 

@@ -19,6 +19,7 @@ A value of another type is `validation.wrong_type`; a string that is not a UID, 
 - **Any other `project_uid` names another project,** a UID in the descriptor's `forked_from` included: that is the project the fork was made from.
 - **The same issue twice,** in either form, counts once.
 - **Whether an entry for another project resolves** depends on which projects a reader can read, so a reader of one project gives it no diagnostic.
+  (Informative: ShipFR's `issue show` may warn `link.related_unresolved` or `link.duplicate_unresolved` when it can't reach the other project through the machine's registry. That is the tool's behaviour, not part of the format.)
 
 ## blocked_by
 
