@@ -103,6 +103,13 @@ export interface ProjectList {
 	readonly home: HomeLocation;
 }
 
+/** What bare `shipfr` reports (ADR 0034): the registered projects, and the one this folder resolves to. */
+export interface StartInfo {
+	readonly projects: readonly ProjectListItem[];
+	/** The project the folder `shipfr` ran in resolves to; null when it resolves to none. */
+	readonly current: Pick<ProjectSummary, "uid" | "key" | "name" | "path"> | null;
+}
+
 export interface WorkspaceInfo {
 	readonly data_folder: string;
 	readonly registry_path: string;

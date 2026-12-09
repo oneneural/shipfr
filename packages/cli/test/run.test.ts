@@ -2298,6 +2298,63 @@ describe("a copy of a registered project (ADR 0034)", () => {
 		expect(piped.calls).toStrictEqual([]);
 	});
 
+	it("--name keeps core's refusal and next step, except for a folder that isn't a copy (review r2)", async () => {
+		const refusing = (details: Record<string, unknown>, message: string, hint?: string) => {
+			const api = fakeApi(copyFound);
+			api.addProject = async () =>
+				({
+					ok: false,
+					error: {
+						code: "invalid_input",
+						message,
+						...(hint === undefined ? {} : { hint }),
+						details,
+					},
+				}) as never;
+			return api;
+		};
+		const moved = await run(
+			["project", "add", "--name", "X"],
+			refusing(
+				{ field: "copy", path: "/home/dana/dev/atlas", reason: "moved" },
+				"/home/dana/dev/atlas holds a project registered at another path that no longer holds it, so this is a move, not a copy. Nothing was changed.",
+				"Run `shipfr project relocate` in this folder.",
+			),
+			terminal("2"),
+		);
+		expect(moved.code).toBe(2);
+		expect(moved.stderr).toContain("so this is a move, not a copy");
+		expect(moved.stderr).toContain("Run `shipfr project relocate` in this folder.");
+		expect(moved.stderr).not.toContain("--name goes with --init");
+		const attachedHere = await run(
+			["project", "add", "--name", "X"],
+			refusing(
+				{ field: "copy", path: "/home/dana/dev/atlas", reason: "attached" },
+				"/home/dana/dev/atlas is attached as another checkout of its project: detach it first (`shipfr project detach`), then fork it. Nothing was changed.",
+			),
+			terminal("2"),
+		);
+		expect(attachedHere.stderr).toContain("detach it first");
+		const badName = await run(
+			["project", "add", "--name", "two\nlines"],
+			refusing({ field: "name" }, "The project name must be a non-empty single line."),
+			terminal("2"),
+		);
+		expect(badName.stderr).toContain("The project name must be a non-empty single line.");
+		const none = await run(
+			["project", "add", "--name", "X"],
+			refusing(
+				{ field: "copy", path: "/home/dana/dev/atlas", reason: "none" },
+				"/home/dana/dev/atlas is not a copy of a project registered at another path, so there is nothing to attach or fork. Nothing was changed.",
+			),
+			terminal("2"),
+		);
+		expect(none.code).toBe(2);
+		expect(none.stderr).toContain(
+			"--name goes with --init, or with a fork in a copy of a registered project.",
+		);
+	});
+
 	it("says when the copy's .shipfr/ couldn't be compared", async () => {
 		const api = fakeApi({
 			ok: true,

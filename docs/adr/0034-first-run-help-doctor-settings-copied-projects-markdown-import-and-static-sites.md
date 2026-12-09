@@ -1,6 +1,6 @@
 # ADR 0034: First run: help, completion, doctor, guided screens, settings, copied projects, Markdown import and static sites
 
-- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-357's plan (calls 1-A to 12-A, as recommended, and the go note's three additions). Each part names the subtask that builds it.
+- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-357's plan (calls 1-A to 12-A, as recommended, and the go note's three additions). Each part names the subtask that builds it. The grammar and help built 2026-12-09 by SHIP-357.2 ([as built](#2026-12-09-the-grammar-and-help-as-built-ship-3572)).
 - **Date:** 2026-12-09
 - **Task:** SHIP-357.1, the first subtask of M5 slice 3, first run (SHIP-357); the format for SHIP-357.2 to SHIP-357.11 and catalog items SHIP-99, SHIP-147, SHIP-192, SHIP-193, SHIP-73, SHIP-232 and SHIP-202
 - **Deciders:** the maintainers
@@ -740,13 +740,27 @@ For the next tasks:
 - Named import sources come when a pilot asks.
 - Windows: `doctor`'s permission checks report `skipped` where the platform has no modes, until slice 5.
 
+## 2026-12-09: The grammar and help, as built (SHIP-357.2)
+
+Built as [decided](#one-grammar-and-help-ship-99-call-1), with these choices the decision left open:
+
+- **Bare `shipfr` with a registry it can't read** fails as `project list` does (`store.registry_invalid`, exit 6, `command: "shipfr.start"`), rather than exit 0: the start text would otherwise say "No projects yet" over a broken `config.json`.
+  With `--project` naming a project it can't show, it fails with that error; a folder in no project is `current: null`, exit 0.
+- **The start text** names `shipfr doctor` only once the command table has `doctor` (SHIP-357.5), so it never points to a missing command.
+- **`CommandName`** is `typeof COMMAND_NAMES[number]`, a constant table in `@shipfr/contracts`, so the table test walks both ways; `shipfr.start` is the one name added.
+- **The table** takes a command's `CommandName` from its path joined with dots, with a short override list (`home` is `home.show`, `next` and `context` are `issue next`'s and `issue context`'s, `settings unset` reports `settings.set`); `issue evidence` reports `issue.evidence-list` without `--ac`.
+  A Commander `preAction` hook gives every command its name before its action runs, so a usage error the action finds carries it.
+- **Help:** `help [command]` is listed under This machine, so Shortcuts is the last group. Each shortcut's line starts with what it runs as (``as `shipfr issue next`: ``).
+  An unknown word close to a hidden command (`shipfr mcp strat`) is still pointed to it.
+- **`shipfr mcp` alone** writes its help to stderr, since stdout is the protocol's under `mcp`; every other noun without its verb writes it to stdout.
+
 ## 2026-12-09: Copied projects, as built (SHIP-357.6)
 
 As decided, with these details the decision left open:
 
 - **Imports carried into a fork.** The first `forked_from` UID an import's records are found under names its record UIDs only (`namedUnder`); every file it writes and its report carry the fork's own `uid`.
   So `--verify` accepts a carried record's `project_uid` when it is one the project owns, and a resume takes a file the stopped run wrote before the fork as written when its bytes are the plan's with that `project_uid`. Files written by the resume get the fork's `uid`.
-- **One folder, one change at a time.** A fork and an attach of the same folder both take the lock of the UID the folder holds, and read the descriptor again under it: a second fork finds it stale (`conflict.stale_revision`), an attach finds it no longer holds the project. The fork then takes the new UID's lock for its journaled write.
+- **One folder, one change at a time.** A fork and an attach of the same folder both take the lock of the UID the folder holds, and read the descriptor again under it: a second fork finds it stale (`conflict.stale_revision`), an attach finds it no longer holds the project. The fork then takes the new UID's lock for its journaled write, and holds the original's lock until it is registered, so a write to the original project waits for the fork to finish.
 - **Differences that can't be checked** (a `.shipfr/` that can't be listed) count as differences: attach warns `project.checkout_differs` without a list, and relocating into the checkout needs the same yes (`conflict.checkout_differs`, `details.differs` null).
 - **A path in one place:** relocating to a folder drops it from the entry's checkouts on every path (the registered folder gone too), and `project bind` refuses an attached checkout's path (`conflict.path_registered`).
 - **`forked_from` items** keep keys other than `uid` and `at` as written, as ADR 0001 keeps unknown keys.

@@ -82,7 +82,14 @@ export function registerProject(cli: Runner, program: Command): void {
 				...(copy === undefined && !named ? {} : { copy: copy ?? "fork" }),
 				...((copy === "fork" || named) && options.name !== undefined ? { name: options.name } : {}),
 			});
-			if (named && !outcome.ok && outcome.error.code === "invalid_input") {
+			// A folder that isn't a copy at all: --name alone was a mistake of flags. Every other refusal (a moved
+			// folder, an attached one, a bad name) keeps core's message and next step.
+			if (
+				named &&
+				!outcome.ok &&
+				outcome.error.code === "invalid_input" &&
+				outcome.error.details?.["reason"] === "none"
+			) {
 				return cli.usage(
 					"--name goes with --init, or with a fork in a copy of a registered project.",
 				);

@@ -344,6 +344,32 @@ describe("detach", () => {
 	});
 });
 
+describe("--name with a copy (review r2)", () => {
+	it("refuses a name of two lines before the question, writing nothing", async () => {
+		const ports = copied();
+		const result = await createShipfr(ports).addProject({
+			cwd: COPY,
+			copy: "fork",
+			name: "two\nlines",
+		});
+		expect(result).toMatchObject({
+			ok: false,
+			error: { code: "invalid_input", details: { field: "name" } },
+		});
+		expect(ports.registry.writes).toBe(0);
+	});
+
+	it("says why a folder is no copy, in details.reason", async () => {
+		const ports = copied();
+		ports.registry.entries = [{ ...atlas, checkouts: [{ path: COPY, added_at: ADDED }] }];
+		const result = await createShipfr(ports).addProject({ cwd: COPY, copy: "fork", name: "X" });
+		expect(result).toMatchObject({
+			ok: false,
+			error: { code: "invalid_input", details: { field: "copy", path: COPY, reason: "attached" } },
+		});
+	});
+});
+
 describe("folders that can't be compared (review r1)", () => {
 	it("attach says so, with no list of differences", async () => {
 		const ports = copied();

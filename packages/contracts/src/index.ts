@@ -300,6 +300,7 @@ export {
 	type UpdateDocInput,
 } from "./docs.ts";
 export {
+	COMMAND_NAMES,
 	type CommandName,
 	ENVELOPE_VERSION,
 	type Envelope,
@@ -755,6 +756,7 @@ export type {
 	ProjectUnregisterResult,
 	RelocateOutcome,
 	RelocateProjectResult,
+	StartInfo,
 	WorkspaceInfo,
 } from "./records.ts";
 export {

@@ -102,6 +102,12 @@ function checkCopyInput(input: AddProjectInput): Outcome<null> {
 			{ details: { field: "name" } },
 		);
 	}
+	// Before the copy is looked at, so a person asked attach-or-fork isn't asked for a name that can't be used.
+	if (input.name !== undefined && !isSingleLine(input.name)) {
+		return failure("invalid_input", "The project name must be a non-empty single line.", {
+			details: { field: "name" },
+		});
+	}
 	return success(null);
 }
 
@@ -243,7 +249,7 @@ function notACopy<T>(root: string, why: "worktree" | "attached" | "moved" | "non
 				: null;
 	return failure("invalid_input", `${message} Nothing was changed.`, {
 		...(hint === null ? {} : { hint }),
-		details: { field: "copy", path: root },
+		details: { field: "copy", path: root, reason: why },
 	});
 }
 

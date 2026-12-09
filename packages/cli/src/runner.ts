@@ -27,6 +27,8 @@ export interface Runner {
 	/** The command the run is for, as its envelope names it; a usage error is reported under it. */
 	ran: CommandName;
 	exitCode: number;
+	/** The hint a usage error gives: the help of the command the arguments reach (ADR 0034). */
+	helpHint: () => string;
 	/** Prints an outcome as an envelope (--json) or as text, and sets the exit code from its error category. */
 	report<T>(
 		command: CommandName,
@@ -77,6 +79,7 @@ export function createRunner(io: CliIo, json: boolean): Runner {
 		ctx,
 		ran: "shipfr",
 		exitCode: EXIT_OK,
+		helpHint: () => "Run `shipfr --help`.",
 		report<T>(
 			command: CommandName,
 			outcome: Outcome<T>,
@@ -136,8 +139,7 @@ export function createRunner(io: CliIo, json: boolean): Runner {
 			}
 			cli.exitCode = EXIT_CODE[category];
 		},
-		usage: (message) =>
-			cli.fail(cli.ran, { code: "invalid_input", message, hint: "Run `shipfr --help` for usage." }),
+		usage: (message) => cli.fail(cli.ran, { code: "invalid_input", message, hint: cli.helpHint() }),
 		wholeNumber(text, flag) {
 			if (text === undefined) return undefined;
 			if (!/^\d{1,9}$/.test(text)) {
