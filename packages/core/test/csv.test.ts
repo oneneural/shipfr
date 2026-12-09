@@ -29,6 +29,15 @@ describe("parseCsv", () => {
 		]);
 	});
 
+	it("reads lone CR line ends, as old spreadsheet exports write them", () => {
+		const parsed = ok("Ticket,Summary\rOPS-1,Rotate keys\rOPS-2,Renew cert\r");
+		expect(parsed.header).toStrictEqual(["Ticket", "Summary"]);
+		expect(parsed.rows).toStrictEqual([
+			{ row: 2, line: 2, cells: ["OPS-1", "Rotate keys"] },
+			{ row: 3, line: 3, cells: ["OPS-2", "Renew cert"] },
+		]);
+	});
+
 	it("reads past a byte order mark, a last row without a line end, and trims header names", () => {
 		const parsed = ok("﻿ Ticket ,Summary\nOPS-1,One");
 		expect(parsed.header).toStrictEqual(["Ticket", "Summary"]);
