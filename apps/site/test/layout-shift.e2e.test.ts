@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { afterAll, describe, expect, test } from "vitest";
-import { browser, DIST, js, openPage } from "./harness.ts";
+import { browser, DIST, js, openPage, refuseAutoplay } from "./harness.ts";
 
 // SHIP-355.1: on a phone, the docs don't move once they have painted, while they load slowly. PageSpeed Insights gave
 // the Quickstart a Cumulative Layout Shift of 0.247: its Chrome on Linux painted the text in a system font much wider
@@ -233,53 +233,108 @@ describe.skipIf(browser === null)("a page on a phone, loading slowly", () => {
 	);
 });
 
+/**
+ * Opens the landing page at a size, its scripts held until after the first paint or not, with an init script of the
+ * test's own, and returns its layout shifts once its fonts are in. With `held`, it checks the hero's script really was
+ * held: it had not run at the first paint, and has by the end.
+ */
+async function landingShifts(
+	{
+		width,
+		height,
+		held,
+		init = "",
+	}: { width: number; height: number; held: boolean; init?: string },
+	settled: (page: Page) => Promise<void> = async () => {},
+): Promise<{ total: number; shifts: { value: number; sources: string[] }[] }> {
+	let painted: () => void = () => {};
+	const firstPaint = new Promise<void>((resolve) => {
+		painted = resolve;
+	});
+	const opened = await openPage("/", {
+		width,
+		height,
+		init: `${RECORD}\n${init}`,
+		before: async (page) => {
+			if (!held) return;
+			await page.exposeFunction("__shipfrPainted", () => painted());
+			// Every external script waits until the page has painted and a little more, as on a slow phone whose first
+			// paint comes before its scripts have arrived. The hero's script is an inline module, which no route sees:
+			// it waits because module scripts run in document order, behind the page's external module (Astro's
+			// prefetch script). The test checks that it did, so a build that ships the scripts otherwise fails here
+			// instead of passing without holding the hero back. The page's load waits for them all.
+			await page.route(/\.js$/, async (route) => {
+				await firstPaint;
+				await new Promise((resolve) => setTimeout(resolve, 200));
+				await route.continue();
+			});
+		},
+	});
+	try {
+		await settled(opened.page);
+		const result = await shiftsAfterFonts(opened.page);
+		if (held) {
+			// The hero's script had not run at the first paint, and has run by the end.
+			const hero = await js<{ atPaint: boolean | null; atEnd: boolean }>(
+				opened.page,
+				`({ atPaint: window.__heroAtPaint, atEnd: document.querySelector("[data-hero-play]").hasAttribute("data-state") })`,
+			);
+			expect(
+				hero,
+				"the hero's script ran before the first paint, so this load held nothing back",
+			).toEqual({
+				atPaint: false,
+				atEnd: true,
+			});
+		}
+		return result;
+	} finally {
+		await opened.close();
+	}
+}
+
+const SIZES = [
+	{ width: 412, height: 823 },
+	{ width: 1280, height: 800 },
+];
+
 describe.skipIf(browser === null)("the landing page, its scripts late", () => {
-	test.each([
-		{ width: 412, height: 823 },
-		{ width: 1280, height: 800 },
-	])(
+	test.each(SIZES)(
 		"/ doesn't move when its scripts start after the first paint, at $width px",
-		async ({ width, height }) => {
-			let painted: () => void = () => {};
-			const firstPaint = new Promise<void>((resolve) => {
-				painted = resolve;
-			});
-			const opened = await openPage("/", {
-				width,
-				height,
-				init: RECORD,
-				before: async (page) => {
-					await page.exposeFunction("__shipfrPainted", () => painted());
-					// Every external script waits until the page has painted and a little more, as on a slow phone whose first
-					// paint comes before its scripts have arrived. The hero's script is an inline module, which no route sees:
-					// it waits because module scripts run in document order, behind the page's external module (Astro's
-					// prefetch script). The test checks that it did, so a build that ships the scripts otherwise fails here
-					// instead of passing without holding the hero back. The page's load waits for them all.
-					await page.route(/\.js$/, async (route) => {
-						await firstPaint;
-						await new Promise((resolve) => setTimeout(resolve, 200));
-						await route.continue();
-					});
+		async (size) => {
+			const { total, shifts } = await landingShifts({ ...size, held: true });
+			expect(total, describeShifts(shifts)).toBeLessThan(0.01);
+		},
+	);
+});
+
+// SHIP-355.3: a browser may refuse to play the hero video unasked (`NotAllowedError`: iOS Low Power Mode, Safari's
+// "Never Auto-Play"). The hero used to show its whole text then, taller than the typed copy, so the page moved (0.18 at
+// 412 px and 0.36 at 1280 px with a refusal 50 to 150 ms after play()). It now keeps the typed copy at the turn's start,
+// the play button waiting. How soon a real browser refuses isn't known, so the refusal comes at once (a microtask),
+// after 50 ms and after 150 ms, with the page's scripts held until after the first paint and not.
+describe.skipIf(browser === null)("the landing page, its video refused", () => {
+	test.each(
+		SIZES.flatMap((size) =>
+			[0, 50, 150].flatMap((delay) => [false, true].map((held) => ({ ...size, delay, held }))),
+		),
+	)(
+		"/ doesn't move when the browser refuses its video after $delay ms, at $width px, scripts held: $held",
+		async ({ width, height, delay, held }) => {
+			let end: { static: boolean; button: string | undefined } | undefined;
+			const { total, shifts } = await landingShifts(
+				{ width, height, held, init: refuseAutoplay(delay) },
+				async (page) => {
+					await js(page, "window.__refused");
+					end = await js(
+						page,
+						`({ static: document.querySelector("[data-hero-visual]").hasAttribute("data-static"), button: document.querySelector("[data-hero-play]").dataset.state })`,
+					);
 				},
-			});
-			try {
-				const { total, shifts } = await shiftsAfterFonts(opened.page);
-				// The hero's script had not run at the first paint, and has run by the end.
-				const hero = await js<{ atPaint: boolean | null; atEnd: boolean }>(
-					opened.page,
-					`({ atPaint: window.__heroAtPaint, atEnd: document.querySelector("[data-hero-play]").hasAttribute("data-state") })`,
-				);
-				expect(
-					hero,
-					"the hero's script ran before the first paint, so this load held nothing back",
-				).toEqual({
-					atPaint: false,
-					atEnd: true,
-				});
-				expect(total, describeShifts(shifts)).toBeLessThan(0.01);
-			} finally {
-				await opened.close();
-			}
+			);
+			expect(total, describeShifts(shifts)).toBeLessThan(0.01);
+			// The refusal came, and the hero waits for Play with its terminal typed.
+			expect(end).toEqual({ static: false, button: "paused" });
 		},
 	);
 });
