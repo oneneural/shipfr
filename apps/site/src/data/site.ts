@@ -16,10 +16,11 @@ export const SITE = {
 } as const;
 
 /**
- * "Send feedback" on a docs page: the bug form, with the page's address on shipfr.dev in "What happened" (the form's
- * `actual` field; a field's id in the query prefills it). A plain link, built at build time: nothing is sent to us.
+ * "Send feedback" on a docs page: the Docs feedback form, with the page's address on shipfr.dev in its "Page" field
+ * (the form's `page` id; a field's id in the query prefills it). A plain link, built at build time: nothing is sent to
+ * us. Only the path comes from the page, so the address is always on shipfr.dev, whichever host built the site.
  */
 export function docsFeedback(path: string): string {
 	const page = new URL(path, SITE.url).href;
-	return `${SITE.repo}/issues/new?template=bug_report.yml&actual=${encodeURIComponent(`Page: ${page}\n\n`)}`;
+	return `${SITE.repo}/issues/new?template=docs.yml&page=${encodeURIComponent(page)}`;
 }
