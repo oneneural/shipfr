@@ -80,7 +80,11 @@ const issueRules = (status: ValueCheck): FileRules => ({
 	reserved: new Set(["updated_at", "aliases", "rank"]),
 });
 
-const FORM_RULES = issueRules(statusForm);
+/**
+ * The issue key table, `status` checked for its form only. Exported for the test that keeps the spec's key table
+ * (docs/format/issues.md) equal to it.
+ */
+export const ISSUE_RULES = issueRules(statusForm);
 const SIMPLE_RULES = issueRules(oneOf(SIMPLE_WORKFLOW.states.map((state) => state.slug)));
 
 /**
@@ -94,6 +98,6 @@ export function validateIssue(
 	states?: readonly string[] | null,
 ): FileValidation {
 	const rules =
-		states === undefined ? SIMPLE_RULES : states === null ? FORM_RULES : issueRules(oneOf(states));
+		states === undefined ? SIMPLE_RULES : states === null ? ISSUE_RULES : issueRules(oneOf(states));
 	return validateFrontmatter(source, rules);
 }

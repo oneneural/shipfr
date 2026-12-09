@@ -1,2 +1,4 @@
 # Test fixtures are byte-exact: no line-ending conversion, no diff filters.
 **/test/fixtures/** -text
+# The format corpus is byte-exact too: each example in docs/format/ is one of its files.
+docs/format/conformance/** -text
