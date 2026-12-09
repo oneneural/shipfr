@@ -3,11 +3,13 @@
  * this script starts it, muted and inline, unless motion is reduced, so without JavaScript nothing moves. While it
  * plays, the current chapter is marked (`aria-current`) and its bar fills; the play button pauses it (WCAG 2.2.2) and
  * plays it again. The timeline stays static, every chapter shown in full, under reduced motion and when the video can't
- * play: its files fail or break while playing (the poster stays and the button goes) or the browser refuses to play it
- * unasked (the button waits).
+ * play: its files fail, break while playing or show no frame in time (the poster stays and the button goes), or the
+ * browser refuses to play it unasked (the button waits). A video that can't play is marked `data-failed`, the one
+ * signal the page's styles and any other script read.
  */
 import { CHAPTERS, LOOP_SECONDS } from "../data/hero.ts";
 import { chapterAt, chapterProgress } from "../lib/chapters.ts";
+import { watchFirstFrame } from "../lib/first-frame.ts";
 
 const video = document.querySelector<HTMLVideoElement>("[data-hero-video]");
 const timeline = document.querySelector<HTMLElement>("[data-timeline]");
@@ -22,6 +24,8 @@ function follow(video: HTMLVideoElement, timeline: HTMLElement, button: HTMLButt
 	let failed = false;
 	let refused = false;
 	let frame = 0;
+	// Ends the watch for the first frame of the current start (lib/first-frame.ts).
+	let unwatch = (): void => {};
 
 	function paint(): void {
 		const t = video.currentTime;
@@ -54,11 +58,17 @@ function follow(video: HTMLVideoElement, timeline: HTMLElement, button: HTMLButt
 	}
 
 	function fail(): void {
+		if (failed) return;
+		// The mark may already be there (HeroVideo.astro's last source). The video stops, so a frame that arrives late
+		// can't start moving once the button that pauses it has gone.
+		video.dataset.failed = "";
 		// The button goes with the video; if it had focus (Play pressed with no cut to load), the timeline under it takes
 		// focus, so a keyboard user keeps their place instead of starting again from the top of the page.
 		const focused = document.activeElement === button;
 		failed = true;
 		playing = false;
+		unwatch();
+		video.pause();
 		cancelAnimationFrame(frame);
 		show();
 		if (focused) timeline.focus();
@@ -70,14 +80,19 @@ function follow(video: HTMLVideoElement, timeline: HTMLElement, button: HTMLButt
 		show();
 		video.muted = true;
 		video.playsInline = true;
+		// A video that never loads and never errors sends no signal: without a frame in time, it has failed.
+		unwatch();
+		unwatch = watchFirstFrame(video, fail);
 		video.play().catch((error: unknown) => {
 			// NotSupportedError: no source can play. Any other refusal (NotAllowedError: the browser won't play it
-			// unasked; AbortError: a pause or a reload came first) leaves the button showing what the video really does.
+			// unasked; AbortError: a pause or a reload came first) leaves the button showing what the video really does,
+			// and a video that isn't playing isn't waited for.
 			const name = error instanceof DOMException ? error.name : "";
 			if (name === "NotSupportedError") {
 				fail();
 				return;
 			}
+			if (video.paused) unwatch();
 			playing = !video.paused;
 			refused = name === "NotAllowedError";
 			show();
@@ -89,6 +104,12 @@ function follow(video: HTMLVideoElement, timeline: HTMLElement, button: HTMLButt
 	video.querySelector("source:last-of-type")?.addEventListener("error", fail);
 	// A cut that loads but breaks (a decoding error, the network gone mid-file) fails on the video itself.
 	video.addEventListener("error", fail);
+	// A video left with no source says so in its network state, which a browser may report without an error event.
+	const noSource = (): void => {
+		if (video.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) fail();
+	};
+	video.addEventListener("stalled", noSource);
+	video.addEventListener("emptied", noSource);
 	video.addEventListener("timeupdate", paint);
 	video.addEventListener("seeked", paint);
 	video.addEventListener("playing", () => {
@@ -97,7 +118,9 @@ function follow(video: HTMLVideoElement, timeline: HTMLElement, button: HTMLButt
 	});
 	button.addEventListener("click", () => {
 		if (playing) {
+			// Paused before its first frame, the video may stop loading: that is the person's choice, not a failure.
 			playing = false;
+			unwatch();
 			video.pause();
 			show();
 		} else start();
