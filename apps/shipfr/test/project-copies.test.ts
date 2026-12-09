@@ -237,6 +237,39 @@ describe("fork (ADR 0034, call 7)", () => {
 		expect(readFileSync(m.registryPath)).toStrictEqual(registry);
 	});
 
+	it("forks a copy whose forked_from is an empty list, the list in its place", async () => {
+		const { m, atlas, copy } = await copied();
+		const original = snapshot(atlas);
+		const path = join(copy, DESCRIPTOR);
+		writeFileSync(
+			path,
+			readFileSync(path, "utf8").replace(/^uid: .*$/m, (line) => `${line}\nforked_from: []`),
+		);
+		const descriptor = readFileSync(path, "utf8");
+		const forked = await m.run(["project", "add", "--fork", "--json"], copy);
+		expect(forked.code, forked.stderr).toBe(0);
+		const value = success<AddProjectResult>(forked).data;
+		expect(value).toMatchObject({
+			outcome: "forked",
+			project: { forked_from: [{ uid: ATLAS_UID, at: "2026-11-29T12:00:00Z" }] },
+		});
+		expect(readFileSync(path, "utf8")).toBe(
+			descriptor
+				.replace(`uid: "${ATLAS_UID}"`, `uid: "${value.project.uid}"`)
+				.replace(
+					"forked_from: []\n",
+					`forked_from:\n  - uid: "${ATLAS_UID}"\n    at: "2026-11-29T12:00:00Z"\n`,
+				),
+		);
+		expect(snapshot(atlas)).toStrictEqual(original);
+		const created = success<IssueCreate>(
+			await m.run(["issue", "create", "--title", "In the fork", "--json"], copy),
+		);
+		expect(readFileSync(join(copy, created.data.issue.file), "utf8")).toContain(
+			`project_uid: "${value.project.uid}"`,
+		);
+	});
+
 	it("takes an empty forked_from as none: the project reads and writes as one never forked", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");

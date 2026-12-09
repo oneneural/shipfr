@@ -642,26 +642,31 @@ describe("fork", () => {
 		expect(ports.registry.writes).toBe(0);
 	});
 
-	it("reads an empty forked_from as none, but adds a fork only to a block list, writing nothing", async () => {
-		const ports = copied();
-		const flow = descriptorText(ATLAS_UID, "ATL", "Atlas", ["forked_from: []"]);
-		ports.content.descriptor(COPY, flow);
-		const result = await createShipfr(ports).addProject({
-			cwd: COPY,
-			copy: "fork",
-			expected_revision: revisionOf(encoder.encode(flow)),
-		});
-		expect(result).toMatchObject({
-			ok: false,
-			error: {
-				code: "validation.failed",
-				hint: expect.stringContaining("forked_from must be a block list"),
-				details: { diagnostics: [expect.objectContaining({ code: "refused.value_shape" })] },
-			},
-		});
-		expect(decoder.decode((await ports.content.readDescriptorBytes(COPY)) ?? undefined)).toBe(flow);
-		expect(ports.registry.writes).toBe(0);
-	});
+	it.each([
+		["an empty list", "forked_from: []"],
+		["null", "forked_from: null"],
+	])(
+		"forks a copy whose forked_from is %s as one with none, the list in its place",
+		async (_name, line) => {
+			const ports = copied();
+			const none = descriptorText(ATLAS_UID, "ATL", "Atlas", [line]);
+			ports.content.descriptor(COPY, none);
+			const result = await fork(ports);
+			expect(result).toMatchObject({
+				ok: true,
+				value: {
+					outcome: "forked",
+					project: { uid: NEW_UID, forked_from: [{ uid: ATLAS_UID, at: NOW }] },
+				},
+			});
+			expect(decoder.decode((await ports.content.readDescriptorBytes(COPY)) ?? undefined)).toBe(
+				none
+					.replace(`uid: "${ATLAS_UID}"`, `uid: "${NEW_UID}"`)
+					.replace(line, `forked_from:\n  - uid: "${ATLAS_UID}"\n    at: "${NOW}"`),
+			);
+			expect(ports.registry.entries.map((entry) => entry.uid)).toContain(NEW_UID);
+		},
+	);
 
 	it("settles a fork killed before its descriptor was written, then asks again", async () => {
 		const ports = copied();
