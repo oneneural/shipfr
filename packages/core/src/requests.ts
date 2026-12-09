@@ -610,9 +610,8 @@ function faultOf(request: RequestFile, resolution: ResolutionFile): ResolutionFa
 	return resolution.option === null && resolution.body !== null ? null : "bad_answer";
 }
 
-const FAULT_MESSAGE: Readonly<Record<ResolutionFault, string>> = {
-	invalid:
-		"The resolution file breaks a rule or names another request, so it doesn't resolve the request.",
+/** Each fault's note; an invalid resolution has none, since its errors say what is wrong. */
+const FAULT_MESSAGE: Readonly<Record<Exclude<ResolutionFault, "invalid">, string>> = {
 	no_seal:
 		"The resolution has no seal: ShipFR didn't write it, so it doesn't resolve the request. Remove it by hand to answer here.",
 	bad_seal:
