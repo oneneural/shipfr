@@ -547,6 +547,30 @@ describe("issue show across projects", () => {
 		expect(shown.unread).toMatchObject([{ uid: GONE_UID, path: GONE, reason: "unavailable" }]);
 	});
 
+	it("gives an entry naming the issue itself one error, in either form or both", async () => {
+		const self = (lines: readonly string[]) =>
+			workspace({ atl: { "ATL-1-one.md": atlIssue(1, "todo", lines) } });
+		const errors = async (lines: readonly string[]) => {
+			const shown = await self(lines).show("ATL-1");
+			return shown.issue.diagnostics
+				.filter((d) => d.severity === "error")
+				.map((d) => [d.code, d.key]);
+		};
+		const one = [["validation.bad_value", "blocked_by"]];
+		expect(await errors(["blocked_by:", ...mapping(ATLAS_UID, uid(1))])).toStrictEqual(one);
+		expect(await errors([`blocked_by: [${uid(1)}]`])).toStrictEqual(one);
+		expect(
+			await errors(["blocked_by:", `  - ${uid(1)}`, ...mapping(ATLAS_UID, uid(1))]),
+		).toStrictEqual(one);
+		// The list as `issue list` reads it says the same.
+		const listed = value(
+			await self([`blocked_by: [${uid(1)}]`]).api.listIssues({ scope: { cwd: ATL } }),
+		);
+		expect(
+			listed.issues[0]?.diagnostics.filter((d) => d.severity === "error").map((d) => d.code),
+		).toStrictEqual(["validation.bad_value"]);
+	});
+
 	it("shows an issue without cross-project entries exactly as before", async () => {
 		const t = workspace({
 			atl: {

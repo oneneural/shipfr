@@ -100,7 +100,12 @@ export async function lookupIssues(
 	for (const { name, stamp, read } of reads) {
 		// A file removed between listing and reading is gone, not a problem.
 		if (read.kind !== "missing")
-			fresh.push({ name, stamp, read, file: viewIssue(name, read, slugs, credentials) });
+			fresh.push({
+				name,
+				stamp,
+				read,
+				file: viewIssue(name, read, project.uid, slugs, credentials),
+			});
 	}
 	const files = sortByNumber([
 		...[...standIns].map(([name, row]) => standInIssue(name, valuesOf(row, slugs))),
@@ -118,7 +123,7 @@ export async function lookupIssues(
 				if (row === undefined) continue;
 				const read = await content.readIssueFile(project.path, name);
 				if (read.kind === "missing") return everything();
-				const file = viewIssue(name, read, slugs, credentials);
+				const file = viewIssue(name, read, project.uid, slugs, credentials);
 				if (!sameValues(file, valuesOf(row, slugs))) return everything();
 				replaced.set(name, file);
 			}
@@ -137,7 +142,7 @@ export async function lookupIssues(
 				projectUid: project.uid,
 				indexedAt: ports.clock.now().toISOString(),
 				put: fresh.map(({ name, stamp, read, file }) => ({
-					entry: entryOf(name, stamp, read, file, slugs),
+					entry: entryOf(name, stamp, read, file, project.uid, slugs),
 					expected: rows?.get(name)?.stamp ?? null,
 				})),
 				drop: gone.map(([name, row]) => ({ key: `issue:${name}` as const, expected: row.stamp })),
@@ -211,9 +216,12 @@ function entryOf(
 	stamp: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
 	file: IssueFile,
+	home: string,
 	slugs: readonly string[] | null,
 ): IndexEntry {
 	const detail =
-		slugs === null || file.detail.status !== null ? file.detail : viewIssue(name, read).detail;
+		slugs === null || file.detail.status !== null
+			? file.detail
+			: viewIssue(name, read, home).detail;
 	return issueEntryOf(name, stamp, detail);
 }

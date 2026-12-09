@@ -50,9 +50,11 @@ import { errorCode } from "./io-failure.ts";
  * (SHIP-330.3): a body link's `line` counts the file's lines, frontmatter included, so a broken link is reported where
  * a person finds it; an index whose lines counted from the body is built again. 11 (SHIP-330.5): a document's
  * `archived_at`, so an archived document ranks after active hits and is marked. 12 (SHIP-346.4, ADR 0033): every
- * text column has its secrets masked, so an index that stored them unmasked is built again.
+ * text column has its secrets masked, so an index that stored them unmasked is built again. 13 (ADR 0037, C6): an
+ * issue's `blocked_by` rows take a link mapping as this project's when it names the descriptor's `uid`, not the
+ * file's `project_uid`, so a fork's rows split the old way are built again.
  */
-export const INDEX_SCHEMA_VERSION = 12;
+export const INDEX_SCHEMA_VERSION = 13;
 
 /** `PRAGMA application_id`, "SHPI": tells the index from the runtime store ("SHPR") and any other database. */
 const APPLICATION_ID = 0x53485049;

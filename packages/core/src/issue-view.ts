@@ -54,6 +54,7 @@ interface KeptViews {
 	readonly revision: string;
 	readonly views: {
 		readonly name: string;
+		readonly home: string;
 		readonly states: readonly string[] | null;
 		/** The live credentials it was checked for, joined. */
 		readonly credentials: string;
@@ -66,14 +67,17 @@ const VIEWS_PER_PARSE = 4;
 
 /**
  * The views of parses that can't change. A content reader may give back the same frozen parse while a file's bytes
- * are the same (the store does); a view depends only on that parse, the file name, the states and the time the file
- * was changed, so it is checked once per revision and reused. A view is kept only as long as its parse is.
+ * are the same (the store does); a view depends only on that parse, the file name, the project's uid, the states and
+ * the time the file was changed, so it is checked once per revision and reused. A view is kept only as long as its
+ * parse is.
  */
 const kept = new WeakMap<object, KeptViews>();
 
 /**
- * An issue file as it is on disk: its values where they follow their rule, and every problem on its own. `states`
- * are the slugs of the project's workflow; without them the status is checked only for its form.
+ * An issue file as it is on disk: its values where they follow their rule, and every problem on its own. `home` is
+ * the project descriptor's `uid`: a link mapping naming it is this project's, and any other names another project,
+ * whatever the file's own `project_uid` (a fork's carried record has the former one, ADR 0034). `states` are the slugs
+ * of the project's workflow; without them the status is checked only for its form.
  *
  * A view of a frozen parse is frozen and reused while the parse is the same object with the same revision; only its
  * `updated_at` is taken from each read. Checks across files are never kept: they run on every read of the set.
@@ -81,12 +85,13 @@ const kept = new WeakMap<object, KeptViews>();
 export function viewIssue(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
+	home: string,
 	states?: readonly string[] | null,
 	/** ShipFR's live credentials, for a show that has them (ADR 0033): its file's `content.secret_suspected` says so. */
 	credentials: readonly string[] = [],
 ): IssueFile {
 	if (read.kind !== "read" || !Object.isFrozen(read.source)) {
-		return checkIssue(name, read, states, credentials);
+		return checkIssue(name, read, home, states, credentials);
 	}
 	const joined = credentials.join("\n");
 	const { source } = read;
@@ -98,13 +103,17 @@ export function viewIssue(
 	}
 	let view = views.views.find(
 		(entry) =>
-			entry.name === name && sameStates(entry.states, wanted) && entry.credentials === joined,
+			entry.name === name &&
+			entry.home === home &&
+			sameStates(entry.states, wanted) &&
+			entry.credentials === joined,
 	)?.view;
 	if (view === undefined) {
-		view = freezeView(checkIssue(name, read, wanted, credentials));
+		view = freezeView(checkIssue(name, read, home, wanted, credentials));
 		if (views.views.length >= VIEWS_PER_PARSE) views.views.shift();
 		views.views.push({
 			name,
+			home,
 			states: wanted === null ? null : [...wanted],
 			credentials: joined,
 			view,
@@ -138,6 +147,7 @@ function deepFreeze(value: unknown): void {
 function checkIssue(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
+	home: string,
 	states?: readonly string[] | null,
 	credentials: readonly string[] = [],
 ): IssueFile {
@@ -196,13 +206,8 @@ function checkIssue(
 	const criteriaView = criteriaOf(criteria, source.bodyLine);
 	const value = (key: string): unknown =>
 		validation.brokenKeys.has(key) ? null : (source.data[key] ?? null);
-	const links = linkEntriesOf(
-		value("blocked_by"),
-		value("project_uid") as string | null,
-		value("uid") as string | null,
-	);
-	const home = value("project_uid") as string | null;
 	const self = value("uid") as string | null;
+	const links = linkEntriesOf(value("blocked_by"), home, self);
 	const relatedShown = shownLinks(writtenLinks(value("related")), home);
 	const duplicate = writtenLink(value("duplicate_of"));
 	const duplicateShown = duplicate === null ? [] : shownLinks([duplicate], home);
@@ -350,13 +355,14 @@ export function standInIssue(name: string, values: StandInValues): IssueFile {
  * readable number until a move gives it a rank.
  */
 /**
- * A valid `blocked_by` split by ADR 0013's two forms: this project's UIDs (a mapping naming the issue's own project
- * reads as its plain UID), and the entries naming another project, each issue once, in file order. `self` is true when
- * a mapping names the issue itself, which is an error.
+ * A valid `blocked_by` split by ADR 0013's two forms: this project's UIDs (a mapping naming `home`, the descriptor's
+ * `uid`, reads as its plain UID), and the entries naming another project, each issue once, in file order. `self` is
+ * true when an entry of this project, in either form, names the issue itself: one error for the file, however many
+ * entries do.
  */
 function linkEntriesOf(
 	raw: unknown,
-	projectUid: string | null,
+	home: string,
 	uid: string | null,
 ): { same: string[]; cross: CrossProjectEntry[]; self: boolean } {
 	const same: string[] = [];
@@ -365,11 +371,12 @@ function linkEntriesOf(
 	if (!Array.isArray(raw)) return { same, cross, self };
 	for (const entry of raw) {
 		if (typeof entry === "string") {
+			if (entry === uid) self = true;
 			same.push(entry);
 			continue;
 		}
 		const { project_uid, issue_uid } = entry as CrossProjectEntry;
-		if (project_uid === projectUid) {
+		if (project_uid === home) {
 			if (issue_uid === uid) self = true;
 			if (!same.includes(issue_uid)) same.push(issue_uid);
 		} else if (
@@ -396,10 +403,10 @@ function writtenLink(raw: unknown): LinkEntry | null {
 }
 
 /**
- * Entries as `IssueDetail` shows them (ADR 0031), in file order, each issue once: a mapping naming the issue's own
- * project as its plain UID.
+ * Entries as `IssueDetail` shows them (ADR 0031), in file order, each issue once: a mapping naming `home`, the
+ * descriptor's `uid`, as its plain UID.
  */
-function shownLinks(written: readonly LinkEntry[], home: string | null): LinkEntry[] {
+function shownLinks(written: readonly LinkEntry[], home: string): LinkEntry[] {
 	const shown: LinkEntry[] = [];
 	const seen = new Set<string>();
 	for (const entry of written) {
@@ -423,7 +430,7 @@ function selfEntryDiagnostic(
 		message:
 			key === "related"
 				? "`related` must be a list of issue UIDs, or mappings of project_uid and issue_uid; one names the issue itself."
-				: "`blocked_by` must be a list of issue UIDs, or mappings of project_uid and issue_uid; one mapping names the issue itself.",
+				: "`blocked_by` must be a list of issue UIDs, or mappings of project_uid and issue_uid; one names the issue itself.",
 		...locate(source)(key),
 	};
 }

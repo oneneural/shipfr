@@ -361,7 +361,7 @@ export async function listDocLinks(
 		}
 		const read = await content.readIssueFile(project.path, name);
 		if (read.kind === "missing") return null;
-		const { detail } = viewIssue(name, read);
+		const { detail } = viewIssue(name, read, project.uid);
 		return {
 			file: `${ISSUES_FOLDER}/${name}`,
 			source: "issue",

@@ -786,8 +786,28 @@ describe("secrets (SHIP-346.4, ADR 0033)", () => {
 		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
 		expect(await session.stamps(P)).toStrictEqual(new Map());
 		index.close();
-		expect(INDEX_SCHEMA_VERSION).toBe(12);
-		expect(header(path).version).toBe(12);
+		expect(INDEX_SCHEMA_VERSION).toBeGreaterThanOrEqual(12);
+		expect(header(path).version).toBe(INDEX_SCHEMA_VERSION);
+	});
+});
+
+describe("a fork's links (ADR 0037, C6)", () => {
+	it("takes a version 12 index, which split links by the file's project, for an older one: emptied and built again", async () => {
+		const folder = tempFolder();
+		const path = join(folder, INDEX_FILE);
+		const first = createFileSearchIndex(folder);
+		await put(await first.open(), entry("docs/a.md", "z", { title: "A" }));
+		first.close();
+		const v12 = new DatabaseSync(path);
+		v12.exec("PRAGMA user_version = 12;");
+		v12.close();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
+		expect(await session.stamps(P)).toStrictEqual(new Map());
+		index.close();
+		expect(INDEX_SCHEMA_VERSION).toBe(13);
+		expect(header(path).version).toBe(13);
 	});
 });
 

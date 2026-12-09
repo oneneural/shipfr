@@ -249,6 +249,7 @@ async function create(
 			const would = viewIssue(
 				name,
 				read,
+				current.uid,
 				states.map((state) => state.slug),
 			);
 			return success(

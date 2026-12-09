@@ -53,14 +53,6 @@ export function checkIssueSet(
 				});
 			}
 		}
-		if (detail.uid !== null && detail.blocked_by.includes(detail.uid)) {
-			add(file, {
-				code: "validation.bad_value",
-				severity: "error",
-				message: "`blocked_by` lists the issue itself.",
-				...at("blocked_by"),
-			});
-		}
 	}
 
 	for (const group of groupBy(files, (file) => file.detail.uid)) {
