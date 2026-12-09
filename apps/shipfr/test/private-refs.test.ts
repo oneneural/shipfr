@@ -28,6 +28,7 @@ describe("findPrivateRefs", () => {
 		["org-repo", "cloned from github.com/oneneural/notes", "oneneural/notes"],
 		["org-repo", "see oneneural/shipfr-notes", "oneneural/shipfr-notes"],
 		["email", "Write to sam@acme.io.", "sam@acme.io"],
+		["email", "or to sam@oneneural.ai", "sam@oneneural.ai"],
 		["tracker-id", "Fixed in SHIP-12.", "SHIP-12"],
 		["tracker-id", "As SHIP-302.9 says", "SHIP-302.9"],
 		["tracker-id", "per decision-49", "decision-49"],
@@ -49,8 +50,8 @@ describe("findPrivateRefs", () => {
 		["a series example in a file name", "`decision-3-x.md` counts, and `decision-42`"],
 		["the documented example user", "/Users/dana/dev/atlas and /home/dana"],
 		[
-			"the Code of Conduct contact and the public remote",
-			"shipfr@oneneural.ai, git@github.com:oneneural/shipfr.git",
+			"the Code of Conduct and security contacts and the public remote",
+			"shipfr@oneneural.ai, security@oneneural.ai, git@github.com:oneneural/shipfr.git",
 		],
 		["example addresses", "dana@example.com, sam@acme.test"],
 		[
