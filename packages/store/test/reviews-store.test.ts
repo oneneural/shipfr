@@ -13,7 +13,12 @@ import {
 import { join } from "node:path";
 import { type NewIssueFile, PortFailure, type WritePlan } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
-import { createFileContentStore, createReviewSeals, REVIEW_KEY_FILE } from "../src/index.ts";
+import {
+	createFileContentStore,
+	createReviewSeals,
+	createSealChecks,
+	REVIEW_KEY_FILE,
+} from "../src/index.ts";
 import { tempFolder } from "./temp.ts";
 
 // ADR 0026, SHIP-329.2: review files in .shipfr/reviews/, one per review, sealed with the data folder's review key.
@@ -40,6 +45,18 @@ describe("the review key", () => {
 		expect(await seals.check(MESSAGE, "hmac-sha256:nothex")).toBe("bad_seal");
 		// No temporary file is left beside it.
 		expect(readdirSync(data)).toStrictEqual([REVIEW_KEY_FILE]);
+	});
+
+	it("is checked by doctor's seal checks without its looser mode being set back (ADR 0034)", async () => {
+		const data = join(tempFolder(), "data");
+		const seal = await createReviewSeals(data).seal(MESSAGE);
+		const path = join(data, REVIEW_KEY_FILE);
+		chmodSync(path, 0o644);
+		expect(await createSealChecks(data).check(MESSAGE, seal)).toBe("verified");
+		expect(statSync(path).mode & 0o777).toBe(0o644);
+		// The seals' own check repairs it.
+		expect(await createReviewSeals(data).check(MESSAGE, seal)).toBe("verified");
+		expect(statSync(path).mode & 0o777).toBe(0o600);
 	});
 
 	it("is the same key for two writers sealing at once", async () => {

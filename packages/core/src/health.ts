@@ -21,6 +21,7 @@ import { parseSource, reviewSealMessage } from "@shipfr/markdown";
 import { planContent } from "./export-archive.ts";
 import { homeProjects, locateHome } from "./home.ts";
 import { indexStatus } from "./index-admin.ts";
+import { documentBytes } from "./limits.ts";
 import { auditLinks } from "./link-audit.ts";
 import { listDocLinks } from "./link-problems.ts";
 import { failure, success } from "./outcome.ts";
@@ -31,13 +32,13 @@ import {
 	type GitReader,
 	type HealthJournal,
 	type HealthPorts,
+	type IssueFolderRead,
 	type McpClientRead,
 	type McpClientsAsk,
 	PortFailure,
 	type Ports,
 	type RegistryReader,
 	type RegistrySnapshot,
-	type ReviewSeals,
 	type SealSubject,
 	type SearchIndex,
 	type ShipfrOnPath,
@@ -69,8 +70,6 @@ export interface HealthDeps {
 	readonly upgrade?: Ports["upgrade"];
 	/** ShipFR's live credentials: the descriptor's view warns of them, as `project show`'s does. */
 	readonly credentials: readonly string[];
-	/** The review key, to tell a fork's reviews that verify only through a restored key (`project/reviews`). */
-	readonly seals: ReviewSeals;
 }
 
 /** The report, or `invalid_input` and the scope's errors when the input names no project it can check. */
@@ -102,16 +101,42 @@ export async function checkHealth(
 	if (!chosen.ok) return chosen;
 	const { projects, here } = chosen.value;
 
-	checks.push(...(await installChecks(deps, scope.cwd, here)));
-	checks.push(...(await dataChecks(deps, snapshot, registryError)));
-	checks.push(await serviceCheck(deps));
-	const journal = await deps.health.readJournal();
+	// Each check catches its own failure (`guard`): a read that throws makes it `skipped`, never the whole report.
+	checks.push(
+		...(await guard("install", ["node", "path", "mcp"], {}, "The install", () =>
+			installChecks(deps, scope.cwd, here),
+		)),
+	);
+	checks.push(
+		...(await guard("data", ["folder", "registry", "stores"], {}, "The data folder", () =>
+			dataChecks(deps, snapshot, registryError),
+		)),
+	);
+	checks.push(
+		...(await guard("service", ["service"], {}, "The service", () => serviceCheck(deps))),
+	);
+	const journal: HealthJournal = await deps.health.readJournal().catch((error: unknown) => ({
+		kind: "unreadable" as const,
+		message: messageOf(error),
+	}));
 	const known = new Set(registered.map((p) => p.uid));
 	for (const project of projects) {
 		checks.push(...(await projectChecks(deps, project, journal, known)));
 	}
-	for (const project of projects) checks.push(...(await linkChecks(deps, project, links)));
-	checks.push(...(await indexChecks(deps, projects)));
+	for (const project of projects) {
+		checks.push(
+			...(await guard(
+				"links",
+				links ? ["documents", "records"] : ["documents"],
+				{ project: projectOf(project) },
+				`${shown(project)}'s links`,
+				() => linkChecks(deps, project, links),
+			)),
+		);
+	}
+	checks.push(
+		...(await guard("index", ["index"], {}, "The search index", () => indexChecks(deps, projects))),
+	);
 
 	return success({
 		checks,
@@ -180,7 +205,6 @@ async function chooseProjects(
 	scope: Scope,
 	all: boolean,
 ): Promise<Outcome<{ readonly projects: readonly ProjectDetail[]; readonly here: Here }>> {
-	if (all && scope.project !== undefined) return success({ projects: registered, here: null });
 	const resolved = await resolveProject(scope, registered, deps.content, deps.git);
 	const here: Here = resolved.ok ? routeOf(resolved.value, resolved) : null;
 	if (scope.project !== undefined) {
@@ -362,11 +386,11 @@ async function dataChecks(
 			check(
 				"data",
 				"folder",
-				"fail",
+				"warn",
 				"doctor.data_folder",
-				`The data folder ${folder.path} doesn't exist: ShipFR makes it with your first project, and finds no projects until then.`,
-				"Run `shipfr project create <KEY>`, or `shipfr project add` in a folder that holds a project. If you set SHIPFR_HOME, check it names the folder you meant.",
-				{ ...at, problem: "missing" },
+				`ShipFR isn't set up on this machine yet: its data folder ${folder.path} is made with your first project.`,
+				"Run `shipfr project add` in a folder that holds a project, or `shipfr project add --init --key <KEY>` to start one. If you set SHIPFR_HOME, check it names the folder you meant.",
+				{ ...at, problem: "not_set_up" },
 			),
 		);
 	} else if (folder.kind !== "folder") {
@@ -391,6 +415,24 @@ async function dataChecks(
 				`The data folder ${folder.path} belongs to another user, so ShipFR can't keep its state there safely.`,
 				`Ask its owner, or an administrator, to give it to you: \`sudo chown -R "$(id -un)" ${shell(folder.path)}\`.`,
 				{ ...at, problem: "not_owned", mode: folder.mode },
+			),
+		);
+	} else if (
+		folder.owned === true &&
+		folder.mode !== null &&
+		modeBits(folder.mode, 0o077) === 0 &&
+		folder.mode !== "0700"
+	) {
+		// Others can't reach it, but you can't use it all: ShipFR can't write its state there.
+		checks.push(
+			check(
+				"data",
+				"folder",
+				"fail",
+				"doctor.data_folder",
+				`The data folder ${folder.path} is ${folder.mode}, so ShipFR can't ${modeBits(folder.mode, 0o200) === 0 ? "write" : "read"} its own state there.`,
+				`chmod 700 ${shell(folder.path)}`,
+				{ ...at, problem: "mode", mode: folder.mode },
 			),
 		);
 	} else if (folder.owned === true && folder.mode !== "0700") {
@@ -592,6 +634,10 @@ function storeProblems(
 }
 
 /** What other users may do with a file of this mode: read, write or reach. */
+function modeBits(mode: string, mask: number): number {
+	return Number.parseInt(mode, 8) & mask;
+}
+
 function modeReach(mode: string | null): string {
 	const bits = mode === null ? 0 : Number.parseInt(mode, 8) & 0o077;
 	if ((bits & 0o044) !== 0) return "read";
@@ -724,97 +770,197 @@ async function projectChecks(
 		return checks;
 	}
 
+	const each = (
+		which: HealthCheckName,
+		run: () => Promise<HealthCheck | readonly HealthCheck[]>,
+	): Promise<HealthCheck[]> => guard("project", [which], about, name, run);
+
+	// state: also each record folder ShipFR reads, which a command fails on when it can't be listed.
+	const unreadable = project.state === "ok" ? await unreadableFolders(deps.content, project) : [];
+	if (unreadable.length > 0) checks[0] = foldersCheck(project, unreadable);
+
 	// format
-	const upgrade = await upgradeNote(deps, project);
-	const note = upgrade[0];
-	checks.push(
-		note === undefined
-			? check(
-					"project",
-					"format",
-					"ok",
-					null,
-					`${name} is at this ShipFR's file format.`,
-					null,
-					about,
-				)
-			: check(
-					"project",
-					"format",
-					"warn",
-					note.code,
-					`${name}: a format upgrade applies to its files.`,
-					`shipfr project upgrade --dry-run --project ${ref(project)}`,
-					about,
-				),
-	);
+	checks.push(...(await each("format", () => formatCheck(deps, project))));
 
 	// git
-	const git = (await readWarnings(deps.git, project))[0];
-	if (git === undefined) {
-		checks.push(
-			check(
-				"project",
-				"git",
-				"ok",
-				null,
-				project.git === null
-					? `${name} records no Git branch: nothing pauses it.`
-					: `${name}'s checkout is on its home branch.`,
-				null,
-				about,
-			),
-		);
-	} else {
-		const home = project.git?.home_branch.replace(/^refs\/heads\//, "") ?? "main";
-		checks.push(
-			check(
-				"project",
-				"git",
-				"fail",
-				git.code,
-				git.message,
-				git.code === "project.branch_switched"
-					? `git -C ${shell(project.path)} switch ${home}`
-					: "Make `git` runnable (install it or fix PATH); if the folder left Git for good, run `shipfr project relocate` in it.",
-				{ ...about, home_branch: home },
-			),
-		);
-	}
+	checks.push(...(await each("git", () => gitCheck(deps, project))));
 
 	// copies: a folder in the home holding this project's UID, registered elsewhere (ADR 0034).
-	const copies = await copiesOf(deps, project);
-	checks.push(
-		copies.length === 0
-			? check("project", "copies", "ok", null, `No copy of ${name} is in the home.`, null, about)
-			: check(
-					"project",
-					"copies",
-					"warn",
-					"project.copy_found",
-					`${copies.length === 1 ? `${copies[0]} is a copy` : `${copies.join(", ")} are copies`} of ${name}, registered at ${project.path}; commands there are refused until you say what ${copies.length === 1 ? "it is" : "they are"}.`,
-					`In the copy, run \`shipfr project add --attach\` (another checkout of ${name}) or \`shipfr project add --fork\` (a new project).`,
-					{ ...about, copies },
-				),
-	);
+	checks.push(...(await each("copies", () => copiesCheck(deps, project))));
 
 	// checkouts: each attached folder still holds the project (ADR 0034); one that doesn't is skipped in resolution.
-	checks.push(await checkoutsCheck(deps, project));
+	checks.push(...(await each("checkouts", () => checkoutsCheck(deps, project))));
 
 	// journal
-	if (journal.kind === "unreadable") {
-		checks.push(
-			check(
+	checks.push(...(await each("journal", async () => journalCheck(project, journal, registered))));
+
+	// bindings
+	checks.push(...(await each("bindings", () => bindingsCheck(deps, project))));
+
+	// reviews and fork: what a fork carries (ADR 0034)
+	checks.push(...(await each("reviews", () => forkReviewsCheck(deps, project))));
+	checks.push(...(await each("fork", () => forkAfterChecks(deps, project))));
+	return checks;
+}
+
+/** The record folders under `.shipfr/` a command lists, with how to list each. */
+const RECORD_FOLDERS: readonly (readonly [
+	string,
+	(c: ContentReader, root: string) => Promise<IssueFolderRead>,
+])[] = [
+	[".shipfr/issues", (c, root) => c.listIssueFiles(root)],
+	[".shipfr/comments", (c, root) => c.listCommentFiles(root)],
+	[".shipfr/reviews", (c, root) => c.listReviewFiles(root)],
+	[".shipfr/executions", (c, root) => c.listExecutionFiles(root)],
+	[".shipfr/evidence", (c, root) => c.listEvidenceFiles(root)],
+	[".shipfr/git-links", (c, root) => c.listGitLinkFiles(root)],
+	[".shipfr/requests", (c, root) => c.listRequestFiles(root)],
+	[".shipfr/controls", (c, root) => c.listControlFiles(root)],
+	[".shipfr/milestones", (c, root) => c.listMilestoneFiles(root)],
+	[".shipfr/epics", (c, root) => c.listEpicFiles(root)],
+	[".shipfr/cycles", (c, root) => c.listCycleFiles(root)],
+	[".shipfr/releases", (c, root) => c.listReleaseFiles(root)],
+	[".shipfr/views", (c, root) => c.listViewFiles(root)],
+];
+
+/** Each record folder of the project that exists but can't be listed, with why: the commands that read it fail. */
+async function unreadableFolders(
+	content: ContentReader,
+	project: ProjectDetail,
+): Promise<{ readonly folder: string; readonly message: string }[]> {
+	const found: { folder: string; message: string }[] = [];
+	for (const [folder, list] of RECORD_FOLDERS) {
+		const read = await list(content, project.path).catch((error: unknown) => ({
+			kind: "unreadable" as const,
+			message: messageOf(error),
+		}));
+		if (read.kind === "unreadable") found.push({ folder, message: read.message });
+	}
+	return found;
+}
+
+/** `project/state` failing for record folders that can't be listed (an `io.failure` for any command reading them). */
+function foldersCheck(
+	project: ProjectDetail,
+	unreadable: readonly { readonly folder: string; readonly message: string }[],
+): HealthCheck {
+	const name = shown(project);
+	const paths = unreadable.map((u) => `${project.path}/${u.folder}`);
+	const first = unreadable[0];
+	return check(
+		"project",
+		"state",
+		"fail",
+		"io.failure",
+		`${name}: ${unreadable.length === 1 ? `${first?.folder} can't be read` : `${unreadable.length} folders can't be read (${unreadable.map((u) => u.folder).join(", ")})`}, so commands that read ${unreadable.length === 1 ? "it" : "them"} fail: ${first?.message ?? ""}`,
+		`chmod u+rwx ${paths.map(shell).join(" ")}`,
+		{
+			project: projectOf(project),
+			state: project.state,
+			unreadable: unreadable.slice(0, DETAILS_MAX).map((u) => u.folder),
+		},
+	);
+}
+
+/** `project/format`: whether a format upgrade applies to the project's files. */
+async function formatCheck(deps: HealthDeps, project: ProjectDetail): Promise<HealthCheck> {
+	const about = { project: projectOf(project) };
+	const name = shown(project);
+	const upgrade = await upgradeNote(deps, project);
+	const note = upgrade[0];
+	return note === undefined
+		? check(
 				"project",
-				"journal",
-				"skipped",
+				"format",
+				"ok",
 				null,
-				`${name}: the write journal can't be read (${journal.message}).`,
+				`${name} is at this ShipFR's file format.`,
 				null,
-				{ ...about, reason: "unreadable" },
-			),
+				about,
+			)
+		: check(
+				"project",
+				"format",
+				"warn",
+				note.code,
+				`${name}: a format upgrade applies to its files.`,
+				`shipfr project upgrade --dry-run --project ${ref(project)}`,
+				about,
+			);
+}
+
+/** `project/git`: whether the checkout is on its home branch, and Git runs. */
+async function gitCheck(deps: HealthDeps, project: ProjectDetail): Promise<HealthCheck> {
+	const about = { project: projectOf(project) };
+	const name = shown(project);
+	const git = (await readWarnings(deps.git, project))[0];
+	if (git === undefined) {
+		return check(
+			"project",
+			"git",
+			"ok",
+			null,
+			project.git === null
+				? `${name} records no Git branch: nothing pauses it.`
+				: `${name}'s checkout is on its home branch.`,
+			null,
+			about,
 		);
-	} else {
+	}
+	{
+		const home = project.git?.home_branch.replace(/^refs\/heads\//, "") ?? "main";
+		return check(
+			"project",
+			"git",
+			"fail",
+			git.code,
+			git.message,
+			git.code === "project.branch_switched"
+				? `git -C ${shell(project.path)} switch ${home}`
+				: "Make `git` runnable (install it or fix PATH); if the folder left Git for good, run `shipfr project relocate` in it.",
+			{ ...about, home_branch: home },
+		);
+	}
+}
+
+/** `project/copies`: a folder in the home holding this project's UID, registered elsewhere (ADR 0034). */
+async function copiesCheck(deps: HealthDeps, project: ProjectDetail): Promise<HealthCheck> {
+	const about = { project: projectOf(project) };
+	const name = shown(project);
+	const copies = await copiesOf(deps, project);
+	return copies.length === 0
+		? check("project", "copies", "ok", null, `No copy of ${name} is in the home.`, null, about)
+		: check(
+				"project",
+				"copies",
+				"warn",
+				"project.copy_found",
+				`${copies.length === 1 ? `${copies[0]} is a copy` : `${copies.join(", ")} are copies`} of ${name}, registered at ${project.path}; commands there are refused until you say what ${copies.length === 1 ? "it is" : "they are"}.`,
+				`In the copy, run \`shipfr project add --attach\` (another checkout of ${name}) or \`shipfr project add --fork\` (a new project).`,
+				{ ...about, copies },
+			);
+}
+
+/** `project/journal`: the project's unfinished writes, and a fork of it a process left part-way (ADR 0034). */
+function journalCheck(
+	project: ProjectDetail,
+	journal: HealthJournal,
+	registered: ReadonlySet<string>,
+): HealthCheck {
+	const about = { project: projectOf(project) };
+	const name = shown(project);
+	if (journal.kind === "unreadable") {
+		return check(
+			"project",
+			"journal",
+			"skipped",
+			null,
+			`${name}: the write journal can't be read (${journal.message}).`,
+			null,
+			{ ...about, reason: "unreadable" },
+		);
+	}
+	{
 		const mine = journal.entries.filter((entry) => entry.projectUid === project.uid);
 		// A fork of this project left part-way: its entry names a UID no entry registers yet (ADR 0034).
 		const forks = journal.entries.filter(
@@ -825,75 +971,70 @@ async function projectChecks(
 				!registered.has(entry.projectUid),
 		);
 		const folders = [...new Set(forks.map((entry) => entry.fork?.folder ?? ""))];
-		checks.push(
-			forks.length > 0
-				? check(
+		return forks.length > 0
+			? check(
+					"project",
+					"journal",
+					"warn",
+					"conflict.write_interrupted",
+					`A fork of ${name} was left part-way in ${folders.join(", ")}${mine.length > 0 ? `, and ${name} has ${mine.length} unfinished ${mine.length === 1 ? "write" : "writes"}` : ""}.`,
+					`Run \`shipfr project add\` in ${folders.map(shell).join(", ")}: it settles the fork first${mine.length > 0 ? `; then any write in ${name} settles the rest` : ""}.`,
+					{
+						...about,
+						forks: folders.slice(0, DETAILS_MAX),
+						writes: mine.length,
+						files: [...new Set(mine.map((e) => e.file))].slice(0, DETAILS_MAX),
+					},
+				)
+			: mine.length === 0
+				? check("project", "journal", "ok", null, `${name} has no unfinished write.`, null, about)
+				: check(
 						"project",
 						"journal",
 						"warn",
 						"conflict.write_interrupted",
-						`A fork of ${name} was left part-way in ${folders.join(", ")}${mine.length > 0 ? `, and ${name} has ${mine.length} unfinished ${mine.length === 1 ? "write" : "writes"}` : ""}.`,
-						`Run \`shipfr project add\` in ${folders.map(shell).join(", ")}: it settles the fork first${mine.length > 0 ? `; then any write in ${name} settles the rest` : ""}.`,
+						`${name} has ${mine.length} unfinished ${mine.length === 1 ? "write" : "writes"} a process left when it stopped (${[...new Set(mine.map((e) => e.file))].slice(0, DETAILS_MAX).join(", ")}).`,
+						`Run any write in ${name}, such as \`shipfr issue edit\`: it settles them first. Starting the service settles them too.`,
 						{
 							...about,
-							forks: folders.slice(0, DETAILS_MAX),
 							writes: mine.length,
 							files: [...new Set(mine.map((e) => e.file))].slice(0, DETAILS_MAX),
+							blocked: mine.filter((e) => e.state === "blocked").length,
 						},
-					)
-				: mine.length === 0
-					? check("project", "journal", "ok", null, `${name} has no unfinished write.`, null, about)
-					: check(
-							"project",
-							"journal",
-							"warn",
-							"conflict.write_interrupted",
-							`${name} has ${mine.length} unfinished ${mine.length === 1 ? "write" : "writes"} a process left when it stopped (${[...new Set(mine.map((e) => e.file))].slice(0, DETAILS_MAX).join(", ")}).`,
-							`Run any write in ${name}, such as \`shipfr issue edit\`: it settles them first. Starting the service settles them too.`,
-							{
-								...about,
-								writes: mine.length,
-								files: [...new Set(mine.map((e) => e.file))].slice(0, DETAILS_MAX),
-								blocked: mine.filter((e) => e.state === "blocked").length,
-							},
-						),
-		);
+					);
 	}
+}
 
-	// bindings
+/** `project/bindings`: each repository binding whose folder is gone or no longer that repository. */
+async function bindingsCheck(deps: HealthDeps, project: ProjectDetail): Promise<HealthCheck> {
+	const about = { project: projectOf(project) };
+	const name = shown(project);
 	const stale = [
 		...project.diagnostics.filter((d) => d.code === "project.binding_stale"),
 		...(await goneBindings(deps.content, project)),
 	];
 	const first = stale[0];
-	checks.push(
-		first === undefined
-			? check(
-					"project",
-					"bindings",
-					"ok",
-					null,
-					`${name}'s repository bindings are current.`,
-					null,
-					about,
-				)
-			: check(
-					"project",
-					"bindings",
-					"warn",
-					"project.binding_stale",
-					stale.length === 1
-						? first.message
-						: `${name} has ${stale.length} stale bindings. ${first.message}`,
-					`shipfr project unbind --local ${bindingKey(first) ?? "<key>"} --project ${ref(project)}`,
-					{ ...about, stale: stale.length },
-				),
-	);
-
-	// reviews and fork: what a fork carries (ADR 0034)
-	checks.push(await forkReviewsCheck(deps, project));
-	checks.push(...(await forkAfterChecks(deps, project)));
-	return checks;
+	return first === undefined
+		? check(
+				"project",
+				"bindings",
+				"ok",
+				null,
+				`${name}'s repository bindings are current.`,
+				null,
+				about,
+			)
+		: check(
+				"project",
+				"bindings",
+				"warn",
+				"project.binding_stale",
+				stale.length === 1
+					? first.message
+					: `${name} has ${stale.length} stale bindings. ${first.message}`,
+				`shipfr project unbind --local ${bindingKey(first) ?? "<key>"} --project ${ref(project)}`,
+				{ ...about, stale: stale.length },
+			);
 }
 
 /** `project/checkouts`: each attached checkout whose folder no longer holds the project's UID (ADR 0034). */
@@ -970,12 +1111,12 @@ async function forkReviewsCheck(deps: HealthDeps, project: ProjectDetail): Promi
 			path,
 			sha256: revision.slice("sha256:".length),
 		});
-		const here = await deps.seals.check(message, seal, subject(project.uid));
+		const here = await deps.health.seals.check(message, seal, subject(project.uid));
 		const carried = from !== project.uid && forks.some((f) => f.uid === from);
 		const lost =
 			carried &&
 			here === "no_key" &&
-			(await deps.seals.check(message, seal, subject(from))) === "verified";
+			(await deps.health.seals.check(message, seal, subject(from))) === "verified";
 		const at = typeof data.created_at === "string" ? Date.parse(data.created_at) : Number.NaN;
 		seen.push({ path, issue: data.issue_uid, at, here: here === "verified", lost });
 	}
@@ -1020,37 +1161,38 @@ async function forkAfterChecks(deps: HealthDeps, project: ProjectDetail): Promis
 	if (forks.length === 0) {
 		return [check("project", "fork", "ok", null, `${name} is no fork.`, null, about)];
 	}
-	const planned = await planContent(
-		deps.content,
-		deps.diagnostics.files,
-		deps.diagnostics.shipfr.version,
-		project,
-		true,
-	);
-	if (!planned.ok) {
+	// Only the records under `.shipfr/` carry a `project_uid`: listed, and each Markdown file read, nothing else.
+	const listed = await deps.diagnostics.files.listShipfrFiles(project.path);
+	if (listed.kind === "unreadable") {
 		return [
-			check("project", "fork", "skipped", null, `${name}: ${planned.error.message}`, null, {
-				...about,
-				reason: planned.error.code,
-			}),
+			check(
+				"project",
+				"fork",
+				"skipped",
+				null,
+				`${name}: .shipfr/ can't be listed (${listed.message}).`,
+				null,
+				{
+					...about,
+					reason: "unreadable",
+				},
+			),
 		];
 	}
+	const max = documentBytes(deps.content);
 	const after: { path: string; from: string; created_at: string; at: string }[] = [];
-	for (const file of planned.value.files) {
-		if (
-			file.bytes === null ||
-			!file.path.startsWith(".shipfr/") ||
-			file.path === ".shipfr/project.md"
-		) {
+	for (const entry of listed.entries) {
+		if (entry.kind !== "file" || !entry.path.endsWith(".md") || entry.path === DESCRIPTOR_FILE)
 			continue;
-		}
-		const parsed = parseSource(file.bytes);
+		const read = await deps.diagnostics.files.readShipfrFile(project.path, entry.path, max);
+		if (read.kind !== "read") continue;
+		const parsed = parseSource(read.bytes);
 		if (!parsed.ok) continue;
 		const { project_uid: from, created_at: created } = parsed.data as Record<string, unknown>;
 		if (typeof from !== "string" || typeof created !== "string") continue;
 		const fork = forks.find((f) => f.uid === from);
 		if (fork === undefined || !(Date.parse(created) > Date.parse(fork.at))) continue;
-		after.push({ path: file.path, from, created_at: created, at: fork.at });
+		after.push({ path: entry.path, from, created_at: created, at: fork.at });
 	}
 	if (after.length === 0) {
 		return [
@@ -1367,6 +1509,19 @@ async function indexChecks(
 		];
 	}
 	const stale = status.value.projects.filter((p) => p.state === "stale" || p.state === "empty");
+	if (file.state === "missing" && projects.length === 0) {
+		return [
+			check(
+				"index",
+				"index",
+				"ok",
+				null,
+				"There is no search index yet, and no project to index: the first search makes it.",
+				null,
+				facts,
+			),
+		];
+	}
 	if (file.state === "missing" || file.state === "older" || stale.length > 0) {
 		const why =
 			file.state === "missing"
@@ -1398,6 +1553,44 @@ async function indexChecks(
 }
 
 // helpers
+
+/**
+ * Runs checks that may throw: a read that fails makes each named check `skipped`, with why in the message and the
+ * failure's code in `details.reason`, so one unreadable file or folder never ends the report.
+ */
+async function guard(
+	group: HealthGroup,
+	names: readonly HealthCheckName[],
+	about: Record<string, unknown>,
+	what: string,
+	run: () => Promise<HealthCheck | readonly HealthCheck[]>,
+): Promise<HealthCheck[]> {
+	try {
+		const result = await run();
+		return isChecks(result) ? [...result] : [result];
+	} catch (error) {
+		const reason = error instanceof PortFailure ? error.error.code : "internal";
+		return names.map((name) =>
+			check(
+				group,
+				name,
+				"skipped",
+				null,
+				`${what}: not checked, a read failed (${messageOf(error)})`,
+				null,
+				{ ...about, reason },
+			),
+		);
+	}
+}
+
+function isChecks(value: HealthCheck | readonly HealthCheck[]): value is readonly HealthCheck[] {
+	return Array.isArray(value);
+}
+
+function messageOf(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
 
 function check(
 	group: HealthGroup,
@@ -1437,12 +1630,13 @@ function ref(project: ProjectDetail): string {
 	return project.key !== null && !duplicated ? project.key : project.uid;
 }
 
+/** How many of each code; a project's diagnostics are its descriptor's or its registry entry's, so no file is named. */
 function countCodes(
 	diagnostics: readonly Diagnostic[],
-): { readonly code: string; readonly count: number; readonly files: readonly string[] }[] {
+): { readonly code: string; readonly count: number }[] {
 	const counts = new Map<string, number>();
 	for (const d of diagnostics) counts.set(d.code, (counts.get(d.code) ?? 0) + 1);
-	return [...counts].map(([code, n]) => ({ code, count: n, files: [DESCRIPTOR_FILE] }));
+	return [...counts].map(([code, n]) => ({ code, count: n }));
 }
 
 /** Compares `a.b.c` versions numerically; a pre-release counts as its release. */

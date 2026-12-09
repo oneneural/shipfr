@@ -2543,6 +2543,11 @@ export interface HealthPorts {
 	readJournal(): Promise<HealthJournal>;
 	/** The install's readers; none in the service's process, whose environment isn't the caller's. */
 	readonly install?: HealthInstall;
+	/**
+	 * Review seals checked as `ReviewSeals.check` does, without its repair: a looser `review.key` keeps its mode, so
+	 * `project/reviews` changes nothing.
+	 */
+	readonly seals: Pick<ReviewSeals, "check">;
 }
 
 /** The data folder as `lstat` sees it: `owned` null where the system has no UID (Windows). */

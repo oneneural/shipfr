@@ -63,6 +63,7 @@ import {
 	createLiveCredentials,
 	createRestoreFolders,
 	createReviewSeals,
+	createSealChecks,
 	createServiceFiles,
 	createServiceSettings,
 	createSettingsFile,
@@ -290,6 +291,7 @@ function healthPorts(io: ApiIo, dataFolder: string, ranIn: HealthRanIn): HealthP
 		inspectFolder: files.inspectFolder,
 		schemas: files.schemas,
 		readJournal: files.readJournal,
+		seals: createSealChecks(dataFolder),
 		...(ranIn === "service"
 			? {}
 			: {

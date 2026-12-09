@@ -775,6 +775,9 @@ As decided, with these details the decision left open:
 - **MCP's `health_check`** goes through a running service of this version, and otherwise runs in the MCP server's process. It never starts the service itself, though `shipfr mcp start` starts one in the background as it begins.
 - **`project/reviews`:** a carried review that only a trusted key verifies stops counting as lost once a later review of the same issue verifies in the fork, so approving again clears the warning.
 - **`project/journal` and a fork left part-way:** the runtime store's open `project.fork` entries name the copy's folder and its former UID, so the check runs for the project the copy was forked from, while the new UID is registered nowhere.
+- **One check never ends the report:** a read that throws makes that check `skipped`, with the failure's code in `details.reason`. A record folder under `.shipfr/` that can't be listed fails `project/state` (`io.failure`), since every command reading it fails.
+- **Doctor changes no mode either:** `project/reviews` checks seals without `review.key`'s repair, which would set a looser key back to 0600.
+- **2026-12-09, a fresh machine is not a failure** (the coordinator's decision): with no data folder yet, `data/folder` warns that ShipFR isn't set up yet, with the fix `shipfr project add` (or `--init` to start one), and doctor exits 0. An absent index with no project is ok. The start text already names `shipfr doctor`.
 
 ## Sources
 

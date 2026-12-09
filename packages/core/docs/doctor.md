@@ -44,11 +44,11 @@ In this order, each `{ group, name, status, code, message, fix, details }`; `cod
 | `install/node` | fail below 24.16.0 (`NODE_MIN`) | `doctor.node_old` | Install Node 24.16.0 or later |
 | `install/path` | fail with none on PATH; warn for another one first | `mcp.not_on_path`, `mcp.path_mismatch` | The PATH line, or put this one first |
 | `install/mcp` | warn when an entry runs something else, or no client has one | `mcp.client_entry_differs`, `mcp.client_not_configured` | `shipfr mcp setup <client> --write`, then `shipfr mcp doctor` |
-| `data/folder` | fail when missing, a link, another user's or open to others | `doctor.data_folder` | `chmod 700 <path>`, the owner to fix, or the first project |
+| `data/folder` | warn when not set up yet (no folder); fail when a link, another user's, open to others or not usable by you | `doctor.data_folder` | `shipfr project add` (or `--init`), `chmod 700 <path>`, or the owner to fix |
 | `data/registry` | fail | `store.registry_invalid`, `doctor.duplicate_uid` | The file to fix; `shipfr project unregister <path>` |
 | `data/stores` | fail or warn, one finding per problem | `doctor.store` (`details.file`, `details.problem`) | Upgrade, move the file away, `chmod`, or `chown` |
 | `service/service` | warn | `service.unavailable` (`stale`, `owner_check`), `service.version_mismatch` | `shipfr service stop`, then `shipfr open` |
-| `project/state` | fail when missing, invalid or read-only | Its first error's code (`registry.project_missing`, a descriptor's diagnostic) | `shipfr project relocate`, the file and line to fix, or an upgrade |
+| `project/state` | fail when missing, invalid, read-only, or a record folder can't be listed | Its first error's code (`registry.project_missing`, a descriptor's diagnostic), or `io.failure` (`details.unreadable`) | `shipfr project relocate`, the file and line to fix, an upgrade, or `chmod u+rwx <folder>` |
 | `project/format` | warn | `schema.upgrade_available` | `shipfr project upgrade --dry-run --project <KEY>` |
 | `project/git` | fail | `project.branch_switched`, `project.git_unavailable` | `git -C <path> switch <branch>` |
 | `project/copies` | warn | `project.copy_found` | `shipfr project add --attach` or `--fork`, run in the copy |
@@ -59,10 +59,10 @@ In this order, each `{ group, name, status, code, message, fix, details }`; `cod
 | `project/fork` | warn, one per record, in a fork | `doctor.fork_after` (`details.file`, `from`, `created_at`, `at`) | Remove it, or recreate it in the fork |
 | `links/documents` | warn | `link.document_unresolved`, `link.document_ambiguous` | `shipfr doc links --problems --project <KEY>` |
 | `links/records` | warn, one per link (`--links` only) | `doctor.link_unresolved` (`details.from`, `key`, `to`) | The file and key to fix |
-| `index/index` | fail when damaged, foreign, newer, unreadable or without FTS5; warn when missing, older or behind | `store.index_unavailable`, `index.bypassed` | `shipfr index rebuild` |
+| `index/index` | fail when damaged, foreign, newer, unreadable or without FTS5; warn when missing (ok with no project), older or behind | `store.index_unavailable`, `index.bypassed` | `shipfr index rebuild` |
 
 - **`data/stores`:** the runtime store damaged or newer fails, the activity log damaged warns; any file in the data folder another user owns fails; a credential (`review.key`, `browser.key`, `holders/`, `service/service.json`) other users can reach warns.
-- **Skipped:** a check whose input can't be read is `skipped` with `details.reason`. A project whose folder is gone fails `state`, and its other project and link checks are skipped (`missing`). In the service's process the three install checks are skipped (`in_service`).
+- **Skipped:** a check whose input can't be read is `skipped` with `details.reason`; a read that throws skips only its own check, never the report. A project whose folder is gone fails `state`, and its other project and link checks are skipped (`missing`). In the service's process the three install checks are skipped (`in_service`).
 - **Details** hold paths, counts and codes, at most 20 of a list (`DETAILS_MAX`), never a body, a token or a key.
 
 What the copies checks judge ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#a-copied-project-attach-or-fork-ship-73-calls-6-7-8)):
@@ -70,8 +70,8 @@ What the copies checks judge ([ADR 0034](../../../docs/adr/0034-first-run-help-d
 - **`project/copies`:** a folder in the home holding the project's UID, registered elsewhere and not attached.
 - **`project/checkouts`:** each attached checkout whose folder no longer holds the project's UID, which resolution skips.
 - **`project/journal`:** also an open `project.fork` entry whose copy was forked from this project and whose new UID no entry registers (`readJournal` gives each fork entry's `planned` folder and former UID).
-- **`project/reviews`:** in a fork, a carried review (its `project_uid` one of `forked_from`) that this machine's key can't check as the fork's, but a trusted key verifies as the original's. Trusted keys list projects by UID, so it doesn't count in the fork. A later review of the same issue that verifies here replaces it.
-- **`project/fork`:** in a fork, each record under `.shipfr/` whose `project_uid` is a `forked_from` UID and whose `created_at` is later than that entry's `at`: the original made it after the fork, and a merge or a copy brought it. It reads every record, so only a fork runs it.
+- **`project/reviews`:** checks seals without `review.key`'s repair (`createSealChecks`), so a looser key keeps its mode. In a fork, a carried review (its `project_uid` one of `forked_from`) that this machine's key can't check as the fork's, but a trusted key verifies as the original's. Trusted keys list projects by UID, so it doesn't count in the fork. A later review of the same issue that verifies here replaces it.
+- **`project/fork`:** in a fork, each record under `.shipfr/` whose `project_uid` is a `forked_from` UID and whose `created_at` is later than that entry's `at`: the original made it after the fork, and a merge or a copy brought it. It lists `.shipfr/` and reads only its Markdown records, so only a fork runs it.
 
 ## Where it runs
 

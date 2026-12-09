@@ -3,6 +3,7 @@ import {
 	chmodSync,
 	cpSync,
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
@@ -72,6 +73,22 @@ async function doctor(
 		: (envelope.error.details as { report?: HealthReport }).report;
 	if (report === undefined) throw new Error(run.stdout);
 	return { run, report };
+}
+
+/** Every path under `root` and its permission bits, so a test sees a mode change as well as a byte's. */
+function modes(root: string): Record<string, number> {
+	const found: Record<string, number> = { ".": lstatSync(root).mode & 0o7777 };
+	for (const path of readdirSync(root, { recursive: true }) as string[]) {
+		found[path] = lstatSync(join(root, path)).mode & 0o7777;
+	}
+	return found;
+}
+
+/** Makes `path`'s mode `mode` until the test ends. */
+function chmodUntilEnd(path: string, mode: number): void {
+	const was = lstatSync(path).mode & 0o7777;
+	chmodSync(path, mode);
+	restore.push(() => chmodSync(path, was));
 }
 
 /** The checks of one name, in order. */
@@ -240,6 +257,61 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 		expect(after.message).toContain("shipfr mcp doctor");
 	});
 
+	it("install/mcp: an entry named shipfr that runs something else warns with --replace; replacing it is ok", async () => {
+		const { m, atlas } = await registered();
+		writeFileSync(
+			join(atlas, ".mcp.json"),
+			`${JSON.stringify({ mcpServers: { shipfr: { command: "npx", args: ["other-server"] } } })}\n`,
+		);
+		const differs = one((await doctor(m, atlas)).report, "mcp");
+		expect(differs).toMatchObject({
+			status: "warn",
+			code: "mcp.client_entry_differs",
+		});
+		expect(differs.fix).toContain("`shipfr mcp setup claude-code --write --replace --name shipfr`");
+		expect(
+			(
+				await m.run(
+					["mcp", "setup", "claude-code", "--write", "--replace", "--name", "shipfr"],
+					atlas,
+				)
+			).code,
+		).toBe(0);
+		expect(one((await doctor(m, atlas)).report, "mcp").status).toBe("ok");
+	});
+
+	it("data/folder: a fresh machine is not set up yet, a warning; doctor exits 0 and makes no folder", async () => {
+		const m = machine();
+		rmSync(m.data, { recursive: true, force: true });
+		const { run, report } = await doctor(m, m.home);
+		expect(run.code, run.stdout).toBe(0);
+		expect(one(report, "folder")).toMatchObject({
+			status: "warn",
+			code: "doctor.data_folder",
+			details: { problem: "not_set_up" },
+		});
+		expect(one(report, "folder").fix).toContain("shipfr project add");
+		expect(one(report, "index")).toMatchObject({ status: "ok", details: { state: "missing" } });
+		expect(existsSync(m.data)).toBe(false);
+		// The first project sets it up.
+		const atlas = m.project("atlas");
+		expect((await m.run(["project", "add"], atlas)).code).toBe(0);
+		expect(one((await doctor(m, atlas)).report, "folder").status).toBe("ok");
+	});
+
+	it("data/folder: a data folder you can't write fails with chmod 700, not as open to others", async () => {
+		const { m, atlas } = await registered();
+		chmodUntilEnd(m.data, 0o500);
+		const found = one((await doctor(m, atlas)).report, "folder");
+		expect(found).toMatchObject({
+			status: "fail",
+			code: "doctor.data_folder",
+			fix: `chmod 700 ${m.data}`,
+		});
+		expect(found.message).toContain("can't write");
+		expect(found.message).not.toContain("other users");
+	});
+
 	it("data/folder: a data folder others can read fails with chmod 700", async () => {
 		const { m, atlas } = await registered();
 		chmodSync(m.data, 0o755);
@@ -377,6 +449,37 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 		expect(one((await doctor(m, moved)).report, "state").status).toBe("ok");
 	});
 
+	it("project/state: a record folder that can't be listed fails with chmod; the report still comes", async () => {
+		const { m, atlas } = await registered();
+		const issues = join(atlas, ".shipfr", "issues");
+		chmodUntilEnd(issues, 0o000);
+		const { run, report } = await doctor(m, atlas);
+		expect(run.code).toBe(5);
+		expect(one(report, "state")).toMatchObject({
+			status: "fail",
+			code: "io.failure",
+			fix: `chmod u+rwx ${issues}`,
+			details: { unreadable: [".shipfr/issues"] },
+		});
+		chmodSync(issues, 0o755);
+		expect(one((await doctor(m, atlas)).report, "state").status).toBe("ok");
+	});
+
+	it("project/git: without git on PATH, a project on a branch fails with project.git_unavailable", async () => {
+		const { m, atlas } = await registered();
+		git(m, atlas, "init", "-q", "-b", "main");
+		git(m, atlas, "add", "-A");
+		git(m, atlas, "commit", "-q", "-m", "atlas");
+		expect((await m.run(["issue", "edit", "ATL-42", "--priority", "high"], atlas)).code).toBe(0);
+		const run = await m.runWith({ PATH: binFolder(m) }, ["doctor", "--json"], atlas);
+		const envelope = JSON.parse(run.stdout) as Envelope<HealthReport>;
+		const report = envelope.ok
+			? envelope.data
+			: (envelope.error.details as { report: HealthReport }).report;
+		expect(one(report, "git")).toMatchObject({ status: "fail", code: "project.git_unavailable" });
+		expect(one((await doctor(m, atlas)).report, "git").status).toBe("ok");
+	});
+
 	it("project/format: an upgrade that applies warns with the dry run; applying it is ok", async () => {
 		const { m, atlas } = await registered();
 		const run = await m.runUpgrading(["doctor", "--json"], atlas);
@@ -489,8 +592,10 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 	it("project/reviews: a fork's review verified only by a restored key warns; approving again is ok", async () => {
 		const { m: a, atlas } = await registered();
 		const plan = ["issue", "note", "ATL-42", "--section", "plan", "--set", "--body-file", "-"];
-		expect((await a.run(plan, atlas, undefined, "1. Send a code.\n")).code).toBe(0);
-		expect((await inTerminal(a, ["issue", "approve", "ATL-42"], atlas, "yes\n")).code).toBe(0);
+		const noted = await a.run(plan, atlas, undefined, "1. Send a code.\n");
+		expect(noted.code, noted.stdout + noted.stderr).toBe(0);
+		const approved = await inTerminal(a, ["issue", "approve", "ATL-42"], atlas, "yes\n");
+		expect(approved.code, approved.stdout + approved.stderr).toBe(0);
 		const backup = JSON.parse((await a.run(["backup", "create", "--json"], atlas)).stdout) as {
 			data: { path: string };
 		};
@@ -517,6 +622,12 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 		});
 		expect((await inTerminal(b, ["issue", "approve", "ATL-42"], fork, "yes\n")).code).toBe(0);
 		expect(one((await doctor(b, fork)).report, "reviews").status).toBe("ok");
+
+		// AC-2 with a sealed review to check: a looser review.key keeps its mode, and no byte changes.
+		chmodUntilEnd(join(b.data, "review.key"), 0o644);
+		const before = [snapshot(b.data), modes(b.data), snapshot(fork), modes(fork)];
+		expect(one((await doctor(b, fork)).report, "reviews").status).toBe("ok");
+		expect([snapshot(b.data), modes(b.data), snapshot(fork), modes(fork)]).toStrictEqual(before);
 	});
 
 	it("project/journal: a write killed after its journal entry warns; the next write settles it", async () => {
@@ -587,6 +698,31 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 		expect(one((await doctor(m, atlas)).report, "bindings").status).toBe("ok");
 	});
 
+	it("one check that can't read is skipped with its reason, never the whole report", async () => {
+		const m = machine();
+		const atlas = join(m.home, "ShipFR", "atlas");
+		cpSync(fileURLToPath(new URL("./fixtures/atlas", import.meta.url)), atlas, { recursive: true });
+		expect((await m.run(["project", "add"], atlas)).code).toBe(0);
+		const code = m.folder("dev/code");
+		writeFileSync(join(code, "README.md"), "# Code\n");
+		git(m, code, "init", "-q", "-b", "main");
+		git(m, code, "remote", "add", "origin", "git@github.com:example/code.git");
+		git(m, code, "add", "-A");
+		git(m, code, "commit", "-q", "-m", "code");
+		expect(shipfr(["project", "bind", "--project", "ATL"], code, m).code).toBe(0);
+		// The bound folder's parent can't be searched: resolving the binding throws.
+		chmodUntilEnd(join(m.home, "dev"), 0o000);
+		const { run, report } = await doctor(m, atlas);
+		expect([0, 5], run.stdout).toContain(run.code);
+		const bindings = one(report, "bindings");
+		expect(bindings).toMatchObject({ status: "skipped", code: null, fix: null });
+		expect(typeof bindings.details.reason).toBe("string");
+		expect(one(report, "journal").status).toBe("ok");
+		expect(one(report, "index").status).not.toBe("skipped");
+		chmodSync(join(m.home, "dev"), 0o755);
+		expect(one((await doctor(m, atlas)).report, "bindings").status).toBe("ok");
+	});
+
 	it("links/documents: a broken link warns with doc links --problems; writing the document fixes it", async () => {
 		const { m, atlas } = await registered();
 		mkdirSync(join(atlas, "docs"));
@@ -626,6 +762,36 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 		expect(one((await doctor(m, atlas, ["--links"])).report, "records").status).toBe("ok");
 	});
 
+	it("links/documents: a link two documents answer warns as ambiguous", async () => {
+		const { m, atlas } = await registered();
+		mkdirSync(join(atlas, "docs", "a"), { recursive: true });
+		mkdirSync(join(atlas, "docs", "b"));
+		writeFileSync(join(atlas, "docs", "index.md"), "# Docs\n\nRead [[guide]].\n");
+		writeFileSync(join(atlas, "docs", "a", "guide.md"), "# Guide A\n");
+		writeFileSync(join(atlas, "docs", "b", "guide.md"), "# Guide B\n");
+		expect((await m.run(["doc", "mount", "docs"], atlas)).code).toBe(0);
+		expect(one((await doctor(m, atlas)).report, "documents")).toMatchObject({
+			status: "warn",
+			code: "link.document_ambiguous",
+			details: { unresolved: 0, ambiguous: 1 },
+		});
+		rmSync(join(atlas, "docs", "b"), { recursive: true });
+		expect(one((await doctor(m, atlas)).report, "documents").status).toBe("ok");
+	});
+
+	it("index/index: no index for a registered project warns with index rebuild; rebuilding is ok", async () => {
+		const { m, atlas } = await registered();
+		rmSync(join(m.data, "index.sqlite"), { force: true });
+		expect(one((await doctor(m, atlas)).report, "index")).toMatchObject({
+			status: "warn",
+			code: "index.bypassed",
+			fix: "shipfr index rebuild",
+			details: { state: "missing" },
+		});
+		expect((await m.run(["index", "rebuild"], atlas)).code).toBe(0);
+		expect(one((await doctor(m, atlas)).report, "index").status).toBe("ok");
+	});
+
 	it("index/index: a damaged index fails with index rebuild; rebuilding is ok", async () => {
 		const { m, atlas } = await registered();
 		writeFileSync(join(m.data, "index.sqlite"), "x".repeat(4096));
@@ -656,11 +822,15 @@ describe("shipfr doctor", () => {
 		expect(Object.keys(data)).toEqual(
 			expect.arrayContaining(["./runtime.sqlite", "./index.sqlite", "./activity.sqlite"]),
 		);
+		const dataModes = modes(m.data);
+		const projectModes = modes(atlas);
 		for (const args of [[], ["--links"], ["--all"]]) await doctor(m, atlas, args);
 		const human = await m.runWith({ PATH: binFolder(m) }, ["doctor"], atlas);
 		expect(human.stdout).toContain("nothing was changed.");
 		expect(snapshot(m.data)).toStrictEqual(data);
 		expect(snapshot(atlas)).toStrictEqual(project);
+		expect(modes(m.data)).toStrictEqual(dataModes);
+		expect(modes(atlas)).toStrictEqual(projectModes);
 		expect(existsSync(join(m.data, "service", "service.json"))).toBe(false);
 	});
 

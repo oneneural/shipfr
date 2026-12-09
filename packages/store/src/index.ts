@@ -62,7 +62,7 @@ export {
 	type ServiceSettingsFile,
 } from "./registry.ts";
 export { createBackupArchiveReader, createRestoreFolders } from "./restore-files.ts";
-export { createReviewSeals, REVIEW_KEY_FILE } from "./review-key.ts";
+export { createReviewSeals, createSealChecks, REVIEW_KEY_FILE } from "./review-key.ts";
 export {
 	createFileRuntimeStore,
 	type FileRuntimeStore,
