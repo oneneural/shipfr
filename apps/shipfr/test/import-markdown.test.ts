@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	readlinkSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -76,8 +83,11 @@ async function setUp(): Promise<{ m: M; work: string; imports: string }> {
 		writeFileSync(join(work, "notes", path), text);
 	}
 	writeFileSync(join(work, "plan.md"), PLAN);
-	// A symbolic link in the notes: never followed, and named in every mode.
+	// Symbolic links in the notes, to a file and to a folder: never followed, and named in every mode.
 	symlinkSync(join(work, "plan.md"), join(work, "notes", "link.md"));
+	mkdirSync(join(work, "team-notes"));
+	writeFileSync(join(work, "team-notes", "shared.md"), "---\nstatus: Open\n---\n# Not imported\n");
+	symlinkSync(join(work, "team-notes"), join(work, "notes", "shared"));
 	writeFileSync(join(work, "TODO.md"), TODO);
 	expect((await m.run(["project", "create", "OPS", "--name", "Ops"])).code).toBe(0);
 	return { m, work, imports: join(m.home, "ShipFR", "ops", ".shipfr", "imports") };
@@ -91,7 +101,8 @@ function sourceHash(work: string): string {
 			a.name < b.name ? -1 : 1,
 		)) {
 			const path = join(folder, entry.name);
-			if (entry.isDirectory()) walk(path, `${prefix}${entry.name}/`);
+			if (entry.isSymbolicLink()) hash.update(`${prefix}${entry.name} -> ${readlinkSync(path)}\n`);
+			else if (entry.isDirectory()) walk(path, `${prefix}${entry.name}/`);
 			else hash.update(`${prefix}${entry.name}\n`).update(readFileSync(path)).update("\n");
 		}
 	};
@@ -134,7 +145,7 @@ describe("shipfr import markdown", () => {
 		expect(init.stdout).toMatch(/KEY +MAPS TO +RECORDS +SAMPLES/);
 		expect(init.stdout).toMatch(/parent +parent +1 +\.\.\/harden\.md/);
 		expect(init.stdout).toMatch(
-			/Not read +1 entry: link\.md \(it is a symbolic link, which the import doesn't follow\)/,
+			/Not read +2 entries: link\.md \(it is a symbolic link, which the import doesn't follow\), shared \(it is a symbolic link, which the import doesn't follow\)/,
 		);
 		same();
 		const config = join(imports, "markdown.md");
@@ -147,9 +158,10 @@ describe("shipfr import markdown", () => {
 			["OPS-1", "auth/rotate-keys.md"],
 			["OPS-2", "harden.md"],
 		]);
-		expect(report.source.skipped?.map((e) => e.path)).toStrictEqual(["link.md"]);
+		expect(report.source.skipped?.map((e) => e.path)).toStrictEqual(["link.md", "shared"]);
 		expect(report.lossy.find((l) => l.item === "unread")?.values).toStrictEqual([
 			"link.md (it is a symbolic link, which the import doesn't follow)",
+			"shared (it is a symbolic link, which the import doesn't follow)",
 		]);
 		same();
 		const applied = success<BundleImportApplied>(
@@ -163,7 +175,10 @@ describe("shipfr import markdown", () => {
 		expect(rotate.stdout).toMatch(/Parent +OPS-2 +Harden ops/);
 		const check = await m.run([...notes, "--verify"], work);
 		expect(check.code).toBe(0);
-		expect(check.stdout).toContain("Not compared (1 entry)");
+		expect(check.stdout).toContain("Not compared (2 entries)");
+		expect(check.stdout).toContain(
+			"shared (it is a symbolic link, which the import doesn't follow)",
+		);
 		expect(check.stdout).toContain(
 			"No differences: every issue and milestone is what the import makes of the Markdown source.",
 		);

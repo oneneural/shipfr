@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -159,7 +160,12 @@ describe("readMarkdown", () => {
 		write(root, "notes/.hidden.md", "hidden");
 		write(root, "notes/.drafts/d.md", "under a dot folder");
 		write(root, "outside.md", "# Outside\n");
+		write(root, "team-notes/t.md", "# Through a linked folder\n");
 		symlinkSync(join(root, "outside.md"), join(root, "notes", "link.md"));
+		// A linked folder and a link of any name are named too, as is an entry neither a file nor a folder.
+		symlinkSync(join(root, "team-notes"), join(root, "notes", "shared"));
+		symlinkSync(join(root, "outside.md"), join(root, "notes", "deep", "plain"));
+		execFileSync("mkfifo", [join(root, "notes", "pipe.md")]);
 		const before = snapshot(root);
 		const read = await createBundleReader().readMarkdown(root, "notes");
 		expect(snapshot(root)).toStrictEqual(before);
@@ -175,7 +181,12 @@ describe("readMarkdown", () => {
 			path: join(root, "notes"),
 			folder: true,
 			files: files.map(([path, text]) => ({ path, bytes: new Uint8Array(Buffer.from(text)) })),
-			skipped: [{ path: "link.md", reason: expect.stringContaining("symbolic link") }],
+			skipped: [
+				{ path: "deep/plain", reason: expect.stringContaining("symbolic link") },
+				{ path: "link.md", reason: expect.stringContaining("symbolic link") },
+				{ path: "pipe.md", reason: "it is not a regular file or a folder" },
+				{ path: "shared", reason: expect.stringContaining("symbolic link") },
+			],
 			revision: revision(files),
 		});
 	});

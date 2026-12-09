@@ -447,7 +447,7 @@ shipfr import markdown notes --project OPS --verify    compare every imported re
 ### What becomes an issue
 
 `<path>` is a folder or one Markdown file: a name ending in `.md` or `.markdown`, in any case (`NOTES.MD` too). A folder gives every Markdown file under it, sorted by path, and names starting with `.` and what is under them are skipped.
-A symbolic link is never followed, and never dropped silently: every mode names it on a `Not read` line (`source.skipped` with `--json`), and the dry run and the check list it as the lossy item `unread`.
+A symbolic link, to a file or a folder and whatever its name, is never followed, and never dropped silently. Neither is an entry that is neither a file nor a folder (a socket or a pipe). Every mode names each on a `Not read` line (`source.skipped` with `--json`), and the dry run and the check list them as the lossy item `unread`. A regular file that is not Markdown (`readme.txt`, an image) is simply not part of the source.
 `split` in the mapping file says what one issue is:
 
 | `split` | One issue per | Title | Body | Source ID |

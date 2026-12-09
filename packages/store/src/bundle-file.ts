@@ -219,8 +219,9 @@ function isMarkdownName(name: string): boolean {
 }
 
 /**
- * Every Markdown file (`isMarkdownName`) under `root/inside` with its size, by path relative to `root`; names starting with `.` are left out
- * and symbolic links are never followed. False as soon as more than `most` are found.
+ * Every Markdown file (`isMarkdownName`) under `root/inside` with its size, by path relative to `root`; names starting
+ * with `.` are left out, and every symbolic link (to a file or a folder, of any name) and every entry that is neither
+ * a file nor a folder goes in `skipped`, never followed. False as soon as more than `most` are found.
  */
 async function listMarkdown(
 	root: string,
@@ -236,13 +237,17 @@ async function listMarkdown(
 	for (const entry of entries) {
 		if (entry.name.startsWith(".")) continue;
 		const path = inside === "" ? entry.name : `${inside}/${entry.name}`;
+		// Every link is named, whatever it points to (a file, a folder) and whatever its name: never followed, never silent.
 		if (entry.isSymbolicLink()) {
-			if (isMarkdownName(entry.name)) skipped.push({ path, reason: LINK });
+			skipped.push({ path, reason: LINK });
 		} else if (entry.isDirectory()) {
 			if (!(await listMarkdown(root, path, most, listed, skipped))) return false;
-		} else if (entry.isFile() && isMarkdownName(entry.name)) {
+		} else if (entry.isFile()) {
+			if (!isMarkdownName(entry.name)) continue;
 			listed.push({ path, size: (await lstat(join(root, path))).size });
 			if (listed.length > most) return false;
+		} else {
+			skipped.push({ path, reason: "it is not a regular file or a folder" });
 		}
 	}
 	return true;
