@@ -8,6 +8,9 @@
 // unless `Object.hasOwn(TABLE, ` is on its line or the three before it. So is any `[key as keyof typeof table]`.
 // A write alone (`TABLE[key] = value`, `delete TABLE[key]`) is not. Use `Object.hasOwn`, a `Map`, or
 // `Object.create(null)`. It imports only `node:*`.
+// It reads text, not types, so it can't see: a table built by a function, parsed YAML or JSON, or a parameter; a table
+// imported from another file; one typed by a type alias or with `satisfies Record<…>`; a lookup whose key starts on the
+// next line (`TABLE[` then the key); or a destructured read (`const { [key]: value } = TABLE`). Guard those by hand.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";

@@ -319,6 +319,21 @@ describe("reading a JSON file", () => {
 		);
 	});
 
+	it("reads a records path through the file's own keys only: `toString` names nothing", () => {
+		const json = encoder.encode('{"items":[{"id":1}]}');
+		for (const records of ["toString", "constructor", "__proto__", "items.length.toString"]) {
+			const read = readTable("json", json, { delimiter: ",", records });
+			expect(!read.ok && read.diagnostics[0]?.message, records).toBe(
+				`\`records: ${records}\` names nothing in the file; it names the array of records.`,
+			);
+		}
+		const own = readTable("json", encoder.encode('{"constructor":[{"id":1}]}'), {
+			delimiter: ",",
+			records: "constructor",
+		});
+		expect(own.ok && own.table.records.length).toBe(1);
+	});
+
 	it("covers every path under one that names an object with field, as one value", () => {
 		const read = readTable("json", encoder.encode(EXPORT), { delimiter: ",", records: "issues" });
 		if (!read.ok) throw new Error("unreadable");
@@ -502,6 +517,28 @@ describe("shipfr import csv", () => {
 		const check = value(await verify(api));
 		expect(check.equal).toBe(true);
 		expect(check.counts).toContainEqual({ kind: "issue", compared: 3, differing: 0 });
+	});
+
+	it("imports under a namespace named after a name every object inherits into a project with other extensions", async () => {
+		const { api, content } = setup({
+			configs: { "csv.md": CSV_CONFIG.replace("namespace: csv\n", "namespace: constructor\n") },
+			extra: (c) =>
+				c.descriptor(
+					ROOT,
+					descriptorText(OPS_UID, "OPS", "Ops", [
+						"documentation:",
+						"  - key: docs",
+						"    path: docs",
+						"extensions:",
+						"  team:",
+						"    lead: asha",
+					]),
+				),
+		});
+		// The descriptor's `extensions.team` is no `extensions.constructor`: the project is still empty.
+		expect(value(await apply(api)).written).toBe(4);
+		expect(issueFile(content, "OPS-1")).toContain("constructor:");
+		expect(value(await verify(api)).equal).toBe(true);
 	});
 
 	it("refuses a file or config changed since the dry run, writing nothing (ADR 0035)", async () => {

@@ -2,6 +2,7 @@ import { parseSource } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
 import { pathCleaner } from "../src/diagnostics-paths.ts";
 import { shipfrRole } from "../src/export-archive.ts";
+import { readOrigin } from "../src/import-apply.ts";
 import { readImportConfig } from "../src/import-config.ts";
 import { knownKey, suggestColumns } from "../src/import-file.ts";
 import { settingValue } from "../src/limits.ts";
@@ -49,6 +50,21 @@ describe("a name every object inherits is unknown", () => {
 			expect(found?.line).toBe(5);
 			expect(found?.message).toContain(`\`${name}\` is not a key of an import config file`);
 		}
+	});
+
+	it("as an import namespace in the descriptor's extensions", () => {
+		const descriptor = (extensions: string) => ({
+			kind: "read" as const,
+			modifiedAt: null,
+			source: parseSource(encoder.encode(`---\nschema_version: 1\n${extensions}---\nAtlas.\n`)),
+		});
+		const other = descriptor("extensions:\n  team:\n    lead: asha\n");
+		for (const name of BUILT_IN) {
+			expect(readOrigin(other, name), name).toStrictEqual({ namespace: false, origin: null });
+		}
+		// Its own key still counts, whatever its name.
+		const own = descriptor("extensions:\n  constructor:\n    note: x\n");
+		expect(readOrigin(own, "constructor")).toStrictEqual({ namespace: true, origin: null });
 	});
 
 	it("as a folder an upgrade judges", () => {

@@ -230,6 +230,8 @@ function valueAt(data: unknown, keys: readonly string[]): unknown {
 	let value = data;
 	for (const key of keys) {
 		if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+		// The data's own keys only: a path `toString` names nothing, never a function every object has.
+		if (!Object.hasOwn(value, key)) return undefined;
 		value = (value as Record<string, unknown>)[key];
 	}
 	return value;

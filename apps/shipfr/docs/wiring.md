@@ -193,7 +193,13 @@ Not a release script: `pnpm lint` runs it. It fails on a private reference in an
 
 ### `scripts/own-keys.ts`
 
-Not a release script: `pnpm lint` runs it. It fails on a lookup of a plain-object table by a computed key that doesn't check the key is the table's own, in any `.ts` or `.tsx` file under `packages/*/src` or `apps/*/src` that Git tracks or would add, printing `file:line:column  rule  match`. A table is a name declared with a `Record<string, …>` or `{ [key: string]: … }` type and an object literal; a read of one by a computed key (`TABLE[key]`, `TABLE?.[key]`, a counter's `TABLE[key] += 1`) or an `in` test needs `Object.hasOwn(TABLE, ` on its line or the three before it, and a key cast `as keyof typeof` is always a finding. A write alone is not. It reads the text, not the types, so a table built by a function, parsed YAML or JSON and a parameter are outside it: guard those by hand.
+Not a release script: `pnpm lint` runs it. It fails on a lookup of a plain-object table by a computed key that doesn't check the key is the table's own, in any `.ts` or `.tsx` file under `packages/*/src` or `apps/*/src` that Git tracks or would add, printing `file:line:column  rule  match`. A table is a name declared with a `Record<string, …>` or `{ [key: string]: … }` type and an object literal; a read of one by a computed key (`TABLE[key]`, `TABLE?.[key]`, a counter's `TABLE[key] += 1`) or an `in` test needs `Object.hasOwn(TABLE, ` on its line or the three before it, and a key cast `as keyof typeof` is always a finding. A write alone is not. It reads the text, not the types, so these are outside it, and you guard them by hand:
+
+- a table built by a function, parsed YAML or JSON, or a parameter;
+- a table imported from another file;
+- a table typed by a type alias or with `satisfies Record<…>`;
+- a lookup whose key starts on the next line (`TABLE[` at a line's end);
+- a destructured read (`const { [key]: value } = TABLE`).
 
 ## The installable package
 
