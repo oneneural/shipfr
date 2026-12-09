@@ -21,10 +21,11 @@ const PAGES = ["/docs/quickstart/", "/docs/", "/"];
 /** A system font wider than Inter, as a phone or a Linux machine may fall back to. */
 const WIDE = `Verdana, "DejaVu Sans"`;
 
-/** The site's sans-serif stack (styles/global.css), as written. */
-const SITE_SANS = /--font-sans:\s*([^;]+);/.exec(
-	readFileSync(new URL("../src/styles/global.css", import.meta.url), "utf8"),
-)?.[1];
+/** The site's sans-serif stack (styles/global.css), on one line. */
+const SITE_SANS = /--font-sans:\s*([^;]+);/
+	.exec(readFileSync(new URL("../src/styles/global.css", import.meta.url), "utf8"))?.[1]
+	?.replace(/\s+/g, " ")
+	.trim();
 
 /** The layout shifts the page has had, and a script that records them, and the first paint, from the start. */
 const RECORD = `(() => {
