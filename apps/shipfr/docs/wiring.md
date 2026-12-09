@@ -141,7 +141,8 @@ Then:
 - the journey helper twice, the second time with no `git` on PATH;
 - a project in the ShipFR home bound to a repository and reached from its worktree, with a sub-issue, a milestone and a note there;
 - the synthetic Backlog.md fixture imported: dry run, apply, verify with zero differences.
-- a backup of that project with a live claim, restored on a second HOME and SHIPFR_HOME with the same files and IDs, no claim live, a verify that finds nothing lost and nothing to upgrade.
+- a backup of that project with a live claim, restored on a second HOME and SHIPFR_HOME with the same files and IDs, no claim live, a verify that finds nothing lost and nothing to upgrade;
+- a stranger's first run (`first-run.ts`).
 
 ### `scripts/journey.ts`
 
@@ -156,6 +157,26 @@ The journey helper, against the installed `shipfr`, printed as Markdown:
 - the agent loop: the doctor, two agents under profiles racing for one issue, the context pack, progress, a handoff, a reconnect, the criteria and Definition of Done checked, the submit.
 
 With `--without-git` it runs only the agent loop, outside Git.
+
+### `scripts/first-run.ts`
+
+A stranger's first run, end to end, on the packed tarball installed into a prefix, HOME and SHIPFR_HOME of its own ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md)). Nine steps, each failing with its number, its name and the command's output:
+
+- install offline, into a prefix not yet on PATH;
+- bare `shipfr`;
+- completion in bash, zsh and fish;
+- `doctor` finding the planted problem (no `shipfr` on PATH) with its fix, then passing;
+- the web's first run in Chrome, and **Add a folder you have**;
+- **Mount a folder** from the browser;
+- a `TODO.md` imported as a Markdown backlog, shown on the board;
+- a copy of the project forked;
+- a site exported and opened from `file://`: search, a result's page, a link between documents, no request outside the folder.
+
+Without Chrome the browser parts go through the CLI and are named as skipped, and in CI they fail, as the browser tests do. `smoke.ts` runs it last; `node apps/shipfr/scripts/first-run.ts [tarball] [--port <n>]` runs it alone.
+
+### `scripts/offline-install.ts`
+
+What `smoke.ts` and `first-run.ts` share to install a tarball offline: npm's environment (a temporary prefix, cache and config, and a registry at a dead local address) and finding the tarball `release:pack` wrote.
 
 ### `scripts/release-tag.ts`
 

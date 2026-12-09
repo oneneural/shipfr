@@ -25,12 +25,12 @@ import {
 } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { compileCacheFolder } from "../src/compile-cache.ts";
+import { DEAD_REGISTRY, offlineNpmEnv, packedTarball } from "./offline-install.ts";
 
-const DEAD_REGISTRY = "http://127.0.0.1:4399/";
 // The service's port in the smoke test, kept for it in the workspace's test/ports.ts (no other test binds it).
 // SHIPFR_SMOKE_PORT moves it, so two checkouts can run the smoke test at once.
 const SERVICE_PORT = process.env.SHIPFR_SMOKE_PORT ?? "4390";
@@ -161,15 +161,11 @@ function check(condition: boolean, message: string, run?: Run): void {
 }
 
 function findTarball(): string {
-	const given = process.argv[2];
-	if (given !== undefined) return resolve(given);
-	const folder = join(app, "release");
-	const found = existsSync(folder)
-		? readdirSync(folder).filter((f) => /^shipfr-.+\.tgz$/.test(f))
-		: [];
-	if (found.length !== 1)
-		fail(`expected one shipfr-*.tgz in ${folder}; run \`pnpm release:pack\` or pass a path`);
-	return join(folder, found[0] ?? "");
+	try {
+		return packedTarball(app, process.argv[2]);
+	} catch (error) {
+		return fail((error as Error).message);
+	}
 }
 
 const tarball = findTarball();
@@ -187,21 +183,7 @@ mkdirSync(prefix);
 
 // Only what npm and shipfr need, so nothing comes from the caller's npm config, pnpm's script variables or HOME.
 const path = `${dirname(process.execPath)}:${process.env.PATH ?? ""}`;
-const npmEnv: Record<string, string> = {
-	PATH: path,
-	HOME: home,
-	npm_config_cache: join(root, "npm-cache"),
-	npm_config_prefix: prefix,
-	npm_config_userconfig: join(home, ".npmrc"),
-	npm_config_globalconfig: join(root, "npmrc-global"),
-	npm_config_registry: DEAD_REGISTRY,
-	npm_config_offline: "true",
-	npm_config_audit: "false",
-	npm_config_fund: "false",
-	npm_config_update_notifier: "false",
-	npm_config_fetch_retries: "0",
-	npm_config_fetch_timeout: "2000",
-};
+const npmEnv = offlineNpmEnv(root, home, prefix, path);
 const shipfrEnv: Record<string, string> = {
 	PATH: path,
 	HOME: home,
@@ -2732,6 +2714,29 @@ try {
 	check(
 		(upgradeB.data as { up_to_date?: boolean } | undefined)?.up_to_date === true,
 		"project upgrade --dry-run on the restored IMP finds it at the newest format",
+	);
+
+	// A stranger's first run (scripts/first-run.ts, ADR 0034): the same tarball installed again on a machine of its own
+	// (prefix, HOME, SHIPFR_HOME), then bare `shipfr`, completion in bash, zsh and fish, doctor with a planted problem
+	// and its fix, the web's first run in Chrome (add a folder, mount docs), a Markdown backlog imported, a copy
+	// forked, and a site exported and opened from file://. It takes this run's service port, so none runs here first.
+	const stillRunning = shipfr(["service", "stop"], home);
+	check(stillRunning.code === 0, "no service of this run holds the port", stillRunning);
+	const firstRun = spawnSync(
+		process.execPath,
+		[join(app, "scripts", "first-run.ts"), tarball, "--port", SERVICE_PORT],
+		{ cwd: root, env: process.env, encoding: "utf8", timeout: 300_000 },
+	);
+	process.stdout.write(`\n${indent(firstRun.stdout.trimEnd())}\n\n`);
+	check(
+		firstRun.status === 0 && firstRun.stdout.includes("First run passed:"),
+		"a stranger's first run passes, end to end, on the installed tarball",
+		{
+			label: `node apps/shipfr/scripts/first-run.ts ${tarball} --port ${SERVICE_PORT}`,
+			code: firstRun.status,
+			stdout: firstRun.stdout,
+			stderr: firstRun.stderr,
+		},
 	);
 } finally {
 	rmSync(root, { recursive: true, force: true });
