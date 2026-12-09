@@ -70,6 +70,8 @@ export interface RunServiceOptions {
 	readonly web?: WebApp;
 	/** The local user the service runs as: who a signed-in browser's edits are by. */
 	readonly user?: string;
+	/** The OS user's home, a place a page off loopback is never told (ADR 0034). */
+	readonly home?: string;
 	/**
 	 * The OS user the service runs as, by UID, read in `apps/shipfr/src/bin.ts`: only their connections from this
 	 * machine are answered (ADR 0033). None (Windows): no owner check, and the status says `owner_check: "unavailable"`.
@@ -198,6 +200,10 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		...(options.heartbeatMs === undefined ? {} : { heartbeatMs: options.heartbeatMs }),
 		...(options.web === undefined ? {} : { web: options.web }),
 		...(options.user === undefined ? {} : { user: options.user }),
+		places: {
+			dataFolder: files.dataFolder,
+			...(options.home === undefined ? {} : { home: options.home }),
+		},
 		...(options.images === undefined ? {} : { images: options.images }),
 		...(options.browserKey === undefined ? {} : { browserKey: options.browserKey }),
 		...(options.requestBytes === undefined ? {} : { requestBytes: options.requestBytes }),

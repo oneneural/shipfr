@@ -5,6 +5,7 @@ import { AlertTriangle, Archive, Folder, House, Plus } from "lucide-react";
 import { type ReactElement, type RefObject, useEffect, useRef, useState } from "react";
 import { issuesQuery, projectsQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
+import { MachinePath } from "../components/machine-path.tsx";
 import {
 	type ArchiveState,
 	ArchiveStatus,
@@ -18,7 +19,15 @@ import { cn } from "../lib/cn.ts";
 import { hasIssues, projectProblem, projectStats } from "../projects.ts";
 import { openRecovered, recoverOnClick } from "../recent-views.ts";
 import { keepFocus, newProject, useShortcuts } from "../shortcuts.ts";
-import { isArchived, LOCATION_LABEL, projectName, projectRef, STATE_LABEL } from "../state.ts";
+import {
+	isArchived,
+	isHiddenPath,
+	LOCATION_LABEL,
+	PATH_HIDDEN,
+	projectName,
+	projectRef,
+	STATE_LABEL,
+} from "../state.ts";
 import { FirstRun } from "./first-run.tsx";
 
 /**
@@ -256,7 +265,7 @@ function ProjectRow({
 					<span
 						data-project-location=""
 						className={cn("flex min-w-0 items-center gap-2 text-xs", LOCATION_CELL)}
-						title={project.path}
+						title={isHiddenPath(project.path) ? PATH_HIDDEN : project.path}
 					>
 						<span className="shrink-0 text-foreground/85">{LOCATION_LABEL[project.location]}</span>
 						<span
@@ -264,7 +273,9 @@ function ProjectRow({
 							style={{ direction: "rtl", textAlign: "left" }}
 						>
 							{/* Truncated from the start, so the folder's own name stays in view. */}
-							<bdi>{project.path}</bdi>
+							<bdi>
+								<MachinePath path={project.path} />
+							</bdi>
 						</span>
 					</span>
 					<span data-project-open="" className="text-right text-xs tabular-nums">

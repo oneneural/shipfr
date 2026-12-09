@@ -3,9 +3,10 @@ import { Link } from "@tanstack/react-router";
 import { Link2Off } from "lucide-react";
 import type { ReactElement } from "react";
 import { cn } from "../lib/cn.ts";
-import { projectRef } from "../state.ts";
+import { isHiddenPath, projectRef } from "../state.ts";
 import { CopyCommand } from "./copy-command.tsx";
 import { EmptyButtons, EmptyState } from "./empty-state.tsx";
+import { MachinePath } from "./machine-path.tsx";
 import { MountAction, UnmountButton } from "./mount-docs.tsx";
 
 // A project's repositories and doc mounts, as its overview and its settings show them (SHIP-282.11, ADR 0034).
@@ -65,9 +66,13 @@ export function Repositories({
 							<span
 								data-repository-local={repository.local.path}
 								className="break-all font-mono text-[12px] text-muted-foreground"
-								title={repository.local.common_dir}
+								title={
+									isHiddenPath(repository.local.common_dir)
+										? undefined
+										: repository.local.common_dir
+								}
 							>
-								{repository.local.path}
+								<MachinePath path={repository.local.path} />
 							</span>
 						)}
 					</span>

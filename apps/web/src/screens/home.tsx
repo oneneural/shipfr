@@ -24,6 +24,7 @@ import {
 	recentChanges,
 	SECTION_ROWS,
 } from "../home.ts";
+import { isHiddenPath } from "../state.ts";
 import { StatesContext } from "../statuses.ts";
 import { useAcrossProjects, useHomeReads } from "../workspace-reads.ts";
 
@@ -193,7 +194,11 @@ function AttentionRow({ item, ...row }: { item: AttentionItem } & RowProps): Rea
 					/>
 				}
 				id={null}
-				title={item.project.name ?? item.project.key ?? item.project.path}
+				title={
+					item.project.name ??
+					item.project.key ??
+					(isHiddenPath(item.project.path) ? item.project.uid : item.project.path)
+				}
 				project={item.project}
 				detail={<span className="text-destructive">Unavailable: {item.detail}</span>}
 				time={null}

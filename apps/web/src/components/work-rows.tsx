@@ -5,7 +5,7 @@ import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "
 import { fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { keepFocus, useShortcuts } from "../shortcuts.ts";
-import { projectRef } from "../state.ts";
+import { isHiddenPath, projectRef } from "../state.ts";
 import { EmptyState } from "./empty-state.tsx";
 
 /**
@@ -255,7 +255,10 @@ export function WorkSection({
 								aria-hidden="true"
 							/>
 							<span>
-								{project.name ?? project.key ?? project.path} can't be read here: {message}
+								{project.name ??
+									project.key ??
+									(isHiddenPath(project.path) ? project.uid : project.path)}{" "}
+								can't be read here: {message}
 							</span>
 						</li>
 					))}

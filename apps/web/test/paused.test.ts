@@ -34,6 +34,8 @@ describe("a paused project (SHIP-289.8)", () => {
 			resumeCommand({ path: "/work/my atlas", git: { ...git, home_branch: "refs/heads/trunk" } }),
 		).toBe("git -C '/work/my atlas' switch trunk");
 		expect(resumeCommand({ path: "/work/atlas", git: null })).toBeNull();
+		// A page off loopback isn't told the folder (ADR 0034): the command names its placeholder.
+		expect(resumeCommand({ path: "", git })).toBe("git -C <folder> switch main");
 	});
 
 	it("names branches as people say them and quotes words a shell would split", () => {

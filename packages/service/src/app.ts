@@ -35,6 +35,7 @@ import {
 	type OwnerCheck,
 	type OwnerConnection,
 } from "./owner.ts";
+import { forOffLoopback, placesIn, saysAnotherPath } from "./paths.ts";
 import { INPUT_SCHEMAS } from "./schemas.ts";
 import { NO_WEB_APP, PAGE_HEADERS, type WebApp, type WebFile } from "./web.ts";
 
@@ -82,6 +83,11 @@ export interface ServiceAppOptions {
 	 * this name, whatever the request said (SHIP-271.8, ADR 0023). None: no actor.
 	 */
 	readonly user?: string;
+	/**
+	 * The data folder and the OS user's home (ADR 0034, 2026-12-09): places ShipFR's words may name that an answer
+	 * doesn't, replaced whole for a page off loopback. None: only the answer's own places and the projects'.
+	 */
+	readonly places?: { readonly dataFolder?: string; readonly home?: string };
 	/**
 	 * Set when the service listens on the local network (ADR 0022): it also answers requests for `addresses()` (this
 	 * machine's own IPv4 addresses) on its port, from a peer on this machine or a private network. None: 127.0.0.1 only.
@@ -172,6 +178,32 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	const peerOf = (c: Context): string | undefined => {
 		const socket = (c.env as NodeBindings | undefined)?.incoming?.socket;
 		return socket === undefined ? undefined : endsOf(socket).remoteAddress;
+	};
+	/**
+	 * Whether a request is a page's from off loopback (ADR 0034, 2026-12-09): no token, with the network setting on, from
+	 * a peer that isn't this machine's loopback. Such a page is told no place on this machine (`forOffLoopback`). Off
+	 * the network every peer is loopback; a token call is told what it asks.
+	 */
+	const offLoopback = (c: Context): boolean =>
+		vias.get(c) === "browser" && options.network !== undefined && !isLoopbackPeer(peerOf(c));
+	/** The data folder and the home, for every answer's words. */
+	const own = [options.places?.dataFolder, options.places?.home].filter(
+		(place): place is string => place !== undefined && place !== "",
+	);
+	/**
+	 * An answer as the request's page may be told it. Its words name the projects' folders unquoted, so a folder with
+	 * a space in it is replaced whole by its place: the answer's own, the data folder and the home, and the places
+	 * every registered project names when the words name any path the answer doesn't name exactly (a search's warning
+	 * about another project). The home, a parent of most projects, never counts as naming one.
+	 */
+	const shown = async <T>(c: Context, value: T): Promise<T> => {
+		if (!offLoopback(c)) return value;
+		const data = options.places?.dataFolder;
+		if (!saysAnotherPath(value, data === undefined || data === "" ? [] : [data])) {
+			return forOffLoopback(value, own);
+		}
+		const listed = await api.listProjects().catch(() => undefined);
+		return forOffLoopback(value, [...own, ...(listed?.ok === true ? placesIn(listed.value) : [])]);
 	};
 	/** Whether a connection's other end is the owner: asked once per socket, fail closed (ADR 0033). */
 	const isOwner = async (
@@ -540,7 +572,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			}
 			try {
 				const outcome = await call(api, method, input);
-				return answer(c, browser ? forPage(method, outcome) : outcome);
+				return answer(c, browser ? await shown(c, forPage(method, outcome)) : outcome);
 			} finally {
 				options.calls?.end();
 			}
@@ -553,6 +585,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			lastEventId: c.req.header("last-event-id"),
 			heartbeatMs,
 			...(activity === undefined ? {} : { activity }),
+			...(offLoopback(c) ? { shown: <E>(event: E): E => forOffLoopback(event, own) } : {}),
 		});
 		return new Response(body, {
 			headers: {
@@ -592,7 +625,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			src,
 			...(document === undefined ? {} : { document }),
 		});
-		if (!read.ok) return answer(c, read);
+		if (!read.ok) return answer(c, await shown(c, read));
 		const { bytes, type } = read.value;
 		return c.body(bytes as Uint8Array<ArrayBuffer>, 200, {
 			...IMAGE_HEADERS,
@@ -627,10 +660,14 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 
 	// `local` tells a page whether it may add a folder and change mounts (ADR 0034): from loopback (off the network
 	// every peer is), on a service whose owner check can say the page is the owner's.
-	app.get(SERVICE_STATUS_ROUTE, (c) => {
+	app.get(SERVICE_STATUS_ROUTE, async (c) => {
 		const local =
 			ownerCheck !== undefined && (options.network === undefined || isLoopbackPeer(peerOf(c)));
-		return answer(c, { ok: true, value: { ...options.status(requests), local }, warnings: [] });
+		return answer(c, {
+			ok: true,
+			value: await shown(c, { ...options.status(requests), local }),
+			warnings: [],
+		});
 	});
 
 	app.post(SERVICE_STOP_ROUTE, (c) => {
@@ -662,14 +699,18 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		answer(c, fail("invalid_input", `No route ${c.req.method} ${c.req.path}.`), 404),
 	);
 
-	app.onError((error, c) =>
+	// A thrown error is told as any answer is: a page off loopback learns no place from its message.
+	app.onError(async (error, c) =>
 		answer(
 			c,
-			fail(
-				"internal",
-				unexpected(error instanceof Error ? error.message : String(error)),
-				{},
-				"Run `shipfr diagnostics` and include the file in a report; nothing is sent.",
+			await shown(
+				c,
+				fail(
+					"internal",
+					unexpected(error instanceof Error ? error.message : String(error)),
+					{},
+					"Run `shipfr diagnostics` and include the file in a report; nothing is sent.",
+				),
 			),
 		),
 	);
@@ -701,7 +742,8 @@ function call(api: ShipfrApi, method: Method, input: unknown): Promise<Outcome<u
 /**
  * What a page is told of an answer (ADR 0034): `showSettings` leaves out `path`, the data folder's `config.json`, since
  * any page the service answers may read the settings, one on the network included. `workspace` and `home` name the
- * data folder and the home to a page on this machine only (`LOCAL_ONLY`).
+ * data folder and the home to a page on this machine only (`LOCAL_ONLY`). A page off loopback is then told no place on
+ * this machine at all (`forOffLoopback`, ADR 0034).
  */
 function forPage(method: Method, outcome: Outcome<unknown>): Outcome<unknown> {
 	if (method !== "showSettings" || !outcome.ok) return outcome;

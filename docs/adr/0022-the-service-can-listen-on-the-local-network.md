@@ -84,3 +84,7 @@ On a home server the founder wanted to open the board from other machines on the
 - Authenticated multi-user access, scoped access, TLS and remote MCP stay in M6.
 - The default is unchanged: with no `service` key the service listens on 127.0.0.1 only, refuses other hosts and stops when idle, as [ADR 0003](0003-one-local-service-per-user.md) decided.
 - `config.json` has a third top-level key a person can write by hand; a bad value stops every command until it is fixed, as a bad `home` does.
+
+## 2026-12-09: A page on the network is told no paths
+
+A page on another machine reads the board but is told no place on this machine: every folder, Git directory, home and data folder in its answers is `""`, and a path in a message reads as words. A token call is unchanged. [ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#2026-12-09-a-page-on-the-network-is-told-no-paths) records the rule.

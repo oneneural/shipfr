@@ -68,6 +68,8 @@ export interface ServiceControlDeps {
 	readonly web?: WebApp;
 	/** The OS user's name: who a signed-in browser's edits are by (SHIP-271.8). */
 	readonly user?: string;
+	/** The OS user's home: a place a page on the network is never told (ADR 0034). */
+	readonly home?: string;
 	/** The OS user's UID: only their connections from this machine reach the service (ADR 0033). None on Windows. */
 	readonly ownerUid?: number;
 	/** The funnel for the foreground service's log lines (the log file, when started in the background). */
@@ -321,6 +323,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 						...(deps.hold === undefined ? {} : { hold: deps.hold }),
 						...(deps.web === undefined ? {} : { web: deps.web }),
 						...(deps.user === undefined ? {} : { user: deps.user }),
+						...(deps.home === undefined ? {} : { home: deps.home }),
 						...(deps.ownerUid === undefined ? {} : { ownerUid: deps.ownerUid }),
 						// The key the web app seals its private cookies with, in the data folder (ADR 0033).
 						browserKey: createBrowserKey(

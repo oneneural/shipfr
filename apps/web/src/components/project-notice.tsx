@@ -2,7 +2,7 @@ import type { ProjectSummary } from "@shipfr/contracts";
 import { AlertTriangle, Archive } from "lucide-react";
 import type { ReactElement } from "react";
 import { fullTime } from "../issues.ts";
-import { isArchived, projectName, projectRef } from "../state.ts";
+import { isArchived, isHiddenPath, projectName, projectRef } from "../state.ts";
 import { CopyCommand } from "./copy-command.tsx";
 
 /**
@@ -46,7 +46,9 @@ export function ArchivedNotice({ project }: { project: ProjectSummary }): ReactE
 export function UnavailableProject({ project }: { project: ProjectSummary }): ReactElement {
 	const reason =
 		project.diagnostics.find((d) => d.severity === "error")?.message ??
-		`ShipFR can't read the folder ${project.path}.`;
+		(isHiddenPath(project.path)
+			? "ShipFR can't read the project's folder."
+			: `ShipFR can't read the folder ${project.path}.`);
 	return (
 		<div
 			role="alert"
