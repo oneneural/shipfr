@@ -249,8 +249,10 @@ export async function viewReview(
 		});
 	}
 	const decision = value<ReviewDecision>("decision");
+	// An empty list is the same as none (ADR 0001), so an override's `refused: []` names nothing it refused.
 	const needs = (key: string, why: string): void => {
-		if (source.data[key] === undefined || source.data[key] === null) {
+		const given = source.data[key];
+		if (given === undefined || given === null || (Array.isArray(given) && given.length === 0)) {
 			if (validation.brokenKeys.has(key)) return;
 			diagnostics.push({
 				code: "validation.missing_key",

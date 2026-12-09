@@ -193,6 +193,8 @@ function lineOf(max: number): ValueCheck {
 const options: ValueCheck = (value) => {
 	const expected = `a list of ${REQUEST_OPTIONS_MIN} to ${REQUEST_OPTIONS_MAX} mappings of key, label and an optional description, keys unique`;
 	if (!Array.isArray(value)) return { code: "validation.wrong_type", expected };
+	// An empty list is the same as none (ADR 0001): a decision's is judged against its kind after.
+	if (value.length === 0) return null;
 	if (value.length < REQUEST_OPTIONS_MIN || value.length > REQUEST_OPTIONS_MAX) {
 		return { code: "validation.bad_value", expected };
 	}
@@ -393,8 +395,16 @@ function viewRequestFile(
 	}
 	const kind = value<RequestKind>("kind");
 	const given = source.data.options;
-	const hasOptions = given !== undefined && given !== null;
-	if (kind === "decision" && !hasOptions && !validation.brokenKeys.has("options")) {
+	const empty = Array.isArray(given) && given.length === 0;
+	const hasOptions = given !== undefined && given !== null && !empty;
+	if (kind === "decision" && empty) {
+		diagnostics.push({
+			code: "validation.bad_value",
+			severity: "error",
+			message: `A decision needs ${REQUEST_OPTIONS_MIN} to ${REQUEST_OPTIONS_MAX} \`options\`; found an empty list.`,
+			...at("options"),
+		});
+	} else if (kind === "decision" && !hasOptions && !validation.brokenKeys.has("options")) {
 		diagnostics.push({
 			code: "validation.missing_key",
 			severity: "error",

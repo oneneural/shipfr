@@ -35,9 +35,12 @@ export function ownedText(owner: ProjectOwner): string {
 const EXPECTED =
 	'a list of mappings, newest first, each with the uid this project was forked from and when (`at`), such as [{ uid: "…", at: "2026-12-09T10:00:00Z" }]';
 
-/** The descriptor's `forked_from` rule (ADR 0034): a non-empty list of `{ uid, at }`, each a valid UID and time. */
+/**
+ * The descriptor's `forked_from` rule (ADR 0034): a list of `{ uid, at }`, each a valid UID and time. An empty list
+ * is the same as none (ADR 0001).
+ */
 export const forkedFromCheck: ValueCheck = (value) => {
-	if (!Array.isArray(value) || value.length === 0) {
+	if (!Array.isArray(value)) {
 		return { code: "validation.wrong_type", expected: EXPECTED };
 	}
 	for (const item of value) {

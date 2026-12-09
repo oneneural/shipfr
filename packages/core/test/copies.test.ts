@@ -620,7 +620,7 @@ describe("fork", () => {
 
 	it("refuses a malformed descriptor, writing nothing", async () => {
 		const ports = copied();
-		const bad = descriptorText(ATLAS_UID, "ATL", "Atlas", ["forked_from: []"]);
+		const bad = descriptorText(ATLAS_UID, "ATL", "Atlas", ["forked_from: 7"]);
 		ports.content.descriptor(COPY, bad);
 		const result = await createShipfr(ports).addProject({
 			cwd: COPY,
@@ -639,6 +639,27 @@ describe("fork", () => {
 			},
 		});
 		expect(decoder.decode((await ports.content.readDescriptorBytes(COPY)) ?? undefined)).toBe(bad);
+		expect(ports.registry.writes).toBe(0);
+	});
+
+	it("reads an empty forked_from as none, but adds a fork only to a block list, writing nothing", async () => {
+		const ports = copied();
+		const flow = descriptorText(ATLAS_UID, "ATL", "Atlas", ["forked_from: []"]);
+		ports.content.descriptor(COPY, flow);
+		const result = await createShipfr(ports).addProject({
+			cwd: COPY,
+			copy: "fork",
+			expected_revision: revisionOf(encoder.encode(flow)),
+		});
+		expect(result).toMatchObject({
+			ok: false,
+			error: {
+				code: "validation.failed",
+				hint: expect.stringContaining("forked_from must be a block list"),
+				details: { diagnostics: [expect.objectContaining({ code: "refused.value_shape" })] },
+			},
+		});
+		expect(decoder.decode((await ports.content.readDescriptorBytes(COPY)) ?? undefined)).toBe(flow);
 		expect(ports.registry.writes).toBe(0);
 	});
 

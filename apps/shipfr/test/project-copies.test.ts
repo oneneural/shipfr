@@ -227,7 +227,7 @@ describe("fork (ADR 0034, call 7)", () => {
 		const path = join(copy, DESCRIPTOR);
 		writeFileSync(
 			path,
-			readFileSync(path, "utf8").replace(/^uid: .*$/m, (line) => `${line}\nforked_from: []`),
+			readFileSync(path, "utf8").replace(/^uid: .*$/m, (line) => `${line}\nforked_from: 7`),
 		);
 		const registry = readFileSync(m.registryPath);
 		const before = snapshot(copy);
@@ -235,6 +235,24 @@ describe("fork (ADR 0034, call 7)", () => {
 		expect(failed(malformed).error).toMatchObject({ code: "validation.failed" });
 		expect(snapshot(copy)).toStrictEqual(before);
 		expect(readFileSync(m.registryPath)).toStrictEqual(registry);
+	});
+
+	it("takes an empty forked_from as none: the project reads and writes as one never forked", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		const path = join(atlas, DESCRIPTOR);
+		writeFileSync(
+			path,
+			readFileSync(path, "utf8").replace(/^uid: .*$/m, (line) => `${line}\nforked_from: []`),
+		);
+		expect((await m.run(["project", "add"], atlas)).code).toBe(0);
+		const shown = success<ProjectDetail>(await m.run(["project", "show", "--json"], atlas));
+		expect(shown.data).not.toHaveProperty("forked_from");
+		const created = success<IssueCreate>(
+			await m.run(["issue", "create", "--title", "Goes on", "--json"], atlas),
+		);
+		expect(readFileSync(join(atlas, created.data.issue.file), "utf8")).toContain("Goes on");
+		expect(readFileSync(path, "utf8")).toContain("\nforked_from: []\n");
 	});
 
 	it("settles a fork killed before its descriptor was in place, and asks again", async () => {
