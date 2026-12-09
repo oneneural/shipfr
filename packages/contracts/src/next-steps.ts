@@ -121,6 +121,7 @@ export const NEXT_STEPS: Readonly<Record<ErrorCode, string>> = {
 	"content.secret": "Remove the secret, or give `--allow-secret` if it is meant to be there.",
 	"retention.transcript_refused": "Link to a file in the project or an https URL instead.",
 	"review.person_required": "Ask a person to approve it, from the web issue page or a terminal.",
+	"access.read_only": "Ask the person you work with to make this change.",
 	"request.resolved": "The request has an answer already. See it with `shipfr request show`.",
 	"control.acknowledged":
 		"The control was acknowledged already. See it with `shipfr control show`.",

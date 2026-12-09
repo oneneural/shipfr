@@ -26,7 +26,7 @@ export interface ServiceLock {
 	readonly started_at: string;
 }
 
-/** `service/service.json`: how a client finds and reaches the running service. Mode 0600: it holds the token. */
+/** `service/service.json`: how a client finds and reaches the running service. Mode 0600: it holds the tokens. */
 export interface ServiceRecord extends ServiceLock {
 	readonly schema_version: 1;
 	/** `http://127.0.0.1:<port>`. */
@@ -34,6 +34,11 @@ export interface ServiceRecord extends ServiceLock {
 	readonly port: number;
 	/** The per-session bearer token every request must carry. */
 	readonly token: string;
+	/**
+	 * The per-session read token (ADR 0035): a request that carries it may call only the read methods. Absent from a
+	 * record an older service wrote, which still reads.
+	 */
+	readonly read_token?: string;
 	/** The shipfr version the service runs. */
 	readonly version: string;
 }
@@ -319,8 +324,9 @@ async function olderThan(path: string): Promise<boolean> {
 }
 
 /**
- * ShipFR's own live credentials for the secret detector (ADR 0033): the running service's token, read from its record
- * when the record changes (by its stats), never logged. No record, or one that can't be read: none.
+ * ShipFR's own live credentials for the secret detector (ADR 0033): the running service's token and read token (ADR
+ * 0035), read from its record when the record changes (by its stats), never logged. No record, or one that can't be
+ * read: none.
  */
 export function createLiveCredentials(dataFolder: string): CredentialSource {
 	const recordPath = join(dataFolder, "service", "service.json");
@@ -336,13 +342,16 @@ export function createLiveCredentials(dataFolder: string): CredentialSource {
 				return [];
 			}
 			if (seen?.stats === stats) return seen.tokens;
-			let token: unknown;
+			let record: Record<string, unknown> | null;
 			try {
-				token = parseJson(readFileSync(recordPath, "utf8"))?.token;
+				record = parseJson(readFileSync(recordPath, "utf8"));
 			} catch {
-				token = undefined;
+				record = null;
 			}
-			seen = { stats, tokens: typeof token === "string" && token.length > 0 ? [token] : [] };
+			const tokens = [record?.token, record?.read_token].filter(
+				(token): token is string => typeof token === "string" && token.length > 0,
+			);
+			seen = { stats, tokens };
 			return seen.tokens;
 		},
 	};
@@ -394,6 +403,7 @@ function parseRecord(text: string | null): ServiceRecord | null {
 		address: v.address,
 		port: v.port,
 		token: v.token,
+		...(typeof v.read_token === "string" ? { read_token: v.read_token } : {}),
 		version: v.version,
 	};
 }

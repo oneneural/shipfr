@@ -92,7 +92,7 @@ Core still checks every value.
 | 200 | Success |
 | 400 | `invalid_argument` |
 | 401 | The wrong token, no `Authorization: Bearer <token>` on a route outside the browser's list, or a credential in the URL (`service.refused`, `details.reason: "token"`) |
-| 403 | `service.refused`: a wrong `Host`, `Origin` or peer, a browser request from another page, or another user on this machine ([below](#what-403-refuses)) |
+| 403 | `service.refused`: a wrong `Host`, `Origin` or peer, a browser request from another page, or another user on this machine ([below](#what-403-refuses)); `access.read_only`: the read token on a write ([below](#the-read-token)) |
 | 404 | `not_found`, or an unknown route |
 | 409 | `ambiguous_project`, `ambiguous_issue`, `recovery_required`, `conflict` |
 | 413 | A body over `limits.request_bytes` (8 MiB by default, read when the service starts): `limit.exceeded` with `limit`, `max` and `size` (from `Content-Length`, or `max + 1` without one) |
@@ -115,7 +115,8 @@ The body of every answer is an `Outcome`; clients read it and not the status.
 ## Checks
 
 - **Token:** 32 random bytes, base64url, new at each start, in the record (`service/service.json`, mode 0600 in a 0700 folder). Compared through SHA-256 in constant time.
-- **Never in a URL** ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#urls)): a request whose query string names `token`, `access_token` or `key` (any case, spaces around it ignored) is refused with 401 `service.refused`, `reason: "token"`, on every route, the pages and the stop included, whatever else it carries. It is judged after the peer and owner checks, so another user is refused as another user first. The token goes in the `Authorization` header only, and no address ShipFR prints holds it.
+- **Read token:** a second token made the same way, `read_token` in the same record, compared the same way ([below](#the-read-token)).
+- **Never in a URL** ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#urls)): a request whose query string names `token`, `access_token`, `key` or `read_token` (any case, spaces around it ignored) is refused with 401 `service.refused`, `reason: "token"`, on every route, the pages and the stop included, whatever else it carries. It is judged after the peer and owner checks, so another user is refused as another user first. The token goes in the `Authorization` header only, and no address ShipFR prints holds it.
 - **Secrets in writes:** each method that writes text to a project file takes `allow_secret?` (a boolean; anything else is 400 `invalid_input`). Without it, a write that would add a secret is `content.secret` (422) and writes nothing; with it, the write goes ahead and warns `content.secret_allowed` ([secrets](../../core/docs/secrets.md)). The web app asks the person before it sends one again with `allow_secret`.
 - **Host and Origin:** the Host check stops DNS rebinding (a page that points its own name at 127.0.0.1). A browser Origin that is not the service's own is refused even with the token. No CORS headers are sent.
 - **Loopback by default:** the server listens on 127.0.0.1, and on 0.0.0.0 only with the network setting on ([below](#on-the-local-network)); never on `::`.
@@ -132,6 +133,24 @@ The body of every answer is an `Outcome`; clients read it and not the status.
   A service that can't name its user refuses a browser's `resetClaims`, `createProject`, `addProject`, `mountDocs`, `unmountDocs`, `archiveProject`, `unarchiveProject`, `reviewPlan`, `addEvidence`, `addGitLink`, `answerRequest`, `withdrawRequest`, `createEpic`, `editEpic`, `bulkEditIssues`, `createRelease`, `editRelease`, `saveView`, `editView`, `removeView`, `cancelExecution`, `retryExecution` and `ackControl` (`invalid_input`, the hint naming the terminal command, such as `shipfr project reset-claims`), since each records who made it and a page never says.
   A request with a bearer header is judged on the token alone: a wrong one is 401, never judged as a browser's.
 - **The trade-off:** anyone who can reach the service can read and edit every project in it, as the local user: with the network setting on, anyone on the local network; on Windows, any other user account on this machine. The Host, Origin and peer checks keep other web pages and other networks out, and [the owner check](#the-owner-check) other users of this machine on Linux and macOS ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
+
+### The read token
+
+A request whose bearer is the record's `read_token` is a read-only connection ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#what-a-read-only-connection-may-call-ship-190-calls-2-4)). It may call:
+
+- each method `API_ACCESS` (`@shipfr/contracts`) classes `read`: 48 of the 113;
+- `nextIssue` without `claim`, and `listControls` without `runner` (`API_ACCESS_WRITE_WHEN`): with that key set to anything but `false` or `null`, each writes;
+- `GET /v1/service`, `GET /v1/events` and `GET /v1/image`.
+
+Everything else answers 403 `access.read_only` (`validation_failed`, exit 5 in the CLI), with nothing run, written or published:
+
+- every method classed `write`, `checkImportBundle` among them (it reads a file at a path the caller names), and a dry run or `verify` with its method. It is refused right after the body parses as JSON, before every other check of the body and before the call is counted in, so a stopping service, an unknown key or a bad value doesn't change the answer;
+- `POST /v1/service/stop` and `GET /v1/web/key` (`HEAD` too, which runs the `GET` route), refused before the body is read, and again in their own handlers.
+
+The answer: message `This connection is read-only, and <method> isn't open to it, so the service refused it. Nothing was written.`, hint `Ask the person you work with to make this change.`, `details: { method, access: "read" }` (for the stop and the key, `details.route`, such as `POST /v1/service/stop`, in place of `method`).
+The owner, Host, Origin, peer and URL checks run first, as for every request. A service with no read token (a test's) refuses one as a wrong token (401, `reason: "token"`).
+
+Read-only is not a sandbox: a program that runs as you can read the full token from the same record.
 
 ### This machine only
 
