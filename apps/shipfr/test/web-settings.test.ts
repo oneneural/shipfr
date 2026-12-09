@@ -140,7 +140,7 @@ describe.skipIf(browser === null)("the settings screen (SHIP-357.10)", () => {
 			writeFileSync(join(atlas, "docs", "README.md"), "# Docs\n");
 			run(m, atlas, "project", "add");
 			run(m, atlas, "doc", "mount", "docs");
-			run(m, m.home, "agent", "add", "ship-cl", "--client", "claude-code");
+			run(m, m.home, "agent", "add", "claude-1", "--client", "claude-code");
 			run(m, m.home, "settings", "set", "retention.activity_kinds", "issue.created,issue.moved");
 			await startService(m);
 			const { page, errors } = await open(m, "/settings", { colorScheme });
@@ -153,7 +153,7 @@ describe.skipIf(browser === null)("the settings screen (SHIP-357.10)", () => {
 				page,
 				`document.querySelector('[data-setting="limits.document_bytes"]') !== null`,
 			);
-			await shows(page, `document.querySelector('[data-setting="agent:ship-cl"]') !== null`);
+			await shows(page, `document.querySelector('[data-setting="agent:claude-1"]') !== null`);
 			await shows(page, `document.querySelector('[data-setting="data-folder"]') !== null`);
 			expect(
 				await js(
