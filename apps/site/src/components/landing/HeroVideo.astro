@@ -6,7 +6,7 @@
  * JavaScript. The last source is the one every screen falls back to, so its error means no cut can play: it marks the
  * video `data-failed` as it happens, before any module runs. The video has no `autoplay` and preloads nothing:
  * scripts/timeline.ts starts it unless motion is reduced, when it waits for its play button. Without JavaScript the
- * poster stays and nothing downloads.
+ * video hides, because a browser then gives it its own controls over the poster: the poster stays and nothing downloads.
  * The timeline is real text: every chapter shows in full (`data-static`) until scripts/timeline.ts follows the video.
  */
 import { PauseIcon, PlayIcon } from "lucide-react";
@@ -42,6 +42,13 @@ const time = (seconds: number): string =>
 			<source media="(min-width: 768px)" src={HERO.wide.src} type="video/mp4" />
 			<source src={HERO.portrait.src} type="video/mp4" onerror="this.parentElement.dataset.failed = ''" />
 		</video>
+		<noscript>
+			<style is:inline>
+				[data-hero-video] {
+					display: none;
+				}
+			</style>
+		</noscript>
 		<button type="button" class="hero-play" aria-label="Play the video" title="Play the video" data-hero-play hidden>
 			<PlayIcon className="hero-play-icon" size={20} strokeWidth={1.8} aria-hidden="true" />
 			<PauseIcon className="hero-pause-icon" size={16} strokeWidth={1.8} aria-hidden="true" />

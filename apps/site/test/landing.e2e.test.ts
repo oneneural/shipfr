@@ -284,6 +284,18 @@ describe.skipIf(browser === null)("the landing page", () => {
 			await page.waitForLoadState("networkidle");
 			expect(requests.filter((request) => request.endsWith(".mp4"))).toEqual([]);
 			expect((await posterOf(page)).visible).toBe(true);
+			// Without scripting, Chrome gives every video its own controls; the video must not cover the poster with them.
+			const onTop = await js<string>(
+				page,
+				`(() => {
+					const img = document.querySelector("[data-hero-poster] img");
+					img.scrollIntoView({ block: "center" });
+					const box = img.getBoundingClientRect();
+					const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+					return top === img ? "poster" : top.tagName.toLowerCase();
+				})()`,
+			);
+			expect(onTop).toBe("poster");
 			const video = await js<{ autoplay: boolean; paused: boolean }>(
 				page,
 				`(() => { const video = document.querySelector("video"); return { autoplay: video.hasAttribute("autoplay"), paused: video.paused }; })()`,
