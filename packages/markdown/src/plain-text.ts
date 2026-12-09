@@ -198,7 +198,9 @@ function entity(whole: string, name: string): string {
 				: Number.parseInt(name.slice(1), 10);
 		return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
 	}
-	return ENTITIES[name.toLowerCase()] ?? whole;
+	// Only the table's own names: `&constructor;` stays as written.
+	const lower = name.toLowerCase();
+	return (Object.hasOwn(ENTITIES, lower) ? ENTITIES[lower] : undefined) ?? whole;
 }
 
 function collapse(text: string): string {

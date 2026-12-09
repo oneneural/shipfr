@@ -119,6 +119,10 @@ describe("who and what an entry says", () => {
 			verb: "edited",
 			after: "title, dependencies and acceptance criteria",
 		});
+		// A field named after a name every object inherits is shown as written, never a function's source.
+		expect(
+			whatOf(entry({ fields: ["constructor", "hasOwnProperty", "toString"] }), states),
+		).toStrictEqual({ verb: "edited", after: "constructor, hasOwnProperty and toString" });
 		expect(whatOf(entry({ origin: "external", actor: null }), states)).toStrictEqual({
 			verb: "changed",
 			after: null,

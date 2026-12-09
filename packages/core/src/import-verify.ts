@@ -497,7 +497,7 @@ function objectAt(
 	let at: unknown = data;
 	for (const key of path) {
 		at =
-			typeof at === "object" && at !== null && !Array.isArray(at)
+			typeof at === "object" && at !== null && !Array.isArray(at) && Object.hasOwn(at, key)
 				? (at as Record<string, unknown>)[key]
 				: undefined;
 	}

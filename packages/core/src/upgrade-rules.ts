@@ -54,9 +54,9 @@ export function upgradeErrors(path: string, source: ReadSource): readonly Diagno
 						: folder === ".shipfr/controls"
 							? validateFrontmatter(source, isControlName(name) ? CONTROL_RULES : ACK_RULES)
 									.diagnostics
-							: RULES[folder] === undefined
-								? []
-								: validateFrontmatter(source, RULES[folder]).diagnostics;
+							: Object.hasOwn(RULES, folder)
+								? validateFrontmatter(source, RULES[folder] as FileRules).diagnostics
+								: [];
 	return found.filter((d) => d.severity === "error" && d.key !== "schema_version");
 }
 

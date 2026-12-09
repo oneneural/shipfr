@@ -261,6 +261,31 @@ describe("collectDiagnostics", () => {
 		expect(files).toContain(".shipfr/issues/<file>.md");
 	});
 
+	it("counts the records of a folder named after a name every object inherits like any other", async () => {
+		const content = new MemoryContent().descriptor(ROOT, descriptorText(ATLAS_UID, "ATL", "Atlas"));
+		const api = createShipfr({
+			...memoryPorts(
+				content,
+				new MemoryRegistry().with({ uid: ATLAS_UID, path: ROOT, added_at: "2026-11-01T09:00:00Z" }),
+			),
+			diagnostics: diagnosticsPorts({
+				files: shipfrFiles([
+					".shipfr/constructor/a.md",
+					".shipfr/constructor/b.md",
+					".shipfr/__proto__/a.md",
+					".shipfr/toString/a.md",
+				]),
+			}),
+		});
+		const bundle = ok(await api.collectDiagnostics());
+		expect(Object.entries(bundle.projects[0]?.records ?? {})).toStrictEqual([
+			["__proto__", 1],
+			["constructor", 2],
+			["documents", 0],
+			["toString", 1],
+		]);
+	});
+
 	it("names a file shipfr prune moved aside and kept, so a person can rename it back (ADR 0033)", async () => {
 		const content = new MemoryContent().descriptor(ROOT, descriptorText(ATLAS_UID, "ATL", "Atlas"));
 		content.asides.set(

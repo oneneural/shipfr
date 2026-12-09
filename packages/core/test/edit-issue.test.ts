@@ -724,6 +724,10 @@ describe("editIssue: labels, estimate and body", () => {
 		[{ estimate: { value: Number.POSITIVE_INFINITY, unit: "days" } }, "is not an estimate value"],
 		[{ estimate: { value: "3", unit: "points" } }, "is not an estimate value"],
 		[{ estimate: { value: 3, unit: "weeks" } }, '"weeks" is not an estimate unit'],
+		// A unit is the table's own word, never a name every object inherits.
+		[{ estimate: { value: 3, unit: "constructor" } }, '"constructor" is not an estimate unit'],
+		[{ estimate: { value: 3, unit: "__proto__" } }, '"__proto__" is not an estimate unit'],
+		[{ estimate: { value: 3, unit: "toString" } }, '"toString" is not an estimate unit'],
 		[{ body: "a\0b" }, "without NUL characters"],
 		[{ add_labels: [], remove_labels: [] }, "Nothing to change"],
 	])("rejects %o before taking the lock", async (fields, message) => {

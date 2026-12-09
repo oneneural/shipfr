@@ -79,6 +79,12 @@ const KNOWN_STATUSES: Readonly<
 	done: { slug: "done", category: "done" },
 };
 
+/** One of Backlog.md's five statuses by name, any case; undefined for another name, `constructor` too. */
+function knownStatus(name: string): (typeof KNOWN_STATUSES)[string] | undefined {
+	const lower = name.toLowerCase();
+	return Object.hasOwn(KNOWN_STATUSES, lower) ? KNOWN_STATUSES[lower] : undefined;
+}
+
 /** Backlog.md's statuses when the config names none. */
 const DEFAULT_STATUSES = ["To Do", "In Progress", "Done"];
 /** Backlog.md's task ID: a prefix, `-`, a number, then any `.number`. */
@@ -168,7 +174,9 @@ const LIST_KEYS = new Set([
  * ShipFR's rules then refuse.
  */
 function mappedPriority(written: string): string | null {
-	const mapped = PRIORITY_MAP[written.trim().toLowerCase()];
+	const lower = written.trim().toLowerCase();
+	// Only the table's own names: `constructor` is a priority like any other unknown one.
+	const mapped = Object.hasOwn(PRIORITY_MAP, lower) ? PRIORITY_MAP[lower] : undefined;
 	return mapped === undefined ? written : mapped;
 }
 
@@ -551,7 +559,7 @@ export function readBacklogBundle(source: BacklogSource): BacklogBundle {
 
 	const configured = config.statuses.length === 0 ? DEFAULT_STATUSES : config.statuses;
 	const statuses: ImportBundleStatus[] = configured.map((name) => {
-		const known = KNOWN_STATUSES[name.toLowerCase()];
+		const known = knownStatus(name);
 		return known === undefined ? { name } : { name, category: known.category };
 	});
 	return {
@@ -606,11 +614,11 @@ function generatedWorkflow(
 	statuses: readonly string[],
 	project: ProjectDetail,
 ): GeneratedWorkflow {
-	const known = statuses.filter((s) => KNOWN_STATUSES[s.toLowerCase()] !== undefined);
+	const known = statuses.filter((s) => knownStatus(s) !== undefined);
 	const states = plannedStates(known);
 	return {
 		states,
-		slugOf: (status) => KNOWN_STATUSES[status.toLowerCase()]?.slug ?? null,
+		slugOf: (status) => knownStatus(status)?.slug ?? null,
 		bytes: known.length === statuses.length ? workflowBytes(config, project, states) : null,
 	};
 }
@@ -846,7 +854,7 @@ function isTaskKind(kind: ImportRecordKind): boolean {
 function plannedStates(statuses: readonly string[]): TargetState[] {
 	return [
 		...statuses.map((status) => {
-			const known = KNOWN_STATUSES[status.toLowerCase()] as (typeof KNOWN_STATUSES)[string];
+			const known = knownStatus(status) as (typeof KNOWN_STATUSES)[string];
 			return { slug: known.slug, label: status, category: known.category };
 		}),
 		{ slug: "canceled", label: "Canceled", category: "canceled" as const },
@@ -987,16 +995,17 @@ function countsOf(records: readonly SourceRecord[]): ImportCount[] {
 		"decision",
 	];
 	return kinds.map((kind) => {
-		const statuses: Record<string, number> = {};
+		// A Map, so a status named `constructor` or `__proto__` counts like any other.
+		const statuses = new Map<string, number>();
 		const own = records.filter((r) => r.kind === kind);
 		for (const record of own) {
 			const status =
 				typeof record.data.status === "string" && record.data.status.trim() !== ""
 					? record.data.status.trim()
 					: "(none)";
-			statuses[status] = (statuses[status] ?? 0) + 1;
+			statuses.set(status, (statuses.get(status) ?? 0) + 1);
 		}
-		return { kind, total: own.length, statuses };
+		return { kind, total: own.length, statuses: Object.fromEntries(statuses) };
 	});
 }
 

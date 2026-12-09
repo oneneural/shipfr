@@ -131,6 +131,12 @@ describe("boardStep: moving focus between cards", () => {
 		expect(boardStep(columns, "A-3", "End")).toBe("A-5");
 	});
 
+	it("moves for no other key, a name every object inherits too", () => {
+		for (const key of ["x", "constructor", "__proto__", "toString", "valueOf"]) {
+			expect(boardStep(columns, "A-1", key), key).toBeNull();
+		}
+	});
+
 	it("moves across columns with ← → and H L, skipping empty ones, to the card nearest in place", () => {
 		expect(boardStep(columns, "A-2", "ArrowRight")).toBe("A-4");
 		expect(boardStep(columns, "A-5", "ArrowLeft")).toBe("A-2");

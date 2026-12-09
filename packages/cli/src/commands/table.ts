@@ -90,6 +90,12 @@ export const GROUPS: Readonly<Record<string, CommandGroup>> = {
 	context: "shortcuts",
 };
 
+/** A top-level command's group, This machine for one the table doesn't name. */
+function groupOf(command: Command): CommandGroup {
+	const name = command.name();
+	return (Object.hasOwn(GROUPS, name) ? GROUPS[name] : undefined) ?? "machine";
+}
+
 /** The command each shortcut runs as well, named in its line of `shipfr --help`. */
 const SHORTCUTS: Readonly<Record<string, string>> = {
 	next: "issue next",
@@ -221,7 +227,7 @@ export function commandTable(program: Command): CommandTable {
 		const visible = new Set(help.visibleCommands(parent));
 		for (const command of parent.commands) {
 			const path = [...prefix, command.name()];
-			const own = group ?? GROUPS[command.name()] ?? "machine";
+			const own = group ?? groupOf(command);
 			const key = path.join(" ");
 			const runs = hasAction(command);
 			const entry: CommandEntry = {
@@ -298,7 +304,7 @@ export function commandTable(program: Command): CommandTable {
 
 /** The `CommandName` of a command that runs, from its path: `issue dep add` is `issue.dep.add`. */
 function nameOf(key: string): CommandName | null {
-	if (key in NAMES) return NAMES[key] ?? null;
+	if (Object.hasOwn(NAMES, key)) return NAMES[key] ?? null;
 	const name = key.replaceAll(" ", ".");
 	return KNOWN_NAMES.has(name) ? (name as CommandName) : null;
 }
@@ -307,7 +313,8 @@ function nameOf(key: string): CommandName | null {
 export function commandOf(table: CommandTable, argv: readonly string[]): CommandName {
 	const entry = table.reached(argv);
 	if (entry === null || entry.name === null) return "shipfr";
-	const also = ALSO_NAMED[entry.path.join(" ")];
+	const path = entry.path.join(" ");
+	const also = Object.hasOwn(ALSO_NAMED, path) ? ALSO_NAMED[path] : undefined;
 	// `issue evidence` records evidence with --ac and lists it without.
 	if (also !== undefined && !argv.some((word) => word === "--ac" || word.startsWith("--ac="))) {
 		return also;
@@ -354,11 +361,12 @@ function groupForHelp(program: Command): void {
 		.commandsGroup(GROUP_HEADINGS.machine)
 		.helpCommand("help [command]", "display help for command");
 	const order = Object.keys(GROUP_HEADINGS);
-	const rank = (command: Command): number => order.indexOf(GROUPS[command.name()] ?? "machine");
+	const rank = (command: Command): number => order.indexOf(groupOf(command));
 	(program.commands as Command[]).sort((a, b) => rank(a) - rank(b));
 	for (const command of program.commands) {
-		command.helpGroup(GROUP_HEADINGS[GROUPS[command.name()] ?? "machine"]);
-		const of = SHORTCUTS[command.name()];
+		command.helpGroup(GROUP_HEADINGS[groupOf(command)]);
+		const name = command.name();
+		const of = Object.hasOwn(SHORTCUTS, name) ? SHORTCUTS[name] : undefined;
 		if (of !== undefined) command.description(`as \`shipfr ${of}\`: ${command.description()}`);
 	}
 }

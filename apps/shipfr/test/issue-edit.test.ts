@@ -289,6 +289,13 @@ describe("shipfr issue edit --status", () => {
 			'"abc" is not a revision',
 		],
 		[["issue", "edit", "--status", "done"], "Missing required argument 'ref'."],
+		// A unit named after a name every object inherits is a unit like any other unknown one, never an internal error.
+		[
+			["issue", "edit", "ATL-43", "--estimate", "3 constructor"],
+			'"constructor" is not an estimate unit',
+		],
+		[["issue", "edit", "ATL-43", "--estimate", "3 __proto__"], '"3 __proto__" is not an estimate'],
+		[["issue", "edit", "ATL-43", "--estimate", "3 toString"], '"toString" is not an estimate unit'],
 	])("rejects bad input with exit 2: %j", async (args, message) => {
 		const { m, atlas } = await registered();
 		const before = snapshot(atlas);
@@ -300,6 +307,15 @@ describe("shipfr issue edit --status", () => {
 		});
 		expect(failed(run).command).toBe("issue.edit");
 		expect(snapshot(atlas)).toStrictEqual(before);
+	});
+
+	it("says a built-in name is no estimate unit in the human output too", async () => {
+		const { m, atlas } = await registered();
+		const run = await m.run(["issue", "edit", "ATL-43", "--estimate", "3 constructor"], atlas);
+		expect(run.code).toBe(2);
+		expect(run.stderr).toContain('"constructor" is not an estimate unit: use ');
+		expect(run.stderr).not.toContain("internal");
+		expect(run.stderr).not.toContain("bug in ShipFR");
 	});
 
 	it("fails with not_found.issue (exit 3) and scope.no_project outside a project (exit 3)", async () => {

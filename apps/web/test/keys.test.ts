@@ -45,6 +45,11 @@ describe("the shortcut map (SHIP-299.2)", () => {
 		expect(shortcutSteps([["Escape"]], false)).toStrictEqual(["Esc"]);
 		expect(shortcutWords([["?"]], true)).toBe("Question mark");
 		expect(shortcutWords([["Alt", "ArrowLeft"]], false)).toBe("Alt Left arrow");
+		// A key named after a name every object inherits is written as it is.
+		for (const key of ["constructor", "__proto__", "toString"]) {
+			expect(shortcutSteps([[key]], true)).toStrictEqual([key]);
+			expect(shortcutWords([[key]], false)).toBe(key);
+		}
 	});
 });
 

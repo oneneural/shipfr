@@ -12,7 +12,7 @@ You need Node 26.13.1 or later (`.node-version`) and pnpm 12 (`packageManager` p
 
 ```bash
 pnpm install
-pnpm check            # build, web app, site, types, Biome, sherif, knip, private references, then every test
+pnpm check            # build, web app, site, types, Biome, sherif, knip, private references, own keys, then every test
 pnpm test             # every test (after a build)
 pnpm format           # fix formatting and import order
 pnpm release:pack     # pack the installable tarball
@@ -21,7 +21,7 @@ pnpm docs:images      # make the docs' screenshots again (docs/assets/README.md 
 pnpm bench            # measure the performance budgets on the 19.7 fixture (docs/performance.md); not part of check
 ```
 
-`pnpm check` runs, in order: `tsc -b`, `pnpm build:web`, `pnpm build:site`, each package's `tsc --noEmit` over its source and tests, `biome ci`, `sherif`, `knip`, the private-reference check, then Vitest. Run one package's tests with `pnpm vitest run --project core`.
+`pnpm check` runs, in order: `tsc -b`, `pnpm build:web`, `pnpm build:site`, each package's `tsc --noEmit` over its source and tests, `biome ci`, `sherif`, `knip`, the private-reference and own-keys checks, then Vitest. Run one package's tests with `pnpm vitest run --project core`.
 
 Run your build of `shipfr` from the checkout:
 
@@ -136,5 +136,6 @@ For docs, comments, commit messages and pull requests:
 - **Never commit credentials,** and never print or copy their values into code, tests, logs or docs.
 - **The service listens on 127.0.0.1 only** unless the person turns on the network setting ([ADR 0022](docs/adr/0022-the-service-can-listen-on-the-local-network.md)); then only for this machine's own addresses, from private peers. It needs its per-session token, except on the web app's own routes from its own pages, which need no sign-in ([ADR 0023](docs/adr/0023-the-board-opens-without-signing-in.md)), and never logs a request body or the token.
 - **Nothing ShipFR does reaches the network.** The CLI, the service, MCP and the web app work offline; don't add an outside request.
+- **Look up a table by its own keys.** A plain object inherits `constructor`, `toString` and `__proto__`, so a lookup keyed by text a person or a file gives uses `Object.hasOwn(table, key)` or a `Map`. `pnpm lint` runs `apps/shipfr/scripts/own-keys.ts`, which fails on a computed read or `in` test of a `Record<string, …>` object literal without that guard, naming the file, line and rule.
 - **No private references in Markdown.** `pnpm lint` runs `apps/shipfr/scripts/private-refs.ts`, which fails on a maintainer's agent names, home paths, folders, addresses, other repositories or tracker IDs (outside the ADRs), naming the file, line and rule. A new product example goes in its allowlist.
 - Report a vulnerability privately, as [CONTRIBUTING.md](CONTRIBUTING.md#security) says, not in a public issue.
