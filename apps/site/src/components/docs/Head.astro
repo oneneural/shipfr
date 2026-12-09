@@ -1,8 +1,8 @@
 ---
-/** Starlight's Head with the fonts' preloads (FontPreloads.astro) first, so they start with the stylesheets. */
+/** Starlight's Head, then the font preload (FontPreloads.astro), after the charset and viewport as on the landing pages. */
 import Default from "@astrojs/starlight/components/Head.astro";
 import FontPreloads from "../FontPreloads.astro";
 ---
 
-<FontPreloads />
 <Default />
+<FontPreloads />

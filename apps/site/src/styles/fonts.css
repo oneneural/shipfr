@@ -51,17 +51,24 @@
 }
 
 /*
- * Until Inter and Geist Mono arrive (font-display: swap), the text is set in a system font sized to their metrics, so the
- * swap doesn't rewrap the text and push the page down or up (SHIP-355.1). The values are Capsize's, as Astro's fonts
- * API, Next.js and fontaine compute them, from Inter's latin file (units per em 2048, ascent 1984, descent 494, average
- * width 978) against Arial's (2048, 1854, 434, 913): size-adjust 978 / 913, and each override Inter's own metric over
- * the adjusted em. Liberation Sans has Arial's metrics, and Roboto (Android's sans-serif) needs 107.35%, within 0.3% of
- * Arial's 107.12%, so one face serves all three. Every monospace fallback is 0.6em wide, as Geist Mono is, so its face
- * only takes Geist Mono's height (ascent 1005, descent 295 per 1000). Each covers only the characters the web fonts
- * cover (their Latin and Latin Extended ranges), so any other character, such as the pager's arrows, still comes from
- * the system font. Without these fonts the stack goes on as before.
- */
-@font-face {
+ * Until Inter and Geist Mono arrive (font-display: swap), the text is set in a system font sized to their metrics, so a
+ * late swap rewraps far less of the text and moves the page much less (SHIP-355.1). Sizing matches the average width,
+ * not every line break, so a line can still wrap differently; the preload (components/FontPreloads.astro) is what keeps
+ * Inter there by the first paint. The values are Capsize's, as Astro's fonts API, Next.js and fontaine compute them:
+ * size-adjust is Inter's average width over the fallback's, and each override Inter's own metric over the adjusted em.
+ * - Regular (100 to 599): Inter's latin file at 400 (units per em 2048, ascent 1984, descent 494, average width 978)
+ *   against Arial's (2048, 1854, 434, 913): 978 / 913. Liberation Sans has Arial's metrics, and Roboto (Android's
+ *   sans-serif) needs 107.35%, within 0.3% of Arial's 107.12%, so one face serves all three.
+ * - Bold (600 to 900): Inter at 650, the middle of the weights the site sets bold (600, 650 and 700), average width
+ *   1003.3 (measured from the same file in Chrome, as no installed tool instances its weight axis), against Arial Bold's
+ *   983: 1003.3 / 983. On the site's own bold text it sets 600 0.8% wide and 700 0.3% narrow.
+ * - Geist Mono: every monospace fallback is 0.6em wide, as Geist Mono is, so its face only takes Geist Mono's height
+ *   (ascent 1005, descent 295 per 1000).
+ * Each covers only the characters the web fonts cover (their Latin and Latin Extended ranges), so any other character,
+ * such as the pager's arrows, still comes from the system font. Without these fonts the stack goes on as before. From
+ * Android 12, Roboto is one variable file, and no local() name for its bold could be confirmed: there, bold text may
+ * fall through to the unsized system font.
+ */ @font-face {
 	font-family: "Inter fallback";
 	font-style: normal;
 	font-weight: 100 599;
@@ -85,9 +92,9 @@
 	src:
 		local("Arial Bold"), local("Arial-BoldMT"), local("Liberation Sans Bold"),
 		local("LiberationSans-Bold"), local("Roboto Bold"), local("Roboto-Bold");
-	size-adjust: 107.12%;
-	ascent-override: 90.44%;
-	descent-override: 22.52%;
+	size-adjust: 102.07%;
+	ascent-override: 94.91%;
+	descent-override: 23.63%;
 	line-gap-override: 0%;
 	unicode-range:
 		U+0000-00FF, U+0100-02BA, U+02BB-02BC, U+02BD-02C5, U+02C6, U+02C7-02CC, U+02CE-02D7, U+02DA, U+02DC, U+02DD-02FF,
@@ -100,8 +107,8 @@
 	font-style: normal;
 	font-weight: 100 900;
 	src:
-		local("Menlo"), local("Menlo-Regular"), local("DejaVu Sans Mono"), local("DejaVuSansMono"),
-		local("Courier New"), local("CourierNewPSMT");
+		local("Menlo Regular"), local("Menlo-Regular"), local("DejaVu Sans Mono"),
+		local("DejaVuSansMono"), local("Courier New"), local("CourierNewPSMT");
 	ascent-override: 100.5%;
 	descent-override: 29.5%;
 	line-gap-override: 0%;
