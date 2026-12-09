@@ -22,6 +22,7 @@ import {
 } from "@shipfr/contracts";
 import { planText, resolutionSealMessage } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
+import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
 import {
 	type FileRules,
 	hasError,
@@ -346,7 +347,7 @@ export interface RequestRecord {
 function viewRequestFile(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
-	projectUid: string,
+	owner: ProjectOwner,
 ): RequestFile {
 	const file = `${REQUESTS_FOLDER}/${name}`;
 	const none = {
@@ -379,7 +380,7 @@ function viewRequestFile(
 	const diagnostics: Diagnostic[] = [...validation.diagnostics];
 	const value = <T>(key: string): T | null =>
 		validation.brokenKeys.has(key) ? null : ((source.data[key] as T | undefined) ?? null);
-	checkProject(value<string>("project_uid"), projectUid, diagnostics, at);
+	checkProject(value<string>("project_uid"), owner, diagnostics, at);
 	const id = value<string>("id");
 	const named = requestNameId(name);
 	if (id !== null && named !== null && named !== id) {
@@ -447,15 +448,15 @@ function optionsOf(value: unknown): RequestOption[] {
 
 function checkProject(
 	project: string | null,
-	projectUid: string,
+	owner: ProjectOwner,
 	diagnostics: Diagnostic[],
 	at: (key: string) => { key: string; line?: number },
 ): void {
-	if (project !== null && project !== projectUid) {
+	if (project !== null && !ownsProjectUid(owner, project)) {
 		diagnostics.push({
 			code: "validation.project_mismatch",
 			severity: "error",
-			message: `\`project_uid\` is ${project}, but the project's descriptor has ${projectUid}.`,
+			message: `\`project_uid\` is ${project}, but the project's descriptor has ${ownedText(owner)}.`,
 			...at("project_uid"),
 		});
 	}
@@ -468,7 +469,7 @@ function checkProject(
 export async function viewResolutionFile(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
-	projectUid: string,
+	owner: ProjectOwner,
 	seals: ReviewSeals,
 ): Promise<ResolutionFile> {
 	const file = `${REQUESTS_FOLDER}/${name}`;
@@ -501,7 +502,7 @@ export async function viewResolutionFile(
 	const diagnostics: Diagnostic[] = [...validation.diagnostics];
 	const value = <T>(key: string): T | null =>
 		validation.brokenKeys.has(key) ? null : ((source.data[key] as T | undefined) ?? null);
-	checkProject(value<string>("project_uid"), projectUid, diagnostics, at);
+	checkProject(value<string>("project_uid"), owner, diagnostics, at);
 	const id = value<string>("id");
 	if (id !== null && `${id}.md` !== name) {
 		diagnostics.push({
@@ -532,7 +533,9 @@ export async function viewResolutionFile(
 		if (seal === null) unverified = "no_seal";
 		else {
 			const checked = await seals.check(resolutionSealMessage(source.data, source.body), seal, {
-				projectUid,
+				// Trusted keys are listed by the project's own UID: a fork's carried records verify with this machine's key
+				// only (ADR 0034).
+				projectUid: owner.uid,
 				path: file,
 				sha256: source.revision.slice("sha256:".length),
 			});
@@ -700,7 +703,7 @@ export function requestViewOf(
 export async function loadRequests(
 	ports: { readonly content: ContentReader; readonly seals: ReviewSeals },
 	root: string,
-	projectUid: string,
+	owner: ProjectOwner,
 	keep: (name: string) => boolean = () => true,
 ): Promise<Outcome<RequestRecord[]>> {
 	const folder = await ports.content.listRequestFiles(root);
@@ -717,7 +720,7 @@ export async function loadRequests(
 	const records = await Promise.all(
 		folder.names
 			.filter((name) => requestNameId(name) !== null && keep(name))
-			.map((name) => loadRecord(ports, root, projectUid, name, names)),
+			.map((name) => loadRecord(ports, root, owner, name, names)),
 	);
 	return success(sortNewestFirst(records.filter((record) => record !== null)));
 }
@@ -726,13 +729,13 @@ export async function loadRequests(
 export async function loadRecord(
 	ports: { readonly content: ContentReader; readonly seals: ReviewSeals },
 	root: string,
-	projectUid: string,
+	owner: ProjectOwner,
 	name: string,
 	names?: ReadonlySet<string>,
 ): Promise<RequestRecord | null> {
 	const read = await ports.content.readRequestFile(root, name);
 	if (read.kind === "missing") return null;
-	const request = viewRequestFile(name, read, projectUid);
+	const request = viewRequestFile(name, read, owner);
 	const answer = resolutionName(name.slice(0, -3));
 	if (names !== undefined && !names.has(answer)) return { request, resolution: null };
 	const answered = await ports.content.readRequestFile(root, answer);
@@ -741,7 +744,7 @@ export async function loadRecord(
 		resolution:
 			answered.kind === "missing"
 				? null
-				: await viewResolutionFile(answer, answered, projectUid, ports.seals),
+				: await viewResolutionFile(answer, answered, owner, ports.seals),
 	};
 }
 
@@ -771,7 +774,7 @@ function sortNewestFirst(records: readonly RequestRecord[]): RequestRecord[] {
 export async function findRequest(
 	ports: { readonly content: ContentReader; readonly seals: ReviewSeals },
 	root: string,
-	projectUid: string,
+	owner: ProjectOwner,
 	ref: RequestRef,
 ): Promise<Outcome<RequestRecord | null>> {
 	const folder = await ports.content.listRequestFiles(root);
@@ -787,7 +790,7 @@ export async function findRequest(
 	const names = new Set(folder.names);
 	if (ref.kind === "id") {
 		const exact = `${ref.id}.md`;
-		if (names.has(exact)) return success(await loadRecord(ports, root, projectUid, exact, names));
+		if (names.has(exact)) return success(await loadRecord(ports, root, owner, exact, names));
 	}
 	// A request named otherwise, or asked for by UID: read each request file's frontmatter.
 	for (const name of folder.names) {
@@ -800,7 +803,7 @@ export async function findRequest(
 			ref.kind === "uid"
 				? typeof data.uid === "string" && data.uid.toLowerCase() === ref.uid
 				: typeof data.id === "string" && data.id.toLowerCase() === ref.id.toLowerCase();
-		if (hit) return success(await loadRecord(ports, root, projectUid, name, names));
+		if (hit) return success(await loadRecord(ports, root, owner, name, names));
 	}
 	return success(null);
 }
@@ -862,7 +865,7 @@ export async function issueRequestsOf(
 	const loaded = await loadRequests(
 		ports,
 		project.path,
-		project.uid,
+		project,
 		issue.id === null ? () => true : namesIssueRequest(issue.id),
 	);
 	if (!loaded.ok) return loaded;
@@ -925,7 +928,7 @@ export async function askingExecutions(
 	ports: RequestReadPorts,
 	project: ProjectDetail,
 ): Promise<ReadonlyMap<string, string>> {
-	const loaded = await loadRequests(ports, project.path, project.uid);
+	const loaded = await loadRequests(ports, project.path, project);
 	if (!loaded.ok) return new Map();
 	return askingOf(loaded.value.map((record) => requestViewOf(record, new Map())));
 }

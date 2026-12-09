@@ -395,7 +395,7 @@ async function resolveRequest(
 					const current = await viewProject(ports.content, entryOf(project));
 					const writable = checkProjectWritable(current);
 					if (!writable.ok) return writable;
-					const found = await findRequest(ports, current.path, current.uid, ref.value);
+					const found = await findRequest(ports, current.path, current, ref.value);
 					if (!found.ok) return found;
 					const record = found.value;
 					const shownId = ref.value.kind === "id" ? ref.value.id : ref.value.uid;
@@ -487,7 +487,7 @@ async function resolveRequest(
 					const fields = [...unsealed, { key: "seal", value: seal, quote: true }];
 					const issueId = issueIds.get(request.issueUid) ?? issueIdOf(requestId);
 					const after = async (): Promise<RequestView> => {
-						const again = await loadRecord(ports, current.path, current.uid, request.name);
+						const again = await loadRecord(ports, current.path, current, request.name);
 						return requestViewOf(again ?? record, issueIds);
 					};
 					const settled = (revision: string): RequestResolve => ({
@@ -532,7 +532,7 @@ async function resolveRequest(
 					if (write.kind === "exists") {
 						// Another answer won meanwhile: the name taken is the first answer winning (ADR 0029).
 						await session.discard();
-						const winner = await loadRecord(ports, current.path, current.uid, request.name);
+						const winner = await loadRecord(ports, current.path, current, request.name);
 						return resolved(winner ?? record, requestId, issueIds);
 					}
 					session.wrote();

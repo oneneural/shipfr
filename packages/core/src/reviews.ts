@@ -13,6 +13,7 @@ import {
 } from "@shipfr/contracts";
 import { planText, reviewSealMessage } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
+import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
 import {
 	type FileRules,
 	hasError,
@@ -189,7 +190,7 @@ export interface ReviewFile {
 export async function viewReview(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
-	projectUid: string,
+	owner: ProjectOwner,
 	seals: ReviewSeals,
 ): Promise<ReviewFile> {
 	const file = `${REVIEWS_FOLDER}/${name}`;
@@ -229,11 +230,11 @@ export async function viewReview(
 	const value = <T>(key: string): T | null =>
 		validation.brokenKeys.has(key) ? null : ((source.data[key] as T | undefined) ?? null);
 	const project = value<string>("project_uid");
-	if (project !== null && project !== projectUid) {
+	if (project !== null && !ownsProjectUid(owner, project)) {
 		diagnostics.push({
 			code: "validation.project_mismatch",
 			severity: "error",
-			message: `\`project_uid\` is ${project}, but the project's descriptor has ${projectUid}.`,
+			message: `\`project_uid\` is ${project}, but the project's descriptor has ${ownedText(owner)}.`,
 			...at("project_uid"),
 		});
 	}
@@ -295,7 +296,9 @@ export async function viewReview(
 		if (seal === null) unverified = "no_seal";
 		else {
 			const checked = await seals.check(reviewSealMessage(source.data, source.body), seal, {
-				projectUid,
+				// Trusted keys are listed by the project's own UID: a fork's carried reviews verify with this machine's key
+				// only (ADR 0034).
+				projectUid: owner.uid,
 				path: file,
 				sha256: source.revision.slice("sha256:".length),
 			});
@@ -371,7 +374,7 @@ function namesIssueReview(issueId: string): (name: string) => boolean {
 export async function loadIssueReviews(
 	ports: { readonly content: ContentReader; readonly seals: ReviewSeals },
 	root: string,
-	projectUid: string,
+	owner: ProjectOwner,
 	issue: { readonly id: string | null; readonly uid: string | null },
 ): Promise<Outcome<ReviewFile[]>> {
 	if (issue.id === null) return success([]);
@@ -385,7 +388,7 @@ export async function loadIssueReviews(
 	const files = await Promise.all(
 		folder.names.filter(keep).map(async (name): Promise<ReviewFile | null> => {
 			const read = await ports.content.readReviewFile(root, name);
-			return read.kind === "missing" ? null : viewReview(name, read, projectUid, ports.seals);
+			return read.kind === "missing" ? null : viewReview(name, read, owner, ports.seals);
 		}),
 	);
 	return success(

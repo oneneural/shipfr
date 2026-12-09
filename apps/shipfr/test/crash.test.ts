@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import type {
+	AddProjectResult,
 	IssueClaim,
 	IssueCreate,
 	IssueEdit,
@@ -13,7 +14,7 @@ import type {
 	ViewSave,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
-import { failed, machine, type Run, success } from "./harness.ts";
+import { failed, machine, type Run, snapshot, success } from "./harness.ts";
 import { alive, bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
 // SHIP-12.3 (SHIP-67, SHIP-12 AC 3): a real `shipfr` process killed at any step of an issue write leaves the issue
@@ -521,5 +522,96 @@ describe("a write killed mid-way, then the service started", () => {
 		expect(read(atlas, "ATL-43-show-trip-dates-in-the-header.md")).toBe(
 			original.replace("status: todo", "status: review"),
 		);
+	});
+});
+
+// SHIP-357.6 (ADR 0034, call 7): `project add --fork` killed at each step, then `project add` in the folder, a service
+// start, or the project's next write.
+describe("a fork killed mid-way", () => {
+	const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
+	const DESCRIPTOR = [".shipfr", "project.md"];
+
+	async function copy() {
+		const { m, atlas } = await registered();
+		const folder = join(m.home, "copy", "atlas");
+		mkdirSync(join(m.home, "copy"));
+		cpSync(atlas, folder, { recursive: true });
+		return { m, atlas, folder, registry: readFileSync(m.registryPath), original: snapshot(atlas) };
+	}
+	const descriptor = (folder: string): string => readFileSync(join(folder, ...DESCRIPTOR), "utf8");
+	const shipfrTemps = (folder: string): string[] =>
+		readdirSync(join(folder, ".shipfr")).filter((name) => name.startsWith("."));
+
+	it.each(["journaled", "temp"])(
+		"at %s, before the descriptor: the folder is still a copy, settled and asked again",
+		async (point) => {
+			const { m, atlas, folder, registry, original } = await copy();
+			await killed(m, ["project", "add", "--fork", "--json"], folder, point);
+			// The original's whole tree, not only its descriptor, is as it was.
+			expect(snapshot(atlas)).toStrictEqual(original);
+			expect(descriptor(folder)).toBe(descriptor(atlas));
+
+			const asked = await run(m, ["project", "add", "--json"], folder);
+			expect(failed(asked).error.code).toBe("project.copy_found");
+			expect(runtime(m).writes).toBe(0);
+			expect(shipfrTemps(folder)).toStrictEqual([]);
+			expect(descriptor(folder)).toBe(descriptor(atlas));
+			expect(readFileSync(m.registryPath)).toStrictEqual(registry);
+		},
+	);
+
+	it("at renamed, before the registry: a service start leaves it; project add registers and settles it", async () => {
+		const { m, atlas, folder, registry, original } = await copy();
+		await killed(m, ["project", "add", "--fork", "--json"], folder, "renamed");
+		expect(snapshot(atlas)).toStrictEqual(original);
+		const forked = descriptor(folder);
+		expect(forked).toContain(`forked_from:\n  - uid: "${ATLAS_UID}"\n`);
+		expect(readFileSync(m.registryPath)).toStrictEqual(registry);
+
+		// Not registered, so nothing resolves it and a start leaves its entry, as any unregistered project's.
+		await startService(m);
+		expect(runtime(m).writes).toBe(1);
+
+		const added = await run(m, ["project", "add", "--json"], folder);
+		expect(success<AddProjectResult>(added).data).toMatchObject({
+			outcome: "registered",
+			project: { path: folder },
+		});
+		expect(runtime(m).writes).toBe(0);
+		expect(descriptor(folder)).toBe(forked);
+		expect(shipfrTemps(folder)).toStrictEqual([]);
+		const shown = await run(m, ["issue", "show", "ATL-42", "--json"], folder);
+		const codes = success<IssueShow>(shown).data.issue.diagnostics.map((d) => d.code);
+		expect(codes).not.toContain("validation.project_mismatch");
+		expect(descriptor(atlas)).not.toBe(forked);
+		expect(snapshot(atlas)).toStrictEqual(original);
+	});
+
+	it("two forks of one folder at once: one forks, the other finds it no longer a copy (review r1)", async () => {
+		const { m, atlas, folder, original } = await copy();
+		const [first, second] = await Promise.all([
+			run(m, ["project", "add", "--fork", "--json"], folder),
+			run(m, ["project", "add", "--fork", "--json"], folder),
+		]);
+		const outcomes = [first, second].map((r) =>
+			r.code === 0 ? success<AddProjectResult>(r).data.outcome : failed(r).error.code,
+		);
+		expect(outcomes.filter((o) => o === "forked")).toHaveLength(1);
+		const registry = m.registry() as { projects: { uid: string; path: string }[] };
+		expect(registry.projects.map((p) => p.path)).toStrictEqual([atlas, folder]);
+		expect(descriptor(folder).match(/^ {2}- uid: /gm)).toHaveLength(1);
+		expect(runtime(m).writes).toBe(0);
+		expect(snapshot(atlas)).toStrictEqual(original);
+	});
+
+	it("at receipt, registered: the project's next write ends the entry", async () => {
+		const { m, atlas, folder, original } = await copy();
+		await killed(m, ["project", "add", "--fork", "--json"], folder, "receipt");
+		expect(snapshot(atlas)).toStrictEqual(original);
+		const again = await run(m, ["project", "add", "--json"], folder);
+		expect(success<AddProjectResult>(again).data.outcome).toBe("already_registered");
+		const created = await run(m, ["issue", "create", "--title", "In the fork", "--json"], folder);
+		expect(created.code, created.stderr).toBe(0);
+		expect(runtime(m).writes).toBe(0);
 	});
 });

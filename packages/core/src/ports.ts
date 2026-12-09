@@ -1145,7 +1145,20 @@ export interface RegistryEntry {
 	readonly bindings?: readonly RegistryBinding[];
 	/** When the project was archived on this machine (ADR 0013), a UTC timestamp; none when it isn't archived. */
 	readonly archived_at?: string;
+	/** Other folders attached as checkouts of the project (ADR 0034), sorted by path; none when it has none. */
+	readonly checkouts?: readonly RegistryCheckout[];
 }
+
+/** A folder attached as another checkout of a registered project (ADR 0034). */
+export interface RegistryCheckout {
+	/** The real absolute path of the folder. */
+	readonly path: string;
+	/** When it was attached, a UTC timestamp. */
+	readonly added_at: string;
+}
+
+/** The most checkouts one registry entry holds (ADR 0034). */
+export const MAX_CHECKOUTS = 32;
 
 /** Where a bound repository is on this machine (ADR 0016): the machine-local half of a binding. */
 export interface RegistryBinding {
@@ -1197,12 +1210,18 @@ export type RegistryDecision =
 	| { readonly kind: "archive"; readonly entry: RegistryEntry }
 	/** Delete the entry with this UID (ADR 0013); the other entries stay exactly as they are in the file. */
 	| { readonly kind: "unregister"; readonly entry: RegistryEntry }
+	/**
+	 * Set the `checkouts` of the entry with this UID to `entry.checkouts` (removed when absent or empty), and its `path`
+	 * and `git` as `move` does when `move` is true (a relocation into an attached checkout, ADR 0034); everything else
+	 * in it stays as it is in the file, as do unknown keys of checkouts it keeps.
+	 */
+	| { readonly kind: "checkouts"; readonly entry: RegistryEntry; readonly move?: boolean }
 	| { readonly kind: "refuse"; readonly error: ShipfrError };
 
 export interface RegistryWriter {
 	/**
-	 * Takes the registry lock, reads the current entries, asks `decide`, and on `add`, `move`, `bind`, `archive` or
-	 * `unregister` writes the new
+	 * Takes the registry lock, reads the current entries, asks `decide`, and on `add`, `move`, `bind`, `archive`,
+	 * `unregister` or `checkouts` writes the new
 	 * registry atomically. Returns the decision. The rule is core's; the adapter only provides the transaction.
 	 */
 	update(decide: (current: RegistrySnapshot) => RegistryDecision): Promise<RegistryDecision>;
@@ -1486,6 +1505,11 @@ export type KeyedOperation =
 	| "execution.remove"
 	/** The Backlog.md import's writes to the descriptor (its origin, ADR 0017): journal entries only. */
 	| "import.backlog"
+	/**
+	 * `project add --fork` (ADR 0034): the journal entry of the copy's descriptor, under the fork's new UID, its `planned`
+	 * `{ folder }` naming the copy's root, so `openForks` finds it while that folder still holds the old UID. No key.
+	 */
+	| "project.fork"
 	/**
 	 * `project upgrade --apply` (ADR 0032): the journal entry of each file it replaces, its `file` relative to `.shipfr/`
 	 * (`issues/ATL-1-x.md`, `project.md`). No key.
@@ -1822,6 +1846,11 @@ export interface RuntimeStore extends ClaimReader {
 	 * when it doesn't exist.
 	 */
 	peekInterruptedWrites(projectUid: string): Promise<readonly InterruptedWrite[]>;
+	/**
+	 * The open `project.fork` entries (ADR 0034) whose `planned.folder` is `folder`, oldest first: forks a process left
+	 * part-way in that folder. Reads only, never creating, migrating or writing the store; none when it doesn't exist.
+	 */
+	openForks(folder: string): Promise<readonly InterruptedWrite[]>;
 	/** Marks an entry `blocked`: its file changed to `currentRevision` meanwhile, so ShipFR leaves it alone. */
 	blockWrite(id: string, currentRevision: string | null, now: Date): Promise<void>;
 	/** Removes a blocked entry once someone has seen the file as it is; its key stays as it was. */

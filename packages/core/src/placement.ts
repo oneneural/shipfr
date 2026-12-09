@@ -77,7 +77,7 @@ export function movedError(
 			return {
 				code: "conflict.project_moved",
 				message: `${who} is registered at ${entry.path}, which still holds it, so ${root} is a copy.`,
-				hint: `ShipFR works with one checkout per project, and with Git worktrees of its repository: use ${entry.path}, or remove this copy.`,
+				hint: "Run `shipfr project add` here to attach this checkout or fork it.",
 				details,
 			};
 		case "unclear":

@@ -26,6 +26,7 @@ import {
 	type CreateMilestoneInput,
 	type CreateProjectInput,
 	type CreateReleaseInput,
+	type DetachCheckoutInput,
 	DISPATCH_KEY,
 	DISPATCH_KEY_MAX,
 	type EditCycleInput,
@@ -166,7 +167,14 @@ const addProject = exact<AddProjectInput>()(
 		path: text.exactOptional(),
 		init: z.strictObject({ key: text, name: text.exactOptional() }).readonly().exactOptional(),
 		actor: text.exactOptional(),
+		copy: z.enum(["attach", "fork"]).exactOptional(),
+		expected_revision: text.exactOptional(),
+		name: text.exactOptional(),
 	}),
+);
+
+const detachCheckout = exact<DetachCheckoutInput>()(
+	z.strictObject({ cwd: text, path: text.exactOptional(), actor: text.exactOptional() }),
 );
 
 const createProject = exact<CreateProjectInput>()(
@@ -187,7 +195,12 @@ const archiveProject = exact<ArchiveProjectInput>()(
 const setHome = exact<SetHomeInput>()(z.strictObject({ cwd: text, path: text }));
 
 const relocateProject = exact<RelocateProjectInput>()(
-	z.strictObject({ cwd: text, path: text.exactOptional(), actor: text.exactOptional() }),
+	z.strictObject({
+		cwd: text,
+		path: text.exactOptional(),
+		actor: text.exactOptional(),
+		accept_differences: z.boolean().exactOptional(),
+	}),
 );
 
 const bindRepository = exact<BindRepositoryInput>()(
@@ -1376,6 +1389,7 @@ const none = z.strictObject({});
 export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	addProject,
 	relocateProject,
+	detachCheckout,
 	archiveProject,
 	unarchiveProject: archiveProject,
 	unregisterProject: archiveProject,

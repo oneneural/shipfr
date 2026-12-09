@@ -333,7 +333,7 @@ async function executionCandidates(
 	days: number,
 	now: number,
 ): Promise<Outcome<{ candidates: Candidate[]; warnings: Diagnostic[] }>> {
-	const loaded = await loadExecutions(ports.content, project.path, project.uid);
+	const loaded = await loadExecutions(ports.content, project.path, project);
 	if (!loaded.ok) return loaded;
 	if (loaded.value.length === 0) return success({ candidates: [], warnings: [] });
 	const liveness = livenessOf(await ports.runtime.readExecutions(project.uid), ports.clock.now());

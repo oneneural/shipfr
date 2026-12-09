@@ -38,6 +38,7 @@ const HOLDER = { token: "t".repeat(43), actor: "ship-cl", via: "cli" };
 const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	addProject: [{ cwd: "/a", init: { key: "ATL" } }],
 	relocateProject: [{ cwd: "/a" }],
+	detachCheckout: [{ cwd: "/a" }],
 	archiveProject: [{ cwd: "/a", ref: "ATL" }],
 	unarchiveProject: [{ cwd: "/a", ref: "ATL" }],
 	unregisterProject: [{ cwd: "/a", ref: "ATL" }],

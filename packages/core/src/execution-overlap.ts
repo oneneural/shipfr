@@ -79,7 +79,7 @@ export async function projectSummaries(
 		if (row.endedAt === null) open.add(row.file.slice(row.file.lastIndexOf("/") + 1));
 	}
 	if (open.size < 2) return [];
-	const files = await loadExecutions(content, project.path, project.uid, (name) => open.has(name));
+	const files = await loadExecutions(content, project.path, project, (name) => open.has(name));
 	if (!files.ok) return [];
 	return files.value.map((file) => ({
 		file,
@@ -198,7 +198,7 @@ async function attemptOf(
 	const branch =
 		workspace?.branch ?? handoff?.facts.find(([name]) => name === "Branch")?.[1] ?? null;
 	if (branch !== null && branch !== "" && summary.issue.id !== null) {
-		const links = await loadIssueGitLinks(content, project.path, project.uid, summary.issue);
+		const links = await loadIssueGitLinks(content, project.path, project, summary.issue);
 		if (links.ok) {
 			for (const link of currentGitLinks(links.value)) {
 				if (link.branch !== branch || (link.kind !== "branch" && link.kind !== "pull_request")) {

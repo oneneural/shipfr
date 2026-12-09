@@ -4,6 +4,7 @@ import { inBatches } from "./batches.ts";
 import { viewComment } from "./comments.ts";
 import { bodyDocumentLinks, bodyOffset, bodyWikiTargets, folderOf } from "./doc-links.ts";
 import { collectDocuments, readDocumentFile, resolveMounts } from "./docs.ts";
+import type { ProjectOwner } from "./forks.ts";
 import { fileNameId, normalizeIssueId } from "./issue-ids.ts";
 import { viewIssue } from "./issue-view.ts";
 import type {
@@ -61,7 +62,7 @@ export async function currentFiles(
 			files.set(indexKey("comment", name), {
 				stamp,
 				load: async () =>
-					commentEntry(name, stamp, await content.readCommentFile(project.path, name), project.uid),
+					commentEntry(name, stamp, await content.readCommentFile(project.path, name), project),
 			});
 		}
 	}
@@ -209,10 +210,10 @@ function commentEntry(
 	name: string,
 	stamp: string,
 	read: SourceRead,
-	projectUid: string,
+	owner: ProjectOwner,
 ): IndexEntry {
 	if (read.kind === "missing") return unsearchable("comment", name, stamp, null);
-	const file = viewComment(name, read, projectUid);
+	const file = viewComment(name, read, owner);
 	const id = file.id ?? name.replace(/\.md$/, "");
 	return {
 		kind: "comment",

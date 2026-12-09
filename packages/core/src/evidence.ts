@@ -18,6 +18,7 @@ import {
 import { revisionOf } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { readCriteria } from "./criteria.ts";
+import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
 import {
 	type FileRules,
 	hasError,
@@ -231,7 +232,7 @@ export interface EvidenceFile {
 export function viewEvidence(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
-	projectUid: string,
+	owner: ProjectOwner,
 ): EvidenceFile {
 	const file = `${EVIDENCE_FOLDER}/${name}`;
 	const none = {
@@ -273,11 +274,11 @@ export function viewEvidence(
 	const value = <T>(key: string): T | null =>
 		validation.brokenKeys.has(key) ? null : ((parsed.data[key] as T | undefined) ?? null);
 	const project = value<string>("project_uid");
-	if (project !== null && project !== projectUid) {
+	if (project !== null && !ownsProjectUid(owner, project)) {
 		diagnostics.push({
 			code: "validation.project_mismatch",
 			severity: "error",
-			message: `\`project_uid\` is ${project}, but the project's descriptor has ${projectUid}.`,
+			message: `\`project_uid\` is ${project}, but the project's descriptor has ${ownedText(owner)}.`,
 			...at("project_uid"),
 		});
 	}
@@ -357,7 +358,7 @@ function namesIssueEvidence(issueId: string): (name: string) => boolean {
 export async function loadIssueEvidence(
 	content: ContentReader,
 	root: string,
-	projectUid: string,
+	owner: ProjectOwner,
 	issue: { readonly id: string | null; readonly uid: string | null },
 ): Promise<Outcome<EvidenceFile[]>> {
 	if (issue.id === null) return success([]);
@@ -375,7 +376,7 @@ export async function loadIssueEvidence(
 	const files = await Promise.all(
 		folder.names.filter(keep).map(async (name): Promise<EvidenceFile | null> => {
 			const read = await content.readEvidenceFile(root, name);
-			return read.kind === "missing" ? null : viewEvidence(name, read, projectUid);
+			return read.kind === "missing" ? null : viewEvidence(name, read, owner);
 		}),
 	);
 	return success(
@@ -708,11 +709,11 @@ export async function loadEvidenceOf(
 	reviews?: readonly ReviewFile[],
 	links?: readonly GitLinkView[],
 ): Promise<Outcome<IssueEvidence>> {
-	const loaded = await loadIssueEvidence(ports.content, project.path, project.uid, issue);
+	const loaded = await loadIssueEvidence(ports.content, project.path, project, issue);
 	if (!loaded.ok) return loaded;
 	let known = reviews;
 	if (known === undefined) {
-		const read = await loadIssueReviews(ports, project.path, project.uid, issue);
+		const read = await loadIssueReviews(ports, project.path, project, issue);
 		known = read.ok ? read.value : [];
 	}
 	const current = links ?? (await readCurrentGitLinks(ports.content, project, issue));
@@ -727,6 +728,6 @@ export async function readCurrentGitLinks(
 	project: ProjectDetail,
 	issue: { readonly uid: string | null; readonly id: string | null },
 ): Promise<GitLinkView[]> {
-	const read = await loadIssueGitLinks(content, project.path, project.uid, issue);
+	const read = await loadIssueGitLinks(content, project.path, project, issue);
 	return read.ok ? currentGitLinks(read.value) : [];
 }

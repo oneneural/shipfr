@@ -927,8 +927,8 @@ export function interrupted<T>(
 }
 
 /**
- * True for an entry of a write to `.shipfr/project.md` (`doc.mount`, `doc.unmount`, `workflow.use`) rather than to an
- * issue file.
+ * True for an entry of a write to `.shipfr/project.md` (`doc.mount`, `doc.unmount`, `workflow.use`, a fork's
+ * `project.fork`, ADR 0034) rather than to an issue file.
  */
 export function isDescriptorWrite(entry: Pick<WriteEntry, "operation">): boolean {
 	return (
@@ -937,7 +937,8 @@ export function isDescriptorWrite(entry: Pick<WriteEntry, "operation">): boolean
 		entry.operation === "workflow.use" ||
 		entry.operation === "import.backlog" ||
 		entry.operation === "project.bind" ||
-		entry.operation === "project.unbind"
+		entry.operation === "project.unbind" ||
+		entry.operation === "project.fork"
 	);
 }
 

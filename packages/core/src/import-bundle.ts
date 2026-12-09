@@ -71,6 +71,7 @@ import {
 	type ImportPlan,
 	type ImportTarget,
 	identified,
+	importTarget,
 	lossyMessage,
 	othersOf,
 	type Placement,
@@ -478,7 +479,9 @@ function idsOf(
 	// The records this import made (a resume, or the check after it) are not taken: the IDs are chosen as against the
 	// project before the import, so every run plans the same IDs.
 	const own = new Set(
-		records.map((r) => nameUid(target.project.uid, `${namespace}:${r.kind}:${r.id}`)),
+		records.map((r) =>
+			nameUid(target.namedUnder ?? target.project.uid, `${namespace}:${r.kind}:${r.id}`),
+		),
 	);
 	// Only records with a UID are renumbered around; a file without one still clashes (`identified`).
 	const others = <T extends { readonly uid?: string | null }>(files: readonly T[]): T[] =>
@@ -508,7 +511,7 @@ function idsOf(
 	}
 	// A record the import already wrote keeps the ID its file has, so a project that grew since plans the same IDs.
 	const uidOf = (record: BundleRecord): string =>
-		nameUid(target.project.uid, `${namespace}:${record.kind}:${record.id}`);
+		nameUid(target.namedUnder ?? target.project.uid, `${namespace}:${record.kind}:${record.id}`);
 	const settledIssues = settledOf(target.issues, own);
 	for (const issue of issues) {
 		if (out.has(issue)) continue;
@@ -552,7 +555,9 @@ function inUseOf(
 	namespace: string,
 ): boolean {
 	const own = new Set(
-		records.map((r) => nameUid(target.project.uid, `${namespace}:${r.kind}:${r.id}`)),
+		records.map((r) =>
+			nameUid(target.namedUnder ?? target.project.uid, `${namespace}:${r.kind}:${r.id}`),
+		),
 	);
 	return othersOf(target, own).inUse;
 }
@@ -1201,7 +1206,11 @@ async function planBundle(
 	const target = await readTarget(readers.content, project, config.namespace);
 	if (!target.ok) return target;
 	// The origin lives in the config file, not the descriptor (ADR 0019 section 4).
-	const bundleTarget: ImportTarget = { ...target.value, hasOrigin: config.origin !== null };
+	// In a fork, the UID the import's own records are named under (ADR 0034).
+	const bundleTarget: ImportTarget = importTarget(
+		{ ...target.value, hasOrigin: config.origin !== null },
+		parsed.records.map(({ record }) => `${config.namespace}:${record.kind}:${record.id}`),
+	);
 	const gaps = gapsOf(
 		config,
 		stats,

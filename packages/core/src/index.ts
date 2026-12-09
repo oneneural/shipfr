@@ -147,6 +147,7 @@ export type {
 	RecordRemove,
 	Registry,
 	RegistryBinding,
+	RegistryCheckout,
 	RegistryDecision,
 	RegistryEntry,
 	RegistryGit,

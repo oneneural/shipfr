@@ -539,7 +539,7 @@ async function readComments(
 	);
 	for (const [name, read] of reads) {
 		if (read.kind === "missing") continue;
-		out.push({ file: viewComment(name, read, project.uid), data: dataOf(read) });
+		out.push({ file: viewComment(name, read, project), data: dataOf(read) });
 	}
 	return success(out.sort((a, b) => compareComments(a.file, b.file)));
 }

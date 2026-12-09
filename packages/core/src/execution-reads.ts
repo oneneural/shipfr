@@ -90,7 +90,7 @@ export async function listExecutions(
 	const files = await loadExecutions(
 		content,
 		project.path,
-		project.uid,
+		project,
 		issue?.id == null ? undefined : namesIssue(issue.id),
 	);
 	if (!files.ok) return files;
@@ -169,18 +169,18 @@ export async function showExecution(
 	let candidates: ExecutionFile[];
 	let byIssue = false;
 	if (ref.kind === "id") {
-		const files = await loadExecutions(content, project.path, project.uid, (name) =>
+		const files = await loadExecutions(content, project.path, project, (name) =>
 			sameName(name, ref.id),
 		);
 		if (!files.ok) return files;
 		candidates = files.value;
 		if (candidates.length === 0) {
-			const all = await loadExecutions(content, project.path, project.uid);
+			const all = await loadExecutions(content, project.path, project);
 			if (!all.ok) return all;
 			candidates = all.value.filter((file) => file.id === ref.id);
 		}
 	} else {
-		const all = await loadExecutions(content, project.path, project.uid);
+		const all = await loadExecutions(content, project.path, project);
 		if (!all.ok) return all;
 		candidates = ref.kind === "uid" ? all.value.filter((file) => file.uid === ref.uid) : [];
 		if (candidates.length === 0) {
@@ -291,7 +291,7 @@ export async function attemptsOf(
 			: await loadExecutions(
 					content,
 					project.path,
-					project.uid,
+					project,
 					issueId === null ? undefined : namesIssue(issueId),
 				);
 	const files =
@@ -326,7 +326,7 @@ export async function executionRequestsOf(
 	const executions = await loadExecutions(
 		ports.content,
 		project.path,
-		project.uid,
+		project,
 		summary.issue.id === null ? undefined : namesIssue(summary.issue.id),
 	);
 	const since = executions.ok
@@ -396,7 +396,7 @@ export async function liveExecutionOf(
 	const name = row.file.slice(EXECUTIONS_FOLDER.length + 1);
 	const source = await content.readExecutionFile(project.path, name);
 	if (source.kind === "missing") return null;
-	const file = viewExecution(name, source, project.uid);
+	const file = viewExecution(name, source, project);
 	if (file.uid !== row.uid) return null;
 	const liveness: Liveness = {
 		kind: "read",
