@@ -1,0 +1,22 @@
+---
+/** The sign-off (docs/design/website, "9. Sign-off"): "Ship. For real.", the install command again and Get started. */
+import { ArrowRightIcon } from "lucide-react";
+import { SITE } from "../../data/site.ts";
+import { cn } from "../../lib/utils.ts";
+import { buttonVariants } from "../ui/button.tsx";
+import CopyCommand from "./CopyCommand.astro";
+---
+
+<section class="border-b border-border" data-sign-off>
+	<div class="mx-auto max-w-[1280px] px-[18px] pt-16 pb-[72px] text-center md:px-12 md:pt-28 md:pb-[120px]">
+		<h2 class="m-0 text-[52px] leading-none font-[760] tracking-[-0.045em] md:text-[84px]">
+			Ship. <span class="text-accent-text">For real.</span>
+		</h2>
+		<div class="mt-8 flex flex-col gap-2.5 md:mt-10 md:flex-row md:items-center md:justify-center md:gap-3">
+			<CopyCommand command={SITE.install} label="Copy the install command" class="text-left" />
+			<a class={cn(buttonVariants(), "w-full md:w-auto")} href="/docs/quickstart/">
+				Get started <ArrowRightIcon size={14} strokeWidth={2.2} aria-hidden="true" />
+			</a>
+		</div>
+	</div>
+</section>

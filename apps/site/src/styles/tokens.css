@@ -4,7 +4,15 @@
  * `data-theme-choice` with it, before the first paint. A page without that script running (JavaScript off) has no
  * `data-theme-choice` and follows the system's `prefers-color-scheme`, even where Starlight wrote `data-theme="dark"`.
  * --dark-only and --light-only are the `display` of what shows in one theme only, such as the lockup for it.
+ * --status-progress and --status-done are the product's status colours (DESIGN.md, `status`), for the landing page's
+ * issue file. --video-band is the hero video's band, near black in both themes, and --video-band-focus the focus ring
+ * of a control on it: the dark theme's lime in both themes, since the light theme's green is under 3:1 on the band.
  */
+
+:root {
+	--video-band: #0e110c;
+	--video-band-focus: oklch(0.913 0.18 124);
+}
 
 :root,
 :root[data-theme="dark"] {
@@ -21,6 +29,8 @@
 	--primary: oklch(0.913 0.18 124);
 	--primary-foreground: oklch(0.202 0.017 129);
 	--accent-text: oklch(0.913 0.18 124);
+	--status-progress: oklch(0.8 0.15 80);
+	--status-done: oklch(0.72 0.15 150);
 	--dark-only: block;
 	--light-only: none;
 }
@@ -39,6 +49,8 @@
 	--primary: oklch(0.46 0.12 132);
 	--primary-foreground: oklch(1 0 0);
 	--accent-text: oklch(0.46 0.12 132);
+	--status-progress: oklch(0.54 0.13 70);
+	--status-done: oklch(0.52 0.13 150);
 	--dark-only: none;
 	--light-only: block;
 }
@@ -59,6 +71,8 @@
 		--primary: oklch(0.46 0.12 132);
 		--primary-foreground: oklch(1 0 0);
 		--accent-text: oklch(0.46 0.12 132);
+		--status-progress: oklch(0.54 0.13 70);
+		--status-done: oklch(0.52 0.13 150);
 		--dark-only: none;
 		--light-only: block;
 	}

@@ -1,0 +1,13 @@
+---
+/**
+ * A command's words, each kept whole, so a narrow screen wraps the command between words and never inside one (a line
+ * break after the `--` of `--title`, say). The text, and what a copy of it gives, stays the same.
+ */
+interface Props {
+	text: string;
+}
+
+const words = Astro.props.text.split(" ");
+---
+
+{words.map((word, index) => (index === 0 ? <span class="whitespace-nowrap">{word}</span> : <> <span class="whitespace-nowrap">{word}</span></>))}
