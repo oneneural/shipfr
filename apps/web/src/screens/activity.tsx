@@ -29,6 +29,8 @@ import {
 	whoOf,
 } from "../activity.ts";
 import { activityQuery, agentsQuery, projectsQuery } from "../api.ts";
+import { EMPTY_LINK, EmptyButtons, EmptyState } from "../components/empty-state.tsx";
+import { Button } from "../components/ui/button.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import { fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
@@ -50,6 +52,7 @@ export function ActivityView({
 	params: ActivityParams;
 }): ReactElement | null {
 	const projects = useQuery(projectsQuery).data?.projects;
+	const navigate = useNavigate();
 	const across = useAcrossProjects();
 	const profiles = useQuery(agentsQuery).data?.agents;
 	const now = useNow(60_000);
@@ -77,6 +80,15 @@ export function ActivityView({
 	const first = query.data?.pages[0];
 	const warnings = first?.warnings ?? [];
 	const filtered = params.who !== undefined || params.kind !== undefined;
+	// The filters are the URL's: clearing them keeps the page's project.
+	const clearFilters = (): Promise<void> =>
+		project === null
+			? navigate({ to: "/activity", search: {} })
+			: navigate({
+					to: "/projects/$ref/activity",
+					params: { ref: projectRef(project) },
+					search: {},
+				});
 
 	return (
 		<>
@@ -118,11 +130,50 @@ export function ActivityView({
 						<Skeleton />
 					) : null
 				) : entries.length === 0 ? (
-					<p data-activity-empty="" className="mt-6 max-w-prose text-muted-foreground text-sm">
-						{filtered
-							? "No activity matches these filters."
-							: `Nothing has changed${project === null ? "" : ` in ${projectRef(project)}`} yet. Changes made here, in the terminal or by an agent over MCP show up here as they happen.`}
-					</p>
+					<div className="mt-6">
+						{filtered ? (
+							<EmptyState
+								name="activity-filtered"
+								data-activity-empty=""
+								variant="section"
+								title="No activity matches these filters"
+								sentence="Clear them to see every change."
+							>
+								<EmptyButtons>
+									<Button
+										variant="outline"
+										size="sm"
+										data-activity-empty-clear=""
+										onClick={() => void clearFilters()}
+									>
+										Clear filters
+									</Button>
+								</EmptyButtons>
+							</EmptyState>
+						) : (
+							<EmptyState
+								name="activity"
+								data-activity-empty=""
+								variant="section"
+								title={`Nothing has changed${project === null ? "" : ` in ${projectRef(project)}`} yet`}
+								sentence="Changes made here, in the terminal or by an agent over MCP show up as they happen."
+							>
+								{project === null ? (
+									<Link to="/projects" className={EMPTY_LINK}>
+										Go to Projects
+									</Link>
+								) : (
+									<Link
+										to="/projects/$ref"
+										params={{ ref: projectRef(project) }}
+										className={EMPTY_LINK}
+									>
+										Go to Issues
+									</Link>
+								)}
+							</EmptyState>
+						)}
+					</div>
 				) : (
 					<Days
 						entries={entries}

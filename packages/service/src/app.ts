@@ -115,9 +115,10 @@ type Via = "token" | "browser";
 
 /**
  * Why a request was refused, in `details.reason`: no valid token for its route, a foreign Host, a foreign page, (on
- * the local network) a peer outside it, or a connection from this machine that isn't the owner's (ADR 0033).
+ * the local network) a peer outside it, a connection from this machine that isn't the owner's (ADR 0033), or a page
+ * off loopback asking for a route this machine's own pages alone may call (ADR 0034).
  */
-type RefusedReason = "token" | "host" | "origin" | "peer" | "owner";
+type RefusedReason = "token" | "host" | "origin" | "peer" | "owner" | "local_only";
 
 /** Old sign-in links (`/signin?code=...&to=...`, ADR 0007) still work: they redirect to their page (ADR 0023). */
 const OLD_SIGN_IN_ROUTE = "/signin";
@@ -154,6 +155,11 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			localAddress: socket.localAddress,
 			localPort: socket.localPort,
 		};
+	/** The address a request came from, as its connection says; undefined when it came on no socket. */
+	const peerOf = (c: Context): string | undefined => {
+		const socket = (c.env as NodeBindings | undefined)?.incoming?.socket;
+		return socket === undefined ? undefined : endsOf(socket).remoteAddress;
+	};
 	/** Whether a connection's other end is the owner: asked once per socket, fail closed (ADR 0033). */
 	const isOwner = async (
 		socket: NodeSocket | undefined,
@@ -351,6 +357,23 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			} catch {
 				return answer(c, fail("invalid_input", "The request body is not JSON."));
 			}
+			// A page off loopback may not reach the user's folders and registry (ADR 0034): only this machine's own pages
+			// add a folder or change a project's mounts. With network listening off every peer is loopback.
+			const local = LOCAL_ONLY[method];
+			if (
+				local !== undefined &&
+				vias.get(c) === "browser" &&
+				options.network !== undefined &&
+				!isLoopbackPeer(peerOf(c))
+			) {
+				return refuse(
+					c,
+					403,
+					"local_only",
+					`Only a page on this machine's 127.0.0.1 can ${local.what}; this page came from another address.`,
+					`On the machine ShipFR runs on, run \`${local.command}\`, or open ShipFR there with \`shipfr open\`.`,
+				);
+			}
 			// Only a person approves a plan or asks for changes (ADR 0026): a page is one (its author is the local user,
 			// `web`), and a token call only when it carries the CLI's terminal mark. Any other is refused before it runs.
 			if (method === "reviewPlan" && vias.get(c) !== "browser" && !terminalMarked(body)) {
@@ -406,6 +429,22 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 				);
 			}
 			const browser = vias.get(c) === "browser";
+			// A page adds a folder that already holds a project, never writes a descriptor into one (ADR 0034).
+			if (
+				browser &&
+				method === "addProject" &&
+				(parsed.data as { readonly init?: unknown }).init !== undefined
+			) {
+				return answer(
+					c,
+					fail(
+						"invalid_input",
+						"A page adds a folder that already holds a project; it never starts one in a folder. Nothing was written.",
+						{ field: "init" },
+						"Initialise a folder with `shipfr project add --init`.",
+					),
+				);
+			}
 			// A page is a person, never a runner (ADR 0030): it withdraws a control, and only the runner accepts or refuses.
 			if (
 				browser &&
@@ -538,9 +577,12 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		return answer(c, await browserKey.read());
 	});
 
-	app.get(SERVICE_STATUS_ROUTE, (c) =>
-		answer(c, { ok: true, value: options.status(requests), warnings: [] }),
-	);
+	// `local` tells a page whether this machine's own routes are open to it (ADR 0034): off the network every peer is
+	// loopback.
+	app.get(SERVICE_STATUS_ROUTE, (c) => {
+		const local = options.network === undefined || isLoopbackPeer(peerOf(c));
+		return answer(c, { ok: true, value: { ...options.status(requests), local }, warnings: [] });
+	});
 
 	app.post(SERVICE_STOP_ROUTE, (c) => {
 		const { pid, address } = options.status(requests);
@@ -652,9 +694,10 @@ function isThisMachine(
  * with a cycle's unfinished issues moved on, the releases, created, edited, shipped and rolled back as the local user
  * (ADR 0031),
  * and a person's cancel, retry or withdrawal of a control on an agent's attempt (ADR 0030's amendment; a page never
- * answers one as its runner).
- * Everything else, adding an existing folder, unregistering a project, the home,
- * binding, mount, import, workflow, document create, milestone, agent and execution writes, every other claim write
+ * answers one as its runner), and, from this machine's loopback only, adding a folder that already holds a project
+ * and mounting and unmounting docs (ADR 0034).
+ * Everything else, initialising a folder, unregistering a project, the home,
+ * binding, import, workflow, document create, milestone, agent and execution writes, every other claim write
  * and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
  */
 const BROWSER_METHODS: readonly Method[] = [
@@ -730,7 +773,22 @@ const BROWSER_METHODS: readonly Method[] = [
 	"cancelExecution",
 	"retryExecution",
 	"ackControl",
+	// ADR 0034's amendment to ADR 0020: a page on this machine adds a folder that holds a project, and mounts and
+	// unmounts docs, as the local user (`LOCAL_ONLY`).
+	"addProject",
+	"mountDocs",
+	"unmountDocs",
 ];
+
+/**
+ * The browser routes only this machine's loopback may call (ADR 0034): each reaches the user's folders or registry.
+ * A page elsewhere is refused with `local_only`, and told the command to run instead.
+ */
+const LOCAL_ONLY: Partial<Record<Method, { readonly what: string; readonly command: string }>> = {
+	addProject: { what: "add a project folder", command: "shipfr project add <folder>" },
+	mountDocs: { what: "mount docs", command: "shipfr doc mount <folder>" },
+	unmountDocs: { what: "unmount docs", command: "shipfr doc unmount <key>" },
+};
 
 /**
  * The browser writes that must name the local user, and the terminal command to use instead: a service that can't
@@ -763,6 +821,9 @@ const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly comman
 	cancelExecution: { who: "who asked to cancel", command: "shipfr execution cancel" },
 	retryExecution: { who: "who asked to retry", command: "shipfr execution retry" },
 	ackControl: { who: "who withdrew it", command: "shipfr control ack --withdraw" },
+	addProject: { who: "who added the project", command: "shipfr project add" },
+	mountDocs: { who: "who mounted the docs", command: "shipfr doc mount" },
+	unmountDocs: { who: "who unmounted the docs", command: "shipfr doc unmount" },
 };
 
 /**
@@ -845,6 +906,9 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 		method === "createIssue" ||
 		method === "resetClaims" ||
 		method === "createProject" ||
+		method === "addProject" ||
+		method === "mountDocs" ||
+		method === "unmountDocs" ||
 		method === "archiveProject" ||
 		method === "unarchiveProject" ||
 		method === "createEpic" ||

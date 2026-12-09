@@ -27,14 +27,21 @@ export async function unwrap<T>(outcome: Promise<Outcome<T>>): Promise<T> {
  * What a failed call means for the whole app. There is no sign-in (ADR 0023), so:
  * - `refused`: the service turned this page away (its address, origin or network isn't one the service answers);
  * - `unreachable`: nothing answers, so the service isn't running;
- * - `error`: anything else, shown where it happened (a route that needs the token among them).
+ * - `error`: anything else, shown where it happened (a route that needs the token, or this machine, among them).
  */
 export type Access = "refused" | "unreachable" | "error";
 
 export function accessOf(error: unknown): Access {
 	if (!(error instanceof ApiError)) return "error";
 	const { code, details } = error.error;
-	if (code === "service.refused" && details?.reason !== "token") return "refused";
+	// A route only this machine's pages may call (ADR 0034) is that action's error: the page keeps the board.
+	if (
+		code === "service.refused" &&
+		details?.reason !== "token" &&
+		details?.reason !== "local_only"
+	) {
+		return "refused";
+	}
 	if (code === "service.unavailable") return "unreachable";
 	return "error";
 }

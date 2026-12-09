@@ -2,6 +2,7 @@ import {
 	API_ROUTES,
 	EVENTS_ROUTE,
 	type Outcome,
+	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
 	type ServiceStatus,
 	type ShipfrApi,
@@ -359,7 +360,7 @@ describe("the network setting on", () => {
 
 	it("refuses routes outside ADR 0020's list without the token, on the network address too", async () => {
 		const { send, calls, fromPage, onStop, withToken } = setup();
-		for (const path of [SERVICE_STOP_ROUTE, API_ROUTES.claimIssue, API_ROUTES.addProject]) {
+		for (const path of [SERVICE_STOP_ROUTE, API_ROUTES.claimIssue, API_ROUTES.setHome]) {
 			const response = await send(`${NETWORK}${path}`, { headers: fromPage(NETWORK) });
 			expect(await refusal(response)).toStrictEqual({ status: 401, reason: "token" });
 		}
@@ -385,5 +386,121 @@ describe("the network setting on", () => {
 			expect(await refusal(response)).toStrictEqual({ status: 403, reason: "peer" });
 		}
 		expect(calls).toStrictEqual([]);
+	});
+});
+
+// ADR 0034: a page adds a folder that holds a project, and mounts and unmounts docs, only from this machine's loopback,
+// as the local user. A page anywhere else, this machine's own network address included, is refused with `local_only`.
+describe("this machine's own browser routes (ADR 0034)", () => {
+	const writes = [
+		["addProject", { cwd: "/", path: "/home/dana/atlas", actor: "mallory" }],
+		[
+			"mountDocs",
+			{
+				scope: { cwd: "/", project: "ATL" },
+				path: "docs",
+				expected_revision: "sha256:abcdef012345",
+				actor: "mallory",
+			},
+		],
+		[
+			"unmountDocs",
+			{
+				scope: { cwd: "/", project: "ATL" },
+				key: "docs",
+				expected_revision: "sha256:abcdef012345",
+				actor: "mallory",
+			},
+		],
+	] as const;
+
+	it.each(writes)("runs %s from a page on loopback as the local user", async (method, body) => {
+		const { send, calls, fromPage } = setup();
+		const response = await send(`${LOOPBACK}${API_ROUTES[method]}`, {
+			peer: "127.0.0.1",
+			headers: fromPage(LOOPBACK),
+			body: JSON.stringify(body),
+		});
+		expect(response.status).toBe(200);
+		expect(calls).toStrictEqual([[method, { ...body, actor: "dana" }]]);
+	});
+
+	it.each(writes)(
+		"refuses %s from a page on another machine, and on this machine's network address, with local_only",
+		async (method, body) => {
+			for (const peer of [PEER, HERE]) {
+				const { send, calls, fromPage } = setup();
+				const response = await send(`${NETWORK}${API_ROUTES[method]}`, {
+					peer,
+					headers: fromPage(NETWORK),
+					body: JSON.stringify(body),
+				});
+				expect(response.status).toBe(403);
+				const { error } = (await response.json()) as {
+					error: { code: string; details: { reason: string }; hint: string };
+				};
+				expect(error.code).toBe("service.refused");
+				expect(error.details.reason).toBe("local_only");
+				expect(error.hint).toContain("shipfr ");
+				expect(calls).toStrictEqual([]);
+			}
+		},
+	);
+
+	it("lets the token call them from anywhere the service answers, as before", async () => {
+		const { send, calls, withToken } = setup();
+		for (const [method, body] of writes) {
+			const response = await send(`${NETWORK}${API_ROUTES[method]}`, {
+				headers: withToken,
+				body: JSON.stringify(body),
+			});
+			expect(response.status, method).toBe(200);
+		}
+		// A token call names its own actor.
+		expect(calls.map(([, input]) => (input as { actor: string }).actor)).toStrictEqual([
+			"mallory",
+			"mallory",
+			"mallory",
+		]);
+	});
+
+	it("never initialises a folder from a page", async () => {
+		const { send, calls, fromPage } = setup();
+		const response = await send(`${LOOPBACK}${API_ROUTES.addProject}`, {
+			peer: "127.0.0.1",
+			headers: fromPage(LOOPBACK),
+			body: JSON.stringify({ cwd: "/", path: "/home/dana/new", init: { key: "NEW" } }),
+		});
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({
+			error: {
+				code: "invalid_input",
+				details: { field: "init" },
+				hint: "Initialise a folder with `shipfr project add --init`.",
+			},
+		});
+		expect(calls).toStrictEqual([]);
+	});
+
+	it("tells a page whether it is on this machine's loopback in GET /v1/service", async () => {
+		const { send, fromPage } = setup();
+		const local = async (base: string, peer: string): Promise<unknown> => {
+			const response = await send(`${base}${SERVICE_STATUS_ROUTE}`, {
+				peer,
+				method: "GET",
+				headers: fromPage(base),
+			});
+			return ((await response.json()) as { value: ServiceStatus }).value.local;
+		};
+		expect(await local(LOOPBACK, "127.0.0.1")).toBe(true);
+		expect(await local(NETWORK, PEER)).toBe(false);
+		expect(await local(NETWORK, HERE)).toBe(false);
+		// Off the network every peer is this machine's loopback.
+		const off = setup({ network: false });
+		const response = await off.send(`${LOOPBACK}${SERVICE_STATUS_ROUTE}`, {
+			peer: null,
+			method: "GET",
+		});
+		expect(((await response.json()) as { value: ServiceStatus }).value.local).toBe(true);
 	});
 });

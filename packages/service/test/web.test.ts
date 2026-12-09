@@ -270,6 +270,10 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"cancelExecution",
 			"retryExecution",
 			"ackControl",
+			// ADR 0034: from this machine's loopback, as the local user.
+			"addProject",
+			"mountDocs",
+			"unmountDocs",
 		];
 		const refused = (Object.keys(API_ROUTES) as (keyof typeof API_ROUTES)[]).filter(
 			(method) =>
@@ -492,6 +496,10 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"cancelExecution",
 			"retryExecution",
 			"ackControl",
+			// ADR 0034: from this machine's loopback only, as the local user.
+			"addProject",
+			"mountDocs",
+			"unmountDocs",
 		] as const;
 		for (const method of allowed) {
 			expect([401, 403], method).not.toContain((await fromPage(API_ROUTES[method])).status);
@@ -501,15 +509,15 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		);
 		expect(others).toEqual(
 			expect.arrayContaining([
-				"addProject",
 				// It archives and unarchives a project (SHIP-301), but never forgets one.
 				"unregisterProject",
 				"setHome",
-				"mountDocs",
 				// It saves a document's source (SHIP-305.5), but never creates one.
 				"createDoc",
-				"unmountDocs",
+				// Import stays on the CLI (ADR 0034, call 4-C left out).
 				"importBacklog",
+				"importFile",
+				"detachCheckout",
 				"checkImportBundle",
 				"importBundle",
 				"exportBundle",

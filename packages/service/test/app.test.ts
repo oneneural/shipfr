@@ -922,7 +922,7 @@ describe("the service's own routes", () => {
 		await send(API_ROUTES.workspace, { body: {}, headers: { authorization: "Bearer no" } });
 		const response = await send(SERVICE_STATUS_ROUTE, { method: "GET" });
 		expect(response.status).toBe(200);
-		expect(await response.json()).toStrictEqual(ok(status(3)));
+		expect(await response.json()).toStrictEqual(ok({ ...status(3), local: true }));
 	});
 
 	it("stop on request, answering what stopped", async () => {

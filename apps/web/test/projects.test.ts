@@ -1,8 +1,11 @@
 import type { Diagnostic, IssueListItem, WorkflowState } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import {
+	addInput,
+	addPathProblem,
 	archiveAction,
 	archiveRefusal,
+	copyQuestionOf,
 	createInput,
 	defaultFolder,
 	folderProblem,
@@ -179,7 +182,7 @@ describe("the new-project form", () => {
 		expect(refusalOf({ code: "conflict.key_taken", message: "taken" }).field).toBe("key");
 		expect(refusalOf({ code: "conflict.folder_exists", message: "exists" })).toMatchObject({
 			field: "folder",
-			hint: expect.stringContaining("shipfr project add"),
+			hint: expect.stringContaining("Add a folder"),
 		});
 		expect(
 			refusalOf({ code: "invalid_input", message: "bad", details: { folder: "../x" } }).field,
@@ -243,5 +246,66 @@ describe("archiving from the projects page (SHIP-301)", () => {
 		expect(lostNotice("unarchive", "Atlas", undefined)?.message).toContain(
 			"may not have been unarchived",
 		);
+	});
+});
+
+describe("adding a folder from a page (ADR 0034)", () => {
+	it("asks for a whole path, since a page has no folder of its own", () => {
+		expect(addPathProblem("")).toBe("Give the folder's path.");
+		expect(addPathProblem("~/dev/atlas")).toContain("~");
+		expect(addPathProblem("dev/atlas")).toContain("whole path");
+		expect(addPathProblem(" /home/dana/atlas ")).toBeNull();
+		expect(addPathProblem("C:\\Users\\dana\\atlas")).toBeNull();
+		expect(addPathProblem("\\\\server\\share\\atlas")).toBeNull();
+	});
+
+	it("reads the copy question from project.copy_found, and nothing from another refusal", () => {
+		const details = {
+			uid: "01a2",
+			key: "ATL",
+			registered_path: "/a/atlas",
+			path: "/b/atlas",
+			revision: "sha256:abcdef012345",
+		};
+		expect(copyQuestionOf({ code: "project.copy_found", message: "copy", details })).toStrictEqual({
+			uid: "01a2",
+			key: "ATL",
+			registeredPath: "/a/atlas",
+			path: "/b/atlas",
+			revision: "sha256:abcdef012345",
+			differs: null,
+		});
+		const differs = { paths: [".shipfr/issues/ATL-1-x.md"], more: 0 };
+		expect(
+			copyQuestionOf({
+				code: "project.copy_found",
+				message: "copy",
+				details: { ...details, differs },
+			})?.differs,
+		).toStrictEqual(differs);
+		expect(
+			copyQuestionOf({ code: "conflict.project_moved", message: "moved", details }),
+		).toBeNull();
+		expect(copyQuestionOf({ code: "project.copy_found", message: "copy" })).toBeNull();
+	});
+
+	it("sends the path from /, and the answer: attach, or fork with the copy's revision and a name if typed", () => {
+		expect(addInput(" /b/atlas ")).toStrictEqual({ cwd: "/", path: "/b/atlas" });
+		expect(addInput("/b/atlas", { copy: "attach" })).toStrictEqual({
+			cwd: "/",
+			path: "/b/atlas",
+			copy: "attach",
+		});
+		expect(addInput("/b/atlas", { copy: "fork", revision: "sha256:abc", name: " " })).toStrictEqual(
+			{
+				cwd: "/",
+				path: "/b/atlas",
+				copy: "fork",
+				expected_revision: "sha256:abc",
+			},
+		);
+		expect(
+			addInput("/b/atlas", { copy: "fork", revision: "sha256:abc", name: "Atlas 2" }),
+		).toMatchObject({ name: "Atlas 2" });
 	});
 });

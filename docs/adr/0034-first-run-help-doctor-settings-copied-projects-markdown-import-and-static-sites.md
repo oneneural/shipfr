@@ -1,6 +1,6 @@
 # ADR 0034: First run: help, completion, doctor, guided screens, settings, copied projects, Markdown import and static sites
 
-- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-357's plan (calls 1-A to 12-A, as recommended, and the go note's three additions). Each part names the subtask that builds it. The grammar and help built 2026-12-09 by SHIP-357.2 ([as built](#2026-12-09-the-grammar-and-help-as-built-ship-3572)). The Markdown import built 2026-12-09 by SHIP-357.7 ([as built](#2026-12-09-the-markdown-import-as-built-ship-3577)).
+- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-357's plan (calls 1-A to 12-A, as recommended, and the go note's three additions). Each part names the subtask that builds it. The grammar and help built 2026-12-09 by SHIP-357.2 ([as built](#2026-12-09-the-grammar-and-help-as-built-ship-3572)). The Markdown import built 2026-12-09 by SHIP-357.7 ([as built](#2026-12-09-the-markdown-import-as-built-ship-3577)). The empty screens and their three browser writes built 2026-12-09 by SHIP-357.9 ([as built](#2026-12-09-empty-screens-as-built-ship-3579)).
 - **Date:** 2026-12-09
 - **Task:** SHIP-357.1, the first subtask of M5 slice 3, first run (SHIP-357); the format for SHIP-357.2 to SHIP-357.11 and catalog items SHIP-99, SHIP-147, SHIP-192, SHIP-193, SHIP-73, SHIP-232 and SHIP-202
 - **Deciders:** the maintainers
@@ -778,6 +778,18 @@ As decided, with these details the decision left open:
 - **Differences that can't be checked** (a `.shipfr/` that can't be listed) count as differences: attach warns `project.checkout_differs` without a list, and relocating into the checkout needs the same yes (`conflict.checkout_differs`, `details.differs` null).
 - **A path in one place:** relocating to a folder drops it from the entry's checkouts on every path (the registered folder gone too), and `project bind` refuses an attached checkout's path (`conflict.path_registered`).
 - **`forked_from` items** keep keys other than `uid` and `at` as written, as ADR 0001 keeps unknown keys.
+
+## 2026-12-09: Empty screens, as built (SHIP-357.9)
+
+As decided, with these details the decision left open:
+
+- **Where `local_only` is checked:** with the network setting on only, since off it every peer is loopback; after the body is read as JSON and before it is judged, so a refused call reads nothing else. Its hint is the command to run on this machine.
+- **`local` is optional** on `ServiceStatus`: only `GET /v1/service` answers it, never `shipfr service status`.
+- **A page names a folder by its whole path,** sent with `cwd: "/"`, as every page call is. The dialog says so before anything is sent: no `~`, no relative path.
+- **The revision a dialog read is kept while it is open.** The mount dialog and the unmount confirmation send the descriptor's revision as it was when they opened, even after a live event moves it on, so a change made meanwhile is `conflict.stale_revision` with nothing written; the dialog then reads it again. Each attempt has its own idempotency key.
+- **Where unmount is:** each mount on the overview, and a missing mount under the docs tree, until the settings screen (SHIP-357.10) adds its own.
+- **Empty sections too:** Home's sections, My work, the overview's sections and the issue list's no-match use the same component, as a section: a short title and one sentence.
+- **The import commands** show each kind's first step (`--init`, or `--dry-run` for Backlog.md), with `--project` inside a project.
 
 ## Sources
 

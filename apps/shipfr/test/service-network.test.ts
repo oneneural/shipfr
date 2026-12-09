@@ -1,8 +1,12 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { networkInterfaces } from "node:os";
+import { join } from "node:path";
 import type {
 	Envelope,
 	IssueList,
+	ProjectDetail,
+	ProjectList,
 	ServiceSet,
 	ServiceStart,
 	ServiceStatus,
@@ -199,6 +203,111 @@ describe.skipIf(here === undefined)(
 					shipfr(["service", "status", "--json"], m.home, m).stdout,
 				) as Envelope<ServiceStatus>;
 				expect(after).toMatchObject({ ok: true, data: { running: true, pid: status.pid } });
+			},
+		);
+
+		it(
+			"lets only this machine's loopback page add a folder or change mounts, at the revision it read (ADR 0034)",
+			spawns,
+			async () => {
+				const m = machine();
+				const atlas = m.project("atlas");
+				mkdirSync(join(atlas, "docs"));
+				writeFileSync(join(atlas, "docs", "README.md"), "# Docs\n");
+				const other = m.project("atlas", "atlas-other");
+				const descriptor = join(other, ".shipfr", "project.md");
+				writeFileSync(
+					descriptor,
+					readFileSync(descriptor, "utf8")
+						.replace("019b3fa1-2ce8-7000-8000-000000000001", "019b3fa1-2ce8-7000-8000-0000000000ff")
+						.replace('key: "ATL"', 'key: "OTH"'),
+				);
+				expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+				const { port } = await startOnNetwork(m);
+				const network = `http://${here}:${port}`;
+				const loopback = `http://127.0.0.1:${port}`;
+				const registry = readFileSync(join(m.data, "config.json"), "utf8");
+				const atlasDescriptor = readFileSync(join(atlas, ".shipfr", "project.md"), "utf8");
+				const shown = JSON.parse(
+					shipfr(["project", "show", "--json"], atlas, m).stdout,
+				) as Envelope<ProjectDetail>;
+				if (!shown.ok) throw new Error("no project");
+				const revision = shown.data.descriptor.revision;
+				const writes: readonly [string, unknown][] = [
+					["/v1/addProject", { cwd: "/", path: other }],
+					[
+						"/v1/mountDocs",
+						{ scope: { cwd: "/", project: "ATL" }, path: "docs", expected_revision: revision },
+					],
+					[
+						"/v1/unmountDocs",
+						{ scope: { cwd: "/", project: "ATL" }, key: "docs", expected_revision: revision },
+					],
+				];
+
+				// A page at the network address (this machine's own, here) is refused each, and nothing is written.
+				for (const [path, body] of writes) {
+					const refused = await send(port, path, {
+						method: "POST",
+						headers: {
+							"content-type": "application/json",
+							origin: network,
+							"sec-fetch-site": "same-origin",
+						},
+						body: JSON.stringify(body),
+					});
+					expect(refused.status, path).toBe(403);
+					expect(JSON.parse(refused.body), path).toMatchObject({
+						error: { code: "service.refused", details: { reason: "local_only" } },
+					});
+				}
+				expect(readFileSync(join(m.data, "config.json"), "utf8")).toBe(registry);
+				expect(readFileSync(join(atlas, ".shipfr", "project.md"), "utf8")).toBe(atlasDescriptor);
+				const status = await send(port, "/v1/service", { headers: { origin: network } });
+				expect((JSON.parse(status.body) as { value: ServiceStatus }).value.local).toBe(false);
+
+				// The page on 127.0.0.1 adds the folder and mounts docs, as the user the service runs as.
+				const fromLoopback = async (path: string, body: unknown) => {
+					const response = await fetch(`${loopback}${path}`, {
+						method: "POST",
+						headers: {
+							"content-type": "application/json",
+							origin: loopback,
+							"sec-fetch-site": "same-origin",
+						},
+						body: JSON.stringify(body),
+					});
+					return { status: response.status, body: (await response.json()) as unknown };
+				};
+				const loopbackStatus = await fetch(`${loopback}/v1/service`);
+				expect(((await loopbackStatus.json()) as { value: ServiceStatus }).value.local).toBe(true);
+				const [addPath, addBody] = writes[0] ?? ["", {}];
+				expect((await fromLoopback(addPath, addBody)).status).toBe(200);
+				const [mountPath, mountBody] = writes[1] ?? ["", {}];
+				const mounted = await fromLoopback(mountPath, mountBody);
+				expect(mounted.status).toBe(200);
+				// The unmount names the revision read before the mount: stale, refused, nothing written.
+				const [unmountPath, unmountBody] = writes[2] ?? ["", {}];
+				const mountedDescriptor = readFileSync(join(atlas, ".shipfr", "project.md"), "utf8");
+				const stale = await fromLoopback(unmountPath, unmountBody);
+				expect(stale.status).toBe(409);
+				expect(stale.body).toMatchObject({ error: { code: "conflict.stale_revision" } });
+				expect(readFileSync(join(atlas, ".shipfr", "project.md"), "utf8")).toBe(mountedDescriptor);
+				const now = (mounted.body as { value: { revision: string } }).value.revision;
+				const unmounted = await fromLoopback(unmountPath, {
+					...(unmountBody as object),
+					expected_revision: now,
+				});
+				expect(unmounted.status).toBe(200);
+				expect(readFileSync(join(atlas, ".shipfr", "project.md"), "utf8")).toBe(atlasDescriptor);
+				const listed = JSON.parse(
+					shipfr(["project", "list", "--json"], m.home, m).stdout,
+				) as Envelope<ProjectList>;
+				if (!listed.ok) throw new Error("no list");
+				expect(listed.data.projects.map((project) => project.key).sort()).toStrictEqual([
+					"ATL",
+					"OTH",
+				]);
 			},
 		);
 

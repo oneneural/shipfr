@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { service } from "./api.ts";
+import { service, serviceStatusQuery } from "./api.ts";
 import { TooltipProvider } from "./components/ui/tooltip.tsx";
 import { loadPrivateCookies } from "./private-cookies.ts";
 import { createAppRouter } from "./router.tsx";
@@ -24,6 +24,9 @@ const queryClient = new QueryClient({
 });
 const router = createAppRouter(queryClient);
 followSystemTheme();
+// Whether this page is on the machine's loopback decides Add a folder and Mount a folder against their commands (ADR
+// 0034): asked now, beside the private preferences, so an empty screen doesn't show one and then the other.
+void queryClient.prefetchQuery(serviceStatusQuery);
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("The page has no #root element.");

@@ -1,4 +1,6 @@
 import type {
+	AddProjectInput,
+	CheckoutDifferences,
 	CreateProjectInput,
 	IssueList,
 	ProjectListItem,
@@ -193,7 +195,7 @@ export function refusalOf(error: ShipfrError): Refusal {
 			return {
 				field: "folder",
 				message: error.message,
-				hint: "Choose another folder. If it holds a project, register it with `shipfr project add` in a terminal.",
+				hint: "Choose another folder. If it already holds a project, add it with Add a folder you have.",
 			};
 		case "conflict.path_registered":
 			return { field: "folder", message: error.message, hint: "Choose another folder." };
@@ -289,5 +291,79 @@ export function lostNotice(
 		tone: "refused",
 		message: `ShipFR didn't answer, so ${name} may not have been ${change === "archive" ? "archived" : "unarchived"}.`,
 		hint: "Check that the ShipFR service is running, then try again.",
+	};
+}
+
+/**
+ * folder of its own, so the path must be whole: from `/`, a drive (`C:\`) or a share (`\\host`).
+ * folder of its own, so the path must be whole: from `/`, a drive (`C:\\`) or a share (`\\\\host`).
+ */
+export function addPathProblem(path: string): string | null {
+	const typed = path.trim();
+	if (typed === "") return "Give the folder's path.";
+	if (typed.startsWith("~")) {
+		return "Give the whole path: this page can't tell where ~ is.";
+	}
+	if (!/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(typed)) {
+		return "Give the whole path, from / (such as /Users/dana/dev/atlas).";
+	}
+	return null;
+}
+
+/** The question `project.copy_found` asks (ADR 0034): another checkout of the registered project, or a fork. */
+export interface CopyQuestion {
+	readonly key: string | null;
+	readonly uid: string;
+	/** Where the project is registered, still holding it. */
+	readonly registeredPath: string;
+	/** The copy: the folder being added. */
+	readonly path: string;
+	/** The copy's descriptor revision, which a fork names. */
+	readonly revision: string;
+	/** Its `.shipfr/` files that differ from the registered checkout's; null when they couldn't be compared. */
+	readonly differs: CheckoutDifferences | null;
+}
+
+/** The copy question a refused `addProject` asks, or null when it is another refusal. */
+export function copyQuestionOf(error: ShipfrError): CopyQuestion | null {
+	if (error.code !== "project.copy_found") return null;
+	const details = error.details ?? {};
+	const text = (key: string): string | null =>
+		typeof details[key] === "string" ? (details[key] as string) : null;
+	const uid = text("uid");
+	const registeredPath = text("registered_path");
+	const path = text("path");
+	const revision = text("revision");
+	if (uid === null || registeredPath === null || path === null || revision === null) return null;
+	const differs = details.differs as CheckoutDifferences | undefined;
+	return {
+		key: text("key"),
+		uid,
+		registeredPath,
+		path,
+		revision,
+		differs:
+			typeof differs === "object" && differs !== null && Array.isArray(differs.paths)
+				? differs
+				: null,
+	};
+}
+
+/** How a page answers the copy question: attach the folder, or fork it, optionally under a new name. */
+export type CopyAnswer =
+	| { readonly copy: "attach" }
+	| { readonly copy: "fork"; readonly revision: string; readonly name: string };
+
+/** The `addProject` input for a typed path (from a page: `cwd` is `/`), with the copy question's answer if any. */
+export function addInput(path: string, answer: CopyAnswer | null = null): AddProjectInput {
+	const base = { cwd: "/", path: path.trim() };
+	if (answer === null) return base;
+	if (answer.copy === "attach") return { ...base, copy: "attach" };
+	const name = answer.name.trim();
+	return {
+		...base,
+		copy: "fork",
+		expected_revision: answer.revision,
+		...(name === "" ? {} : { name }),
 	};
 }
