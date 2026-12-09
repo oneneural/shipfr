@@ -188,7 +188,7 @@ export const NEXT_STEPS: Readonly<Record<ErrorCode, string>> = {
 };
 
 /** What an `internal` error's message says, so a person knows it isn't theirs to fix. */
-export const BUG = "This is a bug in ShipFR.";
+const BUG = "This is a bug in ShipFR.";
 
 /**
  * The error as the CLI prints it, in text and in the `--json` envelope: core's hint when it gave one, otherwise the
