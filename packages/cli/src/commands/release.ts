@@ -6,6 +6,7 @@ import {
 } from "@shipfr/contracts";
 import type { Command } from "commander";
 import * as human from "../human.ts";
+import { outputExists } from "../read-only.ts";
 import { byActor, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
 import { readBody } from "./issue-input.ts";
 
@@ -317,7 +318,7 @@ export function registerRelease(cli: Runner, program: Command): void {
 		)
 		.option(
 			"--output <file>",
-			"write it to this file: a new one, or one ShipFR wrote before (its first line is ShipFR's marker)",
+			"write it to this file: a new one, or one ShipFR wrote before (its first line is ShipFR's marker); under --read-only, a new one only",
 		)
 		.action(async (_options: unknown, command: Command) => {
 			cli.ran = "release.changelog";
@@ -330,9 +331,15 @@ export function registerRelease(cli: Runner, program: Command): void {
 			if (!outcome.ok) return cli.fail("release.changelog", outcome.error);
 			const refused = await notGenerated(cli, options.output);
 			if (refused !== null) return cli.fail("release.changelog", refused);
-			let output: string;
+			let output: string | null;
 			try {
-				output = await io.writeFile(options.output, encoder.encode(outcome.value.markdown));
+				// Read-only (ADR 0035, call 4-A), a new file only: never over one, ShipFR's own changelog included.
+				output =
+					cli.readOnly === null
+						? await io.writeFile(options.output, encoder.encode(outcome.value.markdown))
+						: await io.writeNewFile(options.output, encoder.encode(outcome.value.markdown), {
+								shared: true,
+							});
 			} catch (error) {
 				return cli.fail("release.changelog", {
 					code: "io.failure",
@@ -340,6 +347,9 @@ export function registerRelease(cli: Runner, program: Command): void {
 					hint: "Give --output a file in a folder you can write to.",
 					details: { path: options.output },
 				});
+			}
+			if (output === null) {
+				return cli.fail("release.changelog", outputExists("release changelog", options.output));
 			}
 			const written: ReleaseChangelog & { readonly output: string } = { ...outcome.value, output };
 			cli.report("release.changelog", { ...outcome, value: written }, (value, here) =>

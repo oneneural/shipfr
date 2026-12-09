@@ -1,21 +1,22 @@
 import { kill } from "node:process";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import type {
-	Diagnostic,
-	DiagnosticCode,
-	McpCheck,
-	McpCheckName,
-	McpClientName,
-	McpDoctor,
-	McpDoctorInput,
-	McpProject,
-	McpTools,
-	Outcome,
-	ServerInfo,
-	ServiceControl,
-	ShipfrApi,
-	ShipfrError,
+import {
+	type Diagnostic,
+	type DiagnosticCode,
+	MCP_ENTRY_NAME,
+	type McpCheck,
+	type McpCheckName,
+	type McpClientName,
+	type McpDoctor,
+	type McpDoctorInput,
+	type McpProject,
+	type McpTools,
+	type Outcome,
+	type ServerInfo,
+	type ServiceControl,
+	type ShipfrApi,
+	type ShipfrError,
 } from "@shipfr/contracts";
 import { pathCheck } from "@shipfr/core";
 import { MCP_PROTOCOL_VERSIONS } from "@shipfr/mcp";
@@ -108,7 +109,7 @@ export async function mcpDoctor(
 		);
 	}
 
-	// service: running, or started now, at this ShipFR's version.
+	// service: running, or started now, at this ShipFR's version (read-only, a control that sends the read token).
 	const service = await deps.service.start({});
 	ran.push(
 		service.ok
@@ -135,7 +136,7 @@ export async function mcpDoctor(
 	if (found === null || needs !== undefined || project.value === null) {
 		skip("mcp", needs ?? "shipfr");
 	} else {
-		const result = await handshakeWith(deps, found, agent);
+		const result = await handshakeWith(deps, found, agent, input.read_only === true);
 		if (!result.ok) ran.push(failure("mcp", result.error));
 		else if (result.value.tools.count === 0) {
 			ran.push(
@@ -173,8 +174,34 @@ export async function mcpDoctor(
 		}
 	}
 
+	// access: only with --read-only (ADR 0035): the server says every write is refused.
+	if (input.read_only === true) {
+		if (handshake === null) skip("access", "mcp");
+		else if (handshake.info?.access === "read") {
+			ran.push({
+				check: check(
+					"access",
+					"ok",
+					"mcp start --read-only is read-only: the service refuses every write it sends with access.read_only.",
+					null,
+					{ access: "read" },
+				),
+			});
+		} else {
+			ran.push(
+				failure("access", {
+					code: "mcp.handshake_failed",
+					message: `mcp start --read-only reported access ${handshake.info?.access ?? "unknown"}, not read, so its writes would not be refused.`,
+					hint: "Check that the shipfr on PATH is this version: run `shipfr --version` and `shipfr doctor`.",
+					details: { reason: "access", access: handshake.info?.access ?? null },
+				}),
+			);
+		}
+	}
+
 	// client: only with --client; read-only.
-	if (input.client === "codex") ran.push(await clientCheck(deps, "codex", null));
+	const readOnly = input.read_only === true;
+	if (input.client === "codex") ran.push(await clientCheck(deps, "codex", null, readOnly));
 	else if (input.client === "claude-code") {
 		if (project.value === null) skip("client", "project");
 		else {
@@ -187,7 +214,7 @@ export async function mcpDoctor(
 						: (project.bound ?? project.value.path),
 				checkout: project.value.binding === null ? "registered" : "bound",
 			});
-			ran.push(await clientCheck(deps, "claude-code", folders));
+			ran.push(await clientCheck(deps, "claude-code", folders, readOnly));
 		}
 	}
 
@@ -361,10 +388,16 @@ async function handshakeWith(
 	deps: McpDoctorDeps,
 	command: string,
 	agent: string | undefined,
+	readOnly: boolean,
 ): Promise<Outcome<Handshake>> {
 	const transport = new StdioClientTransport({
 		command,
-		args: ["mcp", "start", ...(agent === undefined ? [] : ["--agent", agent])],
+		args: [
+			"mcp",
+			"start",
+			...(readOnly ? ["--read-only"] : []),
+			...(agent === undefined ? [] : ["--agent", agent]),
+		],
 		cwd: deps.cwd,
 		env: definedOnly(deps.env),
 		stderr: "pipe",
@@ -463,13 +496,34 @@ async function closeServer(
 	}
 }
 
-/** Read-only: the client's entry for ShipFR, judged by the one reader `shipfr doctor` uses too (ADR 0034). */
+/**
+ * Read-only: the client's entry for ShipFR, judged by the one reader `shipfr doctor` uses too (ADR 0034). With
+ * `readOnly`, an entry that starts the server without `--read-only` warns (ADR 0035).
+ */
 async function clientCheck(
 	deps: McpDoctorDeps,
 	client: McpClientName,
 	folders: ClaudeCodeFolders | null,
+	readOnly: boolean,
 ): Promise<Ran> {
 	const read = await readMcpClient({ home: deps.home, env: deps.env }, client, folders);
+	if (read.status === "ok" && readOnly) {
+		const { name, path, entry } = read.details as {
+			name?: string;
+			path?: string;
+			entry?: { readonly args?: readonly string[] };
+		};
+		if (!(entry?.args ?? []).includes("--read-only")) {
+			const named = name === undefined || name === MCP_ENTRY_NAME ? "" : ` --name ${name}`;
+			return warned(
+				"client",
+				"mcp.client_entry_differs",
+				`${client}'s entry ${name ?? MCP_ENTRY_NAME} in ${path ?? "its file"} starts shipfr mcp start without --read-only, so its agent can write.`,
+				`Run \`shipfr mcp setup ${client} --read-only --write --replace${named}\`.`,
+				{ ...read.details, read_only: false },
+			);
+		}
+	}
 	if (read.status === "ok")
 		return { check: check("client", "ok", read.message, null, read.details) };
 	return warned(

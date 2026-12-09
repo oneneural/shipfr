@@ -66,6 +66,7 @@ const session: McpSession = {
 	connection: () => ({ protocol_version: null, client: null }),
 	version: "0.0.0",
 	runner: null,
+	access: "write",
 	serviceVersion: async () => null,
 };
 

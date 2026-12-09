@@ -14,6 +14,7 @@ import {
 import { EXIT_CODE, EXIT_OK } from "./exit-codes.ts";
 import * as human from "./human.ts";
 import type { CliIo } from "./io.ts";
+import { type ReadOnlyBy, readOnlyFromEnv } from "./read-only.ts";
 import { createStyle } from "./style.ts";
 
 /**
@@ -28,6 +29,11 @@ export interface Runner {
 	/** The command the run is for, as its envelope names it; a usage error is reported under it. */
 	ran: CommandName;
 	exitCode: number;
+	/**
+	 * Whether the run is read-only (ADR 0035), and by what: `--read-only` (set once the command's options are parsed)
+	 * or SHIPFR_READ_ONLY alone. The API then goes through the service with its read token.
+	 */
+	readOnly: ReadOnlyBy;
 	/** The hint a usage error gives: the help of the command the arguments reach (ADR 0034). */
 	helpHint: () => string;
 	/** Prints an outcome as an envelope (--json) or as text, and sets the exit code from its error category. */
@@ -80,6 +86,7 @@ export function createRunner(io: CliIo, json: boolean): Runner {
 		ctx,
 		ran: "shipfr",
 		exitCode: EXIT_OK,
+		readOnly: readOnlyFromEnv(io.env) ? "env" : null,
 		helpHint: () => "Run `shipfr --help`.",
 		report<T>(
 			command: CommandName,

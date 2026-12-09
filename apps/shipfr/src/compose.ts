@@ -1,6 +1,6 @@
 import { randomUUIDv7 } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { chmod, link, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -86,7 +86,7 @@ import { createLogFunnel, funnelledOutput, type LogFunnel } from "./log-funnel.t
 
 export { createLogFunnel, logModeOf, routeConsole } from "./log-funnel.ts";
 
-import { mcpApi } from "./mcp-api.ts";
+import { mcpApi, serviceApi } from "./mcp-api.ts";
 import { readMcpClients } from "./mcp-clients.ts";
 import { createMcpControl } from "./mcp-control.ts";
 import { mcpDoctor } from "./mcp-doctor.ts";
@@ -418,27 +418,45 @@ export function main(io: AppIo): Promise<number> {
 	});
 	// Every log line goes through the funnel (ADR 0033): the service's to its log, MCP's to its client's stderr.
 	const logs = io.logs ?? createLogFunnel((text) => stderr.write(text));
-	const service = createServiceControl({
-		files,
-		settings: createServiceSettings(dataFolder),
-		version: VERSION,
-		env: io.env,
-		pid: io.pid ?? 0,
-		serving: createServing(io, logs.service, serviceStatus),
-		log: logs.service,
-		hold: logs.hold,
-		web: createWebApp(WEB_ROOT),
-		...(io.user === undefined ? {} : { user: io.user }),
-		...(io.ownerUid === undefined ? {} : { ownerUid: io.ownerUid }),
-		...(io.execPath === undefined ? {} : { execPath: io.execPath }),
-		...(io.entry === undefined ? {} : { entry: io.entry }),
-		...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
-	});
+	// Read-only (ADR 0035), the control sends the read token, never the token, even to see that the service answers.
+	const makeControl = (readOnly: boolean): ServiceControl =>
+		createServiceControl({
+			files,
+			settings: createServiceSettings(dataFolder),
+			version: VERSION,
+			env: io.env,
+			pid: io.pid ?? 0,
+			serving: createServing(io, logs.service, serviceStatus),
+			log: logs.service,
+			hold: logs.hold,
+			web: createWebApp(WEB_ROOT),
+			...(io.user === undefined ? {} : { user: io.user }),
+			...(io.ownerUid === undefined ? {} : { ownerUid: io.ownerUid }),
+			...(io.execPath === undefined ? {} : { execPath: io.execPath }),
+			...(io.entry === undefined ? {} : { entry: io.entry }),
+			...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
+			...(readOnly ? { readOnly } : {}),
+		});
+	const service = makeControl(false);
+	const readOnlyService = makeControl(true);
 	control = service;
 	const api =
 		io.service === "off"
 			? inProcess
 			: ownHome(routedApi(inProcess, files, VERSION), inProcess, io.env);
+	// Read-only (ADR 0035): every call through the service with its read token, starting it when none runs, and a
+	// service of another version refused. Only `shipfr doctor`'s checks run here; the exports write in this process.
+	const readOnlyApi: ShipfrApi = {
+		...serviceApi({
+			files,
+			version: VERSION,
+			control: readOnlyService,
+			log: () => undefined,
+			hold: logs.hold,
+			readOnly: true,
+		}).api,
+		checkHealth: (input) => inProcess.checkHealth(input),
+	};
 	const run = runCli({
 		...io,
 		stdout,
@@ -448,7 +466,8 @@ export function main(io: AppIo): Promise<number> {
 		stdin: inputOf(io.stdin),
 		readFile: async (path) => new Uint8Array(await readFile(resolve(io.cwd, path))),
 		writeFile: (path, bytes) => writeWhole(resolve(io.cwd, path), bytes),
-		writeNewFile: (path, bytes) => writeNew(resolve(io.cwd, path), bytes),
+		writeNewFile: (path, bytes, options) =>
+			writeNew(resolve(io.cwd, path), bytes, options?.shared === true),
 		exportArchive: ({ output, ...input }) =>
 			inProcess.exportArchive({
 				...input,
@@ -474,17 +493,20 @@ export function main(io: AppIo): Promise<number> {
 		trustBackupKey: ({ backup, ...input }) =>
 			inProcess.trustBackupKey({ ...input, backup: resolve(io.cwd, backup) }),
 		api,
+		readOnlyApi,
 		service,
+		readOnlyService,
 		mcp: createMcpControl({
 			cwd: io.cwd,
 			version: VERSION,
-			api: () =>
+			api: (readOnly) =>
 				mcpApi({
 					files,
 					version: VERSION,
-					control: service,
+					control: readOnly ? readOnlyService : service,
 					log: logs.mcp,
 					hold: logs.hold,
+					readOnly,
 					// `health_check` with no service running judges this MCP server's own environment (ADR 0034).
 					local: createShipfr({ ...ports, health: { ...ports.health, ranIn: "mcp" } }),
 				}),
@@ -493,7 +515,11 @@ export function main(io: AppIo): Promise<number> {
 			...(io.user === undefined ? {} : { user: io.user }),
 			...(io.stdio === undefined ? {} : { stdio: io.stdio }),
 			...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
-			setup: (input) => mcpSetup({ api, env: io.env, home: io.home }, input),
+			setup: (input) =>
+				mcpSetup(
+					{ api: input.read_only === true ? readOnlyApi : api, env: io.env, home: io.home },
+					input,
+				),
 			doctor: (input) =>
 				mcpDoctor(
 					{
@@ -501,8 +527,8 @@ export function main(io: AppIo): Promise<number> {
 						env: io.env,
 						home: io.home,
 						version: VERSION,
-						api,
-						service,
+						api: input.read_only === true ? readOnlyApi : api,
+						service: input.read_only === true ? readOnlyService : service,
 						...(io.entry === undefined ? {} : { entry: io.entry }),
 					},
 					input,
@@ -667,13 +693,20 @@ async function writeWhole(target: string, bytes: Uint8Array): Promise<string> {
 }
 
 /**
- * A new file readable only by the user (`diagnostics`, ADR 0033): written whole to a temporary file made exclusively at
- * 0600, flushed, then linked to its name, which fails when anything is there. Answers its path, or null then.
+ * A new file readable only by the user (`diagnostics`, ADR 0033), or `shared` with the umask's mode (a read-only
+ * run's `--output`, ADR 0035): written whole to a temporary file made exclusively, flushed, then linked to its name,
+ * which fails when anything is there. Answers its path, or null then; with something there already, it makes nothing
+ * beside it either, so its folder is left as it was.
  */
-async function writeNew(target: string, bytes: Uint8Array): Promise<string | null> {
+async function writeNew(target: string, bytes: Uint8Array, shared = false): Promise<string | null> {
+	const there = await lstat(target).then(
+		() => true,
+		() => false,
+	);
+	if (there) return null;
 	const temporary = join(dirname(target), `.${basename(target)}.${randomUUIDv7()}.tmp`);
 	try {
-		const handle = await open(temporary, "wx", 0o600);
+		const handle = await open(temporary, "wx", shared ? 0o666 : 0o600);
 		try {
 			await handle.writeFile(bytes);
 			await handle.sync();
@@ -681,7 +714,7 @@ async function writeNew(target: string, bytes: Uint8Array): Promise<string | nul
 			await handle.close();
 		}
 		// The process's umask can only take bits away; set it plainly all the same.
-		await chmod(temporary, 0o600);
+		if (!shared) await chmod(temporary, 0o600);
 		try {
 			await link(temporary, target);
 		} catch (error) {

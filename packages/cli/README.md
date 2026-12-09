@@ -4,8 +4,8 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 
 ## Interface
 
-- `runCli({ argv, cwd, env, stdin, readFile, stdout, stderr, api, service, mcp, browser, holders, user?, version, host? })`: runs one command and returns the exit code.
-  `api` is in-process or the service client (`apps/shipfr` decides per command); `service` is the `ServiceControl` the `service` commands call; `mcp` is the `McpControl` whose `serve()` `mcp start` runs, and whose `setup()` and `doctor()` `mcp setup` and `mcp doctor` run;
+- `runCli({ argv, cwd, env, stdin, readFile, stdout, stderr, api, readOnlyApi?, service, readOnlyService?, mcp, browser, holders, user?, version, host? })`: runs one command and returns the exit code.
+  `api` is in-process or the service client (`apps/shipfr` decides per command); `readOnlyApi` is what a [read-only](docs/output.md#read-only) run calls instead (none: its every call is refused); `service` is the `ServiceControl` the `service` commands call, and `readOnlyService` a read-only run's, which sends only the read token (none: refused); `mcp` is the `McpControl` whose `serve()` `mcp start` runs, and whose `setup()` and `doctor()` `mcp setup` and `mcp doctor` run;
   `browser` (`{ open(url) }`, answering whether a browser started) is what `open` and `feedback` open the link with; `host` (`{ platform, node }`) is the machine `feedback` names in its link.
   `holders` (`HolderTokens`: `tokenFor(actor)`, and `existingToken(actor)`, which `issue edit --status` uses and which never creates one) gives the claim commands the actor's token, and `user` is the OS user name, the actor when neither `--actor` nor `SHIPFR_ACTOR` names one.
   It reads nothing from `process` or the filesystem; `apps/shipfr` passes the real values and tests pass their own.
@@ -359,14 +359,16 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
   A name in use exits 4 with `conflict.agent_exists` ([agent profiles](docs/output.md#agent-profiles)).
 - `shipfr agent list`, `shipfr agent show <name>`, `shipfr agent remove <name>`: lists the profiles in the order they were added, shows one, or removes one (claims keep its name as text).
   An unknown name exits 3 with `not_found.agent` and the known names.
-- `shipfr mcp start [--actor NAME] [--agent NAME]`: serves MCP on stdio for a coding agent, claiming as the actor (else `SHIPFR_ACTOR`, else the OS user) under the agent profile `--agent` (else `SHIPFR_AGENT`) names (looked up first: an unknown one exits 2 naming the known ones),
+- `shipfr mcp start [--read-only] [--actor NAME] [--agent NAME]`: serves MCP on stdio for a coding agent, claiming as the actor (else `SHIPFR_ACTOR`, else the OS user) under the agent profile `--agent` (else `SHIPFR_AGENT`) names (looked up first: an unknown one exits 2 naming the known ones),
   with a token and a session ID of its own, every write's result naming them in `meta.attribution`; which runs it from its MCP configuration, until the agent closes the connection (exit 0).
   Stdout carries only protocol messages; logs go to stderr.
   Takes no `--json` or `--project` (exit 2).
+  With `--read-only` (or `SHIPFR_READ_ONLY`) every call carries the service's read token, so each write tool answers `access.read_only`.
   The tools: [the MCP tools](../mcp/docs/tools.md).
-- `shipfr mcp setup claude-code|codex [--write] [--replace] [--name NAME] [--agent NAME]`: prints the client's own command and the entry for its file (Claude Code's project `.mcp.json`, Codex's `config.toml`); `--write` adds the entry and keeps every other byte, and a second run changes nothing.
+- `shipfr mcp setup claude-code|codex [--read-only] [--write] [--replace] [--name NAME] [--agent NAME]`: prints the client's own command and the entry for its file (Claude Code's project `.mcp.json`, Codex's `config.toml`); `--write` adds the entry and keeps every other byte, and a second run changes nothing.
+  `--read-only` puts `--read-only` in the entry's `args`; under `SHIPFR_READ_ONLY` alone `--write` is refused.
   An entry of that name running something else is exit 4 unless `--replace`; a file it can't parse is exit 5 and never written ([setting up a client](docs/output.md#setting-up-an-mcp-client), [the docs](https://shipfr.dev/docs/connect-an-agent/)).
-- `shipfr mcp doctor [--client claude-code|codex] [--agent NAME]`: in the folder a client starts the server in: `shipfr` on `PATH`, the project, the service, `shipfr mcp start` from `PATH` with its handshake, tools and `server_info`, and with `--client` that client's entry (read only).
+- `shipfr mcp doctor [--read-only] [--client claude-code|codex] [--agent NAME]`: in the folder a client starts the server in: `shipfr` on `PATH`, the project, the service, `shipfr mcp start` from `PATH` with its handshake, tools and `server_info`, with `--read-only` that the server says `access: "read"`, and with `--client` that client's entry (read only; with `--read-only`, that it starts the server with `--read-only`).
   One line per check; the first failed check is the error, with its fix and exit code.
 
 While a service runs, every other command goes through it and prints exactly what it prints in-process; when it can't be reached before a request is sent, the command runs in-process.
@@ -375,7 +377,7 @@ A service of another version is not used: the command runs in-process with a `se
 
 Label names are split at commas and trimmed, so a label containing a comma can't be named from the CLI; a client of `ShipfrApi` (such as MCP) passes real lists.
 
-Global options: `--json`, `--project <ref>` (a key, a UID or a path), `--version`, `--help`. The envelope, every error code and the exit codes are in [docs/output.md](docs/output.md).
+Global options: `--json`, `--project <ref>` (a key, a UID or a path), `--read-only` (or `SHIPFR_READ_ONLY`: every call through the service with its read token, every write refused with `access.read_only`; [read-only](docs/output.md#read-only)), `--version`, `--help`. The envelope, every error code and the exit codes are in [docs/output.md](docs/output.md).
 
 ## Where code goes
 
