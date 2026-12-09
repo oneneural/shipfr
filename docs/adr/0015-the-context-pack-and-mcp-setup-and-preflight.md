@@ -875,8 +875,8 @@ The pack gains a "Git links" section, shown after Repositories and filled after 
 
 ## 2026-12-09: Read-only sessions (ADR 0035)
 
-[ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#read-only-through-mcp-the-cli-and-http-ship-190-calls-3-5) adds `--read-only` to `mcp start`, `mcp setup` and `mcp doctor`.
+[ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#read-only-through-mcp-the-cli-and-http-ship-190-calls-3-5) adds `--read-only`, one global option that `mcp start`, `mcp setup` and `mcp doctor` read with the rest of the CLI (a per-command flag would collide with it).
 
 - **`mcp start --read-only`** (or `SHIPFR_READ_ONLY`, read as `SHIPFR_AGENT` is, call 9) sends the service's read token, so the service refuses every write tool's call with `access.read_only`. Every tool stays listed.
-- **`mcp setup <client> --read-only`** writes `args: ["mcp", "start", "--read-only"]` by the same splice; `--replace` changes an existing entry's `args` to it.
+- **`mcp setup <client> --read-only --write`** writes `args: ["mcp", "start", "--read-only"]` by the same splice; `--replace` changes an existing entry's `args` to it. Under `SHIPFR_READ_ONLY` alone, `--write` is refused.
 - **`server_info`** gains `access`, `"read"` or `"write"`, and the doctor the check `access`. With `--client`, an entry without `--read-only` warns `mcp.client_entry_differs`.

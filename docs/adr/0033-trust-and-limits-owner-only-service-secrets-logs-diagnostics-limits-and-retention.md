@@ -531,4 +531,4 @@ Built as [decided](#retention-ship-201-call-9), through SHIP-346.7's settings: `
 
 ## 2026-12-09: The read token is a live credential (ADR 0035)
 
-`service.json` gains `read_token` ([ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#the-read-token-ship-190-call-1)), kept like `token`: in the live credentials, so core refuses a write that would put it in a project file and the index masks it; held by the log funnel; never in a URL ([URLs](#urls)), an answer, an event or a diagnostics bundle, which gives the record's mode only.
+`service.json` gains `read_token` ([ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#the-read-token-ship-190-call-1)), kept like `token`: in the live credentials, so core refuses a write that would put it in a project file and the index masks it; held by the log funnel; never in an answer, an event or a diagnostics bundle, which gives the record's mode only. [URLs](#urls) gains a name: SHIP-363.2 adds `read_token` to `CREDENTIAL_PARAMS` (`token`, `access_token` and `key`), so a query naming it is refused like the others.
