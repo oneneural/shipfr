@@ -18,9 +18,9 @@ A missing required key is `validation.missing_key`, and every error on this page
 | `description` | no | string | Any | `validation.wrong_type` |
 | `created_at` | no | string | A timestamp | `validation.wrong_type`, `validation.bad_value` |
 | `workflow` | no | string | `simple`, `software` or `<name>.md` ([workflows](workflows.md#the-projects-workflow)). Omitted or null is `simple` | `workflow.invalid` on the project, an error that leaves the descriptor valid |
-| `documentation` | no | list | Mounts: where the project's documents are, each a mapping of `key`, `path`, and optionally `exclude`, `landing` and `editable` ([ADR 0010](../adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)) | `documentation.invalid_mount`, a warning; the mount is skipped |
+| `documentation` | no | list | Mounts: where the project's documents are, each a mapping of `key`, `path`, and optionally `exclude`, `landing` and `editable` ([ADR 0010](../adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)) | `documentation.invalid_mount`, a warning (below) |
 | `repositories` | no | list | The code repositories the project binds ([below](#repositories)) | `repositories.invalid`, a warning; the item is skipped |
-| `forked_from` | no | list | The UIDs the project was forked from, newest first, each a mapping of `uid` (a UID) and `at` (a timestamp). Must not list the descriptor's own `uid` ([forks](identity.md#forks)) | `validation.wrong_type` (not a list, or an item not a mapping), `validation.bad_value` (a bad `uid` or `at`, or the descriptor's own `uid`) |
+| `forked_from` | no | list | The UIDs the project was forked from, newest first, each a mapping of `uid` (a UID) and `at` (a timestamp), never the descriptor's own `uid` ([forks](identity.md#forks)) | `validation.wrong_type` (not a list, or an item not a mapping), `validation.bad_value` |
 | `extensions` | no | mapping | Namespaces ([files](files.md#unknown-keys-and-extensions)) | `validation.wrong_type`, `validation.bad_value` |
 
 Reserved: kept, given no meaning and no diagnostic.
@@ -38,6 +38,8 @@ Any other top-level key is `metadata.unknown_key`, a note. Other keys in a `fork
   A bad value, a missing file or a workflow file with errors is `workflow.invalid`, given on the descriptor's `workflow` line.
   The descriptor stays valid and writable, so a person or ShipFR can fix the value. While it holds, issue files are not written.
 - **Every problem in `documentation` and `repositories` is a warning,** so a broken mount or binding never stops writes to the project. An unknown key inside a mount or a repository item is `metadata.unknown_key`, a note.
+- **A mount with a problem:** one that isn't a mapping, breaks a rule, or repeats an earlier mount's `key` or `path` is skipped.
+  One that overlaps an earlier mount is kept, and a document under both is listed under the earlier one. One whose `editable` is neither `true` nor `false` is kept, read-only.
 
 ## Repositories
 

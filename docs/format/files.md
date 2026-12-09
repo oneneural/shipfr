@@ -25,7 +25,7 @@ This page gives the rules every file kind shares: how a file is read, what its v
 
 The frontmatter is YAML 1.2, read with the core schema, as plain data: strings, numbers, booleans, null, lists and mappings.
 
-- **No custom tags are built.** A reader must not construct anything from a tag: a value with an unknown tag, such as `!js/function`, stays a string.
+- **Tags:** a writer must not write YAML tags. A reader must read a tagged value as [tags](#tags) says.
 - **No duplicate keys:** a mapping with the same key twice is `malformed.duplicate_key`, an error, naming the key.
 - **Aliases are limited:** a reader may refuse frontmatter that expands many aliases. ShipFR allows 100 expansions and gives `malformed.yaml` beyond them.
 - **Any other YAML error** is `malformed.yaml`, an error.
@@ -34,7 +34,30 @@ The frontmatter is YAML 1.2, read with the core schema, as plain data: strings, 
 
 A file with a `malformed.*` or `refused.no_frontmatter` error has no keys to check: those are its only diagnostics.
 
+### Tags
+
+A tag never runs code and never makes a value an error by itself. What it gives depends on the tag:
+
+- **The core schema's tags** (`!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!seq`, `!!map`) read as their type. A scalar whose text doesn't fit its tag, such as `!!float 3`, stays a string.
+- **A tag the reader doesn't know,** such as `!js/function`, builds nothing. A scalar with one stays a string, even `!foo 2026` or `!foo true`. A list or mapping with one stays a list or mapping.
+- **Five YAML 1.1 tags build values that are not plain data:** `!!timestamp` a date and time, `!!binary` bytes, `!!set` a set, `!!omap` an ordered mapping, and `!!pairs` a list of one-key mappings.
+
+How the rules judge those five, as ShipFR reads them:
+
+| Where the value is | `!!timestamp`, `!!binary`, `!!set`, `!!omap` | `!!pairs` |
+| --- | --- | --- |
+| A key or list item that must be a string, boolean, number or list | `validation.wrong_type`: `created_at: !!timestamp 2026-11-29T10:00:00Z` is an error | The list it builds |
+| A key or list item that must be a mapping | A mapping with no keys (`!!binary`: with the keys `0`, `1`, `2` and on), which that mapping's rule judges | The list it builds |
+| An unknown key, or inside an extension namespace | Kept, not checked | Kept, not checked |
+
+So `estimate: !!omap [value: 3, unit: points]` is `validation.bad_value`, and `extensions: !!set {acme}` is valid, with no namespaces.
+
 ## Values
+
+These rules, and the ones for [unknown keys](#unknown-keys-and-extensions), hold for every kind but import config files.
+An import config is read only to run an import, which writes.
+So any key it doesn't define, and any value of the wrong type or form, is the error `import.config_invalid`, naming the key, never a `validation.*` code or a note.
+Its keys are in [ADR 0019](../adr/0019-importing-from-any-source.md) until the spec's page on imports.
 
 - **A required key** must be present and not null. Otherwise it is `validation.missing_key`.
 - **Omitted and null mean the same:** no value. `key: null`, `key: ~` and `key:` with nothing after it are null.
@@ -57,7 +80,7 @@ YAML 1.2's core schema reads `2026-12-15` as a string, so dates and timestamps m
 
 ## Unknown keys and extensions
 
-- **ShipFR owns the top-level namespace.** A top-level key a kind neither defines nor reserves is unknown.
+- **ShipFR owns the top-level namespace.** A top-level key a kind neither defines nor reserves is unknown (in an import config file, `import.config_invalid`, as [values](#values) says).
   A reader must give it the note `metadata.unknown_key`, so a typo like `stauts` stays visible, and the file stays valid.
   A file with a newer `schema_version` gets no such note ([versioning](versioning.md)).
 - **A reserved key** is kept for a later version: a reader gives it no meaning and no diagnostic.

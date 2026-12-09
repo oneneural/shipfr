@@ -3,6 +3,10 @@
 Every record has a UID, which is its identity, and a readable ID, which is for people.
 File names are hints.
 
+A **record** is the descriptor or a file in one of `.shipfr/`'s record folders: `issues/`, the planning folders (`milestones/` to `views/`) and `comments/` to `executions/` ([layout](layout.md#the-folders)).
+Workflow and import config files are not records: they have no `uid`, no `project_uid` and no readable ID, and are found by name.
+A document's identity is its path; it may also carry a record ID ([below](#readable-ids)).
+
 ## UIDs
 
 - **The `uid` is the identity.** A record keeps its UID whatever happens to its title, its readable ID or its file name.
@@ -35,7 +39,8 @@ Other records have IDs of their own form. Their pages give the rules; the forms 
 No counter is stored, so two people creating issues on two branches never edit the same line.
 
 - **A new top-level issue** must take a number no file in `issues/` holds.
-  A writer counts the first number of each ID in every file's `id` and at the start of every file's name, in any case and with leading zeros, including files it can't otherwise read, so a broken file keeps its number.
+  A writer counts the first number of each ID in every file's `id`, whatever its key or case, and at the start of every file's name, with leading zeros, including files it can't otherwise read, so a broken file keeps its number.
+  A name's prefix counts when its key is all uppercase, or is the project's own key in another case: in project `ATL`, `atl-7-x.md` holds 7, and `release-2026-plan.md` holds nothing.
   ShipFR takes one more than the highest it finds (`ATL-50.1` holds 50), under the project's lock.
 - **A new child of `P`** takes `P.<m+1>`, where `m` is the highest last number of any ID that is `P` plus exactly one number. It counts IDs, not current children.
 - **Names starting with `.`** hold no number.
@@ -66,7 +71,7 @@ A file's name is a hint: a reader finds records by reading the folder, and ident
 
 ## The project a record belongs to
 
-Every record but the descriptor has a `project_uid`.
+Every record but the descriptor has a `project_uid`. (Documents, workflow files and import config files have none.)
 
 - **It must be the descriptor's `uid`, or a UID in the descriptor's `forked_from`.** Any other is `validation.project_mismatch`, an error: usually a file copied from another project.
 

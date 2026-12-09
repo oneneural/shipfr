@@ -21,7 +21,7 @@ Import config files are the exception: a config is read only to run an import, w
 
 A file whose `schema_version` is above the version a reader knows is from a newer format.
 
-- **A reader must not write it,** nor change it in any way. ShipFR refuses every write to it with `schema.unsupported`.
+- **A writer or editor must not write it,** nor change it in any way. ShipFR refuses every write to it with `schema.unsupported`.
 - **A reader may show it** as far as it can read it: format 1's key rules still run on the keys it shares with format 1, and their errors are given.
 - **A reader must not give `metadata.unknown_key`** for its keys: a newer format is expected to add keys.
 - **A descriptor at a newer version makes the whole project read-only:** no file of the project is written.

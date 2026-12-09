@@ -70,6 +70,27 @@ describe("every spec example is a corpus file", () => {
 		expect(EXAMPLES.length).toBeGreaterThan(0);
 	});
 
+	it("a marker is never followed by another kind of fence, and is never misspelt", () => {
+		const loose = pages.flatMap((page) =>
+			lines(page).flatMap((line, i, all) => {
+				const at = `${page}:${i + 1}`;
+				if (/^\s*<!--\s*fixture/.test(line) && !MARKER.test(line))
+					return [`${at}: a misspelt marker`];
+				if (
+					MARKER.test(line) &&
+					/^\s*(`{3,}|~{3,})/.test(all[i + 1] ?? "") &&
+					!OPEN.test(all[i + 1] ?? "")
+				) {
+					return [`${at}: a marker above a fence that is not four backticks`];
+				}
+				if (/^````/.test(line) && !OPEN.test(line) && line !== "````")
+					return [`${at}: an odd four-backtick fence`];
+				return [];
+			}),
+		);
+		expect(loose).toStrictEqual([]);
+	});
+
 	it.each(
 		EXAMPLES.filter((example) => example.path !== null).map((example) => [where(example), example]),
 	)("%s is byte-equal to its corpus file", (_, example) => {

@@ -42,7 +42,7 @@ Until those pages exist, the keys of those files are in the ADRs that [layout](l
 
 ## Words
 
-- **Must, must not, may:** a rule of the format. Everything else describes or explains.
+- **Rules:** sentences with must, must not or may, the key tables, and every statement of which diagnostic a file gets and with what severity are rules of the format ([what is normative](#what-is-normative)). Examples and text marked informative describe or explain.
 - **A reader** reads the files and reports what it finds. **A writer** creates files. **An editor** changes files that exist.
 - **A file kind:** the kind of file a folder holds, such as an issue or a workflow. Each has a key table.
 - **Diagnostic:** what a reader reports about a file: a code, a severity, and the key it is about when there is one.
@@ -65,7 +65,7 @@ Each example in these pages is a file of the corpus, marked `<!-- fixture: <path
 
 | Normative | Informative |
 | --- | --- |
-| The rules in these pages, written with "must", "must not" and "may" | Examples not marked as corpus files |
+| The rules in these pages: sentences with "must", "must not" and "may", and each statement of which diagnostic a file gets | Examples not marked as corpus files |
 | The key tables and reserved keys | The ADRs, the history of why |
 | The diagnostic codes and their severities | The package docs |
 | The JSON Schemas, as a necessary check: a file that fails its schema is invalid, and passing it is not enough | Messages, line and column numbers, the order of diagnostics of one severity |
@@ -77,10 +77,11 @@ A JSON Schema can't say everything: a real calendar date, the rules that compare
 
 ## Severity and validity
 
-- **An error** makes the file invalid. ShipFR shows an invalid file and never writes it until a person fixes it.
+- **An error** makes the file it is given on invalid. ShipFR shows an invalid file and never writes it until a person fixes it.
+  One error is about the project, not its file: `workflow.invalid`, given on the descriptor's `workflow` line, leaves the descriptor valid and writable, so the value can be fixed, and stops issue files being written while it holds ([workflows](workflows.md#the-projects-workflow)).
 - **A warning** is a problem a person should see. The file stays valid and usable.
 - **A note** is information, such as a key ShipFR doesn't know. The file stays valid.
-- **A file is valid** when it has no error.
+- **A file is valid** when it has no error but `workflow.invalid`.
   A file with a newer `schema_version` is read-only: shown as far as format 1 reads it, never written ([versioning](versioning.md)).
 
 A reader must give every error and warning the spec gives for a file, with its code, severity and key, and no other error.
