@@ -29,16 +29,19 @@ import { extensions, singleLine, timestamp, uid, type ValueCheck } from "./value
  */
 const COMMENT_ID = new RegExp(`^(${ISSUE_ID_SOURCE})-c([1-9][0-9]*)$`);
 
-/** The comment ID a file name is, `ATL-44-c1` for `ATL-44-c1.md`, or null. */
+/** A comment ID in any case, as a file name may give it: comments are found by name ignoring case. */
+const COMMENT_ID_ANY_CASE = new RegExp(COMMENT_ID.source, "i");
+
+/** The comment ID a file name is, in any case, `atl-44-c1` for `atl-44-c1.md`, or null. */
 function commentNameId(name: string): string | null {
 	if (!name.endsWith(".md")) return null;
 	const id = name.slice(0, -3);
-	return COMMENT_ID.test(id) ? id : null;
+	return COMMENT_ID_ANY_CASE.test(id) ? id : null;
 }
 
-/** The number of a comment ID, or null when it isn't one. */
+/** The number of a comment ID in any case, or null when it isn't one. */
 function numberOf(id: string | null): number | null {
-	const match = id === null ? null : COMMENT_ID.exec(id);
+	const match = id === null ? null : COMMENT_ID_ANY_CASE.exec(id);
 	return match === null || match === undefined ? null : Number(match[2]);
 }
 
@@ -148,8 +151,9 @@ export function viewComment(
 		});
 	}
 	const id = value<string>("id");
+	// The name's ID compared ignoring case, as the file was found (ADR 0037 C9).
 	const named = commentNameId(name);
-	if (id !== null && named !== null && named !== id) {
+	if (id !== null && named !== null && named.toLowerCase() !== id.toLowerCase()) {
 		diagnostics.push({
 			code: "identity.file_name_mismatch",
 			severity: "warning",

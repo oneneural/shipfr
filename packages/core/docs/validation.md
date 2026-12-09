@@ -136,7 +136,7 @@ IDs sort by their numbers left to right: `ATL-42`, `ATL-42.1`, `ATL-42.2`, `ATL-
 
 ## Reading issue files
 
-- The store lists the `*.md` entries directly in `.shipfr/issues/`. Names starting with `.` (editor lock files), subfolders and other extensions are skipped silently, as the ADR reserves them.
+- The store lists the `*.md` entries directly in `.shipfr/issues/`. Names starting with `.` (editor lock files), subfolders (whatever their name, in every record folder) and other extensions are skipped silently, as the ADR reserves them.
 - A listed entry that is a symbolic link (not followed until path boundaries), not a regular file, or over `limits.document_bytes` is an error, `file.unreadable` (naming the limit, with `limit`, `max`, `size` and `path` in its details), and the issue is `invalid`.
 - A missing `issues/` folder is an empty project. One that can't be listed fails the issue commands with `io.failure`, and the project's `issue_count` is null.
 

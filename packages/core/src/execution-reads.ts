@@ -169,11 +169,13 @@ export async function showExecution(
 	let candidates: ExecutionFile[];
 	let byIssue = false;
 	if (ref.kind === "id") {
+		// Its issue's executions, so a copy named for the issue shows as a duplicate (ADR 0037 C10).
+		const issueId = splitExecutionId(ref.id)?.issue;
 		const files = await loadExecutions(content, project.path, project, (name) =>
-			sameName(name, ref.id),
+			issueId === undefined ? sameName(name, ref.id) : namesIssue(issueId)(name),
 		);
 		if (!files.ok) return files;
-		candidates = files.value;
+		candidates = files.value.filter((file) => sameName(file.name, ref.id));
 		if (candidates.length === 0) {
 			const all = await loadExecutions(content, project.path, project);
 			if (!all.ok) return all;

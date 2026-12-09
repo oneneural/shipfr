@@ -251,6 +251,24 @@ describe("reading criteria", () => {
 		});
 	});
 
+	it("gives an inherited name no meaning: ## Constructor or ## __proto__ is no section (ADR 0037 C7)", async () => {
+		const body = ["constructor", "__proto__", "toString", "hasOwnProperty"]
+			.map((name) => `## ${name}\n\n- [ ] AC-1 Not a criterion.\n`)
+			.join("\n");
+		const t = atlas(withBody(`${body}\n## Acceptance criteria\n\n- [x] AC-1 The one item.\n`));
+		const issue = await t.show();
+		expect(issue.diagnostics).toStrictEqual([]);
+		expect(issue.criteria?.acceptance_criteria.items.map((item) => item.text)).toStrictEqual([
+			"The one item.",
+		]);
+		expect(issue.criteria?.definition_of_done.items).toStrictEqual([]);
+		const checked = value(await t.criteria("acceptance_criteria", "uncheck", ["AC-1"]));
+		expect(checked.criteria?.list.items.map((item) => [item.id, item.checked])).toStrictEqual([
+			["AC-1", false],
+		]);
+		expect(t.text()).toContain("## constructor\n\n- [ ] AC-1 Not a criterion.\n");
+	});
+
 	it("gives ADR 0001's ID-less example a note per item, never a warning", async () => {
 		const t = atlas(
 			withBody("## Acceptance criteria\n\n- [ ] Import a file.\n- [x] Show progress.\n"),

@@ -1,4 +1,12 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
+import {
+	closeSync,
+	constants,
+	type Dirent,
+	fstatSync,
+	lstatSync,
+	openSync,
+	readFileSync,
+} from "node:fs";
 import {
 	access,
 	lstat,
@@ -1642,9 +1650,9 @@ async function stampMarkdown(folder: string): Promise<IssueStampsRead> {
 }
 
 async function listMarkdown(folder: string): Promise<IssueFolderRead> {
-	let names: string[];
+	let entries: Dirent[];
 	try {
-		names = await readdir(folder);
+		entries = await readdir(folder, { withFileTypes: true });
 	} catch (error) {
 		const code = errorCode(error);
 		if (code === "ENOENT") return { kind: "read", names: [] };
@@ -1653,8 +1661,12 @@ async function listMarkdown(folder: string): Promise<IssueFolderRead> {
 			message: code === "ENOTDIR" ? "it is not a folder" : reason(error),
 		};
 	}
-	// Names starting with `.` are editor lock and temporary files; subfolders and other files are reserved.
-	const files = names.filter((name) => !name.startsWith(".") && name.endsWith(".md"));
+	// Names starting with `.` are editor lock and temporary files; other files are reserved, and so is a subfolder,
+	// skipped whatever its name (ADR 0001, ADR 0037 C8). A symbolic link is listed, and its read says why it isn't read.
+	const files = entries
+		.filter((entry) => !entry.isDirectory())
+		.map((entry) => entry.name)
+		.filter((name) => !name.startsWith(".") && name.endsWith(".md"));
 	return { kind: "read", names: files.sort() };
 }
 

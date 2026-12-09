@@ -46,6 +46,25 @@ describe("shipfr issue list", () => {
 		});
 	});
 
+	it("skips a subfolder named like an issue, and an inherited heading means nothing (ADR 0037 C7, C8)", async () => {
+		const { m, atlas } = await registered();
+		const issues = join(atlas, ".shipfr", "issues");
+		mkdirSync(join(issues, "ATL-50-a-folder.md"));
+		writeFileSync(
+			join(issues, "ATL-43-show-trip-dates-in-the-header.md"),
+			"\n## Constructor\n\n- [ ] AC-1 Not a criterion.\n\n## __proto__\n\n- [x] AC-2 Nor this.\n",
+			{ flag: "a" },
+		);
+		const listed = await m.run(["issue", "list"], atlas);
+		expect(listed.code).toBe(0);
+		expect(listed.stdout).toContain("\n5 issues\n");
+		expect(listed.stdout).not.toContain("ATL-50");
+		expect(listed.stdout).not.toContain("file.unreadable");
+		const shown = success<IssueShow>(await m.run(["issue", "show", "ATL-43", "--json"], atlas));
+		expect(shown.data.issue.criteria?.acceptance_criteria.items).toStrictEqual([]);
+		expect(shown.data.issue.diagnostics).toStrictEqual([]);
+	});
+
 	it("keeps the statuses asked for, by slug or label", async () => {
 		const { m, atlas } = await registered();
 		const run = await m.run(["issue", "list", "--status", "In Progress,review"], atlas);

@@ -63,7 +63,8 @@ export function upgradeErrors(path: string, source: ReadSource): readonly Diagno
 /** An import config judged by the reader its own `source:` names (ADR 0019), a bundle's when it names none it knows. */
 function importErrors(source: ReadSource, path: string): readonly Diagnostic[] {
 	const named = source.data.source;
-	const reader: ImportReader = named === "csv" || named === "json" ? named : "bundle";
+	const reader: ImportReader =
+		named === "csv" || named === "json" || named === "markdown" ? named : "bundle";
 	const read = readImportConfig(source, path, reader);
 	return read.ok ? [] : read.diagnostics;
 }
