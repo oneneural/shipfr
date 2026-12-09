@@ -1,7 +1,11 @@
 name: Feature request
 description: Propose a change or a new feature.
-labels: [enhancement]
+labels: [feature, triage]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Start with the problem, then the idea. An open-ended idea can go to [Discussions](https://github.com/oneneural/shipfr/discussions/categories/ideas) first.
   - type: textarea
     id: problem
     attributes:
@@ -12,8 +16,21 @@ body:
   - type: textarea
     id: proposal
     attributes:
-      label: What you propose
+      label: Your idea
       description: How ShipFR could solve it, from the CLI, MCP or the web app.
+    validations:
+      required: true
+  - type: dropdown
+    id: audience
+    attributes:
+      label: Who it's for
+      description: Pick every one that applies.
+      multiple: true
+      options:
+        - Me, working on my own
+        - My coding agents
+        - People I work with
+        - Someone new to ShipFR
     validations:
       required: true
   - type: textarea
@@ -21,3 +38,24 @@ body:
     attributes:
       label: Alternatives
       description: Other ways you considered or use now.
+  - type: input
+    id: version
+    attributes:
+      label: ShipFR version
+      description: The output of `shipfr --version`.
+      placeholder: 0.12.0
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Linux
+        - Windows
+        - Other
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of shipfr doctor --json
+      description: Optional. It helps when the idea is about your setup. It lists your projects' names and folders and some file names, which carry issue titles. Run it in the one project's folder, and replace anything private (your user name, client or project names) before you post it.
+      render: json
