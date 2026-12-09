@@ -146,8 +146,11 @@ export function registerService(cli: Runner, program: Command): void {
 
 	program
 		.command("mcp")
-		.description("serve ShipFR to coding agents over the Model Context Protocol")
-		.command("start")
+		.description(
+			"connect coding agents to ShipFR over the Model Context Protocol, and check the connection",
+		)
+		// Hidden from help (ADR 0034): MCP clients run it from their config, which `mcp setup` writes; it still runs.
+		.command("start", { hidden: true })
 		.description(
 			"serve MCP on standard input and output, through the local service (started when none runs)",
 		)

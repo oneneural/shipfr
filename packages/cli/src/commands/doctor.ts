@@ -9,14 +9,10 @@ export function registerDoctor(cli: Runner, program: Command): void {
 	program
 		.command("doctor")
 		.description(
-			"check the install, the data folder, the service, each project, its links and the index, and say how to fix each problem; changes nothing and starts nothing",
+			"check the install, the data folder, the service, each project, its links and the index, and say how to fix each problem; changes nothing and starts nothing. In a project's folder, or with --project, it checks that project; elsewhere, every registered one",
 		)
 		.option("--all", "check every registered project, wherever you run it")
 		.option("--links", "also audit every record link, which reads every file of each project")
-		.addHelpText(
-			"after",
-			"\nIn a project's folder, or with --project, it checks that project; elsewhere it checks every registered one.\n`shipfr mcp doctor` tests a live MCP connection, which this never starts.\n",
-		)
 		.action(async (_options: unknown, command: Command) => {
 			cli.ran = "doctor";
 			if (command.args.length > 0) {

@@ -6,6 +6,10 @@ Everything the [README](../README.md) leaves out: the commands, where projects l
 
 The examples use a project with the key `MYP` in `~/dev/my-project`. Every command takes `--json` for one JSON envelope on stdout ([the output contract](../packages/cli/docs/output.md)) and `--project <ref>` to work on a project other than the one you are in.
 
+Every command is `shipfr <noun> <verb>`, such as `shipfr issue list`. Run `shipfr` alone first: it says where to start, how many projects are registered and which one you are in.
+`shipfr --help` lists the commands by group, and `shipfr <noun> --help` ends with examples: the noun's usual steps and one line for a script.
+`next` and `context` are shortcuts of `issue next` and `issue context`.
+
 ### Projects
 
 ```bash

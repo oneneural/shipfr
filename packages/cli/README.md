@@ -14,6 +14,17 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 
 ## Commands
 
+The grammar is `shipfr <noun> <verb> [ref] [flags]` ([ADR 0034](../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#one-grammar-and-help-ship-99-call-1)).
+A noun with one action is its word alone (`open`, `search`, `inbox`, `activity`, `workspace`, `home`, `doctor`, `diagnostics`, `prune`).
+`next` and `context` are shortcuts of `issue next` and `issue context`, listed last in help.
+The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients run, are left out of help and still run.
+
+- `shipfr`, with no command: where to start (three commands), how many projects are registered and which one this folder is in, and where help is; exit 0. Reads only.
+  `--json` gives `shipfr.start` with `data: { projects, current }` ([output](docs/output.md#the-grammar-and-usage-errors)).
+- `shipfr --help` lists the commands by group: Projects, Issues, Planning, Docs, Agents and runs, Import and export, This machine, then Shortcuts.
+  `shipfr <noun> --help` ends with examples: the noun's happy path and one `--json` line read with `jq`.
+- `shipfr <noun>` without its verb prints the noun's help on stdout and exits 2; with `--json`, only the failure envelope.
+
 - `shipfr project add [path]`: registers the project at or above the folder (default: here).
   Writes only the registry.
 - `shipfr project add --init --key KEY [--name NAME]`: writes a new `.shipfr/project.md` at exactly the folder, only where none exists, then registers it.
@@ -358,7 +369,7 @@ Global options: `--json`, `--project <ref>` (a key, a UID or a path), `--version
 
 ## Where code goes
 
-`src/run.ts` only builds the program and adds each command group, in the order help lists them. Each group has a module in `src/commands/` and its human output in `src/human/`:
+`src/run.ts` only builds the program, adds each command group and reads the command table; the table sorts the top level into help's groups. Each group has a module in `src/commands/` and its human output in `src/human/`:
 
 | Group | Command module | Human output |
 | --- | --- | --- |
@@ -381,10 +392,16 @@ Global options: `--json`, `--project <ref>` (a key, a UID or a path), `--version
 | `release` | `release.ts` | `release.ts` |
 | `search`, `index` | `search.ts` | `search.ts` |
 | `open`, `service`, `mcp start` | `service.ts` | `service.ts` |
+| bare `shipfr` | `start.ts` | `start.ts` |
 | `mcp setup`, `mcp doctor` | `mcp.ts` | `mcp.ts` |
+| `doctor` | `doctor.ts` | `doctor.ts` |
 
-A new command goes in its group's module, its renderer in the matching `src/human/` module (re-exported by `src/human.ts`, so commands call `human.<renderer>`), and its name in `commandOf` (`src/argv.ts`) so a usage error names it.
-A new group gets its own pair of modules and one `register...` call in `run.ts`.
+A new command goes in its group's module and its renderer in the matching `src/human/` module (re-exported by `src/human.ts`, so commands call `human.<renderer>`).
+Its `CommandName` is its path joined with dots (`issue.dep.add`), added to `COMMAND_NAMES` in `@shipfr/contracts`; a command named otherwise has a line in `NAMES` in `src/commands/table.ts`.
+A new group gets its own pair of modules, one `register...` call in `run.ts`'s `buildProgram`, its word in `GROUPS` (`src/commands/table.ts`) and its examples in `src/help/<noun>.ts`; `test/grammar.test.ts` fails until each is there.
+
+The command table (`src/commands/table.ts`) reads Commander's tree once, after registration: each command's path, `CommandName`, group, arguments, options (with their fixed values) and whether it is hidden.
+Help, usage errors and the command a failed parse names all read it, so the grammar is written once, in the `register...` functions.
 What every command shares is in `src/runner.ts` (reporting an outcome, usage errors, `--limit` and `--cursor`, the actor, claim and lease options, `--idempotency-key`) and `src/human/format.ts` (columns, labels, diagnostics, failures, values).
 Keep each file under 600 lines.
 

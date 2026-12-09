@@ -326,7 +326,8 @@ describe("usage errors", () => {
 	it("suggests the command a typo meant, in one sentence", async () => {
 		const run = await machine().run(["project", "lst", "--json"]);
 		expect(run.code).toBe(2);
-		expect(failed(run).error.message).toBe("Unknown command 'lst'. Did you mean list?");
+		expect(failed(run).error.message).toBe("Unknown command 'lst' for project. Did you mean list?");
+		expect(failed(run).error.hint).toBe("Run `shipfr project --help`.");
 	});
 
 	it("treats a bare group as a usage error", async () => {
