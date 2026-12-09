@@ -141,6 +141,7 @@ export const COMMAND_ARGUMENTS: Readonly<Record<string, number>> = {
 	"export bundle": 0,
 	"export archive": 0,
 	"export site": 0,
+	feedback: 0,
 	"backup create": 0,
 	"backup restore": 1,
 	"backup trust": 1,

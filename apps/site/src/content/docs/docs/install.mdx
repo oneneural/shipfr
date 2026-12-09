@@ -98,6 +98,17 @@ No problems found, 1 warning, 14 ok; nothing was changed.
 
 The rules are in [ADR 0034](https://github.com/oneneural/shipfr/blob/main/docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#shipfr-doctor-ship-147-call-3-go-note-2).
 
+## Report a bug or suggest an idea
+
+```sh
+shipfr feedback          # the bug report form, in your browser
+shipfr feedback --idea   # the feature request form
+```
+
+It opens the form on GitHub with your ShipFR, OS and Node versions filled in, and prints its link (`--no-browser` prints only the link).
+Nothing else goes in the link, and ShipFR sends nothing: you read the form and submit it yourself.
+The bug report asks for the output of `shipfr doctor --json`: read it, and replace anything private, before you paste it.
+
 ## Upgrade or remove it
 
 Upgrade by running the install command again. npm installs the release tagged `latest`.

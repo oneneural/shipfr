@@ -95,7 +95,7 @@ export interface CliIo {
 	readonly service: ServiceControl;
 	/** Serves MCP on standard input and output (`shipfr mcp start`). */
 	readonly mcp: McpControl;
-	/** Opens a link in the person's default browser (`shipfr open`). */
+	/** Opens a link in the person's default browser (`shipfr open`, `shipfr feedback`). */
 	readonly browser: Browser;
 	/** The CLI's claim tokens, one per actor, kept where only the user can read them (SHIP-41). */
 	readonly holders: HolderTokens;
@@ -104,6 +104,11 @@ export interface CliIo {
 	/** The clock, for a window measured back from now (`inbox --resolved`); the system's when left out. */
 	readonly clock?: { now(): Date };
 	readonly version: string;
+	/**
+	 * The machine `shipfr feedback` describes in its link: Node's platform (`darwin`, `linux`, `win32`) and its version
+	 * (`v24.16.0`). Left out, the link names neither.
+	 */
+	readonly host?: { readonly platform: string; readonly node: string };
 }
 
 /** Where the CLI keeps each actor's claim token; the token is never printed or put on a command line. */

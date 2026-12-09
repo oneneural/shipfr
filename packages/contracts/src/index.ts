@@ -482,6 +482,17 @@ export {
 	type SiteTarget,
 } from "./export-site.ts";
 export {
+	FEEDBACK_CHOOSER_URL,
+	FEEDBACK_FIELDS,
+	FEEDBACK_NEW_ISSUE_URL,
+	FEEDBACK_OS_OPTIONS,
+	FEEDBACK_OS_OTHER,
+	FEEDBACK_TEMPLATES,
+	type FeedbackField,
+	type FeedbackForm,
+	type FeedbackLink,
+} from "./feedback.ts";
+export {
 	type AddGitLinkInput,
 	type DerivedGitLink,
 	GIT_LINK_KINDS,
