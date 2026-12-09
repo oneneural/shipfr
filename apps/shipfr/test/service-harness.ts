@@ -40,6 +40,19 @@ export function shipfr(
 	return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
+/**
+ * The revision `shipfr <noun> show <ref>` gives, read with the built binary: what a write that replaces a whole body,
+ * sets a section or removes a view must name (ADR 0035).
+ */
+export function revisionNow(noun: string, ref: string, cwd: string, m: Machine): string {
+	const run = shipfr([noun, "show", ref, "--json"], cwd, m);
+	const envelope = JSON.parse(run.stdout) as Envelope<Record<string, { revision?: string | null }>>;
+	const revision = envelope.ok ? envelope.data[noun]?.revision : null;
+	if (typeof revision !== "string")
+		throw new Error(`no revision for ${noun} ${ref}: ${run.stdout}`);
+	return revision;
+}
+
 /** The pids of services the tests started, stopped after each test. */
 const started: { pid: number; m: Machine }[] = [];
 

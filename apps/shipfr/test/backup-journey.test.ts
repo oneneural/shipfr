@@ -210,9 +210,16 @@ async function machineA() {
 	ok(a, ["issue", "edit", "ATL-43", "--milestone", "m-1"], atlas);
 	mkdirSync(join(atlas, "assets"));
 	writeFileSync(join(atlas, "assets", "mock.png"), PNG);
-	ok(a, ["issue", "edit", "ATL-43", "--body-file", "-"], atlas, {
-		input: "Show the trip dates under a zeppelin.\n\n![mock](assets/mock.png)\n",
-	});
+	const read = (ref: string): string =>
+		data<{ issue: { revision: string } }>(a, ["issue", "show", ref], atlas).issue.revision;
+	ok(
+		a,
+		["issue", "edit", "ATL-43", "--body-file", "-", "--expected-revision", read("ATL-43")],
+		atlas,
+		{
+			input: "Show the trip dates under a zeppelin.\n\n![mock](assets/mock.png)\n",
+		},
+	);
 	ok(a, ["issue", "ac", "add", "ATL-43", "The dates show"], atlas);
 	ok(
 		a,
@@ -227,7 +234,8 @@ async function machineA() {
 	ok(a, ["doc", "mount", "docs"], atlas);
 	ok(a, ["issue", "edit", "ATL-42", "--add-doc", "docs/guide.md"], atlas);
 	ok(a, ["issue", "comment", "ATL-42", "Tried it on Safari: works"], atlas);
-	ok(a, ["issue", "note", "ATL-42", "--section", "plan", "--set", "--body-file", "-"], atlas, {
+	const plan = ["issue", "note", "ATL-42", "--section", "plan", "--set", "--body-file", "-"];
+	ok(a, [...plan, "--expected-revision", read("ATL-42")], atlas, {
 		input: "1. Send a one-time code.\n2. Sign the person in.\n",
 	});
 	ok(a, ["issue", "approve", "ATL-42"], atlas, { terminal: true, input: "yes\n" });

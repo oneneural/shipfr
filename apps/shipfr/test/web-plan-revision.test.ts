@@ -5,7 +5,7 @@ import type { Envelope, WebOpen } from "@shipfr/contracts";
 import type { Browser, ConsoleMessage } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { machine } from "./harness.ts";
-import { shipfr, startService } from "./service-harness.ts";
+import { revisionNow, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
 // SHIP-329.1 (ADR 0026): the issue page's properties show the plan's revision, or that there is none, in a real
@@ -47,7 +47,18 @@ describe.skipIf(browser === null)("the plan's revision on the issue page (SHIP-3
 		const file = join(m.root, "plan.md");
 		writeFileSync(file, `${text}\n`);
 		const set = shipfr(
-			["issue", "note", "ATL-42", "--section", "plan", "--set", "--body-file", file],
+			[
+				"issue",
+				"note",
+				"ATL-42",
+				"--section",
+				"plan",
+				"--set",
+				"--body-file",
+				file,
+				"--expected-revision",
+				revisionNow("issue", "ATL-42", atlas, m),
+			],
 			atlas,
 			m,
 		);

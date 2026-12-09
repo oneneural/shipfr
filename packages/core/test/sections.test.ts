@@ -77,11 +77,30 @@ function atlas(text = withBody(BODY)) {
 		show: () => api.showIssue({ scope: { cwd: ROOT }, ref: "ATL-1" }),
 		edit: (input: Omit<EditIssueInput, "scope" | "ref">): Promise<Outcome<IssueEdit>> =>
 			api.editIssue({ scope: { cwd: ROOT }, ref: "ATL-1", ...input }),
-		section: (
+		/** A set names the revision it read (ADR 0035): the issue's as it is now, unless `more` gives one. */
+		section: async (
 			section: SectionEditInput,
 			more: Omit<EditIssueInput, "scope" | "ref" | "section"> = { actor: "dana" },
-		): Promise<Outcome<IssueEdit>> =>
-			api.editIssue({ scope: { cwd: ROOT }, ref: "ATL-1", section, ...more }),
+		): Promise<Outcome<IssueEdit>> => {
+			const shown =
+				section.mode === "set" && more.expected_revision === undefined
+					? await api.showIssue({ scope: { cwd: ROOT }, ref: "ATL-1" })
+					: null;
+			const read =
+				shown?.ok === true && shown.value.issue.revision !== null
+					? shown.value.issue.revision
+					: null;
+			return api.editIssue({
+				scope: { cwd: ROOT },
+				ref: "ATL-1",
+				section,
+				...(read === null ? {} : { expected_revision: read }),
+				...more,
+			});
+		},
+		/** The edit as sent, with no revision added. */
+		blind: (section: SectionEditInput): Promise<Outcome<IssueEdit>> =>
+			api.editIssue({ scope: { cwd: ROOT }, ref: "ATL-1", section, actor: "dana" }),
 	};
 }
 
@@ -268,6 +287,19 @@ describe("issue sections: refusals", () => {
 			expect(shipfr.text()).toBe(before);
 		});
 	}
+
+	it("refuses a set without the revision read, writing nothing, and lets an append through (ADR 0035)", async () => {
+		const shipfr = atlas();
+		const before = shipfr.text();
+		const refused = error(await shipfr.blind({ name: "plan", mode: "set", text: "Blind." }));
+		expect(refused).toMatchObject({
+			code: "invalid_input",
+			details: { field: "expected_revision", reason: "revision_required" },
+			hint: "Run `shipfr issue show ATL-1` and pass its revision with --expected-revision.",
+		});
+		expect(shipfr.text()).toBe(before);
+		ok(await shipfr.blind({ name: "notes", mode: "append", text: "Seen." }));
+	});
 
 	it("refuses a section write with a new body", async () => {
 		const shipfr = atlas();

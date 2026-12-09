@@ -1,4 +1,4 @@
-import type { Outcome, ShipfrError } from "@shipfr/contracts";
+import type { Outcome, ShipfrApi, ShipfrError } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { createShipfr, PortFailure } from "../src/index.ts";
 import { parseReleaseRef } from "../src/releases.ts";
@@ -19,6 +19,11 @@ const ROOT = "/dev/atlas";
 const CODE = "/dev/code/atlas";
 const CODE_GIT = `${CODE}/.git`;
 const scope = { cwd: ROOT };
+
+/** 0.12.0's revision as shown now: a whole body, or regenerated notes, replace only the text read (ADR 0035). */
+async function readAt(api: ShipfrApi): Promise<string> {
+	return value(await api.showRelease({ scope, ref: "0.12.0" })).release.revision as string;
+}
 const decoder = new TextDecoder();
 const R1_UID = "019b3fa1-2ce8-7000-8000-0000000000f1";
 const R2_UID = "019b3fa1-2ce8-7000-8000-0000000000f2";
@@ -764,6 +769,7 @@ describe("release notes at ship (ADR 0031, call 7)", () => {
 				ref: "0.12.0",
 				status: "released",
 				body: "Shipped by hand.\n",
+				expected_revision: await readAt(given.api),
 			}),
 		);
 		expect(asked.release.body).toBe("Shipped by hand.\n");
@@ -816,7 +822,14 @@ describe("release notes read and regenerated (ADR 0031, call 7)", () => {
 		const generated = "\n### Added\n\n- Issue 1 (ATL-1)\n\n### Fixed\n\n- Issue 2 (ATL-2)\n";
 		const people =
 			"\n### Added\n\n- Shared trips, at last (ATL-1)\n\n### Fixed\n\n- Issue 2 (ATL-2)\n";
-		value(await made.api.editRelease({ scope, ref: "0.12.0", body: people }));
+		value(
+			await made.api.editRelease({
+				scope,
+				ref: "0.12.0",
+				body: people,
+				expected_revision: await readAt(made.api),
+			}),
+		);
 		return { ...made, generated, people };
 	}
 
@@ -871,9 +884,31 @@ describe("release notes read and regenerated (ADR 0031, call 7)", () => {
 		expect(done.changes).toStrictEqual([{ field: "body", previous: read.notes, value: generated }]);
 		expect(done.release.body).toBe(generated);
 		expect(content.releaseWrites).toHaveLength(writes + 1);
-		const again = value(await api.editRelease({ scope, ref: "0.12.0", regenerate_notes: true }));
+		const again = value(
+			await api.editRelease({
+				scope,
+				ref: "0.12.0",
+				regenerate_notes: true,
+				expected_revision: done.release.revision as string,
+			}),
+		);
 		expect(again.change).toBe("unchanged");
 		expect(content.releaseWrites).toHaveLength(writes + 1);
+	});
+
+	it("refuses a new body or a regenerate without the revision read, writing nothing (ADR 0035)", async () => {
+		const { api, content } = await edited();
+		const writes = content.releaseWrites.length;
+		for (const asked of [{ body: "\nBlind.\n" }, { regenerate_notes: true }]) {
+			expect(error(await api.editRelease({ scope, ref: "0.12.0", ...asked }))).toMatchObject({
+				code: "invalid_input",
+				details: { field: "expected_revision", reason: "revision_required" },
+				hint: "Run `shipfr release show 0.12.0` and pass its revision with --expected-revision.",
+			});
+		}
+		expect(content.releaseWrites).toHaveLength(writes);
+		// Another field stays open without one.
+		value(await api.editRelease({ scope, ref: "0.12.0", title: "Trips" }));
 	});
 
 	it("refuses a stale revision, a planned release, and a body or status with it, writing nothing", async () => {
@@ -912,7 +947,14 @@ describe("release notes read and regenerated (ADR 0031, call 7)", () => {
 			{ "release-1-0-12-0.md": releaseText("release-1", R1_UID, "0.12.0") },
 		);
 		expect(
-			error(await planned.api.editRelease({ scope, ref: "0.12.0", regenerate_notes: true })),
+			error(
+				await planned.api.editRelease({
+					scope,
+					ref: "0.12.0",
+					regenerate_notes: true,
+					expected_revision: await readAt(planned.api),
+				}),
+			),
 		).toMatchObject({ code: "release.wrong_status", details: { status: "planned" } });
 		expect(planned.content.releaseWrites).toHaveLength(0);
 	});
@@ -974,12 +1016,26 @@ describe("release notes read and regenerated (ADR 0031, call 7)", () => {
 			{ "release-1-0-12-0.md": releaseText("release-1", R1_UID, "0.12.0") },
 		);
 		value(await api.editRelease({ scope, ref: "0.12.0", status: "released" }));
-		value(await api.editRelease({ scope, ref: "0.12.0", body: "\nBy hand.\n" }));
+		value(
+			await api.editRelease({
+				scope,
+				ref: "0.12.0",
+				body: "\nBy hand.\n",
+				expected_revision: await readAt(api),
+			}),
+		);
 		const read = value(await api.releaseNotes({ scope, ref: "0.12.0" }));
 		expect(read).toMatchObject({ notes: "\nBy hand.\n", generated: null, diff: [] });
 		const writes = content.releaseWrites.length;
 		expect(
-			error(await api.editRelease({ scope, ref: "0.12.0", regenerate_notes: true })),
+			error(
+				await api.editRelease({
+					scope,
+					ref: "0.12.0",
+					regenerate_notes: true,
+					expected_revision: read.release.revision as string,
+				}),
+			),
 		).toMatchObject({ code: "invalid_input", details: { field: "regenerate_notes" } });
 		expect(content.releaseWrites).toHaveLength(writes);
 		expect(value(await api.showRelease({ scope, ref: "0.12.0" })).release.body).toBe(

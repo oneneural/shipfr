@@ -209,7 +209,7 @@ export interface EditViewInput extends SecretAllowance {
 	readonly sort?: IssueSortKey | null;
 	readonly direction?: SortDirection | null;
 	readonly layout?: ViewLayout | null;
-	/** The new body: everything after the closing `---` line, as for `EditIssueInput.body`. */
+	/** The new body: everything after the closing `---` line, as for `EditIssueInput.body`; needs `expected_revision`. */
 	readonly body?: string;
 	/** As for `EditIssueInput.expected_revision`. */
 	readonly expected_revision?: string;
@@ -224,7 +224,11 @@ export interface RemoveViewInput {
 	readonly scope: Scope;
 	/** The view's ID (`view-2`, any case) or UID. */
 	readonly ref: string;
-	/** The revision read: the file goes only if it still has it. */
+	/**
+	 * The revision read: the file goes only if it still has it. Needed (ADR 0035): without it the call is
+	 * `invalid_input` with `details.reason: "revision_required"`. Optional in the type so that the refusal, not a schema
+	 * error, answers a caller that leaves it out.
+	 */
 	readonly expected_revision?: string;
 	/** As for `EditIssueInput.idempotency_key`: a resend after a lost answer returns the first answer. */
 	readonly idempotency_key?: string;

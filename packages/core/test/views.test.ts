@@ -1,4 +1,5 @@
 import type { Outcome, ShipfrError } from "@shipfr/contracts";
+import { revisionOf } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
 import { createShipfr, PortFailure } from "../src/index.ts";
 import { parseViewRef } from "../src/views.ts";
@@ -532,6 +533,11 @@ describe("view edit", () => {
 	});
 });
 
+/** A view file's revision as its bytes are now. */
+function at(content: ReturnType<typeof atlas>["content"], name: string): string {
+	return revisionOf(new TextEncoder().encode(content.viewText(ROOT, name)));
+}
+
 describe("view remove", () => {
 	it("deletes only its own file, under the lock, and says the views changed", async () => {
 		const { api, content, ports } = atlas({
@@ -539,7 +545,15 @@ describe("view remove", () => {
 			"view-1-web.md": viewText("view-1", V1_UID, ['name: "Web"']),
 		});
 		const issuesBefore = [...(content.issues.get(ROOT)?.keys() ?? [])];
-		const removed = value(await api.removeView({ scope, ref: "view-2" }));
+		const read = at(content, "view-2-open-bugs.md");
+		// Removing it deletes a whole file, so it needs the revision read (ADR 0035).
+		expect(error(await api.removeView({ scope, ref: "view-2" }))).toMatchObject({
+			code: "invalid_input",
+			details: { field: "expected_revision", reason: "revision_required" },
+			hint: "Run `shipfr view show view-2` and pass its revision with --expected-revision.",
+		});
+		expect(content.viewWrites).toStrictEqual([]);
+		const removed = value(await api.removeView({ scope, ref: "view-2", expected_revision: read }));
 		expect(removed).toMatchObject({ change: "removed", view: { id: "view-2", name: "Open bugs" } });
 		expect([...(content.views.get(ROOT)?.keys() ?? [])]).toStrictEqual(["view-1-web.md"]);
 		expect([...(content.issues.get(ROOT)?.keys() ?? [])]).toStrictEqual(issuesBefore);
@@ -551,7 +565,9 @@ describe("view remove", () => {
 			kind: "project.edited",
 			fields: ["views"],
 		});
-		expect(error(await api.removeView({ scope, ref: "view-2" })).code).toBe("not_found.view");
+		expect(
+			error(await api.removeView({ scope, ref: "view-2", expected_revision: read })).code,
+		).toBe("not_found.view");
 	});
 
 	it("keeps a view changed since the revision read, or by an editor just before it goes", async () => {
@@ -564,7 +580,8 @@ describe("view remove", () => {
 		content.beforeViewRemove = (root, name) => {
 			content.view(root, name, `${OPEN_BUGS}\nMore notes.\n`);
 		};
-		expect(error(await api.removeView({ scope, ref: "view-2" })).code).toBe(
+		const now = at(content, "view-2-open-bugs.md");
+		expect(error(await api.removeView({ scope, ref: "view-2", expected_revision: now })).code).toBe(
 			"conflict.stale_revision",
 		);
 		expect(content.viewText(ROOT, "view-2-open-bugs.md")).toContain("More notes.");
@@ -573,17 +590,18 @@ describe("view remove", () => {
 	it("answers a resend with the same key with the first answer, also when it landed before its process stopped", async () => {
 		const { api, ports, content } = atlas({ "view-2-open-bugs.md": OPEN_BUGS });
 		ports.runtime.endFailure = new PortFailure({ code: "store.locked", message: "stopped here" });
-		expect(error(await api.removeView({ scope, ref: "view-2", idempotency_key: KEY })).code).toBe(
+		const keyed = { expected_revision: at(content, "view-2-open-bugs.md"), idempotency_key: KEY };
+		expect(error(await api.removeView({ scope, ref: "view-2", ...keyed })).code).toBe(
 			"store.locked",
 		);
 		ports.runtime.endFailure = undefined;
 		expect([...ports.runtime.writes.values()]).toMatchObject([
 			{ operation: "view.remove", file: "view-2-open-bugs.md", state: "open" },
 		]);
-		const again = value(await api.removeView({ scope, ref: "view-2", idempotency_key: KEY }));
+		const again = value(await api.removeView({ scope, ref: "view-2", ...keyed }));
 		expect(again).toMatchObject({ change: "removed", view: { id: "view-2" } });
 		expect(content.settled).toMatchObject([{ file: "view-2-open-bugs.md", direction: "forward" }]);
-		const third = value(await api.removeView({ scope, ref: "view-2", idempotency_key: KEY }));
+		const third = value(await api.removeView({ scope, ref: "view-2", ...keyed }));
 		expect(third).toStrictEqual(again);
 		expect(content.viewWrites).toHaveLength(1);
 	});
@@ -613,8 +631,14 @@ describe("view remove", () => {
 				"schema_version: 2",
 			),
 		});
-		expect(value(await api.removeView({ scope, ref: "view-1" })).change).toBe("removed");
-		expect(error(await api.removeView({ scope, ref: "view-2" })).code).toBe("schema.unsupported");
+		const one = at(content, "view-1-a.md");
+		const two = at(content, "view-2-b.md");
+		expect(
+			value(await api.removeView({ scope, ref: "view-1", expected_revision: one })).change,
+		).toBe("removed");
+		expect(error(await api.removeView({ scope, ref: "view-2", expected_revision: two })).code).toBe(
+			"schema.unsupported",
+		);
 		expect([...(content.views.get(ROOT)?.keys() ?? [])]).toStrictEqual(["view-2-b.md"]);
 	});
 });

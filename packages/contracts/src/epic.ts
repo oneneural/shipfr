@@ -157,7 +157,7 @@ export interface EditEpicInput extends SecretAllowance {
 	readonly status?: string;
 	/** A real calendar date, `YYYY-MM-DD`; null clears it. */
 	readonly due?: string | null;
-	/** The new body: everything after the closing `---` line, as for `EditIssueInput.body`. */
+	/** The new body: everything after the closing `---` line, as for `EditIssueInput.body`; needs `expected_revision`. */
 	readonly body?: string;
 	/** As for `EditIssueInput.expected_revision`. */
 	readonly expected_revision?: string;

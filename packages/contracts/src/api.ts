@@ -527,7 +527,9 @@ export interface EditIssueInput extends SecretAllowance {
 	readonly estimate?: { readonly value: number; readonly unit: string } | null;
 	/**
 	 * The new body: everything after the closing `---` line, as Markdown text without NUL characters, at most 1 MiB
-	 * in UTF-8. Its line breaks are written as the file's newline (the one ending the closing `---` line).
+	 * in UTF-8. Its line breaks are written as the file's newline (the one ending the closing `---` line). It replaces
+	 * text the caller must have read, so it needs `expected_revision` (ADR 0035): without it, `invalid_input` with
+	 * `details.reason: "revision_required"`.
 	 */
 	readonly body?: string;
 	/**
@@ -539,7 +541,7 @@ export interface EditIssueInput extends SecretAllowance {
 	/**
 	 * Appends an entry to one `##` section of the body or sets its text (ADR 0017), changing no other byte. Not with
 	 * `body`, `criteria` or `task_item`. Open on a claimed issue too, under the revision check. An append is made on the
-	 * file as read under the project lock, so it needs no revision; MCP and HTTP clients send one for a set.
+	 * file as read under the project lock, so it needs no revision; a set needs `expected_revision` (ADR 0035).
 	 */
 	readonly section?: SectionEditInput;
 	/**

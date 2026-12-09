@@ -8,7 +8,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { ARRIVAL_MS } from "../../../test/file-events.ts";
 import { machine } from "./harness.ts";
-import { shipfr, startService } from "./service-harness.ts";
+import { revisionNow, shipfr, startService } from "./service-harness.ts";
 import { browser, js, privateCookie, sealCookie, shows, showsLive } from "./web-harness.ts";
 
 // SHIP-337.12 (ADR 0031, call 12): going back to a project puts back where you were in it, from this browser's
@@ -363,7 +363,13 @@ describe.skipIf(browser === null)(
 			await page.waitForSelector('[data-issue="ATL-31"]');
 			await page.goto(`${origin}/projects/WEB`);
 			await page.waitForSelector('[data-issue="WEB-7"]');
-			run(["view", "remove", "view-1"]);
+			run([
+				"view",
+				"remove",
+				"view-1",
+				"--expected-revision",
+				revisionNow("view", "view-1", atlas, m),
+			]);
 			await page.goto(`${origin}/projects/ATL`);
 			await page.waitForURL(`${origin}/projects/ATL/views/view-1`);
 			await page.waitForSelector("[data-no-such-view]");
@@ -382,7 +388,7 @@ describe.skipIf(browser === null)(
 			expect(later, saved.stdout).toMatch(/^view-\d+$/);
 			await page.goto(`${origin}/projects/ATL/views/${later}`);
 			await page.waitForSelector('[data-issue="ATL-31"]');
-			run(["view", "remove", later]);
+			run(["view", "remove", later, "--expected-revision", revisionNow("view", later, atlas, m)]);
 			await showsLive(page, `document.querySelector("[data-no-such-view]") !== null`);
 			await recentShows(context, m, (text) => text !== "" && !text.includes(`:v${later}:`));
 			await page.goto(`${origin}/projects/ATL`);

@@ -5,7 +5,7 @@ import type { Browser } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { machine } from "./harness.ts";
-import { shipfr, startService } from "./service-harness.ts";
+import { revisionNow, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsLive } from "./web-harness.ts";
 
 // SHIP-330.3, ADR 0027: the web shows a document's broken and ambiguous links among its problems, with the line, why,
@@ -40,7 +40,9 @@ describe.skipIf(browser === null)("broken links in the browser (SHIP-330.3)", ()
 		expect(shipfr(["doc", "mount", "docs"], atlas, m).code).toBe(0);
 		const bodyFile = join(m.home, "body.md");
 		writeFileSync(bodyFile, "Follow [the plan](docs/plan.md).\n");
-		expect(shipfr(["issue", "edit", "ATL-42", "--body-file", bodyFile], atlas, m).code).toBe(0);
+		const read = revisionNow("issue", "ATL-42", atlas, m);
+		const edit = ["issue", "edit", "ATL-42", "--body-file", bodyFile, "--expected-revision", read];
+		expect(shipfr(edit, atlas, m).code).toBe(0);
 		await startService(m);
 		const open = JSON.parse(
 			shipfr(["open", "--no-browser", "--json"], atlas, m).stdout,

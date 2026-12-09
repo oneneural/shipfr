@@ -128,7 +128,9 @@ function seed(): void {
 	for (const id of ["ATL-1", "ATL-2", "ATL-5", "ATL-9"])
 		json(["issue", "edit", id, "--milestone", "m-1"]);
 
-	json(["issue", "edit", "ATL-2", "--body-file", "-"], {
+	// A whole body replaces only the text read (ADR 0035): the revision issue show gives.
+	const read = (json(["issue", "show", "ATL-2"]).issue as { revision: string }).revision;
+	json(["issue", "edit", "ATL-2", "--body-file", "-", "--expected-revision", read], {
 		input: [
 			"Anyone with the link can open a read-only view of the trip: stops, dates and the map. No account needed.",
 			"",

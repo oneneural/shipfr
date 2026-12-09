@@ -98,6 +98,12 @@ function value<T>(outcome: Outcome<T>): T {
 
 type Api = ReturnType<typeof atlas>["api"];
 
+/** ATL-1's revision as shown now: a whole body, or a section set, replaces only the text read (ADR 0035). */
+async function issueRevision(api: Api): Promise<string> {
+	const shown = await api.showIssue({ scope, ref: "ATL-1" });
+	return shown.ok ? (shown.value.issue.revision ?? "") : "";
+}
+
 /** Each write path the API has over the store here, given the text to write and whether to allow a secret. */
 const PATHS: readonly {
 	readonly name: string;
@@ -112,8 +118,14 @@ const PATHS: readonly {
 	},
 	{
 		name: "issue edit (body)",
-		write: (api, text, allow) =>
-			api.editIssue({ scope, ref: "ATL-1", body: `Context:\n\n${text}\n`, ...allowed(allow) }),
+		write: async (api, text, allow) =>
+			api.editIssue({
+				scope,
+				ref: "ATL-1",
+				body: `Context:\n\n${text}\n`,
+				expected_revision: await issueRevision(api),
+				...allowed(allow),
+			}),
 	},
 	{
 		name: "issue edit (title)",
@@ -123,11 +135,12 @@ const PATHS: readonly {
 	},
 	{
 		name: "issue note",
-		write: (api, text, allow) =>
+		write: async (api, text, allow) =>
 			api.editIssue({
 				scope,
 				ref: "ATL-1",
 				section: { name: "notes", mode: "set", text },
+				expected_revision: await issueRevision(api),
 				...allowed(allow),
 			}),
 	},
@@ -200,7 +213,12 @@ describe("a write that would add a secret", () => {
 	it("names the file, the part and the line, never the value", async () => {
 		const { api } = atlas();
 		const error = refused(
-			await api.editIssue({ scope, ref: "ATL-1", body: `One.\n\n${PLANTED.github_token}\n` }),
+			await api.editIssue({
+				scope,
+				ref: "ATL-1",
+				body: `One.\n\n${PLANTED.github_token}\n`,
+				expected_revision: await issueRevision(api),
+			}),
 		);
 		const details = error.details as unknown as SecretDetails;
 		expect(details).toMatchObject({

@@ -35,6 +35,7 @@ export default defineConfig({
 				Head: "./src/components/docs/Head.astro",
 				Header: "./src/components/docs/Header.astro",
 				PageTitle: "./src/components/docs/PageTitle.astro",
+				EditLink: "./src/components/docs/EditLink.astro",
 				Footer: "./src/components/DocsFooter.astro",
 				MobileMenuFooter: "./src/components/docs/MobileMenuFooter.astro",
 			},

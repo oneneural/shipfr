@@ -5,7 +5,7 @@ import type { Browser } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { machine } from "./harness.ts";
-import { shipfr, startService } from "./service-harness.ts";
+import { revisionNow, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
 // ADR 0027, wiki links (SHIP-330.2): a document's and an issue's wiki links render as links to the document they name,
@@ -34,7 +34,9 @@ describe.skipIf(browser === null)("wiki links in the browser (SHIP-330.2)", () =
 		expect(shipfr(["doc", "mount", "docs"], atlas, m).code).toBe(0);
 		const bodyFile = join(m.home, "body.md");
 		writeFileSync(bodyFile, "Ship it by [[docs/releasing.md|the release steps]].\n");
-		expect(shipfr(["issue", "edit", "ATL-42", "--body-file", bodyFile], atlas, m).code).toBe(0);
+		const read = revisionNow("issue", "ATL-42", atlas, m);
+		const edit = ["issue", "edit", "ATL-42", "--body-file", bodyFile, "--expected-revision", read];
+		expect(shipfr(edit, atlas, m).code).toBe(0);
 		await startService(m);
 		const open = JSON.parse(
 			shipfr(["open", "--no-browser", "--json"], atlas, m).stdout,

@@ -65,6 +65,7 @@ import {
 	resolveReleaseTarget,
 	URL_FORM,
 } from "./releases.ts";
+import { revisionRequired, WHOLE_BODY } from "./revision-required.ts";
 import { wholeSeconds } from "./time.ts";
 import { statesOf } from "./workflow.ts";
 import { decorate, gateWrite } from "./worktree.ts";
@@ -233,6 +234,22 @@ export async function editRelease(
 	if (!ref.ok) return ref;
 	const expected = parseExpectedRevision(input.expected_revision);
 	if (!expected.ok) return expected;
+	// A whole body replaces what the caller must have read (ADR 0035).
+	const replaces =
+		input.body !== undefined
+			? WHOLE_BODY
+			: input.regenerate_notes === true
+				? "Regenerating the notes replaces the body, which you must have read"
+				: null;
+	if (replaces !== null) {
+		const refused = revisionRequired<ReleaseEdit>(
+			input.expected_revision,
+			"release",
+			input.ref,
+			replaces,
+		);
+		if (refused !== undefined) return refused;
+	}
 	const key = parseIdempotencyKey(input.idempotency_key);
 	if (!key.ok) return key;
 	const { idempotency_key: _key, actor: _actor, ...submitted } = input;

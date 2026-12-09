@@ -126,6 +126,7 @@ import {
 } from "./releases.ts";
 import { isReopen, reopenConsequences } from "./reopen.ts";
 import { loadIssueReviews } from "./reviews.ts";
+import { revisionRequired, WHOLE_BODY } from "./revision-required.ts";
 import { planSectionWrite } from "./sections.ts";
 import { planTaskItem } from "./task-items.ts";
 import { wholeSeconds } from "./time.ts";
@@ -276,6 +277,22 @@ async function editOne(
 	if (!ref.ok) return ref;
 	const expected = parseExpectedRevision(input.expected_revision);
 	if (!expected.ok) return expected;
+	// A whole body, or a section's whole text, replaces what the caller must have read (ADR 0035).
+	const replaces =
+		input.body !== undefined
+			? WHOLE_BODY
+			: asked.value.section?.mode === "set"
+				? "Setting a section replaces its text, which you must have read"
+				: null;
+	if (replaces !== null) {
+		const refused = revisionRequired<IssueEdit>(
+			input.expected_revision,
+			"issue",
+			input.ref,
+			replaces,
+		);
+		if (refused !== undefined) return refused;
+	}
 	const key = parseIdempotencyKey(input.idempotency_key);
 	if (!key.ok) return key;
 	// A move only checked, or overridden by a person (ADR 0012, Moves and gates).

@@ -124,7 +124,7 @@ export function registerView(cli: Runner, program: Command): void {
 		.option("--no-layout", "leave the layout to each person")
 		.option(
 			"--body-file <path>",
-			"replace the description with this file's text, or standard input with -",
+			"replace the description with this file's text, or standard input with -; needs --expected-revision",
 		)
 		.option(
 			"--expected-revision <revision>",
@@ -219,7 +219,7 @@ export function registerView(cli: Runner, program: Command): void {
 		.description("delete a saved view's file, and only it: no issue changes")
 		.option(
 			"--expected-revision <revision>",
-			"remove it only if the file still has this revision (as view show prints it)",
+			"the revision you read (as view show prints it), required: remove it only if the file still has it",
 		)
 		.option(...KEY_OPTION)
 		.action(async (ref: string, _options: unknown, command: Command) => {

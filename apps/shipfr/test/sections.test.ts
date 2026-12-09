@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Envelope, IssueEdit, IssueList, IssueShow } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
-import { failed, machine, success } from "./harness.ts";
+import { failed, machine, revisionIn, success } from "./harness.ts";
 import { bin, startService } from "./service-harness.ts";
 
 // SHIP-282.8 (ADR 0017, Issue body sections): plans, notes and summaries from the CLI and MCP, and list filters,
@@ -72,7 +72,19 @@ describe("shipfr issue note from a project folder", () => {
 		const plan = longPlan();
 		expect(plan.length).toBeGreaterThan(30_000);
 		const planned = await m.run(
-			["issue", "note", "ATL-42", "--section", "plan", "--set", "--body-file", "-", "--json"],
+			[
+				"issue",
+				"note",
+				"ATL-42",
+				"--section",
+				"plan",
+				"--set",
+				"--body-file",
+				"-",
+				"--json",
+				"--expected-revision",
+				await revisionIn(m, "issue", "ATL-42", atlas),
+			],
 			atlas,
 			undefined,
 			plan,
@@ -86,7 +98,18 @@ describe("shipfr issue note from a project folder", () => {
 		expect(readFileSync(file, "utf8")).toBe(withPlan);
 
 		const replaced = await m.run(
-			["issue", "note", "ATL-42", "--section", "PLAN", "--set", "--body-file", "-"],
+			[
+				"issue",
+				"note",
+				"ATL-42",
+				"--section",
+				"PLAN",
+				"--set",
+				"--body-file",
+				"-",
+				"--expected-revision",
+				await revisionIn(m, "issue", "ATL-42", atlas),
+			],
 			atlas,
 			undefined,
 			"Shorter plan.\n",

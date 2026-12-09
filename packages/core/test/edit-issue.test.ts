@@ -652,7 +652,13 @@ describe("editIssue: labels, estimate and body", () => {
 	it("replaces the body, keeping every frontmatter byte, and reports the text as written", async () => {
 		const crlf = issueText(1).replaceAll("\n", "\r\n");
 		const { edit, content } = atlas({ [ONE]: crlf });
-		const result = value(await edit({ ref: "ATL-1", body: "# New\n\nText.\n" }));
+		const result = value(
+			await edit({
+				ref: "ATL-1",
+				body: "# New\n\nText.\n",
+				expected_revision: revisionOfText(crlf),
+			}),
+		);
 		const bytes = decoder.decode(content.issueBytes(ROOT, ONE));
 		expect(bytes).toBe(`${crlf.slice(0, crlf.indexOf("---\r\n", 5) + 5)}# New\r\n\r\nText.\r\n`);
 		expect(result.changes).toStrictEqual([
@@ -661,12 +667,36 @@ describe("editIssue: labels, estimate and body", () => {
 		expect(result.issue.title).toBe("Issue 1");
 	});
 
+	it("refuses a new body without the revision read, before the lock, even as a dry run (ADR 0035)", async () => {
+		const { edit, ports, text } = atlas({ [ONE]: LISTS });
+		for (const extra of [{}, { dry_run: true }, { title: "Also" }]) {
+			expect(error(await edit({ ref: "ATL-1", body: "Blind.\n", ...extra }))).toStrictEqual({
+				code: "invalid_input",
+				message:
+					"Setting the whole body replaces text you must have read, so it needs the revision you read (expected_revision). Nothing was written.",
+				hint: "Run `shipfr issue show ATL-1` and pass its revision with --expected-revision.",
+				details: { field: "expected_revision", reason: "revision_required" },
+			});
+		}
+		expect(ports.locks.taken).toStrictEqual([]);
+		expect(text(ONE)).toBe(LISTS);
+	});
+
 	it("treats a body that differs only in its newlines as unchanged, and lists only what was written", async () => {
 		const crlf = issueText(1).replaceAll("\n", "\r\n");
 		const { edit, text } = atlas({ [ONE]: crlf });
-		const alone = value(await edit({ ref: "ATL-1", body: "\nBody of 1.\n" }));
+		const alone = value(
+			await edit({ ref: "ATL-1", body: "\nBody of 1.\n", expected_revision: revisionOfText(crlf) }),
+		);
 		expect(alone).toMatchObject({ change: "unchanged", changes: [] });
-		const withTitle = value(await edit({ ref: "ATL-1", body: "\nBody of 1.\n", title: "T" }));
+		const withTitle = value(
+			await edit({
+				ref: "ATL-1",
+				body: "\nBody of 1.\n",
+				title: "T",
+				expected_revision: revisionOfText(crlf),
+			}),
+		);
 		expect(withTitle.changes).toStrictEqual([{ field: "title", previous: "Issue 1", value: "T" }]);
 		expect(text(ONE)).toBe(crlf.replace('title: "Issue 1"', 'title: "T"'));
 	});
@@ -739,7 +769,7 @@ describe("editIssue: labels, estimate and body", () => {
 		for (const fields of [
 			{ add_labels: ["x"] },
 			{ estimate: { value: 1, unit: "days" } },
-			{ body: "x" },
+			{ body: "x", expected_revision: revisionOfText(original) },
 		]) {
 			expect(error(await edit({ ref: "ATL-1", ...fields })).code).toBe(code);
 		}
@@ -752,7 +782,10 @@ describe("editIssue: labels, estimate and body", () => {
 		content.beforeIssueWrite = (root, name) => {
 			content.issue(root, name, changed);
 		};
-		expect(error(await edit({ ref: "ATL-1", body: "New\n" })).code).toBe("conflict.stale_revision");
+		expect(
+			error(await edit({ ref: "ATL-1", body: "New\n", expected_revision: revisionOfText(LISTS) }))
+				.code,
+		).toBe("conflict.stale_revision");
 		expect(text(ONE)).toBe(changed);
 	});
 });

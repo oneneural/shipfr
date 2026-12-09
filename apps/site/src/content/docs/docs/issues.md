@@ -46,14 +46,14 @@ shipfr issue edit MYP-1 --title "Sign in with a passkey" --priority high --assig
 shipfr issue edit MYP-1 --clear assignee,due
 shipfr issue edit MYP-1 --delegate codex
 shipfr issue edit MYP-1 --add-label ux --remove-label backend --estimate "2 days"
-shipfr issue edit MYP-1 --body-file notes.md
+shipfr issue edit MYP-1 --body-file notes.md --expected-revision sha256:…
 shipfr issue edit MYP-1 --input change.json --dry-run
 ```
 
 - `--status` changes only the status value in the file.
 - `--clear` writes null in place of each value.
 - `--delegate` hands the work to an agent profile; the assignee stays accountable.
-- `--body-file` replaces the body (or `--body-file - < notes.md`); the frontmatter stays as it is.
+- `--body-file` replaces the body (or `--body-file - < notes.md`); the frontmatter stays as it is. It replaces text you must have read, so it needs `--expected-revision`, the revision `issue show` prints. The same holds for a milestone's, epic's, cycle's, release's or view's body.
 - `--input` takes several changes from one JSON object. Drop `--dry-run` to apply them in one write.
 
 ## Order the list
@@ -145,10 +145,10 @@ The web app lists views in the sidebar and the palette, and its Save view button
 shipfr view save --name "Todo work" --status todo --sort priority
 shipfr issue list --view view-1
 shipfr view edit view-1 --label web --drop sort
-shipfr view remove view-1
+shipfr view remove view-1 --expected-revision sha256:…
 ```
 
-The first view is `view-1`. More filter flags on `issue list --view` narrow it further. `view edit` replaces each filter given and keeps the rest. `view remove` deletes only the view's file.
+The first view is `view-1`. More filter flags on `issue list --view` narrow it further. `view edit` replaces each filter given and keeps the rest. `view remove` deletes only the view's file, at the revision `view show` gave.
 
 ## Releases
 
@@ -234,7 +234,7 @@ shipfr issue comment MYP-2 "Tried it on Safari: works"
 shipfr issue comments MYP-2
 ```
 
-- `issue note` adds a dated entry to the body's `## Notes`. `--section plan --set` replaces `## Plan` instead.
+- `issue note` adds a dated entry to the body's `## Notes`. `--section plan --set` replaces `## Plan` instead, and needs `--expected-revision` from `issue show`.
 - `issue comment` writes a comment to its own file, `.shipfr/comments/MYP-2-c1.md`.
 - `issue comments` lists every comment, oldest first. `issue show` lists the latest 20.
 

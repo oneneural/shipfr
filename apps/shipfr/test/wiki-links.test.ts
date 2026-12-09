@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { DocShow, Envelope } from "@shipfr/contracts";
 import { INDEX_SCHEMA_VERSION } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
-import { machine, type Run, success } from "./harness.ts";
+import { machine, type Run, revisionIn, success } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { mcpCall } from "./web-harness.ts";
 
@@ -39,7 +39,9 @@ describe("wiki links as backlinks", () => {
 		expect((await m.run(["doc", "mount", "docs"], atlas)).code).toBe(0);
 		const bodyFile = join(m.home, "body.md");
 		writeFileSync(bodyFile, "Ship by [[docs/releasing.md]].\n");
-		expect((await m.run(["issue", "edit", "ATL-43", "--body-file", bodyFile], atlas)).code).toBe(0);
+		const read = await revisionIn(m, "issue", "ATL-43", atlas);
+		const edit = ["issue", "edit", "ATL-43", "--body-file", bodyFile, "--expected-revision", read];
+		expect((await m.run(edit, atlas)).code).toBe(0);
 		await m.run(["search", "releasing"], atlas);
 		const show = async (path: string): Promise<DocShow> =>
 			data<DocShow>(await m.run(["doc", "show", path, "--json"], atlas));
