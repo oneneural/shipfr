@@ -181,13 +181,14 @@ describe("shipfr diagnostics", () => {
 		expect((await m.run(["issue", "edit", "ATL-41", "--assignee", PERSON], atlas)).code).toBe(0);
 
 		await startService(m);
-		const token = (
-			JSON.parse(readFileSync(join(m.data, "service", "service.json"), "utf8")) as { token: string }
-		).token;
-		// A line as Node or an older release would write it: a key, the live token and absolute paths, unmasked.
+		const { token, read_token: readToken } = JSON.parse(
+			readFileSync(join(m.data, "service", "service.json"), "utf8"),
+		) as { token: string; read_token: string };
+		expect(readToken.length).toBeGreaterThanOrEqual(16);
+		// A line as Node or an older release would write it: a key, the live tokens and absolute paths, unmasked.
 		appendFileSync(
 			join(m.data, "service", "service.log"),
-			`node: warning: ${AWS} and ${token} for ${m.root}/elsewhere/notes.md and ${atlas}/docs\n`,
+			`node: warning: ${AWS} and ${token} or ${readToken} for ${m.root}/elsewhere/notes.md and ${atlas}/docs\n`,
 		);
 
 		const run = shipfr(["diagnostics", "--output", "d.json"], atlas, m);
@@ -202,6 +203,7 @@ describe("shipfr diagnostics", () => {
 			NPM,
 			AWS,
 			token,
+			readToken,
 			PERSON,
 			"Rotate the vault key",
 			"rotate-the-vault-key",
@@ -214,14 +216,14 @@ describe("shipfr diagnostics", () => {
 		const bundle = JSON.parse(text) as DiagnosticsBundle;
 		expect(bundle.service.running).toBe(true);
 		expect(bundle.log.lines.at(-1)).toBe(
-			"node: warning: [redacted:aws_access_key] and [redacted:shipfr_credential] for <path> <ATL>/<folder>",
+			"node: warning: [redacted:aws_access_key] and [redacted:shipfr_credential] or [redacted:shipfr_credential] for <path> <ATL>/<folder>",
 		);
 		expect(bundle.redactions).toEqual({
 			aws_access_key: 1,
 			github_token: 1,
 			slack_token: 1,
 			npm_token: 1,
-			shipfr_credential: 1,
+			shipfr_credential: 2,
 		});
 		const [atl] = bundle.projects;
 		expect(atl?.diagnostics.find((d) => d.code === "content.secret_suspected")).toEqual({
@@ -230,7 +232,7 @@ describe("shipfr diagnostics", () => {
 			count: 3,
 			files: [".shipfr/issues/ATL-42-….md", ".shipfr/issues/ATL-44-….md"],
 		});
-		expect(run.stdout).toContain("5 secrets kept out:");
+		expect(run.stdout).toContain("6 secrets kept out:");
 	});
 
 	it("AC-3: is the same bundle through the service, in-process and over HTTP, apart from when it was made", async () => {

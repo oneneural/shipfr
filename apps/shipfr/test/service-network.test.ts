@@ -10,6 +10,7 @@ import type {
 	ServiceSet,
 	ServiceStart,
 	ServiceStatus,
+	SettingsShow,
 	WebOpen,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
@@ -308,6 +309,56 @@ describe.skipIf(here === undefined)(
 					"ATL",
 					"OTH",
 				]);
+			},
+		);
+
+		it(
+			"shows a page on the network the limits, but no path on this machine (ADR 0034)",
+			spawns,
+			async () => {
+				const m = machine();
+				expect(shipfr(["project", "add"], m.project("atlas"), m).code).toBe(0);
+				expect(shipfr(["settings", "set", "limits.document_bytes", "2MiB"], m.home, m).code).toBe(
+					0,
+				);
+				const { port } = await startOnNetwork(m);
+				const network = `http://${here}:${port}`;
+				const fromPage: Record<string, string> = {
+					"content-type": "application/json",
+					origin: network,
+					"sec-fetch-site": "same-origin",
+				};
+				const call = (method: string) =>
+					send(port, `/v1/${method}`, { method: "POST", headers: fromPage, body: "{}" });
+
+				// The settings, as the real core reads them, with no path: not `config.json`, not the data folder.
+				const settings = await call("showSettings");
+				expect(settings.status).toBe(200);
+				const shown = JSON.parse(settings.body) as { ok: boolean; value: SettingsShow };
+				expect(shown.ok).toBe(true);
+				expect(
+					shown.value.entries.find((entry) => entry.name === "limits.document_bytes")?.value,
+				).toBe(2 * 1024 * 1024);
+				expect(Object.keys(shown.value).sort()).toStrictEqual(["entries", "settings"]);
+				expect(settings.body).not.toContain(m.data);
+				expect(settings.body).not.toContain("config.json");
+
+				// The CLI, through the same service with its token, is still told where they are.
+				const cli = JSON.parse(
+					shipfr(["settings", "show", "--json"], m.home, m).stdout,
+				) as Envelope<SettingsShow>;
+				if (!cli.ok) throw new Error("settings show failed");
+				expect(cli.data.path).toBe(join(m.data, "config.json"));
+
+				// The data folder and the home are this machine's alone.
+				for (const method of ["workspace", "home"]) {
+					const refused = await call(method);
+					expect(refused.status).toBe(403);
+					expect(JSON.parse(refused.body)).toMatchObject({
+						error: { code: "service.refused", details: { reason: "local_only" } },
+					});
+					expect(refused.body).not.toContain(m.data);
+				}
 			},
 		);
 

@@ -502,6 +502,10 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"unmountDocs",
 			// The board's health is read from this machine only (ADR 0034): another peer is refused, local_only.
 			"checkHealth",
+			// The settings screen's home and data folder, from this machine only, and its limits from any page (ADR 0034).
+			"home",
+			"workspace",
+			"showSettings",
 		] as const;
 		// The writes to the user's folders and registry need the owner check too (ADR 0034): this service has none, as
 		// on Windows, so a page is told the command instead.

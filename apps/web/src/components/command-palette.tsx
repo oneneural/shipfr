@@ -34,6 +34,7 @@ import {
 	RotateCcw,
 	ScrollText,
 	Search,
+	Settings,
 	Square,
 	Sun,
 	Tag,
@@ -78,6 +79,7 @@ import {
 	type PickedRow,
 	PROJECTS_HREF,
 	type ProjectView,
+	SETTINGS_HREF,
 	type SelectionInFocus,
 	type Shortcut,
 	type SymbolName,
@@ -171,6 +173,7 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	"theme-light": Sun,
 	"theme-dark": Moon,
 	"theme-system": Monitor,
+	settings: Settings,
 	overview: Info,
 	issues: ListTodo,
 	backlog: CircleDashed,
@@ -568,7 +571,9 @@ export function CommandPalette({
 								? "agents"
 								: pathname === ACTIVITY_HREF
 									? "activity"
-									: null,
+									: pathname === SETTINGS_HREF || pathname.startsWith(`${SETTINGS_HREF}/`)
+										? "settings"
+										: null,
 			issue,
 			theme,
 			issueView,

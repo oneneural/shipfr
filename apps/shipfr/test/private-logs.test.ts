@@ -94,7 +94,10 @@ describe("service.log (AC-1)", () => {
 		const service = await startService(m);
 		await startLogged(m, service);
 		const token = serviceFiles(m).read()?.token ?? "";
-		const text = planted(token);
+		// The read token (ADR 0035) is held like the token: planted and sent, it never reaches the log either.
+		const readToken = serviceFiles(m).read()?.read_token ?? "";
+		expect(readToken).not.toBe("");
+		const text = `${planted(token)}\n${readToken}`;
 		const post = (method: string, body: string, headers: Record<string, string> = {}) =>
 			fetch(`${service.address}/v1/${method}`, {
 				method: "POST",
@@ -117,6 +120,8 @@ describe("service.log (AC-1)", () => {
 		await post("createIssue", `{"title": ${JSON.stringify(text)}, `);
 		await post("createIssue", JSON.stringify({ scope: { cwd: atlas }, title: { text } }));
 		await post(`nope?token=${encodeURIComponent(token)}`, JSON.stringify({ text }));
+		await post(`nope?read_token=${encodeURIComponent(readToken)}`, JSON.stringify({ text }));
+		await post("createIssue", JSON.stringify(create), { authorization: `Bearer ${readToken}` });
 		// A browser request with no token, a planted Origin and body.
 		await fetch(`${service.address}/v1/listIssues`, {
 			method: "POST",
@@ -137,6 +142,7 @@ describe("service.log (AC-1)", () => {
 		expect(written).toContain("service: started at");
 		expect(written).toMatch(/service: stopped: asked to stop\n$/);
 		expect(leaks(written, token)).toStrictEqual([]);
+		expect(written).not.toContain(readToken);
 		expect(longLines(written)).toStrictEqual([]);
 		expect(statSync(log).mode & 0o777).toBe(0o600);
 	});
@@ -287,7 +293,9 @@ describe("MCP's stderr (AC-1)", () => {
 		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
 		const service = await startService(m);
 		const token = serviceFiles(m).read()?.token ?? "";
-		const text = planted(token);
+		const readToken = serviceFiles(m).read()?.read_token ?? "";
+		expect(readToken).not.toBe("");
+		const text = `${planted(token)}\n${readToken}`;
 		const call = (id: number, name: string, args: Record<string, unknown>): string =>
 			JSON.stringify({
 				jsonrpc: "2.0",
@@ -324,11 +332,13 @@ describe("MCP's stderr (AC-1)", () => {
 		expect(session.stderr).toContain("shipfr mcp: session ");
 		expect(session.stderr).toContain("shipfr mcp: (ZodError)\n");
 		expect(leaks(session.stderr, token)).toStrictEqual([]);
+		expect(session.stderr).not.toContain(readToken);
 		expect(longLines(session.stderr)).toStrictEqual([]);
 		expect(shipfr(["service", "stop"], atlas, m).code).toBe(0);
 		await until(() => !alive(service.pid), EXIT_MS);
 		const logged = readFileSync(serviceFiles(m).log, "utf8");
 		expect(leaks(logged, token)).toStrictEqual([]);
+		expect(logged).not.toContain(readToken);
 	});
 });
 

@@ -349,6 +349,7 @@ export {
 	SERVICE_EVENT_TYPES,
 	type ServiceEvent,
 	type ServiceEventType,
+	type SettingsChange,
 	type StoppedReason,
 } from "./events.ts";
 export {
@@ -986,10 +987,14 @@ export {
 	type SecretWriteMethod,
 } from "./secrets.ts";
 export {
+	API_ACCESS,
+	API_ACCESS_WRITE_WHEN,
 	API_ROUTES,
+	type ApiAccess,
 	type BrowserKeyInvalidReason,
 	HTTP_STATUS,
 	IMAGE_ROUTE,
+	isWriteCall,
 	type OwnerCheckState,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,

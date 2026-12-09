@@ -7,6 +7,7 @@ import {
 	HTTP_STATUS,
 	IMAGE_ROUTE,
 	type ImageReader,
+	isWriteCall,
 	type LogSink,
 	MAX_REQUEST_BYTES,
 	type Outcome,
@@ -14,6 +15,7 @@ import {
 	SERVICE_STOP_ROUTE,
 	type ServiceStatus,
 	type ServiceStop,
+	type SettingsShow,
 	type ShipfrApi,
 	type ShipfrError,
 	WEB_KEY_ROUTE,
@@ -40,6 +42,12 @@ export interface ServiceAppOptions {
 	readonly api: ShipfrApi;
 	/** The per-session bearer token: the CLI and MCP send it, and every route outside ADR 0020's browser list needs it. */
 	readonly token: string;
+	/**
+	 * The per-session read token (ADR 0035): a request that carries it may call the read methods (`API_ACCESS`), the
+	 * status, the event stream and the images; every other route answers 403 `access.read_only` before it runs. None:
+	 * no read token is accepted.
+	 */
+	readonly readToken?: string;
 	/** The port the service listens on; read on each request, since the OS may pick it after the app is made. */
 	readonly port: () => number;
 	/** The service's status now, given how many requests it has answered. */
@@ -111,8 +119,11 @@ interface NodeSocket {
 
 type Method = keyof ShipfrApi;
 
-/** How a request to `/v1/` came: with the service token (the CLI and MCP), or without it from the app's own page. */
-type Via = "token" | "browser";
+/**
+ * How a request to `/v1/` came: with the service token (the CLI and MCP), with the read token (a read-only connection,
+ * ADR 0035), or without either from the app's own page.
+ */
+type Via = "token" | "read" | "browser";
 
 /**
  * Why a request was refused, in `details.reason`: no valid token for its route, a foreign Host, a foreign page, (on
@@ -136,6 +147,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	const events = options.events ?? createEventLog();
 	const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
 	const expected = digest(options.token);
+	const expectedRead = options.readToken === undefined ? undefined : digest(options.readToken);
 	let requests = 0;
 	const app = new Hono();
 	// How each request proved itself, for the routes: a browser's edit is the local user's.
@@ -195,15 +207,22 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	 * 0023): it may call ADR 0020's list of methods, the images, the event stream and the status, and only from the
 	 * service's own pages: a POST must carry the service's Origin (the Host check has matched it to the Host) and a
 	 * JSON body (no form another page could send without a preflight), and `Sec-Fetch-Site`, when sent, must be
-	 * `same-origin`. A wrong token is refused, never judged as a browser.
+	 * `same-origin`. The read token (ADR 0035) is compared like the token, both in constant time, and makes a read-only
+	 * connection. A wrong token is refused, never judged as a browser.
 	 */
 	const authenticate = (c: Context): Via | Response => {
 		const authorization = c.req.header("authorization");
 		if (authorization !== undefined) {
 			const given = /^Bearer (\S+)$/.exec(authorization)?.[1];
-			return given !== undefined && timingSafeEqual(digest(given), expected)
-				? "token"
-				: refuse(c, 401, "token", "The request has no valid service token.");
+			if (given !== undefined) {
+				const found = digest(given);
+				// Both compared every time, so the answer's timing doesn't say which token was near.
+				const full = timingSafeEqual(found, expected);
+				const read = expectedRead !== undefined && timingSafeEqual(found, expectedRead);
+				if (full) return "token";
+				if (read) return "read";
+			}
+			return refuse(c, 401, "token", "The request has no valid service token.");
 		}
 		const site = c.req.header("sec-fetch-site");
 		if (
@@ -350,6 +369,10 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	app.use("/v1/*", async (c, next) => {
 		const via = authenticate(c);
 		if (typeof via !== "string") return via;
+		// A read-only connection's refused routes (ADR 0035), before anything is read: the stop, and the web app's key.
+		// HEAD runs the GET handler (Hono) with its method unchanged, so it is judged as the GET it is.
+		const route = `${c.req.method === "HEAD" ? "GET" : c.req.method} ${c.req.path}`;
+		if (via === "read" && READ_REFUSED_ROUTES.has(route)) return readOnly(c, { route });
 		vias.set(c, via);
 		await next();
 		requests += 1;
@@ -376,6 +399,9 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			} catch {
 				return answer(c, fail("invalid_input", "The request body is not JSON."));
 			}
+			// A read-only connection calls the reads only (ADR 0035): a write, or a read in its writing form, is refused
+			// here, before every other check and before `calls.begin`, so nothing runs, is written or is published.
+			if (vias.get(c) === "read" && isWriteCall(method, body)) return readOnly(c, { method });
 			// Only a person approves a plan or asks for changes (ADR 0026): a page is one (its author is the local user,
 			// `web`), and a token call only when it carries the CLI's terminal mark. Any other is refused before it runs.
 			if (method === "reviewPlan" && vias.get(c) !== "browser" && !terminalMarked(body)) {
@@ -513,7 +539,8 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 				);
 			}
 			try {
-				return answer(c, await call(api, method, input));
+				const outcome = await call(api, method, input);
+				return answer(c, browser ? forPage(method, outcome) : outcome);
 			} finally {
 				options.calls?.end();
 			}
@@ -578,6 +605,8 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	// cache keeps a copy (the middleware above). On the network (ADR 0022) a browser gets it only from this machine's
 	// loopback: a page on another machine has no WebCrypto over plain HTTP, and its peer is no one the key protects.
 	app.get(WEB_KEY_ROUTE, async (c) => {
+		// Never the read token's (ADR 0035), whatever reached here: reading the key may create its file.
+		if (vias.get(c) === "read") return readOnly(c, { route: `GET ${WEB_KEY_ROUTE}` });
 		const { browserKey, network } = options;
 		if (browserKey === undefined) {
 			return answer(c, fail("invalid_input", `No route GET ${WEB_KEY_ROUTE}.`), 404);
@@ -605,6 +634,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	});
 
 	app.post(SERVICE_STOP_ROUTE, (c) => {
+		if (vias.get(c) === "read") return readOnly(c, { route: `POST ${SERVICE_STOP_ROUTE}` });
 		const { pid, address } = options.status(requests);
 		const stopped: ServiceStop = { outcome: "stopped", pid, address, removed_stale: false };
 		// The service closes once requests in flight, this one included, have been answered.
@@ -668,6 +698,17 @@ function call(api: ShipfrApi, method: Method, input: unknown): Promise<Outcome<u
 	}
 }
 
+/**
+ * What a page is told of an answer (ADR 0034): `showSettings` leaves out `path`, the data folder's `config.json`, since
+ * any page the service answers may read the settings, one on the network included. `workspace` and `home` name the
+ * data folder and the home to a page on this machine only (`LOCAL_ONLY`).
+ */
+function forPage(method: Method, outcome: Outcome<unknown>): Outcome<unknown> {
+	if (method !== "showSettings" || !outcome.ok) return outcome;
+	const { path: _path, ...rest } = outcome.value as SettingsShow;
+	return { ...outcome, value: rest };
+}
+
 function answer(c: Context, outcome: Outcome<unknown>, status?: number): Response {
 	const code = status ?? (outcome.ok ? 200 : HTTP_STATUS[ERROR_CATEGORY[outcome.error.code]]);
 	// Every error names its next step, as the CLI and MCP give it (ADR 0034).
@@ -675,8 +716,43 @@ function answer(c: Context, outcome: Outcome<unknown>, status?: number): Respons
 	return c.json(answered, code as ContentfulStatusCode);
 }
 
-/** The query names a credential could be sent under, refused on every route (ADR 0033). */
-const CREDENTIAL_PARAMS: ReadonlySet<string> = new Set(["token", "access_token", "key"]);
+/** The query names a credential could be sent under, refused on every route (ADR 0033), the read token's too (ADR 0035). */
+const CREDENTIAL_PARAMS: ReadonlySet<string> = new Set([
+	"token",
+	"access_token",
+	"key",
+	"read_token",
+]);
+
+/**
+ * The routes beyond the methods a read-only connection may not call (ADR 0035): the stop, a control rather than a
+ * read, and the web app's key, which a program has no need of. The status, the event stream and the images answer it.
+ */
+const READ_REFUSED_ROUTES: ReadonlySet<string> = new Set([
+	`POST ${SERVICE_STOP_ROUTE}`,
+	`GET ${WEB_KEY_ROUTE}`,
+]);
+
+/**
+ * A read-only connection's refusal (ADR 0035): 403 `access.read_only`, naming the method (or, for the stop and the web
+ * key, the route) it isn't open to. Nothing ran.
+ */
+function readOnly(
+	c: Context,
+	what: { readonly method: Method } | { readonly route: string },
+): Response {
+	const name = "method" in what ? what.method : what.route;
+	return answer(
+		c,
+		fail(
+			"access.read_only",
+			`This connection is read-only, and ${name} isn't open to it, so the service refused it. Nothing was written.`,
+			{ ...what, access: "read" },
+			"Ask the person you work with to make this change.",
+		),
+		403,
+	);
+}
 
 function refuse(
 	c: Context,
@@ -717,8 +793,9 @@ function isThisMachine(
  * (ADR 0031),
  * and a person's cancel, retry or withdrawal of a control on an agent's attempt (ADR 0030's amendment; a page never
  * answers one as its runner), and, from this machine's loopback only, adding a folder that already holds a project
- * and mounting and unmounting docs (ADR 0034).
- * Everything else, initialising a folder, unregistering a project, the home,
+ * and mounting and unmounting docs (ADR 0034), and the settings screen's reads (ADR 0034): health, the home and the
+ * data folder from this machine's loopback only, the limits and retention from any page.
+ * Everything else, initialising a folder, unregistering a project, changing the home or a setting,
  * binding, import, workflow, document create, milestone, agent and execution writes, every other claim write
  * and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
  */
@@ -800,8 +877,12 @@ const BROWSER_METHODS: readonly Method[] = [
 	"addProject",
 	"mountDocs",
 	"unmountDocs",
-	// ADR 0034: the settings screen's health, from this machine's own pages only (`LOCAL_ONLY`).
+	// ADR 0034: the settings screen's health, home and data folder, from this machine's own pages only (`LOCAL_ONLY`),
+	// and its limits and retention, from any page the service answers. `setSettings` stays token-only (ADR 0033).
 	"checkHealth",
+	"home",
+	"workspace",
+	"showSettings",
 ];
 
 /** A browser route only this machine's own pages may call, and what a page elsewhere is told (`LOCAL_ONLY`). */
@@ -826,11 +907,21 @@ function localWrite(what: string, command: string): LocalOnly {
 	};
 }
 
+/** A read of this machine's paths (ADR 0034): shown on this machine only, with the command that shows it there. */
+function localRead(what: string, command: string): LocalOnly {
+	return {
+		what: `read ${what}`,
+		offLoopback: `${what[0]?.toUpperCase()}${what.slice(1)} is shown on this machine only: it names paths a network peer has no need of.`,
+		hint: `Open ShipFR at http://127.0.0.1 on the machine it runs on, or run \`${command}\` there.`,
+		owner: false,
+	};
+}
+
 /**
  * The browser routes only this machine's loopback may call (ADR 0034), by route, checked before a body is read: a page
  * elsewhere is refused with `local_only` and told what to run instead. `checkHealth` shows the data folder, the
- * registry's paths, PATH, MCP client files and file modes; the writes reach the user's folders and registry, and also
- * need the owner check. A token call is unchanged.
+ * registry's paths, PATH, MCP client files and file modes, and `home` and `workspace` the home's and the data folder's
+ * paths; the writes reach the user's folders and registry, and also need the owner check. A token call is unchanged.
  */
 const LOCAL_ONLY: ReadonlyMap<string, LocalOnly> = new Map([
 	[
@@ -842,6 +933,8 @@ const LOCAL_ONLY: ReadonlyMap<string, LocalOnly> = new Map([
 			owner: false,
 		},
 	],
+	[`POST ${API_ROUTES.home}`, localRead("the ShipFR home", "shipfr home")],
+	[`POST ${API_ROUTES.workspace}`, localRead("the data folder", "shipfr workspace")],
 	[
 		`POST ${API_ROUTES.addProject}`,
 		localWrite("add a project folder", "shipfr project add <folder>"),

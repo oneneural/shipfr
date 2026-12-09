@@ -1,3 +1,4 @@
+import { plainText } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
 import { findSecrets, maskSecrets } from "../src/index.ts";
 import { fieldAt } from "../src/secret-writes.ts";
@@ -125,6 +126,32 @@ describe("the secret patterns", () => {
 		}
 		expect(findSecrets("a short one", ["short"])).toStrictEqual([]);
 		expect(findSecrets(token)).toStrictEqual([]);
+	});
+
+	it("finds a live credential in a body's plain text, where `_` at its edges or beside a `-` reads as emphasis", () => {
+		const middle = "3DYXu2vwS88DyLgdxD6UANpgviYxgoLqHZKENcdIL";
+		for (const token of [
+			`_${middle}`,
+			`${middle}_`,
+			`__${middle}_`,
+			`3DYXu2vw-_S88DyLgdxD6UANpgviYxgoLqHZKENcdILo`,
+			`3DYXu2vw_-S88DyLgdxD6UANpgviYxgoLqHZKENcdILo`,
+		]) {
+			for (const body of [
+				`Use ${token} to call it.`,
+				`${token}`,
+				`(${token})`,
+				`id${token}x`,
+				`- ${token}`,
+			]) {
+				// What the search index holds of the body (core's entry text), masked as the store masks it.
+				const indexed = maskSecrets(plainText(body).text, [token]);
+				const pieces = token.split(/[-_]+/).filter((piece) => piece.length >= 8);
+				if (pieces.some((piece) => indexed.includes(piece))) {
+					expect({ token, body, indexed }).toBe("the token masked");
+				}
+			}
+		}
 	});
 
 	it("keeps one match where two overlap, in order", () => {

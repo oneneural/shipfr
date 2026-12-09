@@ -1882,6 +1882,7 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 - `workflow.transition_refused` (`validation_failed`): `issue move`, `issue edit --status`, `issue create --status` or `issue submit`: the move isn't a transition of the workflow, a gate of the state entered doesn't hold, or (submit) no review state can be reached (`review_state`);
   `details.reasons` lists every reason ([moving](#moving-an-issue)).
   Nothing was written.
+- `access.read_only` (`validation_failed`, exit 5): the service refused a read-only connection's call (the read token, [ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#the-refusal-ship-190-call-2)): a write method, `nextIssue` with `claim`, `listControls` with `runner`, the stop or the web app's key. `details` has `method` (or `route`) and `access: "read"`. Hint `Ask the person you work with to make this change.` Nothing was written.
 - `review.person_required` (`validation_failed`): `issue approve` or `issue request-changes` without a terminal on standard input and output, or with `--json` (`details.reason`); through the service, a token call without the CLI's terminal mark. Nothing was written ([plan reviews](#plan-reviews)).
   Also an `--override` whose refusal includes `plan_approval`, made without a terminal or with `--json` (`details.reason: "plan_approval"`, `details.reasons`) ([moving](#moving-an-issue)).
 - `request.person_required` (`validation_failed`): `request answer` of a request a person must answer, without a terminal or with `--json`; or `request withdraw` by someone other than the asker, likewise. Nothing was written ([requests](#requests)).
@@ -1944,6 +1945,8 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**New after v0.12.0-pre.1, the read token** ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#2026-12-09-the-read-token-and-the-refusal-as-built-ship-3632)): `API_ACCESS`, `API_ACCESS_WRITE_WHEN`, `ApiAccess` and `isWriteCall`; the error `access.read_only`; `read_token` in the service's record.
 
 **New after v0.12.0-pre.1, doctor** ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#shipfr-doctor-ship-147-call-3-go-note-2), [above](#doctor)): `doctor` (`doctor`; `checkHealth` on `ShipfrApi` and over HTTP, a browser route from loopback only (`service.refused` with `reason: "local_only"` from another peer); MCP's `health_check`, for 77 tools), `HealthReport`, `HealthCheck`, `HealthSummary`, `HealthProject`, `CheckHealthInput`, `HEALTH_GROUPS`, `HEALTH_CHECK_NAMES` and `DOCTOR_FINDINGS` (`doctor.node_old`, `doctor.data_folder`, `doctor.duplicate_uid`, `doctor.store`, `doctor.link_unresolved`); the error codes `doctor.problems_found` (exit 5) and `project.copy_found`.
 

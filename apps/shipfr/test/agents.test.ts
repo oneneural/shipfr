@@ -238,7 +238,7 @@ describe("mcp start --agent (AC2, AC4)", () => {
 
 		await until(() => events.filter((e) => e.type === "change").length >= 5);
 		const changes = events.flatMap((e) =>
-			e.type === "change" && e.kind !== "document.changed"
+			e.type === "change" && e.kind !== "document.changed" && e.kind !== "settings.changed"
 				? [{ kind: e.kind, actor: e.actor, agent: e.agent, session: e.session }]
 				: [],
 		);

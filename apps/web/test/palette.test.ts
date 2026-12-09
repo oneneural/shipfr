@@ -214,6 +214,7 @@ describe("the command registry (SHIP-299.1)", () => {
 			"go.docs": ["G", "D"],
 			"go.agents": ["G", "A"],
 			"go.activity": ["G", "V"],
+			"settings.open": ["G", ","],
 			"go.search": ["/"],
 			"go.project": ["⌘⇧P"],
 			reference: ["?"],

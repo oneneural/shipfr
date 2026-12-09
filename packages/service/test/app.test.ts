@@ -1,4 +1,6 @@
 import {
+	API_ACCESS,
+	API_ACCESS_WRITE_WHEN,
 	API_ROUTES,
 	MAX_REQUEST_BYTES,
 	NEXT_STEPS,
@@ -7,11 +9,13 @@ import {
 	SERVICE_STOP_ROUTE,
 	type ServiceStatus,
 	type ShipfrApi,
+	WEB_KEY_ROUTE,
 } from "@shipfr/contracts";
 import { describe, expect, it, vi } from "vitest";
-import { createServiceApp } from "../src/index.ts";
+import { createServiceApp, type ServiceAppOptions } from "../src/index.ts";
 
 const TOKEN = "s3cret-token";
+const READ_TOKEN = "r3ad-only-token";
 const PORT = 4321;
 const BASE = `http://127.0.0.1:${PORT}`;
 
@@ -46,10 +50,19 @@ function recordingApi(answer: Outcome<unknown> = ok("done")) {
 	return { api, calls };
 }
 
-function setup(api: ShipfrApi = recordingApi().api) {
+function setup(api: ShipfrApi = recordingApi().api, more: Partial<ServiceAppOptions> = {}) {
 	const onStop = vi.fn();
 	const activity = { begin: vi.fn(), end: vi.fn() };
-	const app = createServiceApp({ api, token: TOKEN, port: () => PORT, status, onStop, activity });
+	const app = createServiceApp({
+		api,
+		token: TOKEN,
+		readToken: READ_TOKEN,
+		port: () => PORT,
+		status,
+		onStop,
+		activity,
+		...more,
+	});
 	const send = (
 		path: string,
 		{
@@ -735,10 +748,18 @@ describe("the service's API routes", () => {
 		expect(calls.map(([name]) => name)).toStrictEqual(["editIssue"]);
 	});
 
-	it("keeps the settings to the token: a page can neither read nor change them (ADR 0033)", async () => {
+	it("lets a page read the settings but never change them (ADR 0033, ADR 0034)", async () => {
 		const { api, calls } = recordingApi();
 		const { app } = setup(api);
-		for (const path of [API_ROUTES.showSettings, API_ROUTES.setSettings, API_ROUTES.pruneProject]) {
+		const read = await app.request(`${BASE}${API_ROUTES.showSettings}`, {
+			method: "POST",
+			headers: { origin: BASE, "content-type": "application/json" },
+			body: "{}",
+		});
+		expect(read.status).toBe(200);
+		expect(calls.map(([name]) => name)).toStrictEqual(["showSettings"]);
+		calls.length = 0;
+		for (const path of [API_ROUTES.setSettings, API_ROUTES.pruneProject]) {
 			const fromPage = await app.request(`${BASE}${path}`, {
 				method: "POST",
 				headers: { origin: BASE, "content-type": "application/json" },
@@ -995,5 +1016,206 @@ describe("the service's own routes", () => {
 		await send(API_ROUTES.listProjects, { body: {}, headers: { authorization: "x" } });
 		expect(activity.begin).toHaveBeenCalledTimes(2);
 		expect(activity.end).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("the read token (ADR 0035)", () => {
+	const methods = Object.keys(API_ROUTES) as (keyof ShipfrApi)[];
+	const reads = methods.filter((method) => API_ACCESS[method] === "read");
+	const writes = methods.filter((method) => API_ACCESS[method] === "write");
+	const asReader = { authorization: `Bearer ${READ_TOKEN}` };
+
+	/** A service whose every call and every `calls.begin` is recorded, with a web key to refuse. */
+	function readSetup() {
+		const { api, calls } = recordingApi(ok("done"));
+		const begun = vi.fn(() => true);
+		const ended = vi.fn();
+		const read = vi.fn(async () => ok({ key: "k".repeat(43) }));
+		const service = setup(api, {
+			calls: { begin: begun, end: ended },
+			browserKey: { read } as unknown as NonNullable<ServiceAppOptions["browserKey"]>,
+		});
+		return { ...service, calls, begun, read };
+	}
+
+	it("classes every method, 48 reads and 65 writes, with two reads that write by one key", () => {
+		expect(Object.keys(API_ACCESS).sort()).toStrictEqual([...methods].sort());
+		expect([reads.length, writes.length]).toStrictEqual([48, 65]);
+		expect(API_ACCESS.checkImportBundle).toBe("write");
+		expect(API_ACCESS_WRITE_WHEN).toStrictEqual({ nextIssue: "claim", listControls: "runner" });
+		for (const method of Object.keys(API_ACCESS_WRITE_WHEN) as (keyof ShipfrApi)[]) {
+			expect(API_ACCESS[method]).toBe("read");
+		}
+	});
+
+	it.each(writes)(
+		"refuses %s with 403 access.read_only before it is checked, begun or run",
+		async (method) => {
+			const { send, calls, begun } = readSetup();
+			for (const body of [validInputs[method], {}, { not: "a key it takes" }]) {
+				const response = await send(API_ROUTES[method], { body, headers: asReader });
+				expect(response.status).toBe(403);
+				expect(await response.json()).toStrictEqual({
+					ok: false,
+					error: {
+						code: "access.read_only",
+						message: `This connection is read-only, and ${method} isn't open to it, so the service refused it. Nothing was written.`,
+						hint: "Ask the person you work with to make this change.",
+						details: { method, access: "read" },
+					},
+				});
+			}
+			expect(calls).toStrictEqual([]);
+			expect(begun).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(reads)("answers %s as the token does", async (method) => {
+		const { send, calls, begun } = readSetup();
+		const {
+			claim: _claim,
+			runner: _runner,
+			...input
+		} = validInputs[method] as Record<string, unknown>;
+		const response = await send(API_ROUTES[method], { body: input, headers: asReader });
+		expect(response.status).toBe(200);
+		expect(await response.json()).toStrictEqual(ok("done"));
+		expect(calls.map(([name]) => name)).toStrictEqual([method]);
+		expect(begun).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		["nextIssue", "claim", true],
+		["nextIssue", "claim", "yes"],
+		["nextIssue", "claim", 0],
+		["listControls", "runner", { name: "codex", controls: ["cancel"] }],
+		["listControls", "runner", ""],
+	] as const)("refuses %s given %s (%j): its writing form", async (method, key, value) => {
+		const { send, calls, begun } = readSetup();
+		const response = await send(API_ROUTES[method], {
+			body: { scope, [key]: value },
+			headers: asReader,
+		});
+		expect(response.status).toBe(403);
+		expect(await response.json()).toMatchObject({
+			error: { code: "access.read_only", details: { method, access: "read" } },
+		});
+		expect(calls).toStrictEqual([]);
+		expect(begun).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["nextIssue", "claim", false],
+		["nextIssue", "claim", null],
+		["listControls", "runner", null],
+	] as const)("answers %s with %s %j: its reading form", async (method, key, value) => {
+		const { send, calls } = readSetup();
+		const response = await send(API_ROUTES[method], {
+			body: { scope, [key]: value },
+			headers: asReader,
+		});
+		// The read token adds no check of its own: the schema judges the rest, as for the token.
+		expect(response.status).not.toBe(403);
+		const outcome = (await response.json()) as Outcome<unknown>;
+		expect(outcome.ok || outcome.error.code !== "access.read_only").toBe(true);
+		if (response.status === 200) expect(calls.map(([name]) => name)).toStrictEqual([method]);
+	});
+
+	it("refuses a write before the body's other checks: a review without the terminal mark, a page's via", async () => {
+		const { send, calls } = readSetup();
+		for (const [method, body] of [
+			["reviewPlan", { scope, ref: "ATL-1", decision: "approved" }],
+			["answerRequest", { scope, ref: "ATL-1", author: { actor: "dana", via: "web" } }],
+			["createIssue", { allow_secret: "not a boolean", dry_run: true }],
+		] as const) {
+			const response = await send(API_ROUTES[method], { body, headers: asReader });
+			expect(response.status).toBe(403);
+			expect(await response.json()).toMatchObject({ error: { code: "access.read_only" } });
+		}
+		expect(calls).toStrictEqual([]);
+	});
+
+	it("refuses the stop and the web key, and answers the status", async () => {
+		const { send, onStop, read } = readSetup();
+		const stop = await send(SERVICE_STOP_ROUTE, { body: {}, headers: asReader });
+		expect(stop.status).toBe(403);
+		expect(await stop.json()).toStrictEqual({
+			ok: false,
+			error: {
+				code: "access.read_only",
+				message: `This connection is read-only, and POST ${SERVICE_STOP_ROUTE} isn't open to it, so the service refused it. Nothing was written.`,
+				hint: "Ask the person you work with to make this change.",
+				details: { route: `POST ${SERVICE_STOP_ROUTE}`, access: "read" },
+			},
+		});
+		expect(onStop).not.toHaveBeenCalled();
+		const key = await send(WEB_KEY_ROUTE, { method: "GET", headers: asReader });
+		expect(key.status).toBe(403);
+		expect(await key.json()).toMatchObject({
+			error: { code: "access.read_only", details: { route: `GET ${WEB_KEY_ROUTE}` } },
+		});
+		expect(key.headers.get("cache-control")).toBe("no-store");
+		expect(read).not.toHaveBeenCalled();
+		// HEAD runs the GET handler: refused the same, with no body and the key never read (its file never made).
+		for (const path of [WEB_KEY_ROUTE, "/v1/web/key/", "/v1/web//key"]) {
+			const head = await send(path, { method: "HEAD", headers: asReader });
+			expect([403, 404]).toContain(head.status);
+		}
+		const head = await send(WEB_KEY_ROUTE, { method: "HEAD", headers: asReader });
+		expect(head.status).toBe(403);
+		expect(await head.text()).toBe("");
+		expect(read).not.toHaveBeenCalled();
+		const headStop = await send(SERVICE_STOP_ROUTE, { method: "HEAD", headers: asReader });
+		expect(headStop.status).not.toBe(200);
+		expect(onStop).not.toHaveBeenCalled();
+		const shown = await send(SERVICE_STATUS_ROUTE, { method: "GET", headers: asReader });
+		expect(shown.status).toBe(200);
+		// The full token still does both.
+		expect((await send(WEB_KEY_ROUTE, { method: "GET" })).status).toBe(200);
+		expect((await send(SERVICE_STOP_ROUTE, { body: {} })).status).toBe(200);
+		expect(onStop).toHaveBeenCalledOnce();
+	});
+
+	it("is refused with 401 in a URL, as the token is, and never echoed", async () => {
+		const { send, calls } = readSetup();
+		for (const query of [`?read_token=${READ_TOKEN}`, "?READ_TOKEN=x", "?a=1&%20read_token=x"]) {
+			const response = await send(`${API_ROUTES.listProjects}${query}`, {
+				body: {},
+				headers: asReader,
+			});
+			expect(response.status).toBe(401);
+			const body = await response.json();
+			expect(body).toMatchObject({
+				error: { code: "service.refused", details: { reason: "token" } },
+			});
+			expect(JSON.stringify(body)).not.toContain(READ_TOKEN);
+		}
+		expect(calls).toStrictEqual([]);
+	});
+
+	it("is a token only where one was given: a service without one refuses it as a wrong token", async () => {
+		const { api, calls } = recordingApi();
+		const app = createServiceApp({ api, token: TOKEN, port: () => PORT, status, onStop: vi.fn() });
+		const response = await app.request(`${BASE}${API_ROUTES.listProjects}`, {
+			method: "POST",
+			headers: { ...asReader, "content-type": "application/json" },
+			body: "{}",
+		});
+		expect(response.status).toBe(401);
+		expect(await response.json()).toMatchObject({
+			error: { code: "service.refused", details: { reason: "token" } },
+		});
+		expect(calls).toStrictEqual([]);
+	});
+
+	it("never stands in for a page: a read token from a page is still the read token", async () => {
+		const { send, calls } = readSetup();
+		const response = await send(API_ROUTES.editIssue, {
+			body: validInputs.editIssue,
+			headers: { ...asReader, origin: BASE, "sec-fetch-site": "same-origin" },
+		});
+		expect(response.status).toBe(403);
+		expect(await response.json()).toMatchObject({ error: { code: "access.read_only" } });
+		expect(calls).toStrictEqual([]);
 	});
 });

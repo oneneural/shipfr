@@ -35,7 +35,11 @@ export function attributed<P extends { readonly events?: EventSink | undefined }
 		...ports,
 		events: {
 			publish: (change: Change): void =>
-				events.publish(change.actor === undefined ? { ...change, ...by } : change),
+				events.publish(
+					change.kind === "settings.changed" || change.actor !== undefined
+						? change
+						: { ...change, ...by },
+				),
 		},
 	};
 }

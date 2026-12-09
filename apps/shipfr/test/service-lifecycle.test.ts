@@ -163,7 +163,7 @@ describe("the service's network boundary", () => {
 		const m = machine();
 		const service = await startService(m);
 		const token = serviceFiles(m).read()?.token ?? "";
-		const url = `${service.address}/v1/workspace`;
+		const url = `${service.address}/v1/listBackups`;
 		const post = (headers: Record<string, string>) =>
 			fetch(url, {
 				method: "POST",
@@ -172,7 +172,7 @@ describe("the service's network boundary", () => {
 			});
 
 		expect((await post({ authorization: `Bearer ${token}` })).status).toBe(200);
-		// `workspace` is outside the browser's routes: even the app's own page needs the token for it (ADR 0023).
+		// `listBackups` is outside the browser's routes: even the app's own page needs the token for it (ADR 0023).
 		const none = await post({ origin: service.address });
 		expect(none.status).toBe(401);
 		expect(await none.json()).toMatchObject({ ok: false, error: { code: "service.refused" } });
