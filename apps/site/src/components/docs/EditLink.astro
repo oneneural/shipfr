@@ -1,0 +1,29 @@
+---
+/**
+ * Starlight's EditLink with "Send feedback" beside it, on every docs page: a plain link to the bug form on GitHub,
+ * prefilled at build time with the page's address on shipfr.dev (data/site.ts), so nothing runs and nothing is sent.
+ */
+import { Icon } from "@astrojs/starlight/components";
+import Default from "@astrojs/starlight/components/EditLink.astro";
+import { docsFeedback } from "../../data/site.ts";
+---
+
+<div class="docs-meta-links sl-flex">
+	<Default />
+	<a href={docsFeedback(Astro.url.pathname)} class="sl-flex print:hidden" data-docs-feedback>
+		<Icon name="comment-alt" size="1.2em" />
+		Send feedback
+	</a>
+</div>
+
+<style>
+	.docs-meta-links {
+		flex-wrap: wrap;
+		gap: 0.75rem 1.5rem;
+	}
+	a {
+		gap: 0.5rem;
+		align-items: center;
+		text-decoration: none;
+	}
+</style>

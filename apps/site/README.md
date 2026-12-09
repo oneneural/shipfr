@@ -26,8 +26,8 @@ The build generates the reference and changelog first, then runs `astro build --
 | `src/styles/fonts.css` | Inter and Geist Mono, self-hosted, and their fallbacks: system fonts sized to their metrics, so a font that arrives late moves the text much less |
 | `src/styles/docs.css` | The docs' look: Starlight's sidebar, page, callouts, table of contents and pager restyled with the tokens |
 | `src/lib/theme.ts` | The System, Light and Dark choice, stored under Starlight's key `starlight-theme`; the theme menu's labels and keys |
-| `src/components/` | `ThemeScript` (Starlight's ThemeProvider too), `ThemeSwitch` (the theme: one icon button with a native popover menu of System, Light and Dark, at every width, hidden without JavaScript or native popovers; Starlight's ThemeSelect too), `ThemeIcon`, `Nav`, `Footer`, `DocsFooter` (Starlight's Footer), `FontPreloads` (Inter's Latin file, so it is there by the first paint) |
-| `src/components/docs/` | `Head` (Starlight's, with `FontPreloads`), `Header`, `PageTitle` and `MobileMenuFooter` (Starlight's, with the site's lockup, the breadcrumb, the theme button in the header at every width, and GitHub in the phone's menu), `ComingSoon` and `Screenshot` for the pages, `GitHubMark` |
+| `src/components/` | `ThemeScript` (Starlight's ThemeProvider too), `ThemeSwitch` (the theme: one icon button with a native popover menu of System, Light and Dark, at every width, hidden without JavaScript or native popovers; Starlight's ThemeSelect too), `ThemeIcon`, `Nav`, `Footer` (its "Send feedback" opens GitHub's issue chooser), `DocsFooter` (Starlight's Footer), `FontPreloads` (Inter's Latin file, so it is there by the first paint) |
+| `src/components/docs/` | `Head` (Starlight's, with `FontPreloads`), `EditLink` (Starlight's, with "Send feedback" beside it: the bug form, prefilled at build time with the page's address), `Header`, `PageTitle` and `MobileMenuFooter` (Starlight's, with the site's lockup, the breadcrumb, the theme button in the header at every width, and GitHub in the phone's menu), `ComingSoon` and `Screenshot` for the pages, `GitHubMark` |
 | `src/lib/docs-regions.ts` | The docs' HTML step, a hast plugin on Astro's Markdown processor (Sätteri): each table in a focusable region named after the heading above it, and each `<ComingSoon />` named after its section. `src/lib/regions.ts` keeps a page's region names apart |
 | `src/components/landing/` | The landing page's sections, the copy box, and `MobileMenu.tsx`, the phone's menu and the site's only React island |
 | `src/components/ui/` | shadcn/ui on Base UI: `button.tsx`, `sheet.tsx` (with `cn` in `src/lib/utils.ts`) |
@@ -35,7 +35,7 @@ The build generates the reference and changelog first, then runs `astro build --
 | `src/layouts/Site.astro` | The pages outside `/docs/`: `src/pages/`. A page gives its `path` (its canonical URL and sharing card) or says `noindex`, as the 404 page does |
 | `src/content/docs/docs/` | The docs, served at `/docs/`; the sidebar and the code blocks' settings are in `astro.config.mjs`. The build generates the pages in `docs/reference/` |
 | `src/content/i18n/en.json` | Starlight's labels the site changes, such as "Search the docs" |
-| `src/data/site.ts` | The addresses and the copy every page shares |
+| `src/data/site.ts` | The addresses and the copy every page shares, and the docs pages' feedback link (`docsFeedback`) |
 | `src/data/hero.ts` | The hero video: its two cuts, its chapters and the loop's length. A new cut changes this file and `public/video/` |
 | `src/data/terminal.ts` | The hero's terminal: an agent's turn, a step for each chapter, as the released CLI printed it, and how it was made |
 | `src/data/issue-file.ts` | The issue file the landing page shows, as the released CLI wrote it, and how it was made |
