@@ -638,6 +638,16 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
 - **Entries:** deflate (`deflateRawSync`), or stored when that is not smaller; CRC-32 from `node:zlib`; UTF-8 names (flag bit 11); DOS time in UTC and the extended timestamp field (0x5455) in UTC seconds; made by Unix, files 0644 (or the entry's own `mode`, as `review.key`'s 0600) and folders 0755. No ZIP64, data descriptors, comments or encryption.
 - **Private:** `open(target, { private: true })`, as a backup opens, creates the temporary file and the target at 0600 instead of 0644.
 
+## Writing a static site
+
+`shipfr export site` ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#the-folder-call-11)) writes its folder with `createSiteFolderWriter()` (`site-folder.ts`):
+
+- **`locate(target)`** answers the target with its parent folder's real path, so core can refuse one inside `.shipfr/` before anything is made; a parent that isn't there is `io.failure`.
+- **`open(target)`** claims the target with `mkdir` (anything there, or a second export claiming it, is `exists`) and makes a hidden temporary folder beside it (`tempPath`).
+- **`add(path, bytes)`** writes each file under the temporary folder with `wx`, making its folders; a path with an empty, `.` or `..` segment is refused.
+- **`commit(at)`** sets every file's and folder's modification time to `at` (the newest selected record's), then renames the temporary folder over the empty claim. Anything that appeared in the claim meanwhile is never replaced: the answer is `exists` and the temporary folder is removed.
+- A failed write or rename, and `abort`, remove the temporary folder and the claim, so nothing is left.
+
 ## Backups, `backups/`
 
 `shipfr backup create` ([ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md)) writes a private zip with the writer above: the project's archive, then `shipfr-backup/` with `backup.json`, `runtime.json` and `review.key`.

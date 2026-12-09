@@ -1052,6 +1052,22 @@ They take `import bundle`'s modes, flags, usage errors and results, above; `--na
   `descriptor`, `issue`, `milestone`, `workflow`, `comment`, `review`, `evidence`, `git_link`, `execution`, `import`, `document`, `image`, `other`; `.shipfr/git-links/` files are `git_link`, "Git links" in the text), `file_bytes` (the files' size before compression), `skipped` (`path`, `reason`: `symlink`, `not_regular`, `too_large` or `unreadable`) and `left_out` (the manifest's items, in order).
 - Text output: `Exported ATL  Atlas to ~/out/atlas.zip: 2 issues, 1 milestone, 2 documents, 1 image.`, the archive's size, its files and their bytes, the revision, its folder, each skipped file with why, what is left out, and how to unpack it: `unzip atlas.zip && cd atlas && shipfr project add`.
 
+## Exporting a static site
+
+`export site` writes the selected issues, documents and decisions as a folder of read-only HTML pages that open from `file://` with no server, with the manifest `shipfr-site.json` ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#a-read-only-static-site-ship-202-calls-10-11-12)). The command is `export.site`.
+
+- It runs in the CLI's own process through `exportSite` (`SiteExporter`, beside `ShipfrApi`), never through the service, and writes nothing in the project.
+- **The selection:** `--issues <ref...>` (refs, or a comma list), the filters of `issue list` (`--status`, `--label`, `--milestone`, `--epic`, `--cycle`, `--release`, each repeatable), `--view <ref>`, or `--all-issues` alone; `--docs <mount-or-path...>` (a mount key, a document's path from the project root, a folder or `.`); `--decisions` (the `decision` series). `--comments` adds each issue's comments to its page.
+  No selection is `invalid_input` (exit 2) naming the flags; `--all-issues` with another issue flag, or a `--docs` value that names nothing, is `invalid_input` too.
+- **`--output <folder>`** (relative to the current directory) names the folder; without it, `<project folder name>-site` in the current directory. **`--title <text>`** names the site; without it, the project's name.
+  Anything at the target is `export.exists` (exit 4), and it is never replaced. A target inside the project's `.shipfr/` is `invalid_input` (exit 2). The pages are written into a hidden folder beside the target and renamed into place; a failure leaves nothing.
+- **Links** to a selected page go to it, relative, naming a file. A link to an issue, record or document the selection leaves out is plain text titled "Not in this snapshot"; `http`, `https` and `mailto` links stay; any other link is text.
+  A local image `images.ts` allows is copied to `assets/<its path>`; any other image, and every remote one, is its alt text. What is left out is listed in the manifest's `left_out`.
+- **A secret** in a selected page is `content.secret` (exit 5) with `details` `path`, `field`, `pattern` and `line`, and nothing is written; **`--allow-secret`** writes it, lists it in `allowed_secrets` and warns `content.secret_allowed`.
+- A selected record or image changed while exporting is `export.changed` (exit 4, retryable) with `details.paths`, and nothing is left. The same selection of an unchanged project gives the same bytes, each file with the newest selected record's time.
+- The data (`--json`) is `SiteExport`: `project`, `output` (absolute), `title`, `issues`, `documents`, `images`, `files` (with the manifest), `bytes`, `left_out` (`target`, `kind`: `issue`, `document` or `image`, `from`) and `allowed_secrets` (`path`, `pattern`).
+- Text output: `Exported Atlas to ~/atlas-site: 2 issues, 1 document, 1 image.`, the folder's files and bytes, `Open ~/atlas-site/index.html in a browser`, what is shown as text and why, any secret written because of `--allow-secret`, and that nothing in the project was written.
+
 ## Backing up a project
 
 `backup create` backs up one project and its runtime state to one zip, and `backup list` lists the backups ([ADR 0032](../../../docs/adr/0032-backup-restore-and-format-upgrades.md#making-a-backup-calls-6-11)). The commands are `backup.create` and `backup.list`.

@@ -150,6 +150,7 @@ async function run(
 			return `${CWD}/${path}`;
 		},
 		exportArchive: refuse,
+		exportSite: refuse,
 		writeBackup: refuse,
 		restoreBackupInto: refuse,
 		trustBackupKey: refuse,

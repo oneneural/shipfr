@@ -25,6 +25,7 @@ import type {
 	RetentionSet,
 	ServiceStatus,
 	ShipfrError,
+	SiteRenderer,
 	TrustRecord,
 } from "@shipfr/contracts";
 import type { BodyLineEdit, NestedMapping, NewExecutionEntry } from "@shipfr/markdown";
@@ -2495,6 +2496,8 @@ export interface Ports {
 	readonly activity?: ActivityStore;
 	/** Writing archives (ADR 0025): only the CLI's in-process ShipFR has it; `export archive` needs it. */
 	readonly archive?: ArchivePorts;
+	/** Writing static sites (ADR 0034): only the CLI's in-process ShipFR has it; `export site` needs it. */
+	readonly site?: SitePorts;
 	/** ShipFR's own live credentials, for the secret detector (ADR 0033); none: only the patterns are looked for. */
 	readonly credentials?: CredentialSource;
 	/** One call's secret policy (ADR 0033), set by the API for each write; none: a secret refuses, unallowed. */
@@ -2699,6 +2702,40 @@ export interface ArchiveWriter {
 export interface ArchivePorts {
 	readonly files: ShipfrFilesReader;
 	readonly writer: ArchiveWriter;
+	/** The ShipFR version the manifest names. */
+	readonly version: string;
+}
+
+/** A static site being written into a hidden folder beside its target; nothing is at the target until `commit`. */
+export interface SiteSink {
+	/** One file, by its path in the site (`issues/ATL-1.html`); its folders are made as needed. */
+	add(path: string, bytes: Uint8Array): Promise<void>;
+	/**
+	 * Gives every file and folder `modifiedAt` (ISO 8601), then renames the folder into place, never over anything there
+	 * (`exists`, the temporary folder removed).
+	 */
+	commit(modifiedAt: string): Promise<{ readonly kind: "written" } | { readonly kind: "exists" }>;
+	/** Removes the temporary folder and the target's placeholder; nothing is left behind. */
+	abort(): Promise<void>;
+}
+
+export type SiteOpen =
+	| { readonly kind: "opened"; readonly sink: SiteSink }
+	| { readonly kind: "exists" };
+
+/** Writes a static site's folder (ADR 0034): a parent folder that can't be read or written throws `io.failure`. */
+export interface SiteWriter {
+	/** The target with its parent's real path, to check it is not inside the project's `.shipfr/`; touches nothing. */
+	locate(target: string): Promise<string>;
+	open(target: string): Promise<SiteOpen>;
+}
+
+/** What `export site` needs beyond the reads: only the process that asked has it, never the service. */
+export interface SitePorts {
+	readonly files: ShipfrFilesReader;
+	readonly writer: SiteWriter;
+	/** The web app's static renderer, loaded only when a site is exported. */
+	renderer(): Promise<SiteRenderer>;
 	/** The ShipFR version the manifest names. */
 	readonly version: string;
 }

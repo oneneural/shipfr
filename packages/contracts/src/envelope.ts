@@ -124,6 +124,7 @@ export const COMMAND_NAMES = [
 	"import.bundle",
 	"export.bundle",
 	"export.archive",
+	"export.site",
 	"backup.create",
 	"backup.list",
 	"backup.restore",

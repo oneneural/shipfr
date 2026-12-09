@@ -4,11 +4,13 @@ import type {
 	BackupKeyTrusted,
 	BackupRestored,
 	ExportArchiveInput,
+	ExportSiteInput,
 	McpControl,
 	Outcome,
 	RestoreIntoInput,
 	ServiceControl,
 	ShipfrApi,
+	SiteExport,
 	TrustBackupKeyInput,
 	WriteBackupInput,
 } from "@shipfr/contracts";
@@ -63,6 +65,11 @@ export interface CliIo {
 	 * `output` is relative to `cwd`; never replaces a file.
 	 */
 	exportArchive(input: ExportArchiveInput): Promise<Outcome<ArchiveExport>>;
+	/**
+	 * Writes a static site (`export site`, ADR 0034) in this process, never through the service. `output` is relative
+	 * to `cwd`; never replaces anything.
+	 */
+	exportSite(input: ExportSiteInput): Promise<Outcome<SiteExport>>;
 	/**
 	 * Writes a backup to `--output` (`backup create`, ADR 0032) in this process, never through the service. `output` is
 	 * relative to `cwd`; never replaces a file.

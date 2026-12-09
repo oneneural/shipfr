@@ -2,6 +2,7 @@ node_modules/
 dist/
 apps/shipfr/release/
 apps/shipfr/web/
+apps/shipfr/static/
 coverage/
 *.tsbuildinfo
 .env
