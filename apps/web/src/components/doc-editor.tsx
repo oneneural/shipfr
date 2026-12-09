@@ -508,7 +508,14 @@ function DiscardDialog({ onDiscard }: { onDiscard: () => void }): ReactElement {
 				>
 					Keep editing
 				</AlertDialogClose>
-				<Button variant="destructive" size="sm" data-doc-discard-confirm="" onClick={onDiscard}>
+				<Button
+					variant="outline"
+					size="sm"
+					// A filled destructive button falls below 4.5:1 in dark: the word carries the colour.
+					className="text-destructive"
+					data-doc-discard-confirm=""
+					onClick={onDiscard}
+				>
 					Discard
 				</Button>
 			</div>

@@ -8,6 +8,7 @@ import { heldIssues } from "../issues.ts";
 import { useNow } from "../lib/hooks.ts";
 import { beginProjectSave } from "../saves.ts";
 import { projectRef } from "../state.ts";
+import { CodedText, Hint } from "./hint.tsx";
 import {
 	AlertDialog,
 	AlertDialogClose,
@@ -25,7 +26,13 @@ type Phase =
 	| { readonly kind: "reading" }
 	| { readonly kind: "asking" }
 	| { readonly kind: "resetting" }
-	| { readonly kind: "said"; readonly title: string; readonly message: string };
+	| {
+			readonly kind: "said";
+			readonly title: string;
+			readonly message: string;
+			/** A refusal's next step, shown under the message. */
+			readonly hint?: string | undefined;
+	  };
 
 /**
  * Ends every live claim in a project, after a confirmation that names how many and whose (SHIP-289.9, ADR 0020), as
@@ -108,7 +115,8 @@ export function ResetClaimsDialog({
 		setPhase({
 			kind: "said",
 			title: "Claims not reset",
-			message: hint === undefined ? message : `${message} ${hint}`,
+			message,
+			hint,
 		});
 	};
 
@@ -132,13 +140,15 @@ export function ResetClaimsDialog({
 		<AlertDialog open={open} onOpenChange={onOpenChange}>
 			<AlertDialogContent initialFocus={cancel} data-reset-claims={phase.kind}>
 				<AlertDialogTitle className="mb-2 font-medium text-base">{title}</AlertDialogTitle>
-				<AlertDialogDescription
-					data-reset-message=""
-					className="text-muted-foreground"
-					aria-live="polite"
-				>
-					{body}
-				</AlertDialogDescription>
+				{/* One live region: a refusal's next step is heard with its message. */}
+				<div aria-live="polite">
+					<AlertDialogDescription data-reset-message="" className="text-muted-foreground">
+						<CodedText text={body} />
+					</AlertDialogDescription>
+					{phase.kind === "said" && phase.hint !== undefined ? (
+						<Hint text={phase.hint} className="mt-1" />
+					) : null}
+				</div>
 				<div className="mt-4 flex justify-end gap-2">
 					<AlertDialogClose
 						ref={cancel}
@@ -149,8 +159,10 @@ export function ResetClaimsDialog({
 					</AlertDialogClose>
 					{confirm === null ? null : (
 						<Button
-							variant="destructive"
+							variant="outline"
 							size="sm"
+							// A filled destructive button falls below 4.5:1 in dark: the word carries the colour.
+							className="text-destructive"
 							data-reset-confirm=""
 							disabled={phase.kind === "resetting"}
 							onClick={() => void reset()}

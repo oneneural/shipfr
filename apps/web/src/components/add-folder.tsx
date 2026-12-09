@@ -16,6 +16,7 @@ import {
 import { addFolder } from "../shortcuts.ts";
 import { projectRef } from "../state.ts";
 import { CopyCommand } from "./copy-command.tsx";
+import { CodedText, Hint } from "./hint.tsx";
 import { Button } from "./ui/button.tsx";
 import { Field, INPUT } from "./ui/field.tsx";
 import { FormDialog } from "./ui/form-dialog.tsx";
@@ -325,8 +326,10 @@ function CopyChoice({
 			) : null}
 			{refusal === null ? null : (
 				<div role="alert" data-add-folder-refusal="" className="flex flex-col gap-0.5 text-sm">
-					<p className="text-destructive">{refusal.message}</p>
-					{refusal.hint === null ? null : <p className="text-muted-foreground">{refusal.hint}</p>}
+					<p className="text-destructive">
+						<CodedText text={refusal.message} />
+					</p>
+					{refusal.hint === null ? null : <Hint text={refusal.hint} />}
 				</div>
 			)}
 		</fieldset>

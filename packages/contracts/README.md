@@ -70,6 +70,7 @@ The types and constants every ShipFR package shares, so the CLI, the MCP server 
 - **Format upgrades** (`upgrade.ts`, ADR 0032): `UpgradeProjectInput`, `ProjectUpgrade` and its rows (`UpgradeVersionCount`, `UpgradeStepUse`, `UpgradeFile`, `UpgradeDiffLine`, `UpgradeLeft`, `UpgradeSnapshot`), the error `upgrade.stale_plan`, the warning `upgrade.file_invalid` and the note `schema.upgrade_available`.
 - **MCP:** `McpControl` (what `shipfr mcp start` calls, with the actor and the profile), `SearchPage` and `ProjectPage` (a list page with `next_cursor`; `ProjectPage` adds `total`).
 - **The `--json` envelope:** `Envelope`, `ENVELOPE_VERSION`; documented in [the CLI's output reference](../cli/docs/output.md).
+- **Command arguments** (`command-arguments.ts`): `COMMAND_ARGUMENTS`, how many arguments each CLI command needs before its flags, by its words; the web copies a hint's `shipfr` command only when it gives them all, so it never copies a command that would fail on a missing argument, and the CLI's tests keep it equal to its command table.
 - `FORMAT_VERSION`: the file format version, 1 ([ADR 0001](../../docs/adr/0001-file-format-v1.md)).
 
 Codes are added when a task first uses them.
