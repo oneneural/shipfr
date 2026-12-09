@@ -31,7 +31,7 @@ pnpm --filter @shipfr/site deploy:check           # wrangler deploy --dry-run, a
 | `src/data/site.ts` | The addresses and the copy every page shares |
 | `src/data/hero.ts` | The hero video: its two cuts, its chapters and the loop's length. A new cut changes this file and `public/video/` |
 | `src/data/issue-file.ts` | The issue file the landing page shows, as the released CLI wrote it, and how it was made |
-| `public/video/` | The hero video's cuts and posters (placeholder posters until the cuts land); `public/og.png` is the sharing image |
+| `public/video/` | The hero video's two cuts and their posters, the only video files in Git; `public/og.png` is the sharing image |
 
 ## Deploy: Cloudflare Workers Builds
 

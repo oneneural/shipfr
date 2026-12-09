@@ -17,7 +17,7 @@ const loading = async (page: Page): Promise<void> => {
 	await page.route(VIDEO, () => {});
 };
 
-/** Answers every request for the hero video with a 404, as the site does until the cuts land. */
+/** Answers every request for the hero video with a 404, as a missing or unreachable cut would. */
 const missing = async (page: Page): Promise<void> => {
 	await page.route(VIDEO, (route) => route.fulfill({ status: 404, body: "" }));
 };
@@ -385,6 +385,32 @@ describe.skipIf(browser === null)("the landing page", () => {
 				const poster = await posterOf(page);
 				expect(new URL(poster.src).pathname, `${width} px`).toBe(cut.poster);
 				expect(poster.loaded).toBe(true);
+			} finally {
+				await close();
+			}
+		}
+	});
+
+	test("plays the right cut", async () => {
+		for (const [width, cut] of [
+			[1280, HERO.wide],
+			[390, HERO.portrait],
+		] as const) {
+			const { page, pageErrors, close } = await openPage("/", { width });
+			try {
+				// HAVE_CURRENT_DATA (2): the cut's first frame is decoded, so the browser can draw it over the poster.
+				await expect
+					.poll(() => js<number>(page, `document.querySelector("video").readyState`), {
+						timeout: 5000,
+					})
+					.toBeGreaterThanOrEqual(2);
+				const video = await js<{ src: string; muted: boolean; loop: boolean }>(
+					page,
+					`(() => { const video = document.querySelector("video"); return { src: video.currentSrc, muted: video.muted, loop: video.loop }; })()`,
+				);
+				expect(video.src.endsWith(cut.src), `${video.src} at ${width} px`).toBe(true);
+				expect({ muted: video.muted, loop: video.loop }).toEqual({ muted: true, loop: true });
+				expect(pageErrors).toEqual([]);
 			} finally {
 				await close();
 			}
