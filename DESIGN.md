@@ -205,7 +205,9 @@ How ShipFR looks, moves and speaks, for people and coding agents changing the we
 
 ## Overview
 
-ShipFR is a local-first way for solo developers to plan, document and ship with their coding agents: issues, docs and decisions as Markdown files, one local web app, a CLI and an MCP server over the same files. The interface should feel effortless: the important information is in view, a common action takes one keystroke, and the screen stays quiet until something needs attention. ShipFR has its own identity, layout and brand.
+ShipFR is a local-first way to plan, document and ship with your coding agents: issues, docs and decisions in one place, a powerful agent harness for solo developers building complex software.
+The issues, docs and decisions are Markdown files, with one local web app, a CLI and an MCP server over the same files.
+The interface should feel effortless: the important information is in view, a common action takes one keystroke, and the screen stays quiet until something needs attention. ShipFR has its own identity, layout and brand.
 
 Principles:
 
@@ -310,6 +312,9 @@ Motion is subtle, fast and purposeful: it shows where something came from and wh
 
 - Use short sentences and familiar verbs. Use sentence case for headings, buttons and menus. Call the same thing an issue, a doc, a claim or a milestone in the web app, CLI and MCP.
 - Say what happened, what was saved and what the person can do next. Say a draft is safe only when it was kept: "Couldn't update ATL-12. Your draft is safe. Review the newer version and try again."
+- ShipFR describes itself in the website's words everywhere (`apps/site/src/data/site.ts`), shortened only to fit a place, such as the package description or `shipfr --help`.
+  The headline: "Plan, document and ship with your coding agents." The line: "Issues, docs and decisions in one place. A powerful agent harness for solo developers building complex software." The tagline: "Ship. For real."
+- ShipFR is never called "project management". Only the brand statement names project management, as what ShipFR is not.
 - Satire belongs in brand lines, the brand statement and launch posts, and never names another product. The brand line, "Plans are cheap. This ship is for real.", sits under the headline of the README and the website; the sign-off, "Ship. For real.", closes the README and the website's footer.
 - Every screen of the app stays literal: the web app, empty states, help, CLI and MCP output, errors, recovery steps and accessibility text.
 - An empty state gives one short sentence and the next action. An empty project says "No issues yet" and how to create the first issue; a filtered list with no matches offers to clear the filters. Keep any illustration smaller than the text.
