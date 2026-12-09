@@ -543,6 +543,7 @@ Built as recorded: `read_token` in the record, `API_ACCESS` and `API_ACCESS_WRIT
 - **`ServiceRecord.read_token` is optional** in `@shipfr/store`: a record without it, or with one that isn't a string, reads as an older service's, with no read token. A record never reads as a full one with a bad read token.
 - **Both digests are compared on every bearer,** so the time an answer takes doesn't say which token a guess was near.
 - **A `createServiceApp` given no read token** (a test's, or a caller's that makes none) refuses one as a wrong token: 401, `reason: "token"`.
+- **A credential that starts or ends with `_` is masked in the index.** The full check found that the search index's plain text drops a `_` run at a token's edge, or beside a `-`, as emphasis, so a token shaped like that (about one in twenty) was indexed unmasked and found by search. `findSecrets` now looks for each form `plainText` can leave of a live credential too. This was true of the token before this record; two tokens made it twice as likely.
 - **The funnel holds the read token** wherever it holds the token: in the service, and in an MCP process that reads the record, though it sends only the token until SHIP-363.3.
 
 What tests it:

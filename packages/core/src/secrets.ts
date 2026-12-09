@@ -1,4 +1,5 @@
 import type { SecretPattern } from "@shipfr/contracts";
+import { plainText } from "@shipfr/markdown";
 
 /**
  * One secret found in a text (ADR 0033): its pattern and where it is, never its value. `start` and `end` are UTF-16
@@ -92,7 +93,7 @@ export function findSecrets(text: string, credentials: readonly string[] = []): 
 			found.push({ pattern, start: match.index, end: match.index + match[0].length });
 		}
 	}
-	for (const credential of new Set(credentials)) {
+	for (const credential of new Set(credentials.flatMap(credentialForms))) {
 		if (credential.length < CREDENTIAL_MIN) continue;
 		let at = text.indexOf(credential);
 		while (at !== -1) {
@@ -121,6 +122,33 @@ export function findSecrets(text: string, credentials: readonly string[] = []): 
 	}
 	return kept;
 }
+
+/**
+ * A live credential as written, and each form a body's plain text (`plainText`, what the search index holds) can leave
+ * of it: a base64url token's `_` runs at its edges, or beside a `-`, read as emphasis marks and dropped. Each edge is
+ * dropped or kept by what stands beside it, so the four ways are all looked for: a token that starts or ends with `_`
+ * is still found, and masked, in the index (ADR 0033).
+ */
+function credentialForms(credential: string): readonly string[] {
+	const known = FORMS.get(credential);
+	if (known !== undefined) return known;
+	const plain = (text: string): string => plainText(text).text;
+	const forms = [
+		...new Set([
+			credential,
+			plain(credential),
+			plain(`${credential}a`).slice(0, -1),
+			plain(`a${credential}`).slice(1),
+			plain(`a${credential}a`).slice(1, -1),
+		]),
+	];
+	// A service's credentials change only at a start: a few kept is every one in use.
+	if (FORMS.size >= 16) FORMS.clear();
+	FORMS.set(credential, forms);
+	return forms;
+}
+
+const FORMS = new Map<string, readonly string[]>();
 
 const PREFIXES: Readonly<Record<Exclude<SecretPattern, "shipfr_credential">, readonly string[]>> = {
 	private_key: ["PRIVATE KEY-----"],
