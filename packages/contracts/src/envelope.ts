@@ -165,6 +165,7 @@ export const COMMAND_NAMES = [
 	"server.info",
 	"workspace",
 	"open",
+	"feedback",
 	"shipfr",
 	"shipfr.start",
 ] as const;

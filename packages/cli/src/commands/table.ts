@@ -85,6 +85,7 @@ export const GROUPS: Readonly<Record<string, CommandGroup>> = {
 	activity: "machine",
 	diagnostics: "machine",
 	doctor: "machine",
+	feedback: "machine",
 	next: "shortcuts",
 	context: "shortcuts",
 };

@@ -4,9 +4,9 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 
 ## Interface
 
-- `runCli({ argv, cwd, env, stdin, readFile, stdout, stderr, api, service, mcp, browser, holders, user?, version })`: runs one command and returns the exit code.
+- `runCli({ argv, cwd, env, stdin, readFile, stdout, stderr, api, service, mcp, browser, holders, user?, version, host? })`: runs one command and returns the exit code.
   `api` is in-process or the service client (`apps/shipfr` decides per command); `service` is the `ServiceControl` the `service` commands call; `mcp` is the `McpControl` whose `serve()` `mcp start` runs, and whose `setup()` and `doctor()` `mcp setup` and `mcp doctor` run;
-  `browser` (`{ open(url) }`, answering whether a browser started) is what `open` opens the link with.
+  `browser` (`{ open(url) }`, answering whether a browser started) is what `open` and `feedback` open the link with; `host` (`{ platform, node }`) is the machine `feedback` names in its link.
   `holders` (`HolderTokens`: `tokenFor(actor)`, and `existingToken(actor)`, which `issue edit --status` uses and which never creates one) gives the claim commands the actor's token, and `user` is the OS user name, the actor when neither `--actor` nor `SHIPFR_ACTOR` names one.
   It reads nothing from `process` or the filesystem; `apps/shipfr` passes the real values and tests pass their own.
   `stdin` (`{ isTTY, readAll() }`) and `readFile(path)` are read only for `--body-file` and `--input` (`issue create` and `issue edit`).
@@ -15,7 +15,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 ## Commands
 
 The grammar is `shipfr <noun> <verb> [ref] [flags]` ([ADR 0034](../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#one-grammar-and-help-ship-99-call-1)).
-A noun with one action is its word alone (`open`, `search`, `inbox`, `activity`, `workspace`, `home`, `doctor`, `diagnostics`, `prune`).
+A noun with one action is its word alone (`open`, `search`, `inbox`, `activity`, `workspace`, `home`, `doctor`, `diagnostics`, `feedback`, `prune`).
 `next` and `context` are shortcuts of `issue next` and `issue context`, listed last in help.
 The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients run, are left out of help and still run.
 
@@ -342,6 +342,8 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
   Each finding has a code and a fix; it changes nothing, starts no service, and exits 5 (`doctor.problems_found`) when one fails.
 - `shipfr diagnostics [--output FILE | --output -]`: writes one JSON file about this machine's ShipFR to read before sharing it, `shipfr-diagnostics-<UTC time>.json` here by default, readable only by you: versions, settings, the data folder's files and modes, the service, each project by key with counts and codes, the service log's last 200 lines ([output](docs/output.md#diagnostics)).
   Secrets masked, no content, names or absolute paths; never replaces a file (`diagnostics.exists`, exit 4); nothing is sent.
+- `shipfr feedback [--bug | --idea] [--no-browser]`: opens GitHub's bug report form (the default) or feature request form in the browser, filled in with the ShipFR version, the OS name (the form asks you to add its version) and, for a bug, the Node version, and prints the link (`--json`: `{ form, url, opened }`).
+  The link holds nothing else: no path, project or doctor output. It takes no `--project`, starts no service and makes no request; a browser that won't start is warning `browser.open_failed`.
 - `shipfr service start [--port N] [--foreground]`: starts one background service for the user on 127.0.0.1 and prints its address and pid; when one runs, reports it and changes nothing.
   The port is `--port`, else `SHIPFR_SERVICE_PORT`, else the port setting, else one the OS picks; a taken port is `service.start_failed` with `details.reason: "port_in_use"`, never another port.
   `--foreground` runs the service in this process until it stops (what the background start runs).

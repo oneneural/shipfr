@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Envelope, WebOpen } from "@shipfr/contracts";
 import type { Browser, Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
-import { machine } from "./harness.ts";
+import { machine, VERSION } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
 import { browser, js, PANE_COOKIE, shows } from "./web-harness.ts";
 
@@ -173,11 +173,42 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 		await page.keyboard.press("?");
 		await shows(page, `document.querySelector(${JSON.stringify(REFERENCE)}) === null`);
 
-		// The mouse: the sidebar's Keyboard shortcuts.
+		// The mouse: Keyboard shortcuts in the sidebar's Help menu (SHIP-366). Closing it gives focus back to Help.
+		await page.click("[data-help-menu]");
+		// Its key is announced through aria-keyshortcuts, as the old sidebar row's was: the ? chip is hidden.
+		await page.waitForSelector("[data-open-shortcuts]");
+		expect(
+			await js(
+				page,
+				`document.querySelector("[data-open-shortcuts]").getAttribute("aria-keyshortcuts")`,
+			),
+		).toBe("?");
 		await page.click("[data-open-shortcuts]");
 		await page.waitForSelector(REFERENCE);
 		await page.keyboard.press("Escape");
-		await shows(page, `document.activeElement?.hasAttribute("data-open-shortcuts")`);
+		await shows(page, `document.querySelector(${JSON.stringify(REFERENCE)}) === null`);
+		await shows(page, `document.activeElement?.hasAttribute("data-help-menu")`);
+
+		// The same menu's Docs and Send feedback: links to a new tab, with no referrer, so this page's address (a project's
+		// key, this machine's port) never goes with them; Send feedback is the bug report form with the version filled in.
+		await page.click("[data-help-menu]");
+		await page.waitForSelector("[data-send-feedback]");
+		expect(
+			await js(
+				page,
+				`["[data-help-docs]", "[data-send-feedback]"].map((s) => { const a = document.querySelector(s); return [a.textContent, a.getAttribute("href"), a.target, a.rel]; })`,
+			),
+		).toStrictEqual([
+			["Docs", "https://shipfr.dev/docs/", "_blank", "noopener noreferrer"],
+			[
+				"Send feedback",
+				`https://github.com/oneneural/shipfr/issues/new?template=bug_report.yml&version=${encodeURIComponent(VERSION)}`,
+				"_blank",
+				"noopener noreferrer",
+			],
+		]);
+		await page.keyboard.press("Escape");
+		await shows(page, `document.querySelector("[data-send-feedback]") === null`);
 
 		// The palette's command, which shows the same key. Keys typed at once after Ctrl+K reach its input: it has focus
 		// as it opens, not a frame later (SHIP-304).

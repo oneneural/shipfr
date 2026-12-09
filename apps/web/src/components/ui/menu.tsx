@@ -85,6 +85,23 @@ export function MenuItem({
 	);
 }
 
+/** A link in a menu, styled as an item: an `<a>`, so it opens as a link does (a new tab with `target`). */
+export function MenuLinkItem({
+	className,
+	...props
+}: ComponentProps<typeof BaseMenu.LinkItem>): ReactElement {
+	return (
+		<BaseMenu.LinkItem
+			data-slot="menu-item"
+			className={cn(
+				"flex h-8 cursor-default select-none items-center gap-2 rounded-sm px-2 text-sm outline-none data-highlighted:item-highlight",
+				className,
+			)}
+			{...props}
+		/>
+	);
+}
+
 /** One of a few choices: the chosen one is checked, and picking one closes the menu. */
 export function MenuRadioItem({
 	className,

@@ -149,7 +149,7 @@ export interface AppIo {
 	 * error handlers share the credentials it holds. One over `stderr` when left out.
 	 */
 	readonly logs?: LogFunnel;
-	/** Tests only: what `shipfr open` opens links with, instead of the system's browser. */
+	/** Tests only: what `shipfr open` and `shipfr feedback` open links with, instead of the system's browser. */
 	readonly browser?: Browser;
 	/** Tests only: run in-process even while a service runs, to race the two. */
 	readonly service?: "off";
@@ -509,6 +509,8 @@ export function main(io: AppIo): Promise<number> {
 				),
 		}),
 		browser: io.browser ?? systemBrowser(io.platform, io.env),
+		// What `shipfr feedback` fills its form in with (SHIP-366).
+		...(io.node === undefined ? {} : { host: { platform: io.platform, node: io.node } }),
 		holders: heldTokens(createHolderTokens(resolveDataFolder(io)), logs.hold),
 		version: VERSION,
 	});
