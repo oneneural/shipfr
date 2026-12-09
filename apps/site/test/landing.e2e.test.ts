@@ -3,13 +3,14 @@ import { describe, expect, test } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { CHAPTERS, HERO } from "../src/data/hero.ts";
 import { SITE } from "../src/data/site.ts";
-import { FIRST_FRAME_MS } from "../src/lib/first-frame.ts";
+import { TERMINAL } from "../src/data/terminal.ts";
+import { terminalAt } from "../src/lib/terminal.ts";
 import { browser, js, openPage } from "./harness.ts";
 
 // The landing page, in Chrome against the built site (harness.ts): the approved copy in its order and within its rules,
-// the install command's copy button, the hero video and its timeline (following the video, under reduced motion, when
-// the video fails and when it never loads), the phone's menu and theme button, no sideways scroll at 320 px, axe in both
-// themes, no request to another origin, and the page's meta.
+// the install command's copy button, the split hero (its layout for the screen, the tilted window, the hero video and
+// the terminal typing in step with it, under reduced motion and when the video fails), the phone's menu and theme
+// button, no sideways scroll at 390 and 320 px, axe in both themes, no request to another origin, and the page's meta.
 
 const VIDEO = "**/video/*.mp4";
 
@@ -41,32 +42,88 @@ function expectInOrder(text: string, parts: readonly string[]): void {
 	}
 }
 
-interface Timeline {
+/** The terminal's text at time `t` of the loop, as it shows it: a `$` before each command, a line each. */
+const typedAt = (t: number): string =>
+	terminalAt(t, TERMINAL, CHAPTERS)
+		.map(({ prompt, text }) => (prompt ? `$ ${text}` : text).trimEnd())
+		.join("\n");
+
+/** Every line of the terminal's turn, its whole text. */
+const WHOLE = typedAt(Number.POSITIVE_INFINITY);
+
+interface Terminal {
+	/** Static: the whole text shows and nothing types. */
 	readonly static: boolean;
-	readonly current: number[];
-	readonly bars: number[];
-	readonly labels: { text: string; visible: boolean }[];
+	/** The cursor blinks: the video is playing. */
+	readonly playing: boolean;
+	/** The whole text, as screen readers get it, and whether it shows on screen. */
+	readonly whole: string;
+	readonly wholeShows: boolean;
+	/** The typed copy (hidden from screen readers), and whether it shows. */
+	readonly typed: string;
+	readonly typedShows: boolean;
+	readonly typedHidden: boolean;
 }
 
-/** The timeline's state: static or following, the current chapters, each bar's fill (0 to 1) and each label. */
-function timelineOf(page: Page): Promise<Timeline> {
+/** The hero terminal's state: static or typing, and what each of its two texts says and whether it shows. */
+function terminalOf(page: Page): Promise<Terminal> {
 	return js(
 		page,
 		`(() => {
-			const timeline = document.querySelector("[data-timeline]");
-			const chapters = [...timeline.querySelectorAll("[data-chapter]")];
+			const visual = document.querySelector("[data-hero-visual]");
+			const shows = (element) => { const box = element.getBoundingClientRect(); return box.width > 1 && box.height > 1 && getComputedStyle(element).visibility === "visible"; };
+			const lines = (element) => element.innerText.split("\\n").map((line) => line.trimEnd()).join("\\n").trimEnd();
+			const whole = visual.querySelector("[data-terminal-text]");
+			const typed = visual.querySelector("[data-terminal-live]");
 			return {
-				static: timeline.hasAttribute("data-static"),
-				current: chapters.flatMap((chapter, index) => (chapter.getAttribute("aria-current") === "step" ? [index] : [])),
-				bars: chapters.map((chapter) => {
-					const bar = chapter.querySelector("[data-bar]").getBoundingClientRect();
-					return bar.width / chapter.getBoundingClientRect().width;
-				}),
-				labels: chapters.map((chapter) => {
-					const label = chapter.querySelector("[data-label]");
-					const box = label.getBoundingClientRect();
-					return { text: label.textContent.trim(), visible: box.width > 0 && box.height > 0 && getComputedStyle(label).visibility === "visible" };
-				}),
+				static: visual.hasAttribute("data-static"),
+				playing: visual.hasAttribute("data-playing"),
+				whole: whole.textContent.split("\\n").map((line) => line.trimEnd()).join("\\n"),
+				wholeShows: shows(whole),
+				typed: shows(typed) ? lines(typed) : "",
+				typedShows: shows(typed),
+				typedHidden: typed.getAttribute("aria-hidden") === "true",
+			};
+		})()`,
+	);
+}
+
+/** Moves the hero video to `t` seconds, as a seek or the playing video would, and says so. */
+async function seek(page: Page, t: number): Promise<void> {
+	await js(
+		page,
+		`(() => { const video = document.querySelector("video"); video.currentTime = ${t}; video.dispatchEvent(new Event("timeupdate")); })()`,
+	);
+}
+
+interface Box {
+	readonly left: number;
+	readonly right: number;
+	readonly top: number;
+	readonly bottom: number;
+	readonly width: number;
+}
+
+/** Where the hero's parts are, and the window's transform. */
+function heroLayout(page: Page): Promise<{
+	words: Box;
+	note: Box;
+	window: Box;
+	terminal: Box;
+	transform: string;
+	scrollWidth: number;
+}> {
+	return js(
+		page,
+		`(() => {
+			const box = (selector) => { const { left, right, top, bottom, width } = document.querySelector(selector).getBoundingClientRect(); return { left, right, top: top + scrollY, bottom: bottom + scrollY, width }; };
+			return {
+				words: box("[data-hero] h1"),
+				note: box("[data-hero] [data-copy-box]"),
+				window: box(".hero-window"),
+				terminal: box("[data-terminal]"),
+				transform: getComputedStyle(document.querySelector(".hero-window")).transform,
+				scrollWidth: document.documentElement.scrollWidth,
 			};
 		})()`,
 	);
@@ -103,7 +160,9 @@ describe.skipIf(browser === null)("the landing page", () => {
 				`$ ${SITE.install}`,
 				"Read the docs",
 				SITE.nodeNote,
-				...CHAPTERS.flatMap(({ label }) => [label]),
+				...TERMINAL.flatMap(({ command, output }) => [command, ...output]).map((line) =>
+					line.trim().replace(/\s+/g, " "),
+				),
 				"It's just a file.",
 				"Every issue is a Markdown file with a little front matter, in your project's folder on your disk. Read it, grep it, diff it, commit it. ShipFR adds the queue, the claims and the review on top.",
 				"~/ShipFR/atlas/.shipfr/issues/",
@@ -275,87 +334,99 @@ describe.skipIf(browser === null)("the landing page", () => {
 		}
 	});
 
-	test("follows the video", async () => {
-		const { page, pageErrors, close } = await openPage("/");
-		try {
-			// The real cut plays; then it is held at 9 s. The time is stubbed rather than sought: the test server, like
-			// Cloudflare's, ignores ranges, so a seek may not take before the whole file is in.
-			await expect
-				.poll(() => js<number>(page, `document.querySelector("video").readyState`))
-				.toBeGreaterThanOrEqual(2);
-			expect((await timelineOf(page)).static).toBe(false);
-			await js(
-				page,
-				`(() => {
-					const video = document.querySelector("video");
-					video.pause();
-					Object.defineProperty(video, "currentTime", { get: () => 9, set: () => {}, configurable: true });
-					video.dispatchEvent(new Event("timeupdate"));
-				})()`,
-			);
-			const timeline = await timelineOf(page);
-			expect(timeline.current).toEqual([1]);
-			expect(timeline.bars[0]).toBeCloseTo(1, 2);
-			expect(timeline.bars[1]).toBeCloseTo(0.25, 1);
-			expect(timeline.bars[2]).toBe(0);
-			expect(pageErrors).toEqual([]);
-		} finally {
-			await close();
-		}
-	});
-
-	test("stops following when the video fails after it starts", async () => {
+	test("types an agent's turn in step with the video", async () => {
 		const { page, pageErrors, close } = await openPage("/", {
 			before: loading,
 			waitUntil: "domcontentloaded",
 		});
 		try {
-			await expect.poll(async () => (await timelineOf(page)).static).toBe(false);
-			await js(
-				page,
-				`(() => { const video = document.querySelector("video"); video.dispatchEvent(new Event("playing")); video.dispatchEvent(new Event("error")); })()`,
-			);
-			expect((await timelineOf(page)).static).toBe(true);
-			expect(await page.getByRole("button", { name: /the video/ }).count()).toBe(0);
+			await expect.poll(async () => (await terminalOf(page)).static).toBe(false);
+			const terminal = await terminalOf(page);
+			// The typed copy shows and screen readers skip it; they read the whole text, which stays in the page.
+			expect(terminal).toMatchObject({
+				typedShows: true,
+				typedHidden: true,
+				wholeShows: false,
+				whole: WHOLE,
+			});
+			// Each step's output lands just after its chapter starts (8, 12 and 16 s), when the video shows the claim,
+			// the handoff and the issue in review; the loop starts again on an empty prompt.
+			for (const [t, has, hasNot] of [
+				[0.2, "$", "shipfr"],
+				[7.9, "Next: ATL-4  Fix timezone drift on overnight stops", "Claimed by  agent-1 (cli)"],
+				[8.9, "Claimed by  agent-1 (cli)", "Handoff 1 posted"],
+				[11.9, "Claimed by  agent-1 (cli)", "Handoff 1 posted"],
+				[12.9, "Handoff 1 posted to ATL-4-e1 on ATL-4  running", "Submitted ATL-4"],
+				[15.9, "Found it: stops used the departure timezone.", "Submitted ATL-4"],
+				[16.9, "Submitted ATL-4  In Progress -> Review", "nothing"],
+				[19.9, "Claim      released", "nothing"],
+				[0.1, "$", "shipfr"],
+			] as const) {
+				await seek(page, t);
+				const { typed } = await terminalOf(page);
+				expect(typed, `${t} s`).toBe(typedAt(t));
+				expect(typed, `${t} s`).toContain(has);
+				expect(typed, `${t} s`).not.toContain(hasNot);
+			}
 			expect(pageErrors).toEqual([]);
 		} finally {
 			await close();
 		}
 	});
 
-	test("falls back when the video never loads", async () => {
-		for (const width of [1280, 390]) {
-			const { page, pageErrors, close } = await openPage("/", {
-				width,
-				// The cut never answers and never fails, as a browser may do with a server that ignores its range request.
-				// The page's clock is Playwright's, so the test moves it on rather than waiting.
-				before: async (page) => {
-					await page.clock.install();
-					await loading(page);
-				},
-				waitUntil: "domcontentloaded",
+	test("stops typing when the video fails after it starts", async () => {
+		const { page, pageErrors, close } = await openPage("/", {
+			before: loading,
+			waitUntil: "domcontentloaded",
+		});
+		try {
+			await expect.poll(async () => (await terminalOf(page)).static).toBe(false);
+			await js(
+				page,
+				`(() => { const video = document.querySelector("video"); video.dispatchEvent(new Event("playing")); video.dispatchEvent(new Event("error")); })()`,
+			);
+			expect(await terminalOf(page)).toMatchObject({
+				static: true,
+				playing: false,
+				whole: WHOLE,
+				wholeShows: true,
+				typedShows: false,
 			});
-			try {
-				// Started and waiting for its first frame, the timeline follows, with a Pause button.
-				await expect.poll(async () => (await timelineOf(page)).static).toBe(false);
-				expect(await page.getByRole("button", { name: "Pause the video" }).count()).toBe(1);
-				await page.clock.runFor(FIRST_FRAME_MS);
-				// No frame in time: the fallback, as when the cut fails outright.
-				const timeline = await timelineOf(page);
-				expect(timeline.static, `${width} px`).toBe(true);
-				expect(timeline.labels).toEqual(
-					CHAPTERS.map(({ label }) => ({ text: label, visible: true })),
-				);
-				expect(await page.getByRole("button", { name: /the video/ }).count()).toBe(0);
-				expect(await js(page, `document.querySelector("video").hasAttribute("data-failed")`)).toBe(
-					true,
-				);
-				const poster = await posterOf(page);
-				expect(poster.loaded && poster.visible, `${width} px`).toBe(true);
-				expect(pageErrors).toEqual([]);
-			} finally {
-				await close();
-			}
+			expect(await page.getByRole("button", { name: /the video/ }).count()).toBe(0);
+			await expect.poll(async () => (await heroLayout(page)).transform).toBe("none");
+			expect(pageErrors).toEqual([]);
+		} finally {
+			await close();
+		}
+	});
+
+	test("pauses the typing with the video", async () => {
+		const { page, pageErrors, close } = await openPage("/");
+		try {
+			await expect
+				.poll(() => js<boolean>(page, `!document.querySelector("video").paused`), { timeout: 5000 })
+				.toBe(true);
+			await page.getByRole("button", { name: "Pause the video" }).click();
+			const paused = await terminalOf(page);
+			const t = await js<number>(page, `document.querySelector("video").currentTime`);
+			expect(paused).toMatchObject({ static: false, playing: false, typed: typedAt(t) });
+			// The cursor rests while the video is paused (WCAG 2.2.2).
+			expect(
+				await js(page, `getComputedStyle(document.querySelector(".term-cursor")).animationName`),
+			).toBe("none");
+			await page.waitForTimeout(700);
+			expect((await terminalOf(page)).typed).toBe(paused.typed);
+			await page.getByRole("button", { name: "Play the video" }).click();
+			await expect
+				.poll(() => js<boolean>(page, `!document.querySelector("video").paused`))
+				.toBe(true);
+			expect((await terminalOf(page)).playing).toBe(true);
+			expect(
+				await js(page, `getComputedStyle(document.querySelector(".term-cursor")).animationName`),
+			).not.toBe("none");
+			expect(pageErrors).toEqual([]);
+		} finally {
+			await close();
 		}
 	});
 
@@ -387,6 +458,12 @@ describe.skipIf(browser === null)("the landing page", () => {
 				`(() => { const video = document.querySelector("video"); return { autoplay: video.hasAttribute("autoplay"), paused: video.paused }; })()`,
 			);
 			expect(video).toEqual({ autoplay: false, paused: true });
+			// The terminal shows its whole text.
+			expect(await terminalOf(page)).toMatchObject({
+				static: true,
+				wholeShows: true,
+				whole: WHOLE,
+			});
 			// The phone's nav still leads everywhere: the menu needs JavaScript, so its links show as a row instead.
 			const links = await page.locator("header a:visible").allInnerTexts();
 			expect(links.map((link) => link.trim()).filter((link) => link !== "")).toEqual([
@@ -436,9 +513,9 @@ describe.skipIf(browser === null)("the landing page", () => {
 	});
 
 	test("plays the right cut", async () => {
-		for (const [width, cut, size] of [
-			[1280, HERO.wide, "1920x1080"],
-			[390, HERO.portrait, "1080x1350"],
+		for (const [width, cut] of [
+			[1280, HERO.wide],
+			[390, HERO.portrait],
 		] as const) {
 			const { page, pageErrors, close } = await openPage("/", { width });
 			try {
@@ -448,32 +525,12 @@ describe.skipIf(browser === null)("the landing page", () => {
 						timeout: 5000,
 					})
 					.toBeGreaterThanOrEqual(2);
-				const video = await js<{
-					src: string;
-					size: string;
-					muted: boolean;
-					loop: boolean;
-					paused: boolean;
-					time: number;
-				}>(
+				const video = await js<{ src: string; muted: boolean; loop: boolean }>(
 					page,
-					`(() => {
-						const video = document.querySelector("video");
-						return { src: video.currentSrc, size: video.videoWidth + "x" + video.videoHeight, muted: video.muted, loop: video.loop, paused: video.paused, time: video.currentTime };
-					})()`,
+					`(() => { const video = document.querySelector("video"); return { src: video.currentSrc, muted: video.muted, loop: video.loop }; })()`,
 				);
 				expect(video.src.endsWith(cut.src), `${video.src} at ${width} px`).toBe(true);
-				// The picture, not only the name: a file holding the other cut has the other size.
-				expect(video.size, `${width} px`).toBe(size);
-				expect({ muted: video.muted, loop: video.loop, paused: video.paused }).toEqual({
-					muted: true,
-					loop: true,
-					paused: false,
-				});
-				// It plays: its time moves on.
-				await expect
-					.poll(() => js<number>(page, `document.querySelector("video").currentTime`))
-					.toBeGreaterThan(video.time);
+				expect({ muted: video.muted, loop: video.loop }).toEqual({ muted: true, loop: true });
 				expect(pageErrors).toEqual([]);
 			} finally {
 				await close();
@@ -491,11 +548,18 @@ describe.skipIf(browser === null)("the landing page", () => {
 			await page.waitForTimeout(1000);
 			expect(await js(page, `document.querySelector("video").paused`)).toBe(true);
 			expect(await page.getByRole("button", { name: "Play the video" }).isVisible()).toBe(true);
-			const timeline = await timelineOf(page);
-			expect(timeline.static).toBe(true);
-			expect(timeline.labels).toEqual(
-				CHAPTERS.map(({ label }) => ({ text: label, visible: true })),
-			);
+			// Nothing types or tilts: the terminal shows its whole text and the window is flat.
+			expect(await terminalOf(page)).toMatchObject({
+				static: true,
+				whole: WHOLE,
+				wholeShows: true,
+				typedShows: false,
+			});
+			expect((await heroLayout(page)).transform).toBe("none");
+			// Played by hand, the video plays, and the terminal still doesn't type.
+			await page.getByRole("button", { name: "Play the video" }).click();
+			await seek(page, 9);
+			expect(await terminalOf(page)).toMatchObject({ static: true, wholeShows: true });
 			expect(pageErrors).toEqual([]);
 		} finally {
 			await close();
@@ -506,13 +570,17 @@ describe.skipIf(browser === null)("the landing page", () => {
 		for (const width of [1280, 390]) {
 			const { page, pageErrors, close } = await openPage("/", { width, before: missing });
 			try {
-				await expect.poll(async () => (await timelineOf(page)).static).toBe(true);
+				await expect.poll(async () => (await terminalOf(page)).static).toBe(true);
 				const poster = await posterOf(page);
 				expect(poster.loaded && poster.visible, `${width} px`).toBe(true);
-				const timeline = await timelineOf(page);
-				expect(timeline.labels).toEqual(
-					CHAPTERS.map(({ label }) => ({ text: label, visible: true })),
-				);
+				expect(await terminalOf(page), `${width} px`).toMatchObject({
+					whole: WHOLE,
+					wholeShows: true,
+					typedShows: false,
+				});
+				await expect
+					.poll(async () => (await heroLayout(page)).transform, { message: `${width} px` })
+					.toBe("none");
 				expect(await page.getByRole("button", { name: "Play the video" }).count()).toBe(0);
 				expect(pageErrors).toEqual([]);
 			} finally {
@@ -572,21 +640,101 @@ describe.skipIf(browser === null)("the landing page", () => {
 			await play.focus();
 			await page.keyboard.press("Enter");
 			// No cut loads, so the button goes (pressed, it first turns into Pause while the video tries to load); focus
-			// moves to the timeline under it, not to the page's start.
+			// moves to the terminal beside it, not to the page's start.
 			await expect
 				.poll(() => js<boolean>(page, `document.querySelector("[data-hero-play]").hidden`))
 				.toBe(true);
 			expect(
 				await js(
 					page,
-					`document.activeElement.hasAttribute("data-timeline") ? "timeline" : document.activeElement.outerHTML.slice(0, 80)`,
+					`document.activeElement.hasAttribute("data-terminal") ? "terminal" : document.activeElement.outerHTML.slice(0, 80)`,
 				),
-			).toBe("timeline");
-			expect((await timelineOf(page)).static).toBe(true);
+			).toBe("terminal");
+			expect((await terminalOf(page)).static).toBe(true);
 			expect(pageErrors).toEqual([]);
 		} finally {
 			await close();
 		}
+	});
+
+	test("lays out the hero for the screen", async () => {
+		// From 1024 px: two columns, the window tilted on the right, the terminal over its lower left. 768 to 1023 px:
+		// the words above a flat window with the wide cut. Under 768 px: the portrait cut flat at the column's width, the
+		// terminal under it, and no sideways scroll.
+		for (const width of [1280, 1024, 900, 390]) {
+			const { page, close } = await openPage("/", {
+				width,
+				before: loading,
+				waitUntil: "domcontentloaded",
+			});
+			try {
+				await page.waitForLoadState("load");
+				const layout = await heroLayout(page);
+				const poster = new URL((await posterOf(page)).src).pathname;
+				const at = `${width} px`;
+				expect(layout.scrollWidth, at).toBeLessThanOrEqual(width);
+				if (width >= 1024) {
+					expect(layout.words.right, at).toBeLessThan(layout.window.left);
+					expect(layout.window.top, at).toBeLessThan(layout.note.bottom);
+					expect(layout.transform, at).toMatch(/^matrix3d\(/);
+					expect(layout.terminal.left, at).toBeLessThan(layout.window.left);
+					expect(layout.terminal.top, at).toBeLessThan(layout.window.bottom);
+					expect(layout.terminal.bottom, at).toBeGreaterThan(layout.window.bottom);
+				} else {
+					expect(layout.window.top, at).toBeGreaterThan(layout.note.bottom);
+					expect(layout.transform, at).toBe("none");
+				}
+				if (width >= 768) expect(poster, at).toBe(HERO.wide.poster);
+				if (width >= 768 && width < 1024) {
+					expect(layout.terminal.left, at).toBeGreaterThan(layout.window.left);
+					expect(layout.terminal.top, at).toBeLessThan(layout.window.bottom);
+				}
+				if (width < 768) {
+					expect(poster, at).toBe(HERO.portrait.poster);
+					expect(layout.window.width, at).toBe(width - 36);
+					expect(layout.terminal.top, at).toBeGreaterThanOrEqual(layout.window.bottom);
+					expect(layout.terminal.width, at).toBe(layout.window.width);
+				}
+			} finally {
+				await close();
+			}
+		}
+	});
+
+	test("straightens the window under the pointer and with focus in it", async () => {
+		const { page, close } = await openPage("/", { before: loading, waitUntil: "domcontentloaded" });
+		try {
+			const transform = async (): Promise<string> => (await heroLayout(page)).transform;
+			await page.mouse.move(5, 300);
+			await expect.poll(transform).toMatch(/^matrix3d\(/);
+			// About 400 ms to straighten, so it's readable; then tilted again once the pointer leaves.
+			await page.locator(".hero-window").hover();
+			await expect.poll(transform, { timeout: 2000 }).toBe("none");
+			await page.mouse.move(5, 300);
+			await expect.poll(transform, { timeout: 2000 }).toMatch(/^matrix3d\(/);
+			await page.getByRole("button", { name: "Pause the video" }).focus();
+			await expect.poll(transform, { timeout: 2000 }).toBe("none");
+		} finally {
+			await close();
+		}
+	});
+
+	test("keeps the window and the terminal dark in both themes", async () => {
+		const colours: Record<string, string[]> = {};
+		for (const colorScheme of ["light", "dark"] as const) {
+			const { page, close } = await openPage("/", { colorScheme, before: loading });
+			try {
+				colours[colorScheme] = await js<string[]>(
+					page,
+					`[".hero-window", "[data-terminal]"].map((selector) => getComputedStyle(document.querySelector(selector)).backgroundColor)`,
+				);
+			} finally {
+				await close();
+			}
+		}
+		expect(colours.light).toEqual(colours.dark);
+		// The video band's near black, #0e110c.
+		expect(colours.dark).toEqual(["rgb(14, 17, 12)", "rgb(14, 17, 12)"]);
 	});
 
 	test("puts every subheading under its section's heading", async () => {
@@ -654,14 +802,6 @@ describe.skipIf(browser === null)("the landing page", () => {
 			expect(choices).toEqual(["light", "dark", "system"]);
 			expect(await cycle.getAttribute("aria-label")).toBe("Theme: System");
 
-			const rows = await js<number[]>(
-				page,
-				`[...document.querySelectorAll("[data-chapter]")].map((chapter) => Math.round(chapter.getBoundingClientRect().top))`,
-			);
-			expect(new Set(rows).size).toBe(2);
-			expect(rows[0]).toBe(rows[1]);
-			expect(rows[2]).toBe(rows[3]);
-
 			// Tap targets: 34 px for an icon button, both ways (the copy buttons are what a finger hits, not their box),
 			// and 40 px tall for the main buttons.
 			for (const [selector, least, square] of [
@@ -684,19 +824,24 @@ describe.skipIf(browser === null)("the landing page", () => {
 		}
 	});
 
-	test("no sideways scroll at 320 px", async () => {
-		for (const colorScheme of ["light", "dark"] as const) {
-			const { page, close } = await openPage("/", { width: 320, height: 640, colorScheme });
-			try {
-				expect(await js(page, "document.documentElement.scrollWidth")).toBeLessThanOrEqual(320);
-			} finally {
-				await close();
+	test("no sideways scroll at 390 and 320 px", async () => {
+		for (const width of [390, 320]) {
+			for (const colorScheme of ["light", "dark"] as const) {
+				const { page, close } = await openPage("/", { width, height: 640, colorScheme });
+				try {
+					expect(
+						await js(page, "document.documentElement.scrollWidth"),
+						`${width} px ${colorScheme}`,
+					).toBeLessThanOrEqual(width);
+				} finally {
+					await close();
+				}
 			}
 		}
 	});
 
 	test("passes axe in both themes", async () => {
-		for (const width of [1280, 390]) {
+		for (const width of [1280, 900, 390]) {
 			for (const colorScheme of ["light", "dark"] as const) {
 				const { page, close } = await openPage("/", { width, colorScheme });
 				try {

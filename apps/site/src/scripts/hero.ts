@@ -1,0 +1,123 @@
+/**
+ * The hero video, its terminal and its play button (components/landing/HeroWindow.astro). The video has no `autoplay`:
+ * this script starts it, muted and inline, unless motion is reduced, so without JavaScript nothing moves. While it
+ * plays, the terminal types an agent's turn from the video's own time (lib/terminal.ts), so it keeps in step when the
+ * video loops, stalls, is sought or paused; the play button pauses the video and the typing together (WCAG 2.2.2) and
+ * plays them again. The terminal stays static, its whole text shown, under reduced motion and when the video can't
+ * play: its files fail or break while playing (the poster stays, the button goes and the window straightens) or the
+ * browser refuses to play it unasked (the button waits).
+ */
+import { CHAPTERS } from "../data/hero.ts";
+import { TERMINAL } from "../data/terminal.ts";
+import { terminalAt, terminalHtml } from "../lib/terminal.ts";
+
+const visual = document.querySelector<HTMLElement>("[data-hero-visual]");
+const video = visual?.querySelector<HTMLVideoElement>("[data-hero-video]");
+const terminal = visual?.querySelector<HTMLElement>("[data-terminal]");
+const live = visual?.querySelector<HTMLElement>("[data-terminal-live]");
+const button = visual?.querySelector<HTMLButtonElement>("[data-hero-play]");
+if (visual && video && terminal && live && button) follow(visual, video, terminal, live, button);
+
+function follow(
+	visual: HTMLElement,
+	video: HTMLVideoElement,
+	terminal: HTMLElement,
+	live: HTMLElement,
+	button: HTMLButtonElement,
+): void {
+	const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+	// Whether the video should be playing: yes unless motion is reduced, until the person or the browser says otherwise.
+	let playing = !still;
+	let failed = false;
+	let refused = false;
+	let frame = 0;
+	// What the typed copy shows now, so a frame that changes nothing writes nothing.
+	let shown = "";
+
+	function paint(): void {
+		if (visual.hasAttribute("data-static")) return;
+		const lines = terminalAt(video.currentTime, TERMINAL, CHAPTERS);
+		const now = `${lines.length}:${lines.at(-1)?.text.length ?? 0}`;
+		if (now === shown) return;
+		shown = now;
+		live.innerHTML = terminalHtml(lines, true);
+		live.scrollTop = live.scrollHeight;
+	}
+
+	// Typing at the screen's pace while the video plays; timeupdate alone moves it four times a second.
+	function tick(): void {
+		paint();
+		frame = video.paused ? 0 : requestAnimationFrame(tick);
+	}
+
+	function show(): void {
+		// The whole text, not typed, whenever the video isn't going to play on its own.
+		const whole = failed || still || refused;
+		if (visual.hasAttribute("data-static") !== whole) {
+			visual.toggleAttribute("data-static", whole);
+			shown = "";
+		}
+		visual.toggleAttribute("data-failed", failed);
+		visual.toggleAttribute("data-playing", playing);
+		button.hidden = failed;
+		button.dataset.state = playing ? "playing" : "paused";
+		const label = playing ? "Pause the video" : "Play the video";
+		button.setAttribute("aria-label", label);
+		button.title = label;
+		paint();
+	}
+
+	function fail(): void {
+		// The button goes with the video; if it had focus (Play pressed with no cut to load), the terminal under it takes
+		// focus, so a keyboard user keeps their place instead of starting again from the top of the page.
+		const focused = document.activeElement === button;
+		failed = true;
+		playing = false;
+		cancelAnimationFrame(frame);
+		show();
+		if (focused) terminal.focus();
+	}
+
+	function start(): void {
+		playing = true;
+		refused = false;
+		show();
+		video.muted = true;
+		video.playsInline = true;
+		video.play().catch((error: unknown) => {
+			// NotSupportedError: no source can play. Any other refusal (NotAllowedError: the browser won't play it
+			// unasked; AbortError: a pause or a reload came first) leaves the button showing what the video really does.
+			const name = error instanceof DOMException ? error.name : "";
+			if (name === "NotSupportedError") {
+				fail();
+				return;
+			}
+			playing = !video.paused;
+			refused = name === "NotAllowedError";
+			show();
+		});
+	}
+
+	// The last <source> is the one every screen falls back to: its error means no cut can play. HeroWindow.astro marks
+	// the video `data-failed` when it comes, which may be before this script runs.
+	video.querySelector("source:last-of-type")?.addEventListener("error", fail);
+	// A cut that loads but breaks (a decoding error, the network gone mid-file) fails on the video itself.
+	video.addEventListener("error", fail);
+	video.addEventListener("timeupdate", paint);
+	video.addEventListener("seeked", paint);
+	video.addEventListener("playing", () => {
+		cancelAnimationFrame(frame);
+		frame = requestAnimationFrame(tick);
+	});
+	button.addEventListener("click", () => {
+		if (playing) {
+			playing = false;
+			video.pause();
+			show();
+		} else start();
+	});
+
+	show();
+	if (video.dataset.failed !== undefined) fail();
+	else if (playing) start();
+}

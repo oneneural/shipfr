@@ -1,0 +1,263 @@
+---
+/**
+ * The product side of the hero (docs/design/website, "2. Hero" and "The hero video"): the hero video in an app window,
+ * with a terminal beside it that types an agent's turn in step with it. One silent loop in two cuts: the wide one
+ * (16:9) from 768 px, the portrait one (4:5) below, chosen by the `<source>` media. The poster for the screen is a
+ * picture under the video, so it shows while the video loads, when it fails and without JavaScript. The last source is
+ * the one every screen falls back to, so its error means no cut can play: it marks the video `data-failed` as it
+ * happens, before any module runs. The video has no `autoplay` and preloads nothing: scripts/hero.ts starts it unless
+ * motion is reduced, when it waits for its play button. Without JavaScript the video hides, because a browser then
+ * gives it its own controls over the poster: the poster stays and nothing downloads.
+ *
+ * From 1024 px the window is tilted in 3D over a lime glow, and straightens while the pointer is on it or focus is in
+ * it. The window and the terminal are dark in both themes, like the video. The terminal's text is in the page in full
+ * (`data-static`, data/terminal.ts): scripts/hero.ts types it over the top while the video plays, from the video's own
+ * time, in a copy screen readers skip, so they read the whole text once. The terminal takes focus from a script only
+ * (`tabindex="-1"`), when the play button goes while focused.
+ */
+import { PauseIcon, PlayIcon } from "lucide-react";
+import { CHAPTERS, HERO } from "../../data/hero.ts";
+import { TERMINAL } from "../../data/terminal.ts";
+import { terminalAt, terminalHtml } from "../../lib/terminal.ts";
+
+const transcript = terminalHtml(terminalAt(Number.POSITIVE_INFINITY, TERMINAL, CHAPTERS), false);
+---
+
+<div class="hero-visual min-w-0" data-hero-visual data-static>
+	<div class="hero-window">
+		<div class="hero-bar" aria-hidden="true"><i></i><i></i><i></i><span>shipfr open</span></div>
+		<div class="relative aspect-[4/5] md:aspect-video">
+			<picture data-hero-poster>
+				<source media="(min-width: 768px)" srcset={HERO.wide.poster} width="1920" height="1080" />
+				<img
+					class="absolute inset-0 size-full object-cover"
+					src={HERO.portrait.poster}
+					width="1080"
+					height="1350"
+					alt=""
+					fetchpriority="high"
+				/>
+			</picture>
+			<video
+				class="absolute inset-0 size-full object-cover"
+				muted
+				loop
+				playsinline
+				preload="none"
+				aria-label={HERO.label}
+				data-hero-video
+			>
+				<source media="(min-width: 768px)" src={HERO.wide.src} type="video/mp4" />
+				<source src={HERO.portrait.src} type="video/mp4" onerror="this.parentElement.dataset.failed = ''" />
+			</video>
+			<noscript>
+				<style is:inline>
+					[data-hero-video] {
+						display: none;
+					}
+				</style>
+			</noscript>
+			<button type="button" class="hero-play" aria-label="Play the video" title="Play the video" data-hero-play hidden>
+				<PlayIcon className="hero-play-icon" size={20} strokeWidth={1.8} aria-hidden="true" />
+				<PauseIcon className="hero-pause-icon" size={16} strokeWidth={1.8} aria-hidden="true" />
+			</button>
+		</div>
+	</div>
+	<figure class="hero-term" tabindex="-1" data-terminal>
+		<figcaption class="sr-only">An agent's turn in the terminal</figcaption>
+		<pre class="term-text" data-terminal-text set:html={transcript} />
+		<pre class="term-live" aria-hidden="true" data-terminal-live />
+	</figure>
+</div>
+
+<style>
+	/* The glow behind the window: lime, fainter in the light theme (--hero-glow). It never takes the pointer. */
+	.hero-visual {
+		position: relative;
+		isolation: isolate;
+		perspective: 1600px;
+	}
+	.hero-visual::before {
+		content: "";
+		position: absolute;
+		z-index: -1;
+		inset: -22% -14% -12% -8%;
+		background: radial-gradient(closest-side, var(--hero-glow), transparent 72%);
+		pointer-events: none;
+	}
+
+	/* The app window: a title bar, then the video, dark in both themes. */
+	.hero-window {
+		overflow: hidden;
+		background: var(--video-band);
+		border: 1px solid var(--video-band-border);
+		border-radius: 12px;
+		box-shadow: var(--hero-shadow);
+		transform-origin: 30% 50%;
+	}
+	.hero-bar {
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		height: 30px;
+		padding: 0 12px;
+		border-bottom: 1px solid var(--video-band-rule);
+	}
+	.hero-bar i {
+		display: block;
+		width: 9px;
+		height: 9px;
+		background: var(--video-band-rule-strong);
+		border-radius: 999px;
+	}
+	.hero-bar span {
+		margin-inline: auto;
+		translate: -20px 0;
+		font-family: var(--font-mono);
+		font-size: 11.5px;
+		color: var(--video-band-muted);
+	}
+
+	/* Tilted from 1024 px, unless motion is reduced; straight under the pointer, with focus inside, and once the video
+	 * has failed (marked by its last source before any script runs, or by scripts/hero.ts). */
+	@media (min-width: 1024px) and (prefers-reduced-motion: no-preference) {
+		.hero-window {
+			transform: rotateY(-9deg) rotateX(3deg);
+			transition: transform 400ms cubic-bezier(0.2, 0.7, 0.2, 1);
+		}
+		.hero-visual:hover .hero-window,
+		.hero-visual:focus-within .hero-window,
+		.hero-visual[data-failed] .hero-window,
+		.hero-visual:has(video[data-failed]) .hero-window {
+			transform: none;
+		}
+	}
+
+	/* The terminal: under the portrait cut on a phone, over the window's lower left from 768 px. */
+	.hero-term {
+		position: relative;
+		z-index: 1;
+		margin: 12px 0 0;
+		padding: 11px 14px 12px;
+		font-family: var(--font-mono);
+		font-size: 11.5px;
+		line-height: 1.65;
+		color: var(--video-band-muted);
+		background: var(--video-band);
+		border: 1px solid var(--video-band-border);
+		border-radius: 10px;
+		box-shadow: var(--hero-shadow);
+	}
+	.hero-term:focus-visible {
+		outline: 2px solid var(--video-band-focus);
+		outline-offset: 2px;
+	}
+	@media (min-width: 768px) {
+		.hero-term {
+			width: min(440px, calc(100% - 48px));
+			margin: -72px 0 0 24px;
+			font-size: 12px;
+		}
+	}
+	@media (min-width: 1024px) {
+		.hero-term {
+			margin: -96px 0 0 -36px;
+		}
+	}
+	.hero-term pre {
+		margin: 0;
+		font: inherit;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.hero-term :global(.term-prompt) {
+		color: var(--video-band-focus);
+	}
+	.hero-term :global(.term-command) {
+		color: var(--video-band-text);
+	}
+
+	/* Static (the whole text, no typing) until scripts/hero.ts types it; then the full text is for screen readers only
+	 * and the typed copy, seven lines high, keeps its last line in view. */
+	[data-static] .term-live {
+		display: none;
+	}
+	.hero-visual:not([data-static]) .term-text {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: pre;
+	}
+	.term-live {
+		height: 7lh;
+		overflow: hidden;
+	}
+	.hero-term :global(.term-cursor) {
+		display: inline-block;
+		width: 0.6em;
+		height: 1.15em;
+		margin-left: 1px;
+		vertical-align: -0.2em;
+		background: var(--video-band-text);
+	}
+	/* The cursor blinks while the video plays, and rests when it pauses (WCAG 2.2.2). */
+	[data-playing] .hero-term :global(.term-cursor) {
+		animation: hero-cursor-blink 1.06s steps(1) infinite;
+	}
+	@keyframes hero-cursor-blink {
+		50% {
+			opacity: 0;
+		}
+	}
+
+	/* The play button: centred and large while the video waits, small in the corner as a pause button while it plays. */
+	.hero-play {
+		position: absolute;
+		display: grid;
+		place-items: center;
+		cursor: pointer;
+		color: #fff;
+		background: rgb(0 0 0 / 60%);
+		border: 1px solid rgb(255 255 255 / 24%);
+		border-radius: 999px;
+		transition:
+			background-color 150ms,
+			border-color 150ms;
+	}
+	.hero-play[hidden] {
+		display: none;
+	}
+	.hero-play:hover {
+		background: rgb(0 0 0 / 78%);
+		border-color: rgb(255 255 255 / 40%);
+	}
+	/* The window stays dark in both themes, so the ring is light in both (--video-band-focus). */
+	.hero-play:focus-visible {
+		outline: 2px solid var(--video-band-focus);
+		outline-offset: 2px;
+	}
+	.hero-play[data-state="paused"] {
+		top: 50%;
+		left: 50%;
+		width: 56px;
+		height: 56px;
+		translate: -50% -50%;
+	}
+	.hero-play[data-state="playing"] {
+		right: 12px;
+		bottom: 12px;
+		width: 34px;
+		height: 34px;
+		border-radius: 8px;
+	}
+	.hero-play[data-state="paused"] :global(.hero-pause-icon),
+	.hero-play[data-state="playing"] :global(.hero-play-icon) {
+		display: none;
+	}
+</style>
+
+<script>
+	import "../../scripts/hero.ts";
+</script>

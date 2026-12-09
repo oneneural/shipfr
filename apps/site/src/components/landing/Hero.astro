@@ -1,32 +1,40 @@
 ---
 /**
- * The hero (docs/design/website, "2. Hero"): the path line, the headline, its line, the kicker, the install command
- * with "Read the docs", and the Node note.
+ * The hero (docs/design/website, "2. Hero"), split: the words on the left (the path line, the headline, its line, the
+ * kicker, the install command with "Read the docs", and the Node note) and the product on the right, the hero video in
+ * an app window with its terminal (HeroWindow.astro). Two columns from 1024 px; below, the words sit above the window.
+ * The section clips sideways, so the glow behind the window never scrolls the page.
  */
 import { SITE } from "../../data/site.ts";
 import { cn } from "../../lib/utils.ts";
 import { buttonVariants } from "../ui/button.tsx";
 import CopyCommand from "./CopyCommand.astro";
+import HeroWindow from "./HeroWindow.astro";
 ---
 
-<section class="mx-auto max-w-[1280px] px-[18px] pt-8 md:px-12 md:pt-20" data-hero>
-	<p class="m-0 font-mono text-[13px] text-faint">~/projects/atlas $ <span class="text-accent-text">shipfr</span></p>
-	<h1
-		class="mt-[18px] mb-0 max-w-[1080px] text-[38px] leading-[1.04] font-bold tracking-[-0.035em] md:text-[56px] md:leading-[1.02] md:tracking-[-0.04em] lg:text-[70px]"
+<section class="overflow-x-clip border-b border-border" data-hero>
+	<div
+		class="mx-auto grid max-w-[1280px] gap-9 px-[18px] pt-8 pb-12 md:gap-14 md:px-12 md:pt-20 md:pb-20 lg:grid-cols-[1fr_1.15fr] lg:items-center lg:gap-14 lg:pt-16 lg:pb-24 xl:grid-cols-[1fr_1.25fr]"
 	>
-		{SITE.headline}
-	</h1>
-	<p
-		class="mt-4 mb-0 max-w-[760px] text-[16.5px] leading-normal tracking-[-0.01em] text-muted-foreground md:mt-[22px] md:text-[21px]"
-	>
-		{SITE.line}
-	</p>
-	<div class="mt-[18px] flex flex-col lg:mt-7 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between lg:gap-x-6">
-		<p class="m-0 font-mono text-[13px] text-accent-text md:text-[15px]">{SITE.kicker}</p>
-		<div class="mt-[22px] flex flex-col gap-2.5 md:flex-row md:items-center md:gap-3 lg:mt-0">
-			<CopyCommand command={SITE.install} label="Copy the install command" />
-			<a class={cn(buttonVariants({ variant: "ghost" }), "w-full md:w-auto")} href="/docs/">Read the docs</a>
+		<div class="min-w-0">
+			<p class="m-0 font-mono text-[13px] text-faint">~/projects/atlas $ <span class="text-accent-text">shipfr</span></p>
+			<h1
+				class="mt-[18px] mb-0 max-w-[1080px] text-[38px] leading-[1.04] font-bold tracking-[-0.035em] md:text-[56px] md:leading-[1.02] md:tracking-[-0.04em] lg:text-[46px] lg:leading-[1.04] xl:text-[54px]"
+			>
+				{SITE.headline}
+			</h1>
+			<p
+				class="mt-4 mb-0 max-w-[760px] text-[16.5px] leading-normal tracking-[-0.01em] text-muted-foreground md:mt-[22px] md:text-[21px] lg:text-[17px] lg:leading-[1.6] xl:text-lg"
+			>
+				{SITE.line}
+			</p>
+			<p class="mt-[18px] mb-0 font-mono text-[13px] text-accent-text md:text-[15px] lg:mt-6 lg:text-sm">{SITE.kicker}</p>
+			<div class="mt-[22px] flex flex-col gap-2.5 md:flex-row md:flex-wrap md:items-center md:gap-3 lg:mt-6">
+				<CopyCommand command={SITE.install} label="Copy the install command" />
+				<a class={cn(buttonVariants({ variant: "ghost" }), "w-full md:w-auto")} href="/docs/">Read the docs</a>
+			</div>
+			<p class="mt-3 mb-0 font-mono text-[12.5px] text-faint">{SITE.nodeNote}</p>
 		</div>
-		<p class="mt-3 mb-0 font-mono text-[12.5px] text-faint lg:basis-full lg:text-right">{SITE.nodeNote}</p>
+		<HeroWindow />
 	</div>
 </section>

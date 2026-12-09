@@ -1,9 +1,10 @@
 /**
  * The hero video: its two cuts, its chapters and what it says to a screen reader. A new cut changes this file with its
- * files in public/video/: the chapter times and labels, the loop's length, and nothing else.
+ * files in public/video/: the chapter times and labels, the loop's length, and nothing else. The hero's terminal
+ * (data/terminal.ts) types one step in each chapter.
  */
 
-/** A chapter of the loop: where it starts, in seconds, and its label in the timeline under the video. */
+/** A chapter of the loop: where it starts, in seconds, and what the video shows in it. */
 export interface Chapter {
 	readonly at: number;
 	readonly label: string;
@@ -16,7 +17,7 @@ export const CHAPTERS: readonly Chapter[] = [
 	{ at: 16, label: "You review" },
 ];
 
-/** The loop's length in seconds, for the last chapter's bar until the video knows its own duration. */
+/** The loop's length in seconds: the terminal's last step ends before it. */
 export const LOOP_SECONDS = 20;
 
 /** The wide cut (16:9) plays from 768 px, the portrait cut (4:5) below, each with its poster. */
