@@ -1,0 +1,123 @@
+---
+title: Quickstart
+description: Make a project, bind your code to it, write your first issue, connect your coding agent and open the web app.
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+In a few minutes you make a project for your app, bind your code repository to it, write an issue, connect your coding agent and open the web app.
+The example project is Atlas, with the key `ATL`, and its code is in `~/dev/atlas`.
+
+## Start a project
+
+<Steps>
+
+1. Install ShipFR. It needs Node 24.16 or later ([Install](/docs/install/)).
+
+   ```sh
+   npm install -g @oneneural/shipfr
+   ```
+
+2. Make the project. ShipFR creates it in your ShipFR home, `~/ShipFR/atlas`, with a `docs/` and a `decisions/` folder, and registers it.
+
+   ```sh
+   shipfr project create ATL --name Atlas
+   ```
+
+   ```console
+   Created ATL  Atlas in ~/ShipFR/atlas
+   UID     01a2571b-24c6-7a9f-8a42-83c965e7b586
+   Mounts  docs, decisions
+   Home    ~/ShipFR, not a Git repository
+   ```
+
+3. Bind your code repository to the project. Commands and agents started in the repository, or any of its Git worktrees, then reach Atlas without naming it.
+
+   ```sh
+   cd ~/dev/atlas
+   shipfr project bind --project ATL
+   ```
+
+   ```console
+   Bound repository atlas (no remote, whole repository) to ATL
+     Here    ~/dev/atlas
+     Shared  ~/ShipFR/atlas/.shipfr/project.md gained the item: commit it where the project lives (ShipFR doesn't)
+   ```
+
+   With an `origin` remote, ShipFR records its URL instead of "no remote".
+
+4. Write your first issue.
+
+   ```sh
+   shipfr issue create --title "Fix timezone drift"
+   ```
+
+   ```console
+   ATL  Atlas  ~/ShipFR/atlas  (bound repository atlas, ~/dev/atlas)
+
+   Created ATL-1  Fix timezone drift
+   Status    To Do
+   Revision  sha256:53353686f692
+   File      .shipfr/issues/ATL-1-fix-timezone-drift.md
+   ```
+
+   The issue is a Markdown file, `~/ShipFR/atlas/.shipfr/issues/ATL-1-fix-timezone-drift.md`. Open it in your editor, change it, and every client sees the change.
+
+5. Connect your coding agent. For Claude Code, this adds ShipFR to the repository's `.mcp.json`:
+
+   ```sh
+   shipfr mcp setup claude-code --write
+   ```
+
+   ```console
+   Added the MCP server shipfr in ~/dev/atlas/.mcp.json:
+     {
+       "mcpServers": {
+         "shipfr": {
+           "command": "shipfr",
+           "args": [
+             "mcp",
+             "start"
+           ]
+         }
+       }
+     }
+   Check it with `shipfr mcp doctor --client claude-code`; Claude Code starts it the next time it opens here and asks you to approve it.
+   ```
+
+   For Codex, run `shipfr mcp setup codex --write` instead: it adds ShipFR to `~/.codex/config.toml`. [Connect an agent](/docs/connect-an-agent/) has the details and the check.
+
+6. Open the web app on the project. It starts the local service if it isn't running, and opens your browser. There is no sign-in.
+
+   ```sh
+   shipfr open
+   ```
+
+</Steps>
+
+## What happens next
+
+Start your agent in `~/dev/atlas` and ask it to work on the next ready issue. Over MCP it:
+
+1. takes the next ready issue and claims it in the same step, so no other agent gets it;
+2. reads the issue's context: the issue, its criteria, the project's instructions and linked docs;
+3. reports progress, and leaves a handoff if its session ends first;
+4. submits the work for your review, which releases its claim.
+
+You see each step in the web app's Agents view and on the issue. When you accept the work, move the issue to Done:
+
+```sh
+shipfr issue move ATL-1 --to done
+```
+
+Read on: [Issues](/docs/issues/), [Claims and leases](/docs/claims-and-leases/) and [Review and handoffs](/docs/review-and-handoffs/).
+
+## Keep the project in your repository instead
+
+A project can also live inside your code repository, next to the code, in a `.shipfr/` folder. Run this in the repository instead of steps 2 and 3:
+
+```sh
+shipfr project add --init --key ATL --name Atlas
+```
+
+It writes `.shipfr/project.md` and registers the project. See [Projects and repositories](/docs/projects-and-repositories/) for both ways.

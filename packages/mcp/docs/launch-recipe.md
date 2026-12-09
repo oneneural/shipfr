@@ -18,7 +18,7 @@ Under the software preset, moving to In Progress needs the mover's own live clai
 
 - **The agent launches itself (MCP).** Start the agent in the project's checkout.
   Its first call is `issue_next` with `claim: true`; if it gets an issue, it runs `git worktree add` and works there in the same session, starting with `issue_move` to `in_progress`; if not, it ends.
-  Every Git worktree of the project uses the same queue and claims ([worktrees](../../../docs/guide.md#work-from-git-worktrees)).
+  Every Git worktree of the project uses the same queue and claims ([worktrees](https://shipfr.dev/docs/projects-and-repositories/#work-from-git-worktrees)).
 - **A launcher script (CLI).** The script claims for a named actor, and the runner it starts changes the status as that same actor. A runner that speaks MCP is a different holder and can't use the script's claim: give it the first option instead.
 
 ```bash

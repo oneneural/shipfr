@@ -1,0 +1,189 @@
+---
+title: The web app
+description: Open ShipFR's web app on your machine, find your way around it, run the local service, and reach the board from another machine on your network.
+---
+
+import ComingSoon from "../../../components/docs/ComingSoon.astro";
+import Screenshot from "../../../components/docs/Screenshot.astro";
+
+The web app shows your projects' issues, docs and agents, live, in your browser.
+It comes with the `shipfr` command and runs on your machine through the local service.
+
+## Open it
+
+```sh
+shipfr open
+shipfr open --no-browser
+```
+
+`shipfr open` starts the service if needed and opens your browser on the project you are in. `--no-browser` prints the address instead.
+
+There is no sign-in: the board opens at `http://127.0.0.1:<port>/` in any browser on this machine.
+Other web pages you visit can't use it, since the service answers only its own pages at its own addresses.
+Anyone who can reach the service can read and edit every project in it: see [Open the board from another machine](#open-the-board-from-another-machine).
+
+## What's in it
+
+<Screenshot name="board" alt="The web app's board: a project's issues in columns by status" />
+
+- **First run and empty screens:** with no project yet, the app offers three ways in: create one in your ShipFR home, add a folder you already have (one holding `.shipfr/project.md`; a copy of a registered project asks whether it is another checkout or a fork, as `shipfr project add` does), or copy the import command for your file. Every empty screen says in one sentence what shows there and offers the next step: New issue, Mount a folder, a page's New button, or the command when the web can't take it. Adding a folder and mounting or unmounting docs work only from this machine: a page opened from another machine shows the commands to run here instead ([ADR 0034](https://github.com/oneneural/shipfr/blob/main/docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#empty-screens-ship-192-call-4)).
+- **Home and My work:** what needs attention, what is ready and what changed across every project, and your issues across them.
+- **Inbox:** the questions and decisions agents asked you, across every project, answered in place (an option and Enter, or your text), withdrawn with a reason, or read once resolved; with the plans in review that wait for your approval. The sidebar counts what waits (G then N). `shipfr inbox` lists the same in a terminal.
+- **Issues:** a project's issues grouped by workflow state, filtered and sorted, as a list or a board. Drag (or ⌥ ↑ ↓) to put issues in order; drag a card to another column to change its status where the workflow allows. Pick several with `X`, Shift-click or ⌘A and change their status, priority, assignee, labels, milestone, epic, cycle or release at once from the bar (or `S`, `P`, `A`); an issue someone changed meanwhile fails alone, with Retry failed.
+- **An issue** opens as a full page or in a pane beside the list: its body rendered as Markdown (safely: no HTML, remote images or unsafe links; local images show, see [Images in docs and issues](/docs/docs-and-decisions/#images-in-docs-and-issues)), criteria you can tick, sub-issues, milestone, links, claims and comments.
+- **Edit in place:** title, status, priority, assignee, delegate and labels. A field someone else changed since you opened it shows both values; nothing is overwritten silently ([ADR 0020](https://github.com/oneneural/shipfr/blob/main/docs/adr/0020-browser-writes.md)).
+- **Backlog, Blocked, Milestones, Epics, Cycles (once a project has one), Docs, Overview and Projects** views, and search across issues, documents and comments (`/`). The Projects view creates a project or adds a folder you have, and archives or unarchives one from its row's actions menu; a project's Overview and Docs mount and unmount doc folders.
+- **Agents:** each agent holding a claim, what it works on, when it was last heard from (`12 s ago`), whether it waits for you and its question, its phase and latest progress report; then recent handoffs and submits, each with its full record. An issue shows its agent's work the same way. Every project's agents, or one project's (G then A).
+- **Activity:** who changed what and when, newest first, each change linked to its issue or document, live as changes happen, filtered by project, person or agent and kind. Every project's, or one project's (G then V).
+- **The status bar** says whether your edits saved, which conflicts wait, whether the page is live, the index's state and how many agents hold claims in the project (outside one, how many agent profiles you have), with a link to the agents view, where Reset claims… is.
+
+It follows your system's light or dark theme, or the one you pick, and updates live.
+How it works: [ADR 0007](https://github.com/oneneural/shipfr/blob/main/docs/adr/0007-the-web-app-packaging-and-sign-in.md), [ADR 0023](https://github.com/oneneural/shipfr/blob/main/docs/adr/0023-the-board-opens-without-signing-in.md) and [apps/web](https://github.com/oneneural/shipfr/blob/main/apps/web/README.md).
+
+## Keyboard
+
+- ⌘K (Ctrl+K) opens the command palette.
+- `?` lists every shortcut.
+- `C` creates an issue.
+- G then a letter goes to a view.
+
+## The local service
+
+One background service, for you, shares the work between commands, agents and the browser.
+
+```sh
+shipfr service start
+shipfr service status
+shipfr issue list
+shipfr service stop
+```
+
+- `service start` runs it on 127.0.0.1. `service status` shows its pid, address, version, uptime and requests answered.
+- While it runs, every command goes through it, with the same output, exit code and file bytes. When it doesn't, commands run in-process under the same lock files, so the two never write at once.
+- It listens on 127.0.0.1 only (unless you [open it to your network](#open-the-board-from-another-machine)), needs a per-session token kept in a file only you can read, and stops by itself after 30 minutes with no request.
+- `shipfr service set --port 50445` keeps one port for every start; without it the OS picks a free one each time. `service start --port` still sets one for a single start. A port another program holds is an error, never a silent other port.
+- A crash leaves nothing that blocks the next start. A write that was interrupted is finished or undone at the next start or the next write to that project ([the write journal](https://github.com/oneneural/shipfr/blob/main/packages/store/docs/data-folder.md#the-write-journal)).
+- Every write, from the CLI, an agent or the browser, is streamed to connected clients as a change event. Edits made outside ShipFR (your editor, `mv`, a `git checkout`) are streamed too, marked `external`, within about a second.
+
+How it works: [ADR 0003](https://github.com/oneneural/shipfr/blob/main/docs/adr/0003-one-local-service-per-user.md), [ADR 0005](https://github.com/oneneural/shipfr/blob/main/docs/adr/0005-live-changes-from-the-local-service.md), [ADR 0006](https://github.com/oneneural/shipfr/blob/main/docs/adr/0006-watching-project-files.md) and [the HTTP API](https://github.com/oneneural/shipfr/blob/main/packages/service/docs/http-api.md).
+
+## Open the board from another machine
+
+On a home server or a desktop you reach from a laptop, open your board at `http://<machine address>:<port>`:
+
+```sh
+shipfr service set --port 50445 --network
+shipfr service stop
+shipfr open --no-browser
+```
+
+`service set` keeps the setting in the data folder; it is off by default. A running service uses new settings once it restarts. `open --no-browser` starts it, and prints its address here and at each network address:
+
+```text
+Open ShipFR (Atlas, ATL) in a browser at:
+On this machine:
+http://127.0.0.1:50445/projects/ATL
+From another machine on your network:
+http://192.168.1.20:50445/projects/ATL
+```
+
+Open the network address on the other machine; there is no sign-in. `shipfr service status` lists the addresses.
+
+- **Anyone on your network can read and edit every project.** There is no sign-in until teams and sync ([ADR 0023](https://github.com/oneneural/shipfr/blob/main/docs/adr/0023-the-board-opens-without-signing-in.md)): guests on your Wi-Fi, other devices and Tailscale peers that can reach the port can open the board and change issues, as you. They can't stop the service, claim work, add a project folder or change mounts, imports or the home: those need this machine, its CLI or a page opened on it. Turn the setting on only on a network whose people and devices you trust.
+- **Only this machine's addresses, from private networks.** Use the IP address: a name such as `server.lan` is refused, since a rebound DNS name is how other web pages would reach the service. Requests from public addresses are refused too; private ranges (`192.168.x.x`, `10.x.x.x`, `172.16` to `172.31`, and `100.64/10`, which Tailscale uses) are answered.
+- **Plain HTTP.** The connection isn't encrypted: anyone on the same network can read what passes. Limit the port with your firewall.
+- **It doesn't stop when idle** while it listens on the network, so the board is there when you come back. `shipfr service set --no-network` and a restart go back to 127.0.0.1 only.
+
+Limit the port to your local network with the firewall. On Linux with ufw:
+
+```sh
+sudo ufw allow from 192.168.1.0/24 to any port 50445 proto tcp
+```
+
+On macOS, the application firewall asks once whether `node` may accept incoming connections; allow it, or the other machine can't connect.
+
+Why and how: [ADR 0022](https://github.com/oneneural/shipfr/blob/main/docs/adr/0022-the-service-can-listen-on-the-local-network.md).
+
+### Start it at boot on Linux
+
+Run it as a systemd user service, `~/.config/systemd/user/shipfr.service`:
+
+```ini title="~/.config/systemd/user/shipfr.service"
+[Unit]
+Description=ShipFR service
+
+[Service]
+ExecStart=/usr/bin/env shipfr service start --foreground
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now shipfr
+loginctl enable-linger "$USER"
+```
+
+`loginctl enable-linger` keeps it running while you are logged out.
+The unit must find `shipfr` on its `PATH` (`systemctl --user show-environment` lists it); otherwise write `shipfr`'s full path in `ExecStart`.
+A board left open reconnects after a restart, on the saved port.
+
+## A shared machine
+
+<ComingSoon />
+
+On a machine other people log in to, each person runs their own service, with their own data folder and port. Yours answers only you:
+
+- **Another user is refused.** On Linux and macOS, every connection from this machine (`127.0.0.1`, or with the network setting on, this machine's own address) is checked for the user at its other end; another user's is refused with `This ShipFR belongs to another user on this machine.`, even holding your token. They can't read the token either: `service.json` is readable only by you.
+- **If the check can't tell** (it can't read `/proc/net/tcp`, or `lsof` is missing or too slow on macOS), the connection is refused too, and `service.log` says why once.
+- **Your browser's preferences stay private.** Every server on `127.0.0.1` receives the browser's cookies, another user's too, so the names you go by and where you were in each project are sealed with a key only your service gives your page (`browser.key` in your data folder). If that file is damaged, the status bar says `Preferences kept for this page only`; remove it and reload, and a new one is made (you pick your names again).
+- **One browser, one ShipFR.** Opening a ShipFR that uses another data folder (another `SHIPFR_HOME`) in the same browser clears your main one's recent lists and names: that ShipFR can't open them, so it reads them as absent and clears them.
+- **Windows isn't checked yet.** `shipfr service status` says `Owner check  unavailable: another user on this machine can reach this service`; on Linux and macOS it says `Owner check  enforced`.
+
+Why and how: [ADR 0033](https://github.com/oneneural/shipfr/blob/main/docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#only-the-owner-reaches-the-service-ship-61-calls-2-3) and [its sealed preferences](https://github.com/oneneural/shipfr/blob/main/docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#the-browsers-private-preferences-are-sealed-call-3).
+
+## Logs stay private
+
+<ComingSoon />
+
+The service's log (`service/service.log` in the data folder, readable only by you, emptied at each start) and MCP's lines in your client's log never hold a request, an issue's or document's text, a search or a secret:
+
+```text
+2026-12-08T10:15:00.000Z service: started at http://127.0.0.1:4801 (pid 4242, shipfr 0.12.0)
+2026-12-08T10:16:02.114Z watch: /home/dana/dev/atlas: EMFILE: too many open files; watching again in 500 ms
+shipfr mcp: (ZodError)
+```
+
+- Every line is one line, with at most 500 characters of message; a secret or ShipFR's token is shown as `[redacted:github_token]` or `[redacted:shipfr_credential]`.
+- A file that doesn't parse is logged by its error's class, never by the parser's message, which can quote the file.
+- A crash is one `crash:` line with the error's class, where it happened and its masked message.
+- Nothing is ever sent anywhere: there is no telemetry, analytics or license check.
+
+Why: [ADR 0033](https://github.com/oneneural/shipfr/blob/main/docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#private-logs-ship-105-call-6).
+
+## Diagnostics, made only when you ask
+
+<ComingSoon />
+
+When something breaks and someone asks what your ShipFR looks like, run this in any folder:
+
+```sh
+shipfr diagnostics
+```
+
+```console
+Wrote the diagnostics to ~/dev/atlas/shipfr-diagnostics-20261208T104500Z.json (readable only by you):
+  shipfr       0.12.0, Node v26.13.1, linux x64, installed package
+  …
+Nothing was sent. Read it before you share it: ~/dev/atlas/shipfr-diagnostics-20261208T104500Z.json
+```
+
+- It writes one JSON file, readable only by you, and nothing else ever makes one. It never replaces a file (`diagnostics.exists`); `--output <file>` names another, and `--output -` prints it instead.
+- It holds versions, your settings, the data folder's files and their modes (never a key's content), the service's state, each project by key with counts and diagnostic codes, and the service log's last 200 lines.
+- It leaves out titles, bodies, labels, comments, documents, names, tokens and keys. A path reads `<ATL>/…` in a project (a record's file by its ID, `ATL-42-….md`, and any folder or file name you chose as `<folder>` or `<file>.md`), `~/<path>` elsewhere in your home and `<path>` anywhere else.
+- Any secret still found is shown as `[redacted:github_token]` and counted under `redactions`, with those your project files hold.
+- Nothing is sent: you read it and decide whether to share it. An agent asked for diagnostics asks you to run the command; MCP has no tool for it.
+
+Why: [ADR 0033](https://github.com/oneneural/shipfr/blob/main/docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#diagnostics-on-request-ship-105-ship-201-call-7).

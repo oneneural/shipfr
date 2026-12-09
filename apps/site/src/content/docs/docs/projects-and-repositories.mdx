@@ -1,0 +1,368 @@
+---
+title: Projects and repositories
+description: Start a project next to your code or in the ShipFR home, bind it to your code repositories, and work on one queue from every Git worktree.
+---
+
+import ComingSoon from "../../../components/docs/ComingSoon.astro";
+
+A project is a folder with a `.shipfr/` folder in it: its issues, docs, decisions and settings, as files.
+It can live in your code repository, next to the code, or in the ShipFR home with your code repositories bound to it.
+You can keep several independent projects on one machine.
+
+The examples use a project with the key `MYP` in `~/dev/my-project`.
+
+## Start or register a project
+
+In the folder that should hold the project:
+
+```sh
+cd ~/dev/my-project
+shipfr project add --init --key MYP
+```
+
+`--init` starts a new project there and writes `.shipfr/project.md`. `--name` gives it a name.
+To register a project that already exists in the folder, as after a clone, leave `--init` out:
+
+```sh
+shipfr project add
+```
+
+See your projects and where ShipFR keeps them:
+
+```sh
+shipfr project list
+shipfr project show --json
+shipfr workspace
+```
+
+`project list` shows home and folder projects together: its IN column says which. `shipfr workspace` shows the data folder, the registry and how many projects it holds.
+
+## Which project a command uses
+
+A command works on the project of the folder you run it in: the project's own folder, any Git worktree of it, or a code repository bound to it.
+Every command takes `--project <ref>` (a key, a UID or a path) to work on another project, and `--json` for one JSON envelope on stdout ([the output contract](https://github.com/oneneural/shipfr/blob/main/packages/cli/docs/output.md)).
+
+Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 ambiguous or conflict, 5 validation or newer schema, 6 store or I/O.
+
+## Keep projects in the ShipFR home
+
+The ShipFR home is one folder of project folders. Each is a normal project with its knowledge beside it, `docs/` and `decisions/` (mounted as `docs` and `decisions`), and needs no code repository.
+
+```sh
+shipfr project create ATL --name Atlas
+```
+
+This makes `~/ShipFR/atlas/` with `.shipfr/project.md`, `docs/` and `decisions/`, and registers it. `--folder` names its folder and `--description` gives it one line.
+
+```sh
+cd ~/ShipFR/atlas
+shipfr issue create --title "Plan the launch"
+shipfr home
+shipfr home set ~/work/projects
+```
+
+`shipfr home` shows the home, its Git state and its projects. `home set` makes new projects in another folder; registered projects stay where they are.
+
+- The home is `~/ShipFR` unless `shipfr home set` chose another. `SHIPFR_PROJECTS_HOME` (an absolute path) overrides both for one command.
+- It holds nothing local to this machine, so it can be a Git repository you clone elsewhere. ShipFR reads its Git state and never commits. On a fresh clone, `shipfr home` gives each project's `shipfr project add` command.
+
+Why: [ADR 0016](https://github.com/oneneural/shipfr/blob/main/docs/adr/0016-the-shipfr-home-and-repository-bindings.md).
+
+## Bind a project to its code repositories
+
+A project can live outside the code it is about, in its own folder or the home, and bind that code's repositories.
+Commands and agents started in a bound repository, any of its worktrees, or a folder inside its `path_base` then reach the project without `--project`.
+
+```sh
+cd ~/dev/my-code
+shipfr project bind --project MYP
+```
+
+The project's descriptor, `.shipfr/project.md`, gains a `repositories` item: commit it where the project lives (ShipFR doesn't).
+
+```sh
+cd ../my-code-feat
+shipfr issue list
+shipfr project show
+shipfr project unbind my-code
+```
+
+`issue list` in a worktree of the bound repository says `(bound repository my-code, ~/dev/my-code-feat)`. `project show` lists each repository as bound here, or not on this machine. `project unbind` removes a binding; `--local` unbinds only this machine.
+
+- `--path-base apps/web` binds one folder of a monorepo (the longest `path_base` wins); `--key` names the repository.
+- `--remote` or `--no-remote` choose what the descriptor records: `origin`'s URL by default, normalized to `github.com/owner/name`, never with a credential.
+- A project's own `.shipfr/` nearer the folder always decides. A clone that isn't bound yet is told the exact `project bind` command.
+
+Why: [ADR 0016](https://github.com/oneneural/shipfr/blob/main/docs/adr/0016-the-shipfr-home-and-repository-bindings.md).
+
+## Work from Git worktrees
+
+Register the checkout that stays on the main branch, and let agents work in worktrees of their own:
+
+```sh
+cd ~/dev/my-project
+git switch main
+shipfr project add
+git worktree add ../my-project-feat -b feat
+cd ../my-project-feat
+shipfr issue list
+shipfr issue edit MYP-1 --status in_progress
+```
+
+In the worktree, `issue list` shows the same queue, "(from worktree ~/dev/my-project-feat)", and the edit is written in `~/dev/my-project/.shipfr/issues/`.
+
+Every worktree of a registered project's repository works on the registered checkout's `.shipfr/`, never its own copy. So agents in separate worktrees share one queue, one set of claims and one event stream. `--json` names the worktree as `meta.worktree`.
+
+**Keep the registered checkout on its home branch** (the branch it was on at `project add`) and do feature work in other worktrees.
+While it is on another branch, reads still work with a warning, but writes and claims fail with `conflict.branch_switched` (exit 4), whose hint gives the command to switch back.
+`shipfr project relocate` makes the current branch the home branch instead, or, run in another worktree, moves the queue there.
+
+A project outside Git works the same, and so does a machine without `git`. Why: [ADR 0008](https://github.com/oneneural/shipfr/blob/main/docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md).
+
+## A second copy of a project
+
+<ComingSoon />
+
+A second clone, a copied folder or a synced folder holds the same project, with the same UID. While the registered folder still holds it, `shipfr project add` in the copy asks what the copy is ([ADR 0034](https://github.com/oneneural/shipfr/blob/main/docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md)):
+
+```sh
+cd ~/work/my-project-clone
+shipfr project add
+```
+
+```console
+MYP (uid 019b…) is registered at ~/dev/my-project, which still holds it.
+Is ~/work/my-project-clone
+  1) another checkout of MYP, sharing its issues, or
+  2) a fork: a new project with its own issues from here on?
+Answer 1 or 2:
+```
+
+- **Another checkout** (`shipfr project add --attach`): commands in the copy read and write the registered folder's `.shipfr/`, as a Git worktree's do, with or without Git, and say `(from checkout ~/work/my-project-clone)`. Nothing in either folder changes; the copy's own `.shipfr/` is ignored while it is attached, and ShipFR says how many of its files differ. `shipfr project detach` undoes it.
+- **A fork** (`shipfr project add --fork`, with `--name "My fork"` to name it): the copy becomes a new project with its own issues from here on. Only its `.shipfr/project.md` changes: a new `uid`, and the old one under `forked_from`. Every issue, comment, link, document and approved plan it carried stays as it is and is its own. It keeps the key, so name it by its path or UID with `--project`.
+
+Without a terminal, `project add` needs `--attach` or `--fork` (`project.copy_found`, exit 4), and every other command in the copy says to run it. `shipfr project relocate` in an attached checkout moves the queue there and attaches the old folder in its place; when the two `.shipfr/` differ it asks first (`--accept-differences` without a terminal).
+
+## Move, archive or forget a project
+
+After you move or rename a project's folder, point its registration at the new place:
+
+```sh
+mv ~/dev/my-project ~/work/my-project
+cd ~/work/my-project
+shipfr project relocate
+```
+
+The project's files are not touched. To hide a project, bring it back, or forget it on this machine:
+
+```sh
+shipfr project archive MYP
+shipfr project unarchive MYP
+shipfr project unregister MYP
+```
+
+- `archive` hides a project from the sidebar, ready work and search, and stops its writes. It stays readable.
+- `unarchive` brings it back.
+- `unregister` forgets it on this machine without deleting a file; `shipfr project add` in its folder brings it back.
+
+None of the three touches a project file: they change only this machine's registry, and each prints its undo.
+The web app's projects page archives and unarchives a project too, from the row's actions menu (Tab from the selected row, or click `…`); unregistering stays in the terminal.
+
+A project whose folder is missing or unmounted shows as unavailable, never as empty. Name it by its UID or path (`shipfr project list` shows both), since its key is in the folder.
+
+To move a project to another machine, export it as an archive and register it there: [Export an archive](/docs/importing/#export-an-archive).
+
+## Back up, restore and upgrade a project
+
+<ComingSoon />
+
+Three commands keep a project safe across machines and ShipFR versions ([ADR 0032](https://github.com/oneneural/shipfr/blob/main/docs/adr/0032-backup-restore-and-format-upgrades.md)):
+
+- `shipfr backup create` makes one zip of a project with its working state on this machine.
+- `shipfr backup restore` brings it back on another machine (or this one), and `--verify` checks it at any time later.
+- `shipfr project upgrade` moves a project's files to a newer format, with a dry run first and a backup before it writes.
+
+### Back up a project
+
+A backup is the project's [archive](/docs/importing/#export-an-archive) plus the project's claims and executions from this machine and the review key, so approvals still verify after a restore.
+
+```sh
+shipfr backup create --dry-run
+shipfr backup create
+shipfr backup create --output ~/safe/atlas.zip --no-review-key
+shipfr backup list
+```
+
+- `--dry-run` shows what it would hold, every link that leaves it and what it leaves out, and writes nothing.
+- Without `--output` it writes into the data folder's `backups/`, as `ATL-20261208T101500Z.zip`.
+- `backup list` lists the backups in `backups/`, newest first.
+
+A backup file is readable only by you (0600) and holds the review key unless `--no-review-key`: keep it as you keep the data folder.
+It never replaces a file, and a project file that changes while it runs stops it with `export.changed`.
+MCP's `backup_create` and `backup_list` and the HTTP API write only into `backups/`.
+
+### Restore it on another machine
+
+On the other machine, `shipfr backup restore` brings it back with the same UID, IDs and files, registered, with no claim live:
+
+```sh
+shipfr backup restore ATL-20261208T101500Z.zip --dry-run
+shipfr backup restore ATL-20261208T101500Z.zip
+shipfr backup restore ATL-20261208T101500Z.zip --verify
+shipfr backup trust ATL-20261208T101500Z.zip
+```
+
+- `--dry-run` checks every entry, says what it would do and which links it would lose, and writes nothing.
+- Without options it restores into a new folder of your home, such as `~/ShipFR/atlas`; `--into <folder>` picks another.
+- `--verify`, any time later, checks whether anything the source had is lost here. It writes nothing.
+- `backup trust`, later and at a terminal, trusts the backup's key for the approvals it carried.
+
+Each answers the restore report: the identity of every record, the files, the links, the attachments, the approvals, the runtime state restored and left out, the work to pick up and the index.
+A link that resolved on the source and won't here is listed with why (another project not registered here, a repository not bound here, a file the backup doesn't hold); one already broken on the source is listed apart, never as a loss.
+`--verify` exits 5 (`restore.differences`) when it finds a loss, such as a file edited by hand since the restore.
+
+A restore never writes into a folder that holds anything, and run again after an interruption, it finishes.
+At a terminal it shows the backup's review key and the approvals it would verify, and asks before trusting it. Through MCP's `backup_restore`, the HTTP API or `--json` it never does, and the approvals show unverified until you run `backup trust`.
+
+### Move a project to a new laptop
+
+From the project's folder on the old laptop, make a backup. It prints the backup's path: copy that file to the new laptop.
+
+```sh
+shipfr backup create
+```
+
+On the new laptop, restore it, then pick up the work:
+
+```sh
+shipfr backup restore ATL-20261208T101500Z.zip
+cd ~/ShipFR/atlas
+shipfr issue list
+shipfr issue claim ATL-43 --start
+```
+
+- The restore makes `~/ShipFR/atlas`, registered, with its index built.
+- `issue list` shows the same issues, with no claim live.
+- `issue claim --start` picks up the work; `execution show ATL-43-e1` has the last handoff.
+
+A link to another project's issue, such as a dependency on `BAG-1`, is listed as lost until that project is restored or registered here too; `--verify` then finds nothing lost.
+
+### Upgrade a project's format
+
+When a later ShipFR changes the file format, it upgrades a project only when you ask, never on a read:
+
+```sh
+shipfr project upgrade --dry-run
+shipfr project upgrade --apply --plan-revision sha256:…
+```
+
+- `--dry-run` shows each file's diff, the files it leaves and a plan revision, and writes nothing.
+- `--apply` backs the project up into `backups/` as `<KEY>-<stamp>-pre-upgrade.zip` (without the review key), then upgrades each file by its own write, keeping unknown keys, comments and bodies byte for byte.
+
+A plan that changed since the dry run (`upgrade.stale_plan`) or a file that did (`conflict.stale_revision`) stops it with nothing lost; run it again after an interruption to finish.
+This ShipFR has no format change yet, so it answers that there is nothing to upgrade.
+
+## Keep secrets out of your files
+
+<ComingSoon />
+
+Project files are meant to be committed and shared, so ShipFR refuses to write a secret into one:
+
+```console
+$ shipfr issue note ATL-42 --body-file notes.md
+error: ATL-42's body would hold a secret (github_token, line 14), so nothing was written. (content.secret)
+hint: Remove it, or run the command again with --allow-secret if it is meant to be there.
+```
+
+- It looks for well-known formats only: private key blocks, AWS, GitHub, GitLab, Slack, Stripe, Anthropic, OpenAI, npm and Google keys, JSON Web Tokens, and the running service's own token. It names the pattern, the file and the line, never the value.
+- Nothing is written on a refusal. `--allow-secret` (MCP's `allow_secret`; the web app asks `This looks like a secret (GitHub token). Save it anyway?`) writes it, warns `content.secret_allowed`, and the activity log marks the entry `(secret allowed)`.
+- Only a new secret is refused: a file that already holds one (written by hand, say) still takes other edits, and `issue show` and `project show` warn `content.secret_suspected` where it is.
+- Search never finds or shows a secret: the index stores it masked.
+- Write examples as placeholders, such as `ghp_<token>` or `sk-ant-<your key>`, which never match.
+- ShipFR never puts its token in a URL, and the service refuses a request with `token`, `access_token` or `key` in its query.
+
+Why: [ADR 0033](https://github.com/oneneural/shipfr/blob/main/docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#secrets-stay-out-ship-104-calls-4-5).
+
+## Size limits
+
+<ComingSoon />
+
+ShipFR keeps files and requests to sizes you can change:
+
+```sh
+shipfr settings show
+shipfr settings set limits.document_bytes 2MiB
+shipfr settings unset limits.document_bytes
+```
+
+- `settings show` lists each limit, its value and its bounds.
+- `settings set` changes one. Sizes take `B`, `KiB`, `MiB` or `GiB`.
+- `settings unset` puts it back to the default.
+
+| Limit | Default | What it bounds |
+| --- | --- | --- |
+| `limits.document_bytes` | 1 MiB | any Markdown file ShipFR writes or reads: issues, documents, comments, execution and planning files |
+| `limits.image_bytes` | 10 MiB | an image shown or archived |
+| `limits.asset_bytes` | 64 MiB | any other file archived |
+| `limits.request_bytes` | 8 MiB | one request to the service; a running service needs a restart to use a new value |
+| `limits.bulk_items` | 500 | issues in one bulk edit |
+| `limits.import_bytes` | 64 MiB | an import bundle |
+
+- A write or an operation over a limit is refused with `limit.exceeded`, names the limit, and writes nothing.
+- A file over `document_bytes` is still yours: ShipFR lists it as unreadable, or skips a document as too large, and never changes it. Raise the limit to read and edit it.
+- The settings live in the data folder's `config.json`. Agents can read them (MCP's `settings_show`) but not change them.
+
+Why: [ADR 0033](https://github.com/oneneural/shipfr/blob/main/docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8).
+
+## Choose what ShipFR keeps
+
+<ComingSoon />
+
+Retention settings sit beside the limits in `config.json`, set with the same commands:
+
+```sh
+shipfr settings set retention.activity_days 30
+shipfr settings set retention.activity_kinds issue.moved,issue.created
+shipfr settings set retention.evidence_days 365
+shipfr settings set retention.transcripts refuse
+shipfr settings unset retention.activity_days
+```
+
+These keep activity 30 days (`0` turns recording off), record only those kinds of change, set the age `shipfr prune` uses for evidence, keep paths outside the project out of records, and put the activity setting back to its default.
+
+| Setting | Default | Values | What it chooses |
+| --- | --- | --- | --- |
+| `retention.activity_days` | 90 | 0 to 3,650 | how long the activity log keeps a change; 0 records nothing |
+| `retention.activity_entries` | 100,000 | 1,000 to 1,000,000 | the most entries it keeps |
+| `retention.activity_kinds` | every kind | kinds, separated by commas | which kinds of change it records |
+| `retention.evidence_days` | none: kept | 1 to 36,500 | how old evidence must be for `shipfr prune` |
+| `retention.executions_days` | none: kept | 1 to 36,500 | how long ago an execution must have ended for `shipfr prune` |
+| `retention.transcripts` | `keep` | `keep` or `refuse` | whether a record may name a file outside the project |
+
+- A change to the activity settings applies at the next write, with no restart, and a lower value prunes the log then. `shipfr activity` and the web app's Activity page say when recording is off and which kinds are left out.
+- Nothing in your project is ever removed on its own. `shipfr prune` removes old records only when you run it.
+- With `transcripts` set to `refuse`, an evidence artifact, an execution's link or a handoff's file that names a place outside the project (an absolute path, a home path such as `~/`, a Windows drive, a `file:` URL, or a path whose `..` leaves the project, such as an agent's session transcript) is refused with `retention.transcript_refused`, and nothing is written. Web links are always fine.
+
+### Prune old evidence and executions
+
+```sh
+shipfr prune --dry-run --older-than 180
+shipfr prune --older-than 180
+shipfr prune --evidence
+```
+
+`--dry-run` lists what would go and removes nothing. Without it, `prune` lists, asks, then removes (`--yes` without a terminal). `--evidence` prunes only evidence, by `retention.evidence_days`.
+
+- **What goes:** evidence older than the age on a done or canceled issue, or stale for every criterion it covers (a plan or criterion changed since); and executions that ended more than the age ago on a done or canceled issue, with no live claim.
+- **What stays:** reviews, comments, requests, Git links, controls, issues and documents, always. A reopened issue's evidence stays until the issue is done again, and removing evidence never changes an issue's state.
+- **Safe to run:** each file goes only if it is still the one listed, byte for byte. One edited since is kept, marked `changed since the list`, and the run exits 1 after the rest. A run killed partway is settled at the next write, as any write is.
+- Each removal is an `evidence.removed` or `execution.removed` entry in the activity log. If your project is in Git, a commit made before keeps the files.
+- Agents can't prune: MCP has no tool for it.
+
+Why: [ADR 0033](https://github.com/oneneural/shipfr/blob/main/docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#retention-ship-201-call-9).
+
+## Files and folders
+
+- Issues are Markdown files in [file format v1](https://github.com/oneneural/shipfr/blob/main/docs/adr/0001-file-format-v1.md), so they can also be written by hand.
+- `SHIPFR_HOME` keeps the registry and runtime files somewhere other than the platform's user data folder, for example a temporary folder while trying ShipFR. It is the data folder, not the home where projects live (`SHIPFR_PROJECTS_HOME`). Where each lives: [Install](/docs/install/#where-shipfr-keeps-its-files). Every file ShipFR writes: [the data folder](https://github.com/oneneural/shipfr/blob/main/packages/store/docs/data-folder.md).
+- Nothing ShipFR does reaches beyond your machine: the CLI, the service, MCP and the web app work with the network off.

@@ -13,6 +13,8 @@ pnpm --filter @shipfr/site typecheck              # astro sync && tsc
 pnpm --filter @shipfr/site deploy:check           # wrangler deploy --dry-run, after a build
 ```
 
+The build runs `astro build --force`, which clears Astro's content cache (`node_modules/.astro`) first. That cache keeps the `.md` pages as they were rendered, and Astro clears it only when the config outside the integrations changes: a change to Starlight's or Expressive Code's settings would leave those pages linking a code-block stylesheet the build no longer writes. `astro dev` keeps the cache, so restart it with `--force` after such a change.
+
 `pnpm check` at the root builds, typechecks, lints and tests the site with everything else. The typecheck is `astro sync && tsc`, because `astro check` refuses TypeScript 7: `tsc` checks the `.ts` and `.tsx` files and the tests, and the TypeScript inside `.astro` files is only compiled, by the build. The browser tests (`test/*.e2e.test.ts`) drive the installed Google Chrome against `dist` (`test/harness.ts`), and share axe with the web app's (`test/axe.ts` at the root).
 
 ## Where things are
@@ -21,17 +23,34 @@ pnpm --filter @shipfr/site deploy:check           # wrangler deploy --dry-run, a
 | --- | --- |
 | `src/styles/tokens.css` | The tokens, on `[data-theme]`, with a `prefers-color-scheme` fallback for a page without JavaScript |
 | `src/styles/global.css` | Tailwind, `@astrojs/starlight-tailwind`, the fonts, and Starlight's colours from the tokens |
+| `src/styles/docs.css` | The docs' look: Starlight's sidebar, page, callouts, table of contents and pager restyled with the tokens |
 | `src/lib/theme.ts` | The System, Light and Dark choice, stored under Starlight's key `starlight-theme` |
 | `src/components/` | `ThemeScript` (Starlight's ThemeProvider too), `ThemeSwitch` (Starlight's ThemeSelect too, and the phone's theme button), `ThemeIcon`, `Nav`, `Footer`, `DocsFooter` (Starlight's Footer) |
+| `src/components/docs/` | `Header`, `PageTitle` and `MobileMenuFooter` (Starlight's, with the site's lockup, the breadcrumb, and GitHub and the theme switch in the phone's menu), `ComingSoon` and `Screenshot` for the pages, `GitHubMark` |
+| `src/lib/docs-regions.ts` | The docs' HTML step, a hast plugin on Astro's Markdown processor (Sätteri): each table in a focusable region named after the heading above it, and each `<ComingSoon />` named after its section. `src/lib/regions.ts` keeps a page's region names apart |
 | `src/components/landing/` | The landing page's sections, the copy box, and `MobileMenu.tsx`, the phone's menu and the site's only React island |
 | `src/components/ui/` | shadcn/ui on Base UI: `button.tsx`, `sheet.tsx` (with `cn` in `src/lib/utils.ts`) |
-| `src/scripts/` | The landing page's scripts: `copy.ts` (the copy buttons) and `timeline.ts` (the hero video's timeline and play button, with `src/lib/chapters.ts`). A video that fails, or shows no frame in 8 s (`src/lib/first-frame.ts`), gets `data-failed`: the poster and the static timeline stay |
+| `src/scripts/` | `code-regions.ts`, which names a docs code block while Expressive Code makes it a scrolling region; and the landing page's scripts: `copy.ts` (the copy buttons) and `hero.ts` (the hero video, its play button and the terminal that types in step with it, from `src/lib/terminal.ts`). A video that fails, or shows no frame in 20 s (`src/lib/first-frame.ts`), gets `data-failed`: the poster stays, the window turns flat and the terminal stops at the turn's last lines, without moving the page |
 | `src/layouts/Site.astro` | The pages outside `/docs/`: `src/pages/`. A page gives its `path` (its canonical URL and sharing card) or says `noindex`, as the 404 page does |
-| `src/content/docs/docs/` | The docs, served at `/docs/` |
+| `src/content/docs/docs/` | The docs, served at `/docs/`; the sidebar and the code blocks' settings are in `astro.config.mjs`. The sidebar's "reference" group shows once `docs/reference/` has a page, when the reference pages are generated from the code |
+| `src/content/i18n/en.json` | Starlight's labels the site changes, such as "Search the docs" |
 | `src/data/site.ts` | The addresses and the copy every page shares |
 | `src/data/hero.ts` | The hero video: its two cuts, its chapters and the loop's length. A new cut changes this file and `public/video/` |
+| `src/data/terminal.ts` | The hero's terminal: an agent's turn, a step for each chapter, as the released CLI printed it, and how it was made |
 | `src/data/issue-file.ts` | The issue file the landing page shows, as the released CLI wrote it, and how it was made |
 | `public/video/` | The hero video's two cuts and their posters, the only video files in Git; `public/og.png` is the sharing image |
+| `vitest.config.ts` | The site's Vitest project, on Astro's Vite settings so a test can render a component |
+
+## Write the docs
+
+The user docs are the pages in `src/content/docs/docs/`, Markdown or MDX, one per sidebar entry.
+
+- **Commands run on the released CLI.** Check each against `shipfr <group> help <command>`.
+- **A section for a feature on `main` that no release has yet** starts with `<ComingSoon />` (`src/components/docs/ComingSoon.astro`); the release that ships it removes it ([releasing](../../docs/releasing.md)).
+- **A released section that changes at the next release** says so inline, in a sentence that reads as the new behaviour once the words "from the next release" are deleted. What the current release does instead goes in an aside that starts "until the next release", which the release deletes whole. The release step finds both with `git grep -nE "<ComingSoon|next release" apps/site/src/content`.
+- **Screenshots** come from `docs/assets/` through `<Screenshot name="board" alt="..." />`, never a copy; `pnpm docs:images` makes them again.
+- **Code blocks:** `sh` for commands, one per line, shown with a `$` prompt and a copy button; `console` or `text` for output.
+- **Tables** need nothing extra: each becomes a focusable region named after the heading above it, so put a table under a heading that says what it holds.
 
 ## Deploy: Cloudflare Workers Builds
 
@@ -47,7 +66,7 @@ Cloudflare builds the site from GitHub and deploys every merge to `main`; other 
 | Preview command | `npx wrangler preview` (the default; it runs only with a `previews` block in `wrangler.jsonc`, empty for the defaults) |
 | Branch control | Enable Preview Builds: on |
 | Build variables | `NODE_VERSION` = `26.13.1`, `PNPM_VERSION` = `12.23.0`, `SKIP_DEPENDENCY_INSTALL` = `1` |
-| Build watch paths, include | `apps/site/*`, `docs/assets/brand/*`, `apps/shipfr/package.json`, `package.json`, `pnpm-workspace.yaml`, `tsconfig.base.json` |
+| Build watch paths, include | `apps/site/*`, `docs/assets/*`, `apps/shipfr/package.json`, `package.json`, `pnpm-workspace.yaml`, `tsconfig.base.json` |
 | Build watch paths, exclude | none |
 | API token | the one Cloudflare generates |
 
@@ -55,7 +74,7 @@ Why these:
 
 - **Node and pnpm:** Cloudflare's [build image](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/) (page updated 2026-10-29, read 2026-12-09) defaults to Node 24.22.1 and pnpm 9.10.0 and says "All versions are available for override": Node through `NODE_VERSION` (or a `.node-version` or `.nvmrc` file in the root directory), pnpm through Corepack from `packageManager` or `PNPM_VERSION`. It names no version list or limit, and preinstalls only Node 22 and 24, so Node 26 is fetched at build time; the first build after connecting the repo shows both versions in its log. The root directory has neither `.node-version` nor `packageManager` (they are at the repo root), so the variables pin the repo's versions.
 - **The install:** Cloudflare's automatic install doesn't document where it runs or which lockfile it reads, so it is off (`SKIP_DEPENDENCY_INSTALL`) and the build command runs pnpm itself. In the workspace, pnpm installs the site and the packages it uses, from the root lockfile, with the repo's `minimumReleaseAge`.
-- **Watch paths:** the site builds only when its own files, its brand files (where its lockups come from) or its install inputs change, or at a release. A release always sets the version in `apps/shipfr/package.json` ([releasing](../../docs/releasing.md)), and that rebuild refreshes the changelog page and the reference. `CHANGELOG.md` and the CLI's source change in most pull requests (66 and 105 of the 238 commits on `main` from 2026-12-01 to 2026-12-09), so watching them would build the site on nearly every merge. The root `package.json`, `pnpm-workspace.yaml` and `tsconfig.base.json` are the install's inputs (the site's `tsconfig.json` extends the last). A change to the site's own dependencies also changes `apps/site/package.json`, so the lockfile isn't watched. Cloudflare's page on build watch paths (updated 2026-05-29) documents only `*`, which "will match zero or more characters", so `apps/site/*` covers the whole folder.
+- **Watch paths:** the site builds only when its own files, the brand files and screenshots it shows (`docs/assets/`, where its lockups and the docs' screenshots come from) or its install inputs change, or at a release. A release always sets the version in `apps/shipfr/package.json` ([releasing](../../docs/releasing.md)), and that rebuild refreshes the changelog page and the reference. `CHANGELOG.md` and the CLI's source change in most pull requests (66 and 105 of the 238 commits on `main` from 2026-12-01 to 2026-12-09), so watching them would build the site on nearly every merge. The root `package.json`, `pnpm-workspace.yaml` and `tsconfig.base.json` are the install's inputs (the site's `tsconfig.json` extends the last). A change to the site's own dependencies also changes `apps/site/package.json`, so the lockfile isn't watched. Cloudflare's page on build watch paths (updated 2026-05-29) documents only `*`, which "will match zero or more characters", so `apps/site/*` covers the whole folder.
 - **Wrangler** is a dev dependency of the site, so `npx wrangler` runs the locked version.
 
 ## Connect the repo (the maintainers, once)

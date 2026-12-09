@@ -4,7 +4,8 @@ import type { ProjectRef } from "./issue.ts";
 /**
  * The largest image ShipFR reads by default, in bytes (SHIP-305.3, ADR 0010's amendment of 2026-12-05):
  * `limits.image_bytes` sets it (ADR 0033). A larger file is refused as `too_large` from its size on disk, before it is
- * read. Large media belongs in Git LFS (docs/guide.md).
+ * read. Large media belongs in Git LFS
+ * (https://shipfr.dev/docs/docs-and-decisions/#images-in-docs-and-issues).
  */
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 

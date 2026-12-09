@@ -1,13 +1,64 @@
-# Importing from any tracker
+---
+title: Importing
+description: Bring issues into ShipFR from Backlog.md, a spreadsheet, a JSON export, Markdown or any tracker through an import bundle, and export a project as a bundle or an archive.
+---
 
-ShipFR imports from a tracker it doesn't know through one file, the **import bundle**: you (or your coding agent) write a short converter that turns the tracker's export into a bundle, check it with `shipfr import check`, and import it.
-ShipFR never runs your converter and never opens the network: the bundle is the snapshot every later step reads ([ADR 0019](adr/0019-importing-from-any-source.md)).
+import ComingSoon from "../../../components/docs/ComingSoon.astro";
 
-`shipfr import bundle` imports a checked bundle into a project, new or [already in use](#importing-into-a-project-in-use), through a mapping file kept in the project, `.shipfr/imports/<name>.md`, with a dry run before anything is written and a check after that nothing was lost. A Backlog.md folder imports without a converter ([the guide](guide.md#importing-from-backlogmd)), and so does a spreadsheet saved as CSV or a JSON export, whose mapping file says which column or path is which field ([below](#importing-a-spreadsheet-or-a-json-export)), and a folder of Markdown notes or one TODO file ([importing Markdown](#importing-markdown)).
-Linear's and Jira's CSV exports import through the CSV reader ([recipes](#recipes-linear-and-jira)).
-`shipfr export bundle` writes a ShipFR project as a bundle ([exporting a project](#exporting-a-project)), and `shipfr export archive` writes its files as they are, in one zip with a manifest ([exporting an archive](#exporting-an-archive)).
+ShipFR imports in a few steps that never guess: a dry run says exactly what it would write, the import writes it all or nothing, and a check proves nothing was lost.
+It never runs your converter and never opens the network.
 
-## The bundle
+- **A Backlog.md folder** imports directly: [Import from Backlog.md](#import-from-backlogmd).
+- **A spreadsheet saved as CSV, or a JSON export,** imports through a mapping file: [Import a spreadsheet or a JSON export](#import-a-spreadsheet-or-a-json-export).
+- **A folder of Markdown notes, or one file such as a TODO list,** imports as issues, from the next release: [Import Markdown](#import-markdown). So do **Linear's and Jira's CSV exports**, through the CSV reader: [Recipes: Linear and Jira](#recipes-linear-and-jira).
+- **Any other tracker** comes in through one file, the import bundle, which a short converter you (or your coding agent) write produces: [Import from any tracker](#import-from-any-tracker).
+
+Every import goes into a new project or [one already in use](#import-into-a-project-in-use), adding records only.
+`shipfr export bundle` writes a ShipFR project as a bundle, and `shipfr export archive` writes its files as they are, in one zip with a manifest.
+A project's issues, documents and decisions also export as read-only pages, to share with someone who has no ShipFR (from the next release): [Share a read-only site](#share-a-read-only-site).
+The design is [ADR 0019](https://github.com/oneneural/shipfr/blob/main/docs/adr/0019-importing-from-any-source.md).
+
+## Import from Backlog.md
+
+Point ShipFR at the Backlog.md folder (the one holding `tasks/`):
+
+```sh
+shipfr import backlog-md backlog --dry-run
+shipfr import backlog-md backlog --apply --source-revision sha256:…
+shipfr import backlog-md backlog --verify
+```
+
+- `--dry-run` says what it would write and what doesn't map, and writes nothing.
+- `--apply` imports once, all or nothing, with the source revision the dry run printed.
+- `--verify` checks both levels: the project against the plan, and the source as read.
+
+`import backlog` still works as an alias.
+Into a project you already use, the import adds records only: a taken ID gets the project's next number, nothing is written over, and `--apply` also takes the `--plan-revision` the dry run prints ([Import into a project in use](#import-into-a-project-in-use)).
+The import runs on ADR 0019's pipeline: a reader turns the folder into bundle records, then one shared planner, apply and check take them ([core's import notes](https://github.com/oneneural/shipfr/blob/main/packages/core/docs/import.md)).
+
+## Import from any tracker
+
+You write a converter that turns the tracker's export into a bundle, check it with `shipfr import check`, and import it with `shipfr import bundle`:
+
+```sh
+shipfr import schema > bundle-schema.json
+shipfr import check bundle.jsonl
+shipfr import bundle bundle.jsonl --init
+shipfr import bundle bundle.jsonl --dry-run
+shipfr import bundle bundle.jsonl --apply --source-revision sha256:… --config-revision sha256:…
+shipfr import bundle bundle.jsonl --verify
+```
+
+- `import schema` prints the JSON Schema every line of a bundle matches.
+- `import check` lists each problem by line and writes nothing.
+- `import bundle --init` writes `.shipfr/imports/<name>.md`, the mapping, pre-filled.
+- `--dry-run` says what it would write; it refuses while a value is `"?"`.
+- `--apply` imports, with the revisions the dry run printed.
+- `--verify` checks the project against what the import makes of the bundle.
+
+The bundle is the snapshot every later step reads. The mapping file is yours to edit and commit; it also records the import's origin.
+
+### The bundle
 
 A bundle is a UTF-8 [JSON Lines](https://jsonlines.org) file, `bundle.jsonl`: one JSON object per line.
 
@@ -18,7 +69,7 @@ A bundle is a UTF-8 [JSON Lines](https://jsonlines.org) file, `bundle.jsonl`: on
 - **A key the schema doesn't name is refused,** so a typo is caught instead of dropped. Put the source's other fields in `fields`, which holds anything.
 - **Blank lines are skipped,** and CRLF line ends are read like LF. Write no byte order mark.
 
-```jsonl
+```jsonl title="bundle.jsonl"
 {"shipfr_import":1,"source":{"name":"linear","title":"Linear team ENG","converter":"linear-csv 1"},"statuses":[{"name":"Todo","category":"unstarted"},{"name":"In Review","category":"review"}]}
 {"kind":"person","id":"u-7f2","name":"Asha Rao","handle":"asha"}
 {"kind":"milestone","id":"pm-12","title":"Beta","status":"open","due":"2027-01-15"}
@@ -45,28 +96,29 @@ A bundle is a UTF-8 [JSON Lines](https://jsonlines.org) file, `bundle.jsonl`: on
 
 `shipfr import schema` prints the bundle's [JSON Schema](https://json-schema.org) (draft 2020-12), the exact rules `shipfr import check` applies to each line. Give it to your agent, or validate with any JSON Schema tool:
 
-```bash
+```sh
 shipfr import schema > bundle-schema.json
 ```
 
 It describes one line: the header or one record, told apart by `kind`. Two rules are about the whole file and only `shipfr import check` applies them: the first line is the header and no other line is, and an `id` is used once per kind.
 
-**Versions.** `shipfr_import` stays `1` while the schema only gains optional keys; renaming or removing a key, or changing what one means, makes it `2`, and ShipFR keeps reading `1`. A bundle of a newer version than your ShipFR reads is refused by name, so update ShipFR.
+**Versions.** `shipfr_import` stays `1` while the schema only gains optional keys. Renaming or removing a key, or changing what one means, makes it `2`, and ShipFR keeps reading `1`. A bundle of a newer version than your ShipFR reads is refused by name, so update ShipFR.
 
-## A worked example: a spreadsheet export
+### A worked example: a spreadsheet export
 
 A team keeps its tickets in a spreadsheet and exports it as `export.csv`:
 
-```csv title=export.csv
+```csv title="export.csv"
 Ticket,Summary,Stage,Priority,Owner,Opened,Depends on,Notes
 OPS-1,Rotate the API keys,closed,P1,asha,2026-11-02,,"Rotated on Monday; the old keys stop working on Friday."
 OPS-2,Renew the TLS certificate,open,P1,ben,2026-11-20,OPS-1,
 OPS-3,"Move backups to the new bucket, then delete the old one",waiting,P2,asha,2026-11-28,OPS-2,Waiting on storage quota.
 ```
 
+A spreadsheet can also import without a converter ([below](#import-a-spreadsheet-or-a-json-export)); this example shows how a converter works.
 A converter is any program that writes the bundle. This one is plain Node.js with no packages, `to-bundle.mjs`:
 
-```js title=to-bundle.mjs
+```js title="to-bundle.mjs"
 // Turns the spreadsheet's CSV export into a ShipFR import bundle on standard output.
 import { readFileSync } from "node:fs";
 
@@ -153,12 +205,12 @@ hint: Fix each line listed (`shipfr import schema` prints the schema every line 
 
 Fix the converter, run it again and check again. `shipfr import check --json` gives every problem as data, for an agent fixing its own script.
 
-## Importing the bundle
+## Import a bundle
 
-The walkthrough imports into an empty project, one with no issues, milestones or comments yet; a project you already use takes the import too, as additions only ([below](#importing-into-a-project-in-use)). Make one, or use one you have:
+The walkthrough imports into an empty project, one with no issues, milestones or comments yet. A project you already use takes the import too, as additions only ([below](#import-into-a-project-in-use)). Make one, or use one you have:
 
-```console
-$ shipfr project create OPS --name Ops
+```sh
+shipfr project create OPS --name Ops
 ```
 
 ### The mapping file
@@ -184,7 +236,7 @@ Decide those 2 values in .shipfr/imports/ops-sheet.md, then run the dry run: shi
 
 It named the file after the header's `source.name` (`--name` gives another) and wrote, in the project's folder:
 
-```markdown title=.shipfr/imports/ops-sheet.md
+```markdown title=".shipfr/imports/ops-sheet.md"
 ---
 schema_version: 1
 source: bundle
@@ -235,7 +287,7 @@ hint: Give each a value in .shipfr/imports/ops-sheet.md (a "?" is a value to dec
 
 Decide the two priorities, and make `depends` a ShipFR dependency:
 
-```diff title=ops-sheet.md
+```diff title="ops-sheet.md"
 -  "P1": "?" # 2 records
 -  "P2": "?" # 1 record
 +  "P1": "high" # 2 records
@@ -276,7 +328,7 @@ Read it, the "Not kept byte for byte" list most of all: each line is something t
 
 ### The import and its check
 
-The dry run's last line is the import, with the bundle's revision and the mapping file's: a bundle or a file changed since is refused (`conflict.source_changed`, `conflict.config_changed`), so the import writes exactly what the dry run reported.
+The dry run's last line is the import, with the bundle's revision and the mapping file's. A bundle or a file changed since is refused (`conflict.source_changed`, `conflict.config_changed`), so the import writes exactly what the dry run reported.
 
 ```console
 $ shipfr import bundle ~/ops/bundle.jsonl --project OPS --apply --source-revision sha256:fc3ae98c1573b38c89fdc73f4026e5b564280d01dedb093da1255bd0931f6289 --config-revision sha256:4b43e94e5f6b747107435d4ac260018be0b9bd53641d136a0d99236073ecff54
@@ -312,7 +364,7 @@ With `comments: write`, the default, each `comment` record becomes a comment fil
 
 The reply becomes `.shipfr/comments/OPS-1-c2.md`, next to OPS-1-c1:
 
-```markdown
+```markdown title=".shipfr/comments/OPS-1-c2.md"
 ---
 schema_version: 1
 uid: "019b..."
@@ -339,16 +391,22 @@ Unblocked: the key came.
 
 A mapping file written before comments imported may say `comments: wait`: it is refused with its line (`import.config_invalid`). Change it to `write` or `skip`.
 
-## Importing a spreadsheet or a JSON export
+## Import a spreadsheet or a JSON export
 
-A spreadsheet saved as CSV, or a tracker's JSON export, needs no converter: `shipfr import csv` and `shipfr import json` read the file through the mapping file's `columns` (CSV) or `paths` (JSON), which say what each column or path becomes. Everything after that is the bundle's: the same modes, revisions, dry run, import and check, into an empty project or [one in use](#importing-into-a-project-in-use).
+A spreadsheet saved as CSV, or a tracker's JSON export, needs no converter: `shipfr import csv` and `shipfr import json` read the file through the mapping file's `columns` (CSV) or `paths` (JSON), which say what each column or path becomes.
+Everything after that is the bundle's: the same modes, revisions, dry run, import and check, into an empty project or [one in use](#import-into-a-project-in-use).
 
-```text
-shipfr import csv export.csv --project OPS --init      write .shipfr/imports/csv.md, pre-filled
-shipfr import csv export.csv --project OPS --dry-run   report the plan; write nothing
+```sh
+shipfr import csv export.csv --project OPS --init
+shipfr import csv export.csv --project OPS --dry-run
 shipfr import csv export.csv --project OPS --apply --source-revision sha256:… --config-revision sha256:…
-shipfr import csv export.csv --project OPS --verify    compare every imported record with the file
+shipfr import csv export.csv --project OPS --verify
 ```
+
+- `--init` writes `.shipfr/imports/csv.md`, pre-filled.
+- `--dry-run` reports the plan and writes nothing.
+- `--apply` imports, with the revisions the dry run printed.
+- `--verify` compares every imported record with the file.
 
 `shipfr import json` takes the same options. The mapping file is `csv.md` or `json.md` unless `--name` names another, and its `namespace` follows that name, so a second sheet imported with `--name` gets records of its own.
 
@@ -356,7 +414,7 @@ shipfr import csv export.csv --project OPS --verify    compare every imported re
 
 `--init` lists each column (or JSON path) with how many rows give it and a few sample values, and writes the mapping file with every column it can match by name already mapped and `"?"` for the rest. The samples are printed, never written into the file. For the spreadsheet above:
 
-```text
+```console
 $ shipfr import csv export.csv --project OPS --init
 Wrote .shipfr/imports/csv.md for export.csv into OPS.
 ...
@@ -373,7 +431,7 @@ Columns
 ...
 ```
 
-```yaml
+```yaml title=".shipfr/imports/csv.md"
 source: csv
 namespace: csv
 delimiter: ","        # ",", ";", "\t" (a tab) or "|"; --init guesses it from the header
@@ -396,15 +454,19 @@ The rest of the file (`statuses`, `priorities`, `people`, `labels`, `fields`, `i
 
 ### CSV
 
-The file is read as spreadsheets write it: a header row naming the columns, then one row per issue. A byte order mark is read past, CRLF and LF line ends both work, and a cell in quotes may hold the delimiter, a line break or a quote written as `""`. Blank rows are skipped. Rows are numbered as the spreadsheet numbers them, the header being row 1.
+The file is read as spreadsheets write it: a header row naming the columns, then one row per issue.
+A byte order mark is read past, CRLF and LF line ends both work, and a cell in quotes may hold the delimiter, a line break or a quote written as `""`. Blank rows are skipped.
+Rows are numbered as the spreadsheet numbers them, the header being row 1.
 
 A file that isn't CSV (a quote that never closes, a header with an empty or repeated name, a row with more cells than the header) is `import.source_invalid`, naming the line.
 
 ### JSON
 
-The file is an array of objects, or an object holding one: `records` names it by its path (`issues`, `data.items`), and `--init` finds it. Each record's paths are its keys joined with `.`, down to the values: `fields.status.name`. A key holding a `.` or `\` writes it as `\.` or `\\`. A list is one value. A path that names an object (`fields.custom`) covers every path under it, as `field` or `skip`, and keeps that object whole as one custom field.
+The file is an array of objects, or an object holding one: `records` names it by its path (`issues`, `data.items`), and `--init` finds it.
+Each record's paths are its keys joined with `.`, down to the values: `fields.status.name`. A key holding a `.` or `\` writes it as `\.` or `\\`. A list is one value.
+A path that names an object (`fields.custom`) covers every path under it, as `field` or `skip`, and keeps that object whole as one custom field.
 
-```yaml
+```yaml title=".shipfr/imports/json.md"
 source: json
 namespace: json
 records: "data.items"
@@ -432,17 +494,24 @@ Refused or invalid records
 
 Fix the file and run the dry run again: the file's revision changed, so the import needs the new one.
 
-## Importing Markdown
+## Import Markdown
 
-A folder of Markdown notes, or one Markdown file such as a plan or a TODO list, imports as issues with `shipfr import markdown <path>`: the bundle's modes, revisions, dry run, import and check, through `.shipfr/imports/markdown.md` (or `--name`), into an empty project or [one in use](#importing-into-a-project-in-use) ([ADR 0034](adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#generic-markdown-import-ship-232-call-9)).
+<ComingSoon />
+
+A folder of Markdown notes, or one Markdown file such as a plan or a TODO list, imports as issues with `shipfr import markdown <path>`: the bundle's modes, revisions, dry run, import and check, through `.shipfr/imports/markdown.md` (or `--name`), into an empty project or [one in use](#import-into-a-project-in-use) ([ADR 0034](https://github.com/oneneural/shipfr/blob/main/docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#generic-markdown-import-ship-232-call-9)).
 The source is only read: nothing in it is ever written, moved or renamed.
 
-```text
-shipfr import markdown notes --project OPS --init      write .shipfr/imports/markdown.md, pre-filled
-shipfr import markdown notes --project OPS --dry-run   report the plan; write nothing
+```sh
+shipfr import markdown notes --project OPS --init
+shipfr import markdown notes --project OPS --dry-run
 shipfr import markdown notes --project OPS --apply --source-revision sha256:… --config-revision sha256:…
-shipfr import markdown notes --project OPS --verify    compare every imported record with the source
+shipfr import markdown notes --project OPS --verify
 ```
+
+- `--init` writes `.shipfr/imports/markdown.md`, pre-filled.
+- `--dry-run` reports the plan and writes nothing.
+- `--apply` imports, with the revisions the dry run printed.
+- `--verify` compares every imported record with the source.
 
 ### What becomes an issue
 
@@ -464,7 +533,7 @@ A symbolic link, to a file or a folder and whatever its name, is never followed,
 
 A `TODO.md` such as this one:
 
-```markdown
+```markdown title="TODO.md"
 # TODO
 
 - [ ] Rotate the keys
@@ -474,7 +543,7 @@ A `TODO.md` such as this one:
 
 `shipfr import markdown TODO.md --init` writes `split: task` for a file with task items and no heading to split at, and maps the words for you: `unchecked` to the workflow's first backlog state (else its first state, where a new issue starts), `checked` to its first done state, and `open` to its first state:
 
-```yaml
+```yaml title=".shipfr/imports/markdown.md"
 source: markdown
 namespace: markdown
 split: task
@@ -484,6 +553,8 @@ statuses:
   "unchecked": "todo" # 1 record, the first state
   "checked": "done" # 1 record, the first done state
 ```
+
+Then `shipfr import markdown TODO.md --dry-run` lists each issue with its source, `TODO.md#1`, `TODO.md#2` and so on.
 
 ### The keys
 
@@ -495,20 +566,22 @@ statuses:
 
 ### Limits
 
-- A file over `limits.document_bytes` is refused on its own as `limit.exceeded`, listed in the dry run's refused records, and nothing is imported until it is split or the limit raised.
+- A file over `limits.document_bytes` ([size limits](/docs/projects-and-repositories/#size-limits)) is refused on its own as `limit.exceeded`, listed in the dry run's refused records, and nothing is imported until it is split or the limit raised.
 - The files together are bounded by `limits.import_bytes`, and a folder holds at most 10,000 Markdown files (`import.source_invalid`, `reason: "too_many_files"`). Both are checked while listing, before any file is read.
 - A file that is not UTF-8, or whose frontmatter can't be read (with `split: file`), is refused on its own.
 
 ## Recipes: Linear and Jira
 
-Linear and Jira export CSV, and the CSV reader imports it ([above](#importing-a-spreadsheet-or-a-json-export)). `--init` matches most columns by name; the steps below say what to decide.
+<ComingSoon />
+
+Linear and Jira export CSV, and the CSV reader imports it ([above](#import-a-spreadsheet-or-a-json-export)). `--init` matches most columns by name; the steps below say what to decide.
 The column names and date formats below were not checked against a real export. Check your export's header (`--init` lists every column with samples), map a column by the name it has there, and map `created_at`, `updated_at` or `due` only if its cells hold ISO dates (`2026-12-09` or `2026-12-09T10:15:00Z`); otherwise map it to `field`.
 
 ### Linear
 
 Export from Linear's settings (Import/Export, Export CSV), then:
 
-```text
+```sh
 shipfr import csv linear.csv --project ENG --name linear --init
 ```
 
@@ -532,7 +605,7 @@ shipfr import csv linear.csv --project ENG --name linear --init
 
 Export from an issue search (Export, Export Excel CSV, all fields). If your export repeats a column's name for a field with several values (`Labels`, `Labels`), note that a CSV header may not repeat a name (`import.source_invalid`): rename the repeats in a spreadsheet (`Labels`, `Labels 2`), or export only the fields you need. Then:
 
-```text
+```sh
 shipfr import csv jira.csv --project OPS --name jira --init
 ```
 
@@ -554,9 +627,10 @@ shipfr import csv jira.csv --project OPS --name jira --init
 
 Comments, attachments and issue links other than the parent are not read from a CSV file. To bring them, write a converter that makes a [bundle](#the-bundle) from Jira's JSON or XML export.
 
-## Importing into a project in use
+## Import into a project in use
 
-A project that already has issues, milestones or comments takes an import as additions only: the import writes new files and never changes or removes one that is there. The same commands do it, for a bundle, a CSV or JSON file, Markdown, and a Backlog.md folder.
+A project that already has issues, milestones or comments takes an import as additions only: the import writes new files and never changes or removes one that is there.
+The same commands do it, for a bundle, a CSV or JSON file, a Backlog.md folder, and Markdown (from the next release).
 
 - **The dry run says so.** Its Target line reads `in use: 4 issues, 1 milestone, 2 documents, 3 comments (the import adds records only)`, and an "IDs" section lists each record's source ID and the ID it gets.
 - **IDs:**
@@ -568,9 +642,9 @@ A project that already has issues, milestones or comments takes an import as add
 - **Links** resolve inside the import only. Link an imported issue to one of yours afterwards with a normal edit.
 - **The plan's revision.** The dry run's last line carries a third revision, `--plan-revision sha256:…`, for the files it plans:
 
-```text
-Import it: shipfr import bundle ~/ops/bundle.jsonl --project OPS --apply --source-revision sha256:… --config-revision sha256:… --plan-revision sha256:…
-```
+  ```text
+  Import it: shipfr import bundle ~/ops/bundle.jsonl --project OPS --apply --source-revision sha256:… --config-revision sha256:… --plan-revision sha256:…
+  ```
 
   If the project changes after the dry run so that the plan moves (someone takes a key the import would keep), the import is refused (`conflict.target_changed`) and writes nothing: run the dry run again. Without `--plan-revision` an import still needs an empty project.
 - **Once, and resumable.** A second run of the same mapping file, and its dry run, are refused (`conflict.already_imported`). A stopped run resumes from a new dry run: the IDs are chosen as against the project without the import's own records, and a renumbered record the import already wrote keeps its ID, so they come out the same. A resume is refused (`conflict.import_diverged`) when a file it wrote changed or now sits where the plan doesn't put it.
@@ -594,16 +668,23 @@ Each problem has its line, the record's kind and `id` when it could read them, t
 
 - **Exit 0** with no error (warnings allowed), **exit 5** (`import.bundle_invalid`) with any. Text output prints the first 50 problems; `--json` lists up to 1,000 and counts them all (`errors`, `warnings`, `truncated`).
 - A bundle that can't be read (no file there, or a folder without `bundle.jsonl`) is `import.source_invalid` (exit 5), with `details.reason` `missing`, `no_bundle` or `unreadable`.
-- A bundle larger than `limits.import_bytes` (64 MiB by default; `shipfr settings set limits.import_bytes 256MiB` raises it) is `limit.exceeded` (exit 5) with `details.limit`, `max` and `size`, and is never read.
+- A bundle larger than `limits.import_bytes` (64 MiB by default, [a limit you can set](/docs/projects-and-repositories/#size-limits) from the next release) is `limit.exceeded` (exit 5) with `details.limit`, `max` and `size`, and is never read (until the next release: `import.source_invalid` with `details.reason` `too_large`).
 - The check reads the bundle and writes nothing: no project is needed, and neither the bundle nor any project changes.
-- The JSON data is `BundleCheck`: `bundle` (`path`, `revision`, `lines`, `files`), `source` (the header's), `counts` per kind, `problems`, `errors`, `warnings`, `truncated` and `valid` ([the output contract](../packages/cli/docs/output.md#checking-an-import-bundle)).
+- The JSON data is `BundleCheck`: `bundle` (`path`, `revision`, `lines`, `files`), `source` (the header's), `counts` per kind, `problems`, `errors`, `warnings`, `truncated` and `valid` ([the output contract](https://github.com/oneneural/shipfr/blob/main/packages/cli/docs/output.md#checking-an-import-bundle)).
 
 The `revision` is a SHA-256 over `bundle.jsonl` and every file under `files/`: the import will refuse to apply a bundle that changed since its dry run.
 
-## Exporting a project
+## Export a project as a bundle
 
 `shipfr export bundle` writes a ShipFR project as an import bundle: another tool reads its records, and another ShipFR imports it with the steps above and finds no differences.
 It reads the project and writes nothing in it, and the same project gives the same bytes, so two exports can be diffed.
+
+```sh
+shipfr export bundle > bundle.jsonl
+shipfr export bundle --output bundle.jsonl --json
+```
+
+Without `--output` the bundle alone goes to standard output and the summary to standard error. `--json` with `--output` gives the summary as data, with what the bundle can't hold ([the output contract](https://github.com/oneneural/shipfr/blob/main/packages/cli/docs/output.md#exporting-a-bundle)).
 
 ```console
 $ shipfr export bundle --output ~/out/atlas.jsonl
@@ -627,7 +708,6 @@ Nothing in the project was written. Check it: shipfr import check ~/out/atlas.js
 ```
 
 The revision is a SHA-256 over the bundle's bytes; `import check` reports another, which also covers a `files/` folder beside the bundle.
-Without `--output` the bundle alone goes to standard output (`shipfr export bundle > bundle.jsonl`) and the summary to standard error. `--json` with `--output` gives the summary as data ([the output contract](../packages/cli/docs/output.md#exporting-a-bundle)).
 
 What each record holds:
 
@@ -635,10 +715,7 @@ What each record holds:
 - **People:** every assignee and comment author, `id` and `handle` the name as written.
 - **Milestones:** `id` (`m-2`), title, status, due and body; `created_at` and `extensions` in `fields`.
 - **Documents:** every document the project's mounts list, by path. `id` is its record ID (`decision-1`), else its path; `path` is the mount's key and the path inside it; `series_id`, `status`, `date`, `updated_at` (the file's modification time) and body. Other frontmatter keys go in `fields`, and so does a `date` that is a timestamp, since the bundle's `date` is a date.
-- **Issues:** `id` and `key` the readable ID, title, status (the state's slug), priority, type, labels, assignee, `delegate`, `created_at`, `updated_at` (the file's modification time), due, estimate, parent and milestone.
-  `relations` are each `blocked_by` (the blocker's `id`) and each `documents` link (the document's `id`, else its path). The body is Markdown.
-  `criteria` and `done_criteria` are the acceptance criteria and Definition of Done as items, taken out of the body only when an import puts them back byte for byte; otherwise they stay in the body.
-  Keys the bundle has no place for (`blocked` and its reason, `rank`, `extensions`, keys ShipFR doesn't know) go in `fields` under their own names.
+- **Issues:** `id` and `key` the readable ID, title, status (the state's slug), priority, type, labels, assignee, `delegate`, `created_at`, `updated_at` (the file's modification time), due, estimate, parent and milestone. `relations` are each `blocked_by` (the blocker's `id`) and each `documents` link (the document's `id`, else its path). The body is Markdown. `criteria` and `done_criteria` are the acceptance criteria and Definition of Done as items, taken out of the body only when an import puts them back byte for byte; otherwise they stay in the body. Keys the bundle has no place for (`blocked` and its reason, `rank`, `extensions`, keys ShipFR doesn't know) go in `fields` under their own names.
 - **Comments:** `id` (`ATL-1-c2`), issue, author, `created_at`, body and `parent`, the comment it answers.
 
 A record is named by its readable ID; one whose readable ID another record of its kind shares is named by its UID instead.
@@ -648,10 +725,17 @@ A record is named by its readable ID; one whose readable ID another record of it
 To import an export into another project, give that project the same documentation mounts first (`shipfr doc mount docs`): a document goes into the mount its path names.
 An import keeps a readable key only when it fits the project, as `<KEY>-<n>`; any other key, a dotted one such as `ATL-1.1` included, takes the project's next number and stays in the extension. Milestones are numbered from `m-1` in the bundle's order.
 
-## Exporting an archive
+## Export an archive
 
-`shipfr export archive` writes the project's files, exactly as they are on disk, into one zip with a manifest, to move the project to another machine or keep a copy ([ADR 0025](adr/0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md)).
+`shipfr export archive` writes the project's files, exactly as they are on disk, into one zip with a manifest, to move the project to another machine or keep a copy ([ADR 0025](https://github.com/oneneural/shipfr/blob/main/docs/adr/0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md)).
 Where a bundle holds records another tool reads, the archive holds the files themselves: nothing is converted, so nothing is lost.
+
+```sh
+shipfr export archive
+shipfr export archive --output ~/out/atlas.zip --json
+```
+
+Without `--output` it writes `<project folder>.zip` in the current folder. It never replaces a file (`export.exists`), and writes nothing in the project.
 
 ```console
 $ shipfr export archive --output ~/out/atlas.zip
@@ -665,22 +749,20 @@ Left out: claims, search_index, activity, machine_paths, locks_and_journal, serv
 Nothing in the project was written. Unpack it anywhere and register it: unzip atlas.zip && cd atlas && shipfr project add
 ```
 
-Without `--output` it writes `<project folder>.zip` in the current folder. It never replaces a file (`export.exists`), and writes nothing in the project.
-
 **What it holds,** byte for byte, under one folder named after the project's folder:
 
 - every file under `.shipfr/`: the descriptor, issues, milestones, workflows, comments, executions and import configs, valid or not, except names starting with `.` (editor and temporary files);
 - every document the mounts list, as `shipfr doc list` finds them;
-- images in folder mounts (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, each at most `limits.image_bytes`, 10 MiB by default), so a document's pictures travel with it;
-- images an issue's body shows from inside the project folder, by the same rules, so an issue's pictures travel too (one outside the project folder, through a link or not, is listed as skipped);
+- images in folder mounts (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, at most 10 MiB each), so a document's pictures travel with it;
 - `shipfr-export.json`, the manifest, beside `.shipfr/`.
 
 **What it leaves out** is this machine's state, listed in the manifest with why: claims and executions' leases, the search index, activity, where the project and its bound repositories are on this machine, locks and the write journal, the local service's files, Git history, other files in the mounts, and documents in bound repositories.
-A symbolic link is never followed out of the project or archived; it is listed as skipped, as is a file over `limits.asset_bytes` (64 MiB by default; an image over `limits.image_bytes`), a pipe or a file that can't be read.
+A symbolic link is never followed out of the project or archived; it is listed as skipped, as is a file over 64 MiB, a pipe or a file that can't be read.
+The 10 MiB and 64 MiB are the defaults of the limits `limits.image_bytes` and `limits.asset_bytes`, from the next release ([size limits](/docs/projects-and-repositories/#size-limits)).
 
 **The manifest,** `shipfr-export.json`, names the project and every file:
 
-```json
+```json title="shipfr-export.json"
 {
   "shipfr_export": 1,
   "format": "archive",
@@ -705,8 +787,51 @@ The manifest has no time in it, so the same files give the same archive. `shipfr
 
 **A file changed while exporting** stops the export with `export.changed` and no archive: every file is read twice and the files are listed again, so the archive holds one moment's bytes. Run it again once nothing is writing.
 
-**Unpacking it** with any zip tool (Windows Explorer, macOS Finder, `unzip`, `tar -xf` on macOS and Windows) gives a project folder. Run `shipfr project add` in it: the project has the same UID, issues, documents and revisions, and starts with no claims.
-Modification times come back to the second. On the machine that still has the original registered, `project add` asks whether the copy is another checkout of it or a fork ([a second copy of a project](guide.md#a-second-copy-of-a-project)); `shipfr project relocate` in the copy moves the registration to it instead.
+### Unpack it on another machine
+
+Unpack it with any zip tool (Windows Explorer, macOS Finder, `unzip`, `tar -xf` on macOS and Windows) to get a project folder, then register it:
+
+```sh
+unzip atlas.zip
+cd atlas
+shipfr project add
+```
+
+The project has the same UID, issues, documents and revisions, and starts with no claims. Modification times come back to the second.
+On the machine that still has the original registered, `project add` asks whether the copy is another checkout of it or a fork, from the next release ([a second copy of a project](/docs/projects-and-repositories/#a-second-copy-of-a-project)).
+(Until the next release, it refuses the copy as for any copy: run `shipfr project relocate` in the copy to move the registration to it, or unregister the original first.)
 Bind its repositories again with `shipfr project bind`.
 
-**To carry the working state too,** the claims, executions and the key that seals approvals, use `shipfr backup create` and `shipfr backup restore` instead: a backup is this archive plus that state, restored with a report of what it kept ([back up, restore and upgrade](guide.md#back-up-restore-and-upgrade)).
+### Carry the working state too
+
+<ComingSoon />
+
+To carry the working state too, the claims, executions and the key that seals approvals, use `shipfr backup create` and `shipfr backup restore` instead.
+A backup is this archive plus that state, restored with a report of what it kept ([Back up, restore and upgrade a project](/docs/projects-and-repositories/#back-up-restore-and-upgrade-a-project)).
+
+### Images an issue shows
+
+<ComingSoon />
+
+The archive also carries the images an issue's body shows from inside the project folder, by the same rules as a mount's images, so an issue's pictures travel too.
+One outside the project folder, through a link or not, is listed as skipped.
+
+## Share a read-only site
+
+<ComingSoon />
+
+`shipfr export site` writes the issues, documents and decisions you pick as a folder of HTML pages, to share with someone who has no ShipFR: zip it, put it on a drive or a static host, or open `index.html` straight from the disk ([the command](https://github.com/oneneural/shipfr/blob/main/packages/cli/docs/output.md#exporting-a-static-site), [ADR 0034](https://github.com/oneneural/shipfr/blob/main/docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#a-read-only-static-site-ship-202-calls-10-11-12)).
+
+```sh
+shipfr export site --status done --decisions
+shipfr export site --issues ATL-1,ATL-4 --docs docs
+shipfr export site --view view-1 --comments --output ~/out/launch-site --title "Launch"
+```
+
+The first writes finished work and decisions, in `<project folder>-site` in the current folder; the second, two issues and every document of the `docs` mount; the third, a view's issues with their comments, into the folder and under the title you name.
+
+- **You choose what is in it.** With no selection it refuses, naming the flags; nothing is shared by accident. Comments are in only with `--comments`.
+- **It works with no server and makes no request.** Links between pages work from `file://`, `index.html` searches every page by ID, title and text, and light and dark follow the reader's system.
+- **A link to something left out** is plain text titled "Not in this snapshot", never a broken link; `shipfr-site.json` lists each one, and every page and file with its SHA-256.
+- **A secret stops it.** A page holding an API key, a token or a private key is refused with `content.secret`, naming the file and line; `--allow-secret` writes it anyway and says so.
+- **It never replaces a folder** and writes nothing in the project. The same selection gives the same bytes, so two sites can be diffed.
