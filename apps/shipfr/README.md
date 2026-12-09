@@ -1,6 +1,8 @@
 # shipfr
 
-The `shipfr` command manages local projects, Markdown issues and linked docs for you and your coding agents. One install includes the CLI, a web app and an MCP server. Agents can claim a ready issue and submit their work for your review.
+Plan, document and ship with your coding agents. Issues, docs and decisions in one place. A powerful agent harness for solo developers building complex software.
+
+The `shipfr` command is one install: the CLI, a web app and an MCP server over your projects' Markdown issues and linked docs. Agents can claim a ready issue and submit their work for your review.
 
 This pre-release needs Node 24.16.0 or later. Once installed, ShipFR works offline without a ShipFR account.
 
@@ -36,3 +38,5 @@ Use a temporary `HOME` and `SHIPFR_HOME` to try it with throwaway projects.
 - [docs/wiring.md](https://github.com/oneneural/shipfr/blob/main/apps/shipfr/docs/wiring.md): what each source file wires, the release scripts and the tarball's contents.
 - [docs/testing.md](https://github.com/oneneural/shipfr/blob/main/apps/shipfr/docs/testing.md): the test suites, fixtures, ports and services.
 - [AGENTS.md](https://github.com/oneneural/shipfr/blob/main/AGENTS.md) for the repo's rules, and [releasing](https://github.com/oneneural/shipfr/blob/main/docs/releasing.md) for cutting a release.
+
+**Ship. For real.**
