@@ -5,8 +5,8 @@
  * `data-theme-choice` and follows the system's `prefers-color-scheme`, even where Starlight wrote `data-theme="dark"`.
  * --dark-only and --light-only are the `display` of what shows in one theme only, such as the lockup for it.
  * --status-progress and --status-done are the product's status colours (DESIGN.md, `status`), for the landing page's
- * issue file. --video-band is the hero's window and terminal, near black in both themes, with the dark theme's text,
- * rules and border on it (--video-band-*), and --video-band-focus the focus ring of a control on it: the dark theme's
+ * issue file. --video-band is the hero's window and terminal, near black in both themes, with the dark theme's text
+ * and border on it (--video-band-*), and --video-band-focus the focus ring of a control on it: the dark theme's
  * lime in both themes, since the light theme's green is under 3:1 on the band. --hero-glow is the lime glow behind the
  * window, fainter in the light theme, and --hero-shadow the shadow under the window and the terminal.
  */
@@ -16,8 +16,6 @@
 	--video-band-focus: oklch(0.913 0.18 124);
 	--video-band-text: oklch(0.97 0.015 123);
 	--video-band-muted: oklch(0.72 0.015 125);
-	--video-band-rule: oklch(1 0 0 / 8%);
-	--video-band-rule-strong: oklch(1 0 0 / 14%);
 	--video-band-border: oklch(1 0 0 / 14%);
 }
 

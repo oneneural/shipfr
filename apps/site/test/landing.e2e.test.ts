@@ -658,9 +658,10 @@ describe.skipIf(browser === null)("the landing page", () => {
 	});
 
 	test("lays out the hero for the screen", async () => {
-		// From 1024 px: two columns, the window tilted on the right, the terminal over its lower left. 768 to 1023 px:
-		// the words above a flat window with the wide cut. Under 768 px: the portrait cut flat at the column's width, the
-		// terminal under it, and no sideways scroll.
+		// From 1024 px: two columns, the window tilted on the right, the terminal over its lower edge, on its left and
+		// covering no more than its last 32 px, so the app stays in view. 768 to 1023 px: the words above a flat window
+		// with the wide cut. Under 768 px: the portrait cut flat at the column's width, the terminal under it, and no
+		// sideways scroll.
 		for (const width of [1280, 1024, 900, 390]) {
 			const { page, close } = await openPage("/", {
 				width,
@@ -678,16 +679,17 @@ describe.skipIf(browser === null)("the landing page", () => {
 					expect(layout.window.top, at).toBeLessThan(layout.note.bottom);
 					expect(layout.transform, at).toMatch(/^matrix3d\(/);
 					expect(layout.terminal.left, at).toBeLessThan(layout.window.left);
-					expect(layout.terminal.top, at).toBeLessThan(layout.window.bottom);
-					expect(layout.terminal.bottom, at).toBeGreaterThan(layout.window.bottom);
 				} else {
 					expect(layout.window.top, at).toBeGreaterThan(layout.note.bottom);
 					expect(layout.transform, at).toBe("none");
 				}
 				if (width >= 768) expect(poster, at).toBe(HERO.wide.poster);
+				if (width >= 768) {
+					expect(layout.terminal.top, at).toBeLessThan(layout.window.bottom);
+					expect(layout.window.bottom - layout.terminal.top, at).toBeLessThanOrEqual(32);
+				}
 				if (width >= 768 && width < 1024) {
 					expect(layout.terminal.left, at).toBeGreaterThan(layout.window.left);
-					expect(layout.terminal.top, at).toBeLessThan(layout.window.bottom);
 				}
 				if (width < 768) {
 					expect(poster, at).toBe(HERO.portrait.poster);
@@ -698,6 +700,61 @@ describe.skipIf(browser === null)("the landing page", () => {
 			} finally {
 				await close();
 			}
+		}
+	});
+
+	test("shows one title bar, the app's own in the video", async () => {
+		for (const width of [1280, 900, 390]) {
+			const { page, close } = await openPage("/", {
+				width,
+				before: loading,
+				waitUntil: "domcontentloaded",
+			});
+			try {
+				// The video fills the window from its top edge, inside the 1 px border: no bar of the window's own above it.
+				const gap = await js<number>(
+					page,
+					`document.querySelector("[data-hero-poster] img").getBoundingClientRect().top - document.querySelector(".hero-window").getBoundingClientRect().top`,
+				);
+				expect(gap, `${width} px`).toBeLessThanOrEqual(1.5);
+			} finally {
+				await close();
+			}
+		}
+	});
+
+	test("fits the terminal to its lines, the prompt last, and never moves the page", async () => {
+		const { page, pageErrors, close } = await openPage("/", {
+			before: loading,
+			waitUntil: "domcontentloaded",
+		});
+		try {
+			await expect.poll(async () => (await terminalOf(page)).static).toBe(false);
+			const after: number[] = [];
+			for (const t of [0.2, 7.9, 12.9, 16.9]) {
+				await seek(page, t);
+				const shown = await js<{ rows: number; gap: number; next: number }>(
+					page,
+					`(() => {
+						const live = document.querySelector("[data-terminal-live]");
+						const line = parseFloat(getComputedStyle(live).lineHeight);
+						const box = live.getBoundingClientRect();
+						return {
+							rows: Math.round(box.height / line),
+							gap: (box.bottom - live.querySelector(".term-cursor").getBoundingClientRect().bottom) / line,
+							next: document.querySelector("[data-hero]").nextElementSibling.getBoundingClientRect().top + scrollY,
+						};
+					})()`,
+				);
+				// As many rows as lines, up to five, with no empty row under the prompt and its cursor.
+				expect(shown.rows, `${t} s`).toBe(Math.min(5, typedAt(t).split("\n").length));
+				expect(shown.gap, `${t} s`).toBeLessThan(0.5);
+				after.push(shown.next);
+			}
+			expect(new Set(after).size).toBe(1);
+			expect(pageErrors).toEqual([]);
+		} finally {
+			await close();
 		}
 	});
 
