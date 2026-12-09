@@ -109,6 +109,9 @@
 - name: "declined"
   color: "ECE6DA"
   description: "Won't be done, with the reason in a comment"
+- name: "not planned"
+  color: "ECE6DA"
+  description: "A cosmetic docs-only pull request, closed as CONTRIBUTING.md says"
 
 # Applied by hand
 - name: "needs: maintainer"

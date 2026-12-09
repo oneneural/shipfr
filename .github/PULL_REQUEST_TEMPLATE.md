@@ -18,7 +18,7 @@ Closes #
 
 ## Docs
 
-<!-- The READMEs and docs/ you updated, or why none needed it. -->
+<!-- The READMEs and docs/ you updated, or why none needed it. A docs-only pull request says what was wrong and how you checked it: cosmetic ones (rewording, formatting, an added name, badge or link, a translation nobody asked for) are closed, as CONTRIBUTING.md#documentation-changes says. -->
 
 ## Sign-off
 

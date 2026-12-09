@@ -7,7 +7,7 @@ Thanks for helping. This page is the short version for people; [AGENTS.md](AGENT
 - **Questions and ideas:** ask in [Discussions](https://github.com/oneneural/shipfr/discussions), under Q&A or Ideas.
 - **Bugs and feature requests:** run `shipfr feedback` (or `shipfr feedback --idea`), which opens the form with your versions filled in, or [open an issue](https://github.com/oneneural/shipfr/issues/new/choose) with its form. A bug report asks for the ShipFR version (`shipfr --version`), your OS and Node version, the steps, what you expected and what happened, and, if it runs, the output of `shipfr doctor --json`.
 - **The docs and shipfr.dev:** "Send feedback" at the end of each docs page opens the Docs feedback form with the page filled in.
-- **A small fix** (a typo, a clear bug with a test): open a pull request directly.
+- **A small fix** (a real typo, a wrong command in the docs, a clear bug with a test): open a pull request directly. [Documentation changes](#documentation-changes) says which docs pull requests are welcome.
 - **A larger change** (a new command, a change to the file format, a new dependency): open an issue first and describe the problem, so the maintainers can agree on the direction before you build it.
 
 ## Security
@@ -67,6 +67,26 @@ pnpm check
 5. Run `pnpm check`, `pnpm release:pack` and `pnpm release:smoke`. All three must pass.
 
 Where things live and why: [ARCHITECTURE.md](ARCHITECTURE.md) and the [architecture decision records](docs/adr/README.md).
+
+## Documentation changes
+
+Docs pull requests are welcome when they fix something a reader would get wrong:
+
+- a real typo or a broken link;
+- a command, flag, option, path or code sample that doesn't match how ShipFR works today;
+- a statement that is no longer true;
+- anything an open issue asks for.
+
+Say in the pull request what was wrong and how you checked it, for example the command you ran and what it printed.
+
+A pull request that only changes documentation, links no open issue, and is cosmetic is closed with a short comment and the `not planned` label:
+
+- whitespace, formatting or rewording, including British and American spellings;
+- adding your name, a badge or a link;
+- a translation nobody asked for;
+- a "typo" that wasn't one.
+
+A coding agent checks each docs-only pull request, and closes it only when it confirms one of these. If yours was closed and it does fix a real error, open an issue or a new pull request that says what is wrong. To propose a bigger docs change, such as a new guide, a restructure or a translation, open an issue first.
 
 ## Changing the file format
 
