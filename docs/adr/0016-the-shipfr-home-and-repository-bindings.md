@@ -1,6 +1,6 @@
 # ADR 0016: The ShipFR home and repository bindings
 
-- **Status:** Proposed, 2026-12-03. It follows decisions 42 and 43. Amended 2026-12-09 by ADR 0034 ([A copy has a command](#2026-12-09-a-copy-has-a-command-adr-0034)).
+- **Status:** Proposed, 2026-12-03. It follows decisions 42 and 43. Amended 2026-12-09 by ADR 0034 ([A copy has a command](#2026-12-09-a-copy-has-a-command-adr-0034)). Amended 2026-12-09 by ADR 0036 ([machine paths on Windows](#2026-12-09-machine-paths-on-windows-adr-0036)).
 - **Date:** 2026-12-03
 - **Task:** SHIP-282.1, in M2.1's slice A (SHIP-282); the rules for SHIP-282.3 (the home) and SHIP-282.4 (bindings)
 - **Deciders:** the maintainers
@@ -475,3 +475,7 @@ Limits accepted for M2.1:
 ## 2026-12-09: A copy has a command (ADR 0034)
 
 [ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#where-the-question-is-asked): the `registered_elsewhere` state's hint names `shipfr project add` in the copy, which asks whether to attach it as another checkout or fork it as a new project. The accepted limit "Two clones of one repository on one machine are two repositories to ShipFR" still holds for bindings: a clone attached as a checkout shares the project's queue, not its binding.
+
+## 2026-12-09: Machine paths on Windows (ADR 0036)
+
+On Windows, the home, checkouts and registered paths are native (`D:\work\atlas`, or a UNC path), as `fs.realpath.native` gives them, and compared case-insensitively with the drive letter upper-cased. Core gets the path rules through a port from `bin.ts`. Project files keep `/`. The registry's `schema_version` stays 1. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#machine-paths-on-windows-ship-197-call-7) records it.

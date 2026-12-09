@@ -1,6 +1,6 @@
 # ADR 0003: One local service per user
 
-- **Status:** Accepted, 2026-11-30. Amended 2026-12-08 by ADR 0033 ([the owner, checked on each connection](#2026-12-08-the-owner-checked-on-each-connection-adr-0033)).
+- **Status:** Accepted, 2026-11-30. Amended 2026-12-08 by ADR 0033 ([the owner, checked on each connection](#2026-12-08-the-owner-checked-on-each-connection-adr-0033)). Amended 2026-12-09 by ADR 0036 ([the service on Windows](#2026-12-09-the-service-on-windows-adr-0036)).
 - **Date:** 2026-11-30
 - **Task:** SHIP-10.2, the Agents slice (SHIP-10)
 - **Deciders:** the maintainers
@@ -53,3 +53,7 @@ The boundary stays the user, and 127.0.0.1 stays the default. Two settings in th
 ## 2026-12-08: The owner, checked on each connection (ADR 0033)
 
 [ADR 0023](0023-the-board-opens-without-signing-in.md) let requests without the token reach the browser routes, so the 0600 token file no longer met SHIP-61 alone. [ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#only-the-owner-reaches-the-service-ship-61-calls-2-3) checks each connection from this machine for the OS user at its other end, on Linux (`/proc/net/tcp`) and macOS (`lsof`), and refuses another user's with `403 service.refused`, `details.reason: "owner"`, token or not. A lookup that fails refuses. Windows isn't checked until slice 5, and `ServiceStatus.owner_check` says which. The token file stays as this record decided.
+
+## 2026-12-09: The service on Windows (ADR 0036)
+
+On Windows the service's spawn sets `windowsHide`, so no console window opens, and a port Windows reserves (EACCES on bind) gets its own message and hint. The boundary, the token file and the routing are unchanged. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#what-windows-support-means-ship-197-calls-4-7-to-11) records the change, to be confirmed by the first run on a Windows runner; "Windows is untested" holds until its support claim is made.

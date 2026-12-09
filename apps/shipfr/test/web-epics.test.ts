@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
 import { machine } from "./harness.ts";
-import { shipfr, startService } from "./service-harness.ts";
+import { revisionNow, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsLive } from "./web-harness.ts";
 
 // ADR 0031: epics in a real browser (web-harness.ts) against the built binary and web build. G then E opens the Epics
@@ -248,7 +248,12 @@ describe.skipIf(browser === null)("epics in the browser (ADR 0031)", () => {
 			await page.fill('[data-edit="epic-body"]', "Mine");
 			const theirsFile = join(atlas, "..", "theirs.md");
 			writeFileSync(theirsFile, "\nTheirs\n");
-			const theirs = shipfr(["epic", "edit", uid, "--body-file", theirsFile], atlas, m);
+			const read = revisionNow("epic", uid, atlas, m);
+			const theirs = shipfr(
+				["epic", "edit", uid, "--body-file", theirsFile, "--expected-revision", read],
+				atlas,
+				m,
+			);
 			expect(theirs.code, theirs.stderr).toBe(0);
 			await page.click("[data-epic-body-save]");
 			await shows(page, `document.querySelector("[data-epic-refusal]") !== null`);

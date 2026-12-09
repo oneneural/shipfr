@@ -1,6 +1,6 @@
 # ADR 0006: Watching project files
 
-- **Status:** Accepted, 2026-11-30. Amended 2026-12-02 by SHIP-13.11 ([dropped events](#2026-12-02-dropped-events-ship-1311)) and 2026-12-03 by SHIP-13.12 ([mounted documents](#2026-12-03-mounted-documents-ship-1312)), each approved in review.
+- **Status:** Accepted, 2026-11-30. Amended 2026-12-02 by SHIP-13.11 ([dropped events](#2026-12-02-dropped-events-ship-1311)) and 2026-12-03 by SHIP-13.12 ([mounted documents](#2026-12-03-mounted-documents-ship-1312)), each approved in review. Amended 2026-12-09 by ADR 0036 ([recursive watching on Windows](#2026-12-09-recursive-watching-on-windows-adr-0036)).
 - **Date:** 2026-11-30
 - **Task:** SHIP-11.3 (SHIP-66), the See slice (SHIP-11)
 - **Deciders:** the maintainers
@@ -302,3 +302,7 @@ Controls on attempts and their acknowledgements are one Markdown file each in `.
 - **The hints:** an event for a `.md` name there is `controls/<name>`; an unnamed event, or the folder coming or going, is `controls/`, every control and acknowledgement file. The stat check compares their stats too.
 - **The event:** a control or acknowledgement file created, edited or removed outside ShipFR gives one `control.changed` with `origin: "external"`, naming the control (an acknowledgement by its control's ID and `control_uid`, with its own file) and its issue, `state` null: the state is worked out where the control is shown. ShipFR's own `control.created` and `control.acknowledged` are recorded as seen and not reported again.
 - **Cost:** one more watcher per project that has a controls folder, as for requests.
+
+## 2026-12-09: Recursive watching on Windows (ADR 0036)
+
+On Windows, each folder mount is watched by one recursive watcher on its folder, as on macOS, and a path under an excluded folder is dropped first. No handle is held on each folder, so a relocate or restore isn't blocked by one. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#watching-on-windows-ship-197-call-10) records it, to be confirmed by the first run on a Windows runner.

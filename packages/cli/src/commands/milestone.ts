@@ -87,7 +87,7 @@ export function registerMilestone(cli: Runner, program: Command): void {
 		.option("--no-due", "clear the due date")
 		.option(
 			"--body-file <path>",
-			"replace the body with this file's text, or standard input with -",
+			"replace the body with this file's text, or standard input with -; needs --expected-revision",
 		)
 		.option(
 			"--expected-revision <revision>",

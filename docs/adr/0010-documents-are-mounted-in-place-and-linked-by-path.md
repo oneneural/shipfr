@@ -1,6 +1,6 @@
 # ADR 0010: Documents are mounted in place and linked by path
 
-- **Status:** Accepted, 2026-12-03. Amended 2026-12-03 by SHIP-282.2 ([writable documents](#2026-12-03-writable-documents-record-ids-and-the-decisions-mount-ship-2822)) 2026-12-05 by SHIP-305.1 ([the last unmount removes the key](#2026-12-05-the-last-unmount-removes-the-key-and-issues-link-at-creation-ship-3051)), 2026-12-05 by SHIP-305.3 ([local images](#2026-12-05-local-images-in-documents-and-issue-bodies-ship-3053)) and 2026-12-06 by SHIP-330.1 ([documents link each other](#2026-12-06-documents-link-each-other-and-issue-bodies-link-documents-ship-3301)).
+- **Status:** Accepted, 2026-12-03. Amended 2026-12-03 by SHIP-282.2 ([writable documents](#2026-12-03-writable-documents-record-ids-and-the-decisions-mount-ship-2822)) 2026-12-05 by SHIP-305.1 ([the last unmount removes the key](#2026-12-05-the-last-unmount-removes-the-key-and-issues-link-at-creation-ship-3051)), 2026-12-05 by SHIP-305.3 ([local images](#2026-12-05-local-images-in-documents-and-issue-bodies-ship-3053)) and 2026-12-06 by SHIP-330.1 ([documents link each other](#2026-12-06-documents-link-each-other-and-issue-bodies-link-documents-ship-3301)). Amended 2026-12-09 by ADR 0036 ([names Windows can't hold are refused](#2026-12-09-names-windows-cant-hold-are-refused-adr-0036)).
 - **Date:** 2026-12-02
 - **Task:** SHIP-13.1 (the format for SHIP-28 and SHIP-30, the rules for SHIP-60), the Know slice (SHIP-13); SHIP-13.2 builds on it
 - **Deciders:** the maintainers
@@ -337,3 +337,7 @@ A local image in a mounted document or an issue body shows in the web app (SHIP-
 ## 2026-12-06: Documents link each other, and issue bodies link documents (SHIP-330.1)
 
 [ADR 0027](0027-connected-documents.md) adds links written in bodies to this record's `documents` list. A relative Markdown link to a `.md` or `.markdown` file in a document (resolved against its folder) or in an issue body (against the project root, as images are) links that path. `doc show` gives `linked_documents`, the other documents whose body links it, beside `linked_issues`, which now also lists the issues whose body links it. Both are derived from the files as `linked_issues` always was: nothing is written to a document, and `documents` stays the issue's only stored link.
+
+## 2026-12-09: Names Windows can't hold are refused (ADR 0036)
+
+The [path rules](#path-rules) hold on every system: a path in a project file keeps `/` and refuses `\`, drive letters and UNC prefixes, Windows included. Making a file or folder whose name Windows can't hold (`CON`, `NUL`, `COM1` and the other device names, a trailing dot or space, `<>:"|?*`) is refused on every system, so a project stays usable on Windows. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#names-windows-refuses-ship-197) records the rule.

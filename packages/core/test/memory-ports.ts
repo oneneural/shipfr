@@ -4,9 +4,12 @@ import {
 	type AgentProfile,
 	type Change,
 	DEFAULT_LIMITS,
+	type EditIssueInput,
 	type HomeGit,
 	type Outcome,
+	type Scope,
 	type SettingsChange,
+	type ShipfrApi,
 } from "@shipfr/contracts";
 import {
 	appendExecutionEntry,
@@ -3621,6 +3624,24 @@ export const RESEARCH_UID = "019b3fa1-2ce8-7000-8000-000000000002";
 export const uid = (n: number): string => `019b3fa1-2ce8-7000-8000-${String(n).padStart(12, "0")}`;
 
 /** An issue file: the seven required keys from `n`, with `changes` applied (null removes a key) and `extra` lines. */
+/**
+ * For an edit that replaces a whole body or sets a section without a revision, the issue's revision as shown now
+ * (ADR 0035 needs it), so a test about something else still makes the write; nothing for any other edit.
+ */
+export async function readFor(
+	api: ShipfrApi,
+	scope: Scope,
+	ref: string,
+	input: Omit<EditIssueInput, "scope" | "ref">,
+): Promise<{ expected_revision?: string }> {
+	const replaces = input.body !== undefined || input.section?.mode === "set";
+	if (!replaces || input.expected_revision !== undefined) return {};
+	const shown = await api.showIssue({ scope, ref });
+	return shown.ok && shown.value.issue.revision !== null
+		? { expected_revision: shown.value.issue.revision }
+		: {};
+}
+
 export function issueText(
 	n: number,
 	changes: Record<string, string | null> = {},

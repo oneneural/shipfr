@@ -16,6 +16,7 @@ import {
 	MemoryContent,
 	MemoryRegistry,
 	memoryPorts,
+	readFor,
 	uid,
 } from "./memory-ports.ts";
 
@@ -115,8 +116,14 @@ function atlas(text = body(), status = "doing") {
 		},
 		text: (): string => decoder.decode(content.issueBytes(ROOT, "ATL-1-one.md")),
 		put: (text: string, at = status) => content.issue(ROOT, "ATL-1-one.md", withBody(text, at)),
-		edit: (input: Omit<EditIssueInput, "scope" | "ref">) =>
-			api.editIssue({ scope, ref: "ATL-1", ...input }),
+		// A whole body replaces only the text read (ADR 0035): the issue's revision as it is now, unless given.
+		edit: async (input: Omit<EditIssueInput, "scope" | "ref">) =>
+			api.editIssue({
+				scope,
+				ref: "ATL-1",
+				...(await readFor(api, scope, "ATL-1", input)),
+				...input,
+			}),
 		approve: (decision: "approved" | "changes_requested" = "approved", revision = REV) =>
 			api.reviewPlan({
 				scope,

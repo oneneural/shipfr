@@ -31,7 +31,7 @@ A project `createProject` makes is followed by the watching before the answer, a
 `listIssues`, `listDocs` and `listDocLinks` take optional `limit` (1 to 200) and `cursor` and answer with `next_cursor`: the same pages as the CLI's `--limit` and `--cursor` ([paging](../../cli/docs/output.md#paging-a-list)); without them the list is whole. `listDocs` leaves archived documents out unless `archived: true` (`doc list --archived`).
 `releaseNotes` (`scope`, `ref`) answers `ReleaseNotes`, the CLI's `release notes` (the body, the notes regenerated from what the release shipped, and the line diff between them), and `releaseChangelog` (`scope`) answers `ReleaseChangelog`, the CLI's `release changelog` ([releases](../../cli/docs/output.md#releases), [rules](../../core/docs/releases.md#notes-and-the-changelog)); both read only. `editRelease` takes `regenerate_notes: true` to replace the notes with the regenerated ones.
 `listIssues` takes the one issue query ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#one-issue-query-ship-151-call-10)): `status`, `label`, `assignee`, `delegate`, `type` and `priority` lists, `blocked` and `claimed`, `parent`, `milestone`, `epic`, `cycle` and `release` as one reference or a list (`none` for none), and `sort` and `direction`; `IssueList` names a reference filter in its `*_filters` list whenever it is used. `view` (a saved view's ID or UID) runs the view's query first, the other filters narrowing it, and `IssueList.view` names it.
-`listViews`, `showView`, `saveView`, `editView` and `removeView` are the CLI's `view list`, `show`, `save`, `edit` and `remove` ([saved views](../../core/docs/views.md)): `saveView` creates the next `view-<n>` file, `editView` is revision-checked (`query` replaced whole, null for every issue), `removeView` deletes only the view's file, checked against `expected_revision` when given; each write takes `idempotency_key`.
+`listViews`, `showView`, `saveView`, `editView` and `removeView` are the CLI's `view list`, `show`, `save`, `edit` and `remove` ([saved views](../../core/docs/views.md)): `saveView` creates the next `view-<n>` file, `editView` is revision-checked (`query` replaced whole, null for every issue), `removeView` deletes only the view's file and needs `expected_revision` ([write guards](#write-guards)); each write takes `idempotency_key`.
 `bulkEditIssues` (`BulkEditIssuesInput`: `scope`, `items` (1 to `limits.bulk_items`, each `ref`, `project?` and `expected_revision`, which a write needs on every item), `change` (the bulk fields of `EditIssueInput`), `dry_run?`, `idempotency_key?`, `holder?`, `actor?`, `reopen?` (`{ via }`, only with a status change)) edits each item as its own `editIssue`, keyed `<key>:<issue UID>`, and answers `IssueBulkEdit` with a result per item and counts per project; more than 500 items is `bulk.too_many` (400) ([bulk edits](../../core/docs/bulk.md)).
 `listActivity` (`ListActivityInput`: `scope`, `all?`, `actor?`, `kind?` (a list of `ActivityKind`s), `limit?` 1 to 200 (50 when left out), `cursor?`) answers `ActivityList`, the CLI's `activity` ([activity](../../cli/docs/output.md#activity)): the machine's activity log, newest first ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md)); it reads only, and a log it can't use answers an empty page with the warning `activity.unavailable`.
 `reviewPlan` (`ReviewPlanInput`: `scope`, `ref`, `decision` `approved` or `changes_requested`, `plan_revision`, `reason?`, `author?`, `idempotency_key?`) writes a person's review of the plan as its own sealed file and answers `ReviewAdd`; `listReviews` (`scope`, `ref`) answers `ReviewList`, the CLI's `issue plan` and `issue reviews` ([plan reviews](../../cli/docs/output.md#plan-reviews), [ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#reviews)).
@@ -111,6 +111,24 @@ Every failure's `error.hint` names the next step: core's hint, or the code's own
 - With the network setting on, a browser's `checkHealth`, `home`, `workspace`, `addProject`, `mountDocs` or `unmountDocs` from a peer that isn't loopback, this machine's own network address included (`reason: "local_only"`, [below](#this-machine-only)).
 
 The body of every answer is an `Outcome`; clients read it and not the status.
+
+## Write guards
+
+Every write names how it keeps a caller from changing what it didn't see: `API_GUARD` in `@shipfr/contracts` gives each write method a class ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#a-guard-on-every-write-ship-194-call-9)).
+
+| Class | What it means |
+| --- | --- |
+| `revision_required` | The caller names what it read (`expected_revision`, `plan_revision`, `request_revision`, a dry run's revisions, a prune's digests) |
+| `revision_optional` | Sets named fields by a splice, with the revision read if given; without one, the write applies to what ShipFR reads under the project lock |
+| `create` | A new file or folder, never written over; `idempotency_key` makes a resend safe |
+| `first_wins` | One answer with a fixed name; a second is a conflict |
+| `claim` | Fenced by the holder's claim ([ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)) |
+| `state` | Names the state it wants, so a repeat can't undo another change |
+| `derived` | Writes only what is rebuilt from the files |
+| `no_write` | Writes nothing; a write only to keep it from the read token |
+
+- **Some modes are stricter,** listed in the guard's `modes`: `editIssue` with `body` or a section `set`, `editMilestone`, `editEpic`, `editCycle`, `editRelease` and `editView` with `body`, `editRelease` with `regenerate_notes`, and `removeView` need `expected_revision`. Without it the answer is `400 invalid_input`, `details: { field: "expected_revision", reason: "revision_required" }`, with a hint naming the show command that gives it (`shipfr issue show ATL-42`), and nothing is written.
+- **A stale revision** is `409 conflict.stale_revision` (or `upgrade.stale_plan`, `conflict.source_changed`, `conflict.config_changed`, `conflict.target_changed`) with nothing written, and `details.current_revision` where the route gives one.
 
 ## Checks
 

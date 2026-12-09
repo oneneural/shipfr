@@ -266,9 +266,16 @@ describe("shipfr view save, list, show, edit and remove", () => {
 		expect(again.data).toStrictEqual(removed);
 		expect(again.meta.warnings.map((w) => w.code)).toStrictEqual(["idempotency.replayed"]);
 		expect(readdirSync(join(project, ".shipfr/issues"))).toStrictEqual(issuesBefore);
-		expect(failed(await m.run(["view", "remove", "view-2", "--json"], project)).error.code).toBe(
-			"not_found.view",
-		);
+		expect(failed(await m.run([...args, "--json"], project)).error.code).toBe("not_found.view");
+		// Without the revision read, nothing goes (ADR 0035).
+		expect(
+			failed(await m.run(["view", "remove", "view-1", "--json"], project)).error,
+		).toMatchObject({
+			code: "invalid_input",
+			details: { field: "expected_revision", reason: "revision_required" },
+			hint: "Run `shipfr view show view-1` and pass its revision with --expected-revision.",
+		});
+		expect(readdirSync(join(project, ".shipfr/views"))).toStrictEqual(["view-1-one.md"]);
 		// The next view takes the number after the highest one left.
 		expect((await json<ViewSave>("view", "save", "--name", "Three")).view.id).toBe("view-2");
 	});

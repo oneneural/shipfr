@@ -177,6 +177,24 @@ export function machine() {
 	}
 }
 
+/**
+ * The revision `shipfr <noun> show <ref>` gives, read in-process: what a write that replaces a whole body, sets a section
+ * or removes a view must name (ADR 0035).
+ */
+export async function revisionIn(
+	m: Pick<ReturnType<typeof machine>, "run">,
+	noun: string,
+	ref: string,
+	cwd: string,
+): Promise<string> {
+	const run = await m.run([noun, "show", ref, "--json"], cwd);
+	const parsed = JSON.parse(run.stdout) as Envelope<Record<string, { revision?: string | null }>>;
+	const revision = parsed.ok ? parsed.data[noun]?.revision : null;
+	if (typeof revision !== "string")
+		throw new Error(`no revision for ${noun} ${ref}: ${run.stdout}`);
+	return revision;
+}
+
 /** Parses the one JSON envelope a successful `--json` run prints. */
 export function success<T>(run: Run): SuccessEnvelope<T> {
 	const parsed = JSON.parse(run.stdout) as Envelope<T>;

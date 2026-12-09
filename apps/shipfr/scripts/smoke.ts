@@ -839,7 +839,25 @@ try {
 	const file43 = join(atlas, ".shipfr", "issues", "ATL-43-show-trip-dates-in-the-header.md");
 	const beforeBody = fileState(file43);
 	const newBody = "## Notes\n\nShow the start and end dates.\n";
-	const body = shipfr(["issue", "edit", "ATL-43", "--body-file", "-", "--json"], atlas, newBody);
+	// Without the revision read, a new body is refused and nothing is written (ADR 0035).
+	const blind = shipfr(["issue", "edit", "ATL-43", "--body-file", "-", "--json"], atlas, newBody);
+	const blindEnvelope = JSON.parse(blind.stdout || "{}") as Envelope;
+	check(
+		blind.code === 2 &&
+			blindEnvelope.error?.details?.reason === "revision_required" &&
+			fileState(file43).bytes === beforeBody.bytes,
+		"issue edit --body-file - without --expected-revision is refused, exit 2, writing nothing",
+		blind,
+	);
+	const before43 = json(["issue", "show", "ATL-43"], atlas, "issue.show", true);
+	const readRevision = String(
+		(before43.data?.issue as { revision?: unknown } | undefined)?.revision,
+	);
+	const body = shipfr(
+		["issue", "edit", "ATL-43", "--body-file", "-", "--expected-revision", readRevision, "--json"],
+		atlas,
+		newBody,
+	);
 	const bodyEnvelope = JSON.parse(body.stdout || "{}") as Envelope;
 	check(
 		body.code === 0 &&

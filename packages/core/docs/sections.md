@@ -36,7 +36,7 @@ New lines take the line break of their neighbours (a CRLF file stays CRLF), and 
   Blank lines before it and line breaks after it are trimmed, and blank text is refused (`details.reason` `empty`).
   Text that would move a section's end is refused, with `details.line` in the text: a level-1 or level-2 heading outside fenced code (`heading_in_text`; use `###`, as the import's heading demotion does) or a fence left open (`unclosed_fence`).
 - **Alone:** not with `body`, `criteria` or `task_item` in the same edit (`details.field` `section`). Frontmatter fields may go with it.
-- **Revision:** an append is made on the file as read under the project lock, so it needs no `expected_revision`, and checks one when given. A set takes one like any edit; MCP's `issue_section` requires it for a set.
+- **Revision:** an append is made on the file as read under the project lock, so it needs no `expected_revision`, and checks one when given. A set replaces the section's text, so it needs one on every surface ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#a-guard-on-every-write-ship-194-call-9)): without it, `invalid_input` with `details: { field: "expected_revision", reason: "revision_required" }` and a hint naming `shipfr issue show <id>`, nothing written.
 - **No fence:** sections are open on a claimed issue, as the rest of the body is.
 - **Repeats:** with an `idempotency_key`, a repeat returns the first result and appends nothing more.
 

@@ -5,7 +5,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Envelope, IssueContext, IssueEdit, IssueShow } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
-import { machine, success } from "./harness.ts";
+import { machine, revisionIn, success } from "./harness.ts";
 import { bin, startService } from "./service-harness.ts";
 
 // SHIP-329.1 (ADR 0026): the plan's revision, from the CLI and MCP, the binary as people and agents run it.
@@ -43,8 +43,20 @@ describe("the plan's revision from the CLI", () => {
 			success<IssueShow>(await m.run(["issue", "show", "ATL-42", "--json"], atlas)).data.issue.plan,
 		).toBeNull();
 
+		const read = await revisionIn(m, "issue", "ATL-42", atlas);
 		const set = await m.run(
-			["issue", "note", "ATL-42", "--section", "plan", "--set", "--body-file", "-"],
+			[
+				"issue",
+				"note",
+				"ATL-42",
+				"--section",
+				"plan",
+				"--set",
+				"--body-file",
+				"-",
+				"--expected-revision",
+				read,
+			],
 			atlas,
 			undefined,
 			"1. Send the code.\n2. Check it.\n",

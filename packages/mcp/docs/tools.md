@@ -421,6 +421,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 The edit applies only if the file still has it.
 Otherwise the result is `conflict.stale_revision` with `details.current_revision` and nothing is written: show the issue again, then decide whether to edit.
 With no field to change, `issue_edit` only checks the revision (`change: "unchanged"`).
+The service holds every client to the same rule where a write replaces text ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#a-guard-on-every-write-ship-194-call-9)): a whole body (an issue's, milestone's, epic's, cycle's or release's), a section `set` and regenerated release notes need `expected_revision` over the CLI and HTTP too, and without it are `invalid_input` with `details: { field: "expected_revision", reason: "revision_required" }`. An `append` needs none.
 
 A ShipFR write that was killed mid-way is settled when the service starts, or by the next write to the project.
 If the issue's file was changed by something else meanwhile, ShipFR leaves it alone and `issue_edit` on that issue is `conflict.write_interrupted` (`details` has the revisions and `idempotency_key`) until a call passes the issue's current revision:

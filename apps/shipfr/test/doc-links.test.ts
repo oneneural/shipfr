@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import type { DocShow, Envelope, IssueEdit, IssueShow } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { failed, machine, type Run, snapshot, success } from "./harness.ts";
+import { failed, machine, type Run, revisionIn, snapshot, success } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { mcpCall } from "./web-harness.ts";
 
@@ -276,7 +276,9 @@ describe("documents and issue bodies that link a document", () => {
 		writeFileSync(join(atlas, "docs", "drafts", "linking.md"), "[spec](../spec.md)\n");
 		const bodyFile = join(m.home, "body.md");
 		writeFileSync(bodyFile, "Built from [the spec](docs/spec.md); not `[this](docs/index.md)`.\n");
-		expect((await m.run(["issue", "edit", "ATL-43", "--body-file", bodyFile], atlas)).code).toBe(0);
+		const read = await revisionIn(m, "issue", "ATL-43", atlas);
+		const edit = ["issue", "edit", "ATL-43", "--body-file", bodyFile, "--expected-revision", read];
+		expect((await m.run(edit, atlas)).code).toBe(0);
 		await m.run(["issue", "edit", "ATL-42", "--add-doc", "docs/spec.md"], atlas);
 		await m.run(["search", "spec"], atlas);
 		const show = async (path: string): Promise<DocShow> =>

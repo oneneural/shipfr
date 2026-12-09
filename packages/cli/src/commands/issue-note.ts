@@ -28,7 +28,10 @@ export function registerNote(cli: Runner, issue: Command): void {
 			"notes",
 		)
 		.option("--body-file <path>", "the text: this file's, or standard input's with - (required)")
-		.option("--set", "replace the section's whole text instead of appending an entry");
+		.option(
+			"--set",
+			"replace the section's whole text instead of appending an entry; needs --expected-revision",
+		);
 	for (const [flags, text] of BLOCK_WRITE_OPTIONS) {
 		note.option(
 			flags,

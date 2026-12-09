@@ -21,7 +21,7 @@ import {
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { spawns } from "../../../test/timeouts.ts";
-import { failed, machine, type Run, snapshot, success } from "./harness.ts";
+import { failed, machine, type Run, revisionIn, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
 
 // SHIP-346.7, ADR 0033: six size limits a person sets in config.json's `limits` with `shipfr settings`. A write or an
@@ -160,8 +160,9 @@ describe("a hand-made file over the limit (AC-3)", () => {
 		expect(edited.length).toBeLessThan(size + 64);
 
 		// An edit that would take it past the limit is refused, and the file stays as it was.
+		const read = await revisionIn(m, "issue", "ATL-42", project);
 		const grown = await m.run(
-			["issue", "edit", "ATL-42", "--body-file", "-", "--json"],
+			["issue", "edit", "ATL-42", "--body-file", "-", "--expected-revision", read, "--json"],
 			project,
 			undefined,
 			"x".repeat(4 * 1024 * 1024),
@@ -389,8 +390,9 @@ describe("each limit set low, one over, through the CLI, MCP and HTTP (AC-4)", (
 			const body = "x".repeat(4096);
 			const details = { limit: "document_bytes", max: 4096, path: ISSUE_42 };
 
+			const read = await revisionIn(m, "issue", "ATL-42", project);
 			const viaCli = await m.run(
-				["issue", "edit", "ATL-42", "--body-file", "-", "--json"],
+				["issue", "edit", "ATL-42", "--body-file", "-", "--expected-revision", read, "--json"],
 				project,
 				undefined,
 				body,
@@ -405,7 +407,12 @@ describe("each limit set low, one over, through the CLI, MCP and HTTP (AC-4)", (
 				}),
 				details,
 			);
-			const http = await post(API_ROUTES.editIssue, { scope: scope(project), ref: "ATL-42", body });
+			const http = await post(API_ROUTES.editIssue, {
+				scope: scope(project),
+				ref: "ATL-42",
+				body,
+				expected_revision: await revision("ATL-42"),
+			});
 			expect(http.status).toBe(422);
 			refused(http.outcome, details);
 			const guide = (await tool("doc_show", { path: "docs/guide.md" })) as Envelope<{
