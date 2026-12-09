@@ -3,12 +3,13 @@ import { describe, expect, test } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { CHAPTERS, HERO } from "../src/data/hero.ts";
 import { SITE } from "../src/data/site.ts";
+import { FIRST_FRAME_MS } from "../src/lib/first-frame.ts";
 import { browser, js, openPage } from "./harness.ts";
 
 // The landing page, in Chrome against the built site (harness.ts): the approved copy in its order and within its rules,
-// the install command's copy button, the hero video and its timeline (following the video, under reduced motion, and
-// when the video fails), the phone's menu and theme button, no sideways scroll at 320 px, axe in both themes, no
-// request to another origin, and the page's meta.
+// the install command's copy button, the hero video and its timeline (following the video, under reduced motion, when
+// the video fails and when it never loads), the phone's menu and theme button, no sideways scroll at 320 px, axe in both
+// themes, no request to another origin, and the page's meta.
 
 const VIDEO = "**/video/*.mp4";
 
@@ -275,15 +276,22 @@ describe.skipIf(browser === null)("the landing page", () => {
 	});
 
 	test("follows the video", async () => {
-		const { page, pageErrors, close } = await openPage("/", {
-			before: loading,
-			waitUntil: "domcontentloaded",
-		});
+		const { page, pageErrors, close } = await openPage("/");
 		try {
-			await expect.poll(async () => (await timelineOf(page)).static).toBe(false);
+			// The real cut plays; then it is held at 9 s. The time is stubbed rather than sought: the test server, like
+			// Cloudflare's, ignores ranges, so a seek may not take before the whole file is in.
+			await expect
+				.poll(() => js<number>(page, `document.querySelector("video").readyState`))
+				.toBeGreaterThanOrEqual(2);
+			expect((await timelineOf(page)).static).toBe(false);
 			await js(
 				page,
-				`(() => { const video = document.querySelector("video"); video.currentTime = 9; video.dispatchEvent(new Event("timeupdate")); })()`,
+				`(() => {
+					const video = document.querySelector("video");
+					video.pause();
+					Object.defineProperty(video, "currentTime", { get: () => 9, set: () => {}, configurable: true });
+					video.dispatchEvent(new Event("timeupdate"));
+				})()`,
 			);
 			const timeline = await timelineOf(page);
 			expect(timeline.current).toEqual([1]);
@@ -312,6 +320,42 @@ describe.skipIf(browser === null)("the landing page", () => {
 			expect(pageErrors).toEqual([]);
 		} finally {
 			await close();
+		}
+	});
+
+	test("falls back when the video never loads", async () => {
+		for (const width of [1280, 390]) {
+			const { page, pageErrors, close } = await openPage("/", {
+				width,
+				// The cut never answers and never fails, as a browser may do with a server that ignores its range request.
+				// The page's clock is Playwright's, so the test moves it on rather than waiting.
+				before: async (page) => {
+					await page.clock.install();
+					await loading(page);
+				},
+				waitUntil: "domcontentloaded",
+			});
+			try {
+				// Started and waiting for its first frame, the timeline follows, with a Pause button.
+				await expect.poll(async () => (await timelineOf(page)).static).toBe(false);
+				expect(await page.getByRole("button", { name: "Pause the video" }).count()).toBe(1);
+				await page.clock.runFor(FIRST_FRAME_MS);
+				// No frame in time: the fallback, as when the cut fails outright.
+				const timeline = await timelineOf(page);
+				expect(timeline.static, `${width} px`).toBe(true);
+				expect(timeline.labels).toEqual(
+					CHAPTERS.map(({ label }) => ({ text: label, visible: true })),
+				);
+				expect(await page.getByRole("button", { name: /the video/ }).count()).toBe(0);
+				expect(await js(page, `document.querySelector("video").hasAttribute("data-failed")`)).toBe(
+					true,
+				);
+				const poster = await posterOf(page);
+				expect(poster.loaded && poster.visible, `${width} px`).toBe(true);
+				expect(pageErrors).toEqual([]);
+			} finally {
+				await close();
+			}
 		}
 	});
 
@@ -392,9 +436,9 @@ describe.skipIf(browser === null)("the landing page", () => {
 	});
 
 	test("plays the right cut", async () => {
-		for (const [width, cut] of [
-			[1280, HERO.wide],
-			[390, HERO.portrait],
+		for (const [width, cut, size] of [
+			[1280, HERO.wide, "1920x1080"],
+			[390, HERO.portrait, "1080x1350"],
 		] as const) {
 			const { page, pageErrors, close } = await openPage("/", { width });
 			try {
@@ -404,12 +448,32 @@ describe.skipIf(browser === null)("the landing page", () => {
 						timeout: 5000,
 					})
 					.toBeGreaterThanOrEqual(2);
-				const video = await js<{ src: string; muted: boolean; loop: boolean }>(
+				const video = await js<{
+					src: string;
+					size: string;
+					muted: boolean;
+					loop: boolean;
+					paused: boolean;
+					time: number;
+				}>(
 					page,
-					`(() => { const video = document.querySelector("video"); return { src: video.currentSrc, muted: video.muted, loop: video.loop }; })()`,
+					`(() => {
+						const video = document.querySelector("video");
+						return { src: video.currentSrc, size: video.videoWidth + "x" + video.videoHeight, muted: video.muted, loop: video.loop, paused: video.paused, time: video.currentTime };
+					})()`,
 				);
 				expect(video.src.endsWith(cut.src), `${video.src} at ${width} px`).toBe(true);
-				expect({ muted: video.muted, loop: video.loop }).toEqual({ muted: true, loop: true });
+				// The picture, not only the name: a file holding the other cut has the other size.
+				expect(video.size, `${width} px`).toBe(size);
+				expect({ muted: video.muted, loop: video.loop, paused: video.paused }).toEqual({
+					muted: true,
+					loop: true,
+					paused: false,
+				});
+				// It plays: its time moves on.
+				await expect
+					.poll(() => js<number>(page, `document.querySelector("video").currentTime`))
+					.toBeGreaterThan(video.time);
 				expect(pageErrors).toEqual([]);
 			} finally {
 				await close();
