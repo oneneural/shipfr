@@ -1,6 +1,6 @@
 # Identity
 
-Every record has a UID, which is its identity, and a readable ID, which is for people.
+Every record has a UID, which is its identity, and every record but the descriptor has a readable ID, which is for people.
 File names are hints.
 
 A **record** is the descriptor or a file in one of `.shipfr/`'s record folders: `issues/`, the planning folders (`milestones/` to `views/`) and `comments/` to `executions/` ([layout](layout.md#the-folders)).

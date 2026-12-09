@@ -36,27 +36,33 @@ A file with a `malformed.*` or `refused.no_frontmatter` error has no keys to che
 
 ### Tags
 
-A tag never runs code and never makes a value an error by itself. What it gives depends on the tag:
+A tag never runs code. What it gives depends on the tag:
 
 - **The core schema's tags** (`!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!seq`, `!!map`) read as their type. A scalar whose text doesn't fit its tag, such as `!!float 3`, stays a string.
 - **A tag the reader doesn't know,** such as `!js/function`, builds nothing. A scalar with one stays a string, even `!foo 2026` or `!foo true`. A list or mapping with one stays a list or mapping.
 - **Five YAML 1.1 tags build values that are not plain data:** `!!timestamp` a date and time, `!!binary` bytes, `!!set` a set, `!!omap` an ordered mapping, and `!!pairs` a list of one-key mappings.
+- **A tag on a kind of node it doesn't fit is ignored,** and the value reads as it would untagged: `!!set [a]` is a list, `!!omap {x: 1}` a mapping, `!!seq x` a string.
+- **A tagged value that can't be built makes the whole file `malformed.yaml`,** an error, like any other YAML error. That is:
+  `!!timestamp` on text that doesn't start with a `YYYY-MM-DD` date (`!!timestamp nope`);
+  a `!!set` with a value that isn't null (`!!set {x: 1}`);
+  an `!!omap` with the same key twice (`!!omap [x: 1, x: 2]`);
+  and an `!!omap` or `!!pairs` item with more than one key (`!!pairs [{x: 1, y: 2}]`).
 
-How the rules judge those five, as ShipFR reads them:
+How the rules judge the values those five build, as ShipFR reads them:
 
 | Where the value is | `!!timestamp`, `!!binary`, `!!set`, `!!omap` | `!!pairs` |
 | --- | --- | --- |
-| A key or list item that must be a string, boolean, number or list | `validation.wrong_type`: `created_at: !!timestamp 2026-11-29T10:00:00Z` is an error | The list it builds |
+| A key or list item that must be a string, boolean, number or list | What a value of another type gives for that key: `validation.wrong_type` for most, the key's own code for `documentation`, `repositories`, `workflow` and `rank` | The list it builds |
 | A key or list item that must be a mapping | A mapping with no keys (`!!binary`: with the keys `0`, `1`, `2` and on), which that mapping's rule judges | The list it builds |
 | An unknown key, or inside an extension namespace | Kept, not checked | Kept, not checked |
 
-So `estimate: !!omap [value: 3, unit: points]` is `validation.bad_value`, and `extensions: !!set {acme}` is valid, with no namespaces.
+So `created_at: !!timestamp 2026-11-29T10:00:00Z` is `validation.wrong_type`, `estimate: !!omap [value: 3, unit: points]` is `validation.bad_value`, and `extensions: !!set {acme}` is valid, with no namespaces.
 
 ## Values
 
 These rules, and the ones for [unknown keys](#unknown-keys-and-extensions), hold for every kind but import config files.
 An import config is read only to run an import, which writes.
-So any key it doesn't define, and any value of the wrong type or form, is the error `import.config_invalid`, naming the key, never a `validation.*` code or a note.
+So any key it doesn't define, a required key that is missing, and any value of the wrong type or form, is the error `import.config_invalid`, naming the key, never a `validation.*` code or a note.
 Its keys are in [ADR 0019](../adr/0019-importing-from-any-source.md) until the spec's page on imports.
 
 - **A required key** must be present and not null. Otherwise it is `validation.missing_key`.
