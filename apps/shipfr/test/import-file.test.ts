@@ -165,18 +165,29 @@ describe("shipfr import csv", () => {
 	});
 });
 
-describe("the guide's spreadsheet (docs/importing.md)", () => {
-	it("--init prints the columns table the guide shows for its export.csv", async () => {
+describe("the docs' spreadsheet (the site's Importing page)", () => {
+	it("--init prints the columns table the page shows for its export.csv", async () => {
 		const doc = readFileSync(
-			join(import.meta.dirname, "..", "..", "..", "docs", "importing.md"),
+			join(
+				import.meta.dirname,
+				"..",
+				"..",
+				"site",
+				"src",
+				"content",
+				"docs",
+				"docs",
+				"importing.mdx",
+			),
 			"utf8",
 		);
-		const csv = /```csv title=export\.csv\n([\s\S]*?)\n```\n/.exec(doc)?.[1];
+		const csv = /```csv title="export\.csv"\n([\s\S]*?)\n```\n/.exec(doc)?.[1];
 		const shown =
-			/```text\n\$ shipfr import csv export\.csv --project OPS --init\n[\s\S]*?\n(Columns\n[\s\S]*?)\n\.\.\.\n```/.exec(
+			/```console\n\$ shipfr import csv export\.csv --project OPS --init\n[\s\S]*?\n(Columns\n[\s\S]*?)\n\.\.\.\n```/.exec(
 				doc,
 			)?.[1];
-		if (csv === undefined || shown === undefined) throw new Error("the guide lost its example");
+		if (csv === undefined || shown === undefined)
+			throw new Error("the Importing page lost its example");
 		const { m, folder } = await setUp();
 		writeFileSync(join(folder, "export.csv"), `${csv}\n`);
 		const run = await m.run(["import", "csv", "export.csv", "--project", "OPS", "--init"], folder);

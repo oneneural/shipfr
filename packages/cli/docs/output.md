@@ -1003,7 +1003,7 @@ Level `source` maps the records the reader made back to Backlog.md form and comp
 
 ## Checking an import bundle
 
-`import schema` and `import check <bundle>` serve converter authors ([ADR 0019](../../../docs/adr/0019-importing-from-any-source.md#2-the-interchange-form-the-import-bundle), [importing from any tracker](../../../docs/importing.md)). Neither needs a project or writes anything.
+`import schema` and `import check <bundle>` serve converter authors ([ADR 0019](../../../docs/adr/0019-importing-from-any-source.md#2-the-interchange-form-the-import-bundle), [importing from any tracker](https://shipfr.dev/docs/importing/#import-from-any-tracker)). Neither needs a project or writes anything.
 
 - **`import schema`** prints `IMPORT_BUNDLE_SCHEMA` as indented JSON and nothing else, so `shipfr import schema > bundle-schema.json` saves it. With `--json` the envelope's `data` is `{ "schema": ... }`. It calls no API.
 - **`import check <bundle>`** reads the bundle (a `.jsonl` file, or a folder holding `bundle.jsonl`, relative to the current directory) through `checkImportBundle`.
@@ -1016,7 +1016,7 @@ Level `source` maps the records the reader made back to Backlog.md form and comp
 
 ## Importing a bundle
 
-`import bundle <bundle>` imports a converter's bundle into a project, as additions only when it is in use (as for Backlog.md, above), through `.shipfr/imports/<name>.md` ([importing from any tracker](../../../docs/importing.md#importing-the-bundle), [core's notes](../../core/docs/import.md#importing-a-bundle)), in four modes, exactly one of them:
+`import bundle <bundle>` imports a converter's bundle into a project, as additions only when it is in use (as for Backlog.md, above), through `.shipfr/imports/<name>.md` ([importing from any tracker](https://shipfr.dev/docs/importing/#import-a-bundle), [core's notes](../../core/docs/import.md#importing-a-bundle)), in four modes, exactly one of them:
 `--init`, `--dry-run`, `--apply --source-revision <r> --config-revision <r>` and `--verify`. `--name <name>` names the config file (default: the header's `source.name`).
 No mode, two modes, `--apply` without both revisions or a revision without `--apply` is `invalid_input` (exit 2). The command is `import.bundle`.
 
@@ -1035,7 +1035,7 @@ A dry run whose plan collides with the project prints the collisions, then `N co
 
 ## Importing a CSV or JSON file
 
-`import csv <file>` and `import json <file>` import a spreadsheet saved as CSV or a JSON export through `.shipfr/imports/<name>.md`, whose `columns` (CSV) or `paths` (JSON) say what each column or path becomes ([importing a spreadsheet or a JSON export](../../../docs/importing.md#importing-a-spreadsheet-or-a-json-export), [core's notes](../../core/docs/import.md#importing-a-csv-or-json-file)).
+`import csv <file>` and `import json <file>` import a spreadsheet saved as CSV or a JSON export through `.shipfr/imports/<name>.md`, whose `columns` (CSV) or `paths` (JSON) say what each column or path becomes ([importing a spreadsheet or a JSON export](https://shipfr.dev/docs/importing/#import-a-spreadsheet-or-a-json-export), [core's notes](../../core/docs/import.md#importing-a-csv-or-json-file)).
 They take `import bundle`'s modes, flags, usage errors and results, above; `--name` defaults to `csv` or `json`. The commands are `import.csv` and `import.json`.
 
 - **`--init`**: `BundleImportInit` with `columns`, each `{ name, target, records, samples }` (`target` `"?"` when undecided, up to 3 samples of 40 characters, never written to the file). A column the file has and the config file doesn't list is in `unmapped` (`key: "columns"` or `"paths"`), one it lists and the file lacks in `stale`.
@@ -1046,7 +1046,7 @@ They take `import bundle`'s modes, flags, usage errors and results, above; `--na
 
 ## Importing Markdown
 
-`import markdown <path>` imports a folder of Markdown files, or one file split by heading or by task item, through `.shipfr/imports/<name>.md`, whose `keys`, `split` and `heading_level` say what an issue is ([importing Markdown](../../../docs/importing.md#importing-markdown), [core's notes](../../core/docs/import.md#importing-markdown)).
+`import markdown <path>` imports a folder of Markdown files, or one file split by heading or by task item, through `.shipfr/imports/<name>.md`, whose `keys`, `split` and `heading_level` say what an issue is ([importing Markdown](https://shipfr.dev/docs/importing/#import-markdown), [core's notes](../../core/docs/import.md#importing-markdown)).
 It takes `import csv`'s modes, flags, usage errors and results, above; `--name` defaults to `markdown`. The command is `import.markdown`.
 
 - **`--init`**: `columns` lists the keys found (`key: "keys"` in `unmapped` and `stale`). Text output's Reader row reads `markdown, through the config file's keys`, and its table is Keys: `KEY  MAPS TO  RECORDS  SAMPLES`, or `Keys  none` when the source gives no key.
@@ -1057,7 +1057,7 @@ It takes `import csv`'s modes, flags, usage errors and results, above; `--name` 
 
 ## Exporting a bundle
 
-`export bundle` writes the project as an import bundle ([exporting](../../../docs/importing.md#exporting-a-project)) through `exportBundle`. It reads the project and writes nothing in it. The command is `export.bundle`.
+`export bundle` writes the project as an import bundle ([exporting](https://shipfr.dev/docs/importing/#export-a-project-as-a-bundle)) through `exportBundle`. It reads the project and writes nothing in it. The command is `export.bundle`.
 
 - **Without `--output`** the bundle alone goes to stdout, so `shipfr export bundle > bundle.jsonl` saves it; the summary and any warnings go to stderr. `--json` without `--output` is `invalid_input` (exit 2).
 - **`--output <file>`** writes the bundle to the file (relative to the current directory), through a temporary file and a rename, so the file is whole or as it was; one there is replaced. A file that can't be written is `io.failure` (exit 6), with `details.path`.
@@ -1068,7 +1068,7 @@ It takes `import csv`'s modes, flags, usage errors and results, above; `--name` 
 
 ## Exporting an archive
 
-`export archive` writes the project's files as they are, with the manifest `shipfr-export.json`, to one zip ([the archive](../../../docs/importing.md#exporting-an-archive), [ADR 0025](../../../docs/adr/0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md)). The command is `export.archive`.
+`export archive` writes the project's files as they are, with the manifest `shipfr-export.json`, to one zip ([the archive](https://shipfr.dev/docs/importing/#export-an-archive), [ADR 0025](../../../docs/adr/0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md)). The command is `export.archive`.
 
 - It runs in the CLI's own process through `exportArchive` (`ArchiveExporter`, beside `ShipfrApi`), never through the service, and writes nothing in the project.
 - **`--output <file>`** (relative to the current directory) names the archive; without it, `<project folder name>.zip` in the current directory.
@@ -1592,7 +1592,7 @@ It takes `--agent <name>` (else `SHIPFR_AGENT`), looked up before anything is se
 
 ## Setting up an MCP client
 
-`shipfr mcp setup <client>` (`mcp.setup`, `McpSetup`) and `shipfr mcp doctor` (`mcp.doctor`, `McpDoctor`) connect Claude Code or Codex and check the connection ([the guide](../../../docs/mcp-setup.md), [ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md)).
+`shipfr mcp setup <client>` (`mcp.setup`, `McpSetup`) and `shipfr mcp doctor` (`mcp.doctor`, `McpDoctor`) connect Claude Code or Codex and check the connection ([the docs](https://shipfr.dev/docs/connect-an-agent/), [ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md)).
 Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's server has only its folder.
 
 ```json

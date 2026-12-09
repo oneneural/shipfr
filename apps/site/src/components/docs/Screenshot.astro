@@ -1,0 +1,34 @@
+---
+/**
+ * One of the product's screenshots, in the page's theme: the light and the dark capture, switched by the tokens
+ * (--light-only, --dark-only), so it is right without JavaScript too. One source: the files `pnpm docs:images` writes in
+ * docs/assets/ (docs/assets/README.md), never a copy. They are captured at twice their shown size.
+ */
+import boardDark from "../../../../../docs/assets/board-dark.webp";
+import boardLight from "../../../../../docs/assets/board-light.webp";
+import docDark from "../../../../../docs/assets/doc-dark.webp";
+import docLight from "../../../../../docs/assets/doc-light.webp";
+import doctorDark from "../../../../../docs/assets/mcp-doctor-dark.webp";
+import doctorLight from "../../../../../docs/assets/mcp-doctor-light.webp";
+
+const SHOTS = {
+	board: { light: boardLight, dark: boardDark },
+	doc: { light: docLight, dark: docDark },
+	"mcp-doctor": { light: doctorLight, dark: doctorDark },
+} as const;
+
+interface Props {
+	/** Which screenshot. */
+	name: keyof typeof SHOTS;
+	/** What it shows, for the alt text. */
+	alt: string;
+}
+
+const { name, alt } = Astro.props;
+const { light, dark } = SHOTS[name];
+---
+
+<figure class="docs-screenshot not-content">
+	<img class="light-only" src={light.src} width={light.width / 2} height={light.height / 2} alt={alt} loading="lazy" decoding="async" />
+	<img class="dark-only" src={dark.src} width={dark.width / 2} height={dark.height / 2} alt={alt} loading="lazy" decoding="async" />
+</figure>

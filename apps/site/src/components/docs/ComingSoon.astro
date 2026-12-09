@@ -1,0 +1,10 @@
+---
+/**
+ * Marks a docs section for a feature that is on `main` but in no release yet, as Starlight's note aside: the site
+ * deploys every merge, so the docs can run ahead of the release. The release step in docs/releasing.md removes it from
+ * the sections a release ships. It takes no props.
+ */
+import { Aside } from "@astrojs/starlight/components";
+---
+
+<Aside type="note" title="Note">Coming in the next release.</Aside>

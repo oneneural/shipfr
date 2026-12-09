@@ -1,0 +1,17 @@
+---
+/**
+ * Starlight's PageTitle with the design's breadcrumb above it: "docs", then the sidebar group the page is in, such as
+ * "docs / getting started". Left out of the search index.
+ */
+import Default from "@astrojs/starlight/components/PageTitle.astro";
+
+const group = Astro.locals.starlightRoute.sidebar.find(
+	(entry) =>
+		entry.type === "group" && entry.entries.some((item) => item.type === "link" && item.isCurrent),
+);
+---
+
+<nav class="docs-crumb" aria-label="Breadcrumb" data-pagefind-ignore>
+	<a href="/docs/">docs</a>{group && <><span aria-hidden="true"> / </span><span>{group.label}</span></>}
+</nav>
+<Default />

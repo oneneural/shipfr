@@ -1,0 +1,321 @@
+/* biome-ignore-all lint/style/noDescendingSpecificity: each rule styles a different part of Starlight's page (the sidebar, the breadcrumb, a callout, the table of contents, the pager); they share only their last element, so their order never decides between them */
+/*
+ * The docs' look (docs/design/website, "Docs"; sizes from mockups/mockups.html): Starlight's layout restyled with the
+ * tokens. Starlight's customCss, after global.css. Unlayered, so it wins over Starlight's layered styles in both themes,
+ * and every colour is a token, so a page without JavaScript (Starlight's static data-theme="dark" on a light system)
+ * still gets the light theme's colours (styles/tokens.css).
+ */
+
+:root {
+	--sl-sidebar-width: 16.25rem;
+	--sl-content-width: 47.5rem;
+	--sl-menu-button-size: 2.125rem;
+	--sl-text-h1: 2.5rem;
+	--sl-text-h2: 1.375rem;
+	--sl-text-h3: 1.125rem;
+}
+
+@media (max-width: 49.99rem) {
+	:root {
+		--sl-text-h1: 1.875rem;
+		--sl-text-h2: 1.1875rem;
+	}
+}
+
+/* Header: the search box, and on a phone the search and menu buttons as two bordered squares. */
+site-search button[data-open-modal] {
+	width: var(--sl-menu-button-size);
+	height: var(--sl-menu-button-size);
+	justify-content: center;
+	border: 1px solid var(--border-strong);
+	border-radius: 8px;
+	background: transparent;
+	color: var(--foreground);
+	font-size: 1rem;
+}
+
+@media (min-width: 50rem) {
+	site-search button[data-open-modal] {
+		width: 100%;
+		max-width: none;
+		height: 34px;
+		justify-content: flex-start;
+		gap: 10px;
+		padding-inline: 10px;
+		background: var(--surface);
+		color: var(--faint);
+		font-size: 13.5px;
+	}
+	site-search button[data-open-modal]:hover {
+		border-color: var(--border-strong);
+		color: var(--foreground);
+	}
+}
+
+.sl-menu-button {
+	border: 1px solid var(--border-strong);
+	border-radius: 8px;
+	background-color: var(--background);
+	color: var(--foreground);
+	box-shadow: none;
+}
+.sl-menu-button:has(~ :popover-open) {
+	background-color: var(--muted);
+}
+
+/* The sidebar: groups under mono lowercase labels, flat links, the current page on muted with an accent bar. */
+.sidebar-content {
+	padding-block-start: 1.75rem;
+	font-size: 14px;
+}
+.sidebar-content summary {
+	padding-inline: 0;
+}
+.sidebar-content summary .group-label .large {
+	font: 12px var(--__sl-font-mono);
+	color: var(--faint);
+}
+.sidebar-content summary .caret {
+	display: none;
+}
+.sidebar-content ul ul li {
+	margin-inline-start: 0;
+	border-inline-start: 0;
+	padding-inline-start: 0;
+}
+.sidebar-content a {
+	padding: 5px 10px;
+	border-radius: 6px;
+	color: var(--muted-foreground);
+	font-size: 14px;
+}
+.sidebar-content a:hover {
+	background: var(--muted);
+	color: var(--foreground);
+}
+.sidebar-content a[aria-current="page"],
+.sidebar-content a[aria-current="page"]:hover,
+.sidebar-content a[aria-current="page"]:focus {
+	background: var(--muted);
+	color: var(--foreground);
+	font-weight: 550;
+	box-shadow: inset 2px 0 0 var(--primary);
+}
+.sidebar-content .top-level > li + li {
+	margin-top: 1.375rem;
+}
+
+/* The content: a mono breadcrumb, the title, a lead, then muted body text with the headings and code in full colour. */
+.docs-crumb {
+	font: 12.5px var(--__sl-font-mono);
+	color: var(--faint);
+}
+.docs-crumb a {
+	color: inherit;
+	text-decoration: none;
+}
+.docs-crumb a:hover {
+	color: var(--foreground);
+}
+.main-pane .content-panel + .content-panel {
+	border-top: 0;
+	padding-top: 0;
+}
+.content-panel h1#_top {
+	margin-top: 0.625rem;
+	font-weight: 700;
+	letter-spacing: -0.03em;
+	line-height: 1.1;
+}
+.sl-markdown-content {
+	color: var(--muted-foreground);
+	line-height: 1.75;
+}
+.sl-markdown-content > p:first-child {
+	font-size: 1.125rem;
+	line-height: 1.6;
+}
+.sl-markdown-content :is(h2, h3, h4, strong, b, th) {
+	color: var(--foreground);
+}
+.sl-markdown-content h2 {
+	margin-top: 2.75rem;
+	font-weight: 650;
+	letter-spacing: -0.015em;
+}
+.sl-markdown-content code:not(:where(.not-content *)) {
+	border-radius: 4px;
+	padding: 1px 6px;
+	background: var(--muted);
+	color: var(--foreground);
+	font-size: 0.84375em;
+}
+
+/* Steps, numbered in mono accent. */
+.sl-steps > li::before {
+	background: transparent;
+	box-shadow: none;
+	color: var(--accent-text);
+	font: 13px var(--__sl-font-mono);
+	line-height: var(--bullet-size);
+}
+.sl-steps > li::after {
+	background-color: var(--border);
+}
+
+/* Callouts: a 3 px accent rule on the left. */
+.starlight-aside {
+	border: 1px solid var(--border);
+	border-inline-start: 3px solid var(--primary);
+	border-radius: 8px;
+	padding: 14px 16px;
+	background: var(--surface);
+	color: var(--muted-foreground);
+	font-size: 15px;
+}
+.starlight-aside__title {
+	color: var(--foreground);
+	font-size: 15px;
+}
+.starlight-aside__content a {
+	color: var(--accent-text);
+}
+
+/*
+ * Code blocks: Expressive Code (astro.config.mjs). A terminal block has "terminal" on the left of its header, no window
+ * dots and the copy button in the header, always shown; its commands are one colour, each after an accent "$".
+ */
+.sl-markdown-content .expressive-code {
+	margin-top: 0.875rem;
+}
+.expressive-code .frame.is-terminal .header {
+	justify-content: flex-start;
+	padding-block: 0.625rem;
+	padding-inline: 1rem;
+	font-weight: 400;
+	letter-spacing: 0;
+}
+.expressive-code .frame.is-terminal .header::before {
+	display: none;
+}
+.expressive-code .frame.is-terminal .copy {
+	inset-block-start: calc(var(--ec-brdWd) + 0.3125rem);
+}
+.expressive-code .frame .copy button {
+	opacity: 0.75;
+}
+.expressive-code pre[data-language="sh"] .ec-line span {
+	color: var(--foreground);
+}
+.expressive-code pre[data-language="sh"] .ec-line .code::before {
+	content: "$ " / "";
+	color: var(--accent-text);
+}
+
+/* The product's screenshots (components/docs/Screenshot.astro). */
+.docs-screenshot {
+	margin-block: 1.25rem 0;
+}
+.docs-screenshot img {
+	max-width: 100%;
+	height: auto;
+}
+
+/* On this page: mono lowercase label, sections on a hairline, the current one on an accent rule. */
+starlight-toc h2 {
+	font: 12px var(--__sl-font-mono);
+	text-transform: lowercase;
+	color: var(--faint);
+}
+starlight-toc li:has(> a[href="#_top"]) {
+	display: none;
+}
+starlight-toc a {
+	border-inline-start: 1px solid var(--border-strong);
+	padding-block: 4px;
+	padding-inline-start: 12px;
+	color: var(--faint);
+	font-size: 13.5px;
+}
+starlight-toc a:hover {
+	color: var(--foreground);
+}
+starlight-toc a[aria-current="true"],
+starlight-toc a[aria-current="true"]:hover {
+	border-inline-start-color: var(--primary);
+	color: var(--foreground);
+}
+/* On a phone, "On this page" is one bordered row the width of the page, with a chevron, folded until tapped. */
+mobile-starlight-toc nav {
+	border-top: 0;
+	background-color: var(--background);
+}
+mobile-starlight-toc summary {
+	border-bottom: 1px solid var(--border);
+	padding-inline: 1rem;
+}
+mobile-starlight-toc .toggle {
+	flex: 1;
+	height: 2.5rem;
+	border-color: var(--border-strong);
+	border-radius: 8px;
+	padding-inline: 0.75rem;
+	background-color: var(--background);
+	color: var(--muted-foreground);
+	font-size: 14px;
+}
+mobile-starlight-toc .caret {
+	transform: rotateZ(90deg);
+}
+mobile-starlight-toc details[open] .caret {
+	transform: rotateZ(-90deg);
+}
+mobile-starlight-toc details[open] .toggle {
+	border-color: var(--primary);
+	color: var(--foreground);
+}
+mobile-starlight-toc .display-current {
+	display: none;
+}
+@media (max-width: 49.99rem) {
+	.sl-markdown-content > p:first-child {
+		font-size: 1.0625rem;
+	}
+}
+
+/* End of page: previous and next cards, the edit link. */
+.pagination-links a {
+	border: 1px solid var(--border-strong);
+	border-radius: 10px;
+	padding: 14px 16px;
+	box-shadow: none;
+	color: var(--faint);
+	font: 12px var(--__sl-font-mono);
+	text-transform: lowercase;
+}
+.pagination-links a:hover {
+	border-color: var(--primary);
+}
+.pagination-links a svg {
+	display: none;
+}
+.pagination-links .link-title {
+	display: inline-block;
+	margin-top: 4px;
+	color: var(--foreground);
+	font: 600 16px var(--__sl-font);
+	text-transform: none;
+}
+.pagination-links a[rel="prev"] .link-title::before {
+	content: "← " / "";
+}
+.pagination-links a[rel="next"] .link-title::after {
+	content: " →" / "";
+}
+.sl-container footer .meta a {
+	color: var(--faint);
+	font-size: 13.5px;
+}
+footer:has(> .pagination-links) > .meta {
+	order: 1;
+}

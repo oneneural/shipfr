@@ -106,6 +106,7 @@ Put the commands you ran and what you saw in the pull request, so a reviewer can
 
 - **Three levels, checked on every change:** the repo root (`README.md`, `AGENTS.md`, `ARCHITECTURE.md`, `docs/`), each app (`README.md`, `docs/`) and each package (`README.md`, `docs/`). Update what your change affects, at the minimum needed.
 - **A README is the short entry** at its level: what it is, how to run and test it, links. How it works goes in that level's `docs/`.
+- **The user docs are the site's pages,** in `apps/site/src/content/docs/`, served at [shipfr.dev/docs](https://shipfr.dev/docs/). A change a user sees updates its page there; how to write one is in [apps/site/README.md](apps/site/README.md#write-the-docs).
 - **Architecture decisions** are ADRs in `docs/adr/`; how to write one is in [docs/adr/README.md](docs/adr/README.md).
 - **UI changes** follow the design system in `DESIGN.md` and update it together with `apps/web/src/styles.css`.
 
