@@ -178,6 +178,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		createBackup: answer,
 		listBackups: answer,
 		collectDiagnostics: answer,
+		checkHealth: answer,
 		restoreBackup: answer,
 		upgradeProject: answer,
 		importBundle: answer,

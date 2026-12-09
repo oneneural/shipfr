@@ -33,7 +33,7 @@ function lineOf(check: HealthCheck): string {
 }
 
 /** "2 problems found, 1 warning; nothing was changed." */
-export function summaryOf(report: HealthReport): string {
+function summaryOf(report: HealthReport): string {
 	const { fail, warn, ok, skipped } = report.summary;
 	const parts = [
 		fail === 0 ? "No problems found" : `${fail} ${fail === 1 ? "problem" : "problems"} found`,
