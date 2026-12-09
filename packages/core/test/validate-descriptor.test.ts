@@ -233,8 +233,13 @@ describe("forked_from (ADR 0034)", () => {
 		expect(result.valid).toBe(true);
 	});
 
+	it("reads an empty list as none (ADR 0001)", () => {
+		const result = validate({}, ["forked_from: []"]);
+		expect(result.diagnostics).toStrictEqual([]);
+		expect(result.valid).toBe(true);
+	});
+
 	it.each([
-		["an empty list", ["forked_from: []"]],
 		["a string", [`forked_from: "${OLD}"`]],
 		["an item without at", ["forked_from:", `  - uid: "${OLD}"`]],
 		["an item whose uid isn't one", ["forked_from:", ...item("not-a-uid")]],

@@ -802,6 +802,44 @@ describe("reading requests", () => {
 		);
 	});
 
+	it("reads a question's empty options as none, and a decision's as too few (ADR 0001, ADR 0029)", async () => {
+		const { api, content } = atlas();
+		const one = [{ key: "a", label: "A" }];
+		content.requestFile(ROOT, "ATL-1-q1.md", requestText("ATL-1-q1", { options: [] }));
+		content.requestFile(
+			ROOT,
+			"ATL-1-q2.md",
+			requestText("ATL-1-q2", { kind: "decision", options: [] }),
+		);
+		content.requestFile(
+			ROOT,
+			"ATL-1-q3.md",
+			requestText("ATL-1-q3", { kind: "decision", options: one }),
+		);
+		content.requestFile(ROOT, "ATL-1-q4.md", requestText("ATL-1-q4", { kind: "decision" }));
+		const { requests } = value(await api.listRequests({ scope }));
+		const read = (id: string) => {
+			const found = requests.find((request) => request.id === id);
+			return [found?.valid, found?.options, found?.diagnostics.map((d) => [d.code, d.key])];
+		};
+		expect(read("ATL-1-q1")).toStrictEqual([true, [], []]);
+		expect(read("ATL-1-q2")).toStrictEqual([false, [], [["validation.bad_value", "options"]]]);
+		expect(read("ATL-1-q3")).toStrictEqual([false, [], [["validation.bad_value", "options"]]]);
+		expect(read("ATL-1-q4")).toStrictEqual([false, [], [["validation.missing_key", "options"]]]);
+
+		// The question is answered in text, as one without options.
+		const answered = value(
+			await api.answerRequest({
+				scope,
+				id: "ATL-1-q1",
+				request_revision: requests.find((request) => request.id === "ATL-1-q1")?.revision ?? "",
+				body: "Yes.",
+				author: JO_TERMINAL,
+			}),
+		);
+		expect(answered.request).toMatchObject({ state: "answered", options: [] });
+	});
+
 	it("says when the folder can't be read", async () => {
 		const { api, content } = atlas();
 		content.unlistableRequests.set(ROOT, "permission denied");

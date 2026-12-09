@@ -191,6 +191,25 @@ describe("an override's review (SHIP-329.5)", () => {
 		]);
 	});
 
+	it("reads an override whose refused is an empty list as missing it: invalid, never counted", async () => {
+		const t = atlas().put("ATL-1-one.md", issue(1, "in_progress", CRITERIA));
+		value(await t.edit("ATL-1", { status: "review", override: OVERRIDE, actor: "dana" }));
+		const written = t.content.reviewText(ROOT, "ATL-1-r1.md");
+		const emptied = written.replace(
+			"refused:\n  - code: acceptance_criteria\n    message: AC-2 is not checked\n",
+			"refused: []\n",
+		);
+		expect(emptied).not.toBe(written);
+		t.content.review(ROOT, "ATL-1-r1.md", emptied);
+		const listed = value(await t.api.listReviews({ scope: { cwd: ROOT }, ref: "ATL-1" }));
+		expect(listed.reviews.map((review) => [review.id, review.standing])).toStrictEqual([
+			["ATL-1-r1", "invalid"],
+		]);
+		expect(listed.reviews[0]?.diagnostics).toMatchObject([
+			{ code: "validation.missing_key", severity: "error", key: "refused" },
+		]);
+	});
+
 	it("names the plan's revision, the claim holder's agent and session, and the terminal mark", async () => {
 		const plan = "## Plan\n\n1. Send the code.\n";
 		const t = atlas().put("ATL-1-one.md", issue(1, "in_progress", `${plan}\n${CRITERIA}`));
