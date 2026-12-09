@@ -1,3 +1,4 @@
+import type { ProjectSummary } from "@shipfr/contracts";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { SHORTCUTS, type ShortcutEntry } from "./commands.ts";
 import { keyReader } from "./keys.ts";
@@ -190,6 +191,15 @@ export const reference = store(false);
 
 /** Whether the new-project dialog is open (SHIP-299.3): the projects page's and the sidebar's buttons and the palette open it. */
 export const newProject = store(false);
+
+/** Whether the add-a-folder dialog is open (ADR 0034): first run, the new-project dialog and the projects page open it. */
+export const addFolder = store(false);
+
+/**
+ * The project the mount dialog is open for, or null (ADR 0034). It lives outside the empty state that opens it, so a
+ * mount made meanwhile, which ends the empty state, leaves the dialog and its refusal in view.
+ */
+export const mountDocsFor = store<ProjectSummary | null>(null);
 
 /** The project whose new-epic dialog is open (ADR 0031), or null: the Epics page's button and the palette open it. */
 export const newEpic = store<string | null>(null);

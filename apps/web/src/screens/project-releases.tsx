@@ -28,6 +28,7 @@ import {
 import { releaseQuery, releasesQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { EditableTitle } from "../components/edit-fields.tsx";
+import { EmptyButtons, EmptyState } from "../components/empty-state.tsx";
 import { type IssueRefs, Markdown } from "../components/markdown.tsx";
 import { MilestoneProgressBar } from "../components/milestone-progress.tsx";
 import { PriorityIcon } from "../components/priority-icon.tsx";
@@ -132,13 +133,23 @@ function ReleaseList({ project }: { project: ProjectSummary }): ReactElement {
 					<RowsSkeleton />
 				) : null
 			) : releases.length === 0 ? (
-				<div data-no-releases="" className="flex max-w-xl flex-col gap-3 px-6 py-6">
-					<p>
-						{name} has no releases yet. A release gathers the issues planned for a version, and once
-						shipped it keeps the list of what went out.
-					</p>
-					<CopyCommand command="shipfr release create 0.1.0" />
-				</div>
+				<EmptyState
+					name="releases"
+					data-no-releases=""
+					title="No releases yet"
+					sentence={`A release gathers the issues ${name} plans for a version, and once shipped keeps what went out.`}
+				>
+					{writable(project) ? (
+						<EmptyButtons>
+							<Button data-empty-create="" onClick={() => newRelease.set(project.uid)}>
+								<Plus strokeWidth={1.5} aria-hidden="true" />
+								New release
+							</Button>
+						</EmptyButtons>
+					) : (
+						<CopyCommand command={`shipfr release create 0.1.0 --project ${projectRef(project)}`} />
+					)}
+				</EmptyState>
 			) : (
 				<div data-release-list="" className="min-h-0 flex-1 overflow-y-auto pb-4">
 					<div

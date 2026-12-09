@@ -48,6 +48,8 @@ import {
 	selectionOffers,
 } from "../commands.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
+import { EmptyButtons, EmptyState } from "../components/empty-state.tsx";
+import { ImportCommands } from "../components/import-commands.tsx";
 import { IssueBoard } from "../components/issue-board.tsx";
 import {
 	IssueFilterMenu,
@@ -1171,9 +1173,20 @@ export function ProjectIssues({
 								<NoBacklog states={states} />
 							) : scopeTotal === 0 ? (
 								scope === "all" ? (
-									<NoIssues />
+									<NoIssues
+										projectRef={ref}
+										onCreate={creatable ? () => setCreating((now) => now ?? createIn) : null}
+									/>
 								) : (
-									<EmptyView scope={scope} backlog={backlog} />
+									<EmptyView
+										scope={scope}
+										backlog={backlog}
+										onCreate={
+											creatable && scope === "backlog"
+												? () => setCreating((now) => now ?? createIn)
+												: null
+										}
+									/>
 								)
 							) : groups.length === 0 && isFiltered(filter) && !board ? (
 								<NoMatch
@@ -1692,38 +1705,58 @@ function NoMatch({
 	onClear: () => void;
 }): ReactElement {
 	return (
-		<div className="flex flex-col items-start gap-2 px-6 py-8 animate-in fade-in duration-200">
-			<p className="font-medium">No issues match the filter.</p>
-			{why === null ? null : (
-				<p className="text-muted-foreground text-sm" data-filter-why>
-					{why}
-				</p>
-			)}
-			<button
-				type="button"
-				onClick={onClear}
-				className="text-muted-foreground text-sm underline underline-offset-4 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+		<div className="px-6 py-8">
+			<EmptyState
+				name="no-match"
+				variant="section"
+				title="No issues match the filter."
+				sentence={
+					why === null ? (
+						"Clear it to see every issue in this view."
+					) : (
+						<span data-filter-why="">{why}</span>
+					)
+				}
 			>
-				Clear the filter
-			</button>
+				<EmptyButtons>
+					<Button variant="outline" size="sm" onClick={onClear}>
+						Clear the filter
+					</Button>
+				</EmptyButtons>
+			</EmptyState>
 		</div>
 	);
 }
 
-function NoIssues(): ReactElement {
+/** A project with no issues (ADR 0034): create the first here, or import a backlog with the command for the file. */
+function NoIssues({
+	projectRef: ref,
+	onCreate,
+}: {
+	projectRef: string;
+	/** Opens quick create; null when the project can't be written here. */
+	onCreate: (() => void) | null;
+}): ReactElement {
 	return (
-		<div className="min-h-0 flex-1 overflow-y-auto px-6">
-			<div className="mx-auto mt-[12vh] flex max-w-[520px] flex-col gap-4 animate-in fade-in duration-200">
-				<h2 className="font-semibold text-xl">No issues yet</h2>
-				<p className="text-muted-foreground">
-					Each issue is a Markdown file in{" "}
-					<code className="font-mono text-[13px]">.shipfr/issues/</code>. Create one from this
-					project's folder:
-				</p>
-				<CopyCommand command='shipfr issue create --title "First issue"' />
-				<p className="text-muted-foreground text-xs">It appears here as soon as it's written.</p>
-			</div>
-		</div>
+		<EmptyState
+			name="issues"
+			title="No issues yet"
+			sentence="Create the first issue here, or import a backlog you already have; each is a Markdown file in .shipfr/issues/."
+		>
+			{onCreate === null ? (
+				<CopyCommand command={`shipfr issue create --title "First issue" --project ${ref}`} />
+			) : (
+				<EmptyButtons>
+					<Button data-empty-create="" onClick={onCreate}>
+						<Plus aria-hidden="true" strokeWidth={1.5} />
+						New issue
+						<Kbd>C</Kbd>
+					</Button>
+				</EmptyButtons>
+			)}
+			<p className="pt-2 text-muted-foreground text-sm">Or import issues from a file:</p>
+			<ImportCommands project={ref} />
+		</EmptyState>
 	);
 }
 
@@ -1731,57 +1764,61 @@ function NoIssues(): ReactElement {
 function EmptyView({
 	scope,
 	backlog,
+	onCreate,
 }: {
 	scope: "backlog" | "blocked";
 	backlog: readonly WorkflowState[];
+	/** Opens quick create in the backlog; null when the project can't be written here. */
+	onCreate: (() => void) | null;
 }): ReactElement {
 	const names = listText(backlog.map((state) => state.label));
-	return (
-		<div className="min-h-0 flex-1 overflow-y-auto px-6" data-empty-view={scope}>
-			<div className="mx-auto mt-[12vh] flex max-w-[520px] flex-col gap-4 animate-in fade-in duration-200">
-				{scope === "backlog" ? (
-					<>
-						<h2 className="font-semibold text-xl">The backlog is empty</h2>
-						<p className="text-muted-foreground">
-							The backlog holds the issues in {names}: work captured but not yet planned. An issue
-							comes here when it is created in {backlog.length === 1 ? "that state" : "one of them"}{" "}
-							or moved to {backlog.length === 1 ? "it" : "one"}, and leaves when it moves on. Create
-							one here with C, or from this project's folder:
-						</p>
-						<CopyCommand
-							command={`shipfr issue create --title "An idea" --status ${backlog[0]?.slug ?? "triage"}`}
-						/>
-					</>
+	if (scope === "backlog") {
+		return (
+			<EmptyState
+				name="backlog"
+				data-empty-view="backlog"
+				title="The backlog is empty"
+				sentence={`The backlog holds issues in ${names}: work captured but not yet planned.`}
+			>
+				{onCreate === null ? (
+					<CopyCommand
+						command={`shipfr issue create --title "An idea" --status ${backlog[0]?.slug ?? "triage"}`}
+					/>
 				) : (
-					<>
-						<h2 className="font-semibold text-xl">No blocked issues</h2>
-						<p className="text-muted-foreground">
-							An issue shows here while it is blocked, whatever its status, with why it is blocked,
-							who moves next and what they do. Block one from this project's folder:
-						</p>
-						<CopyCommand command='shipfr issue block <issue> --type decision --reason "Which provider?" --next "Dana picks one" --owner dana' />
-					</>
+					<EmptyButtons>
+						<Button data-empty-create="" onClick={onCreate}>
+							<Plus aria-hidden="true" strokeWidth={1.5} />
+							New issue
+							<Kbd>C</Kbd>
+						</Button>
+					</EmptyButtons>
 				)}
-			</div>
-		</div>
+			</EmptyState>
+		);
+	}
+	return (
+		<EmptyState
+			name="blocked"
+			data-empty-view="blocked"
+			title="No blocked issues"
+			sentence="A blocked issue shows here, whatever its status, with why it is blocked and who moves next."
+		>
+			<CopyCommand command='shipfr issue block <issue> --type decision --reason "Which provider?" --next "Dana picks one" --owner dana' />
+		</EmptyState>
 	);
 }
 
 /** The Backlog view of a workflow without a backlog state (the simple preset): it says so, rather than look empty. */
 function NoBacklog({ states }: { states: readonly WorkflowState[] }): ReactElement {
 	return (
-		<div className="min-h-0 flex-1 overflow-y-auto px-6" data-no-backlog="">
-			<div className="mx-auto mt-[12vh] flex max-w-[520px] flex-col gap-4 animate-in fade-in duration-200">
-				<h2 className="font-semibold text-xl">This workflow has no backlog</h2>
-				<p className="text-muted-foreground">
-					The backlog holds the issues in a workflow's backlog states, such as the software preset's
-					Triage and Specification. This project's states are{" "}
-					{listText(states.map((state) => state.label))}, and none of them is a backlog state, so
-					every issue is in Issues.
-				</p>
-				<CopyCommand command="shipfr workflow show" />
-			</div>
-		</div>
+		<EmptyState
+			name="no-backlog"
+			data-no-backlog=""
+			title="This workflow has no backlog"
+			sentence={`None of this project's states (${listText(states.map((state) => state.label))}) is a backlog state, so every issue is in Issues.`}
+		>
+			<CopyCommand command="shipfr workflow show" />
+		</EmptyState>
 	);
 }
 

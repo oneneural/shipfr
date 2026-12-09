@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { AlertTriangle, UserRound, X } from "lucide-react";
 import { type FormEvent, type ReactElement, useState } from "react";
 import { agentsQuery } from "../api.ts";
 import { ClaimBadge } from "../components/claim-badge.tsx";
+import { EMPTY_LINK, EmptyState } from "../components/empty-state.tsx";
 import { PriorityIcon } from "../components/priority-icon.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -110,12 +112,18 @@ export function MyWork(): ReactElement | null {
 						<NameChoices me={me} names={usedNames(across)} className="mt-4" />
 					</div>
 				) : settled && total === 0 ? (
-					<div data-my-work-empty="none" className="px-6 py-4 text-muted-foreground text-sm">
-						<p>
-							Nothing is assigned to or claimed by {me.join(", ")}. An issue shows here once it is
-							assigned to one of these names (A on an issue) or one of them claims it (
-							<code className="font-mono text-xs">shipfr issue claim</code>).
-						</p>
+					<div className="px-6 py-4">
+						<EmptyState
+							name="my-work"
+							data-my-work-empty="none"
+							variant="section"
+							title="Nothing is yours yet"
+							sentence={`An issue shows here once ${me.join(", ")} is its assignee (A on an issue) or claims it.`}
+						>
+							<Link to="/" className={EMPTY_LINK}>
+								Go to Home
+							</Link>
+						</EmptyState>
 					</div>
 				) : (
 					shown.map(({ group, rows, total: inGroup }) => (

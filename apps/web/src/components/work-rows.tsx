@@ -6,6 +6,7 @@ import { fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { keepFocus, useShortcuts } from "../shortcuts.ts";
 import { projectRef } from "../state.ts";
+import { EmptyState } from "./empty-state.tsx";
 
 /**
  * The rows of Home and My work (SHIP-299.4): one list across the page's sections, whatever project each row is in. J
@@ -208,6 +209,8 @@ export function WorkSection({
 	title,
 	count,
 	empty,
+	emptyTitle,
+	emptyAction,
 	more,
 	failed = [],
 	children,
@@ -216,8 +219,12 @@ export function WorkSection({
 	title: string;
 	/** How many it holds in all; null while unknown. */
 	count: number | null;
-	/** Said when it holds none. */
+	/** Said when it holds none: one sentence on what shows here (ADR 0034), under `emptyTitle`. */
 	empty: ReactNode;
+	/** With `empty`: what is missing, in a few words, such as "Nothing needs you". */
+	emptyTitle?: string;
+	/** With `empty`: the next step, a link or a command. */
+	emptyAction?: ReactNode;
 	/** Said under the rows when there are more than shown. */
 	more?: ReactNode;
 	/** Reads that failed for this section, each with its project: said first, so a failure never reads as empty. */
@@ -255,8 +262,15 @@ export function WorkSection({
 				</ul>
 			)}
 			{count === 0 && failed.length === 0 ? (
-				<div data-section-empty="" className="px-6 py-4 text-muted-foreground text-sm">
-					{empty}
+				<div data-section-empty="" className="px-6 py-4">
+					<EmptyState
+						name={`section-${id}`}
+						variant="section"
+						{...(emptyTitle === undefined ? {} : { title: emptyTitle })}
+						sentence={empty}
+					>
+						{emptyAction}
+					</EmptyState>
 				</div>
 			) : (
 				<ul aria-labelledby={headingId}>{children}</ul>

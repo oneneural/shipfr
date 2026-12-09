@@ -117,7 +117,7 @@ type Via = "token" | "browser";
 /**
  * Why a request was refused, in `details.reason`: no valid token for its route, a foreign Host, a foreign page, (on
  * the local network) a peer outside it, a connection from this machine that isn't the owner's (ADR 0033), or a page
- * off loopback asking for what this machine's own pages alone may read (ADR 0034).
+ * off loopback asking for what this machine's own pages alone may read or change (ADR 0034).
  */
 type RefusedReason = "token" | "host" | "origin" | "peer" | "owner" | "local_only";
 
@@ -156,6 +156,11 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			localAddress: socket.localAddress,
 			localPort: socket.localPort,
 		};
+	/** The address a request came from, as its connection says; undefined when it came on no socket. */
+	const peerOf = (c: Context): string | undefined => {
+		const socket = (c.env as NodeBindings | undefined)?.incoming?.socket;
+		return socket === undefined ? undefined : endsOf(socket).remoteAddress;
+	};
 	/** Whether a connection's other end is the owner: asked once per socket, fail closed (ADR 0033). */
 	const isOwner = async (
 		socket: NodeSocket | undefined,
@@ -211,16 +216,21 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		if (!BROWSER_ROUTES.has(`${c.req.method} ${c.req.path}`)) {
 			return refuse(c, 401, "token", `${c.req.method} ${c.req.path} needs the service token.`);
 		}
-		// What only this machine's own pages may read (ADR 0034): off the network every peer is loopback.
-		if (LOCAL_ONLY_ROUTES.has(`${c.req.method} ${c.req.path}`) && options.network !== undefined) {
-			const socket = (c.env as NodeBindings | undefined)?.incoming?.socket;
-			if (!isLoopbackPeer(socket === undefined ? undefined : endsOf(socket).remoteAddress)) {
+		// What only this machine's own pages may read or change (ADR 0034), refused before the body is read: off the
+		// network every peer is loopback. The writes also need the owner check, the one thing that says a page on this
+		// machine is the owner's: without it (Windows, or a UID the process can't tell) a page gets the command instead.
+		const local = LOCAL_ONLY.get(`${c.req.method} ${c.req.path}`);
+		if (local !== undefined) {
+			if (options.network !== undefined && !isLoopbackPeer(peerOf(c))) {
+				return refuse(c, 403, "local_only", local.offLoopback, local.hint);
+			}
+			if (local.owner && ownerCheck === undefined) {
 				return refuse(
 					c,
 					403,
 					"local_only",
-					`${c.req.path} is shown on this machine only: it reads paths, PATH and file modes a network peer has no need of.`,
-					"Open ShipFR at http://127.0.0.1 on the machine it runs on, or run `shipfr doctor` there.",
+					`This ShipFR can't tell which user a page on this machine belongs to, so a page can't ${local.what}.`,
+					local.hint,
 				);
 			}
 		}
@@ -421,6 +431,39 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 				);
 			}
 			const browser = vias.get(c) === "browser";
+			// A page adds a folder that already holds a project, never writes a descriptor into one (ADR 0034).
+			if (
+				browser &&
+				method === "addProject" &&
+				(parsed.data as { readonly init?: unknown }).init !== undefined
+			) {
+				return answer(
+					c,
+					fail(
+						"invalid_input",
+						"A page adds a folder that already holds a project; it never starts one in a folder. Nothing was written.",
+						{ field: "init" },
+						"Initialise a folder with `shipfr project add --init`.",
+					),
+				);
+			}
+			// Every write keeps its revision (ADR 0034): a page mounts or unmounts at the descriptor revision it read, so a
+			// descriptor changed since is refused rather than written over. A token call may still leave it out.
+			if (
+				browser &&
+				(method === "mountDocs" || method === "unmountDocs") &&
+				(parsed.data as { readonly expected_revision?: unknown }).expected_revision === undefined
+			) {
+				return answer(
+					c,
+					fail(
+						"invalid_input",
+						"A page changes a project's mounts only at the descriptor revision it read. Nothing was written.",
+						{ field: "expected_revision" },
+						"Read the project again, then send its descriptor's revision as `expected_revision`.",
+					),
+				);
+			}
 			// A page is a person, never a runner (ADR 0030): it withdraws a control, and only the runner accepts or refuses.
 			if (
 				browser &&
@@ -553,9 +596,13 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		return answer(c, await browserKey.read());
 	});
 
-	app.get(SERVICE_STATUS_ROUTE, (c) =>
-		answer(c, { ok: true, value: options.status(requests), warnings: [] }),
-	);
+	// `local` tells a page whether it may add a folder and change mounts (ADR 0034): from loopback (off the network
+	// every peer is), on a service whose owner check can say the page is the owner's.
+	app.get(SERVICE_STATUS_ROUTE, (c) => {
+		const local =
+			ownerCheck !== undefined && (options.network === undefined || isLoopbackPeer(peerOf(c)));
+		return answer(c, { ok: true, value: { ...options.status(requests), local }, warnings: [] });
+	});
 
 	app.post(SERVICE_STOP_ROUTE, (c) => {
 		const { pid, address } = options.status(requests);
@@ -669,9 +716,10 @@ function isThisMachine(
  * with a cycle's unfinished issues moved on, the releases, created, edited, shipped and rolled back as the local user
  * (ADR 0031),
  * and a person's cancel, retry or withdrawal of a control on an agent's attempt (ADR 0030's amendment; a page never
- * answers one as its runner).
- * Everything else, adding an existing folder, unregistering a project, the home,
- * binding, mount, import, workflow, document create, milestone, agent and execution writes, every other claim write
+ * answers one as its runner), and, from this machine's loopback only, adding a folder that already holds a project
+ * and mounting and unmounting docs (ADR 0034).
+ * Everything else, initialising a folder, unregistering a project, the home,
+ * binding, import, workflow, document create, milestone, agent and execution writes, every other claim write
  * and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
  */
 const BROWSER_METHODS: readonly Method[] = [
@@ -747,15 +795,60 @@ const BROWSER_METHODS: readonly Method[] = [
 	"cancelExecution",
 	"retryExecution",
 	"ackControl",
-	// ADR 0034: the settings screen's health, from this machine's own pages only (`LOCAL_ONLY_ROUTES`).
+	// ADR 0034's amendment to ADR 0020: a page on this machine adds a folder that holds a project, and mounts and
+	// unmounts docs, as the local user, from this machine only (`LOCAL_ONLY`).
+	"addProject",
+	"mountDocs",
+	"unmountDocs",
+	// ADR 0034: the settings screen's health, from this machine's own pages only (`LOCAL_ONLY`).
 	"checkHealth",
 ];
 
+/** A browser route only this machine's own pages may call, and what a page elsewhere is told (`LOCAL_ONLY`). */
+interface LocalOnly {
+	/** What the page may not do, for the refusal's message. */
+	readonly what: string;
+	/** The refusal's message off loopback. */
+	readonly offLoopback: string;
+	/** The step to take instead, on this machine. */
+	readonly hint: string;
+	/** Whether the page must also be told to be the owner's: a write to the user's folders or registry. */
+	readonly owner: boolean;
+}
+
+/** A write to the user's folders or registry: the command to run instead, on the machine ShipFR runs on. */
+function localWrite(what: string, command: string): LocalOnly {
+	return {
+		what,
+		offLoopback: `Only a page on this machine's 127.0.0.1 can ${what}; this page came from another address.`,
+		hint: `On the machine ShipFR runs on, run \`${command}\`, or open ShipFR there with \`shipfr open\`.`,
+		owner: true,
+	};
+}
+
 /**
- * The browser routes a page may call only from loopback (ADR 0034, `local_only`): they show the data folder, the
- * registry's paths, PATH, MCP client files and file modes. A token call is unchanged.
+ * The browser routes only this machine's loopback may call (ADR 0034), by route, checked before a body is read: a page
+ * elsewhere is refused with `local_only` and told what to run instead. `checkHealth` shows the data folder, the
+ * registry's paths, PATH, MCP client files and file modes; the writes reach the user's folders and registry, and also
+ * need the owner check. A token call is unchanged.
  */
-const LOCAL_ONLY_ROUTES: ReadonlySet<string> = new Set([`POST ${API_ROUTES.checkHealth}`]);
+const LOCAL_ONLY: ReadonlyMap<string, LocalOnly> = new Map([
+	[
+		`POST ${API_ROUTES.checkHealth}`,
+		{
+			what: "check this machine's health",
+			offLoopback: `${API_ROUTES.checkHealth} is shown on this machine only: it reads paths, PATH and file modes a network peer has no need of.`,
+			hint: "Open ShipFR at http://127.0.0.1 on the machine it runs on, or run `shipfr doctor` there.",
+			owner: false,
+		},
+	],
+	[
+		`POST ${API_ROUTES.addProject}`,
+		localWrite("add a project folder", "shipfr project add <folder>"),
+	],
+	[`POST ${API_ROUTES.mountDocs}`, localWrite("mount docs", "shipfr doc mount <folder>")],
+	[`POST ${API_ROUTES.unmountDocs}`, localWrite("unmount docs", "shipfr doc unmount <key>")],
+]);
 
 /**
  * The browser writes that must name the local user, and the terminal command to use instead: a service that can't
@@ -788,6 +881,9 @@ const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly comman
 	cancelExecution: { who: "who asked to cancel", command: "shipfr execution cancel" },
 	retryExecution: { who: "who asked to retry", command: "shipfr execution retry" },
 	ackControl: { who: "who withdrew it", command: "shipfr control ack --withdraw" },
+	addProject: { who: "who added the project", command: "shipfr project add" },
+	mountDocs: { who: "who mounted the docs", command: "shipfr doc mount" },
+	unmountDocs: { who: "who unmounted the docs", command: "shipfr doc unmount" },
 };
 
 /**
@@ -870,6 +966,9 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 		method === "createIssue" ||
 		method === "resetClaims" ||
 		method === "createProject" ||
+		method === "addProject" ||
+		method === "mountDocs" ||
+		method === "unmountDocs" ||
 		method === "archiveProject" ||
 		method === "unarchiveProject" ||
 		method === "createEpic" ||
