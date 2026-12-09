@@ -93,13 +93,14 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 }
 
 /**
- * Every method through the one local service, never in-process: MCP's calls, and the read-only CLI's (ADR 0035). Each call reads the service's record; with none, or a stale one, it starts the service
- * first. A call that never ran there (the service exited between the read and the send, refused it because it was
- * stopping, or stopped cleanly and closed the connection with no answer, SHIP-326) starts it and is sent once more.
- * One that was sent and lost its answer may have applied: a write with an idempotency key is sent once
- * more, since the key makes it apply at most once (the repeat gets the first result); anything else is reported
- * and never sent again. Before that one resend it waits until the service that lost the answer answers again or is
- * gone: a service killed mid-call looks alive for a moment, and a resend sent to it then is lost too.
+ * Every method through the one local service, never in-process: MCP's calls, and the read-only CLI's (ADR 0035). Each
+ * call reads the service's record; with none, or a stale one, it starts the service first. A call that never ran
+ * there (the service exited between the read and the send, refused it because it was stopping, or stopped cleanly and
+ * closed the connection with no answer, SHIP-326) starts it and is sent once more. One that was sent and lost its
+ * answer may have applied: a write with an idempotency key is sent once more, since the key makes it apply at most once
+ * (the repeat gets the first result); anything else is reported and never sent again. Before that one resend it waits
+ * until the service that lost the answer answers again or is gone: a service killed mid-call looks alive for a moment,
+ * and a resend sent to it then is lost too.
  */
 export function serviceApi(deps: McpApiDeps): McpApi {
 	let starting: Promise<Outcome<null>> | undefined;
