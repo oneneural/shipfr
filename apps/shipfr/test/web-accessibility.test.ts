@@ -60,8 +60,8 @@ async function openAtlas(
 }
 
 /** Fails with axe's own words, the rule and the elements, when the page has a serious or critical violation. */
-async function accessible(page: Page, where: string): Promise<void> {
-	const found = await axeViolations(page);
+async function accessible(page: Page, where: string, within?: string): Promise<void> {
+	const found = await axeViolations(page, within);
 	const lines = found.map((v) => `${v.impact} ${v.rule} (${v.help}):\n  ${v.targets.join("\n  ")}`);
 	expect(lines, where).toStrictEqual([]);
 }
@@ -140,6 +140,15 @@ describe.skipIf(browser === null)("accessibility in a browser (SHIP-149)", () =>
 			await page.keyboard.press("Enter");
 			await shows(page, `document.activeElement?.getAttribute("role") === "menuitemradio"`);
 			await accessible(page, "theme menu");
+			await page.keyboard.press("Escape");
+			// The sidebar's Help menu: Keyboard shortcuts, Docs and Send feedback (SHIP-366). Only its popup is checked: its
+			// trigger sits on a point axe samples to tell whether a modal is open (12.5% from the left, 87.5% down), where
+			// Base UI's backdrop leaves the trigger uncovered, so axe would take the focus guards around the trigger, the
+			// same as the theme menu's, for focusable hidden content.
+			await page.focus("[data-help-menu]");
+			await page.keyboard.press("Enter");
+			await shows(page, `document.activeElement?.closest('[role="menu"]') != null`);
+			await accessible(page, "help menu", '[role="menu"]');
 			await page.keyboard.press("Escape");
 			await page.keyboard.press("?");
 			await page.waitForSelector('[role="dialog"]');

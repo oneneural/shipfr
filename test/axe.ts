@@ -21,10 +21,10 @@ export interface Violation {
 }
 
 /**
- * Runs axe over the page as it stands and returns its serious and critical violations. Animations that end are let
- * finish first, so a dialog fading in is checked at its final colours.
+ * Runs axe over the page as it stands, or over the elements `within` selects, and returns its serious and critical
+ * violations. Animations that end are let finish first, so a dialog fading in is checked at its final colours.
  */
-export async function axeViolations(page: Page): Promise<Violation[]> {
+export async function axeViolations(page: Page, within?: string): Promise<Violation[]> {
 	if ((await page.evaluate("typeof window.axe")) !== "object") await page.evaluate(source);
 	// Two frames first: a popup that just opened starts its fade a frame later (Base UI's starting style). Until then it
 	// is at opacity 0, and axe would miss its colours and the open dialog that its focus guards belong to (SHIP-149.3).
@@ -35,7 +35,7 @@ export async function axeViolations(page: Page): Promise<Violation[]> {
 		"Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined)))",
 	);
 	const result = (await page.evaluate(
-		`window.axe.run(document, { runOnly: { type: "tag", values: ${JSON.stringify(TAGS)} }, resultTypes: ["violations"] })`,
+		`window.axe.run(${within === undefined ? "document" : `{ include: [${JSON.stringify(within)}] }`}, { runOnly: { type: "tag", values: ${JSON.stringify(TAGS)} }, resultTypes: ["violations"] })`,
 	)) as AxeResults;
 	return result.violations
 		.filter((v) => v.impact === "serious" || v.impact === "critical")
