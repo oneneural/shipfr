@@ -5,7 +5,9 @@ import { useNavigate } from "@tanstack/react-router";
 import { type ReactElement, useId, useRef, useState } from "react";
 import { docLinksQuery, docQuery, NO_FOLDER, service } from "../api.ts";
 import { docHref } from "../docs.ts";
+import type { Said } from "../next-step.ts";
 import { beginProjectSave } from "../saves.ts";
+import { CodedText, Hint } from "./hint.tsx";
 import {
 	AlertDialog,
 	AlertDialogClose,
@@ -45,7 +47,7 @@ export function RenameDocDialog({
 	const navigate = useNavigate();
 	const [to, setTo] = useState(path);
 	const [phase, setPhase] = useState<Phase>({ kind: "typing" });
-	const [refusal, setRefusal] = useState<string | null>(null);
+	const [refusal, setRefusal] = useState<Said | null>(null);
 	const [allowBroken, setAllowBroken] = useState(false);
 	const field = useId();
 	const input = useRef<HTMLInputElement>(null);
@@ -68,7 +70,7 @@ export function RenameDocDialog({
 			return;
 		}
 		setPhase({ kind: "typing" });
-		setRefusal(messageOf(outcome));
+		setRefusal(saidOf(outcome));
 	};
 
 	const apply = async (shown: DocRenamePlan): Promise<void> => {
@@ -95,20 +97,24 @@ export function RenameDocDialog({
 			void queryClient.invalidateQueries({ queryKey: docLinksQuery(projectUid).queryKey });
 			return;
 		}
-		const message = messageOf(outcome);
-		save.failed(message, answerLost(outcome));
+		const said = saidOf(outcome);
+		save.failed(said.message, answerLost(outcome));
 		if (outcome.error.code === "conflict.stale_revision") {
 			// The files changed since the plan: show the plan as it is now, to check again.
 			const details = outcome.error.details as { readonly plan?: DocRenamePlan } | undefined;
 			if (details?.plan !== undefined) {
 				setAllowBroken(false);
 				setPhase({ kind: "planned", plan: details.plan });
-				setRefusal(`${message} Here is the plan as the files are now.`);
+				// The page shows the plan again, so the terminal's "read it again" step is left out.
+				setRefusal({
+					message: `${said.message} Here is the plan as the files are now.`,
+					hint: null,
+				});
 				return;
 			}
 		}
 		setPhase({ kind: "planned", plan: shown });
-		setRefusal(message);
+		setRefusal(said);
 	};
 
 	const shown = phase.kind === "planned" || phase.kind === "renaming" ? phase.plan : null;
@@ -166,9 +172,12 @@ export function RenameDocDialog({
 					</label>
 				) : null}
 				{refusal === null ? null : (
-					<p role="alert" data-rename-refusal="" className="text-destructive text-xs">
-						{refusal}
-					</p>
+					<div role="alert" data-rename-refusal="" className="flex flex-col gap-0.5 text-xs">
+						<p className="text-destructive">
+							<CodedText text={refusal.message} />
+						</p>
+						{refusal.hint === null ? null : <Hint text={refusal.hint} />}
+					</div>
 				)}
 				<div className="flex justify-end gap-2">
 					<AlertDialogClose render={<Button variant="outline" size="sm" />}>
@@ -264,9 +273,9 @@ function PlanView({ plan }: { plan: DocRenamePlan }): ReactElement {
 	);
 }
 
-/** What a refusal says, with its hint. */
-function messageOf(outcome: Extract<Outcome<DocRenameResult>, { ok: false }>): string {
-	if (answerLost(outcome)) return "ShipFR didn't answer, so this may not have been renamed.";
-	const { message, hint } = outcome.error;
-	return hint === undefined ? message : `${message} ${hint}`;
+/** What a refusal says, and its hint. */
+function saidOf(outcome: Extract<Outcome<DocRenameResult>, { ok: false }>): Said {
+	if (answerLost(outcome))
+		return { message: "ShipFR didn't answer, so this may not have been renamed.", hint: null };
+	return { message: outcome.error.message, hint: outcome.error.hint ?? null };
 }

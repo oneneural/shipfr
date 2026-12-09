@@ -8,6 +8,7 @@ import { heldIssues } from "../issues.ts";
 import { useNow } from "../lib/hooks.ts";
 import { beginProjectSave } from "../saves.ts";
 import { projectRef } from "../state.ts";
+import { CodedText, Hint } from "./hint.tsx";
 import {
 	AlertDialog,
 	AlertDialogClose,
@@ -25,7 +26,13 @@ type Phase =
 	| { readonly kind: "reading" }
 	| { readonly kind: "asking" }
 	| { readonly kind: "resetting" }
-	| { readonly kind: "said"; readonly title: string; readonly message: string };
+	| {
+			readonly kind: "said";
+			readonly title: string;
+			readonly message: string;
+			/** A refusal's next step, shown under the message. */
+			readonly hint?: string | undefined;
+	  };
 
 /**
  * Ends every live claim in a project, after a confirmation that names how many and whose (SHIP-289.9, ADR 0020), as
@@ -108,7 +115,8 @@ export function ResetClaimsDialog({
 		setPhase({
 			kind: "said",
 			title: "Claims not reset",
-			message: hint === undefined ? message : `${message} ${hint}`,
+			message,
+			hint,
 		});
 	};
 
@@ -137,8 +145,11 @@ export function ResetClaimsDialog({
 					className="text-muted-foreground"
 					aria-live="polite"
 				>
-					{body}
+					<CodedText text={body} />
 				</AlertDialogDescription>
+				{phase.kind === "said" && phase.hint !== undefined ? (
+					<Hint text={phase.hint} className="mt-1" />
+				) : null}
 				<div className="mt-4 flex justify-end gap-2">
 					<AlertDialogClose
 						ref={cancel}

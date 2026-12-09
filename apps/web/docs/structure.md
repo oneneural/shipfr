@@ -51,6 +51,7 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 | `src/theme.ts` | The theme choice: read from and kept in its cookie, applied at once everywhere it shows (`useTheme`, `chooseTheme`), System following the OS |
 | `src/sidebar-state.ts` | Whether the sidebar is collapsed to its rail by hand (`[`): read from and kept in the `shipfr_sidebar` cookie, followed at once (`useSidebarCollapsed`, `toggleSidebar`) |
 | `src/hints.ts` | Pure: which of the list's shortcut hints fit on one line, and whether with their labels (`fitHints`) |
+| `src/next-step.ts` | Pure: a refusal's words as the page shows them, its backticked spans as code and which are `shipfr` commands to copy (`stepParts`) ([a refusal's next step](#a-refusals-next-step)) |
 | `src/overview.ts` | Pure rules for [the project's overview](#the-projects-overview): its goals (the milestones not marked done), its issues' counts by state with blocked and claimed, where each count opens, and its recent progress |
 | `src/home.ts` | Pure rules for [Home](#home) and [My work](#my-work): what needs attention (blocked on a person, claims whose lease ran out, in review, unavailable projects), the next ready work across projects, the latest changes, My work's groups, and when the soonest live claim ends |
 | `src/workspace-reads.ts` | The reads Home, My work and the inbox make across every project, in parallel: each readable project's issue list, for Home its ready work and ended executions, and for the inbox its requests and live executions; failed reads as failures, the clock that moves when a lease ends |
@@ -275,6 +276,10 @@ Every empty screen and section uses one component, `EmptyState` (`src/components
 | Epics, cycles, releases | The page's own **New** button (the command when the project can't be written) |
 | Milestones, changelog, agents, Home's ready work, the overview's goals and repositories | The command, since the browser has no write for them ([ADR 0020](../../../docs/adr/0020-browser-writes.md)) |
 | Home's Needs attention and Recent changes, the inbox, My work, activity | A link on: My work, Projects, Home or the project's issues; activity's filtered case has **Clear filters** |
+
+## A refusal's next step
+
+Every refused write's message and hint (the service gives every error a next step, [ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#calm-errors-that-name-the-next-step-ship-99)) show through `CodedText` and `Hint` (`src/components/hint.tsx`), never as raw text. The words are the service's, the same as the CLI's and MCP's; the page only shows each backticked span as inline code, and a whole `shipfr` command (one with no `<placeholder>`) with a small copy button after it. A form keeps the message and the hint apart (`Said` in `src/next-step.ts`), the hint under the message in `muted-foreground` with `data-hint`; the status bar's save failure takes the message alone. The forms that show one: new project, add a folder, mount and unmount, a project row's archive, rename a document, saved views, reset claims and an inbox request.
 
 ## Adding a folder and mounting docs
 

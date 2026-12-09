@@ -1,4 +1,5 @@
 import { cloneElement, type ReactElement, type ReactNode } from "react";
+import { CodedText, Hint } from "../hint.tsx";
 
 /** A form's text input. */
 export const INPUT =
@@ -36,9 +37,9 @@ export function Field({
 				) : (
 					<>
 						<p role="alert" data-field-problem="" className="text-destructive">
-							{problem}
+							<CodedText text={problem} />
 						</p>
-						{hint === null ? null : <p className="text-muted-foreground">{hint}</p>}
+						{hint === null ? null : <Hint text={hint} />}
 					</>
 				)}
 			</div>

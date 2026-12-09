@@ -1,10 +1,33 @@
 import { Check, Copy } from "lucide-react";
 import { type ReactElement, useEffect, useState } from "react";
+import { cn } from "../lib/cn.ts";
 import { Button } from "./ui/button.tsx";
 import { Tooltip } from "./ui/tooltip.tsx";
 
 /** A command to run in a terminal, with a button that copies it. The check fades after a second. */
 export function CopyCommand({ command }: { command: string }): ReactElement {
+	return (
+		<div className="flex h-10 items-center justify-between gap-2 rounded-sm border border-border bg-card pr-1.5 pl-3">
+			<code className="truncate font-mono text-[13px]">
+				<span className="select-none text-muted-foreground">$ </span>
+				{command}
+			</code>
+			<CopyButton command={command} />
+		</div>
+	);
+}
+
+/**
+ * The button that copies `command`, with its tooltip, and a check in its place for a second once it has. `small` is the
+ * 20 px button that sits in a line of text, after an inline command (`Hint`).
+ */
+export function CopyButton({
+	command,
+	small = false,
+}: {
+	command: string;
+	small?: boolean;
+}): ReactElement {
 	const [copied, setCopied] = useState(false);
 	useEffect(() => {
 		if (!copied) return;
@@ -12,27 +35,23 @@ export function CopyCommand({ command }: { command: string }): ReactElement {
 		return () => clearTimeout(timer);
 	}, [copied]);
 	return (
-		<div className="flex h-10 items-center justify-between gap-2 rounded-sm border border-border bg-card pr-1.5 pl-3">
-			<code className="truncate font-mono text-[13px]">
-				<span className="select-none text-muted-foreground">$ </span>
-				{command}
-			</code>
-			<Tooltip content={copied ? "Copied" : "Copy command"}>
-				<Button
-					variant="ghost"
-					size="icon"
-					aria-label={copied ? "Copied" : `Copy ${command}`}
-					onClick={() => {
-						void navigator.clipboard?.writeText(command).then(() => setCopied(true));
-					}}
-				>
-					{copied ? (
-						<Check className="animate-in fade-in zoom-in-75 text-primary duration-200" />
-					) : (
-						<Copy />
-					)}
-				</Button>
-			</Tooltip>
-		</div>
+		<Tooltip content={copied ? "Copied" : "Copy command"}>
+			<Button
+				variant="ghost"
+				size="icon"
+				data-copy-command={command}
+				aria-label={copied ? "Copied" : `Copy ${command}`}
+				className={cn(small && "size-5 align-middle text-muted-foreground [&_svg]:size-3")}
+				onClick={() => {
+					void navigator.clipboard?.writeText(command).then(() => setCopied(true));
+				}}
+			>
+				{copied ? (
+					<Check className="animate-in fade-in zoom-in-75 text-primary duration-200" />
+				) : (
+					<Copy />
+				)}
+			</Button>
+		</Tooltip>
 	);
 }

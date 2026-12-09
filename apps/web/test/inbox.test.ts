@@ -277,14 +277,22 @@ describe("a refused answer", () => {
 				message: "ATL-42-q1 was already answered by codex-1 (terminal) at 2026-12-07T11:00:00Z.",
 				details: { state: "answered", resolution: { actor: "codex-1", counts: true } },
 			}),
-		).toStrictEqual({ text: "codex-1 answered it first, so yours wasn't recorded.", lost: true });
+		).toStrictEqual({
+			text: "codex-1 answered it first, so yours wasn't recorded.",
+			hint: null,
+			lost: true,
+		});
 		expect(
 			requestProblem({
 				code: "request.resolved",
 				message: "x",
 				details: { state: "withdrawn", resolution: { actor: null, counts: true } },
 			}),
-		).toStrictEqual({ text: "Someone withdrew it first, so yours wasn't recorded.", lost: true });
+		).toStrictEqual({
+			text: "Someone withdrew it first, so yours wasn't recorded.",
+			hint: null,
+			lost: true,
+		});
 	});
 
 	it("gives core's words when the resolution file doesn't count, and keeps the request pending", () => {
@@ -298,18 +306,24 @@ describe("a refused answer", () => {
 			hint,
 			details: { state: "pending", resolution: { actor: "dana", counts: false } },
 		});
-		expect(problem).toStrictEqual({ text: `${message} ${hint}`, lost: false });
+		expect(problem).toStrictEqual({ text: message, hint, lost: false });
 		expect(problem.text).not.toContain("first");
 	});
 
 	it("asks for a fresh read on a stale revision, and passes anything else through", () => {
 		expect(requestProblem({ code: "conflict.stale_revision", message: "x" })).toStrictEqual({
 			text: "The request changed since this page showed it, so nothing was written. Read it as it is now, then answer.",
+			hint: null,
 			lost: false,
 		});
 		expect(
 			requestProblem({ code: "project.archived", message: "Atlas is archived." }),
-		).toStrictEqual({ text: "Atlas is archived.", lost: false });
+		).toStrictEqual({ text: "Atlas is archived.", hint: null, lost: false });
+		const unarchive =
+			"Bring the project back with `shipfr project unarchive`, then run the command again.";
+		expect(
+			requestProblem({ code: "project.archived", message: "Atlas is archived.", hint: unarchive }),
+		).toStrictEqual({ text: "Atlas is archived.", hint: unarchive, lost: false });
 	});
 });
 
