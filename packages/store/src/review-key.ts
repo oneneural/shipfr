@@ -1,7 +1,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { chmod, link, lstat, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { PortFailure, type ReviewSeals, type SealCheck } from "@shipfr/core";
+import { PortFailure, type ReviewSeals, type SealCheck, type SealSubject } from "@shipfr/core";
 import { syncFolder, tempPath } from "./atomic.ts";
 import { nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
@@ -39,32 +39,53 @@ export function createReviewSeals(dataFolder: string): ReviewSeals {
 				throw ioFailure("use the review key", path, error);
 			}
 		},
-		async check(message, seal, subject): Promise<SealCheck> {
-			let key: Buffer | null;
-			try {
-				key = await readKey(path);
-			} catch {
-				key = null;
-			}
-			// This machine's key, then each trusted key whose record lists the file (ADR 0032): `verified` if one makes
-			// the seal, `bad_seal` if one could check it and none does, `no_key` if none could.
-			const keys = [
-				...(key === null ? [] : [key]),
-				...(subject === undefined ? [] : await trustedKeysFor(dataFolder, subject)),
-			];
-			if (keys.length === 0) return "no_key";
-			if (!SEAL.test(seal)) return "bad_seal";
-			return keys.some((each) => sealVerifies(each, message, seal)) ? "verified" : "bad_seal";
-		},
+		check: (message, seal, subject) => checkSeal(dataFolder, message, seal, subject, true),
 	};
+}
+
+/**
+ * The seal check alone, for `doctor` (ADR 0034): as `createReviewSeals`'s, but it never sets a looser key's mode back
+ * to 0600, so a check changes no byte or mode in the data folder.
+ */
+export function createSealChecks(dataFolder: string): Pick<ReviewSeals, "check"> {
+	return {
+		check: (message, seal, subject) => checkSeal(dataFolder, message, seal, subject, false),
+	};
+}
+
+async function checkSeal(
+	dataFolder: string,
+	message: string,
+	seal: string,
+	subject: SealSubject | undefined,
+	repair: boolean,
+): Promise<SealCheck> {
+	let key: Buffer | null;
+	try {
+		key = await readKey(join(dataFolder, REVIEW_KEY_FILE), repair);
+	} catch {
+		key = null;
+	}
+	// This machine's key, then each trusted key whose record lists the file (ADR 0032): `verified` if one makes the
+	// seal, `bad_seal` if one could check it and none does, `no_key` if none could.
+	const keys = [
+		...(key === null ? [] : [key]),
+		...(subject === undefined ? [] : await trustedKeysFor(dataFolder, subject)),
+	];
+	if (keys.length === 0) return "no_key";
+	if (!SEAL.test(seal)) return "bad_seal";
+	return keys.some((each) => sealVerifies(each, message, seal)) ? "verified" : "bad_seal";
 }
 
 function sealWith(key: Buffer, message: string): string {
 	return `hmac-sha256:${createHmac("sha256", key).update(message, "utf8").digest("hex")}`;
 }
 
-/** The key; null when there is no file. A file that isn't a regular file of 32 bytes is refused. */
-async function readKey(path: string): Promise<Buffer | null> {
+/**
+ * The key; null when there is no file. A file that isn't a regular file of 32 bytes is refused. With `repair`, a
+ * looser mode is set back to 0600.
+ */
+async function readKey(path: string, repair = true): Promise<Buffer | null> {
 	let info: Awaited<ReturnType<typeof lstat>>;
 	try {
 		info = await lstat(path);
@@ -76,7 +97,7 @@ async function readKey(path: string): Promise<Buffer | null> {
 	const key = await readFile(path);
 	if (key.length !== KEY_BYTES) throw refused(path, `doesn't hold a ${KEY_BYTES}-byte key`);
 	// Only now that it is known to be a key: a looser mode is set back to 0600.
-	if ((info.mode & 0o077) !== 0) await chmod(path, 0o600);
+	if (repair && (info.mode & 0o077) !== 0) await chmod(path, 0o600);
 	return key;
 }
 

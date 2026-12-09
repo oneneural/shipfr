@@ -375,6 +375,27 @@ describe("the network setting on", () => {
 		expect(onStop).toHaveBeenCalledOnce();
 	});
 
+	it("answers checkHealth to a page on this machine only; another peer's page is refused local_only (ADR 0034)", async () => {
+		const { send, calls, fromPage, withToken } = setup();
+		const body = JSON.stringify({ scope: { cwd: "/" } });
+		const elsewhere = await send(`${NETWORK}${API_ROUTES.checkHealth}`, {
+			headers: fromPage(NETWORK),
+			body,
+		});
+		expect(await refusal(elsewhere)).toStrictEqual({ status: 403, reason: "local_only" });
+		expect(calls).toStrictEqual([]);
+		// The token reads it from anywhere the service answers, and a page on loopback without one.
+		const token = await send(`${NETWORK}${API_ROUTES.checkHealth}`, { headers: withToken, body });
+		expect(token.status).toBe(200);
+		const here = await send(`${LOOPBACK}${API_ROUTES.checkHealth}`, {
+			peer: "127.0.0.1",
+			headers: fromPage(LOOPBACK),
+			body,
+		});
+		expect(here.status).toBe(200);
+		expect(calls.map(([name]) => name)).toStrictEqual(["checkHealth", "checkHealth"]);
+	});
+
 	it("refuses a browser on a public peer, whatever it sends", async () => {
 		const { send, calls, fromPage } = setup();
 		for (const [url, method] of [

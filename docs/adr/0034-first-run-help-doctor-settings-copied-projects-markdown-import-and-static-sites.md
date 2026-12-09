@@ -779,6 +779,20 @@ As decided, with these details the decision left open:
 - **A path in one place:** relocating to a folder drops it from the entry's checkouts on every path (the registered folder gone too), and `project bind` refuses an attached checkout's path (`conflict.path_registered`).
 - **`forked_from` items** keep keys other than `uid` and `at` as written, as ADR 0001 keeps unknown keys.
 
+## 2026-12-09: Doctor, as built (SHIP-357.5)
+
+As decided, with these details the decision left open:
+
+- **A registry that can't be read** fails `data/registry`, and no project is checked: the content store reads its limits from `config.json`, so nothing past the registry can be read the same way.
+- **The service row's codes:** a stale `service.json` and a service owned by another user are `service.unavailable` with `details.problem` (`stale`, `owner_check`); another version is `service.version_mismatch`.
+- **The index row's codes:** `store.index_unavailable` when it is damaged, foreign, newer, unreadable or without FTS5, and `index.bypassed` when it is missing, older or behind.
+- **MCP's `health_check`** goes through a running service of this version, and otherwise runs in the MCP server's process. It never starts the service itself, though `shipfr mcp start` starts one in the background as it begins.
+- **`project/reviews`:** a carried review that only a trusted key verifies stops counting as lost once a later review of the same issue verifies in the fork, so approving again clears the warning.
+- **`project/journal` and a fork left part-way:** the runtime store's open `project.fork` entries name the copy's folder and its former UID, so the check runs for the project the copy was forked from, while the new UID is registered nowhere.
+- **One check never ends the report:** a read that throws makes that check `skipped`, with the failure's code in `details.reason`. A record folder under `.shipfr/` that can't be listed fails `project/state` (`io.failure`), since every command reading it fails.
+- **Doctor changes no mode either:** `project/reviews` checks seals without `review.key`'s repair, which would set a looser key back to 0600.
+- **2026-12-09, a fresh machine is not a failure** (the coordinator's decision): with no data folder yet, `data/folder` warns that ShipFR isn't set up yet, with the fix `shipfr project add` (or `--init` to start one), and doctor exits 0. An absent index with no project is ok. The start text already names `shipfr doctor`.
+
 ## 2026-12-09: Empty screens, as built (SHIP-357.9)
 
 As decided, with these details the decision left open:

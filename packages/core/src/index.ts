@@ -2,6 +2,7 @@ export { activityOf, createActivitySink, fanOut } from "./activity.ts";
 export { AGENT_NAME } from "./agents.ts";
 export { watchMountOf } from "./docs.ts";
 export { appendEntry, type PostedEntry } from "./execution-writes.ts";
+export { NODE_MIN, nodeCheck, pathCheck } from "./health.ts";
 export { type StartSettle, settleOnStart } from "./journal.ts";
 export {
 	grouped,
@@ -98,6 +99,11 @@ export type {
 	FieldsEdit,
 	GitRead,
 	GitReader,
+	HealthFolder,
+	HealthInstall,
+	HealthJournal,
+	HealthJournalEntry,
+	HealthPorts,
 	HomeFolders,
 	HomeListing,
 	HomeTarget,
@@ -131,6 +137,8 @@ export type {
 	MarkdownFile,
 	MarkdownRead,
 	MarkedText,
+	McpClientRead,
+	McpClientsAsk,
 	ModifiedTime,
 	MountEntry,
 	MountFilter,
@@ -176,6 +184,7 @@ export type {
 	ShipfrFileRead,
 	ShipfrFilesReader,
 	ShipfrListing,
+	ShipfrOnPath,
 	SiteOpen,
 	SitePorts,
 	SiteSink,

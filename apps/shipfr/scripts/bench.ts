@@ -13,7 +13,7 @@
 // stops its service and removes the folder, unless --keep. The machine should be quiet: it prints the load average at
 // the start and the end, and a load above the core count makes every number worse.
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, loadavg, platform, release, totalmem } from "node:os";
 import { join, relative, resolve } from "node:path";
 import process from "node:process";
@@ -63,6 +63,8 @@ const bin =
 const OPERATION_MS = 200;
 const BOARD_MS = 3000;
 const AFTER_START_MS = 100;
+/** `shipfr doctor` without --links over the whole fixture, in CPU time (ADR 0034). */
+const DOCTOR_CPU_MS = 3000;
 /**
  * The service's resident memory budget on the 19.7 fixture (decision-65): idle after a cold start and the board, and
  * loaded, its peak while the benchmark's operations run (at the service and through the CLI).
@@ -439,6 +441,8 @@ const operations: Operation[] = [
 					scope,
 					ref: `${project.key}-${issueNumber(n + 250)}`,
 					status: n % 2 === 0 ? "review" : "in_progress",
+					// A move out of Done names who made it, as the CLI's SHIPFR_ACTOR does.
+					actor: "bench",
 				})
 			).ms,
 		cli: (n) => [
@@ -504,6 +508,71 @@ async function measureService(): Promise<void> {
 			budget: OPERATION_MS,
 		});
 	}
+}
+
+/**
+ * Loaded into a measured `shipfr` (`--import`): at exit it writes the process's own CPU time (user and system, every
+ * thread) to stderr, so the benchmark reads what the command cost, not the wall clock.
+ */
+const CPU_HOOK = `data:text/javascript,${encodeURIComponent(
+	'process.on("exit", () => { const u = process.cpuUsage(); process.stderr.write("\\nshipfr-bench-cpu " + (u.user + u.system) / 1000 + "\\n"); });',
+)}`;
+
+/**
+ * `shipfr doctor` from `from` (the fixture's home: every project): its CPU time in ms. Exit 5 (a problem found) is
+ * fine.
+ */
+function doctorCpu(args: readonly string[], from = cwd): number {
+	const result = spawnSync(
+		process.execPath,
+		["--import", CPU_HOOK, bin, "doctor", ...args, "--json"],
+		{
+			cwd: from,
+			env: fixture.env,
+			encoding: "utf8",
+			maxBuffer: 256 * 2 ** 20,
+		},
+	);
+	const cpu = /shipfr-bench-cpu ([\d.]+)/.exec(result.stderr);
+	if ((result.status !== 0 && result.status !== 5) || cpu === null) {
+		throw new Error(`shipfr doctor ${args.join(" ")} failed (${result.status}):\n${result.stderr}`);
+	}
+	return Number(cpu[1]);
+}
+
+/** Doctor's CPU time over the whole fixture (ADR 0034): without --links within its budget; with --links for reading. */
+function measureDoctor(): void {
+	for (const [name, args, count, budget] of [
+		["shipfr doctor, every project (no --links)", [], cliRuns, DOCTOR_CPU_MS],
+		["shipfr doctor --links, every project", ["--links"], 3, undefined],
+	] as const) {
+		progress(`  ${name}`);
+		doctorCpu(args); // warm-up
+		const samples: number[] = [];
+		for (let n = 0; n < count; n++) samples.push(doctorCpu(args));
+		rows.push({
+			group: "Doctor (CPU time, its own process)",
+			name,
+			samples,
+			...(budget === undefined ? {} : { budget }),
+		});
+	}
+	// A fork reads every record under its .shipfr/ for `project/fork`: the first project, copied and forked.
+	const fork = join(fixture.home, "fork", project.key.toLowerCase());
+	cpSync(project.path, fork, { recursive: true });
+	const forked = spawnSync(process.execPath, [bin, "project", "add", "--fork", "--json"], {
+		cwd: fork,
+		env: fixture.env,
+		encoding: "utf8",
+	});
+	if (forked.status !== 0)
+		throw new Error(`project add --fork failed (${forked.status}):\n${forked.stdout}`);
+	const name = `shipfr doctor in a fork of ${project.key} (${project.issues} issues, no --links)`;
+	progress(`  ${name}`);
+	doctorCpu([], fork); // warm-up
+	const samples: number[] = [];
+	for (let n = 0; n < cliRuns; n++) samples.push(doctorCpu([], fork));
+	rows.push({ group: "Doctor (CPU time, its own process)", name, samples, budget: DOCTOR_CPU_MS });
 }
 
 async function measureCli(sample: () => Promise<void>): Promise<void> {
@@ -572,6 +641,8 @@ try {
 	await start("warm", browser);
 	progress("Just after a start...");
 	await afterStart();
+	progress("Doctor...");
+	measureDoctor();
 } finally {
 	stopService();
 	await browser?.close();

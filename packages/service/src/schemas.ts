@@ -14,6 +14,7 @@ import {
 	type BindRepositoryInput,
 	type BulkEditIssuesInput,
 	type CancelExecutionInput,
+	type CheckHealthInput,
 	type CheckImportBundleInput,
 	type ClaimIssueInput,
 	CONTROL_OUTCOMES,
@@ -1121,6 +1122,14 @@ const search = exact<SearchInput>()(
 
 const indexStatus = exact<IndexStatusInput>()(z.strictObject({ scope: scope.readonly() }));
 
+const checkHealth = exact<CheckHealthInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		all: z.boolean().exactOptional(),
+		links: z.boolean().exactOptional(),
+	}),
+);
+
 const rebuildIndex = exact<RebuildIndexInput>()(z.strictObject({ scope: scope.readonly() }));
 
 const showWorkflow = exact<ShowWorkflowInput>()(z.strictObject({ scope: scope.readonly() }));
@@ -1494,6 +1503,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	createBackup,
 	listBackups: none,
 	collectDiagnostics: none,
+	checkHealth,
 	restoreBackup,
 	upgradeProject,
 	importFile,

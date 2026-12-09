@@ -1,6 +1,6 @@
-import type { Diagnostic, ProjectRepository } from "@shipfr/contracts";
+import type { Diagnostic, ProjectDetail, ProjectRepository } from "@shipfr/contracts";
 import { checkPathForm } from "./doc-paths.ts";
-import type { RegistryBinding } from "./ports.ts";
+import type { ContentReader, RegistryBinding } from "./ports.ts";
 
 // The descriptor's `repositories` (ADR 0016): the shared half of each repository binding. Every problem is a
 // warning and the item is skipped, as for `documentation` (ADR 0010), so a broken binding never stops the queue.
@@ -189,4 +189,23 @@ export function staleWarning(binding: RegistryBinding, why: string): Diagnostic 
 		message: `This machine's binding \`${binding.key}\` (${binding.path}) is stale: ${why}. It is not used to find the project; remove it with \`shipfr project unbind --local ${binding.key}\`.`,
 		key: "repositories",
 	};
+}
+
+/** A stale-binding warning for each of the project's bindings here whose common Git directory no longer exists. */
+export async function goneBindings(
+	content: ContentReader,
+	project: ProjectDetail,
+): Promise<Diagnostic[]> {
+	const warnings: Diagnostic[] = [];
+	for (const repository of project.repositories ?? []) {
+		if (repository.local === null) continue;
+		if ((await content.resolveDirectory(repository.local.common_dir, ".")) !== null) continue;
+		warnings.push(
+			staleWarning(
+				{ key: repository.key, ...repository.local },
+				`its repository (${repository.local.common_dir}) is no longer on this machine`,
+			),
+		);
+	}
+	return warnings;
 }

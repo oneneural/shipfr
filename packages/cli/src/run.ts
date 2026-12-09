@@ -10,6 +10,7 @@ import { registerControl } from "./commands/control.ts";
 import { registerCycle } from "./commands/cycle.ts";
 import { registerDiagnostics } from "./commands/diagnostics.ts";
 import { registerDoc } from "./commands/doc.ts";
+import { registerDoctor } from "./commands/doctor.ts";
 import { registerEpic } from "./commands/epic.ts";
 import { registerExecution, registerSubmit } from "./commands/execution.ts";
 import { registerExport } from "./commands/export.ts";
@@ -157,6 +158,7 @@ export function buildProgram(
 	registerExport(cli, program);
 	registerBackup(cli, program);
 	registerDiagnostics(cli, program);
+	registerDoctor(cli, program);
 	registerHome(cli, program);
 	registerAgent(cli, program);
 	registerService(cli, program);

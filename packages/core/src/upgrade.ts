@@ -19,7 +19,13 @@ import { journaledFile, journaledWrite } from "./journal.ts";
 import { documentBytes, grouped } from "./limits.ts";
 import { diffLines } from "./line-diff.ts";
 import { caught, failure, success } from "./outcome.ts";
-import type { InterruptedWrite, Ports, ShipfrFilesReader, UpgradeStep } from "./ports.ts";
+import type {
+	ContentReader,
+	InterruptedWrite,
+	Ports,
+	ShipfrFilesReader,
+	UpgradeStep,
+} from "./ports.ts";
 import { DESCRIPTOR_FILE, entryOf, viewProject } from "./project-view.ts";
 import { upgradeErrors } from "./upgrade-rules.ts";
 import { decorate, gateWrite } from "./worktree.ts";
@@ -299,7 +305,7 @@ function doneText(done: readonly string[]): string {
  * at an older version means files remain to upgrade. Nothing is written; without steps nothing is read.
  */
 export async function upgradeNote(
-	ports: Pick<Ports, "content" | "upgrade">,
+	ports: { readonly content: ContentReader; readonly upgrade?: Ports["upgrade"] | undefined },
 	project: ProjectDetail,
 ): Promise<readonly Diagnostic[]> {
 	const steps = ports.upgrade?.steps ?? [];

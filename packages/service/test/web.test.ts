@@ -277,7 +277,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		];
 		const refused = (Object.keys(API_ROUTES) as (keyof typeof API_ROUTES)[]).filter(
 			(method) =>
-				!/^(list|show|search|index|ready|home|workspace|issueContext|releaseNotes|releaseChangelog)/.test(
+				!/^(list|show|search|index|ready|home|workspace|issueContext|releaseNotes|releaseChangelog|checkHealth)/.test(
 					method,
 				) && !writes.includes(method),
 		);
@@ -500,6 +500,8 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"addProject",
 			"mountDocs",
 			"unmountDocs",
+			// The board's health is read from this machine only (ADR 0034): another peer is refused, local_only.
+			"checkHealth",
 		] as const;
 		for (const method of allowed) {
 			expect([401, 403], method).not.toContain((await fromPage(API_ROUTES[method])).status);
