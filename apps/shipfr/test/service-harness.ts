@@ -161,8 +161,13 @@ export function serviceFiles(m: Machine) {
 		record,
 		lock: join(folder, "service.lock"),
 		log: join(folder, "service.log"),
-		read: (): { token: string; address: string; pid: number; version: string } | null =>
-			existsSync(record) ? JSON.parse(readFileSync(record, "utf8")) : null,
+		read: (): {
+			token: string;
+			read_token?: string;
+			address: string;
+			pid: number;
+			version: string;
+		} | null => (existsSync(record) ? JSON.parse(readFileSync(record, "utf8")) : null),
 	};
 }
 

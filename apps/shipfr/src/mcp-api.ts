@@ -72,6 +72,8 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			if (record !== null && lock !== null && !lockDead && lock.session === record.session) {
 				if (record.version !== deps.version) return mismatch(record.version, deps.version);
 				deps.hold?.(record.token);
+				// The read token (ADR 0035) is a live credential too, held though this connection doesn't send it.
+				if (record.read_token !== undefined) deps.hold?.(record.read_token);
 				return {
 					ok: true,
 					value: {
@@ -294,6 +296,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 					record.version === deps.version;
 				if (!running) return local.checkHealth(input);
 				deps.hold?.(record.token);
+				if (record.read_token !== undefined) deps.hold?.(record.read_token);
 				const outcome = await createServiceClient({
 					address: record.address,
 					token: record.token,

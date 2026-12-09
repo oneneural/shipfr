@@ -307,67 +307,80 @@ describe("a file that got a secret outside ShipFR", () => {
 	});
 });
 
-describe("the running service's token", () => {
-	it("is refused in a write, in a URL, and printed in no address", spawns, async () => {
-		const { m, project } = await atlas();
-		const service = await startService(m);
-		const token = (
-			JSON.parse(readFileSync(join(m.data, "service", "service.json"), "utf8")) as { token: string }
-		).token;
-		expect(token.length).toBeGreaterThanOrEqual(16);
+describe("the running service's tokens", () => {
+	it.each(["token", "read_token"] as const)(
+		"%s is refused in a write, in a URL, and printed in no address",
+		spawns,
+		async (name) => {
+			const { m, project } = await atlas();
+			const service = await startService(m);
+			const record = JSON.parse(readFileSync(join(m.data, "service", "service.json"), "utf8")) as {
+				token: string;
+				read_token: string;
+			};
+			// The read token (ADR 0035) is a live credential as the token is (ADR 0033).
+			const token = record[name];
+			expect(token.length).toBeGreaterThanOrEqual(16);
+			expect(record.read_token).not.toBe(record.token);
 
-		const before = snapshot(project);
-		const run = shipfr(
-			["issue", "comment", "ATL-42", `Use ${token} to call it.`, "--json"],
-			project,
-			m,
-		);
-		expect(
-			failed({ code: run.code ?? 1, stdout: run.stdout, stderr: run.stderr }).error,
-		).toMatchObject({
-			code: "content.secret",
-			details: { pattern: "shipfr_credential" },
-		});
-		expect(run.stdout).not.toContain(token);
-		expect(snapshot(project)).toStrictEqual(before);
-		const allowed = shipfr(
-			["issue", "comment", "ATL-42", `Use ${token} to call it.`, "--allow-secret", "--json"],
-			project,
-			m,
-		);
-		expect(allowed.code).toBe(0);
-		const found = shipfr(["search", token, "--json"], project, m);
-		expect(
-			(JSON.parse(found.stdout) as Envelope<SearchResult>).ok &&
-				JSON.parse(found.stdout).data.total,
-		).toBe(0);
-
-		for (const args of [
-			["open", "--no-browser", "--json"],
-			["open", "--no-browser"],
-			["service", "status", "--json"],
-			["service", "status"],
-			["mcp", "setup", "claude-code"],
-			["mcp", "setup", "codex", "--json"],
-		]) {
-			const printed = shipfr(args, project, m);
-			expect(printed.code).toBe(0);
-			expect(printed.stdout + printed.stderr).not.toContain(token);
-		}
-
-		for (const query of [`?token=${token}`, `?access_token=${token}`, "?key=x"]) {
-			const refused = await fetch(`${service.address}/v1/listProjects${query}`, {
-				method: "POST",
-				headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-				body: "{}",
+			const before = snapshot(project);
+			const run = shipfr(
+				["issue", "comment", "ATL-42", `Use ${token} to call it.`, "--json"],
+				project,
+				m,
+			);
+			expect(
+				failed({ code: run.code ?? 1, stdout: run.stdout, stderr: run.stderr }).error,
+			).toMatchObject({
+				code: "content.secret",
+				details: { pattern: "shipfr_credential" },
 			});
-			expect(refused.status).toBe(401);
-			expect(await refused.json()).toMatchObject({
-				error: { code: "service.refused", details: { reason: "token" } },
-			});
-			expect((await fetch(`${service.address}/${query}`)).status).toBe(401);
-		}
-	});
+			expect(run.stdout).not.toContain(token);
+			expect(snapshot(project)).toStrictEqual(before);
+			const allowed = shipfr(
+				["issue", "comment", "ATL-42", `Use ${token} to call it.`, "--allow-secret", "--json"],
+				project,
+				m,
+			);
+			expect(allowed.code).toBe(0);
+			const found = shipfr(["search", token, "--json"], project, m);
+			expect(
+				(JSON.parse(found.stdout) as Envelope<SearchResult>).ok &&
+					JSON.parse(found.stdout).data.total,
+			).toBe(0);
+
+			for (const args of [
+				["open", "--no-browser", "--json"],
+				["open", "--no-browser"],
+				["service", "status", "--json"],
+				["service", "status"],
+				["mcp", "setup", "claude-code"],
+				["mcp", "setup", "codex", "--json"],
+			]) {
+				const printed = shipfr(args, project, m);
+				expect(printed.code).toBe(0);
+				expect(printed.stdout + printed.stderr).not.toContain(token);
+			}
+
+			for (const query of [
+				`?token=${token}`,
+				`?access_token=${token}`,
+				"?key=x",
+				`?read_token=${token}`,
+			]) {
+				const refused = await fetch(`${service.address}/v1/listProjects${query}`, {
+					method: "POST",
+					headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+					body: "{}",
+				});
+				expect(refused.status).toBe(401);
+				expect(await refused.json()).toMatchObject({
+					error: { code: "service.refused", details: { reason: "token" } },
+				});
+				expect((await fetch(`${service.address}/${query}`)).status).toBe(401);
+			}
+		},
+	);
 });
 
 describe("an MCP write that would add a secret", () => {

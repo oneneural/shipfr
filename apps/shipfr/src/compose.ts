@@ -208,7 +208,7 @@ function realPorts(
 	const limits = createFileLimits(dataFolder);
 	// Retention in config.json (ADR 0033), read the same way: what activity records and keeps, prune's ages, transcripts.
 	const retention = createFileRetention(dataFolder);
-	// The running service's token, which no project file, index row or snippet may hold (ADR 0033).
+	// The running service's token and read token, which no project file, index row or snippet may hold (ADR 0033, 0035).
 	const credentials = createLiveCredentials(dataFolder);
 	const index = createFileSearchIndex(dataFolder, { credentials });
 	const activity = createFileActivityStore(dataFolder, {
