@@ -30,12 +30,13 @@ The build runs `astro build --force`, which clears Astro's content cache (`node_
 | `src/lib/docs-regions.ts` | The docs' HTML step, a hast plugin on Astro's Markdown processor (Sätteri): each table in a focusable region named after the heading above it, and each `<ComingSoon />` named after its section. `src/lib/regions.ts` keeps a page's region names apart |
 | `src/components/landing/` | The landing page's sections, the copy box, and `MobileMenu.tsx`, the phone's menu and the site's only React island |
 | `src/components/ui/` | shadcn/ui on Base UI: `button.tsx`, `sheet.tsx` (with `cn` in `src/lib/utils.ts`) |
-| `src/scripts/` | `code-regions.ts`, which names a docs code block while Expressive Code makes it a scrolling region; and the landing page's scripts: `copy.ts` (the copy buttons) and `timeline.ts` (the hero video's timeline and play button, with `src/lib/chapters.ts`). A video that fails, or shows no frame in 8 s (`src/lib/first-frame.ts`), gets `data-failed`: the poster and the static timeline stay |
+| `src/scripts/` | `code-regions.ts`, which names a docs code block while Expressive Code makes it a scrolling region; and the landing page's scripts: `copy.ts` (the copy buttons) and `hero.ts` (the hero video, its play button and the terminal that types in step with it, from `src/lib/terminal.ts`). A video that fails, or shows no frame in 20 s (`src/lib/first-frame.ts`), gets `data-failed`: the poster stays, the window turns flat and the terminal stops at the turn's last lines, without moving the page |
 | `src/layouts/Site.astro` | The pages outside `/docs/`: `src/pages/`. A page gives its `path` (its canonical URL and sharing card) or says `noindex`, as the 404 page does |
 | `src/content/docs/docs/` | The docs, served at `/docs/`; the sidebar and the code blocks' settings are in `astro.config.mjs`. The sidebar's "reference" group shows once `docs/reference/` has a page, when the reference pages are generated from the code |
 | `src/content/i18n/en.json` | Starlight's labels the site changes, such as "Search the docs" |
 | `src/data/site.ts` | The addresses and the copy every page shares |
 | `src/data/hero.ts` | The hero video: its two cuts, its chapters and the loop's length. A new cut changes this file and `public/video/` |
+| `src/data/terminal.ts` | The hero's terminal: an agent's turn, a step for each chapter, as the released CLI printed it, and how it was made |
 | `src/data/issue-file.ts` | The issue file the landing page shows, as the released CLI wrote it, and how it was made |
 | `public/video/` | The hero video's two cuts and their posters, the only video files in Git; `public/og.png` is the sharing image |
 | `vitest.config.ts` | The site's Vitest project, on Astro's Vite settings so a test can render a component |
