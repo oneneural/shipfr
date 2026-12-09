@@ -3,9 +3,10 @@
  * this script starts it, muted and inline, unless motion is reduced, so without JavaScript nothing moves. While it
  * plays, the terminal types an agent's turn from the video's own time (lib/terminal.ts), so it keeps in step when the
  * video loops, stalls, is sought or paused; the play button pauses the video and the typing together (WCAG 2.2.2) and
- * plays them again. The terminal stays static, its whole text shown, under reduced motion and when the video can't
- * play: its files fail, break while playing or show no frame in time (the poster stays, the button goes and the window
- * straightens), or the browser refuses to play it unasked (the button waits). A video that can't play is marked
+ * plays them again. The terminal stays static, its whole text shown, under reduced motion and when the browser refuses
+ * to play the video unasked (the button waits). When the video can't play (its files fail, break while playing or show
+ * no frame in time), the poster stays, the button goes and the window straightens; the terminal, typing by then, keeps
+ * its place and size and shows the turn's last lines, still, so the page doesn't move under the reader. A video that can't play is marked
  * `data-failed`, the one signal the page's styles and any other script read.
  */
 import { CHAPTERS } from "../data/hero.ts";
@@ -35,16 +36,20 @@ function follow(
 	let frame = 0;
 	// What the typed copy shows now, so a frame that changes nothing writes nothing.
 	let shown = "";
+	// The video failed once the typed copy was showing: that copy stays, at the turn's end, in place of the whole text.
+	let ended = false;
 	// Ends the watch for the first frame of the current start (lib/first-frame.ts).
 	let unwatch = (): void => {};
 
 	function paint(): void {
 		if (visual.hasAttribute("data-static")) return;
-		const lines = terminalAt(video.currentTime, TERMINAL, CHAPTERS);
-		const now = `${lines.length}:${lines.at(-1)?.text.length ?? 0}`;
+		const t = ended ? Number.POSITIVE_INFINITY : video.currentTime;
+		const lines = terminalAt(t, TERMINAL, CHAPTERS);
+		const now = `${ended}:${lines.length}:${lines.at(-1)?.text.length ?? 0}`;
 		if (now === shown) return;
 		shown = now;
-		live.innerHTML = terminalHtml(lines, true);
+		// No cursor once the turn has ended with the video: nothing is going to type.
+		live.innerHTML = terminalHtml(lines, !ended);
 		live.scrollTop = live.scrollHeight;
 	}
 
@@ -56,7 +61,7 @@ function follow(
 
 	function show(): void {
 		// The whole text, not typed, whenever the video isn't going to play on its own.
-		const whole = failed || still || refused;
+		const whole = (failed && !ended) || still || refused;
 		if (visual.hasAttribute("data-static") !== whole) {
 			visual.toggleAttribute("data-static", whole);
 			shown = "";
@@ -80,6 +85,7 @@ function follow(
 		// focus, so a keyboard user keeps their place instead of starting again from the top of the page.
 		const focused = document.activeElement === button;
 		failed = true;
+		ended = !visual.hasAttribute("data-static");
 		playing = false;
 		unwatch();
 		video.pause();

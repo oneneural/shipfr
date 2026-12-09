@@ -99,6 +99,33 @@ function terminalOf(page: Page): Promise<Terminal> {
 	);
 }
 
+/**
+ * The hero after its video failed once the typing had begun: the typed copy stays where it is, at the turn's last
+ * lines with no cursor, and the whole text stays for screen readers only. With the hero's height, to compare.
+ */
+async function stopped(
+	page: Page,
+): Promise<{ terminal: Partial<Terminal>; cursors: number; height: number }> {
+	const { static: still, playing, typed, typedShows, wholeShows, whole } = await terminalOf(page);
+	return {
+		terminal: { static: still, playing, typed, typedShows, wholeShows, whole },
+		cursors: await page.locator("[data-terminal-live] .term-cursor").count(),
+		height: await heroHeight(page),
+	};
+}
+const STOPPED = {
+	static: false,
+	playing: false,
+	typed: WHOLE,
+	typedShows: true,
+	wholeShows: false,
+	whole: WHOLE,
+};
+
+/** The hero section's height: it changes if anything in it moves the page. */
+const heroHeight = (page: Page): Promise<number> =>
+	js<number>(page, `document.querySelector("[data-hero]").getBoundingClientRect().height`);
+
 /** Moves the hero video to `t` seconds, as a seek or the playing video would, and says so. */
 async function seek(page: Page, t: number): Promise<void> {
 	await js(
@@ -360,15 +387,16 @@ describe.skipIf(browser === null)("the landing page", () => {
 				wholeShows: false,
 				whole: WHOLE,
 			});
-			// Each step's output lands just after its chapter starts (8, 12 and 16 s), when the video shows the claim,
-			// the handoff and the issue in review; the loop starts again on an empty prompt.
+			// Each chapter's step lands just after the chapter starts (8, 12 and 16 s), when the video shows the claim,
+			// the handoff and the issue in review, with the move and the criteria between them; the loop starts again on
+			// an empty prompt.
 			for (const [t, has, hasNot] of [
 				[0.2, "$", "shipfr"],
 				[7.9, "Next: ATL-4  Fix timezone drift on overnight stops", "Claimed by  agent-1 (cli)"],
 				[8.9, "Claimed by  agent-1 (cli)", "Handoff 1 posted"],
-				[11.9, "Claimed by  agent-1 (cli)", "Handoff 1 posted"],
+				[11.9, "Moved from Ready to In Progress.", "Handoff 1 posted"],
 				[12.9, "Handoff 1 posted to ATL-4-e1 on ATL-4  running", "Submitted ATL-4"],
-				[15.9, "Found it: stops used the departure timezone.", "Submitted ATL-4"],
+				[15.9, "Acceptance criteria  3/3 checked (self-reported)", "Submitted ATL-4"],
 				[16.9, "Submitted ATL-4  In Progress -> Review", "nothing"],
 				[19.9, "Claim      released", "nothing"],
 				[0.1, "$", "shipfr"],
@@ -392,17 +420,15 @@ describe.skipIf(browser === null)("the landing page", () => {
 		});
 		try {
 			await expect.poll(async () => (await terminalOf(page)).static).toBe(false);
+			await seek(page, 9);
+			const before = await heroHeight(page);
 			await js(
 				page,
 				`(() => { const video = document.querySelector("video"); video.dispatchEvent(new Event("playing")); video.dispatchEvent(new Event("error")); })()`,
 			);
-			expect(await terminalOf(page)).toMatchObject({
-				static: true,
-				playing: false,
-				whole: WHOLE,
-				wholeShows: true,
-				typedShows: false,
-			});
+			// The typed copy stays in its place, at the turn's last lines and still, so nothing moves under the reader.
+			const after = await stopped(page);
+			expect(after).toEqual({ terminal: STOPPED, cursors: 0, height: before });
 			expect(await page.getByRole("button", { name: /the video/ }).count()).toBe(0);
 			await expect.poll(async () => (await heroLayout(page)).transform).toBe("none");
 			expect(pageErrors).toEqual([]);
@@ -484,6 +510,21 @@ describe.skipIf(browser === null)("the landing page", () => {
 				"Install",
 			]);
 			expect(await page.locator("header button:visible").count()).toBe(0);
+		} finally {
+			await close();
+		}
+	});
+
+	test("is flat without JavaScript", async () => {
+		const { page, close } = await openPage("/", { width: 1280, javaScript: false });
+		try {
+			// Nothing tilts where nothing can move: the window is flat, and the terminal shows its whole text.
+			expect((await heroLayout(page)).transform).toBe("none");
+			expect(await terminalOf(page)).toMatchObject({
+				static: true,
+				wholeShows: true,
+				whole: WHOLE,
+			});
 		} finally {
 			await close();
 		}
@@ -601,14 +642,13 @@ describe.skipIf(browser === null)("the landing page", () => {
 		for (const width of [1280, 390]) {
 			const { page, pageErrors, close } = await openPage("/", { width, before: missing });
 			try {
-				await expect.poll(async () => (await terminalOf(page)).static).toBe(true);
+				await expect
+					.poll(() => js<boolean>(page, `document.querySelector("[data-hero-play]").hidden`))
+					.toBe(true);
 				const poster = await posterOf(page);
 				expect(poster.loaded && poster.visible, `${width} px`).toBe(true);
-				expect(await terminalOf(page), `${width} px`).toMatchObject({
-					whole: WHOLE,
-					wholeShows: true,
-					typedShows: false,
-				});
+				const { terminal, cursors } = await stopped(page);
+				expect({ terminal, cursors }, `${width} px`).toEqual({ terminal: STOPPED, cursors: 0 });
 				await expect
 					.poll(async () => (await heroLayout(page)).transform, { message: `${width} px` })
 					.toBe("none");
@@ -632,13 +672,15 @@ describe.skipIf(browser === null)("the landing page", () => {
 				// Started and waiting for its first frame, the terminal types, with a Pause button.
 				await expect.poll(async () => (await terminalOf(page)).static).toBe(false);
 				expect(await page.getByRole("button", { name: "Pause the video" }).count()).toBe(1);
-				await page.clock.runFor(FIRST_FRAME_MS);
-				// No frame in time: the fallback, as when the cut fails outright.
-				expect(await terminalOf(page), `${width} px`).toMatchObject({
-					static: true,
-					whole: WHOLE,
-					wholeShows: true,
-					typedShows: false,
+				const before = await heroHeight(page);
+				await page.clock.runFor(FIRST_FRAME_MS - 1000);
+				expect((await terminalOf(page)).playing, `${width} px`).toBe(true);
+				await page.clock.runFor(1000);
+				// No frame in time: the fallback, as when the cut fails outright, and the page hasn't moved.
+				expect(await stopped(page), `${width} px`).toEqual({
+					terminal: STOPPED,
+					cursors: 0,
+					height: before,
 				});
 				expect(await page.getByRole("button", { name: /the video/ }).count()).toBe(0);
 				expect(

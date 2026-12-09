@@ -24,8 +24,9 @@ const steps = (count: number): TerminalLine[] => [
 ];
 const schedule = terminalSchedule(TERMINAL, CHAPTERS);
 
-test("has a step for each chapter", () => {
-	expect(TERMINAL).toHaveLength(CHAPTERS.length);
+test("meets each chapter with one step, in order", () => {
+	const chapters = TERMINAL.flatMap((step) => (step.chapter === undefined ? [] : [step.chapter]));
+	expect(chapters).toEqual(CHAPTERS.map((_, index) => index));
 });
 
 test("waits at an empty prompt when the loop starts", () => {
@@ -36,18 +37,42 @@ test("waits at an empty prompt when the loop starts", () => {
 });
 
 test("shows each step's output just after its chapter starts", () => {
-	const wrong = CHAPTERS.flatMap((chapter, index) => {
+	const wrong = TERMINAL.flatMap((step, index) => {
+		const chapter = step.chapter === undefined ? undefined : CHAPTERS[step.chapter];
+		if (chapter === undefined) return [];
 		const before = at(chapter.at);
-		const after = at(chapter.at + 1.5);
-		// At the chapter's start the step's output isn't there yet; a second and a half in, all of it is, and a new
-		// prompt waits. From the second chapter on, the output lands LANDS_AFTER into it, as the app then shows it.
+		const after = at((schedule[index]?.output ?? 0) + LINE_GAP * step.output.length);
+		// At the chapter's start the step's output isn't there yet; just after, all of it is, with every step before
+		// it. From the second chapter on, the output lands LANDS_AFTER into it, as the app then shows it.
 		const ok =
-			JSON.stringify(after) === JSON.stringify(steps(index + 1)) &&
-			!before.some((line) => !line.prompt && TERMINAL[index]?.output.includes(line.text)) &&
-			(index === 0 || Math.abs((schedule[index]?.output ?? 0) - (chapter.at + LANDS_AFTER)) < 1e-9);
+			JSON.stringify(after.slice(0, steps(index + 1).length - 1)) ===
+				JSON.stringify(steps(index + 1).slice(0, -1)) &&
+			!before.some((line) => !line.prompt && step.output.includes(line.text)) &&
+			(step.chapter === 0 ||
+				Math.abs((schedule[index]?.output ?? 0) - (chapter.at + LANDS_AFTER)) < 1e-9);
 		return ok ? [] : [{ chapter: chapter.at, before, after }];
 	});
 	expect(wrong).toEqual([]);
+});
+
+test("runs a step without a chapter straight after the step before it", () => {
+	const wrong = TERMINAL.flatMap((step, index) => {
+		const before = TERMINAL[index - 1];
+		if (step.chapter !== undefined || before === undefined) return [];
+		const done = (schedule[index - 1]?.output ?? 0) + LINE_GAP * (before.output.length - 1);
+		const gap = (schedule[index]?.typing ?? 0) - done;
+		return gap > 0 && gap < 1 ? [] : [{ step: step.command, gap }];
+	});
+	expect(wrong).toEqual([]);
+	// The move comes between the claim and the handoff, the criteria between the handoff and the submit.
+	expect(TERMINAL.map((step) => step.command.split(" ").slice(1, 3).join(" "))).toEqual([
+		"issue next",
+		"issue next",
+		"issue move",
+		"execution handoff",
+		"issue ac",
+		"issue submit",
+	]);
 });
 
 test("types a command before its output, and prints the output a line at a time", () => {

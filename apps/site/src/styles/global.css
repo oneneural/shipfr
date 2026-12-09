@@ -26,7 +26,6 @@
 	--color-accent-text: var(--accent-text);
 	--color-status-progress: var(--status-progress);
 	--color-status-done: var(--status-done);
-	--color-video-band: var(--video-band);
 }
 
 @theme {

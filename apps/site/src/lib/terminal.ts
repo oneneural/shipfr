@@ -2,9 +2,10 @@
  * What the hero's terminal shows at a moment of the video's loop (scripts/hero.ts), worked out from that moment alone,
  * so the terminal follows the video wherever it is: playing, stalled, paused, sought or starting the loop again.
  *
- * Each step's output shows just after its chapter starts (LANDS_AFTER), when the video shows what the command did: the
- * claim, the handoff, the issue in review. Its command types just before, at an agent's speed, and a new prompt waits
- * after its output. The first step has no change in the video to meet, so it types as the loop starts.
+ * A step with a chapter shows its output just after that chapter starts (LANDS_AFTER), when the video shows what the
+ * command did: the claim, the handoff, the issue in review. Its command types just before, at an agent's speed, and a
+ * new prompt waits after its output. A step without a chapter types as soon as the step before it is done. The first
+ * step has no change in the video to meet, so it types as the loop starts.
  */
 import type { Chapter } from "../data/hero.ts";
 import type { TerminalStep } from "../data/terminal.ts";
@@ -26,7 +27,7 @@ export const LANDS_AFTER = 0.4;
 /** The earliest a command starts typing, so every loop starts on an empty prompt. */
 export const FIRST_TYPING = 0.5;
 /** Characters a command types per second. */
-export const TYPE_RATE = 30;
+export const TYPE_RATE = 45;
 /** Seconds from a command's last character to its output's first line. */
 const OUTPUT_DELAY = 0.35;
 /** Seconds between two lines of output. */
@@ -34,16 +35,22 @@ export const LINE_GAP = 0.12;
 /** Seconds at least between a step's last line and the next command's first character. */
 const REST = 0.4;
 
-/** When each step types and prints: its output LANDS_AFTER into its chapter, unless the step before isn't done. */
+/**
+ * When each step types and prints: its output LANDS_AFTER into its chapter, unless the step before isn't done; a step
+ * with no chapter, as soon as the step before is done.
+ */
 export function terminalSchedule(
 	steps: readonly TerminalStep[],
 	chapters: readonly Chapter[],
 ): StepTimes[] {
 	let free = FIRST_TYPING;
-	return steps.map((step, index) => {
+	return steps.map((step) => {
 		const typingFor = step.command.length / TYPE_RATE;
-		const lands = (chapters[index]?.at ?? 0) + LANDS_AFTER;
-		const typing = Math.max(free, lands - OUTPUT_DELAY - typingFor);
+		const chapter = step.chapter === undefined ? undefined : chapters[step.chapter];
+		const typing =
+			chapter === undefined
+				? free
+				: Math.max(free, chapter.at + LANDS_AFTER - OUTPUT_DELAY - typingFor);
 		const output = typing + typingFor + OUTPUT_DELAY;
 		free = output + LINE_GAP * Math.max(0, step.output.length - 1) + REST;
 		return { typing, output };

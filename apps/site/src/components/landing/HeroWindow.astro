@@ -15,8 +15,9 @@
  * it. The window and the terminal are dark in both themes, like the video. The terminal's text is in the page in full
  * (`data-static`, data/terminal.ts): scripts/hero.ts types it over the top while the video plays, from the video's own
  * time, in a copy screen readers skip, so they read the whole text once. That copy is only as tall as its lines, the
- * prompt last, up to five; the slot it sits in keeps five lines' room, so the page never moves as it grows. The
- * terminal takes focus from a script only (`tabindex="-1"`), when the play button goes while focused.
+ * prompt last, up to five; the slot it sits in keeps five lines' room, so the page never moves as it grows, nor when
+ * the video fails after the typing began: that copy then stays, at the turn's last lines. Without JavaScript the
+ * window is flat. The terminal takes focus from a script only (`tabindex="-1"`), when the play button goes while focused.
  */
 import { PauseIcon, PlayIcon } from "lucide-react";
 import { CHAPTERS, HERO } from "../../data/hero.ts";
@@ -56,6 +57,10 @@ const transcript = terminalHtml(terminalAt(Number.POSITIVE_INFINITY, TERMINAL, C
 				<style is:inline>
 					[data-hero-video] {
 						display: none;
+					}
+					/* Nothing moves without JavaScript, so the window is flat. */
+					.hero-window {
+						transform: none !important;
 					}
 				</style>
 			</noscript>
