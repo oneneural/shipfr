@@ -6,11 +6,10 @@
         "scope": {
           "cwd": "{project}"
         },
-        "bundle": "tickets.csv"
+        "bundle": "tickets.jsonl"
       },
       "answer": {
-        "ok": false,
-        "code": "import.bundle_invalid"
+        "ok": true
       }
     }
   ]

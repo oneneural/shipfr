@@ -606,7 +606,7 @@ Built as recorded: `API_VERSION` (`1.0`) and `API_VERSION_HEADER` in `packages/c
 - **The check covers every route under `/v1/`,** the status, the event stream, the stop and the web key included, right after the token check: a read-only connection that asks for a newer version is told about the version, not about read-only.
 - **`GET /v1/service` says the API the app serves,** whatever status its caller gives it. `service status` shows `API  1.0` after `Version`, and reads a service from before this record as `api_version: null`.
 - **The fixtures** are `packages/service/test/fixtures/api/requests-1.0/<method>.json` for each of the 113 methods, and `seed.json`, the requests that set up the example project they act on (a milestone, an epic, a cycle, a release, a view, a mount, a decision, a comment, a request, an agent profile, an attempt and a control on it).
-  Each request records what 1.0 answered: 160 of 165 succeed, and the five refusals are 1.0's own judgements of the sources given (an import's unmapped status or undecided value, a bundle that isn't one, a restore over a registered project), each kept as a category.
+  Each request records what 1.0 answered, and all 170 succeed: a refusal may be recorded, kept as a category, but none is needed. The files no request can make are the test's setup: the project in Git, docs with an image, a copy to attach, a repository to bind, and sources to import (a Backlog.md folder, a CSV file and a converter's bundle).
   A request names the test's folders as `{home}` and `{project}`, and a value from an earlier answer in its file as `{<n>.<path>}`, so a write takes the revision it read, as a program does.
 
 What tests it:

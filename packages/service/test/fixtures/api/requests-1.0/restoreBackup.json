@@ -14,17 +14,39 @@
       }
     },
     {
+      "method": "revokeClaim",
       "body": {
         "scope": {
           "cwd": "{project}"
+        },
+        "ref": "ATL-43",
+        "actor": "dana"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "unregisterProject",
+      "body": {
+        "cwd": "{home}",
+        "ref": "ATL"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{home}"
         },
         "backup": "{0.value.path}",
         "folder": "atlas-restored",
         "mode": "dry_run"
       },
       "answer": {
-        "ok": false,
-        "code": "conflict.project_moved"
+        "ok": true
       }
     }
   ]

@@ -24,8 +24,7 @@
         "mode": "dry_run"
       },
       "answer": {
-        "ok": false,
-        "code": "import.config_incomplete"
+        "ok": true
       }
     }
   ]

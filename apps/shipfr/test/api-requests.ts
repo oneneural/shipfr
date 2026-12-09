@@ -123,19 +123,54 @@ function files(m: ReturnType<typeof machine>): string {
 		),
 	);
 	mkdirSync(join(project, "docs", "decisions"));
+	// Where a Backlog.md import puts its decisions, once mounted.
+	mkdirSync(join(project, "decisions"));
 	cpSync(project, join(m.home, "dev", "atlas-copy"), { recursive: true });
 	m.folder("dev/notes");
 	git(m.folder("dev/code"), "init", "-q", "-b", "main");
-	cpSync(
-		fileURLToPath(new URL("./fixtures/backlog-project/", import.meta.url)),
-		join(project, "backlog"),
-		{
-			recursive: true,
-		},
+	// A Backlog.md folder whose statuses the simple workflow has: its one `Backlog` task is to do.
+	const backlog = join(project, "backlog");
+	cpSync(fileURLToPath(new URL("./fixtures/backlog-project/", import.meta.url)), backlog, {
+		recursive: true,
+	});
+	const edit = (path: string, from: string, to: string): void => {
+		writeFileSync(path, readFileSync(path, "utf8").replace(from, to));
+	};
+	edit(join(backlog, "config.yml"), '"Backlog", ', "");
+	edit(
+		join(backlog, "tasks", "atl-4 - Write-the-sign-in-guide.md"),
+		"status: Backlog",
+		"status: To Do",
 	);
 	writeFileSync(
 		join(project, "tickets.csv"),
-		"Key,Summary,Status\nOPS-1,Renew the certificate,Open\nOPS-2,Rotate the logs,Done\n",
+		"Key,Summary,Status\nOPS-1,Renew the certificate,todo\nOPS-2,Rotate the logs,done\n",
+	);
+	// A converter's bundle, as `shipfr import bundle` reads one (ADR 0019).
+	writeFileSync(
+		join(project, "tickets.jsonl"),
+		[
+			{
+				shipfr_import: 1,
+				source: { name: "tickets", title: "Tickets", converter: "a script" },
+				statuses: [
+					{ name: "Open", category: "unstarted" },
+					{ name: "Done", category: "done" },
+				],
+				priorities: ["high", "low"],
+			},
+			{ kind: "person", id: "dana", handle: "dana" },
+			{
+				kind: "issue",
+				id: "OPS-1",
+				title: "Renew the certificate",
+				status: "Open",
+				priority: "high",
+			},
+			{ kind: "issue", id: "OPS-2", title: "Rotate the logs", status: "Done" },
+		]
+			.map((line) => `${JSON.stringify(line)}\n`)
+			.join(""),
 	);
 	return project;
 }

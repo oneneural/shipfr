@@ -30,8 +30,10 @@ export interface SubscribeOptions {
 /**
  * Why a subscription ended, with the cursor of the last event it saw:
  * - `stopped`: the service sent `stopped`; a new service has a new address and token, so find it again.
- * - `refused`: the service turned the stream away (401 or 403), with its error.
- * - `unavailable`: nothing listens at the address any more, or it answered without an event stream.
+ * - `refused`: the service turned the stream away (401, 403, or another 4xx such as `api.version_unsupported`), with its
+ *   error.
+ * - `unavailable`: nothing listens at the address any more, it failed with a 5xx (its error, when it gave one), or it
+ *   answered without an event stream.
  * - `aborted`: the caller's signal.
  */
 export type SubscriptionEnd =
@@ -115,6 +117,11 @@ export async function subscribeEvents(
 			if (response.status === 401 || response.status === 403) {
 				return end("refused", await refusal(response));
 			}
+			// Any other failure the service explains with an outcome keeps its code and hint: a refusal of the request
+			// (4xx, such as `api.version_unsupported` for a version it doesn't serve) ends it as refused, and the service's
+			// own failure (5xx) as unavailable.
+			const told = response.ok ? undefined : await outcomeError(response);
+			if (told !== undefined) return end(response.status < 500 ? "refused" : "unavailable", told);
 			const type = response.headers.get("content-type") ?? "";
 			if (!response.ok || !type.startsWith("text/event-stream") || response.body === null) {
 				await response.body?.cancel().catch(() => undefined);
@@ -222,16 +229,23 @@ function eventOf(data: string): ServiceEvent | null {
 }
 
 async function refusal(response: Response): Promise<ShipfrError> {
-	try {
-		const body = (await response.json()) as { ok?: boolean; error?: ShipfrError };
-		if (body.ok === false && typeof body.error?.code === "string") return body.error;
-	} catch {
-		// Not an outcome: described below.
-	}
+	const told = await outcomeError(response);
+	if (told !== undefined) return told;
 	return {
 		code: "service.refused",
 		message: `The service refused the event stream (HTTP ${response.status}).`,
 	};
+}
+
+/** The error a failed answer's outcome carries, or undefined when its body is no ShipFR outcome (read once). */
+async function outcomeError(response: Response): Promise<ShipfrError | undefined> {
+	try {
+		const body = (await response.json()) as { ok?: boolean; error?: ShipfrError };
+		if (body.ok === false && typeof body.error?.code === "string") return body.error;
+	} catch {
+		// Not an outcome.
+	}
+	return undefined;
 }
 
 /** Waits `ms`, or less if the signal aborts. */

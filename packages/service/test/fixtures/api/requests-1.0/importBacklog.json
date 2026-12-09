@@ -2,6 +2,19 @@
   "method": "importBacklog",
   "requests": [
     {
+      "method": "mountDocs",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "path": "decisions",
+        "key": "decisions"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
       "body": {
         "scope": {
           "cwd": "{project}"
@@ -10,8 +23,7 @@
         "mode": "dry_run"
       },
       "answer": {
-        "ok": false,
-        "code": "import.unmapped_status"
+        "ok": true
       }
     }
   ]
