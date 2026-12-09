@@ -153,6 +153,13 @@ In this order, against the installed tarball:
     - `backup create --project IMP` writes the backup into `backups/` (0600), and `backup list` lists it.
     - On the second machine, `backup restore --dry-run` would register IMP, loses no link and writes nothing; the restore gives IMP's files byte for byte, the claim carried and none live, and the index built.
     - The restored IMP has the same issue IDs and UIDs with IMP-1 unclaimed, `--verify` finds nothing lost, and `project upgrade --dry-run` finds it at the newest format.
+22. **A stranger's first run** (`apps/shipfr/scripts/first-run.ts`), on a machine of its own: the tarball installed again into a new prefix, HOME and SHIPFR_HOME, on the smoke test's port.
+    - Bare `shipfr` gives the happy path and "No projects yet"; `completion bash|zsh|fish` each parse in their shell, where installed, and bash completes a command, a verb and the shells.
+    - `shipfr doctor` with the prefix not on PATH fails with `mcp.not_on_path` and its fix, makes no data folder, and passes once the prefix is on PATH.
+    - In Chrome: the board says "No projects yet" with its three ways in and the import command for a `TODO.md`; **Add a folder you have** registers a repository that already holds a project, and **Mount a folder** mounts its `docs/`.
+    - The `TODO.md` imports (`--init`, dry run, apply, verify, the file unchanged) and the board shows its issues. A copy of the folder asks attach or fork (`project.copy_found`), and `--fork` makes a new project, the original byte for byte as it was.
+    - `export site` writes every issue and document, and the site opens from `file://`: search finds an imported issue, its page opens, a link between documents works, and no page asks for anything outside its folder or the service.
+    - Without Chrome the browser parts go through the CLI and are named as skipped; in CI they fail. It also runs alone: `node apps/shipfr/scripts/first-run.ts [tarball] [--port <n>]`.
 
 ## Run the release checks on a busy machine
 
@@ -179,6 +186,7 @@ A failure is still a failure: a test that fails on a busy machine and passes alo
 1. In a pull request, set `version` in `apps/shipfr/package.json` (for example `0.2.0-pre.1`) and run `pnpm install` so the lockfile agrees.
    Update the release's own case in `apps/shipfr/test/release-tag.test.ts` (it accepts this tag and refuses the previous one) and the version in the README's install steps.
    In [CHANGELOG.md](../CHANGELOG.md), move the entries this version ships from Unreleased under its new version heading. The site publishes only the release sections.
+   Thank the people who reported what this version fixes: add a `### Thanks` section under the version heading. The maintainers' community loop prints it from the issues it filed (`shipped.py credits`), with GitHub handles and issue links only, never an issue's title.
    Run `pnpm docs:images` after the version change and commit the new `docs/assets/*.webp`, so the screenshots show the release's web app and version ([docs/assets](assets/README.md)).
    Run it in any pull request that changes how a captured screen looks, too. It is never part of `pnpm check` or the smoke test.
    Update the docs' pages for what this release ships, so the site shows it as released ([apps/site](../apps/site/README.md#write-the-docs)). `git grep -nE "<ComingSoon|next release" apps/site/src/content` lists each place.
@@ -198,6 +206,8 @@ A failure is still a failure: a test that fails on a busy machine and passes alo
 3. The Release workflow (`.github/workflows/release.yml`) runs on the tag. It checks the tag is exactly `v` plus the version, then installs, builds (the web app too) and packs on the toolchain Node.
    Its typecheck, lint, test and smoke steps are commented out until the public beta; with them back, it also checks the code and smoke-tests the installed tarball on the oldest supported Node and on the toolchain Node ([above](#smoke-test-on-the-oldest-supported-node)).
    It creates the pre-release `v0.2.0-pre.1` with `shipfr-0.2.0-pre.1.tgz` and `shipfr-0.2.0-pre.1.tgz.sha256`, with notes from the merged pull requests.
+   Then add the same Thanks section at the end of those notes (Edit release on GitHub, or `gh release edit v0.2.0-pre.1 --notes-file <file>` with the notes and the section).
+   Once the release is out, the community loop tells each reporter on their GitHub issue, closes it as completed, and checks that both the changelog and the notes credit them.
 4. Check it from the release:
 
    ```bash

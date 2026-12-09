@@ -121,3 +121,31 @@ shipfr project add --init --key ATL --name Atlas
 ```
 
 It writes `.shipfr/project.md` and registers the project. See [Projects and repositories](/docs/projects-and-repositories/) for both ways.
+
+## Start from what you already have
+
+You may already have a repository that holds a ShipFR project, a docs folder, or a backlog in another tool.
+Run `shipfr` alone first: it says where to start and which projects this machine knows.
+Then `shipfr doctor` checks the install, and each problem it finds comes with its fix ([Check your setup](/docs/install/#check-your-setup)).
+
+<Steps>
+
+1. Open the board with `shipfr open`. With no project yet, it offers three ways in: **Create a project**, **Add a folder you have** and **Import a backlog**.
+
+2. **Add a folder you have** takes the path of a folder that already holds `.shipfr/project.md`, such as a repository a teammate set up, and registers it. Nothing in the folder changes. From a terminal, `shipfr project add` in that folder does the same.
+
+3. Mount the docs. On the project's Docs page, **Mount a folder** adds `docs/` to the project, or run `shipfr doc mount docs` ([Docs and decisions](/docs/docs-and-decisions/#mount-your-docs)).
+
+4. Bring the backlog in. **Import a backlog** shows the command for your file, such as a `TODO.md` with one task per line:
+
+   ```sh
+   shipfr import markdown TODO.md --init
+   ```
+
+   Then run the dry run it names, and the import the dry run prints. CSV, JSON, Backlog.md and bundles work the same way ([Importing](/docs/importing/#import-markdown)).
+
+5. A copy of the project folder, such as a second clone, asks whether it is another checkout of the same project or a fork with its own issues from here on: `shipfr project add --attach` or `--fork` in the copy ([A second copy of a project](/docs/projects-and-repositories/#a-second-copy-of-a-project)).
+
+6. Share a read-only snapshot with someone who has no ShipFR. `shipfr export site --all-issues --docs docs` writes a folder of pages that opens from `index.html`, with its own search and working links ([Share a read-only site](/docs/importing/#share-a-read-only-site)).
+
+</Steps>
