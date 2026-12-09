@@ -1,0 +1,53 @@
+{
+	"files": {
+		".shipfr/cycles/cycle-1.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "ends"
+				}
+			]
+		},
+		".shipfr/cycles/cycle-2.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "starts"
+				},
+				{
+					"code": "validation.missing_key",
+					"severity": "error",
+					"key": "ends"
+				}
+			]
+		},
+		".shipfr/cycles/cycle-3.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "cycle.overlap",
+					"severity": "warning",
+					"key": "starts"
+				}
+			]
+		},
+		".shipfr/cycles/cycle-4.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "cycle.overlap",
+					"severity": "warning",
+					"key": "starts"
+				}
+			]
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

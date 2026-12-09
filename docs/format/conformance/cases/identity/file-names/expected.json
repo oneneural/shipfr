@@ -1,0 +1,58 @@
+{
+	"files": {
+		".shipfr/epics/epic-2.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "identity.file_name_mismatch",
+					"severity": "warning",
+					"key": "id"
+				}
+			]
+		},
+		".shipfr/issues/ATL-5-plan-a-weekend-trip.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "identity.file_name_mismatch",
+					"severity": "warning",
+					"key": "id"
+				}
+			]
+		},
+		".shipfr/issues/ATL-8.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "title"
+				}
+			]
+		},
+		".shipfr/issues/atl-7-pack.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "identity.file_name_mismatch",
+					"severity": "warning",
+					"key": "id"
+				}
+			]
+		},
+		".shipfr/issues/plan.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "identity.file_name_mismatch",
+					"severity": "warning",
+					"key": "id"
+				}
+			]
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

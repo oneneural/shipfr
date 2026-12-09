@@ -449,7 +449,7 @@ async function planUpgrade(
 			});
 			continue;
 		}
-		const judged = judge(entry.path, read.bytes, steps, latest);
+		const judged = judge(entry.path, read.bytes, steps, latest, project.uid);
 		count(folder, judged.version);
 		if (kind === "descriptor") descriptorVersion = judged.version;
 		if (judged.kind === "left") {
@@ -549,6 +549,8 @@ function judge(
 	bytes: Uint8Array,
 	steps: readonly UpgradeStep[],
 	latest: number,
+	/** The descriptor's `uid`, which an issue's link entries are judged by. */
+	home: string,
 ): Judged {
 	const invalid = (
 		version: number | null,
@@ -589,7 +591,7 @@ function judge(
 		if (step === undefined) break;
 		if (through.length === 0) {
 			// A file that already breaks a rule is left and listed, never upgraded: a person fixes it first.
-			const broken = upgradeErrors(path, parsed);
+			const broken = upgradeErrors(path, parsed, home);
 			if (broken.length > 0) {
 				return invalid(
 					version,
@@ -633,7 +635,7 @@ function judge(
 			);
 		}
 		// A step never writes a file that fails validation afterwards (ADR 0032).
-		const breaks = upgradeErrors(path, reread);
+		const breaks = upgradeErrors(path, reread, home);
 		if (breaks.length > 0) {
 			return invalid(
 				version,

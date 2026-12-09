@@ -1,0 +1,21 @@
+{
+	"files": {
+		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "criteria.missing_id",
+					"severity": "note"
+				},
+				{
+					"code": "criteria.duplicate_id",
+					"severity": "warning"
+				}
+			]
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

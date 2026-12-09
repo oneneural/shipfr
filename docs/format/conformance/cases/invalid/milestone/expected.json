@@ -1,0 +1,38 @@
+{
+	"files": {
+		".shipfr/milestones/m-1-email-sign-in.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.missing_key",
+					"severity": "error",
+					"key": "title"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "status"
+				}
+			]
+		},
+		".shipfr/milestones/m-2-passkeys.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "id"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "due"
+				}
+			]
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

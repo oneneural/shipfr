@@ -1,0 +1,88 @@
+{
+	"files": {
+		".shipfr/epics/epic-1-accounts.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "identity.duplicate_id",
+					"severity": "warning",
+					"key": "id"
+				}
+			]
+		},
+		".shipfr/epics/epic-1-billing.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "identity.duplicate_id",
+					"severity": "warning",
+					"key": "id"
+				}
+			]
+		},
+		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "identity.duplicate_uid",
+					"severity": "error",
+					"key": "uid"
+				}
+			]
+		},
+		".shipfr/issues/ATL-2-a-copy-of-it.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "identity.duplicate_uid",
+					"severity": "error",
+					"key": "uid"
+				}
+			]
+		},
+		".shipfr/issues/ATL-3-book-the-hotel.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "identity.duplicate_id",
+					"severity": "warning",
+					"key": "id"
+				}
+			]
+		},
+		".shipfr/issues/ATL-3-book-the-train.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "identity.duplicate_id",
+					"severity": "warning",
+					"key": "id"
+				}
+			]
+		},
+		".shipfr/milestones/m-1-email-sign-in.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "identity.duplicate_uid",
+					"severity": "error",
+					"key": "uid"
+				}
+			]
+		},
+		".shipfr/milestones/m-2-passkeys.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "identity.duplicate_uid",
+					"severity": "error",
+					"key": "uid"
+				}
+			]
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

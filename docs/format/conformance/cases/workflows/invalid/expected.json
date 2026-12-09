@@ -1,0 +1,48 @@
+{
+	"files": {
+		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/issues/ATL-2-book-the-train.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "status"
+				}
+			]
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "workflow.invalid",
+					"severity": "error",
+					"key": "workflow"
+				}
+			]
+		},
+		".shipfr/workflows/trips.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "states"
+				},
+				{
+					"code": "validation.missing_key",
+					"severity": "error",
+					"key": "states"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "states"
+				}
+			]
+		}
+	}
+}

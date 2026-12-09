@@ -1,0 +1,40 @@
+{
+	"files": {
+		".shipfr/cycles/cycle-1-first-week.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/epics/epic-1-accounts.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/issues/ATL-1-send-the-sign-in-code.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/milestones/m-1-email-sign-in.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/releases/release-1-1-0-0.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/views/view-1-open-work.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		"docs/decisions/decision-1-use-email-codes.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		"docs/guide.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

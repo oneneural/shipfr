@@ -1,0 +1,33 @@
+{
+	"files": {
+		".shipfr/epics/epic-1-accounts.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "project_uid"
+				}
+			]
+		},
+		".shipfr/epics/epic-2-billing.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.wrong_type",
+					"severity": "error",
+					"key": "title"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "status"
+				}
+			]
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}
