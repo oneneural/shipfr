@@ -69,7 +69,9 @@ describe("plainText", () => {
 		).toEqual(["Hello &constructor;, &toString;, &valueOf; and &HasOwnProperty; & more."]);
 		// An entity name is letters, so `&__proto__;` is never looked up: written so a page shows it, it stays as
 		// written; bare, `__proto__` is strong emphasis, as CommonMark and the web app read it.
-		expect(lines("`&__proto__;` and &\\_\\_proto\\_\\_;\n")).toEqual(["&__proto__; and &__proto__;"]);
+		expect(lines("`&__proto__;` and &\\_\\_proto\\_\\_;\n")).toEqual([
+			"&__proto__; and &__proto__;",
+		]);
 		expect(lines("Hello &__proto__;\n")).toEqual(["Hello &proto;"]);
 	});
 
