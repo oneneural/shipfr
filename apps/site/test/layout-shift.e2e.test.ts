@@ -1,0 +1,219 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Page } from "playwright-core";
+import { afterAll, describe, expect, test } from "vitest";
+import { browser, DIST, js, openPage } from "./harness.ts";
+
+// SHIP-355.1: on a phone, the docs don't move once they have painted, while they load slowly. PageSpeed Insights gave
+// the Quickstart a Cumulative Layout Shift of 0.247: its Chrome on Linux painted the text in a system font much wider
+// than Inter (DejaVu Sans), Inter arrived after the first paint because the browser found it only in the stylesheet, and
+// the swap rewrapped the text and pulled the content panel up. Two loads, each summing every layout shift from the
+// navigation until the fonts are in and painted, at 412 x 823 (Lighthouse's phone):
+//
+// - A slow phone (Lighthouse's slow 4G and a 4x slower CPU) whose only sans-serif is wide, with none of the fonts the
+//   site's fallback is sized from: the preloaded Inter (components/FontPreloads.astro) must be there by the first
+//   paint. On every docs page and the changelog.
+// - Inter held back until the page has painted, on the site's own font stack with a wide system font at its end: the
+//   fallback sized to Inter (styles/fonts.css) must keep the swap from moving the page. Sizing matches Inter's average
+//   width, not every line break, so on a few pages one line still rewraps and this load leaves them out (HELD_SKIPS).
+//
+// The wide font is Verdana (macOS, Windows) or DejaVu Sans (Linux), the family Linux's default sans-serif comes from.
+// The landing page is left out: its hero has a shift of its own, older than this test and dependent on timing.
+
+/** Every docs page and the changelog, as the build wrote them. */
+const PAGES = [
+	"/docs/",
+	...readdirSync(join(DIST, "docs"), { recursive: true, encoding: "utf8" })
+		.filter((entry) => entry.endsWith("/index.html"))
+		.map((entry) => `/docs/${entry.replace(/index\.html$/, "")}`),
+	"/changelog/",
+];
+
+/**
+ * The pages the held-fonts load leaves out, and why: in each, a line of the regular text set in the sized fallback
+ * breaks before a link that Inter fits on the line, so the text below moves up one line when Inter arrives (measured
+ * on macOS with Arial as the fallback). The slow-phone load still covers them: with the preload, Inter is there first.
+ */
+const HELD_SKIPS: Record<string, string> = {
+	"/docs/connect-an-agent/": `the lead paragraph's "ADR 0015" wraps in the fallback (0.185)`,
+	"/changelog/": `a paragraph's "ADR 0031" wraps in the fallback (0.025)`,
+};
+
+/** A system font wider than Inter, as a phone or a Linux machine may fall back to. */
+const WIDE = `Verdana, "DejaVu Sans"`;
+
+/** The site's sans-serif stack (styles/global.css), on one line. */
+const SITE_SANS = /--font-sans:\s*([^;]+);/
+	.exec(readFileSync(new URL("../src/styles/global.css", import.meta.url), "utf8"))?.[1]
+	?.replace(/\s+/g, " ")
+	.trim();
+
+/** The layout shifts the page has had, and a script that records them, and the first paint, from the start. */
+const RECORD = `(() => {
+	window.__shifts = [];
+	new PerformanceObserver((list) => {
+		for (const entry of list.getEntries()) {
+			window.__shifts.push({
+				value: entry.value,
+				sources: entry.sources.map((source) => {
+					const node = source.node;
+					const element = node && node.nodeType === 1 ? node : node?.parentElement;
+					const name = element ? element.tagName.toLowerCase() + (element.className ? "." + String(element.className).trim().split(/\\s+/).join(".") : "") : "?";
+					return name + " " + Math.round(source.previousRect.y) + " -> " + Math.round(source.currentRect.y);
+				}),
+			});
+		}
+	}).observe({ type: "layout-shift", buffered: true });
+	new PerformanceObserver(() => window.__shipfrPainted?.()).observe({ type: "paint", buffered: true });
+})();`;
+
+/** Sets the page's sans-serif stack, from the start: a style added to the head as soon as there is one. */
+function sansStack(stack: string): string {
+	const css = `:root { --font-sans: ${stack} !important; }`;
+	return `(() => {
+		const add = () => {
+			if (!document.head || document.getElementById("shipfr-test-sans")) return Boolean(document.head);
+			const style = document.createElement("style");
+			style.id = "shipfr-test-sans";
+			style.textContent = ${JSON.stringify(css)};
+			document.head.append(style);
+			return true;
+		};
+		if (!add()) {
+			const observer = new MutationObserver(() => add() && observer.disconnect());
+			observer.observe(document, { childList: true, subtree: true });
+		}
+	})();`;
+}
+
+/** Waits for the page's fonts to load and the next two frames to paint, then returns its layout shifts. */
+async function shiftsAfterFonts(
+	page: Page,
+): Promise<{ total: number; shifts: { value: number; sources: string[] }[] }> {
+	return js(
+		page,
+		`document.fonts.ready
+			.then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+			.then(() => {
+				const shifts = window.__shifts;
+				return { total: shifts.reduce((sum, shift) => sum + shift.value, 0), shifts };
+			})`,
+	);
+}
+
+/** The shifts, for a failure message: each shift's score and what moved, from where to where. */
+function describeShifts(shifts: { value: number; sources: string[] }[]): string {
+	return shifts.map((shift) => `${shift.value.toFixed(4)}: ${shift.sources.join(", ")}`).join("\n");
+}
+
+/**
+ * Which of the fonts the loads rely on this machine has: a wide system font (Verdana or DejaVu Sans; without one the
+ * stack ends at the browser's default font, and the slow-phone load proves nothing), and a local font for "Inter
+ * fallback" (Arial, Liberation Sans or Roboto; without one, the held-fonts load measures the unsized system font).
+ */
+async function availableFonts(): Promise<{ wide: boolean; fallback: boolean }> {
+	if (browser === null) return { wide: false, fallback: false };
+	const opened = await openPage("/docs/");
+	try {
+		return await js(
+			opened.page,
+			`(async () => {
+				const context = document.createElement("canvas").getContext("2d");
+				const width = (family) => {
+					context.font = "100px " + family;
+					return context.measureText("The quick brown fox jumps over the lazy dog").width;
+				};
+				const wide = ["monospace", "serif"].every((generic) => width(${JSON.stringify(WIDE)} + ", " + generic) !== width(generic));
+				const faces = await document.fonts.load('400 16px "Inter fallback"').catch(() => []);
+				return { wide, fallback: faces.some((face) => face.status === "loaded") };
+			})()`,
+		);
+	} finally {
+		await opened.close();
+	}
+}
+
+const fonts = await availableFonts();
+const skipped: string[] = [];
+if (browser !== null && !fonts.wide)
+	skipped.push("no Verdana or DejaVu Sans here, so there is no wide font to fall back to");
+if (browser !== null && !fonts.fallback)
+	skipped.push(
+		`none of the fonts "Inter fallback" is sized from (Arial, Liberation Sans, Roboto) is installed`,
+	);
+
+afterAll(() => {
+	if (skipped.length > 0)
+		process.stderr.write(`Skipping layout-shift loads: ${skipped.join("; ")}.\n`);
+});
+
+describe.skipIf(browser === null)("a docs page on a phone, loading slowly", () => {
+	test("the site's sans-serif stack is where the test reads it", () => {
+		expect(SITE_SANS).toMatch(/^"Inter Variable", .*ui-sans-serif, system-ui, sans-serif$/);
+	});
+
+	test("every docs page and the changelog are in the list", () => {
+		expect(PAGES).toContain("/docs/quickstart/");
+		expect(PAGES.length).toBeGreaterThan(10);
+		for (const path of Object.keys(HELD_SKIPS)) expect(PAGES).toContain(path);
+	});
+
+	test.skipIf(!fonts.wide).each(PAGES)(
+		"%s doesn't move on a slow phone whose system font is wide",
+		async (path) => {
+			const opened = await openPage(path, {
+				width: 412,
+				height: 823,
+				init: `${RECORD}\n${sansStack(`"Inter Variable", ${WIDE}`)}`,
+				before: async (page) => {
+					const cdp = await page.context().newCDPSession(page);
+					await cdp.send("Network.enable");
+					await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+					// Lighthouse's mobile throttling: 150 ms, 1.6 Mbps down, 750 Kbps up, and a 4x slower CPU.
+					await cdp.send("Network.emulateNetworkConditions", {
+						offline: false,
+						latency: 150,
+						downloadThroughput: (1.6 * 1024 * 1024) / 8,
+						uploadThroughput: (750 * 1024) / 8,
+					});
+					await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+				},
+			});
+			try {
+				const { total, shifts } = await shiftsAfterFonts(opened.page);
+				expect(total, describeShifts(shifts)).toBeLessThan(0.01);
+			} finally {
+				await opened.close();
+			}
+		},
+	);
+
+	test.skipIf(!fonts.wide || !fonts.fallback).each(PAGES.filter((path) => !(path in HELD_SKIPS)))(
+		"%s doesn't move when its fonts arrive after the first paint",
+		async (path) => {
+			const wide = (SITE_SANS ?? "").replace("ui-sans-serif, system-ui, sans-serif", WIDE);
+			let painted: () => void = () => {};
+			const firstPaint = new Promise<void>((resolve) => {
+				painted = resolve;
+			});
+			const opened = await openPage(path, {
+				width: 412,
+				height: 823,
+				init: `${RECORD}\n${sansStack(wide)}`,
+				before: async (page) => {
+					await page.exposeFunction("__shipfrPainted", () => painted());
+					await page.route(/\.woff2$/, async (route) => {
+						await firstPaint;
+						await route.continue();
+					});
+				},
+			});
+			try {
+				const { total, shifts } = await shiftsAfterFonts(opened.page);
+				expect(total, describeShifts(shifts)).toBeLessThan(0.01);
+			} finally {
+				await opened.close();
+			}
+		},
+	);
+});
