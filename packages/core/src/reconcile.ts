@@ -371,10 +371,10 @@ export function createReconciler(
 	const listeners: (() => void)[] = [];
 	const mountListeners: ((projectUid: string) => void)[] = [];
 
-	const readFile = async (root: string, name: string): Promise<Read> => {
+	const readFile = async (root: string, home: string, name: string): Promise<Read> => {
 		const read = await content.readIssueFile(root, name);
 		if (read.kind === "missing") return "gone";
-		const { detail } = viewIssue(name, read);
+		const { detail } = viewIssue(name, read, home);
 		return { revision: detail.revision, uid: detail.uid, id: detail.id };
 	};
 
@@ -601,13 +601,17 @@ export function createReconciler(
 	};
 
 	/** Reads the files, `READS_PER_TURN` at a time, with a pause before each batch. */
-	const readAll = async (root: string, names: Iterable<string>): Promise<Map<string, Read>> => {
+	const readAll = async (
+		root: string,
+		home: string,
+		names: Iterable<string>,
+	): Promise<Map<string, Read>> => {
 		const list = [...names];
 		const found = new Map<string, Read>();
 		for (let start = 0; start < list.length; start += READS_PER_TURN) {
 			await pause();
 			const batch = list.slice(start, start + READS_PER_TURN);
-			const reads = await Promise.all(batch.map((name) => readFile(root, name)));
+			const reads = await Promise.all(batch.map((name) => readFile(root, home, name)));
 			for (const [i, name] of batch.entries()) found.set(name, reads[i] ?? "gone");
 		}
 		return found;
@@ -665,7 +669,7 @@ export function createReconciler(
 			}
 			const listing = await content.listIssueFiles(entry.path);
 			if (listing.kind === "read") {
-				for (const [name, read] of await readAll(entry.path, listing.names)) {
+				for (const [name, read] of await readAll(entry.path, entry.uid, listing.names)) {
 					// A name the service wrote while the baseline was read is already what it wrote.
 					if (read !== "gone" && !state.touched?.has(name)) state.files?.set(name, read);
 				}
@@ -908,7 +912,7 @@ export function createReconciler(
 			if (state.files === null) {
 				// Never seen before it went missing: what is there now is the baseline.
 				const files = new Map<string, SeenFile>();
-				for (const [name, read] of await readAll(entry.path, listed)) {
+				for (const [name, read] of await readAll(entry.path, entry.uid, listed)) {
 					if (read !== "gone") files.set(name, read);
 				}
 				state.files = files;
@@ -917,6 +921,7 @@ export function createReconciler(
 			const files = state.files;
 			const reads = await readAll(
 				entry.path,
+				entry.uid,
 				[...candidates].filter((name) => listed.has(name)),
 			);
 			const created = new Map<string, SeenFile>();
@@ -1127,7 +1132,7 @@ export function createReconciler(
 				// A project that is back is compared in full: nothing was watched while it was gone.
 				const wanted = scope === "all" || !state.present ? listed : new Set(scope);
 				const toRead = listing.names.filter((name) => wanted.has(name) || !files.has(name));
-				for (const [name, read] of await readAll(entry.path, toRead)) {
+				for (const [name, read] of await readAll(entry.path, entry.uid, toRead)) {
 					const before = files.get(name);
 					if (read === "gone" ? before !== undefined : before?.revision !== read.revision) {
 						candidates.add(name);

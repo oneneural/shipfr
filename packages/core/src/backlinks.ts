@@ -103,7 +103,7 @@ export async function linkedIssues(
 		}
 		const read = await ports.content.readIssueFile(project.path, name);
 		if (read.kind === "missing") return null;
-		const { detail } = viewIssue(name, read);
+		const { detail } = viewIssue(name, read, project.uid);
 		const body = detail.body ?? "";
 		const linked =
 			detail.documents.some((entry) => entry.normalize("NFC") === path) ||

@@ -12,6 +12,7 @@ import {
 	memoryPorts,
 	NEW_UID,
 	RESEARCH_UID,
+	uid,
 } from "./memory-ports.ts";
 
 // ADR 0034: a copy of a registered project, attached as another checkout or forked into a new project.
@@ -535,6 +536,41 @@ describe("fork", () => {
 		expect(shown.ok && shown.value.issue.diagnostics).toStrictEqual([]);
 		expect(shown.ok && shown.value.blockers).toStrictEqual([
 			expect.objectContaining({ id: "ATL-1" }),
+		]);
+	});
+
+	it("takes a mapping naming the fork's uid as its own, and one naming the original as the original's", async () => {
+		const ports = copied();
+		await fork(ports);
+		// A carried record (its project_uid is the original's) linking both ways by mapping.
+		const carried = issueText(3, {}, [
+			"blocked_by:",
+			`  - project_uid: "${ATLAS_UID}"`,
+			`    issue_uid: "${uid(1)}"`,
+			`  - project_uid: "${NEW_UID}"`,
+			`    issue_uid: "${uid(2)}"`,
+		]);
+		ports.content.issue(COPY, "ATL-3-third.md", carried);
+		ports.content.issue(ORIGINAL, "ATL-1-first.md", issueText(1, { status: "done" }));
+		const api = createShipfr(ports);
+		const shown = await api.showIssue({ scope: { cwd: COPY }, ref: "ATL-3" });
+		if (!shown.ok) throw new Error(JSON.stringify(shown.error));
+		expect(shown.value.issue).toMatchObject({
+			diagnostics: [],
+			blocked_by: [uid(2)],
+			cross_project_blocked_by: [{ project_uid: ATLAS_UID, issue_uid: uid(1) }],
+		});
+		// ATL-1 is the original's, which is done; the fork's ATL-1 is still to do and blocks nothing here.
+		expect(shown.value.blockers).toStrictEqual([
+			expect.objectContaining({ uid: uid(1), project_uid: ATLAS_UID, status: "done" }),
+			expect.objectContaining({ uid: uid(2), id: "ATL-2", status: "todo" }),
+		]);
+		expect(shown.value.blockers[1]).not.toHaveProperty("project_uid");
+		// The original sees the fork's issue waiting on its ATL-1, beside its own ATL-2.
+		const original = await api.showIssue({ scope: { cwd: ORIGINAL }, ref: "ATL-1" });
+		expect(original.ok && original.value.blocks).toStrictEqual([
+			expect.objectContaining({ uid: uid(2), id: "ATL-2" }),
+			expect.objectContaining({ uid: uid(3), project_uid: NEW_UID }),
 		]);
 	});
 

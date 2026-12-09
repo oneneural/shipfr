@@ -1030,7 +1030,7 @@ function namedFileAt(
 			// A stand-in has no `links`; a file read has them, empty or not.
 			if (file === undefined || file.links !== undefined) return file;
 			const read = await ports.content.readIssueFile(home.path, file.name);
-			return read.kind === "missing" ? undefined : viewIssue(file.name, read, slugs);
+			return read.kind === "missing" ? undefined : viewIssue(file.name, read, home.uid, slugs);
 		}
 		const loaded = linked.get(project);
 		const known = loaded?.kind === "read" ? inFiles(loaded.files, issue) : undefined;
@@ -1193,7 +1193,7 @@ export async function loadProjectIssues(
 	const files: IssueFile[] = [];
 	// A file removed between listing and reading is gone, not a problem.
 	for (const [name, read] of reads) {
-		if (read.kind !== "missing") files.push(viewIssue(name, read, slugs, credentials));
+		if (read.kind !== "missing") files.push(viewIssue(name, read, project.uid, slugs, credentials));
 	}
 	return success({ files: sortByNumber(checkIssueSet(project, files)), workflow });
 }

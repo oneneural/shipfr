@@ -166,7 +166,7 @@ async function packIssue(
 			const files: IssueFile[] = [];
 			for (const name of named) {
 				const read = await content.readIssueFile(project.path, name);
-				if (read.kind !== "missing") files.push(viewIssue(name, read, slugs));
+				if (read.kind !== "missing") files.push(viewIssue(name, read, project.uid, slugs));
 			}
 			const found = findIssue(files, wanted.value, project);
 			if (found.ok) issue = found.value;

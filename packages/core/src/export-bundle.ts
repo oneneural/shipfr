@@ -488,7 +488,7 @@ async function readIssues(
 	for (const [name, read] of reads) {
 		if (read.kind === "missing") continue;
 		data.set(name, dataOf(read));
-		files.push(viewIssue(name, read, slugs));
+		files.push(viewIssue(name, read, project.uid, slugs));
 	}
 	return success(
 		sortByNumber(checkIssueSet(project, files)).map((file) => ({

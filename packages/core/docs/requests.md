@@ -43,8 +43,9 @@ Under the project lock, inside `journaledWrite` (operation `request.resolve`):
 
 ## When a resolution counts
 
-A resolution resolves its request only when it is valid, its `request_uid` is the request's, its seal verifies on this machine, and its rule holds: an answer isn't the asker's (an elicited one never is), a `person` request's answer came from a person's surface, and the answer fits; a withdrawal is the asker's or a person's.
-Otherwise the request stays `pending`, and the resolution shows with `counts: false`, its `fault` (`invalid`, `no_seal`, `bad_seal`, `no_key`, `own_request`, `not_a_person` or `bad_answer`) and a `request.resolution_ignored` note.
+A resolution resolves its request only when it is valid, its seal verifies on this machine, and its rule holds: an answer isn't the asker's (an elicited one never is), a `person` request's answer came from a person's surface, and the answer fits; a withdrawal is the asker's or a person's.
+A `request_uid` that isn't the request's `uid`, or an `issue_uid` that isn't the request's `issue_uid`, is `validation.bad_value` on that key, so the resolution is invalid (ADR 0029).
+A resolution that doesn't count leaves the request `pending`, and shows with `counts: false` and its `fault` (`invalid`, `no_seal`, `bad_seal`, `no_key`, `own_request`, `not_a_person` or `bad_answer`); an invalid one shows its errors, and any other fault a `request.resolution_ignored` note.
 
 A resolution whose `request_revision` isn't the request file's revision now (the request was edited after it) still counts, with `request_changed: true` and the warning `request.changed_since_answer`, which names the option key chosen; its `option_label` is null, so an edited label is never shown as the person's choice.
 
