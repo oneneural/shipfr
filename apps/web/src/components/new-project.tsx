@@ -7,9 +7,9 @@ import { projectsQuery, service } from "../api.ts";
 import { cn } from "../lib/cn.ts";
 import {
 	createInput,
+	createsNote,
 	defaultFolder,
 	folderProblem,
-	joinPath,
 	keyProblem,
 	type NewProject,
 	nameProblem,
@@ -63,7 +63,7 @@ export function NewProjectForm({
 		values.folder.trim() === ""
 			? defaultFolder(values.name.trim(), values.key)
 			: values.folder.trim();
-	const home = data?.home.path ?? null;
+	const creates = createsNote(data?.home.path ?? null, folder);
 	const problems: Readonly<Record<keyof NewProject, string | null>> = {
 		key: keyProblem(values.key),
 		name: nameProblem(values.name),
@@ -181,13 +181,13 @@ export function NewProjectForm({
 				problem={shown("folder")}
 				hint={refusal?.field === "folder" ? refusal.hint : null}
 				note={
-					home === null || folder === "" ? (
-						"One folder name, made inside the ShipFR home."
+					creates.kind === "words" ? (
+						creates.text
 					) : (
 						<>
 							Creates{" "}
 							<span data-new-project-path="" className="break-all font-mono text-foreground/85">
-								{joinPath(home, folder)}
+								{creates.path}
 							</span>
 						</>
 					)

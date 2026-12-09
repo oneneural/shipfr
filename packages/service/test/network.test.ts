@@ -1,6 +1,9 @@
 import {
 	API_ROUTES,
 	EVENTS_ROUTE,
+	IMAGE_ROUTE,
+	type ImageFile,
+	type ImageReader,
 	type Outcome,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
@@ -796,7 +799,8 @@ describe("a page off loopback is told no place on this machine (ADR 0034, 2026-1
 			{ incoming: { socket: { remoteAddress: PEER } } },
 		);
 		const outcome = (await response.json()) as Outcome<unknown>;
-		expect(calls).toStrictEqual(["showProject"]);
+		// Its words name a path, so the service asks which places the projects name, to replace each whole.
+		expect(calls).toStrictEqual(["showProject", "listProjects"]);
 		expect(outcome).toMatchObject({
 			ok: false,
 			error: {
@@ -805,5 +809,74 @@ describe("a page off loopback is told no place on this machine (ADR 0034, 2026-1
 			},
 		});
 		expect(JSON.stringify(outcome)).not.toContain("/home/dana");
+	});
+	it("blanks an image's refusal and a thrown error off loopback, and not on loopback", async () => {
+		const { fromPage } = setup();
+		const api = Object.fromEntries(
+			Object.keys(API_ROUTES).map((name) => [
+				name,
+				async (): Promise<never> => {
+					throw new Error("EACCES: permission denied, open '/home/dana/My Projects/atlas/x.md'");
+				},
+			]),
+		) as unknown as ShipfrApi;
+		const images: ImageReader = {
+			async readImage(): Promise<Outcome<ImageFile>> {
+				return {
+					ok: false,
+					error: {
+						code: "not_found.image",
+						message: "There is no image at /home/dana/dev/atlas/docs/flow.png.",
+						details: { path: "/home/dana/dev/atlas/docs/flow.png", reason: "missing" },
+					},
+				};
+			},
+		};
+		const served = createServiceApp({
+			api,
+			images,
+			token: TOKEN,
+			port: () => PORT,
+			status,
+			onStop: () => undefined,
+			network: { addresses: () => [HERE] },
+		});
+		const ask = async (
+			origin: string,
+			peer: string,
+			path: string,
+			post: boolean,
+		): Promise<string> => {
+			const response = await served.request(
+				`${origin}${path}`,
+				post
+					? {
+							method: "POST",
+							headers: { "content-type": "application/json", ...fromPage(origin) },
+							body: "{}",
+						}
+					: { headers: fromPage(origin) },
+				{ incoming: { socket: { remoteAddress: peer } } },
+			);
+			return await response.text();
+		};
+		const image = `${IMAGE_ROUTE}?project=ATL&src=docs%2Fflow.png`;
+		const refused = await ask(NETWORK, PEER, image, false);
+		expect(JSON.parse(refused)).toMatchObject({
+			ok: false,
+			error: {
+				message: "There is no image at a folder on the machine ShipFR runs on.",
+				details: { path: "" },
+			},
+		});
+		const thrown = await ask(NETWORK, PEER, API_ROUTES.listProjects, true);
+		expect(JSON.parse(thrown)).toMatchObject({ ok: false, error: { code: "internal" } });
+		for (const text of [refused, thrown]) {
+			expect(text).not.toContain("/home/dana");
+			expect(text).not.toContain("Projects/atlas");
+		}
+		expect(await ask(LOOPBACK, "127.0.0.1", image, false)).toContain(
+			"/home/dana/dev/atlas/docs/flow.png",
+		);
 	});
 });

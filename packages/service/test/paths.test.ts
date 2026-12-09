@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { forOffLoopback, HIDDEN_PATH, isAbsolutePath, withoutPaths } from "../src/paths.ts";
+import { FOLDER, forOffLoopback, HIDDEN_PATH, isAbsolutePath, withoutPaths } from "../src/paths.ts";
 
 // ADR 0034 (2026-12-09): a page off loopback is told no place on the ShipFR machine. A field that names a place and
 // holds an absolute path answers "", ShipFR's own words have their paths replaced, and what a person or an agent wrote
@@ -17,7 +17,8 @@ describe("isAbsolutePath", () => {
 		["docs/spec.md", false],
 		[".shipfr/issues/ATL-42-add-email-sign-in.md", false],
 		[".", false],
-		["~dana", false],
+		["~dana", true],
+		["~dana/dev/atlas", true],
 		["refs/heads/main", false],
 		["http://192.168.1.20:4321", false],
 		["", false],
@@ -32,9 +33,14 @@ describe("withoutPaths", () => {
 			"There is no .shipfr/project.md at /home/dana/dev/gone. The folder was moved.",
 			`There is no .shipfr/project.md at ${HIDDEN_PATH}. The folder was moved.`,
 		],
-		["ShipFR can't read `/Users/Dana Smith/dev/atlas`.", `ShipFR can't read ${HIDDEN_PATH}.`],
+		// In a command (a code span), a folder reads as <folder>, as the web's commands name it.
+		["ShipFR can't read `/Users/Dana Smith/dev/atlas`.", `ShipFR can't read \`${FOLDER}\`.`],
 		['The folder "/srv/my projects/a" is gone', `The folder ${HIDDEN_PATH} is gone`],
-		["Run `shipfr project add /home/dana/atlas`", `Run \`shipfr project add ${HIDDEN_PATH}\``],
+		["Run `shipfr project add /home/dana/atlas`", `Run \`shipfr project add ${FOLDER}\``],
+		["Run `cd ~dana/x && shipfr project add`.", `Run \`cd ${FOLDER} && shipfr project add\`.`],
+		['(usually `git -C "/srv/my x" switch main`)', `(usually \`git -C "${FOLDER}" switch main\`)`],
+		["copies (/a/b,/c/d) here", `copies (${HIDDEN_PATH},${HIDDEN_PATH}) here`],
+		["checkout=/a/b; then", `checkout=${HIDDEN_PATH}; then`],
 		["in (/home/dana/x), then", `in (${HIDDEN_PATH}), then`],
 		["the home ~/ShipFR/notes: missing", `the home ${HIDDEN_PATH}: missing`],
 		["at C:\\Users\\dana\\atlas.", `at ${HIDDEN_PATH}.`],
@@ -43,8 +49,41 @@ describe("withoutPaths", () => {
 		["Open http://127.0.0.1:4321/projects/ATL", "Open http://127.0.0.1:4321/projects/ATL"],
 		["docs/spec.md changed since", "docs/spec.md changed since"],
 		["1/2 done, and/or later", "1/2 done, and/or later"],
+		["open / closed", "open / closed"],
 	])("%s", (text, shown) => {
 		expect(withoutPaths(text)).toBe(shown);
+	});
+
+	// Core writes a project's folder into its words unquoted, so a folder with a space in it is found by the place the
+	// answer names, whole, with a file under it.
+	it.each([
+		[
+			"/Users/dana/My Projects/atlas is on feature, not its home branch main.",
+			"/Users/dana/My Projects/atlas",
+			`${HIDDEN_PATH} is on feature, not its home branch main.`,
+		],
+		[
+			"Switch /Users/dana/My Projects/atlas back (usually `git -C /Users/dana/My Projects/atlas switch main`).",
+			"/Users/dana/My Projects/atlas",
+			`Switch ${HIDDEN_PATH} back (usually \`git -C ${FOLDER} switch main\`).`,
+		],
+		[
+			"C:\\Users\\Dana Smith\\dev\\atlas is on feature.",
+			"C:\\Users\\Dana Smith\\dev\\atlas",
+			`${HIDDEN_PATH} is on feature.`,
+		],
+		[
+			"Could not read C:\\Users\\Dana Smith\\dev\\atlas\\.shipfr\\issues\\ATL-1.md: EACCES",
+			"C:\\Users\\Dana Smith\\dev\\atlas",
+			`Could not read ${HIDDEN_PATH}: EACCES`,
+		],
+		[
+			"ShipFR can't tell which branch /srv/a b (copy) is on: git failed.",
+			"/srv/a b (copy)",
+			`ShipFR can't tell which branch ${HIDDEN_PATH} is on: git failed.`,
+		],
+	])("%s", (text, place, shown) => {
+		expect(withoutPaths(text, [place])).toBe(shown);
 	});
 });
 
@@ -130,7 +169,38 @@ describe("forOffLoopback", () => {
 			unread: [{ uid: "u", key: null, path: "", message: `No folder at ${HIDDEN_PATH}.` }],
 		});
 		expect(forOffLoopback({ undo: "shipfr project add /x/y" })).toStrictEqual({
-			undo: `shipfr project add ${HIDDEN_PATH}`,
+			undo: `shipfr project add ${FOLDER}`,
+		});
+	});
+
+	it("replaces a place the answer names wherever its words name it, spaces and all", () => {
+		const paused = {
+			project: { uid: "u", key: "ATL", path: "/Users/dana/My Projects/atlas/" },
+			warnings: [
+				{
+					code: "project.branch_switched",
+					message: "/Users/dana/My Projects/atlas is on feature, not its home branch main.",
+				},
+			],
+			error: {
+				code: "io.failure",
+				message: "Could not write /Users/dana/My Projects/atlas/.shipfr/issues/ATL-1.md: EACCES",
+				details: { path: "/Users/dana/My Projects/atlas/.shipfr/issues/ATL-1.md" },
+			},
+		};
+		expect(forOffLoopback(paused)).toStrictEqual({
+			project: { uid: "u", key: "ATL", path: "" },
+			warnings: [
+				{
+					code: "project.branch_switched",
+					message: `${HIDDEN_PATH} is on feature, not its home branch main.`,
+				},
+			],
+			error: {
+				code: "io.failure",
+				message: `Could not write ${HIDDEN_PATH}: EACCES`,
+				details: { path: "" },
+			},
 		});
 	});
 

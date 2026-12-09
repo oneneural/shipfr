@@ -31,6 +31,36 @@ const LOOPBACK = `http://127.0.0.1:${PORT}`;
 /** The reads a page may never call off loopback (`local_only`): they show the home, the data folder and health. */
 const LOCAL_ONLY = ["home", "workspace", "checkHealth"];
 
+/** The paused project's folder under `~/dev`, with spaces: no part of it may reach a page on the network. */
+const SIDE = "My Projects/side atlas";
+
+/** A field that names a place, as the service's rule reads it; a page off loopback finds no absolute path in one. */
+const PLACE_KEY = /^(?:path|folder|dir|root|checkout|cwd|worktree|.+_(?:path|folder|dir|root))$/;
+const ABSOLUTE = /^(?:\/|~|[A-Za-z]:[\\/]|\\\\)/;
+
+/** What a page's answer gives away of this machine: its places by name, in a field or in words. */
+function leaks(text: string, root: string): string[] {
+	const found: string[] = [];
+	if (text.includes(root)) found.push(`names a path: ${around(text, root)}`);
+	if (text.includes("side atlas"))
+		found.push(`names part of a folder: ${around(text, "side atlas")}`);
+	if (text.includes("~/")) found.push(`names a home path: ${around(text, "~/")}`);
+	const walk = (value: unknown, at: string): void => {
+		if (Array.isArray(value)) {
+			for (const [index, item] of value.entries()) walk(item, `${at}[${index}]`);
+		} else if (typeof value === "object" && value !== null) {
+			for (const [key, item] of Object.entries(value)) {
+				if (key === "frontmatter" || key === "facts" || key === "fields") continue;
+				if (typeof item === "string" && PLACE_KEY.test(key) && ABSOLUTE.test(item)) {
+					found.push(`${at}.${key} holds ${item}`);
+				} else walk(item, `${at}.${key}`);
+			}
+		}
+	};
+	walk(JSON.parse(text), "");
+	return found;
+}
+
 type M = ReturnType<typeof machine>;
 
 async function ok(m: M, args: string[], cwd: string): Promise<string> {
@@ -87,6 +117,18 @@ async function workspace(m: M): Promise<void> {
 	);
 	await ok(m, ["project", "add"], gone);
 	rmSync(gone, { recursive: true });
+	// A project in a folder with spaces, paused on another branch: core names its folder, unquoted, in its warning.
+	const side = m.project("atlas", SIDE);
+	rmSync(join(side, ".shipfr", "issues"), { recursive: true });
+	writeFileSync(
+		join(side, ".shipfr", "project.md"),
+		'---\nschema_version: 1\nuid: "019b3fa1-2ce8-7000-8000-000000000010"\nkey: "SID"\nname: "Side"\n---\n',
+	);
+	git(m, side, "init", "-q", "-b", "main");
+	git(m, side, "add", "-A");
+	git(m, side, "commit", "-qm", "start");
+	await ok(m, ["project", "add"], side);
+	git(m, side, "switch", "-q", "-c", "spike");
 	await ok(m, ["issue", "comment", "ATL-42", "Tried it", "--actor", "dana"], atlas);
 	await ok(m, ["issue", "ask", "ATL-42", "Which port?", "--actor", "agent"], atlas);
 	await ok(m, ["milestone", "create", "--title", "Trips"], atlas);
@@ -269,7 +311,7 @@ describe("a page on the network is told no place on the ShipFR machine (AC-1, AC
 				// Refused before it ran: the token-only reads, and what this machine's own pages alone may read.
 				const outcome = JSON.parse(text) as Outcome<unknown>;
 				if (!outcome.ok && outcome.error.details?.reason === "local_only") refused.push(method);
-				if (text.includes(m.root)) problems.push(`${method}: its refusal names a path: ${text}`);
+				for (const leak of leaks(text, m.root)) problems.push(`${method}: its refusal ${leak}`);
 				continue;
 			}
 			if (input === undefined) {
@@ -277,7 +319,7 @@ describe("a page on the network is told no place on the ShipFR machine (AC-1, AC
 				continue;
 			}
 			if (lan.status !== 200) problems.push(`${method}: ${lan.status} ${text}`);
-			if (text.includes(m.root)) problems.push(`${method}: names a path: ${around(text, m.root)}`);
+			for (const leak of leaks(text, m.root)) problems.push(`${method}: ${leak}`);
 			const loopback = await page("loopback", API_ROUTES[method], input);
 			const shown = await loopback.text();
 			if (shown.includes(m.root)) withPaths.push(method);
@@ -326,6 +368,17 @@ describe("a page on the network is told no place on the ShipFR machine (AC-1, AC
 		const gone = lan.value.projects.find((project) => project.state === "missing");
 		expect(gone?.path).toBe("");
 		expect(JSON.stringify(gone?.diagnostics)).not.toContain(m.root);
+		// The paused project's warning names its folder, spaces and all, on loopback; on the network, none of it.
+		// A search warns of it, an answer that names no place of that project's own.
+		const paused = async (where: "lan" | "loopback"): Promise<string | undefined> => {
+			const text = await (await page(where, API_ROUTES.search, INPUTS.search ?? {})).text();
+			return (text.match(/"code":"project\.branch_switched"[^}]*?"message":"([^"]*)"/) ?? [])[1];
+		};
+		expect(await paused("loopback")).toContain(join(m.home, "dev", SIDE));
+		expect(await paused("lan")).toBe(
+			"a folder on the machine ShipFR runs on is on spike, not its home branch main: these are that branch's files, and ShipFR's writes and claims are paused until it switches back.",
+		);
+		expect(leaks(JSON.stringify(lan), m.root)).toStrictEqual([]);
 		// On loopback, the same projects with their places.
 		expect(loopback.value.projects.find((project) => project.key === "ATL")?.path).toBe(
 			join(m.home, "dev", "atlas"),

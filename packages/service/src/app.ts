@@ -35,7 +35,7 @@ import {
 	type OwnerCheck,
 	type OwnerConnection,
 } from "./owner.ts";
-import { forOffLoopback } from "./paths.ts";
+import { forOffLoopback, placesIn, saysAPath } from "./paths.ts";
 import { INPUT_SCHEMAS } from "./schemas.ts";
 import { NO_WEB_APP, PAGE_HEADERS, type WebApp, type WebFile } from "./web.ts";
 
@@ -181,8 +181,17 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	 */
 	const offLoopback = (c: Context): boolean =>
 		vias.get(c) === "browser" && options.network !== undefined && !isLoopbackPeer(peerOf(c));
-	/** An answer as the request's page may be told it. */
-	const shown = <T>(c: Context, value: T): T => (offLoopback(c) ? forOffLoopback(value) : value);
+	/**
+	 * An answer as the request's page may be told it. When ShipFR's words in it name a path, the places every
+	 * registered project names join the answer's own, so a folder with a space in it is replaced whole wherever the
+	 * words name it.
+	 */
+	const shown = async <T>(c: Context, value: T): Promise<T> => {
+		if (!offLoopback(c)) return value;
+		if (!saysAPath(value)) return forOffLoopback(value);
+		const listed = await api.listProjects().catch(() => undefined);
+		return forOffLoopback(value, listed?.ok === true ? placesIn(listed.value) : []);
+	};
 	/** Whether a connection's other end is the owner: asked once per socket, fail closed (ADR 0033). */
 	const isOwner = async (
 		socket: NodeSocket | undefined,
@@ -550,7 +559,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			}
 			try {
 				const outcome = await call(api, method, input);
-				return answer(c, browser ? shown(c, forPage(method, outcome)) : outcome);
+				return answer(c, browser ? await shown(c, forPage(method, outcome)) : outcome);
 			} finally {
 				options.calls?.end();
 			}
@@ -603,7 +612,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			src,
 			...(document === undefined ? {} : { document }),
 		});
-		if (!read.ok) return answer(c, shown(c, read));
+		if (!read.ok) return answer(c, await shown(c, read));
 		const { bytes, type } = read.value;
 		return c.body(bytes as Uint8Array<ArrayBuffer>, 200, {
 			...IMAGE_HEADERS,
@@ -638,12 +647,12 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 
 	// `local` tells a page whether it may add a folder and change mounts (ADR 0034): from loopback (off the network
 	// every peer is), on a service whose owner check can say the page is the owner's.
-	app.get(SERVICE_STATUS_ROUTE, (c) => {
+	app.get(SERVICE_STATUS_ROUTE, async (c) => {
 		const local =
 			ownerCheck !== undefined && (options.network === undefined || isLoopbackPeer(peerOf(c)));
 		return answer(c, {
 			ok: true,
-			value: shown(c, { ...options.status(requests), local }),
+			value: await shown(c, { ...options.status(requests), local }),
 			warnings: [],
 		});
 	});
@@ -677,14 +686,18 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		answer(c, fail("invalid_input", `No route ${c.req.method} ${c.req.path}.`), 404),
 	);
 
-	app.onError((error, c) =>
+	// A thrown error is told as any answer is: a page off loopback learns no place from its message.
+	app.onError(async (error, c) =>
 		answer(
 			c,
-			fail(
-				"internal",
-				unexpected(error instanceof Error ? error.message : String(error)),
-				{},
-				"Run `shipfr diagnostics` and include the file in a report; nothing is sent.",
+			await shown(
+				c,
+				fail(
+					"internal",
+					unexpected(error instanceof Error ? error.message : String(error)),
+					{},
+					"Run `shipfr diagnostics` and include the file in a report; nothing is sent.",
+				),
 			),
 		),
 	);

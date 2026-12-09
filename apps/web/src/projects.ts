@@ -233,6 +233,22 @@ export function joinPath(home: string, folder: string): string {
 	return home.endsWith(separator) ? `${home}${folder}` : `${home}${separator}${folder}`;
 }
 
+/**
+ * What the new-project form says it creates: the folder's full path on this machine, or, where the home's path is
+ * unknown or hidden from a page on the network (ADR 0034), only that it goes inside the ShipFR home.
+ */
+export function createsNote(
+	home: string | null,
+	folder: string,
+): { kind: "path"; path: string } | { kind: "words"; text: string } {
+	if (folder === "")
+		return { kind: "words", text: "One folder name, made inside the ShipFR home." };
+	if (home === null || isHiddenPath(home)) {
+		return { kind: "words", text: `Creates ${folder} inside the ShipFR home.` };
+	}
+	return { kind: "path", path: joinPath(home, folder) };
+}
+
 /** Archiving from the projects page (SHIP-301, ADR 0020's `archiveProject` and `unarchiveProject`). */
 export type ArchiveChange = "archive" | "unarchive";
 
