@@ -1,0 +1,56 @@
+---
+import { Content } from "../content/generated/changelog.md";
+import Site from "../layouts/Site.astro";
+---
+
+<Site
+	title="Changelog · ShipFR"
+	description="What changed in each ShipFR release."
+	path="/changelog/"
+>
+	<article class="changelog mx-auto max-w-3xl px-[18px] pt-14 pb-24 md:px-12 md:pt-20">
+		<h1 class="m-0 text-[44px] leading-none font-[760] tracking-[-0.04em] md:text-[64px]">
+			Changelog
+		</h1>
+		<div class="mt-6">
+			<Content />
+		</div>
+	</article>
+</Site>
+
+<style>
+	.changelog {
+		line-height: 1.7;
+		overflow-wrap: anywhere;
+	}
+	.changelog :global(h2) {
+		margin-block: 2.5rem 1rem;
+		padding-block-start: 1.5rem;
+		border-block-start: 1px solid var(--border);
+		font-size: 1.5rem;
+		font-weight: 700;
+		line-height: 1.25;
+	}
+	.changelog :global(h3) {
+		margin-block: 1.5rem 0.75rem;
+		font-weight: 650;
+	}
+	.changelog :global(ul) {
+		padding-inline-start: 1.25rem;
+		list-style: disc;
+	}
+	.changelog :global(li + li) {
+		margin-block-start: 0.75rem;
+	}
+	.changelog :global(a) {
+		color: var(--accent-text);
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
+	}
+	.changelog :global(code) {
+		padding: 0.12em 0.3em;
+		border-radius: 4px;
+		background: var(--muted);
+		font-size: 0.875em;
+	}
+</style>

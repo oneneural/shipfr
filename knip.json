@@ -5,6 +5,8 @@
 		"apps/shipfr": {
 			"entry": ["src/bin.ts", "scripts/*.ts"]
 		},
-		"apps/site": {}
+		"apps/site": {
+			"entry": ["scripts/*.ts"]
+		}
 	}
 }

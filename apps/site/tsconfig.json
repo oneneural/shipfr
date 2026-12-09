@@ -10,5 +10,5 @@
 		"noEmit": true,
 		"allowImportingTsExtensions": true
 	},
-	"include": [".astro/types.d.ts", "src/**/*.ts", "src/**/*.tsx", "test"]
+	"include": [".astro/types.d.ts", "src/**/*.ts", "src/**/*.tsx", "scripts", "test"]
 }
