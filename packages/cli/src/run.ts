@@ -14,6 +14,7 @@ import { registerDoctor } from "./commands/doctor.ts";
 import { registerEpic } from "./commands/epic.ts";
 import { registerExecution, registerSubmit } from "./commands/execution.ts";
 import { registerExport } from "./commands/export.ts";
+import { registerFeedback } from "./commands/feedback.ts";
 import { registerHome } from "./commands/home.ts";
 import { registerImport } from "./commands/import.ts";
 import { registerInbox } from "./commands/inbox.ts";
@@ -184,6 +185,7 @@ export function buildProgram(
 	registerBackup(cli, program);
 	registerDiagnostics(cli, program);
 	registerDoctor(cli, program);
+	registerFeedback(cli, program);
 	registerHome(cli, program);
 	registerAgent(cli, program);
 	registerService(cli, program);

@@ -17,7 +17,6 @@ import {
 	House,
 	Inbox,
 	Info,
-	Keyboard,
 	Layers,
 	ListTodo,
 	OctagonAlert,
@@ -51,7 +50,7 @@ import { cn } from "../lib/cn.ts";
 import { listOfView, openRecovered, recoverOnClick } from "../recent-views.ts";
 import { viewName, viewRef, viewsQuery } from "../saved-views.ts";
 import { focusSearchInput } from "../search.ts";
-import { keepFocus, newProject, reference, useShortcuts } from "../shortcuts.ts";
+import { keepFocus, newProject, useShortcuts } from "../shortcuts.ts";
 import { railTooltip, toggleSidebar, useSidebarCollapsed } from "../sidebar-state.ts";
 import {
 	isArchived,
@@ -65,6 +64,7 @@ import { viewStates } from "../statuses.ts";
 import { scopeCounts, VIEW_LIST } from "../view.ts";
 import { useRequestReads } from "../workspace-reads.ts";
 import { Lockup } from "./brand.tsx";
+import { HelpMenu } from "./help-menu.tsx";
 import { ThemeMenu } from "./theme-menu.tsx";
 import { Kbd } from "./ui/kbd.tsx";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "./ui/menu.tsx";
@@ -183,7 +183,7 @@ export function Sidebar({
 			</ul>
 			<div className="flex shrink-0 flex-col gap-px px-2 py-2">
 				<SettingsLink collapsed={collapsed} current={current} />
-				<ShortcutsButton collapsed={collapsed} />
+				<HelpMenu collapsed={collapsed} />
 				<ThemeMenu collapsed={collapsed} />
 				<CollapseButton collapsed={collapsed} />
 			</div>
@@ -269,31 +269,6 @@ function settingsHrefFor(current: ProjectListItem | undefined): string {
 	return current === undefined
 		? SETTINGS_HREF
 		: `${SETTINGS_HREF}/projects/${encodeURIComponent(projectRef(current))}`;
-}
-
-/** Opens the shortcut reference, as `?` does (SHIP-299.2). */
-function ShortcutsButton({ collapsed }: { collapsed: boolean }): ReactElement {
-	const keys = shortcutOf("reference");
-	return (
-		<Tooltip content={titled("Keyboard shortcuts", "reference")} className={railTooltip(collapsed)}>
-			<button
-				type="button"
-				data-open-shortcuts=""
-				onClick={() => reference.set(true)}
-				aria-keyshortcuts={ariaKeys("reference")}
-				aria-label="Keyboard shortcuts"
-				className="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 rail:justify-center"
-			>
-				<Keyboard className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-				<span className="flex-1 text-left rail:hidden">Keyboard shortcuts</span>
-				{keys === null ? null : (
-					<Kbd className="rail:hidden" aria-hidden="true">
-						{shortcutSteps(keys, mac()).join(" ")}
-					</Kbd>
-				)}
-			</button>
-		</Tooltip>
-	);
 }
 
 /**

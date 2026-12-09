@@ -19,6 +19,7 @@ export * from "./human/epic.ts";
 export * from "./human/evidence.ts";
 export * from "./human/execution.ts";
 export * from "./human/export.ts";
+export * from "./human/feedback.ts";
 export { failure, type HumanContext, tilde, warnings } from "./human/format.ts";
 export * from "./human/git-link.ts";
 export * from "./human/home.ts";
