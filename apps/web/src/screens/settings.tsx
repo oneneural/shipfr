@@ -277,15 +277,18 @@ function ReadFailed({
 	error,
 	what,
 	command,
+	announce = true,
 }: {
 	error: Error;
 	what: string;
 	command: string;
+	/** False for a read another section on the screen already announces failed. */
+	announce?: boolean;
 }): ReactElement {
 	const local = error instanceof ApiError && isLocalOnly(error.error);
 	return (
 		<div
-			role={local ? undefined : "alert"}
+			role={local || !announce ? undefined : "alert"}
 			data-settings-unread={local ? "local_only" : "error"}
 			className="flex flex-col items-start gap-1.5 text-sm"
 		>
@@ -530,7 +533,7 @@ function ServiceSection(): ReactElement {
 					</Row>
 					<Row label="Owner check" data="owner-check">
 						{status.data.owner_check === "enforced"
-							? "Only you reach it: each connection from this machine is checked."
+							? `Enforced: each connection from this machine is checked, and another user on it is refused.${status.data.settings.network ? " Other machines on your network still reach the board, as the network setting allows." : ""}`
 							: status.data.owner_check === "unavailable"
 								? "Not available here: another user on this machine can reach it."
 								: "Not known"}
@@ -908,7 +911,14 @@ function ProjectSettings({ project }: { project: ProjectListItem }): ReactElemen
 			</Section>
 			<WorkflowSection project={project} command={commands.workflow} />
 			<Section id="mounts" title="Doc mounts" description="Folders whose Markdown shows in Docs.">
-				{detail.data === undefined ? (
+				{detail.isError ? (
+					<ReadFailed
+						error={detail.error}
+						what={`${projectName(project)}'s mounts`}
+						command={`shipfr project show ${ref}`}
+						announce={false}
+					/>
+				) : detail.data === undefined ? (
 					<Waiting />
 				) : (
 					<Mounts mounts={detail.data.documentation} project={project} />
@@ -919,7 +929,14 @@ function ProjectSettings({ project }: { project: ProjectListItem }): ReactElemen
 				title="Repositories"
 				description="The code repositories bound to it, and this machine's checkout of each."
 			>
-				{detail.data === undefined ? (
+				{detail.isError ? (
+					<ReadFailed
+						error={detail.error}
+						what={`${projectName(project)}'s repositories`}
+						command={`shipfr project show ${ref}`}
+						announce={false}
+					/>
+				) : detail.data === undefined ? (
 					<Waiting />
 				) : (
 					<>

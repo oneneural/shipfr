@@ -324,14 +324,14 @@ describe.skipIf(browser === null)("the settings screen (SHIP-357.10)", () => {
 	);
 
 	it.skipIf(here === undefined)(
-		"shows health, the home and the data folder on this machine only, and the limits to a page on the network",
+		"shows health, the home and the data folder on this machine only, and the limits to a page on the network, each command a real one",
 		spawns,
 		async () => {
 			const m = machine();
 			run(m, m.project("atlas"), "project", "add");
 			run(m, m.home, "service", "set", "--network");
 			const { port } = await startService(m);
-			const { page } = await open(m, "/settings", { origin: `http://${here}:${port}` });
+			const { page, errors } = await open(m, "/settings", { origin: `http://${here}:${port}` });
 			await shows(
 				page,
 				`document.querySelectorAll('[data-settings-unread="local_only"]').length === 2`,
@@ -346,6 +346,29 @@ describe.skipIf(browser === null)("the settings screen (SHIP-357.10)", () => {
 				page,
 				`document.querySelector('[data-setting="limits.document_bytes"]') !== null`,
 			);
+			// No path on this machine reaches the page: not the data folder, not where the settings are kept.
+			expect(await js(page, "document.body.textContent")).not.toContain(m.data);
+			const shown = await commands(page);
+
+			// A project's settings show the mount command in place of Mount a folder (CopyCommand's `data-command`).
+			await page.goto(`http://${here}:${port}/settings/projects/ATL`);
+			await page.waitForSelector('[data-mount-docs="command"] [data-command]');
+			expect(await js(page, `document.querySelector('[data-mount-docs="button"]')`)).toBeNull();
+			shown.push(...(await commands(page)));
+			expect(shown).toEqual(
+				expect.arrayContaining([
+					"shipfr doctor --all",
+					"shipfr doc mount docs --project ATL",
+					"shipfr project bind --project ATL",
+				]),
+			);
+			const helps = new Map<string, string>();
+			const wrong = [...new Set(shown)]
+				.filter((command) => command.startsWith("shipfr "))
+				.map((command) => realCommand(m, command, helps))
+				.filter((problem) => problem !== null);
+			expect(wrong).toStrictEqual([]);
+			expect(errors).toStrictEqual([]);
 		},
 	);
 });

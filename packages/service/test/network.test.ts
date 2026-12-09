@@ -40,14 +40,22 @@ const status = (requests: number): ServiceStatus => ({
  * `owner`: the service has an owner check, here one that finds every connection the owner's (ADR 0033), as on Linux
  * and macOS; without it, as on Windows.
  */
-function setup(options: { network?: boolean; addresses?: string[]; owner?: boolean } = {}) {
+function setup(
+	options: {
+		network?: boolean;
+		addresses?: string[];
+		owner?: boolean;
+		/** What a method answers, by name; otherwise its own name. */
+		values?: Record<string, unknown>;
+	} = {},
+) {
 	const calls: [string, unknown][] = [];
 	const api = Object.fromEntries(
 		Object.keys(API_ROUTES).map((name) => [
 			name,
-			async (input: unknown): Promise<Outcome<string>> => {
+			async (input: unknown): Promise<Outcome<unknown>> => {
 				calls.push([name, input]);
-				return { ok: true, value: name, warnings: [] };
+				return { ok: true, value: options.values?.[name] ?? name, warnings: [] };
 			},
 		]),
 	) as unknown as ShipfrApi;
@@ -402,7 +410,8 @@ describe("the network setting on", () => {
 	});
 
 	it("answers home and workspace to a page on this machine only, and showSettings to any page (ADR 0034)", async () => {
-		const { send, calls, fromPage } = setup();
+		const shown = { settings: {}, entries: [], path: "/home/dana/.local/share/shipfr/config.json" };
+		const { send, calls, fromPage, withToken } = setup({ values: { showSettings: shown } });
 		for (const path of [API_ROUTES.home, API_ROUTES.workspace]) {
 			const elsewhere = await send(`${NETWORK}${path}`, { headers: fromPage(NETWORK), body: "{}" });
 			expect(await refusal(elsewhere), path).toStrictEqual({ status: 403, reason: "local_only" });
@@ -422,12 +431,35 @@ describe("the network setting on", () => {
 			body: "{}",
 		});
 		expect(settings.status).toBe(200);
+		// ...but not where they are kept: a page is told no path on this machine. A token call is.
+		const read = (await settings.json()) as { value: Record<string, unknown> };
+		expect(read.value).toStrictEqual({ settings: {}, entries: [] });
+		const here = await send(`${LOOPBACK}${API_ROUTES.showSettings}`, {
+			peer: "127.0.0.1",
+			headers: fromPage(LOOPBACK),
+			body: "{}",
+		});
+		expect(((await here.json()) as { value: Record<string, unknown> }).value).toStrictEqual({
+			settings: {},
+			entries: [],
+		});
+		const token = await send(`${NETWORK}${API_ROUTES.showSettings}`, {
+			headers: withToken,
+			body: "{}",
+		});
+		expect(((await token.json()) as { value: unknown }).value).toStrictEqual(shown);
 		const set = await send(`${NETWORK}${API_ROUTES.setSettings}`, {
 			headers: fromPage(NETWORK),
 			body: JSON.stringify({ name: "limits.bulk_items", value: 5000 }),
 		});
 		expect(await refusal(set)).toStrictEqual({ status: 401, reason: "token" });
-		expect(calls.map(([name]) => name)).toStrictEqual(["home", "workspace", "showSettings"]);
+		expect(calls.map(([name]) => name)).toStrictEqual([
+			"home",
+			"workspace",
+			"showSettings",
+			"showSettings",
+			"showSettings",
+		]);
 	});
 
 	it("refuses a browser on a public peer, whatever it sends", async () => {

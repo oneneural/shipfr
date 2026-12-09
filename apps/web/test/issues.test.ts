@@ -587,22 +587,31 @@ describe("invalidationsFor", () => {
 	});
 
 	it("refreshes the project list too on a project change", () => {
-		for (const kind of ["project.added", "project.edited", "project.relocated"]) {
-			expect(invalidationsFor(change(kind, false))).toStrictEqual([
-				["projects"],
-				["project", "p-1"],
-				["requests", "p-1"],
-				["live-claims"],
-				["doc-links", "p-1"],
-				["search"],
-				["index"],
-				["activity"],
-				// The settings screen's reads of this machine (ADR 0034).
-				["health"],
-				["home"],
-				["workspace"],
-			]);
+		const common = [
+			["projects"],
+			["project", "p-1"],
+			["requests", "p-1"],
+			["live-claims"],
+			["doc-links", "p-1"],
+			["search"],
+			["index"],
+			["activity"],
+		];
+		// The settings screen's reads of this machine (ADR 0034) only when the registry or a project's place moved:
+		// health runs `doctor --all`, so a milestone, a view or a mount written by an agent leaves it be.
+		const machine = [["health"], ["home"], ["workspace"]];
+		for (const kind of [
+			"project.added",
+			"project.restored",
+			"project.relocated",
+			"project.checkouts_changed",
+			"project.archived",
+			"project.unarchived",
+			"project.unregistered",
+		]) {
+			expect(invalidationsFor(change(kind, false)), kind).toStrictEqual([...common, ...machine]);
 		}
+		expect(invalidationsFor(change("project.edited", false))).toStrictEqual(common);
 	});
 
 	it("refreshes only the settings on a setting's change (ADR 0034)", () => {

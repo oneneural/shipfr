@@ -14,6 +14,7 @@ import {
 	SERVICE_STOP_ROUTE,
 	type ServiceStatus,
 	type ServiceStop,
+	type SettingsShow,
 	type ShipfrApi,
 	type ShipfrError,
 	WEB_KEY_ROUTE,
@@ -513,7 +514,8 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 				);
 			}
 			try {
-				return answer(c, await call(api, method, input));
+				const outcome = await call(api, method, input);
+				return answer(c, browser ? forPage(method, outcome) : outcome);
 			} finally {
 				options.calls?.end();
 			}
@@ -666,6 +668,17 @@ function call(api: ShipfrApi, method: Method, input: unknown): Promise<Outcome<u
 			// The schema for `method` has checked that `input` is its argument.
 			return (api[method] as (input: unknown) => Promise<Outcome<unknown>>)(input);
 	}
+}
+
+/**
+ * What a page is told of an answer (ADR 0034): `showSettings` leaves out `path`, the data folder's `config.json`, since
+ * any page the service answers may read the settings, one on the network included. `workspace` and `home` name the
+ * data folder and the home to a page on this machine only (`LOCAL_ONLY`).
+ */
+function forPage(method: Method, outcome: Outcome<unknown>): Outcome<unknown> {
+	if (method !== "showSettings" || !outcome.ok) return outcome;
+	const { path: _path, ...rest } = outcome.value as SettingsShow;
+	return { ...outcome, value: rest };
 }
 
 function answer(c: Context, outcome: Outcome<unknown>, status?: number): Response {

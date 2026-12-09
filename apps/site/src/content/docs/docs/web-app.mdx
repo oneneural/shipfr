@@ -56,7 +56,7 @@ How it works: [ADR 0007](https://github.com/oneneural/shipfr/blob/main/docs/adr/
 - **A project:** its name, key, UID and description; its folder, home branch, attached checkouts and the project it was forked from; its workflow's states; its doc mounts, with Mount a folder and Unmount; its repositories and this machine's bindings; and Archive.
 - **Everything else is read-only,** with the command that changes it and a copy button, such as `shipfr settings set limits.document_bytes 2MiB` or `shipfr service set --network`. No page changes a limit: only you do, from a terminal.
 - **Live:** a value set with `shipfr settings set`, a mount, a relocate or a checkout shows on an open screen without a reload.
-- **On this machine only:** a page opened from another machine shows the limits, but not health, the home or the data folder, which name paths on this machine.
+- **On this machine only:** a page opened from another machine shows the limits and retention, but not health, the home, the data folder or where the settings are kept, which name paths on this machine.
 
 Templates and custom fields have no file format yet, so a project has none to set ([ADR 0034](https://github.com/oneneural/shipfr/blob/main/docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#one-settings-screen-ship-193-call-5)).
 

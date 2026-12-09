@@ -43,7 +43,9 @@ export function settingsShow(show: SettingsShow, ctx: HumanContext): string {
 		entry.is_default ? style.dim("default") : style.ok("set"),
 		style.dim(boundsText(entry)),
 	]);
-	return `${columns([["Setting", "Value", "", "Bounds"], ...rows]).join("\n")}\n${style.dim(`In ${tilde(show.path, ctx.home)}. Change one with \`shipfr settings set <name> <value>\`.`)}\n`;
+	// The CLI is always told the path; only a page's answer leaves it out (ADR 0034).
+	const where = show.path === undefined ? "" : `In ${tilde(show.path, ctx.home)}. `;
+	return `${columns([["Setting", "Value", "", "Bounds"], ...rows]).join("\n")}\n${style.dim(`${where}Change one with \`shipfr settings set <name> <value>\`.`)}\n`;
 }
 
 export function settingsSet(set: SettingsSet, ctx: HumanContext): string {

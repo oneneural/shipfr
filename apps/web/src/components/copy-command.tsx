@@ -3,7 +3,10 @@ import { type ReactElement, useEffect, useState } from "react";
 import { Button } from "./ui/button.tsx";
 import { Tooltip } from "./ui/tooltip.tsx";
 
-/** A command to run in a terminal, with a button that copies it. The check fades after a second. */
+/**
+ * A command to run in a terminal, with a button that copies it. The check fades after a second. `data-command` holds
+ * the command, as `InlineCommand`'s does, so a test checks every command a screen shows against the CLI.
+ */
 export function CopyCommand({ command }: { command: string }): ReactElement {
 	const [copied, setCopied] = useState(false);
 	useEffect(() => {
@@ -12,7 +15,10 @@ export function CopyCommand({ command }: { command: string }): ReactElement {
 		return () => clearTimeout(timer);
 	}, [copied]);
 	return (
-		<div className="flex h-10 items-center justify-between gap-2 rounded-sm border border-border bg-card pr-1.5 pl-3">
+		<div
+			data-command={command}
+			className="flex h-10 items-center justify-between gap-2 rounded-sm border border-border bg-card pr-1.5 pl-3"
+		>
 			<code className="truncate font-mono text-[13px]">
 				<span className="select-none text-muted-foreground">$ </span>
 				{command}
