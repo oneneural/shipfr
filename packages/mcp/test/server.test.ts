@@ -173,6 +173,7 @@ function fakeApi(
 		importFile: answer("importFile"),
 		showSettings: answer("showSettings"),
 		setSettings: answer("setSettings"),
+		pruneProject: answer("pruneProject"),
 		bindRepository: answer("bindRepository"),
 		unbindRepository: answer("unbindRepository"),
 	};
@@ -2664,8 +2665,9 @@ describe("settings_show (ADR 0033)", () => {
 		expect(tools.filter((t) => /settings/.test(t.name)).map((t) => t.name)).toStrictEqual([
 			"settings_show",
 		]);
-		// No tool's call reaches setSettings.
+		// No tool's call reaches setSettings, nor pruneProject (ADR 0033: only a person prunes).
 		expect(TOOLS.filter((t) => String(t.call).includes("setSettings"))).toStrictEqual([]);
+		expect(TOOLS.filter((t) => String(t.call).includes("pruneProject"))).toStrictEqual([]);
 	});
 });
 

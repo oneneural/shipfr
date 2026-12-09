@@ -241,6 +241,10 @@ function projectRest(keys: ReadonlySet<string>): (segments: readonly string[]) =
  */
 function recordName(folder: string, name: string, keys: ReadonlySet<string>): string {
 	if (folder === "workflows" && WORKFLOW_NAMES.has(name)) return name;
+	// A record's temporary file (what `shipfr prune` kept aside, ADR 0033): the record's name as shown, then the
+	// process number and hex ShipFR gave it, which hold no words.
+	const temp = RECORD_TEMP.exec(name);
+	if (temp !== null) return `.${recordName(folder, temp[1] as string, keys)}${temp[2]}`;
 	const keyed = ISSUE_ID.exec(name);
 	const series = RECORD_ID.exec(name);
 	const id =
@@ -261,6 +265,9 @@ function recordName(folder: string, name: string, keys: ReadonlySet<string>): st
 		? `${named}${ext}`
 		: `${named}-…${ext}`;
 }
+
+/** A record's temporary name: `.<record>.md.<pid>.<8 hex>.tmp`. */
+const RECORD_TEMP = /^\.(.+\.md)(\.\d+\.[0-9a-f]{8}\.tmp)$/;
 
 /** Path segments in the data folder: its own names stay, any other (a backup's name, a holder's) is hidden. */
 function dataRest(segments: readonly string[]): string {

@@ -698,12 +698,14 @@ export interface RenameEntryPlan {
 }
 
 /**
- * Whether a journal entry only keeps a settled rename's warnings (ADR 0027) until a successful write tells them: it
- * settles no file, moves no claim epoch and blocks nothing.
+ * Whether a journal entry only keeps warnings until a successful write tells them: a settled rename's (ADR 0027), or
+ * a settled removal's file kept aside (ADR 0033). It settles no file, moves no claim epoch and blocks nothing.
  */
 export function isToTell(entry: Pick<WriteEntry, "operation" | "planned">): boolean {
 	return (
-		entry.operation === "doc.rename" &&
+		(entry.operation === "doc.rename" ||
+			entry.operation === "evidence.remove" ||
+			entry.operation === "execution.remove") &&
 		Array.isArray((entry.planned as RenameEntryPlan | null)?.warnings)
 	);
 }

@@ -28,6 +28,7 @@ import { registerReview } from "./commands/issue-review.ts";
 import { registerMcp } from "./commands/mcp.ts";
 import { registerMilestone } from "./commands/milestone.ts";
 import { registerProject, registerWorkspace } from "./commands/project.ts";
+import { registerPrune } from "./commands/prune.ts";
 import { registerRelease } from "./commands/release.ts";
 import { registerAsk, registerRequest } from "./commands/request.ts";
 import { registerSearch } from "./commands/search.ts";
@@ -159,6 +160,7 @@ export function buildProgram(
 	registerAgent(cli, program);
 	registerService(cli, program);
 	registerSettings(cli, program);
+	registerPrune(cli, program);
 	registerMcp(cli, program);
 	const secret = addSecretFlag(program);
 	const table = commandTable(program);

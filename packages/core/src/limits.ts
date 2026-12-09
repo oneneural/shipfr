@@ -1,5 +1,7 @@
 import {
+	ACTIVITY_KINDS,
 	DEFAULT_LIMITS,
+	DEFAULT_RETENTION,
 	type Diagnostic,
 	LIMIT_NAMES,
 	LIMIT_SPECS,
@@ -7,6 +9,10 @@ import {
 	type LimitName,
 	type Limits,
 	type Outcome,
+	RETENTION_NAMES,
+	RETENTION_SPECS,
+	type RetentionName,
+	type RetentionSet,
 	SETTING_NAMES,
 	type SettingEntry,
 	type SettingName,
@@ -17,7 +23,8 @@ import {
 	type ShipfrError,
 } from "@shipfr/contracts";
 import { failure, success } from "./outcome.ts";
-import { type ContentReader, PortFailure, type Ports } from "./ports.ts";
+import { type ContentReader, PortFailure, type Ports, type RetentionValue } from "./ports.ts";
+import { retentionValue } from "./retention.ts";
 
 // Size limits (ADR 0033, SHIP-107): one refusal, `limit.exceeded`, for every write and operation over a limit, and the
 // settings commands that change them.
@@ -158,8 +165,14 @@ export function settingValue(limit: LimitName, given: number | string): number |
 		: `"${given}" is not a whole number`;
 }
 
-function settingsOf(limits: Partial<Limits>): Settings {
-	return { limits: { ...DEFAULT_LIMITS, ...limits } };
+function settingsOf(set: {
+	readonly limits: Partial<Limits>;
+	readonly retention: RetentionSet;
+}): Settings {
+	return {
+		limits: { ...DEFAULT_LIMITS, ...set.limits },
+		retention: { ...DEFAULT_RETENTION, ...set.retention },
+	};
 }
 
 function settingsStore(ports: Pick<Ports, "settings">): NonNullable<Ports["settings"]> {
@@ -172,24 +185,40 @@ function settingsStore(ports: Pick<Ports, "settings">): NonNullable<Ports["setti
 	return ports.settings;
 }
 
-/** `showSettings` (ADR 0033): every limit with its value, default and bounds. Reads only. */
+/** One retention setting as `settings show` lists it. */
+function retentionEntry(name: RetentionName, settings: Settings, set: RetentionSet): SettingEntry {
+	const spec = RETENTION_SPECS[name];
+	const base = {
+		name: `retention.${name}` as const,
+		value: settings.retention[name],
+		default: spec.default,
+		is_default: set[name] === undefined,
+	};
+	if (spec.kind === "number") return { ...base, min: spec.min, max: spec.max, unit: spec.unit };
+	if (spec.kind === "kinds")
+		return { ...base, min: null, max: null, unit: "kinds", choices: ACTIVITY_KINDS };
+	return { ...base, min: null, max: null, unit: "choice", choices: spec.choices };
+}
+
+/** `showSettings` (ADR 0033): every limit and retention setting with its value, default and bounds. Reads only. */
 export async function showSettings(ports: Pick<Ports, "settings">): Promise<Outcome<SettingsShow>> {
 	const store = settingsStore(ports);
 	const set = await store.read();
 	const settings = settingsOf(set);
-	const entries = LIMIT_NAMES.map((name): SettingEntry => {
+	const limits = LIMIT_NAMES.map((name): SettingEntry => {
 		const spec = LIMIT_SPECS[name];
 		return {
 			name: `limits.${name}`,
 			value: settings.limits[name],
 			default: spec.default,
-			is_default: set[name] === undefined,
+			is_default: set.limits[name] === undefined,
 			min: spec.min,
 			max: spec.max,
 			unit: spec.unit,
 		};
 	});
-	return success({ settings, entries, path: store.path });
+	const retention = RETENTION_NAMES.map((name) => retentionEntry(name, settings, set.retention));
+	return success({ settings, entries: [...limits, ...retention], path: store.path });
 }
 
 /**
@@ -208,11 +237,15 @@ export async function setSettings(
 			details: { field: "name", name: input.name },
 		});
 	}
+	if (name.startsWith("retention.")) return setRetention(ports, name, input.value);
 	const limit = limitOf(name);
 	const spec = LIMIT_SPECS[limit];
 	let value: number | null = null;
 	if (input.value !== null) {
-		const parsed = settingValue(limit, input.value);
+		const parsed =
+			typeof input.value === "number" || typeof input.value === "string"
+				? settingValue(limit, input.value)
+				: `${JSON.stringify(input.value)} is not a whole number`;
 		if (typeof parsed === "string") {
 			return failure("invalid_input", `${parsed}, so ${name} stays as it is.`, {
 				hint: `Give a whole number from ${grouped(spec.min)} to ${grouped(spec.max)}${spec.unit === "bytes" ? " bytes, or a size such as 2MiB" : ""}.`,
@@ -231,9 +264,11 @@ export async function setSettings(
 		}
 		value = parsed;
 	}
-	const written = await settingsStore(ports).setLimit(limit, value);
-	const previous = settingsOf(written.previous);
-	const settings = settingsOf(written.next);
+	const store = settingsStore(ports);
+	const before = await store.read();
+	const written = await store.setLimit(limit, value);
+	const previous = settingsOf({ limits: written.previous, retention: before.retention });
+	const settings = settingsOf({ limits: written.next, retention: before.retention });
 	const running = limit === "request_bytes" ? await ports.runningService?.() : null;
 	const restart =
 		running !== undefined &&
@@ -250,6 +285,51 @@ export async function setSettings(
 			]
 		: [];
 	return success({ name, previous, settings, restart_needed: restart }, warnings);
+}
+
+/** `setSettings` for `retention.<name>`: the value checked by its kind and bounds, then written. */
+async function setRetention(
+	ports: Pick<Ports, "settings">,
+	name: SettingName,
+	given: SettingsSetInput["value"],
+): Promise<Outcome<SettingsSet>> {
+	const key = name.slice("retention.".length) as RetentionName;
+	const spec = RETENTION_SPECS[key];
+	let value: RetentionValue | null = null;
+	if (given !== null) {
+		const parsed = retentionValue(key, given);
+		const hint =
+			spec.kind === "number"
+				? `Give a whole number of ${spec.unit} from ${grouped(spec.min)} to ${grouped(spec.max)}.`
+				: spec.kind === "choice"
+					? `Give ${spec.choices.join(" or ")}.`
+					: `Give kinds separated by commas, from ${ACTIVITY_KINDS.join(", ")}.`;
+		if (!parsed.ok) {
+			return failure("invalid_input", `${parsed.message}, so ${name} stays as it is.`, {
+				hint,
+				details: { field: "value", name },
+			});
+		}
+		const chosen = parsed.value;
+		if (
+			spec.kind === "number" &&
+			typeof chosen === "number" &&
+			(chosen < spec.min || chosen > spec.max)
+		) {
+			return failure(
+				"invalid_input",
+				`${name} takes a whole number from ${grouped(spec.min)} to ${grouped(spec.max)}, and ${grouped(chosen)} is out of that range, so nothing was written.`,
+				{ hint, details: { field: "value", name, min: spec.min, max: spec.max, value: chosen } },
+			);
+		}
+		value = chosen;
+	}
+	const store = settingsStore(ports);
+	const before = await store.read();
+	const written = await store.setRetention(key, value);
+	const previous = settingsOf({ limits: before.limits, retention: written.previous });
+	const settings = settingsOf({ limits: before.limits, retention: written.next });
+	return success({ name, previous, settings, restart_needed: false });
 }
 
 function limitOf(name: SettingName): LimitName {

@@ -74,6 +74,7 @@ export type ErrorCode =
 	| "workflow.transition_refused"
 	| "edit.refused"
 	| "content.secret"
+	| "retention.transcript_refused"
 	| "review.person_required"
 	| "request.resolved"
 	| "control.acknowledged"
@@ -205,6 +206,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"workflow.transition_refused": "validation_failed",
 	"edit.refused": "validation_failed",
 	"content.secret": "validation_failed",
+	"retention.transcript_refused": "validation_failed",
 	"review.person_required": "validation_failed",
 	"request.resolved": "conflict",
 	"control.acknowledged": "conflict",

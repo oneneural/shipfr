@@ -58,6 +58,7 @@ export const GROUPS: Readonly<Record<string, CommandGroup>> = {
 	backup: "import-export",
 	service: "machine",
 	settings: "machine",
+	prune: "machine",
 	index: "machine",
 	activity: "machine",
 	diagnostics: "machine",

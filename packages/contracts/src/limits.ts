@@ -3,6 +3,7 @@ import { MAX_DOCUMENT_BYTES } from "./docs.ts";
 import { EXPORT_FILE_MAX_BYTES } from "./export-archive.ts";
 import { MAX_IMAGE_BYTES } from "./images.ts";
 import { BUNDLE_MAX_BYTES } from "./import-bundle.ts";
+import type { Retention, RetentionName } from "./retention.ts";
 
 // Size limits (ADR 0033, SHIP-107): machine-wide settings, `limits` in the data folder's `config.json`. A write or an
 // operation over one is refused with `limit.exceeded`; a read, serve or archive that skips a file over one keeps its
@@ -69,10 +70,10 @@ export interface LimitExceededDetails {
 	readonly path?: string;
 }
 
-/** A setting's name: `limits.<name>` (SHIP-346.8 adds `retention.<name>`). */
-export type SettingName = `limits.${LimitName}`;
+/** A setting's name: `limits.<name>` or `retention.<name>`. */
+export type SettingName = `limits.${LimitName}` | `retention.${RetentionName}`;
 
-/** Every setting's name, in the order `shipfr settings show` lists them. */
+/** Every setting's name, in the order `shipfr settings show` lists them: the limits, then retention. */
 export const SETTING_NAMES: readonly SettingName[] = [
 	"limits.document_bytes",
 	"limits.image_bytes",
@@ -80,23 +81,42 @@ export const SETTING_NAMES: readonly SettingName[] = [
 	"limits.request_bytes",
 	"limits.bulk_items",
 	"limits.import_bytes",
+	"retention.activity_days",
+	"retention.activity_entries",
+	"retention.activity_kinds",
+	"retention.evidence_days",
+	"retention.executions_days",
+	"retention.transcripts",
 ];
 
 /** The settings in effect, each at its value or its default. */
 export interface Settings {
 	readonly limits: Limits;
+	readonly retention: Retention;
 }
+
+/**
+ * What a setting counts: bytes or items (a limit), days or entries (retention), activity kinds (a list), or one of a
+ * few words (`choices`).
+ */
+export type SettingUnit = LimitUnit | "days" | "entries" | "kinds" | "choice";
+
+/** A setting's value: a number, a word, a list of activity kinds, or null (none: kept for ever, or every kind). */
+export type SettingValue = number | string | readonly string[] | null;
 
 /** One setting as `shipfr settings show` lists it. */
 export interface SettingEntry {
 	readonly name: SettingName;
-	readonly value: number;
-	readonly default: number;
+	readonly value: SettingValue;
+	readonly default: SettingValue;
 	/** True when `config.json` doesn't set it. */
 	readonly is_default: boolean;
-	readonly min: number;
-	readonly max: number;
-	readonly unit: LimitUnit;
+	/** The lowest and highest number; null for a setting that isn't a number. */
+	readonly min: number | null;
+	readonly max: number | null;
+	readonly unit: SettingUnit;
+	/** The values it takes, for a list or a choice (every activity kind, or the words); absent for a number. */
+	readonly choices?: readonly string[];
 }
 
 /** `showSettings`: the settings in effect and each one's default and bounds. */
@@ -109,11 +129,12 @@ export interface SettingsShow {
 
 /**
  * `setSettings`: one setting to a value, or back to its default (`value` null, `shipfr settings unset`). A size takes
- * bytes (a whole number) or a string with a unit: `2MiB`, `512KiB`, `1GiB`.
+ * bytes (a whole number) or a string with a unit: `2MiB`, `512KiB`, `1GiB`. `retention.activity_kinds` takes a list,
+ * or a string of kinds separated by commas.
  */
 export interface SettingsSetInput {
 	readonly name: string;
-	readonly value: number | string | null;
+	readonly value: number | string | readonly string[] | null;
 }
 
 /** What `setSettings` wrote. */

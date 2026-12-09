@@ -55,6 +55,10 @@ Node's compile cache is kept outside it, in the platform's cache folder ([below]
 - **`limits`** (top level, [ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8)): the size limits, `{ "document_bytes": 2097152, "bulk_items": 200 }`, written by `shipfr settings set` and `unset` under the registry lock (`createSettingsFile`; every entry and unknown key kept, inside `limits` too).
   Each is a whole number within its bounds (`LIMIT_SPECS`); absent is the default, and a limit set back to its default is removed, `limits` with it once empty.
   Any other value, or a `limits` that isn't an object, is `store.registry_invalid`.
+- **`retention`** (top level, [ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#retention-ship-201-call-9)): what ShipFR keeps, `{ "activity_days": 30, "activity_kinds": ["issue.moved"], "evidence_days": 365, "transcripts": "refuse" }`, written by the same commands and the same lock, every other key kept.
+  The days and entries are whole numbers within `RETENTION_SPECS`, `activity_kinds` a non-empty list of kind names, `transcripts` `"keep"` or `"refuse"`; a default is removed (a kinds list naming every kind is the default), `retention` with it once empty.
+  A kind this ShipFR doesn't know is left out when read (a list of only such kinds reads as every kind) and kept in the file when the kinds are set; any other bad value is `store.registry_invalid`.
+  One cached reader per data folder (`createSettingsCache`, parsed again only when the file's inode, size or time changes) is shared by `createFileLimits` and `createFileRetention`.
   `createFileLimits` reads them without the lock, cached until the file's inode, size or modification time changes, so a running service follows a change at its next call (`request_bytes` only at its next start).
 - **`archived_at`** in an entry marks an archived project ([ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md)): a UTC timestamp to the second, in the form of `added_at`, set by `project archive` and removed by `project unarchive`.
   A value that isn't a string makes the registry `store.registry_invalid`.
@@ -202,7 +206,7 @@ It is this machine's only: it is never in a project, never committed, and nothin
   One table, `activity`: `seq` (`INTEGER PRIMARY KEY AUTOINCREMENT`, the order and the paging cursor), the entry's time (as text and milliseconds), project UID and key, kind, origin, actor and agent (each also folded to lower case for the filter), issue UID, ID and file, document path, mount and previous path, comment ID, execution ID and outcome, the changed fields as JSON, a move's from and to, a Git link (JSON), a review's ID and decision, an evidence record (JSON: its ID, outcome, provenance and criteria), a move's override (JSON: its reason and review), and `allow_secret` (0 or 1: the write added a secret because it said `allow_secret`).
   The first write migrates an older log in place in one transaction, keeping its entries; a read never does, and reads its rows without what the later columns hold. An older ShipFR then finds a newer schema and shows activity as unavailable ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md#2026-12-06-overrides-and-schema-5-ship-3295)).
   Indexes on project, folded actor, folded agent (each with `seq`) and time. No titles or bodies: titles are read from the index or the files when the log is read.
-- **Retention:** 90 days and 100,000 entries. Recording prunes at most once an hour per process, by the new entry's time: rows older than 90 days, then the oldest beyond 100,000.
+- **Retention:** 90 days and 100,000 entries by default, or `config.json`'s `retention.activity_days` and `activity_entries`, asked at each entry (the store's `retention` option). Recording prunes at most once an hour per process, and at once when either value changed, by the new entry's time: rows older than the days, then the oldest beyond the entries. `activity_days` 0 records nothing, so nothing is pruned; a `config.json` that can't be read keeps the defaults. `activity_kinds` is applied by core's sink, before the store.
 - **Recording never fails a write.** It runs inside the write's project lock with a 5 s busy timeout. A file ShipFR can't use (`unreadable`, `not_a_file` (a link or folder), `not_a_database`, `foreign` (another program's `application_id`), `newer_schema`, `damaged` (fails `quick_check`)) is left exactly as it was and the entry skipped; it is checked again only when the file's `lstat` changes. A busy file skips that entry. The service logs the first skip of each reason.
 - **Reading:** opened read-only. No file, or an empty one, reads as no activity (an empty page); one that can't be used answers an empty page with the warning `activity.unavailable`.
   A page is one query: the projects in scope, the actor (actor or agent, any case), the kinds, `seq` below the cursor, newest first, one row more than the limit to tell whether there are older ones. A row of a kind this build doesn't know is skipped.
@@ -214,7 +218,7 @@ Every write to an issue file, keyed or not, is recorded in `runtime.sqlite` befo
 so a process killed at any step (a crash, a power cut, `kill -9`) leaves the issue consistent and the next write knows what to finish.
 
 **An entry** (table `writes`) holds the operation (`issue.create`, `issue.edit`, `doc.mount`, `doc.unmount`, `workflow.use`, `execution.start`, `execution.append`, `milestone.create`, `milestone.edit`, `epic.create`, `epic.edit`, `cycle.create`, `cycle.edit`, `release.create`, `release.edit`, `workflow.create` and `import.backlog` (the Backlog.md import's files and descriptor writes),
-or `issue.submit` for a submit's status write; `project.upgrade` for one file of a format upgrade, its file named relative to `.shipfr/`, settled forward or back by its revision), the idempotency key (or none), the project UID, the issue's UID and ID (none for a descriptor write), the file name in `.shipfr/issues/` (`project.md` for a descriptor write, in `.shipfr/`), the revision an edit expects (none for a create:
+or `issue.submit` for a submit's status write; `project.upgrade` for one file of a format upgrade, its file named relative to `.shipfr/`, settled forward or back by its revision; `evidence.remove` and `execution.remove` for one file `shipfr prune` removes, below), the idempotency key (or none), the project UID, the issue's UID and ID (none for a descriptor write), the file name in `.shipfr/issues/` (`project.md` for a descriptor write, in `.shipfr/`), the revision an edit expects (none for a create:
 the name must be free), the revision of the bytes it writes, the names of its temporary files, for a keyed edit the result as known before the write, and when it started.
 A finished write's entry is deleted, so the table holds only interrupted writes.
 
@@ -256,6 +260,18 @@ The write's key stays `pending` until it expires.
 and are journaled and settled the same way: rolled forward or back by the descriptor's revision, or blocked when it changed meanwhile.
 A blocked descriptor write blocks only the next mount or unmount (`conflict.write_interrupted`, cleared by one with the descriptor's current `--expected-revision`); issue writes are unaffected.
 Settling removes only the writer's own temporary files of `project.md` in `.shipfr/`.
+
+**A prune's removal** (`removeRecordFile`, [ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#shipfr-prune)) is one entry per file: its path relative to the project (`.shipfr/evidence/ATL-42-ev3.md`, only `.shipfr/evidence/` or `.shipfr/executions/`, never hidden or nested), the listed digest as the expected revision, an empty new revision, one temporary name and no issue UID, so it never blocks an issue's writes.
+The store reads the file and compares its digest, records the entry, renames the file to its temporary name, hashes that, and unlinks it only at the listed digest. A file changed in between is put back under its name if that is free, by a link or, where links are refused (`EPERM`, `ENOTSUP` on exFAT or a network share), a rename; else it is left under the temporary name, which the answer names as `prune.kept_aside`, and the entry ends with nothing deleted. A hash or delete that fails after the move puts the listed file back the same way and answers `kept`: nothing after the move throws.
+`listRemovalTemps` lists the hidden temporary files left in the two folders, for `shipfr diagnostics`.
+`readRemoval` tells settling what is at each name, and `dropRemovalTemp` removes the temporary file only when it holds the listed bytes, answering the name of one it leaves:
+
+| It finds | So the removal | ShipFR |
+| --- | --- | --- |
+| No file; the temporary file at the expected revision, or none | Landed | Rolls forward: the temporary file goes, then the entry; no activity entry |
+| The file at the expected revision, no temporary file | Never landed | Rolls back: the entry goes, and the next prune lists the file again |
+| No file; a temporary file of another revision | Moved aside, then changed | The temporary file stays, warned as `prune.kept_aside`: the entry is replaced by one keeping the warning until a write's answer carries it |
+| Anything else (the file changed, or restored beside its moved copy) | Can't be told | Both stay, and the entry is `blocked` until a prune that lists the file as it is now |
 
 **Limits.** A create rolled back because its file is gone can't tell a write that never landed from an issue someone deleted just after it was created; a retry with the same key creates it again.
 Without a service, settling waits for the next write to the project, so interrupted writes in a project nobody writes to stay recorded until the service next starts (reads are unaffected).
@@ -464,7 +480,7 @@ There is no function to change or remove a review. Core decides every value and 
 ## Evidence files
 
 `listEvidenceFiles`, `readEvidenceFile`, `stampEvidenceFiles`, `createEvidenceFile` and `settleEvidenceWrite` do for `.shipfr/evidence/<issue ID>-ev<n>.md` what the comment functions do for `.shipfr/comments/` ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#evidence)).
-There is no function to change or remove a record, and no key: evidence isn't sealed. Core decides every value, its provenance and whether it is stale ([evidence](../../core/docs/evidence.md)).
+There is no function to change a record, and no key: evidence isn't sealed. Only `shipfr prune` removes one, through `removeRecordFile` (the write journal, above). Core decides every value, its provenance and whether it is stale ([evidence](../../core/docs/evidence.md)).
 
 ## Request files
 

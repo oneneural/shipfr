@@ -391,6 +391,45 @@ describe("retention", () => {
 		expect(read.kind === "read" && read.records.map((r) => r.seq)).toStrictEqual([6, 5, 4]);
 	});
 
+	it("follows the retention chosen in config.json, pruning at once when it changes (ADR 0033)", async () => {
+		const data = tempFolder();
+		let chosen = { days: 90, entries: 100_000 };
+		const store = open(data, { retention: () => chosen });
+		store.record(entry(1, { at: "2026-12-01T00:00:00Z" }));
+		store.record(entry(2, { at: "2026-12-05T00:00:00Z" }));
+		store.record(entry(3, { at: "2026-12-05T12:00:00Z" }));
+		let read = await store.read(all);
+		expect(read.kind === "read" && read.records).toHaveLength(3);
+		// One day: the entry of 2026-12-01 goes with the next record, within the hour.
+		chosen = { days: 1, entries: 100_000 };
+		store.record(entry(4, { at: "2026-12-05T12:00:01Z" }));
+		read = await store.read(all);
+		expect(read.kind === "read" && read.records.map((r) => r.seq)).toStrictEqual([4, 3, 2]);
+		chosen = { days: 1, entries: 2 };
+		store.record(entry(5, { at: "2026-12-05T12:00:02Z" }));
+		read = await store.read(all);
+		expect(read.kind === "read" && read.records.map((r) => r.seq)).toStrictEqual([5, 4]);
+		// Recording off (0) keeps what is there by the defaults; a setting that can't be read does too.
+		chosen = { days: 0, entries: 1000 };
+		store.record(entry(6, { at: "2026-12-05T12:00:03Z" }));
+		read = await store.read(all);
+		expect(read.kind === "read" && read.records.map((r) => r.seq)).toStrictEqual([6, 5, 4]);
+	});
+
+	it("keeps the defaults when the retention can't be read", async () => {
+		const data = tempFolder();
+		const store = open(data, {
+			pruneEveryMs: 0,
+			retention: () => {
+				throw new Error("config.json is not valid JSON");
+			},
+		});
+		store.record(entry(1, { at: "2026-12-01T00:00:00Z" }));
+		store.record(entry(2, { at: "2026-12-05T00:00:00Z" }));
+		const read = await store.read(all);
+		expect(read.kind === "read" && read.records).toHaveLength(2);
+	});
+
 	it("prunes at most once an hour by default, by the entries' own times", async () => {
 		const data = tempFolder();
 		const store = open(data, { maxEntries: 1 });

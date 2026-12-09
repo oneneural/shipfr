@@ -442,6 +442,9 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		if (rotated.ended > 0) claimsReset(ports.events, project);
 	}
 	const blocked: InterruptedWrite[] = [];
+	/** What settling a removal left to tell: a file kept under its temporary name (ADR 0033), and the entries keeping it. */
+	const removals: Diagnostic[] = [];
+	const removalsToTell: string[] = [];
 	let settled = 0;
 	// A rename's own entry goes last: its steps' entries are settled first, so it finishes from the files they left.
 	const renames = entries.filter((entry) => entry.operation === "doc.rename");
@@ -452,6 +455,58 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		}
 		if (entry.operation === "doc.rename") continue;
 		settled += 1;
+		if (isRemoval(entry) && isToTell(entry)) {
+			// A kept-aside warning a settle before this one kept: told now, ended once a write's answer carries it.
+			settled -= 1;
+			removals.push(...((entry.planned as { warnings: Diagnostic[] }).warnings ?? []));
+			removalsToTell.push(entry.id);
+			continue;
+		}
+		if (isRemoval(entry)) {
+			// A removal by `shipfr prune` (ADR 0033): read the name and the temporary name, then the settle table.
+			const found = await content.readRemoval(project.path, entry);
+			const expected = entry.expectedRevision;
+			if (found.file === null && (found.temp === null || found.temp === expected)) {
+				// Landed: the file is gone; its listed bytes, if still aside, go too. No activity entry (the journal's rule).
+				await content.dropRemovalTemp(project.path, entry);
+				await runtime.endWrite(entry.id, { key: null, receipt: null }, clock.now());
+			} else if (found.file !== null && found.file === expected && found.temp === null) {
+				// Never landed: the next prune lists the file again.
+				await runtime.endWrite(entry.id, { key: null, receipt: null }, clock.now());
+			} else if (found.file === null) {
+				// Moved aside, then changed: never deleted, since its bytes were never listed. Told, so a person renames it
+				// back: kept in an entry of its own until a write's answer carries it, made before this one ends, so a kill
+				// between the two loses nothing (as a rename's warnings are kept).
+				const warning = keptAsideWarning(entry.file, entry.temps[0] ?? "a temporary file");
+				const kept = await runtime.beginWrite({
+					projectUid: entry.projectUid,
+					operation: entry.operation,
+					key: null,
+					issueUid: null,
+					issueId: entry.issueId,
+					file: entry.file,
+					expectedRevision: entry.expectedRevision,
+					newRevision: "",
+					temps: [],
+					planned: { warnings: [warning] },
+					startedAt: clock.now().toISOString(),
+				});
+				await runtime.endWrite(entry.id, { key: null, receipt: null }, clock.now());
+				removals.push(warning);
+				removalsToTell.push(kept);
+			} else {
+				// Made again, edited, or restored beside its moved copy: can't be told, so both stay as they are.
+				const at = clock.now();
+				await runtime.blockWrite(entry.id, found.file, at);
+				blocked.push({
+					...entry,
+					state: "blocked",
+					currentRevision: found.file,
+					blockedAt: at.toISOString(),
+				});
+			}
+			continue;
+		}
 		if (isUpgradeWrite(entry)) {
 			// `project upgrade` (ADR 0032): the file is relative to `.shipfr/`, replaced whole by one rename.
 			const read = await content.shipfrFileRevision(project.path, entry.file);
@@ -639,8 +694,8 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 			});
 		}
 	}
-	const warnings: Diagnostic[] = [];
-	const toTell: string[] = [];
+	const warnings: Diagnostic[] = [...removals];
+	const toTell: string[] = [...removalsToTell];
 	for (const entry of renames) {
 		if (entry.state === "blocked") continue;
 		if (!isToTell(entry)) settled += 1;
@@ -798,36 +853,38 @@ export function interrupted<T>(
 											? "acknowledging a control on"
 											: entry.operation === "project.upgrade"
 												? "upgrading a file of"
-												: entry.operation === "issue.create" ||
-														entry.operation === "doc.create" ||
-														entry.operation === "milestone.create" ||
-														entry.operation === "epic.create" ||
-														entry.operation === "cycle.create" ||
-														entry.operation === "release.create" ||
-														entry.operation === "view.save" ||
-														entry.operation === "workflow.create"
-													? "creating"
-													: entry.operation === "view.remove"
-														? "removing"
-														: entry.operation === "import.backlog"
-															? "importing Backlog.md into"
-															: isImportConfigWrite(entry)
-																? "writing the import config of"
-																: entry.operation === "doc.mount"
-																	? "mounting documents in"
-																	: entry.operation === "doc.unmount"
-																		? "unmounting documents from"
-																		: entry.operation === "workflow.use"
-																			? "choosing the workflow of"
-																			: entry.operation === "project.bind"
-																				? "binding a repository to"
-																				: entry.operation === "project.unbind"
-																					? "unbinding a repository from"
-																					: isExecutionWrite(entry)
-																						? "writing the execution of"
-																						: entry.operation === "issue.submit"
-																							? "submitting"
-																							: "editing";
+												: isRemoval(entry)
+													? "removing a file of"
+													: entry.operation === "issue.create" ||
+															entry.operation === "doc.create" ||
+															entry.operation === "milestone.create" ||
+															entry.operation === "epic.create" ||
+															entry.operation === "cycle.create" ||
+															entry.operation === "release.create" ||
+															entry.operation === "view.save" ||
+															entry.operation === "workflow.create"
+														? "creating"
+														: entry.operation === "view.remove"
+															? "removing"
+															: entry.operation === "import.backlog"
+																? "importing Backlog.md into"
+																: isImportConfigWrite(entry)
+																	? "writing the import config of"
+																	: entry.operation === "doc.mount"
+																		? "mounting documents in"
+																		: entry.operation === "doc.unmount"
+																			? "unmounting documents from"
+																			: entry.operation === "workflow.use"
+																				? "choosing the workflow of"
+																				: entry.operation === "project.bind"
+																					? "binding a repository to"
+																					: entry.operation === "project.unbind"
+																						? "unbinding a repository from"
+																						: isExecutionWrite(entry)
+																							? "writing the execution of"
+																							: entry.operation === "issue.submit"
+																								? "submitting"
+																								: "editing";
 	const revisions =
 		entry.expectedRevision === null
 			? `it now holds other bytes than ShipFR was writing (${short(entry.newRevision)})`
@@ -838,21 +895,23 @@ export function interrupted<T>(
 		{
 			hint: isImportConfigWrite(entry)
 				? `Look at ${file}, then run \`shipfr import bundle <bundle> --dry-run\` again: it reads the file as it is.`
-				: isUpgradeWrite(entry)
-					? `Look at ${file}, then run \`shipfr project upgrade --dry-run\` again: it reads the file as it is.`
-					: entry.operation === "doc.rename"
-						? `Look at ${file} and the path it was going to, and remove the one you don't want: until then a wiki link by a name they share, or their record ID, names both. Rename again with \`shipfr doc rename\` if you kept ${file}.`
-						: isDocumentWrite(entry)
-							? current === null
-								? `Look at ${file}, then run the write again.`
-								: `Check it with \`shipfr doc show ${file}\`, then run \`shipfr doc update ${file} --expected-revision ${short(current)}\` with the change you want.`
-							: isDescriptorWrite(entry)
+				: isRemoval(entry)
+					? `Look at ${file} and any temporary file beside it, then run \`shipfr prune --dry-run\` again: a prune that lists the file as it is now goes on.`
+					: isUpgradeWrite(entry)
+						? `Look at ${file}, then run \`shipfr project upgrade --dry-run\` again: it reads the file as it is.`
+						: entry.operation === "doc.rename"
+							? `Look at ${file} and the path it was going to, and remove the one you don't want: until then a wiki link by a name they share, or their record ID, names both. Rename again with \`shipfr doc rename\` if you kept ${file}.`
+							: isDocumentWrite(entry)
 								? current === null
-									? `Fix ${file} in an editor so \`shipfr project show\` reads it, then ${entry.operation === "workflow.use" ? "choose the workflow" : "mount or unmount"} again with \`--expected-revision\` set to the revision it shows.`
-									: `Check it with \`shipfr project show\`, then run ${entry.operation === "workflow.use" ? "`shipfr workflow use`" : "`shipfr doc mount` or `shipfr doc unmount`"} again with \`--expected-revision ${short(current)}\` to go on from the file as it is.`
-								: current === null
-									? `Fix ${file} in an editor so \`shipfr ${noun(entry)} show ${shown}\` reads it, then edit it with \`--expected-revision\` set to the revision it shows.`
-									: `Check it with \`shipfr ${noun(entry)} show ${shown}\`, then run \`shipfr ${noun(entry)} edit ${shown} --expected-revision ${short(current)}\` (with the change you want, or none) to go on from the file as it is.`,
+									? `Look at ${file}, then run the write again.`
+									: `Check it with \`shipfr doc show ${file}\`, then run \`shipfr doc update ${file} --expected-revision ${short(current)}\` with the change you want.`
+								: isDescriptorWrite(entry)
+									? current === null
+										? `Fix ${file} in an editor so \`shipfr project show\` reads it, then ${entry.operation === "workflow.use" ? "choose the workflow" : "mount or unmount"} again with \`--expected-revision\` set to the revision it shows.`
+										: `Check it with \`shipfr project show\`, then run ${entry.operation === "workflow.use" ? "`shipfr workflow use`" : "`shipfr doc mount` or `shipfr doc unmount`"} again with \`--expected-revision ${short(current)}\` to go on from the file as it is.`
+									: current === null
+										? `Fix ${file} in an editor so \`shipfr ${noun(entry)} show ${shown}\` reads it, then edit it with \`--expected-revision\` set to the revision it shows.`
+										: `Check it with \`shipfr ${noun(entry)} show ${shown}\`, then run \`shipfr ${noun(entry)} edit ${shown} --expected-revision ${short(current)}\` (with the change you want, or none) to go on from the file as it is.`,
 			details: {
 				file,
 				issue_uid: entry.issueUid,
@@ -880,6 +939,24 @@ export function isDescriptorWrite(entry: Pick<WriteEntry, "operation">): boolean
 		entry.operation === "project.bind" ||
 		entry.operation === "project.unbind"
 	);
+}
+
+/** True for an entry of a removal by `shipfr prune` (ADR 0033): its `file` is relative to the project root. */
+/**
+ * `prune.kept_aside`: a file `shipfr prune` moved aside and didn't remove (changed meanwhile, or it couldn't be put
+ * back) is kept under its temporary name in the same folder; never deleted, since its bytes weren't the listed ones.
+ */
+export function keptAsideWarning(path: string, temp: string): Diagnostic {
+	return {
+		code: "prune.kept_aside",
+		severity: "warning",
+		message: `ShipFR moved ${path} aside to remove it and didn't remove it: it is kept as ${temp} in the same folder, so nothing is lost. Rename it back if you want it.`,
+		details: { path, temp },
+	};
+}
+
+export function isRemoval(entry: Pick<WriteEntry, "operation">): boolean {
+	return entry.operation === "evidence.remove" || entry.operation === "execution.remove";
 }
 
 /** True for an entry of `project upgrade` (ADR 0032): its `file` is relative to `.shipfr/`. */
@@ -986,6 +1063,7 @@ function noun(
 export function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
 	if (isDescriptorWrite(entry)) return DESCRIPTOR_FILE;
 	if (isUpgradeWrite(entry)) return `.shipfr/${entry.file}`;
+	if (isRemoval(entry)) return entry.file;
 	if (isDocumentWrite(entry) || entry.operation === "doc.rename") return entry.file;
 	const folder = isCommentWrite(entry)
 		? COMMENTS_FOLDER

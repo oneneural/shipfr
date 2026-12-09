@@ -1,14 +1,21 @@
 import { readFileSync, statSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import {
+	ACTIVITY_KINDS,
+	type ActivityKind,
 	DEFAULT_LIMITS,
+	DEFAULT_RETENTION,
 	LIMIT_NAMES,
 	LIMIT_SPECS,
 	type LimitName,
 	type Limits,
+	RETENTION_SPECS,
+	type Retention,
+	type RetentionSet,
 	type ServiceSetInput,
 	type ServiceSettings,
+	type TranscriptsSetting,
 } from "@shipfr/contracts";
 import {
 	type LimitsSource,
@@ -18,6 +25,7 @@ import {
 	type RegistryDecision,
 	type RegistryEntry,
 	type RegistrySnapshot,
+	type RetentionSource,
 	type SettingsStore,
 } from "@shipfr/core";
 import { replaceFile } from "./atomic.ts";
@@ -39,6 +47,8 @@ interface RegistryFile {
 	readonly service?: ServiceSettings;
 	/** The limits `config.json` sets (ADR 0033); the others are at their defaults. */
 	readonly limits: Partial<Limits>;
+	/** The retention settings `config.json` sets (ADR 0033); the others are at their defaults. */
+	readonly retention: RetentionSet;
 	readonly raw: Readonly<Record<string, unknown>>;
 	readonly rawProjects: readonly unknown[];
 	readonly entries: readonly RegistryEntry[];
@@ -116,7 +126,7 @@ function registryFile(dataFolder: string, { lock = {}, fileOps = nodeFileOps }: 
 			text = await readFile(registryPath, "utf8");
 		} catch (error) {
 			if (errorCode(error) === "ENOENT")
-				return { exists: false, limits: {}, raw: {}, rawProjects: [], entries: [] };
+				return { exists: false, limits: {}, retention: {}, raw: {}, rawProjects: [], entries: [] };
 			throw ioFailure("read the registry", registryPath, error);
 		}
 		return parseRegistry(registryPath, text);
@@ -206,8 +216,8 @@ export function createServiceSettings(
 }
 
 /**
- * The settings in `config.json` (ADR 0033): `limits` now (SHIP-346.8 adds `retention`). Reads never create anything; a
- * write takes the registry lock and keeps every other key, those inside `limits` this version doesn't know included.
+ * The settings in `config.json` (ADR 0033): `limits` and `retention`. Reads never create anything; a write takes the
+ * registry lock and keeps every other key, those inside `limits` and `retention` this version doesn't know included.
  */
 export function createSettingsFile(
 	dataFolder: string,
@@ -217,39 +227,130 @@ export function createSettingsFile(
 		dataFolder,
 		options,
 	);
+	/**
+	 * One key of the object `group` set or removed under the lock: removed when `value` is null or the default, and the
+	 * object with it once empty, so a default registry is as before.
+	 */
+	const setIn = async <K extends "limits" | "retention">(
+		group: K,
+		name: string,
+		value: unknown,
+		isDefault: boolean,
+		/** What goes in the file from the value written there now; the value itself when not given. */
+		inFile: (old: unknown) => unknown = () => value,
+	): Promise<{ readonly previous: RegistryFile[K]; readonly next: RegistryFile[K] }> => {
+		await makeDataFolder();
+		return withLock(
+			lockPath,
+			async () => {
+				const current = await load();
+				const { [group]: rawGroup, ...rest } = current.raw;
+				const { [name]: old, ...kept } = (rawGroup ?? {}) as Record<string, unknown>;
+				const removing = value === null || isDefault;
+				const written = removing ? kept : { ...kept, [name]: inFile(old) };
+				const { [name]: _previous, ...others } = current[group] as Record<string, unknown>;
+				const next = (removing ? others : { ...others, [name]: value }) as RegistryFile[K];
+				await write({
+					...rest,
+					schema_version: REGISTRY_VERSION,
+					...(Object.keys(written).length === 0 ? {} : { [group]: written }),
+				});
+				return { previous: current[group], next };
+			},
+			lockOptions,
+		);
+	};
 	return {
 		path: registryPath,
 		async read() {
-			return (await load()).limits;
+			const { limits, retention } = await load();
+			return { limits, retention };
 		},
-		async setLimit(name, value) {
-			await makeDataFolder();
-			return withLock(
-				lockPath,
-				async () => {
-					const current = await load();
-					const { limits: rawLimits, ...rest } = current.raw;
-					const { [name]: _old, ...kept } = (rawLimits ?? {}) as Record<string, unknown>;
-					// A limit at its default is removed, and `limits` with it once empty: a default registry is as before.
-					const limits =
-						value === null || value === LIMIT_SPECS[name].default
-							? kept
-							: { ...kept, [name]: value };
-					const { [name]: _previous, ...others } = current.limits;
-					const next: Partial<Limits> =
-						value === null || value === LIMIT_SPECS[name].default
-							? others
-							: { ...others, [name]: value };
-					await write({
-						...rest,
-						schema_version: REGISTRY_VERSION,
-						...(Object.keys(limits).length === 0 ? {} : { limits }),
-					});
-					return { previous: current.limits, next };
-				},
-				lockOptions,
-			);
+		setLimit(name, value) {
+			return setIn("limits", name, value, value === LIMIT_SPECS[name].default);
 		},
+		setRetention(name, value) {
+			const fallback = DEFAULT_RETENTION[name];
+			// Every kind listed, in any order, is the default: every kind recorded.
+			const isDefault =
+				value === fallback ||
+				(name === "activity_kinds" &&
+					Array.isArray(value) &&
+					ACTIVITY_KINDS.every((kind) => value.includes(kind)));
+			// Kinds a newer ShipFR wrote, which this one doesn't know, stay in the file with the ones chosen here.
+			const later = (old: unknown): unknown =>
+				Array.isArray(value) && Array.isArray(old)
+					? [
+							...value,
+							...old.filter(
+								(kind) =>
+									typeof kind === "string" &&
+									!(ACTIVITY_KINDS as readonly string[]).includes(kind) &&
+									!value.includes(kind),
+							),
+						]
+					: value;
+			return setIn("retention", name, value, isDefault, later);
+		},
+	};
+}
+
+/**
+ * `config.json`'s settings, read synchronously and parsed again only when the file changed (inode, size, time). One
+ * reader per data folder, shared by `createFileLimits` and `createFileRetention`, so a change is parsed once.
+ */
+const settingsCaches = new Map<
+	string,
+	() => { readonly limits: Limits; readonly retention: Retention }
+>();
+
+function sharedSettings(dataFolder: string): () => {
+	readonly limits: Limits;
+	readonly retention: Retention;
+} {
+	const key = resolve(dataFolder);
+	let read = settingsCaches.get(key);
+	if (read === undefined) {
+		read = createSettingsCache(key);
+		settingsCaches.set(key, read);
+	}
+	return read;
+}
+
+function createSettingsCache(dataFolder: string): () => {
+	readonly limits: Limits;
+	readonly retention: Retention;
+} {
+	const path = join(dataFolder, "config.json");
+	const defaults = { limits: DEFAULT_LIMITS, retention: DEFAULT_RETENTION };
+	let cached: {
+		readonly stamp: string;
+		readonly settings: { readonly limits: Limits; readonly retention: Retention };
+	} | null = null;
+	return () => {
+		let stamp: string;
+		try {
+			const info = statSync(path);
+			stamp = `${info.ino}:${info.size}:${info.mtimeMs}`;
+		} catch (error) {
+			if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return defaults;
+			throw ioFailure("read the registry", path, error);
+		}
+		if (cached?.stamp === stamp) return cached.settings;
+		let text: string;
+		try {
+			text = readFileSync(path, "utf8");
+		} catch (error) {
+			if (errorCode(error) === "ENOENT") return defaults;
+			throw ioFailure("read the registry", path, error);
+		}
+		const file = parseRegistry(path, text);
+		const settings = {
+			limits: { ...DEFAULT_LIMITS, ...file.limits },
+			retention: { ...DEFAULT_RETENTION, ...file.retention },
+		};
+		cached = { stamp, settings };
+		return settings;
 	};
 }
 
@@ -259,31 +360,17 @@ export function createSettingsFile(
  * another process applies to the next call. A missing file is the defaults; a bad one is `store.registry_invalid`.
  */
 export function createFileLimits(dataFolder: string): LimitsSource {
-	const path = join(dataFolder, "config.json");
-	let cached: { readonly stamp: string; readonly limits: Limits } | null = null;
-	return {
-		current() {
-			let stamp: string;
-			try {
-				const info = statSync(path);
-				stamp = `${info.ino}:${info.size}:${info.mtimeMs}`;
-			} catch (error) {
-				if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return DEFAULT_LIMITS;
-				throw ioFailure("read the registry", path, error);
-			}
-			if (cached?.stamp === stamp) return cached.limits;
-			let text: string;
-			try {
-				text = readFileSync(path, "utf8");
-			} catch (error) {
-				if (errorCode(error) === "ENOENT") return DEFAULT_LIMITS;
-				throw ioFailure("read the registry", path, error);
-			}
-			const limits = { ...DEFAULT_LIMITS, ...parseRegistry(path, text).limits };
-			cached = { stamp, limits };
-			return limits;
-		},
-	};
+	const read = sharedSettings(dataFolder);
+	return { current: () => read().limits };
+}
+
+/**
+ * The retention settings in effect (ADR 0033), read as `createFileLimits` reads the limits: what activity records and
+ * keeps, prune's default ages and whether a transcript reference may be written.
+ */
+export function createFileRetention(dataFolder: string): RetentionSource {
+	const read = sharedSettings(dataFolder);
+	return { current: () => read().retention };
 }
 
 /**
@@ -402,6 +489,8 @@ function parseRegistry(path: string, text: string): RegistryFile {
 	}
 	const limits = parseLimits(raw.limits);
 	if (typeof limits === "string") throw invalid(limits);
+	const retention = parseRetention(raw.retention);
+	if (typeof retention === "string") throw invalid(retention);
 	const projects = raw.projects ?? [];
 	if (!Array.isArray(projects)) throw invalid("has a `projects` value that is not a list");
 	const entries = projects.map((project: unknown, index): RegistryEntry => {
@@ -458,6 +547,7 @@ function parseRegistry(path: string, text: string): RegistryFile {
 	return {
 		exists: true,
 		limits,
+		retention,
 		raw,
 		rawProjects: projects,
 		entries,
@@ -487,6 +577,65 @@ function parseLimits(value: unknown): Partial<Limits> | string {
 		limits[name] = given;
 	}
 	return limits;
+}
+
+/** A kind's form, `issue.created`: a later ShipFR's kind is kept in the file and not recorded here. */
+const KIND_NAME = /^[a-z_]+\.[a-z_]+$/;
+
+/**
+ * `retention` (ADR 0033): each key this version knows, within its values; keys it doesn't know are kept and not read.
+ * `activity_kinds` is a list of kinds' names: a name of this version's form it doesn't know (a later version's kind) is
+ * kept in the file and left out here. Answers why when a value is bad.
+ */
+function parseRetention(value: unknown): RetentionSet | string {
+	if (value === undefined) return {};
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return "has a `retention` value that is not an object";
+	}
+	const raw = value as Record<string, unknown>;
+	const retention: {
+		-readonly [K in keyof Retention]?: Retention[K];
+	} = {};
+	for (const name of [
+		"activity_days",
+		"activity_entries",
+		"evidence_days",
+		"executions_days",
+	] as const) {
+		const given = raw[name];
+		if (given === undefined) continue;
+		const spec = RETENTION_SPECS[name];
+		if (
+			typeof given !== "number" ||
+			!Number.isInteger(given) ||
+			given < spec.min ||
+			given > spec.max
+		) {
+			return `has a \`retention.${name}\` value that is not a whole number from ${spec.min} to ${spec.max}`;
+		}
+		retention[name] = given;
+	}
+	const kinds = raw.activity_kinds;
+	if (kinds !== undefined) {
+		if (
+			!Array.isArray(kinds) ||
+			kinds.length === 0 ||
+			!kinds.every((kind) => typeof kind === "string" && KIND_NAME.test(kind))
+		) {
+			return "has a `retention.activity_kinds` value that is not a list of activity kinds";
+		}
+		const known = ACTIVITY_KINDS.filter((kind) => kinds.includes(kind)) as ActivityKind[];
+		// Only kinds a newer ShipFR knows: this one records every kind rather than none.
+		if (known.length > 0) retention.activity_kinds = known;
+	}
+	const transcripts = raw.transcripts;
+	if (transcripts !== undefined) {
+		if (transcripts !== "keep" && transcripts !== "refuse") {
+			return 'has a `retention.transcripts` value that is not "keep" or "refuse"';
+		}
+		retention.transcripts = transcripts as TranscriptsSetting;
+	}
+	return retention;
 }
 
 /** `service` (ADR 0022): undefined when absent; null when it isn't an object with a valid `port` and `network`. */

@@ -22,6 +22,7 @@ import { examples as milestone } from "./milestone.ts";
 import { examples as next } from "./next.ts";
 import { examples as open } from "./open.ts";
 import { examples as project } from "./project.ts";
+import { examples as prune } from "./prune.ts";
 import { examples as release } from "./release.ts";
 import { examples as request } from "./request.ts";
 import { examples as search } from "./search.ts";
@@ -65,6 +66,7 @@ export const EXAMPLES: Readonly<Record<string, Examples>> = {
 	next,
 	open,
 	project,
+	prune,
 	release,
 	request,
 	search,

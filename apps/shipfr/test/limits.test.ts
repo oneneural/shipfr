@@ -110,7 +110,12 @@ describe("shipfr settings (AC-1)", () => {
 			["limits.bulk_items", "1.5"],
 			["limits.image_bytes", "ten"],
 			["limits.nothing", "1"],
-			["retention.activity_days", "30"],
+			["retention.nothing", "30"],
+			["retention.activity_days", "3651"],
+			["retention.activity_entries", "999"],
+			["retention.evidence_days", "0"],
+			["retention.activity_kinds", "issue.nothing"],
+			["retention.transcripts", "delete"],
 		] as const) {
 			const run = await m.run(["settings", "set", name, value, "--json"], project);
 			expect(run.code, `${name} ${value}`).toBe(2);

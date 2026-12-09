@@ -154,6 +154,7 @@ export const COMMAND_NAMES = [
 	"service.set",
 	"settings.show",
 	"settings.set",
+	"prune",
 	"mcp.setup",
 	"mcp.doctor",
 	"server.info",

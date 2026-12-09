@@ -1,4 +1,10 @@
-import type { ActivityEntry, ActivityList, WorkflowState } from "@shipfr/contracts";
+import {
+	ACTIVITY_KINDS,
+	type ActivityEntry,
+	type ActivityList,
+	type ActivityRetention,
+	type WorkflowState,
+} from "@shipfr/contracts";
 import {
 	columns,
 	type HumanContext,
@@ -15,7 +21,7 @@ export function activityList(list: ActivityList, ctx: HumanContext): string {
 	const { style } = ctx;
 	const heading =
 		list.project !== null ? projectLine(list.project, ctx) : "Activity in every project";
-	const kept = `Kept ${list.retention.days} days, at most ${list.retention.entries.toLocaleString("en-US")} entries, on this machine.`;
+	const kept = keptLine(list.retention);
 	if (list.entries.length === 0) {
 		return `${[style.bold(heading), "", "No activity matches.", style.dim(kept)].join("\n")}\n`;
 	}
@@ -32,7 +38,20 @@ export function activityList(list: ActivityList, ctx: HumanContext): string {
 		"",
 		...columns([["WHEN", ...(workspace ? ["PROJECT"] : []), "WHO", "WHAT"], ...rows]),
 		...moreLines(list.next_cursor, list.entries.length, ctx),
+		// Said with the entries too when recording is off or narrowed, so a gap isn't read as nothing happening.
+		...(list.retention.recording && list.retention.kinds === null ? [] : ["", style.dim(kept)]),
 	].join("\n")}\n`;
+}
+
+/** What this machine keeps and records (ADR 0033): off, or the days and entries, and the kinds left out. */
+function keptLine(retention: ActivityRetention): string {
+	if (!retention.recording) {
+		return "Activity is off on this machine: nothing new is recorded (shipfr settings set retention.activity_days <days> turns it on).";
+	}
+	const kept = `Kept ${retention.days} days, at most ${retention.entries.toLocaleString("en-US")} entries, on this machine.`;
+	if (retention.kinds === null) return kept;
+	const left = ACTIVITY_KINDS.filter((kind) => !retention.kinds?.includes(kind));
+	return `${kept} Not recorded: ${left.join(", ")}.`;
 }
 
 /** Who made a change: the actor, with the agent profile when it differs; outside ShipFR for a file changed there. */
@@ -122,12 +141,16 @@ function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] = []): st
 		}
 		case "evidence.changed":
 			return `changed ${entry.evidence === null ? "evidence" : `evidence ${entry.evidence.id}`} on ${issue}`;
+		case "evidence.removed":
+			return `pruned ${entry.evidence === null ? "evidence" : `evidence ${entry.evidence.id}`} of ${issue}${title}`;
 		case "git_link.changed":
 			return `changed ${entry.git_link === null ? "a Git link" : `Git link ${entry.git_link.id}`} on ${issue}`;
 		case "document.saved":
 			return `saved ${entry.document?.path ?? "a document"}`;
 		case "execution.started":
 			return `started ${entry.execution?.id ?? "an execution"} on ${issue}${title}`;
+		case "execution.removed":
+			return `pruned ${entry.execution?.id ?? "an execution"} of ${issue}${title}`;
 		case "execution.ended": {
 			const outcome = entry.execution?.outcome == null ? "" : ` (${entry.execution.outcome})`;
 			return `ended ${entry.execution?.id ?? "an execution"}${outcome} on ${issue}${title}`;

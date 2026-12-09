@@ -1630,7 +1630,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "settings_show",
 		title: "Show the settings",
 		description:
-			"This machine's settings (as `shipfr settings show --json`, ADR 0033): each size limit (document_bytes, image_bytes, asset_bytes, request_bytes, bulk_items, import_bytes) with its value, default, bounds and whether it is the default, from the data folder's config.json. A write or operation over a limit is refused with limit.exceeded, whose details name the limit, its max and the size asked. Reads only: no tool changes a setting, so only a person raises a limit, with `shipfr settings set`.",
+			"This machine's settings (as `shipfr settings show --json`, ADR 0033): each size limit (document_bytes, image_bytes, asset_bytes, request_bytes, bulk_items, import_bytes) with its value, default, bounds and whether it is the default, from the data folder's config.json, then each retention setting (activity_days, activity_entries, activity_kinds, evidence_days, executions_days, transcripts). A write or operation over a limit is refused with limit.exceeded, whose details name the limit, its max and the size asked. With retention.transcripts refuse, an evidence artifact or execution link naming a place outside the project (an absolute path, ~/ or file:) is refused with retention.transcript_refused: link a project file or an https URL. Reads only: no tool changes a setting or prunes, so only a person does, with `shipfr settings set` and `shipfr prune`.",
 		schema: settingsShowSchema,
 		command: "settings.show",
 		readOnly: true,

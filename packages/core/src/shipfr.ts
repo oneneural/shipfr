@@ -106,6 +106,7 @@ import {
 	type RegistryReader,
 } from "./ports.ts";
 import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
+import { pruneProject } from "./prune.ts";
 import { rankIssue } from "./rank-issue.ts";
 import { readyIssues } from "./ready.ts";
 import { listReleases, releaseChangelog, releaseNotes, showRelease } from "./release-views.ts";
@@ -1116,6 +1117,7 @@ function buildShipfr(ports: Ports): Shipfr {
 					await listActivity(
 						{
 							...(ports.activity === undefined ? {} : { activity: ports.activity }),
+							...(ports.retention === undefined ? {} : { retention: ports.retention }),
 							content: reader.content,
 							index: ports.index,
 							clock: ports.clock,
@@ -1393,6 +1395,13 @@ function buildShipfr(ports: Ports): Shipfr {
 		// `import check` (ADR 0019): reads the bundle, never a project, and writes nothing.
 		checkImportBundle: ({ scope, ...input }) =>
 			guard(() => checkImportBundle(ports.bundle, input, scope.cwd)),
+		// `shipfr prune` (ADR 0033): the dry run only reads; otherwise each listed file under the lock, journaled.
+		pruneProject: ({ scope, actor, ...input }) =>
+			guard(() =>
+				as(actor, (acting) =>
+					inProject(scope, "write", (project) => pruneProject(acting, project, input)),
+				),
+			),
 		// `shipfr diagnostics` (ADR 0033): reads the machine and counts in the projects; the CLI writes the file.
 		collectDiagnostics: () =>
 			guard(async () => {

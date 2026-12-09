@@ -260,6 +260,28 @@ describe("collectDiagnostics", () => {
 		expect(files).toContain(".shipfr/issues/<file>.md");
 	});
 
+	it("names a file shipfr prune moved aside and kept, so a person can rename it back (ADR 0033)", async () => {
+		const content = new MemoryContent().descriptor(ROOT, descriptorText(ATLAS_UID, "ATL", "Atlas"));
+		content.asides.set(
+			ROOT,
+			new Map([[".ATL-1-ev1.md.4242.0000000a.tmp", new TextEncoder().encode("kept")]]),
+		);
+		const api = createShipfr({
+			...memoryPorts(
+				content,
+				new MemoryRegistry().with({ uid: ATLAS_UID, path: ROOT, added_at: "2026-11-01T09:00:00Z" }),
+			),
+			diagnostics: diagnosticsPorts(),
+		});
+		const bundle = ok(await api.collectDiagnostics());
+		expect(bundle.projects[0]?.diagnostics).toContainEqual({
+			code: "prune.kept_aside",
+			severity: "warning",
+			count: 1,
+			files: [".shipfr/evidence/.ATL-1-ev1.md.4242.0000000a.tmp"],
+		});
+	});
+
 	it("says an issues folder it can't read, as the error's code, instead of an empty project", async () => {
 		const content = new MemoryContent().descriptor(ROOT, descriptorText(ATLAS_UID, "ATL", "Atlas"));
 		content.issue(ROOT, "ATL-1-one.md", issueText(1));

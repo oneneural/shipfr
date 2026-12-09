@@ -159,6 +159,7 @@ export function routedApi(
 		importFile: through("importFile"),
 		showSettings: through("showSettings"),
 		setSettings: through("setSettings"),
+		pruneProject: through("pruneProject"),
 	};
 }
 
