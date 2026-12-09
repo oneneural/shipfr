@@ -44,15 +44,12 @@ body:
       label: ShipFR version
       description: The output of `shipfr --version`.
       placeholder: 0.12.0
-  - type: dropdown
+  - type: input
     id: os
     attributes:
       label: Operating system
-      options:
-        - macOS
-        - Linux
-        - Windows
-        - Other
+      description: Optional. Its name and version, such as macOS 27, Ubuntu 26.04 or Windows 11.
+      placeholder: macOS 27
   - type: textarea
     id: doctor
     attributes:

@@ -1722,6 +1722,22 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
 - `network_urls`: when the service listens on the network, the same page at each network address (`http://192.168.1.20:50445/projects/ATL`), for a browser on another machine; empty otherwise.
   Text prints them after `From another machine on your network:`; with `--no-browser`, `url` comes first after `On this machine:`.
 
+## Sending feedback
+
+`shipfr feedback [--bug | --idea]` (`FeedbackLink`):
+
+```json
+{ "form": "bug", "url": "https://github.com/oneneural/shipfr/issues/new?template=bug_report.yml&version=0.12.0&os=macOS&node=v24.16.0", "opened": true }
+```
+
+- `form` is `bug` (the default, or `--bug`) or `idea` (`--idea`, the feature request form).
+  `url` is the form's link, filled in by its fields' ids: `version`, `os` (`macOS`, `Linux`, `Windows`, else the platform's own name; the form asks for the OS version) and, on the bug form, `node`. Nothing else goes in it: no path, project, actor or doctor output.
+  `opened` says whether a browser was started (always false with `--no-browser`).
+- It reads no project and starts no service, and ShipFR makes no request: the browser opens the link, and the person submits the form.
+- Text: `Opened the bug report form in your browser:` (or `Open the ... form in your browser:` with `--no-browser`, or when no browser started), `url` on its own line, then `ShipFR sends nothing: read the form, then submit it on GitHub.`
+- No browser started: the warning `browser.open_failed`, exit 0, and `url` printed so you can open it yourself.
+- Usage errors, exit 2 (`invalid_input`): `--bug` with `--idea` (`Pick one form: --bug or --idea.`), `--project` (`feedback takes no --project.`) and an argument.
+
 ## Every error names the next step
 
 Every failure ends with a `hint:` line in text, and the envelope's `hint` carries the same text ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#calm-errors-that-name-the-next-step-ship-99)).
@@ -1947,6 +1963,8 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**New after v0.12.0-pre.1, feedback** ([above](#sending-feedback)): `feedback` (`feedback`; `FeedbackLink` with `form`, `url` and `opened`), `--bug`, `--idea` and `--no-browser`, and its warning `browser.open_failed`; the constants `FEEDBACK_NEW_ISSUE_URL`, `FEEDBACK_CHOOSER_URL`, `FEEDBACK_TEMPLATES`, `FEEDBACK_FIELDS` and `FEEDBACK_OS_NAMES`, and the types `FeedbackForm` and `FeedbackField`, in `@shipfr/contracts`; `host` (`{ platform, node }`) on `CliIo`.
 
 **New after v0.12.0-pre.1, the read token** ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#2026-12-09-the-read-token-and-the-refusal-as-built-ship-3632)): `API_ACCESS`, `API_ACCESS_WRITE_WHEN`, `ApiAccess` and `isWriteCall`; the error `access.read_only`; `read_token` in the service's record.
 

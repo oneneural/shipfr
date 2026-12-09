@@ -100,6 +100,7 @@ Start here:
   shipfr mcp start --actor agent-1      serve MCP on stdio for a coding agent (in its MCP config)
   shipfr doctor                         what is wrong and how to fix it; changes nothing (exit 5 on a problem)
   shipfr diagnostics                    one JSON file to read before you share it; secrets and content left out, nothing sent
+  shipfr feedback                       report a bug on GitHub: the form opens with your versions filled in (--idea)
 
 In scripts, every command takes --json and prints one envelope on stdout:
   shipfr project show --project ATL --json | jq -r .data.path

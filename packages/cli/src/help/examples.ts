@@ -14,6 +14,7 @@ import { examples as doctor } from "./doctor.ts";
 import { examples as epic } from "./epic.ts";
 import { examples as execution } from "./execution.ts";
 import { examples as exportExamples } from "./export.ts";
+import { examples as feedback } from "./feedback.ts";
 import { examples as home } from "./home.ts";
 import { examples as importExamples } from "./import.ts";
 import { examples as inbox } from "./inbox.ts";
@@ -60,6 +61,7 @@ export const EXAMPLES: Readonly<Record<string, Examples>> = {
 	epic,
 	execution,
 	export: exportExamples,
+	feedback,
 	home,
 	import: importExamples,
 	inbox,
