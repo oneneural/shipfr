@@ -441,6 +441,8 @@ const operations: Operation[] = [
 					scope,
 					ref: `${project.key}-${issueNumber(n + 250)}`,
 					status: n % 2 === 0 ? "review" : "in_progress",
+					// A move out of Done names who made it, as the CLI's SHIPFR_ACTOR does.
+					actor: "bench",
 				})
 			).ms,
 		cli: (n) => [
