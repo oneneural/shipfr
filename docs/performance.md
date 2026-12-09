@@ -13,7 +13,7 @@ The benchmark is `pnpm bench`. It is not part of `pnpm check`: it takes minutes,
 | A useful board | A few seconds (3 s) | From a stopped service to the first project's issue rows in the browser, cold (no search index) and warm |
 | Requests just after a start | About 100 ms, every request | The worst wait of `GET /v1/service`, sent every 5 ms for 3 s from the moment the service writes its record, over three starts |
 | Service memory | 400 MB idle, 600 MB loaded | Resident memory (RSS) of the service process: idle after a cold start and the board; loaded, its peak while the operations run, at the service and through the CLI |
-| `shipfr doctor`, every project, without `--links` | 3 s of CPU | The CPU time (user and system) of its own process, read by the process at its exit, from the fixture's home with the service running |
+| `shipfr doctor`, every project, without `--links` | 3 s of CPU | The CPU time (user and system) of its own process, read by the process at its exit, from the fixture's home with the service running; the same in a fork of the first project, whose `project/fork` check reads every record |
 | The web app's first load | 900 kB of JavaScript, minified | The entry chunk and every chunk it imports statically; the build fails past it |
 
 Correctness and the user's bytes come first: no budget is met by skipping a check, a revision or a write's journal.
@@ -45,7 +45,7 @@ It writes the fixture, then, with its own service on `--port` (or the next free 
 4. **Memory:** the service's resident memory idle (after the cold start and the board), at its peak during the operations at the service and through the CLI, and after them. On Linux the peak is exact, the kernel's high-water mark (`VmHWM`, reset through `/proc/<pid>/clear_refs` before the operations); elsewhere it is sampled every 200 ms and after each CLI command.
 5. **Warm start:** the same as the cold start, keeping the index.
 6. **Just after a start:** starts the service `--after-start-runs` times and, from the moment each writes its record, sends `GET /v1/service` every 5 ms and `listIssues` (the first page) every 100 ms for 3 s without waiting for the answers, while the watcher's first looks and checks run; each wait is from the request to its whole answer.
-7. **Doctor:** `shipfr doctor --json` over every project, `--cli-runs` times after a warm-up, and `shipfr doctor --links` three times for reading (no budget), each the CPU time its own process reports at exit (`process.cpuUsage()`, loaded with `--import`). A run that finds a problem (exit 5) counts like one that doesn't.
+7. **Doctor:** `shipfr doctor --json` over every project, `--cli-runs` times after a warm-up, `shipfr doctor --links` three times for reading (no budget), and `shipfr doctor` `--cli-runs` times in a fork of the first project (copied, then `project add --fork`), each the CPU time its own process reports at exit (`process.cpuUsage()`, loaded with `--import`). A run that finds a problem (exit 5) counts like one that doesn't.
 
 It prints a Markdown report with the binary, CPU, memory, OS, Node, the load average before and after, and the fixture's digest; `--json` prints the samples instead.
 It measures the release bundle `pnpm release:pack` staged (`apps/shipfr/release/package/dist/bin.js`) when there is one, else the tsc build, which starts slower; `--bin` names another.
@@ -190,12 +190,15 @@ Nothing is over the budget. Two savings are possible and are tasks of their own:
 
 ### Doctor
 
-Measured 2026-12-09 on the same machine, the release bundle of 0.12.0-pre.1, the full fixture, from its home with the service running, 20 runs after a warm-up; load average 5.7 at the start and 8.2 at the end (other work on the machine).
+Measured 2026-12-09 on the same machine, the release bundle of 0.12.0-pre.1, the full fixture, from its home with the service running, 20 runs after a warm-up; load average 1.0 at the start and 6.1 at the end (other work on the machine).
 
 | Measure | p50 | p95 | max | Budget |
 | --- | ---: | ---: | ---: | --- |
-| `shipfr doctor`, every project, without `--links` (CPU) | 642 ms | 718 ms | 720 ms | 3 s: met |
-| `shipfr doctor --links`, every project (CPU, 3 runs) | 6.8 s | 7.2 s | 7.2 s | None |
+| `shipfr doctor`, every project, without `--links` (CPU) | 562 ms | 1,032 ms | 1,102 ms | 3 s: met |
+| `shipfr doctor` in a fork of the first project (1,000 issues), without `--links` (CPU) | 703 ms | 816 ms | 915 ms | 3 s: met |
+| `shipfr doctor --links`, every project (CPU, 3 runs) | 5.1 s | 5.2 s | 5.2 s | None |
+
+In a fork, `project/fork` reads every record under `.shipfr/`, and parses only those whose top-level `project_uid` and `created_at` lines don't show them older than the fork.
 
 `--links` reads every document of the ten projects for the record link audit, which is why it is opt-in.
 The other rows of that run aren't recorded here: other work shared the machine during it, and its CLI rows ran slower than in the results above.
