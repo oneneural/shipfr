@@ -2,11 +2,17 @@
 
 ## Supported versions
 
-ShipFR is in pre-release. Only the latest pre-release gets security fixes; upgrade to it before you report.
+ShipFR is in public beta, from `0.13.0-beta.1`. Only the latest beta gets security fixes; upgrade to it (`shipfr --version` shows yours) before you report.
+
+| Version | Security fixes |
+| --- | --- |
+| The latest beta | Yes |
+| An earlier beta | No: upgrade to the latest beta |
+| A pre-release before the beta (`0.<minor>.0-pre.<n>`) | No: upgrade to the latest beta |
 
 ## Report a vulnerability
 
-Don't open a public issue. Report it privately through GitHub's [private vulnerability reporting](https://github.com/oneneural/shipfr/security/advisories/new).
+Don't open a public issue. Report it privately through GitHub's [private vulnerability reporting](https://github.com/oneneural/shipfr/security/advisories/new). If you can't use GitHub, email [security@oneneural.ai](mailto:security@oneneural.ai) instead.
 
 Say what you found, the ShipFR version (`shipfr --version`), your OS and Node version, and the steps that show it. We aim to acknowledge a report within 7 days and to agree a fix and a disclosure date with you.
 
