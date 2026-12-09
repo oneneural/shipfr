@@ -295,8 +295,8 @@ export function lostNotice(
 }
 
 /**
+ * What is wrong with a folder's path typed into Add a folder you have (ADR 0034), or null. A page has no working
  * folder of its own, so the path must be whole: from `/`, a drive (`C:\`) or a share (`\\host`).
- * folder of its own, so the path must be whole: from `/`, a drive (`C:\\`) or a share (`\\\\host`).
  */
 export function addPathProblem(path: string): string | null {
 	const typed = path.trim();

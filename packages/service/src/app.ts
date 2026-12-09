@@ -215,16 +215,21 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		if (!BROWSER_ROUTES.has(`${c.req.method} ${c.req.path}`)) {
 			return refuse(c, 401, "token", `${c.req.method} ${c.req.path} needs the service token.`);
 		}
-		// What only this machine's own pages may read (ADR 0034): off the network every peer is loopback.
-		if (LOCAL_ONLY_ROUTES.has(`${c.req.method} ${c.req.path}`) && options.network !== undefined) {
-			const socket = (c.env as NodeBindings | undefined)?.incoming?.socket;
-			if (!isLoopbackPeer(socket === undefined ? undefined : endsOf(socket).remoteAddress)) {
+		// What only this machine's own pages may read or change (ADR 0034), refused before the body is read: off the
+		// network every peer is loopback. The writes also need the owner check, the one thing that says a page on this
+		// machine is the owner's: without it (Windows, or a UID the process can't tell) a page gets the command instead.
+		const local = LOCAL_ONLY.get(`${c.req.method} ${c.req.path}`);
+		if (local !== undefined) {
+			if (options.network !== undefined && !isLoopbackPeer(peerOf(c))) {
+				return refuse(c, 403, "local_only", local.offLoopback, local.hint);
+			}
+			if (local.owner && ownerCheck === undefined) {
 				return refuse(
 					c,
 					403,
 					"local_only",
-					`${c.req.path} is shown on this machine only: it reads paths, PATH and file modes a network peer has no need of.`,
-					"Open ShipFR at http://127.0.0.1 on the machine it runs on, or run `shipfr doctor` there.",
+					`This ShipFR can't tell which user a page on this machine belongs to, so a page can't ${local.what}.`,
+					local.hint,
 				);
 			}
 		}
@@ -370,23 +375,6 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			} catch {
 				return answer(c, fail("invalid_input", "The request body is not JSON."));
 			}
-			// A page off loopback may not reach the user's folders and registry (ADR 0034): only this machine's own pages
-			// add a folder or change a project's mounts. With network listening off every peer is loopback.
-			const local = LOCAL_ONLY[method];
-			if (
-				local !== undefined &&
-				vias.get(c) === "browser" &&
-				options.network !== undefined &&
-				!isLoopbackPeer(peerOf(c))
-			) {
-				return refuse(
-					c,
-					403,
-					"local_only",
-					`Only a page on this machine's 127.0.0.1 can ${local.what}; this page came from another address.`,
-					`On the machine ShipFR runs on, run \`${local.command}\`, or open ShipFR there with \`shipfr open\`.`,
-				);
-			}
 			// Only a person approves a plan or asks for changes (ADR 0026): a page is one (its author is the local user,
 			// `web`), and a token call only when it carries the CLI's terminal mark. Any other is refused before it runs.
 			if (method === "reviewPlan" && vias.get(c) !== "browser" && !terminalMarked(body)) {
@@ -455,6 +443,23 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 						"A page adds a folder that already holds a project; it never starts one in a folder. Nothing was written.",
 						{ field: "init" },
 						"Initialise a folder with `shipfr project add --init`.",
+					),
+				);
+			}
+			// Every write keeps its revision (ADR 0034): a page mounts or unmounts at the descriptor revision it read, so a
+			// descriptor changed since is refused rather than written over. A token call may still leave it out.
+			if (
+				browser &&
+				(method === "mountDocs" || method === "unmountDocs") &&
+				(parsed.data as { readonly expected_revision?: unknown }).expected_revision === undefined
+			) {
+				return answer(
+					c,
+					fail(
+						"invalid_input",
+						"A page changes a project's mounts only at the descriptor revision it read. Nothing was written.",
+						{ field: "expected_revision" },
+						"Read the project again, then send its descriptor's revision as `expected_revision`.",
 					),
 				);
 			}
@@ -590,10 +595,11 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		return answer(c, await browserKey.read());
 	});
 
-	// `local` tells a page whether this machine's own routes are open to it (ADR 0034): off the network every peer is
-	// loopback.
+	// `local` tells a page whether it may add a folder and change mounts (ADR 0034): from loopback (off the network
+	// every peer is), on a service whose owner check can say the page is the owner's.
 	app.get(SERVICE_STATUS_ROUTE, (c) => {
-		const local = options.network === undefined || isLoopbackPeer(peerOf(c));
+		const local =
+			ownerCheck !== undefined && (options.network === undefined || isLoopbackPeer(peerOf(c)));
 		return answer(c, { ok: true, value: { ...options.status(requests), local }, warnings: [] });
 	});
 
@@ -787,29 +793,59 @@ const BROWSER_METHODS: readonly Method[] = [
 	"retryExecution",
 	"ackControl",
 	// ADR 0034's amendment to ADR 0020: a page on this machine adds a folder that holds a project, and mounts and
-	// unmounts docs, as the local user (`LOCAL_ONLY`).
+	// unmounts docs, as the local user, from this machine only (`LOCAL_ONLY`).
 	"addProject",
 	"mountDocs",
 	"unmountDocs",
-	// ADR 0034: the settings screen's health, from this machine's own pages only (`LOCAL_ONLY_ROUTES`).
+	// ADR 0034: the settings screen's health, from this machine's own pages only (`LOCAL_ONLY`).
 	"checkHealth",
 ];
 
-/**
- * The browser routes only this machine's loopback may call (ADR 0034): each reaches the user's folders or registry.
- * A page elsewhere is refused with `local_only`, and told the command to run instead.
- */
-const LOCAL_ONLY: Partial<Record<Method, { readonly what: string; readonly command: string }>> = {
-	addProject: { what: "add a project folder", command: "shipfr project add <folder>" },
-	mountDocs: { what: "mount docs", command: "shipfr doc mount <folder>" },
-	unmountDocs: { what: "unmount docs", command: "shipfr doc unmount <key>" },
-};
+/** A browser route only this machine's own pages may call, and what a page elsewhere is told (`LOCAL_ONLY`). */
+interface LocalOnly {
+	/** What the page may not do, for the refusal's message. */
+	readonly what: string;
+	/** The refusal's message off loopback. */
+	readonly offLoopback: string;
+	/** The step to take instead, on this machine. */
+	readonly hint: string;
+	/** Whether the page must also be told to be the owner's: a write to the user's folders or registry. */
+	readonly owner: boolean;
+}
+
+/** A write to the user's folders or registry: the command to run instead, on the machine ShipFR runs on. */
+function localWrite(what: string, command: string): LocalOnly {
+	return {
+		what,
+		offLoopback: `Only a page on this machine's 127.0.0.1 can ${what}; this page came from another address.`,
+		hint: `On the machine ShipFR runs on, run \`${command}\`, or open ShipFR there with \`shipfr open\`.`,
+		owner: true,
+	};
+}
 
 /**
- * The browser routes a page may call only from loopback (ADR 0034, `local_only`): they show the data folder, the
- * registry's paths, PATH, MCP client files and file modes. A token call is unchanged.
+ * The browser routes only this machine's loopback may call (ADR 0034), by route, checked before a body is read: a page
+ * elsewhere is refused with `local_only` and told what to run instead. `checkHealth` shows the data folder, the
+ * registry's paths, PATH, MCP client files and file modes; the writes reach the user's folders and registry, and also
+ * need the owner check. A token call is unchanged.
  */
-const LOCAL_ONLY_ROUTES: ReadonlySet<string> = new Set([`POST ${API_ROUTES.checkHealth}`]);
+const LOCAL_ONLY: ReadonlyMap<string, LocalOnly> = new Map([
+	[
+		`POST ${API_ROUTES.checkHealth}`,
+		{
+			what: "check this machine's health",
+			offLoopback: `${API_ROUTES.checkHealth} is shown on this machine only: it reads paths, PATH and file modes a network peer has no need of.`,
+			hint: "Open ShipFR at http://127.0.0.1 on the machine it runs on, or run `shipfr doctor` there.",
+			owner: false,
+		},
+	],
+	[
+		`POST ${API_ROUTES.addProject}`,
+		localWrite("add a project folder", "shipfr project add <folder>"),
+	],
+	[`POST ${API_ROUTES.mountDocs}`, localWrite("mount docs", "shipfr doc mount <folder>")],
+	[`POST ${API_ROUTES.unmountDocs}`, localWrite("unmount docs", "shipfr doc unmount <key>")],
+]);
 
 /**
  * The browser writes that must name the local user, and the terminal command to use instead: a service that can't

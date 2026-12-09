@@ -36,7 +36,11 @@ const status = (requests: number): ServiceStatus => ({
 	owner_check: "enforced",
 });
 
-function setup(options: { network?: boolean; addresses?: string[] } = {}) {
+/**
+ * `owner`: the service has an owner check, here one that finds every connection the owner's (ADR 0033), as on Linux
+ * and macOS; without it, as on Windows.
+ */
+function setup(options: { network?: boolean; addresses?: string[]; owner?: boolean } = {}) {
 	const calls: [string, unknown][] = [];
 	const api = Object.fromEntries(
 		Object.keys(API_ROUTES).map((name) => [
@@ -57,6 +61,7 @@ function setup(options: { network?: boolean; addresses?: string[] } = {}) {
 		onStop,
 		user: "dana",
 		...(options.network === false ? {} : { network: { addresses: () => addresses } }),
+		...(options.owner === true ? { ownerCheck: async () => ({ kind: "owner" }) as const } : {}),
 	});
 	/** A request as the Node adapter hands it over: from `peer`'s socket (none: no socket at all). */
 	const send = (
@@ -436,7 +441,7 @@ describe("this machine's own browser routes (ADR 0034)", () => {
 	] as const;
 
 	it.each(writes)("runs %s from a page on loopback as the local user", async (method, body) => {
-		const { send, calls, fromPage } = setup();
+		const { send, calls, fromPage } = setup({ owner: true });
 		const response = await send(`${LOOPBACK}${API_ROUTES[method]}`, {
 			peer: "127.0.0.1",
 			headers: fromPage(LOOPBACK),
@@ -450,7 +455,7 @@ describe("this machine's own browser routes (ADR 0034)", () => {
 		"refuses %s from a page on another machine, and on this machine's network address, with local_only",
 		async (method, body) => {
 			for (const peer of [PEER, HERE]) {
-				const { send, calls, fromPage } = setup();
+				const { send, calls, fromPage } = setup({ owner: true });
 				const response = await send(`${NETWORK}${API_ROUTES[method]}`, {
 					peer,
 					headers: fromPage(NETWORK),
@@ -486,7 +491,7 @@ describe("this machine's own browser routes (ADR 0034)", () => {
 	});
 
 	it("never initialises a folder from a page", async () => {
-		const { send, calls, fromPage } = setup();
+		const { send, calls, fromPage } = setup({ owner: true });
 		const response = await send(`${LOOPBACK}${API_ROUTES.addProject}`, {
 			peer: "127.0.0.1",
 			headers: fromPage(LOOPBACK),
@@ -504,7 +509,7 @@ describe("this machine's own browser routes (ADR 0034)", () => {
 	});
 
 	it("tells a page whether it is on this machine's loopback in GET /v1/service", async () => {
-		const { send, fromPage } = setup();
+		const { send, fromPage } = setup({ owner: true });
 		const local = async (base: string, peer: string): Promise<unknown> => {
 			const response = await send(`${base}${SERVICE_STATUS_ROUTE}`, {
 				peer,
@@ -517,11 +522,86 @@ describe("this machine's own browser routes (ADR 0034)", () => {
 		expect(await local(NETWORK, PEER)).toBe(false);
 		expect(await local(NETWORK, HERE)).toBe(false);
 		// Off the network every peer is this machine's loopback.
-		const off = setup({ network: false });
+		const off = setup({ network: false, owner: true });
 		const response = await off.send(`${LOOPBACK}${SERVICE_STATUS_ROUTE}`, {
-			peer: null,
+			peer: "127.0.0.1",
 			method: "GET",
 		});
 		expect(((await response.json()) as { value: ServiceStatus }).value.local).toBe(true);
+		// Without an owner check (Windows) no page may, loopback or not.
+		const windows = setup({ owner: false });
+		expect(
+			await (async () => {
+				const answer = await windows.send(`${LOOPBACK}${SERVICE_STATUS_ROUTE}`, {
+					peer: "127.0.0.1",
+					method: "GET",
+					headers: windows.fromPage(LOOPBACK),
+				});
+				return ((await answer.json()) as { value: ServiceStatus }).value.local;
+			})(),
+		).toBe(false);
 	});
+
+	it.each(writes)(
+		"refuses %s from a loopback page with local_only where the owner check is unavailable",
+		async (method, body) => {
+			for (const network of [true, false]) {
+				const { send, calls, fromPage } = setup({ network, owner: false });
+				const response = await send(`${LOOPBACK}${API_ROUTES[method]}`, {
+					peer: "127.0.0.1",
+					headers: fromPage(LOOPBACK),
+					body: JSON.stringify(body),
+				});
+				expect(response.status).toBe(403);
+				expect(await response.json()).toMatchObject({
+					error: { code: "service.refused", details: { reason: "local_only" } },
+				});
+				expect(calls).toStrictEqual([]);
+			}
+		},
+	);
+
+	it.each(writes)(
+		"refuses %s from a page on another machine with local_only before reading a body that isn't JSON",
+		async (method) => {
+			const { send, calls, fromPage } = setup({ owner: true });
+			const response = await send(`${NETWORK}${API_ROUTES[method]}`, {
+				peer: PEER,
+				headers: fromPage(NETWORK),
+				body: "{not json",
+			});
+			expect(response.status).toBe(403);
+			expect(await response.json()).toMatchObject({
+				error: { code: "service.refused", details: { reason: "local_only" } },
+			});
+			expect(calls).toStrictEqual([]);
+		},
+	);
+
+	it.each(["mountDocs", "unmountDocs"] as const)(
+		"refuses a page's %s without the descriptor revision it read, and lets the token leave it out",
+		async (method) => {
+			const { send, calls, fromPage, withToken } = setup({ owner: true });
+			const body = {
+				scope: { cwd: "/", project: "ATL" },
+				...(method === "mountDocs" ? { path: "docs" } : { key: "docs" }),
+			};
+			const page = await send(`${LOOPBACK}${API_ROUTES[method]}`, {
+				peer: "127.0.0.1",
+				headers: fromPage(LOOPBACK),
+				body: JSON.stringify(body),
+			});
+			expect(page.status).toBe(400);
+			expect(await page.json()).toMatchObject({
+				error: { code: "invalid_input", details: { field: "expected_revision" } },
+			});
+			expect(calls).toStrictEqual([]);
+			const token = await send(`${LOOPBACK}${API_ROUTES[method]}`, {
+				peer: "127.0.0.1",
+				headers: withToken,
+				body: JSON.stringify(body),
+			});
+			expect(token.status).toBe(200);
+		},
+	);
 });

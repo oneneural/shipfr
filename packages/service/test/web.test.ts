@@ -503,8 +503,19 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			// The board's health is read from this machine only (ADR 0034): another peer is refused, local_only.
 			"checkHealth",
 		] as const;
+		// The writes to the user's folders and registry need the owner check too (ADR 0034): this service has none, as
+		// on Windows, so a page is told the command instead.
+		const ownersOnly: readonly string[] = ["addProject", "mountDocs", "unmountDocs"];
 		for (const method of allowed) {
-			expect([401, 403], method).not.toContain((await fromPage(API_ROUTES[method])).status);
+			const response = await fromPage(API_ROUTES[method]);
+			if (ownersOnly.includes(method)) {
+				expect(response.status, method).toBe(403);
+				expect(await response.json(), method).toMatchObject({
+					error: { code: "service.refused", details: { reason: "local_only" } },
+				});
+			} else {
+				expect([401, 403], method).not.toContain(response.status);
+			}
 		}
 		const others = (Object.keys(API_ROUTES) as (keyof typeof API_ROUTES)[]).filter(
 			(method) => !(allowed as readonly string[]).includes(method),
