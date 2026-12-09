@@ -104,7 +104,7 @@ export interface RunServiceOptions {
 	readonly onShutdownSignal?: (stop: () => void) => void;
 	/** One line for the service's log, through the funnel (ADR 0033): start, stop and errors, never a request body. */
 	readonly log?: LogSink;
-	/** Hands the funnel the token this run made, so no log line ever shows it (ADR 0033). */
+	/** Hands the funnel each token this run made, the read token too (ADR 0035), so no log line ever shows one (ADR 0033). */
 	readonly hold?: (credential: string) => void;
 }
 
@@ -134,7 +134,10 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	const events = options.events ?? createEventLog({ now });
 	const session = randomBytes(16).toString("hex");
 	const token = randomBytes(32).toString("base64url");
+	// The read token (ADR 0035): a request that carries it may call only the read methods.
+	const readToken = randomBytes(32).toString("base64url");
 	options.hold?.(token);
+	options.hold?.(readToken);
 	const startedAt = now();
 
 	const claim = await files.claim(serviceLockFor(session, pid, startedAt));
@@ -187,6 +190,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	const app = createServiceApp({
 		api: watching === undefined ? options.api : followProjects(options.api, watching),
 		token,
+		readToken,
 		port: () => port,
 		status,
 		onStop: () => stop("asked"),
@@ -321,6 +325,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 			address: address(),
 			port,
 			token,
+			read_token: readToken,
 			version,
 		});
 	} catch (error) {

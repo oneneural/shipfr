@@ -7,7 +7,9 @@
  * to play the video unasked (the button waits). When the video can't play (its files fail, break while playing or show
  * no frame in time), the poster stays, the button goes and the window straightens; the terminal, typing by then, keeps
  * its place and size and shows the turn's last lines, still, so the page doesn't move under the reader. A video that can't play is marked
- * `data-failed`, the one signal the page's styles and any other script read.
+ * `data-failed`, the one signal the page's styles and any other script read. Where this script will type, an inline
+ * script in HeroWindow.astro has already taken `data-static` off before the first paint, so the hero keeps its height
+ * when this module runs late.
  */
 import { CHAPTERS } from "../data/hero.ts";
 import { TERMINAL } from "../data/terminal.ts";

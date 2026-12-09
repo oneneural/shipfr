@@ -97,6 +97,26 @@ describe("the service files", () => {
 		]);
 	});
 
+	it("read a record's read token (ADR 0035), and an older record without one as it was", async () => {
+		const data = tempFolder();
+		const files = createServiceFiles(data);
+		const lock = lockOf("s1");
+		await files.claim(lock);
+		const record: ServiceRecord = { ...recordOf(lock), read_token: "r3ad-t0ken" };
+		await files.writeRecord(record);
+		expect(mode(files.recordPath)).toBe(0o600);
+		expect((await files.read()).record).toStrictEqual(record);
+		// An older service's record, written before the read token: it still reads, with no read token.
+		const older = { ...recordOf(lock) } as Record<string, unknown>;
+		writeFileSync(files.recordPath, `${JSON.stringify(older)}\n`, { mode: 0o600 });
+		const read = (await files.read()).record;
+		expect(read).toStrictEqual(recordOf(lock));
+		expect(read !== null && "read_token" in read).toBe(false);
+		// One whose read token isn't a string reads as the older one: never a full record with a bad token.
+		writeFileSync(files.recordPath, JSON.stringify({ ...older, read_token: 7 }), { mode: 0o600 });
+		expect((await files.read()).record).toStrictEqual(recordOf(lock));
+	});
+
 	it("make a looser service folder private again, leaving the data folder's own mode alone", async () => {
 		const data = join(tempFolder(), "data");
 		mkdirSync(join(data, "service"), { recursive: true });
@@ -338,6 +358,23 @@ describe("the live credentials (ADR 0033)", () => {
 		expect(credentials.live()).toStrictEqual(["an0ther-t0ken"]);
 		await files.removeRecord("s1");
 		expect(credentials.live()).toStrictEqual([]);
+	});
+
+	it("are both tokens while the record holds a read token (ADR 0035), and the token alone in an older record", async () => {
+		const data = tempFolder();
+		const credentials = createLiveCredentials(data);
+		const files = createServiceFiles(data);
+		const lock = lockOf("s1");
+		await files.claim(lock);
+		await files.writeRecord({ ...recordOf(lock), read_token: "r3ad-t0ken" });
+		expect(credentials.live()).toStrictEqual(["t0ken", "r3ad-t0ken"]);
+		await files.writeRecord({ ...recordOf(lock), token: "an0ther-t0ken" });
+		expect(credentials.live()).toStrictEqual(["an0ther-t0ken"]);
+		writeFileSync(
+			files.recordPath,
+			JSON.stringify({ ...recordOf(lock), token: "third-t0ken", read_token: "" }),
+		);
+		expect(credentials.live()).toStrictEqual(["third-t0ken"]);
 	});
 
 	it("are none when the record can't be read as one", () => {

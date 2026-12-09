@@ -80,6 +80,7 @@ export type ErrorCode =
 	| "content.secret"
 	| "retention.transcript_refused"
 	| "review.person_required"
+	| "access.read_only"
 	| "request.resolved"
 	| "control.acknowledged"
 	| "conflict.control_pending"
@@ -216,6 +217,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"content.secret": "validation_failed",
 	"retention.transcript_refused": "validation_failed",
 	"review.person_required": "validation_failed",
+	"access.read_only": "validation_failed",
 	"request.resolved": "conflict",
 	"control.acknowledged": "conflict",
 	"conflict.control_pending": "conflict",
