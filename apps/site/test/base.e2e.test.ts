@@ -69,16 +69,53 @@ describe.skipIf(browser === null)("the site's base", () => {
 			expect(script, file).toBeGreaterThan(0);
 			expect(script, file).toBeLessThan(firstStyle);
 		}
-		for (const path of ["/", "/docs/"]) {
-			const { page, close } = await openPage(path, {
-				colorScheme: "dark",
-				init: `localStorage.setItem("starlight-theme", "light");
-					document.addEventListener("DOMContentLoaded", () => { window.themeAtLoad = document.documentElement.dataset.theme; });`,
-			});
-			try {
-				expect(await js(page, "window.themeAtLoad"), path).toBe("light");
-			} finally {
-				await close();
+		// Each page is served cut right after the head's theme script, so no stylesheet, module or later script exists:
+		// whatever theme the page has, that script set, before anything could paint.
+		const cut = async (page: Page): Promise<void> => {
+			await page.route(
+				(url) => !/\.\w+$/.test(url.pathname) || url.pathname.endsWith(".html"),
+				async (route) => {
+					const response = await route.fetch();
+					const html = await response.text();
+					const end =
+						html.indexOf("</script>", html.indexOf("starlight-theme")) + "</script>".length;
+					await route.fulfill({ response, body: html.slice(0, end) });
+				},
+			);
+		};
+		for (const path of ["/", "/docs/", "/docs/quickstart/", "/nope"]) {
+			for (const [stored, colorScheme, theme, choice] of [
+				["light", "dark", "light", "light"],
+				["dark", "light", "dark", "dark"],
+				[null, "dark", "dark", "system"],
+				[null, "light", "light", "system"],
+			] as const) {
+				const where = `${path}, stored ${stored}, system ${colorScheme}`;
+				const { page, close } = await openPage(path, {
+					colorScheme,
+					before: cut,
+					...(stored === null
+						? {}
+						: { init: `localStorage.setItem("starlight-theme", "${stored}");` }),
+				});
+				try {
+					expect(
+						await js(
+							page,
+							`document.querySelectorAll('link[rel="stylesheet"], style, script[type="module"]').length`,
+						),
+						where,
+					).toBe(0);
+					expect(
+						await js(
+							page,
+							"[document.documentElement.dataset.theme, document.documentElement.dataset.themeChoice]",
+						),
+						where,
+					).toEqual([theme, choice]);
+				} finally {
+					await close();
+				}
 			}
 		}
 	});

@@ -84,13 +84,22 @@ const id = uniqueId("theme-menu");
 	:root:not([data-theme-choice]) [data-theme-button] {
 		display: none;
 	}
+	/* A browser without native popovers (iOS Safari 16, Chrome before 114) can't open the menu: no button, and the
+	 * page keeps the stored choice or the system. */
+	@supports not selector(:popover-open) {
+		[data-theme-button] {
+			display: none;
+		}
+	}
 
 	/*
 	 * The menu (DESIGN.md, menus): the popover's colour, a 1 px border, the md radius, 4 px padding and the popover
 	 * shadow, 4 px under the button with its end edge on the button's, flipped to stay in the viewport. It fades in with
-	 * a 4 px slide and a 0.98 scale over 150 ms, out over 100 ms; nothing moves with reduced motion.
+	 * a 4 px slide and a 0.98 scale over 150 ms, out over 100 ms; nothing moves with reduced motion. Closed, it is hidden
+	 * by this rule and not only by the browser's, so a browser that ignores `popover` never shows it inline.
 	 */
 	[data-theme-menu] {
+		display: none;
 		inset: auto;
 		margin: 4px 0 0;
 		position-area: bottom span-left;
@@ -112,6 +121,9 @@ const id = uniqueId("theme-menu");
 			scale 150ms cubic-bezier(0.16, 1, 0.3, 1),
 			overlay 150ms allow-discrete,
 			display 150ms allow-discrete;
+	}
+	[data-theme-menu]:popover-open {
+		display: block;
 	}
 	[data-theme-menu]:not(:popover-open) {
 		opacity: 0;
@@ -201,7 +213,11 @@ const id = uniqueId("theme-menu");
 	// it holds for the visit only.
 	const root = document.documentElement;
 	const dark = matchMedia("(prefers-color-scheme: dark)");
-	const anchored = CSS.supports("anchor-name: --theme");
+	// The CSS places the menu with `position-area`; Chrome and Edge 125 to 128 knew it as `inset-area`, so they and any
+	// browser without it get the script's placement.
+	const anchored = CSS.supports("position-area: bottom span-left");
+	// Where the browser has no popovers the CSS hides the button, and nothing here calls them.
+	const popovers = typeof HTMLElement.prototype.showPopover === "function";
 
 	const current = (): ThemeChoice => fromStored(root.dataset.themeChoice ?? null);
 
@@ -244,9 +260,11 @@ const id = uniqueId("theme-menu");
 	/** Places the menu under the button's end, where the browser has no CSS anchor positioning. */
 	function place(menu: HTMLElement, button: HTMLButtonElement): void {
 		if (anchored) return;
+		// Its end edge on the button's, measured from the viewport's end, so the menu's own width isn't needed and it is
+		// placed before it shows.
 		const box = button.getBoundingClientRect();
 		menu.style.top = `${box.bottom}px`;
-		menu.style.left = `${Math.max(8, box.right - menu.offsetWidth)}px`;
+		menu.style.right = `${document.documentElement.clientWidth - box.right}px`;
 	}
 
 	// A row chosen by a click, Enter or Space applies at once and closes the menu; focus goes back to the button.
@@ -256,10 +274,11 @@ const id = uniqueId("theme-menu");
 		const choice = fromStored(row.dataset.themeOption ?? null);
 		apply(choice);
 		store(choice);
-		row.closest<HTMLElement>("[data-theme-menu]")?.hidePopover();
+		if (popovers) row.closest<HTMLElement>("[data-theme-menu]")?.hidePopover();
 	});
 
 	document.addEventListener("keydown", (event) => {
+		if (!popovers) return;
 		const target = event.target as Element | null;
 		// Down or Up on the button opens the menu (click, Enter and Space open it natively).
 		const button = target?.closest<HTMLButtonElement>("[data-theme-button]");
@@ -294,19 +313,23 @@ const id = uniqueId("theme-menu");
 		}
 	});
 
-	// The button says whether its menu is open. Toggle events don't bubble, so these listen in the capture phase.
+	// The button says whether its menu is open, and the menu is placed before it shows. Toggle events don't bubble, so
+	// these listen in the capture phase.
 	document.addEventListener(
 		"beforetoggle",
 		(event) => {
 			const menu = event.target as HTMLElement;
 			if (!menu.matches?.("[data-theme-menu]")) return;
 			const open = (event as ToggleEvent).newState === "open";
-			buttonOf(menu)?.setAttribute("aria-expanded", String(open));
+			const button = buttonOf(menu);
+			button?.setAttribute("aria-expanded", String(open));
+			if (open && button !== null) place(menu, button);
 		},
 		true,
 	);
-	// Open, the current choice has focus. Closed by Esc, a click outside or a choice, focus goes back to the button,
-	// unless the click outside gave it to something else.
+	// Open, the current choice has focus. Closed by Esc, a choice or a click on nothing that takes focus, focus goes back
+	// to the button. A click on another control (a link, the phone's Menu, the docs' search) keeps the focus it gave that
+	// control: pulling it back would undo what the click was for.
 	document.addEventListener(
 		"toggle",
 		(event) => {
@@ -315,7 +338,6 @@ const id = uniqueId("theme-menu");
 			const focused = document.activeElement;
 			const button = buttonOf(menu);
 			if ((event as ToggleEvent).newState === "open") {
-				if (button !== null) place(menu, button);
 				if (!menu.contains(focused)) focusChecked(menu);
 			} else if (focused === null || focused === document.body || menu.contains(focused)) {
 				button?.focus({ preventScroll: true });

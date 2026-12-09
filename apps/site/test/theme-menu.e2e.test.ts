@@ -308,6 +308,36 @@ describe.skipIf(browser === null)("the theme menu", () => {
 						).toBe(expected);
 						expect((await controlOf(page)).expanded, `${where}, ${key}`).toBe("false");
 					}
+
+					// A click on another control, the one after the button (GitHub on a desktop, the menu button on a phone),
+					// closes the menu and leaves focus on that control: pulling it back would undo the click. The control's own
+					// action is held back, so the page stays put.
+					await button(page).focus();
+					await page.keyboard.press("Tab");
+					const neighbour = await js<string>(
+						page,
+						`(() => {
+							const control = document.activeElement;
+							control.dataset.neighbour = "";
+							const hold = (event) => event.stopImmediatePropagation();
+							for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) control.addEventListener(type, hold, true);
+							control.addEventListener("click", (event) => { event.preventDefault(); hold(event); }, true);
+							return control.outerHTML.slice(0, 120);
+						})()`,
+					);
+					await button(page).click();
+					await menuIs(page, true);
+					await page.locator("[data-neighbour]").click();
+					await menuIs(page, false);
+					control = await controlOf(page);
+					expect([control.choice, control.expanded], `${where}, click on ${neighbour}`).toEqual([
+						"light",
+						"false",
+					]);
+					expect(
+						await js(page, "document.activeElement.hasAttribute('data-neighbour')"),
+						`${where}, click on ${neighbour}`,
+					).toBe(true);
 					expect(pageErrors, where).toEqual([]);
 				} finally {
 					await close();
@@ -418,6 +448,104 @@ describe.skipIf(browser === null)("the theme menu", () => {
 					} finally {
 						await close();
 					}
+				}
+			}
+		}
+	});
+
+	test("never shows the menu inline where the browser has no popovers", async () => {
+		// Chrome has popovers, so this stands in for a browser without them (iOS Safari 16, Chrome before 114) in the two
+		// ways that browser differs. It ignores the popover attribute: with the attribute gone, the site's own CSS still
+		// hides the closed menu, JavaScript on or off. It drops the `:popover-open` selector: the stylesheet hides the
+		// button under `@supports not selector(:popover-open)`. And its script has no popover methods: nothing throws.
+		for (const path of PAGES) {
+			for (const width of WIDTHS) {
+				for (const javaScript of [true, false]) {
+					const where = `${path} at ${width} px, JavaScript ${javaScript ? "on" : "off"}`;
+					const { page, pageErrors, close } = await openPage(path, {
+						width,
+						height: width < 768 ? PHONE_HEIGHT : 800,
+						javaScript,
+						init: `for (const name of ["showPopover", "hidePopover", "togglePopover"]) delete HTMLElement.prototype[name];`,
+					});
+					try {
+						const shown = await js<number>(
+							page,
+							`(() => {
+								for (const menu of document.querySelectorAll("[data-theme-menu]")) menu.removeAttribute("popover");
+								return [...document.querySelectorAll("[data-theme-menu], [data-theme-option]")].filter((element) => element.checkVisibility()).length;
+							})()`,
+						);
+						expect(shown, where).toBe(0);
+						const hidden = await js<boolean>(
+							page,
+							`(() => {
+								const rules = (list) => [...list].flatMap((rule) => [rule, ...(rule.cssRules ? rules(rule.cssRules) : [])]);
+								const all = [...document.styleSheets].flatMap((sheet) => rules(sheet.cssRules));
+								return all.some((rule) => rule instanceof CSSSupportsRule && rule.conditionText === "not selector(:popover-open)" && [...rule.cssRules].some((inner) => inner.selectorText === "[data-theme-button]" && inner.style.display === "none"));
+							})()`,
+						);
+						expect(hidden, where).toBe(true);
+						if (javaScript) {
+							await button(page).focus();
+							await page.keyboard.press("ArrowDown");
+							await page.keyboard.press("Escape");
+							expect(pageErrors, where).toEqual([]);
+						}
+					} finally {
+						await close();
+					}
+				}
+			}
+		}
+	});
+
+	test("places itself under the button where the browser has no position-area", async () => {
+		// Chrome and Edge 125 to 128 spelled it inset-area, and Safari before 26 had no anchor positioning: there the
+		// script places the menu. Here position-area is turned off and reported missing, so only the script places it.
+		for (const path of PAGES) {
+			for (const width of WIDTHS) {
+				const where = `${path} at ${width} px`;
+				const { page, pageErrors, close } = await openPage(path, {
+					width,
+					height: width < 768 ? PHONE_HEIGHT : 800,
+					init: `const supports = CSS.supports.bind(CSS);
+						CSS.supports = (...args) => (String(args[0]).includes("position-area") ? false : supports(...args));
+						document.addEventListener("DOMContentLoaded", () => {
+							const style = document.createElement("style");
+							style.textContent = "[data-theme-menu] { position-area: none !important; position-try-fallbacks: none !important; }";
+							document.head.append(style);
+						});`,
+				});
+				try {
+					await button(page).focus();
+					await page.keyboard.press("ArrowDown");
+					await menuIs(page, true);
+					const layout = await js<{
+						menu: { left: number; top: number; right: number; bottom: number };
+						anchor: { bottom: number; right: number };
+						viewport: number;
+					}>(
+						page,
+						`(() => {
+							const menu = document.querySelector("[data-theme-menu]:popover-open");
+							const anchor = document.querySelector('[popovertarget="' + menu.id + '"]').getBoundingClientRect();
+							const box = menu.getBoundingClientRect();
+							return {
+								menu: { left: box.left, top: box.top, right: box.right, bottom: box.bottom },
+								anchor: { bottom: anchor.bottom, right: anchor.right },
+								viewport: innerWidth,
+							};
+						})()`,
+					);
+					expect(layout.menu.top, where).toBeGreaterThanOrEqual(layout.anchor.bottom);
+					expect(layout.menu.top - layout.anchor.bottom, where).toBeLessThanOrEqual(8);
+					expect(Math.abs(layout.menu.right - layout.anchor.right), where).toBeLessThanOrEqual(1);
+					expect(layout.menu.left, where).toBeGreaterThanOrEqual(0);
+					expect(layout.menu.right, where).toBeLessThanOrEqual(layout.viewport);
+					expect(pageErrors, where).toEqual([]);
+				} finally {
+					await close();
 				}
 			}
 		}
