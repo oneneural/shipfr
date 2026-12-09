@@ -4,6 +4,7 @@ import type {
 	Diagnostic,
 	DiagnosticsDataFile,
 	DocLink,
+	ForkedFrom,
 	HealthCheck,
 	HealthCheckName,
 	HealthCode,
@@ -839,6 +840,29 @@ async function unreadableFolders(
 	return found;
 }
 
+const TOP_UID = /^project_uid:[ \t]*(["']?)([0-9a-f-]{36})\1[ \t]*$/m;
+const TOP_CREATED = /^created_at:[ \t]*(["']?)([0-9TZ:.+-]+)\1[ \t]*$/m;
+
+/**
+ * Whether a record can be passed over without parsing it (`project/fork` reads every record of a fork): it names no
+ * `forked_from` UID at all, or its front matter's top-level `project_uid` and `created_at` lines say it is its own or
+ * was made before the fork. Anything else, such as a value written another way, is parsed.
+ */
+function madeBefore(bytes: Uint8Array, forks: readonly ForkedFrom[]): boolean {
+	const text = new TextDecoder().decode(bytes);
+	if (!forks.some((fork) => text.includes(fork.uid))) return true;
+	const end = text.startsWith("---\n") ? text.indexOf("\n---", 3) : -1;
+	if (end === -1) return false;
+	const front = text.slice(0, end);
+	const uid = TOP_UID.exec(front)?.[2];
+	const created = TOP_CREATED.exec(front)?.[2];
+	if (uid === undefined || created === undefined) return false;
+	const fork = forks.find((f) => f.uid === uid);
+	if (fork === undefined) return true;
+	const at = Date.parse(created);
+	return !Number.isNaN(at) && at <= Date.parse(fork.at);
+}
+
 /** `project/state` failing for record folders that can't be listed (an `io.failure` for any command reading them). */
 function foldersCheck(
 	project: ProjectDetail,
@@ -1186,6 +1210,7 @@ async function forkAfterChecks(deps: HealthDeps, project: ProjectDetail): Promis
 			continue;
 		const read = await deps.diagnostics.files.readShipfrFile(project.path, entry.path, max);
 		if (read.kind !== "read") continue;
+		if (madeBefore(read.bytes, forks)) continue;
 		const parsed = parseSource(read.bytes);
 		if (!parsed.ok) continue;
 		const { project_uid: from, created_at: created } = parsed.data as Record<string, unknown>;
