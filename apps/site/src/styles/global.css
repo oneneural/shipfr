@@ -29,8 +29,8 @@
 }
 
 @theme {
-	--font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
-	--font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+	--font-sans: "Inter Variable", "Inter fallback", ui-sans-serif, system-ui, sans-serif;
+	--font-mono: "Geist Mono Variable", "Geist Mono fallback", ui-monospace, "SF Mono", Menlo, monospace;
 }
 
 /*
