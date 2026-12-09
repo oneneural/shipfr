@@ -279,6 +279,22 @@ unzip atlas.zip && cd atlas && shipfr project add # on another machine: the same
 
 It holds everything under `.shipfr/`, the mounts' documents, the images in them and the images issues show; claims, activity, the index and this machine's paths stay out, and `shipfr-export.json` lists every file with its SHA-256 and says what is left out.
 
+### Sharing a read-only site
+
+`shipfr export site` writes the issues, documents and decisions you pick as a folder of HTML pages, to share with someone who has no ShipFR: zip it, put it on a drive or a static host, or open `index.html` straight from the disk ([the command](../packages/cli/docs/output.md#exporting-a-static-site), [ADR 0034](adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#a-read-only-static-site-ship-202-calls-10-11-12)):
+
+```bash
+shipfr export site --status done --decisions          # finished work and decisions, in <project folder>-site here
+shipfr export site --issues ATL-1,ATL-4 --docs docs   # two issues and every document of the docs mount
+shipfr export site --view view-1 --comments --output ~/out/launch-site --title "Launch"
+```
+
+- **You choose what is in it.** With no selection it refuses, naming the flags; nothing is shared by accident. Comments are in only with `--comments`.
+- **It works with no server and makes no request.** Links between pages work from `file://`, `index.html` searches every page by ID, title and text, and light and dark follow the reader's system.
+- **A link to something left out** is plain text titled "Not in this snapshot", never a broken link; `shipfr-site.json` lists each one, and every page and file with its SHA-256.
+- **A secret stops it.** A page holding an API key, a token or a private key is refused with `content.secret`, naming the file and line; `--allow-secret` writes it anyway and says so.
+- **It never replaces a folder** and writes nothing in the project. The same selection gives the same bytes, so two sites can be diffed.
+
 To keep a recovery copy with the project's claims, executions and review key, and restore it on another machine, see [Back up, restore and upgrade](#back-up-restore-and-upgrade).
 
 ## Back up, restore and upgrade

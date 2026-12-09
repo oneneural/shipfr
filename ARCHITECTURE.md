@@ -118,7 +118,7 @@ What an edit may change is the [editing profile](packages/markdown/docs/editing-
 
 ## Web app
 
-A single-page app built with Vite and served by the service. It needs no sign-in (`shipfr open` opens its address, [ADR 0023](docs/adr/0023-the-board-opens-without-signing-in.md)), never sees the token, keeps server state in TanStack Query and updates it from the event stream. Its files and how they fit: [apps/web/docs/structure.md](apps/web/docs/structure.md).
+A single-page app built with Vite and served by the service. It needs no sign-in (`shipfr open` opens its address, [ADR 0023](docs/adr/0023-the-board-opens-without-signing-in.md)), never sees the token, keeps server state in TanStack Query and updates it from the event stream. Its files and how they fit: [apps/web/docs/structure.md](apps/web/docs/structure.md). A second build of its `Markdown` component, `static/render.js`, is what `shipfr export site` renders read-only pages with, in the CLI's process ([ADR 0034](docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#rendering-and-links-call-10)).
 
 ## Website
 

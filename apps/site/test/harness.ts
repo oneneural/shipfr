@@ -21,6 +21,7 @@ const TYPES: Record<string, string> = {
 	".json": "application/json",
 	".svg": "image/svg+xml",
 	".png": "image/png",
+	".mp4": "video/mp4",
 	".webp": "image/webp",
 	".woff2": "font/woff2",
 	".xml": "application/xml",

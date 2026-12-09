@@ -56,6 +56,7 @@ async function run(
 		writeFile: async (path: string) => path,
 		writeNewFile: async (path: string) => path,
 		exportArchive: unused,
+		exportSite: unused,
 		writeBackup: unused,
 		restoreBackupInto: unused,
 		trustBackupKey: unused,

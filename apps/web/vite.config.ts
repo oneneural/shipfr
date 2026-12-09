@@ -14,7 +14,7 @@ const outDir = fileURLToPath(new URL("../shipfr/web/", import.meta.url));
  * fonts), so the pack can name each package with its license and refuse one outside the allowlist. The pack leaves
  * `.vite/` out of the tarball.
  */
-function bundledFiles(): Plugin {
+export function bundledFiles(): Plugin {
 	let root = "";
 	const files = new Set<string>();
 	const add = (id: string): void => {
@@ -97,7 +97,7 @@ function firstLoadBudget(): Plugin {
  * allowlist (diagrams use dagre instead), and KaTeX, which mermaid only calls for math in HTML labels, which are off.
  * Each is swapped for a stub that throws if it is ever reached.
  */
-const stubbed = [
+export const stubbed = [
 	{
 		find: /^elkjs\/lib\/elk\.bundled\.js$/,
 		replacement: fileURLToPath(new URL("src/stubs/elk.ts", import.meta.url)),

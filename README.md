@@ -84,7 +84,7 @@ The setup guide: [docs/mcp-setup.md](docs/mcp-setup.md). Every tool: [packages/m
 ## Learn more
 
 - [The guide](docs/guide.md): every command, backing up, restoring and upgrading a project, the ShipFR home, worktrees, repository bindings, the local service, the web app and agents.
-- [Importing from any tracker](docs/importing.md): the import bundle a converter writes, its schema, `shipfr import check`, `shipfr import bundle` with its mapping file, `shipfr import csv` and `shipfr import json` for a spreadsheet or a JSON export, `shipfr import markdown` for a folder of notes or a TODO file, recipes for Linear's and Jira's CSV exports, `shipfr export bundle`, which writes a project as one, and `shipfr export archive`, a zip of the project's files with a manifest.
+- [Importing from any tracker](docs/importing.md): the import bundle a converter writes, its schema, `shipfr import check`, `shipfr import bundle` with its mapping file, `shipfr import csv` and `shipfr import json` for a spreadsheet or a JSON export, `shipfr import markdown` for a folder of notes or a TODO file, recipes for Linear's and Jira's CSV exports, `shipfr export bundle`, which writes a project as one, `shipfr export archive`, a zip of the project's files with a manifest, and `shipfr export site`, read-only pages to share ([the guide](docs/guide.md#sharing-a-read-only-site)).
 - [ARCHITECTURE.md](ARCHITECTURE.md): one engine, three clients, and how a write reaches a file.
 - [DESIGN.md](DESIGN.md): how the web app looks, moves and speaks.
 - [Architecture decision records](docs/adr/README.md), starting with [the file format](docs/adr/0001-file-format-v1.md).
