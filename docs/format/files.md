@@ -43,7 +43,7 @@ A tag never runs code. What it gives depends on the tag:
 - **Five YAML 1.1 tags build values that are not plain data:** `!!timestamp` a date and time, `!!binary` bytes, `!!set` a set, `!!omap` an ordered mapping, and `!!pairs` a list of one-key mappings.
 - **A tag on a kind of node it doesn't fit is ignored,** and the value reads as it would untagged: `!!set [a]` is a list, `!!omap {x: 1}` a mapping, `!!seq x` a string.
 - **A tagged value that can't be built makes the whole file `malformed.yaml`,** an error, like any other YAML error. That is:
-  `!!timestamp` on text that doesn't start with a `YYYY-MM-DD` date (`!!timestamp nope`);
+  `!!timestamp` on text that isn't, as a whole, a [YAML 1.1 timestamp](https://yaml.org/type/timestamp.html) (`!!timestamp nope`, `!!timestamp 2026-11-29xyz`; `!!timestamp 2026-1-1` is one);
   a `!!set` with a value that isn't null (`!!set {x: 1}`);
   an `!!omap` with the same key twice (`!!omap [x: 1, x: 2]`);
   and an `!!omap` or `!!pairs` item with more than one key (`!!pairs [{x: 1, y: 2}]`).
