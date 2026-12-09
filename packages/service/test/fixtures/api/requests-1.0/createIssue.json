@@ -1,0 +1,23 @@
+{
+  "method": "createIssue",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "title": "Export a trip as a PDF",
+        "type": "feature",
+        "priority": "medium",
+        "labels": [
+          "export"
+        ],
+        "body": "A PDF of the itinerary.\n",
+        "idempotency_key": "create-1"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

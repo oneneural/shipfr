@@ -1,0 +1,27 @@
+{
+  "method": "checkHealth",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "all": true,
+        "links": true
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "method": "listBackups",
+  "requests": [
+    {
+      "body": {},
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

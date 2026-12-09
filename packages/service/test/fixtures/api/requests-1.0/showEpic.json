@@ -1,0 +1,16 @@
+{
+  "method": "showEpic",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "epic-1"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

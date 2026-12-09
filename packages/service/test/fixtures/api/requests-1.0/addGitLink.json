@@ -1,0 +1,22 @@
+{
+  "method": "addGitLink",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-42",
+        "kind": "pull_request",
+        "url": "https://github.com/acme/atlas/pull/9",
+        "author": {
+          "actor": "dana",
+          "via": "cli"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "method": "ackControl",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "id": "ATL-43-e1-c1",
+        "outcome": "accepted",
+        "runner": "pilot",
+        "author": {
+          "actor": "pilot",
+          "via": "cli"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "method": "revokeClaim",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-43",
+        "actor": "dana"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

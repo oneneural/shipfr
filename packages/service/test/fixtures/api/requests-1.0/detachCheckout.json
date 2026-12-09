@@ -1,0 +1,23 @@
+{
+  "method": "detachCheckout",
+  "requests": [
+    {
+      "method": "addProject",
+      "body": {
+        "cwd": "{home}/dev/atlas-copy",
+        "copy": "attach"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "cwd": "{home}/dev/atlas-copy"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

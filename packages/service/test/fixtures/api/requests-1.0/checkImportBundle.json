@@ -1,0 +1,17 @@
+{
+  "method": "checkImportBundle",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "bundle": "tickets.csv"
+      },
+      "answer": {
+        "ok": false,
+        "code": "import.bundle_invalid"
+      }
+    }
+  ]
+}

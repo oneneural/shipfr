@@ -1,6 +1,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
 	API_ROUTES,
+	API_VERSION,
+	API_VERSION_HEADER,
 	ERROR_CATEGORY,
 	type ErrorCode,
 	EVENTS_ROUTE,
@@ -288,6 +290,16 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		return "browser";
 	};
 
+	// Every answer under /v1/ says the API version it was made by (ADR 0035): a success, every refusal (the checks
+	// below, a read-only connection's, an asked version's, a body too large), a route not found, a thrown error and the
+	// event stream. Set once the answer is made, so nothing on the way can leave it out; the web app's pages don't carry it.
+	app.use(async (c, next) => {
+		await next();
+		if (c.req.path === "/v1" || c.req.path.startsWith("/v1/")) {
+			c.res.headers.set(API_VERSION_HEADER, API_VERSION);
+		}
+	});
+
 	// The key the page seals its private cookies with is never cached: not its answer, nor any refusal of it.
 	app.use(WEB_KEY_ROUTE, async (c, next) => {
 		await next();
@@ -401,6 +413,13 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	app.use("/v1/*", async (c, next) => {
 		const via = authenticate(c);
 		if (typeof via !== "string") return via;
+		// The version a program asks for (ADR 0035), once the request has proved itself and before the read-only check and
+		// the body: one this service doesn't have is refused unrun. Without the header nothing is checked.
+		const asked = c.req.header(API_VERSION_HEADER);
+		if (asked !== undefined) {
+			const refused = versionRefusal(asked);
+			if (refused !== undefined) return answer(c, refused);
+		}
 		// A read-only connection's refused routes (ADR 0035), before anything is read: the stop, and the web app's key.
 		// HEAD runs the GET handler (Hono) with its method unchanged, so it is judged as the GET it is.
 		const route = `${c.req.method === "HEAD" ? "GET" : c.req.method} ${c.req.path}`;
@@ -665,7 +684,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			ownerCheck !== undefined && (options.network === undefined || isLoopbackPeer(peerOf(c)));
 		return answer(c, {
 			ok: true,
-			value: await shown(c, { ...options.status(requests), local }),
+			value: await shown(c, { ...options.status(requests), api_version: API_VERSION, local }),
 			warnings: [],
 		});
 	});
@@ -756,6 +775,35 @@ function answer(c: Context, outcome: Outcome<unknown>, status?: number): Respons
 	// Every error names its next step, as the CLI and MCP give it (ADR 0034).
 	const answered = outcome.ok ? outcome : { ...outcome, error: withNextStep(outcome.error) };
 	return c.json(answered, code as ContentfulStatusCode);
+}
+
+/** The version this service serves, as whole numbers: the major is the path's (`/v1/`). */
+const SERVED = API_VERSION.split(".").map(Number) as [number, number];
+
+/**
+ * Why the service refuses the API version a request asks for (ADR 0035), or undefined when it serves it: its own major
+ * with its own minor or a lower one. Another major or a newer minor is `api.version_unsupported` (422); a value that
+ * isn't `<major>.<minor>`, each a whole number, is `invalid_input`.
+ */
+function versionRefusal(asked: string): Outcome<never> | undefined {
+	const requested = asked.trim();
+	const parts = /^(\d+)\.(\d+)$/.exec(requested);
+	if (parts === null) {
+		return fail(
+			"invalid_input",
+			`The ${API_VERSION_HEADER} header names the API version a program was written for, as a major and a minor, such as ${API_VERSION}. Nothing was run.`,
+			{ field: API_VERSION_HEADER },
+			`Send ${API_VERSION_HEADER}: ${API_VERSION}, or leave the header out.`,
+		);
+	}
+	const [major, minor] = [Number(parts[1]), Number(parts[2])];
+	if (major === SERVED[0] && minor <= SERVED[1]) return undefined;
+	return fail(
+		"api.version_unsupported",
+		`This program was written for ShipFR's API ${requested}, and this ShipFR serves API ${API_VERSION}, so the service didn't run the request. Nothing was written.`,
+		{ requested, supported: API_VERSION },
+		`This program needs a newer ShipFR: upgrade it, or use the program's version for API ${API_VERSION}.`,
+	);
 }
 
 /** The query names a credential could be sent under, refused on every route (ADR 0033), the read token's too (ADR 0035). */

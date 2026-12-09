@@ -1,0 +1,28 @@
+{
+  "method": "listActivity",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "all": true,
+        "actor": "dana",
+        "limit": 5
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

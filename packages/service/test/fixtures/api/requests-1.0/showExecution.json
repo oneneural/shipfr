@@ -1,0 +1,17 @@
+{
+  "method": "showExecution",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-43-e1",
+        "limit": 5
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

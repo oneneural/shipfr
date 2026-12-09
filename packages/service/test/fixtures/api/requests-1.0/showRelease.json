@@ -1,0 +1,16 @@
+{
+  "method": "showRelease",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "0.12.0"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

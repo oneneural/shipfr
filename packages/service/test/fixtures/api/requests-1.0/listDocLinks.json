@@ -1,0 +1,16 @@
+{
+  "method": "listDocLinks",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "problems": true
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

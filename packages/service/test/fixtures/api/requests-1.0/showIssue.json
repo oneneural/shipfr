@@ -1,0 +1,16 @@
+{
+  "method": "showIssue",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-42"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

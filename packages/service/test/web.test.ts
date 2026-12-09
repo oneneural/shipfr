@@ -25,6 +25,7 @@ const status = (requests: number): ServiceStatus => ({
 	pid: 42,
 	address: BASE,
 	version: "0.2.0-pre.1",
+	api_version: "1.0",
 	started_at: "2026-11-30T10:00:00Z",
 	uptime_seconds: 5,
 	requests,

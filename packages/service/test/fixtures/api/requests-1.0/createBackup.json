@@ -1,0 +1,27 @@
+{
+  "method": "createBackup",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "dry_run": true
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "review_key": false
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

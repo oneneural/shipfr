@@ -90,6 +90,8 @@ export function serviceStatus(status: ServiceStatus, ctx: HumanContext): string 
 					]),
 			["PID", String(status.pid ?? "-")],
 			["Version", status.version ?? "-"],
+			// The HTTP API it serves (ADR 0035); a service from before then doesn't say.
+			...(status.api_version === null ? [] : [["API", status.api_version] as [string, string]]),
 			[
 				"Started",
 				`${status.started_at ?? "-"}${status.uptime_seconds === null ? "" : ` (up ${duration(status.uptime_seconds)})`}`,

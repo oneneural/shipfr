@@ -1,0 +1,16 @@
+{
+  "method": "showControl",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "id": "ATL-43-e1-c1"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

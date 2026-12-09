@@ -1,0 +1,17 @@
+{
+  "method": "pruneProject",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "dry_run": true,
+        "older_than_days": 30
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

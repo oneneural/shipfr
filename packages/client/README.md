@@ -7,6 +7,7 @@ The typed client for the local ShipFR service: `ShipfrApi` over `fetch`, so a ca
 - `createServiceClient({ address, token?, fetch?, timeoutMs? })`: a `ServiceClient`, every `ShipfrApi` method plus `status()`, `webKey()` (the web app's sealing key, [ADR 0033](../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#the-browsers-private-preferences-are-sealed-call-3)) and `stop()`.
   With a token it sends `Authorization: Bearer`; without one (the web app, `address: ""` for its own origin) it sends none, and the service answers it only on the browser's routes, from its own pages ([ADR 0023](../../docs/adr/0023-the-board-opens-without-signing-in.md)).
   It calls `fetch` as a plain function, as a browser requires.
+  Every request, and the event stream, says the API version the client was written for: `ShipFR-API-Version: 1.0` (`API_VERSION` in `@shipfr/contracts`). A service that doesn't serve it answers `api.version_unsupported` (422) without running the request ([versions](../service/docs/http-api.md#versions)).
   Each sends its input to its route ([the HTTP API](../service/docs/http-api.md)) and returns the service's `Outcome` unchanged.
   The timeout defaults to 30 s.
 - `client.subscribe({ cursor?, onEvent, onDrop?, signal?, retryMs?, maxRetryMs?, silenceMs? })`: follows the service's event stream (`GET /v1/events`, [the events](../service/docs/http-api.md#events)), calling `onEvent` with each `ServiceEvent` in order.

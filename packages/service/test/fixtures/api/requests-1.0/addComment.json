@@ -1,0 +1,22 @@
+{
+  "method": "addComment",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-41",
+        "body": "Started on the layout.",
+        "author": {
+          "actor": "dana",
+          "via": "cli"
+        },
+        "idempotency_key": "comment-1"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

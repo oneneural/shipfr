@@ -184,6 +184,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 			pid: null,
 			address: null,
 			version: null,
+			api_version: null,
 			started_at: null,
 			uptime_seconds: null,
 			requests: null,
@@ -487,7 +488,8 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 /**
  * A running service's status, whichever shipfr started it. One from before SHIP-318 (0.11.0-pre.5) answers without
  * `network` and `settings`: it listens on 127.0.0.1 only, as a service started with the default settings does
- * (SHIP-322). One from before ADR 0033 answers without `owner_check`: any user on this machine can reach it.
+ * (SHIP-322). One from before ADR 0033 answers without `owner_check`: any user on this machine can reach it. One from
+ * before ADR 0035 answers without `api_version`: it says no API version.
  */
 function fromAnyVersion(status: ServiceStatus): ServiceStatus {
 	const answered: Partial<ServiceStatus> = status;
@@ -497,6 +499,7 @@ function fromAnyVersion(status: ServiceStatus): ServiceStatus {
 		settings: answered.settings ?? { port: null, network: false },
 		// One from before ADR 0033 checks no connection's owner.
 		owner_check: answered.owner_check ?? "unavailable",
+		api_version: answered.api_version ?? null,
 	};
 }
 

@@ -1,0 +1,18 @@
+{
+  "method": "listComments",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-42",
+        "limit": 10,
+        "offset": 0
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

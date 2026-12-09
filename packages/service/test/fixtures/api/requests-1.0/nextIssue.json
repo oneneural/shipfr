@@ -1,0 +1,45 @@
+{
+  "method": "nextIssue",
+  "requests": [
+    {
+      "method": "editIssue",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-9",
+        "status": "todo"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "claim": true,
+        "holder": {
+          "token": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+          "actor": "claude-1",
+          "via": "cli"
+        },
+        "lease_minutes": 30
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

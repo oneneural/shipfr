@@ -1,0 +1,43 @@
+{
+  "method": "editMilestone",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "m-1",
+        "title": "Launch day",
+        "due": "2026-12-21"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "showMilestone",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "m-1"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "m-1",
+        "body": "The launch.\n",
+        "expected_revision": "{1.value.milestone.revision}"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

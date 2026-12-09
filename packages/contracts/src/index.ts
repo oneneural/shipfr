@@ -1001,6 +1001,8 @@ export {
 	API_ACCESS_WRITE_WHEN,
 	API_GUARD,
 	API_ROUTES,
+	API_VERSION,
+	API_VERSION_HEADER,
 	type ApiAccess,
 	type ApiGuard,
 	type ApiGuardClass,

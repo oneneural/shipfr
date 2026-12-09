@@ -1,0 +1,15 @@
+{
+  "method": "addAgent",
+  "requests": [
+    {
+      "body": {
+        "name": "reviewer",
+        "client": "codex",
+        "notes": "Reviews pull requests"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

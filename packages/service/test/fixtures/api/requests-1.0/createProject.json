@@ -1,0 +1,16 @@
+{
+  "method": "createProject",
+  "requests": [
+    {
+      "body": {
+        "key": "TRV",
+        "name": "Travel",
+        "folder": "travel",
+        "description": "Trips we take."
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

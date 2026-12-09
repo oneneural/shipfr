@@ -1,0 +1,17 @@
+{
+  "method": "showImage",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "src": "img/flow.png",
+        "document": "docs/guide.md"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

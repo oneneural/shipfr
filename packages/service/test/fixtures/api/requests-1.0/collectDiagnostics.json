@@ -1,0 +1,11 @@
+{
+  "method": "collectDiagnostics",
+  "requests": [
+    {
+      "body": {},
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

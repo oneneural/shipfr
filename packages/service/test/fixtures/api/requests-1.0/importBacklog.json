@@ -1,0 +1,18 @@
+{
+  "method": "importBacklog",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "folder": "backlog",
+        "mode": "dry_run"
+      },
+      "answer": {
+        "ok": false,
+        "code": "import.unmapped_status"
+      }
+    }
+  ]
+}

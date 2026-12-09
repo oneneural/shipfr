@@ -1,0 +1,27 @@
+{
+  "method": "addProject",
+  "requests": [
+    {
+      "body": {
+        "cwd": "{home}",
+        "path": "{home}/dev/notes",
+        "init": {
+          "key": "NOT",
+          "name": "Notes"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "cwd": "{home}/dev/atlas-copy",
+        "copy": "attach"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

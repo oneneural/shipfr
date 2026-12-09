@@ -1,0 +1,42 @@
+{
+  "method": "addEvidence",
+  "requests": [
+    {
+      "method": "createIssue",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "title": "Sign in with a passkey",
+        "acceptance_criteria": [
+          "A passkey signs the person in."
+        ]
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-44",
+        "criteria": [
+          "AC-1"
+        ],
+        "outcome": "passed",
+        "source": "ci: run 812",
+        "observed": true,
+        "body": "The sign-in test passed.\n",
+        "author": {
+          "actor": "ci",
+          "via": "cli"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

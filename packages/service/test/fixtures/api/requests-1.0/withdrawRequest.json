@@ -1,0 +1,34 @@
+{
+  "method": "withdrawRequest",
+  "requests": [
+    {
+      "method": "showRequest",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "id": "ATL-42-q1"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "id": "ATL-42-q1",
+        "request_revision": "{0.value.request.revision}",
+        "reason": "Found it in the docs.",
+        "author": {
+          "actor": "claude-1",
+          "via": "cli"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

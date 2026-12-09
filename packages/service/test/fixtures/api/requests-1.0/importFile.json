@@ -1,0 +1,32 @@
+{
+  "method": "importFile",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "reader": "csv",
+        "file": "tickets.csv",
+        "mode": "init"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "reader": "csv",
+        "file": "tickets.csv",
+        "mode": "dry_run"
+      },
+      "answer": {
+        "ok": false,
+        "code": "import.config_incomplete"
+      }
+    }
+  ]
+}

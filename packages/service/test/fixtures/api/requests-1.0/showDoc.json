@@ -1,0 +1,27 @@
+{
+  "method": "showDoc",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "path": "docs/guide.md"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "path": "decision-1"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

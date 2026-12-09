@@ -1,4 +1,6 @@
 import {
+	API_VERSION,
+	API_VERSION_HEADER,
 	EVENTS_ROUTE,
 	SERVICE_EVENT_TYPES,
 	type ServiceEvent,
@@ -87,6 +89,8 @@ export async function subscribeEvents(
 					headers: {
 						...(target.token === undefined ? {} : { authorization: `Bearer ${target.token}` }),
 						accept: "text/event-stream",
+						// The API version this client was written for (ADR 0035), as on every request.
+						[API_VERSION_HEADER]: API_VERSION,
 						...(cursor === undefined ? {} : { "last-event-id": cursor }),
 					},
 					credentials: "same-origin",

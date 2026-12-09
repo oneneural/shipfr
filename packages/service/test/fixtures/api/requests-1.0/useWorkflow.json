@@ -1,0 +1,27 @@
+{
+  "method": "useWorkflow",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "workflow": "software",
+        "map": {
+          "todo": "ready"
+        },
+        "holder": {
+          "token": "ttttttttttttttttttttttttttttttttttttttttttt",
+          "actor": "claude-1",
+          "via": "mcp claude-code",
+          "agent": "claude-1",
+          "session": "019b3fa1-2ce8-7000-8000-0000000000ab"
+        },
+        "actor": "dana"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

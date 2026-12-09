@@ -38,6 +38,10 @@ describe("shipfr service start, status and stop", () => {
 			stdout: "The ShipFR service is not running. Commands run in-process.\n",
 			stderr: "",
 		});
+		// No service runs, so it serves no API version (ADR 0035).
+		expect(JSON.parse(shipfr(["service", "status", "--json"], atlas, m).stdout)).toMatchObject({
+			data: { running: false, version: null, api_version: null },
+		});
 
 		// A test of --port itself, on ports no other test uses; the next one when another suite's run of this test
 		// holds it.
@@ -75,6 +79,7 @@ describe("shipfr service start, status and stop", () => {
 				pid,
 				address: `http://127.0.0.1:${port}`,
 				version: VERSION,
+				api_version: "1.0",
 			},
 		});
 		expect(status.data.started_at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
@@ -82,7 +87,7 @@ describe("shipfr service start, status and stop", () => {
 		const statusText = shipfr(["service", "status"], atlas, m).stdout;
 		expect(statusText).toMatch(
 			new RegExp(
-				`^Status       running\nAddress      http://127\\.0\\.0\\.1:${port}\nOwner check  ${process.platform === "win32" ? "unavailable: another user on this machine can reach this service" : "enforced"}\nPID          ${pid}\nVersion      ${VERSION.replaceAll(".", "\\.")}\nStarted      \\S+ \\(up \\d+s\\)\nRequests     \\d+\nData folder  ~/shipfr-data\n$`,
+				`^Status       running\nAddress      http://127\\.0\\.0\\.1:${port}\nOwner check  ${process.platform === "win32" ? "unavailable: another user on this machine can reach this service" : "enforced"}\nPID          ${pid}\nVersion      ${VERSION.replaceAll(".", "\\.")}\nAPI          1\\.0\nStarted      \\S+ \\(up \\d+s\\)\nRequests     \\d+\nData folder  ~/shipfr-data\n$`,
 			),
 		);
 

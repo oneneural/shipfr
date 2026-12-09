@@ -1,0 +1,18 @@
+{
+  "method": "editEpic",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "epic-1",
+        "title": "Sign-in",
+        "status": "done"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

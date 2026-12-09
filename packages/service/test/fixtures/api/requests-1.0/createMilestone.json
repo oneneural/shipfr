@@ -1,0 +1,19 @@
+{
+  "method": "createMilestone",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "title": "Beta",
+        "status": "open",
+        "due": "2027-01-20",
+        "body": "Invite the first groups.\n"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

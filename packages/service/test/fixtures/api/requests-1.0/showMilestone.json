@@ -1,0 +1,16 @@
+{
+  "method": "showMilestone",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "m-1"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

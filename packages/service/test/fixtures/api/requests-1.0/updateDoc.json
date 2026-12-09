@@ -1,0 +1,31 @@
+{
+  "method": "updateDoc",
+  "requests": [
+    {
+      "method": "showDoc",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "path": "decision-1"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "path": "decision-1",
+        "expected_revision": "{0.value.document.revision}",
+        "body": "We keep trips in Markdown files.\n",
+        "status": "accepted"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

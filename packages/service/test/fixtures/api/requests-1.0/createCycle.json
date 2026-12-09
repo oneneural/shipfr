@@ -1,0 +1,19 @@
+{
+  "method": "createCycle",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "starts": "2026-12-07",
+        "ends": "2026-12-20",
+        "title": "Week 50",
+        "body": "Polish.\n"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

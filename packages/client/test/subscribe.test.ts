@@ -136,7 +136,12 @@ describe("subscribe", () => {
 		const end = await done;
 		expect(seen).toStrictEqual(["ready:0", "change:1", "drop", "change:2", "ready:2", "stopped:2"]);
 		expect(sent.map((h) => h["last-event-id"])).toStrictEqual([undefined, `${RUN}.1`]);
-		expect(sent[0]).toMatchObject({ authorization: "Bearer tk", accept: "text/event-stream" });
+		expect(sent[0]).toMatchObject({
+			authorization: "Bearer tk",
+			accept: "text/event-stream",
+			"ShipFR-API-Version": "1.0",
+		});
+		expect(sent[1]).toMatchObject({ "ShipFR-API-Version": "1.0" });
 		expect(end).toStrictEqual({ reason: "stopped", cursor: `${RUN}.2`, event: stopped(2) });
 	});
 
@@ -318,7 +323,11 @@ describe("subscribe in the web app, with no token", () => {
 		stream.send(stopped(1));
 		expect((await done).reason).toBe("stopped");
 		expect(seen).toStrictEqual([
-			{ url: "/v1/events", headers: { accept: "text/event-stream" }, credentials: "same-origin" },
+			{
+				url: "/v1/events",
+				headers: { accept: "text/event-stream", "ShipFR-API-Version": "1.0" },
+				credentials: "same-origin",
+			},
 		]);
 	});
 });
