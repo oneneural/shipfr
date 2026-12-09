@@ -237,6 +237,13 @@ const RELATIONS_BY_NAME: Readonly<Record<string, "blocked_by" | "parent" | "docu
 	documents: "documents",
 };
 
+/** The relation a bundle's relation type names, else `extension`: `constructor` is a type of its own. */
+function relationByName(type: string): "blocked_by" | "parent" | "documents" | "extension" {
+	return (
+		(Object.hasOwn(RELATIONS_BY_NAME, type) ? RELATIONS_BY_NAME[type] : undefined) ?? "extension"
+	);
+}
+
 /** What `--init` writes for this bundle and project: every value matched by name or category, else `"?"`. */
 function initContent(
 	parsed: ParsedBundle,
@@ -277,7 +284,7 @@ function initContent(
 	}));
 	const relations: InitEntry[] = [...stats.relations].map(([from, records]) => ({
 		from,
-		to: RELATIONS_BY_NAME[from] ?? "extension",
+		to: relationByName(from),
 		records,
 	}));
 	return {
@@ -331,18 +338,18 @@ function gapsOf(
 ): ConfigGaps {
 	const states = target.workflow.states ?? [];
 	const generate = generates(config, target);
-	const counts: Readonly<Record<string, Map<string, number>>> = {
-		statuses: stats.statuses,
-		priorities: stats.priorities,
-		types: stats.types,
-		fields: stats.fields,
-		relations: stats.relations,
-		people: new Map(stats.persons.map(({ person, records }) => [person.id, records])),
-		...(columns === undefined ? {} : { [columns.key]: columns.counts }),
-	};
+	const counts = new Map<string, ReadonlyMap<string, number>>([
+		["statuses", stats.statuses],
+		["priorities", stats.priorities],
+		["types", stats.types],
+		["fields", stats.fields],
+		["relations", stats.relations],
+		["people", new Map(stats.persons.map(({ person, records }) => [person.id, records]))],
+		...(columns === undefined ? [] : [[columns.key, columns.counts] as const]),
+	]);
 	const undecided = config.undecided.map((gap) => ({
 		...gap,
-		records: gap.value === null ? 0 : (lookup(counts[gap.key] ?? new Map(), gap.value) ?? 0),
+		records: gap.value === null ? 0 : (lookup(counts.get(gap.key) ?? new Map(), gap.value) ?? 0),
 	}));
 	const unmapped: ImportConfigGap[] = [...(columns?.unmapped ?? [])];
 	for (const [status, records] of stats.statuses) {
@@ -367,7 +374,7 @@ function gapsOf(
 		["fields", config.fields],
 		["relations", config.relations],
 	] as const) {
-		const held = counts[key] as Map<string, number>;
+		const held = counts.get(key) as ReadonlyMap<string, number>;
 		for (const value of map.keys()) {
 			if (!hasKey(held, value)) stale.push({ key, value, records: 0 });
 		}
@@ -626,7 +633,7 @@ function readBundle(
 		),
 		relation: (type) => {
 			const to = config.relations.get(type);
-			return to !== undefined && to !== UNDECIDED ? to : (RELATIONS_BY_NAME[type] ?? "extension");
+			return to !== undefined && to !== UNDECIDED ? to : relationByName(type);
 		},
 		attachments,
 		createdAt: startedAt,
@@ -663,12 +670,13 @@ function readBundle(
 	const counts: ImportCount[] = [];
 	const statusCounts = (kind: BundleRecord["kind"], status: (r: BundleRecord) => string) => {
 		const own = records.filter((r) => r.kind === kind);
-		const byStatus: Record<string, number> = {};
+		// A Map, so a status named `constructor` or `__proto__` counts like any other.
+		const byStatus = new Map<string, number>();
 		for (const record of own) {
 			const s = status(record);
-			byStatus[s] = (byStatus[s] ?? 0) + 1;
+			byStatus.set(s, (byStatus.get(s) ?? 0) + 1);
 		}
-		return { total: own.length, statuses: byStatus };
+		return { total: own.length, statuses: Object.fromEntries(byStatus) };
 	};
 	counts.push({
 		kind: "issue",

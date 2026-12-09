@@ -655,56 +655,66 @@ async function pageLinks(
 			: toPage(doc.page, doc.title, doc.status);
 	};
 
-	const issues: Record<string, SiteTarget> = {};
+	// Maps, so a link written `constructor` or `__proto__` is a name like any other (the page gets own keys).
+	const issues = new Map<string, SiteTarget>();
 	for (const id of issueIdsIn(text, context.key)) {
 		const issue = context.issues.get(id);
 		if (issue === undefined) continue;
-		issues[id] =
+		issues.set(
+			id,
 			issue.page === null
 				? { kind: "left_out", what: "issue", target: id }
-				: toPage(issue.page, issue.title ?? id, issue.status);
+				: toPage(issue.page, issue.title ?? id, issue.status),
+		);
 	}
-	const records: Record<string, SiteTarget> = {};
+	const records = new Map<string, SiteTarget>();
 	for (const match of text.matchAll(RECORD_IN_TEXT)) {
 		const id = match[1] as string;
 		const path = context.records.get(id);
-		if (path === undefined || id in records) continue;
+		if (path === undefined || records.has(id)) continue;
 		const found = docTarget(path);
-		if (found !== null) records[id] = found;
+		if (found !== null) records.set(id, found);
 	}
 
 	const base = document === null ? "" : document.slice(0, Math.max(document.lastIndexOf("/"), 0));
-	const addresses: Record<string, SiteTarget> = {};
-	const images: Record<string, SiteImage> = {};
+	const addresses = new Map<string, SiteTarget>();
+	const images = new Map<string, SiteImage>();
 	for (const link of readLinks(text, { images: true })) {
 		const address = link.url.replace(/#.*$/s, "");
 		if (link.kind === "image") {
-			if (link.url in images) continue;
+			if (images.has(link.url)) continue;
 			const image = await copyImage(reads, assets, link.url, document);
 			if (image !== null) {
-				images[link.url] = {
+				images.set(link.url, {
 					src: relativeHref(page, image.path),
 					width: image.file.width,
 					height: image.file.height,
-				};
+				});
 			}
 			continue;
 		}
-		if (address === "" || address in addresses) continue;
+		if (address === "" || addresses.has(address)) continue;
 		const resolved = resolveAddress(address, base);
 		if (!resolved.ok) continue;
 		const found = docTarget(resolved.path);
-		if (found !== null) addresses[address] = found;
+		if (found !== null) addresses.set(address, found);
 	}
-	const wiki: Record<string, SiteTarget> = {};
+	const wiki = new Map<string, SiteTarget>();
 	for (const link of readWikiLinks(text)) {
-		if (link.target === "" || link.target in wiki) continue;
+		if (link.target === "" || wiki.has(link.target)) continue;
 		const resolved = resolveWikiTarget(link.target, context.wiki);
 		if (resolved.kind !== "document") continue;
 		const found = docTarget(resolved.path);
-		if (found !== null) wiki[link.target] = found;
+		if (found !== null) wiki.set(link.target, found);
 	}
-	return { key: context.key, issues, records, addresses, wiki, images };
+	return {
+		key: context.key,
+		issues: Object.fromEntries(issues),
+		records: Object.fromEntries(records),
+		addresses: Object.fromEntries(addresses),
+		wiki: Object.fromEntries(wiki),
+		images: Object.fromEntries(images),
+	};
 }
 
 /** Copies a local image the rules allow into `assets/`, once; null for any other (shown as its alt text). */

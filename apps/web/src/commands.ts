@@ -1695,7 +1695,7 @@ export function shortcutSteps(shortcut: Shortcut, mac: boolean): readonly string
 		if (key === "Mod") return mac ? "⌘" : "Ctrl";
 		if (key === "Shift") return "⇧";
 		if (key === "Alt") return mac ? "⌥" : "Alt";
-		return KEY_GLYPH[key] ?? key;
+		return (Object.hasOwn(KEY_GLYPH, key) ? KEY_GLYPH[key] : undefined) ?? key;
 	};
 	return shortcut.map((step) => step.map(glyph).join(""));
 }
@@ -1705,7 +1705,7 @@ export function shortcutWords(shortcut: Shortcut, mac: boolean): string {
 	const word = (key: string): string => {
 		if (key === "Mod") return mac ? "Command" : "Control";
 		if (key === "Alt") return mac ? "Option" : "Alt";
-		return KEY_WORD[key] ?? key;
+		return (Object.hasOwn(KEY_WORD, key) ? KEY_WORD[key] : undefined) ?? key;
 	};
 	return shortcut.map((step) => step.map(word).join(" ")).join(" then ");
 }

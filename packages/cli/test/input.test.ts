@@ -737,3 +737,18 @@ describe("issue edit's output names linked issues by ID and title", () => {
 		expect(result.stdout).toContain(`Parent    (none) -> ${PARENT}\n`);
 	});
 });
+
+describe("doc update --clear", () => {
+	it.each(["constructor", "__proto__", "toString"])(
+		"refuses %s, a name every object inherits, as any unknown name",
+		async (name) => {
+			const { api, calls } = recording();
+			const result = await run(["doc", "update", "docs/a.md", "--clear", name, "--json"], api);
+			expect(result.code).toBe(2);
+			expect(envelope(result.stdout).error?.message).toContain(
+				`--clear takes title, status, date, superseded-by, type, owner or review, not ${JSON.stringify(name)}.`,
+			);
+			expect(calls).toStrictEqual([]);
+		},
+	);
+});

@@ -105,7 +105,8 @@ function examplesText(examples: Examples): string {
 /** Adds each visible noun's examples to the end of its help. */
 export function addExamples(program: Command, table: CommandTable): void {
 	for (const command of program.commands) {
-		const examples = EXAMPLES[command.name()];
+		const name = command.name();
+		const examples = Object.hasOwn(EXAMPLES, name) ? EXAMPLES[name] : undefined;
 		if (examples !== undefined && table.entryOf(command)?.hidden !== true) {
 			command.addHelpText("after", examplesText(examples));
 		}

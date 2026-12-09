@@ -899,7 +899,8 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 			if (!same(mapped, labels)) copies.labels = labels;
 			labels = mapped;
 			for (const name of place.fieldLabels) {
-				const value = fieldsKept[name];
+				// The record's own fields: a mapped field named `constructor` it lacks is no value.
+				const value = Object.hasOwn(fieldsKept, name) ? fieldsKept[name] : undefined;
 				const values =
 					typeof value === "string"
 						? [value]
@@ -1500,7 +1501,11 @@ function extensionOf(
 	);
 	const ext: Record<string, NestedValue> = {};
 	for (const name of order) {
-		const value = Object.hasOwn(given, name) ? given[name] : copies[name];
+		const value = Object.hasOwn(given, name)
+			? given[name]
+			: Object.hasOwn(copies, name)
+				? copies[name]
+				: undefined;
 		if (value === undefined) continue;
 		ext[name] = value as NestedValue;
 	}

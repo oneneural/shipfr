@@ -274,8 +274,8 @@ describe("the backlog-md reader", () => {
 		].join("\n"),
 		"tasks/eng-2 - Two.md": "---\nid: ENG-2\ntitle: Two\nstatus: Done\n---\n",
 	};
-	const read = () => {
-		const source = Object.entries(files).map(([path, text]) => ({
+	const read = (given: Readonly<Record<string, string>> = files) => {
+		const source = Object.entries(given).map(([path, text]) => ({
 			path,
 			bytes: encoder.encode(text),
 			modifiedAt: "2026-12-03T10:00:00.000Z",
@@ -327,6 +327,43 @@ describe("the backlog-md reader", () => {
 			"priority",
 			"ordinal",
 			"dependencies",
+		]);
+	});
+
+	it("reads a status or priority named after a name every object inherits as unknown", () => {
+		const made = read({
+			"config.yml":
+				'project_name: "Engine"\nstatuses: ["To Do", "constructor", "__proto__", "toString"]\n',
+			"tasks/eng-1 - One.md":
+				"---\nid: ENG-1\ntitle: One\nstatus: constructor\npriority: constructor\n---\n",
+			"tasks/eng-2 - Two.md":
+				"---\nid: ENG-2\ntitle: Two\nstatus: __proto__\npriority: toString\n---\n",
+			"tasks/eng-3 - Three.md":
+				"---\nid: ENG-3\ntitle: Three\nstatus: toString\npriority: __proto__\n---\n",
+		});
+		expect(made.bundle.header.statuses).toStrictEqual([
+			{ name: "To Do", category: "unstarted" },
+			{ name: "constructor" },
+			{ name: "__proto__" },
+			{ name: "toString" },
+		]);
+		const { mapping } = made.bundle;
+		expect(["constructor", "__proto__", "toString", "Must"].map(mapping.priority)).toStrictEqual([
+			"constructor",
+			"__proto__",
+			"toString",
+			"high",
+		]);
+		const workflow = mapping.generate?.(["To Do", "constructor", "__proto__", "toString"], PROJECT);
+		expect(workflow?.bytes).toBeNull();
+		expect(
+			["To Do", "constructor", "__proto__", "toString"].map((s) => workflow?.slugOf(s)),
+		).toStrictEqual(["todo", null, null, null]);
+		const tasks = made.bundle.source.counts.find((c) => c.kind === "task");
+		expect(Object.entries(tasks?.statuses ?? {})).toStrictEqual([
+			["constructor", 1],
+			["__proto__", 1],
+			["toString", 1],
 		]);
 	});
 

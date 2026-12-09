@@ -156,7 +156,8 @@ export function settingValue(limit: LimitName, given: number | string): number |
 	const text = given.trim();
 	if (/^\d+$/.test(text)) return Number(text);
 	const sized = /^(\d+(?:\.\d+)?)\s*([a-z]+)$/i.exec(text);
-	const factor = sized?.[2] === undefined ? undefined : UNITS[sized[2].toLowerCase()];
+	const word = sized?.[2]?.toLowerCase() ?? "";
+	const factor = Object.hasOwn(UNITS, word) ? UNITS[word] : undefined;
 	if (unit === "bytes" && sized?.[1] !== undefined && factor !== undefined) {
 		const bytes = Number(sized[1]) * factor;
 		if (Number.isInteger(bytes)) return bytes;

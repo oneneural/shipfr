@@ -57,7 +57,9 @@ const SERVED = /^\/(?:assets\/)?([A-Za-z0-9_-][A-Za-z0-9._-]*)$/;
 
 export function createWebApp(root: string): WebApp {
 	const read = async (relative: string): Promise<WebFile | undefined> => {
-		const type = TYPES[relative.slice(relative.lastIndexOf(".") + 1)];
+		const extension = relative.slice(relative.lastIndexOf(".") + 1);
+		// Only the table's own extensions: `/x.constructor` is no file.
+		const type = Object.hasOwn(TYPES, extension) ? TYPES[extension] : undefined;
 		if (type === undefined) return undefined;
 		try {
 			return {

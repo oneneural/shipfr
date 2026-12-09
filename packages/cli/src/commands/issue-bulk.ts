@@ -62,7 +62,7 @@ function whereQuery(
 		if (!(WHERE_LISTS as readonly string[]).includes(field)) {
 			return `--where can't filter by "${field}": use ${[...WHERE_LISTS, ...WHERE_FLAGS].join(", ")}.`;
 		}
-		const held = query[field];
+		const held = Object.hasOwn(query, field) ? query[field] : undefined;
 		query[field] = [...(Array.isArray(held) ? held : []), value];
 	}
 	return query;

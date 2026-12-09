@@ -152,6 +152,7 @@ On Atlas, with a mounted doc and an issue full of remote images, links, raw HTML
 - `test/release-tag.test.ts` covers the tag check.
 - `test/third-party.test.ts` covers the pack's license judgement: SPDX `OR` and `AND`, the license-field fixes, the code mermaid and its parser carry inside their files, the pack refusing elkjs if it ever entered the build, and (once `pnpm build:web` has run) the web build bringing in mermaid without elkjs or KaTeX.
 - `test/private-refs.test.ts` covers the private-reference check: each rule and allowlist entry, a reference added to a temporary Git repository, and this repository passing.
+- `test/own-keys.test.ts` covers the own-keys check: the tables it finds and leaves out, each kind of lookup, the guards it accepts, a lookup added to a temporary Git repository, and this repository passing.
 
 ## Services and ports
 

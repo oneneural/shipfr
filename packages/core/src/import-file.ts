@@ -372,12 +372,18 @@ const NAMES: Readonly<Record<string, FileTarget>> = {
 	link: "url",
 };
 
+/** The target a name matches (`NAMES`), compared as it says; undefined for any other name, `Constructor` too. */
+function namedTarget(name: string): FileTarget | undefined {
+	const key = name.toLowerCase().replace(/[\s_-]+/g, "");
+	return Object.hasOwn(NAMES, key) ? NAMES[key] : undefined;
+}
+
 /**
  * Whether a Markdown key line's name is one ShipFR knows (`Status`, `Assignee`, `Due date`): a target `--init` maps it
  * to by name, other than the body.
  */
 export function knownKey(name: string): boolean {
-	const target = NAMES[name.toLowerCase().replace(/[\s_-]+/g, "")];
+	const target = namedTarget(name);
 	return target !== undefined && target !== "body";
 }
 
@@ -393,7 +399,7 @@ export function suggestColumns(
 	const used = new Set<FileTarget>();
 	const take = (column: string, name: string | undefined): void => {
 		if (name === undefined || out.get(column) !== "?") return;
-		const target = NAMES[name.toLowerCase().replace(/[\s_-]+/g, "")];
+		const target = namedTarget(name);
 		// A Markdown record's body is its text, never a key.
 		if (target === "body" && reader === "markdown") return;
 		if (
@@ -672,7 +678,7 @@ export function fileBundle(
 			);
 		} else ids.set(issue.id as string, record);
 		for (const required of ["title", "status"] as const) {
-			if (issue[required] === undefined) {
+			if (!Object.hasOwn(issue, required) || issue[required] === undefined) {
 				const column = [...mapping.columns].find(([, t]) => t === required)?.[0];
 				diagnostics.push({
 					code: "import.bundle_key_missing",

@@ -209,7 +209,8 @@ export function registerDoc(cli: Runner, program: Command): void {
 			if (options.date !== undefined) fields.date = options.date;
 			if (options.supersededBy !== undefined) fields.superseded_by = options.supersededBy;
 			for (const key of options.clear) {
-				const field = CLEARABLE[key];
+				// Only the table's own names: `--clear constructor` is a usage error like any other.
+				const field = Object.hasOwn(CLEARABLE, key) ? CLEARABLE[key] : undefined;
 				if (field === undefined) {
 					return cli.usage(`--clear takes ${CLEARABLE_NAMES}, not ${JSON.stringify(key)}.`);
 				}
