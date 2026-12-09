@@ -1,7 +1,7 @@
 // Packs the installable shipfr tarball: `pnpm release:pack` from the repo root (it builds the code and the web app first).
 // Bundles the tsc-built binary and everything it imports, except Node's own modules, into two files, adds the built web
-// app (`web/`), stages a package with no dependencies and runs `npm pack`. The bundle targets the Node in the package's
-// `engines.node` (node-target.ts). ADR 0002 and ADR 0007 say why;
+// app (`web/`) and the static site's renderer (`static/`), stages a package with no dependencies and runs `npm pack`. The
+// bundle targets the Node in the package's `engines.node` (node-target.ts). ADR 0002 and ADR 0007 say why;
 // docs/releasing.md says how a release uses it.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -41,6 +41,10 @@ const stage = join(out, "package");
 const web = join(app, "web");
 /** The web build's list of every `node_modules` file it took in, which the pack names in the notices. */
 const webBundled = join(web, ".vite", "bundled.json");
+/** The static site's renderer (`pnpm build:web`), which `shipfr export site` imports from `../static/` (ADR 0034). */
+const siteRenderer = join(app, "static", "render.js");
+/** The renderer's build's list of every `node_modules` file it took in. */
+const siteBundled = join(app, "static", ".vite", "bundled.json");
 
 interface PackedFile {
 	readonly path: string;
@@ -72,7 +76,11 @@ function sections(packages: readonly ThirdParty[]): string {
 		.join("\n");
 }
 
-function notices(cli: readonly ThirdParty[], webApp: readonly ThirdParty[]): string {
+function notices(
+	cli: readonly ThirdParty[],
+	webApp: readonly ThirdParty[],
+	site: readonly ThirdParty[],
+): string {
 	return [
 		"# Third-party notices\n",
 		"## The shipfr command\n",
@@ -81,6 +89,9 @@ function notices(cli: readonly ThirdParty[], webApp: readonly ThirdParty[]): str
 		"## The web app\n",
 		"The web app in `web/` (scripts, styles and fonts) bundles the following packages. Their licenses follow.\n",
 		sections(webApp),
+		"## The site renderer\n",
+		"`shipfr export site`'s renderer in `static/render.js` bundles the following packages. Their licenses follow.\n",
+		sections(site),
 	].join("\n");
 }
 
@@ -94,6 +105,17 @@ function stageWeb(): ThirdParty[] {
 		filter: (path) => relative(web, path).split(sep)[0] !== ".vite",
 	});
 	const files = JSON.parse(readFileSync(webBundled, "utf8")) as string[];
+	return judged(files, permissiveOrFonts);
+}
+
+/** Copies the static site's renderer into the stage, without the build's own notes, and names the packages it bundles. */
+function stageSiteRenderer(): ThirdParty[] {
+	if (!existsSync(siteRenderer) || !existsSync(siteBundled)) {
+		fail(`${relative(process.cwd(), siteRenderer)} is missing; run \`pnpm build:web\` first`);
+	}
+	mkdirSync(join(stage, "static"), { recursive: true });
+	copyFileSync(siteRenderer, join(stage, "static", "render.js"));
+	const files = JSON.parse(readFileSync(siteBundled, "utf8")) as string[];
 	return judged(files, permissiveOrFonts);
 }
 
@@ -184,7 +206,7 @@ function stageManifest(source: Manifest): void {
 		private: true,
 		type: "module",
 		bin: { shipfr: "./dist/bin.js" },
-		files: ["dist", "web", "LICENSE", "THIRD-PARTY-NOTICES.md"],
+		files: ["dist", "web", "static", "LICENSE", "THIRD-PARTY-NOTICES.md"],
 		engines: source.engines,
 	};
 	writeFileSync(join(stage, "package.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
@@ -223,7 +245,8 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(join(stage, "dist"), { recursive: true });
 const packages = await bundle(target.target);
 const webPackages = stageWeb();
-writeFileSync(join(stage, "THIRD-PARTY-NOTICES.md"), notices(packages, webPackages));
+const sitePackages = stageSiteRenderer();
+writeFileSync(join(stage, "THIRD-PARTY-NOTICES.md"), notices(packages, webPackages, sitePackages));
 copyFileSync(join(app, "README.md"), join(stage, "README.md"));
 copyFileSync(join(app, "..", "..", "LICENSE"), join(stage, "LICENSE"));
 stageManifest(source);
@@ -244,6 +267,7 @@ const lines = [
 		.map((file) => `  ${file.path.padEnd(24)} ${kB(file.size)}`),
 	`  web/ ${packed.files.filter((file) => file.path.startsWith("web/")).length} files: ${webSizes()}`,
 	`  bundles ${packages.map((p) => `${p.name}@${p.version} (${p.license})`).join(", ")}`,
+	`  static/render.js bundles ${sitePackages.map((p) => `${p.name}@${p.version} (${p.license})`).join(", ")}`,
 	`  web bundles ${webPackages.map((p) => `${p.name}@${p.version} (${p.license})`).join(", ")}`,
 	`  needs Node ${engines} (bundle target ${target.target})`,
 ];

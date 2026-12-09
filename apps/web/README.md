@@ -5,6 +5,7 @@ It is a single-page app built with Vite, React, TanStack Router and Query, Tailw
 The local service serves it and `shipfr open` opens it, with no sign-in ([ADR 0007](../../docs/adr/0007-the-web-app-packaging-and-sign-in.md), [ADR 0023](../../docs/adr/0023-the-board-opens-without-signing-in.md)). What a user sees: [the guide](../../docs/guide.md#open-the-web-app).
 
 It is private: never published on its own. `vite build` writes the app into `apps/shipfr/web/`, which the `shipfr` package ships and the service serves from beside its code.
+A second build (`vite.static.config.ts`) writes `apps/shipfr/static/render.js` from `src/static/render.tsx`: the renderer `shipfr export site` loads to turn records into static pages with this app's own `Markdown` ([markdown](docs/markdown.md#static-pages)).
 
 ## Run it
 

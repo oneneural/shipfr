@@ -83,6 +83,7 @@ export {
 	staleFiles,
 	stoppedCleanly,
 } from "./service-files.ts";
+export { createSiteFolderWriter, type SiteFolderOptions } from "./site-folder.ts";
 export { createTrustedKeys } from "./trusted-keys.ts";
 export {
 	type DocumentsHint,

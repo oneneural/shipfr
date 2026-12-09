@@ -5,6 +5,7 @@ It wires `@shipfr/core` to the filesystem adapters in `@shipfr/store`, the servi
 It holds no logic of its own.
 
 The service serves the web app from `web/` beside `dist/`: `apps/shipfr/web/`, written by `pnpm build:web` from `apps/web`, and gitignored.
+`shipfr export site` imports its renderer from `static/render.js` beside `dist/` (`apps/shipfr/static/`, also written by `pnpm build:web`, and gitignored), in the CLI's process only: `compose.ts` gives the in-process ShipFR its `site` ports (the files reader, `createSiteFolderWriter` and that renderer), and a missing renderer is `internal` with a hint to rebuild.
 
 ## Source files
 
@@ -119,7 +120,7 @@ Bundles and packs the tarball:
 
 - with the licenses of code a package carries inside its own files, listed in `vendored.ts` with their texts in `licenses/`;
 - judging each license in `third-party.ts`: the allowlist, an SPDX `OR` by its allowed alternative, and the few manifests without a `license` field by their license file;
-- adds the built web app and checks its packages' licenses too (OFL-1.1 only for font files).
+- adds the built web app and the site renderer and checks their packages' licenses too (OFL-1.1 only for font files).
 
 ### `scripts/smoke.ts`
 
@@ -170,7 +171,8 @@ The installable package is one tarball, `shipfr-<version>.tgz`, attached to each
 
 - `dist/bin.js` and `dist/compose.js`: the whole command, the local service and the MCP server included. `bin.js` is the entry, a few kB that turn on Node's compile cache and import `compose.js`, which holds the rest. Every ShipFR package and its libraries are bundled in: commander, yaml, mdast-util-from-markdown (for document titles), hono, @hono/node-server, zod and the MCP SDK (@modelcontextprotocol/server and core). It loads nothing but Node's own modules.
 - `web/`: the web app the service serves (`index.html` and content-hashed scripts, styles and fonts), built from `apps/web` ([ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
+- `static/render.js`: the static site's renderer, built from `apps/web/src/static/render.tsx`, which `shipfr export site` imports only when it runs ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#rendering-and-links-call-10)).
 - `LICENSE`: ShipFR's license, AGPL-3.0-or-later.
-- `THIRD-PARTY-NOTICES.md`: the bundled libraries' licenses, including those the MCP SDK carries inside its own files (ajv, ajv-formats, content-type, fast-deep-equal, fast-uri, json-schema-traverse). A second section holds those of the web app: React, TanStack Router and Query, Base UI, Lucide, Tailwind CSS and the rest, and the Inter and Geist Mono fonts under the SIL Open Font License 1.1.
+- `THIRD-PARTY-NOTICES.md`: the bundled libraries' licenses, including those the MCP SDK carries inside its own files (ajv, ajv-formats, content-type, fast-deep-equal, fast-uri, json-schema-traverse). A second section holds those of the web app: React, TanStack Router and Query, Base UI, Lucide, Tailwind CSS and the rest, and the Inter and Geist Mono fonts under the SIL Open Font License 1.1. A third holds those the site renderer bundles.
 - `package.json`: no dependencies, and `private`, so npm refuses to publish it.
 - `README.md`: the app's README.

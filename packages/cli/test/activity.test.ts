@@ -114,6 +114,10 @@ async function run(argv: string[], api: ShipfrApi) {
 			ok: false,
 			error: { code: "internal", message: "export archive is not used here." },
 		}),
+		exportSite: async () => ({
+			ok: false,
+			error: { code: "internal", message: "export site is not used here." },
+		}),
 		writeBackup: async () => ({
 			ok: false,
 			error: { code: "internal", message: "backup --output is not used here." },

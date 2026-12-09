@@ -13,6 +13,7 @@ import type {
 	ServiceControl,
 	ServiceStatus,
 	ShipfrApi,
+	SiteRenderer,
 } from "@shipfr/contracts";
 import {
 	type BackupRowsReader,
@@ -24,6 +25,7 @@ import {
 	fanOut,
 	type IdGenerator,
 	type LimitsSource,
+	PortFailure,
 	type Ports,
 	type RestoreStep,
 	type RetentionSource,
@@ -64,6 +66,7 @@ import {
 	createServiceSettings,
 	createSettingsFile,
 	createShipfrFilesReader,
+	createSiteFolderWriter,
 	createTrustedKeys,
 	createZipWriter,
 	type FileActivityStore,
@@ -369,6 +372,13 @@ export function main(io: AppIo): Promise<number> {
 		events: createActivitySink(ports.activity, ports.clock, undefined, ports.retention),
 		// `export archive` writes its file here, never through the service (ADR 0025).
 		archive: { files: createShipfrFilesReader(), writer: createZipWriter(), version: VERSION },
+		// `export site` writes its folder here too (ADR 0034), with the web app's static renderer loaded only for it.
+		site: {
+			files: createShipfrFilesReader(),
+			writer: createSiteFolderWriter(),
+			renderer: loadSiteRenderer,
+			version: VERSION,
+		},
 	});
 	// Every log line goes through the funnel (ADR 0033): the service's to its log, MCP's to its client's stderr.
 	const logs = io.logs ?? createLogFunnel((text) => stderr.write(text));
@@ -404,6 +414,11 @@ export function main(io: AppIo): Promise<number> {
 		writeNewFile: (path, bytes) => writeNew(resolve(io.cwd, path), bytes),
 		exportArchive: ({ output, ...input }) =>
 			inProcess.exportArchive({
+				...input,
+				...(output === undefined ? {} : { output: resolve(io.cwd, output) }),
+			}),
+		exportSite: ({ output, ...input }) =>
+			inProcess.exportSite({
 				...input,
 				...(output === undefined ? {} : { output: resolve(io.cwd, output) }),
 			}),
@@ -491,6 +506,34 @@ function ownHome(api: ShipfrApi, inProcess: ShipfrApi, env: AppIo["env"]): Shipf
  * `web/` in the installed package, which the pack copies there (ADR 0007).
  */
 const WEB_ROOT = fileURLToPath(new URL("../web/", import.meta.url));
+
+/**
+ * The web app's static renderer (ADR 0034), beside this app's code: `apps/shipfr/static/render.js` in the repository
+ * (written by `pnpm build:web`) and `static/render.js` in the installed package. Loaded only by `export site`, so no
+ * other command pays for React.
+ */
+const SITE_RENDERER = new URL("../static/render.js", import.meta.url);
+
+async function loadSiteRenderer(): Promise<SiteRenderer> {
+	let loaded: { readonly siteRenderer?: SiteRenderer };
+	try {
+		loaded = (await import(SITE_RENDERER.href)) as { readonly siteRenderer?: SiteRenderer };
+	} catch (error) {
+		throw new PortFailure({
+			code: "internal",
+			message: `The static site renderer can't be loaded from ${fileURLToPath(SITE_RENDERER)}: ${error instanceof Error ? error.message : String(error)}.`,
+			hint: "Reinstall shipfr; in a checkout, run pnpm build:web.",
+		});
+	}
+	if (loaded.siteRenderer === undefined) {
+		throw new PortFailure({
+			code: "internal",
+			message: `${fileURLToPath(SITE_RENDERER)} is not the static site renderer.`,
+			hint: "Reinstall shipfr; in a checkout, run pnpm build:web.",
+		});
+	}
+	return loaded.siteRenderer;
+}
 
 /**
  * Output whose reader may stop early, as in `shipfr issue list | head -1`. Node reports the closed pipe as an

@@ -5,6 +5,7 @@ import type {
 	ExportFileRole,
 	ExportSkipped,
 	ExportSkipReason,
+	SiteExport,
 } from "@shipfr/contracts";
 import { columns, count, type HumanContext, labelled, shortRevision, tilde } from "./format.ts";
 
@@ -143,5 +144,49 @@ export function archiveExport(result: ArchiveExport, ctx: HumanContext): string 
 			`Nothing in the project was written. Unpack it anywhere and register it: unzip ${name} && cd ${result.root} && shipfr project add`,
 		),
 	);
+	return `${lines.join("\n")}\n`;
+}
+
+/** `export site` (SHIP-357.8, ADR 0034): what the site holds, where it is, what its pages leave out and how to open it. */
+export function siteExport(result: SiteExport, ctx: HumanContext): string {
+	const { style } = ctx;
+	const where = tilde(result.output, ctx.home);
+	const held = [
+		count(result.issues, "issue"),
+		count(result.documents, "document"),
+		...(result.images === 0 ? [] : [count(result.images, "image")]),
+	].join(", ");
+	const lines = [
+		style.bold(`Exported ${result.title} to ${where}: ${held}.`),
+		"",
+		...labelled(
+			[
+				["Folder", `${where}  ${count(result.files, "file")}  ${count(result.bytes, "byte")}`],
+				["Open", `${where}/index.html in a browser; it needs no server and makes no request`],
+			],
+			style,
+		),
+	];
+	if (result.left_out.length > 0) {
+		lines.push("", `Shown as text, not in this snapshot (${result.left_out.length})`);
+		lines.push(
+			...columns(
+				result.left_out.map((item) => [
+					`  ${item.target}`,
+					`${item.kind}, from ${item.from.length === 1 ? item.from[0] : `${item.from.length} pages`}`,
+				]),
+			),
+		);
+	}
+	if (result.allowed_secrets.length > 0) {
+		lines.push(
+			"",
+			style.warning(
+				`Written with a secret, because of --allow-secret (${result.allowed_secrets.length})`,
+			),
+		);
+		lines.push(...columns(result.allowed_secrets.map((item) => [`  ${item.path}`, item.pattern])));
+	}
+	lines.push("", style.ok("Nothing in the project was written. The manifest is shipfr-site.json."));
 	return `${lines.join("\n")}\n`;
 }

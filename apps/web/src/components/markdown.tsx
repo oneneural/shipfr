@@ -2,6 +2,10 @@ import {
 	CRITERIA_SECTION_LABEL,
 	type CriteriaSection,
 	type IssueStatus,
+	SITE_LEFT_OUT_TITLE,
+	type SiteLeftOutKind,
+	type SitePageLinks,
+	type SiteTarget,
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
@@ -22,6 +26,7 @@ import {
 import {
 	Children,
 	type ComponentProps,
+	type CSSProperties,
 	cloneElement,
 	createContext,
 	isValidElement,
@@ -107,11 +112,120 @@ export function plainClick(event: MouseEvent): boolean {
 const LINK_CLASS =
 	"text-foreground underline decoration-muted-foreground/60 underline-offset-4 transition-colors duration-100 hover:decoration-foreground";
 
+/**
+ * The static site's rendering (ADR 0034): every link, reference and image the page may hold, decided by core, and who
+ * is told of each one shown as text because the site doesn't hold it. Set, the body renders with no button, script or
+ * `style` attribute, and nothing that needs the service.
+ */
+export interface StaticRendering {
+	readonly links: SitePageLinks;
+	leftOut(kind: SiteLeftOutKind, target: string): void;
+}
+
+const StaticContext = createContext<StaticRendering | undefined>(undefined);
+
+/** A key of a link map, never one of `Object`'s own. */
+function lookup<T>(map: Readonly<Record<string, T>>, key: string): T | undefined {
+	return Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
+/** A heading's anchor on a page of the static site: `#md-<slug>`, as `anchorHeadings` names it. */
+function sectionAnchor(section: string): string {
+	let decoded = section;
+	try {
+		decoded = decodeURIComponent(section);
+	} catch {
+		// Kept as written.
+	}
+	return `#md-${slugify(decoded, new Map())}`;
+}
+
+/** A link to a page of the static site, or text when it isn't there (titled so) or the map doesn't name it. */
+function StaticTargetLink({
+	site,
+	target,
+	section,
+	children,
+	fallbackTitle,
+}: {
+	site: StaticRendering;
+	target: SiteTarget | undefined;
+	section: string;
+	children: ReactNode;
+	fallbackTitle?: string | undefined;
+}): ReactElement {
+	if (target?.kind === "page") {
+		return (
+			<a
+				href={`${target.href}${section === "" ? "" : sectionAnchor(section)}`}
+				className={LINK_CLASS}
+			>
+				{children}
+			</a>
+		);
+	}
+	if (target?.kind === "left_out") {
+		site.leftOut(target.what, target.target);
+		return (
+			<span data-left-out={target.what} title={SITE_LEFT_OUT_TITLE}>
+				{children}
+			</span>
+		);
+	}
+	return <span title={fallbackTitle}>{children}</span>;
+}
+
+/** A body's link on a page of the static site: the page it leads to, `http`, `https` or `mailto` as written, or text. */
+function StaticLink({
+	site,
+	href,
+	children,
+}: {
+	site: StaticRendering;
+	href: string | undefined;
+	children: ReactNode;
+}): ReactElement {
+	const raw = href ?? "";
+	const hash = raw.indexOf("#");
+	const address = hash === -1 ? raw : raw.slice(0, hash);
+	const section = hash === -1 ? "" : raw.slice(hash + 1);
+	if (address === "" && section !== "") {
+		return (
+			<a href={sectionAnchor(section)} className={LINK_CLASS}>
+				{children}
+			</a>
+		);
+	}
+	const target = lookup(site.links.addresses, address);
+	if (target !== undefined) {
+		return (
+			<StaticTargetLink site={site} target={target} section={section}>
+				{children}
+			</StaticTargetLink>
+		);
+	}
+	const safe = safeHref(href);
+	if (safe === null) return <span title={href}>{children}</span>;
+	return (
+		<a href={safe} rel="noopener noreferrer" className={LINK_CLASS}>
+			{children}
+		</a>
+	);
+}
+
 function SafeLink({
 	href,
 	children,
 	docLinks,
 }: ComponentProps<"a"> & { docLinks?: DocLinks | undefined }): ReactElement {
+	const site = useContext(StaticContext);
+	if (site !== undefined) {
+		return (
+			<StaticLink site={site} href={href}>
+				{children}
+			</StaticLink>
+		);
+	}
 	const page = docLinks?.resolve(href) ?? null;
 	if (page !== null && docLinks !== undefined) {
 		return (
@@ -179,7 +293,30 @@ const ImagesContext = createContext<ImageSource | undefined>(undefined);
 /** An image in the body: a local one shown when the service allows it, anything else a chip saying why. */
 function MarkdownImage({ src, alt }: ComponentProps<"img">): ReactElement {
 	const source = useContext(ImagesContext);
+	const site = useContext(StaticContext);
 	const address = typeof src === "string" ? src : "";
+	if (site !== undefined) {
+		const image = lookup(site.links.images, address);
+		if (image !== undefined) {
+			return (
+				<img
+					src={image.src}
+					alt={alt ?? ""}
+					width={image.width}
+					height={image.height}
+					// Lazy, so the server rendering writes no preload link before the page.
+					loading="lazy"
+					data-local-image=""
+				/>
+			);
+		}
+		if (address.trim() !== "") site.leftOut("image", address);
+		return (
+			<span data-image-left-out="" title={SITE_LEFT_OUT_TITLE}>
+				{alt === undefined || alt === "" ? "Image" : alt}
+			</span>
+		);
+	}
 	if (source === undefined) return <ImageChip address={address} alt={alt} />;
 	const kind = imageAddressOf(address);
 	if (kind.kind === "chip") return <ImageChip address={address} alt={alt} reason={kind.reason} />;
@@ -301,6 +438,8 @@ const IssueRefsContext = createContext<IssueRefs | undefined>(undefined);
 /** An issue ID: a link to the issue with its live status (`ATL-12 · In Progress`), or the plain ID when unknown. */
 function IssueRefLink({ id }: { id: string }): ReactElement {
 	const refs = useContext(IssueRefsContext);
+	const site = useContext(StaticContext);
+	if (site !== undefined) return <StaticRefLink site={site} id={id} kind="issue" />;
 	const target = refs?.find(id) ?? null;
 	if (refs === undefined || target === null) return <>{id}</>;
 	const label = target.status === null ? "No status" : statusLabel(target.status, target.states);
@@ -330,6 +469,8 @@ function IssueRefLink({ id }: { id: string }): ReactElement {
 /** A record ID: a link to its document with its title on hover and its status (`decision-42 · accepted`). */
 function RecordRefLink({ id }: { id: string }): ReactElement {
 	const refs = useContext(IssueRefsContext);
+	const site = useContext(StaticContext);
+	if (site !== undefined) return <StaticRefLink site={site} id={id} kind="record" />;
 	const target = refs?.findRecord?.(id) ?? null;
 	if (refs === undefined || target === null) return <>{id}</>;
 	return (
@@ -357,6 +498,38 @@ function RecordRefLink({ id }: { id: string }): ReactElement {
 	);
 }
 
+/** An issue or record ID on a page of the static site: its page with its status, text titled when left out, or text. */
+function StaticRefLink({
+	site,
+	id,
+	kind,
+}: {
+	site: StaticRendering;
+	id: string;
+	kind: "issue" | "record";
+}): ReactElement {
+	const target = lookup(kind === "issue" ? site.links.issues : site.links.records, id);
+	if (target?.kind === "page") {
+		return (
+			<a
+				href={target.href}
+				data-issue-ref={kind === "issue" ? id : undefined}
+				data-record-ref={kind === "record" ? id : undefined}
+				title={target.title}
+				className={LINK_CLASS}
+			>
+				<span className="font-mono">{id}</span>
+				{target.status === null ? null : <span className="ref-status"> · {target.status}</span>}
+			</a>
+		);
+	}
+	return (
+		<StaticTargetLink site={site} target={target} section="">
+			{id}
+		</StaticTargetLink>
+	);
+}
+
 /**
  * A wiki link (ADR 0027): a link to the document its target names, opened in the app, at the section's heading when it
  * names one (slugged as headings are); `[[#section]]` is a section of this document. Shown as its text while the
@@ -374,6 +547,27 @@ function WikiLink({
 	children: ReactNode;
 }): ReactElement {
 	const refs = useContext(IssueRefsContext);
+	const site = useContext(StaticContext);
+	if (site !== undefined) {
+		if (target === "") {
+			return section === "" ? (
+				<>{children}</>
+			) : (
+				<a href={sectionAnchor(encodeURIComponent(section))} className={LINK_CLASS}>
+					{children}
+				</a>
+			);
+		}
+		return (
+			<StaticTargetLink
+				site={site}
+				target={lookup(site.links.wiki, target)}
+				section={section === "" ? "" : encodeURIComponent(section)}
+			>
+				{children}
+			</StaticTargetLink>
+		);
+	}
 	const slug = section === "" ? null : slugify(section, new Map());
 	const link = (page: string, open: (page: string) => void, title?: string): ReactElement => (
 		<a
@@ -574,11 +768,14 @@ function Heading({
 	extra?: ReactNode;
 }): ReactElement {
 	const appending = useContext(AppendContext);
+	const site = useContext(StaticContext);
 	const line = node?.properties?.[BODY_LINE_PROPERTY];
 	return (
 		<Tag id={id} className={cn("group/heading scroll-mt-4", className)}>
 			{children}
-			{id === undefined ? null : <HeadingAnchor id={id} docLinks={docLinks} />}
+			{id === undefined || site !== undefined ? null : (
+				<HeadingAnchor id={id} docLinks={docLinks} />
+			)}
 			{appending === undefined || typeof line !== "number"
 				? null
 				: appending.control({ line, level: Number(Tag.slice(1)), text: hastText(node).trim() })}
@@ -820,6 +1017,9 @@ const SHARED: Components = {
 		/>
 	),
 	pre: ({ node, children }) => {
+		const site = useContext(StaticContext);
+		// On a static page: the code as it is, a diagram's source included, with no button and no script.
+		if (site !== undefined) return <pre>{children}</pre>;
 		const code = <CodeBlock text={hastText(node)}>{children}</CodeBlock>;
 		return holdsDiagram(node) ? <DiagramBlock text={hastText(node)} source={code} /> : code;
 	},
@@ -828,12 +1028,37 @@ const SHARED: Components = {
 			<table className="w-full border-collapse text-left text-sm" {...props} />
 		</div>
 	),
-	th: ({ node: _node, ...props }) => (
-		<th className="border-b px-2 py-1.5 font-medium text-muted-foreground" {...props} />
-	),
-	td: ({ node: _node, ...props }) => <td className="border-b px-2 py-1.5" {...props} />,
+	th: ({ node: _node, style, ...props }) => {
+		const site = useContext(StaticContext);
+		return (
+			<th
+				className={cn("border-b px-2 py-1.5 font-medium text-muted-foreground", alignClass(style))}
+				style={site === undefined ? style : undefined}
+				{...props}
+			/>
+		);
+	},
+	td: ({ node: _node, style, ...props }) => {
+		const site = useContext(StaticContext);
+		return (
+			<td
+				className={cn("border-b px-2 py-1.5", alignClass(style))}
+				style={site === undefined ? style : undefined}
+				{...props}
+			/>
+		);
+	},
 	del: ({ node: _node, ...props }) => <del className="text-muted-foreground" {...props} />,
 };
+
+/**
+ * A table column's alignment as a class (`align-left`, `align-center`, `align-right`): a static page's policy blocks
+ * every `style` attribute, so its stylesheet aligns by the class; the board keeps the style too.
+ */
+function alignClass(style: CSSProperties | undefined): string | undefined {
+	const align = style?.textAlign;
+	return align === "left" || align === "center" || align === "right" ? `align-${align}` : undefined;
+}
 
 /** Rendering may not change what an address says: links and images are judged by the components above. */
 const keepUrl = (url: string): string => url;
@@ -1095,6 +1320,7 @@ export function Markdown({
 	issueRefs,
 	images,
 	appending,
+	site,
 }: {
 	text: string;
 	variant?: MarkdownVariant;
@@ -1109,10 +1335,23 @@ export function Markdown({
 	images?: ImageSource | undefined;
 	/** Lets the reader append under the body's top-level headings (ADR 0027); without it they have no control. */
 	appending?: HeadingAppending | undefined;
+	/**
+	 * Renders for the static site (ADR 0034): links only from its map, images from its assets or as alt text, Mermaid as
+	 * its source, no buttons and no `style` attribute. Nothing then needs a provider or the service.
+	 */
+	site?: StaticRendering | undefined;
 }): ReactElement {
 	const placed = criteria ?? undefined;
-	const keys = issueRefs?.keys;
-	const records = issueRefs?.records;
+	const siteKey = site?.links.key ?? null;
+	const siteRecords = site === undefined ? undefined : Object.keys(site.links.records).join("\n");
+	const staticKeys = useMemo(() => (siteKey === null ? undefined : new Set([siteKey])), [siteKey]);
+	const staticRecords = useMemo(
+		() =>
+			siteRecords === undefined ? undefined : new Set(siteRecords.split("\n").filter(Boolean)),
+		[siteRecords],
+	);
+	const keys = site === undefined ? issueRefs?.keys : staticKeys;
+	const records = site === undefined ? issueRefs?.records : staticRecords;
 	const components = useMemo(() => markdownComponents(variant, docLinks), [variant, docLinks]);
 	const body = useMemo(() => ({ criteria: placed, ticking }), [placed, ticking]);
 	const appendable = appending !== undefined;
@@ -1130,20 +1369,22 @@ export function Markdown({
 			)}
 		>
 			<BodyContext.Provider value={body}>
-				<IssueRefsContext.Provider value={issueRefs}>
-					<ImagesContext.Provider value={images}>
-						<AppendContext.Provider value={appending}>
-							<ReactMarkdown
-								remarkPlugins={remark}
-								rehypePlugins={REHYPE}
-								components={components}
-								urlTransform={keepUrl}
-							>
-								{text}
-							</ReactMarkdown>
-						</AppendContext.Provider>
-					</ImagesContext.Provider>
-				</IssueRefsContext.Provider>
+				<StaticContext.Provider value={site}>
+					<IssueRefsContext.Provider value={issueRefs}>
+						<ImagesContext.Provider value={images}>
+							<AppendContext.Provider value={appending}>
+								<ReactMarkdown
+									remarkPlugins={remark}
+									rehypePlugins={REHYPE}
+									components={components}
+									urlTransform={keepUrl}
+								>
+									{text}
+								</ReactMarkdown>
+							</AppendContext.Provider>
+						</ImagesContext.Provider>
+					</IssueRefsContext.Provider>
+				</StaticContext.Provider>
 			</BodyContext.Provider>
 		</div>
 	);
