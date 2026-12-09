@@ -13,7 +13,7 @@ import { viewRegistered } from "./add-project.ts";
 import { publish } from "./events.ts";
 import { failure, success } from "./outcome.ts";
 import { isInside } from "./paths.ts";
-import type { FolderProject } from "./placement.ts";
+import { type FolderProject, folderProject } from "./placement.ts";
 import {
 	MAX_CHECKOUTS,
 	type Ports,
@@ -132,6 +132,26 @@ export async function attachCheckout(
 	entry: RegistryEntry,
 	root: string,
 ): Promise<Outcome<AddProjectResult & { readonly checkout: string }>> {
+	// Under the project's lock, which a fork of the same folder takes too: a folder forked meanwhile isn't attached.
+	return ports.locks.withProjectLock(entry.uid, () => attachLocked(ports, entry, root));
+}
+
+async function attachLocked(
+	ports: Ports,
+	entry: RegistryEntry,
+	root: string,
+): Promise<Outcome<AddProjectResult & { readonly checkout: string }>> {
+	const holds = await folderProject(ports.content, root);
+	if (holds?.uid !== entry.uid) {
+		return failure(
+			"conflict.stale_revision",
+			`${root} no longer holds the project uid ${entry.uid} (it was changed meanwhile, such as forked), so it was not attached. Nothing was changed.`,
+			{
+				hint: "Run `shipfr project add` there again to see it as it is now.",
+				details: { path: root, uid: entry.uid },
+			},
+		);
+	}
 	const differs = await checkoutDifferences(ports, root, entry.path);
 	const added_at = wholeSeconds(ports.clock.now());
 	const decision = await ports.registry.update((current): RegistryDecision => {
@@ -153,22 +173,20 @@ export async function attachCheckout(
 	const { project, warnings } = await viewRegistered(ports, decision.entry);
 	if (decision.kind !== "keep") checkoutsChanged(ports, project, decision.entry.checkouts ?? []);
 	const count = differCount(differs);
+	const message =
+		differs === null
+			? `This checkout's .shipfr/ couldn't be compared with the registered checkout's (${entry.path}), so files in it may differ; they are ignored while it is attached.`
+			: `${count} ${count === 1 ? "file" : "files"} in this checkout's .shipfr/ ${count === 1 ? "differs" : "differ"} from the registered checkout's (${entry.path}) and will be ignored while it is attached.`;
 	const warning =
-		count === 0
+		differs !== null && count === 0
 			? []
-			: [
-					{
-						code: "project.checkout_differs" as const,
-						severity: "warning" as const,
-						message: `${count} ${count === 1 ? "file" : "files"} in this checkout's .shipfr/ ${count === 1 ? "differs" : "differ"} from the registered checkout's (${entry.path}) and will be ignored while it is attached.`,
-					},
-				];
+			: [{ code: "project.checkout_differs" as const, severity: "warning" as const, message }];
 	return success(
 		{
 			outcome: decision.kind === "keep" ? "already_registered" : "attached",
 			project,
 			checkout: root,
-			differs: differs ?? { paths: [], more: 0 },
+			...(differs === null ? {} : { differs }),
 		},
 		[...warning, ...warnings],
 	);
@@ -262,6 +280,21 @@ export async function forkCopy(
 			details: { field: "name" },
 		});
 	}
+	// Under the copy's UID's lock, which a second fork or an attach of the same folder takes too, so the revision is
+	// checked and the descriptor written with no other change between (ADR 0034).
+	return ports.locks.withProjectLock(project.uid, () =>
+		forkLocked(ports, project, root, expected, request.name, register),
+	);
+}
+
+async function forkLocked(
+	ports: Ports,
+	project: FolderProject,
+	root: string,
+	expected: string,
+	name: string | undefined,
+	register: (forked: ForkedFrom) => Promise<Outcome<AddProjectResult>>,
+): Promise<Outcome<AddProjectResult>> {
 	const { content, runtime, clock } = ports;
 	const before = await content.readDescriptorBytes(root);
 	if (before === null) {
@@ -276,7 +309,7 @@ export async function forkCopy(
 	const edit = forkDescriptor(before, {
 		uid,
 		from,
-		...(request.name === undefined ? {} : { name: request.name }),
+		...(name === undefined ? {} : { name }),
 		expectedRevision: expected,
 	});
 	if (!edit.ok) {
@@ -416,7 +449,7 @@ export async function detachCheckout(
 	// A checkout whose folder is gone is named by its absolute path, as `project show` lists it.
 	const folder =
 		(await ports.content.resolveDirectory(input.cwd, given)) ??
-		(ABSOLUTE.test(given) ? given.replace(/(?<=.)[/\\]+$/, "") : `${input.cwd}/${given}`);
+		normalised(ABSOLUTE.test(given) ? given : `${input.cwd}/${given}`);
 	const { entries } = await ports.registry.read();
 	const found = attachedAt(entries, folder);
 	if (found === null) {
@@ -461,3 +494,21 @@ function attachedAt(
 
 /** An absolute path on POSIX or Windows: `/…`, `C:\…` or `C:/…`, or `\\server\share…`. */
 const ABSOLUTE = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/;
+
+/**
+ * `path`, absolute, with `.` and `..` worked out from the text alone and no trailing separator, in the separator it
+ * starts with: how a gone checkout given relative to the current folder is named.
+ */
+export function normalised(path: string): string {
+	const prefix = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/.exec(path)?.[0] ?? "";
+	const sep = prefix.includes("\\") || (!path.includes("/") && path.includes("\\")) ? "\\" : "/";
+	const parts: string[] = [];
+	for (const part of path.slice(prefix.length).split(/[\\/]/)) {
+		if (part === "" || part === ".") continue;
+		if (part === "..") parts.pop();
+		else parts.push(part);
+	}
+	// A UNC path keeps its leading pair; a drive keeps its letter; POSIX its root.
+	const root = prefix === "\\\\" ? "\\" : prefix.replace(/[\\/]+$/, "");
+	return `${root}${sep}${parts.join(sep)}`;
+}

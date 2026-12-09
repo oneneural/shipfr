@@ -238,7 +238,8 @@ describe("fork (ADR 0034, call 7)", () => {
 	});
 
 	it("settles a fork killed before its descriptor was in place, and asks again", async () => {
-		const { m, copy } = await copied();
+		const { m, atlas, copy } = await copied();
+		const original = snapshot(atlas);
 		const before = files(snapshot(copy));
 		const registry = readFileSync(m.registryPath);
 		const killed = await m.run(
@@ -258,5 +259,6 @@ describe("fork (ADR 0034, call 7)", () => {
 		expect(readFileSync(m.registryPath)).toStrictEqual(registry);
 		const forked = await m.run(["project", "add", "--fork", "--json"], copy);
 		expect(success<AddProjectResult>(forked).data.outcome).toBe("forked");
+		expect(snapshot(atlas)).toStrictEqual(original);
 	});
 });

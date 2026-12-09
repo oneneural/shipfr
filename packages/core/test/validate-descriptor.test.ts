@@ -237,13 +237,18 @@ describe("forked_from (ADR 0034)", () => {
 		["an empty list", ["forked_from: []"]],
 		["a string", [`forked_from: "${OLD}"`]],
 		["an item without at", ["forked_from:", `  - uid: "${OLD}"`]],
-		["an item with another key", ["forked_from:", ...item(OLD), "    by: dana"]],
 		["an item whose uid isn't one", ["forked_from:", ...item("not-a-uid")]],
 		["an item whose at isn't a time", ["forked_from:", ...item(OLD, '"yesterday"')]],
 	])("refuses %s", (_name, extra) => {
 		const result = validate({}, extra);
 		expect(result.valid).toBe(false);
 		expect(codes(result).map((c) => c.key)).toContain("forked_from");
+	});
+
+	it("keeps an item's other keys as written, as anywhere in a file (ADR 0001)", () => {
+		const result = validate({}, ["forked_from:", ...item(OLD), "    by: dana"]);
+		expect(result.valid).toBe(true);
+		expect(codes(result).filter((c) => c.severity !== "note")).toStrictEqual([]);
 	});
 
 	it("refuses its own uid: a fork always has a new one", () => {

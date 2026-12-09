@@ -132,7 +132,11 @@ export interface AddProjectResult {
 	readonly project: ProjectDetail;
 	/** `attached`: the folder attached, a real absolute path. */
 	readonly checkout?: string;
-	/** `attached`: the files of the copy's `.shipfr/` that differ from the registered checkout's and are ignored. */
+	/**
+	 * `attached`: the files of the copy's `.shipfr/` that differ from the registered checkout's and are ignored. Absent
+	 * when the two couldn't be compared (a folder that can't be listed), which the warning `project.checkout_differs`
+	 * says.
+	 */
 	readonly differs?: CheckoutDifferences;
 	/** `forked`: the UID the copy had before, which is now the first of its `forked_from`. */
 	readonly forked_from?: ForkedFrom;

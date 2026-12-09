@@ -44,7 +44,7 @@ Node's compile cache is kept outside it, in the platform's cache folder ([below]
 - **`checkouts`** (optional, [ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md)): the folders attached as other checkouts of the project, a list of `{ "path", "added_at" }` sorted by path: the folder's real path and when it was attached (UTC, to the second).
   `project add --attach` and `project detach` set only this key (removed when the last one goes), under the registry lock (`kind: "checkouts"`); a checkout they keep keeps its unknown keys.
   `project relocate` run in an attached checkout sets it and moves the entry's `path` in the same write (`move: true`): the old path becomes a checkout.
-  Core keeps a path in one place in the registry (never both an entry's `path` and a checkout) and at most 32 checkouts in an entry.
+  Core keeps a path in one place in the registry (never two of an entry's `path`, a binding's `path` and a checkout; `project relocate` drops its new path from the checkouts) and at most 32 checkouts in an entry.
   A `checkouts` that isn't a list of objects with an absolute `path` and a string `added_at` is `store.registry_invalid`.
 - A missing file is an empty registry. A file that isn't valid JSON, has no valid `schema_version`, a newer one, or a malformed entry is `store.registry_invalid` and is never overwritten.
 - Keys this version doesn't know, at the top level or in an entry, are kept when ShipFR writes the file, so preferences can join later.

@@ -12,6 +12,7 @@ import {
 import { parseSource } from "@shipfr/markdown";
 import { checkBacklogBundle, firstDifference, lineOf, same } from "./backlog-md-reader.ts";
 import { collectDocuments, readDocumentFile, resolveMounts } from "./docs.ts";
+import { ownsProjectUid } from "./forks.ts";
 import { readOrigin } from "./import-apply.ts";
 import { planImport, readTarget } from "./import-backlog.ts";
 import {
@@ -334,7 +335,13 @@ export async function compareImport(
 			if (key === "extensions") continue;
 			const expected = want.data[key];
 			const actual = imported.data[key];
-			if (!same(expected, actual)) {
+			// A record carried into a fork keeps the `project_uid` it was written with, one the project owns (ADR 0034).
+			const carried =
+				key === "project_uid" &&
+				expected === project.uid &&
+				typeof actual === "string" &&
+				ownsProjectUid(project, actual);
+			if (!carried && !same(expected, actual)) {
 				at(
 					key,
 					expected,

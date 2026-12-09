@@ -72,6 +72,20 @@ export async function bindRepository(
 			"Bind a folder outside it with `--path-base`, or work on that project there.",
 		);
 	}
+	// A path is in one place in the registry (ADR 0034): an attached checkout isn't bound too.
+	const attached = (await ports.registry.read()).entries.find((e) =>
+		(e.checkouts ?? []).some((checkout) => checkout.path === local.path),
+	);
+	if (attached !== undefined) {
+		return failure(
+			"conflict.path_registered",
+			`${local.path} is attached as a checkout of the project uid ${attached.uid}, so it can't be bound too. Nothing was changed.`,
+			{
+				hint: `Run \`shipfr project detach ${local.path}\` first if it should be bound instead.`,
+				details: { path: local.path, registered_uid: attached.uid },
+			},
+		);
+	}
 	for (const other of projects) {
 		for (const repository of other.repositories ?? []) {
 			if (repository.local?.common_dir !== local.common_dir) continue;
@@ -318,6 +332,23 @@ async function setLocal(
 					details: { uid },
 				},
 			};
+		}
+		// A path is in one place in the registry (ADR 0034): never both a binding and an attached checkout.
+		if (binding !== null) {
+			const attached = current.entries.find((e) =>
+				(e.checkouts ?? []).some((checkout) => checkout.path === binding.path),
+			);
+			if (attached !== undefined) {
+				return {
+					kind: "refuse",
+					error: {
+						code: "conflict.path_registered",
+						message: `${binding.path} is attached as a checkout of the project uid ${attached.uid}, so it can't be bound too. Nothing was changed.`,
+						hint: `Run \`shipfr project detach ${binding.path}\` first if it should be bound instead.`,
+						details: { path: binding.path, registered_uid: attached.uid },
+					},
+				};
+			}
 		}
 		const bindings = now.bindings ?? [];
 		const same = bindings.find((b) => b.key === key);

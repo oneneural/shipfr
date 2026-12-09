@@ -93,6 +93,18 @@ key: ATL
 		expect(text(fork(DESCRIPTOR))).toContain('name: "Atlas"\n');
 	});
 
+	it("keeps a byte order mark, and every other byte", () => {
+		const withBom = new Uint8Array([0xef, 0xbb, 0xbf, ...bytes(DESCRIPTOR)]);
+		const result = forkDescriptor(withBom, {
+			uid: NEW,
+			from: { uid: OLD, at: AT },
+			expectedRevision: revisionOf(withBom),
+		});
+		if (!result.ok) throw new Error(JSON.stringify(result.error));
+		expect([...result.bytes.slice(0, 3)]).toStrictEqual([0xef, 0xbb, 0xbf]);
+		expect(decoder.decode(result.bytes.slice(3))).toBe(text(fork(DESCRIPTOR)));
+	});
+
 	it("keeps CRLF line breaks", () => {
 		const crlf = DESCRIPTOR.replaceAll("\n", "\r\n");
 		expect(text(fork(crlf))).toContain(`forked_from:\r\n  - uid: "${OLD}"\r\n    at: "${AT}"\r\n`);

@@ -105,6 +105,11 @@ export interface ImportPlan<S extends ReportSource = BacklogImportSource> {
 /** What the target project holds now, as the plan needs it. */
 export interface ImportTarget {
 	readonly project: ProjectDetail;
+	/**
+	 * The UID an import's record UIDs are named under, when it isn't the project's own: a `forked_from` UID its records
+	 * were found under, in a fork (ADR 0034). Written `project_uid` values stay the project's own.
+	 */
+	readonly namedUnder?: string;
 	/** The project's `workflow` value, null when it has none; and its states, null while it is invalid. */
 	readonly workflow: {
 		readonly setting: string | null;
@@ -397,6 +402,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 		),
 	);
 	const { project } = target;
+	const naming = target.namedUnder ?? project.uid;
 	const projectKey = project.key ?? "";
 	const { mapping, source } = bundle;
 	const { names } = mapping;
@@ -450,11 +456,9 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 	// What the project holds besides this import's own records (its UIDs, as on a resume): in use when it has issues,
 	// milestones or comments (ADR 0019 section 8, SHIP-293.3).
 	const own = new Set<string>([
-		...issues.map(({ record }) => nameUid(project.uid, mapping.uidName("issue", record.id))),
-		...milestones.map(({ record }) =>
-			nameUid(project.uid, mapping.uidName("milestone", record.id)),
-		),
-		...comments.map(({ record }) => nameUid(project.uid, mapping.uidName("comment", record.id))),
+		...issues.map(({ record }) => nameUid(naming, mapping.uidName("issue", record.id))),
+		...milestones.map(({ record }) => nameUid(naming, mapping.uidName("milestone", record.id))),
+		...comments.map(({ record }) => nameUid(naming, mapping.uidName("comment", record.id))),
 	]);
 	const others = othersOf(target, own);
 	const milestoneById = new Map(milestones.map((e) => [e.record.id, e.record]));
@@ -589,7 +593,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 
 	// Milestones: `.shipfr/milestones/m-<n>-<slug>.md`, `open` unless the source says `done`, the body as given.
 	const milestoneUid = (record: BundleMilestone): string =>
-		nameUid(project.uid, mapping.uidName("milestone", record.id));
+		nameUid(naming, mapping.uidName("milestone", record.id));
 	// Backlog.md's `m-<n>`, or the next free one when the project has it (a bundle's come placed).
 	const milestoneIds = new Map<BundleMilestone, string>();
 	{
@@ -751,7 +755,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 
 	// Issues in `.shipfr/issues/`, in the bundle's order.
 	const issueUid = (record: BundleIssue): string =>
-		nameUid(project.uid, mapping.uidName("issue", record.id));
+		nameUid(naming, mapping.uidName("issue", record.id));
 	// Backlog.md's task numbers, a taken one moved with its subtasks to the next free number (a bundle's come placed).
 	const moved = new Map<number, number>();
 	if (place === undefined) {
@@ -1090,7 +1094,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 			if (entry.record !== null && !issueOf.has(entry.record.id))
 				issueOf.set(entry.record.id, entry);
 		}
-		const commentUid = (id: string): string => nameUid(project.uid, mapping.uidName("comment", id));
+		const commentUid = (id: string): string => nameUid(naming, mapping.uidName("comment", id));
 		const commentIds = new Set(comments.map((c) => c.record.id));
 		const timed = comments.map((comment, order) => ({
 			...comment,
@@ -1575,7 +1579,7 @@ export function importTarget(target: ImportTarget, names: readonly string[]): Im
 	const found = candidates.find((uid) => names.some((name) => held.has(nameUid(uid, name))));
 	return found === undefined || found === target.project.uid
 		? target
-		: { ...target, project: { ...target.project, uid: found } };
+		: { ...target, namedUnder: found };
 }
 
 /** What a project holds besides an import's own records (by their UIDs), and whether it is in use (SHIP-293.3). */

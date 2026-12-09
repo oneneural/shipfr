@@ -286,7 +286,7 @@ export async function applyPlan(
 		for (const write of plan.writes) {
 			const now = await revisionAt(ports, current.path, write.path);
 			if (now === null) continue;
-			if (now === revisionOf(write.bytes)) existing.add(write.path);
+			if (carriedRevisions(write.bytes, current).includes(now)) existing.add(write.path);
 			else diverged.push(write.path);
 		}
 		// A file the stopped run wrote (one of the plan's UIDs) that the plan now puts elsewhere: its IDs moved.
@@ -801,4 +801,23 @@ function shown(project: ProjectDetail): string {
 
 export function short(revision: string): string {
 	return revision.slice(0, "sha256:".length + 12);
+}
+
+/**
+ * The revisions a planned file may have in the project: its own, and in a fork (ADR 0034) the same bytes with the
+ * `project_uid` of each UID it was forked from, as a stopped run wrote it before the fork.
+ */
+function carriedRevisions(bytes: Uint8Array, project: ProjectDetail): string[] {
+	const own = revisionOf(bytes);
+	const former = (project.forked_from ?? []).map((fork) => fork.uid);
+	if (former.length === 0) return [own];
+	const text = new TextDecoder().decode(bytes);
+	const line = `project_uid: "${project.uid}"`;
+	if (!text.includes(line)) return [own];
+	return [
+		own,
+		...former.map((uid) =>
+			revisionOf(new TextEncoder().encode(text.replace(line, `project_uid: "${uid}"`))),
+		),
+	];
 }

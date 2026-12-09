@@ -2270,6 +2270,43 @@ describe("a copy of a registered project (ADR 0034)", () => {
 		});
 	});
 
+	it("--name before the question names the fork answered at a terminal (review r1)", async () => {
+		const forkWith = copyApi();
+		const forked = await run(
+			["project", "add", "--name", "Atlas fork"],
+			forkWith.api,
+			terminal("2"),
+		);
+		expect(forked.code, forked.stderr).toBe(0);
+		expect(forkWith.calls).toStrictEqual([
+			{ cwd: "/home/dana/dev/atlas", copy: "fork", name: "Atlas fork" },
+			{
+				cwd: "/home/dana/dev/atlas",
+				copy: "fork",
+				expected_revision: "sha256:aaaa",
+				name: "Atlas fork",
+			},
+		]);
+		const attachWith = copyApi();
+		const attached = await run(["project", "add", "--name", "X"], attachWith.api, terminal("1"));
+		expect(attached.code).toBe(2);
+		expect(attached.stderr).toContain("--name is a fork's new name");
+		expect(attachWith.calls).toHaveLength(1);
+		const piped = copyApi();
+		expect((await run(["project", "add", "--name", "X"], piped.api)).code).toBe(2);
+		expect(piped.calls).toStrictEqual([]);
+	});
+
+	it("says when the copy's .shipfr/ couldn't be compared", async () => {
+		const api = fakeApi({
+			ok: true,
+			value: { ...attached, differs: undefined },
+			warnings: [],
+		});
+		const result = await run(["project", "add", "--attach"], api);
+		expect(result.stdout).toContain("Ignored  its .shipfr/, which couldn't be compared");
+	});
+
 	it("refuses flags that don't go together", async () => {
 		const { api, calls } = copyApi();
 		for (const argv of [

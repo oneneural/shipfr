@@ -1457,8 +1457,14 @@ describe("in a fork (ADR 0034)", () => {
 		const again = value(await dryRun(killed.api));
 		expect(again.resumes).toBe(true);
 		expect(again.files.map((f) => f.id)).toStrictEqual(first.files.map((f) => f.id));
+		const carried = issueFile(killed.content, "ENG-7");
+		expect(carried).toContain(`project_uid: "${ENG_UID}"`);
 		const resumed = value(await apply(killed.api));
 		expect(resumed.resumed).toBe(true);
+		expect(resumed.project.uid).toBe(FORK_UID);
+		// Files written before the fork keep their bytes; the ones the resume writes are the fork's (ADR 0034).
+		expect(issueFile(killed.content, "ENG-7")).toBe(carried);
+		expect(issueFile(killed.content, "ENG-9")).toContain(`project_uid: "${FORK_UID}"`);
 		expect(value(await verify(killed.api)).equal).toBe(true);
 	});
 

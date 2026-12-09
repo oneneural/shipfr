@@ -205,14 +205,16 @@ export function addResult(result: AddProjectResult, ctx: HumanContext): string {
 				[
 					["Queue", path],
 					["UID", project.uid],
-					...(count === 0
-						? []
-						: [
-								[
-									"Ignored",
-									`${count} ${count === 1 ? "file" : "files"} in its .shipfr/ that ${count === 1 ? "differs" : "differ"}`,
-								] as const,
-							]),
+					...(result.differs === undefined
+						? [["Ignored", "its .shipfr/, which couldn't be compared"] as const]
+						: count === 0
+							? []
+							: [
+									[
+										"Ignored",
+										`${count} ${count === 1 ? "file" : "files"} in its .shipfr/ that ${count === 1 ? "differs" : "differ"}`,
+									] as const,
+								]),
 				],
 				style,
 			).join(
@@ -248,9 +250,11 @@ export function copyQuestion(error: ShipfrError, ctx: HumanContext): string {
 	const key = details.key ?? "the project";
 	const count = (details.differs?.paths.length ?? 0) + (details.differs?.more ?? 0);
 	const differ =
-		count === 0
-			? ""
-			: `\n   ${ctx.style.dim(`(${count} ${count === 1 ? "file" : "files"} in its .shipfr/ ${count === 1 ? "differs" : "differ"} and would be ignored)`)}`;
+		details.differs === undefined
+			? `\n   ${ctx.style.dim("(its .shipfr/ couldn't be compared; it would be ignored)")}`
+			: count === 0
+				? ""
+				: `\n   ${ctx.style.dim(`(${count} ${count === 1 ? "file" : "files"} in its .shipfr/ ${count === 1 ? "differs" : "differ"} and would be ignored)`)}`;
 	return [
 		`${key} (uid ${details.uid ?? ""}) is registered at ${tilde(details.registered_path ?? "", ctx.home)}, which still holds it.`,
 		`Is ${tilde(details.path ?? "", ctx.home)}`,

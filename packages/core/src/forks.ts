@@ -44,15 +44,9 @@ export const forkedFromCheck: ValueCheck = (value) => {
 		if (typeof item !== "object" || item === null || Array.isArray(item)) {
 			return { code: "validation.wrong_type", expected: EXPECTED };
 		}
-		const keys = Object.keys(item);
+		// Other keys in an item are kept as written, as anywhere in a file (ADR 0001); only `uid` and `at` are read.
 		const { uid, at } = item as Record<string, unknown>;
-		if (
-			keys.length !== 2 ||
-			!keys.includes("uid") ||
-			!keys.includes("at") ||
-			uidCheck(uid) !== null ||
-			timestamp(at) !== null
-		) {
+		if (uidCheck(uid) !== null || timestamp(at) !== null) {
 			return { code: "validation.bad_value", expected: EXPECTED };
 		}
 	}

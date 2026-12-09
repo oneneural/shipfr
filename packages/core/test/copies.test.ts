@@ -1,5 +1,6 @@
 import { revisionOf } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
+import { normalised } from "../src/copies.ts";
 import { createShipfr, PortFailure, settleOnStart } from "../src/index.ts";
 import type { ShipfrEntry, ShipfrFilesReader, ShipfrListing } from "../src/ports.ts";
 import {
@@ -188,7 +189,7 @@ describe("project add in a copy", () => {
 
 describe("attach", () => {
 	it("records the copy as a checkout of the registered entry, and nothing else", async () => {
-		const ports = copied();
+		const ports = copied(shipfrFiles(0));
 		const result = await createShipfr(ports).addProject({ cwd: COPY, copy: "attach" });
 		expect(result).toMatchObject({
 			ok: true,
@@ -343,7 +344,52 @@ describe("detach", () => {
 	});
 });
 
+describe("folders that can't be compared (review r1)", () => {
+	it("attach says so, with no list of differences", async () => {
+		const ports = copied();
+		const result = await createShipfr(ports).addProject({ cwd: COPY, copy: "attach" });
+		expect(result.ok && result.value.outcome).toBe("attached");
+		expect(result.ok && "differs" in result.value).toBe(false);
+		expect(result.ok && result.warnings).toContainEqual({
+			code: "project.checkout_differs",
+			severity: "warning",
+			message: `This checkout's .shipfr/ couldn't be compared with the registered checkout's (${ORIGINAL}), so files in it may differ; they are ignored while it is attached.`,
+		});
+	});
+
+	it("relocate is refused as if they differ, unless the differences are accepted", async () => {
+		const ports = copied();
+		const api = createShipfr(ports);
+		await api.addProject({ cwd: COPY, copy: "attach" });
+		const writes = ports.registry.writes;
+		const refused = await api.relocateProject({ cwd: COPY });
+		expect(refused).toMatchObject({
+			ok: false,
+			error: { code: "conflict.checkout_differs", details: { path: COPY, differs: null } },
+		});
+		expect(ports.registry.writes).toBe(writes);
+		const moved = await api.relocateProject({ cwd: COPY, accept_differences: true });
+		expect(moved.ok && moved.value.previous_state).toBe("attached_checkout");
+	});
+});
+
 describe("relocate into an attached checkout", () => {
+	it("with the registered folder gone, moves there and no longer lists it as a checkout", async () => {
+		const ports = copied(shipfrFiles(0));
+		const api = createShipfr(ports);
+		await api.addProject({ cwd: COPY, copy: "attach" });
+		ports.content.descriptors.delete(ORIGINAL);
+		const moved = await api.relocateProject({ cwd: COPY });
+		expect(moved).toMatchObject({
+			ok: true,
+			value: { outcome: "relocated", previous_path: ORIGINAL, previous_state: "missing" },
+		});
+		expect(ports.registry.entries).toStrictEqual([{ ...atlas, path: COPY }]);
+		const shown = await api.showProject({ cwd: COPY });
+		expect(shown.ok && shown.value.checkouts).toBeUndefined();
+		expect(shown.ok && shown.checkout).toBeUndefined();
+	});
+
 	it("is refused with conflict.checkout_differs while the two .shipfr/ differ", async () => {
 		const ports = copied(shipfrFiles(1));
 		const api = createShipfr(ports);
@@ -617,5 +663,69 @@ describe("fork", () => {
 		});
 		expect(await ports.runtime.interruptedWrites(NEW_UID)).toStrictEqual([]);
 		expect(ports.registry.entries.map((entry) => entry.uid)).toStrictEqual([ATLAS_UID, NEW_UID]);
+	});
+});
+
+describe("a race on one folder (review r1)", () => {
+	it("a fork re-reads the descriptor under the copy's lock: one forked meanwhile is stale, nothing written", async () => {
+		const ports = copied();
+		const asked = await revisionAt(ports, COPY);
+		// Another process forks the folder between this one's read and its lock.
+		const other = descriptorText("019b3fa1-2ce8-7000-8000-0000000000bb", "ATL", "Atlas", [
+			"forked_from:",
+			`  - uid: "${ATLAS_UID}"`,
+			`    at: "${NOW}"`,
+		]);
+		let raced = false;
+		ports.locks.beforeLock = () => {
+			if (raced) return;
+			raced = true;
+			ports.content.descriptor(COPY, other);
+		};
+		const result = await createShipfr(ports).addProject({
+			cwd: COPY,
+			copy: "fork",
+			expected_revision: asked,
+		});
+		expect(result).toMatchObject({ ok: false, error: { code: "conflict.stale_revision" } });
+		expect(decoder.decode((await ports.content.readDescriptorBytes(COPY)) ?? undefined)).toBe(
+			other,
+		);
+		expect(ports.locks.taken[0]).toBe(ATLAS_UID);
+		expect(ports.registry.writes).toBe(0);
+		expect(ports.runtime.calls.filter((call) => call.startsWith("begin"))).toStrictEqual([]);
+	});
+
+	it("an attach takes the same lock and refuses a folder forked meanwhile", async () => {
+		const ports = copied();
+		ports.locks.beforeLock = () => {
+			ports.content.descriptor(COPY, descriptorText(NEW_UID, "ATL", "Atlas"));
+		};
+		const result = await createShipfr(ports).addProject({ cwd: COPY, copy: "attach" });
+		expect(result).toMatchObject({ ok: false, error: { code: "conflict.stale_revision" } });
+		expect(ports.locks.taken).toStrictEqual([ATLAS_UID]);
+		expect(ports.registry.writes).toBe(0);
+	});
+});
+
+describe("detaching a checkout whose folder is gone (review r1)", () => {
+	it("takes a path relative to the current folder", async () => {
+		const ports = copied();
+		ports.registry.entries = [{ ...atlas, checkouts: [{ path: "/gone/atlas", added_at: ADDED }] }];
+		const detached = await createShipfr(ports).detachCheckout({
+			cwd: "/copy",
+			path: "../gone/./atlas/",
+		});
+		expect(detached.ok && detached.value.path).toBe("/gone/atlas");
+		expect(ports.registry.entries).toStrictEqual([atlas]);
+	});
+
+	it.each([
+		["/copy/../gone/./atlas/", "/gone/atlas"],
+		["C:\\Users\\dana\\..\\gone\\atlas", "C:\\Users\\gone\\atlas"],
+		["C:/Users/dana/../gone", "C:/Users/gone"],
+		["\\\\server\\share\\.\\atlas", "\\\\server\\share\\atlas"],
+	])("normalises %s", (given, expected) => {
+		expect(normalised(given)).toBe(expected);
 	});
 });

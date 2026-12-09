@@ -1272,13 +1272,14 @@ A folder that holds a registered project's UID at another path, while the regist
 
 - **`project add`** there asks at a terminal (standard input and output a TTY, no `--json`): "1) another checkout of ATL, sharing its issues, or 2) a fork", with how many files of the copy's `.shipfr/` differ. Any other answer changes nothing.
   Without a terminal it is `project.copy_found` (exit 4), `details` `{ uid, key, registered_path, path, revision, differs }`, and nothing is written.
-- **`project add --attach`** records the folder in the registered entry's `checkouts`, writing nothing in either folder: `outcome` `attached`, `checkout` (the folder), `differs` (`{ paths, more }`: each `.shipfr/` path that differs, at most 50, and a count of the rest) and the warning `project.checkout_differs` when any differ.
+- **`project add --attach`** records the folder in the registered entry's `checkouts`, writing nothing in either folder: `outcome` `attached`, `checkout` (the folder), `differs` (`{ paths, more }`: each `.shipfr/` path that differs, at most 50, and a count of the rest) and the warning `project.checkout_differs` when any differ. When the two can't be compared (a `.shipfr/` that can't be listed), `differs` is absent and the warning says so.
   Commands in an attached checkout then work as in a worktree: `meta.checkout` is the folder, text adds `(from checkout <path>)` to the project line, and `project show` a `Checkout` line; `project show` lists the entry's `Checkouts`.
   An entry holds at most 32 (`invalid_input` naming `project detach`).
+- **`project add --name <name>`** in a copy at a terminal asks the same question; answer 2 forks under that name, answer 1 is refused (a name is a fork's). Without a terminal, `--name` still needs `--init` or `--fork`.
 - **`project add --fork [--name <name>]`** gives the copy a new UID by one edit to its `.shipfr/project.md` (`uid`, `forked_from` and `name` when given): `outcome` `forked`, `forked_from` `{ uid, at }`, and the project under its new UID. `--fork` reads the copy's revision first, and a descriptor changed between is `conflict.stale_revision` (exit 4). `project show` adds a `Forked from` line.
   The fork keeps the key, so `--project ATL` is `scope.ambiguous`: name it by its path or UID.
 - **`project detach [path]`** (`project.detach`, `DetachCheckoutResult`: `project` and `path`) removes the checkout, by path when its folder is gone. A folder not attached is `invalid_input`.
-- **`project relocate`** in an attached checkout makes it the registered path and attaches the old one (`previous_state` `attached_checkout`). When the two `.shipfr/` differ it asks at a terminal (`[y/N]`), and is otherwise `conflict.checkout_differs` (exit 4, `details.differs`) unless `--accept-differences` is given.
+- **`project relocate`** in an attached checkout makes it the registered path and attaches the old one (`previous_state` `attached_checkout`). When the two `.shipfr/` differ it asks at a terminal (`[y/N]`), and is otherwise `conflict.checkout_differs` (exit 4, `details.differs`, null when they couldn't be compared, which counts as differing) unless `--accept-differences` is given.
 - **Every other command** in a copy is still `conflict.project_moved`, with the hint "Run `shipfr project add` here to attach this checkout or fork it."
 
 ## Through a repository binding

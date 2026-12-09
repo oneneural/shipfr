@@ -93,7 +93,8 @@ export async function relocateProject(
 			// An attached checkout becomes the registered one, and the old path an attached checkout (ADR 0034). Its own
 			// `.shipfr/` becomes the queue, so files that differ need the person's yes.
 			const differs = await checkoutDifferences(ports, root, entry.path);
-			if (differCount(differs) > 0 && input.accept_differences !== true) {
+			// Two folders that couldn't be compared may differ: they need the same yes (ADR 0034).
+			if ((differs === null || differCount(differs) > 0) && input.accept_differences !== true) {
 				return { ok: false, error: checkoutDiffers(entry, root, differs) };
 			}
 			const checkouts = [
@@ -141,7 +142,13 @@ async function record(
 			if (!sameCheckouts(now.checkouts, entry.checkouts)) {
 				return { kind: "refuse", error: changedMeanwhile(uid, now.path, root) };
 			}
-			return { kind: "checkouts", entry: { ...moved, checkouts }, move: true };
+			return { kind: "checkouts", entry: withCheckouts(moved, checkouts), move: true };
+		}
+		// The new path is never also a checkout of the entry (ADR 0034: a path is in one place), even when the
+		// registered folder is gone and the move is a plain one.
+		const kept = (now.checkouts ?? []).filter((checkout) => checkout.path !== root);
+		if (kept.length !== (now.checkouts ?? []).length) {
+			return { kind: "checkouts", entry: withCheckouts(moved, kept), move: true };
 		}
 		return { kind: "move", entry: moved };
 	});
@@ -170,6 +177,15 @@ async function record(
 	);
 }
 
+/** `entry` with these checkouts, the key left out when there are none. */
+function withCheckouts(
+	entry: RegistryEntry,
+	checkouts: readonly RegistryCheckout[],
+): RegistryEntry {
+	const { checkouts: _old, ...rest } = entry;
+	return checkouts.length === 0 ? rest : { ...rest, checkouts };
+}
+
 function changedMeanwhile(uid: string, now: string, root: string): ShipfrError {
 	return {
 		code: "store.locked",
@@ -195,15 +211,19 @@ function checkoutDiffers(
 	differs: CheckoutDifferences | null,
 ): ShipfrError {
 	const count = differCount(differs);
+	const what =
+		differs === null
+			? `${root}/.shipfr/ couldn't be compared with the registered checkout's (${entry.path}), so its files may differ`
+			: `${count} ${count === 1 ? "file" : "files"} in ${root}/.shipfr/ ${count === 1 ? "differs" : "differ"} from the registered checkout's (${entry.path})`;
 	return {
 		code: "conflict.checkout_differs",
-		message: `${count} ${count === 1 ? "file" : "files"} in ${root}/.shipfr/ differ from the registered checkout's (${entry.path}): relocating here would make this checkout's files the queue. Nothing was changed.`,
+		message: `${what}: relocating here would make this checkout's files the queue. Nothing was changed.`,
 		hint: "Run `shipfr project relocate --accept-differences` to make this checkout's files the queue, or bring the files in line first.",
 		details: {
 			uid: entry.uid,
 			registered_path: entry.path,
 			path: root,
-			differs: differs ?? { paths: [], more: 0 },
+			differs,
 		},
 	};
 }

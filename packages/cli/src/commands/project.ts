@@ -50,7 +50,9 @@ export function registerProject(cli: Runner, program: Command): void {
 			if (options.init !== true && options.key !== undefined) {
 				return cli.usage("--key goes with --init.");
 			}
-			if (options.init !== true && copy !== "fork" && options.name !== undefined) {
+			// `--name` alone is a fork's name, given before the question: only a person at a terminal answers it.
+			const named = options.init !== true && copy === undefined && options.name !== undefined;
+			if (options.name !== undefined && (copy === "attach" || (named && !terminal(cli)))) {
 				return cli.usage("--name goes with --init or --fork.");
 			}
 			if (options.init === true && options.key === undefined) {
@@ -75,15 +77,27 @@ export function registerProject(cli: Runner, program: Command): void {
 			let outcome = await cli.io.api.addProject({
 				...base,
 				...(init === undefined ? {} : { init }),
-				...(copy === undefined ? {} : { copy }),
-				...(copy === "fork" && options.name !== undefined ? { name: options.name } : {}),
+				// With `--name` alone, ask as a fork without a revision: a copy answers project.copy_found, and nothing
+				// else is registered under a name it doesn't take.
+				...(copy === undefined && !named ? {} : { copy: copy ?? "fork" }),
+				...((copy === "fork" || named) && options.name !== undefined ? { name: options.name } : {}),
 			});
+			if (named && !outcome.ok && outcome.error.code === "invalid_input") {
+				return cli.usage(
+					"--name goes with --init, or with a fork in a copy of a registered project.",
+				);
+			}
 			// A copy (ADR 0034): --fork reads the copy's revision first; with neither flag, a person is asked.
 			if (!outcome.ok && outcome.error.code === "project.copy_found") {
 				const { details } = outcome.error;
 				if (copy === "fork") outcome = await fork(details?.revision);
-				else if (copy === undefined && terminal(cli)) {
+				else if ((copy === undefined || named) && terminal(cli)) {
 					const answer = await askCopy(cli, outcome.error);
+					if (answer === "attach" && named) {
+						return cli.usage(
+							"--name is a fork's new name, so it doesn't go with attaching. Nothing was changed.",
+						);
+					}
 					if (answer === "attach")
 						outcome = await cli.io.api.addProject({ ...base, copy: "attach" });
 					else if (answer === "fork") outcome = await fork(details?.revision);
