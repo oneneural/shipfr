@@ -13,6 +13,12 @@ export interface McpApiDeps {
 	readonly log: LogSink;
 	/** Hands the funnel the service token each call reads, so no line shows it (ADR 0033). */
 	readonly hold?: (credential: string) => void;
+	/**
+	 * `health_check` with no service of this version running (ADR 0034): this process's own ShipFR, which judges the
+	 * environment the client started the server with. The check never starts the service. None (tests): it goes
+	 * through the service like every other call.
+	 */
+	readonly local?: Pick<ShipfrApi, "checkHealth">;
 	/** Tests only: how requests reach the service, to lose an answer. */
 	readonly fetch?: typeof fetch;
 	/** Tests only: how long a lost answer waits for its service to answer again or be gone (default 5 s). */
@@ -274,6 +280,29 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			showSettings: through("showSettings"),
 			setSettings: through("setSettings"),
 			pruneProject: through("pruneProject"),
+			// Through the service when one of this version runs, else in this process: a health check starts nothing.
+			checkHealth: async (input) => {
+				const local = deps.local;
+				if (local === undefined) return through("checkHealth")(input);
+				const { record, lock, lockDead } = await deps.files.read();
+				const running =
+					record !== null &&
+					lock !== null &&
+					!lockDead &&
+					lock.session === record.session &&
+					record.version === deps.version;
+				if (!running) return local.checkHealth(input);
+				deps.hold?.(record.token);
+				const outcome = await createServiceClient({
+					address: record.address,
+					token: record.token,
+					...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
+				}).checkHealth(input);
+				// It went away before it answered: the check runs here instead, as it would have with none running.
+				return (await neverRan(outcome, deps.files, record.session))
+					? local.checkHealth(input)
+					: outcome;
+			},
 		},
 		async ensure() {
 			const found = await client();

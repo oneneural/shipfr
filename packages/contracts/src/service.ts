@@ -247,6 +247,7 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	showSettings: "/v1/showSettings",
 	setSettings: "/v1/setSettings",
 	collectDiagnostics: "/v1/collectDiagnostics",
+	checkHealth: "/v1/checkHealth",
 	pruneProject: "/v1/pruneProject",
 };
 

@@ -1,0 +1,75 @@
+# Doctor
+
+How core answers `checkHealth`, what `shipfr doctor` prints, MCP's `health_check` and `POST /v1/checkHealth` give ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#shipfr-doctor-ship-147-call-3-go-note-2)).
+`health.ts` holds every check; the CLI, HTTP and MCP only carry its `HealthReport`.
+
+## Read-only
+
+Doctor writes no file, starts or stops no service, rebuilds no index, settles no journal and removes nothing.
+Its reads are chosen so that they change no byte either:
+
+- **The runtime store** (`runtime.sqlite`, write-ahead logged) is never opened through the store. `readJournal` opens it `immutable=1` when it has no `-wal` file, or an empty one; otherwise it copies the database and its `-wal` into a private temporary folder, reads the copy and removes it. A plain read-only open would make `-wal` and `-shm` files beside it.
+- **The index** is read as `index status` reads it (`journal_mode` DELETE, so a read-only open makes nothing).
+- **The other stores** are known by their headers only (`inspectDataFolder`, the store's `createDiagnosticsFiles`).
+- **Projects** are read as `project show` reads them, with no claim reader and no index update.
+
+The end-to-end test hashes every file of the data folder and the project (bytes, mode and modification time) before and after each form of the command.
+
+## The ports
+
+`HealthPorts` (optional on `Ports`; without it `checkHealth` is `internal`), next to `DiagnosticsPorts`:
+
+- `ranIn`: `"cli"`, `"mcp"` or `"service"`, which the app sets for the process it composes.
+- `inspectFolder()`: the data folder's kind (`folder`, `link`, `file`, `other` or none), mode and whether this user owns it.
+- `schemas`: the runtime, index and activity schema versions this ShipFR knows.
+- `readJournal()`: the write journal's unsettled entries (project, operation, file, `open` or `blocked`, started), or `unreadable`.
+- `install` (none in the service's process): Node's version, `findShipfr()` (the `shipfr` on PATH and whether it is this one) and `readMcpClients(ask)` (Claude Code's and Codex's entries, read by `apps/shipfr/src/mcp-clients.ts`, the reader `mcp doctor` uses).
+
+The store's `createHealthFiles(dataFolder)` and `findShipfr` give the first four.
+
+## Which projects
+
+- `--project <ref>` (`scope.project`): that project, or the error resolving it gives (`not_found.project`, say).
+- In a project's folder: that project. In a folder that resolves to none (a copy, say: `copies` finds it), or with `--all`: every registered project, sorted by key, then path.
+- An invalid `config.json`: no project. `data/registry` fails and says why; every other check still runs.
+
+Install, data, service and index checks run every time.
+
+## The checks
+
+In this order, each `{ group, name, status, code, message, fix, details }`; `code` and `fix` are null when ok.
+
+| Check | Status | Code | Fix |
+| --- | --- | --- | --- |
+| `install/node` | fail below 24.16.0 (`NODE_MIN`) | `doctor.node_old` | Install Node 24.16.0 or later |
+| `install/path` | fail with none on PATH; warn for another one first | `mcp.not_on_path`, `mcp.path_mismatch` | The PATH line, or put this one first |
+| `install/mcp` | warn when an entry runs something else, or no client has one | `mcp.client_entry_differs`, `mcp.client_not_configured` | `shipfr mcp setup <client> --write`, then `shipfr mcp doctor` |
+| `data/folder` | fail when missing, a link, another user's or open to others | `doctor.data_folder` | `chmod 700 <path>`, the owner to fix, or the first project |
+| `data/registry` | fail | `store.registry_invalid`, `doctor.duplicate_uid` | The file to fix; `shipfr project unregister <path>` |
+| `data/stores` | fail or warn, one finding per problem | `doctor.store` (`details.file`, `details.problem`) | Upgrade, move the file away, `chmod`, or `chown` |
+| `service/service` | warn | `service.unavailable` (`stale`, `owner_check`), `service.version_mismatch` | `shipfr service stop`, then `shipfr open` |
+| `project/state` | fail when missing, invalid or read-only | Its first error's code (`registry.project_missing`, a descriptor's diagnostic) | `shipfr project relocate`, the file and line to fix, or an upgrade |
+| `project/format` | warn | `schema.upgrade_available` | `shipfr project upgrade --dry-run --project <KEY>` |
+| `project/git` | fail | `project.branch_switched`, `project.git_unavailable` | `git -C <path> switch <branch>` |
+| `project/copies` | warn | `project.copy_found` | `shipfr project add --attach` or `--fork`, run in the copy |
+| `project/journal` | warn | `conflict.write_interrupted` | Run any write in the project: it settles first |
+| `project/bindings` | warn | `project.binding_stale` | `shipfr project unbind --local <key> --project <KEY>` |
+| `links/documents` | warn | `link.document_unresolved`, `link.document_ambiguous` | `shipfr doc links --problems --project <KEY>` |
+| `links/records` | warn, one per link (`--links` only) | `doctor.link_unresolved` (`details.from`, `key`, `to`) | The file and key to fix |
+| `index/index` | fail when damaged, foreign, newer, unreadable or without FTS5; warn when missing, older or behind | `store.index_unavailable`, `index.bypassed` | `shipfr index rebuild` |
+
+- **`data/stores`:** the runtime store damaged or newer fails, the activity log damaged warns; any file in the data folder another user owns fails; a credential (`review.key`, `browser.key`, `holders/`, `service/service.json`) other users can reach warns.
+- **Skipped:** a check whose input can't be read is `skipped` with `details.reason`. A project whose folder is gone fails `state`, and its other project and link checks are skipped (`missing`). In the service's process the three install checks are skipped (`in_service`).
+- **Details** hold paths, counts and codes, at most 20 of a list (`DETAILS_MAX`), never a body, a token or a key.
+
+Not yet built, waiting on attach and fork ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#a-copied-project-attach-or-fork-ship-73-calls-6-7-8)): `project/checkouts` (`doctor.checkout_gone`), the `project.fork` part of `project/journal`, `project/reviews` (`doctor.fork_reviews`) and `project/fork` (`doctor.fork_after`).
+
+## Where it runs
+
+- **CLI:** `shipfr doctor` runs `checkHealth` in its own process, never through the service (`routed-api.ts`), so it works with the service down and judges it from outside. It alone turns a report with a fail into `doctor.problems_found` (exit 5, `details.report`).
+- **HTTP:** `POST /v1/checkHealth` runs in the service's process, `ran_in: "service"`.
+- **MCP:** `health_check` goes through the service when one of this version runs, and runs in the MCP server's own process (`ran_in: "mcp"`) otherwise. Unlike every other tool's call, it never starts the service itself (`mcp-api.ts`, the `local` route), though `mcp start` starts one in the background as it begins.
+
+## Speed
+
+Without `--links` a run reads the registry, the data folder's headers, each project as `project show` does, the document link problems and the index status. Its budget is 3 s of CPU on the 19.7 fixture ([performance](../../../docs/performance.md)).

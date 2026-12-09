@@ -1444,6 +1444,36 @@ While `shipfr service start` has a service running, every command goes through i
   The request may have been applied, so the CLI doesn't send it again; check with `issue show`.
   A write run with `--idempotency-key` can simply be run again with the same key, and the hint says so.
 
+## Doctor
+
+`shipfr doctor [--project <ref> | --all] [--links]` says what is wrong with this machine's ShipFR and how to fix each thing, and changes nothing ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#shipfr-doctor-ship-147-call-3-go-note-2), [how core checks](../../core/docs/doctor.md)). The command is `doctor`.
+
+- **Scope:** in a project's folder, or with `--project`, that project; elsewhere, or with `--all`, every registered project. The install, data folder, service and index checks run every time. `--all` with `--project` is a usage error (exit 2).
+- **Read-only:** it writes no file, starts or stops no service, rebuilds no index, settles no journal and removes nothing; it runs in the CLI's own process, never through the service, so it works with the service down.
+- **`--links`** adds the record link audit (every `blocked_by`, `related`, parent and record reference that resolves nowhere), which reads every document.
+- **The answer:** `HealthReport`: `checks` in a fixed order (`install/node`, `path`, `mcp`; `data/folder`, `registry`, `stores`; `service/service`; per project `state`, `format`, `git`, `copies`, `journal`, `bindings`; `links/documents`, `records`; `index/index`), each with `group`, `name`, `status` (`ok`, `warn`, `fail` or `skipped`), `code`, `message`, `fix` (a command or one step; null when ok) and `details`; then `summary` (`ok`, `warn`, `fail`, `skipped`), the `projects` checked (`uid`, `key`, `path`) and `ran_in` (`"cli"`).
+- **Exit:** 0 when nothing fails (warnings allowed), the report as `data`. Any `fail` is `doctor.problems_found` (exit 5) with the whole report in `details.report`, message `1 problem found; nothing was changed.`, hint ``Run each fix above, then `shipfr doctor` again.``
+- **Text output:** an aligned table, each `warn` and `fail` followed by its dimmed `fix:` line, then the summary; with a fail, the error after it on standard error:
+
+```text
+ok      install/node      Node 26.13.1.
+ok      install/path      shipfr 0.12.0 is on PATH at /usr/local/bin/shipfr.
+warn    install/mcp       No MCP client has an entry that starts shipfr mcp start (claude-code and codex looked at), so your agents don't reach ShipFR. (mcp.client_not_configured)
+                          fix: Run `shipfr mcp setup claude-code --write` or `shipfr mcp setup codex --write`; then `shipfr mcp doctor` to test a live connection.
+fail    data/folder       The data folder /home/dana/.local/share/shipfr is 0755, so other users on this machine can read it; it holds tokens and keys. (doctor.data_folder)
+                          fix: chmod 700 /home/dana/.local/share/shipfr
+ok      data/registry     1 project is registered in /home/dana/.local/share/shipfr/config.json.
+...
+ok      index/index       The search index is current.
+
+1 problem found, 1 warning, 13 ok; nothing was changed.
+error: 1 problem found; nothing was changed. (doctor.problems_found)
+hint: Run each fix above, then `shipfr doctor` again.
+```
+
+`shipfr mcp doctor` is the other half: it starts `shipfr mcp start` the way a client does and tests a live connection, which `doctor` never does. Both judge `install/path` and the client entries with the same code.
+MCP's `health_check` and `POST /v1/checkHealth` give the same report, `ok` whatever it holds; through the service the install checks are `skipped` (`in_service`).
+
 ## Diagnostics
 
 `shipfr diagnostics` writes one JSON file about this machine's ShipFR for a person to read before sharing it, and is the only thing that makes one ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#diagnostics-on-request-ship-105-ship-201-call-7)). The command is `diagnostics`.
@@ -1764,6 +1794,7 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 - `limit.exceeded` (`validation_failed`; HTTP 422, or 413 for a request body over `limits.request_bytes`): a write, input or operation over one of the [size limits](#settings); `details` has `limit`, `max`, `size` and, for a file, `path`. Message `ATL-42's body would be 1,310,720 bytes, more than document_bytes (1,048,576), so nothing was written.`, hint `Raise it with shipfr settings set limits.document_bytes <size>.`
   Nothing was written.
 - `retention.transcript_refused` (`validation_failed`, exit 5): `issue evidence --artifact`, `execution progress --link` or a handoff's `### Files` named a place outside the project while `retention.transcripts` is `refuse`; `details` has `field` (`artifact`, `links` or `files`) and `index`, never the value. Hint `Link to a file in the project or an https URL instead, or allow it with \`shipfr settings set retention.transcripts keep\`.` Nothing was written.
+- `doctor.problems_found` (`validation_failed`): `doctor` found at least one `fail`; `details.report` is the whole `HealthReport`. Nothing was changed ([doctor](#doctor)).
 - `export.too_large` (`validation_failed`): `export archive` and `backup create`: the project has more than 65,535 files and folders to archive, or more than 4 GiB (`details.entries`, `details.bytes`); nothing was written.
 - `schema.unsupported` (`schema_unsupported`): `issue edit` on an issue, or `issue create` or `issue edit` in a project, with a newer schema.
   Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead.
@@ -1800,6 +1831,8 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**New after v0.12.0-pre.1, doctor** ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#shipfr-doctor-ship-147-call-3-go-note-2), [above](#doctor)): `doctor` (`doctor`; `checkHealth` on `ShipfrApi` and over HTTP, a browser route from loopback only (`service.refused` with `reason: "local_only"` from another peer); MCP's `health_check`, for 77 tools), `HealthReport`, `HealthCheck`, `HealthSummary`, `HealthProject`, `CheckHealthInput`, `HEALTH_GROUPS`, `HEALTH_CHECK_NAMES` and `DOCTOR_FINDINGS` (`doctor.node_old`, `doctor.data_folder`, `doctor.duplicate_uid`, `doctor.store`, `doctor.link_unresolved`); the error codes `doctor.problems_found` (exit 5) and `project.copy_found`.
 
 **New after v0.12.0-pre.1, retention** ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#2026-12-09-retention-as-built-ship-3468), [above](#pruning-old-records)): the `retention.*` settings (`RETENTION_SPECS`, `DEFAULT_RETENTION`, `RETENTION_NAMES`, `Retention`; `SettingEntry` values as `SettingValue`, `min` and `max` nullable, `choices`); `prune` (`prune`; `pruneProject` on `ShipfrApi` and over HTTP, token only, never the browser's, no MCP tool), `ProjectPrune`, `PruneFile`, `PruneProjectInput`; the activity kinds `evidence.removed` and `execution.removed`, and `recording` and `kinds` on `ActivityList.retention` (`ActivityRetention`); the error `retention.transcript_refused` and the warning `prune.kept_aside`; the journal operations `evidence.remove` and `execution.remove`.
 

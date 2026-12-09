@@ -108,8 +108,9 @@ describe("read commands never write", () => {
 
 		const after = snapshot(m.home);
 		expect(changedPaths(before, after)).toStrictEqual(INDEX_ONLY);
-		// The runs include successes and failures (bad input, not found, ambiguous), so every path is covered.
-		expect(new Set(codes)).toStrictEqual(new Set([0, 2, 3, 4]));
+		// The runs include successes and failures (bad input, not found, ambiguous, and doctor's problems found), so
+		// every path is covered.
+		expect(new Set(codes)).toStrictEqual(new Set([0, 2, 3, 4, 5]));
 		// Once the rows are current, they write nothing at all.
 		for (const cwd of folders) for (const args of INDEXED) await m.run(args, cwd);
 		expect(snapshot(m.home)).toStrictEqual(after);

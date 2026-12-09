@@ -124,7 +124,7 @@ export async function showHome(ports: HomeReaders): Promise<Outcome<HomeInfo>> {
 }
 
 /** Each folder directly in the home holding `.shipfr/project.md`, and how this machine's registry knows it. */
-async function homeProjects(
+export async function homeProjects(
 	ports: Pick<HomeReaders, "content">,
 	real: string,
 	folders: readonly string[],

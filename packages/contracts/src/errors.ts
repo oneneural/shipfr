@@ -30,6 +30,8 @@ export type ErrorCode =
 	| "project.not_registered"
 	| "project.archived"
 	| "project.unavailable"
+	/** `project add` in a copy without `--attach` or `--fork` (ADR 0034): `details.revision` is the copy's descriptor. */
+	| "project.copy_found"
 	| "binding.not_a_repository"
 	| "git_link.no_checkout"
 	| "ready.none"
@@ -95,6 +97,8 @@ export type ErrorCode =
 	| "export.exists"
 	| "export.too_large"
 	| "diagnostics.exists"
+	/** `shipfr doctor` found a failed check (ADR 0034): the CLI's only; `details.report` holds the whole report. */
+	| "doctor.problems_found"
 	| "restore.invalid_backup"
 	| "restore.runtime_conflict"
 	| "upgrade.stale_plan"
@@ -162,6 +166,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"project.not_registered": "not_found",
 	"project.archived": "conflict",
 	"project.unavailable": "store_unavailable",
+	"project.copy_found": "ambiguous_project",
 	"binding.not_a_repository": "invalid_argument",
 	"git_link.no_checkout": "invalid_argument",
 	"ready.none": "not_found",
@@ -227,6 +232,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"export.exists": "conflict",
 	"export.too_large": "validation_failed",
 	"diagnostics.exists": "conflict",
+	"doctor.problems_found": "validation_failed",
 	"restore.invalid_backup": "validation_failed",
 	"restore.runtime_conflict": "conflict",
 	"upgrade.stale_plan": "conflict",

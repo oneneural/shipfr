@@ -63,6 +63,8 @@ const bin =
 const OPERATION_MS = 200;
 const BOARD_MS = 3000;
 const AFTER_START_MS = 100;
+/** `shipfr doctor` without --links over the whole fixture, in CPU time (ADR 0034). */
+const DOCTOR_CPU_MS = 3000;
 /**
  * The service's resident memory budget on the 19.7 fixture (decision-65): idle after a cold start and the board, and
  * loaded, its peak while the benchmark's operations run (at the service and through the CLI).
@@ -506,6 +508,52 @@ async function measureService(): Promise<void> {
 	}
 }
 
+/**
+ * Loaded into a measured `shipfr` (`--import`): at exit it writes the process's own CPU time (user and system, every
+ * thread) to stderr, so the benchmark reads what the command cost, not the wall clock.
+ */
+const CPU_HOOK = `data:text/javascript,${encodeURIComponent(
+	'process.on("exit", () => { const u = process.cpuUsage(); process.stderr.write("\\nshipfr-bench-cpu " + (u.user + u.system) / 1000 + "\\n"); });',
+)}`;
+
+/** `shipfr doctor` over every project, from the fixture's home: its CPU time in ms. Exit 5 (a problem found) is fine. */
+function doctorCpu(args: readonly string[]): number {
+	const result = spawnSync(
+		process.execPath,
+		["--import", CPU_HOOK, bin, "doctor", ...args, "--json"],
+		{
+			cwd,
+			env: fixture.env,
+			encoding: "utf8",
+			maxBuffer: 256 * 2 ** 20,
+		},
+	);
+	const cpu = /shipfr-bench-cpu ([\d.]+)/.exec(result.stderr);
+	if ((result.status !== 0 && result.status !== 5) || cpu === null) {
+		throw new Error(`shipfr doctor ${args.join(" ")} failed (${result.status}):\n${result.stderr}`);
+	}
+	return Number(cpu[1]);
+}
+
+/** Doctor's CPU time over the whole fixture (ADR 0034): without --links within its budget; with --links for reading. */
+function measureDoctor(): void {
+	for (const [name, args, count, budget] of [
+		["shipfr doctor, every project (no --links)", [], cliRuns, DOCTOR_CPU_MS],
+		["shipfr doctor --links, every project", ["--links"], 3, undefined],
+	] as const) {
+		progress(`  ${name}`);
+		doctorCpu(args); // warm-up
+		const samples: number[] = [];
+		for (let n = 0; n < count; n++) samples.push(doctorCpu(args));
+		rows.push({
+			group: "Doctor (CPU time, its own process)",
+			name,
+			samples,
+			...(budget === undefined ? {} : { budget }),
+		});
+	}
+}
+
 async function measureCli(sample: () => Promise<void>): Promise<void> {
 	const floor: number[] = [];
 	for (let n = 0; n < cliRuns; n++) floor.push(shipfr(["--version"]).ms);
@@ -572,6 +620,8 @@ try {
 	await start("warm", browser);
 	progress("Just after a start...");
 	await afterStart();
+	progress("Doctor...");
+	measureDoctor();
 } finally {
 	stopService();
 	await browser?.close();

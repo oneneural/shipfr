@@ -160,6 +160,7 @@ export function commandOf(argv: readonly string[]): CommandName {
 	if (words[0] === "backup" && words[1] === "restore") return "backup.restore";
 	if (words[0] === "backup" && words[1] === "trust") return "backup.trust";
 	if (words[0] === "diagnostics") return "diagnostics";
+	if (words[0] === "doctor") return "doctor";
 	if (words[0] === "import" && words[1] === "csv") return "import.csv";
 	if (words[0] === "import" && words[1] === "json") return "import.json";
 	if (words[0] === "workflow") {

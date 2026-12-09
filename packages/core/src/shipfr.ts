@@ -76,6 +76,7 @@ import { exportArchive } from "./export-archive.ts";
 import { exportBundle } from "./export-bundle.ts";
 import { listGitLinks } from "./git-link-reads.ts";
 import { addGitLink } from "./git-link-writes.ts";
+import { checkHealth } from "./health.ts";
 import { inHome, locateHome, resolveHome, setHome, showHome } from "./home.ts";
 import { readImage } from "./images.ts";
 import { applyBacklogImport, importBacklogDryRun } from "./import-apply.ts";
@@ -113,7 +114,7 @@ import { listReleases, releaseChangelog, releaseNotes, showRelease } from "./rel
 import { createRelease, editRelease } from "./release-writes.ts";
 import { relocateProject } from "./relocate-project.ts";
 import { renameDoc } from "./rename-doc.ts";
-import { staleWarning } from "./repositories.ts";
+import { goneBindings } from "./repositories.ts";
 import { listRequests, showRequest } from "./request-reads.ts";
 import { answerRequest, askRequest, withdrawRequest } from "./request-writes.ts";
 import { type RestorePorts, restoreBackup } from "./restore.ts";
@@ -1430,6 +1431,28 @@ function buildShipfr(ports: Ports): Shipfr {
 					projects,
 				});
 			}),
+		// `shipfr doctor` (ADR 0034): every check, from reads only; failed checks are in the report.
+		checkHealth: (input) =>
+			guard(async () => {
+				const { health, diagnostics } = ports;
+				if (health === undefined || diagnostics === undefined) {
+					return failure("internal", "This ShipFR can't check its health: run `shipfr doctor`.");
+				}
+				return checkHealth(
+					{
+						health,
+						diagnostics,
+						content: reader.content,
+						registry: reader.registry,
+						git: onceEach(reader.git),
+						home: ports.home,
+						index: ports.index,
+						...(ports.upgrade === undefined ? {} : { upgrade: ports.upgrade }),
+						credentials: ports.credentials?.live() ?? [],
+					},
+					input,
+				);
+			}),
 	};
 
 	/** The ports a restore needs, when this ShipFR has them. */
@@ -1522,22 +1545,6 @@ async function loadProjects(
 			(a.key ?? "\u{10FFFF}").localeCompare(b.key ?? "\u{10FFFF}", "en") ||
 			a.path.localeCompare(b.path, "en"),
 	);
-}
-
-/** A stale-binding warning for each of the project's bindings here whose common Git directory no longer exists. */
-async function goneBindings(content: ContentReader, project: ProjectDetail): Promise<Diagnostic[]> {
-	const warnings: Diagnostic[] = [];
-	for (const repository of project.repositories ?? []) {
-		if (repository.local === null) continue;
-		if ((await content.resolveDirectory(repository.local.common_dir, ".")) !== null) continue;
-		warnings.push(
-			staleWarning(
-				{ key: repository.key, ...repository.local },
-				`its repository (${repository.local.common_dir}) is no longer on this machine`,
-			),
-		);
-	}
-	return warnings;
 }
 
 /** A Git reader that asks Git once per folder. */

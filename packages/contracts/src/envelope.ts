@@ -125,6 +125,7 @@ export type CommandName =
 	| "backup.restore"
 	| "backup.trust"
 	| "diagnostics"
+	| "doctor"
 	| "import.csv"
 	| "import.json"
 	| "workflow.show"

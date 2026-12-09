@@ -367,6 +367,33 @@ shipfr project unbind my-code              # --local unbinds only this machine
 
 Why: [ADR 0016](adr/0016-the-shipfr-home-and-repository-bindings.md).
 
+## Check your setup
+
+When something doesn't work, or after you install ShipFR, run the doctor first, in a project's folder or anywhere:
+
+```bash
+shipfr doctor            # this project, or every project outside one
+shipfr doctor --all      # every registered project
+shipfr doctor --links    # also every record link (blocked_by, related, parents), which reads every document
+```
+
+```text
+ok      install/node      Node 26.13.1.
+warn    install/mcp       No MCP client has an entry that starts shipfr mcp start (claude-code and codex looked at), so your agents don't reach ShipFR. (mcp.client_not_configured)
+                          fix: Run `shipfr mcp setup claude-code --write` or `shipfr mcp setup codex --write`; then `shipfr mcp doctor` to test a live connection.
+ok      data/folder       The data folder ~/.local/share/shipfr is yours alone.
+…
+No problems found, 1 warning, 14 ok; nothing was changed.
+```
+
+- It checks Node, `shipfr` on `PATH`, your MCP clients' entries, the data folder and its stores, the service, each project (its files, format, Git branch, copies in the home, unfinished writes, repository bindings), its document links and the search index.
+- Each problem has a code and a fix: a command to run, or one step. Run each, then `shipfr doctor` again.
+- It changes nothing: no file, no service started or stopped, no index rebuilt. It exits 5 when something fails, and 0 when there are only warnings.
+- `shipfr mcp doctor` is the next step for agents: it starts the MCP server as a client would and tests a live connection.
+- An agent can run the same checks with MCP's `health_check`; through the running service it skips the checks of your terminal's Node, `PATH` and client files, which only `shipfr doctor` sees.
+
+Why: [ADR 0034](adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#shipfr-doctor-ship-147-call-3-go-note-2).
+
 ## Run the service
 
 ```bash

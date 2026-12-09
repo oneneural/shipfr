@@ -160,6 +160,9 @@ export function routedApi(
 		showSettings: through("showSettings"),
 		setSettings: through("setSettings"),
 		pruneProject: through("pruneProject"),
+		// `shipfr doctor` runs in this process, never through the service, so it works while the service is down and
+		// judges the service from outside (ADR 0034).
+		checkHealth: (input) => inProcess.checkHealth(input),
 	};
 }
 

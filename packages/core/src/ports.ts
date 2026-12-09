@@ -12,12 +12,14 @@ import type {
 	EditableField,
 	ExecutionOutcome,
 	ExportSkipReason,
+	HealthRanIn,
 	HomeGit,
 	IndexFileView,
 	IndexMode,
 	LimitExceededDetails,
 	LimitName,
 	Limits,
+	McpClientName,
 	Outcome,
 	ParsedSource,
 	Retention,
@@ -2493,6 +2495,91 @@ export interface Ports {
 	 * test-only step. None: no step.
 	 */
 	readonly upgrade?: UpgradePorts;
+	/** What `checkHealth` reads beyond the other ports (ADR 0034); none: `checkHealth` is refused. */
+	readonly health?: HealthPorts;
+}
+
+/**
+ * What `shipfr doctor` reads beyond the other ports (ADR 0034): where it runs, and the data folder's own facts. Every
+ * read here creates, changes and removes nothing, not even a SQLite store's `-wal` or `-shm` file.
+ */
+export interface HealthPorts {
+	/** The process the report is made in, which decides the `install` checks. */
+	readonly ranIn: HealthRanIn;
+	/** The data folder itself, looked at without following it. */
+	inspectFolder(): Promise<HealthFolder>;
+	/** The schema version this ShipFR writes in each SQLite store: a file with a higher one is newer. */
+	readonly schemas: { readonly runtime: number; readonly index: number; readonly activity: number };
+	/** The write journal's entries in `runtime.sqlite`, read without opening the store for writing or adding a file. */
+	readJournal(): Promise<HealthJournal>;
+	/** The install's readers; none in the service's process, whose environment isn't the caller's. */
+	readonly install?: HealthInstall;
+}
+
+/** The data folder as `lstat` sees it: `owned` null where the system has no UID (Windows). */
+export interface HealthFolder {
+	readonly path: string;
+	readonly kind: "folder" | "link" | "file" | "other" | null;
+	/** The permission bits in octal, such as `0700`; null when absent or a link. */
+	readonly mode: string | null;
+	readonly owned: boolean | null;
+}
+
+/** The journal's entries, each a write a process began and never ended. */
+export type HealthJournal =
+	| { readonly kind: "read"; readonly entries: readonly HealthJournalEntry[] }
+	| { readonly kind: "unreadable"; readonly message: string };
+
+export interface HealthJournalEntry {
+	readonly projectUid: string;
+	readonly operation: string;
+	/** Relative to the project root. */
+	readonly file: string;
+	readonly state: "open" | "blocked";
+	readonly startedAt: string;
+}
+
+/** The process's install: its Node, its `shipfr` and the MCP clients' entries. */
+export interface HealthInstall {
+	/** `process.version`, such as `v26.13.1`; null when unknown (in-process in tests). */
+	readonly node: string | null;
+	/** This `shipfr`, and the first one on PATH. */
+	findShipfr(): Promise<ShipfrOnPath>;
+	/** The MCP clients' entries for ShipFR, read only: Codex's, and Claude Code's for `project` when there is one. */
+	readMcpClients(input: McpClientsAsk): Promise<readonly McpClientRead[]>;
+}
+
+/** Where `shipfr` is, as `mcp doctor`'s `shipfr` check and `doctor`'s `install/path` judge it. */
+export interface ShipfrOnPath {
+	readonly version: string;
+	/** This `shipfr`'s script, symlinks resolved; null when unknown (in-process in tests). */
+	readonly self: string | null;
+	/** The first executable `shipfr` on PATH; null when there is none. */
+	readonly onPath: string | null;
+	/** Whether the one on PATH runs this one: the same file, or a wrapper script that names it. */
+	readonly same: boolean;
+}
+
+/** The folder a client starts in, and the project it resolves to there, for Claude Code's `.mcp.json` files. */
+export interface McpClientsAsk {
+	readonly cwd: string;
+	readonly project: {
+		/** The root of the work tree it runs in: a binding's root, another worktree's root, or the project folder. */
+		readonly root: string;
+		/** Where `mcp setup` writes `.mcp.json`: the bound or registered checkout. */
+		readonly written: string;
+		readonly checkout: "bound" | "registered";
+	} | null;
+}
+
+/** One client's entry for ShipFR, judged: ok, or a warning with its code, message and the command that fixes it. */
+export interface McpClientRead {
+	readonly client: McpClientName;
+	readonly status: "ok" | "warn";
+	readonly code: "mcp.client_not_configured" | "mcp.client_entry_differs" | null;
+	readonly message: string;
+	readonly hint: string | null;
+	readonly details: Readonly<Record<string, unknown>>;
 }
 
 /**

@@ -40,6 +40,7 @@ export {
 } from "./diagnostics-files.ts";
 export type { FileOps, WriteHandle } from "./file-ops.ts";
 export { createGitReader, type GitReaderOptions } from "./git.ts";
+export { createHealthFiles, findShipfr, type HealthFiles } from "./health-files.ts";
 export { createHolderTokens, HOLDERS_FOLDER, type HolderTokens } from "./holder-tokens.ts";
 export { createHomeFolders, type HomeFoldersOptions } from "./home.ts";
 export {
