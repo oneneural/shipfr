@@ -188,6 +188,18 @@ A heap snapshot of the idle service on the full fixture (2026-12-07, the release
 
 Nothing is over the budget. Two savings are possible and are tasks of their own: an ASCII-only bundle (about 4 MB) and issue parses that don't keep their file's text (up to 11 MB here, growing with the issues).
 
+### Doctor
+
+Measured 2026-12-09 on the same machine, the release bundle of 0.12.0-pre.1, the full fixture, from its home with the service running, 20 runs after a warm-up; load average 5.7 at the start and 8.2 at the end (other work on the machine).
+
+| Measure | p50 | p95 | max | Budget |
+| --- | ---: | ---: | ---: | --- |
+| `shipfr doctor`, every project, without `--links` (CPU) | 642 ms | 718 ms | 720 ms | 3 s: met |
+| `shipfr doctor --links`, every project (CPU, 3 runs) | 6.8 s | 7.2 s | 7.2 s | None |
+
+`--links` reads every document of the ten projects for the record link audit, which is why it is opt-in.
+The other rows of that run aren't recorded here: other work shared the machine during it, and its CLI rows ran slower than in the results above.
+
 ### What misses
 
 Each is a task of its own, with these measurements.
