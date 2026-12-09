@@ -822,6 +822,10 @@ Built as [decided](#completion-ship-99-call-2), with these choices the decision 
 - **The scripts:** bash's uses `case` lookups, no associative arrays, so it loads in macOS's bash 3.2, and joins a `--flag=value` bash split at `=`. zsh's works sourced after `compinit` or saved as `_shipfr` in `fpath`, and keeps compsys's options. fish's walks `commandline` tokens; fish 4 reads `?` as itself in a pattern, so the script never relies on it.
 - **Tests:** bash through `COMP_WORDS` and `COMPREPLY`, with a walk of the whole table; zsh through compsys on a terminal (`zpty`); fish through `complete -C`; a `shipfr` on `PATH` that fails the run if any completion starts it.
 
+## 2026-12-09: Two codes, and these routes in API 1.0 (ADR 0035)
+
+[ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#amendment-to-adr-0034-two-codes-and-its-routes-in-10) adds `access.read_only` and `api.version_unsupported`, each with its fallback next step, as [calm errors](#calm-errors-that-name-the-next-step-ship-99) asks of every code. The routes this record added (`checkHealth` as a read, `addProject`, `mountDocs` and `unmountDocs` as writes, with `local_only`) are part of the HTTP API's version 1.0. Under a read-only connection `checkHealth` is answered and the three writes are refused.
+
 ## Sources
 
 - The product brief, sections 7.1, 7.3, 8.4, 16.1, 16.4, 16.9, 21.3.
