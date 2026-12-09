@@ -4,7 +4,8 @@ Thanks for helping. This page is the short version for people; [AGENTS.md](AGENT
 
 ## Ask, report or propose
 
-- **Questions and bugs:** open a [GitHub issue](https://github.com/oneneural/shipfr/issues). For a bug, give the ShipFR version (`shipfr --version`), your OS and Node version, the command you ran, what you expected and what happened. The `--json` output helps.
+- **Questions and ideas:** ask in [Discussions](https://github.com/oneneural/shipfr/discussions), under Q&A or Ideas.
+- **Bugs and feature requests:** [open an issue](https://github.com/oneneural/shipfr/issues/new/choose) with its form. A bug report asks for the ShipFR version (`shipfr --version`), your OS and Node version, the steps, what you expected and what happened, and the output of `shipfr doctor --json`.
 - **A small fix** (a typo, a clear bug with a test): open a pull request directly.
 - **A larger change** (a new command, a change to the file format, a new dependency): open an issue first and describe the problem, so the maintainers can agree on the direction before you build it.
 
