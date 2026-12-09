@@ -17,17 +17,18 @@ import { shipfr, startService } from "./service-harness.ts";
 
 type M = ReturnType<typeof machine>;
 
+// The walkthrough is the site's Importing page (shipfr.dev/docs/importing/).
 const DOC = readFileSync(
-	join(import.meta.dirname, "..", "..", "..", "docs", "importing.md"),
+	join(import.meta.dirname, "..", "..", "site", "src", "content", "docs", "docs", "importing.mdx"),
 	"utf8",
 );
 
-/** The fenced block whose info string is `<language> title=<name>`. */
+/** The fenced block whose info string is `<language> title="<name>"`. */
 function block(language: string, name: string): string {
 	const found = new RegExp(
-		`\`\`\`${language} title=${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n([\\s\\S]*?)\n\`\`\`\n`,
+		`\`\`\`${language} title="${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"\n([\\s\\S]*?)\n\`\`\`\n`,
 	).exec(DOC);
-	if (found === null) throw new Error(`docs/importing.md has no ${name} block`);
+	if (found === null) throw new Error(`the Importing page has no ${name} block`);
 	return `${found[1]}\n`;
 }
 
@@ -68,26 +69,23 @@ function words(line: string, home: string): string[] {
 		.map((word) => (word.startsWith("~/") ? join(home, word.slice(2)) : word));
 }
 
-describe("the converter author's walkthrough (docs/importing.md)", () => {
+describe("the converter author's walkthrough (the site's Importing page)", () => {
 	it("goes from the CSV export through the script to an imported project, every output as the guide shows it (AC-4)", async () => {
 		const m = machine();
 		const folder = converted(m);
 		const config = join(m.home, "ShipFR", "ops", ".shipfr", "imports", "ops-sheet.md");
-		const section = DOC.slice(
-			DOC.indexOf("## Importing the bundle"),
-			DOC.indexOf("## Exporting a project"),
-		);
+		const section = DOC.slice(DOC.indexOf("## Import a bundle"), DOC.indexOf("### Comments"));
 		const blocks = [
 			...section.matchAll(
-				/```(console|diff title=ops-sheet\.md|markdown title=\S+)\n([\s\S]*?)```\n/g,
+				/```(sh|console|diff title="ops-sheet\.md"|markdown title="[^"]+")\n([\s\S]*?)```\n/g,
 			),
 		];
 		expect(blocks.map((b) => b[1])).toStrictEqual([
+			"sh",
 			"console",
+			'markdown title=".shipfr/imports/ops-sheet.md"',
 			"console",
-			"markdown title=.shipfr/imports/ops-sheet.md",
-			"console",
-			"diff title=ops-sheet.md",
+			'diff title="ops-sheet.md"',
 			"console",
 			"console",
 		]);
@@ -110,8 +108,17 @@ describe("the converter author's walkthrough (docs/importing.md)", () => {
 				writeFileSync(config, edited);
 				continue;
 			}
-			// Each `$ shipfr ...` line, run from ~/ops, then the output up to the next one.
-			const parts = text.split(/^(\$ .*)\n/m).slice(1);
+			// Each `$ shipfr ...` line, run from ~/ops, then the output up to the next one. An `sh` block's lines are
+			// commands whose output the page doesn't show.
+			const session =
+				kind === "sh"
+					? text
+							.split("\n")
+							.filter((line) => line !== "")
+							.map((line) => `$ ${line}\n`)
+							.join("")
+					: text;
+			const parts = session.split(/^(\$ .*)\n/m).slice(1);
 			for (let i = 0; i < parts.length; i += 2) {
 				const command = parts[i] ?? "";
 				const output = parts[i + 1] ?? "";

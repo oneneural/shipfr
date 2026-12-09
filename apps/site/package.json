@@ -13,7 +13,7 @@
 	},
 	"scripts": {
 		"dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev",
-		"build": "ASTRO_TELEMETRY_DISABLED=1 astro build",
+		"build": "ASTRO_TELEMETRY_DISABLED=1 astro build --force",
 		"preview": "ASTRO_TELEMETRY_DISABLED=1 astro preview",
 		"typecheck": "ASTRO_TELEMETRY_DISABLED=1 astro sync && tsc -p tsconfig.json --noEmit",
 		"test": "vitest run --project site --root ../..",

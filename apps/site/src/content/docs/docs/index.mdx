@@ -3,6 +3,93 @@ title: What is ShipFR
 description: Issues, docs and decisions in one place. A powerful agent harness for solo developers building complex software.
 ---
 
-ShipFR keeps your project's issues, docs and decisions as Markdown files on your disk, and gives you and your coding agents one queue to work from: a CLI, an MCP server and a web app over the same files.
+Plan, document and ship with your coding agents.
+Issues, docs and decisions in one place. A powerful agent harness for solo developers building complex software.
 
-The full docs are on their way: install, the quickstart and connecting an agent come first.
+Your issues, docs and decisions are Markdown files on your disk.
+A CLI, an MCP server for your agents and a web app all read and write those same files.
+It works with coding agents such as Claude Code and Codex.
+
+## How it works
+
+One queue for you and your agents. You decide what's next; they claim it, do it and hand it back.
+
+1. **You plan.** Write issues in the web app, the CLI or your editor, each with acceptance criteria you can check.
+
+   ```sh
+   shipfr issue create --title "Fix timezone drift"
+   ```
+
+2. **An agent claims it.** Agents take the next ready issue over MCP. A claim is a lease, so two agents never hold the same issue.
+
+   ```sh
+   shipfr issue next --claim
+   ```
+
+3. **You review.** Work comes back with its criteria checked and a handoff that says what was done and what's left.
+
+   ```sh
+   shipfr issue move ATL-1 --to done
+   ```
+
+`issue submit` is the agent's command for sending work to review; `issue move` is yours for accepting it.
+
+## It's just a file
+
+Every issue is a Markdown file with a little front matter, in your project's folder on your disk.
+Read it, grep it, diff it, commit it. ShipFR adds the queue, the claims and the review on top.
+
+This is the file `shipfr issue create --title "Fix timezone drift"` writes, `.shipfr/issues/ATL-1-fix-timezone-drift.md`:
+
+```markdown title=".shipfr/issues/ATL-1-fix-timezone-drift.md"
+---
+schema_version: 1
+uid: "01a2571b-262b-7dca-8c8b-6600f05f8db2"
+id: "ATL-1"
+project_uid: "01a2571b-24c6-7a9f-8a42-83c965e7b586"
+title: "Fix timezone drift"
+status: todo
+created_at: "2026-12-08T19:22:06Z"
+---
+```
+
+ShipFR changes only the values you edit and keeps every other byte, so hand edits and Git diffs stay clean.
+The format is [file format v1](https://github.com/oneneural/shipfr/blob/main/docs/adr/0001-file-format-v1.md).
+
+## Three ways in, one queue
+
+The CLI, your agents and the web app read and write the same files, so nothing drifts.
+
+| Way in | What it does | Try |
+| --- | --- | --- |
+| The CLI | Every action from your terminal, with JSON output for scripts. | `shipfr issue list` |
+| Your coding agents | An MCP server your agents connect to in one command. | `shipfr mcp setup claude-code --write` |
+| The web app | Lists, boards, docs and review, fast and keyboard-first. | `shipfr open` |
+
+## What you get
+
+- **See who has the issue.** Agents in separate Git worktrees share the project's queue. If another agent holds a live claim, ShipFR tells the next agent who holds it and when it expires.
+- **Pick up where a session stopped.** An agent can leave a handoff on the issue. The next session can read what changed and what still needs doing.
+- **Keep the brief next to the work.** Link an issue to a Markdown doc where it already lives. Search across issues and docs, or open either in your editor.
+- **Keep independent projects together.** Switch projects in the web app. Each project has its own issues and docs, whether it lives in a code repository or in your ShipFR home.
+- **Work offline.** Once installed, ShipFR works on your machine without an internet connection. You don't need a ShipFR account.
+
+## Questions
+
+**Does it need the internet or an account?**
+Once installed, ShipFR works on your machine without an internet connection. The CLI, the service, MCP and the web app all work with the network off. You don't need a ShipFR account.
+
+**Is it free?**
+ShipFR is free to use locally and open source under AGPL-3.0-or-later.
+
+**Can my team use it?**
+ShipFR runs on one machine for one developer and their coding agents.
+
+**Does it run my agent?**
+No. You bring the coding agent. ShipFR gives it ready work, the issue's context, a claim and a way to hand work back for your review.
+
+## Next steps
+
+- [Install](/docs/install/) the `shipfr` command.
+- Follow the [Quickstart](/docs/quickstart/) to make a project and your first issue.
+- [Connect an agent](/docs/connect-an-agent/) so it can claim work.

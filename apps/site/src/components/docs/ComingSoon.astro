@@ -1,0 +1,23 @@
+---
+/**
+ * Marks a docs section for a feature that is on `main` but in no release yet, as a Starlight note: the site deploys
+ * every merge, so the docs can run ahead of the release. The release step in docs/releasing.md removes it from the
+ * sections a release ships. A page writes it bare, `<ComingSoon />`: the docs' rehype step (lib/rehype-docs.ts) passes
+ * `section`, the heading above it, which names the note so that no two on a page share a name. It is Starlight's
+ * Aside markup, written out here because Aside names its landmark after the visible title, "Note".
+ */
+import { Icon } from "@astrojs/starlight/components";
+
+interface Props {
+	section?: string;
+}
+const { section } = Astro.props;
+---
+
+<aside
+	aria-label={section === undefined ? "Note" : `${section}: coming in the next release`}
+	class="starlight-aside starlight-aside--note"
+>
+	<p class="starlight-aside__title" aria-hidden="true"><Icon name="information" class="starlight-aside__icon" />Note</p>
+	<div class="starlight-aside__content"><p>Coming in the next release.</p></div>
+</aside>

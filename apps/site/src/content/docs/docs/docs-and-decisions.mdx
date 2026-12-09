@@ -1,0 +1,131 @@
+---
+title: Docs and decisions
+description: Mount your project's docs where they are, write decision records, link docs to issues and search across both.
+---
+
+import Screenshot from "../../../components/docs/Screenshot.astro";
+
+A project's docs are mounted where they are, never copied, and linked from its issues.
+Decisions are numbered records in a docs folder, such as `decision-1`.
+Search covers issues, docs and comments together.
+
+## Mount your docs
+
+A mount is one item in `.shipfr/project.md` that points at a folder, a single Markdown file or the project root (`.`), relative to the project root:
+
+```sh
+shipfr doc mount docs --exclude drafts
+shipfr doc mount README.md
+```
+
+`doc unmount` removes a mount; its files are not touched. A project made with `shipfr project create` has `docs` and `decisions` mounted already.
+
+## Read docs
+
+```sh
+shipfr doc list
+shipfr doc show docs/guide.md
+```
+
+`doc list` shows every mounted document by path, with its title. `doc show` reads one document in place, with the issues and documents that link to it.
+
+## Write docs
+
+```sh
+shipfr doc create docs/setup.md --body-file setup.md
+echo "Ran it on Linux." | shipfr doc append docs/setup.md --heading Notes --body-file -
+shipfr doc rename docs/setup.md docs/install.md --dry-run
+```
+
+- `doc create` writes a new document inside a mount, never over a file.
+- `doc append` adds text at the end of a heading's section, keeping every other byte.
+- `doc rename --dry-run` shows every link it would rewrite; `--plan <digest>` applies it.
+
+## Decisions
+
+Decisions are numbered records in a folder, such as `decisions/`:
+
+```sh
+shipfr doc create decisions --series decision --title "Keep notes in Markdown"
+shipfr doc show decision-1
+shipfr doc update decision-1 --status accepted
+```
+
+`doc create --series decision` makes the next `decision-<n>`, proposed. Read a record by its ID. `doc list --series decision --status proposed` filters.
+`doc update` is refused if the file changed since it was read.
+
+## A document's lifecycle
+
+A document can carry an optional type, status, owner, a review and what supersedes it:
+
+```sh
+shipfr doc update docs/spec.md --type spec --owner dana
+shipfr doc review docs/spec.md
+shipfr doc archive docs/old-spec.md
+```
+
+- `doc update --clear owner` removes a key. A document without frontmatter gets one only when you set one of these keys.
+- `doc review` records a review today. `doc show` then says "changed since review" after a body edit.
+- `doc archive` writes today's date in `archived_at`, and the file stays put. `doc list --archived` shows it, and search ranks it last. `doc unarchive` clears it.
+
+## Link docs to issues
+
+```sh
+shipfr issue edit MYP-1 --add-doc docs/guide.md
+shipfr issue create --title "Write the setup" --add-doc docs/setup.md
+```
+
+`--remove-doc` unlinks. `issue show` lists an issue's documents, and `doc show` lists a document's issues.
+
+### Wiki links
+
+A wiki link names a document by record ID, path or file name: `[[decision-3]]`, `[[docs/releasing.md]]`, `[[releasing#tags|the tags]]`.
+ShipFR opens it in the web app and counts it under the document's Linked from. One that names no document, or more than one, is marked. Outside ShipFR it shows as written.
+
+### Broken links
+
+A link that names no document, or more than one, is a warning on the document or issue, with its line and why.
+
+```sh
+shipfr doc links --problems
+```
+
+It lists every broken or ambiguous link to a document in the project, by file and line. The Broken links entry in the web app's docs view lists the same.
+
+## Docs in the web app
+
+<Screenshot name="doc" alt="A mounted document in the web app, with the issues that link to it and its table of contents" />
+
+- A long document has a table of contents beside it, and a link to `other.md#section` or `#section` lands on that heading.
+- Edit (or E) opens a document's Markdown source, frontmatter included. ⌘S saves exactly what you typed, keeping the file's line endings.
+- If the file changes on disk while you edit, your text is kept and the editor offers theirs.
+- A mount with `editable: false` stays read-only and says so.
+
+## Images in docs and issues
+
+An image saved in your project shows where a document or an issue body links it, by a path relative to the file:
+
+```markdown
+![Import flow](./img/flow.png)       <!-- in docs/guides/import.md: docs/guides/img/flow.png -->
+![Sign-in screen](docs/img/signin.png)  <!-- in an issue body: relative to the project root -->
+```
+
+- **Where an image may be.** A document's image must be inside the same mounted folder as the document, and not in a folder its mount excludes. An issue's image can be anywhere in the project, except `.shipfr/`, hidden folders (`.git/`) and `node_modules`.
+- **What shows.** PNG, JPEG, GIF and WebP, up to 10 MiB ([a limit you can set](/docs/projects-and-repositories/#size-limits), from the next release) and 16384 px a side. SVG images don't show yet.
+- **What doesn't.** Remote images (`https://…`) stay a chip with their address, because ShipFR never reaches the network. A missing file, one in the wrong place, one too large or one that isn't really an image shows a chip that says why, with its path.
+- **Large media belongs in [Git LFS](https://git-lfs.com).** Keep screenshots and diagrams small, and track larger files with LFS so the repository stays light (`git lfs track "docs/media/**"`, then commit `.gitattributes`). A checkout that hasn't fetched them holds small pointer files instead, and their chips say "Git LFS file not fetched": run `git lfs pull` in the project, then reload the page.
+
+An image you change on disk shows the next time its page reads the document or issue again.
+The rules: [ADR 0010](https://github.com/oneneural/shipfr/blob/main/docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md#2026-12-05-local-images-in-documents-and-issue-bodies-ship-3053).
+
+## Search
+
+```sh
+shipfr search import recovery
+shipfr search login --all
+shipfr index status
+```
+
+- `search` finds issues, documents and comments with those words, or an ID, or a path, in the project you are in.
+- `--all` searches every registered project.
+- The index is a copy ShipFR can delete and rebuild: `index status` shows how current it is, and `shipfr index rebuild` builds it again.
