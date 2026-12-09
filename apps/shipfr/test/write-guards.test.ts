@@ -110,7 +110,13 @@ function staleCases(project: string): Readonly<Partial<Record<WriteMethod, [unkn
 			"conflict.stale_revision",
 		],
 		answerRequest: [
-			{ ...s, id: "ATL-42-q1", body: "Stale.", request_revision: STALE, author: { actor: "dana", via: "cli" } },
+			{
+				...s,
+				id: "ATL-42-q1",
+				body: "Stale.",
+				request_revision: STALE,
+				author: { actor: "dana", via: "cli" },
+			},
 			"conflict.stale_revision",
 		],
 		withdrawRequest: [
