@@ -163,6 +163,22 @@ site-search button[data-open-modal] {
 	background-color: var(--border);
 }
 
+/*
+ * Tables: each sits in a focusable region (lib/rehype-docs.ts), which scrolls when the table is wider than the column,
+ * as on a phone, so the keyboard can scroll it; the table itself no longer scrolls, as Starlight's would.
+ */
+.sl-markdown-content .docs-table {
+	overflow-x: auto;
+}
+.sl-markdown-content .docs-table > table {
+	display: table;
+	overflow: visible;
+}
+.sl-markdown-content .docs-table:focus-visible {
+	outline: 2px solid var(--primary);
+	outline-offset: 2px;
+}
+
 /* Callouts: a 3 px accent rule on the left. */
 .starlight-aside {
 	border: 1px solid var(--border);

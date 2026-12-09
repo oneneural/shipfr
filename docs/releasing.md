@@ -180,7 +180,8 @@ A failure is still a failure: a test that fails on a busy machine and passes alo
    Update the release's own case in `apps/shipfr/test/release-tag.test.ts` (it accepts this tag and refuses the previous one) and the version in the README's install steps.
    Run `pnpm docs:images` after the version change and commit the new `docs/assets/*.webp`, so the screenshots show the release's web app and version ([docs/assets](assets/README.md)).
    Run it in any pull request that changes how a captured screen looks, too. It is never part of `pnpm check` or the smoke test.
-   Remove `<ComingSoon />` from the docs' pages for what this release ships (`git grep -n "<ComingSoon" apps/site/src/content`), so the site shows them as released ([apps/site](../apps/site/README.md#write-the-docs)).
+   Update the docs' pages for what this release ships, so the site shows it as released ([apps/site](../apps/site/README.md#write-the-docs)). `git grep -nE "<ComingSoon|next release" apps/site/src/content` lists each place.
+   Remove `<ComingSoon />` from its section, delete the words "from the next release" (with the comma or brackets around them) from a sentence, and delete each aside that starts "until the next release" whole: it describes the release before this one.
    Merge it once `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` pass locally on its last commit, one at a time, and record the commands and their results with the release.
    Until the public beta this local run is the release's only check: the CI workflow is disabled while the repo is private, and the Release workflow no longer runs the tests or the smoke test, to save the private repo's Actions minutes.
    On a machine others share, run them as [below](#run-the-release-checks-on-a-busy-machine).

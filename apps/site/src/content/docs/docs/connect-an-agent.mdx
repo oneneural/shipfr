@@ -48,12 +48,16 @@ The rules are in [ADR 0015](https://github.com/oneneural/shipfr/blob/main/docs/a
    <details>
    <summary>The output as text</summary>
 
+   The run in the picture, a project in `~/atlas` whose entry names the agent profile `claude-1`. The paths are shortened to `~` here; the doctor prints them in full.
+
    ```console
-   ok  shipfr   shipfr 0.12.0-pre.1 is on PATH at /usr/local/bin/shipfr.
-   ok  project  ~/dev/atlas resolves to ATL (Atlas) at ~/ShipFR/atlas (through the bound repository atlas, whole repository, bound at ~/dev/atlas).
-   ok  service  The ShipFR service was started at http://127.0.0.1:60653 (version 0.12.0-pre.1).
+   $ shipfr mcp doctor --client claude-code
+   ok  shipfr   shipfr 0.12.0-pre.1 is on PATH at ~/.local/bin/shipfr.
+   ok  project  ~/atlas resolves to ATL (Atlas) at ~/atlas.
+   ok  agent    Agent profile claude-1 exists and is passed to mcp start.
+   ok  service  The ShipFR service was started at http://127.0.0.1:7300 (version 0.12.0-pre.1).
    ok  mcp      mcp start answered over protocol 2025-11-25 with 71 tools, for ATL.
-   ok  client   claude-code has the entry shipfr in ~/dev/atlas/.mcp.json.
+   ok  client   claude-code has the entry shipfr in ~/atlas/.mcp.json.
    Ready: a client started here gets ShipFR's 71 tools for ATL over MCP 2025-11-25.
    ```
 

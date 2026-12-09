@@ -111,7 +111,7 @@ An image saved in your project shows where a document or an issue body links it,
 ```
 
 - **Where an image may be.** A document's image must be inside the same mounted folder as the document, and not in a folder its mount excludes. An issue's image can be anywhere in the project, except `.shipfr/`, hidden folders (`.git/`) and `node_modules`.
-- **What shows.** PNG, JPEG, GIF and WebP, up to 10 MiB (from the next release, [a limit you can set](/docs/projects-and-repositories/#size-limits)) and 16384 px a side. SVG images don't show yet.
+- **What shows.** PNG, JPEG, GIF and WebP, up to 10 MiB ([a limit you can set](/docs/projects-and-repositories/#size-limits), from the next release) and 16384 px a side. SVG images don't show yet.
 - **What doesn't.** Remote images (`https://…`) stay a chip with their address, because ShipFR never reaches the network. A missing file, one in the wrong place, one too large or one that isn't really an image shows a chip that says why, with its path.
 - **Large media belongs in [Git LFS](https://git-lfs.com).** Keep screenshots and diagrams small, and track larger files with LFS so the repository stays light (`git lfs track "docs/media/**"`, then commit `.gitattributes`). A checkout that hasn't fetched them holds small pointer files instead, and their chips say "Git LFS file not fetched": run `git lfs pull` in the project, then reload the page.
 

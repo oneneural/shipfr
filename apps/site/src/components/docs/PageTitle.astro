@@ -1,7 +1,8 @@
 ---
 /**
  * Starlight's PageTitle with the design's breadcrumb above it: "docs", then the sidebar group the page is in, such as
- * "docs / getting started". Left out of the search index.
+ * "docs / getting started". Left out of the search index. Its script names the page's code blocks that scroll
+ * (scripts/code-regions.ts).
  */
 import Default from "@astrojs/starlight/components/PageTitle.astro";
 
@@ -15,3 +16,7 @@ const group = Astro.locals.starlightRoute.sidebar.find(
 	<a href="/docs/">docs</a>{group && <><span aria-hidden="true"> / </span><span>{group.label}</span></>}
 </nav>
 <Default />
+
+<script>
+	import "../../scripts/code-regions.ts";
+</script>

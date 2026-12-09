@@ -26,12 +26,13 @@ The build runs `astro build --force`, which clears Astro's content cache (`node_
 | `src/styles/docs.css` | The docs' look: Starlight's sidebar, page, callouts, table of contents and pager restyled with the tokens |
 | `src/lib/theme.ts` | The System, Light and Dark choice, stored under Starlight's key `starlight-theme` |
 | `src/components/` | `ThemeScript` (Starlight's ThemeProvider too), `ThemeSwitch` (Starlight's ThemeSelect too, and the phone's theme button), `ThemeIcon`, `Nav`, `Footer`, `DocsFooter` (Starlight's Footer) |
-| `src/components/docs/` | `Header` and `PageTitle` (Starlight's, with the site's lockup and the breadcrumb), `ComingSoon` and `Screenshot` for the pages |
+| `src/components/docs/` | `Header`, `PageTitle` and `MobileMenuFooter` (Starlight's, with the site's lockup, the breadcrumb, and GitHub and the theme switch in the phone's menu), `ComingSoon` and `Screenshot` for the pages, `GitHubMark` |
+| `src/lib/docs-regions.ts` | The docs' HTML step, a hast plugin on Astro's Markdown processor (Sätteri): each table in a focusable region named after the heading above it, and each `<ComingSoon />` named after its section. `src/lib/regions.ts` keeps a page's region names apart |
 | `src/components/landing/` | The landing page's sections, the copy box, and `MobileMenu.tsx`, the phone's menu and the site's only React island |
 | `src/components/ui/` | shadcn/ui on Base UI: `button.tsx`, `sheet.tsx` (with `cn` in `src/lib/utils.ts`) |
-| `src/scripts/` | The landing page's scripts: `copy.ts` (the copy buttons) and `timeline.ts` (the hero video's timeline and play button, with `src/lib/chapters.ts`). A video that fails, or shows no frame in 8 s (`src/lib/first-frame.ts`), gets `data-failed`: the poster and the static timeline stay |
+| `src/scripts/` | `code-regions.ts`, which names a docs code block while Expressive Code makes it a scrolling region; and the landing page's scripts: `copy.ts` (the copy buttons) and `timeline.ts` (the hero video's timeline and play button, with `src/lib/chapters.ts`). A video that fails, or shows no frame in 8 s (`src/lib/first-frame.ts`), gets `data-failed`: the poster and the static timeline stay |
 | `src/layouts/Site.astro` | The pages outside `/docs/`: `src/pages/`. A page gives its `path` (its canonical URL and sharing card) or says `noindex`, as the 404 page does |
-| `src/content/docs/docs/` | The docs, served at `/docs/`; the sidebar and the code blocks' settings are in `astro.config.mjs` |
+| `src/content/docs/docs/` | The docs, served at `/docs/`; the sidebar and the code blocks' settings are in `astro.config.mjs`. The sidebar's "reference" group shows once `docs/reference/` has a page, when the reference pages are generated from the code |
 | `src/content/i18n/en.json` | Starlight's labels the site changes, such as "Search the docs" |
 | `src/data/site.ts` | The addresses and the copy every page shares |
 | `src/data/hero.ts` | The hero video: its two cuts, its chapters and the loop's length. A new cut changes this file and `public/video/` |
@@ -45,8 +46,10 @@ The user docs are the pages in `src/content/docs/docs/`, Markdown or MDX, one pe
 
 - **Commands run on the released CLI.** Check each against `shipfr <group> help <command>`.
 - **A section for a feature on `main` that no release has yet** starts with `<ComingSoon />` (`src/components/docs/ComingSoon.astro`); the release that ships it removes it ([releasing](../../docs/releasing.md)).
+- **A released section that changes at the next release** says so inline, in a sentence that reads as the new behaviour once the words "from the next release" are deleted. What the current release does instead goes in an aside that starts "until the next release", which the release deletes whole. The release step finds both with `git grep -nE "<ComingSoon|next release" apps/site/src/content`.
 - **Screenshots** come from `docs/assets/` through `<Screenshot name="board" alt="..." />`, never a copy; `pnpm docs:images` makes them again.
 - **Code blocks:** `sh` for commands, one per line, shown with a `$` prompt and a copy button; `console` or `text` for output.
+- **Tables** need nothing extra: each becomes a focusable region named after the heading above it, so put a table under a heading that says what it holds.
 
 ## Deploy: Cloudflare Workers Builds
 

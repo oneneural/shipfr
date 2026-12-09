@@ -9,8 +9,8 @@ import { browser, DIST, js, openPage } from "./harness.ts";
 // SHIP-353: the docs, in Chrome against the built site (harness.ts). The Quickstart has the approved layout (header,
 // sidebar groups, "On this page", previous and next, the edit link and the tagline), shows the approved commands with
 // copy buttons, the docs describe ShipFR in the site's own words, search finds a page by a word in its body, a phone
-// folds the sidebar and the table of contents, no docs page scrolls sideways at 320 px, both themes pass axe, and with
-// JavaScript off a light system gets light code blocks.
+// folds the sidebar and the table of contents, no docs page scrolls sideways at 320 px, every page passes axe in both
+// themes on a desktop and a phone, and with JavaScript off a light system gets light code blocks.
 
 const QUICKSTART = "/docs/quickstart/";
 
@@ -33,6 +33,29 @@ async function luminance(page: Page, color: string): Promise<number> {
 	);
 }
 
+/** Every docs page the build wrote, the docs home first. */
+function docsPages(): string[] {
+	return [
+		"/docs/",
+		...readdirSync(join(DIST, "docs"), { withFileTypes: true })
+			.filter(
+				(entry) => entry.isDirectory() && existsSync(join(DIST, "docs", entry.name, "index.html")),
+			)
+			.map((entry) => `/docs/${entry.name}/`),
+	];
+}
+
+/**
+ * The landmarks that share a role and a name with another (axe's `landmark-unique`, a best practice the shared helper
+ * leaves out), each as its role and name. Run after `axeViolations`, which loads axe into the page.
+ */
+async function duplicateLandmarks(page: Page): Promise<string[]> {
+	return js<string[]>(
+		page,
+		`window.axe.run(document, { runOnly: { type: "rule", values: ["landmark-unique"] }, resultTypes: ["violations"] }).then((result) => result.violations.flatMap((violation) => violation.nodes.map((node) => node.html.slice(0, 120))))`,
+	);
+}
+
 /** The text of every code block on the page, in order, and whether each has a copy button. */
 async function codeBlocks(page: Page): Promise<{ code: string; copy: boolean }[]> {
 	return js(
@@ -52,12 +75,19 @@ describe.skipIf(browser === null)("the docs", () => {
 			expect(await header.locator("button[data-open-modal]").isVisible()).toBe(true);
 			expect(await header.locator('[role="group"][aria-label="Theme"]').isVisible()).toBe(true);
 
+			// "reference" joins between them once SHIP-354 generates its pages; until then no group shows empty.
 			const sidebar = page.locator("#starlight__sidebar");
 			expect(
 				(await sidebar.locator("summary .group-label").allTextContents()).map((label) =>
 					label.trim(),
 				),
-			).toEqual(["getting started", "working with shipfr", "reference", "more"]);
+			).toEqual(["getting started", "working with shipfr", "more"]);
+			expect(
+				await js<number[]>(
+					page,
+					`[...document.querySelectorAll("#starlight__sidebar details")].map((group) => group.querySelectorAll("a").length)`,
+				),
+			).not.toContain(0);
 			expect((await sidebar.locator('a[aria-current="page"]').textContent())?.trim()).toBe(
 				"Quickstart",
 			);
@@ -164,6 +194,16 @@ describe.skipIf(browser === null)("the docs", () => {
 			expect(await page.locator("#starlight__sidebar").isVisible()).toBe(false);
 			await menu.click();
 			expect(await page.locator("#starlight__sidebar").isVisible()).toBe(true);
+			// The menu ends with GitHub and the theme switch, which the phone's header leaves out.
+			const github = page.locator("#starlight__sidebar").getByRole("link", { name: "GitHub" });
+			expect(await github.isVisible()).toBe(true);
+			expect(await github.getAttribute("href")).toBe("https://github.com/oneneural/shipfr");
+			expect(
+				await page
+					.locator("#starlight__sidebar")
+					.locator('[role="group"][aria-label="Theme"]')
+					.isVisible(),
+			).toBe(true);
 			await page.keyboard.press("Escape");
 
 			const onThisPage = page.locator("mobile-starlight-toc summary");
@@ -179,15 +219,7 @@ describe.skipIf(browser === null)("the docs", () => {
 	test("no sideways scroll at 320 px", async () => {
 		// Every docs page, .md and .mdx alike, with every stylesheet it links loaded: a page left pointing at a code
 		// block stylesheet the build no longer writes shows its code unstyled and scrolls sideways.
-		const pages = [
-			"/docs/",
-			...readdirSync(join(DIST, "docs"), { withFileTypes: true })
-				.filter(
-					(entry) =>
-						entry.isDirectory() && existsSync(join(DIST, "docs", entry.name, "index.html")),
-				)
-				.map((entry) => `/docs/${entry.name}/`),
-		];
+		const pages = docsPages();
 		expect(pages).toContain(QUICKSTART);
 		expect(pages).toContain("/docs/importing/");
 		for (const path of pages) {
@@ -210,11 +242,24 @@ describe.skipIf(browser === null)("the docs", () => {
 		}
 	});
 
-	test("passes axe", async () => {
-		for (const colorScheme of ["light", "dark"] as const) {
-			const { page, close } = await openPage(QUICKSTART, { colorScheme });
+	// Every docs page, at a desktop's width and a phone's, where a wide table scrolls inside itself and must take the
+	// keyboard's focus. Each landmark has its own name, so a screen reader's list of them tells them apart.
+	test.for([
+		{ width: 1280, colorScheme: "light" },
+		{ width: 1280, colorScheme: "dark" },
+		{ width: 390, colorScheme: "light" },
+		{ width: 390, colorScheme: "dark" },
+	] as const)("passes axe at $width px, $colorScheme", async ({ width, colorScheme }) => {
+		for (const path of docsPages()) {
+			const { page, close } = await openPage(path, { width, height: 844, colorScheme });
 			try {
-				expect(await axeViolations(page), colorScheme).toEqual([]);
+				// Expressive Code makes a code block that scrolls focusable from a ResizeObserver, 250 ms and an idle
+				// callback after layout: wait for it to have done so.
+				await page.waitForFunction(
+					`[...document.querySelectorAll(".expressive-code pre")].every((pre) => pre.scrollWidth <= pre.clientWidth || pre.hasAttribute("tabindex"))`,
+				);
+				expect(await axeViolations(page), path).toEqual([]);
+				expect(await duplicateLandmarks(page), path).toEqual([]);
 			} finally {
 				await close();
 			}

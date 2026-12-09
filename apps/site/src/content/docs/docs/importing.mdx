@@ -15,7 +15,7 @@ It never runs your converter and never opens the network.
 
 Every import goes into a new project or [one already in use](#import-into-a-project-in-use), adding records only.
 `shipfr export bundle` writes a ShipFR project as a bundle, and `shipfr export archive` writes its files as they are, in one zip with a manifest.
-`shipfr export site` (from the next release) writes pages to share with someone who has no ShipFR: [Share a read-only site](#share-a-read-only-site).
+A project's issues, documents and decisions also export as read-only pages, to share with someone who has no ShipFR (from the next release): [Share a read-only site](#share-a-read-only-site).
 The design is [ADR 0019](https://github.com/oneneural/shipfr/blob/main/docs/adr/0019-importing-from-any-source.md).
 
 ## Import from Backlog.md
@@ -630,7 +630,7 @@ Comments, attachments and issue links other than the parent are not read from a 
 ## Import into a project in use
 
 A project that already has issues, milestones or comments takes an import as additions only: the import writes new files and never changes or removes one that is there.
-The same commands do it, for a bundle, a CSV or JSON file, and a Backlog.md folder, and from the next release for Markdown.
+The same commands do it, for a bundle, a CSV or JSON file, a Backlog.md folder, and Markdown (from the next release).
 
 - **The dry run says so.** Its Target line reads `in use: 4 issues, 1 milestone, 2 documents, 3 comments (the import adds records only)`, and an "IDs" section lists each record's source ID and the ID it gets.
 - **IDs:**
@@ -667,7 +667,8 @@ Each problem has its line, the record's kind and `id` when it could read them, t
 | `import.bundle_unresolved` | A warning: a link names no record of the bundle. The import keeps it and reports it as unresolved. A relation's target that is a path (it holds a `/` or ends in `.md`) is left to the import |
 
 - **Exit 0** with no error (warnings allowed), **exit 5** (`import.bundle_invalid`) with any. Text output prints the first 50 problems; `--json` lists up to 1,000 and counts them all (`errors`, `warnings`, `truncated`).
-- A bundle that can't be read (no file there, a folder without `bundle.jsonl`, or larger than 64 MiB) is `import.source_invalid` (exit 5), with `details.reason` `missing`, `no_bundle`, `too_large` or `unreadable`. From the next release, a bundle larger than `limits.import_bytes` (64 MiB by default, [a limit you can set](/docs/projects-and-repositories/#size-limits)) is `limit.exceeded` (exit 5) instead, with `details.limit`, `max` and `size`, and is never read.
+- A bundle that can't be read (no file there, or a folder without `bundle.jsonl`) is `import.source_invalid` (exit 5), with `details.reason` `missing`, `no_bundle` or `unreadable`.
+- A bundle larger than `limits.import_bytes` (64 MiB by default, [a limit you can set](/docs/projects-and-repositories/#size-limits) from the next release) is `limit.exceeded` (exit 5) with `details.limit`, `max` and `size`, and is never read (until the next release: `import.source_invalid` with `details.reason` `too_large`).
 - The check reads the bundle and writes nothing: no project is needed, and neither the bundle nor any project changes.
 - The JSON data is `BundleCheck`: `bundle` (`path`, `revision`, `lines`, `files`), `source` (the header's), `counts` per kind, `problems`, `errors`, `warnings`, `truncated` and `valid` ([the output contract](https://github.com/oneneural/shipfr/blob/main/packages/cli/docs/output.md#checking-an-import-bundle)).
 
@@ -757,7 +758,7 @@ Nothing in the project was written. Unpack it anywhere and register it: unzip at
 
 **What it leaves out** is this machine's state, listed in the manifest with why: claims and executions' leases, the search index, activity, where the project and its bound repositories are on this machine, locks and the write journal, the local service's files, Git history, other files in the mounts, and documents in bound repositories.
 A symbolic link is never followed out of the project or archived; it is listed as skipped, as is a file over 64 MiB, a pipe or a file that can't be read.
-From the next release, the image and file sizes are the limits `limits.image_bytes` and `limits.asset_bytes`, 10 MiB and 64 MiB by default ([size limits](/docs/projects-and-repositories/#size-limits)).
+The 10 MiB and 64 MiB are the defaults of the limits `limits.image_bytes` and `limits.asset_bytes`, from the next release ([size limits](/docs/projects-and-repositories/#size-limits)).
 
 **The manifest,** `shipfr-export.json`, names the project and every file:
 
@@ -797,8 +798,8 @@ shipfr project add
 ```
 
 The project has the same UID, issues, documents and revisions, and starts with no claims. Modification times come back to the second.
-On the machine that still has the original registered, `project add` refuses the copy as for any copy: run `shipfr project relocate` in the copy to move the registration to it, or unregister the original first.
-From the next release, `project add` asks instead whether the copy is another checkout of it or a fork ([a second copy of a project](/docs/projects-and-repositories/#a-second-copy-of-a-project)).
+On the machine that still has the original registered, `project add` asks whether the copy is another checkout of it or a fork, from the next release ([a second copy of a project](/docs/projects-and-repositories/#a-second-copy-of-a-project)).
+(Until the next release, it refuses the copy as for any copy: run `shipfr project relocate` in the copy to move the registration to it, or unregister the original first.)
 Bind its repositories again with `shipfr project bind`.
 
 ### Carry the working state too
