@@ -4,9 +4,18 @@ import type { Examples } from "./examples.ts";
 // finds it.
 export const examples: Examples = {
 	happy: [
-		["shipfr completion bash > ~/.local/share/bash-completion/completions/shipfr", "bash"],
-		["shipfr completion zsh > ~/.zfunc/_shipfr", "zsh, with fpath+=(~/.zfunc) before compinit"],
-		["shipfr completion fish > ~/.config/fish/completions/shipfr.fish", "fish"],
+		[
+			"shipfr completion bash > ~/.local/share/bash-completion/completions/shipfr",
+			"bash, with bash-completion (mkdir -p the folder first)",
+		],
+		[
+			"shipfr completion zsh > ~/.zfunc/_shipfr",
+			"zsh: mkdir -p ~/.zfunc first, and fpath+=(~/.zfunc) before compinit",
+		],
+		[
+			"shipfr completion fish > ~/.config/fish/completions/shipfr.fish",
+			"fish (mkdir -p the folder first)",
+		],
 	],
 	script: [
 		"shipfr completion bash --json | jq -r .data.version",

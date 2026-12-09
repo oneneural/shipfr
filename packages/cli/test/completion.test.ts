@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	BULK_FIELDS,
 	COMPLETION_SHELLS,
 	type CompletionShell,
 	MCP_CLIENTS,
@@ -20,6 +21,8 @@ import {
 } from "@shipfr/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spawns } from "../../../test/timeouts.ts";
+import { DOC_CLEARABLE } from "../src/commands/doc.ts";
+import { CLEARABLE } from "../src/commands/issue-input.ts";
 import { type CommandTable, VALUES } from "../src/commands/table.ts";
 import { completionScript } from "../src/completion.ts";
 import { runCli } from "../src/index.ts";
@@ -131,33 +134,34 @@ function bash(lines: readonly (readonly string[])[]): string[][] {
 
 const complete = (...words: string[]): string[] => bash([["shipfr", ...words]])[0] ?? [];
 
-describe("shipfr completion", () => {
-	async function run(
-		argv: readonly string[],
-	): Promise<{ code: number; stdout: string; stderr: string }> {
-		let stdout = "";
-		let stderr = "";
-		const calls: string[] = [];
-		const api = new Proxy({} as ShipfrApi, {
-			get: (_target, name) => async () => {
-				calls.push(String(name));
-				throw new Error("completion calls no API");
-			},
-		});
-		const code = await runCli({
-			argv,
-			cwd: "/home/dana",
-			env: { HOME: "/home/dana" },
-			stdout: { write: (text: string) => (stdout += text), isTTY: false },
-			stderr: { write: (text: string) => (stderr += text), isTTY: false },
-			api,
-			service: {} as ServiceControl,
-			version: VERSION,
-		} as never);
-		expect(calls).toStrictEqual([]);
-		return { code, stdout, stderr };
-	}
+/** Runs one `shipfr` command with an API that fails the test if the command calls it. */
+async function run(
+	argv: readonly string[],
+): Promise<{ code: number; stdout: string; stderr: string }> {
+	let stdout = "";
+	let stderr = "";
+	const calls: string[] = [];
+	const api = new Proxy({} as ShipfrApi, {
+		get: (_target, name) => async () => {
+			calls.push(String(name));
+			throw new Error("completion calls no API");
+		},
+	});
+	const code = await runCli({
+		argv,
+		cwd: "/home/dana",
+		env: { HOME: "/home/dana" },
+		stdout: { write: (text: string) => (stdout += text), isTTY: false },
+		stderr: { write: (text: string) => (stderr += text), isTTY: false },
+		api,
+		service: {} as ServiceControl,
+		version: VERSION,
+	} as never);
+	expect(calls).toStrictEqual([]);
+	return { code, stdout, stderr };
+}
 
+describe("shipfr completion", () => {
 	it.each(COMPLETION_SHELLS)("prints the %s script, naming its version", async (name) => {
 		const result = await run(["completion", name]);
 		expect(result).toMatchObject({ code: 0, stderr: "" });
@@ -189,8 +193,11 @@ describe("shipfr completion", () => {
 
 	it("says how to load the script in each shell", async () => {
 		const { stdout } = await run(["completion", "--help"]);
-		expect(stdout).toContain("source <(shipfr completion bash)");
-		expect(stdout).toContain("source <(shipfr completion zsh)");
+		// eval, not source <(...): bash 3.2, macOS's, reads a process substitution as empty.
+		expect(stdout).toContain('eval "$(shipfr completion bash)"');
+		expect(stdout).toContain('eval "$(shipfr completion zsh)"');
+		expect(stdout).not.toContain("source <(");
+		expect(stdout).toContain("mkdir -p ~/.zfunc");
 		expect(stdout).toContain("shipfr completion fish | source");
 		expect(stdout).toContain("\nExamples:\n");
 	});
@@ -211,15 +218,25 @@ describe("the fixed values", () => {
 		expect(missing).toStrictEqual([]);
 	});
 
-	it("are each named in their flag's help, so the two don't drift", () => {
-		const drifted = table().entries.flatMap((entry) =>
-			entry.options.flatMap((option) =>
-				(option.choices ?? [])
-					.filter((value) => !option.description.includes(value))
-					.map((value) => `${entry.path.join(" ")} ${option.long}: ${value}`),
-			),
+	// Each list is either the one the command checks (a constant it shares) or a copy: either way its help names
+	// every value, so a value added to or taken from one shows up here.
+	it.each(Object.entries(VALUES))("%s: each value is named in its help", async (key, values) => {
+		const words = key.split(" ").slice(0, -1);
+		const { code, stdout } = await run([...words, "--help"]);
+		expect(code).toBe(0);
+		const help = stdout.replace(/\s+/g, " ");
+		expect(values.filter((value) => !help.includes(value))).toStrictEqual([]);
+	});
+
+	it("takes the --clear lists from the commands that check them", () => {
+		const commands = table();
+		const clear = (path: string[]) =>
+			commands.find(path)?.options.find((option) => option.long === "--clear")?.choices;
+		expect(clear(["issue", "edit"])).toBe(CLEARABLE);
+		expect(clear(["issue", "bulk"])).toStrictEqual(
+			CLEARABLE.filter((field) => (BULK_FIELDS as readonly string[]).includes(field)),
 		);
-		expect(drifted).toStrictEqual([]);
+		expect(clear(["doc", "update"])).toBe(DOC_CLEARABLE);
 	});
 });
 
@@ -306,6 +323,33 @@ describe.skipIf(!HAS.bash)(named("bash", "bash completes"), () => {
 		expect(status).toStrictEqual([]);
 		expect(to).toStrictEqual([]);
 		expect(ref).toStrictEqual([]);
+	});
+
+	it("each value of a comma list, and none after a comma elsewhere", spawns, () => {
+		const [after, joined, split, single] = bash([
+			["shipfr", "issue", "edit", "ATL-1", "--clear", "priority,a"],
+			["shipfr", "issue", "edit", "ATL-1", "--clear=priority,d"],
+			["shipfr", "issue", "edit", "ATL-1", "--clear", "=", "priority,d"],
+			["shipfr", "issue", "list", "--direction", "asc,d"],
+		]);
+		expect(after).toStrictEqual(["priority,assignee"]);
+		expect(joined).toStrictEqual([
+			"--clear=priority,delegate",
+			"--clear=priority,documents",
+			"--clear=priority,due",
+		]);
+		expect(split).toStrictEqual(["priority,delegate", "priority,documents", "priority,due"]);
+		expect(single).toStrictEqual([]);
+	});
+
+	it("once loaded with eval, as help says", spawns, () => {
+		const out = shell("bash", [
+			"--norc",
+			"--noprofile",
+			"-c",
+			`eval "$(cat ${shQuote(scripts.bash)})"; complete -p shipfr`,
+		]);
+		expect(out).toBe("complete -F _shipfr shipfr\n");
 	});
 
 	it("files and folders where a path goes", spawns, () => {
@@ -402,6 +446,7 @@ describe.skipIf(!HAS.zsh)(named("zsh", "zsh completes"), () => {
 				"shipfr settings unset retention.ev",
 				"shipfr import csv back",
 				"shipfr issue show ",
+				"shipfr issue bulk ATL-1 --clear priority,l",
 			]),
 		).toStrictEqual([
 			"shipfr issue ",
@@ -412,6 +457,7 @@ describe.skipIf(!HAS.zsh)(named("zsh", "zsh completes"), () => {
 			"shipfr settings unset retention.evidence_days ",
 			"shipfr import csv backlog.csv ",
 			"shipfr issue show ",
+			"shipfr issue bulk ATL-1 --clear priority,labels ",
 		]);
 	});
 });
@@ -430,7 +476,7 @@ describe.skipIf(!HAS.fish)(named("fish", "fish completes"), () => {
 	};
 
 	it("commands, flags, fixed values and files", spawns, () => {
-		const [top, show, flags, value, joined, file, ref] = fish([
+		const [top, show, flags, value, joined, file, ref, list] = fish([
 			"shipfr is",
 			"shipfr --project ATL issue sh",
 			"shipfr doc edit --cl",
@@ -438,6 +484,7 @@ describe.skipIf(!HAS.fish)(named("fish", "fish completes"), () => {
 			"shipfr issue list --direction=",
 			"shipfr import csv back",
 			"shipfr issue show ",
+			"shipfr issue bulk ATL-1 --clear priority,l",
 		]);
 		expect(top).toStrictEqual(["issue"]);
 		expect(show).toStrictEqual(["show"]);
@@ -446,5 +493,6 @@ describe.skipIf(!HAS.fish)(named("fish", "fish completes"), () => {
 		expect(joined).toStrictEqual(["--direction=asc", "--direction=desc"]);
 		expect(file).toStrictEqual(["backlog.csv"]);
 		expect(ref).toStrictEqual([]);
+		expect(list).toStrictEqual(["priority,labels"]);
 	});
 });

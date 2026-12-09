@@ -7,13 +7,14 @@ import type { CommandTable } from "./table.ts";
 /** How to load the script in each shell, after `shipfr completion --help`. */
 const LOADING = `
 Load it in this shell:
-  bash   source <(shipfr completion bash)
-  zsh    source <(shipfr completion zsh)    (after compinit)
+  bash   eval "$(shipfr completion bash)"
+  zsh    eval "$(shipfr completion zsh)"    (after compinit)
   fish   shipfr completion fish | source
 
 To load it in every new shell, put the bash or zsh line in ~/.bashrc or
 ~/.zshrc, or save the script where your shell finds completions, as the
-examples below do. It never runs ShipFR at Tab: make it again after an upgrade.`;
+examples below do, after making the folder (mkdir -p ~/.zfunc for zsh). It
+never runs ShipFR at Tab: make it again after an upgrade.`;
 
 // `shipfr completion <shell>` (ADR 0034, call 2): prints a static script, generated from the command table, that
 // completes commands, subcommands, flags and fixed values. The table is read when the command runs, after every

@@ -7,11 +7,17 @@
 const shell = (strings: TemplateStringsArray): string =>
 	String.raw(strings).replaceAll("$\\{", "${");
 
-export const BASH_ENGINE = shell`# What a value completes to ($1: choices and the values, file, folder or none), for the word $2, each with prefix $3.
+export const BASH_ENGINE = shell`# What a value completes to ($1: choices or list and the values, file, folder or none), for the word $2, each
+# with prefix $3. A list completes the value after the last comma.
 _shipfr_values() {
 	local IFS=$' \t\n'
 	case $1 in
 		choices\ *) COMPREPLY=($(compgen -P "$3" -W "$\{1#choices }" -- "$2")) ;;
+		list\ *)
+			local before=""
+			[[ $2 == *,* ]] && before=$\{2%,*},
+			COMPREPLY=($(compgen -P "$3$before" -W "$\{1#list }" -- "$\{2##*,}"))
+			;;
 		file | folder)
 			IFS=$'\n'
 			if [[ $1 == file ]]; then
@@ -118,13 +124,20 @@ _shipfr() {
 
 complete -F _shipfr shipfr`;
 
-export const ZSH_ENGINE = shell`# What a value completes to: choices and the values, file, folder or none.
+export const ZSH_ENGINE = shell`# What a value completes to: choices or list and the values, file, folder or none. A list completes the value
+# after the last comma.
 _shipfr_values() {
 	local -a values
 	local list
 	case $1 in
 		choices\ *)
 			list=$\{1#choices }
+			values=($\{=list})
+			compadd -a values
+			;;
+		list\ *)
+			compset -P '*,'
+			list=$\{1#list }
 			values=($\{=list})
 			compadd -a values
 			;;
@@ -201,13 +214,22 @@ else
 	compdef _shipfr shipfr
 fi`;
 
-export const FISH_ENGINE = shell`# What a value completes to ($spec: choices and the values, file, folder or none), for $word, with $prefix.
+export const FISH_ENGINE = shell`# What a value completes to ($spec: choices or list and the values, file, folder or none), for $word, with
+# $prefix. A list completes the value after the last comma.
 function __shipfr_values --argument-names spec word prefix
 	set -l parts (string split -- ' ' $spec)
 	switch $parts[1]
 		case choices
 			for value in $parts[2..-1]
 				printf '%s%s\n' $prefix $value
+			end
+		case list
+			set -l before ''
+			if string match -q -- '*,*' $word
+				set before (string replace -r -- '[^,]*$' '' $word)
+			end
+			for value in $parts[2..-1]
+				printf '%s%s%s\n' $prefix $before $value
 			end
 		case file
 			for path in (__fish_complete_path $word)

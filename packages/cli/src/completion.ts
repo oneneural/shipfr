@@ -9,7 +9,12 @@ import { BASH_ENGINE, FISH_ENGINE, ZSH_ENGINE } from "./completion-engines.ts";
 
 /** What a flag's value or an argument completes to. */
 type Value =
-	| { readonly kind: "choices"; readonly choices: readonly string[] }
+	| {
+			readonly kind: "choices";
+			readonly choices: readonly string[];
+			/** Whether it takes several, separated with commas: each after a comma completes too. */
+			readonly list: boolean;
+	  }
 	| { readonly kind: "file" | "folder" | "none" };
 
 interface Flag {
@@ -129,12 +134,17 @@ function flagOf(option: CommandEntry["options"][number]): Flag {
 		names,
 		description: short(option.description),
 		takes: option.value,
-		value: valueFor(option.choices, /[<[]([^>\]]+)[>\]]/.exec(option.flags)?.[1] ?? ""),
+		value: valueFor(
+			option.choices,
+			/[<[]([^>\]]+)[>\]]/.exec(option.flags)?.[1] ?? "",
+			// A flag that takes several values says so in its help: "repeat or separate with commas".
+			/\bcomma/.test(option.description),
+		),
 	};
 }
 
-function valueFor(choices: readonly string[] | null, placeholder: string): Value {
-	if (choices !== null) return { kind: "choices", choices };
+function valueFor(choices: readonly string[] | null, placeholder: string, list = false): Value {
+	if (choices !== null) return { kind: "choices", choices, list };
 	const name = placeholder.replace(/\.\.\.$/, "");
 	if (FILE_PLACEHOLDERS.has(name)) return { kind: "file" };
 	if (FOLDER_PLACEHOLDERS.has(name)) return { kind: "folder" };
@@ -160,9 +170,10 @@ function short(description: string): string {
 	return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 40))}...`;
 }
 
-/** How a value is written in the scripts: `choices a b`, `file`, `folder` or `none`. */
+/** How a value is written in the scripts: `choices a b`, `list a b` (several, with commas), `file`, `folder` or `none`. */
 function spec(value: Value): string {
-	return value.kind === "choices" ? `choices ${value.choices.join(" ")}` : value.kind;
+	if (value.kind !== "choices") return value.kind;
+	return `${value.list ? "list" : "choices"} ${value.choices.join(" ")}`;
 }
 
 /** One case of a lookup: the patterns that match, and what it answers. */
@@ -314,7 +325,8 @@ function bashScript(completion: Completion, version: string): string {
 	);
 	return `${[
 		header("bash", version, [
-			"Load it in this shell:  source <(shipfr completion bash)",
+			'Load it in this shell:  eval "$(shipfr completion bash)"',
+			"  (eval, not source <(...), which bash 3.2 reads as empty)",
 			"Load it in every shell: add that line to ~/.bashrc, or save the script as",
 			"  ~/.local/share/bash-completion/completions/shipfr",
 		]),
@@ -354,9 +366,9 @@ function zshScript(completion: Completion, version: string): string {
 		);
 	return `${[
 		`#compdef shipfr\n${header("zsh", version, [
-			"Load it in this shell:  source <(shipfr completion zsh), after compinit",
+			'Load it in this shell:  eval "$(shipfr completion zsh)", after compinit',
 			"Load it in every shell: save the script as _shipfr in a folder of your fpath, such as",
-			"  ~/.zfunc/_shipfr, with fpath+=(~/.zfunc) before compinit in ~/.zshrc",
+			"  ~/.zfunc/_shipfr (mkdir -p ~/.zfunc), with fpath+=(~/.zfunc) before compinit in ~/.zshrc",
 		])}`,
 		shLookups(completion),
 		arrayCase("_shipfr_words", "The commands under a command, with what each does.", words),

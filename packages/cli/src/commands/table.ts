@@ -1,6 +1,7 @@
 import {
 	ACTIVITY_KINDS,
 	BLOCKED_TYPES,
+	BULK_FIELDS,
 	COMMAND_NAMES,
 	CONTROL_STATES,
 	type CommandName,
@@ -18,6 +19,8 @@ import {
 	WORKFLOW_PRESETS,
 } from "@shipfr/contracts";
 import { type Command, Help } from "commander";
+import { DOC_CLEARABLE } from "./doc.ts";
+import { CLEARABLE } from "./issue-input.ts";
 
 // The command table (ADR 0034): every command the CLI has, read once from Commander's tree after registration. Help,
 // usage errors and `commandOf` read it, and completion and the next-step hints build on it, so the grammar is written
@@ -127,25 +130,13 @@ export const VALUES: Readonly<Record<string, readonly string[]>> = (() => {
 	add(["issue list", "view save", "view edit"], "--direction", ["asc", "desc"]);
 	add(["view save", "view edit"], "--layout", VIEW_LAYOUTS);
 	add(["view edit"], "--drop", [...ISSUE_QUERY_FIELDS, "all"]);
-	add(["issue edit"], "--clear", [
-		"priority",
-		"assignee",
-		"delegate",
-		"labels",
-		"documents",
-		"estimate",
-		"due",
-	]);
-	add(["issue bulk"], "--clear", ["priority", "assignee", "delegate", "labels"]);
-	add(["doc update"], "--clear", [
-		"title",
-		"status",
-		"date",
-		"superseded-by",
-		"type",
-		"owner",
-		"review",
-	]);
+	add(["issue edit"], "--clear", CLEARABLE);
+	add(
+		["issue bulk"],
+		"--clear",
+		CLEARABLE.filter((field) => (BULK_FIELDS as readonly string[]).includes(field)),
+	);
+	add(["doc update"], "--clear", DOC_CLEARABLE);
 	add(["issue block"], "--type", BLOCKED_TYPES);
 	add(["issue link"], "--state", PULL_REQUEST_STATES);
 	add(["issue context", "context"], "--format", ["markdown", "json"]);
