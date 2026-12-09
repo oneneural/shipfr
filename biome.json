@@ -51,6 +51,7 @@
 			"includes": [
 				"vitest.config.ts",
 				"apps/web/vite.config.ts",
+				"apps/web/vite.static.config.ts",
 				"apps/site/astro.config.mjs",
 				"**/test/**"
 			],

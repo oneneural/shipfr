@@ -2,7 +2,7 @@ import type { BundleExport } from "@shipfr/contracts";
 import type { Command } from "commander";
 import { wantsJson } from "../argv.ts";
 import * as human from "../human.ts";
-import { type Runner, scopeOf } from "../runner.ts";
+import { collect, type Runner, scopeOf } from "../runner.ts";
 
 const encoder = new TextEncoder();
 
@@ -81,5 +81,109 @@ export function registerExport(cli: Runner, program: Command): void {
 			});
 			if (!outcome.ok) return cli.fail("export.archive", outcome.error);
 			cli.report("export.archive", outcome, (value, here) => human.archiveExport(value, here));
+		});
+
+	// `export site` (SHIP-357.8, ADR 0034): the selected issues, documents and decisions as a folder of static pages.
+	// Written by this process, never the service; nothing is selected unless asked, and nothing there is replaced.
+	group
+		.command("site")
+		.description(
+			"write the selected issues, documents and decisions as a read-only static site: a folder of HTML pages with local search that opens from file:// with no server and makes no request, and the manifest shipfr-site.json; a link outside the selection is plain text; writes nothing in the project and never replaces anything",
+		)
+		.option("--output <folder>", "the folder to write (default: <project folder name>-site here)")
+		.option("--title <text>", "the site's title (default: the project's name)")
+		.option(
+			"--issues <ref...>",
+			"these issues, by readable ID or UID; repeat or separate with commas",
+		)
+		.option(
+			"--status <status>",
+			"every issue with these statuses (slugs or labels); repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--label <label>",
+			"every issue with any of these labels; repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--milestone <ref>",
+			"every issue filed under these milestones; repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--epic <ref>",
+			"every issue in these epics; repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--cycle <ref>",
+			"every issue in these cycles; repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--release <ref>",
+			"every issue planned for these releases; repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--view <ref>",
+			"the issues of this saved view (view-1, or its UID), narrowed by any filter given",
+		)
+		.option("--all-issues", "every issue of the project")
+		.option(
+			"--docs <mount-or-path...>",
+			"the documents of these mounts (by key) or at these paths from the project root",
+		)
+		.option("--decisions", "the documents of the decision series")
+		.option("--comments", "show each issue's comments on its page")
+		.option(
+			"--allow-secret",
+			"write a page that holds a secret (a token or key the detector finds), naming it in the manifest",
+		)
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "export.site";
+			const options = command.optsWithGlobals<{
+				project?: string;
+				output?: string;
+				title?: string;
+				issues?: string[];
+				status: string[];
+				label: string[];
+				milestone: string[];
+				epic: string[];
+				cycle: string[];
+				release: string[];
+				view?: string;
+				allIssues?: true;
+				docs?: string[];
+				decisions?: true;
+				comments?: true;
+				allowSecret?: true;
+			}>();
+			const lists = (["status", "label", "milestone", "epic", "cycle", "release"] as const).filter(
+				(name) => options[name].length > 0,
+			);
+			const outcome = await cli.io.exportSite({
+				scope: scopeOf(cli.io.cwd, options.project),
+				...(options.output === undefined ? {} : { output: options.output }),
+				...(options.title === undefined ? {} : { title: options.title }),
+				...(options.issues === undefined ? {} : { issues: options.issues }),
+				...Object.fromEntries(lists.map((name) => [name, options[name]])),
+				...(options.view === undefined ? {} : { view: options.view }),
+				...(options.allIssues === true ? { all_issues: true } : {}),
+				...(options.docs === undefined ? {} : { docs: options.docs }),
+				...(options.decisions === true ? { decisions: true } : {}),
+				...(options.comments === true ? { comments: true } : {}),
+				...(options.allowSecret === true ? { allow_secret: true } : {}),
+			});
+			if (!outcome.ok) return cli.fail("export.site", outcome.error);
+			cli.report("export.site", outcome, (value, here) => human.siteExport(value, here));
 		});
 }

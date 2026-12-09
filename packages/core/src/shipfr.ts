@@ -7,6 +7,8 @@ import {
 	type BackupWriter,
 	type BindingRoute,
 	type BundleImportResult,
+	COMMENTS_LIMIT_MAX,
+	type CommentView,
 	type Diagnostic,
 	type ExecutionRunner,
 	type ExecutionWorkspaceInput,
@@ -19,6 +21,7 @@ import {
 	type Scope,
 	SECRET_WRITE_METHODS,
 	type ShipfrApi,
+	type SiteExporter,
 	type WriteBackupInput,
 } from "@shipfr/contracts";
 import { type ActivityScope, checkActivityInput, listActivity } from "./activity.ts";
@@ -76,6 +79,7 @@ import { resumeExecution } from "./execution-resume.ts";
 import { claimAndRecord, findTarget, type Opening, startExecution } from "./execution-writes.ts";
 import { exportArchive } from "./export-archive.ts";
 import { exportBundle } from "./export-bundle.ts";
+import { exportSite } from "./export-site.ts";
 import { listGitLinks } from "./git-link-reads.ts";
 import { addGitLink } from "./git-link-writes.ts";
 import { checkHealth } from "./health.ts";
@@ -137,7 +141,12 @@ import { archivedError, checkProjectReadable } from "./writable.ts";
 import { createDoc, updateDoc } from "./write-docs.ts";
 
 /** ShipFR in-process, and the image reader the service's image route uses (SHIP-305.3). */
-export type Shipfr = ShipfrApi & ImageReader & ArchiveExporter & BackupWriter & BackupRestorer;
+export type Shipfr = ShipfrApi &
+	ImageReader &
+	ArchiveExporter &
+	SiteExporter &
+	BackupWriter &
+	BackupRestorer;
 
 /** ShipFR in-process: every operation over the given ports, with the same results a remote client will return. */
 /** A start's checked runner, place and dispatch (ADR 0030), before the project lock. */
@@ -1348,6 +1357,72 @@ function buildShipfr(ports: Ports): Shipfr {
 						cwd: scope.cwd,
 						...(output === undefined ? {} : { output }),
 					});
+				}),
+			),
+		// `export site` (SHIP-357.8, ADR 0034): reads the project the API's own reads read, and writes only the folder,
+		// in this process.
+		exportSite: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "read", async (project) => {
+					const site = ports.site;
+					if (site === undefined) {
+						return failure(
+							"internal",
+							"This ShipFR can't write sites: export site runs in the shipfr command.",
+						);
+					}
+					const lookup = {
+						content: reader.content,
+						index: ports.index,
+						clock: ports.clock,
+						seals: ports.seals,
+						check: { git: reader.git, folder: scope.cwd },
+						registry: ports.registry,
+						credentials: ports.credentials?.live() ?? [],
+					};
+					return exportSite(
+						{
+							listIssues: async (ask) => listIssues(reader.content, claims, project, ask),
+							showIssue: (ref) => showIssue(lookup, claims, project, ref),
+							listDocs: async (ask) => {
+								const listed = await listDocs(reader.content, project, { ...ask, archived: true });
+								return listed.ok ? success(listed.value.documents, listed.warnings) : listed;
+							},
+							showDoc: (path) =>
+								showDoc({ content: reader.content, index: ports.index }, project, path),
+							listComments: async (ref) => {
+								const all: CommentView[] = [];
+								for (;;) {
+									const page = await listComments(reader.content, project, {
+										ref,
+										limit: COMMENTS_LIMIT_MAX,
+										offset: all.length,
+									});
+									if (!page.ok) return page;
+									all.push(...page.value.comments);
+									if (page.value.comments.length === 0 || all.length >= page.value.total) {
+										return success(all);
+									}
+								}
+							},
+							readImage: (src, document) =>
+								readImage(reader.content, project, {
+									src,
+									...(document === null ? {} : { document }),
+								}),
+							issueRevision: async (file) => {
+								const read = await reader.content.readIssueFile(
+									project.path,
+									file.slice(file.lastIndexOf("/") + 1),
+								);
+								return read.kind === "read" ? read.source.revision : null;
+							},
+							credentials: ports.credentials?.live() ?? [],
+						},
+						site,
+						project,
+						{ ...input, cwd: scope.cwd },
+					);
 				}),
 			),
 		// `backup create` (ADR 0032): reads the project and its runtime rows, and writes only into `backups/`.

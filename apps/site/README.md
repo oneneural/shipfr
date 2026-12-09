@@ -25,13 +25,13 @@ pnpm --filter @shipfr/site deploy:check           # wrangler deploy --dry-run, a
 | `src/components/` | `ThemeScript` (Starlight's ThemeProvider too), `ThemeSwitch` (Starlight's ThemeSelect too, and the phone's theme button), `ThemeIcon`, `Nav`, `Footer`, `DocsFooter` (Starlight's Footer) |
 | `src/components/landing/` | The landing page's sections, the copy box, and `MobileMenu.tsx`, the phone's menu and the site's only React island |
 | `src/components/ui/` | shadcn/ui on Base UI: `button.tsx`, `sheet.tsx` (with `cn` in `src/lib/utils.ts`) |
-| `src/scripts/` | The landing page's scripts: `copy.ts` (the copy buttons) and `timeline.ts` (the hero video's timeline and play button) |
+| `src/scripts/` | The landing page's scripts: `copy.ts` (the copy buttons) and `timeline.ts` (the hero video's timeline and play button, with `src/lib/chapters.ts`). A video that fails, or shows no frame in 8 s (`src/lib/first-frame.ts`), gets `data-failed`: the poster and the static timeline stay |
 | `src/layouts/Site.astro` | The pages outside `/docs/`: `src/pages/`. A page gives its `path` (its canonical URL and sharing card) or says `noindex`, as the 404 page does |
 | `src/content/docs/docs/` | The docs, served at `/docs/` |
 | `src/data/site.ts` | The addresses and the copy every page shares |
 | `src/data/hero.ts` | The hero video: its two cuts, its chapters and the loop's length. A new cut changes this file and `public/video/` |
 | `src/data/issue-file.ts` | The issue file the landing page shows, as the released CLI wrote it, and how it was made |
-| `public/video/` | The hero video's cuts and posters (placeholder posters until the cuts land); `public/og.png` is the sharing image |
+| `public/video/` | The hero video's two cuts and their posters, the only video files in Git; `public/og.png` is the sharing image |
 
 ## Deploy: Cloudflare Workers Builds
 

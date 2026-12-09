@@ -713,6 +713,21 @@ try {
 	const edited = json(["issue", "edit", "ATL-42", "--status", "review"], atlas, "issue.edit", true);
 	check(edited.data?.change === "replaced", "issue edit --json reports the change");
 
+	// SHIP-357.8: export site loads its renderer from the installed static/ folder and writes pages, no server needed.
+	const siteFolder = join(home, "atlas-site");
+	const site = json(
+		["export", "site", "--all-issues", "--output", siteFolder],
+		atlas,
+		"export.site",
+		true,
+	);
+	check(
+		existsSync(join(siteFolder, "issues", "ATL-42.html")) &&
+			readFileSync(join(siteFolder, "index.html"), "utf8").includes("Content-Security-Policy") &&
+			site.data?.output === siteFolder,
+		"export site writes the pages with the installed renderer",
+	);
+
 	// One edit of several fields: only those values change (missing keys get one line each), the name stays.
 	const file41 = join(atlas, ".shipfr", "issues", "ATL-41-plan-the-trip-page.md");
 	const before41 = fileState(file41);

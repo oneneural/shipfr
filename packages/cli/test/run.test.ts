@@ -228,6 +228,10 @@ async function run(
 			ok: false,
 			error: { code: "internal", message: "export archive is not used here." },
 		}),
+		site = async () => ({
+			ok: false,
+			error: { code: "internal", message: "export site is not used here." },
+		}),
 		backup = async () => ({
 			ok: false,
 			error: { code: "internal", message: "backup --output is not used here." },
@@ -255,6 +259,7 @@ async function run(
 		user?: string;
 		written?: Map<string, Uint8Array>;
 		archive?: CliIo["exportArchive"];
+		site?: CliIo["exportSite"];
 		backup?: CliIo["writeBackup"];
 		restore?: CliIo["restoreBackupInto"];
 		trust?: CliIo["trustBackupKey"];
@@ -302,6 +307,7 @@ async function run(
 		stderr: { write: (t: string) => (stderr += t), isTTY: tty },
 		api,
 		exportArchive: archive,
+		exportSite: site,
 		writeBackup: backup,
 		restoreBackupInto: restore,
 		trustBackupKey: trust,
