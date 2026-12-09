@@ -20,7 +20,7 @@ Another tool can read, write and edit ShipFR's files from a public specification
 - **The corpus compares validity, and every error and warning code with its severity and key.** Diagnostic codes become part of the public contract; messages and line numbers stay informative (call 6).
 - **`shipfr project check [<folder>]`** reads any folder, registered or not, and reports every file's diagnostics. It writes nothing. CLI only (call 3).
 - **The site page has its sidebar line,** added with the page in SHIP-365.7 (call 7).
-- **Where the code and the ADRs disagree,** the spec follows the code unless the code is wrong. Of 44 cases, 12 are fixed in the code, 27 follow the code and 5 follow a later ADR; each is [listed below](#where-the-code-and-the-adrs-disagree) with its resolution.
+- **Where the code and the ADRs disagree,** the spec follows the code unless the code is wrong. Of 45 cases, 12 are fixed in the code, 28 follow the code and 5 follow a later ADR; each is [listed below](#where-the-code-and-the-adrs-disagree) with its resolution.
 - **Formats.** No project file changes. New lasting formats: the corpus layout, `expected.json`, the edit case, the schema IDs and `project check`'s `--json` answer.
 
 | Part | Built by |
@@ -38,7 +38,7 @@ M5's slice 6 (doc-1) makes ShipFR ready to publish. Its first item, SHIP-199, is
 
 What exists on main (4d5ddb30):
 
-- **The format is spread over ADRs.** [ADR 0001](0001-file-format-v1.md) is the base, with dated sections that point to ADRs 0010, 0012, 0013, 0016, 0017, 0018, 0019, 0021, 0026, 0028, 0029, 0030, 0031, 0032 and 0034. Its consequences say the published specification starts from it.
+- **The format is spread over ADRs.** [ADR 0001](0001-file-format-v1.md) is the base, with dated sections that point to ADRs 0010, 0012, 0013, 0014, 0016, 0017, 0018, 0019, 0021, 0026, 0028, 0029, 0030, 0031, 0032 and 0034. Its consequences say the published specification starts from it.
 - **The best current description is informative package docs:** `packages/core/docs/validation.md` and the record pages beside it (`milestones.md` to `executions.md`, `documents.md`, `import.md`), and `packages/markdown/docs/editing-profile.md`.
 - **Each file kind has one rule table in core.** `upgradeErrors` (`packages/core/src/upgrade-rules.ts`) maps each folder under `.shipfr/` to its `FileRules` (`frontmatter-rules.ts`) or its validator (`validateDescriptor`, `validateIssue`, `validateWorkflow`, the import config reader). The checks are code, not data. The rules that compare files are in `issue-set.ts` and each reader, through `ownsProjectUid` (`forks.ts`).
 - **No command checks every file of a folder.** `doctor` judges registered projects, `workflow validate` one workflow, `import check` one bundle, `project upgrade --dry-run` the files it would leave. Nothing reads a folder that isn't registered.
@@ -90,7 +90,7 @@ The plan's rule for what it finds: format 1 is what ShipFR does today, unless th
 - **The spec has one version, the format's:** "ShipFR project format 1" is what `schema_version: 1` names. There is no second version number for the spec.
 - **A change that keeps `schema_version`** is one ADR 0001 allows: a reserved key gets a meaning, or a new optional key a format 1 reader can ignore without misreading or damaging the file. It is a dated entry in `changes.md`, naming the first ShipFR release that reads it, and it changes the spec, the schema and the corpus in the same pull request.
 - **A change that raises `schema_version`** starts format 2 in the same folder (`docs/format/2/` or a page per version, chosen then), with format 1 kept beside it, and [ADR 0032](0032-backup-restore-and-format-upgrades.md)'s upgrade path. Its schemas' IDs are `urn:shipfr:format:2:<kind>`.
-- **A rename of a diagnostic code or a change of its severity** is a format change ([call 6](#what-the-corpus-compares-call-6)): a dated entry at least, and a new `schema_version` if a format 1 reader could then judge a file wrongly.
+- **A rename of a diagnostic code or a change of its severity** is a format change ([call 6](#what-the-corpus-compares-call-6)). This record's own rule, beyond the plan's calls: a dated entry at least, and a new `schema_version` if a format 1 reader could then judge a file wrongly.
 - **SHIP-365.2 is the last chance to rename a code** without a change entry: the corpus fixes the names it holds when it lands.
 
 ### What is normative
@@ -101,7 +101,7 @@ The plan's rule for what it finds: format 1 is what ShipFR does today, unless th
 | The key tables and reserved keys | The ADRs, the history of why |
 | The diagnostic codes and their severities | The package docs |
 | The JSON Schemas, as a necessary check: a file that fails its schema is invalid, and passing it is not enough | Messages, line and column numbers, the order of diagnostics of one severity |
-| The corpus's expected results and edit bytes | Size limits (`limits.document_bytes` and the others), which are settings |
+| The corpus's expected results and edit bytes | Size limits (`limits.document_bytes` and the others), which are settings: a file over one is `file.unreadable`, so the corpus keeps every file under the lowest a setting allows ([S28](#the-spec-follows-the-code)) |
 | | The seal's key and its HMAC input |
 | | Everything about the runtime store, the index, the registry and the data folder |
 
@@ -227,10 +227,10 @@ Each is a code fix in its own issue. Until it lands, the spec states the rule an
 | C6 | A mapping naming the issue's own project means the plain UID (ADR 0013:55); in a fork, a mapping naming another project keeps naming it (ADR 0034:395) | A mapping is same-project when it names the issue's own `project_uid` (`issue-view.ts:372`). In a carried record that is the former UID, so a mapping naming the original resolves in the fork; one naming the fork's new UID is taken as another project's and dropped (`packages/core/src/cross-projects.ts:135`) | A mapping is same-project when it names the descriptor's `uid`; any other UID names another project, `forked_from`'s included |
 | C7 | Only the titles `Acceptance criteria` and `Definition of Done`, and the short names Plan, Notes and Summary, have meaning (ADR 0012:170, ADR 0017's 2026-12-03 section) | Lowercased heading text is looked up in plain objects, so `## Constructor` and `## __proto__` match inherited names (`packages/core/src/criteria.ts:57`, `:109`; `packages/core/src/sections.ts:31`, `:68`, `:110`; `packages/contracts/src/issue.ts:344`) | Only the table's own names match |
 | C8 | `issues/` reads `*.md` files directly in it; subfolders are reserved and ignored (ADR 0001:48) | A subfolder named `*.md` is listed by its name (`packages/store/src/content-store.ts:1657`), then read as `file.unreadable` (`:1675`), an invalid issue | A subfolder is skipped, whatever its name, in every record folder |
-| C9 | A file named for one ID whose `id` is another is `identity.file_name_mismatch` (ADR 0021:72) | Comment files are picked by name ignoring case (`packages/core/src/comments.ts:192`), but compared with `id` only when the name is in canonical case (`:33`, `:152`), so `atl-42-c3.md` with another `id` gets no warning; Git links do the same (`packages/core/src/git-links.ts:56`) | The warning compares the name's ID ignoring case |
+| C9 | A file named for one ID whose `id` is another is `identity.file_name_mismatch` (ADR 0021:72) | Comment files are picked by name ignoring case (`packages/core/src/comments.ts:192`), but compared with `id` only when the name is in canonical case (`:33`, `:152`), so `atl-42-c3.md` with another `id` gets no warning; Git links do the same (`packages/core/src/git-links.ts:437`, `:57`, `:379`) | The warning compares the name's ID ignoring case. Issue files keep their rule: their name's ID is read in canonical case only (`packages/core/src/issue-ids.ts:15`), and a name with no ID so read is the warning already ([S11](#the-spec-follows-the-code)) |
 | C10 | Execution files get `identity.duplicate_uid` and `identity.duplicate_id` (ADR 0014:286) | Neither is given; a duplicate shows only when a lookup fails, as `not_found.execution` (`packages/core/src/execution-reads.ts:224`) | Both are given, as for issues |
 | C11 | `import markdown` uses the import config file unchanged (ADR 0019:544); an upgrade judges a config by the reader its `source` names (ADR 0032:465, written before that reader) | The upgrade judges anything but `csv` and `json` as a bundle's config (`packages/core/src/upgrade-rules.ts:66`), so a `source: markdown` config is invalid there (`packages/core/src/import-config.ts:244`) | Each config is judged by its own reader, `markdown` included |
-| C12 | An upgrade leaves a file that breaks one of its kind's rules, and never writes one that fails afterwards (ADR 0032:465, `upgrade-rules.ts:20`, `:37`) | Rules a read judges outside the rule tables are skipped: a cycle's `ends` before `starts` (`packages/core/src/cycles.ts:122`), a Git link's target key (`git-links.ts:366`), evidence's `plan_revision` (`packages/core/src/evidence.ts:295`), a decision's `options` (`requests.ts:397`), a self entry (`issue-view.ts:265`) | `checkProjectFiles` judges every rule a read judges of one file, and the upgrade uses the same rules |
+| C12 | An upgrade leaves a file that breaks one of its kind's rules, and never writes one that fails afterwards (ADR 0032:465, `upgrade-rules.ts:20`, `:37`) | Rules a read judges outside the rule tables are skipped, such as a cycle's `ends` before `starts` (`packages/core/src/cycles.ts:122`), a Git link's target key (`git-links.ts:366`), evidence's `plan_revision` (`packages/core/src/evidence.ts:295`) and its 64 KiB body (`:304`), a decision's `options` and a question's (`requests.ts:397`, `:405`), a review's keys for its decision (`packages/core/src/reviews.ts:274` to `:278`), a self entry (`issue-view.ts:265`) | `checkProjectFiles` judges every rule a read judges of one file, and the upgrade uses the same rules |
 
 #### The spec follows the code
 
@@ -240,7 +240,7 @@ The ADR is imprecise or silent, and the code's rule stands. The spec states it.
 | --- | --- | --- |
 | S1 | `schema.unsupported` is an error on write (ADR 0001:158) | It is a warning on read (`packages/core/src/frontmatter-rules.ts:66`); a write is refused with it, as ADR 0001:137 says |
 | S2 | The descriptor's `workflow` is defined (ADR 0012:12) | The descriptor's checks keep it as reserved (`packages/core/src/validate-descriptor.ts:32`); a bad value is `workflow.invalid` on the project (ADR 0012:261), never a key error |
-| S3 | The frontmatter ends at a line that is exactly `---` (ADR 0001:54) | Trailing spaces and tabs are allowed on both delimiter lines (`packages/markdown/src/frontmatter.ts:16`), as the editing profile says |
+| S3 | The frontmatter ends at a line that is exactly `---` (ADR 0001:54) | Trailing spaces and tabs are allowed on both delimiter lines (`packages/markdown/src/frontmatter.ts:16` to `:18`), as the editing profile says |
 | S4 | Silent on dotfiles (ADR 0001:48, :108) | Names starting with `.` are skipped in every folder, and not counted when a number is allocated (`content-store.ts:1656`) |
 | S5 | `estimate` needs `value` and `unit` (ADR 0001:98) | It has exactly those two keys; another is `validation.bad_value` (`packages/core/src/values.ts:217`) |
 | S6 | `assignee` is a string (ADR 0001:96) | A non-empty single line (`packages/core/src/validate-issue.ts:64`) |
@@ -258,13 +258,14 @@ The ADR is imprecise or silent, and the code's rule stands. The spec states it.
 | S18 | A newer `schema_version` is shown read-only (ADR 0001:137) | An import config with any other `schema_version` is `import.config_invalid` (`import-config.ts:241`): a config is read only to run an import, which writes |
 | S19 | `via` takes listed values (ADR 0021:66, ADR 0026:75, ADR 0029's tables) | Any single line on comments, reviews, evidence, Git links and requests (`comments.ts:72`, `reviews.ts:146`, `evidence.ts:189`, `git-links.ts:278`, `requests.ts:261`, `:283`). The listed values are what ShipFR writes; only an approval's `web` or `terminal`, and elicitation, are read |
 | S20 | A review's reason is one line of at most 4096 bytes, and an approval refuses one (ADR 0026:580) | That is a write rule; a read needs a non-empty string (`reviews.ts:100`) |
-| S21 | A request's or resolution's body is at most 16 KiB (ADR 0029:249); evidence's at most 64 KiB (ADR 0026:170) | The request's limit is a write rule (`packages/core/src/request-writes.ts:927`); evidence's is also judged on read (`evidence.ts:304`) |
+| S21 | A request's or resolution's body is at most 16 KiB (ADR 0029:249); evidence's at most 64 KiB (ADR 0026:170) | The request's limit is a write rule (`packages/core/src/request-writes.ts:927`); evidence's is also judged on read (`evidence.ts:304`). The 64 KiB is a fixed rule, not a setting, so it is normative; a file over `limits.document_bytes` is `file.unreadable` before it ([S28](#the-spec-follows-the-code)), so the corpus has no case over 64 KiB |
 | S22 | Blank lines at a plan's ends are empty or only spaces and tabs (ADR 0026:50) | Lines that are empty after JavaScript's `trim` (`packages/markdown/src/plan-revision.ts:36`). Changing it would change existing plans' revisions, and with them their approvals |
 | S23 | A commit is 7 to 64 hex digits (ADR 0026:164) | Lowercase only (`evidence.ts:43`) |
 | S24 | Git link keys are listed by kind (ADR 0028:49 to :70) | Every key is read on every kind; only the kind's target key is required (`git-links.ts:366`). The column says what ShipFR writes |
 | S25 | `repository` is a key of the descriptor's `repositories` (ADR 0028:54, ADR 0031:228) | A read checks its form only (`git-links.ts:191`, `packages/core/src/releases.ts:51`); a write checks it is bound |
 | S26 | A view's `query` is a mapping of `IssueQuery` fields, which include `sort` and `direction` (ADR 0031:265, :316) | `sort` and `direction` are the view's own top-level keys, as the ADR's example has them; inside `query` they are `view.unknown_query_key` (`packages/contracts/src/view.ts:18`) |
 | S27 | Every diagnostic the markdown package reports is an error (editing profile, line 218) | `document.malformed_frontmatter` is a warning (`packages/markdown/src/parse-document.ts:62`), as the profile's own line 192 says |
+| S28 | Silent on what isn't a readable file (ADR 0001:48); size limits are settings ([ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md)) | A listed `*.md` entry in a record folder that is a symbolic link, isn't a regular file, or is over `limits.document_bytes` (1 MiB by default, 4096 bytes at the least) is `file.unreadable`, an error (`packages/store/src/content-store.ts:1662` to `:1676`, `:108`; `packages/core/docs/validation.md:141`). The spec states all three. The limit stays informative: a reader may refuse a file over a size it sets, with this code. So that no verdict depends on a setting, every corpus file is under 4096 bytes, and the corpus holds no link or special file, which Git doesn't carry alike on every system |
 
 #### The spec follows the later ADR
 
@@ -280,10 +281,9 @@ An older ADR's text was overtaken by a later one, and the code follows the later
 
 #### Outside the format
 
-Found while reading, and left to their own records, since no file's form depends on them:
+Found while reading, and left to their own records, since no file's form depends on them. ADR 0035's `expected_revision` on removing a view and replacing a planning record's body, unbuilt when this record was first written, was built by its write guards (`revisionRequired`, `packages/core/src/view-writes.ts:700`, `milestone-writes.ts:179`, `epic-writes.ts:172`, `cycle-writes.ts:285`, `release-writes.ts:245`).
 
-- `workflow use --map` moves issues' status lines (`packages/core/src/use-workflow.ts:99`), and refuses with `workflow.unmapped_status`, where ADR 0012:30 says it changes only the descriptor.
-- ADR 0035's `expected_revision` on removing a view and replacing a planning record's body isn't built yet (`packages/core/src/view-writes.ts:676`, which checks it when given).
+- `workflow use --map` moves issues' status lines (`packages/core/src/use-workflow.ts:114`, `:268`), and refuses with `workflow.unmapped_status` (`:225`), where ADR 0012:30 says it changes only the descriptor.
 - `views.unreadable` is declared (`packages/contracts/src/diagnostic.ts:261`) and never given; a folder that can't be read is `io.failure`.
 
 ### Formats at a glance
@@ -306,7 +306,7 @@ The specification in `docs/format/` (written by SHIP-365.5 and SHIP-365.7), "Shi
 
 ## Calls
 
-All seven are the coordinator's, taken as the plan recommends in the go on SHIP-365 (decision-34, decision-63). The plan's other calls (8 to 14: pilots, contacts, the launch video) are the founder's, answered in decision-77, and are not format calls.
+All seven are the coordinator's, taken as the plan recommends in the go on SHIP-365 (decision-34, decision-63). The plan's other calls are not format calls: 8, 9, 10, 12, 13 and 14 (pilots, contacts, the launch video) are the founder's, answered in decision-77, and 11 (pilot names on the tracker) is the coordinator's, taken in the same go.
 
 | # | Call | Chosen |
 | --- | --- | --- |
@@ -316,7 +316,7 @@ All seven are the coordinator's, taken as the plan recommends in the go on SHIP-
 | 4 | What the spec covers normatively | A: every file under `.shipfr/` and documents' record keys; the bundle by reference; the archive manifest and backup informative. B, those two normative too, adds two lasting formats now |
 | 5 | Conformance classes | A: reader, writer and editor, edit cases checked to the byte. B, reader and writer only, lets an editor that reformats YAML conform |
 | 6 | What the corpus compares | A: validity per file, and every error and warning code with its severity and key. B, validity only, leaves "invalid for the right reason" untested |
-| 7 | The site page's sidebar line | A: SHIP-365.7 adds the page and its one line in `astro.config.mjs`. B left a task for the Mac; C, no sidebar line, makes the page hard to find |
+| 7 | The site page's sidebar line | A: SHIP-365.7 adds the page and its one line in `astro.config.mjs`. B leaves a task for the Mac; C, no sidebar line, makes the page hard to find |
 
 ## Alternatives considered
 
