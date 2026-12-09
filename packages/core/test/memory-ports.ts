@@ -100,10 +100,12 @@ import type {
 	Ports,
 	PreparedFile,
 	ProjectLocks,
+	RecordRemove,
 	Registry,
 	RegistryDecision,
 	RegistryEntry,
 	RegistrySnapshot,
+	RemovalState,
 	ReviewSeals,
 	RunnerCheckin,
 	RunnerCheckinsRead,
@@ -1763,6 +1765,105 @@ export class MemoryContent implements ContentStore {
 		this.viewWrites.push({ name, kind: "remove", locked: (this.locks?.held.size ?? 0) > 0 });
 		this.views.get(root)?.delete(name);
 		return { kind: "removed" };
+	}
+
+	/**
+	 * Files `shipfr prune` moved aside (ADR 0033), by root, then the temporary name; `beforeRemovalHash` runs between the
+	 * rename and the hash, so a test can change the moved file there.
+	 */
+	readonly asides = new Map<string, Map<string, Uint8Array>>();
+	beforeRemovalHash?: (root: string, path: string, temp: string) => void;
+	removals = 0;
+
+	/** The folder map and name a prunable path names. */
+	private prunable(
+		root: string,
+		path: string,
+	): { files: Map<string, Uint8Array | string>; name: string } {
+		const evidence = path.startsWith(".shipfr/evidence/");
+		const name = path.slice(path.lastIndexOf("/") + 1);
+		const folders = evidence ? this.evidence : this.executions;
+		let files = folders.get(root) as Map<string, Uint8Array | string> | undefined;
+		if (files === undefined) {
+			files = new Map();
+			(folders as Map<string, Map<string, Uint8Array | string>>).set(root, files);
+		}
+		return { files, name };
+	}
+
+	private aside(root: string): Map<string, Uint8Array> {
+		let files = this.asides.get(root);
+		if (files === undefined) {
+			files = new Map();
+			this.asides.set(root, files);
+		}
+		return files;
+	}
+
+	async removeRecordFile(
+		root: string,
+		path: string,
+		expectedRevision: string,
+		journal: WriteJournal,
+	): Promise<RecordRemove> {
+		const { files, name } = this.prunable(root, path);
+		const bytes = files.get(name);
+		if (bytes === undefined || typeof bytes === "string") return { kind: "gone" };
+		const before = revisionOf(bytes);
+		if (before !== expectedRevision)
+			return { kind: "changed", currentRevision: before, keptAside: null };
+		this.removals += 1;
+		const temp = `.${name}.1.${String(this.removals).padStart(8, "0")}.tmp`;
+		await journal.begin({
+			file: path,
+			newRevision: "",
+			temps: [temp],
+			edited: [],
+			body: null,
+			text: { path, before: null, after: new Uint8Array() },
+		});
+		files.delete(name);
+		this.aside(root).set(temp, bytes);
+		this.beforeRemovalHash?.(root, path, temp);
+		const moved = this.aside(root).get(temp);
+		if (moved === undefined) return { kind: "gone" };
+		if (revisionOf(moved) !== expectedRevision) {
+			if (!files.has(name)) {
+				files.set(name, moved);
+				this.aside(root).delete(temp);
+				return { kind: "changed", currentRevision: revisionOf(moved), keptAside: null };
+			}
+			return { kind: "changed", currentRevision: revisionOf(moved), keptAside: temp };
+		}
+		this.aside(root).delete(temp);
+		return { kind: "removed" };
+	}
+
+	async readRemoval(root: string, write: WriteEntry): Promise<RemovalState> {
+		const { files, name } = this.prunable(root, write.file);
+		const bytes = files.get(name);
+		const temp = write.temps[0] === undefined ? undefined : this.aside(root).get(write.temps[0]);
+		return {
+			file: bytes === undefined || typeof bytes === "string" ? null : revisionOf(bytes),
+			temp: temp === undefined ? null : revisionOf(temp),
+		};
+	}
+
+	async dropRemovalTemp(root: string, write: WriteEntry): Promise<string | null> {
+		const name = write.temps[0];
+		if (name === undefined) return null;
+		const temp = this.aside(root).get(name);
+		if (temp === undefined) return null;
+		if (revisionOf(temp) !== write.expectedRevision) return name;
+		this.aside(root).delete(name);
+		return null;
+	}
+
+	async listRemovalTemps(root: string): Promise<readonly string[]> {
+		// The memory store keeps both folders' moved files in one map: an evidence file's under the evidence folder.
+		return [...(this.asides.get(root)?.keys() ?? [])]
+			.sort()
+			.map((name) => `.shipfr/${/-ev\d+\.md\./.test(name) ? "evidence" : "executions"}/${name}`);
 	}
 
 	/** Cycle files by project root, then name (ADR 0031). */

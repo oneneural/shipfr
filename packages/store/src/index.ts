@@ -54,6 +54,7 @@ export { createFileProjectLocks } from "./project-locks.ts";
 export {
 	createFileLimits,
 	createFileRegistry,
+	createFileRetention,
 	createServiceSettings,
 	createSettingsFile,
 	type RegistryOptions,

@@ -14,6 +14,7 @@ import type { PlaceRead } from "./execution-places.ts";
 import { appendEntry, type ExecutionPorts, type PostedEntry } from "./execution-writes.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { failure, success } from "./outcome.ts";
+import { refuseTranscripts } from "./retention.ts";
 
 // Progress reports and handoffs (ADR 0014, SHIP-277.4): the text an agent sends, checked so it can't break the
 // entries around it, then appended to its live execution under its claim.
@@ -52,7 +53,12 @@ export function postProgress(
 	place: PlaceRead | null = null,
 ): Promise<Outcome<ExecutionPost>> {
 	const { holder, idempotency_key, checkout, workspace, folder: _folder, ...rest } = input;
-	const entry = checkEntry("Progress", rest, [["Phase", "phase"]], PROGRESS_FIELDS, true);
+	const checked = checkEntry("Progress", rest, [["Phase", "phase"]], PROGRESS_FIELDS, true);
+	// Under `retention.transcripts: refuse`, a link to a place outside the project is refused (ADR 0033).
+	const refused = checked.ok
+		? refuseTranscripts<PostedEntry>(ports, "links", listOf(checked.value, "Links"))
+		: null;
+	const entry: Outcome<PostedEntry> = refused ?? checked;
 	return post(ports, project, input.ref, holder, entry, idempotency_key, place, {
 		kind: "progress",
 		...rest,
@@ -68,7 +74,7 @@ export function postHandoff(
 	place: PlaceRead | null = null,
 ): Promise<Outcome<ExecutionPost>> {
 	const { holder, idempotency_key, checkout, workspace, folder: _folder, ...rest } = input;
-	const entry = checkEntry(
+	const checked = checkEntry(
 		"Handoff",
 		rest,
 		[
@@ -78,11 +84,22 @@ export function postHandoff(
 		HANDOFF_FIELDS,
 		false,
 	);
+	// Under `retention.transcripts: refuse`, a file outside the project in the handoff's Files is refused (ADR 0033).
+	const refused = checked.ok
+		? refuseTranscripts<PostedEntry>(ports, "files", listOf(checked.value, "Files"))
+		: null;
+	const entry: Outcome<PostedEntry> = refused ?? checked;
 	return post(ports, project, input.ref, holder, entry, idempotency_key, place, {
 		kind: "handoff",
 		...rest,
 		...placeKey(checkout, workspace),
 	});
+}
+
+/** A list field's items (a progress entry's `Links`, a handoff's `Files`), one each, as written. */
+function listOf(entry: PostedEntry, field: "Links" | "Files"): string[] {
+	const items = entry.fields?.find(([name]) => name === field)?.[1] ?? "";
+	return items === "" ? [] : items.split("\n").map((line) => line.replace(/^- /, ""));
 }
 
 /** What a resend compares of a post's place (ADR 0030): whether it read the checkout, and a told workspace. */

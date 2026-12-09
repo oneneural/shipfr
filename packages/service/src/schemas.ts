@@ -69,6 +69,7 @@ import {
 	type NextIssueInput,
 	type PostHandoffInput,
 	type PostProgressInput,
+	type PruneProjectInput,
 	type RankIssueInput,
 	type ReadyIssuesInput,
 	type RebuildIndexInput,
@@ -1358,7 +1359,27 @@ const importFile = exact<ImportFileInput>()(
 );
 
 const setSettings = exact<SettingsSetInput>()(
-	z.strictObject({ name: text, value: z.union([z.number(), text, z.null()]) }),
+	z.strictObject({
+		name: text,
+		value: z.union([z.number(), text, z.array(text).readonly(), z.null()]),
+	}),
+);
+
+// `shipfr prune` (ADR 0033): a dry run, or the files and digests it listed. Token only: not a browser route.
+const pruneProject = exact<PruneProjectInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		dry_run: z.boolean().exactOptional(),
+		evidence: z.boolean().exactOptional(),
+		executions: z.boolean().exactOptional(),
+		older_than_days: z.number().int().exactOptional(),
+		expected: z
+			.array(z.strictObject({ path: text, sha256: text }).readonly())
+			.max(100_000)
+			.readonly()
+			.exactOptional(),
+		actor: text.exactOptional(),
+	}),
 );
 
 /** Methods that take no input get `{}` as their body. */
@@ -1477,4 +1498,5 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	importFile,
 	showSettings: none,
 	setSettings,
+	pruneProject,
 };

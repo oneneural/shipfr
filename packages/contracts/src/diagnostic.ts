@@ -182,6 +182,11 @@ export type DiagnosticCode =
 	| "content.secret_suspected"
 	/** A write added a secret because it said `allow_secret` (ADR 0033); `details` as `content.secret_suspected`. */
 	| "content.secret_allowed"
+	/**
+	 * A removal by `shipfr prune` stopped, and the file changed after it was moved aside (ADR 0033): it is kept under its
+	 * temporary name in the same folder, which `details.temp` names, never deleted.
+	 */
+	| "prune.kept_aside"
 	| "workflow.invalid"
 	| "service.version_mismatch"
 	/** `service set` changed a setting a running service doesn't use until it restarts (ADR 0022). */
@@ -315,7 +320,16 @@ export interface Diagnostic {
 		| OtherSideDiagnosticDetails
 		| ControlPendingDetails
 		| SecretDetails
-		| LimitExceededDetails;
+		| LimitExceededDetails
+		| KeptAsideDetails;
+}
+
+/** What `prune.kept_aside` names (ADR 0033): the file a removal moved aside, and the name it is kept under. */
+export interface KeptAsideDetails {
+	/** Relative to the project root. */
+	readonly path: string;
+	/** The temporary name in the same folder; null when the journal entry named none. */
+	readonly temp: string | null;
 }
 
 /** The control an `execution.control_pending` warning names (ADR 0030). */

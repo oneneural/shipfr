@@ -10,7 +10,7 @@ How core records and reads the activity log ([ADR 0024](../../../docs/adr/0024-a
 ## Recording
 
 Every write already publishes one `Change` to the `EventSink`, after the write and under the project lock where it holds one.
-`createActivitySink(store, clock, skipped?)` is a sink that records each change as it is published, so every client's writes are recorded through one path:
+`createActivitySink(store, clock, skipped?, retention?)` is a sink that records each change as it is published, so every client's writes are recorded through one path. It asks `retention` at each change: with `activity_days` 0 it records nothing, and with `activity_kinds` set only those kinds ([retention](retention.md)); settings it can't read record as the defaults do.
 
 - **The service** publishes to `fanOut(createActivitySink(...), eventLog)`, for its own writes and for the changes its reconciler finds on disk (origin `external`).
 - **The in-process CLI** publishes to the activity sink alone; with no service running there is no event log.
@@ -24,6 +24,8 @@ Every write already publishes one `Change` to the `EventSink`, after the write a
 | `document.changed` | `document.saved`, with the document's path, mount and previous path |
 | `issue.claim_renewed`, `execution.updated`, `project.relocated`, `project.unregistered` | not recorded |
 | every other kind | the same kind |
+
+`evidence.removed` and `execution.removed` (a file `shipfr prune` removed) keep the record's ID, and the removed file's path relative to the project as `fields`.
 
 An entry keeps the change's `origin`, project UID and key, `actor` and `agent` (null when the change named none), the issue's UID, ID and file, the comment's ID, the execution's ID and outcome, the changed `fields`, and `allow_secret` (true when the write added a secret because it said `allow_secret`, [secrets](secrets.md)).
 It keeps no title or body. `at` is the clock's time when the change is published, to the second.
@@ -41,4 +43,4 @@ To have someone to name, `edit-issue.ts`, `submit.ts` and `use-workflow.ts` put 
 3. **The page:** one `read` of the projects' entries, filtered by actor (actor or agent, any case) and kinds, below the cursor, newest first. `missing` is an empty page; `unavailable` is an empty page with the warning `activity.unavailable`.
 4. **The titles:** each issue's current title, looked up by UID in the search index's issue rows, else from the project's files (`lookupIssues`); an issue that is gone keeps its ID and a null title.
 
-`next_cursor` is the last entry's place in the log when older entries match, else null. Every answer carries `retention` (`ACTIVITY_RETENTION_DAYS`, `ACTIVITY_MAX_ENTRIES`).
+`next_cursor` is the last entry's place in the log when older entries match, else null. Every answer carries `retention`: `days` and `entries` (the settings, or `ACTIVITY_RETENTION_DAYS` and `ACTIVITY_MAX_ENTRIES`), `recording` (false while `activity_days` is 0) and `kinds` (null for every kind).

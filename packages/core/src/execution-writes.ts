@@ -89,6 +89,8 @@ export interface ExecutionPorts {
 	/** The secret detector's live credentials and the call's policy (ADR 0033). */
 	readonly credentials?: NonNullable<Ports["credentials"]>;
 	readonly secrets?: NonNullable<Ports["secrets"]>;
+	/** Whether a progress report's links may name a place outside the project (ADR 0033's `retention.transcripts`). */
+	readonly retention?: NonNullable<Ports["retention"]>;
 }
 
 /**

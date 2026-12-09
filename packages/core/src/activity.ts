@@ -2,8 +2,6 @@ import {
 	ACTIVITY_KINDS,
 	ACTIVITY_LIST_DEFAULT,
 	ACTIVITY_LIST_MAX,
-	ACTIVITY_MAX_ENTRIES,
-	ACTIVITY_RETENTION_DAYS,
 	type ActivityEntry,
 	type ActivityKind,
 	type ActivityList,
@@ -12,6 +10,7 @@ import {
 	type ListActivityInput,
 	type Outcome,
 	type ProjectDetail,
+	type Retention,
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { lookupIssues } from "./issue-lookup.ts";
@@ -24,8 +23,10 @@ import type {
 	Clock,
 	ContentReader,
 	EventSink,
+	RetentionSource,
 	SearchIndex,
 } from "./ports.ts";
+import { activityRetention, records, retentionOf } from "./retention.ts";
 import { type ProjectWorkflow, readWorkflow, statesOf } from "./workflow.ts";
 
 /** The longest actor filter accepted, as for an actor (ADR 0009). */
@@ -101,9 +102,14 @@ export function activityOf(change: Change, at: Date): ActivityRecord | null {
 		fields:
 			change.restore !== undefined
 				? [change.restore.backup_created_at, change.restore.shipfr_version]
-				: change.fields === null
-					? null
-					: [...change.fields],
+				: // What `shipfr prune` removed (ADR 0033): the file's path.
+					kind === "evidence.removed" && change.evidence !== undefined
+					? [change.evidence.file]
+					: kind === "execution.removed" && change.execution !== undefined
+						? [change.execution.file]
+						: change.fields === null
+							? null
+							: [...change.fields],
 		move:
 			kind === "issue.moved"
 				? {
@@ -156,18 +162,28 @@ function kindOf(change: Exclude<Change, { kind: "document.changed" }>): Activity
 
 /**
  * A sink that records each change in the activity log (ADR 0024). It runs where core publishes, inside the write's
- * project lock, and never throws: a skipped entry is passed to `skipped`, and the write stands.
+ * project lock, and never throws: a skipped entry is passed to `skipped`, and the write stands. With `retention`
+ * (ADR 0033), it records nothing while `activity_days` is 0 and only the kinds `activity_kinds` names.
  */
 export function createActivitySink(
 	store: ActivityStore,
 	clock: Clock,
 	skipped?: (result: Extract<ActivityRecorded, { kind: "skipped" }>) => void,
+	retention?: RetentionSource,
 ): EventSink {
 	return {
 		publish(change) {
 			try {
 				const record = activityOf(change, clock.now());
 				if (record === null) return;
+				// A setting that can't be read (a bad config.json) records as the defaults do.
+				let chosen: Retention | null = null;
+				try {
+					chosen = retention?.current() ?? null;
+				} catch {
+					chosen = null;
+				}
+				if (chosen !== null && !records(chosen, record.kind)) return;
 				const result = store.record(record);
 				if (result.kind === "skipped") skipped?.(result);
 			} catch {
@@ -268,6 +284,8 @@ export type ActivityScope =
 
 export interface ActivityReadPorts {
 	readonly activity?: ActivityStore;
+	/** What this machine keeps and records (ADR 0033); none: the defaults. */
+	readonly retention?: RetentionSource;
 	readonly content: ContentReader;
 	readonly index: Pick<SearchIndex, "issueLinks" | "documentLinks" | "open">;
 	readonly clock: Clock;
@@ -320,7 +338,7 @@ export async function listActivity(
 			entries,
 			workflow_states: workflowStates,
 			next_cursor: more && last !== undefined ? String(last.seq) : null,
-			retention: { days: ACTIVITY_RETENTION_DAYS, entries: ACTIVITY_MAX_ENTRIES },
+			retention: activityRetention(retentionOf(ports)),
 		},
 		warnings,
 	);

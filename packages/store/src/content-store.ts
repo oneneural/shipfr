@@ -47,7 +47,10 @@ import {
 	PortFailure,
 	type PreparedFile,
 	REVIEW_TEMP_PREFIX,
+	type RecordRemove,
+	type RemovalState,
 	type SourceRead,
+	type WriteEntry,
 	type WriteJournal,
 	type WritePlan,
 	type WrittenFile,
@@ -946,6 +949,110 @@ export function createFileContentStore({
 			return { kind: "removed" };
 		},
 
+		async removeRecordFile(root, path, expectedRevision, journal): Promise<RecordRemove> {
+			const at = prunablePath(root, path);
+			// Read up to the highest document_bytes: what a person was shown is hashed whole, whatever the limit now.
+			const current = await readForWriteUpTo(at, LIMIT_SPECS.document_bytes.max);
+			if (current === null) return { kind: "gone" };
+			const before = revisionOf(current.bytes);
+			if (before !== expectedRevision) {
+				return { kind: "changed", currentRevision: before, keptAside: null };
+			}
+			const temp = tempPath(at);
+			await journal.begin({
+				file: path,
+				newRevision: "",
+				temps: [basename(temp)],
+				edited: [],
+				body: null,
+				// A removal leaves no text: nothing for the secret check (ADR 0033).
+				text: { path, before: null, after: new Uint8Array() },
+			});
+			try {
+				await fileOps.rename(at, temp);
+			} catch (error) {
+				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "gone" };
+				throw ioFailure("write", at, error);
+			}
+			// The lock keeps ShipFR's writers out, not an editor: the bytes moved aside are the ones hashed. From here on
+			// nothing throws: a step that fails puts the file back under its name, or says where it is kept.
+			let moved: string;
+			try {
+				moved = await revisionNow(temp);
+			} catch (error) {
+				return {
+					kind: "kept",
+					message: `${ioFailure("read", temp, error).message}`,
+					keptAside: await putBack(at, temp, fileOps),
+				};
+			}
+			// Removed by someone else meanwhile: gone, as if before the rename.
+			if (moved === "") return { kind: "gone" };
+			if (moved !== expectedRevision) {
+				return {
+					kind: "changed",
+					currentRevision: moved,
+					keptAside: await putBack(at, temp, fileOps),
+				};
+			}
+			try {
+				await fileOps.unlink(temp);
+			} catch (error) {
+				if (!NOT_THERE.has(errorCode(error) ?? "")) {
+					return {
+						kind: "kept",
+						message: ioFailure("write", temp, error).message,
+						keptAside: await putBack(at, temp, fileOps),
+					};
+				}
+			}
+			await syncFolder(dirname(at), fileOps).catch(() => undefined);
+			return { kind: "removed" };
+		},
+
+		async readRemoval(root, write: WriteEntry): Promise<RemovalState> {
+			const at = prunablePath(root, write.file);
+			const temp = removalTemp(at, write);
+			const file = await revisionNow(at);
+			return {
+				file: file === "" ? null : file,
+				temp: temp === null ? null : (await revisionNow(temp)) || null,
+			};
+		},
+
+		async dropRemovalTemp(root, write: WriteEntry): Promise<string | null> {
+			const at = prunablePath(root, write.file);
+			const temp = removalTemp(at, write);
+			if (temp === null || write.expectedRevision === null) return null;
+			// Only the bytes that were listed: a temporary file of another revision was never shown to anyone, so it stays,
+			// and its name is answered for the person to rename back.
+			const now = await revisionNow(temp);
+			if (now === "") return null;
+			if (now !== write.expectedRevision) return basename(temp);
+			try {
+				await fileOps.unlink(temp);
+			} catch (error) {
+				if (!NOT_THERE.has(errorCode(error) ?? "")) throw ioFailure("write", temp, error);
+			}
+			return null;
+		},
+
+		async listRemovalTemps(root): Promise<readonly string[]> {
+			const found: string[] = [];
+			for (const folder of PRUNABLE_FOLDERS) {
+				let names: string[];
+				try {
+					names = await readdir(join(root, ...folder.split("/")));
+				} catch {
+					continue;
+				}
+				for (const name of names.sort()) {
+					if (REMOVAL_TEMP.test(name)) found.push(`${folder}/${name}`);
+				}
+			}
+			return found;
+		},
+
 		async createDocument(
 			root,
 			target: DocumentTarget,
@@ -1632,6 +1739,69 @@ async function readForWriteUpTo(
 	} finally {
 		await handle.close();
 	}
+}
+
+/** The folders `shipfr prune` removes from (ADR 0033), relative to the project root. */
+const PRUNABLE_FOLDERS = [".shipfr/evidence", ".shipfr/executions"];
+
+/**
+ * The file a removal names, under the root: one Markdown file directly in `.shipfr/evidence/` or `.shipfr/executions/`,
+ * never a hidden one; anything else is refused before it is touched.
+ */
+function prunablePath(root: string, path: string): string {
+	const folder = PRUNABLE_FOLDERS.find((one) => path.startsWith(`${one}/`));
+	const name = folder === undefined ? "" : path.slice(folder.length + 1);
+	if (
+		folder === undefined ||
+		basename(name) !== name ||
+		name.startsWith(".") ||
+		!name.endsWith(".md")
+	) {
+		throw refusal(join(root, path), "is not an evidence or execution file");
+	}
+	return join(root, ...folder.split("/"), name);
+}
+
+/** A temporary name `tempPath` gives a record file: what a removal moved aside, or any write's temporary file. */
+const REMOVAL_TEMP = /^\.[^/\\]+\.md\.\d+\.[0-9a-f]{8}\.tmp$/;
+
+/**
+ * Puts a file moved aside back under its name, never over a file there now: a link, or, where links aren't offered
+ * (exFAT, some network shares), a rename once the name is free. Answers the temporary name when the file stays there
+ * (the name was taken, or both failed), else null.
+ */
+async function putBack(at: string, temp: string, fileOps: FileOps): Promise<string | null> {
+	try {
+		await fileOps.link(temp, at);
+	} catch (error) {
+		if (errorCode(error) === "EEXIST") return basename(temp);
+		try {
+			await lstat(at);
+			return basename(temp);
+		} catch (missing) {
+			if (!NOT_THERE.has(errorCode(missing) ?? "")) return basename(temp);
+		}
+		try {
+			await fileOps.rename(temp, at);
+			return null;
+		} catch {
+			return basename(temp);
+		}
+	}
+	try {
+		await fileOps.unlink(temp);
+		return null;
+	} catch {
+		// Both names hold the same bytes: the file is back, and its second name is left to say so.
+		return basename(temp);
+	}
+}
+
+/** The entry's own temporary file beside `at`, when its one temporary name is one `tempPath` gives for it. */
+function removalTemp(at: string, write: Pick<WriteEntry, "temps">): string | null {
+	const [temp] = write.temps;
+	if (temp === undefined || write.temps.length !== 1 || !isTempOf(basename(at), temp)) return null;
+	return join(dirname(at), temp);
 }
 
 /** The revision of the bytes at `path` now, or an empty string when there is no regular file there. */

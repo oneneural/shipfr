@@ -1255,6 +1255,8 @@ const OPERATIONS: ReadonlySet<string> = new Set<KeyedOperation>([
 	"view.save",
 	"view.edit",
 	"view.remove",
+	"evidence.remove",
+	"execution.remove",
 	"comment.add",
 	"git_link.add",
 	"review.add",

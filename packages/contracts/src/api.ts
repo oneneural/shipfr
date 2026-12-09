@@ -141,6 +141,7 @@ import type {
 	MilestoneShow,
 	ShowMilestoneInput,
 } from "./milestone.ts";
+import type { ProjectPrune, PruneProjectInput } from "./prune.ts";
 import type { IssueRank, RankIssueInput } from "./rank.ts";
 import type { NextIssue, NextIssueInput, ReadyIssuesInput, ReadyList } from "./ready.ts";
 import type {
@@ -1040,7 +1041,10 @@ export interface ShipfrApi {
 	 * config file's `columns` or `paths`, with `importBundle`'s modes, revisions and answers.
 	 */
 	importFile(input: ImportFileInput): Promise<Outcome<BundleImportResult>>;
-	/** The settings in `config.json` (ADR 0033): each limit with its value, default and bounds. Reads only. */
+	/**
+	 * The settings in `config.json` (ADR 0033): each limit and retention setting with its value, default and bounds.
+	 * Reads only.
+	 */
 	showSettings(): Promise<Outcome<SettingsShow>>;
 	/**
 	 * Sets one setting, or unsets it (`value` null), under the registry lock with every other key kept (ADR 0033). A
@@ -1053,4 +1057,12 @@ export interface ShipfrApi {
 	 * content or absolute path. Reads only; the CLI writes the file. Token only, never a browser route; no MCP tool.
 	 */
 	collectDiagnostics(): Promise<Outcome<DiagnosticsBundle>>;
+	/**
+	 * `shipfr prune` (ADR 0033, SHIP-346.8): evidence files and finished executions the rules name, older than the age
+	 * asked or set. `dry_run` lists each with its ID, issue, age and digest, and writes nothing. Otherwise, under the
+	 * project lock, it removes each file of `expected` the rules still name, journaled, only if its bytes still have the
+	 * listed digest (else `changed`, and the rest go on), and records one activity entry per file. Token only: no MCP
+	 * tool and no browser route.
+	 */
+	pruneProject(input: PruneProjectInput): Promise<Outcome<ProjectPrune>>;
 }

@@ -232,7 +232,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   ShipFR never touches a process: the runner acknowledges it, and a runner that doesn't list the kind shows it `unsupported` at once.
 - `shipfr control list [--issue REF] [--execution REF] [--pending | --state STATES]`, `shipfr control show <id>`: the project's controls, newest first, and one with its acknowledgement and state.
 - `shipfr control ack <id> (--accept | --refuse --reason TEXT | --withdraw) [--runner NAME] [--idempotency-key K] [--actor NAME]`: the control's one acknowledgement; the first wins. A withdrawal is the asker's, or a person's in a terminal.
-- `shipfr activity [--all] [--actor NAME] [--kind KIND]... [--limit N] [--cursor C]`: who changed what, newest first, from this machine's activity log ([ADR 0024](../../docs/adr/0024-activity-is-a-machine-local-log.md)): when, who (and their agent profile), what and which item. This project's, or every project's with `--all`; 50 a page by default; kept 90 days.
+- `shipfr activity [--all] [--actor NAME] [--kind KIND]... [--limit N] [--cursor C]`: who changed what, newest first, from this machine's activity log ([ADR 0024](../../docs/adr/0024-activity-is-a-machine-local-log.md)): when, who (and their agent profile), what and which item. This project's, or every project's with `--all`; 50 a page by default; kept 90 days, or as `retention.activity_days` says (0: off).
   Writes nothing ([activity](docs/output.md#activity)).
 - `shipfr context <ref> [--budget BYTES] [--format markdown|json] [--actor NAME]` (also `shipfr issue context`): the context pack (ADR 0015):
   the issue's facts and body, the project's `AGENTS.md` (labelled project configuration; reported as absent when there is none), its criteria, its completion policy, its last handoff, its prerequisites and its linked documents in one bounded read, each part with its source path or UID and revision.
@@ -319,6 +319,8 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   Writes nothing.
 - `shipfr index rebuild`: empties the search index (or `--project`'s part) and builds it again from the files.
 - `shipfr workspace`: the data folder, the registry path, the project count and the home.
+- `shipfr settings show`, `shipfr settings set NAME VALUE`, `shipfr settings unset NAME`: the size limits (`limits.*`) and what ShipFR keeps (`retention.*`) in the data folder's `config.json`, every other key kept ([output](docs/output.md#settings)).
+- `shipfr prune [--evidence] [--executions] [--older-than DAYS] [--dry-run] [--yes] [--actor NAME]`: lists old evidence and finished executions of done or canceled issues, asks (or `--yes`), then removes each only if it is still the file listed; one activity entry each, exit 1 when any was kept ([output](docs/output.md#pruning-old-records)).
 - `shipfr diagnostics [--output FILE | --output -]`: writes one JSON file about this machine's ShipFR to read before sharing it, `shipfr-diagnostics-<UTC time>.json` here by default, readable only by you: versions, settings, the data folder's files and modes, the service, each project by key with counts and codes, the service log's last 200 lines ([output](docs/output.md#diagnostics)).
   Secrets masked, no content, names or absolute paths; never replaces a file (`diagnostics.exists`, exit 4); nothing is sent.
 - `shipfr service start [--port N] [--foreground]`: starts one background service for the user on 127.0.0.1 and prints its address and pid; when one runs, reports it and changes nothing.

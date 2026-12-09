@@ -92,7 +92,12 @@ describe("shipfr activity and MCP activity_list (AC-2, AC-4)", () => {
 			fields: ["title"],
 			issue: { title: "Write the project README" },
 		});
-		expect(viaCli.retention).toStrictEqual({ days: 90, entries: 100_000 });
+		expect(viaCli.retention).toStrictEqual({
+			days: 90,
+			entries: 100_000,
+			recording: true,
+			kinds: null,
+		});
 
 		// The same entries after the service stops (read in the CLI's process) and after it starts again.
 		await agents.splice(0)[0]?.close();

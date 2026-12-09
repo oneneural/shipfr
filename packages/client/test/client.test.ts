@@ -249,6 +249,7 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	importFile: [{ scope: { cwd: "/a" }, reader: "csv", file: "tickets.csv", mode: "dry_run" }],
 	showSettings: [],
 	setSettings: [{ name: "limits.document_bytes", value: "2MiB" }],
+	pruneProject: [{ scope: { cwd: "/a" }, dry_run: true }],
 	rankIssue: [{ scope: { cwd: "/a" }, ref: "ATL-1", to: "after", anchor: "ATL-2" }],
 	bindRepository: [{ cwd: "/a", project: "ATL", key: "atlas-code", path_base: "apps/web" }],
 	unbindRepository: [{ cwd: "/a", key: "atlas-code", local: true }],

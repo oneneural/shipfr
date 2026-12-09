@@ -274,7 +274,8 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
     A plan that changed since the dry run is `upgrade.stale_plan` and nothing is written; a file changed during an apply is `conflict.stale_revision`, the files already done stay done, and a new dry run plans the rest. This ShipFR has no step yet, so every project is `up_to_date`
 - `settings_show`, as `shipfr settings show --json` ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8))
   - Arguments: none
-  - `data`: `SettingsShow`: the size limits' values, each with its default and bounds, and the `config.json` path. Read-only: no tool changes a setting, so an agent can't raise its own limits.
+  - `data`: `SettingsShow`: the size limits' and the retention settings' values, each with its default and bounds, and the `config.json` path. Read-only: no tool changes a setting, so an agent can't raise its own limits or change what is kept, and no tool prunes.
+  - With `retention.transcripts` `refuse`, `issue_evidence`'s `artifact` and `execution_progress`'s `links` that name a place outside the project are refused with `retention.transcript_refused`.
 - `server_info` (no CLI command; `shipfr mcp doctor` checks the same from outside)
   - Arguments: none
   - `data`: `ServerInfo`: `shipfr_version`, `protocol_version` (agreed) and `protocol_versions` (pinned), `client` (from `initialize`), `session` (`id`, `agent`, `actor`, `via`; never a token), `cwd`,

@@ -152,6 +152,7 @@ export type CommandName =
 	| "service.set"
 	| "settings.show"
 	| "settings.set"
+	| "prune"
 	| "mcp.setup"
 	| "mcp.doctor"
 	| "server.info"

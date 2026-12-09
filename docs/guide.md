@@ -177,7 +177,7 @@ shipfr activity --actor claude-1 --kind issue.moved   # one person or agent, one
 
 An execution records what runs it and where it works ([ADR 0030](adr/0030-runs-runners-workspaces-dispatch-and-controls.md)). Started in a Git work tree, it notes the repository, branch, the worktree's name (never its path), how the work is kept apart (`shared` in the registered checkout, `worktree`, or `clone`) and the changed paths; outside Git it notes nothing. A harness names itself with `SHIPFR_RUNNER` (or `--runner`); an MCP session is its own runner. `issue show`, `execution show` and `list`, the context pack and the web app's agents views show both. Two live executions that change the same paths, or work in the same worktree, each warn about the other, so agents can split the work before it collides; the warning is advice, never a lock.
 
-Every change is kept in this machine's activity log for 90 days (at most 100,000 entries), whether it was made in the terminal, by an agent over MCP, in the web app or, while the service runs, in an editor. It is never written to your project ([ADR 0024](adr/0024-activity-is-a-machine-local-log.md)).
+Every change is kept in this machine's activity log for 90 days (at most 100,000 entries), whether it was made in the terminal, by an agent over MCP, in the web app or, while the service runs, in an editor. It is never written to your project ([ADR 0024](adr/0024-activity-is-a-machine-local-log.md)). You can keep it shorter, narrow it or turn it off ([retention](#choose-what-shipfr-keeps)).
 
 ### Documents, decisions and search
 
@@ -643,6 +643,47 @@ shipfr settings unset limits.document_bytes           # back to the default
 - The settings live in the data folder's `config.json`. Agents can read them (MCP's `settings_show`) but not change them.
 
 Why: [ADR 0033](adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8).
+
+## Choose what ShipFR keeps
+
+Retention settings sit beside the limits in `config.json`, set with the same commands:
+
+```bash
+shipfr settings set retention.activity_days 30              # keep activity 30 days; 0 turns recording off
+shipfr settings set retention.activity_kinds issue.moved,issue.created   # record only these kinds
+shipfr settings set retention.evidence_days 365             # the age `shipfr prune` uses for evidence
+shipfr settings set retention.transcripts refuse            # keep paths outside the project out of records
+shipfr settings unset retention.activity_days               # back to the default
+```
+
+| Setting | Default | Values | What it chooses |
+| --- | --- | --- | --- |
+| `retention.activity_days` | 90 | 0 to 3,650 | how long the activity log keeps a change; 0 records nothing |
+| `retention.activity_entries` | 100,000 | 1,000 to 1,000,000 | the most entries it keeps |
+| `retention.activity_kinds` | every kind | kinds, separated by commas | which kinds of change it records |
+| `retention.evidence_days` | none: kept | 1 to 36,500 | how old evidence must be for `shipfr prune` |
+| `retention.executions_days` | none: kept | 1 to 36,500 | how long ago an execution must have ended for `shipfr prune` |
+| `retention.transcripts` | `keep` | `keep` or `refuse` | whether a record may name a file outside the project |
+
+- A change to the activity settings applies at the next write, with no restart, and a lower value prunes the log then. `shipfr activity` and the web app's Activity page say when recording is off and which kinds are left out.
+- Nothing in your project is ever removed on its own. `shipfr prune` removes old records only when you run it.
+- With `transcripts` set to `refuse`, an evidence artifact, an execution's link or a handoff's file that names a place outside the project (an absolute path, a home path such as `~/`, a Windows drive, a `file:` URL, or a path whose `..` leaves the project, such as an agent's session transcript) is refused with `retention.transcript_refused`, and nothing is written. Web links are always fine.
+
+### Prune old evidence and executions
+
+```bash
+shipfr prune --dry-run --older-than 180     # list what would go; removes nothing
+shipfr prune --older-than 180               # list, ask, then remove (--yes without a terminal)
+shipfr prune --evidence                     # only evidence, by retention.evidence_days
+```
+
+- **What goes:** evidence older than the age on a done or canceled issue, or stale for every criterion it covers (a plan or criterion changed since); and executions that ended more than the age ago on a done or canceled issue, with no live claim.
+- **What stays:** reviews, comments, requests, Git links, controls, issues and documents, always. A reopened issue's evidence stays until the issue is done again, and removing evidence never changes an issue's state.
+- **Safe to run:** each file goes only if it is still the one listed, byte for byte. One edited since is kept, marked `changed since the list`, and the run exits 1 after the rest. A run killed partway is settled at the next write, as any write is.
+- Each removal is an `evidence.removed` or `execution.removed` entry in the activity log. If your project is in Git, a commit made before keeps the files.
+- Agents can't prune: MCP has no tool for it.
+
+Why: [ADR 0033](adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#retention-ship-201-call-9).
 
 ## Files and folders
 

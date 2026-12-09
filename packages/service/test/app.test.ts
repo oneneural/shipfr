@@ -441,6 +441,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	importFile: { scope, reader: "csv", file: "tickets.csv", mode: "dry_run" },
 	showSettings: {},
 	setSettings: { name: "limits.document_bytes", value: "2MiB" },
+	pruneProject: { scope, dry_run: true },
 	rankIssue: {
 		scope,
 		ref: "ATL-42",
@@ -726,7 +727,7 @@ describe("the service's API routes", () => {
 	it("keeps the settings to the token: a page can neither read nor change them (ADR 0033)", async () => {
 		const { api, calls } = recordingApi();
 		const { app } = setup(api);
-		for (const path of [API_ROUTES.showSettings, API_ROUTES.setSettings]) {
+		for (const path of [API_ROUTES.showSettings, API_ROUTES.setSettings, API_ROUTES.pruneProject]) {
 			const fromPage = await app.request(`${BASE}${path}`, {
 				method: "POST",
 				headers: { origin: BASE, "content-type": "application/json" },
