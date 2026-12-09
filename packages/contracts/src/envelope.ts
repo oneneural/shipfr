@@ -132,6 +132,7 @@ export const COMMAND_NAMES = [
 	"doctor",
 	"import.csv",
 	"import.json",
+	"import.markdown",
 	"workflow.show",
 	"workflow.use",
 	"workflow.validate",

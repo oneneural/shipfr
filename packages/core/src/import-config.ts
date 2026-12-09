@@ -16,9 +16,9 @@ import { isIssueType } from "./values.ts";
 export const IMPORTS_FOLDER = ".shipfr/imports";
 
 /** The reader a config file is for: `source:` (ADR 0019 section 3). */
-export type ImportReader = "bundle" | "csv" | "json";
-/** The readers of a file through `columns` or `paths` (SHIP-293.4). */
-export type FileReader = "csv" | "json";
+export type ImportReader = "bundle" | FileReader;
+/** The readers of a file through `columns` or `paths` (SHIP-293.4), or of Markdown through `keys` (ADR 0034). */
+export type FileReader = "csv" | "json" | "markdown";
 
 /**
  * What a column (CSV) or path (JSON) becomes: a bundle issue key, an estimate in its unit, a custom field placed by
@@ -48,6 +48,10 @@ const FILE_TARGETS = [
 	"skip",
 ] as const;
 export type FileTarget = (typeof FILE_TARGETS)[number];
+/** How the `markdown` reader splits a file into issues (ADR 0034). */
+export type MarkdownSplit = "file" | "heading" | "task";
+const SPLITS: readonly MarkdownSplit[] = ["file", "heading", "task"];
+
 /** Targets more than one column may map to: lists are joined in column order. */
 const MANY_TARGETS: ReadonlySet<FileTarget> = new Set(["labels", "blocked_by", "field", "skip"]);
 /** The delimiters `delimiter` may name. */
@@ -71,6 +75,10 @@ export interface ImportConfig {
 	readonly listSeparator: string;
 	/** JSON: the dotted path to the array of records, or null for a top-level array. */
 	readonly records: string | null;
+	/** Markdown: how a file splits into issues; null for the default (`file` for a folder, `heading` for one file). */
+	readonly split: MarkdownSplit | null;
+	/** Markdown: the heading level `split: heading` splits at (2 unless given). */
+	readonly headingLevel: number;
 	/** Source status to a workflow state's slug, or `"?"`. */
 	readonly statuses: ReadonlyMap<string, string>;
 	/** Source priority to ShipFR's, `null` for none, or `"?"`. */
@@ -125,8 +133,11 @@ const KEYS = [
 	"delimiter",
 	"list_separator",
 	"records",
+	"split",
+	"heading_level",
 	"columns",
 	"paths",
+	"keys",
 	"statuses",
 	"priorities",
 	"types",
@@ -159,6 +170,24 @@ const READER_KEYS: Readonly<Record<string, { readers: readonly ImportReader[]; w
 		readers: ["bundle"],
 		why: "blocked_by is the one relation a row carries, mapped in columns or paths",
 	},
+	split: { readers: ["markdown"], why: "it says how a Markdown file splits into issues" },
+	heading_level: {
+		readers: ["markdown"],
+		why: "it is the heading level a Markdown file splits at",
+	},
+	keys: { readers: ["markdown"], why: "it maps a Markdown file's keys" },
+};
+
+/** Why the `markdown` reader refuses a key another reader takes (ADR 0034). */
+const NOT_MARKDOWN: Readonly<Record<string, string>> = {
+	columns: "Markdown has keys, mapped in keys",
+	paths: "Markdown has keys, mapped in keys",
+	delimiter: "Markdown has no cells",
+	list_separator: "a key's list is a YAML list, or a line's values separated by commas",
+	records: "each file, heading or task item is a record, as split says",
+	comments: "a Markdown record carries no comments",
+	attachments: "a Markdown record carries no attachments",
+	relations: "blocked_by and parent are the relations a Markdown record carries, mapped in keys",
 };
 
 /** True for a config file name `--name` may give: the namespace form. */
@@ -205,7 +234,8 @@ export function readImportConfig(
 				`\`${key}\` is not a key of an import config file; the keys are ${keys.join(", ")}.`,
 			);
 		} else if (only !== undefined && !only.readers.includes(reader)) {
-			wrong(key, `\`${key}\` has no meaning for a ${reader} import: ${only.why}.`);
+			const why = (reader === "markdown" ? NOT_MARKDOWN[key] : undefined) ?? only.why;
+			wrong(key, `\`${key}\` has no meaning for a ${reader} import: ${why}.`);
 		}
 	}
 	if (data.schema_version !== 1) {
@@ -385,17 +415,23 @@ export function readImportConfig(
 	}
 	const origin = readConfigOrigin(data.origin, wrong);
 
-	// SHIP-293.4: how a CSV or JSON file is read.
-	const columnsKey = reader === "csv" ? "columns" : "paths";
+	// SHIP-293.4: how a CSV or JSON file is read; ADR 0034: how Markdown is.
+	const columnsKey = reader === "csv" ? "columns" : reader === "json" ? "paths" : "keys";
+	const word = reader === "csv" ? "column" : reader === "json" ? "path" : "key";
 	const columns = new Map<string, FileTarget | "?">();
 	let delimiter = ",";
 	let listSeparator = ",";
 	let records: string | null = null;
+	let split: MarkdownSplit | null = null;
+	let headingLevel = 2;
 	if (reader !== "bundle") {
 		const given = data[columnsKey];
-		const expected = `each ${reader === "csv" ? "column" : "path"} maps to ${FILE_TARGETS.join(", ")}`;
+		// A Markdown record's body is its text, so no key gives it.
+		const targets = FILE_TARGETS.filter((t) => reader !== "markdown" || t !== "body");
+		const expected = `each ${word} maps to ${targets.join(", ")}`;
 		if (given === undefined || given === null) {
-			wrong(columnsKey, `\`${columnsKey}\` is required: ${expected}.`);
+			// Markdown without keys (a TODO file split by task) needs none.
+			if (reader !== "markdown") wrong(columnsKey, `\`${columnsKey}\` is required: ${expected}.`);
 		} else if (typeof given !== "object" || Array.isArray(given)) {
 			wrong(columnsKey, `\`${columnsKey}\` must be a mapping: ${expected}.`);
 		} else {
@@ -406,10 +442,10 @@ export function readImportConfig(
 					columns.set(from, UNDECIDED);
 					continue;
 				}
-				if (typeof to !== "string" || !(FILE_TARGETS as readonly string[]).includes(to)) {
+				if (typeof to !== "string" || !(targets as readonly string[]).includes(to)) {
 					wrong(
 						columnsKey,
-						`\`${columnsKey}\` maps ${JSON.stringify(from)} to ${JSON.stringify(to)}; ${expected}.`,
+						`\`${columnsKey}\` maps ${JSON.stringify(from)} to ${JSON.stringify(to)}; ${to === "body" ? "a Markdown record's body is its text, so " : ""}${expected}.`,
 					);
 					continue;
 				}
@@ -418,7 +454,7 @@ export function readImportConfig(
 				if (before !== undefined && !MANY_TARGETS.has(target)) {
 					wrong(
 						columnsKey,
-						`\`${columnsKey}\` maps both ${JSON.stringify(before)} and ${JSON.stringify(from)} to ${target}; one ${reader === "csv" ? "column" : "path"} gives it (only labels, blocked_by, field and skip take several).`,
+						`\`${columnsKey}\` maps both ${JSON.stringify(before)} and ${JSON.stringify(from)} to ${target}; one ${word} gives it (only labels, blocked_by, field and skip take several).`,
 					);
 					continue;
 				}
@@ -426,11 +462,12 @@ export function readImportConfig(
 				columns.set(from, target);
 			}
 			const open = [...columns.values()].includes(UNDECIDED);
-			for (const required of ["title", "status"] as const) {
+			// A Markdown record has a title and a status word without a key.
+			for (const required of reader === "markdown" ? [] : (["title", "status"] as const)) {
 				if (!open && !used.has(required)) {
 					wrong(
 						columnsKey,
-						`\`${columnsKey}\` maps no ${reader === "csv" ? "column" : "path"} to ${required}, which every issue needs.`,
+						`\`${columnsKey}\` maps no ${word} to ${required}, which every issue needs.`,
 					);
 				}
 			}
@@ -458,6 +495,27 @@ export function readImportConfig(
 				wrong("list_separator", '`list_separator` must be text on one line, such as "," or ";".');
 			}
 		}
+		if (reader === "markdown") {
+			const givenSplit = data.split;
+			if (givenSplit !== undefined && givenSplit !== null) {
+				if (typeof givenSplit === "string" && (SPLITS as readonly string[]).includes(givenSplit)) {
+					split = givenSplit as MarkdownSplit;
+				} else {
+					wrong(
+						"split",
+						`\`split\` must be file, heading or task${typeof givenSplit === "string" ? ` (it is ${JSON.stringify(givenSplit)})` : ""}.`,
+					);
+				}
+			}
+			const level = data.heading_level;
+			if (level !== undefined && level !== null) {
+				if (typeof level === "number" && Number.isInteger(level) && level >= 1 && level <= 6) {
+					headingLevel = level;
+				} else {
+					wrong("heading_level", "`heading_level` must be a heading level, 1 to 6.");
+				}
+			}
+		}
 		if (reader === "json" && data.records !== undefined && data.records !== null) {
 			if (typeof data.records === "string" && data.records.trim() !== "") records = data.records;
 			else
@@ -477,6 +535,8 @@ export function readImportConfig(
 			delimiter,
 			listSeparator,
 			records,
+			split,
+			headingLevel,
 			statuses,
 			priorities,
 			types,
@@ -556,6 +616,9 @@ export interface InitContent {
 		readonly columns: readonly InitEntry[];
 		readonly delimiter: string;
 		readonly records: string | null;
+		/** ADR 0034: how Markdown was split, and at which heading level. */
+		readonly split?: MarkdownSplit;
+		readonly headingLevel?: number;
 	};
 }
 
@@ -589,20 +652,31 @@ export function initConfigText(content: InitContent): string {
 		}
 	};
 	if (file !== undefined) {
+		const key = file.reader === "csv" ? "columns" : file.reader === "json" ? "paths" : "keys";
 		if (file.reader === "csv") {
 			lines.push(
 				`delimiter: ${q(file.delimiter)} # what separates the cells: ",", ";", "\\t" (a tab) or "|"`,
 			);
 		}
-		lines.push(
-			`list_separator: "," # what separates labels and blocked_by in one ${file.reader === "csv" ? "cell" : "string"}`,
-		);
+		if (file.reader === "markdown") {
+			lines.push(
+				`split: ${file.split ?? "file"} # file: an issue per file; heading: per heading of heading_level; task: per task item`,
+				`heading_level: ${file.headingLevel ?? 2} # the level split: heading splits at, 1 to 6`,
+			);
+		} else {
+			lines.push(
+				`list_separator: "," # what separates labels and blocked_by in one ${file.reader === "csv" ? "cell" : "string"}`,
+			);
+		}
 		if (file.records !== null)
 			lines.push(`records: ${q(file.records)} # where the file holds its records`);
-		lines.push(
-			`# ${file.reader === "csv" ? "columns" : "paths"}: each to ${FILE_TARGETS.filter((t) => t !== "field" && t !== "skip").join(", ")}; field (a custom field, placed by fields) or skip`,
+		const targets = FILE_TARGETS.filter(
+			(t) => t !== "field" && t !== "skip" && (file.reader !== "markdown" || t !== "body"),
 		);
-		block(file.reader === "csv" ? "columns" : "paths", file.columns, true);
+		lines.push(
+			`# ${key}: each to ${targets.join(", ")}; field (a custom field, placed by fields) or skip`,
+		);
+		block(key, file.columns, true);
 	}
 	block("statuses", content.statuses, true);
 	block("priorities", content.priorities, false);
