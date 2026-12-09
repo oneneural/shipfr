@@ -1,6 +1,6 @@
 # ADR 0032: Back up a project, restore it on another machine, and upgrade its format
 
-- **Status:** Accepted, 2026-12-08, with the coordinator's go on SHIP-345's plan (calls 1-A to 12-A, as recommended), with call 4 narrowed in the coordinator's review of the same day: only the CLI at a terminal trusts a backup's review key, and only for the reviews the backup carried as verified, in the project restored with it. Each part names the subtask that builds it. Amended 2026-12-09 by ADR 0034 ([Call 7 holds through attach and fork](#2026-12-09-call-7-holds-through-attach-and-fork-adr-0034)).
+- **Status:** Accepted, 2026-12-08, with the coordinator's go on SHIP-345's plan (calls 1-A to 12-A, as recommended), with call 4 narrowed in the coordinator's review of the same day: only the CLI at a terminal trusts a backup's review key, and only for the reviews the backup carried as verified, in the project restored with it. Each part names the subtask that builds it. Amended 2026-12-09 by ADR 0034 ([Call 7 holds through attach and fork](#2026-12-09-call-7-holds-through-attach-and-fork-adr-0034)). Amended 2026-12-09 by ADR 0036 ([Windows' names are refused when a file is made](#2026-12-09-windows-names-are-refused-when-a-file-is-made-adr-0036)).
 - **Date:** 2026-12-08
 - **Task:** SHIP-345.1, the first subtask of M5 slice 1, backup, restore and upgrade (SHIP-345); the format for SHIP-345.2 to SHIP-345.7 and catalog items SHIP-195, SHIP-196, SHIP-203 and SHIP-204
 - **Deciders:** the maintainers
@@ -472,3 +472,7 @@ All accepted as recommended (A), for the reasons below.
 ## 2026-12-09: Call 7 holds through attach and fork (ADR 0034)
 
 [ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#a-copied-project-attach-or-fork-ship-73-calls-6-7-8) lets a copy be attached or forked. Attach adds no registry entry, and a fork has a new UID, so a machine still never holds two copies of one UID. A fork's carried records keep their `project_uid`, which its descriptor's `forked_from` names; this record's identity check compares each record's UID and readable ID, so a fork backs up and restores as any project does.
+
+## 2026-12-09: Windows' names are refused when a file is made (ADR 0036)
+
+A backup refuses a `.git` segment in any form a volume may read (Windows' trailing dots or spaces, a short name such as `GIT~1`), control characters, names that collide under case folding and over-long names, but not Windows' device names. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#names-windows-refuses-ship-197) adds the full Windows set (reserved device names, trailing dots and spaces, `<>:"|?*`): ShipFR refuses them when it makes a file or folder, on every system, so a project restores on Windows. "Windows is untested" holds until [ADR 0036](0036-windows-support-release-channels-and-publishing.md#names-windows-refuses-ship-197)'s support claim is made.
