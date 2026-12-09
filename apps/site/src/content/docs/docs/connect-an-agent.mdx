@@ -88,6 +88,35 @@ You can run the client's own command instead, if you prefer.
 
 `--json` prints the setup envelope (`mcp.setup`): the entry, the client's command, the file and its state (`absent`, `missing_entry`, `same` or `differs`), the snippet and, with `--write`, the change (`added`, `replaced` or `unchanged`), the file's revisions and the lines added.
 
+## Connect read-only
+
+For an agent that should look and never change anything, add `--read-only`:
+
+```sh
+shipfr mcp setup claude-code --read-only --write
+shipfr mcp doctor --read-only --client claude-code
+```
+
+The entry then runs `shipfr mcp start --read-only`. Every tool stays listed, and each call carries the service's read token, so the service refuses every write the agent tries (create, edit, move, claim, comment, note, document writes) with `access.read_only`, before it runs: nothing is written.
+Reads, search and the context pack answer as usual. The agent's `server_info` says `access: "read"`, and the doctor's `access` check passes only when it does.
+
+- **Claude Code's `.mcp.json` is shared:** a read-only entry there makes everyone's agent in that repository read-only.
+- **The CLI too:** an agent that runs `shipfr` itself is read-only with `SHIPFR_READ_ONLY=1` in its environment, or `--read-only` on each command. Every call then goes through the service, which it starts when none runs, and every write exits 5 with `access.read_only`. `shipfr doctor` and the exports to a new file still run ([read-only CLI](https://github.com/oneneural/shipfr/blob/main/packages/cli/docs/output.md#read-only)).
+- **Prefer the flag to the variable:** a ShipFR from before read-only refuses `--read-only` and doesn't start, but ignores `SHIPFR_READ_ONLY` and writes.
+- **A service from another version** is refused (`service.version_mismatch`) rather than used without the read token: run `shipfr service stop`, and the next call starts this one.
+
+### What read-only doesn't stop
+
+Read-only stops ShipFR's own connections: MCP, the CLI and any program given only the read token. It is not a sandbox.
+An agent that can run a shell as you can still:
+
+- edit, move or delete the Markdown files themselves, as any editor can;
+- read the full token from the service's record (`service/service.json` in the data folder), which your user can read;
+- run `shipfr` with `SHIPFR_READ_ONLY` empty, or call the service the way the board's page does.
+
+To fence such an agent, use the client's own sandbox and permissions: deny it writes to the project and reads of ShipFR's data folder.
+The rules are in [ADR 0035](https://github.com/oneneural/shipfr/blob/main/docs/adr/0035-read-only-agents-and-a-versioned-http-api.md).
+
 ## Other MCP clients
 
 Any other MCP client takes the same entry by hand:
@@ -142,13 +171,13 @@ The first failed check is the command's error, with its fix:
 | `scope.no_project` (exit 3), `scope.ambiguous` (exit 4) | The folder is in no registered project, or in more than one | Run it in the project's folder, or `shipfr project add` |
 | `validation.failed` (exit 5) | The project's descriptor is invalid | `shipfr project show` lists why |
 | `service.start_failed`, `service.version_mismatch` (exit 6) | The local service doesn't start, or runs another version | `shipfr service stop`, then run the doctor again |
-| `mcp.handshake_failed` (exit 6) | `mcp start` exited, timed out (10 s) or resolved another project; `details.stderr` has its last 2 KiB | Run `shipfr mcp start` there yourself and read its stderr |
+| `mcp.handshake_failed` (exit 6) | `mcp start` exited, timed out (10 s) or resolved another project; `details.stderr` has its last 2 KiB. With `--read-only`, the server didn't say `access: "read"` (`details.reason: "access"`) | Run `shipfr mcp start` there yourself and read its stderr; check `shipfr --version` |
 | `mcp.no_tools` (exit 1) | The server listed no tools | A bug: report it |
 
 Warnings don't fail the doctor:
 
 - A `shipfr` on `PATH` that isn't the one you ran (`mcp.path_mismatch`). A wrapper script that runs this one, as some package and version managers install, counts as this one.
-- With `--client`, no entry for ShipFR (`mcp.client_not_configured`), or ShipFR's entry running something other than `shipfr mcp start` (`mcp.client_entry_differs`).
+- With `--client`, no entry for ShipFR (`mcp.client_not_configured`), or ShipFR's entry running something other than `shipfr mcp start` (`mcp.client_entry_differs`). With `--read-only --client`, an entry without `--read-only` warns `mcp.client_entry_differs` too, naming `shipfr mcp setup <client> --read-only --write --replace`.
 
 What the doctor looks at:
 
@@ -156,7 +185,7 @@ What the doctor looks at:
 - **For Claude Code** the doctor reads `.mcp.json` in the folder it runs in and each folder above it up to the root of its work tree: the project folder, the Git worktree, or the bound repository's checkout or worktree when the project lives in the ShipFR home. It also reads, never writes, `~/.claude.json` for entries added with `claude mcp add` without `--scope project`. In a worktree whose `.mcp.json` is missing while the checkout setup wrote it in has the entry, the warning says so: commit the file and bring it into the worktree.
 - **What it can't see:** the `PATH` and environment of a client started some other way (from the Dock, or by another launcher).
 
-Inside a session, an agent calls the MCP tool `server_info` to see the same from its side: ShipFR's version, the protocol agreed, its session, the folder, the project its calls use (or `project_problem` with the fix) and the tools.
+Inside a session, an agent calls the MCP tool `server_info` to see the same from its side: ShipFR's version, the protocol agreed, its session, the folder, the project its calls use (or `project_problem` with the fix), its `access` (`read` or `write`) and the tools.
 
 ## Waiting for an answer
 

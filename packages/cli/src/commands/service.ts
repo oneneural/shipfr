@@ -3,6 +3,7 @@ import type { Command } from "commander";
 import { wantsJson } from "../argv.ts";
 import { EXIT_OK } from "../exit-codes.ts";
 import * as human from "../human.ts";
+import { refusedHere } from "../read-only.ts";
 import { type ClaimOptions, NO_ACTOR, type Runner, scopeOf } from "../runner.ts";
 
 // `open`, `service` and `mcp`: the local service and what runs through it.
@@ -98,6 +99,7 @@ export function registerService(cli: Runner, program: Command): void {
 			if (command.optsWithGlobals<{ project?: string }>().project !== undefined) {
 				return cli.usage("service stop takes no --project.");
 			}
+			if (cli.readOnly !== null) return cli.fail("service.stop", refusedHere("service stop"));
 			cli.report("service.stop", await cli.io.service.stop(), (value, here) =>
 				human.serviceStop(value, here),
 			);
@@ -125,6 +127,7 @@ export function registerService(cli: Runner, program: Command): void {
 				project?: string;
 			}>();
 			if (options.project !== undefined) return cli.usage("service set takes no --project.");
+			if (cli.readOnly !== null) return cli.fail("service.set", refusedHere("service set"));
 			let port: number | null | undefined;
 			if (options.port !== undefined) {
 				port = options.port === "auto" ? null : parsePort(options.port);
@@ -204,6 +207,7 @@ export function registerService(cli: Runner, program: Command): void {
 				actor,
 				...(agent === undefined ? {} : { agent }),
 				...(runner === null ? {} : { runner }),
+				...(cli.readOnly === null ? {} : { read_only: true }),
 			});
 			if (!outcome.ok) return cli.fail(cli.ran, outcome.error);
 			cli.exitCode = EXIT_OK;

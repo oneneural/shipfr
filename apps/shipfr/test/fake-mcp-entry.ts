@@ -2,7 +2,8 @@ import { createInterface } from "node:readline";
 
 // A stand-in for `shipfr mcp start` that `mcp doctor`'s tests put on PATH: newline-delimited JSON-RPC on stdio,
 // answering the handshake, `tools/list` and `server_info` as FAKE_MCP says. `none` lists no tools; `other` names
-// another project in `server_info`; anything else is a server for the project FAKE_MCP_UID.
+// another project in `server_info`; `writes` says access write even when started with --read-only; anything else is a
+// server for the project FAKE_MCP_UID, read-only when started with --read-only.
 
 const mode = process.env.FAKE_MCP ?? "ok";
 const uid = process.env.FAKE_MCP_UID ?? "";
@@ -56,7 +57,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 			uid: mode === "other" ? "another-uid" : uid,
 			key: mode === "other" ? "OTH" : "ATL",
 		};
-		const envelope = { ok: true, data: { project, project_problem: null } };
+		const access = mode !== "writes" && process.argv.includes("--read-only") ? "read" : "write";
+		const envelope = { ok: true, data: { project, project_problem: null, access } };
 		send({
 			jsonrpc: "2.0",
 			id,

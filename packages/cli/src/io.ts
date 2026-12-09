@@ -67,6 +67,12 @@ export interface CliIo {
 	readonly stderr: OutputStream;
 	readonly api: ShipfrApi;
 	/**
+	 * The API a read-only run calls (`--read-only` or SHIPFR_READ_ONLY, ADR 0035): every method through the service with
+	 * its read token, starting the service when none runs, never in this process but `checkHealth`. None (a test's, or a
+	 * help reader's): a read-only run's every call is refused.
+	 */
+	readonly readOnlyApi?: ShipfrApi;
+	/**
 	 * Writes the project's zip archive (`export archive`, ADR 0025) in this process, never through the service.
 	 * `output` is relative to `cwd`; never replaces a file.
 	 */

@@ -44,6 +44,7 @@ import { EXIT_OK, EXIT_USAGE } from "./exit-codes.ts";
 import { addExamples } from "./help/examples.ts";
 import { HELP_AFTER } from "./help.ts";
 import type { CliIo } from "./io.ts";
+import { READ_ONLY_OPTION, refusingApi, switching } from "./read-only.ts";
 import { createRunner, type Runner } from "./runner.ts";
 import { addSecretFlag, allowing } from "./secrets.ts";
 
@@ -54,7 +55,13 @@ export async function runCli(io: CliIo): Promise<number> {
 	const json = wantsJson(io.argv) && !mcp;
 	// Whether the command being run said --allow-secret (ADR 0033), known once the commands are registered.
 	let allowSecret = (): boolean => false;
-	const cli = createRunner({ ...io, api: allowing(io.api, () => allowSecret()) }, json);
+	// A read-only run (ADR 0035) calls the read-only API from the moment it is known to be one.
+	const api = switching(
+		allowing(io.api, () => allowSecret()),
+		allowing(io.readOnlyApi ?? refusingApi(), () => allowSecret()),
+		() => cli.readOnly !== null,
+	);
+	const cli = createRunner({ ...io, api }, json);
 	// Help Commander prints for a noun without its verb (`shipfr issue`), held until the run knows where it goes.
 	let held = "";
 	const { program, table, secret } = buildProgram(cli, {
@@ -69,6 +76,8 @@ export async function runCli(io: CliIo): Promise<number> {
 	program.hook("preAction", (_program, action) => {
 		const name = table.entryOf(action)?.name;
 		if (name !== undefined && name !== null) cli.ran = name;
+		// The one global --read-only, anywhere on the line (ADR 0035, review r1's call 1); it wins over the variable.
+		if (action.optsWithGlobals<{ readOnly?: boolean }>().readOnly === true) cli.readOnly = "flag";
 	});
 
 	try {
@@ -118,6 +127,7 @@ export function buildProgram(
 		.version(cli.io.version, "-V, --version")
 		.option("--json", "print one JSON envelope on stdout instead of text")
 		.option("--project <ref>", "the project to work on: a key, a UID or a path")
+		.option(...READ_ONLY_OPTION)
 		.showHelpAfterError(false)
 		.exitOverride()
 		.configureOutput({
@@ -193,7 +203,8 @@ async function noVerb(
 ): Promise<void> {
 	const reached = table.reached(cli.io.argv);
 	if (reached === null) {
-		const project = program.opts<{ project?: string }>().project;
+		const { project, readOnly } = program.opts<{ project?: string; readOnly?: boolean }>();
+		if (readOnly === true) cli.readOnly = "flag";
 		return runStart(cli, {
 			description: program.description(),
 			doctor: table.find(["doctor"]) !== undefined,

@@ -285,7 +285,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: none
   - `data`: `ServerInfo`: `shipfr_version`, `protocol_version` (agreed) and `protocol_versions` (pinned), `client` (from `initialize`), `session` (`id`, `agent`, `actor`, `via`; never a token), `cwd`,
     `project` (`uid`, `key`, `name`, `path`, `state`, `workflow`, `worktree`, `route`: `option`, `descriptor`, `worktree` or `binding`, and `binding`: `key`, `path_base`, `root`, or null) or `project_problem` (the resolution's `code`, `message`, `hint`, `details`),
-    `service` (`version`, `current`) and `tools` (`count`, `names`).
+    `access` (`read` on a [read-only](#read-only) server, else `write`), `service` (`version`, `current`) and `tools` (`count`, `names`).
     The envelope's `command` is `server.info`
 
 - **Values** follow the CLI's rules, checked by the same core: statuses, priorities, dates, estimate units, single-line text, labels. A bad value is `invalid_input` and nothing is written.
@@ -549,6 +549,17 @@ Every step an agent takes is attributable to a named agent profile ([ADR 0014](.
   `issue_create`'s `issue.created` event, `doc_create`'s, `doc_update`'s, `doc_append`'s and `doc_rename`'s `document.changed`, and the `project.edited` of `doc_mount`, `doc_unmount`, `milestone_create`, `milestone_edit`, `epic_create`, `epic_edit`, `cycle_create`, `cycle_edit`, `release_create` and `release_edit` name the session's actor.
 - **In the activity log:** the service keeps every one of those changes in this machine's activity log, with its actor and agent profile; `activity_list` reads it ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md)).
 
+## Read-only
+
+`shipfr mcp start --read-only`, or `mcp start` with `SHIPFR_READ_ONLY` set (any value but empty or `0`), serves a read-only session ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#read-only-through-mcp-the-cli-and-http-ship-190-calls-3-5)).
+`shipfr mcp setup <client> --read-only --write` writes the flag into the client's entry, and `shipfr mcp doctor --read-only` checks it.
+
+- **Every tool stays listed.** Each call carries the service's read token instead of its token, so the service refuses every write before it runs: the result is the envelope with `error.code: "access.read_only"` and `isError: true`, and nothing is written or published. The reads answer as usual, `issue_next` without `claim` and `control_list` without `runner` among them; with either it is a write.
+- **`server_info` says `access: "read"`**, and the instructions end with one more line: this session is read-only, so read, then tell the person what to change.
+- **No claim token:** the session makes none, since every claim is refused, and an answer given in the client's form (`issue_ask`) is a write too.
+- **Another version's service, or one without a read token** (from before it), is `service.version_mismatch`: the session never sends the full token instead.
+- **Not a sandbox:** it stops ShipFR's own connections. An agent that runs a shell as you can still edit the Markdown files, read the full token from `service/service.json` or call the service as the board's page does ([what read-only does not stop](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#what-read-only-does-not-stop)). Use the client's own sandbox for that.
+
 ## The service
 
 Every call goes through the one local service, never in-process, so any number of agents share one write authority ([architecture](../../../ARCHITECTURE.md)).
@@ -560,6 +571,7 @@ One that was sent and lost its answer (a reset, a 30 s timeout) may have been ap
 Before that one resend the server waits, for up to 5 s, until the service that lost the answer answers its status again or is gone: a service killed mid-call looks alive for a moment, and a resend sent to it then would be lost too.
 A keyed call lost twice is `service.unavailable` too.
 A running service of another version is `service.version_mismatch` and nothing is written; `shipfr service stop` fixes it.
+A [read-only](#read-only) session sends the read token on every call, its status checks included, and never the token.
 
 ## Protocol versions
 

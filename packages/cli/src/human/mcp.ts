@@ -45,14 +45,15 @@ export function mcpSetup(setup: McpSetup, ctx: HumanContext): string {
 		same: `the same entry: ${setup.name} is set up`,
 		differs: `another server named ${setup.name}${setup.config.current === null ? "" : `, running ${shellLine([setup.config.current.command, ...setup.config.current.args])}`}`,
 	};
+	const readOnly = setup.entry.args.includes("--read-only");
 	const lines = [
-		`${style.bold(`Set up ${label}`)} to start ShipFR's MCP server, either way:`,
+		`${style.bold(`Set up ${label}`)} to start ShipFR's ${readOnly ? "read-only " : ""}MCP server, either way:`,
 		"",
 		`  ${label}'s own command:`,
 		`    ${shellLine(setup.client_command)}`,
 		"",
 		"  Or let ShipFR add it:",
-		`    shipfr mcp setup ${setup.client}${setup.name === "shipfr" ? "" : ` --name ${setup.name}`}${setup.entry.args.includes("--agent") ? ` --agent ${setup.entry.args.at(-1)}` : ""} --write${setup.config.state === "differs" ? " --replace" : ""}`,
+		`    shipfr mcp setup ${setup.client}${readOnly ? " --read-only" : ""}${setup.name === "shipfr" ? "" : ` --name ${setup.name}`}${setup.entry.args.includes("--agent") ? ` --agent ${setup.entry.args.at(-1)}` : ""} --write${setup.config.state === "differs" ? " --replace" : ""}`,
 		"",
 		`File: ${path} (${where})`,
 		`Now:  ${now[setup.config.state]}`,
@@ -65,7 +66,8 @@ export function mcpSetup(setup: McpSetup, ctx: HumanContext): string {
 
 /** What to do after setting up: check it. */
 function next(setup: McpSetup, ctx: HumanContext): string {
-	return `${ctx.style.dim(`Check it with \`shipfr mcp doctor --client ${setup.client}\`; ${CLIENT_LABEL[setup.client]} starts it the next time it opens${setup.client === "claude-code" ? " here and asks you to approve it" : ""}.`)}\n`;
+	const readOnly = setup.entry.args.includes("--read-only") ? " --read-only" : "";
+	return `${ctx.style.dim(`Check it with \`shipfr mcp doctor${readOnly} --client ${setup.client}\`; ${CLIENT_LABEL[setup.client]} starts it the next time it opens${setup.client === "claude-code" ? " here and asks you to approve it" : ""}.`)}\n`;
 }
 
 /** One line per check, then a summary. */
@@ -95,5 +97,8 @@ export function mcpChecks(checks: readonly McpCheck[], ctx: HumanContext): strin
 
 export function mcpDoctor(doctor: McpDoctor, ctx: HumanContext): string {
 	const project = doctor.project === null ? "" : ` for ${doctor.project.key ?? doctor.project.uid}`;
-	return `${mcpChecks(doctor.checks, ctx)}${ctx.style.ok("Ready:")} a client started here gets ShipFR's ${doctor.tools.count} tools${project} over MCP ${doctor.protocol_version ?? ""}.\n`;
+	const readOnly = doctor.checks.some((c) => c.name === "access" && c.status === "ok")
+		? ", read-only"
+		: "";
+	return `${mcpChecks(doctor.checks, ctx)}${ctx.style.ok("Ready:")} a client started here gets ShipFR's ${doctor.tools.count} tools${project} over MCP ${doctor.protocol_version ?? ""}${readOnly}.\n`;
 }

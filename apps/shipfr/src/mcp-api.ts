@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { answerLost, createServiceClient, neverSent } from "@shipfr/client";
 import type { LogSink, Outcome, ServiceControl, ShipfrApi, ShipfrError } from "@shipfr/contracts";
-import type { ServiceFiles } from "@shipfr/store";
+import type { ServiceFiles, ServiceRecord } from "@shipfr/store";
 import { neverRan } from "./routed-api.ts";
 
 export interface McpApiDeps {
@@ -19,6 +19,12 @@ export interface McpApiDeps {
 	 * through the service like every other call.
 	 */
 	readonly local?: Pick<ShipfrApi, "checkHealth">;
+	/**
+	 * Read-only (ADR 0035): every call, a status poll's too, carries the record's read token and never the token, so the
+	 * service refuses each write with `access.read_only`. A record without a read token is a service from before it:
+	 * refused as another version's, never used with the token.
+	 */
+	readonly readOnly?: boolean;
 	/** Tests only: how requests reach the service, to lose an answer. */
 	readonly fetch?: typeof fetch;
 	/** Tests only: how long a lost answer waits for its service to answer again or be gone (default 5 s). */
@@ -39,7 +45,55 @@ export interface McpApi {
 
 /**
  * What MCP calls: every method goes through the one local service (doc-3), so however many agents connect there
- * is one write authority. Each call reads the service's record; with none, or a stale one, it starts the service
+ * is one write authority, except a review, which MCP never records (ADR 0026), and a health check with no service of
+ * this version running, which judges this process's environment (ADR 0034). The rest is `serviceApi`'s.
+ */
+export function mcpApi(deps: McpApiDeps): McpApi {
+	const through = serviceApi(deps);
+	return {
+		...through,
+		api: {
+			...through.api,
+			// MCP never records a review (ADR 0026): an agent's interface is refused here too, whatever calls it.
+			reviewPlan: () =>
+				Promise.resolve({
+					ok: false,
+					error: {
+						code: "review.person_required",
+						message:
+							"Only a person approves a plan or asks for changes: from the web issue page, or with the CLI in a terminal. MCP can't, and nothing was written.",
+						hint: "Ask the person to review the plan in the web app (`shipfr open`) or with `shipfr issue approve <ref>` in their terminal.",
+					},
+				}),
+			// Through the service when one of this version runs, else in this process: a health check starts nothing.
+			checkHealth: async (input) => {
+				const local = deps.local;
+				if (local === undefined) return through.api.checkHealth(input);
+				const { record, lock, lockDead } = await deps.files.read();
+				const running =
+					record !== null &&
+					lock !== null &&
+					!lockDead &&
+					lock.session === record.session &&
+					record.version === deps.version;
+				const token = running ? tokenOf(record, deps) : undefined;
+				if (!running || token === undefined) return local.checkHealth(input);
+				const outcome = await createServiceClient({
+					address: record.address,
+					token,
+					...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
+				}).checkHealth(input);
+				// It went away before it answered: the check runs here instead, as it would have with none running.
+				return (await neverRan(outcome, deps.files, record.session))
+					? local.checkHealth(input)
+					: outcome;
+			},
+		},
+	};
+}
+
+/**
+ * Every method through the one local service, never in-process: MCP's calls, and the read-only CLI's (ADR 0035). Each call reads the service's record; with none, or a stale one, it starts the service
  * first. A call that never ran there (the service exited between the read and the send, refused it because it was
  * stopping, or stopped cleanly and closed the connection with no answer, SHIP-326) starts it and is sent once more.
  * One that was sent and lost its answer may have applied: a write with an idempotency key is sent once
@@ -47,7 +101,7 @@ export interface McpApi {
  * and never sent again. Before that one resend it waits until the service that lost the answer answers again or is
  * gone: a service killed mid-call looks alive for a moment, and a resend sent to it then is lost too.
  */
-export function mcpApi(deps: McpApiDeps): McpApi {
+export function serviceApi(deps: McpApiDeps): McpApi {
 	let starting: Promise<Outcome<null>> | undefined;
 
 	const start = (): Promise<Outcome<null>> => {
@@ -70,17 +124,18 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 		for (let attempt = 0; attempt < 2; attempt += 1) {
 			const { record, lock, lockDead } = await deps.files.read();
 			if (record !== null && lock !== null && !lockDead && lock.session === record.session) {
-				if (record.version !== deps.version) return mismatch(record.version, deps.version);
-				deps.hold?.(record.token);
-				// The read token (ADR 0035) is a live credential too, held though this connection doesn't send it.
-				if (record.read_token !== undefined) deps.hold?.(record.read_token);
+				if (record.version !== deps.version) {
+					return mismatch(record.version, deps.version, deps.readOnly === true);
+				}
+				const token = tokenOf(record, deps);
+				if (token === undefined) return noReadToken(record.version, deps.version);
 				return {
 					ok: true,
 					value: {
 						session: record.session,
 						api: createServiceClient({
 							address: record.address,
-							token: record.token,
+							token,
 							...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
 						}),
 					},
@@ -108,9 +163,11 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 		for (;;) {
 			const { record, lock, lockDead } = await deps.files.read();
 			if (record === null || lock === null || lockDead || lock.session !== record.session) return;
+			const token = tokenOf(record, deps);
+			if (token === undefined) return;
 			const status = await createServiceClient({
 				address: record.address,
-				token: record.token,
+				token,
 				...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
 			}).status();
 			if (status.ok || Date.now() >= deadline) return;
@@ -187,17 +244,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			listComments: through("listComments"),
 			addGitLink: through("addGitLink"),
 			listGitLinks: through("listGitLinks"),
-			// MCP never records a review (ADR 0026): an agent's interface is refused here too, whatever calls it.
-			reviewPlan: () =>
-				Promise.resolve({
-					ok: false,
-					error: {
-						code: "review.person_required",
-						message:
-							"Only a person approves a plan or asks for changes: from the web issue page, or with the CLI in a terminal. MCP can't, and nothing was written.",
-						hint: "Ask the person to review the plan in the web app (`shipfr open`) or with `shipfr issue approve <ref>` in their terminal.",
-					},
-				}),
+			reviewPlan: through("reviewPlan"),
 			listReviews: through("listReviews"),
 			addEvidence: through("addEvidence"),
 			listEvidence: through("listEvidence"),
@@ -283,30 +330,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			showSettings: through("showSettings"),
 			setSettings: through("setSettings"),
 			pruneProject: through("pruneProject"),
-			// Through the service when one of this version runs, else in this process: a health check starts nothing.
-			checkHealth: async (input) => {
-				const local = deps.local;
-				if (local === undefined) return through("checkHealth")(input);
-				const { record, lock, lockDead } = await deps.files.read();
-				const running =
-					record !== null &&
-					lock !== null &&
-					!lockDead &&
-					lock.session === record.session &&
-					record.version === deps.version;
-				if (!running) return local.checkHealth(input);
-				deps.hold?.(record.token);
-				if (record.read_token !== undefined) deps.hold?.(record.read_token);
-				const outcome = await createServiceClient({
-					address: record.address,
-					token: record.token,
-					...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
-				}).checkHealth(input);
-				// It went away before it answered: the check runs here instead, as it would have with none running.
-				return (await neverRan(outcome, deps.files, record.session))
-					? local.checkHealth(input)
-					: outcome;
-			},
+			checkHealth: through("checkHealth"),
 		},
 		async ensure() {
 			const found = await client();
@@ -381,14 +405,48 @@ function stopping(outcome: Outcome<unknown>): boolean {
 	return neverSent(outcome) && !outcome.ok && outcome.error.details?.reason === "stopping";
 }
 
-function mismatch(running: string, mine: string): Outcome<never> {
+/**
+ * The token a call to the service of `record` carries: the read token when read-only, else the token. Each is handed to
+ * the funnel first, so no log line shows it (ADR 0033); undefined when read-only and the record has no read token.
+ */
+function tokenOf(
+	record: ServiceRecord,
+	deps: Pick<McpApiDeps, "hold" | "readOnly">,
+): string | undefined {
+	deps.hold?.(record.token);
+	if (record.read_token !== undefined) deps.hold?.(record.read_token);
+	return deps.readOnly === true ? record.read_token : record.token;
+}
+
+/** The person stops the service of another version; a read-only caller may not (ADR 0035), so it asks them to. */
+const RESTART_HINT = "Run `shipfr service stop`; the next call starts the service of this version.";
+const READ_ONLY_RESTART_HINT =
+	"Ask the person you work with to run `shipfr service stop`; the next call starts the service of this version.";
+
+function mismatch(running: string, mine: string, readOnly: boolean): Outcome<never> {
 	return {
 		ok: false,
 		error: {
 			code: "service.version_mismatch",
 			message: `The running ShipFR service is version ${running} and this shipfr is ${mine}, so the call was not sent. Nothing was written.`,
-			hint: "Run `shipfr service stop`; the next call starts the service of this version.",
+			hint: readOnly ? READ_ONLY_RESTART_HINT : RESTART_HINT,
 			details: { service_version: running, version: mine },
+		},
+	};
+}
+
+/**
+ * A running service whose record has no read token: one from before ADR 0035, which a read-only caller never uses with
+ * the full token.
+ */
+function noReadToken(running: string, mine: string): Outcome<never> {
+	return {
+		ok: false,
+		error: {
+			code: "service.version_mismatch",
+			message: `The running ShipFR service (version ${running}) has no read token, so this read-only connection can't use it and the call was not sent. Nothing was written.`,
+			hint: READ_ONLY_RESTART_HINT,
+			details: { service_version: running, version: mine, reason: "no_read_token" },
 		},
 	};
 }

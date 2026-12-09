@@ -86,7 +86,7 @@ import { createLogFunnel, funnelledOutput, type LogFunnel } from "./log-funnel.t
 
 export { createLogFunnel, logModeOf, routeConsole } from "./log-funnel.ts";
 
-import { mcpApi } from "./mcp-api.ts";
+import { mcpApi, serviceApi } from "./mcp-api.ts";
 import { readMcpClients } from "./mcp-clients.ts";
 import { createMcpControl } from "./mcp-control.ts";
 import { mcpDoctor } from "./mcp-doctor.ts";
@@ -439,6 +439,19 @@ export function main(io: AppIo): Promise<number> {
 		io.service === "off"
 			? inProcess
 			: ownHome(routedApi(inProcess, files, VERSION), inProcess, io.env);
+	// Read-only (ADR 0035): every call through the service with its read token, starting it when none runs, and a
+	// service of another version refused. Only `shipfr doctor`'s checks run here; the exports write in this process.
+	const readOnlyApi: ShipfrApi = {
+		...serviceApi({
+			files,
+			version: VERSION,
+			control: service,
+			log: () => undefined,
+			hold: logs.hold,
+			readOnly: true,
+		}).api,
+		checkHealth: (input) => inProcess.checkHealth(input),
+	};
 	const run = runCli({
 		...io,
 		stdout,
@@ -474,17 +487,19 @@ export function main(io: AppIo): Promise<number> {
 		trustBackupKey: ({ backup, ...input }) =>
 			inProcess.trustBackupKey({ ...input, backup: resolve(io.cwd, backup) }),
 		api,
+		readOnlyApi,
 		service,
 		mcp: createMcpControl({
 			cwd: io.cwd,
 			version: VERSION,
-			api: () =>
+			api: (readOnly) =>
 				mcpApi({
 					files,
 					version: VERSION,
 					control: service,
 					log: logs.mcp,
 					hold: logs.hold,
+					readOnly,
 					// `health_check` with no service running judges this MCP server's own environment (ADR 0034).
 					local: createShipfr({ ...ports, health: { ...ports.health, ranIn: "mcp" } }),
 				}),
@@ -493,7 +508,11 @@ export function main(io: AppIo): Promise<number> {
 			...(io.user === undefined ? {} : { user: io.user }),
 			...(io.stdio === undefined ? {} : { stdio: io.stdio }),
 			...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
-			setup: (input) => mcpSetup({ api, env: io.env, home: io.home }, input),
+			setup: (input) =>
+				mcpSetup(
+					{ api: input.read_only === true ? readOnlyApi : api, env: io.env, home: io.home },
+					input,
+				),
 			doctor: (input) =>
 				mcpDoctor(
 					{
@@ -501,7 +520,7 @@ export function main(io: AppIo): Promise<number> {
 						env: io.env,
 						home: io.home,
 						version: VERSION,
-						api,
+						api: input.read_only === true ? readOnlyApi : api,
 						service,
 						...(io.entry === undefined ? {} : { entry: io.entry }),
 					},
