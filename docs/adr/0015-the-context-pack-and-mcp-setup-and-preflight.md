@@ -872,3 +872,11 @@ The issue's facts end with one more line, `- Plan:`, the plan's revision as [ADR
 ## 2026-12-06: Git links (SHIP-331.5)
 
 The pack gains a "Git links" section, shown after Repositories and filled after the comments (step 5c, before the documents' texts), so links never push out the body, the project instructions or a comment: the issue's current Git links, newest first, each line whole or left out, with the proof `issue show` gives. It is described in [ADR 0028](0028-git-links-are-one-markdown-file-each.md#2026-12-06-git-links-in-the-context-pack-and-beside-evidence-ship-3315), with the new source kind `git_link`, the omission section `git_links` and the line under a criterion's evidence that names its commit when it differs from the head the branch was linked at, or the merge commit. An issue without links has no section, so the examples above are unchanged.
+
+## 2026-12-09: Read-only sessions (ADR 0035)
+
+[ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#read-only-through-mcp-the-cli-and-http-ship-190-calls-3-5) adds `--read-only`, one global option that `mcp start`, `mcp setup` and `mcp doctor` read with the rest of the CLI (a per-command flag would collide with it).
+
+- **`mcp start --read-only`** (or `SHIPFR_READ_ONLY`, read as `SHIPFR_AGENT` is, call 9) sends the service's read token, so the service refuses every write tool's call with `access.read_only`. Every tool stays listed.
+- **`mcp setup <client> --read-only --write`** writes `args: ["mcp", "start", "--read-only"]` by the same splice; `--replace` changes an existing entry's `args` to it. Under `SHIPFR_READ_ONLY` alone, `--write` is refused.
+- **`server_info`** gains `access`, `"read"` or `"write"`, and the doctor the check `access`. With `--client`, an entry without `--read-only` warns `mcp.client_entry_differs`.

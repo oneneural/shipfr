@@ -268,3 +268,11 @@ The browser may create and edit epics, cycles and releases, ship and roll back r
 - **Loopback only:** every one of the seven but `showSettings` is refused from a peer that isn't loopback, with `403 service.refused`, `reason: "local_only"`. `GET /v1/service` gains `local`, so a page off loopback offers the commands instead.
 - **As the user:** the three writes join `NEEDS_USER` and `asBrowser`, as `createProject` did: the service names the user it runs as, and refuses when it can't.
 - Import, `setSettings`, `useWorkflow`, the home's change and the service's settings stay token-only.
+
+## 2026-12-09: the read token, and the API's version (ADR 0035)
+
+[ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#amendment-to-adr-0020-the-read-token-and-the-browser) adds a read token for programs and changes nothing a page may call. A page holds neither token, and a request with a bearer is judged on it alone.
+
+- **`GET /v1/openapi.json`** joins the browser's list as a read: the reference of the running service.
+- **Every answer under `/v1/`** carries `ShipFR-API-Version`, a page's included.
+- **`removeView`** needs `expected_revision`, which the web already sends.

@@ -64,3 +64,9 @@ A request with `Authorization` is judged on the token alone, as before: a wrong 
 ## 2026-12-08: Another user on this machine is refused (ADR 0033)
 
 The consequence "On this machine, it is any other user account" no longer holds on Linux and macOS: [ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#only-the-owner-reaches-the-service-ship-61-calls-2-3) refuses a connection from this machine whose OS user isn't the service's (`403 service.refused`, `details.reason: "owner"`), with or without the token, and seals the two cookies with private text. The board still opens without signing in for its owner, and with network listening on everyone on the local network still reaches it, as this record says. Windows is unchanged until slice 5.
+
+## 2026-12-09: A read token, and what it can't stop (ADR 0035)
+
+The service keeps its token for the CLI and MCP and adds a second, `read_token`, made at each start beside it in `service.json`, which may call only the read methods ([ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#the-read-token-ship-190-call-1)). It isn't the authentication this record left for M6: both tokens are per start and per user, with no names or scopes.
+
+This record's trade-off still holds, and is why read-only is [not a sandbox](0035-read-only-agents-and-a-versioned-http-api.md#what-read-only-does-not-stop): a program on this machine that sends the page's headers can call the browser's routes without a token, so read-only limits ShipFR's own connections, not a program with a shell.
