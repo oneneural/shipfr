@@ -225,6 +225,8 @@ export interface McpSession {
 	readonly version: string;
 	/** The runner the server's environment names (ADR 0030); null when none does. */
 	readonly runner: ExecutionRunnerInput | null;
+	/** `read` when the session's calls carry the service's read token (ADR 0035), `write` otherwise. */
+	readonly access: "read" | "write";
 	/** The version of the service the session's calls go through; null when none answers. */
 	serviceVersion(): Promise<string | null>;
 }
@@ -1656,7 +1658,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "server_info",
 		title: "Check this connection",
 		description:
-			"This connection as ShipFR sees it (ADR 0015): ShipFR's version, the protocol version agreed and every version ShipFR pins, your client, your session (agent profile, actor, via; never a token), the server's folder (cwd), the project calls without project use (uid, key, name, path, state, workflow, worktree, and route: option, descriptor, worktree or binding, with the binding) or project_problem saying why there is none and how to fix it, the service's version and the tools. It never fails for a missing project. Call it first when a call fails for its project.",
+			"This connection as ShipFR sees it (ADR 0015): ShipFR's version, the protocol version agreed and every version ShipFR pins, your client, your session (agent profile, actor, via; never a token), the server's folder (cwd), the project calls without project use (uid, key, name, path, state, workflow, worktree, and route: option, descriptor, worktree or binding, with the binding) or project_problem saying why there is none and how to fix it, access (read when this session is read-only, so every write is refused with access.read_only; write otherwise), the service's version and the tools. It never fails for a missing project. Call it first when a call fails for its project.",
 		schema: serverInfoSchema,
 		command: "server.info",
 		readOnly: true,
@@ -1758,6 +1760,7 @@ async function serverInfo(
 					hint: project.error.hint ?? null,
 					details: project.error.details ?? {},
 				},
+		access: session.access,
 		service: { version: service, current: service === session.version },
 		tools: { count: names.length, names },
 	};

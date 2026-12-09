@@ -72,6 +72,9 @@ It runs in-process instead when:
 
 Any other call that was sent and lost its answer is reported, never run again: it may have been applied.
 
+A [read-only](../../../packages/cli/docs/output.md#read-only) run (`--read-only` or `SHIPFR_READ_ONLY`) gets another `ShipfrApi`, `readOnlyApi`: `mcp-api.ts`'s `serviceApi` with `readOnly`, so every call goes through the service with its read token and none runs in-process, except `checkHealth` (`shipfr doctor`), which only reads.
+The CLI switches to it once Commander has parsed the global flag; the in-process calls `SHIPFR_PROJECTS_HOME` makes go through the service too.
+
 ### `src/service-control.ts`
 
 Runs the `service` commands:
@@ -97,15 +100,17 @@ Tests pass their own `browser` in `AppIo`.
 
 ### `src/mcp-api.ts`
 
-The `ShipfrApi` the MCP server gets: always through the service, never in-process.
+The `ShipfrApi` the MCP server gets: always through the service, never in-process. `serviceApi` is that, with every method; `mcpApi` adds MCP's two own rules (a review is refused, `health_check` runs here with no service of this version).
 
 - Each call reads the record. With none or a stale one, it starts the service through `ServiceControl`, and a call that never ran is sent once more: never sent, refused by a stopping service (after its record is gone, up to 5 s), or cut off with no answer by a clean stop, as the CLI judges it.
 - A keyed write or a holder's claim call whose answer was lost is sent once more too, after the service that lost it answers its status again or is gone (up to 5 s).
 - A running service of another version is the error `service.version_mismatch`.
+- With `readOnly` ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md)), every call and status poll carries the record's `read_token`, never its `token`; a record without one is `service.version_mismatch` (`details.reason: "no_read_token"`).
 
 ### `src/mcp-control.ts`
 
 Runs `shipfr mcp start`: the server on the process's stdin and stdout, logs on stderr, the service started at once in the background, and exit 0 when stdin closes.
+A read-only session (`read_only`) gets `mcpApi` with `readOnly`, `access: "read"` on its server, and no claim token.
 
 ## Release scripts
 

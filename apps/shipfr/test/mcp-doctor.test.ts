@@ -284,6 +284,66 @@ describe("mcp doctor", () => {
 	});
 });
 
+// SHIP-363.3, ADR 0035: with --read-only the doctor starts `mcp start --read-only` and checks that it says access read.
+describe("mcp doctor --read-only", () => {
+	it("starts mcp start --read-only and passes the access check when server_info says read", async () => {
+		const { deps } = withShim(fakeServer("ok"));
+		const outcome = await mcpDoctor(deps(), { read_only: true });
+		expect(outcome.ok && outcome.value.checks.map((c) => [c.name, c.status])).toStrictEqual([
+			["shipfr", "ok"],
+			["project", "ok"],
+			["service", "ok"],
+			["mcp", "ok"],
+			["access", "ok"],
+		]);
+	});
+
+	it("fails the access check when the server says write, and skips it when mcp start failed", async () => {
+		const writes = withShim(fakeServer("writes"));
+		const error = failed(await mcpDoctor(writes.deps(), { read_only: true }));
+		expect(error).toMatchObject({
+			code: "mcp.handshake_failed",
+			details: { reason: "access", access: "write" },
+		});
+		expect(error.details.checks.at(-1)).toMatchObject({ name: "access", status: "fail" });
+		const exits = withShim("exit 3");
+		const skipped = failed(await mcpDoctor(exits.deps(), { read_only: true }));
+		expect(skipped.details.checks.slice(-2).map((c) => [c.name, c.status])).toStrictEqual([
+			["mcp", "fail"],
+			["access", "skipped"],
+		]);
+	});
+
+	it("warns on a client entry without --read-only, with the command that replaces it", async () => {
+		const { m, deps } = withShim(fakeServer("ok"));
+		const codexHome = m.folder("codex");
+		const base = deps();
+		const env = { ...base.env, CODEX_HOME: codexHome };
+		writeFileSync(
+			join(codexHome, "config.toml"),
+			'[mcp_servers.sf]\ncommand = "shipfr"\nargs = ["mcp", "start"]\n',
+		);
+		const differs = await mcpDoctor({ ...base, env }, { client: "codex", read_only: true });
+		expect(differs).toMatchObject({ ok: true, warnings: [{ code: "mcp.client_entry_differs" }] });
+		expect(differs.ok && differs.value.checks.at(-1)?.hint).toBe(
+			"Run `shipfr mcp setup codex --read-only --write --replace --name sf`.",
+		);
+		writeFileSync(
+			join(codexHome, "config.toml"),
+			'[mcp_servers.sf]\ncommand = "shipfr"\nargs = ["mcp", "start", "--read-only"]\n',
+		);
+		expect(await mcpDoctor({ ...base, env }, { client: "codex", read_only: true })).toMatchObject({
+			ok: true,
+			warnings: [],
+		});
+		// Without --read-only, the same read-only entry is fine.
+		expect(await mcpDoctor({ ...base, env }, { client: "codex" })).toMatchObject({
+			ok: true,
+			warnings: [],
+		});
+	});
+});
+
 describe("mcp doctor --client", () => {
 	it("warns when the client has no entry, with the setup command as the fix", async () => {
 		const { deps } = withShim(fakeServer("ok"));

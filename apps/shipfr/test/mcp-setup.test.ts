@@ -257,6 +257,121 @@ describe("shipfr mcp doctor", () => {
 	});
 });
 
+// SHIP-363.3, ADR 0035: --read-only (one global option) writes the flag into the entry, and the doctor checks that the
+// server it starts is read-only. SHIPFR_READ_ONLY alone is an agent's environment: it may print the entry, not write it.
+describe("shipfr mcp setup and mcp doctor --read-only", () => {
+	it("writes --read-only into the entry, before --agent, and the doctor checks access read", async () => {
+		const { m, atlas, env } = await onPath();
+		const claude = JSON.parse(
+			shipfr(["mcp", "setup", "claude-code", "--read-only", "--write", "--json"], atlas, m, env)
+				.stdout,
+		) as SuccessEnvelope<McpSetup>;
+		expect(claude.data.entry).toStrictEqual({
+			command: "shipfr",
+			args: ["mcp", "start", "--read-only"],
+		});
+		expect(JSON.parse(readFileSync(join(atlas, ".mcp.json"), "utf8"))).toStrictEqual({
+			mcpServers: { shipfr: { command: "shipfr", args: ["mcp", "start", "--read-only"] } },
+		});
+		expect(shipfr(["agent", "add", "ship-cl"], atlas, m, env).code).toBe(0);
+		// The flag anywhere on the line is the same one option.
+		const codex = shipfr(
+			["--read-only", "mcp", "setup", "codex", "--agent", "ship-cl", "--write"],
+			atlas,
+			m,
+			env,
+		);
+		expect(codex.code, codex.stderr).toBe(0);
+		expect(readFileSync(join(env.CODEX_HOME, "config.toml"), "utf8")).toBe(
+			'[mcp_servers.shipfr]\ncommand = "shipfr"\nargs = ["mcp", "start", "--read-only", "--agent", "ship-cl"]\n',
+		);
+		expect(codex.stdout).toContain("Check it with `shipfr mcp doctor --read-only --client codex`");
+
+		const run = shipfr(
+			["mcp", "doctor", "--read-only", "--client", "claude-code", "--json"],
+			atlas,
+			m,
+			env,
+		);
+		expect(run.code, run.stdout).toBe(0);
+		const { data, meta } = JSON.parse(run.stdout) as SuccessEnvelope<McpDoctor>;
+		expect(data.checks.map((c) => [c.name, c.status])).toStrictEqual([
+			["shipfr", "ok"],
+			["project", "ok"],
+			["service", "ok"],
+			["mcp", "ok"],
+			["access", "ok"],
+			["client", "ok"],
+		]);
+		expect(meta.warnings).toStrictEqual([]);
+		const text = shipfr(["mcp", "doctor", "--client", "claude-code"], atlas, m, {
+			...env,
+			SHIPFR_READ_ONLY: "1",
+		});
+		expect(text.stdout).toMatch(/^ok\s+access\s+mcp start --read-only is read-only/m);
+		expect(text.stdout).toMatch(/over MCP [\d-]+, read-only\.$/m);
+	});
+
+	it("warns when the client's entry isn't read-only, naming the command that makes it so", async () => {
+		const { m, atlas, env } = await onPath();
+		expect(shipfr(["mcp", "setup", "codex", "--write"], atlas, m, env).code).toBe(0);
+		const run = shipfr(
+			["mcp", "doctor", "--read-only", "--client", "codex", "--json"],
+			atlas,
+			m,
+			env,
+		);
+		const { data, meta } = JSON.parse(run.stdout) as SuccessEnvelope<McpDoctor>;
+		expect(data.checks.at(-1)).toMatchObject({
+			name: "client",
+			status: "warn",
+			hint: "Run `shipfr mcp setup codex --read-only --write --replace`.",
+		});
+		expect(meta.warnings.map((w) => w.code)).toStrictEqual(["mcp.client_entry_differs"]);
+		expect(
+			shipfr(["mcp", "setup", "codex", "--read-only", "--write", "--replace"], atlas, m, env).code,
+		).toBe(0);
+		const fixed = shipfr(
+			["mcp", "doctor", "--read-only", "--client", "codex", "--json"],
+			atlas,
+			m,
+			env,
+		);
+		expect(JSON.parse(fixed.stdout)).toMatchObject({ ok: true, meta: { warnings: [] } });
+	});
+
+	it("prints a read-only entry under SHIPFR_READ_ONLY, and refuses to write it there", async () => {
+		const { m, atlas, env } = await onPath();
+		const agentEnv = { ...env, SHIPFR_READ_ONLY: "1" };
+		const before = snapshot(atlas);
+		const printed = JSON.parse(
+			shipfr(["mcp", "setup", "claude-code", "--json"], atlas, m, agentEnv).stdout,
+		) as SuccessEnvelope<McpSetup>;
+		expect(printed.data.entry.args).toStrictEqual(["mcp", "start", "--read-only"]);
+		expect(printed.data.client_command.slice(-4)).toStrictEqual([
+			"shipfr",
+			"mcp",
+			"start",
+			"--read-only",
+		]);
+		const written = shipfr(
+			["mcp", "setup", "claude-code", "--write", "--json"],
+			atlas,
+			m,
+			agentEnv,
+		);
+		expect(written.code).toBe(5);
+		expect(JSON.parse(written.stdout)).toMatchObject({
+			ok: false,
+			error: {
+				code: "access.read_only",
+				details: { command: "mcp setup --write", access: "read", where: "cli" },
+			},
+		});
+		expect(snapshot(atlas)).toStrictEqual(before);
+	});
+});
+
 describe("MCP server_info", () => {
 	async function connect(
 		m: { home: string; data: string },
@@ -295,6 +410,7 @@ describe("MCP server_info", () => {
 				worktree: null,
 			},
 			project_problem: null,
+			access: "write",
 			service: { version: VERSION, current: true },
 			tools: { count: 77 },
 		});

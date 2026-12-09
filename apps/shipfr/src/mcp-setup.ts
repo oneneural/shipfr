@@ -32,11 +32,19 @@ const FORMAT: Readonly<Record<McpClientName, ClientConfigFormat>> = {
 	codex: "toml",
 };
 
-/** The entry ShipFR's MCP server is started by: `shipfr mcp start`, and `--agent <name>` when given. */
-function mcpEntry(agent: string | undefined): McpEntry {
+/**
+ * The entry ShipFR's MCP server is started by: `shipfr mcp start`, then `--read-only` for a read-only server (ADR 0035:
+ * the flag, never the variable, so an older ShipFR refuses the entry instead of writing), then `--agent <name>`.
+ */
+function mcpEntry(agent: string | undefined, readOnly: boolean): McpEntry {
 	return {
 		command: "shipfr",
-		args: ["mcp", "start", ...(agent === undefined ? [] : ["--agent", agent])],
+		args: [
+			"mcp",
+			"start",
+			...(readOnly ? ["--read-only"] : []),
+			...(agent === undefined ? [] : ["--agent", agent]),
+		],
 	};
 }
 
@@ -99,7 +107,7 @@ export async function mcpSetup(
 			};
 		}
 	}
-	const entry = mcpEntry(input.agent);
+	const entry = mcpEntry(input.agent, input.read_only === true);
 	const warnings: Diagnostic[] = [];
 	let path: string;
 	let worktree: string | undefined;

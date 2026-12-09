@@ -47,6 +47,11 @@ export interface McpServerOptions {
 	readonly user?: string;
 	/** How long `issue_ask`'s form waits for its person on a 2025 connection; 10 minutes by default. */
 	readonly elicitTimeoutMs?: number;
+	/**
+	 * `read` when `api` carries the service's read token (`mcp start --read-only`, ADR 0035): every tool stays listed,
+	 * the service refuses each write, and the instructions say so. `write` by default.
+	 */
+	readonly access?: "read" | "write";
 }
 
 const INSTRUCTIONS = `ShipFR keeps a developer's projects and issues as Markdown files. Every result is the JSON envelope \`shipfr --json\` prints: ok, data and meta.warnings, or error with a stable code to branch on.
@@ -72,6 +77,10 @@ const INSTRUCTIONS = `ShipFR keeps a developer's projects and issues as Markdown
 - Calls without project use the project the server's folder is in; name one by key, UID or path.
 - When a call fails for its project (scope.no_project, not_found.project, scope.ambiguous), call server_info: it shows the folder, the project it resolves (or project_problem with the fix) and this connection.`;
 
+/** The line a read-only server adds to its instructions (ADR 0035). */
+const READ_ONLY_INSTRUCTIONS =
+	"- This session is read-only: every tool that changes ShipFR is refused with access.read_only. Read, then tell the person what to change.";
+
 /** ShipFR's MCP server with its tools, not yet connected. `session` holds the connection's claims. */
 export function createMcpServer(
 	options: McpServerOptions,
@@ -84,7 +93,8 @@ export function createMcpServer(
 		{ name: "shipfr", version: options.version },
 		{
 			capabilities: { tools: {} },
-			instructions: INSTRUCTIONS,
+			instructions:
+				options.access === "read" ? `${INSTRUCTIONS}\n${READ_ONLY_INSTRUCTIONS}` : INSTRUCTIONS,
 			supportedProtocolVersions: [...MCP_PROTOCOL_VERSIONS],
 			requestState: { verify: (state, ctx) => codec.verify(state, ctx) },
 		},
@@ -128,6 +138,7 @@ function mcpSession(options: McpServerOptions, state: SessionState, server: McpS
 		version: options.version,
 		serviceVersion: options.serviceVersion ?? (async () => null),
 		runner: options.runner ?? null,
+		access: options.access ?? "write",
 		connection: () => {
 			const client = server.server.getClientVersion();
 			return {

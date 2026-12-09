@@ -9,6 +9,7 @@ import type {
 import type { Command } from "commander";
 import { wantsJson } from "../argv.ts";
 import * as human from "../human.ts";
+import { refusedHere, reviewKeyRefused } from "../read-only.ts";
 import { type Runner, scopeOf } from "../runner.ts";
 
 // `backup create`, `backup list`, `backup restore` and `backup trust` (ADR 0032, SHIP-345.3 to SHIP-345.5): a project and its runtime state in one zip. Without
@@ -41,6 +42,10 @@ export function registerBackup(cli: Runner, program: Command): void {
 				reviewKey?: boolean;
 				dryRun?: boolean;
 			}>();
+			// Read-only (ADR 0035): a backup to a file of the caller's is a read, but not with the review key.
+			if (cli.readOnly !== null && options.output !== undefined && options.reviewKey !== false) {
+				return cli.fail("backup.create", reviewKeyRefused());
+			}
 			const input = {
 				scope: scopeOf(cli.io.cwd, options.project),
 				...(options.reviewKey === false ? { review_key: false } : {}),
@@ -70,6 +75,7 @@ export function registerBackup(cli: Runner, program: Command): void {
 		)
 		.action(async (file: string, _options: unknown, command: Command) => {
 			cli.ran = "backup.restore";
+			if (cli.readOnly !== null) return cli.fail("backup.restore", refusedHere("backup restore"));
 			const options = command.optsWithGlobals<{
 				into?: string;
 				dryRun?: boolean;
@@ -119,6 +125,7 @@ export function registerBackup(cli: Runner, program: Command): void {
 		)
 		.action(async (file: string, _options: unknown, command: Command) => {
 			cli.ran = "backup.trust";
+			if (cli.readOnly !== null) return cli.fail("backup.trust", refusedHere("backup trust"));
 			const options = command.optsWithGlobals<{ actor?: string }>();
 			if (!terminal(cli)) return cli.fail("backup.trust", personRequired(cli.json));
 			const actor = cli.actorOf(options) ?? cli.io.user ?? "person";

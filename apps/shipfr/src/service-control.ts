@@ -74,6 +74,12 @@ export interface ServiceControlDeps {
 	readonly log: LogSink;
 	/** Hands the funnel a credential the service holds (its token), so no log line shows it. */
 	readonly hold?: (credential: string) => void;
+	/**
+	 * Read-only (ADR 0035): every request this control sends, its checks that the service answers included, carries the
+	 * record's read token, never its token; a service whose record has none is `service.version_mismatch`
+	 * (`details.reason: "no_read_token"`), and `stop` and `set` are refused.
+	 */
+	readonly readOnly?: boolean;
 	/** Whether a pid still runs; the store's check by default (tests slow it down). */
 	readonly alive?: (pid: number) => boolean;
 }
@@ -96,12 +102,20 @@ type Probe =
 	| { readonly kind: "stopped"; readonly state: ServiceFilesState; readonly unreachable: boolean }
 	| { readonly kind: "busy"; readonly state: ServiceFilesState; readonly reason: string };
 
+/** A read-only probe's (ADR 0035): a running service whose record has no read token, which it never sends the token. */
+type NoReadToken = { readonly kind: "no_read_token"; readonly record: ServiceRecord };
+
 /** `shipfr service start`, `status` and `stop`, and the service itself with `start --foreground`. */
 export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 	const { files, settings } = deps;
 	const alive = deps.alive ?? isProcessAlive;
 
-	const probe = async (): Promise<Probe> => {
+	const readOnly = deps.readOnly === true;
+	/** The credential this control sends a service: its read token when read-only (ADR 0035), never its token then. */
+	const tokenOf = (record: ServiceRecord): string | undefined =>
+		readOnly ? record.read_token : record.token;
+
+	const probe = async (): Promise<Probe | NoReadToken> => {
 		const state = await files.read();
 		const { record, lock } = state;
 		if (lock !== null && !state.lockDead && record?.session !== lock.session) {
@@ -118,9 +132,11 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 		if (record === null || lock === null || state.lockDead) {
 			return { kind: "stopped", state, unreachable: false };
 		}
+		const token = tokenOf(record);
+		if (token === undefined) return { kind: "no_read_token", record };
 		const client = createServiceClient({
 			address: record.address,
-			token: record.token,
+			token,
 			timeoutMs: PROBE_TIMEOUT_MS,
 		});
 		const outcome = await client.status();
@@ -134,7 +150,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 	};
 
 	/** Waits for a service that is starting or stopping to settle. */
-	const settle = async (): Promise<Probe> => {
+	const settle = async (): Promise<Probe | NoReadToken> => {
 		const deadline = Date.now() + WAIT_MS;
 		for (;;) {
 			const now = await probe();
@@ -142,6 +158,16 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 			await sleep(POLL_MS);
 		}
 	};
+
+	/** What a read-only control answers for a service it can't reach with the read token, or for `stop` and `set`. */
+	const noRead = (record: ServiceRecord): Outcome<never> =>
+		noReadToken(record.version, deps.version);
+	const refused = (command: string): Outcome<never> =>
+		failure(
+			"access.read_only",
+			`This run is read-only, and \`shipfr ${command}\` writes, so it was refused. Nothing was written.`,
+			{ details: { command, access: "read", where: "cli" } },
+		);
 
 	const notRunning = (
 		state: ServiceFilesState,
@@ -172,6 +198,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 		async status() {
 			return guard(async () => {
 				const now = await settle();
+				if (now.kind === "no_read_token") return noRead(now.record);
 				if (now.kind === "busy") return unresponsive(now, files);
 				// The settings the next start uses, read now: a running service reports the ones it started with.
 				const saved = await settings.read();
@@ -186,6 +213,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				const port = portOf(input, deps.env, saved);
 				if (!port.ok) return port;
 				const before = await settle();
+				if (before.kind === "no_read_token") return noRead(before.record);
 				if (before.kind === "running") return already(before.status);
 				if (before.kind === "busy") return unresponsive(before, files);
 				if (deps.execPath === undefined || deps.entry === undefined) {
@@ -228,6 +256,8 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				while (Date.now() < deadline) {
 					await sleep(POLL_MS);
 					const now = await probe();
+					// Another start won the race with a service from before the read token.
+					if (now.kind === "no_read_token") return noRead(now.record);
 					if (now.kind === "running") {
 						return success({
 							outcome: now.status.pid === child.pid ? "started" : "already_running",
@@ -267,6 +297,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 					const idle = idleOf(deps.env);
 					if (!idle.ok) return idle;
 					const before = await settle();
+					if (before.kind === "no_read_token") return noRead(before.record);
 					if (before.kind === "running") return already(before.status);
 					if (before.kind === "busy") return unresponsive(before, files);
 					await files.removeStale({ unreachable: before.unreachable });
@@ -306,6 +337,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 					if (result.kind === "held") {
 						// Another start won the lock a moment ago.
 						const now = await settle();
+						if (now.kind === "no_read_token") return noRead(now.record);
 						if (now.kind === "running") return already(now.status);
 						return now.kind === "busy"
 							? unresponsive(now, files)
@@ -322,6 +354,8 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 		},
 
 		async stop() {
+			// The read-only CLI refuses it first; a read-only control never sends the token a stop needs.
+			if (readOnly) return refused("service stop");
 			return guard(async () => {
 				const before = await settle();
 				if (before.kind === "busy") return unresponsive(before, files);
@@ -362,6 +396,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				const start = await control.start({});
 				if (!start.ok) return start;
 				const now = await probe();
+				if (now.kind === "no_read_token") return noRead(now.record);
 				if (now.kind !== "running") {
 					return failure("service.unavailable", "The service stopped right after it started.", {
 						hint: "Run `shipfr open` again.",
@@ -375,7 +410,9 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 						{ hint: "Run `shipfr service stop`, then `shipfr open` again." },
 					);
 				}
-				const client = createServiceClient({ address: record.address, token: record.token });
+				const token = tokenOf(record);
+				if (token === undefined) return noRead(record);
+				const client = createServiceClient({ address: record.address, token });
 				const shown = await client.showProject(scope);
 				let project: WebOpen["project"] = null;
 				if (shown.ok) {
@@ -399,6 +436,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 		},
 
 		async set(input) {
+			if (readOnly) return refused("service set");
 			return guard(async () => {
 				const written = await settings.set(input);
 				const now = await probe();
@@ -561,4 +599,24 @@ async function guard<T>(
 function unexpected(text: string): string {
 	const said = text.trim();
 	return `Unexpected error: ${/[.!?]$/.test(said) ? said : `${said}.`} This is a bug in ShipFR.`;
+}
+
+/** Under read-only, what to ask for: the read-only CLI refuses `service stop` (ADR 0035). */
+export const READ_ONLY_RESTART_HINT =
+	"Ask the person you work with to run `shipfr service stop`; the next call starts the service of this version.";
+
+/**
+ * A running service whose record has no read token: one from before ADR 0035, which a read-only caller never uses with
+ * the token.
+ */
+export function noReadToken(running: string, mine: string): Outcome<never> {
+	return {
+		ok: false,
+		error: {
+			code: "service.version_mismatch",
+			message: `The running ShipFR service (version ${running}) has no read token, so this read-only connection can't use it and the call was not sent. Nothing was written.`,
+			hint: READ_ONLY_RESTART_HINT,
+			details: { service_version: running, version: mine, reason: "no_read_token" },
+		},
+	};
 }

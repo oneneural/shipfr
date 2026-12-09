@@ -65,6 +65,11 @@ export interface McpControl {
 		readonly agent?: string;
 		/** The runner the environment names (`SHIPFR_RUNNER`, ADR 0030), recorded on attempts the session starts. */
 		readonly runner?: ExecutionRunnerInput;
+		/**
+		 * A read-only session (`--read-only` or `SHIPFR_READ_ONLY`, ADR 0035): every call carries the service's read token,
+		 * so the service refuses each write with `access.read_only`.
+		 */
+		readonly read_only?: boolean;
 	}): Promise<Outcome<null>>;
 	/** `shipfr mcp setup`: prints a client's configuration, and with `write` adds ShipFR's entry to its file. */
 	setup(input: McpSetupInput): Promise<Outcome<McpSetup>>;
@@ -103,6 +108,8 @@ export interface McpSetupInput {
 	/** The entry's name: `shipfr` when left out. */
 	readonly name?: string;
 	readonly agent?: string;
+	/** The entry starts a read-only server: `mcp start --read-only` (ADR 0035). */
+	readonly read_only?: boolean;
 	/** Writes the entry; without it nothing is written. */
 	readonly write?: boolean;
 	/** With `write`: an entry of that name with another `command` or `args` gets ShipFR's two values. */
@@ -141,7 +148,7 @@ export interface McpSetupWrite {
 	readonly lines: readonly string[];
 }
 
-export type McpCheckName = "shipfr" | "project" | "agent" | "service" | "mcp" | "client";
+export type McpCheckName = "shipfr" | "project" | "agent" | "service" | "mcp" | "access" | "client";
 export type McpCheckStatus = "ok" | "warn" | "fail" | "skipped";
 
 /** One check of `shipfr mcp doctor`, in the order they run. */
@@ -159,6 +166,11 @@ export interface McpDoctorInput {
 	/** Also checks that client's configuration holds an entry for ShipFR. */
 	readonly client?: McpClientName;
 	readonly agent?: string;
+	/**
+	 * Checks `mcp start --read-only` (ADR 0035): its `server_info` must say `access: "read"`, and the client's entry, with
+	 * `client`, must start it with `--read-only`.
+	 */
+	readonly read_only?: boolean;
 }
 
 /** The project a server resolves from its folder, as `server_info` and `mcp doctor` report it. */
@@ -220,6 +232,11 @@ export interface ServerInfo {
 		readonly hint: string | null;
 		readonly details: Readonly<Record<string, unknown>>;
 	} | null;
+	/**
+	 * What this connection may do (ADR 0035): `read` when it carries the service's read token, so every write is refused
+	 * with `access.read_only`; `write` otherwise.
+	 */
+	readonly access: "read" | "write";
 	readonly service: {
 		/** The version of the service its calls go through; null when none answers. */
 		readonly version: string | null;

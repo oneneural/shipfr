@@ -1540,6 +1540,20 @@ While `shipfr service start` has a service running, every command goes through i
   The request may have been applied, so the CLI doesn't send it again; check with `issue show`.
   A write run with `--idempotency-key` can simply be run again with the same key, and the hint says so.
 
+## Read-only
+
+`--read-only`, one global option anywhere on the line, or `SHIPFR_READ_ONLY` in the environment (any value but empty or `0`) makes a run read-only, for an agent that should only look ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#read-only-through-mcp-the-cli-and-http-ship-190-calls-3-5)).
+Setting the variable empty for one command (`SHIPFR_READ_ONLY= shipfr ...`) turns it off: it guards an agent's mistakes, not an agent that means to write. Prefer the flag where you can: a ShipFR from before it refuses `--read-only` and doesn't run, but ignores the variable and writes.
+
+- **Every method call goes through the service** with its read token, never in-process: a read answers as usual, and every write answers `access.read_only` (exit 5) before it runs, so nothing is written. `issue next --claim` is a write; `issue next` alone is a read.
+- **The service is started** when none runs, as MCP starts it. A call it never ran (it stopped, or was stopping) is sent once more to a new one.
+- **A service of another version** is refused with `service.version_mismatch` (exit 6) instead of running in-process, and so is one whose record has no read token (from before it); the full token is never used instead. The hint asks the person you work with to run `shipfr service stop`.
+- **The CLI's own writes** are refused by the CLI with `access.read_only`, `details: { command, access: "read", where: "cli" }`: `backup restore` (any mode, `--into` too), `backup trust`, `service set`, `service stop`, and `mcp setup --write` under the variable alone. `backup create --output` is refused with the review key (`details.reason: "review_key"`) and runs with `--no-review-key`.
+- **These run in this process,** reading: `doctor`, and the exports to a new file (`export archive`, `export site`, `backup create --output --no-review-key`, and `diagnostics --output`, which reads the diagnostics through the service). `service start`, `service status`, `open` and `completion` change no record and run as usual, and send only the read token, even to see that a service they start answers.
+- **`--output` names a new file only.** `export bundle --output` and `release changelog --output`, which replace their file in a normal run, refuse a file already there under read-only, a ShipFR record or any other: `export.exists` (exit 4), `details: { path, command, access: "read", where: "cli" }`, and the file is left as it was. The other exports never replace a file in any mode.
+- **`mcp setup --read-only`** writes `shipfr mcp start --read-only` into the client's entry; under the variable alone it prints that entry and `--write` is refused, since an agent's environment sets it ([setting up an MCP client](#setting-up-an-mcp-client)).
+- **It is not a sandbox.** An agent that runs a shell as you can still edit the files, read the full token from `service/service.json`, run a command with the variable empty, or call the service as the board's page does. The variable refuses `mcp setup --write`, but not `--read-only --write --replace`, and the agent can drop the variable: it guards mistakes, not an agent that sets it itself. Use the agent client's own sandbox for that.
+
 ## Doctor
 
 `shipfr doctor [--project <ref> | --all] [--links]` says what is wrong with this machine's ShipFR and how to fix each thing, and changes nothing ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#shipfr-doctor-ship-147-call-3-go-note-2), [how core checks](../../core/docs/doctor.md)). The command is `doctor`.
@@ -1606,6 +1620,7 @@ Only these differ:
   `issue_ready` is `issue ready`, 20 rows when `limit` is left out ([ready work](#ready-work)).
 - `issue_edit`, `issue_block` and `issue_unblock` require `expected_revision`. `issue_edit` doesn't take the blocked keys: blocks go through `issue_block` and `issue_unblock`.
 - MCP never runs in-process: a running service of another version is the error `service.version_mismatch`, not a warning, and nothing is written.
+- `mcp start --read-only` (or with `SHIPFR_READ_ONLY`) serves a [read-only](#read-only) session: every tool listed, every write tool answering `access.read_only`, and `server_info.access` `read` ([the tools](../../mcp/docs/tools.md#read-only)).
 - A keyed `issue_create` or `issue_edit` (`idempotency_key`) whose answer was lost is sent once more; an unkeyed one never is.
   `issue_claim` (with `start` too), `issue_renew` and `issue_release` are sent once more too: a repeat by the same holder changes nothing more.
   The resend waits (up to 5 s) until the service that lost the answer answers again or is gone.
@@ -1644,14 +1659,16 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
 - `config.state` is what the file held before: `absent` (no file), `missing_entry`, `same` (the same `command` and `args`, whatever else the entry holds) or `differs`, with `current` the entry it holds.
   `write` is null without `--write`; with it, `change` is `added`, `replaced` (`--replace`) or `unchanged` (nothing written, `lines` empty).
 - `--agent` must name a profile (`invalid_input` with `details.agents` otherwise).
+  With `--read-only` the entry's `args` are `["mcp", "start", "--read-only"]`, then `--agent <name>` when given; under `SHIPFR_READ_ONLY` alone `--write` is refused ([read-only](#read-only)). In Claude Code's shared `.mcp.json`, a read-only entry makes every collaborator's agent read-only.
   Warnings: `setup.agent_shared` (`--agent` in Claude Code's shared `.mcp.json`), `scope.no_project` (Codex set up outside a project).
   From another Git worktree, Claude Code's file is the registered checkout's and `meta.worktree` names the worktree.
   Through a repository binding, it is `.mcp.json` in the bound checkout (the folder `project bind` ran in), `meta.binding` names the route, and from another worktree the text says the file was written in the bound checkout.
   `mcp doctor`'s `project` check and `McpProject` carry `route` (`descriptor`, `worktree` or `binding`) and `binding`.
-- `mcp doctor`: `checks` (each `name`: `shipfr`, `project`, `agent`, `service`, `mcp`, `client`; `status`: `ok`, `warn`, `fail` or `skipped`; `message`, `hint`, `details`), `project` (`uid`, `key`, `name`, `path`, `state`, `workflow`, `worktree`), `protocol_version`,
+- `mcp doctor`: `checks` (each `name`: `shipfr`, `project`, `agent`, `service`, `mcp`, `access`, `client`; `status`: `ok`, `warn`, `fail` or `skipped`; `message`, `hint`, `details`), `project` (`uid`, `key`, `name`, `path`, `state`, `workflow`, `worktree`), `protocol_version`,
   `protocol_versions` and `tools` (`count`, `names`).
   Warnings: `mcp.path_mismatch`, `mcp.client_not_configured` (`details.paths` read; `details.written` when only the checkout setup wrote in, not this worktree, has the entry),
   `mcp.client_entry_differs` (ShipFR's entry, by command `shipfr` or name `shipfr`, runs something else; other tools' entries are never reported).
+  With `--read-only` (or `SHIPFR_READ_ONLY`) it starts `mcp start --read-only` and adds the check `access`, which passes when `server_info` says `access: "read"` and fails `mcp.handshake_failed` (`details.reason: "access"`) otherwise; with `--client`, an entry without `--read-only` warns `mcp.client_entry_differs` with the hint `shipfr mcp setup <client> --read-only --write --replace`.
   The first failed check is the error, with every check in `details.checks`; in text the checks are printed on stdout above the error.
 
 ## Service records
@@ -1901,6 +1918,7 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
   `details.reasons` lists every reason ([moving](#moving-an-issue)).
   Nothing was written.
 - `access.read_only` (`validation_failed`, exit 5): the service refused a read-only connection's call (the read token, [ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#the-refusal-ship-190-call-2)): a write method, `nextIssue` with `claim`, `listControls` with `runner`, the stop or the web app's key. `details` has `method` (or `route`) and `access: "read"`. Hint `Ask the person you work with to make this change.` Nothing was written.
+  The [read-only](#read-only) CLI's own refusals carry `details.command` and `where: "cli"` instead.
 - `review.person_required` (`validation_failed`): `issue approve` or `issue request-changes` without a terminal on standard input and output, or with `--json` (`details.reason`); through the service, a token call without the CLI's terminal mark. Nothing was written ([plan reviews](#plan-reviews)).
   Also an `--override` whose refusal includes `plan_approval`, made without a terminal or with `--json` (`details.reason: "plan_approval"`, `details.reasons`) ([moving](#moving-an-issue)).
 - `request.person_required` (`validation_failed`): `request answer` of a request a person must answer, without a terminal or with `--json`; or `request withdraw` by someone other than the asker, likewise. Nothing was written ([requests](#requests)).
@@ -1948,9 +1966,9 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
   Retryable once checked; `details.sent` says whether the request left.
 - `service.refused` (`store_unavailable`): the service refused the request: no or a wrong token (or, from a browser, no valid session), or a foreign Host or Origin, or on a network address a peer outside the local network; `details.reason` is `token`, `host`, `origin` or `peer`.
   The CLI reads the token from the service's own record, so this means another program's request or a record replaced by hand.
-- `service.version_mismatch` (`store_unavailable`): MCP only: the running service is another version of ShipFR, so the call was not sent and nothing was written.
+- `service.version_mismatch` (`store_unavailable`): MCP, or the [read-only](#read-only) CLI: the running service is another version of ShipFR (or, read-only, has no read token: `details.reason: "no_read_token"`), so the call was not sent and nothing was written.
   Run `shipfr service stop`; the next call starts this version.
-  For CLI commands it is a warning and the command runs in-process.
+  For other CLI commands it is a warning and the command runs in-process.
 - `service.start_failed` (`io_failure`): `service start`: the service couldn't start (its port is taken, the data folder can't be written); `details.log_tail` has the log's last lines.
   A taken port has `details.reason: "port_in_use"`, `port` and `host`: the service never moves to another port.
   Nothing is left running, and no lock or record.

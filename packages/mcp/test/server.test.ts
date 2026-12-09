@@ -2743,12 +2743,36 @@ describe("server_info", () => {
 				binding: null,
 			},
 			project_problem: null,
+			access: "write",
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
 		expect(data.tools.count).toBe(77);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
+	});
+
+	it("says access read, and the instructions say so, on a read-only server (ADR 0035)", async () => {
+		const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+		const server = runMcpServer({
+			api: fakeApi({ showProject: ok(project) }),
+			cwd: CWD,
+			version: "1.2.3",
+			transport: serverSide,
+			holder: { token: "", actor: "ship-cl" },
+			access: "read",
+		});
+		open.push(server);
+		const client = new Client({ name: "test", version: "0" });
+		await client.connect(clientSide);
+		open.push(client);
+		const { envelope } = await call(client, "server_info");
+		expect((envelope.data as ServerInfo).access).toBe("read");
+		expect(client.getInstructions()?.split("\n").at(-1)).toBe(
+			"- This session is read-only: every tool that changes ShipFR is refused with access.read_only. Read, then tell the person what to change.",
+		);
+		const { tools } = await client.listTools();
+		expect(tools).toHaveLength(TOOLS.length);
 	});
 
 	it("never fails for a missing project: it says why, and warns", async () => {
