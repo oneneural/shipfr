@@ -28,7 +28,7 @@ pnpm check
 
 ## Your first change
 
-1. Pick an issue labelled [good first issue](https://github.com/oneneural/shipfr/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22), and say in a comment that you're taking it.
+1. Pick an open issue labelled [good first issue](https://github.com/oneneural/shipfr/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22), and say in a comment that you're taking it.
 2. Branch from `main`:
 
    ```bash
