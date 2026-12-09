@@ -1,5 +1,4 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { homedir } from "node:os";
 import {
 	API_ROUTES,
 	ERROR_CATEGORY,
@@ -84,6 +83,11 @@ export interface ServiceAppOptions {
 	 * this name, whatever the request said (SHIP-271.8, ADR 0023). None: no actor.
 	 */
 	readonly user?: string;
+	/**
+	 * The data folder and the OS user's home (ADR 0034, 2026-12-09): places ShipFR's words may name that an answer
+	 * doesn't, replaced whole for a page off loopback. None: only the answer's own places and the projects'.
+	 */
+	readonly places?: { readonly dataFolder?: string; readonly home?: string };
 	/**
 	 * Set when the service listens on the local network (ADR 0022): it also answers requests for `addresses()` (this
 	 * machine's own IPv4 addresses) on its port, from a peer on this machine or a private network. None: 127.0.0.1 only.
@@ -182,20 +186,22 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	 */
 	const offLoopback = (c: Context): boolean =>
 		vias.get(c) === "browser" && options.network !== undefined && !isLoopbackPeer(peerOf(c));
-	/** The places every answer may name in its words: the data folder and the user's home. */
-	const ownPlaces = (): string[] =>
-		[options.status(0).data_folder, homedir()].filter((place) => place !== "");
+	/** The data folder and the home, for every answer's words. */
+	const own = [options.places?.dataFolder, options.places?.home].filter(
+		(place): place is string => place !== undefined && place !== "",
+	);
 	/**
-	 * An answer as the request's page may be told it. When ShipFR's words in it name a path, the places every
-	 * registered project names join the answer's own, so a folder with a space in it is replaced whole wherever the
-	 * words name it.
+	 * An answer as the request's page may be told it. Its words name the projects' folders unquoted, so a folder with
+	 * a space in it is replaced whole by its place: the answer's own, the data folder and the home, and the places
+	 * every registered project names when the words name any path the answer doesn't name exactly (a search's warning
+	 * about another project). The home, a parent of most projects, never counts as naming one.
 	 */
 	const shown = async <T>(c: Context, value: T): Promise<T> => {
 		if (!offLoopback(c)) return value;
-		// The data folder (the search index's and the runtime store's files) and the home first; the projects' places
-		// are asked for only when the words name another.
-		const own = ownPlaces();
-		if (!saysAnotherPath(value, own)) return forOffLoopback(value, own);
+		const data = options.places?.dataFolder;
+		if (!saysAnotherPath(value, data === undefined || data === "" ? [] : [data])) {
+			return forOffLoopback(value, own);
+		}
 		const listed = await api.listProjects().catch(() => undefined);
 		return forOffLoopback(value, [...own, ...(listed?.ok === true ? placesIn(listed.value) : [])]);
 	};
@@ -579,7 +585,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			lastEventId: c.req.header("last-event-id"),
 			heartbeatMs,
 			...(activity === undefined ? {} : { activity }),
-			...(offLoopback(c) ? { shown: <E>(event: E): E => forOffLoopback(event, ownPlaces()) } : {}),
+			...(offLoopback(c) ? { shown: <E>(event: E): E => forOffLoopback(event, own) } : {}),
 		});
 		return new Response(body, {
 			headers: {

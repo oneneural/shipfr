@@ -170,6 +170,8 @@ function service(m: M) {
 		onStop: () => undefined,
 		events,
 		user: "dana",
+		// The service's home is the machine's, a parent of the folder with spaces, as `shipfr service start` passes it.
+		places: { dataFolder: m.data, home: m.home },
 		network: { addresses: () => [HERE] },
 		ownerCheck: async () => ({ kind: "owner" }) as const,
 	});

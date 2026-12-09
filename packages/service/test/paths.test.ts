@@ -250,10 +250,19 @@ describe("saysAnotherPath", () => {
 			true,
 		);
 		expect(
+			saysAnotherPath({ warnings: [{ message: "The data folder /data is full." }] }, ["/data"]),
+		).toBe(false);
+		// A path under a known place may be a folder with a space that only the projects' places name whole.
+		expect(
+			saysAnotherPath({ warnings: [{ message: "/home/dana/My Projects/x is on spike." }] }, [
+				"/home/dana",
+			]),
+		).toBe(true);
+		expect(
 			saysAnotherPath({ warnings: [{ message: "The index /data/index.sqlite is damaged." }] }, [
 				"/data",
 			]),
-		).toBe(false);
+		).toBe(true);
 		expect(saysAnotherPath({ warnings: [{ message: "open / closed" }], body: "/etc/hosts" })).toBe(
 			false,
 		);

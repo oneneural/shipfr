@@ -810,23 +810,24 @@ describe("a page off loopback is told no place on this machine (ADR 0034, 2026-1
 		});
 		expect(JSON.stringify(outcome)).not.toContain("/home/dana");
 	});
-	it("knows the data folder as a place, spaces and all, and asks for the projects' places only for another", async () => {
+	/** A service whose reads each warn in `said[method]`, and whose `listProjects` names `projects`. */
+	const warning = (
+		places: { dataFolder: string; home: string },
+		said: Record<string, string>,
+		projects: string[],
+	) => {
 		const { fromPage } = setup();
-		const data = "C:\\Users\\Dana Smith\\AppData\\Local\\shipfr";
 		const calls: string[] = [];
-		const warnings: Record<string, string> = {
-			search: `The search index ${data}\\index.sqlite is damaged; ShipFR rebuilds it.`,
-			listIssues: "/srv/My Work/side is on spike, not its home branch main.",
-		};
 		const api = Object.fromEntries(
 			Object.keys(API_ROUTES).map((name) => [
 				name,
 				async (): Promise<Outcome<unknown>> => {
 					calls.push(name);
 					if (name === "listProjects") {
-						return { ok: true, value: { projects: [{ path: "/srv/My Work/side" }] }, warnings: [] };
+						const listed = projects.map((path) => ({ path }));
+						return { ok: true, value: { projects: listed }, warnings: [] };
 					}
-					const message = warnings[name] ?? "";
+					const message = said[name] ?? "";
 					return {
 						ok: true,
 						value: {},
@@ -839,11 +840,12 @@ describe("a page off loopback is told no place on this machine (ADR 0034, 2026-1
 			api,
 			token: TOKEN,
 			port: () => PORT,
-			status: (requests) => ({ ...status(requests), data_folder: data }),
+			status,
 			onStop: () => undefined,
 			network: { addresses: () => [HERE] },
+			places,
 		});
-		const ask = async (method: "search" | "listIssues"): Promise<string> => {
+		const ask = async (method: "search" | "listIssues"): Promise<string | undefined> => {
 			const response = await served.request(
 				`${NETWORK}${API_ROUTES[method]}`,
 				{
@@ -856,18 +858,54 @@ describe("a page off loopback is told no place on this machine (ADR 0034, 2026-1
 				},
 				{ incoming: { socket: { remoteAddress: PEER } } },
 			);
-			return await response.text();
+			const outcome = (await response.json()) as { warnings: { message: string }[] };
+			return outcome.warnings[0]?.message;
 		};
-		const search = JSON.parse(await ask("search")) as { warnings: { message: string }[] };
-		expect(search.warnings[0]?.message).toBe(
+		return { ask, calls };
+	};
+
+	it.each([
+		["POSIX", "/home/dana", "/home/dana/.local/share/shipfr", "/home/dana/My Projects/side atlas"],
+		[
+			"Windows",
+			"C:\\Users\\Dana Smith",
+			"C:\\Users\\Dana Smith\\AppData\\Local\\shipfr",
+			"C:\\Users\\Dana Smith\\My Projects\\atlas",
+		],
+	])(
+		"replaces a project's folder with spaces under the home whole, though the answer names it nowhere (%s)",
+		async (_system, home, dataFolder, project) => {
+			const { ask, calls } = warning(
+				{ dataFolder, home },
+				{ listIssues: `${project} is on spike, not its home branch main.` },
+				[project],
+			);
+			// The home is a parent of the folder, never a name for it: the projects' places are asked for.
+			expect(await ask("listIssues")).toBe(
+				"a folder on the machine ShipFR runs on is on spike, not its home branch main.",
+			);
+			expect(calls).toStrictEqual(["listIssues", "listProjects"]);
+		},
+	);
+
+	it("knows the data folder as a place, spaces and all, and asks for the projects' places only for another", async () => {
+		const home = "C:\\Users\\Dana Smith";
+		const dataFolder = `${home}\\AppData\\Local\\shipfr`;
+		const { ask, calls } = warning(
+			{ dataFolder, home },
+			{
+				listIssues: `The data folder ${dataFolder} can't be written.`,
+				search: `The search index ${dataFolder}\\index.sqlite is damaged; ShipFR rebuilds it.`,
+			},
+			[],
+		);
+		expect(await ask("listIssues")).toBe(
+			"The data folder a folder on the machine ShipFR runs on can't be written.",
+		);
+		expect(calls).toStrictEqual(["listIssues"]);
+		expect(await ask("search")).toBe(
 			"The search index a folder on the machine ShipFR runs on is damaged; ShipFR rebuilds it.",
 		);
-		expect(calls).toStrictEqual(["search"]);
-		const listed = JSON.parse(await ask("listIssues")) as { warnings: { message: string }[] };
-		expect(listed.warnings[0]?.message).toBe(
-			"a folder on the machine ShipFR runs on is on spike, not its home branch main.",
-		);
-		expect(calls).toStrictEqual(["search", "listIssues", "listProjects"]);
 	});
 
 	it("blanks an image's refusal and a thrown error off loopback, and not on loopback", async () => {

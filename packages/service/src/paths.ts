@@ -78,13 +78,14 @@ export function withoutPaths(text: string, places: readonly string[] = []): stri
  */
 type Matcher = RegExp | null;
 
-function matcherOf(places: Iterable<string>): Matcher {
+function matcherOf(places: Iterable<string>, exact = false): Matcher {
 	const list = [...new Set(places)]
 		.map((place) => place.replace(/(?<=.)[/\\]+$/, ""))
 		.filter((place) => place.length > 1)
 		.sort((a, b) => b.length - a.length);
 	if (list.length === 0) return null;
-	return new RegExp(`${BEFORE}(?:${list.map(escaped).join("|")})(?:[/\\\\]${RUN}*?)?${ENDS}`, "g");
+	const under = exact ? "" : `(?:[/\\\\]${RUN}*?)?`;
+	return new RegExp(`${BEFORE}(?:${list.map(escaped).join("|")})${under}${ENDS}`, "g");
 }
 
 function said(text: string, places: Matcher): string {
@@ -139,13 +140,14 @@ export function placesIn(value: unknown): string[] {
 }
 
 /**
- * Whether ShipFR's words in a value name an absolute path that is none of the places the value names, nor `also`:
- * only then are the projects' places worth asking for.
+ * Whether ShipFR's words in a value name an absolute path that isn't exactly one of the places the value names, nor
+ * `also`: only then are the projects' places worth asking for. Exactly, since a path under a place may be a folder
+ * with a space in it ("/home/dana/My Projects/atlas" under "/home/dana") that only the projects' places name whole.
  */
 export function saysAnotherPath(value: unknown, also: readonly string[] = []): boolean {
 	const found = new Set<string>(also);
 	gather(value, found);
-	const places = matcherOf(found);
+	const places = matcherOf(found, true);
 	const other = (text: string): boolean =>
 		SAYS_A_PATH.test(places === null ? text : text.replace(places, "$1"));
 	const look = (item: unknown): boolean => {
