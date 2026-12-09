@@ -12,16 +12,17 @@ import { browser, DIST, js, openPage, serveDist, siteUrl } from "./harness.ts";
 const LIGHT_BACKGROUND = "oklch(0.99 0.003 120)";
 const DARK_BACKGROUND = "oklch(0.145 0.01 128)";
 
-/** Clicks the visible switch button for a choice (the docs have a second switch in the phone menu). */
+/** Opens the visible theme menu and chooses (the docs have a second theme button in the phone menu). */
 async function choose(page: Page, choice: "system" | "light" | "dark"): Promise<void> {
-	await page.locator(`[data-theme-option="${choice}"]:visible`).first().click();
+	await page.locator("[data-theme-button]:visible").click();
+	await page.locator(`[data-theme-option="${choice}"]:visible`).click();
 }
 
-/** The theme the page paints in, and the `aria-pressed` of every switch button for `choice`. */
-async function themeOf(page: Page, choice: string): Promise<{ theme: string; pressed: string[] }> {
+/** The theme the page paints in, and the `aria-checked` of every theme menu's row for `choice`. */
+async function themeOf(page: Page, choice: string): Promise<{ theme: string; checked: string[] }> {
 	return js(
 		page,
-		`({ theme: document.documentElement.dataset.theme, pressed: [...document.querySelectorAll('[data-theme-option="${choice}"]')].map((b) => b.getAttribute("aria-pressed")) })`,
+		`({ theme: document.documentElement.dataset.theme, checked: [...document.querySelectorAll('[data-theme-option="${choice}"]')].map((row) => row.getAttribute("aria-checked")) })`,
 	);
 }
 
@@ -33,17 +34,17 @@ describe.skipIf(browser === null)("the site's base", () => {
 		const { page, url, pageErrors, close } = await openPage("/", { colorScheme: "light" });
 		try {
 			await choose(page, "dark");
-			expect(await themeOf(page, "dark")).toEqual({ theme: "dark", pressed: ["true"] });
+			expect(await themeOf(page, "dark")).toEqual({ theme: "dark", checked: ["true"] });
 			await page.goto(`${url}/docs/`);
 			const docs = await themeOf(page, "dark");
 			expect(docs.theme).toBe("dark");
-			expect(docs.pressed.length).toBeGreaterThan(0);
-			expect(docs.pressed.every((pressed) => pressed === "true")).toBe(true);
+			expect(docs.checked.length).toBeGreaterThan(0);
+			expect(docs.checked.every((checked) => checked === "true")).toBe(true);
 			expect(await backgroundOf(page)).toBe(DARK_BACKGROUND);
 
 			await choose(page, "light");
 			await page.goto(`${url}/`);
-			expect(await themeOf(page, "light")).toEqual({ theme: "light", pressed: ["true"] });
+			expect(await themeOf(page, "light")).toEqual({ theme: "light", checked: ["true"] });
 			expect(await backgroundOf(page)).toBe(LIGHT_BACKGROUND);
 
 			// System follows the operating system, live.
@@ -120,7 +121,7 @@ describe.skipIf(browser === null)("the site's base", () => {
 			try {
 				expect(await themeOf(page, "system"), path).toEqual({
 					theme: "light",
-					pressed: expect.arrayContaining(["true"]),
+					checked: expect.arrayContaining(["true"]),
 				});
 				await choose(page, "dark");
 				expect((await themeOf(page, "dark")).theme, path).toBe("dark");

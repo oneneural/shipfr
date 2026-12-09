@@ -11,7 +11,7 @@ import { browser, js, openPage } from "./harness.ts";
 // The landing page, in Chrome against the built site (harness.ts): the approved copy in its order and within its rules,
 // the install command's copy button, the split hero (its layout for the screen, the tilted window, the hero video and
 // the terminal typing in step with it, under reduced motion, when the video fails and when it never loads), the phone's
-// menu and theme button, no sideways scroll at 390 and 320 px, axe in both themes, no request to another origin, and
+// menu and theme menu, no sideways scroll at 390 and 320 px, axe in both themes, no request to another origin, and
 // the page's meta.
 
 const VIDEO = "**/video/*.mp4";
@@ -962,19 +962,21 @@ describe.skipIf(browser === null)("the landing page", () => {
 			await dialog.waitFor({ state: "hidden" });
 			expect(await js(page, `document.activeElement.getAttribute("aria-label")`)).toBe("Menu");
 
-			const cycle = page.locator("[data-theme-cycle]");
+			// The theme button opens its menu, as on a desktop (theme-menu.e2e.test.ts has the rest).
+			const theme = page.locator("[data-theme-button]");
 			const choices: string[] = [];
-			for (let click = 0; click < 3; click += 1) {
-				await cycle.click();
+			for (const choice of ["light", "dark", "system"]) {
+				await theme.click();
+				await page.locator(`[data-theme-option="${choice}"]`).click();
 				choices.push(await js(page, "document.documentElement.dataset.themeChoice"));
 			}
 			expect(choices).toEqual(["light", "dark", "system"]);
-			expect(await cycle.getAttribute("aria-label")).toBe("Theme: System");
+			expect(await theme.getAttribute("aria-label")).toBe("Theme: System");
 
 			// Tap targets: 34 px for an icon button, both ways (the copy buttons are what a finger hits, not their box),
 			// and 40 px tall for the main buttons.
 			for (const [selector, least, square] of [
-				["[data-theme-cycle]", 34, true],
+				["[data-theme-button]", 34, true],
 				["header button[aria-label='Menu']", 34, true],
 				["[data-hero] [data-copy]", 34, true],
 				["[data-sign-off] [data-copy]", 34, true],

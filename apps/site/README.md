@@ -24,9 +24,9 @@ The build runs `astro build --force`, which clears Astro's content cache (`node_
 | `src/styles/tokens.css` | The tokens, on `[data-theme]`, with a `prefers-color-scheme` fallback for a page without JavaScript |
 | `src/styles/global.css` | Tailwind, `@astrojs/starlight-tailwind`, the fonts, and Starlight's colours from the tokens |
 | `src/styles/docs.css` | The docs' look: Starlight's sidebar, page, callouts, table of contents and pager restyled with the tokens |
-| `src/lib/theme.ts` | The System, Light and Dark choice, stored under Starlight's key `starlight-theme` |
-| `src/components/` | `ThemeScript` (Starlight's ThemeProvider too), `ThemeSwitch` (Starlight's ThemeSelect too, and the phone's theme button), `ThemeIcon`, `Nav`, `Footer`, `DocsFooter` (Starlight's Footer) |
-| `src/components/docs/` | `Header`, `PageTitle` and `MobileMenuFooter` (Starlight's, with the site's lockup, the breadcrumb, and GitHub and the theme switch in the phone's menu), `ComingSoon` and `Screenshot` for the pages, `GitHubMark` |
+| `src/lib/theme.ts` | The System, Light and Dark choice, stored under Starlight's key `starlight-theme`; the theme menu's labels and keys |
+| `src/components/` | `ThemeScript` (Starlight's ThemeProvider too), `ThemeSwitch` (the theme: one icon button with a native popover menu of System, Light and Dark, at every width, hidden without JavaScript; Starlight's ThemeSelect too), `ThemeIcon`, `Nav`, `Footer`, `DocsFooter` (Starlight's Footer) |
+| `src/components/docs/` | `Header`, `PageTitle` and `MobileMenuFooter` (Starlight's, with the site's lockup, the breadcrumb, the theme button in the header at every width, and GitHub in the phone's menu), `ComingSoon` and `Screenshot` for the pages, `GitHubMark` |
 | `src/lib/docs-regions.ts` | The docs' HTML step, a hast plugin on Astro's Markdown processor (Sätteri): each table in a focusable region named after the heading above it, and each `<ComingSoon />` named after its section. `src/lib/regions.ts` keeps a page's region names apart |
 | `src/components/landing/` | The landing page's sections, the copy box, and `MobileMenu.tsx`, the phone's menu and the site's only React island |
 | `src/components/ui/` | shadcn/ui on Base UI: `button.tsx`, `sheet.tsx` (with `cn` in `src/lib/utils.ts`) |

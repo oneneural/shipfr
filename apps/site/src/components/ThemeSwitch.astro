@@ -1,67 +1,219 @@
 ---
 /**
- * The System, Light and Dark switch: three icon buttons in one group, each with its label and `aria-pressed`. On the
- * landing pages (components/Nav.astro) and, as Starlight's ThemeSelect, in the docs, so every page shares one choice.
- * Without JavaScript the page follows the system, and System shows pressed. Its script also drives the phone's single
- * button (`data-theme-cycle`, in Nav.astro), which steps System, Light, Dark.
+ * The theme control (SHIP-361): one icon button, showing the current choice's icon, that opens a menu of System, Light
+ * and Dark with the current one checked. On the landing pages at every width (components/Nav.astro) and, as Starlight's
+ * ThemeSelect, in the docs, so every page shares one choice. The menu is a native popover: the browser opens and
+ * closes it, puts it above everything and closes it on Esc or a click outside; the script below adds the menu-button
+ * pattern's keys and applies the choice. Without JavaScript the page follows the system and the button is hidden, since
+ * no choice could be applied. The button is 34 px square, a phone's tap target and the docs' search box's height; the
+ * landing nav makes it 32 px on a desktop, its Install button's height, through `class`.
  */
+import { uniqueId } from "../lib/ids.ts";
+import { THEME_CHOICES, THEME_LABELS, themeName } from "../lib/theme.ts";
+import { cn } from "../lib/utils.ts";
 import ThemeIcon from "./ThemeIcon.astro";
 
-const options = [
-	{ value: "system", label: "System" },
-	{ value: "light", label: "Light" },
-	{ value: "dark", label: "Dark" },
-] as const;
+interface Props {
+	/** More classes for the button, such as its size from a breakpoint. */
+	class?: string;
+}
+
+// Each control has its own menu id and anchor name, so a page can show two.
+const id = uniqueId("theme-menu");
 ---
 
-<div class="theme-switch inline-flex gap-0.5 rounded-lg border border-border-strong p-0.5" role="group" aria-label="Theme">
+<button
+	type="button"
+	class={cn(
+		"grid size-[34px] shrink-0 cursor-pointer place-items-center rounded-lg border border-solid border-border-strong bg-transparent p-0 text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary aria-expanded:bg-muted aria-expanded:text-foreground",
+		Astro.props.class,
+	)}
+	style={`anchor-name: --${id}`}
+	popovertarget={id}
+	aria-haspopup="menu"
+	aria-expanded="false"
+	aria-controls={id}
+	aria-label={themeName("system")}
+	title={themeName("system")}
+	data-theme-button
+>
+	{THEME_CHOICES.map((choice) => <ThemeIcon choice={choice} />)}
+</button>
+<div id={id} popover="auto" role="menu" aria-label="Theme" style={`position-anchor: --${id}`} data-theme-menu>
 	{
-		options.map(({ value, label }) => (
+		THEME_CHOICES.map((choice) => (
 			<button
 				type="button"
-				class="grid h-[26px] w-7 cursor-pointer place-items-center rounded-md border-0 bg-transparent p-0 text-faint transition-colors duration-150 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary aria-pressed:bg-muted aria-pressed:text-foreground"
-				data-theme-option={value}
-				aria-label={label}
-				title={label}
-				aria-pressed={value === "system" ? "true" : "false"}
+				role="menuitemradio"
+				tabindex="-1"
+				aria-checked={choice === "system" ? "true" : "false"}
+				data-theme-option={choice}
 			>
-				<ThemeIcon choice={value} />
+				<ThemeIcon choice={choice} />
+				{THEME_LABELS[choice]}
+				<svg
+					width="15"
+					height="15"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="1.8"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+					data-check
+				>
+					<path d="M20 6 9 17l-5-5" />
+				</svg>
 			</button>
 		))
 	}
 </div>
 
+<style is:global>
+	/* The button shows the current choice's icon, from `data-theme-choice`, set before the first paint (ThemeScript). */
+	[data-theme-button] > [data-icon] {
+		display: none;
+	}
+	:root:not([data-theme-choice="light"], [data-theme-choice="dark"]) [data-theme-button] > [data-icon="system"],
+	:root[data-theme-choice="light"] [data-theme-button] > [data-icon="light"],
+	:root[data-theme-choice="dark"] [data-theme-button] > [data-icon="dark"] {
+		display: block;
+	}
+	/* Without JavaScript the theme script never ran (no data-theme-choice): the page follows the system, no choice. */
+	:root:not([data-theme-choice]) [data-theme-button] {
+		display: none;
+	}
+
+	/*
+	 * The menu (DESIGN.md, menus): the popover's colour, a 1 px border, the md radius, 4 px padding and the popover
+	 * shadow, 4 px under the button with its end edge on the button's, flipped to stay in the viewport. It fades in with
+	 * a 4 px slide and a 0.98 scale over 150 ms, out over 100 ms; nothing moves with reduced motion.
+	 */
+	[data-theme-menu] {
+		inset: auto;
+		margin: 4px 0 0;
+		position-area: bottom span-left;
+		position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+		min-width: 10rem;
+		padding: 4px;
+		border: 1px solid var(--border-strong);
+		border-radius: 8px;
+		background: var(--card);
+		color: var(--foreground);
+		box-shadow:
+			0 8px 24px -8px oklch(0 0 0 / 18%),
+			0 2px 6px -2px oklch(0 0 0 / 10%);
+		overflow: visible;
+		transform-origin: top right;
+		transition:
+			opacity 150ms cubic-bezier(0.16, 1, 0.3, 1),
+			translate 150ms cubic-bezier(0.16, 1, 0.3, 1),
+			scale 150ms cubic-bezier(0.16, 1, 0.3, 1),
+			overlay 150ms allow-discrete,
+			display 150ms allow-discrete;
+	}
+	[data-theme-menu]:not(:popover-open) {
+		opacity: 0;
+		translate: 0 -4px;
+		scale: 0.98;
+		transition-duration: 100ms;
+		transition-timing-function: ease-in;
+	}
+	@starting-style {
+		[data-theme-menu]:popover-open {
+			opacity: 0;
+			translate: 0 -4px;
+			scale: 0.98;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		[data-theme-menu] {
+			transition: none;
+		}
+	}
+
+	/* A row: its icon, its label and a check on the current choice. The focused row, which the arrows and the pointer
+	 * move, has the highlight: the muted fill and a 2 px accent bar at its start (DESIGN.md), 3:1 or more in both. */
+	[data-theme-option] {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		height: 32px;
+		margin: 0;
+		padding: 0 8px;
+		border: 0;
+		border-radius: 6px;
+		background: transparent;
+		color: var(--foreground);
+		font: inherit;
+		font-size: 14px;
+		line-height: 20px;
+		text-align: start;
+		cursor: pointer;
+		outline: none;
+	}
+	[data-theme-option]:focus {
+		background: var(--muted);
+	}
+	[data-theme-option]:focus::before {
+		content: "";
+		position: absolute;
+		inset-block: 6px;
+		inset-inline-start: 0;
+		width: 2px;
+		border-radius: 9999px;
+		background: var(--primary);
+	}
+	[data-theme-option] > [data-icon] {
+		flex: none;
+		color: var(--muted-foreground);
+	}
+	[data-theme-option] > [data-check] {
+		flex: none;
+		margin-inline-start: auto;
+		visibility: hidden;
+	}
+	[data-theme-option][aria-checked="true"] > [data-check] {
+		visibility: visible;
+	}
+	@media (forced-colors: active) {
+		[data-theme-option]:focus {
+			outline: 2px solid Highlight;
+		}
+	}
+</style>
+
 <script>
 	import {
 		fromStored,
-		nextChoice,
+		menuTarget,
 		resolveTheme,
 		THEME_KEY,
 		type ThemeChoice,
+		themeName,
 		toStored,
 	} from "../lib/theme.ts";
 
-	// One handler for every switch on the page (the docs show one in the header and one in the phone menu). A choice
-	// is stored where Starlight keeps it; with storage blocked it holds for the visit only.
-	const LABELS: Record<ThemeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
+	// One handler for every theme control on the page. A choice is stored where Starlight keeps it; with storage blocked
+	// it holds for the visit only.
 	const root = document.documentElement;
 	const dark = matchMedia("(prefers-color-scheme: dark)");
+	const anchored = CSS.supports("anchor-name: --theme");
 
-	const current = (): ThemeChoice => {
-		const choice = root.dataset.themeChoice;
-		return choice === "light" || choice === "dark" ? choice : "system";
-	};
+	const current = (): ThemeChoice => fromStored(root.dataset.themeChoice ?? null);
 
 	function apply(choice: ThemeChoice): void {
 		root.dataset.themeChoice = choice;
 		root.dataset.theme = resolveTheme(choice, dark.matches);
-		for (const button of document.querySelectorAll<HTMLButtonElement>("[data-theme-option]")) {
-			button.setAttribute("aria-pressed", String(button.dataset.themeOption === choice));
+		for (const row of document.querySelectorAll<HTMLElement>("[data-theme-option]")) {
+			row.setAttribute("aria-checked", String(row.dataset.themeOption === choice));
 		}
-		// The phone's button shows the current choice (its icon follows data-theme-choice in CSS) and says it.
-		for (const button of document.querySelectorAll<HTMLButtonElement>("[data-theme-cycle]")) {
-			button.setAttribute("aria-label", `Theme: ${LABELS[choice]}`);
-			button.title = `Theme: ${LABELS[choice]}`;
+		for (const button of document.querySelectorAll<HTMLButtonElement>("[data-theme-button]")) {
+			button.setAttribute("aria-label", themeName(choice));
+			button.title = themeName(choice);
 		}
 	}
 
@@ -73,17 +225,105 @@ const options = [
 		}
 	}
 
+	const rowsOf = (menu: HTMLElement): HTMLElement[] => [
+		...menu.querySelectorAll<HTMLElement>("[data-theme-option]"),
+	];
+	const buttonOf = (menu: HTMLElement): HTMLButtonElement | null =>
+		document.querySelector<HTMLButtonElement>(`[popovertarget="${menu.id}"]`);
+	const menuOf = (button: HTMLButtonElement): HTMLElement | null =>
+		button.popoverTargetElement instanceof HTMLElement ? button.popoverTargetElement : null;
+
+	/** Focuses the current choice's row, so Enter keeps it and the arrows start from it. */
+	function focusChecked(menu: HTMLElement): void {
+		const rows = rowsOf(menu);
+		(rows.find((row) => row.getAttribute("aria-checked") === "true") ?? rows[0])?.focus({
+			preventScroll: true,
+		});
+	}
+
+	/** Places the menu under the button's end, where the browser has no CSS anchor positioning. */
+	function place(menu: HTMLElement, button: HTMLButtonElement): void {
+		if (anchored) return;
+		const box = button.getBoundingClientRect();
+		menu.style.top = `${box.bottom}px`;
+		menu.style.left = `${Math.max(8, box.right - menu.offsetWidth)}px`;
+	}
+
+	// A row chosen by a click, Enter or Space applies at once and closes the menu; focus goes back to the button.
 	document.addEventListener("click", (event) => {
-		const target = event.target as Element | null;
-		const button = target?.closest<HTMLButtonElement>("[data-theme-option], [data-theme-cycle]");
-		if (button === null || button === undefined) return;
-		const choice =
-			button.dataset.themeCycle === undefined
-				? fromStored(button.dataset.themeOption ?? null)
-				: nextChoice(current());
+		const row = (event.target as Element | null)?.closest<HTMLElement>("[data-theme-option]");
+		if (row === null || row === undefined) return;
+		const choice = fromStored(row.dataset.themeOption ?? null);
 		apply(choice);
 		store(choice);
+		row.closest<HTMLElement>("[data-theme-menu]")?.hidePopover();
 	});
+
+	document.addEventListener("keydown", (event) => {
+		const target = event.target as Element | null;
+		// Down or Up on the button opens the menu (click, Enter and Space open it natively).
+		const button = target?.closest<HTMLButtonElement>("[data-theme-button]");
+		if (button !== null && button !== undefined) {
+			if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+			const menu = menuOf(button);
+			if (menu === null) return;
+			event.preventDefault();
+			if (!menu.matches(":popover-open")) menu.showPopover();
+			focusChecked(menu);
+			return;
+		}
+		const menu = target?.closest<HTMLElement>("[data-theme-menu]");
+		if (menu === null || menu === undefined) return;
+		// Tab leaves the menu: closing it puts focus back on the button, and the Tab moves on from there.
+		if (event.key === "Tab") {
+			menu.hidePopover();
+			return;
+		}
+		const rows = rowsOf(menu);
+		const to = menuTarget(event.key, rows.indexOf(target as HTMLElement), rows.length);
+		if (to === undefined) return;
+		event.preventDefault();
+		rows[to]?.focus({ preventScroll: true });
+	});
+
+	// The pointer moves the focus too, so one row is highlighted at a time and the arrows go on from it.
+	document.addEventListener("pointermove", (event) => {
+		const row = (event.target as Element | null)?.closest<HTMLElement>("[data-theme-option]");
+		if (row !== null && row !== undefined && document.activeElement !== row) {
+			row.focus({ preventScroll: true });
+		}
+	});
+
+	// The button says whether its menu is open. Toggle events don't bubble, so these listen in the capture phase.
+	document.addEventListener(
+		"beforetoggle",
+		(event) => {
+			const menu = event.target as HTMLElement;
+			if (!menu.matches?.("[data-theme-menu]")) return;
+			const open = (event as ToggleEvent).newState === "open";
+			buttonOf(menu)?.setAttribute("aria-expanded", String(open));
+		},
+		true,
+	);
+	// Open, the current choice has focus. Closed by Esc, a click outside or a choice, focus goes back to the button,
+	// unless the click outside gave it to something else.
+	document.addEventListener(
+		"toggle",
+		(event) => {
+			const menu = event.target as HTMLElement;
+			if (!menu.matches?.("[data-theme-menu]")) return;
+			const focused = document.activeElement;
+			const button = buttonOf(menu);
+			if ((event as ToggleEvent).newState === "open") {
+				if (button !== null) place(menu, button);
+				if (!menu.contains(focused)) focusChecked(menu);
+			} else if (focused === null || focused === document.body || menu.contains(focused)) {
+				button?.focus({ preventScroll: true });
+			}
+		},
+		true,
+	);
+
 	// System follows the operating system live, and another tab's choice applies here too.
 	dark.addEventListener("change", () => {
 		if (current() === "system") apply("system");

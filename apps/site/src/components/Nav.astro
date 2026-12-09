@@ -1,14 +1,13 @@
 ---
 /**
  * The landing pages' nav (docs/design/website, "1. Nav"): sticky, 64 px (56 px on a phone), the background at 88% with a
- * blur. The lockup, Docs and Changelog, the theme switch, GitHub and the Install button. Under 768 px: the lockup, one
- * theme button that steps System, Light, Dark (ThemeSwitch's script drives it), and the menu (landing/MobileMenu.tsx).
- * Both need JavaScript: without it they hide and the menu's links show as a row under the bar.
+ * blur. The lockup, Docs and Changelog, the theme button (ThemeSwitch: one button with a menu, at every width), GitHub
+ * and the Install button. Under 768 px: the lockup, the theme button and the menu (landing/MobileMenu.tsx). Both need
+ * JavaScript: without it they hide and the menu's links show as a row under the bar.
  */
 import { SITE } from "../data/site.ts";
 import Lockup from "./Lockup.astro";
 import { MobileMenu } from "./landing/MobileMenu.tsx";
-import ThemeIcon from "./ThemeIcon.astro";
 import ThemeSwitch from "./ThemeSwitch.astro";
 ---
 
@@ -23,18 +22,7 @@ import ThemeSwitch from "./ThemeSwitch.astro";
 			<a class="transition-colors duration-150 hover:text-foreground" href="/changelog/">Changelog</a>
 		</div>
 		<div class="flex-1"></div>
-		<div class="hidden md:block"><ThemeSwitch /></div>
-		<button
-			type="button"
-			class="grid size-[34px] cursor-pointer place-items-center rounded-lg border border-border-strong bg-transparent p-0 text-foreground transition-colors duration-150 hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary md:hidden"
-			data-theme-cycle
-			aria-label="Theme: System"
-			title="Theme: System"
-		>
-			<ThemeIcon choice="system" />
-			<ThemeIcon choice="light" />
-			<ThemeIcon choice="dark" />
-		</button>
+		<ThemeSwitch class="md:size-8" />
 		<div class="md:hidden" data-menu><MobileMenu client:media="(max-width: 767px)" repo={SITE.repo} /></div>
 		<a
 			class="hidden items-center gap-1.5 text-sm text-muted-foreground transition-colors duration-150 hover:text-foreground md:flex"
@@ -52,8 +40,7 @@ import ThemeSwitch from "./ThemeSwitch.astro";
 	</nav>
 	<noscript>
 		<style is:inline>
-			[data-menu],
-			[data-theme-cycle] {
+			[data-menu] {
 				display: none;
 			}
 		</style>
