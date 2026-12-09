@@ -1,0 +1,70 @@
+---
+/**
+ * "It's just a file" (docs/design/website, "4. It's just a file"): the words and their chips on the left, and on the
+ * right a real issue file, as the released CLI wrote it and named it (data/issue-file.ts). The highlighting only
+ * colours the text; the file's characters are shown as they are, wrapping on a narrow screen.
+ */
+import { ISSUE_FILE } from "../../data/issue-file.ts";
+
+const escapeHtml = (text: string): string =>
+	text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+const span = (tone: string, text: string): string =>
+	`<span class="${tone}">${escapeHtml(text)}</span>`;
+
+/** One line of the file, coloured: front matter keys faint, values in full, the status and a checked box in theirs. */
+function highlight(line: string, inFrontMatter: boolean): string {
+	if (line === "---") return span("text-faint", line);
+	if (inFrontMatter) {
+		const colon = line.indexOf(":");
+		if (colon < 0) return escapeHtml(line);
+		const key = line.slice(0, colon + 1);
+		const value = line.slice(colon + 1);
+		const tone = key === "status:" ? "text-status-progress" : "text-foreground";
+		return span("text-faint", key) + span(tone, value);
+	}
+	if (line.startsWith("#")) return span("text-foreground", line);
+	if (line.startsWith("- [x]"))
+		return span("text-status-done", "- [x]") + escapeHtml(line.slice(5));
+	return escapeHtml(line);
+}
+
+const lines = ISSUE_FILE.text.replace(/\n$/, "").split("\n");
+let fences = 0;
+const html = lines
+	.map((line) => {
+		const inFrontMatter = fences === 1 && line !== "---";
+		if (line === "---") fences += 1;
+		return highlight(line, inFrontMatter);
+	})
+	.join("\n");
+const chips = ["~/ShipFR/atlas/.shipfr/issues/", "git diff", "any editor"];
+---
+
+<section class="border-b border-border">
+	<div class="mx-auto grid max-w-[1280px] lg:grid-cols-[1fr_1.1fr]">
+		<div class="border-b border-border px-[18px] py-9 md:px-12 lg:border-r lg:border-b-0 lg:py-14">
+			<h2 class="m-0 text-[28px] leading-[1.1] font-[680] tracking-[-0.03em] md:text-4xl">It's just a file.</h2>
+			<p class="mt-4 mb-0 max-w-[460px] text-base leading-[1.65] text-muted-foreground">
+				Every issue is a Markdown file with a little front matter, in your project's folder on your disk. Read it, grep
+				it, diff it, commit it. ShipFR adds the queue, the claims and the review on top.
+			</p>
+			<ul class="m-0 mt-[26px] flex list-none flex-wrap gap-2 p-0">
+				{
+					chips.map((chip) => (
+						<li class="rounded-full border border-border-strong px-2.5 py-1 font-mono text-[12.5px] text-muted-foreground [overflow-wrap:anywhere]">
+							{chip}
+						</li>
+					))
+				}
+			</ul>
+		</div>
+		<figure class="m-0 min-w-0 px-[18px] py-9 md:px-12 lg:py-14">
+			<figcaption class="mb-2.5 flex items-baseline justify-between gap-4 font-mono text-xs text-faint">
+				<span class="min-w-0 [overflow-wrap:anywhere]">{ISSUE_FILE.path}</span>
+				<span>Markdown</span>
+			</figcaption>
+			<pre
+				class="m-0 rounded-[10px] border border-border bg-card px-3.5 py-3.5 font-mono text-[11.5px] leading-[1.8] whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere] md:px-5 md:py-[18px] md:text-[12.5px]"><code set:html={html} /></pre>
+		</figure>
+	</div>
+</section>

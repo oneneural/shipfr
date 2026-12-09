@@ -1,0 +1,159 @@
+---
+/**
+ * The hero video and its timeline (docs/design/website, "3. Hero video and timeline" and "The hero video"). One silent
+ * loop in two cuts: the wide one (16:9) from 768 px, the portrait one (4:5) below, chosen by the `<source>` media. The
+ * poster for the screen is a picture under the video, so it shows while the video loads, when it fails and without
+ * JavaScript. The last source is the one every screen falls back to, so its error means no cut can play: it marks the
+ * video `data-failed` as it happens, before any module runs. The video has no `autoplay` and preloads nothing:
+ * scripts/timeline.ts starts it unless motion is reduced, when it waits for its play button. Without JavaScript the
+ * video hides, because a browser then gives it its own controls over the poster: the poster stays and nothing downloads.
+ * The timeline is real text: every chapter shows in full (`data-static`) until scripts/timeline.ts follows the video.
+ * It takes focus from a script only (`tabindex="-1"`), when the play button it sits under goes while focused.
+ */
+import { PauseIcon, PlayIcon } from "lucide-react";
+import { CHAPTERS, HERO } from "../../data/hero.ts";
+
+/** A chapter's start as the timeline shows it: 00:08. */
+const time = (seconds: number): string =>
+	`${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+---
+
+<div class="mt-8 border-y border-border bg-video-band md:mt-14">
+	<div class="relative mx-auto aspect-[4/5] max-w-[1280px] overflow-hidden md:aspect-video">
+		<picture data-hero-poster>
+			<source media="(min-width: 768px)" srcset={HERO.wide.poster} width="1920" height="1080" />
+			<img
+				class="absolute inset-0 size-full object-cover"
+				src={HERO.portrait.poster}
+				width="1080"
+				height="1350"
+				alt=""
+				fetchpriority="high"
+			/>
+		</picture>
+		<video
+			class="absolute inset-0 size-full object-cover"
+			muted
+			loop
+			playsinline
+			preload="none"
+			aria-label={HERO.label}
+			data-hero-video
+		>
+			<source media="(min-width: 768px)" src={HERO.wide.src} type="video/mp4" />
+			<source src={HERO.portrait.src} type="video/mp4" onerror="this.parentElement.dataset.failed = ''" />
+		</video>
+		<noscript>
+			<style is:inline>
+				[data-hero-video] {
+					display: none;
+				}
+			</style>
+		</noscript>
+		<button type="button" class="hero-play" aria-label="Play the video" title="Play the video" data-hero-play hidden>
+			<PlayIcon className="hero-play-icon" size={20} strokeWidth={1.8} aria-hidden="true" />
+			<PauseIcon className="hero-pause-icon" size={16} strokeWidth={1.8} aria-hidden="true" />
+		</button>
+	</div>
+</div>
+<div class="border-b border-border">
+	<ol
+		class="mx-auto m-0 grid max-w-[1280px] list-none grid-cols-2 p-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary md:grid-cols-4"
+		aria-label="What the video shows"
+		tabindex="-1"
+		data-timeline
+		data-static
+	>
+		{
+			CHAPTERS.map(({ at, label }) => (
+				<li
+					class="relative border-border px-[18px] pt-3 pb-3.5 odd:border-r max-md:[&:nth-child(-n+2)]:border-b md:border-r md:pt-4 md:pr-6 md:pb-5 md:pl-7 md:first:pl-12 md:last:border-r-0 lg:pr-12"
+					data-chapter
+				>
+					<span class="absolute -top-px left-0 h-0.5 w-full origin-left scale-x-0 bg-primary" data-bar aria-hidden="true" />
+					<span class="block font-mono text-xs" data-time>
+						{time(at)}
+					</span>
+					<span class="mt-1.5 block text-[13.5px] font-[550] md:text-[15px]" data-label>
+						{label}
+					</span>
+				</li>
+			))
+		}
+	</ol>
+</div>
+
+<style>
+	/* The play button: centred and large while the video waits, small in the corner as a pause button while it plays. */
+	.hero-play {
+		position: absolute;
+		display: grid;
+		place-items: center;
+		cursor: pointer;
+		color: #fff;
+		background: rgb(0 0 0 / 60%);
+		border: 1px solid rgb(255 255 255 / 24%);
+		border-radius: 999px;
+		transition:
+			background-color 150ms,
+			border-color 150ms;
+	}
+	.hero-play[hidden] {
+		display: none;
+	}
+	.hero-play:hover {
+		background: rgb(0 0 0 / 78%);
+		border-color: rgb(255 255 255 / 40%);
+	}
+	/* The band stays dark in both themes, so the ring is light in both (--video-band-focus). */
+	.hero-play:focus-visible {
+		outline: 2px solid var(--video-band-focus);
+		outline-offset: 2px;
+	}
+	.hero-play[data-state="paused"] {
+		top: 50%;
+		left: 50%;
+		width: 56px;
+		height: 56px;
+		translate: -50% -50%;
+	}
+	.hero-play[data-state="playing"] {
+		right: 14px;
+		bottom: 14px;
+		width: 34px;
+		height: 34px;
+		border-radius: 8px;
+	}
+	.hero-play[data-state="paused"] :global(.hero-pause-icon),
+	.hero-play[data-state="playing"] :global(.hero-play-icon) {
+		display: none;
+	}
+
+	/* The timeline: following the video, the current chapter is in full colour and the others faint. */
+	[data-label] {
+		color: var(--faint);
+		transition: color 300ms;
+	}
+	[data-time] {
+		color: var(--faint);
+	}
+	[aria-current="step"] [data-label] {
+		color: var(--foreground);
+	}
+	[aria-current="step"] [data-time] {
+		color: var(--accent-text);
+	}
+	[data-static] [data-label] {
+		color: var(--foreground);
+	}
+	[data-static] [data-time] {
+		color: var(--faint);
+	}
+	[data-static] [data-bar] {
+		display: none;
+	}
+</style>
+
+<script>
+	import "../../scripts/timeline.ts";
+</script>

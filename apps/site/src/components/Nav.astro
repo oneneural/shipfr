@@ -1,11 +1,14 @@
 ---
 /**
  * The landing pages' nav (docs/design/website, "1. Nav"): sticky, 64 px (56 px on a phone), the background at 88% with a
- * blur. The lockup, Docs and Changelog, the theme switch, GitHub and the Install button. The phone menu comes with the
- * landing page (SHIP-352); until then a phone keeps the lockup, the switch and Install.
+ * blur. The lockup, Docs and Changelog, the theme switch, GitHub and the Install button. Under 768 px: the lockup, one
+ * theme button that steps System, Light, Dark (ThemeSwitch's script drives it), and the menu (landing/MobileMenu.tsx).
+ * Both need JavaScript: without it they hide and the menu's links show as a row under the bar.
  */
 import { SITE } from "../data/site.ts";
 import Lockup from "./Lockup.astro";
+import { MobileMenu } from "./landing/MobileMenu.tsx";
+import ThemeIcon from "./ThemeIcon.astro";
 import ThemeSwitch from "./ThemeSwitch.astro";
 ---
 
@@ -20,7 +23,19 @@ import ThemeSwitch from "./ThemeSwitch.astro";
 			<a class="transition-colors duration-150 hover:text-foreground" href="/changelog/">Changelog</a>
 		</div>
 		<div class="flex-1"></div>
-		<ThemeSwitch />
+		<div class="hidden md:block"><ThemeSwitch /></div>
+		<button
+			type="button"
+			class="grid size-[34px] cursor-pointer place-items-center rounded-lg border border-border-strong bg-transparent p-0 text-foreground transition-colors duration-150 hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary md:hidden"
+			data-theme-cycle
+			aria-label="Theme: System"
+			title="Theme: System"
+		>
+			<ThemeIcon choice="system" />
+			<ThemeIcon choice="light" />
+			<ThemeIcon choice="dark" />
+		</button>
+		<div class="md:hidden" data-menu><MobileMenu client:media="(max-width: 767px)" repo={SITE.repo} /></div>
 		<a
 			class="hidden items-center gap-1.5 text-sm text-muted-foreground transition-colors duration-150 hover:text-foreground md:flex"
 			href={SITE.repo}
@@ -29,10 +44,24 @@ import ThemeSwitch from "./ThemeSwitch.astro";
 			GitHub
 		</a>
 		<a
-			class="inline-flex h-8 items-center rounded-md bg-primary px-3 text-[13px] font-semibold text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+			class="hidden h-8 items-center rounded-md bg-primary px-3 text-[13px] font-semibold text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary md:inline-flex"
 			href="/docs/install/"
 		>
 			Install
 		</a>
 	</nav>
+	<noscript>
+		<style is:inline>
+			[data-menu],
+			[data-theme-cycle] {
+				display: none;
+			}
+		</style>
+		<div class="flex flex-wrap items-center gap-x-5 gap-y-2 px-[18px] pb-3 text-sm text-muted-foreground md:hidden">
+			<a class="hover:text-foreground" href="/docs/">Docs</a>
+			<a class="hover:text-foreground" href="/changelog/">Changelog</a>
+			<a class="hover:text-foreground" href={SITE.repo}>GitHub</a>
+			<a class="font-semibold text-foreground" href="/docs/install/">Install</a>
+		</div>
+	</noscript>
 </header>
