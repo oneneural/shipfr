@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { describe, expect, test } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
-import { SITE } from "../src/data/site.ts";
+import { docsFeedback, SITE } from "../src/data/site.ts";
 import { browser, DIST, js, openPage } from "./harness.ts";
 
 // SHIP-353: the docs, in Chrome against the built site (harness.ts). The Quickstart has the approved layout (header,
@@ -108,6 +108,8 @@ describe.skipIf(browser === null)("the docs", () => {
 			expect(await edit.getAttribute("href")).toMatch(
 				/^https:\/\/github\.com\/oneneural\/shipfr\/edit\/main\/apps\/site\/src\/content\/docs\/docs\/quickstart\.mdx$/,
 			);
+			const feedback = page.getByRole("link", { name: "Send feedback" });
+			expect(await feedback.getAttribute("href")).toBe(docsFeedback(QUICKSTART));
 			expect(await page.locator("[data-site-footer]").textContent()).toContain("Ship. For real.");
 			expect(pageErrors).toEqual([]);
 		} finally {

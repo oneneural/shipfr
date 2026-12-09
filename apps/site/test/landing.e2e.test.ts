@@ -266,6 +266,20 @@ describe.skipIf(browser === null)("the landing page", () => {
 		}
 	});
 
+	test("sends feedback to GitHub's issue chooser from the footer of every page outside the docs", async () => {
+		for (const path of ["/", "/changelog/", "/nope"]) {
+			const { page, close } = await openPage(path);
+			try {
+				const feedback = page
+					.locator("[data-site-footer]")
+					.getByRole("link", { name: "Send feedback" });
+				expect(await feedback.getAttribute("href"), path).toBe(SITE.feedback);
+			} finally {
+				await close();
+			}
+		}
+	});
+
 	test("keeps to the copy rules", async () => {
 		const { page, close } = await openPage("/");
 		try {

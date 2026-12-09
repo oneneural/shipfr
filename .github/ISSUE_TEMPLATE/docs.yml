@@ -1,0 +1,27 @@
+name: Docs feedback
+description: Something on shipfr.dev or in the docs is wrong, unclear or missing.
+labels: [triage, "area: site"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for telling us. A question about using ShipFR goes in [Discussions](https://github.com/oneneural/shipfr/discussions/categories/q-a).
+  - type: input
+    id: page
+    attributes:
+      label: Page
+      description: The page's address, such as https://shipfr.dev/docs/quickstart/.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What's wrong or missing
+      description: What you read, and what was wrong, unclear or not there.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: What would help
+      description: A fix, a better wording or what the page should cover.
