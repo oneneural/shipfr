@@ -433,9 +433,11 @@ describe.skipIf(browser === null || here === undefined)("a page on the network (
 				`document.querySelector('[data-setting="folder"] [data-path-hidden]') !== null`,
 			);
 			await shows(page, `document.querySelector("[data-checkout] [data-path-hidden]") !== null`);
-			expect(
-				await js(page, `document.querySelector('[data-setting="descriptor"] dd').textContent`),
-			).toBe(".shipfr/project.md");
+			// The descriptor comes with the project's own read, after the list's.
+			await shows(
+				page,
+				`document.querySelector('[data-setting="descriptor"] dd')?.textContent === ".shipfr/project.md"`,
+			);
 			const shown = await commands(page);
 			expect(shown).toContain("shipfr project detach <folder>");
 			await noPath("a project's settings");
