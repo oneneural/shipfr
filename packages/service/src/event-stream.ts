@@ -13,6 +13,8 @@ export interface EventStreamOptions {
 	readonly heartbeatMs: number;
 	/** Told when the stream opens and when it closes, for the idle timer: an open stream is a connected client. */
 	readonly activity?: { begin(): void; end(): void };
+	/** What this client is told of each event: a page off loopback no place on this machine (ADR 0034). All by default. */
+	readonly shown?: (event: ServiceEvent) => ServiceEvent;
 }
 
 /**
@@ -22,6 +24,7 @@ export interface EventStreamOptions {
  */
 export function eventStream(options: EventStreamOptions): ReadableStream<Uint8Array> {
 	const { log, heartbeatMs, activity } = options;
+	const shown = options.shown ?? ((event: ServiceEvent) => event);
 	const encoder = new TextEncoder();
 	const queue: string[] = [`retry: ${RETRY_MS}\n\n`];
 	let wake: (() => void) | undefined;
@@ -45,7 +48,7 @@ export function eventStream(options: EventStreamOptions): ReadableStream<Uint8Ar
 			return;
 		}
 		if (event.type === "stopped") ending = true;
-		push(frameOf(event));
+		push(frameOf(shown(event)));
 	};
 
 	activity?.begin();

@@ -666,3 +666,144 @@ describe("this machine's own browser routes (ADR 0034)", () => {
 		},
 	);
 });
+
+describe("a page off loopback is told no place on this machine (ADR 0034, 2026-12-09)", () => {
+	const projects = {
+		projects: [
+			{
+				uid: "u1",
+				key: "ATL",
+				name: "Atlas",
+				path: "/home/dana/dev/atlas",
+				git: { common_dir: "/home/dana/dev/atlas/.git", home_branch: "refs/heads/main" },
+				state: "missing",
+				diagnostics: [
+					{
+						code: "project.missing",
+						severity: "error",
+						message: "No folder at /home/dana/dev/atlas.",
+					},
+				],
+			},
+		],
+		home: { path: "/home/dana/ShipFR", source: "default" },
+	};
+	const blanked = {
+		projects: [
+			{
+				uid: "u1",
+				key: "ATL",
+				name: "Atlas",
+				path: "",
+				git: { common_dir: "", home_branch: "refs/heads/main" },
+				state: "missing",
+				diagnostics: [
+					{
+						code: "project.missing",
+						severity: "error",
+						message: "No folder at a folder on the machine ShipFR runs on.",
+					},
+				],
+			},
+		],
+		home: { path: "", source: "default" },
+	};
+
+	it("blanks a page's answer from another machine and from this machine's network address", async () => {
+		const { send, fromPage } = setup({ values: { listProjects: projects } });
+		for (const peer of [PEER, HERE]) {
+			const response = await send(`${NETWORK}${API_ROUTES.listProjects}`, {
+				peer,
+				headers: fromPage(NETWORK),
+			});
+			expect(response.status).toBe(200);
+			expect(await response.json()).toStrictEqual({ ok: true, value: blanked, warnings: [] });
+		}
+	});
+
+	it("answers a page on loopback, and a token call from anywhere, as before", async () => {
+		const { send, fromPage, withToken } = setup({ values: { listProjects: projects } });
+		const loopback = await send(`${LOOPBACK}${API_ROUTES.listProjects}`, {
+			peer: "127.0.0.1",
+			headers: fromPage(LOOPBACK),
+		});
+		expect(await loopback.json()).toStrictEqual({ ok: true, value: projects, warnings: [] });
+		const token = await send(`${NETWORK}${API_ROUTES.listProjects}`, { headers: withToken });
+		expect(await token.json()).toStrictEqual({ ok: true, value: projects, warnings: [] });
+		// Off the network every peer is loopback: nothing is blanked.
+		const off = setup({ network: false, values: { listProjects: projects } });
+		const page = await off.send(`${LOOPBACK}${API_ROUTES.listProjects}`, {
+			peer: "127.0.0.1",
+			headers: off.fromPage(LOOPBACK),
+		});
+		expect(await page.json()).toStrictEqual({ ok: true, value: projects, warnings: [] });
+	});
+
+	it("tells a page off loopback no data folder in the status", async () => {
+		const { send, fromPage, withToken } = setup();
+		const page = await send(`${NETWORK}${SERVICE_STATUS_ROUTE}`, {
+			method: "GET",
+			headers: fromPage(NETWORK),
+		});
+		expect(await page.json()).toMatchObject({ ok: true, value: { data_folder: "", local: false } });
+		const token = await send(`${NETWORK}${SERVICE_STATUS_ROUTE}`, {
+			method: "GET",
+			headers: withToken,
+		});
+		expect(await token.json()).toMatchObject({ ok: true, value: { data_folder: "/data" } });
+		const loopback = await send(`${LOOPBACK}${SERVICE_STATUS_ROUTE}`, {
+			peer: "127.0.0.1",
+			method: "GET",
+			headers: fromPage(LOOPBACK),
+		});
+		expect(await loopback.json()).toMatchObject({ ok: true, value: { data_folder: "/data" } });
+	});
+
+	it("blanks a page's failure off loopback", async () => {
+		const { fromPage } = setup();
+		const calls: string[] = [];
+		const api = Object.fromEntries(
+			Object.keys(API_ROUTES).map((name) => [
+				name,
+				async (): Promise<Outcome<unknown>> => {
+					calls.push(name);
+					return {
+						ok: false,
+						error: {
+							code: "project.unavailable",
+							message: "There is no .shipfr/project.md at /home/dana/dev/gone.",
+							details: { path: "/home/dana/dev/gone" },
+						},
+					};
+				},
+			]),
+		) as unknown as ShipfrApi;
+		const served = createServiceApp({
+			api,
+			token: TOKEN,
+			port: () => PORT,
+			status,
+			onStop: () => undefined,
+			network: { addresses: () => [HERE] },
+		});
+		const response = await served.request(
+			`${NETWORK}${API_ROUTES.showProject}`,
+			{
+				method: "POST",
+				headers: { "content-type": "application/json", ...fromPage(NETWORK) },
+				body: JSON.stringify({ cwd: "/", project: "GON" }),
+			},
+			{ incoming: { socket: { remoteAddress: PEER } } },
+		);
+		const outcome = (await response.json()) as Outcome<unknown>;
+		expect(calls).toStrictEqual(["showProject"]);
+		expect(outcome).toMatchObject({
+			ok: false,
+			error: {
+				message: "There is no .shipfr/project.md at a folder on the machine ShipFR runs on.",
+				details: { path: "" },
+			},
+		});
+		expect(JSON.stringify(outcome)).not.toContain("/home/dana");
+	});
+});

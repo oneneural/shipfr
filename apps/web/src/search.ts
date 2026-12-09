@@ -11,7 +11,7 @@ import {
 import { commentAnchor } from "./comments.ts";
 import { docHref } from "./docs.ts";
 import { fileName } from "./issues.ts";
-import { projectRef } from "./state.ts";
+import { isHiddenPath, projectRef } from "./state.ts";
 
 export type { SearchHit };
 
@@ -280,7 +280,7 @@ export function indexLabel(status: IndexStatus, searching: boolean): IndexLabel 
 	if (BYPASSED.has(status.file.state)) {
 		return {
 			label: "Index in memory",
-			detail: `${status.file.path} is ${FILE_STATE[status.file.state]}, so it is left alone and each search builds an index in memory. Search still works.`,
+			detail: `${isHiddenPath(status.file.path) ? "The search index" : status.file.path} is ${FILE_STATE[status.file.state]}, so it is left alone and each search builds an index in memory. Search still works.`,
 			tone: "warn",
 		};
 	}

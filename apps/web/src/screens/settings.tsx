@@ -32,6 +32,7 @@ import {
 import { SETTINGS_HREF } from "../commands.ts";
 import { InlineCommand } from "../components/copy-command.tsx";
 import { EmptyState } from "../components/empty-state.tsx";
+import { MachinePath } from "../components/machine-path.tsx";
 import { Problems } from "../components/problems.tsx";
 import { ArchiveStatus, IDLE, useArchive } from "../components/project-actions.tsx";
 import { Mounts, Repositories } from "../components/project-setup.tsx";
@@ -64,6 +65,7 @@ import {
 	ApiError,
 	findProject,
 	isArchived,
+	isHiddenPath,
 	LOCATION_LABEL,
 	projectName,
 	projectRef,
@@ -846,7 +848,11 @@ function ProjectSettings({ project }: { project: ProjectListItem }): ReactElemen
 							data="descriptor"
 							help="Edit it in your editor to change the name or the description."
 						>
-							<Mono>{`${project.path}/${detail.data.descriptor.file}`}</Mono>
+							<Mono>
+								{isHiddenPath(project.path)
+									? detail.data.descriptor.file
+									: `${project.path}/${detail.data.descriptor.file}`}
+							</Mono>
 						</Row>
 					</Rows>
 				)}
@@ -859,7 +865,9 @@ function ProjectSettings({ project }: { project: ProjectListItem }): ReactElemen
 						help="After moving it, point ShipFR at the new folder."
 						command={commands.relocate}
 					>
-						<Mono>{project.path}</Mono>
+						<Mono>
+							<MachinePath path={project.path} />
+						</Mono>
 						<p className="text-muted-foreground text-xs">{LOCATION_LABEL[project.location]}</p>
 					</Row>
 					<Row label="Home branch" data="branch">
@@ -880,11 +888,14 @@ function ProjectSettings({ project }: { project: ProjectListItem }): ReactElemen
 							<ul className="flex flex-col gap-2">
 								{(project.checkouts ?? []).map((checkout) => (
 									<li
-										key={checkout.path}
+										// A page off loopback is told no checkout's path (ADR 0034): each is "" there.
+										key={`${checkout.added_at} ${checkout.path}`}
 										data-checkout={checkout.path}
 										className="flex flex-col items-start gap-1"
 									>
-										<Mono>{checkout.path}</Mono>
+										<Mono>
+											<MachinePath path={checkout.path} />
+										</Mono>
 										<InlineCommand command={detachCommand(checkout.path)} />
 									</li>
 								))}

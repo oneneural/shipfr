@@ -7,6 +7,7 @@ import type {
 	ShipfrError,
 	WorkflowCategory,
 } from "@shipfr/contracts";
+import { isHiddenPath } from "./state.ts";
 
 /**
  * The projects page and registering a project from the browser (SHIP-299.3): what a row shows beside the registry's
@@ -63,9 +64,15 @@ const RELOCATE = "If it moved, run `shipfr project relocate` in its new folder."
 /** A project key (ADR 0001): an uppercase letter, then 1 to 9 uppercase letters or digits. */
 const PROJECT_KEY = /^[A-Z][A-Z0-9]{1,9}$/;
 
-/** How a command names a project: its key when it is a valid one, else its path, quoted when it needs to be. */
-function projectArgument(project: Pick<ProjectListItem, "key" | "path">): string {
+/**
+ * How a command names a project: its key when it is a valid one, else its path, quoted when it needs to be, or its UID
+ * for a page that isn't told the path (ADR 0034).
+ */
+function projectArgument(
+	project: Pick<ProjectListItem, "key" | "path"> & Partial<Pick<ProjectListItem, "uid">>,
+): string {
 	if (project.key !== null && PROJECT_KEY.test(project.key)) return project.key;
+	if (isHiddenPath(project.path)) return project.uid ?? "<folder>";
 	return /^[\w./~-]+$/.test(project.path)
 		? project.path
 		: `'${project.path.replaceAll("'", "'\\''")}'`;
@@ -81,7 +88,12 @@ export function projectProblem(
 		project.diagnostics.find((d) => d.severity === "error") ?? project.diagnostics[0] ?? null;
 	const where = first?.line === undefined ? "" : ` (line ${first.line})`;
 	if (project.state === "missing") {
-		const message = (first?.message ?? `There is no project at ${project.path}.`)
+		const message = (
+			first?.message ??
+			(isHiddenPath(project.path)
+				? "There is no project in its folder."
+				: `There is no project at ${project.path}.`)
+		)
 			.replace(RELOCATE, "")
 			.trim();
 		if (first?.code === "registry.project_unreadable") {

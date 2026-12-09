@@ -139,6 +139,16 @@ describe("projectProblem", () => {
 		);
 	});
 
+	it("names a project by its UID, and says no path, to a page that isn't told its folder (ADR 0034)", () => {
+		const hidden = { ...project("invalid", []), key: "brk!", path: "", uid: "019b3fa1-0001" };
+		expect(projectProblem(hidden)?.command).toBe("shipfr project show 019b3fa1-0001");
+		const { uid: _uid, ...noUid } = hidden;
+		expect(projectProblem(noUid)?.command).toBe("shipfr project show <folder>");
+		expect(projectProblem({ ...project("missing", []), path: "" })?.message).toBe(
+			"There is no project in its folder.",
+		);
+	});
+
 	it("says a read-only project needs a newer ShipFR", () => {
 		expect(projectProblem(project("read_only", []))?.fix).toBe("Update ShipFR to edit it.");
 	});

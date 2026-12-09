@@ -75,9 +75,26 @@ export function findProject<T extends Pick<ProjectSummary, "key" | "uid">>(
 	return projects.find((p) => p.uid === ref || p.key?.toUpperCase() === wanted);
 }
 
-/** A project's name as people see it; a project whose descriptor can't be read shows its folder's name. */
-export function projectName(project: Pick<ProjectSummary, "name" | "path">): string {
+/**
+ * What a screen shows in place of a place on the machine ShipFR runs on, which a page off loopback isn't told (ADR 0034):
+ * the service answers such a page `""` for every project folder, Git directory, checkout, home and data folder.
+ */
+export const PATH_HIDDEN = "Shown on the machine ShipFR runs on";
+
+/** Whether the service left a path out, as it does for a page off loopback (ADR 0034). */
+export function isHiddenPath(path: string): boolean {
+	return path === "";
+}
+
+/**
+ * A project's name as people see it; a project whose descriptor can't be read shows its folder's name, or, to a page
+ * that isn't told its folder (ADR 0034), its key or UID.
+ */
+export function projectName(
+	project: Pick<ProjectSummary, "name" | "path"> & Partial<Pick<ProjectSummary, "key" | "uid">>,
+): string {
 	if (project.name !== null && project.name.trim() !== "") return project.name;
+	if (isHiddenPath(project.path)) return project.key ?? project.uid ?? "";
 	const parts = project.path.split(/[\\/]/).filter((part) => part !== "");
 	return parts.at(-1) ?? project.path;
 }
@@ -128,7 +145,6 @@ export const LOCATION_LABEL: Readonly<Record<ProjectLocation, string>> = {
 export function locationText(
 	project: Pick<ProjectSummary, "path"> & { location?: ProjectLocation },
 ): string {
-	return project.location === undefined
-		? project.path
-		: `${LOCATION_LABEL[project.location]}: ${project.path}`;
+	const path = isHiddenPath(project.path) ? PATH_HIDDEN : project.path;
+	return project.location === undefined ? path : `${LOCATION_LABEL[project.location]}: ${path}`;
 }

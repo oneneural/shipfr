@@ -6,6 +6,7 @@ import type { ReactElement, ReactNode } from "react";
 import { issuesQuery, milestonesQuery, projectQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { EMPTY_LINK, EmptyButtons, EmptyState } from "../components/empty-state.tsx";
+import { MachinePath } from "../components/machine-path.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { MilestoneProgressBar } from "../components/milestone-progress.tsx";
 import { Problems } from "../components/problems.tsx";
@@ -82,7 +83,9 @@ export function ProjectOverview({ project }: { project: ProjectListItem }): Reac
 								{LOCATION_LABEL[project.location]}
 							</dd>
 							<dt className="text-muted-foreground">Folder</dt>
-							<dd className="break-all font-mono text-[13px]">{project.path}</dd>
+							<dd className="break-all font-mono text-[13px]">
+								<MachinePath path={project.path} />
+							</dd>
 							{project.git === null ? null : (
 								<>
 									<dt className="text-muted-foreground">Branch</dt>

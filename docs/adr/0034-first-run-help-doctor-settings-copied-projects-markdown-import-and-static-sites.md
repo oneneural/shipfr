@@ -851,6 +851,20 @@ Built as [decided](#calm-errors-that-name-the-next-step-ship-99), with these cho
 
 [ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#amendment-to-adr-0034-two-codes-and-its-routes-in-10) adds `access.read_only` and `api.version_unsupported`, each with its fallback next step, as [calm errors](#calm-errors-that-name-the-next-step-ship-99) asks of every code. The routes this record added (`checkHealth` as a read, `addProject`, `mountDocs` and `unmountDocs` as writes, with `local_only`) are part of the HTTP API's version 1.0. Under a read-only connection `checkHealth` is answered and the three writes are refused.
 
+## 2026-12-09: A page on the network is told no paths
+
+`local_only` kept `home`, `workspace` and `checkHealth` from a page off loopback, so it couldn't learn the data folder or the machine's layout. A review of the settings screen found the other reads undo that: `listProjects` named the home and every project's folder, and nearly every answer names its project's folder in its project reference. So, in this record's terms:
+
+- **Who:** a page off loopback is a request without the token, with the [network setting](0022-the-service-can-listen-on-the-local-network.md) on, from a peer that isn't this machine's loopback (this machine's own network address included), as for `local_only`.
+- **What it is told:** no place on the machine ShipFR runs on. A project is named by its UID, key, name, state and location (in the home or a folder of its own). Paths relative to a project root, a document's or an issue file's, are kept: they say nothing of the machine.
+- **Every answer, by field:** the service applies one rule (`packages/service/src/paths.ts`) to every answer such a page gets, the browser writes' included, and to `GET /v1/service`, the event stream's changes and the image route's refusals, so a new read is covered as it is added.
+  - A field that names a place (`path`, `folder`, `dir`, `root`, `checkout`, `cwd`, `worktree`, or a name ending `_path`, `_folder`, `_dir` or `_root`) whose value is an absolute path (POSIX, `~`, a Windows drive or a UNC share) answers `""`. That blanks a project's folder, its Git directory, its attached checkouts, its bound repositories' checkouts, an execution's worktree, the home, the data folder (`data_folder`, `listAgents`' `agents.json`, `indexStatus`' index file) and an event's project folder.
+  - An absolute path in ShipFR's own words (`message`, `hint`, `undo`, `fix`: an error's, a diagnostic's, an unreadable project's) reads "a folder on the machine ShipFR runs on".
+  - What a person or an agent wrote is never changed: a body, a title, a document's `frontmatter`, an execution entry's `facts` and `fields`, or any other field. So nothing a page reads and saves back loses a byte, and a path someone wrote in a body is shown as written.
+- **`""`, not a missing field:** the answer keeps its shape, so every client reads the same types. The web app shows "Shown on the machine ShipFR runs on" where a folder would be, names a project with no name by its key or UID, shows the descriptor as `.shipfr/project.md`, and its commands name `<folder>` (`git -C <folder> switch main`, `shipfr project detach <folder>`).
+- **Unchanged:** a page on loopback, and every call with the token or the read token from anywhere, gets the paths as before: whoever holds a token got it from the owner's data folder. `home`, `workspace` and `checkHealth` stay `local_only`.
+- **Tests:** a service test over the real core calls every read `API_ACCESS` classes `read` that a page may call, as a page on another machine, and finds no path under its machine's folders in any body, and the same read from loopback differs only where a place was named; a read a page may call that the test has no input for fails it.
+
 ## Sources
 
 - The product brief, sections 7.1, 7.3, 8.4, 16.1, 16.4, 16.9, 21.3.

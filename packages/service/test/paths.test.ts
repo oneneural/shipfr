@@ -1,0 +1,163 @@
+import { describe, expect, it } from "vitest";
+import { forOffLoopback, HIDDEN_PATH, isAbsolutePath, withoutPaths } from "../src/paths.ts";
+
+// ADR 0034 (2026-12-09): a page off loopback is told no place on the ShipFR machine. A field that names a place and
+// holds an absolute path answers "", ShipFR's own words have their paths replaced, and what a person or an agent wrote
+// is never changed.
+
+describe("isAbsolutePath", () => {
+	it.each([
+		["/home/dana/dev/atlas", true],
+		["/", true],
+		["~", true],
+		["~/ShipFR", true],
+		["C:\\Users\\dana\\atlas", true],
+		["c:/Users/dana", true],
+		["\\\\server\\share\\atlas", true],
+		["docs/spec.md", false],
+		[".shipfr/issues/ATL-42-add-email-sign-in.md", false],
+		[".", false],
+		["~dana", false],
+		["refs/heads/main", false],
+		["http://192.168.1.20:4321", false],
+		["", false],
+	])("%s is %s", (value, absolute) => {
+		expect(isAbsolutePath(value)).toBe(absolute);
+	});
+});
+
+describe("withoutPaths", () => {
+	it.each([
+		[
+			"There is no .shipfr/project.md at /home/dana/dev/gone. The folder was moved.",
+			`There is no .shipfr/project.md at ${HIDDEN_PATH}. The folder was moved.`,
+		],
+		["ShipFR can't read `/Users/Dana Smith/dev/atlas`.", `ShipFR can't read ${HIDDEN_PATH}.`],
+		['The folder "/srv/my projects/a" is gone', `The folder ${HIDDEN_PATH} is gone`],
+		["Run `shipfr project add /home/dana/atlas`", `Run \`shipfr project add ${HIDDEN_PATH}\``],
+		["in (/home/dana/x), then", `in (${HIDDEN_PATH}), then`],
+		["the home ~/ShipFR/notes: missing", `the home ${HIDDEN_PATH}: missing`],
+		["at C:\\Users\\dana\\atlas.", `at ${HIDDEN_PATH}.`],
+		["/var/data is first", `${HIDDEN_PATH} is first`],
+		// What isn't a place: a URL, a relative path, a fraction, a link's words.
+		["Open http://127.0.0.1:4321/projects/ATL", "Open http://127.0.0.1:4321/projects/ATL"],
+		["docs/spec.md changed since", "docs/spec.md changed since"],
+		["1/2 done, and/or later", "1/2 done, and/or later"],
+	])("%s", (text, shown) => {
+		expect(withoutPaths(text)).toBe(shown);
+	});
+});
+
+describe("forOffLoopback", () => {
+	it("blanks every place a field names, at any depth, and keeps relative paths", () => {
+		const answer = {
+			ok: true,
+			value: {
+				projects: [
+					{
+						uid: "u1",
+						key: "ATL",
+						name: "Atlas",
+						path: "/home/dana/dev/atlas",
+						git: { common_dir: "/home/dana/dev/atlas/.git", home_branch: "refs/heads/main" },
+						checkouts: [{ path: "/home/dana/dev/atlas-copy", added_at: "2026-12-09T10:00:00Z" }],
+					},
+				],
+				home: { path: "/home/dana/ShipFR", source: "default" },
+				data_folder: "/home/dana/.local/share/shipfr",
+				worktree_path: "C:\\work\\atlas",
+				folder: "\\\\server\\share",
+				documents: [{ path: "docs/spec.md", mount: "docs" }],
+				mounts: [
+					{ key: "docs", path: "docs" },
+					{ key: "root", path: "." },
+				],
+			},
+			warnings: [],
+			worktree: "/home/dana/dev/atlas-wt",
+		};
+		expect(forOffLoopback(answer)).toStrictEqual({
+			ok: true,
+			value: {
+				projects: [
+					{
+						uid: "u1",
+						key: "ATL",
+						name: "Atlas",
+						path: "",
+						git: { common_dir: "", home_branch: "refs/heads/main" },
+						checkouts: [{ path: "", added_at: "2026-12-09T10:00:00Z" }],
+					},
+				],
+				home: { path: "", source: "default" },
+				data_folder: "",
+				worktree_path: "",
+				folder: "",
+				documents: [{ path: "docs/spec.md", mount: "docs" }],
+				mounts: [
+					{ key: "docs", path: "docs" },
+					{ key: "root", path: "." },
+				],
+			},
+			warnings: [],
+			worktree: "",
+		});
+	});
+
+	it("replaces paths in ShipFR's words: errors, diagnostics, unreadable projects and undo commands", () => {
+		const failed = {
+			ok: false,
+			error: {
+				code: "project.missing",
+				message: "There is no .shipfr/project.md at /home/dana/dev/gone.",
+				hint: "If it moved, run `shipfr project relocate` in /home/dana/dev/new.",
+				details: { path: "/home/dana/dev/gone" },
+			},
+		};
+		expect(forOffLoopback(failed)).toStrictEqual({
+			ok: false,
+			error: {
+				code: "project.missing",
+				message: `There is no .shipfr/project.md at ${HIDDEN_PATH}.`,
+				hint: `If it moved, run \`shipfr project relocate\` in ${HIDDEN_PATH}.`,
+				details: { path: "" },
+			},
+		});
+		const unread = {
+			unread: [{ uid: "u", key: null, path: "/x/y", message: "No folder at /x/y." }],
+		};
+		expect(forOffLoopback(unread)).toStrictEqual({
+			unread: [{ uid: "u", key: null, path: "", message: `No folder at ${HIDDEN_PATH}.` }],
+		});
+		expect(forOffLoopback({ undo: "shipfr project add /x/y" })).toStrictEqual({
+			undo: `shipfr project add ${HIDDEN_PATH}`,
+		});
+	});
+
+	it("never changes what a person or an agent wrote", () => {
+		const document = {
+			title: "/etc/hosts",
+			body: "Run it in /home/dana/dev/atlas.\n",
+			frontmatter: { path: "/srv/api", owner: "dana", nested: { root: "/" } },
+			labels: ["/api"],
+			entries: [
+				{
+					text: "Working in /home/dana/dev/atlas",
+					facts: { Folder: "/home/dana/dev/atlas" },
+					fields: { path: "/home/dana/dev/atlas" },
+				},
+			],
+			fields: ["status"],
+		};
+		expect(forOffLoopback(document)).toStrictEqual(document);
+	});
+
+	it("leaves the value it is given as it was", () => {
+		const answer = { path: "/home/dana", list: [{ path: "/x" }] };
+		const copy = structuredClone(answer);
+		forOffLoopback(answer);
+		expect(answer).toStrictEqual(copy);
+		expect(forOffLoopback(null)).toBeNull();
+		expect(forOffLoopback("/home/dana")).toBe("/home/dana");
+	});
+});

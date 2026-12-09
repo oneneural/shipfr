@@ -67,6 +67,7 @@ describe("the settings screen's values and commands", () => {
 		expect(networkCommand(true)).toBe("shipfr service set --no-network");
 		expect(detachCommand("/dev/my copy")).toBe("shipfr project detach '/dev/my copy'");
 		expect(detachCommand("/dev/copy")).toBe("shipfr project detach /dev/copy");
+		expect(detachCommand("")).toBe("shipfr project detach <folder>");
 		expect(projectSettingsHref("ATL")).toBe("/settings/projects/ATL");
 	});
 
