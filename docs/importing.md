@@ -460,7 +460,9 @@ shipfr import markdown notes --project OPS --verify    compare every imported re
 - **Status:** the value of the key mapped to `status`. With no key mapped to it, every record has the word `open`, or with `split: task` the words `unchecked` and `checked`, and `statuses` maps the words. A record without the key mapped to `status` is refused, as a row with an empty status cell is.
 - **Links:** a key mapped to `parent` or `blocked_by` names another record by its source ID, and a relative path to another imported file (`parent: ../harden.md`) names that file's issue.
 
-```markdown title=TODO.md
+A `TODO.md` such as this one:
+
+```markdown
 # TODO
 
 - [ ] Rotate the keys

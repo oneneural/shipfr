@@ -84,7 +84,7 @@ function sourceLabel(reader: FileReader, record: FileRecord): string {
 }
 
 /** What a column of the table is called: a CSV column, a JSON path, a Markdown key. */
-export function columnWord(reader: FileReader): "column" | "path" | "key" {
+function columnWord(reader: FileReader): "column" | "path" | "key" {
 	return reader === "csv" ? "column" : reader === "json" ? "path" : "key";
 }
 

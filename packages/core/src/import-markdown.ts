@@ -239,8 +239,3 @@ function lineCount(text: string): number {
 function nonBlankLines(text: string): number {
 	return text.split(/\r\n|\r|\n/).filter((line) => line.trim() !== "").length;
 }
-
-/** Every split word a record's status takes without a key, for `--init` to write. */
-export function statusWords(split: MarkdownSplit): readonly string[] {
-	return split === "task" ? ["unchecked", "checked"] : ["open"];
-}
