@@ -1,4 +1,5 @@
 import type { Diagnostic, ProjectSummary } from "@shipfr/contracts";
+import { isHiddenPath } from "./state.ts";
 
 /**
  * A project is paused while its registered checkout is off its home branch (ADR 0008): reads show that branch's files
@@ -41,5 +42,7 @@ export function shellWord(word: string): string {
 /** The command that resumes a paused project: switch its registered checkout back to the home branch. */
 export function resumeCommand(project: Pick<ProjectSummary, "path" | "git">): string | null {
 	if (project.git === null) return null;
-	return `git -C ${shellWord(project.path)} switch ${shellWord(shortBranch(project.git.home_branch))}`;
+	// A page off loopback isn't told the folder (ADR 0034): the command names its placeholder.
+	const folder = isHiddenPath(project.path) ? "<folder>" : shellWord(project.path);
+	return `git -C ${folder} switch ${shellWord(shortBranch(project.git.home_branch))}`;
 }

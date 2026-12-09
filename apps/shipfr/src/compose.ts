@@ -431,6 +431,7 @@ export function main(io: AppIo): Promise<number> {
 			hold: logs.hold,
 			web: createWebApp(WEB_ROOT),
 			...(io.user === undefined ? {} : { user: io.user }),
+			home: io.home,
 			...(io.ownerUid === undefined ? {} : { ownerUid: io.ownerUid }),
 			...(io.execPath === undefined ? {} : { execPath: io.execPath }),
 			...(io.entry === undefined ? {} : { entry: io.entry }),

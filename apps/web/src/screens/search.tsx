@@ -42,7 +42,7 @@ import {
 	type SearchParams,
 	snippetParts,
 } from "../search.ts";
-import { findProject, projectName, projectRef } from "../state.ts";
+import { findProject, isHiddenPath, projectName, projectRef } from "../state.ts";
 
 /** How long typing pauses before the search runs: fast enough to feel live, slow enough to skip mid-word queries. */
 const TYPING_PAUSE_MS = 120;
@@ -432,7 +432,10 @@ function LeftOut({
 			{unavailable.length === 0 ? null : (
 				<span data-search-unavailable="">
 					Not searched, unavailable (the folder can't be read):{" "}
-					{unavailable.map((project) => project.path).join(", ")}.
+					{unavailable
+						.map((project) => (isHiddenPath(project.path) ? project.uid : project.path))
+						.join(", ")}
+					.
 				</span>
 			)}
 			{leftOut > 0 || archived ? (

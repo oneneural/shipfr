@@ -5,8 +5,11 @@ import {
 	accessOf,
 	findProject,
 	isArchived,
+	isHiddenPath,
 	issueCountLabel,
+	locationText,
 	offeredProjects,
+	PATH_HIDDEN,
 	projectName,
 	projectRef,
 	retries,
@@ -100,6 +103,18 @@ describe("projects", () => {
 		expect(projectName(atlas)).toBe("Atlas");
 		expect(projectName(loose)).toBe("notes");
 		expect(projectName({ name: " ", path: "C:\\work\\studio" })).toBe("studio");
+	});
+
+	it("names a project by key or UID, and its place in words, to a page off loopback (ADR 0034)", () => {
+		expect(isHiddenPath("")).toBe(true);
+		expect(isHiddenPath("/home/dana/dev/atlas")).toBe(false);
+		expect(projectName({ name: null, path: "", key: "ATL", uid: "u1" })).toBe("ATL");
+		expect(projectName({ name: null, path: "", key: null, uid: "u1" })).toBe("u1");
+		expect(projectName({ name: "Atlas", path: "" })).toBe("Atlas");
+		expect(locationText({ path: "", location: "folder" })).toBe(`Own folder: ${PATH_HIDDEN}`);
+		expect(locationText({ path: "/home/dana/dev/atlas", location: "home" })).toBe(
+			"In the home: /home/dana/dev/atlas",
+		);
 	});
 
 	it("counts issues in words", () => {

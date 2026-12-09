@@ -136,7 +136,14 @@ import {
 	toggle,
 } from "../selection.ts";
 import { paletteRequest, useShortcuts } from "../shortcuts.ts";
-import { isArchived, issueCountLabel, projectName, projectRef, STATE_LABEL } from "../state.ts";
+import {
+	isArchived,
+	isHiddenPath,
+	issueCountLabel,
+	projectName,
+	projectRef,
+	STATE_LABEL,
+} from "../state.ts";
 import { StatesContext, statusLabel, viewStates } from "../statuses.ts";
 import {
 	backlogStates,
@@ -1039,7 +1046,7 @@ export function ProjectIssues({
 						title={
 							<span
 								className="flex items-baseline gap-2"
-								title={project.path}
+								title={isHiddenPath(project.path) ? undefined : project.path}
 								data-view-title={savedView === undefined ? scope : "saved"}
 								{...(saved === undefined ? {} : { "data-saved-view": viewRef(saved) ?? "" })}
 							>

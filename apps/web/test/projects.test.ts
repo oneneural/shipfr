@@ -7,6 +7,7 @@ import {
 	archiveRefusal,
 	copyQuestionOf,
 	createInput,
+	createsNote,
 	defaultFolder,
 	folderProblem,
 	joinPath,
@@ -139,6 +140,16 @@ describe("projectProblem", () => {
 		);
 	});
 
+	it("names a project by its UID, and says no path, to a page that isn't told its folder (ADR 0034)", () => {
+		const hidden = { ...project("invalid", []), key: "brk!", path: "", uid: "019b3fa1-0001" };
+		expect(projectProblem(hidden)?.command).toBe("shipfr project show 019b3fa1-0001");
+		const { uid: _uid, ...noUid } = hidden;
+		expect(projectProblem(noUid)?.command).toBe("shipfr project show <folder>");
+		expect(projectProblem({ ...project("missing", []), path: "" })?.message).toBe(
+			"There is no project in its folder.",
+		);
+	});
+
 	it("says a read-only project needs a newer ShipFR", () => {
 		expect(projectProblem(project("read_only", []))?.fix).toBe("Update ShipFR to edit it.");
 	});
@@ -201,6 +212,25 @@ describe("the new-project form", () => {
 		expect(joinPath("/home/dana/ShipFR", "atlas")).toBe("/home/dana/ShipFR/atlas");
 		expect(joinPath("/home/dana/ShipFR/", "atlas")).toBe("/home/dana/ShipFR/atlas");
 		expect(joinPath("C:\\Users\\dana\\ShipFR", "atlas")).toBe("C:\\Users\\dana\\ShipFR\\atlas");
+	});
+
+	it("says what the form creates, with no path when a page on the network is told none", () => {
+		expect(createsNote("/home/dana/ShipFR", "atlas")).toStrictEqual({
+			kind: "path",
+			path: "/home/dana/ShipFR/atlas",
+		});
+		expect(createsNote("", "atlas")).toStrictEqual({
+			kind: "words",
+			text: "Creates atlas inside the ShipFR home.",
+		});
+		expect(createsNote(null, "atlas")).toStrictEqual({
+			kind: "words",
+			text: "Creates atlas inside the ShipFR home.",
+		});
+		expect(createsNote("", "")).toStrictEqual({
+			kind: "words",
+			text: "One folder name, made inside the ShipFR home.",
+		});
 	});
 });
 

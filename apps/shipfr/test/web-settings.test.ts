@@ -1,4 +1,5 @@
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { Envelope, HealthCheck, HealthReport, ProjectList, WebOpen } from "@shipfr/contracts";
@@ -369,6 +370,102 @@ describe.skipIf(browser === null)("the settings screen (SHIP-357.10)", () => {
 				.filter((problem) => problem !== null);
 			expect(wrong).toStrictEqual([]);
 			expect(errors).toStrictEqual([]);
+		},
+	);
+});
+
+// ADR 0034 (2026-12-09): a page on the network is told no place on the machine ShipFR runs on. The projects list, a
+// project's overview and its settings show "Shown on the machine ShipFR runs on" where a folder would be, with the
+// commands naming a placeholder, in light and dark with no serious axe violation; loopback still shows the folder.
+describe.skipIf(browser === null || here === undefined)("a page on the network (ADR 0034)", () => {
+	it.each(["light", "dark"] as const)(
+		"shows no path on the projects list, the overview or the settings, in %s",
+		spawns,
+		async (colorScheme) => {
+			const m = machine();
+			const atlas = m.project("atlas");
+			const git = (...args: string[]) =>
+				execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+					cwd: atlas,
+					env: { ...process.env, HOME: m.home, GIT_CONFIG_NOSYSTEM: "1" },
+					stdio: "ignore",
+				});
+			git("init", "-q", "-b", "main");
+			git("add", "-A");
+			git("commit", "-qm", "start");
+			run(m, atlas, "project", "add");
+			const copy = join(m.home, "dev", "atlas-copy");
+			cpSync(atlas, copy, { recursive: true });
+			run(m, copy, "project", "add", "--attach");
+			run(m, m.home, "service", "set", "--network");
+			const { port } = await startService(m);
+			const origin = `http://${here}:${port}`;
+			const { page, errors } = await open(m, "/projects", { origin, colorScheme });
+			await shows(
+				page,
+				`document.documentElement.classList.contains("dark") === ${colorScheme === "dark"}`,
+			);
+			const noPath = async (where: string) => {
+				const html = (await js(page, "document.documentElement.outerHTML")) as string;
+				expect(html.includes(m.root), where).toBe(false);
+				await accessible(page, where);
+			};
+
+			await shows(
+				page,
+				`document.querySelector("[data-project-location] [data-path-hidden]") !== null`,
+			);
+			expect(
+				await js(
+					page,
+					`document.querySelector("[data-project-location] [data-path-hidden]").textContent`,
+				),
+			).toBe("Shown on the machine ShipFR runs on");
+			await noPath("the projects list");
+
+			// The new-project form says where it creates the folder without the home's path.
+			await page.click("header [data-new-project-open]");
+			await page.waitForSelector("[data-new-project-dialog] input[name=key]");
+			await page.fill("[data-new-project-dialog] input[name=key]", "ORB");
+			await page.fill("[data-new-project-dialog] input[name=name]", "Orbit Launch");
+			await shows(
+				page,
+				`document.querySelector("[data-new-project-dialog]").textContent.includes("Creates orbit-launch inside the ShipFR home.")`,
+			);
+			expect(await js(page, `document.querySelector("[data-new-project-path]") === null`)).toBe(
+				true,
+			);
+			await noPath("the new-project form");
+			await page.keyboard.press("Escape");
+			await shows(page, `document.querySelector("[data-new-project-dialog]") === null`);
+
+			await page.goto(`${origin}/projects/ATL/overview`);
+			await shows(page, `document.querySelector("dd [data-path-hidden]") !== null`);
+			await noPath("the overview");
+
+			await page.goto(`${origin}/settings/projects/ATL`);
+			await shows(
+				page,
+				`document.querySelector('[data-setting="folder"] [data-path-hidden]') !== null`,
+			);
+			await shows(page, `document.querySelector("[data-checkout] [data-path-hidden]") !== null`);
+			// The descriptor comes with the project's own read, after the list's.
+			await shows(
+				page,
+				`document.querySelector('[data-setting="descriptor"] dd')?.textContent === ".shipfr/project.md"`,
+			);
+			const shown = await commands(page);
+			expect(shown).toContain("shipfr project detach <folder>");
+			await noPath("a project's settings");
+			expect(errors).toStrictEqual([]);
+
+			// On this machine's loopback the same screen shows the folder.
+			const local = await open(m, "/settings/projects/ATL", { colorScheme });
+			await shows(
+				local.page,
+				`document.querySelector('[data-setting="folder"] dd')?.textContent.includes(${JSON.stringify(atlas)}) === true`,
+			);
+			expect(local.errors).toStrictEqual([]);
 		},
 	);
 });

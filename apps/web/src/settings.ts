@@ -6,6 +6,7 @@ import {
 	type SettingName,
 } from "@shipfr/contracts";
 import { SETTINGS_HREF } from "./commands.ts";
+import { isHiddenPath } from "./state.ts";
 
 /**
  * The settings screen's words and commands (ADR 0034, call 5): plain data, so the commands it offers are tested
@@ -126,7 +127,8 @@ export function projectCommands(ref: string): {
 }
 
 export function detachCommand(path: string): string {
-	return `shipfr project detach ${shellWord(path)}`;
+	// A page off loopback isn't told the folder (ADR 0034): the command names its placeholder.
+	return `shipfr project detach ${isHiddenPath(path) ? "<folder>" : shellWord(path)}`;
 }
 
 /** A path as one shell word: quoted when it holds anything but plain characters. */

@@ -95,7 +95,7 @@ import {
 	releaseChoices,
 	shippedInText,
 } from "../releases.ts";
-import { ApiError, isArchived } from "../state.ts";
+import { ApiError, isArchived, isHiddenPath } from "../state.ts";
 import { StatesContext, statusLabel, useStates, viewStates } from "../statuses.ts";
 import { useTicking } from "../ticking.ts";
 
@@ -1021,7 +1021,7 @@ export function Properties({
 							<li
 								key={u.uid}
 								className="flex min-w-0 items-center gap-1.5 text-muted-foreground"
-								title={`${u.path}: ${u.message}`}
+								title={isHiddenPath(u.path) ? u.message : `${u.path}: ${u.message}`}
 							>
 								<AlertTriangle
 									className="size-3.5 shrink-0 text-status-progress"
@@ -1029,7 +1029,8 @@ export function Properties({
 									aria-hidden="true"
 								/>
 								<span className="truncate">
-									{u.key ?? u.path} is unavailable, so what waits on this issue there isn't known
+									{u.key ?? (isHiddenPath(u.path) ? u.uid : u.path)} is unavailable, so what waits
+									on this issue there isn't known
 								</span>
 							</li>
 						))}
