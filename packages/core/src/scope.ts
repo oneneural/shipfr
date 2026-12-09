@@ -18,6 +18,8 @@ const KEY_ANY_CASE = /^[A-Za-z][A-Za-z0-9]{1,9}$/;
  *   `conflict.project_moved`.
  * - A folder in another Git worktree of a registered checkout's repository is that project (ADR 0008); the outcome's
  *   `worktree` is the root of the worktree it ran in.
+ * - A folder in a checkout attached to a registered project, whose descriptor still has that project's UID, is that
+ *   project (ADR 0034); the outcome's `checkout` is the attached folder.
  * - Otherwise a folder in a repository a project binds, inside its `path_base`, is that project (ADR 0016); the
  *   outcome's `binding` names the binding and the work tree. A folder in Git that reaches none is told to bind it.
  */
@@ -124,9 +126,13 @@ export async function resolveProject(
 }
 
 function reached(found: Extract<InFolder, { kind: "project" }>): Outcome<ProjectDetail> {
-	return found.worktree === undefined
-		? success(found.project)
-		: { ok: true, value: found.project, warnings: [], worktree: found.worktree };
+	return {
+		ok: true,
+		value: found.project,
+		warnings: [],
+		...(found.worktree === undefined ? {} : { worktree: found.worktree }),
+		...(found.checkout === undefined ? {} : { checkout: found.checkout }),
+	};
 }
 
 /**
@@ -134,7 +140,13 @@ function reached(found: Extract<InFolder, { kind: "project" }>): Outcome<Project
  * registered elsewhere, an unregistered project, or none (null).
  */
 type InFolder =
-	| { readonly kind: "project"; readonly project: ProjectDetail; readonly worktree?: string }
+	| {
+			readonly kind: "project";
+			readonly project: ProjectDetail;
+			readonly worktree?: string;
+			/** The attached checkout the folder is in (ADR 0034). */
+			readonly checkout?: string;
+	  }
 	| { readonly kind: "moved"; readonly error: ShipfrError }
 	| {
 			readonly kind: "unregistered";
@@ -171,6 +183,13 @@ async function inFolder(
 	}
 	const project = root === null ? null : await folderProject(content, root);
 	const entry = project === null ? undefined : projects.find((p) => p.uid === project.uid);
+	// An attached checkout shares the registered checkout's queue (ADR 0034): its descriptor has the project's UID, so
+	// one that no longer holds it is skipped and resolves as any folder does.
+	if (root !== null && entry !== undefined && entry.path !== root) {
+		if ((entry.checkouts ?? []).some((checkout) => checkout.path === root)) {
+			return { kind: "project", project: entry, checkout: root };
+		}
+	}
 	const other = await inWorktree(projects, folder, root, entry, git);
 	if (other !== null) return other;
 	if (root === null) return null;

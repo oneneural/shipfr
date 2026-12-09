@@ -29,11 +29,17 @@ An issue file's own checks are made once per revision: when the content reader g
 | `extensions` | no | A mapping of namespaces: lowercase letters, digits, hyphens and dots, starting with a letter; `shipfr` reserved. Values inside a namespace are never checked |
 | `workflow` | no | `simple`, `software` or `<name>.md` (a lowercase letter, then lowercase letters, digits and hyphens): the project's workflow ([below](#workflow-files)) |
 | `documentation` | no | A list of mounts (ADR 0010). Every problem is a warning (`documentation.invalid_mount`) and the mount is skipped; never an error ([documents](documents.md#mounts)) |
+| `forked_from` | no | A fork's former UIDs, newest first ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md)): a non-empty list of `{ uid, at }`, a UID and a timestamp (other keys in an item are kept as written). Listing the descriptor's own `uid` is `validation.bad_value` |
 | `repositories` | no | A list of repository bindings' shared halves (ADR 0016): `key` (as a mount key), `remote` (normalized: `github.com/owner/name`) and `path_base` (a folder inside the repository, ADR 0010's path rules) |
 
 Any other `workflow` value, a missing file or a file with errors makes the workflow invalid: `workflow.invalid` (error) on that line, which refuses issue writes and nothing else.
 Every problem in `repositories` is a warning (`repositories.invalid`) and the item is skipped; unknown keys in an item are notes (`metadata.unknown_key`).
 A registry binding whose key the descriptor no longer lists is the warning `project.binding_stale`.
+
+**Forks.** Every reader that compares a record's `project_uid` with the project (issues, comments, milestones, executions, reviews, evidence, Git links, requests, controls, epics, cycles, releases and views) goes through one rule, `ownsProjectUid` in `src/forks.ts`: the record belongs when its `project_uid` is the descriptor's `uid` or one in `forked_from`.
+So records carried into a fork are its own and are never rewritten, and new records get the new `uid`.
+A seal still covers the record's own `project_uid`, so a review sealed before the fork verifies after it; trusted keys stay listed by the project's own `uid`.
+An import's record UIDs are named under the first of `uid` and the `forked_from` UIDs under which the project holds them (`importTarget` in `src/import-plan.ts`, `namedUnder`), while what it writes carries the fork's `uid`; `--verify` and a resume accept a carried record's owned `project_uid`, so a carried import verifies and resumes.
 
 Reserved: `path_base`, `aliases`.
 
@@ -97,7 +103,7 @@ Checked over every file in `.shipfr/issues/` each time issues are read. A value 
 
 | Code | Severity | When |
 | --- | --- | --- |
-| `validation.project_mismatch` | error | `project_uid` differs from the descriptor's `uid`, or the key in `id` differs from the descriptor's `key` (skipped when that key is itself invalid). Usually a file copied from another project |
+| `validation.project_mismatch` | error | `project_uid` is neither the descriptor's `uid` nor one in its `forked_from`, or the key in `id` differs from the descriptor's `key` (skipped when that key is itself invalid). Usually a file copied from another project |
 | `identity.duplicate_uid` | error | Another file has the same `uid`; on every file that shares it |
 | `identity.duplicate_id` | warning | Another file has the same `id`; on each. Lookups by that ID fail with `identity.ambiguous_id` |
 | `identity.file_name_mismatch` | warning | The file name doesn't start with `id` (`ATL-7-x.md` for `ATL-70`, or `untitled.md`). The name is only a hint |

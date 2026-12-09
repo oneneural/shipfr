@@ -33,6 +33,26 @@ export interface ProjectSummary {
 	 * isn't. A field, not a state: an archived project can also be invalid or missing.
 	 */
 	readonly archived_at: string | null;
+	/**
+	 * The other folders attached as checkouts of this project on this machine (ADR 0034), from its registry entry,
+	 * sorted by path. Absent when there are none.
+	 */
+	readonly checkouts?: readonly ProjectCheckout[];
+}
+
+/** A folder attached as another checkout of a registered project (ADR 0034): it shares the registered checkout's queue. */
+export interface ProjectCheckout {
+	/** The real absolute path of the attached folder. */
+	readonly path: string;
+	/** When it was attached, a UTC timestamp. */
+	readonly added_at: string;
+}
+
+/** One project this one was forked from (ADR 0034): its UID then, and when the fork was made. */
+export interface ForkedFrom {
+	readonly uid: string;
+	/** A UTC timestamp. */
+	readonly at: string;
 }
 
 /** What the registry records about a project's checkout in Git (ADR 0008). */
@@ -55,6 +75,11 @@ export interface ProjectDetail extends ProjectSummary {
 	 * 0016). Always set by this version; absent from older ones.
 	 */
 	readonly repositories?: readonly ProjectRepository[];
+	/**
+	 * The descriptor's valid `forked_from`, newest first (ADR 0034): the UIDs this project was forked from, whose
+	 * records it carries as its own. Absent when the project is no fork (or `forked_from` breaks its rule).
+	 */
+	readonly forked_from?: readonly ForkedFrom[];
 	readonly descriptor: {
 		/** Relative to the project root, with `/` separators. */
 		readonly file: string;
@@ -99,12 +124,48 @@ export interface WorkspaceInfo {
  * - `registered`: an existing project was added to the registry.
  * - `initialized`: a new descriptor was written, then the project was registered.
  * - `already_registered`: the same project at the same path; nothing changed.
+ * - `attached`: a copy was attached as another checkout of the registered project (ADR 0034); only the registry changed.
+ * - `forked`: a copy got a new UID in its descriptor, then was registered as a new project (ADR 0034).
  */
-export type AddProjectOutcome = "registered" | "initialized" | "already_registered";
+export type AddProjectOutcome =
+	| "registered"
+	| "initialized"
+	| "already_registered"
+	| "attached"
+	| "forked";
 
 export interface AddProjectResult {
 	readonly outcome: AddProjectOutcome;
 	readonly project: ProjectDetail;
+	/** `attached`: the folder attached, a real absolute path. */
+	readonly checkout?: string;
+	/**
+	 * `attached`: the files of the copy's `.shipfr/` that differ from the registered checkout's and are ignored. Absent
+	 * when the two couldn't be compared (a folder that can't be listed), which the warning `project.checkout_differs`
+	 * says.
+	 */
+	readonly differs?: CheckoutDifferences;
+	/** `forked`: the UID the copy had before, which is now the first of its `forked_from`. */
+	readonly forked_from?: ForkedFrom;
+}
+
+/**
+ * The paths under `.shipfr/` whose bytes differ between an attached checkout and the registered checkout, or that only
+ * one of them holds (ADR 0034): at most 50, sorted, and how many more there are.
+ */
+export interface CheckoutDifferences {
+	/** Relative to the project root, with `/`, such as `.shipfr/issues/ATL-1-x.md`. */
+	readonly paths: readonly string[];
+	/** How many more differ beyond `paths`. */
+	readonly more: number;
+}
+
+/** What `project detach` did (ADR 0034): the checkout left the registry entry; nothing was written in either folder. */
+export interface DetachCheckoutResult {
+	/** The project as it is now, its `checkouts` without the one detached. */
+	readonly project: ProjectSummary;
+	/** The folder detached, as the entry listed it. */
+	readonly path: string;
 }
 
 /**
@@ -114,8 +175,15 @@ export interface AddProjectResult {
  * - `same_folder`: the old path now leads to the new folder (a symbolic link, or a case-only rename).
  * - `other_worktree`: the old path still holds the project, in another Git worktree of the same repository; the queue
  *   moves here (ADR 0008).
+ * - `attached_checkout`: the old path still holds the project, and this folder was attached as another checkout of it;
+ *   the queue moves here and the old path is attached in its place (ADR 0034).
  */
-export type PreviousPathState = "missing" | "other_project" | "same_folder" | "other_worktree";
+export type PreviousPathState =
+	| "missing"
+	| "other_project"
+	| "same_folder"
+	| "other_worktree"
+	| "attached_checkout";
 
 /**
  * - `relocated`: the registered path now points to the new folder.

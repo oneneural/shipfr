@@ -54,6 +54,14 @@ describe("reading the registry", () => {
 			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","bindings":{}}]}',
 		],
 		[
+			"checkouts that are not a list",
+			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","checkouts":{}}]}',
+		],
+		[
+			"a checkout with a relative path",
+			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","checkouts":[{"path":"c","added_at":"t"}]}]}',
+		],
+		[
 			"a binding with a relative path",
 			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","bindings":[{"key":"code","common_dir":"/c/.git","path":"c"}]}]}',
 		],
@@ -263,6 +271,70 @@ describe("binding a registry entry (ADR 0016)", () => {
 			schema_version: 1,
 			home: "/h",
 			projects: [{ ...entry(1), note: "x" }, entry(2)],
+		});
+	});
+});
+
+describe("attached checkouts (ADR 0034)", () => {
+	it("reads them sorted, and sets only them, keeping unknown keys of the checkouts it keeps and of the entry", async () => {
+		const data = tempFolder();
+		const kept = { path: "/c/two", added_at: "2026-11-01T09:00:00Z", note: "mine" };
+		const first = { path: "/c/one", added_at: "2026-11-02T09:00:00Z" };
+		writeFileSync(
+			join(data, "config.json"),
+			JSON.stringify({
+				schema_version: 1,
+				projects: [{ ...entry(1), note: "x", checkouts: [kept, first] }, entry(2)],
+			}),
+		);
+		const registry = createFileRegistry(data);
+		const [read] = (await registry.read()).entries;
+		expect(read?.checkouts).toStrictEqual([first, { path: "/c/two", added_at: kept.added_at }]);
+		const third = { path: "/c/three", added_at: "2026-11-29T12:00:00Z" };
+		await registry.update((current) => {
+			const at = current.entries[0] as RegistryEntry;
+			return { kind: "checkouts", entry: { ...at, checkouts: [...(at.checkouts ?? []), third] } };
+		});
+		expect(JSON.parse(readFileSync(join(data, "config.json"), "utf8"))).toStrictEqual({
+			schema_version: 1,
+			projects: [{ ...entry(1), note: "x", checkouts: [first, third, kept] }, entry(2)],
+		});
+		await registry.update((current) => ({
+			kind: "checkouts",
+			entry: { ...(current.entries[0] as RegistryEntry), checkouts: [] },
+		}));
+		expect(JSON.parse(readFileSync(join(data, "config.json"), "utf8"))).toStrictEqual({
+			schema_version: 1,
+			projects: [{ ...entry(1), note: "x" }, entry(2)],
+		});
+	});
+
+	it("moves the entry's path in the same write when asked", async () => {
+		const data = tempFolder();
+		const attached = { path: "/c/one", added_at: "2026-11-02T09:00:00Z" };
+		writeFileSync(
+			join(data, "config.json"),
+			JSON.stringify({ schema_version: 1, projects: [{ ...entry(1), checkouts: [attached] }] }),
+		);
+		const registry = createFileRegistry(data);
+		await registry.update(() => ({
+			kind: "checkouts",
+			move: true,
+			entry: {
+				...entry(1),
+				path: "/c/one",
+				checkouts: [{ path: "/dev/p1", added_at: "2026-11-29T12:00:00Z" }],
+			},
+		}));
+		expect(JSON.parse(readFileSync(join(data, "config.json"), "utf8"))).toStrictEqual({
+			schema_version: 1,
+			projects: [
+				{
+					...entry(1),
+					path: "/c/one",
+					checkouts: [{ path: "/dev/p1", added_at: "2026-11-29T12:00:00Z" }],
+				},
+			],
 		});
 	});
 });

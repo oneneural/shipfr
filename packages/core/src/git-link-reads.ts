@@ -23,7 +23,7 @@ export async function listGitLinks(
 	const found = findIssue(issues.value, ref.value, project);
 	if (!found.ok) return found;
 	const { uid, id } = found.value.detail;
-	const loaded = await loadIssueGitLinks(content, project.path, project.uid, { uid, id });
+	const loaded = await loadIssueGitLinks(content, project.path, project, { uid, id });
 	if (!loaded.ok) return loaded;
 	const checked = await checkGitLinks(content, check, project, { uid, id }, loaded.value);
 	return success({

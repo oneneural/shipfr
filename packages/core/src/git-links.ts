@@ -11,6 +11,7 @@ import {
 	type PullRequestState,
 } from "@shipfr/contracts";
 import { AGENT_NAME } from "./agents.ts";
+import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
 import {
 	type FileRules,
 	hasError,
@@ -303,7 +304,7 @@ export interface GitLinkFile {
 export function viewGitLink(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
-	projectUid: string,
+	owner: ProjectOwner,
 ): GitLinkFile {
 	const file = `${GIT_LINKS_FOLDER}/${name}`;
 	const fallbackId = gitLinkNameId(name) ?? name.replace(/\.md$/, "");
@@ -353,11 +354,11 @@ export function viewGitLink(
 	const value = <T>(key: string): T | null =>
 		validation.brokenKeys.has(key) ? null : ((source.data[key] as T | undefined) ?? null);
 	const project = value<string>("project_uid");
-	if (project !== null && project !== projectUid) {
+	if (project !== null && !ownsProjectUid(owner, project)) {
 		diagnostics.push({
 			code: "validation.project_mismatch",
 			severity: "error",
-			message: `\`project_uid\` is ${project}, but the project's descriptor has ${projectUid}.`,
+			message: `\`project_uid\` is ${project}, but the project's descriptor has ${ownedText(owner)}.`,
 			...at("project_uid"),
 		});
 	}
@@ -447,7 +448,7 @@ function namesIssueGitLink(issueId: string): (name: string) => boolean {
 export async function loadIssueGitLinks(
 	content: ContentReader,
 	root: string,
-	projectUid: string,
+	owner: ProjectOwner,
 	issue: { readonly id: string | null; readonly uid: string | null },
 ): Promise<Outcome<GitLinkFile[]>> {
 	if (issue.id === null) return success([]);
@@ -475,7 +476,7 @@ export async function loadIssueGitLinks(
 	const files: GitLinkFile[] = [];
 	for (const [name, read] of reads) {
 		if (read.kind === "missing") continue;
-		const file = viewGitLink(name, read, projectUid);
+		const file = viewGitLink(name, read, owner);
 		if (file.issueUid !== null && issue.uid !== null && file.issueUid !== issue.uid) continue;
 		files.push(file);
 	}

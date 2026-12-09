@@ -2332,6 +2332,25 @@ export class MemoryRegistry implements Registry {
 			this.entries = this.entries.filter((e) => e.uid !== decision.entry.uid);
 			this.writes += 1;
 		}
+		if (decision.kind === "checkouts") {
+			this.entries = this.entries.map((e) => {
+				if (e.uid !== decision.entry.uid) return e;
+				const { checkouts: _old, ...rest } = e;
+				const moved = decision.move === true ? { ...rest, path: decision.entry.path } : rest;
+				const { git: _git, ...ungit } = moved;
+				const placed =
+					decision.move === true
+						? decision.entry.git === undefined
+							? ungit
+							: { ...ungit, git: decision.entry.git }
+						: moved;
+				const checkouts = [...(decision.entry.checkouts ?? [])].sort((a, b) =>
+					a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+				);
+				return checkouts.length === 0 ? placed : { ...placed, checkouts };
+			});
+			this.writes += 1;
+		}
 		return decision;
 	}
 }
@@ -2698,6 +2717,19 @@ export class MemoryRuntime implements RuntimeStore {
 		if (this.failure !== undefined) throw this.failure;
 		return [...this.writes.values()]
 			.filter((write) => write.projectUid === projectUid)
+			.map(({ locked: _locked, ...write }) => structuredClone(write));
+	}
+
+	async openForks(folder: string): Promise<readonly InterruptedWrite[]> {
+		this.calls.push(`open forks ${folder}`);
+		if (this.failure !== undefined) throw this.failure;
+		return [...this.writes.values()]
+			.filter(
+				(write) =>
+					write.operation === "project.fork" &&
+					write.state === "open" &&
+					(write.planned as { folder?: unknown } | null)?.folder === folder,
+			)
 			.map(({ locked: _locked, ...write }) => structuredClone(write));
 	}
 

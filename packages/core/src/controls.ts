@@ -20,6 +20,7 @@ import { planText } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { isLive } from "./claims.ts";
 import { livenessOf, loadExecutions, summarize } from "./executions.ts";
+import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
 import {
 	type FileRules,
 	hasError,
@@ -248,15 +249,15 @@ export interface ControlRecord {
 
 function checkProject(
 	project: string | null,
-	projectUid: string,
+	owner: ProjectOwner,
 	diagnostics: Diagnostic[],
 	at: (key: string) => { key: string; line?: number },
 ): void {
-	if (project !== null && project !== projectUid) {
+	if (project !== null && !ownsProjectUid(owner, project)) {
 		diagnostics.push({
 			code: "validation.project_mismatch",
 			severity: "error",
-			message: `\`project_uid\` is ${project}, but the project's descriptor has ${projectUid}.`,
+			message: `\`project_uid\` is ${project}, but the project's descriptor has ${ownedText(owner)}.`,
 			...at("project_uid"),
 		});
 	}
@@ -266,7 +267,7 @@ function checkProject(
 function viewControlFile(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
-	projectUid: string,
+	owner: ProjectOwner,
 ): ControlFile {
 	const file = `${CONTROLS_FOLDER}/${name}`;
 	const none = {
@@ -295,7 +296,7 @@ function viewControlFile(
 	const diagnostics: Diagnostic[] = [...validation.diagnostics];
 	const value = <T>(key: string): T | null =>
 		validation.brokenKeys.has(key) ? null : ((source.data[key] as T | undefined) ?? null);
-	checkProject(value<string>("project_uid"), projectUid, diagnostics, at);
+	checkProject(value<string>("project_uid"), owner, diagnostics, at);
 	const id = value<string>("id");
 	const named = controlNameId(name);
 	if (id !== null && named !== null && named !== id) {
@@ -331,7 +332,7 @@ function viewControlFile(
 function viewAckFile(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
-	projectUid: string,
+	owner: ProjectOwner,
 ): AckFile {
 	const file = `${CONTROLS_FOLDER}/${name}`;
 	const none = {
@@ -361,7 +362,7 @@ function viewAckFile(
 	const diagnostics: Diagnostic[] = [...validation.diagnostics];
 	const value = <T>(key: string): T | null =>
 		validation.brokenKeys.has(key) ? null : ((source.data[key] as T | undefined) ?? null);
-	checkProject(value<string>("project_uid"), projectUid, diagnostics, at);
+	checkProject(value<string>("project_uid"), owner, diagnostics, at);
 	const id = value<string>("id");
 	if (id !== null && `${id}.md` !== name) {
 		diagnostics.push({
@@ -483,7 +484,7 @@ export async function controlContext(
 		readonly seen?: RunnerCheckin;
 	},
 ): Promise<Outcome<ControlContext>> {
-	const files = await loadExecutions(ports.content, project.path, project.uid);
+	const files = await loadExecutions(ports.content, project.path, project);
 	if (!files.ok) return files;
 	const read = await ports.reader.readExecutions(project.uid);
 	const liveness = livenessOf(read, ports.now);
@@ -787,15 +788,13 @@ function folderFailure(root: string, message: string): Outcome<never> {
 export async function loadControls(
 	content: ContentReader,
 	root: string,
-	projectUid: string,
+	owner: ProjectOwner,
 ): Promise<Outcome<ControlRecord[]>> {
 	const folder = await content.listControlFiles(root);
 	if (folder.kind === "unreadable") return folderFailure(root, folder.message);
 	const names = new Set(folder.names);
 	const records = await Promise.all(
-		folder.names
-			.filter(isControlName)
-			.map((name) => loadRecord(content, root, projectUid, name, names)),
+		folder.names.filter(isControlName).map((name) => loadRecord(content, root, owner, name, names)),
 	);
 	return success(sortNewestFirst(records.filter((record) => record !== null)));
 }
@@ -804,19 +803,19 @@ export async function loadControls(
 export async function loadRecord(
 	content: ContentReader,
 	root: string,
-	projectUid: string,
+	owner: ProjectOwner,
 	name: string,
 	names?: ReadonlySet<string>,
 ): Promise<ControlRecord | null> {
 	const read = await content.readControlFile(root, name);
 	if (read.kind === "missing") return null;
-	const control = viewControlFile(name, read, projectUid);
+	const control = viewControlFile(name, read, owner);
 	const answer = ackName(name.slice(0, -3));
 	if (names !== undefined && !names.has(answer)) return { control, ack: null };
 	const answered = await content.readControlFile(root, answer);
 	return {
 		control,
-		ack: answered.kind === "missing" ? null : viewAckFile(answer, answered, projectUid),
+		ack: answered.kind === "missing" ? null : viewAckFile(answer, answered, owner),
 	};
 }
 
@@ -846,7 +845,7 @@ function sortNewestFirst(records: readonly ControlRecord[]): ControlRecord[] {
 export async function findControl(
 	content: ContentReader,
 	root: string,
-	projectUid: string,
+	owner: ProjectOwner,
 	ref: ControlRef,
 ): Promise<Outcome<ControlRecord | null>> {
 	const folder = await content.listControlFiles(root);
@@ -854,7 +853,7 @@ export async function findControl(
 	const names = new Set(folder.names);
 	if (ref.kind === "id") {
 		const exact = `${ref.id}.md`;
-		if (names.has(exact)) return success(await loadRecord(content, root, projectUid, exact, names));
+		if (names.has(exact)) return success(await loadRecord(content, root, owner, exact, names));
 	}
 	// A control named otherwise, or asked for by UID: read each control file's frontmatter.
 	for (const name of folder.names) {
@@ -866,7 +865,7 @@ export async function findControl(
 			ref.kind === "uid"
 				? typeof data.uid === "string" && data.uid.toLowerCase() === ref.uid
 				: typeof data.id === "string" && data.id.toLowerCase() === ref.id.toLowerCase();
-		if (hit) return success(await loadRecord(content, root, projectUid, name, names));
+		if (hit) return success(await loadRecord(content, root, owner, name, names));
 	}
 	return success(null);
 }

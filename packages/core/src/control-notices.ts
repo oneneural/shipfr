@@ -34,7 +34,7 @@ export async function controlNotices(
 	);
 	const warnings: Diagnostic[] = [];
 	for (const name of mine.sort()) {
-		const record = await loadRecord(ports.content, project.path, project.uid, name, names);
+		const record = await loadRecord(ports.content, project.path, project, name, names);
 		if (record === null) continue;
 		const { control } = record;
 		// Answered only by an acknowledgement that counts: one ignored (`control.ack_ignored`) leaves it unanswered.

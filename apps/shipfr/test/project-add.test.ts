@@ -42,19 +42,30 @@ describe("shipfr project add", () => {
 		);
 	});
 
-	it("refuses a copy of a registered project at another path", async () => {
+	it("asks about a copy of a registered project at another path, writing nothing (ADR 0034)", async () => {
 		const m = machine();
 		m.project("atlas");
 		const copy = m.project("atlas", "atlas-copy");
 		await m.run(["project", "add", "dev/atlas"]);
+		const registry = readFileSync(m.registryPath);
+		const before = snapshot(copy);
 
 		const run = await m.run(["project", "add", "--json"], copy);
 		expect(run.code).toBe(4);
 		expect(failed(run).error).toMatchObject({
-			code: "conflict.project_moved",
-			category: "recovery_required",
-			details: { uid: ATLAS_UID, path: copy },
+			code: "project.copy_found",
+			category: "ambiguous_project",
+			hint: "Run `shipfr project add --attach` to share ATL's issues, or `--fork` to make a new project.",
+			details: {
+				uid: ATLAS_UID,
+				key: "ATL",
+				registered_path: join(m.home, "dev", "atlas"),
+				path: copy,
+				revision: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+			},
 		});
+		expect(readFileSync(m.registryPath)).toStrictEqual(registry);
+		expect(snapshot(copy)).toStrictEqual(before);
 	});
 
 	it("allows a second project with the same key, with a warning on stderr", async () => {
@@ -244,7 +255,9 @@ describe("shipfr project add --init", () => {
 
 	it.each([
 		[["--init"], "--init needs --key KEY, such as --key ATL."],
-		[["--key", "ATL"], "--key and --name go with --init."],
+		[["--key", "ATL"], "--key goes with --init."],
+		[["--name", "X"], "--name goes with --init or --fork."],
+		[["--attach", "--fork"], "Give one of --attach"],
 		[["--init", "--key", "atl"], 'The key "atl" must be 2 to 10 characters'],
 		[["--project", "ATL"], "project add takes a path, not --project."],
 	])("rejects %j as invalid input", async (args, message) => {

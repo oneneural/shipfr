@@ -1410,3 +1410,69 @@ describe("the import", () => {
 		});
 	});
 });
+
+describe("in a fork (ADR 0034)", () => {
+	const FORK_UID = "019b3fa1-2ce8-7000-8000-0000000000f1";
+
+	/** Makes the project a fork of itself: a new uid, the old one in forked_from, registered under the new one. */
+	function fork(made: ReturnType<typeof setup>): void {
+		made.content.descriptor(
+			ROOT,
+			descriptorText(FORK_UID, "ENG", "Engine", [
+				"forked_from:",
+				`  - uid: "${ENG_UID}"`,
+				'    at: "2026-12-04T09:00:00Z"',
+				"documentation:",
+				"  - key: docs",
+				"    path: docs",
+			]),
+		);
+		made.ports.registry.entries = [{ uid: FORK_UID, path: ROOT, added_at: "2026-12-04T09:00:00Z" }];
+	}
+
+	it("verifies an import made before the fork, by the UID its records are named under", async () => {
+		const made = setup();
+		value(await apply(made.api));
+		fork(made);
+		const check = value(await verify(made.api));
+		expect(check.equal).toBe(true);
+		expect(check.counts).toContainEqual(expect.objectContaining({ kind: "issue", differing: 0 }));
+	});
+
+	it("resumes an import stopped before the fork, and it then verifies", async () => {
+		const killed = setup();
+		const first = value(await dryRun(killed.api));
+		let stopped = false;
+		killed.content.beforeCreate = (path) => {
+			if (stopped || path.startsWith(".shipfr/issues/ENG-9")) {
+				stopped = true;
+				throw new Error("killed");
+			}
+		};
+		killed.content.discardFiles = async () => [];
+		error(await apply(killed.api));
+		killed.content.beforeCreate = undefined;
+		Reflect.deleteProperty(killed.content, "discardFiles");
+		fork(killed);
+		const again = value(await dryRun(killed.api));
+		expect(again.resumes).toBe(true);
+		expect(again.files.map((f) => f.id)).toStrictEqual(first.files.map((f) => f.id));
+		const carried = issueFile(killed.content, "ENG-7");
+		expect(carried).toContain(`project_uid: "${ENG_UID}"`);
+		const resumed = value(await apply(killed.api));
+		expect(resumed.resumed).toBe(true);
+		expect(resumed.project.uid).toBe(FORK_UID);
+		// Files written before the fork keep their bytes; the ones the resume writes are the fork's (ADR 0034).
+		expect(issueFile(killed.content, "ENG-7")).toBe(carried);
+		expect(issueFile(killed.content, "ENG-9")).toContain(`project_uid: "${FORK_UID}"`);
+		expect(value(await verify(killed.api)).equal).toBe(true);
+	});
+
+	it("names a new import's records under the fork's UID", async () => {
+		const made = setup();
+		fork(made);
+		value(await apply(made.api));
+		expect(issueFile(made.content, "ENG-7")).toContain(`project_uid: "${FORK_UID}"`);
+		expect(value(await verify(made.api)).equal).toBe(true);
+	});
+});

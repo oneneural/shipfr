@@ -205,6 +205,8 @@ export type DiagnosticCode =
 	| "project.unavailable"
 	| "project.git_unavailable"
 	| "project.home_branch_recorded"
+	/** Attaching a checkout whose `.shipfr/` differs from the registered checkout's: those files are ignored (ADR 0034). */
+	| "project.checkout_differs"
 	| "project.binding_stale"
 	| "repositories.invalid"
 	/** A `rank` that isn't 1 to 64 base-62 digits ending in another digit than 0 (ADR 0018): it sorts at its number. */

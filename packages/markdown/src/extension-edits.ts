@@ -1,10 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
-import { isMap, isScalar, type Pair, Scalar, type YAMLMap } from "yaml";
+import { isMap, isScalar, isSeq, type Pair, Scalar, type YAMLMap } from "yaml";
 import { decodeUtf8 } from "./decode.ts";
 import {
 	diagnosticsError,
+	type EditedKey,
 	type EditSourceError,
 	type EditSourceResult,
+	editSource,
 	isSafeString,
 	SIMPLE_KEY,
 	spliceBytes,
@@ -211,6 +213,107 @@ export function insertNestedKey(bytes: Uint8Array, input: InsertNestedInput): Ed
 	for (const key of Object.keys(target)) delete target[key];
 	Object.assign(target, ordered);
 	return checked(source, next, expected, currentRevision, input.path[0] as string, false);
+}
+
+/** A fork's change to a project descriptor (ADR 0034), and the revision the file must still have. */
+export interface ForkDescriptorInput {
+	/** The fork's new UID. */
+	readonly uid: string;
+	/** The UID the descriptor has now, and when the fork is made: the new first item of `forked_from`. */
+	readonly from: { readonly uid: string; readonly at: string };
+	/** The fork's new name; the name is kept when omitted. */
+	readonly name?: string;
+	readonly expectedRevision: string;
+}
+
+/**
+ * Makes a copy's descriptor a fork's (ADR 0034), every other byte kept: `uid` gets its new value in place, `name` too
+ * when given, and `forked_from` gets the old UID as its first item: a block list inserted on the line after `uid`'s
+ * when the key is missing, or a new first item of the block list it holds. Refused when `forked_from` is anything
+ * else (a flow list, a scalar, an empty value) or when the result wouldn't read back as asked. Pure.
+ */
+export function forkDescriptor(bytes: Uint8Array, input: ForkDescriptorInput): EditSourceResult {
+	if (!isSafeString(input.from.uid) || !isSafeString(input.from.at)) {
+		return fail({ code: "invalid_input", message: "Give a single-line UID and time." });
+	}
+	const before = open(bytes, input.expectedRevision);
+	if (!before.ok) return before;
+	const fields = editSource(bytes, {
+		fields: [
+			{ key: "uid", value: input.uid, quote: true },
+			...(input.name === undefined ? [] : [{ key: "name", value: input.name, quote: true }]),
+		],
+		expectedRevision: input.expectedRevision,
+	});
+	if (!fields.ok) return fields;
+	const opened = open(fields.bytes, fields.revision);
+	if (!opened.ok) return opened;
+	const { source } = opened;
+	const { block, text } = source;
+	const at = (offset: number): number => block.start + offset;
+	const item = [
+		`- uid: ${renderScalar(input.from.uid, Scalar.QUOTE_DOUBLE)}`,
+		`  at: ${renderScalar(input.from.at, Scalar.QUOTE_DOUBLE)}`,
+	];
+	const newline = block.newlineBeforeEnd;
+	const present = findPair(source.root, "forked_from");
+	let insert: { readonly start: number; readonly text: string };
+	if (present === undefined) {
+		const uid = findPair(source.root, "uid");
+		const end = isScalar(uid?.value) ? uid.value.range?.[1] : undefined;
+		if (uid === undefined || end === undefined) {
+			return refused(text, block.start, "refused.value_shape", "The descriptor has no uid value.");
+		}
+		const keyAt = at(isScalar(uid.key) ? (uid.key.range?.[0] ?? 0) : 0);
+		const indent = " ".repeat(keyAt - lineStart(text, keyAt));
+		insert = {
+			start: afterLine(text, at(end), block.end),
+			text: [`forked_from:`, ...item.map((line) => `  ${line}`)]
+				.map((line) => `${indent}${line}${newline}`)
+				.join(""),
+		};
+	} else {
+		const list = present.value;
+		const first = isSeq(list) && list.flow !== true ? list.items[0] : undefined;
+		const firstAt = (first as { range?: [number, number, number] } | undefined)?.range?.[0];
+		const start = firstAt === undefined ? -1 : lineStart(text, at(firstAt));
+		const dash = firstAt === undefined ? null : /^( *)- +$/.exec(text.slice(start, at(firstAt)));
+		if (dash === null || dash === undefined || firstAt === undefined) {
+			return refused(
+				text,
+				block.start,
+				"refused.value_shape",
+				"forked_from is not a block list ShipFR can add a fork to.",
+			);
+		}
+		const indent = dash[1] ?? "";
+		insert = { start, text: item.map((line) => `${indent}${line}${newline}`).join("") };
+	}
+	const next = spliceBytes(fields.bytes, text, [
+		{ start: insert.start, end: insert.start, insert: insert.text },
+	]);
+	const former = before.source.data.forked_from;
+	const expected = {
+		...source.data,
+		forked_from: [{ ...input.from }, ...(Array.isArray(former) ? former : [])],
+	};
+	const done = checked(
+		source,
+		next,
+		expected,
+		before.currentRevision,
+		"forked_from",
+		present === undefined,
+	);
+	if (!done.ok) return done;
+	const edited: EditedKey[] = [
+		{ key: "uid", how: "replaced" },
+		...(input.name === undefined || !fields.edited.some((each) => each.key === "name")
+			? []
+			: [{ key: "name", how: "replaced" as const }]),
+		{ key: "forked_from", how: present === undefined ? "inserted" : "replaced" },
+	];
+	return { ...done, edited };
 }
 
 type Opened =

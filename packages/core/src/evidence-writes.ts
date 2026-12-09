@@ -179,7 +179,7 @@ export async function addEvidence(
 				const provenance = await provenanceOf(ports, current, issueUid, author.value, observed);
 				if (!provenance.ok) return provenance;
 				const { provenance: derived, execution } = provenance.value;
-				const reviews = await loadIssueReviews(ports, current.path, current.uid, {
+				const reviews = await loadIssueReviews(ports, current.path, current, {
 					uid: issueUid,
 					id: issueId,
 				});
@@ -220,7 +220,7 @@ export async function addEvidence(
 					const evidenceFile = `${EVIDENCE_FOLDER}/${name}`;
 					const planned = async (revision: string): Promise<EvidenceAdd> => {
 						const read = await ports.content.readEvidenceFile(current.path, name);
-						const others = await loadIssueEvidence(ports.content, current.path, current.uid, {
+						const others = await loadIssueEvidence(ports.content, current.path, current, {
 							uid: issueUid,
 							id: issueId,
 						});
@@ -237,7 +237,7 @@ export async function addEvidence(
 						const view =
 							read.kind === "missing"
 								? null
-								: evidenceViewOf(viewEvidence(name, read, current.uid), basis);
+								: evidenceViewOf(viewEvidence(name, read, current), basis);
 						const all = others.ok ? others.value.map((one) => evidenceViewOf(one, basis)) : [];
 						const ids = new Set(covered.value.map((criterion) => criterion.id));
 						return {

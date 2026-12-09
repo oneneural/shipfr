@@ -622,7 +622,10 @@ describe("ADR 0028's examples", () => {
 		return viewGitLink(
 			`${name}.md`,
 			{ kind: "read", source: parseSource(new TextEncoder().encode(text)), modifiedAt: null },
-			"019b3fa1-2ce8-7000-8000-000000000001",
+			{
+				uid: "019b3fa1-2ce8-7000-8000-000000000001",
+				descriptor: { file: ".shipfr/project.md", revision: null },
+			},
 		);
 	};
 

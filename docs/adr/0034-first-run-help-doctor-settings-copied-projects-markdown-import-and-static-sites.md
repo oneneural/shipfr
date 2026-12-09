@@ -768,6 +768,16 @@ Built as [decided](#generic-markdown-import-ship-232-call-9), with these choices
 - **2026-12-09, review r1: key names.** Of a section's key lines, only a key ShipFR knows by name (as `--init` matches columns, `body` aside) or one the config's `keys` names is a key, so a one-line paragraph such as `Note: see the docs.` stays prose and blocks nothing.
 - **2026-12-09, review r1: file names and links.** A Markdown file's name ends in `.md` or `.markdown`, in any case. A symbolic link under the folder is never followed and never silent: every mode's `source.skipped` names it (the CLI's `Not read` line), and the dry run and `--verify` list it as the lossy item `unread`.
 - **The store's journal** read an interrupted `import.*` entry (and `issue.next`, `cycle.move-unfinished`, `workflow.create`) as damaged, so a killed import blocked every write. Its list of operations is now a table over the whole `KeyedOperation` union, and a killed `import markdown --apply` resumes.
+## 2026-12-09: Copied projects, as built (SHIP-357.6)
+
+As decided, with these details the decision left open:
+
+- **Imports carried into a fork.** The first `forked_from` UID an import's records are found under names its record UIDs only (`namedUnder`); every file it writes and its report carry the fork's own `uid`.
+  So `--verify` accepts a carried record's `project_uid` when it is one the project owns, and a resume takes a file the stopped run wrote before the fork as written when its bytes are the plan's with that `project_uid`. Files written by the resume get the fork's `uid`.
+- **One folder, one change at a time.** A fork and an attach of the same folder both take the lock of the UID the folder holds, and read the descriptor again under it: a second fork finds it stale (`conflict.stale_revision`), an attach finds it no longer holds the project. The fork then takes the new UID's lock for its journaled write, and holds the original's lock until it is registered, so a write to the original project waits for the fork to finish.
+- **Differences that can't be checked** (a `.shipfr/` that can't be listed) count as differences: attach warns `project.checkout_differs` without a list, and relocating into the checkout needs the same yes (`conflict.checkout_differs`, `details.differs` null).
+- **A path in one place:** relocating to a folder drops it from the entry's checkouts on every path (the registered folder gone too), and `project bind` refuses an attached checkout's path (`conflict.path_registered`).
+- **`forked_from` items** keep keys other than `uid` and `at` as written, as ADR 0001 keeps unknown keys.
 
 ## Sources
 
