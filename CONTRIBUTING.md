@@ -5,7 +5,7 @@ Thanks for helping. This page is the short version for people; [AGENTS.md](AGENT
 ## Ask, report or propose
 
 - **Questions and ideas:** ask in [Discussions](https://github.com/oneneural/shipfr/discussions), under Q&A or Ideas.
-- **Bugs and feature requests:** [open an issue](https://github.com/oneneural/shipfr/issues/new/choose) with its form. A bug report asks for the ShipFR version (`shipfr --version`), your OS and Node version, the steps, what you expected and what happened, and the output of `shipfr doctor --json`.
+- **Bugs and feature requests:** [open an issue](https://github.com/oneneural/shipfr/issues/new/choose) with its form. A bug report asks for the ShipFR version (`shipfr --version`), your OS and Node version, the steps, what you expected and what happened, and, if it runs, the output of `shipfr doctor --json`.
 - **A small fix** (a typo, a clear bug with a test): open a pull request directly.
 - **A larger change** (a new command, a change to the file format, a new dependency): open an issue first and describe the problem, so the maintainers can agree on the direction before you build it.
 
@@ -43,7 +43,7 @@ Sign off every commit with `git commit -s`. The `Signed-off-by` line certifies t
 
 ## Pull requests
 
-Say what changed and why, how you verified it (the commands and what you saw), which checks you ran and which docs you updated. Keep one change per pull request. The maintainers review it, may ask for changes, and squash-merge it.
+Say what changed and why, how you tested it (the commands and what you saw), which checks you ran and which docs you updated. Keep one change per pull request. The maintainers review it, may ask for changes, and squash-merge it.
 
 ## License
 

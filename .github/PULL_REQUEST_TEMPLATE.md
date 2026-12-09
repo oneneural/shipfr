@@ -22,6 +22,6 @@ Closes #
 
 ## Sign-off
 
-- [ ] Every commit is signed off (`git commit -s`) to certify the [Developer Certificate of Origin](https://developercertificate.org/), as [CONTRIBUTING.md](../CONTRIBUTING.md#commits-and-sign-off) says.
+- [ ] Every commit is signed off (`git commit -s`) to certify the [Developer Certificate of Origin](https://developercertificate.org/), as [CONTRIBUTING.md](https://github.com/oneneural/shipfr/blob/main/CONTRIBUTING.md#commits-and-sign-off) says.
 
 A maintainer's coding agent gives your pull request a first look and may ask questions. A maintainer reviews it and decides.
