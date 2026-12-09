@@ -83,7 +83,7 @@ Dependencies point one way: `contracts` ← `markdown` ← `core` ← `store` �
 | Registry and agent profiles | `config.json` and `agents.json` in the data folder | Local to this machine | Register the projects again |
 | Activity: who changed what, 90 days | `activity.sqlite` in the data folder ([ADR 0024](docs/adr/0024-activity-is-a-machine-local-log.md)) | A history, local to this machine | Delete it; nothing else depends on it |
 
-The data folder is `SHIPFR_HOME` when set, otherwise the platform's convention (`~/Library/Application Support/shipfr` on macOS, `~/.local/share/shipfr` on Linux). Project files never hold machine paths.
+The data folder is `SHIPFR_HOME` when set, otherwise the platform's convention: `~/Library/Application Support/shipfr` on macOS, `%LOCALAPPDATA%\shipfr` on Windows, and `$XDG_DATA_HOME/shipfr` or `~/.local/share/shipfr` on Linux. Project files never hold machine paths.
 
 The ShipFR home (`~/ShipFR` by default) is a separate folder of project folders ([ADR 0016](docs/adr/0016-the-shipfr-home-and-repository-bindings.md)). Every file ShipFR writes is listed in [the data folder](packages/store/docs/data-folder.md).
 
