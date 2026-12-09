@@ -1,0 +1,27 @@
+{
+  "method": "unregisterProject",
+  "requests": [
+    {
+      "method": "revokeClaim",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-43",
+        "actor": "dana"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "cwd": "{home}",
+        "ref": "ATL"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

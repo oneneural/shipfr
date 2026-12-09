@@ -1,0 +1,39 @@
+{
+  "method": "releaseClaim",
+  "requests": [
+    {
+      "method": "claimIssue",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-42",
+        "holder": {
+          "token": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+          "actor": "claude-1",
+          "via": "cli"
+        },
+        "lease_minutes": 30
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-42",
+        "holder": {
+          "token": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+          "actor": "claude-1",
+          "via": "cli"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "method": "home",
+  "requests": [
+    {
+      "body": {},
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

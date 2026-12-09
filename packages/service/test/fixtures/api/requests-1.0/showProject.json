@@ -1,0 +1,14 @@
+{
+  "method": "showProject",
+  "requests": [
+    {
+      "body": {
+        "cwd": "{project}",
+        "project": "ATL"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

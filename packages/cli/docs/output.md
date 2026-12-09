@@ -1676,15 +1676,16 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
 `service status` (`ServiceStatus`):
 
 ```json
-{ "running": true, "stale": false, "data_folder": "/Users/dana/Library/Application Support/shipfr", "pid": 4242, "address": "http://127.0.0.1:50445", "version": "0.2.0-pre.1", "started_at": "2026-11-30T10:00:00Z", "uptime_seconds": 754, "requests": 31, "network": ["http://192.168.1.20:50445"], "settings": { "port": 50445, "network": true }, "owner_check": "enforced" }
+{ "running": true, "stale": false, "data_folder": "/Users/dana/Library/Application Support/shipfr", "pid": 4242, "address": "http://127.0.0.1:50445", "version": "0.2.0-pre.1", "api_version": "1.0", "started_at": "2026-11-30T10:00:00Z", "uptime_seconds": 754, "requests": 31, "network": ["http://192.168.1.20:50445"], "settings": { "port": 50445, "network": true }, "owner_check": "enforced" }
 ```
 
 - `address` is always the loopback address this machine's clients use. `network` lists the addresses it answers at from the local network: empty when it listens on 127.0.0.1 only, null when it isn't running.
   `settings` is what the data folder's `config.json` says now ([ADR 0022](../../../docs/adr/0022-the-service-can-listen-on-the-local-network.md)): `port` (null: the OS picks) and `network`; the next start uses them, also when the service isn't running.
   Text shows a `Network` line per address, and a `Settings` line (`port 50445, network on`) only when a setting is saved.
+  `api_version` is the HTTP API version the service serves (`1.0`, [versions](../../service/docs/http-api.md#versions)), null when it isn't running or is from before the API had one; text shows `API  1.0` after `Version`.
   `owner_check` is `enforced` when only this OS user reaches the service from this machine, `unavailable` where it can't be checked (Windows, or an older service), and null when it isn't running ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#only-the-owner-reaches-the-service-ship-61-calls-2-3)); text shows `Owner check  enforced`, or `unavailable: another user on this machine can reach this service`.
 
-- Not running: `running: false` (exit 0), with `pid`, `address`, `version`, `started_at`, `uptime_seconds`, `requests` and `owner_check` null, and `stale: true` when a stopped service left its files (the next `start` or `stop` removes them). `requests` counts the requests the service answered before this one.
+- Not running: `running: false` (exit 0), with `pid`, `address`, `version`, `api_version`, `started_at`, `uptime_seconds`, `requests` and `owner_check` null, and `stale: true` when a stopped service left its files (the next `start` or `stop` removes them). `requests` counts the requests the service answered before this one.
 - `service start` (`ServiceStart`): `outcome` (`started`, or `already_running` when one runs; nothing changed) and `status`.
 - `service stop` (`ServiceStop`): `outcome` (`stopped` or `not_running`), the `pid` and `address` it stopped (null when none), and `removed_stale` (files a stopped service left were removed).
 - `service set` (`service.set`, `ServiceSet`): `previous` and `settings` (each `{ port, network }`) and `restart_needed`, true when a running service listens otherwise than the new settings say.
@@ -1946,6 +1947,7 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 - `retention.transcript_refused` (`validation_failed`, exit 5): `issue evidence --artifact`, `execution progress --link` or a handoff's `### Files` named a place outside the project while `retention.transcripts` is `refuse`; `details` has `field` (`artifact`, `links` or `files`) and `index`, never the value. Hint `Link to a file in the project or an https URL instead, or allow it with \`shipfr settings set retention.transcripts keep\`.` Nothing was written.
 - `doctor.problems_found` (`validation_failed`): `doctor` found at least one `fail`; `details.report` is the whole `HealthReport`. Nothing was changed ([doctor](#doctor)).
 - `export.too_large` (`validation_failed`): `export archive` and `backup create`: the project has more than 65,535 files and folders to archive, or more than 4 GiB (`details.entries`, `details.bytes`); nothing was written.
+- `api.version_unsupported` (`schema_unsupported`, exit 5, HTTP 422): a request's `ShipFR-API-Version` asks for another major, or a newer minor, than the service serves; `details` has `requested` and `supported`. Nothing ran. ShipFR's own clients send the version they were built with, so only another program meets it ([versions](../../service/docs/http-api.md#versions)).
 - `schema.unsupported` (`schema_unsupported`): `issue edit` on an issue, or `issue create` or `issue edit` in a project, with a newer schema.
   Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead.
 
@@ -1983,6 +1985,8 @@ Not an error: `issue ask --wait` or `request show --wait` ran out of time with t
 ## Changes by version
 
 **New after v0.12.0-pre.1, feedback** ([above](#sending-feedback)): `feedback` (`feedback`; `FeedbackLink` with `form`, `url` and `opened`), `--bug`, `--idea` and `--no-browser`, and its warning `browser.open_failed`; the constants `FEEDBACK_NEW_ISSUE_URL`, `FEEDBACK_CHOOSER_URL`, `FEEDBACK_TEMPLATES`, `FEEDBACK_FIELDS` and `FEEDBACK_OS_NAMES`, and the types `FeedbackForm` and `FeedbackField`, in `@shipfr/contracts`; `host` (`{ platform, node }`) on `CliIo`.
+
+**New after v0.12.0-pre.1, the API version** ([versions](../../service/docs/http-api.md#versions)): `API_VERSION` and `API_VERSION_HEADER`; `api_version` on `ServiceStatus` (`service status`); the error `api.version_unsupported`.
 
 **New after v0.12.0-pre.1, the read token** ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#2026-12-09-the-read-token-and-the-refusal-as-built-ship-3632)): `API_ACCESS`, `API_ACCESS_WRITE_WHEN`, `ApiAccess` and `isWriteCall`; the error `access.read_only`; `read_token` in the service's record.
 

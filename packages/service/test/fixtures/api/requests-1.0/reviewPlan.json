@@ -1,0 +1,53 @@
+{
+  "method": "reviewPlan",
+  "requests": [
+    {
+      "method": "editIssue",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-42",
+        "section": {
+          "name": "Plan",
+          "mode": "append",
+          "text": "Send a code by email, then check it."
+        },
+        "actor": "claude-1"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "showIssue",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-42"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-42",
+        "decision": "changes_requested",
+        "plan_revision": "{1.value.issue.plan.revision}",
+        "reason": "Say what a revoked link shows.",
+        "author": {
+          "actor": "dana",
+          "via": "terminal"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

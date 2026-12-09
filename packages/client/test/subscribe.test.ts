@@ -136,7 +136,12 @@ describe("subscribe", () => {
 		const end = await done;
 		expect(seen).toStrictEqual(["ready:0", "change:1", "drop", "change:2", "ready:2", "stopped:2"]);
 		expect(sent.map((h) => h["last-event-id"])).toStrictEqual([undefined, `${RUN}.1`]);
-		expect(sent[0]).toMatchObject({ authorization: "Bearer tk", accept: "text/event-stream" });
+		expect(sent[0]).toMatchObject({
+			authorization: "Bearer tk",
+			accept: "text/event-stream",
+			"ShipFR-API-Version": "1.0",
+		});
+		expect(sent[1]).toMatchObject({ "ShipFR-API-Version": "1.0" });
 		expect(end).toStrictEqual({ reason: "stopped", cursor: `${RUN}.2`, event: stopped(2) });
 	});
 
@@ -242,6 +247,59 @@ describe("subscribe", () => {
 		});
 	});
 
+	it.each([
+		[
+			422,
+			{
+				code: "api.version_unsupported",
+				message:
+					"This program was written for ShipFR's API 1.1, and this ShipFR serves API 1.0, so the service didn't run the request. Nothing was written.",
+				hint: "This program needs a newer ShipFR: upgrade it, or use the program's version for API 1.0.",
+				details: { requested: "1.1", supported: "1.0" },
+			},
+		],
+		[
+			400,
+			{
+				code: "invalid_input",
+				message: "The ShipFR-API-Version header names the API version a program was written for.",
+				details: { field: "ShipFR-API-Version" },
+			},
+		],
+	])(
+		"ends as refused on another refusal the service explains (%s), keeping its code and hint (ADR 0035)",
+		async (status, error) => {
+			const { fetch, sent } = connections(
+				() =>
+					new Response(JSON.stringify({ ok: false, error }), {
+						status,
+						headers: { "content-type": "application/json" },
+					}),
+			);
+			const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
+			expect(await client.subscribe({ onEvent: () => undefined, retryMs: 1 })).toStrictEqual({
+				reason: "refused",
+				cursor: undefined,
+				error,
+			});
+			// Refused once, never tried again.
+			expect(sent).toHaveLength(1);
+		},
+	);
+
+	it("ends as unavailable with the service's own error on a 5xx outcome", async () => {
+		const error = { code: "internal", message: "Unexpected error: boom. This is a bug in ShipFR." };
+		const { fetch } = connections(
+			() => new Response(JSON.stringify({ ok: false, error }), { status: 500 }),
+		);
+		const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
+		expect(await client.subscribe({ onEvent: () => undefined })).toStrictEqual({
+			reason: "unavailable",
+			cursor: undefined,
+			error,
+		});
+	});
+
 	it("ends as unavailable on an answer that isn't an event stream", async () => {
 		const { fetch } = connections(() => new Response("{}", { status: 404 }));
 		const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
@@ -318,7 +376,11 @@ describe("subscribe in the web app, with no token", () => {
 		stream.send(stopped(1));
 		expect((await done).reason).toBe("stopped");
 		expect(seen).toStrictEqual([
-			{ url: "/v1/events", headers: { accept: "text/event-stream" }, credentials: "same-origin" },
+			{
+				url: "/v1/events",
+				headers: { accept: "text/event-stream", "ShipFR-API-Version": "1.0" },
+				credentials: "same-origin",
+			},
 		]);
 	});
 });

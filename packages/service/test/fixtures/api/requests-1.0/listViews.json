@@ -1,0 +1,15 @@
+{
+  "method": "listViews",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

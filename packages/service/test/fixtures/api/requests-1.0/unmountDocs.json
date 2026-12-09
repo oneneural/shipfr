@@ -1,0 +1,16 @@
+{
+  "method": "unmountDocs",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "key": "docs"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

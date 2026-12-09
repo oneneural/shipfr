@@ -1,0 +1,30 @@
+{
+  "method": "removeView",
+  "requests": [
+    {
+      "method": "showView",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "view-1"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "view-1",
+        "expected_revision": "{0.value.view.revision}",
+        "actor": "dana"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

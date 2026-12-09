@@ -1,0 +1,33 @@
+{
+  "method": "createDoc",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "path": "docs/notes.md",
+        "body": "# Notes\n\nTrips have dates.\n"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "path": "docs/decisions",
+        "series": "decision",
+        "title": "Use one service per machine",
+        "status": "proposed",
+        "body": "One service.\n",
+        "idempotency_key": "doc-1"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

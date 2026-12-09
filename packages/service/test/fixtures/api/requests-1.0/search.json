@@ -1,0 +1,17 @@
+{
+  "method": "search",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "query": "sign in",
+        "limit": 5
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

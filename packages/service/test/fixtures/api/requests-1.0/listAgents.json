@@ -1,0 +1,11 @@
+{
+  "method": "listAgents",
+  "requests": [
+    {
+      "body": {},
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

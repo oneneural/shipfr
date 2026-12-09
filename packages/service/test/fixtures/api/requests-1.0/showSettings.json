@@ -1,0 +1,11 @@
+{
+  "method": "showSettings",
+  "requests": [
+    {
+      "body": {},
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

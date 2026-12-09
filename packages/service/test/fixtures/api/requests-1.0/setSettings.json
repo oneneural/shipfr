@@ -1,0 +1,14 @@
+{
+  "method": "setSettings",
+  "requests": [
+    {
+      "body": {
+        "name": "limits.document_bytes",
+        "value": "2MiB"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

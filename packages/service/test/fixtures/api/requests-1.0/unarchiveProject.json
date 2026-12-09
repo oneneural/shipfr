@@ -1,0 +1,39 @@
+{
+  "method": "unarchiveProject",
+  "requests": [
+    {
+      "method": "revokeClaim",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-43",
+        "actor": "dana"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "archiveProject",
+      "body": {
+        "cwd": "{project}",
+        "ref": "ATL",
+        "actor": "dana"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "cwd": "{project}",
+        "ref": "ATL",
+        "actor": "dana"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

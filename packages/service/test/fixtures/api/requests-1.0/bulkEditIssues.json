@@ -1,0 +1,56 @@
+{
+  "method": "bulkEditIssues",
+  "requests": [
+    {
+      "method": "showIssue",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-43"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "showIssue",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-9"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "items": [
+          {
+            "ref": "ATL-43",
+            "expected_revision": "{0.value.issue.revision}"
+          },
+          {
+            "ref": "ATL-9",
+            "expected_revision": "{1.value.issue.revision}"
+          }
+        ],
+        "change": {
+          "priority": "low",
+          "labels": [
+            "docs"
+          ]
+        },
+        "actor": "dana"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

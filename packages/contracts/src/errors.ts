@@ -81,6 +81,8 @@ export type ErrorCode =
 	| "retention.transcript_refused"
 	| "review.person_required"
 	| "access.read_only"
+	/** `ShipFR-API-Version` asks for another major, or a newer minor, than the service has (ADR 0035). */
+	| "api.version_unsupported"
 	| "request.resolved"
 	| "control.acknowledged"
 	| "conflict.control_pending"
@@ -218,6 +220,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"retention.transcript_refused": "validation_failed",
 	"review.person_required": "validation_failed",
 	"access.read_only": "validation_failed",
+	"api.version_unsupported": "schema_unsupported",
 	"request.resolved": "conflict",
 	"control.acknowledged": "conflict",
 	"conflict.control_pending": "conflict",

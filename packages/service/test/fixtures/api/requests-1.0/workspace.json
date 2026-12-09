@@ -1,0 +1,11 @@
+{
+  "method": "workspace",
+  "requests": [
+    {
+      "body": {},
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

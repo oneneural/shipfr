@@ -7,6 +7,7 @@ The typed client for the local ShipFR service: `ShipfrApi` over `fetch`, so a ca
 - `createServiceClient({ address, token?, fetch?, timeoutMs? })`: a `ServiceClient`, every `ShipfrApi` method plus `status()`, `webKey()` (the web app's sealing key, [ADR 0033](../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#the-browsers-private-preferences-are-sealed-call-3)) and `stop()`.
   With a token it sends `Authorization: Bearer`; without one (the web app, `address: ""` for its own origin) it sends none, and the service answers it only on the browser's routes, from its own pages ([ADR 0023](../../docs/adr/0023-the-board-opens-without-signing-in.md)).
   It calls `fetch` as a plain function, as a browser requires.
+  Every request, and the event stream, says the API version the client was written for: `ShipFR-API-Version: 1.0` (`API_VERSION` in `@shipfr/contracts`). A service that doesn't serve it answers `api.version_unsupported` (422) without running the request ([versions](../service/docs/http-api.md#versions)).
   Each sends its input to its route ([the HTTP API](../service/docs/http-api.md)) and returns the service's `Outcome` unchanged.
   The timeout defaults to 30 s.
 - `client.subscribe({ cursor?, onEvent, onDrop?, signal?, retryMs?, maxRetryMs?, silenceMs? })`: follows the service's event stream (`GET /v1/events`, [the events](../service/docs/http-api.md#events)), calling `onEvent` with each `ServiceEvent` in order.
@@ -14,7 +15,7 @@ The typed client for the local ShipFR service: `ShipfrApi` over `fetch`, so a ca
   After a drop, a reset or `silenceMs` (45 s) with nothing heard, it opens the stream again with `Last-Event-ID` set to the last cursor, waiting `retryMs` (0.5 s, or the service's `retry:`) and doubling up to `maxRetryMs` (5 s);
   `onDrop` is called before each wait, so a UI can say it is reconnecting.
   The stream only reads, so opening it again is always safe.
-  It resolves with a `SubscriptionEnd` and the last cursor: `stopped` (the service stopped), `refused` (401 or 403), `unavailable` (nothing listens at the address, or no event stream came back) or `aborted`.
+  It resolves with a `SubscriptionEnd` and the last cursor: `stopped` (the service stopped), `refused` (401, 403, or another refusal with its outcome, such as `api.version_unsupported`, whose code and hint it keeps), `unavailable` (nothing listens at the address, the service failed with a 5xx, keeping its error when it gave one, or no event stream came back) or `aborted`.
   It rejects only when `onEvent` throws.
   A new service has a new address and token: the caller finds it and passes its old cursor, which gets `resync`.
 - `neverSent(outcome)`: true when nothing was listening at the address (connection refused), so nothing happened and the caller may run the call another way. `apps/shipfr` falls back to in-process only then.

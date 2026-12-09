@@ -122,6 +122,8 @@ export const NEXT_STEPS: Readonly<Record<ErrorCode, string>> = {
 	"retention.transcript_refused": "Link to a file in the project or an https URL instead.",
 	"review.person_required": "Ask a person to approve it, from the web issue page or a terminal.",
 	"access.read_only": "Ask the person you work with to make this change.",
+	"api.version_unsupported":
+		"Upgrade ShipFR, or use a version of the program written for the API this ShipFR serves.",
 	"request.resolved": "The request has an answer already. See it with `shipfr request show`.",
 	"control.acknowledged":
 		"The control was acknowledged already. See it with `shipfr control show`.",

@@ -1,0 +1,18 @@
+{
+  "method": "rankIssue",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-41",
+        "to": "before",
+        "anchor": "ATL-42"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

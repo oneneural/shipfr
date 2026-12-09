@@ -1,0 +1,14 @@
+{
+  "method": "setHome",
+  "requests": [
+    {
+      "body": {
+        "cwd": "{home}",
+        "path": "{home}/Code"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

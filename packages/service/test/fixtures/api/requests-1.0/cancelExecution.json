@@ -1,0 +1,40 @@
+{
+  "method": "cancelExecution",
+  "requests": [
+    {
+      "method": "startExecution",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-9",
+        "holder": {
+          "token": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+          "actor": "claude-1",
+          "via": "cli"
+        },
+        "lease_minutes": 30
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-9-e1",
+        "reason": "The tests hang.\n",
+        "author": {
+          "actor": "dana",
+          "via": "cli"
+        },
+        "idempotency_key": "cancel-1"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

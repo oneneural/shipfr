@@ -1,0 +1,18 @@
+{
+  "method": "editCycle",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "cycle-1",
+        "title": "Week 48 and 49",
+        "ends": "2026-12-06"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

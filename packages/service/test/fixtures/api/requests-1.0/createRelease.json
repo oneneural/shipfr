@@ -1,0 +1,19 @@
+{
+  "method": "createRelease",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "version": "0.13.0",
+        "title": "Sharing",
+        "due": "2027-01-20",
+        "body": "Share trips.\n"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

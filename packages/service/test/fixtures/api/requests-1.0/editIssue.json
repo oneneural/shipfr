@@ -1,0 +1,62 @@
+{
+  "method": "editIssue",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-42",
+        "title": "Add email and passkey sign-in",
+        "priority": "high",
+        "labels": [
+          "auth"
+        ]
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-41",
+        "status": "in_progress",
+        "actor": "dana",
+        "reopen": {
+          "reason": "The page needs a map."
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "showIssue",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-9"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-9",
+        "body": "Write the README for new contributors.\n",
+        "expected_revision": "{2.value.issue.revision}"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

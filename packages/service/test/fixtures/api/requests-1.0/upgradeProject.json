@@ -1,0 +1,16 @@
+{
+  "method": "upgradeProject",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "mode": "dry_run"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}
