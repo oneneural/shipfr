@@ -14,10 +14,18 @@ import { AlertTriangle, CircleHelp, Ellipsis, ListChecks } from "lucide-react";
 import { type KeyboardEvent, type ReactElement, useId, useRef, useState } from "react";
 import { NO_FOLDER, service } from "../api.ts";
 import { newKey } from "../edits.ts";
-import { askedBy, EXECUTION_LABEL, preview, requestProblem, viaLabel } from "../inbox.ts";
+import {
+	askedBy,
+	EXECUTION_LABEL,
+	preview,
+	type RequestProblem,
+	requestProblem,
+	viaLabel,
+} from "../inbox.ts";
 import { fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { projectRef } from "../state.ts";
+import { CodedText, Hint } from "./hint.tsx";
 import { Button } from "./ui/button.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./ui/menu.tsx";
 
@@ -75,7 +83,7 @@ export function RequestCard({
 	};
 	const [reason, setReason] = useState("");
 	const [sending, setSending] = useState(false);
-	const [problem, setProblem] = useState<string | null>(null);
+	const [problem, setProblem] = useState<RequestProblem | null>(null);
 	const send = useRef<HTMLButtonElement>(null);
 	const reasonField = useRef<HTMLInputElement>(null);
 	const titleId = useId();
@@ -110,7 +118,7 @@ export function RequestCard({
 		void queryClient.invalidateQueries({ queryKey: ["requests", project.uid] });
 		if (!outcome.ok) {
 			const refused = requestProblem(outcome.error);
-			setProblem(refused.text);
+			setProblem(refused);
 			if (refused.lost) onRefused?.(refused.text);
 			return;
 		}
@@ -405,7 +413,12 @@ export function RequestCard({
 							strokeWidth={1.5}
 							aria-hidden="true"
 						/>
-						<span className="min-w-0 flex-1">{problem}</span>
+						<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+							<p>
+								<CodedText text={problem.text} />
+							</p>
+							{problem.hint === null ? null : <Hint text={problem.hint} />}
+						</div>
 					</div>
 				)}
 			</article>

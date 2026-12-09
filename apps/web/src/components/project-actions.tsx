@@ -13,6 +13,7 @@ import {
 	unchangedNotice,
 } from "../projects.ts";
 import { projectName } from "../state.ts";
+import { CodedText, Hint } from "./hint.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./ui/menu.tsx";
 
 /** Where an archive or unarchive is: being sent, or what the row says after it. */
@@ -165,9 +166,9 @@ export function ArchiveStatus({
 		>
 			<div className="flex min-w-0 flex-1 flex-col gap-1">
 				<p className={notice.tone === "refused" ? "text-destructive" : undefined}>
-					{notice.message}
+					<CodedText text={notice.message} />
 				</p>
-				{notice.hint === null ? null : <p className="text-muted-foreground">{notice.hint}</p>}
+				{notice.hint === null ? null : <Hint text={notice.hint} />}
 			</div>
 			<button
 				type="button"

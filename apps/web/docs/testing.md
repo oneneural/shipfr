@@ -14,6 +14,7 @@ The `web` project covers the pure parts:
 - `src/state.ts`, `src/issues.ts`, `src/edits.ts`, `src/criteria.ts`, `src/checklist.ts`, `src/issue-view.ts`, `src/search.ts`, `src/comments.ts`, `src/docs.ts`, `src/milestones.ts`, `src/issue-refs.ts`, `src/theme.ts`, `src/sidebar-state.ts`, `src/hints.ts` and `src/places.ts`;
 - `src/palette.ts`, with the command registry `src/commands.ts`;
 - Home and My work's rules, `src/home.ts`, the inbox's, `src/inbox.ts`, and the names you go by, `src/me.ts`;
+- a refusal's next step: its code spans and commands to copy (`src/next-step.ts`), and `Hint` rendered with no backtick (`next-step.test.ts`);
 - the shortcut map's reading, `src/keys.ts`;
 - the settings screen's words and commands, `src/settings.ts`;
 - the first-paint script, `public/theme.js`;
@@ -39,6 +40,7 @@ They cover:
 - Done's completion gates: a drag to Done and the status picker refused with every reason in both themes, then let through by a person's approval and observation from the page (`web-done-gates`);
 - the command palette: opening, finding each kind, its issue edits, New issue, settings and focus (`web-palette`);
 - every empty screen: one sentence and its step through `EmptyState`, in light and dark with axe; adding a folder from the browser, with a copy forked from the question; mounting and unmounting docs at the revision read, a descriptor changed meanwhile refused; and a page on the network shown the commands instead (`web-empty-states`);
+- a refused write's next step in each form that shows one (new project, add a folder, mount, unmount, archive, rename, saved view, reset claims, an inbox answer): no backtick, each command as code with a copy button that copies it, with axe in light and dark (`web-hints`);
 - the settings screen: the workspace's and a project's settings in light and dark with axe, every command shown checked against the CLI's own help, doctor's problems with their fixes, a limit set and a mount added by the CLI shown without a reload, Archive, the sidebar, G then `,` and the palette, and a page on the network shown "Shown on this machine only" for health, home and data folder (`web-settings`);
 - Home and My work: the sections across projects, an unavailable project, the keys, the names you go by and live changes from the CLI (`web-home`);
 - the inbox: requests from the CLI listed, a decision, a question and a withdrawal written as the local user from the web and read back by the CLI, a second page following live, For you and Resolved, an answer someone else beat, the plan to review, the issue's Requests panel, the sidebar's count, G then N and the palette, with axe in light, dark and at 820 px (`web-inbox`);

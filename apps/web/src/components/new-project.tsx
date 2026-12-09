@@ -19,6 +19,7 @@ import {
 import { newProject } from "../shortcuts.ts";
 import { projectRef } from "../state.ts";
 import { AddFolderAction } from "./add-folder.tsx";
+import { CodedText, Hint } from "./hint.tsx";
 import { Button } from "./ui/button.tsx";
 import { Field, INPUT } from "./ui/field.tsx";
 import { FormDialog } from "./ui/form-dialog.tsx";
@@ -206,8 +207,10 @@ export function NewProjectForm({
 			</Field>
 			{refusal?.field === "form" ? (
 				<div role="alert" data-new-project-refusal="form" className="flex flex-col gap-0.5 text-sm">
-					<p className="text-destructive">{refusal.message}</p>
-					{refusal.hint === null ? null : <p className="text-muted-foreground">{refusal.hint}</p>}
+					<p className="text-destructive">
+						<CodedText text={refusal.message} />
+					</p>
+					{refusal.hint === null ? null : <Hint text={refusal.hint} />}
 				</div>
 			) : null}
 			<div className="flex items-center justify-end gap-2">
