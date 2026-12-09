@@ -3,6 +3,7 @@
  * The landing pages' nav (docs/design/website, "1. Nav"): sticky, 64 px (56 px on a phone), the background at 88% with a
  * blur. The lockup, Docs and Changelog, the theme switch, GitHub and the Install button. Under 768 px: the lockup, one
  * theme button that steps System, Light, Dark (ThemeSwitch's script drives it), and the menu (landing/MobileMenu.tsx).
+ * Both need JavaScript: without it they hide and the menu's links show as a row under the bar.
  */
 import { SITE } from "../data/site.ts";
 import Lockup from "./Lockup.astro";
@@ -34,7 +35,7 @@ import ThemeSwitch from "./ThemeSwitch.astro";
 			<ThemeIcon choice="light" />
 			<ThemeIcon choice="dark" />
 		</button>
-		<div class="md:hidden"><MobileMenu client:media="(max-width: 767px)" repo={SITE.repo} /></div>
+		<div class="md:hidden" data-menu><MobileMenu client:media="(max-width: 767px)" repo={SITE.repo} /></div>
 		<a
 			class="hidden items-center gap-1.5 text-sm text-muted-foreground transition-colors duration-150 hover:text-foreground md:flex"
 			href={SITE.repo}
@@ -49,4 +50,18 @@ import ThemeSwitch from "./ThemeSwitch.astro";
 			Install
 		</a>
 	</nav>
+	<noscript>
+		<style is:inline>
+			[data-menu],
+			[data-theme-cycle] {
+				display: none;
+			}
+		</style>
+		<div class="flex flex-wrap items-center gap-x-5 gap-y-2 px-[18px] pb-3 text-sm text-muted-foreground md:hidden">
+			<a class="hover:text-foreground" href="/docs/">Docs</a>
+			<a class="hover:text-foreground" href="/changelog/">Changelog</a>
+			<a class="hover:text-foreground" href={SITE.repo}>GitHub</a>
+			<a class="font-semibold text-foreground" href="/docs/install/">Install</a>
+		</div>
+	</noscript>
 </header>

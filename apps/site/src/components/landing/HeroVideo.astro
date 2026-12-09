@@ -4,8 +4,9 @@
  * loop in two cuts: the wide one (16:9) from 768 px, the portrait one (4:5) below, chosen by the `<source>` media. The
  * poster for the screen is a picture under the video, so it shows while the video loads, when it fails and without
  * JavaScript. The last source is the one every screen falls back to, so its error means no cut can play: it marks the
- * video `data-failed` as it happens, before any module runs. With reduced motion the video doesn't autoplay (the script
- * after it) and waits for its play button.
+ * video `data-failed` as it happens, before any module runs. The video has no `autoplay` and preloads nothing:
+ * scripts/timeline.ts starts it unless motion is reduced, when it waits for its play button. Without JavaScript the
+ * poster stays and nothing downloads.
  * The timeline is real text: every chapter shows in full (`data-static`) until scripts/timeline.ts follows the video.
  */
 import { PauseIcon, PlayIcon } from "lucide-react";
@@ -32,24 +33,15 @@ const time = (seconds: number): string =>
 		<video
 			class="absolute inset-0 size-full object-cover"
 			muted
-			autoplay
 			loop
 			playsinline
-			preload="metadata"
+			preload="none"
 			aria-label={HERO.label}
 			data-hero-video
 		>
 			<source media="(min-width: 768px)" src={HERO.wide.src} type="video/mp4" />
 			<source src={HERO.portrait.src} type="video/mp4" onerror="this.parentElement.dataset.failed = ''" />
 		</video>
-		<script is:inline>
-			// Before the video can start: with reduced motion it waits for its play button (scripts/timeline.ts).
-			if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-				const video = document.querySelector("[data-hero-video]");
-				video.autoplay = false;
-				video.removeAttribute("autoplay");
-			}
-		</script>
 		<button type="button" class="hero-play" aria-label="Play the video" title="Play the video" data-hero-play hidden>
 			<PlayIcon className="hero-play-icon" size={20} strokeWidth={1.8} aria-hidden="true" />
 			<PauseIcon className="hero-pause-icon" size={16} strokeWidth={1.8} aria-hidden="true" />

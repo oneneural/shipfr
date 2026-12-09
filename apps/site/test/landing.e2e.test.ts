@@ -189,12 +189,44 @@ describe.skipIf(browser === null)("the landing page", () => {
 			const box = page.locator("[data-hero] [data-copy-box]");
 			const status = box.locator("[data-copy-status]");
 			expect(await status.getAttribute("role")).toBe("status");
-			await box.getByRole("button", { name: "Copy the install command" }).click();
+			// The live region is in the accessibility tree before it speaks, or a screen reader may never announce it.
+			expect(await box.getByRole("status").count()).toBe(1);
+			await js(
+				page,
+				`(() => {
+					const status = document.querySelector("[data-hero] [data-copy-status]");
+					window.said = [];
+					new MutationObserver(() => window.said.push(status.textContent)).observe(status, { childList: true, characterData: true, subtree: true });
+				})()`,
+			);
+			const button = box.getByRole("button", { name: "Copy the install command" });
+			await button.click();
 			expect(await js(page, "navigator.clipboard.readText()")).toBe(SITE.install);
-			expect((await status.textContent())?.trim()).toBe("Copied");
+			await expect.poll(async () => (await status.textContent())?.trim()).toBe("Copied");
+			// A second click clears the region first, so it is announced again.
+			await button.click();
+			await expect.poll(() => js<string[]>(page, "window.said")).toEqual(["Copied", "", "Copied"]);
 			await expect
 				.poll(async () => (await status.textContent())?.trim(), { timeout: 3000 })
 				.toBe("");
+		} finally {
+			await close();
+		}
+	});
+
+	test("says when the clipboard is refused", async () => {
+		const { page, close } = await openPage("/", {
+			init: `Object.defineProperty(Navigator.prototype, "clipboard", {
+				get: () => ({ writeText: () => Promise.reject(new DOMException("Refused.", "NotAllowedError")) }),
+			});`,
+		});
+		try {
+			const box = page.locator("[data-hero] [data-copy-box]");
+			await box.getByRole("button", { name: "Copy the install command" }).click();
+			await expect
+				.poll(async () => (await box.locator("[data-copy-status]").textContent())?.trim())
+				.toBe("Selected. Copy it with your keyboard.");
+			expect(await js(page, "getSelection().toString()")).toBe(SITE.install);
 		} finally {
 			await close();
 		}
@@ -217,6 +249,55 @@ describe.skipIf(browser === null)("the landing page", () => {
 			expect(timeline.bars[1]).toBeCloseTo(0.25, 1);
 			expect(timeline.bars[2]).toBe(0);
 			expect(pageErrors).toEqual([]);
+		} finally {
+			await close();
+		}
+	});
+
+	test("stops following when the video fails after it starts", async () => {
+		const { page, pageErrors, close } = await openPage("/", {
+			before: loading,
+			waitUntil: "domcontentloaded",
+		});
+		try {
+			await expect.poll(async () => (await timelineOf(page)).static).toBe(false);
+			await js(
+				page,
+				`(() => { const video = document.querySelector("video"); video.dispatchEvent(new Event("playing")); video.dispatchEvent(new Event("error")); })()`,
+			);
+			expect((await timelineOf(page)).static).toBe(true);
+			expect(await page.getByRole("button", { name: /the video/ }).count()).toBe(0);
+			expect(pageErrors).toEqual([]);
+		} finally {
+			await close();
+		}
+	});
+
+	test("stays still without JavaScript", async () => {
+		const { page, requests, close } = await openPage("/", {
+			width: 390,
+			height: 844,
+			javaScript: false,
+		});
+		try {
+			// Nothing plays, so nothing downloads: no first frame covers the poster.
+			await page.waitForLoadState("networkidle");
+			expect(requests.filter((request) => request.endsWith(".mp4"))).toEqual([]);
+			expect((await posterOf(page)).visible).toBe(true);
+			const video = await js<{ autoplay: boolean; paused: boolean }>(
+				page,
+				`(() => { const video = document.querySelector("video"); return { autoplay: video.hasAttribute("autoplay"), paused: video.paused }; })()`,
+			);
+			expect(video).toEqual({ autoplay: false, paused: true });
+			// The phone's nav still leads everywhere: the menu needs JavaScript, so its links show as a row instead.
+			const links = await page.locator("header a:visible").allInnerTexts();
+			expect(links.map((link) => link.trim()).filter((link) => link !== "")).toEqual([
+				"Docs",
+				"Changelog",
+				"GitHub",
+				"Install",
+			]);
+			expect(await page.locator("header button:visible").count()).toBe(0);
 		} finally {
 			await close();
 		}
@@ -379,6 +460,25 @@ describe.skipIf(browser === null)("the landing page", () => {
 					requests.filter((request) => !request.startsWith(`${url}/`)),
 					`${width} px`,
 				).toEqual([]);
+			} finally {
+				await close();
+			}
+		}
+	});
+
+	test("loads no React on a desktop", async () => {
+		const react = /MobileMenu|react|\/client\.[\w-]+\.js/i;
+		for (const [width, loads] of [
+			[1280, false],
+			[390, true],
+		] as const) {
+			const { page, requests, close } = await openPage("/", { width });
+			try {
+				await page.waitForLoadState("networkidle");
+				expect(
+					requests.some((request) => react.test(request)),
+					`${width} px`,
+				).toBe(loads);
 			} finally {
 				await close();
 			}

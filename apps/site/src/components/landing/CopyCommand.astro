@@ -1,8 +1,10 @@
 ---
 /**
  * A command in a box with a copy button (docs/design/website, "2. Hero" and "9. Sign-off"): the button turns into a
- * check and "Copied" shows beside it for 1.5 s, said by its live region (scripts/copy.ts). Without JavaScript the
- * button stays hidden and the command can be selected as text. Under 768 px the box takes the full width.
+ * check and "Copied" shows beside it for 1.5 s, said by its live region (scripts/copy.ts). The live region is always
+ * rendered, so a screen reader knows it before it speaks; only its visible bubble hides while empty. Without
+ * JavaScript the button stays hidden and the command can be selected as text. Under 768 px the box takes the full
+ * width.
  */
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { cn } from "../../lib/utils.ts";
@@ -36,10 +38,10 @@ const { command, label, class: className } = Astro.props;
 		<CopyIcon className="group-data-[copied]:hidden" size={14} strokeWidth={1.8} aria-hidden="true" />
 		<CheckIcon className="hidden group-data-[copied]:block" size={14} strokeWidth={1.8} aria-hidden="true" />
 	</button>
-	<span
-		class="pointer-events-none absolute top-1/2 right-10 -translate-y-1/2 bg-surface pl-2 font-sans text-xs font-semibold text-accent-text empty:hidden"
-		role="status"
-		data-copy-status></span>
+	<span class="pointer-events-none absolute top-1/2 right-10 -translate-y-1/2" role="status" data-copy-status
+		><span class="bg-surface pl-2 font-sans text-xs font-semibold text-accent-text empty:hidden" data-copy-bubble
+		></span><span class="sr-only" data-copy-note></span></span
+	>
 </div>
 
 <script>

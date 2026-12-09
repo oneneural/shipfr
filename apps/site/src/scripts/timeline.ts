@@ -1,8 +1,10 @@
 /**
- * The hero video's timeline and its play button (components/landing/HeroVideo.astro). While the video plays, the
- * current chapter is marked (`aria-current`) and its bar fills; the play button pauses it (WCAG 2.2.2) and plays it
- * again. The timeline stays static, every chapter shown in full, under reduced motion and when the video can't play:
- * its files fail (the poster stays and the button goes) or the browser refuses to autoplay (the button waits).
+ * The hero video's timeline and its play button (components/landing/HeroVideo.astro). The video has no `autoplay`:
+ * this script starts it, muted and inline, unless motion is reduced, so without JavaScript nothing moves. While it
+ * plays, the current chapter is marked (`aria-current`) and its bar fills; the play button pauses it (WCAG 2.2.2) and
+ * plays it again. The timeline stays static, every chapter shown in full, under reduced motion and when the video can't
+ * play: its files fail or break while playing (the poster stays and the button goes) or the browser refuses to play it
+ * unasked (the button waits).
  */
 import { CHAPTERS, LOOP_SECONDS } from "../data/hero.ts";
 import { chapterAt, chapterProgress } from "../lib/chapters.ts";
@@ -62,20 +64,27 @@ function follow(video: HTMLVideoElement, timeline: HTMLElement, button: HTMLButt
 		playing = true;
 		refused = false;
 		show();
+		video.muted = true;
+		video.playsInline = true;
 		video.play().catch((error: unknown) => {
-			// NotAllowedError: the browser refuses to autoplay. NotSupportedError: no source can play.
-			if ((error as DOMException).name === "NotSupportedError") fail();
-			else if ((error as DOMException).name === "NotAllowedError") {
-				playing = false;
-				refused = true;
-				show();
+			// NotSupportedError: no source can play. Any other refusal (NotAllowedError: the browser won't play it
+			// unasked; AbortError: a pause or a reload came first) leaves the button showing what the video really does.
+			const name = error instanceof DOMException ? error.name : "";
+			if (name === "NotSupportedError") {
+				fail();
+				return;
 			}
+			playing = !video.paused;
+			refused = name === "NotAllowedError";
+			show();
 		});
 	}
 
 	// The last <source> is the one every screen falls back to: its error means no cut can play. HeroVideo.astro marks
 	// the video `data-failed` when it comes, which may be before this script runs.
 	video.querySelector("source:last-of-type")?.addEventListener("error", fail);
+	// A cut that loads but breaks (a decoding error, the network gone mid-file) fails on the video itself.
+	video.addEventListener("error", fail);
 	video.addEventListener("timeupdate", paint);
 	video.addEventListener("seeked", paint);
 	video.addEventListener("playing", () => {
