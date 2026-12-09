@@ -2,6 +2,7 @@
 
 How core checks project files against [file format v1](../../../docs/adr/0001-file-format-v1.md) (ADR 0001): the descriptor `.shipfr/project.md`, each issue in `.shipfr/issues/`, and the rules that compare issue files.
 Reads report every problem and never refuse or change a file; writes refuse invalid and newer files ([what blocks a write](#what-blocks-a-write)).
+The format's reference is the published spec, [ShipFR project format 1](../../../docs/format/README.md); this page is how core follows it.
 
 The shared checks (`schema_version`, required keys, value rules, unknown keys) are in `src/frontmatter-rules.ts`; the key tables in `src/validate-descriptor.ts` and `src/validate-issue.ts`; the value checks in `src/values.ts`; the cross-file rules in `src/issue-set.ts`.
 
@@ -74,7 +75,7 @@ Reserved: `path_base`, `aliases`.
 | `documents` | no | A list of strings: linked document paths (ADR 0010). Only the shape is an error; an entry that is not a document of the project is the warning `link.document_unresolved`, reported by `issue show` ([documents](documents.md#links)) |
 | `extensions` | no | As for the descriptor |
 
-Reserved: `cycle_uid`, `updated_at`, `aliases`.
+Reserved: `updated_at`, `aliases`. `rank` ([ADR 0018](../../../docs/adr/0018-manual-order.md)) is kept out of the key table and checked where the issue is viewed: a bad one is the warning `rank.invalid`.
 
 A value that breaks its rule is shown as missing (null, an empty list or `false`) in the issue's record, and its diagnostic names the value found.
 

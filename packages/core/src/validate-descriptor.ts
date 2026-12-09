@@ -11,8 +11,11 @@ import { readMounts } from "./mounts.ts";
 import { readRepositories } from "./repositories.ts";
 import { extensions, projectKey, singleLine, string, timestamp, uid } from "./values.ts";
 
-/** The descriptor keys of file format v1 (ADR 0001), in the order the ADR lists them. */
-const DESCRIPTOR_RULES: FileRules = {
+/**
+ * The descriptor keys of file format v1 (ADR 0001), in the order the ADR lists them. Exported for the test that keeps
+ * the spec's key table (docs/format/project.md) equal to it.
+ */
+export const DESCRIPTOR_RULES: FileRules = {
 	noun: "The descriptor",
 	keys: {
 		uid: { required: true, check: uid },

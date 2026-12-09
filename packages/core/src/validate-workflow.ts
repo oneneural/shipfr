@@ -21,12 +21,13 @@ import { extensions, isSingleLine, labels, singleLine, string } from "./values.t
 /** A state's slug: a lowercase letter, then lowercase letters, digits and `_`, 1 to 32 characters (ADR 0012). */
 const STATE_SLUG = /^[a-z][a-z0-9_]{0,31}$/;
 const MAX_STATES = 32;
-const STATE_KEYS = new Set(["slug", "label", "category", "next", "requires"]);
+/** A state's keys (ADR 0012), exported, with `RESERVED` and `WORKFLOW_RULES`, for the spec's key tables' test. */
+export const STATE_KEYS = new Set(["slug", "label", "category", "next", "requires"]);
 /** Reserved for M4 at the top level and in a state: kept, not interpreted, not reported (ADR 0012). */
-const RESERVED = new Set(["checks", "approvals", "evidence"]);
+export const RESERVED = new Set(["checks", "approvals", "evidence"]);
 
 /** The top-level keys of a workflow file (ADR 0012, Workflow files); `states` is checked state by state below. */
-const WORKFLOW_RULES: FileRules = {
+export const WORKFLOW_RULES: FileRules = {
 	noun: "The workflow file",
 	keys: {
 		name: { required: true, check: singleLine },
