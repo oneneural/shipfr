@@ -656,7 +656,7 @@ describe("fork", () => {
 
 	it("refuses a malformed descriptor, writing nothing", async () => {
 		const ports = copied();
-		const bad = descriptorText(ATLAS_UID, "ATL", "Atlas", ["forked_from: []"]);
+		const bad = descriptorText(ATLAS_UID, "ATL", "Atlas", ["forked_from: 7"]);
 		ports.content.descriptor(COPY, bad);
 		const result = await createShipfr(ports).addProject({
 			cwd: COPY,
@@ -677,6 +677,32 @@ describe("fork", () => {
 		expect(decoder.decode((await ports.content.readDescriptorBytes(COPY)) ?? undefined)).toBe(bad);
 		expect(ports.registry.writes).toBe(0);
 	});
+
+	it.each([
+		["an empty list", "forked_from: []"],
+		["null", "forked_from: null"],
+	])(
+		"forks a copy whose forked_from is %s as one with none, the list in its place",
+		async (_name, line) => {
+			const ports = copied();
+			const none = descriptorText(ATLAS_UID, "ATL", "Atlas", [line]);
+			ports.content.descriptor(COPY, none);
+			const result = await fork(ports);
+			expect(result).toMatchObject({
+				ok: true,
+				value: {
+					outcome: "forked",
+					project: { uid: NEW_UID, forked_from: [{ uid: ATLAS_UID, at: NOW }] },
+				},
+			});
+			expect(decoder.decode((await ports.content.readDescriptorBytes(COPY)) ?? undefined)).toBe(
+				none
+					.replace(`uid: "${ATLAS_UID}"`, `uid: "${NEW_UID}"`)
+					.replace(line, `forked_from:\n  - uid: "${ATLAS_UID}"\n    at: "${NOW}"`),
+			);
+			expect(ports.registry.entries.map((entry) => entry.uid)).toContain(NEW_UID);
+		},
+	);
 
 	it("settles a fork killed before its descriptor was written, then asks again", async () => {
 		const ports = copied();

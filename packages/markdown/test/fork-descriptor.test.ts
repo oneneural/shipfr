@@ -120,11 +120,48 @@ key: ATL
 		if (!result.ok) expect(result.error.code).toBe("conflict.stale_revision");
 	});
 
-	it("is refused when forked_from is a flow list or a scalar", () => {
-		for (const value of ["[]", `["${OLD}"]`, "nope", ""]) {
-			const result = fork(DESCRIPTOR.replace("key:", `forked_from: ${value}\nkey:`));
+	it("puts the list under a forked_from that holds none ([], null, no value), every other byte kept", () => {
+		const cases: [string, string][] = [
+			["forked_from: []", "forked_from:"],
+			["forked_from: [ ]", "forked_from:"],
+			["forked_from: null", "forked_from:"],
+			["forked_from: ~", "forked_from:"],
+			["forked_from:", "forked_from:"],
+			["forked_from: [] # none yet", "forked_from: # none yet"],
+			["forked_from:   # none yet", "forked_from:   # none yet"],
+		];
+		for (const [line, kept] of cases) {
+			const result = fork(DESCRIPTOR.replace("key:", `${line}\nkey:`));
+			expect(text(result), line).toBe(
+				DESCRIPTOR.replace(`"${OLD}" # set once`, `"${NEW}" # set once`).replace(
+					"key:",
+					`${kept}\n  - uid: "${OLD}"\n    at: "${AT}"\nkey:`,
+				),
+			);
+			expect(result.ok && result.edited, line).toContainEqual({
+				key: "forked_from",
+				how: "replaced",
+			});
+		}
+		const last = DESCRIPTOR.replace(
+			'"2026-01-01T00:00:00Z"\n',
+			'"2026-01-01T00:00:00Z"\nforked_from: []\n',
+		);
+		expect(text(fork(last))).toContain(`forked_from:\n  - uid: "${OLD}"\n    at: "${AT}"\n---\n`);
+		const crlf = DESCRIPTOR.replace("key:", "forked_from: []\nkey:").replaceAll("\n", "\r\n");
+		expect(text(fork(crlf))).toContain(
+			`forked_from:\r\n  - uid: "${OLD}"\r\n    at: "${AT}"\r\nkey:`,
+		);
+	});
+
+	it("is refused when forked_from is a flow list with items, a scalar, or an empty list with an anchor or tag", () => {
+		for (const value of [`["${OLD}"]`, "nope", "7", "&none []", "!!seq []"]) {
+			const before = DESCRIPTOR.replace("key:", `forked_from: ${value}\nkey:`);
+			const result = fork(before);
 			expect(result.ok, value).toBe(false);
 		}
+		const below = fork(DESCRIPTOR.replace("key:", "forked_from:\n  []\nkey:"));
+		expect(below.ok).toBe(false);
 	});
 
 	it("is refused on malformed frontmatter", () => {

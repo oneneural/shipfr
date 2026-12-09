@@ -229,8 +229,9 @@ export interface ForkDescriptorInput {
 /**
  * Makes a copy's descriptor a fork's (ADR 0034), every other byte kept: `uid` gets its new value in place, `name` too
  * when given, and `forked_from` gets the old UID as its first item: a block list inserted on the line after `uid`'s
- * when the key is missing, or a new first item of the block list it holds. Refused when `forked_from` is anything
- * else (a flow list, a scalar, an empty value) or when the result wouldn't read back as asked. Pure.
+ * when the key is missing, the same list under the key's own line when it holds no fork (`[]`, null or no value, which
+ * ADR 0001 reads as none: the value goes, a comment after it stays), or a new first item of the block list it holds. Refused when `forked_from` is anything else (a flow list with items, a
+ * scalar) or when the result wouldn't read back as asked. Pure.
  */
 export function forkDescriptor(bytes: Uint8Array, input: ForkDescriptorInput): EditSourceResult {
 	if (!isSafeString(input.from.uid) || !isSafeString(input.from.at)) {
@@ -257,8 +258,15 @@ export function forkDescriptor(bytes: Uint8Array, input: ForkDescriptorInput): E
 	];
 	const newline = block.newlineBeforeEnd;
 	const present = findPair(source.root, "forked_from");
+	const none = present === undefined ? null : noForks(text, at, block.end, present);
 	let insert: { readonly start: number; readonly text: string };
-	if (present === undefined) {
+	if (none !== null) {
+		// A key with no fork yet (ADR 0001: `[]` and null mean none) is as if missing: its value goes, the list follows.
+		insert = {
+			start: none.after,
+			text: item.map((line) => `${none.indent}  ${line}${newline}`).join(""),
+		};
+	} else if (present === undefined) {
 		const uid = findPair(source.root, "uid");
 		const end = isScalar(uid?.value) ? uid.value.range?.[1] : undefined;
 		if (uid === undefined || end === undefined) {
@@ -290,6 +298,7 @@ export function forkDescriptor(bytes: Uint8Array, input: ForkDescriptorInput): E
 		insert = { start, text: item.map((line) => `${indent}${line}${newline}`).join("") };
 	}
 	const next = spliceBytes(fields.bytes, text, [
+		...(none === null ? [] : [{ start: none.start, end: none.end, insert: "" }]),
 		{ start: insert.start, end: insert.start, insert: insert.text },
 	]);
 	const former = before.source.data.forked_from;
@@ -314,6 +323,46 @@ export function forkDescriptor(bytes: Uint8Array, input: ForkDescriptorInput): E
 		{ key: "forked_from", how: present === undefined ? "inserted" : "replaced" },
 	];
 	return { ...done, edited };
+}
+
+/**
+ * A `forked_from` that holds no fork (`[]`, `null`, `~` or no value) written on the key's line, as `forked_from: []`
+ * or `forked_from: # none`: the value and the blanks before it (`start` to `end`), which go, and where the line after
+ * it starts (`after`), where the list's lines go. A comment after the value stays on the key's line. Null when the
+ * key holds anything else, has an anchor or tag, or its value isn't on that line.
+ */
+function noForks(
+	text: string,
+	at: (offset: number) => number,
+	limit: number,
+	pair: Pair,
+): {
+	readonly start: number;
+	readonly end: number;
+	readonly after: number;
+	readonly indent: string;
+} | null {
+	const { key, value } = pair as Pair<unknown, unknown>;
+	const empty =
+		value === null ||
+		(isScalar(value) && value.value === null) ||
+		(isSeq(value) && value.flow === true && value.items.length === 0);
+	const decorated =
+		(isScalar(value) || isSeq(value)) && (value.anchor !== undefined || value.tag !== undefined);
+	const keyRange = isScalar(key) ? key.range : undefined;
+	if (!empty || decorated || keyRange === undefined || keyRange === null) return null;
+	const from = at(keyRange[1]);
+	const after = afterLine(text, from, limit);
+	const line = text.slice(from, after).replace(/\r?\n$/, "");
+	const match = /^:((?:[ \t]*(?:\[[ \t]*\]|null|Null|NULL|~))?)(?:[ \t]+#.*|[ \t]*)$/.exec(line);
+	if (match === null || text[after - 1] !== "\n") return null;
+	const keyAt = at(keyRange[0]);
+	return {
+		start: from + 1,
+		end: from + 1 + (match[1]?.length ?? 0),
+		after,
+		indent: " ".repeat(keyAt - lineStart(text, keyAt)),
+	};
 }
 
 type Opened =
