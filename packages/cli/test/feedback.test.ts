@@ -64,7 +64,7 @@ async function run(
 }
 
 describe("shipfr feedback", () => {
-	it("opens the bug report form with the ShipFR version, the OS option and the Node version, and touches nothing else", async () => {
+	it("opens the bug report form with the ShipFR version, the OS name and the Node version, and touches nothing else", async () => {
 		const result = await run(["feedback"]);
 		expect(result.code, result.stderr).toBe(0);
 		const url = `${BUG}&version=0.12.0&os=macOS&node=v26.13.1`;
@@ -96,7 +96,7 @@ describe("shipfr feedback", () => {
 		}
 	});
 
-	it("names the forms' OS options exactly, and Other for a platform they don't list", () => {
+	it("names the OS as the forms' examples do, and any other platform by its own name", () => {
 		const os = (platform: string) =>
 			new URL(
 				feedbackUrl("bug", { version: "1.0.0", platform, node: "v24.16.0" }),
@@ -105,8 +105,8 @@ describe("shipfr feedback", () => {
 			"macOS",
 			"Linux",
 			"Windows",
-			"Other",
-			"Other",
+			"freebsd",
+			"aix",
 		]);
 	});
 

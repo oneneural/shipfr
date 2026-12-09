@@ -1,8 +1,7 @@
 import {
 	FEEDBACK_FIELDS,
 	FEEDBACK_NEW_ISSUE_URL,
-	FEEDBACK_OS_OPTIONS,
-	FEEDBACK_OS_OTHER,
+	FEEDBACK_OS_NAMES,
 	FEEDBACK_TEMPLATES,
 	type FeedbackField,
 	type FeedbackForm,
@@ -63,8 +62,8 @@ export function registerFeedback(cli: Runner, program: Command): void {
 }
 
 /**
- * The form's link, filled in with what the form asks for and ShipFR knows: its version, the OS option for the platform
- * and the Node version. Nothing else goes in it.
+ * The form's link, filled in with what the form asks for and ShipFR knows: its version, the OS's name and the Node
+ * version. Nothing else goes in it.
  */
 export function feedbackUrl(
 	form: FeedbackForm,
@@ -75,7 +74,7 @@ export function feedbackUrl(
 		os:
 			machine.platform === undefined
 				? undefined
-				: (FEEDBACK_OS_OPTIONS[machine.platform] ?? FEEDBACK_OS_OTHER),
+				: (FEEDBACK_OS_NAMES[machine.platform] ?? machine.platform),
 		node: machine.node,
 	};
 	const query = new URLSearchParams({ template: FEEDBACK_TEMPLATES[form] });

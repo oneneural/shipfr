@@ -53,7 +53,7 @@ describe("shipfr feedback", () => {
 		const url = `https://github.com/oneneural/shipfr/issues/new?${new URLSearchParams({
 			template: "bug_report.yml",
 			version: VERSION,
-			os: OS[process.platform] ?? "Other",
+			os: OS[process.platform] ?? process.platform,
 			node: process.version,
 		}).toString()}`;
 		expect(opened).toEqual([url]);
