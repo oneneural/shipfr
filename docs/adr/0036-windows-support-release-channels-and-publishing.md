@@ -1,6 +1,6 @@
 # ADR 0036: Windows support, the release channels and the publishing method
 
-- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-364's plan (calls 4 and 7 to 12, as recommended) and the founder's calls 1, 2, 3, 5 and 6 (decision-77, each as recommended). Actions minutes are spent only within the founder's spending limit (decision-76). Each part names the subtask that builds it. Nothing in this record has run on Windows yet: each Windows behaviour it names is to be confirmed by the first runner run, which SHIP-364.2 records.
+- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-364's plan (calls 4 and 7 to 12, as recommended) and the plan's calls 1, 2, 3, 5 and 6, answered in decision-77 (each as recommended). Actions minutes are spent only within the founder's spending limit (decision-76). Each part names the subtask that builds it. Nothing in this record has run on Windows yet: each Windows behaviour it names is to be confirmed by the first runner run, which SHIP-364.2 records.
 - **Date:** 2026-12-09
 - **Task:** SHIP-364.1, the first subtask of M5 slice 5, install anywhere (SHIP-364); the format for SHIP-364.2 to SHIP-364.11 and catalog items SHIP-197, SHIP-198 and SHIP-321
 - **Deciders:** the maintainers
@@ -10,7 +10,7 @@
   - [ADR 0006](0006-watching-project-files.md): recursive watching on Windows too
   - [ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-path.md): project paths keep `/`, and reserved Windows names are refused everywhere
   - [ADR 0016](0016-the-shipfr-home-and-repository-bindings.md): machine paths on Windows are native, compared case-insensitively
-  - [ADR 0032](0032-backup-restore-and-format-upgrades.md): the names a backup refuses are refused when a file is made, too
+  - [ADR 0032](0032-backup-restore-and-format-upgrades.md): beyond what a backup refuses, the full Windows set of names is refused when a file or folder is made
   - [ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md): the owner check on Windows, and the data folder's ACL
 
 ## Summary
@@ -25,7 +25,7 @@ ShipFR installs with one line on macOS, Linux and Windows, from npm or a GitHub 
 - **Trusted publishing with a staged publish.** The Release workflow publishes through npm's OIDC trust, with no token stored anywhere. The version stays private on npm until the founder approves it with 2FA (call 2).
 - **Two channels for the beta:** npm and GitHub Releases. Homebrew and Scoop wait as a later channel (call 3).
 - **The repo goes public on publication day,** after M5 is done (call 5).
-- **The release checks run on GitHub again:** typecheck, lint, the site build, the tests and the smoke test, before any release is made (call 12).
+- **The release checks run on GitHub again:** typecheck, lint, the site build, the tests and the smoke test, before any release is made (SHIP-321). The tests run on the toolchain Node, and the smoke test on the minimum and the toolchain Node (call 12).
 - **Formats.** No project file changes. The registry's machine paths take Windows' native form on Windows. The npm manifest, the version form and the workflow files change, as below.
 
 | Part | Built by |
@@ -36,7 +36,7 @@ ShipFR installs with one line on macOS, Linux and Windows, from npm or a GitHub 
 | Recursive watching on Windows, `windowsHide` on the service's spawn, a reserved port's message | SHIP-364.5 |
 | The owner check on Windows (or its fallback), the data folder's ACL, `doctor`'s check of it | SHIP-364.6 |
 | `shipfr open` on Windows, the MCP entry on Windows, `shipfr completion powershell` | SHIP-364.7 |
-| The smoke test on Windows | SHIP-364.8 |
+| The smoke test on Windows, and its check of the move from a `shipfr` tarball install | SHIP-364.8 |
 | The Release and CI workflows' checks back on, with Windows | SHIP-364.9 |
 | The `@oneneural/shipfr` manifest, the beta's version, the publish job, the release steps | SHIP-364.10 |
 | The claim on every page, the publication-day steps, the CHANGELOG | SHIP-364.11 |
@@ -138,7 +138,7 @@ ShipFR refuses to make a file or folder whose name Windows can't hold, on every 
 - a name ending in a dot or a space;
 - the characters `<>:"|?*`, and control characters.
 
-The refusal is `invalid_input` with a reason that names the rule. Files already in a project are read as they are; only making one is refused. [ADR 0032](0032-backup-restore-and-format-upgrades.md) already refuses these names in a backup.
+The refusal is `invalid_input` with a reason that names the rule. Files already in a project are read as they are; only making one is refused. [ADR 0032](0032-backup-restore-and-format-upgrades.md) refuses fewer names in a backup: a `.git` segment in any form a volume may read (Windows' trailing dots or spaces, a short name such as `GIT~1`), control characters, names that collide under case folding and over-long names. This record adds the full Windows set (reserved device names, trailing dots and spaces, `<>:"|?*`) when a file or folder is made, so a project restores on Windows.
 
 #### Watching on Windows (SHIP-197; call 10)
 
@@ -166,7 +166,7 @@ When ShipFR creates the data folder on Windows, it sets its ACL with `icacls` to
 
 - **The suite.** A named Vitest group, `platform` in `vitest.config.ts`, of the tests for the seven areas: the existing ones plus the Windows failure cases [above](#what-windows-support-means-ship-197-calls-4-7-to-11). It runs on Linux, macOS and Windows, so "the same tests" is literal.
 - **Windows** runs only on the runner. While the repo is private, a run is a manual dispatch of `.github/workflows/platforms.yml` (`workflow_dispatch` only), within a cap in billed minutes the founder names for the slice (call 1-A). Each run's wall-clock and billed minutes go on SHIP-364; work stops at the cap and asks.
-- **No run before the limit is raised.** The org's Actions allowance is used up until 2027-01-01 (decision-76). The runs wait for the founder to raise the spending limit, and the workflow is never worked around (no self-hosted runner, no other account). Code fixes that can be tested on Linux go ahead.
+- **No run before the limit is raised.** The org's Actions allowance is used up until 2027-01-01 (decision-76). The runs wait for the founder to raise the spending limit. This record adds that no self-hosted runner and no other account's minutes are used instead. Code fixes that can be tested on Linux go ahead.
 - **macOS** runs on the founder's Mac when the founder asks (decision-74), not on a paid macOS runner.
 - **Linux** runs on the maintainers' home server, as now.
 - **The full suite runs once on Windows** before support is claimed, so failures outside the seven areas are found. Each becomes an M5 issue, never a silent skip.
@@ -192,7 +192,7 @@ When ShipFR creates the data folder on Windows, it sets its ACL with `icacls` to
 - **The tarball and its checksum.** `npm pack` names a scoped tarball `oneneural-shipfr-<version>.tgz`. `pack.ts` renames it, so the Release's assets keep their names: `shipfr-<version>.tgz` and `shipfr-<version>.tgz.sha256`.
 - **One tarball for both channels.** The publish job publishes that very tarball, not a fresh pack, so the GitHub checksum matches the bytes on npm.
 - **Pinned versions:** `npm install -g @oneneural/shipfr@<version>`, or the Release's tarball checked with `shasum -a 256 -c`. The docs show both.
-- **Moving from a tarball install.** The old install's package is `shipfr` and the new one `@oneneural/shipfr`, and both own the `shipfr` command, so npm refuses the second until `npm uninstall -g shipfr`. The install page and the CHANGELOG say so, and the smoke test covers it on a prefix holding the old package.
+- **Moving from a tarball install.** The old install's package is `shipfr` and the new one `@oneneural/shipfr`, and both own the `shipfr` command, so npm refuses the second until `npm uninstall -g shipfr`. The install page and the CHANGELOG say so, and the smoke test covers it on a prefix holding the old package (SHIP-364.8).
 - **The placeholders** 0.0.1 and 0.0.2 are deprecated after the beta publishes (`npm deprecate`, which npm gates behind interactive 2FA: the founder does it).
 
 ### The version form and the Release (SHIP-198; call 6)
@@ -262,9 +262,9 @@ Project paths keep the path rules on every system. Making a file or folder whose
 
 The home, checkouts and registered paths on Windows are native and compared case-insensitively with the drive letter upper-cased ([machine paths](#machine-paths-on-windows-ship-197-call-7)). The default home stays `%USERPROFILE%\ShipFR`.
 
-## Amendment to ADR 0032: the names a backup refuses
+## Amendment to ADR 0032: Windows' names are refused when a file is made
 
-The Windows names a backup already refuses are now refused when a file or folder is made, so a project's files stay restorable on Windows ([names Windows refuses](#names-windows-refuses-ship-197)).
+A backup refuses a `.git` segment in any form a volume may read (Windows' trailing dots or spaces, a short name such as `GIT~1`), control characters, names that collide under case folding and over-long names; it doesn't refuse Windows' device names. This record adds the full Windows set (reserved device names, trailing dots and spaces, `<>:"|?*`) when a file or folder is made, on every system, so a project restores on Windows ([names Windows refuses](#names-windows-refuses-ship-197)).
 
 ## Amendment to ADR 0033: the owner check and the data folder on Windows
 
@@ -272,7 +272,7 @@ Call 2-A's "Windows serves as today until slice 5" ends: Windows gets the owner 
 
 ## Calls
 
-Calls 1, 2, 3, 5 and 6 are the founder's (decision-77); the others the coordinator's, as the plan recommends (decision-34).
+The plan's calls 1, 2, 3, 5 and 6 are the founder's, answered in decision-77; the others the coordinator's, as the plan recommends (decision-34).
 
 | # | Call | Who | Chosen |
 | --- | --- | --- | --- |
@@ -296,7 +296,7 @@ Calls 1, 2, 3, 5 and 6 are the founder's (decision-77); the others the coordinat
 | **Claim Windows only after the platform suite passes on a real Windows machine** | Paid runner minutes while private; the claim waits | **Chosen** |
 | Claim Windows from code review and Linux tests | No minutes, but locking, renames and watching differ on Windows in ways only a run shows | Rejected |
 | Windows through WSL only | No Windows code paths, but most Windows users run Node natively | Rejected; WSL counts as Linux |
-| A self-hosted Windows runner, or another account's minutes | Free, but works around the spending limit (decision-76) | Rejected |
+| A self-hosted Windows runner, or another account's minutes | Free, but sidesteps the spending limit the founder set | Rejected (this record's choice) |
 | Keep `shipfr` unscoped on npm | The name isn't ShipFR's to take; `@oneneural/shipfr` is held by the placeholder (decision-71) | Rejected |
 | Publish a fresh pack in the publish job | Simpler, but npm's bytes could differ from the Release's checksum | Rejected |
 
@@ -313,6 +313,6 @@ Calls 1, 2, 3, 5 and 6 are the founder's (decision-77); the others the coordinat
 
 ## Sources
 
-- SHIP-364's plan, the coordinator's go and the founder's calls (decision-77), 2026-12-09, in the tracker; decision-76 on Actions minutes.
+- SHIP-364's plan, the coordinator's go and the plan's calls answered in decision-77, 2026-12-09, in the tracker; decision-76 on Actions minutes.
 - The code on main at 74806457.
 - npm's docs on [trusted publishers](https://docs.npmjs.com/trusted-publishers) and [staged publishing](https://docs.npmjs.com/staged-publishing), and GitHub's changelog of 2026-07-31, as read for the plan on 2026-12-09.
