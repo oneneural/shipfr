@@ -175,6 +175,14 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 
 		// The mouse: Keyboard shortcuts in the sidebar's Help menu (SHIP-366). Closing it gives focus back to Help.
 		await page.click("[data-help-menu]");
+		// Its key is announced through aria-keyshortcuts, as the old sidebar row's was: the ? chip is hidden.
+		await page.waitForSelector("[data-open-shortcuts]");
+		expect(
+			await js(
+				page,
+				`document.querySelector("[data-open-shortcuts]").getAttribute("aria-keyshortcuts")`,
+			),
+		).toBe("?");
 		await page.click("[data-open-shortcuts]");
 		await page.waitForSelector(REFERENCE);
 		await page.keyboard.press("Escape");

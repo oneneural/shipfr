@@ -12,6 +12,13 @@ import { Tooltip } from "./ui/tooltip.tsx";
 
 const mac = (): boolean => /Mac|iPhone|iPad/.test(navigator.platform);
 
+/** A shortcut's keys as `aria-keyshortcuts` writes them, as the sidebar's rows give them: "Shift+?". */
+function ariaKeys(shortcut: ReturnType<typeof shortcutOf>): string | undefined {
+	if (shortcut === null) return undefined;
+	const key = (each: string): string => (each === "Mod" ? (mac() ? "Meta" : "Control") : each);
+	return shortcut.map((step) => step.map(key).join("+")).join(" ");
+}
+
 /**
  * Help, at the foot of the sidebar (SHIP-366): the keyboard shortcuts, as `?` opens them (SHIP-299.2), the docs, and
  * Send feedback, GitHub's bug report form with the version filled in, as `shipfr feedback` opens it. Both links open in
@@ -34,7 +41,11 @@ export function HelpMenu({ collapsed }: { collapsed: boolean }): ReactElement {
 				</MenuTrigger>
 			</Tooltip>
 			<MenuContent side="top" className="min-w-52">
-				<MenuItem data-open-shortcuts="" onClick={() => reference.set(true)}>
+				<MenuItem
+					data-open-shortcuts=""
+					aria-keyshortcuts={ariaKeys(keys)}
+					onClick={() => reference.set(true)}
+				>
 					<Keyboard className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
 					<span className="flex-1">Keyboard shortcuts</span>
 					{keys === null ? null : (
