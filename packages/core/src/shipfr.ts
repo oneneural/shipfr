@@ -1465,6 +1465,7 @@ function buildShipfr(ports: Ports): Shipfr {
 						index: ports.index,
 						...(ports.upgrade === undefined ? {} : { upgrade: ports.upgrade }),
 						credentials: ports.credentials?.live() ?? [],
+						seals: ports.seals,
 					},
 					input,
 				);

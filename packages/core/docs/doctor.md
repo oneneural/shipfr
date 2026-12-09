@@ -52,8 +52,11 @@ In this order, each `{ group, name, status, code, message, fix, details }`; `cod
 | `project/format` | warn | `schema.upgrade_available` | `shipfr project upgrade --dry-run --project <KEY>` |
 | `project/git` | fail | `project.branch_switched`, `project.git_unavailable` | `git -C <path> switch <branch>` |
 | `project/copies` | warn | `project.copy_found` | `shipfr project add --attach` or `--fork`, run in the copy |
-| `project/journal` | warn | `conflict.write_interrupted` | Run any write in the project: it settles first |
+| `project/checkouts` | warn | `doctor.checkout_gone` (`details.gone`) | `shipfr project detach <path>` |
+| `project/journal` | warn | `conflict.write_interrupted` | Run any write in the project: it settles first; for a fork left part-way (`details.forks`), `shipfr project add` in its folder |
 | `project/bindings` | warn | `project.binding_stale` | `shipfr project unbind --local <key> --project <KEY>` |
+| `project/reviews` | warn, in a fork | `doctor.fork_reviews` (`details.reviews`) | Approve again in the fork |
+| `project/fork` | warn, one per record, in a fork | `doctor.fork_after` (`details.file`, `from`, `created_at`, `at`) | Remove it, or recreate it in the fork |
 | `links/documents` | warn | `link.document_unresolved`, `link.document_ambiguous` | `shipfr doc links --problems --project <KEY>` |
 | `links/records` | warn, one per link (`--links` only) | `doctor.link_unresolved` (`details.from`, `key`, `to`) | The file and key to fix |
 | `index/index` | fail when damaged, foreign, newer, unreadable or without FTS5; warn when missing, older or behind | `store.index_unavailable`, `index.bypassed` | `shipfr index rebuild` |
@@ -62,7 +65,13 @@ In this order, each `{ group, name, status, code, message, fix, details }`; `cod
 - **Skipped:** a check whose input can't be read is `skipped` with `details.reason`. A project whose folder is gone fails `state`, and its other project and link checks are skipped (`missing`). In the service's process the three install checks are skipped (`in_service`).
 - **Details** hold paths, counts and codes, at most 20 of a list (`DETAILS_MAX`), never a body, a token or a key.
 
-Not yet built, waiting on attach and fork ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#a-copied-project-attach-or-fork-ship-73-calls-6-7-8)): `project/checkouts` (`doctor.checkout_gone`), the `project.fork` part of `project/journal`, `project/reviews` (`doctor.fork_reviews`) and `project/fork` (`doctor.fork_after`).
+What the copies checks judge ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#a-copied-project-attach-or-fork-ship-73-calls-6-7-8)):
+
+- **`project/copies`:** a folder in the home holding the project's UID, registered elsewhere and not attached.
+- **`project/checkouts`:** each attached checkout whose folder no longer holds the project's UID, which resolution skips.
+- **`project/journal`:** also an open `project.fork` entry whose copy was forked from this project and whose new UID no entry registers (`readJournal` gives each fork entry's `planned` folder and former UID).
+- **`project/reviews`:** in a fork, a carried review (its `project_uid` one of `forked_from`) that this machine's key can't check as the fork's, but a trusted key verifies as the original's. Trusted keys list projects by UID, so it doesn't count in the fork. A later review of the same issue that verifies here replaces it.
+- **`project/fork`:** in a fork, each record under `.shipfr/` whose `project_uid` is a `forked_from` UID and whose `created_at` is later than that entry's `at`: the original made it after the fork, and a merge or a copy brought it. It reads every record, so only a fork runs it.
 
 ## Where it runs
 

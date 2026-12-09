@@ -413,7 +413,7 @@ ok      data/folder       The data folder ~/.local/share/shipfr is yours alone.
 No problems found, 1 warning, 14 ok; nothing was changed.
 ```
 
-- It checks Node, `shipfr` on `PATH`, your MCP clients' entries, the data folder and its stores, the service, each project (its files, format, Git branch, copies in the home, unfinished writes, repository bindings), its document links and the search index.
+- It checks Node, `shipfr` on `PATH`, your MCP clients' entries, the data folder and its stores, the service, each project (its files, format, Git branch, copies in the home, attached checkouts, unfinished writes and forks, repository bindings, and in a fork its carried reviews and records), its document links and the search index.
 - Each problem has a code and a fix: a command to run, or one step. Run each, then `shipfr doctor` again.
 - It changes nothing: no file, no service started or stopped, no index rebuilt. It exits 5 when something fails, and 0 when there are only warnings.
 - `shipfr mcp doctor` is the next step for agents: it starts the MCP server as a client would and tests a live connection.

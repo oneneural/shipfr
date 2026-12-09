@@ -82,13 +82,23 @@ async function readJournal(path: string): Promise<HealthJournal> {
 				.get();
 			if (table === undefined) return { kind: "read", entries: [] };
 			const rows = db
-				.prepare("SELECT project_uid, operation, file, state, started_at FROM writes ORDER BY id")
+				.prepare(
+					// An older store, not yet migrated, may have no `planned` column.
+					`SELECT project_uid, operation, file, state, started_at, ${
+						(db.prepare("PRAGMA table_info(writes)").all() as { name: string }[]).some(
+							(column) => column.name === "planned",
+						)
+							? "planned"
+							: "NULL AS planned"
+					} FROM writes ORDER BY id`,
+				)
 				.all() as unknown as {
 				project_uid: string;
 				operation: string;
 				file: string;
 				state: string;
 				started_at: string;
+				planned: string | null;
 			}[];
 			const entries: HealthJournalEntry[] = rows.map((row) => ({
 				projectUid: row.project_uid,
@@ -96,6 +106,7 @@ async function readJournal(path: string): Promise<HealthJournal> {
 				file: row.file,
 				state: row.state === "blocked" ? "blocked" : "open",
 				startedAt: row.started_at,
+				fork: row.operation === "project.fork" ? forkOf(row.planned) : null,
 			}));
 			return { kind: "read", entries };
 		} finally {
@@ -105,6 +116,19 @@ async function readJournal(path: string): Promise<HealthJournal> {
 		return { kind: "unreadable", message: error instanceof Error ? error.message : String(error) };
 	} finally {
 		if (copy !== null) await rm(copy, { recursive: true, force: true });
+	}
+}
+
+/** A `project.fork` entry's planned copy (ADR 0034): `{ folder, from }`, or null when it can't be read. */
+function forkOf(planned: string | null): { folder: string; from: string } | null {
+	if (planned === null) return null;
+	try {
+		const value = JSON.parse(planned) as { folder?: unknown; from?: unknown };
+		return typeof value.folder === "string" && typeof value.from === "string"
+			? { folder: value.folder, from: value.from }
+			: null;
+	} catch {
+		return null;
 	}
 }
 

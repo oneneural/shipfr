@@ -22,8 +22,11 @@ export const HEALTH_CHECK_NAMES = [
 	"format",
 	"git",
 	"copies",
+	"checkouts",
 	"journal",
 	"bindings",
+	"reviews",
+	"fork",
 	"documents",
 	"records",
 	"index",
@@ -40,6 +43,9 @@ export const DOCTOR_FINDINGS = [
 	"doctor.duplicate_uid",
 	"doctor.store",
 	"doctor.link_unresolved",
+	"doctor.checkout_gone",
+	"doctor.fork_reviews",
+	"doctor.fork_after",
 ] as const;
 export type DoctorFinding = (typeof DOCTOR_FINDINGS)[number];
 

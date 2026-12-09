@@ -2566,6 +2566,8 @@ export interface HealthJournalEntry {
 	readonly file: string;
 	readonly state: "open" | "blocked";
 	readonly startedAt: string;
+	/** A `project.fork` entry's copy (ADR 0034): the folder forked, and the UID it held. Null for any other entry. */
+	readonly fork: { readonly folder: string; readonly from: string } | null;
 }
 
 /** The process's install: its Node, its `shipfr` and the MCP clients' entries. */

@@ -4,6 +4,7 @@ import {
 	cpSync,
 	existsSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -133,6 +134,33 @@ function crashAt(m: M, cwd: string, step: string, args: readonly string[]): Prom
 			signal === "SIGKILL" ? resolve() : reject(new Error(`exited without the crash (${signal})`)),
 		);
 	});
+}
+
+/** `shipfr <args>` in-process at a terminal, on the real clock, `typed` on standard input, as dana. */
+async function inTerminal(
+	m: M,
+	args: readonly string[],
+	cwd: string,
+	typed: string,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+	let stdout = "";
+	let stderr = "";
+	const code = await main({
+		argv: args,
+		cwd,
+		env: { HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1", SHIPFR_ACTOR: "dana" },
+		platform: process.platform,
+		home: m.home,
+		stdin: {
+			isTTY: true,
+			async *[Symbol.asyncIterator]() {
+				yield typed;
+			},
+		},
+		stdout: { write: (text: string) => (stdout += text), isTTY: true },
+		stderr: { write: (text: string) => (stderr += text), isTTY: true },
+	});
+	return { code, stdout, stderr };
 }
 
 describe("shipfr doctor: each finding, planted, then fixed", () => {
@@ -329,7 +357,17 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 			code: "registry.project_missing",
 		});
 		expect(one(report, "state").fix).toContain("shipfr project relocate");
-		for (const name of ["format", "git", "copies", "journal", "bindings", "documents"] as const) {
+		for (const name of [
+			"format",
+			"git",
+			"copies",
+			"checkouts",
+			"journal",
+			"bindings",
+			"reviews",
+			"fork",
+			"documents",
+		] as const) {
 			expect(one(report, name)).toMatchObject({
 				status: "skipped",
 				details: { reason: "missing" },
@@ -397,9 +435,88 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 		});
 		expect(found.fix).toContain("shipfr project add --attach");
 		expect(found.fix).toContain("shipfr project add --fork");
-		// Attach and fork are SHIP-357.6's; removing the copy is the fix available today.
+		expect((await m.run(["project", "add", "--attach"], copy)).code).toBe(0);
+		const attached = (await doctor(m, atlas)).report;
+		expect(one(attached, "copies").status).toBe("ok");
+		expect(one(attached, "checkouts")).toMatchObject({ status: "ok", details: { checkouts: 1 } });
+	});
+
+	it("project/checkouts: an attached checkout gone warns with detach; detaching it is ok", async () => {
+		const { m, atlas } = await registered();
+		const copy = join(m.home, "copy", "atlas");
+		mkdirSync(join(m.home, "copy"));
+		cpSync(atlas, copy, { recursive: true });
+		expect((await m.run(["project", "add", "--attach"], copy)).code).toBe(0);
 		rmSync(copy, { recursive: true });
-		expect(one((await doctor(m, atlas)).report, "copies").status).toBe("ok");
+		expect(one((await doctor(m, atlas)).report, "checkouts")).toMatchObject({
+			status: "warn",
+			code: "doctor.checkout_gone",
+			fix: `shipfr project detach ${copy}`,
+			details: { gone: [copy] },
+		});
+		expect((await m.run(["project", "detach", copy], atlas)).code).toBe(0);
+		expect(one((await doctor(m, atlas)).report, "checkouts")).toMatchObject({
+			status: "ok",
+			details: { checkouts: 0 },
+		});
+	});
+
+	it("project/fork: a record the original made after the fork warns; removing it from the fork is ok", async () => {
+		const { m, atlas } = await registered();
+		const fork = join(m.home, "copy", "atlas");
+		mkdirSync(join(m.home, "copy"));
+		cpSync(atlas, fork, { recursive: true });
+		expect((await m.run(["project", "add", "--fork"], fork)).code).toBe(0);
+		expect(one((await doctor(m, fork)).report, "fork").status).toBe("ok");
+		// The original makes an issue after the fork (the fixed clock is earlier than the real one), and a copy brings it.
+		const issues = join(atlas, ".shipfr", "issues");
+		const before = new Set(readdirSync(issues));
+		expect((await m.runNow(["issue", "create", "--title", "After the fork"], atlas)).code).toBe(0);
+		const name = readdirSync(issues).find((file) => !before.has(file)) as string;
+		cpSync(join(issues, name), join(fork, ".shipfr", "issues", name));
+		const after = one((await doctor(m, fork)).report, "fork");
+		expect(after).toMatchObject({
+			status: "warn",
+			code: "doctor.fork_after",
+			fix: "This came from the original after the fork; remove it or recreate it in the fork.",
+			details: { file: `.shipfr/issues/${name}` },
+		});
+		expect(one((await doctor(m, atlas)).report, "fork").status).toBe("ok");
+		rmSync(join(fork, ".shipfr", "issues", name));
+		expect(one((await doctor(m, fork)).report, "fork").status).toBe("ok");
+	});
+
+	it("project/reviews: a fork's review verified only by a restored key warns; approving again is ok", async () => {
+		const { m: a, atlas } = await registered();
+		const plan = ["issue", "note", "ATL-42", "--section", "plan", "--set", "--body-file", "-"];
+		expect((await a.run(plan, atlas, undefined, "1. Send a code.\n")).code).toBe(0);
+		expect((await inTerminal(a, ["issue", "approve", "ATL-42"], atlas, "yes\n")).code).toBe(0);
+		const backup = JSON.parse((await a.run(["backup", "create", "--json"], atlas)).stdout) as {
+			data: { path: string };
+		};
+
+		// On another machine the backup is restored, its key trusted for the approval, and the project forked.
+		const b = machine();
+		const restored = join(b.home, "restored");
+		const answer = await inTerminal(
+			b,
+			["backup", "restore", backup.data.path, "--into", restored],
+			b.home,
+			"yes\n",
+		);
+		expect(answer.code, answer.stdout + answer.stderr).toBe(0);
+		expect(one((await doctor(b, restored)).report, "reviews").status).toBe("ok");
+		const fork = join(b.home, "copy", "atlas");
+		mkdirSync(join(b.home, "copy"));
+		cpSync(restored, fork, { recursive: true });
+		expect((await b.run(["project", "add", "--fork"], fork)).code).toBe(0);
+		expect(one((await doctor(b, fork)).report, "reviews")).toMatchObject({
+			status: "warn",
+			code: "doctor.fork_reviews",
+			details: { reviews: [".shipfr/reviews/ATL-42-r1.md"] },
+		});
+		expect((await inTerminal(b, ["issue", "approve", "ATL-42"], fork, "yes\n")).code).toBe(0);
+		expect(one((await doctor(b, fork)).report, "reviews").status).toBe("ok");
 	});
 
 	it("project/journal: a write killed after its journal entry warns; the next write settles it", async () => {
@@ -422,6 +539,28 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 		expect((await m.run(["issue", "edit", "ATL-42", "--priority", "high"], atlas)).code).toBe(0);
 		expect(one((await doctor(m, atlas)).report, "journal").status).toBe("ok");
 	});
+
+	it.each(["journaled", "renamed"])(
+		"project/journal: a fork killed at %s names the folder and project add; running it settles it",
+		async (step) => {
+			const { m, atlas } = await registered();
+			const copy = join(m.home, "copy", "atlas");
+			mkdirSync(join(m.home, "copy"));
+			cpSync(atlas, copy, { recursive: true });
+			await crashAt(m, copy, step, ["project", "add", "--fork", "--json"]);
+			const found = one((await doctor(m, atlas)).report, "journal");
+			expect(found).toMatchObject({
+				status: "warn",
+				code: "conflict.write_interrupted",
+				details: { forks: [copy], writes: 0 },
+			});
+			expect(found.fix).toContain("shipfr project add");
+			// Before the descriptor, the folder is still a copy and is asked again; after it, it registers.
+			const added = await m.run(["project", "add", "--json"], copy);
+			expect(added.code, added.stdout).toBe(step === "journaled" ? 4 : 0);
+			expect(one((await doctor(m, atlas)).report, "journal").status).toBe("ok");
+		},
+	);
 
 	it("project/bindings: a bound repository gone from this machine warns with unbind --local", async () => {
 		const m = machine();

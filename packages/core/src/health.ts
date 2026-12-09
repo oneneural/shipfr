@@ -16,12 +16,15 @@ import type {
 	Scope,
 	ServiceStatus,
 } from "@shipfr/contracts";
+import { REVIEWS_FOLDER } from "@shipfr/contracts";
+import { parseSource, reviewSealMessage } from "@shipfr/markdown";
 import { planContent } from "./export-archive.ts";
 import { homeProjects, locateHome } from "./home.ts";
 import { indexStatus } from "./index-admin.ts";
 import { auditLinks } from "./link-audit.ts";
 import { listDocLinks } from "./link-problems.ts";
 import { failure, success } from "./outcome.ts";
+import { folderProject } from "./placement.ts";
 import {
 	type ContentReader,
 	type DiagnosticsPorts,
@@ -34,6 +37,8 @@ import {
 	type Ports,
 	type RegistryReader,
 	type RegistrySnapshot,
+	type ReviewSeals,
+	type SealSubject,
 	type SearchIndex,
 	type ShipfrOnPath,
 } from "./ports.ts";
@@ -64,6 +69,8 @@ export interface HealthDeps {
 	readonly upgrade?: Ports["upgrade"];
 	/** ShipFR's live credentials: the descriptor's view warns of them, as `project show`'s does. */
 	readonly credentials: readonly string[];
+	/** The review key, to tell a fork's reviews that verify only through a restored key (`project/reviews`). */
+	readonly seals: ReviewSeals;
 }
 
 /** The report, or `invalid_input` and the scope's errors when the input names no project it can check. */
@@ -99,7 +106,10 @@ export async function checkHealth(
 	checks.push(...(await dataChecks(deps, snapshot, registryError)));
 	checks.push(await serviceCheck(deps));
 	const journal = await deps.health.readJournal();
-	for (const project of projects) checks.push(...(await projectChecks(deps, project, journal)));
+	const known = new Set(registered.map((p) => p.uid));
+	for (const project of projects) {
+		checks.push(...(await projectChecks(deps, project, journal, known)));
+	}
 	for (const project of projects) checks.push(...(await linkChecks(deps, project, links)));
 	checks.push(...(await indexChecks(deps, projects)));
 
@@ -679,13 +689,23 @@ async function projectChecks(
 	deps: HealthDeps,
 	project: ProjectDetail,
 	journal: HealthJournal,
+	registered: ReadonlySet<string>,
 ): Promise<HealthCheck[]> {
 	const about = { project: projectOf(project) };
 	const name = shown(project);
 	const checks: HealthCheck[] = [stateCheck(project)];
 	if (project.state === "missing") {
 		// Nothing else can be read in a folder that isn't there: `state` already fails.
-		for (const each of ["format", "git", "copies", "journal", "bindings"] as const) {
+		for (const each of [
+			"format",
+			"git",
+			"copies",
+			"checkouts",
+			"journal",
+			"bindings",
+			"reviews",
+			"fork",
+		] as const) {
 			checks.push(
 				check(
 					"project",
@@ -778,6 +798,9 @@ async function projectChecks(
 				),
 	);
 
+	// checkouts: each attached folder still holds the project (ADR 0034); one that doesn't is skipped in resolution.
+	checks.push(await checkoutsCheck(deps, project));
+
 	// journal
 	if (journal.kind === "unreadable") {
 		checks.push(
@@ -793,23 +816,47 @@ async function projectChecks(
 		);
 	} else {
 		const mine = journal.entries.filter((entry) => entry.projectUid === project.uid);
+		// A fork of this project left part-way: its entry names a UID no entry registers yet (ADR 0034).
+		const forks = journal.entries.filter(
+			(entry) =>
+				entry.fork !== null &&
+				entry.fork.from === project.uid &&
+				entry.state === "open" &&
+				!registered.has(entry.projectUid),
+		);
+		const folders = [...new Set(forks.map((entry) => entry.fork?.folder ?? ""))];
 		checks.push(
-			mine.length === 0
-				? check("project", "journal", "ok", null, `${name} has no unfinished write.`, null, about)
-				: check(
+			forks.length > 0
+				? check(
 						"project",
 						"journal",
 						"warn",
 						"conflict.write_interrupted",
-						`${name} has ${mine.length} unfinished ${mine.length === 1 ? "write" : "writes"} a process left when it stopped (${[...new Set(mine.map((e) => e.file))].slice(0, DETAILS_MAX).join(", ")}).`,
-						`Run any write in ${name}, such as \`shipfr issue edit\`: it settles them first. Starting the service settles them too.`,
+						`A fork of ${name} was left part-way in ${folders.join(", ")}${mine.length > 0 ? `, and ${name} has ${mine.length} unfinished ${mine.length === 1 ? "write" : "writes"}` : ""}.`,
+						`Run \`shipfr project add\` in ${folders.map(shell).join(", ")}: it settles the fork first${mine.length > 0 ? `; then any write in ${name} settles the rest` : ""}.`,
 						{
 							...about,
+							forks: folders.slice(0, DETAILS_MAX),
 							writes: mine.length,
 							files: [...new Set(mine.map((e) => e.file))].slice(0, DETAILS_MAX),
-							blocked: mine.filter((e) => e.state === "blocked").length,
 						},
-					),
+					)
+				: mine.length === 0
+					? check("project", "journal", "ok", null, `${name} has no unfinished write.`, null, about)
+					: check(
+							"project",
+							"journal",
+							"warn",
+							"conflict.write_interrupted",
+							`${name} has ${mine.length} unfinished ${mine.length === 1 ? "write" : "writes"} a process left when it stopped (${[...new Set(mine.map((e) => e.file))].slice(0, DETAILS_MAX).join(", ")}).`,
+							`Run any write in ${name}, such as \`shipfr issue edit\`: it settles them first. Starting the service settles them too.`,
+							{
+								...about,
+								writes: mine.length,
+								files: [...new Set(mine.map((e) => e.file))].slice(0, DETAILS_MAX),
+								blocked: mine.filter((e) => e.state === "blocked").length,
+							},
+						),
 		);
 	}
 
@@ -842,7 +889,199 @@ async function projectChecks(
 					{ ...about, stale: stale.length },
 				),
 	);
+
+	// reviews and fork: what a fork carries (ADR 0034)
+	checks.push(await forkReviewsCheck(deps, project));
+	checks.push(...(await forkAfterChecks(deps, project)));
 	return checks;
+}
+
+/** `project/checkouts`: each attached checkout whose folder no longer holds the project's UID (ADR 0034). */
+async function checkoutsCheck(deps: HealthDeps, project: ProjectDetail): Promise<HealthCheck> {
+	const about = { project: projectOf(project) };
+	const name = shown(project);
+	const attached = project.checkouts ?? [];
+	const gone: string[] = [];
+	for (const checkout of attached) {
+		const held = await folderProject(deps.content, checkout.path).catch(() => null);
+		if (held?.uid !== project.uid) gone.push(checkout.path);
+	}
+	if (gone.length === 0) {
+		return check(
+			"project",
+			"checkouts",
+			"ok",
+			null,
+			attached.length === 0
+				? `${name} has no attached checkout.`
+				: `${name}'s ${attached.length} attached ${attached.length === 1 ? "checkout holds" : "checkouts hold"} it.`,
+			null,
+			{ ...about, checkouts: attached.length },
+		);
+	}
+	return check(
+		"project",
+		"checkouts",
+		"warn",
+		"doctor.checkout_gone",
+		`${gone.length === 1 ? `${gone[0]}, attached as a checkout of ${name}, no longer holds it` : `${gone.length} checkouts attached to ${name} no longer hold it (${gone.join(", ")})`}: commands there don't reach ${name}.`,
+		gone.map((path) => `shipfr project detach ${shell(path)}`).join("; "),
+		{ ...about, gone: gone.slice(0, DETAILS_MAX) },
+	);
+}
+
+/**
+ * `project/reviews`: in a fork, the carried reviews that verify only through a restored (trusted) key, which lists
+ * projects by UID, so they don't verify in the fork (ADR 0034).
+ */
+async function forkReviewsCheck(deps: HealthDeps, project: ProjectDetail): Promise<HealthCheck> {
+	const about = { project: projectOf(project) };
+	const name = shown(project);
+	const forks = project.forked_from ?? [];
+	if (forks.length === 0) {
+		return check("project", "reviews", "ok", null, `${name} is no fork.`, null, about);
+	}
+	const folder = await deps.content.listReviewFiles(project.path);
+	if (folder.kind === "unreadable") {
+		return check(
+			"project",
+			"reviews",
+			"skipped",
+			null,
+			`${name}: its reviews can't be listed (${folder.message}).`,
+			null,
+			{ ...about, reason: "unreadable" },
+		);
+	}
+	// Each valid sealed review: whether it verifies here as the fork's, and whether only a key trusting the original
+	// verifies it. A lost review stops counting once the fork approves its issue again (a later review that verifies).
+	const seen: { path: string; issue: unknown; at: number; here: boolean; lost: boolean }[] = [];
+	for (const file of folder.names) {
+		const read = await deps.content.readReviewFile(project.path, file);
+		if (read.kind !== "read" || !read.source.ok) continue;
+		const { data, body, revision } = read.source;
+		const from = typeof data.project_uid === "string" ? data.project_uid : null;
+		const seal = typeof data.seal === "string" ? data.seal : null;
+		if (from === null || seal === null) continue;
+		const message = reviewSealMessage(data, body);
+		const path = `${REVIEWS_FOLDER}/${file}`;
+		const subject = (projectUid: string): SealSubject => ({
+			projectUid,
+			path,
+			sha256: revision.slice("sha256:".length),
+		});
+		const here = await deps.seals.check(message, seal, subject(project.uid));
+		const carried = from !== project.uid && forks.some((f) => f.uid === from);
+		const lost =
+			carried &&
+			here === "no_key" &&
+			(await deps.seals.check(message, seal, subject(from))) === "verified";
+		const at = typeof data.created_at === "string" ? Date.parse(data.created_at) : Number.NaN;
+		seen.push({ path, issue: data.issue_uid, at, here: here === "verified", lost });
+	}
+	const lost = seen
+		.filter(
+			(review) =>
+				review.lost &&
+				!seen.some((later) => later.here && later.issue === review.issue && later.at > review.at),
+		)
+		.map((review) => review.path);
+	if (lost.length === 0) {
+		return check(
+			"project",
+			"reviews",
+			"ok",
+			null,
+			`${name}'s carried reviews verify here as they did before the fork.`,
+			null,
+			about,
+		);
+	}
+	return check(
+		"project",
+		"reviews",
+		"warn",
+		"doctor.fork_reviews",
+		`${lost.length} ${lost.length === 1 ? "review" : "reviews"} ${name} carries from before the fork verified only through a restored key, which trusts the original's UID, so ${lost.length === 1 ? "it doesn't" : "they don't"} count in the fork.`,
+		"Approve them again in the fork, if they matter there: a later approval that verifies here replaces each.",
+		{ ...about, reviews: lost.slice(0, DETAILS_MAX) },
+	);
+}
+
+/**
+ * `project/fork`: in a fork, each carried record made in the original after the fork (its `created_at` later than its
+ * `forked_from` entry's `at`), which reached the fork by a merge or a copy (ADR 0034). Reads every record, so only a
+ * fork does it.
+ */
+async function forkAfterChecks(deps: HealthDeps, project: ProjectDetail): Promise<HealthCheck[]> {
+	const about = { project: projectOf(project) };
+	const name = shown(project);
+	const forks = project.forked_from ?? [];
+	if (forks.length === 0) {
+		return [check("project", "fork", "ok", null, `${name} is no fork.`, null, about)];
+	}
+	const planned = await planContent(
+		deps.content,
+		deps.diagnostics.files,
+		deps.diagnostics.shipfr.version,
+		project,
+		true,
+	);
+	if (!planned.ok) {
+		return [
+			check("project", "fork", "skipped", null, `${name}: ${planned.error.message}`, null, {
+				...about,
+				reason: planned.error.code,
+			}),
+		];
+	}
+	const after: { path: string; from: string; created_at: string; at: string }[] = [];
+	for (const file of planned.value.files) {
+		if (
+			file.bytes === null ||
+			!file.path.startsWith(".shipfr/") ||
+			file.path === ".shipfr/project.md"
+		) {
+			continue;
+		}
+		const parsed = parseSource(file.bytes);
+		if (!parsed.ok) continue;
+		const { project_uid: from, created_at: created } = parsed.data as Record<string, unknown>;
+		if (typeof from !== "string" || typeof created !== "string") continue;
+		const fork = forks.find((f) => f.uid === from);
+		if (fork === undefined || !(Date.parse(created) > Date.parse(fork.at))) continue;
+		after.push({ path: file.path, from, created_at: created, at: fork.at });
+	}
+	if (after.length === 0) {
+		return [
+			check(
+				"project",
+				"fork",
+				"ok",
+				null,
+				`${name} carries no record made in the original after the fork.`,
+				null,
+				{ ...about, forked_from: forks.map((f) => f.uid) },
+			),
+		];
+	}
+	return after.map((record) =>
+		check(
+			"project",
+			"fork",
+			"warn",
+			"doctor.fork_after",
+			`${name}: ${record.path} was made in the original (${record.from}) at ${record.created_at}, after the fork at ${record.at}.`,
+			"This came from the original after the fork; remove it or recreate it in the fork.",
+			{
+				...about,
+				file: record.path,
+				from: record.from,
+				created_at: record.created_at,
+				at: record.at,
+			},
+		),
+	);
 }
 
 function stateCheck(project: ProjectDetail): HealthCheck {
@@ -909,9 +1148,14 @@ async function copiesOf(deps: HealthDeps, project: ProjectDetail): Promise<strin
 	const { listing, snapshot } = located.value;
 	if (listing.kind !== "read") return [];
 	const found = await homeProjects(deps, listing.real, listing.folders, snapshot.entries);
+	const attached = new Set((project.checkouts ?? []).map((c) => c.path));
 	return found
 		.filter(
-			(p) => p.state === "registered_elsewhere" && p.uid === project.uid && p.path !== project.path,
+			(p) =>
+				p.state === "registered_elsewhere" &&
+				p.uid === project.uid &&
+				p.path !== project.path &&
+				!attached.has(p.path),
 		)
 		.map((p) => p.path);
 }
