@@ -6,7 +6,8 @@
  * (16:9) from 768 px, the portrait one (4:5) below, chosen by the `<source>` media. The poster for the screen is a
  * picture under the video, so it shows while the video loads, when it fails and without JavaScript. The last source is
  * the one every screen falls back to, so its error means no cut can play: it marks the video `data-failed` as it
- * happens, before any module runs. The video has no `autoplay` and preloads nothing: scripts/hero.ts starts it unless
+ * happens, before any module runs; scripts/hero.ts marks it for every other failure (lib/first-frame.ts), and a video
+ * marked so is hidden over its poster. The video has no `autoplay` and preloads nothing: scripts/hero.ts starts it unless
  * motion is reduced, when it waits for its play button. Without JavaScript the video hides, because a browser then
  * gives it its own controls over the poster: the poster stays and nothing downloads.
  *
@@ -97,6 +98,10 @@ const transcript = terminalHtml(terminalAt(Number.POSITIVE_INFINITY, TERMINAL, C
 		border-radius: 12px;
 		box-shadow: var(--hero-shadow);
 		transform-origin: 30% 50%;
+	}
+	/* A video that can't play draws nothing over its poster, not even a frame that arrives late. */
+	[data-hero-video][data-failed] {
+		visibility: hidden;
 	}
 	/* Tilted from 1024 px, unless motion is reduced; straight under the pointer, with focus inside, and once the video
 	 * has failed (marked by its last source before any script runs, or by scripts/hero.ts). */

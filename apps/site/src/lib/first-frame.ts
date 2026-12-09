@@ -1,8 +1,9 @@
 /**
- * The hero video's watch for its first frame (scripts/timeline.ts). A video that never loads and never errors sends
- * the page no signal: Safari, say, when the server answers its `Range` request with the whole file. Without this, the
- * timeline would follow a video that isn't moving, with a Pause button for it. With it, the page gives up on the
- * video in time and shows the fallback (the poster and the static timeline), as it does when a cut fails outright.
+ * The hero video's watch for its first frame (scripts/hero.ts). A video that never loads and never errors sends the
+ * page no signal: Safari, say, when the server answers its `Range` request with the whole file. Without this, the
+ * terminal would type for a video that isn't moving, with a Pause button for it. With it, the page gives up on the
+ * video in time and shows the fallback (the poster, a flat window and the terminal's whole text), as it does when a
+ * cut fails outright.
  */
 
 /** HTMLMediaElement.HAVE_CURRENT_DATA: the frame at the current time is decoded (the tests run without the DOM). */

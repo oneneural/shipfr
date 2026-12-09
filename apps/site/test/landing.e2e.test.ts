@@ -4,18 +4,29 @@ import { axeViolations } from "../../../test/axe.ts";
 import { CHAPTERS, HERO } from "../src/data/hero.ts";
 import { SITE } from "../src/data/site.ts";
 import { TERMINAL } from "../src/data/terminal.ts";
+import { FIRST_FRAME_MS } from "../src/lib/first-frame.ts";
 import { terminalAt } from "../src/lib/terminal.ts";
 import { browser, js, openPage } from "./harness.ts";
 
 // The landing page, in Chrome against the built site (harness.ts): the approved copy in its order and within its rules,
 // the install command's copy button, the split hero (its layout for the screen, the tilted window, the hero video and
-// the terminal typing in step with it, under reduced motion and when the video fails), the phone's menu and theme
-// button, no sideways scroll at 390 and 320 px, axe in both themes, no request to another origin, and the page's meta.
+// the terminal typing in step with it, under reduced motion, when the video fails and when it never loads), the phone's
+// menu and theme button, no sideways scroll at 390 and 320 px, axe in both themes, no request to another origin, and
+// the page's meta.
 
 const VIDEO = "**/video/*.mp4";
 
-/** Keeps every request for the hero video waiting, so the page sees a video that is still loading. */
+/** When the page's clock is held (`loading`): a fixed time, so no test depends on today's date. */
+const HELD = new Date("2026-12-09T12:00:00Z");
+
+/**
+ * Keeps every request for the hero video waiting, so the page sees a video that is still loading. The page's clock is
+ * Playwright's and held still, so the hero waits for the first frame (lib/first-frame.ts) for as long as a test takes,
+ * however busy the machine; a test moves it on with `page.clock.runFor`.
+ */
 const loading = async (page: Page): Promise<void> => {
+	await page.clock.install({ time: HELD });
+	await page.clock.pauseAt(new Date(HELD.getTime() + 1000));
 	await page.route(VIDEO, () => {});
 };
 
@@ -513,9 +524,9 @@ describe.skipIf(browser === null)("the landing page", () => {
 	});
 
 	test("plays the right cut", async () => {
-		for (const [width, cut] of [
-			[1280, HERO.wide],
-			[390, HERO.portrait],
+		for (const [width, cut, size] of [
+			[1280, HERO.wide, "1920x1080"],
+			[390, HERO.portrait, "1080x1350"],
 		] as const) {
 			const { page, pageErrors, close } = await openPage("/", { width });
 			try {
@@ -525,12 +536,32 @@ describe.skipIf(browser === null)("the landing page", () => {
 						timeout: 5000,
 					})
 					.toBeGreaterThanOrEqual(2);
-				const video = await js<{ src: string; muted: boolean; loop: boolean }>(
+				const video = await js<{
+					src: string;
+					size: string;
+					muted: boolean;
+					loop: boolean;
+					paused: boolean;
+					time: number;
+				}>(
 					page,
-					`(() => { const video = document.querySelector("video"); return { src: video.currentSrc, muted: video.muted, loop: video.loop }; })()`,
+					`(() => {
+						const video = document.querySelector("video");
+						return { src: video.currentSrc, size: video.videoWidth + "x" + video.videoHeight, muted: video.muted, loop: video.loop, paused: video.paused, time: video.currentTime };
+					})()`,
 				);
 				expect(video.src.endsWith(cut.src), `${video.src} at ${width} px`).toBe(true);
-				expect({ muted: video.muted, loop: video.loop }).toEqual({ muted: true, loop: true });
+				// The picture, not only the name: a file holding the other cut has the other size.
+				expect(video.size, `${width} px`).toBe(size);
+				expect({ muted: video.muted, loop: video.loop, paused: video.paused }).toEqual({
+					muted: true,
+					loop: true,
+					paused: false,
+				});
+				// It plays: its time moves on.
+				await expect
+					.poll(() => js<number>(page, `document.querySelector("video").currentTime`))
+					.toBeGreaterThan(video.time);
 				expect(pageErrors).toEqual([]);
 			} finally {
 				await close();
@@ -582,6 +613,45 @@ describe.skipIf(browser === null)("the landing page", () => {
 					.poll(async () => (await heroLayout(page)).transform, { message: `${width} px` })
 					.toBe("none");
 				expect(await page.getByRole("button", { name: "Play the video" }).count()).toBe(0);
+				expect(pageErrors).toEqual([]);
+			} finally {
+				await close();
+			}
+		}
+	});
+
+	test("falls back when the video never loads", async () => {
+		for (const width of [1280, 390]) {
+			// The cut never answers and never fails, as a browser may do with a server that ignores its range request.
+			const { page, pageErrors, close } = await openPage("/", {
+				width,
+				before: loading,
+				waitUntil: "domcontentloaded",
+			});
+			try {
+				// Started and waiting for its first frame, the terminal types, with a Pause button.
+				await expect.poll(async () => (await terminalOf(page)).static).toBe(false);
+				expect(await page.getByRole("button", { name: "Pause the video" }).count()).toBe(1);
+				await page.clock.runFor(FIRST_FRAME_MS);
+				// No frame in time: the fallback, as when the cut fails outright.
+				expect(await terminalOf(page), `${width} px`).toMatchObject({
+					static: true,
+					whole: WHOLE,
+					wholeShows: true,
+					typedShows: false,
+				});
+				expect(await page.getByRole("button", { name: /the video/ }).count()).toBe(0);
+				expect(
+					await js(
+						page,
+						`(() => { const video = document.querySelector("video"); return video.hasAttribute("data-failed") && getComputedStyle(video).visibility === "hidden"; })()`,
+					),
+				).toBe(true);
+				const poster = await posterOf(page);
+				expect(poster.loaded && poster.visible, `${width} px`).toBe(true);
+				await expect
+					.poll(async () => (await heroLayout(page)).transform, { message: `${width} px` })
+					.toBe("none");
 				expect(pageErrors).toEqual([]);
 			} finally {
 				await close();

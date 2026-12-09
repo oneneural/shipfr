@@ -4,11 +4,13 @@
  * plays, the terminal types an agent's turn from the video's own time (lib/terminal.ts), so it keeps in step when the
  * video loops, stalls, is sought or paused; the play button pauses the video and the typing together (WCAG 2.2.2) and
  * plays them again. The terminal stays static, its whole text shown, under reduced motion and when the video can't
- * play: its files fail or break while playing (the poster stays, the button goes and the window straightens) or the
- * browser refuses to play it unasked (the button waits).
+ * play: its files fail, break while playing or show no frame in time (the poster stays, the button goes and the window
+ * straightens), or the browser refuses to play it unasked (the button waits). A video that can't play is marked
+ * `data-failed`, the one signal the page's styles and any other script read.
  */
 import { CHAPTERS } from "../data/hero.ts";
 import { TERMINAL } from "../data/terminal.ts";
+import { watchFirstFrame } from "../lib/first-frame.ts";
 import { terminalAt, terminalHtml } from "../lib/terminal.ts";
 
 const visual = document.querySelector<HTMLElement>("[data-hero-visual]");
@@ -33,6 +35,8 @@ function follow(
 	let frame = 0;
 	// What the typed copy shows now, so a frame that changes nothing writes nothing.
 	let shown = "";
+	// Ends the watch for the first frame of the current start (lib/first-frame.ts).
+	let unwatch = (): void => {};
 
 	function paint(): void {
 		if (visual.hasAttribute("data-static")) return;
@@ -68,11 +72,17 @@ function follow(
 	}
 
 	function fail(): void {
+		if (failed) return;
+		// The mark may already be there (HeroWindow.astro's last source). The video stops, so a frame that arrives late
+		// can't start moving once the button that pauses it has gone.
+		video.dataset.failed = "";
 		// The button goes with the video; if it had focus (Play pressed with no cut to load), the terminal under it takes
 		// focus, so a keyboard user keeps their place instead of starting again from the top of the page.
 		const focused = document.activeElement === button;
 		failed = true;
 		playing = false;
+		unwatch();
+		video.pause();
 		cancelAnimationFrame(frame);
 		show();
 		if (focused) terminal.focus();
@@ -84,14 +94,19 @@ function follow(
 		show();
 		video.muted = true;
 		video.playsInline = true;
+		// A video that never loads and never errors sends no signal: without a frame in time, it has failed.
+		unwatch();
+		unwatch = watchFirstFrame(video, fail);
 		video.play().catch((error: unknown) => {
 			// NotSupportedError: no source can play. Any other refusal (NotAllowedError: the browser won't play it
-			// unasked; AbortError: a pause or a reload came first) leaves the button showing what the video really does.
+			// unasked; AbortError: a pause or a reload came first) leaves the button showing what the video really does,
+			// and a video that isn't playing isn't waited for.
 			const name = error instanceof DOMException ? error.name : "";
 			if (name === "NotSupportedError") {
 				fail();
 				return;
 			}
+			if (video.paused) unwatch();
 			playing = !video.paused;
 			refused = name === "NotAllowedError";
 			show();
@@ -103,6 +118,12 @@ function follow(
 	video.querySelector("source:last-of-type")?.addEventListener("error", fail);
 	// A cut that loads but breaks (a decoding error, the network gone mid-file) fails on the video itself.
 	video.addEventListener("error", fail);
+	// A video left with no source says so in its network state, which a browser may report without an error event.
+	const noSource = (): void => {
+		if (video.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) fail();
+	};
+	video.addEventListener("stalled", noSource);
+	video.addEventListener("emptied", noSource);
 	video.addEventListener("timeupdate", paint);
 	video.addEventListener("seeked", paint);
 	video.addEventListener("playing", () => {
@@ -111,7 +132,9 @@ function follow(
 	});
 	button.addEventListener("click", () => {
 		if (playing) {
+			// Paused before its first frame, the video may stop loading: that is the person's choice, not a failure.
 			playing = false;
+			unwatch();
 			video.pause();
 			show();
 		} else start();
