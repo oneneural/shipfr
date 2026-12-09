@@ -227,6 +227,8 @@ export async function editRelease(
 	ports: ReleasePorts,
 	project: ProjectDetail,
 	input: Omit<EditReleaseInput, "scope">,
+	/** The project the caller named (`scope.project`), if any, for the command a refusal names. */
+	named?: string,
 ): Promise<Outcome<ReleaseEdit>> {
 	const asked = parseEditValues(input);
 	if (!asked.ok) return asked;
@@ -247,6 +249,7 @@ export async function editRelease(
 			"release",
 			input.ref,
 			replaces,
+			named,
 		);
 		if (refused !== undefined) return refused;
 	}

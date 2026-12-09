@@ -191,9 +191,11 @@ export async function editIssue(
 	ports: EditPorts,
 	project: ProjectDetail,
 	input: Omit<EditIssueInput, "scope">,
+	/** The project the caller named (`scope.project`), if any, for the command a refusal names. */
+	named?: string,
 ): Promise<Outcome<IssueEdit>> {
 	const sides: OtherSide[] = [];
-	const edited = await editOne(ports, project, input, sides);
+	const edited = await editOne(ports, project, input, sides, named);
 	if (!edited.ok || sides.length === 0) return edited;
 	// A related removal whose entry another issue holds (ADR 0031): that issue gets its own write, after this one's
 	// lock is released, each keyed from this write's key so a retry repeats it at most once. Its failure, thrown or not,
@@ -265,6 +267,8 @@ async function editOne(
 	input: Omit<EditIssueInput, "scope">,
 	/** Filled with the other issues a related removal must write next, once this write succeeded. */
 	sides: OtherSide[],
+	/** The project the caller named (`scope.project`), if any, for the command a refusal names. */
+	named?: string,
 ): Promise<Outcome<IssueEdit>> {
 	// The workflow as it is now, to check a status before the lock; it is read again, and the status with it, under it.
 	const before = await readWorkflow(ports.content, project);
@@ -290,6 +294,7 @@ async function editOne(
 			"issue",
 			input.ref,
 			replaces,
+			named,
 		);
 		if (refused !== undefined) return refused;
 	}

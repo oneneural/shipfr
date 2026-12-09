@@ -186,6 +186,7 @@ A failure is still a failure: a test that fails on a busy machine and passes alo
 1. In a pull request, set `version` in `apps/shipfr/package.json` (for example `0.2.0-pre.1`) and run `pnpm install` so the lockfile agrees.
    Update the release's own case in `apps/shipfr/test/release-tag.test.ts` (it accepts this tag and refuses the previous one) and the version in the README's install steps.
    In [CHANGELOG.md](../CHANGELOG.md), move the entries this version ships from Unreleased under its new version heading. The site publishes only the release sections.
+   If the HTTP API's version (`API_VERSION`) has no released reference yet, copy `packages/service/docs/openapi.json` to `packages/service/test/fixtures/api/v<major>.<minor>.json`: the compatibility test then holds every later build to it ([the reference](../packages/service/docs/http-api.md#how-the-reference-is-checked)).
    Thank the people who reported what this version fixes: add a `### Thanks` section under the version heading. The maintainers' community loop prints it from the issues it filed (`shipped.py credits`), with GitHub handles and issue links only, never an issue's title.
    Run `pnpm docs:images` after the version change and commit the new `docs/assets/*.webp`, so the screenshots show the release's web app and version ([docs/assets](assets/README.md)).
    Run it in any pull request that changes how a captured screen looks, too. It is never part of `pnpm check` or the smoke test.

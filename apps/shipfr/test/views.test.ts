@@ -273,7 +273,7 @@ describe("shipfr view save, list, show, edit and remove", () => {
 		).toMatchObject({
 			code: "invalid_input",
 			details: { field: "expected_revision", reason: "revision_required" },
-			hint: "Run `shipfr view show view-1` and pass its revision with --expected-revision.",
+			hint: "Run `shipfr view show view-1` and send its revision as expected_revision (--expected-revision in the CLI).",
 		});
 		expect(readdirSync(join(project, ".shipfr/views"))).toStrictEqual(["view-1-one.md"]);
 		// The next view takes the number after the highest one left.

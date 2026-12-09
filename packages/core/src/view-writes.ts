@@ -389,6 +389,8 @@ export async function editView(
 	ports: ViewPorts,
 	project: ProjectDetail,
 	input: Omit<EditViewInput, "scope">,
+	/** The project the caller named (`scope.project`), if any, for the command a refusal names. */
+	named?: string,
 ): Promise<Outcome<ViewEdit>> {
 	const asked = parseEditValues(input);
 	if (!asked.ok) return asked;
@@ -403,6 +405,7 @@ export async function editView(
 			"view",
 			input.ref,
 			WHOLE_BODY,
+			named,
 		);
 		if (refused !== undefined) return refused;
 	}
@@ -691,6 +694,8 @@ export async function removeView(
 	ports: ViewPorts,
 	project: ProjectDetail,
 	input: Omit<RemoveViewInput, "scope">,
+	/** The project the caller named (`scope.project`), if any, for the command a refusal names. */
+	named?: string,
 ): Promise<Outcome<ViewRemove>> {
 	const ref = parseViewRef(input.ref);
 	if (!ref.ok) return ref;
@@ -702,6 +707,7 @@ export async function removeView(
 		"view",
 		input.ref,
 		"Removing a view deletes its file, which you must have read",
+		named,
 	);
 	if (refused !== undefined) return refused;
 	const key = parseIdempotencyKey(input.idempotency_key);

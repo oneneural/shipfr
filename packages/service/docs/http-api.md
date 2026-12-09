@@ -2,6 +2,7 @@
 
 API version 1.0, under `/v1/` ([versions](#versions)), on `http://127.0.0.1:<port>`, and with the network setting on, also at this machine's network addresses ([on the local network](#on-the-local-network)).
 The route table and the statuses are constants in `@shipfr/contracts` (`API_ROUTES`, `HTTP_STATUS`); `@shipfr/client` is the one client.
+The reference, built from the code, is [`openapi.json`](openapi.json) (OpenAPI 3.1), and the service answers it at `GET /v1/openapi.json` ([the reference](#the-reference)); this page is the guide to it.
 The same port serves the web app, which needs no sign-in ([below](#the-web-app), [ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
 
 ## Routes
@@ -16,6 +17,7 @@ The same port serves the web app, which needs no sign-in ([below](#the-web-app),
 | `GET /v1/image?project=<ref>&src=<address>[&document=<path>]` | none | An image's bytes, or its refusal as an `Outcome` ([images](#images)) |
 | `GET /v1/web/key` | none | `Outcome<WebKey>`: the data folder's `browser.key`, base64url, with `Cache-Control: no-store` ([the browser key](#the-browser-key)) |
 | `GET /v1/events` | none; optionally `Last-Event-ID: <cursor>` | `text/event-stream` of `ServiceEvent`s ([events](#events)) |
+| `GET /v1/openapi.json` | none | The API's reference this service was built with, the document itself (not an `Outcome`), `application/json`, `Cache-Control: no-cache` ([the reference](#the-reference)) |
 | `POST /v1/service/stop` | `{}` | `Outcome<ServiceStop>`, then the service stops |
 | `GET /signin?code=<code>&to=<path>` | none | `303` to `to`, for old sign-in links; sets nothing ([the web app](#the-web-app)) |
 | `GET` anything else outside `/v1/` | none | The web app ([below](#the-web-app)) |
@@ -127,8 +129,10 @@ Every write names how it keeps a caller from changing what it didn't see: `API_G
 | `derived` | Writes only what is rebuilt from the files |
 | `no_write` | Writes nothing; a write only to keep it from the read token |
 
-- **Some modes are stricter,** listed in the guard's `modes`: `editIssue` with `body` or a section `set`, `editMilestone`, `editEpic`, `editCycle`, `editRelease` and `editView` with `body`, `editRelease` with `regenerate_notes`, and `removeView` need `expected_revision`. Without it the answer is `400 invalid_input`, `details: { field: "expected_revision", reason: "revision_required" }`, with a hint naming the show command that gives it (`shipfr issue show ATL-42`), and nothing is written.
+- **Some modes are stricter,** listed in the guard's `modes`: `editIssue` with `body` or a section `set`, `editMilestone`, `editEpic`, `editCycle`, `editRelease` and `editView` with `body`, `editRelease` with `regenerate_notes`, and `removeView` need `expected_revision`. Without it the answer is `400 invalid_input`, `details: { field: "expected_revision", reason: "revision_required" }`, with a hint naming the show command that gives it (`shipfr issue show ATL-42`, with `--project` when the request named one) and the key that takes it, and nothing is written.
 - **A stale revision** is `409 conflict.stale_revision` (or `upgrade.stale_plan`, `conflict.source_changed`, `conflict.config_changed`, `conflict.target_changed`) with nothing written, and `details.current_revision` where the route gives one.
+- **`nextIssue` with `claim`** has the guard `claim`, `when: { claim: true }`: a read otherwise, it takes a claim with it. `listControls` with `runner`, the other read that writes, has no guard: its check-in records the runner's latest, which no one edits.
+- The reference shows each guard as the route's `x-shipfr-guard`.
 
 ## Versions
 
@@ -160,6 +164,25 @@ In a request, `{home}` and `{project}` name the test's folders, and a whole stri
 `test/api-requests.test.ts` checks there is a file for every method in `API_ROUTES`, and that every body fits its input schema.
 A new method adds its own file, with the answers it gets; a file already there changes only with a new major.
 
+### The reference
+
+[`openapi.json`](openapi.json) is OpenAPI 3.1, built from the code by `src/reference.ts`: the routes from `API_ROUTES` and the six routes beyond the methods, each method's body from its input schema (`INPUT_SCHEMAS`, through zod's JSON Schema), the `Outcome` envelope, and every error code with its category and status.
+`GET /v1/openapi.json` answers the same bytes, to the token, the read token and a page, so a program reads the reference of the service it talks to.
+
+- **Bodies** are the shape the service checks before ShipFR's rules, not the rules that join keys (`start` only with `claim`, say), which the method's docs give.
+- **Answers are named, not modelled:** `value` is an open object whose `x-shipfr-type` names its type in `@shipfr/contracts`, such as `IssueShow`.
+- **Each route says** `x-shipfr-access` (`read` or `write`, and `write_when`, the key that makes a read write), `x-shipfr-browser` (whether a page may call it, and `local_only`), `x-shipfr-guard` ([write guards](#write-guards)) and `x-shipfr-type`. `security` lists `token`, `read_token` and `browser` as it may be called.
+- **Every code** is in `components.schemas.ErrorCode`, its category in `components.x-shipfr-errors` and each category's status in `components.x-shipfr-statuses`.
+
+`pnpm api:reference` (from the root) builds and writes the file: keys sorted, two-space indent, a final newline. Run it after a change to a route, an input schema, a guard or an error code.
+
+### How the reference is checked
+
+- **Fresh:** `test/api-reference.test.ts` fails when the committed file differs from what the code builds.
+- **Versioned:** `test/fixtures/api/versions.json` records each API version's digest of the reference's `paths` (its routes, inputs and guards). `pnpm api:reference` adds the entry for a new version and refuses to write over one: a change to the routes, their inputs or their guards raises `API_VERSION`'s minor. A new error code or a reworded description changes the file, not the digest.
+- **Compatible:** the reference is compared with each released minor's, `test/fixtures/api/v<major>.<minor>.json` (`v1.0.json` first). It fails on a removed route, input key or parameter, a key or parameter that became required or a new required one, a narrowed type, enum or bound, an object closed to other keys, a read that became a write, a changed status, a removed code or one whose category changed, a change to the envelope, and a stricter guard (`revision_optional` to `revision_required`, a new mode that needs a revision, a field renamed or newly required).
+- A release whose API version is new adds its fixture, a copy of `docs/openapi.json` ([releasing](../../../docs/releasing.md)).
+
 ## Checks
 
 - **Token:** 32 random bytes, base64url, new at each start, in the record (`service/service.json`, mode 0600 in a 0700 folder). Compared through SHA-256 in constant time.
@@ -171,7 +194,7 @@ A new method adds its own file, with the answers it gets; a file already there c
 - **Browser requests:** a request with no `Authorization` header is a browser's, and needs no sign-in or cookie ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
   It passes only for [ADR 0020](../../../docs/adr/0020-browser-writes.md)'s methods:
   the reads the web app uses (`listProjects`, `showProject`, `listIssues`, `showIssue`, `listComments`, `listReviews`, `listEvidence`, `listMilestones`, `showMilestone`, `listEpics`, `showEpic`, `listCycles`, `showCycle`, `listDocs`, `showDoc`, `listDocLinks`, `showImage`, `search`, `indexStatus`, `showWorkflow`, `listAgents`, `showExecution` and `listActivity`, `readyIssues` and `listExecutions` for Home, `listReleases`, `showRelease`, `releaseNotes` and `releaseChangelog` (ADR 0031; the changelog view reads `releaseChangelog`), `listViews` and `showView` (saved views, ADR 0031), and `listLiveClaims` for the status bar's active agents, [ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#active-agents-across-projects-ship-327-call-15), `checkHealth`, `home` and `workspace` from loopback only, and `showSettings` without its `path` for the settings screen, [ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#browser-routes-added-amends-adr-0020)) and the writes `createIssue`,
-  `editIssue`, `rankIssue`, `resetClaims`, `createProject` (a new folder in the home only: `setHome` still needs the token), `addProject` (a folder that already holds a project, never with `init`, from loopback only), `mountDocs` and `unmountDocs` (from loopback only), `updateDoc`, `appendDoc` and `renameDoc` (a document in a writable mount: `createDoc` still needs the token), `archiveProject` and `unarchiveProject` (`unregisterProject` still needs the token), `reviewPlan` (a person's review of the plan, ADR 0026), `addEvidence` (a person's observation on acceptance criteria, ADR 0026), `addGitLink` with `listGitLinks` (a Git link as told, ADR 0028), and `answerRequest` and `withdrawRequest` with `showRequest` and `listRequests` (a person's answer from the inbox, ADR 0029; `askRequest` still needs the token), `createEpic` and `editEpic`, `createCycle`, `editCycle` and `moveUnfinished`, `createRelease` and `editRelease`, `bulkEditIssues`, `saveView`, `editView` and `removeView` (ADR 0031's amendment to ADR 0020), and `cancelExecution`, `retryExecution` and `ackControl` (a person's cancel, retry or withdrawal, ADR 0030's amendment to ADR 0020; `listControls` and `showControl` still need the token); plus `GET /v1/image`, `GET /v1/events`, `GET /v1/service` and `GET /v1/web/key`.
+  `editIssue`, `rankIssue`, `resetClaims`, `createProject` (a new folder in the home only: `setHome` still needs the token), `addProject` (a folder that already holds a project, never with `init`, from loopback only), `mountDocs` and `unmountDocs` (from loopback only), `updateDoc`, `appendDoc` and `renameDoc` (a document in a writable mount: `createDoc` still needs the token), `archiveProject` and `unarchiveProject` (`unregisterProject` still needs the token), `reviewPlan` (a person's review of the plan, ADR 0026), `addEvidence` (a person's observation on acceptance criteria, ADR 0026), `addGitLink` with `listGitLinks` (a Git link as told, ADR 0028), and `answerRequest` and `withdrawRequest` with `showRequest` and `listRequests` (a person's answer from the inbox, ADR 0029; `askRequest` still needs the token), `createEpic` and `editEpic`, `createCycle`, `editCycle` and `moveUnfinished`, `createRelease` and `editRelease`, `bulkEditIssues`, `saveView`, `editView` and `removeView` (ADR 0031's amendment to ADR 0020), and `cancelExecution`, `retryExecution` and `ackControl` (a person's cancel, retry or withdrawal, ADR 0030's amendment to ADR 0020; `listControls` and `showControl` still need the token); plus `GET /v1/image`, `GET /v1/events`, `GET /v1/service`, `GET /v1/web/key` and `GET /v1/openapi.json`.
   Every other method (`addComment` among them: the browser reads comments, never writes one; `nextIssue` and the execution writes too: it reads ready work and executions, never takes or works one), `rebuildIndex` and stop need the token (401, `reason: "token"`).
   `Sec-Fetch-Site`, if sent, must be `same-origin`, and every POST must carry `Origin` (the service's own) and `Content-Type: application/json`, so no form another page could send without a preflight is read (403, `reason: "origin"`).
   The browser acts as the local user, so a `createIssue`, `editIssue`, `bulkEditIssues`, `rankIssue`, `resetClaims`, `createProject`, `addProject`, `mountDocs`, `unmountDocs`, `archiveProject`, `unarchiveProject`, `createEpic`, `editEpic`, `createRelease`, `editRelease`, `saveView`, `editView` or `removeView` it sends is made as the user the service runs as:
@@ -188,7 +211,7 @@ A request whose bearer is the record's `read_token` is a read-only connection ([
 
 - each method `API_ACCESS` (`@shipfr/contracts`) classes `read`: 48 of the 113;
 - `nextIssue` without `claim`, and `listControls` without `runner` (`API_ACCESS_WRITE_WHEN`): with that key set to anything but `false` or `null`, each writes;
-- `GET /v1/service`, `GET /v1/events` and `GET /v1/image`.
+- `GET /v1/service`, `GET /v1/events`, `GET /v1/image` and `GET /v1/openapi.json`.
 
 Everything else answers 403 `access.read_only` (`validation_failed`, exit 5 in the CLI), with nothing run, written or published:
 

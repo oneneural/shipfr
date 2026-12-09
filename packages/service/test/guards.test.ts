@@ -2,6 +2,7 @@ import {
 	API_ACCESS,
 	API_GUARD,
 	type ApiGuardWhen,
+	type GuardedMethod,
 	type ShipfrApi,
 	type WriteMethod,
 } from "@shipfr/contracts";
@@ -9,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { INPUT_SCHEMAS } from "../src/schemas.ts";
 
-// ADR 0035: API_GUARD gives every write method its guard, and each field and mode it names is an input key the
+// ADR 0035: API_GUARD gives every write method its guard (and nextIssue, which writes with claim), and each field and mode it names is an input key the
 // service's schema for that method takes, so the reference built from both (x-shipfr-guard) can't name a key a caller
 // can't send.
 
@@ -38,15 +39,20 @@ describe("API_GUARD (ADR 0035)", () => {
 		.filter((method) => API_ACCESS[method] === "write")
 		.sort();
 
-	it("classes exactly the write methods", () => {
-		expect(Object.keys(API_GUARD).sort()).toStrictEqual(writes);
+	it("classes exactly the write methods, and nextIssue in its claiming form", () => {
+		expect(Object.keys(API_GUARD).sort()).toStrictEqual([...writes, "nextIssue"].sort());
+		expect(API_GUARD.nextIssue).toStrictEqual({
+			class: "claim",
+			fields: [],
+			when: { claim: true },
+		});
 	});
 
 	it("names only keys each method's input schema takes, in its fields and its modes", () => {
 		const unknown: string[] = [];
 		for (const [method, guard] of Object.entries(API_GUARD) as [
-			WriteMethod,
-			(typeof API_GUARD)[WriteMethod],
+			GuardedMethod,
+			(typeof API_GUARD)[GuardedMethod],
 		][]) {
 			const schema = z.toJSONSchema(INPUT_SCHEMAS[method], {
 				unrepresentable: "any",

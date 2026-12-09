@@ -903,7 +903,7 @@ describe("release notes read and regenerated (ADR 0031, call 7)", () => {
 			expect(error(await api.editRelease({ scope, ref: "0.12.0", ...asked }))).toMatchObject({
 				code: "invalid_input",
 				details: { field: "expected_revision", reason: "revision_required" },
-				hint: "Run `shipfr release show 0.12.0` and pass its revision with --expected-revision.",
+				hint: "Run `shipfr release show 0.12.0` and send its revision as expected_revision (--expected-revision in the CLI).",
 			});
 		}
 		expect(content.releaseWrites).toHaveLength(writes);
