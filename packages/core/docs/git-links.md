@@ -5,7 +5,7 @@ How core writes and reads an issue's Git links ([ADR 0028](../../../docs/adr/002
 ## Files
 
 - `git-links.ts`: the rules.
-  `viewGitLink` checks a file's frontmatter against `GIT_LINK_RULES` (`validateFrontmatter`), the project's UID, the kind's target key and the name against `id`.
+  `viewGitLink` checks a file's frontmatter against `GIT_LINK_RULES` (`validateFrontmatter`), the project's UID, the kind's target key, and the name's ID against `id` ignoring case, as the file was found (`identity.file_name_mismatch`).
   `branchProblem` checks a branch name by Git's `check-ref-format` rules, `pathProblem` a changed path, and `parsePullRequestUrl` a pull request URL (its number and remote for GitHub, GitLab, Bitbucket and Gitea forms).
   `loadIssueGitLinks` reads an issue's candidate files and sorts them; `targetOf` names a record's target; `currentGitLinks` keeps the newest valid record of each target unless it is a removal; `nextGitLinkId` numbers a new one; `isGitLinkId` checks a link ID.
 - `git-link-writes.ts`: `addGitLink`, with the value checks, the checkout capture (`captureCheckout`), a told commit completed from local Git (`findCommit`, `withCommit`), the repository's resolution, and how a write settles against the target's records (`settleChange`, `carryForward`, `sameFacts`).

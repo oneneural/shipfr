@@ -234,6 +234,8 @@ export interface ExecutionFile {
 	readonly valid: boolean;
 	/** It declares a newer schema: shown, never written. */
 	readonly newerSchema: boolean;
+	/** Each frontmatter key's 1-based file line, for a diagnostic that compares files; empty when it can't be parsed. */
+	readonly keyLines: ReadonlyMap<string, number>;
 }
 
 /** An execution file as it is on disk: its values where they follow their rule, and every problem on its own. */
@@ -263,6 +265,7 @@ export function viewExecution(
 		body: null,
 		valid: false,
 		newerSchema: false,
+		keyLines: new Map<string, number>(),
 	};
 	if (read.kind === "unreadable") {
 		return {
@@ -354,6 +357,7 @@ export function viewExecution(
 		diagnostics: ordered,
 		valid: !hasError(ordered),
 		newerSchema: validation.newerSchema,
+		keyLines: source.keyLines,
 	};
 }
 
@@ -593,7 +597,56 @@ export async function loadExecutions(
 	for (const [name, read] of reads) {
 		if (read.kind !== "missing") files.push(viewExecution(name, read, owner));
 	}
-	return success(files);
+	return success(checkExecutionSet(files));
+}
+
+/**
+ * ADR 0014's identity rules across the files read: each file whose uid another has gets `identity.duplicate_uid`, an
+ * error, and each whose id another has gets `identity.duplicate_id`, a warning, naming the others, as issues get them
+ * (ADR 0001, ADR 0037 C10). Values that broke their own rule are null, so they are not compared.
+ */
+function checkExecutionSet(files: readonly ExecutionFile[]): ExecutionFile[] {
+	const found = new Map<ExecutionFile, Diagnostic[]>();
+	for (const [key, severity, code, after] of [
+		["uid", "error", "identity.duplicate_uid", "Give the copied file a new uid and id."],
+		[
+			"id",
+			"warning",
+			"identity.duplicate_id",
+			"Show these executions by UID until one has a new id.",
+		],
+	] as const) {
+		const groups = new Map<string, ExecutionFile[]>();
+		for (const file of files) {
+			const value = file[key];
+			if (value === null) continue;
+			const group = groups.get(value);
+			if (group === undefined) groups.set(value, [file]);
+			else group.push(file);
+		}
+		for (const [value, group] of groups) {
+			if (group.length < 2) continue;
+			for (const file of group) {
+				const others = group.filter((other) => other !== file).map((other) => other.file);
+				const diagnostic: Diagnostic = {
+					code,
+					severity,
+					message: `${others.join(", ")} ${others.length > 1 ? "have" : "has"} the same ${key}, ${value}. ${after}`,
+					...locate(file)(key),
+				};
+				const more = found.get(file);
+				if (more === undefined) found.set(file, [diagnostic]);
+				else more.push(diagnostic);
+			}
+		}
+	}
+	if (found.size === 0) return [...files];
+	return files.map((file) => {
+		const more = found.get(file);
+		if (more === undefined) return file;
+		const diagnostics = sortDiagnostics([...file.diagnostics, ...more]);
+		return { ...file, diagnostics, valid: !hasError(diagnostics) };
+	});
 }
 
 /**

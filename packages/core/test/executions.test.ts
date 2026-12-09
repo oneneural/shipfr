@@ -403,6 +403,55 @@ describe("reading executions", () => {
 		expect(missing).toMatchObject({ code: "not_found.execution", details: { reason: "missing" } });
 	});
 
+	it("gives every file that shares a uid or an id with another its identity diagnostic, as issues get (ADR 0037 C10)", async () => {
+		const t = atlas();
+		value(await t.start(A));
+		value(await t.api.releaseClaim({ scope: t.scope, ref: "ATL-42", holder: A }));
+		const original = t.file();
+		// A copy keeps both; another file keeps the id under its own uid.
+		t.ports.content.execution(ROOT, "ATL-42-e1 copy.md", original);
+		t.ports.content.execution(
+			ROOT,
+			"ATL-42-e1-again.md",
+			original.replace(`uid: "${uid(0x501)}"`, `uid: "${uid(0x5ff)}"`),
+		);
+		const codes = (diagnostics: readonly { code: string; severity: string }[]): string[] =>
+			diagnostics
+				.filter((d) => d.code.startsWith("identity."))
+				.map((d) => `${d.code} ${d.severity}`);
+		const expected = [
+			[
+				".shipfr/executions/ATL-42-e1 copy.md",
+				["identity.duplicate_uid error", "identity.duplicate_id warning"],
+			],
+			[".shipfr/executions/ATL-42-e1-again.md", ["identity.duplicate_id warning"]],
+			[
+				".shipfr/executions/ATL-42-e1.md",
+				["identity.duplicate_uid error", "identity.duplicate_id warning"],
+			],
+		];
+		for (const issue of [undefined, "ATL-42"]) {
+			const listed = value(
+				await t.api.listExecutions({ scope: t.scope, ...(issue === undefined ? {} : { issue }) }),
+			);
+			expect(
+				listed.executions
+					.map((e) => [e.file, codes(e.diagnostics)] as const)
+					.sort(([a], [b]) => (a < b ? -1 : 1)),
+			).toStrictEqual(expected);
+		}
+		const shown = value(await t.api.showExecution({ scope: t.scope, ref: "ATL-42-e1" }));
+		expect(shown.execution.file).toBe(".shipfr/executions/ATL-42-e1.md");
+		expect(codes(shown.execution.diagnostics)).toStrictEqual(expected[2]?.[1]);
+		expect(
+			shown.execution.diagnostics.find((d) => d.code === "identity.duplicate_uid")?.message,
+		).toBe(
+			`.shipfr/executions/ATL-42-e1 copy.md has the same uid, ${uid(0x501)}. Give the copied file a new uid and id.`,
+		);
+		const byUid = error(await t.api.showExecution({ scope: t.scope, ref: uid(0x501) }));
+		expect(byUid).toMatchObject({ code: "not_found.execution", details: { reason: "duplicate" } });
+	});
+
 	it("reads ADR 0014's example: entries newest first, the last handoff in full, submitted", async () => {
 		const t = atlas();
 		const { readFileSync } = await import("node:fs");

@@ -611,7 +611,7 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
 - The project root is the nearest folder at or above a path holding a regular file `.shipfr/project.md`. Paths are resolved to real paths, so a symlinked checkout registers once.
 - A descriptor over `limits.document_bytes`, or one that is not a regular file, is reported as unreadable rather than read.
 - **Issue files:** the `*.md` entries directly in `.shipfr/issues/`, sorted by name.
-  Names starting with `.` (editor lock files), subfolders and other extensions are skipped.
+  Names starting with `.` (editor lock files), subfolders (even one named `*.md`, in every record folder) and other extensions are skipped.
   A listed entry is checked with lstat first: a symbolic link is not followed, and it, or anything that is not a regular file, or a file over `limits.document_bytes`, is reported as unreadable, the message naming the limit and its details in `limit`.
   Files are then opened with `O_NOFOLLOW` and `O_NONBLOCK` where the platform has them, so a link or a pipe swapped in after the check is not followed or waited on.
   Like a document's, the read is synchronous ([ADR 0006](../../../docs/adr/0006-watching-project-files.md#2026-12-06-issue-files-are-read-synchronously-and-their-parses-reused-ship-1481)); so are the other `.shipfr/` files' reads, and the descriptor is opened with `O_NONBLOCK` too.

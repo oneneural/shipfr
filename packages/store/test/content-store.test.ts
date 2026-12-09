@@ -102,7 +102,49 @@ describe("reading issue files", () => {
 	it("lists the .md entries directly in .shipfr/issues, sorted, without dot files, subfolders or other files", async () => {
 		expect(await store.listIssueFiles(withIssues())).toStrictEqual({
 			kind: "read",
-			names: ["ATL-1-one.md", "ATL-2-two.md", "ATL-3-link.md", "ATL-4-folder.md"],
+			names: ["ATL-1-one.md", "ATL-2-two.md", "ATL-3-link.md"],
+		});
+	});
+
+	it("skips a subfolder in every record folder, whatever its name, never reading it as a file (ADR 0037 C8)", async () => {
+		const root = withIssues();
+		const lists = {
+			issues: store.listIssueFiles,
+			executions: store.listExecutionFiles,
+			comments: store.listCommentFiles,
+			"git-links": store.listGitLinkFiles,
+			reviews: store.listReviewFiles,
+			evidence: store.listEvidenceFiles,
+			requests: store.listRequestFiles,
+			controls: store.listControlFiles,
+			milestones: store.listMilestoneFiles,
+			epics: store.listEpicFiles,
+			cycles: store.listCycleFiles,
+			releases: store.listReleaseFiles,
+			views: store.listViewFiles,
+		};
+		for (const [folder, list] of Object.entries(lists)) {
+			const at = join(root, ".shipfr", folder);
+			mkdirSync(join(at, "ATL-1-c1.md"), { recursive: true });
+			writeFileSync(join(at, "ATL-2-c1.md"), ISSUE);
+			const listed = await list.call(store, root);
+			if (listed.kind !== "read" || listed.names.includes("ATL-1-c1.md")) {
+				expect({ folder, listed }).toBeNull();
+			}
+			expect(listed).toMatchObject({ kind: "read" });
+		}
+		expect(await store.stampIssueFiles(root)).toMatchObject({
+			kind: "read",
+			files: [
+				{ name: "ATL-1-one.md" },
+				{ name: "ATL-2-c1.md" },
+				{ name: "ATL-2-two.md" },
+				{ name: "ATL-3-link.md" },
+			],
+		});
+		expect(await store.stampCommentFiles(root)).toMatchObject({
+			kind: "read",
+			files: [{ name: "ATL-2-c1.md" }],
 		});
 	});
 

@@ -165,6 +165,17 @@ describe("issue sections: append", () => {
 		expect(result.section).toMatchObject({ section: "Summary", created: true });
 	});
 
+	it("writes an inherited name as a section of its own: only the table's names are short (ADR 0037 C7)", async () => {
+		for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+			const shipfr = atlas(withBody("Intro.\n"));
+			const result = ok(await shipfr.section({ name, mode: "append", text: "Kept." }));
+			expect(shipfr.text().endsWith(`\nIntro.\n\n## ${name}\n\n2026-11-29 dana: Kept.\n`)).toBe(
+				true,
+			);
+			expect(result.section).toMatchObject({ section: name, created: true });
+		}
+	});
+
 	it("applies to the file as it is without a revision, and checks one when given", async () => {
 		const shipfr = atlas();
 		const stale = error(
