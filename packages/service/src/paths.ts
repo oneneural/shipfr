@@ -69,6 +69,26 @@ export function isAbsolutePath(value: string): boolean {
  * and all, with a file under it, before the fallback that finds the rest by their shape.
  */
 export function withoutPaths(text: string, places: readonly string[] = []): string {
+	return said(text, matcherOf(places));
+}
+
+/**
+ * The places an answer names, as one pattern: every place, longest first, whole, with a file under it. Built once per
+ * answer, so a message costs one pass however many projects there are.
+ */
+type Matcher = RegExp | null;
+
+function matcherOf(places: Iterable<string>): Matcher {
+	const list = [...new Set(places)]
+		.map((place) => place.replace(/(?<=.)[/\\]+$/, ""))
+		.filter((place) => place.length > 1)
+		.sort((a, b) => b.length - a.length);
+	if (list.length === 0) return null;
+	return new RegExp(`${BEFORE}(?:${list.map(escaped).join("|")})(?:[/\\\\]${RUN}*?)?${ENDS}`, "g");
+}
+
+function said(text: string, places: Matcher): string {
+	if (!SAYS_A_PATH.test(text)) return text;
 	return text
 		.split(CODE_SPAN)
 		.map((part, index) =>
@@ -80,15 +100,11 @@ export function withoutPaths(text: string, places: readonly string[] = []): stri
 /** A code span that is one path and nothing else, `/home/dana/My Notes` with its spaces. */
 const WHOLE_SPAN = new RegExp(`^\`${STARTS}[^\`\n]*\`$`);
 
-function hide(text: string, words: string, places: readonly string[]): string {
+function hide(text: string, words: string, places: Matcher): string {
+	if (!SAYS_A_PATH.test(text)) return text;
 	if (words === FOLDER && WHOLE_SPAN.test(text)) return `\`${FOLDER}\``;
 	let out = words === FOLDER ? text : text.replace(QUOTED, words);
-	for (const place of places) {
-		out = out.replace(
-			new RegExp(`${BEFORE}${escaped(place)}(?:[/\\\\]${RUN}*?)?${ENDS}`, "g"),
-			(_match, before: string) => `${before}${words}`,
-		);
-	}
+	if (places !== null) out = out.replace(places, (_match, before: string) => `${before}${words}`);
 	if (words === FOLDER) {
 		out = out.replace(QUOTED, (_match, quote: string) => `${quote}${words}${quote}`);
 	}
@@ -102,14 +118,13 @@ function escaped(text: string): string {
 /**
  * An answer as a page off loopback is told it: a copy with every place on this machine blanked, and the rest, user
  * content included, as it was. Only JSON values reach here (an answer is sent as JSON), so a walk of plain objects and
- * arrays is all of it. The places the answer names are gathered first, longest first, so a message naming one with a
- * space in it loses all of it.
+ * arrays is all of it. The places the answer names, and `also` (the data folder, the home, the projects'), are
+ * replaced whole in its words first, so a message naming one with a space in it loses all of it.
  */
 export function forOffLoopback<T>(value: T, also: readonly string[] = []): T {
 	const found = new Set<string>(also);
 	gather(value, found);
-	const places = [...found].filter((place) => place.length > 1).sort((a, b) => b.length - a.length);
-	return walk(value, places) as T;
+	return walk(value, matcherOf(found)) as T;
 }
 
 /**
@@ -123,18 +138,29 @@ export function placesIn(value: unknown): string[] {
 	return [...found];
 }
 
-/** Whether ShipFR's words in a value name an absolute path anywhere: only then are more places worth asking for. */
-export function saysAPath(value: unknown): boolean {
-	if (Array.isArray(value)) return value.some(saysAPath);
-	if (typeof value !== "object" || value === null) return false;
-	for (const [key, item] of Object.entries(value)) {
-		if (typeof item === "string") {
-			if ((SAID_KEYS.has(key) || COMMAND_KEYS.has(key)) && SAYS_A_PATH.test(item)) return true;
-		} else if (!(CONTENT_KEYS.has(key) && !Array.isArray(item)) && saysAPath(item)) {
-			return true;
+/**
+ * Whether ShipFR's words in a value name an absolute path that is none of the places the value names, nor `also`:
+ * only then are the projects' places worth asking for.
+ */
+export function saysAnotherPath(value: unknown, also: readonly string[] = []): boolean {
+	const found = new Set<string>(also);
+	gather(value, found);
+	const places = matcherOf(found);
+	const other = (text: string): boolean =>
+		SAYS_A_PATH.test(places === null ? text : text.replace(places, "$1"));
+	const look = (item: unknown): boolean => {
+		if (Array.isArray(item)) return item.some(look);
+		if (typeof item !== "object" || item === null) return false;
+		for (const [key, inner] of Object.entries(item)) {
+			if (typeof inner === "string") {
+				if ((SAID_KEYS.has(key) || COMMAND_KEYS.has(key)) && other(inner)) return true;
+			} else if (!(CONTENT_KEYS.has(key) && !Array.isArray(inner)) && look(inner)) {
+				return true;
+			}
 		}
-	}
-	return false;
+		return false;
+	};
+	return look(value);
 }
 
 function gather(value: unknown, found: Set<string>): void {
@@ -145,14 +171,14 @@ function gather(value: unknown, found: Set<string>): void {
 	if (typeof value !== "object" || value === null) return;
 	for (const [key, item] of Object.entries(value)) {
 		if (typeof item === "string") {
-			if (PLACE_KEY.test(key) && isAbsolutePath(item)) found.add(item.replace(/(?<=.)[/\\]+$/, ""));
+			if (PLACE_KEY.test(key) && isAbsolutePath(item)) found.add(item);
 		} else if (!(CONTENT_KEYS.has(key) && !Array.isArray(item))) {
 			gather(item, found);
 		}
 	}
 }
 
-function walk(value: unknown, places: readonly string[]): unknown {
+function walk(value: unknown, places: Matcher): unknown {
 	if (Array.isArray(value)) return value.map((item) => walk(item, places));
 	if (typeof value !== "object" || value === null) return value;
 	const out: Record<string, unknown> = {};
@@ -160,7 +186,7 @@ function walk(value: unknown, places: readonly string[]): unknown {
 		if (typeof item === "string") {
 			if (PLACE_KEY.test(key) && isAbsolutePath(item)) out[key] = "";
 			else if (COMMAND_KEYS.has(key)) out[key] = hide(item, FOLDER, places);
-			else if (SAID_KEYS.has(key)) out[key] = withoutPaths(item, places);
+			else if (SAID_KEYS.has(key)) out[key] = said(item, places);
 			else out[key] = item;
 		} else if (CONTENT_KEYS.has(key) && !Array.isArray(item)) {
 			out[key] = item;

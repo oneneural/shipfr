@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { FOLDER, forOffLoopback, HIDDEN_PATH, isAbsolutePath, withoutPaths } from "../src/paths.ts";
+import {
+	FOLDER,
+	forOffLoopback,
+	HIDDEN_PATH,
+	isAbsolutePath,
+	saysAnotherPath,
+	withoutPaths,
+} from "../src/paths.ts";
 
 // ADR 0034 (2026-12-09): a page off loopback is told no place on the ShipFR machine. A field that names a place and
 // holds an absolute path answers "", ShipFR's own words have their paths replaced, and what a person or an agent wrote
@@ -229,5 +236,39 @@ describe("forOffLoopback", () => {
 		expect(answer).toStrictEqual(copy);
 		expect(forOffLoopback(null)).toBeNull();
 		expect(forOffLoopback("/home/dana")).toBe("/home/dana");
+	});
+});
+
+describe("saysAnotherPath", () => {
+	it("is true only when ShipFR's words name a path the answer and the known places don't", () => {
+		const paused = {
+			project: { path: "/Users/dana/My Projects/atlas" },
+			warnings: [{ message: "/Users/dana/My Projects/atlas is on spike." }],
+		};
+		expect(saysAnotherPath(paused)).toBe(false);
+		expect(saysAnotherPath({ warnings: [{ message: "/srv/My Work/side is on spike." }] })).toBe(
+			true,
+		);
+		expect(
+			saysAnotherPath({ warnings: [{ message: "The index /data/index.sqlite is damaged." }] }, [
+				"/data",
+			]),
+		).toBe(false);
+		expect(saysAnotherPath({ warnings: [{ message: "open / closed" }], body: "/etc/hosts" })).toBe(
+			false,
+		);
+	});
+
+	it("replaces a known place whole for any number of places, one pattern per answer", () => {
+		const places = Array.from({ length: 4000 }, (_, index) => `/home/dana/dev/project ${index}`);
+		const messages = Array.from({ length: 3000 }, (_, index) => ({
+			message: `/home/dana/dev/project ${index % 4000} is on spike.`,
+			hint: "Nothing to do.",
+		}));
+		const shown = forOffLoopback({ messages }, places);
+		const wrong = shown.messages.filter(
+			(item) => item.message !== `${HIDDEN_PATH} is on spike.` || item.hint !== "Nothing to do.",
+		);
+		expect(wrong).toStrictEqual([]);
 	});
 });

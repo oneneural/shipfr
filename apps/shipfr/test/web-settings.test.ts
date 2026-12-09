@@ -423,6 +423,22 @@ describe.skipIf(browser === null || here === undefined)("a page on the network (
 			).toBe("Shown on the machine ShipFR runs on");
 			await noPath("the projects list");
 
+			// The new-project form says where it creates the folder without the home's path.
+			await page.click("header [data-new-project-open]");
+			await page.waitForSelector("[data-new-project-dialog] input[name=key]");
+			await page.fill("[data-new-project-dialog] input[name=key]", "ORB");
+			await page.fill("[data-new-project-dialog] input[name=name]", "Orbit Launch");
+			await shows(
+				page,
+				`document.querySelector("[data-new-project-dialog]").textContent.includes("Creates orbit-launch inside the ShipFR home.")`,
+			);
+			expect(await js(page, `document.querySelector("[data-new-project-path]") === null`)).toBe(
+				true,
+			);
+			await noPath("the new-project form");
+			await page.keyboard.press("Escape");
+			await shows(page, `document.querySelector("[data-new-project-dialog]") === null`);
+
 			await page.goto(`${origin}/projects/ATL/overview`);
 			await shows(page, `document.querySelector("dd [data-path-hidden]") !== null`);
 			await noPath("the overview");

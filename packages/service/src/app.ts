@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { homedir } from "node:os";
 import {
 	API_ROUTES,
 	ERROR_CATEGORY,
@@ -35,7 +36,7 @@ import {
 	type OwnerCheck,
 	type OwnerConnection,
 } from "./owner.ts";
-import { forOffLoopback, placesIn, saysAPath } from "./paths.ts";
+import { forOffLoopback, placesIn, saysAnotherPath } from "./paths.ts";
 import { INPUT_SCHEMAS } from "./schemas.ts";
 import { NO_WEB_APP, PAGE_HEADERS, type WebApp, type WebFile } from "./web.ts";
 
@@ -181,6 +182,9 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	 */
 	const offLoopback = (c: Context): boolean =>
 		vias.get(c) === "browser" && options.network !== undefined && !isLoopbackPeer(peerOf(c));
+	/** The places every answer may name in its words: the data folder and the user's home. */
+	const ownPlaces = (): string[] =>
+		[options.status(0).data_folder, homedir()].filter((place) => place !== "");
 	/**
 	 * An answer as the request's page may be told it. When ShipFR's words in it name a path, the places every
 	 * registered project names join the answer's own, so a folder with a space in it is replaced whole wherever the
@@ -188,9 +192,12 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	 */
 	const shown = async <T>(c: Context, value: T): Promise<T> => {
 		if (!offLoopback(c)) return value;
-		if (!saysAPath(value)) return forOffLoopback(value);
+		// The data folder (the search index's and the runtime store's files) and the home first; the projects' places
+		// are asked for only when the words name another.
+		const own = ownPlaces();
+		if (!saysAnotherPath(value, own)) return forOffLoopback(value, own);
 		const listed = await api.listProjects().catch(() => undefined);
-		return forOffLoopback(value, listed?.ok === true ? placesIn(listed.value) : []);
+		return forOffLoopback(value, [...own, ...(listed?.ok === true ? placesIn(listed.value) : [])]);
 	};
 	/** Whether a connection's other end is the owner: asked once per socket, fail closed (ADR 0033). */
 	const isOwner = async (
@@ -572,7 +579,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			lastEventId: c.req.header("last-event-id"),
 			heartbeatMs,
 			...(activity === undefined ? {} : { activity }),
-			...(offLoopback(c) ? { shown: forOffLoopback } : {}),
+			...(offLoopback(c) ? { shown: <E>(event: E): E => forOffLoopback(event, ownPlaces()) } : {}),
 		});
 		return new Response(body, {
 			headers: {

@@ -799,8 +799,8 @@ describe("a page off loopback is told no place on this machine (ADR 0034, 2026-1
 			{ incoming: { socket: { remoteAddress: PEER } } },
 		);
 		const outcome = (await response.json()) as Outcome<unknown>;
-		// Its words name a path, so the service asks which places the projects name, to replace each whole.
-		expect(calls).toStrictEqual(["showProject", "listProjects"]);
+		// Its words name only the place its details name, so the service asks for no other.
+		expect(calls).toStrictEqual(["showProject"]);
 		expect(outcome).toMatchObject({
 			ok: false,
 			error: {
@@ -810,6 +810,66 @@ describe("a page off loopback is told no place on this machine (ADR 0034, 2026-1
 		});
 		expect(JSON.stringify(outcome)).not.toContain("/home/dana");
 	});
+	it("knows the data folder as a place, spaces and all, and asks for the projects' places only for another", async () => {
+		const { fromPage } = setup();
+		const data = "C:\\Users\\Dana Smith\\AppData\\Local\\shipfr";
+		const calls: string[] = [];
+		const warnings: Record<string, string> = {
+			search: `The search index ${data}\\index.sqlite is damaged; ShipFR rebuilds it.`,
+			listIssues: "/srv/My Work/side is on spike, not its home branch main.",
+		};
+		const api = Object.fromEntries(
+			Object.keys(API_ROUTES).map((name) => [
+				name,
+				async (): Promise<Outcome<unknown>> => {
+					calls.push(name);
+					if (name === "listProjects") {
+						return { ok: true, value: { projects: [{ path: "/srv/My Work/side" }] }, warnings: [] };
+					}
+					const message = warnings[name] ?? "";
+					return {
+						ok: true,
+						value: {},
+						warnings: [{ code: "project.branch_switched", severity: "warning", message }],
+					};
+				},
+			]),
+		) as unknown as ShipfrApi;
+		const served = createServiceApp({
+			api,
+			token: TOKEN,
+			port: () => PORT,
+			status: (requests) => ({ ...status(requests), data_folder: data }),
+			onStop: () => undefined,
+			network: { addresses: () => [HERE] },
+		});
+		const ask = async (method: "search" | "listIssues"): Promise<string> => {
+			const response = await served.request(
+				`${NETWORK}${API_ROUTES[method]}`,
+				{
+					method: "POST",
+					headers: { "content-type": "application/json", ...fromPage(NETWORK) },
+					body: JSON.stringify({
+						scope: { cwd: "/" },
+						...(method === "search" ? { query: "x" } : {}),
+					}),
+				},
+				{ incoming: { socket: { remoteAddress: PEER } } },
+			);
+			return await response.text();
+		};
+		const search = JSON.parse(await ask("search")) as { warnings: { message: string }[] };
+		expect(search.warnings[0]?.message).toBe(
+			"The search index a folder on the machine ShipFR runs on is damaged; ShipFR rebuilds it.",
+		);
+		expect(calls).toStrictEqual(["search"]);
+		const listed = JSON.parse(await ask("listIssues")) as { warnings: { message: string }[] };
+		expect(listed.warnings[0]?.message).toBe(
+			"a folder on the machine ShipFR runs on is on spike, not its home branch main.",
+		);
+		expect(calls).toStrictEqual(["search", "listIssues", "listProjects"]);
+	});
+
 	it("blanks an image's refusal and a thrown error off loopback, and not on loopback", async () => {
 		const { fromPage } = setup();
 		const api = Object.fromEntries(
