@@ -186,7 +186,7 @@ describe("shipfr issue list", () => {
 				'  error   line 7   `status` must be one of todo, in_progress, review, done, canceled; found "waiting". (validation.bad_value)',
 				"  warning line 2   The issue uses schema_version 2; this ShipFR supports 1. It is shown read-only and never written. (schema.unsupported)",
 				"MSY-12  .shipfr/issues/MSY-12-self.md",
-				"  error   line 9   `blocked_by` lists the issue itself. (validation.bad_value)",
+				"  error   line 9   `blocked_by` must be a list of issue UIDs, or mappings of project_uid and issue_uid; one names the issue itself. (validation.bad_value)",
 				"MSY-13  .shipfr/issues/MSY-13-cycle-a.md",
 				"  warning line 9   `blocked_by` forms a cycle: MSY-13, MSY-14 wait on each other. (link.cycle)",
 				"MSY-14  .shipfr/issues/MSY-14-cycle-b.md",

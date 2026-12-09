@@ -548,7 +548,7 @@ A request is its own file, `.shipfr/requests/<issue ID>-q<n>.md`, and its answer
 - **`RequestView`:** `id`, `uid`, `file`, `issue` (`id`, `uid`), `kind`, `title`, `body`, `options` (each `key`, `label`, `description`), `answer_by`, `to`, `execution`, `actor`, `agent`, `via`, `session`, `created_at`, `state` (`pending`, `answered` or `withdrawn`), `resolution`, `valid`, `revision` and `diagnostics`.
   `resolution` (`ResolutionView`, or null) has `id`, `uid`, `file`, `outcome` (`answered` or `withdrawn`), `option`, `option_label`, `request_revision`, `request_changed`, `actor`, `agent`, `via`, `session`, `created_at`, `body`, `counts`, `fault`, `revision` and `diagnostics`.
   A request edited after its resolution keeps it, with `request_changed: true`, `option_label` null (the `option` key stays) and the warning `request.changed_since_answer`, which `request show` prints under the answer.
-  A resolution that doesn't count (`fault` `invalid`, `no_seal`, `bad_seal`, `no_key`, `own_request`, `not_a_person` or `bad_answer`) leaves the request `pending`, with the note `request.resolution_ignored`; ShipFR never removes it, so a later answer is `request.resolved` until a person removes the file by hand.
+  A resolution that doesn't count (`fault` `invalid`, `no_seal`, `bad_seal`, `no_key`, `own_request`, `not_a_person` or `bad_answer`) leaves the request `pending`. An invalid one shows its errors (a `request_uid` or `issue_uid` naming another request or issue is `validation.bad_value` on that key), and any other fault the note `request.resolution_ignored`. ShipFR never removes it, so a later answer is `request.resolved` until a person removes the file by hand.
 
 ### Controls
 

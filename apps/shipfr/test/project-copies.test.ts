@@ -8,6 +8,7 @@ import type {
 	IssueList,
 	IssueShow,
 	ProjectDetail,
+	ReadyList,
 	RelocateProjectResult,
 } from "@shipfr/contracts";
 import type { FileOps } from "@shipfr/store";
@@ -220,6 +221,54 @@ describe("fork (ADR 0034, call 7)", () => {
 			`project_uid: "${uid}"`,
 		);
 		expect(snapshot(atlas)).toStrictEqual(original);
+	});
+
+	it("takes a mapping naming the fork's uid as its own, and one naming the original as the original's (ADR 0037, C6)", async () => {
+		const { m, atlas, copy } = await copied();
+		const forked = success<AddProjectResult>(
+			await m.run(["project", "add", "--fork", "--json"], copy),
+		).data;
+		const fork = forked.project.uid;
+		// A carried issue, by hand: it waits on the original's ATL-31 and on the fork's own ATL-41, both by mapping.
+		const atl43 = join(copy, ".shipfr", "issues", "ATL-43-show-trip-dates-in-the-header.md");
+		writeFileSync(
+			atl43,
+			readFileSync(atl43, "utf8").replace(
+				"status: todo\n",
+				[
+					"status: todo",
+					"blocked_by:",
+					`  - project_uid: "${ATLAS_UID}"`,
+					'    issue_uid: "019b3fa1-2ce8-7000-8000-000000000031"',
+					`  - project_uid: "${fork}"`,
+					'    issue_uid: "019b3fa1-2ce8-7000-8000-000000000041"',
+					"",
+				].join("\n"),
+			),
+		);
+		// ATL-31 is done in the original only; in the fork it is still in progress.
+		const atl31 = join(atlas, ".shipfr", "issues", "ATL-31-design-the-session-flow.md");
+		writeFileSync(
+			atl31,
+			readFileSync(atl31, "utf8").replace("status: in_progress", "status: done"),
+		);
+
+		const shown = success<IssueShow>(await m.run(["issue", "show", "ATL-43", "--json"], copy)).data;
+		expect(shown.issue.diagnostics).toStrictEqual([]);
+		expect(shown.issue.blocked_by).toStrictEqual(["019b3fa1-2ce8-7000-8000-000000000041"]);
+		expect(shown.issue.cross_project_blocked_by).toStrictEqual([
+			{ project_uid: ATLAS_UID, issue_uid: "019b3fa1-2ce8-7000-8000-000000000031" },
+		]);
+		expect(shown.blockers.map((b) => [b.id, b.project_uid ?? fork, b.status])).toStrictEqual([
+			["ATL-31", ATLAS_UID, "done"],
+			["ATL-41", fork, "done"],
+		]);
+		const ready = success<ReadyList>(await m.run(["issue", "ready", "--json"], copy)).data;
+		expect(ready.issues.map((row) => row.id)).toContain("ATL-43");
+		const human = await m.run(["issue", "show", "ATL-43"], copy);
+		expect(human.code, human.stderr).toBe(0);
+		expect(human.stdout).toContain("ATL-31");
+		expect(human.stdout).toContain("ATL-41");
 	});
 
 	it("refuses a malformed descriptor, writing nothing", async () => {

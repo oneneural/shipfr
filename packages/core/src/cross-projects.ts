@@ -109,7 +109,7 @@ async function readNamed(
 	const files: IssueFile[] = [];
 	for (const name of [...names].sort()) {
 		const read = await content.readIssueFile(entry.path, name);
-		if (read.kind !== "missing") files.push(viewIssue(name, read, slugs));
+		if (read.kind !== "missing") files.push(viewIssue(name, read, project.uid, slugs));
 	}
 	return {
 		kind: "read",
@@ -394,7 +394,7 @@ export async function crossBlocks(
 			const files = await Promise.all(
 				found.names.map(async (name) => {
 					const read = await content.readIssueFile(entry.path, name);
-					return read.kind === "missing" ? null : viewIssue(name, read, slugs);
+					return read.kind === "missing" ? null : viewIssue(name, read, project.uid, slugs);
 				}),
 			);
 			const named: { kind: "blocks" | "related" | "duplicates"; blocker: Blocker }[] = [];

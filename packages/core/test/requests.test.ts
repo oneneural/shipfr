@@ -782,6 +782,43 @@ describe("reading requests", () => {
 		expect((await judged()).state).toBe("answered");
 	});
 
+	it("never counts a resolution naming another request or issue, and says which key is wrong", async () => {
+		const { api, content } = atlas();
+		const q = value(await api.askRequest(question())).request;
+		value(
+			await api.answerRequest({
+				scope,
+				id: q.id,
+				request_revision: q.revision as string,
+				body: "Yes.",
+				author: JO_TERMINAL,
+			}),
+		);
+		const sealed = content.requestText(ROOT, "ATL-1-q1-resolution.md");
+		const judged = async () => value(await api.showRequest({ scope, id: q.id })).request;
+		for (const [key, written, other] of [
+			["request_uid", q.uid as string, uid(790)],
+			["issue_uid", uid(1), uid(2)],
+		] as const) {
+			content.requestFile(
+				ROOT,
+				"ATL-1-q1-resolution.md",
+				sealed.replace(`${key}: "${written}"`, `${key}: "${other}"`),
+			);
+			const shown = await judged();
+			expect(shown).toMatchObject({
+				state: "pending",
+				resolution: { counts: false, fault: "invalid" },
+			});
+			// One error on the key, and no note: the file is invalid, so its seal isn't judged.
+			expect(shown.resolution?.diagnostics.map((d) => [d.code, d.severity, d.key])).toStrictEqual([
+				["validation.bad_value", "error", key],
+			]);
+		}
+		content.requestFile(ROOT, "ATL-1-q1-resolution.md", sealed);
+		expect((await judged()).state).toBe("answered");
+	});
+
 	it("lists a malformed request with its problems", async () => {
 		const { api, content } = atlas();
 		content.requestFile(

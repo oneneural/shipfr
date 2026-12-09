@@ -51,7 +51,8 @@ export async function currentFiles(
 	for (const { name, stamp } of issues.files) {
 		files.set(indexKey("issue", name), {
 			stamp,
-			load: async () => issueEntry(name, stamp, await content.readIssueFile(project.path, name)),
+			load: async () =>
+				issueEntry(name, stamp, project.uid, await content.readIssueFile(project.path, name)),
 		});
 	}
 	// Comment files (ADR 0021), by the same rule as issues: listed and stamped, opened only when they changed. A folder
@@ -155,9 +156,9 @@ export function idKeyOf(text: string): string | null {
 /** The search index's port as search and rebuild need it. */
 export type IndexPorts = { readonly content: ContentReader; readonly index: SearchIndex };
 
-function issueEntry(name: string, stamp: string, read: SourceRead): IndexEntry {
+function issueEntry(name: string, stamp: string, home: string, read: SourceRead): IndexEntry {
 	if (read.kind === "missing") return unsearchable("issue", name, stamp, null);
-	return issueEntryOf(name, stamp, viewIssue(name, read).detail);
+	return issueEntryOf(name, stamp, viewIssue(name, read, home).detail);
 }
 
 /**
