@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { witness } from "../../../test/file-events.ts";
 import { machine } from "./harness.ts";
-import { shipfr, startService } from "./service-harness.ts";
+import { revisionNow, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsFileChange } from "./web-harness.ts";
 
 // SHIP-329.2 (ADR 0026): a person reviews the plan on the issue page, in a real browser (web-harness.ts) against the
@@ -37,8 +37,20 @@ describe.skipIf(browser === null)("a plan review on the issue page (SHIP-329.2)"
 			expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
 			const planFile = join(m.root, "plan.md");
 			writeFileSync(planFile, "1. Send the code.\n2. Check it.\n");
+			const read = revisionNow("issue", "ATL-42", atlas, m);
 			const set = shipfr(
-				["issue", "note", "ATL-42", "--section", "plan", "--set", "--body-file", planFile],
+				[
+					"issue",
+					"note",
+					"ATL-42",
+					"--section",
+					"plan",
+					"--set",
+					"--body-file",
+					planFile,
+					"--expected-revision",
+					read,
+				],
 				atlas,
 				m,
 			);
