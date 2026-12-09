@@ -56,6 +56,6 @@ body:
   - type: textarea
     id: doctor
     attributes:
-      label: Output of `shipfr doctor --json`
+      label: Output of shipfr doctor --json
       description: Optional. It helps when the idea is about your setup. Remove anything private, such as folder names, before you post it.
       render: json
