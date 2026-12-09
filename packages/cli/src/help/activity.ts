@@ -4,7 +4,7 @@ import type { Examples } from "./examples.ts";
 export const examples: Examples = {
 	happy: [
 		["shipfr activity", "what changed in this project, newest first"],
-		["shipfr activity --all --actor ship-cl", "one actor's changes, in every project"],
+		["shipfr activity --all --actor agent-1", "one actor's changes, in every project"],
 		["shipfr activity --kind issue.moved,issue.claimed", "only those kinds"],
 	],
 	script: [

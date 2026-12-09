@@ -64,7 +64,7 @@ shipfr service stop
 - A crash leaves nothing that blocks the next start. A write that was interrupted is finished or undone at the next start or the next write to that project ([the write journal](https://github.com/oneneural/shipfr/blob/main/packages/store/docs/data-folder.md#the-write-journal)).
 - Every write, from the CLI, an agent or the browser, is streamed to connected clients as a change event. Edits made outside ShipFR (your editor, `mv`, a `git checkout`) are streamed too, marked `external`, within about a second.
 
-How it works: [ADR 0003](https://github.com/oneneural/shipfr/blob/main/docs/adr/0003-one-local-service-per-user.md), [ADR 0005](https://github.com/oneneural/shipfr/blob/main/docs/adr/0005-live-changes-from-the-local-service.md), [ADR 0006](https://github.com/oneneural/shipfr/blob/main/docs/adr/0006-watching-project-files.md) and [the HTTP API](https://github.com/oneneural/shipfr/blob/main/packages/service/docs/http-api.md).
+How it works: [ADR 0003](https://github.com/oneneural/shipfr/blob/main/docs/adr/0003-one-local-service-per-user.md), [ADR 0005](https://github.com/oneneural/shipfr/blob/main/docs/adr/0005-live-changes-from-the-local-service.md), [ADR 0006](https://github.com/oneneural/shipfr/blob/main/docs/adr/0006-watching-project-files.md) and [the HTTP API](/docs/reference/http-api/).
 
 ## Open the board from another machine
 

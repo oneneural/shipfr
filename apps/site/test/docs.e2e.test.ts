@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { describe, expect, test } from "vitest";
@@ -37,11 +37,9 @@ async function luminance(page: Page, color: string): Promise<number> {
 function docsPages(): string[] {
 	return [
 		"/docs/",
-		...readdirSync(join(DIST, "docs"), { withFileTypes: true })
-			.filter(
-				(entry) => entry.isDirectory() && existsSync(join(DIST, "docs", entry.name, "index.html")),
-			)
-			.map((entry) => `/docs/${entry.name}/`),
+		...readdirSync(join(DIST, "docs"), { recursive: true, encoding: "utf8" })
+			.filter((entry) => entry.endsWith("/index.html"))
+			.map((entry) => `/docs/${entry.replace(/index\.html$/, "")}`),
 	];
 }
 
@@ -75,13 +73,12 @@ describe.skipIf(browser === null)("the docs", () => {
 			expect(await header.locator("button[data-open-modal]").isVisible()).toBe(true);
 			expect(await header.locator("[data-theme-button]").isVisible()).toBe(true);
 
-			// "reference" joins between them once SHIP-354 generates its pages; until then no group shows empty.
 			const sidebar = page.locator("#starlight__sidebar");
 			expect(
 				(await sidebar.locator("summary .group-label").allTextContents()).map((label) =>
 					label.trim(),
 				),
-			).toEqual(["getting started", "working with shipfr", "more"]);
+			).toEqual(["getting started", "working with shipfr", "reference", "more"]);
 			expect(
 				await js<number[]>(
 					page,
@@ -160,11 +157,8 @@ describe.skipIf(browser === null)("the docs", () => {
 		} finally {
 			await close();
 		}
-		const pages = readdirSync(join(DIST, "docs"), { withFileTypes: true })
-			.filter((entry) => entry.isDirectory())
-			.map((entry) => join(DIST, "docs", entry.name, "index.html"));
-		const saying = [join(DIST, "docs", "index.html"), ...pages].filter((file) =>
-			/project\s+management/i.test(readFileSync(file, "utf8")),
+		const saying = docsPages().filter((path) =>
+			/project\s+management/i.test(readFileSync(join(DIST, path, "index.html"), "utf8")),
 		);
 		expect(saying).toEqual([]);
 	});
@@ -173,8 +167,8 @@ describe.skipIf(browser === null)("the docs", () => {
 		const { page, pageErrors, close } = await openPage(QUICKSTART);
 		try {
 			await page.locator("button[data-open-modal]").click();
-			// "unclaimed" is only in the body of Claims and leases, never in a title.
-			await page.locator("#starlight__search input").fill("unclaimed");
+			// "Collides" is in the body of Claims and leases and on no other page.
+			await page.locator("#starlight__search input").fill("collides");
 			const first = page.locator("#starlight__search .pagefind-ui__result-link").first();
 			await first.waitFor();
 			expect(new URL((await first.getAttribute("href")) ?? "", "http://x").pathname).toBe(
