@@ -1,6 +1,6 @@
 # ADR 0034: First run: help, completion, doctor, guided screens, settings, copied projects, Markdown import and static sites
 
-- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-357's plan (calls 1-A to 12-A, as recommended, and the go note's three additions). Each part names the subtask that builds it. The grammar and help built 2026-12-09 by SHIP-357.2 ([as built](#2026-12-09-the-grammar-and-help-as-built-ship-3572)). The Markdown import built 2026-12-09 by SHIP-357.7 ([as built](#2026-12-09-the-markdown-import-as-built-ship-3577)).
+- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-357's plan (calls 1-A to 12-A, as recommended, and the go note's three additions). Each part names the subtask that builds it. The grammar and help built 2026-12-09 by SHIP-357.2 ([as built](#2026-12-09-the-grammar-and-help-as-built-ship-3572)). The Markdown import built 2026-12-09 by SHIP-357.7 ([as built](#2026-12-09-the-markdown-import-as-built-ship-3577)). Completion built 2026-12-09 by SHIP-357.3 ([as built](#2026-12-09-shell-completion-as-built-ship-3573)).
 - **Date:** 2026-12-09
 - **Task:** SHIP-357.1, the first subtask of M5 slice 3, first run (SHIP-357); the format for SHIP-357.2 to SHIP-357.11 and catalog items SHIP-99, SHIP-147, SHIP-192, SHIP-193, SHIP-73, SHIP-232 and SHIP-202
 - **Deciders:** the maintainers
@@ -778,6 +778,20 @@ As decided, with these details the decision left open:
 - **Differences that can't be checked** (a `.shipfr/` that can't be listed) count as differences: attach warns `project.checkout_differs` without a list, and relocating into the checkout needs the same yes (`conflict.checkout_differs`, `details.differs` null).
 - **A path in one place:** relocating to a folder drops it from the entry's checkouts on every path (the registered folder gone too), and `project bind` refuses an attached checkout's path (`conflict.path_registered`).
 - **`forked_from` items** keep keys other than `uid` and `at` as written, as ADR 0001 keeps unknown keys.
+
+## 2026-12-09: Shell completion, as built (SHIP-357.3)
+
+Built as [decided](#completion-ship-99-call-2), with these choices the decision left open:
+
+- **Fixed values the table didn't have.** No flag declared Commander's `.choices()`, and adding it would change those flags' errors. So the table's `VALUES` (`packages/cli/src/commands/table.ts`) names each flag's and argument's fixed values by command, mostly from the contracts' constants: `--direction`, `--sort`, `--layout`, `--priority`, `--isolation`, `--format`, `--kind`, `--state`, `--clear`, `--drop`, `--type` of `issue block`, `--status` of milestones and epics, `--client` of `mcp doctor`, `mcp setup <client>`, `settings set|unset <name>` and `workflow use|validate`'s presets.
+  The `--clear` lists are the ones the commands check (`issue edit`'s, the part of it `issue bulk` changes, and `doc update`'s). A test fails for a key the table doesn't have, and for a value its command's `--help` doesn't name, so `settings set|unset` now describe `<name>` with every setting.
+- **Comma lists:** a flag whose help says it takes values separated with commas (`--clear`, `--kind`, `--state`, `--drop`, `issue list --priority`) completes the value after the last comma too.
+- **Paths:** a value whose placeholder is `<path>`, `<file>` or `<bundle>` completes file names, and `<folder>` folders; any other completes nothing.
+- **What is offered:** hidden commands, `help` and the aliases are never offered, but an alias typed (`doc edit`) walks to its command's flags. `--json`, `--project` and `--help` go with every command; `--version` only with `shipfr` itself.
+- **`--json`** gives `command: "completion"`, `data: { shell, version, script }`.
+- **Loading:** help and the guide say `eval "$(shipfr completion bash)"`, since bash 3.2 reads `source <(...)` as empty; zsh's line is the same with `zsh`.
+- **The scripts:** bash's uses `case` lookups, no associative arrays, so it loads in macOS's bash 3.2, and joins a `--flag=value` bash split at `=`. zsh's works sourced after `compinit` or saved as `_shipfr` in `fpath`, and keeps compsys's options. fish's walks `commandline` tokens; fish 4 reads `?` as itself in a pattern, so the script never relies on it.
+- **Tests:** bash through `COMP_WORDS` and `COMPREPLY`, with a walk of the whole table; zsh through compsys on a terminal (`zpty`); fish through `complete -C`; a `shipfr` on `PATH` that fails the run if any completion starts it.
 
 ## Sources
 

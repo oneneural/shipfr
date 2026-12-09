@@ -1,5 +1,26 @@
-import { COMMAND_NAMES, type CommandName } from "@shipfr/contracts";
+import {
+	ACTIVITY_KINDS,
+	BLOCKED_TYPES,
+	BULK_FIELDS,
+	COMMAND_NAMES,
+	CONTROL_STATES,
+	type CommandName,
+	EPIC_STATUSES,
+	EXECUTION_ISOLATIONS,
+	ISSUE_QUERY_FIELDS,
+	ISSUE_SORT_KEYS,
+	MCP_CLIENTS,
+	MILESTONE_STATUSES,
+	PRIORITIES,
+	PULL_REQUEST_STATES,
+	SEARCH_KINDS,
+	SETTING_NAMES,
+	VIEW_LAYOUTS,
+	WORKFLOW_PRESETS,
+} from "@shipfr/contracts";
 import { type Command, Help } from "commander";
+import { DOC_CLEARABLE } from "./doc.ts";
+import { CLEARABLE } from "./issue-input.ts";
 
 // The command table (ADR 0034): every command the CLI has, read once from Commander's tree after registration. Help,
 // usage errors and `commandOf` read it, and completion and the next-step hints build on it, so the grammar is written
@@ -59,6 +80,7 @@ export const GROUPS: Readonly<Record<string, CommandGroup>> = {
 	service: "machine",
 	settings: "machine",
 	prune: "machine",
+	completion: "machine",
 	index: "machine",
 	activity: "machine",
 	diagnostics: "machine",
@@ -89,6 +111,48 @@ export const ALSO_NAMED: Readonly<Record<string, CommandName>> = {
 	"issue evidence": "issue.evidence-list",
 };
 
+/**
+ * The fixed values of the flags and arguments that check their values themselves (in the action, or in core), by the
+ * command's path and the flag, or the argument as `<name>`. Commander's `.choices()` would check them first, with its
+ * own error, so they are written here for completion (ADR 0034) instead. A value from the project (a workflow's
+ * state, a key, a ref) is never fixed. The table test fails for a key that names no flag or argument.
+ */
+export const VALUES: Readonly<Record<string, readonly string[]>> = (() => {
+	const values: Record<string, readonly string[]> = {};
+	const add = (paths: readonly string[], flag: string, list: readonly string[]): void => {
+		for (const path of paths) values[`${path} ${flag}`] = list;
+	};
+	const placing = ["issue claim", "issue next", "next", "execution start"];
+	add([...placing, "execution progress", "execution handoff"], "--isolation", EXECUTION_ISOLATIONS);
+	add(["issue list", "view save", "view edit"], "--priority", [...PRIORITIES, "none"]);
+	add(["issue create", "issue edit", "issue bulk"], "--priority", PRIORITIES);
+	add(["issue list", "view save", "view edit"], "--sort", ISSUE_SORT_KEYS);
+	add(["issue list", "view save", "view edit"], "--direction", ["asc", "desc"]);
+	add(["view save", "view edit"], "--layout", VIEW_LAYOUTS);
+	add(["view edit"], "--drop", [...ISSUE_QUERY_FIELDS, "all"]);
+	add(["issue edit"], "--clear", CLEARABLE);
+	add(
+		["issue bulk"],
+		"--clear",
+		CLEARABLE.filter((field) => (BULK_FIELDS as readonly string[]).includes(field)),
+	);
+	add(["doc update"], "--clear", DOC_CLEARABLE);
+	add(["issue block"], "--type", BLOCKED_TYPES);
+	add(["issue link"], "--state", PULL_REQUEST_STATES);
+	add(["issue context", "context"], "--format", ["markdown", "json"]);
+	add(["request list"], "--state", ["pending", "answered", "withdrawn", "all"]);
+	add(["control list"], "--state", [...CONTROL_STATES, "all"]);
+	add(["search"], "--kind", SEARCH_KINDS);
+	add(["activity"], "--kind", ACTIVITY_KINDS);
+	add(["milestone create", "milestone edit"], "--status", MILESTONE_STATUSES);
+	add(["epic create", "epic edit"], "--status", EPIC_STATUSES);
+	add(["mcp doctor"], "--client", MCP_CLIENTS);
+	add(["mcp setup"], "<client>", MCP_CLIENTS);
+	add(["settings set", "settings unset"], "<name>", SETTING_NAMES);
+	add(["workflow use", "workflow validate"], "<workflow>", Object.keys(WORKFLOW_PRESETS));
+	return values;
+})();
+
 interface CommandArgument {
 	readonly name: string;
 	readonly required: boolean;
@@ -100,15 +164,16 @@ interface CommandArgument {
 interface CommandOption {
 	/** As written: `--status <state>`, `-V, --version`. */
 	readonly flags: string;
+	readonly description: string;
 	readonly long: string | null;
 	readonly short: string | null;
 	/** Whether it takes a value: `<value>` always, `[value]` when the next word isn't a flag. */
 	readonly value: "required" | "optional" | null;
-	/** Its fixed values, when it has them (`--direction asc|desc`). */
+	/** Its fixed values, when it has them (`--direction asc|desc`): Commander's choices, or `VALUES`. */
 	readonly choices: readonly string[] | null;
 }
 
-interface CommandEntry {
+export interface CommandEntry {
 	/** The words after `shipfr`: `["issue", "dep", "add"]`. */
 	readonly path: readonly string[];
 	/** What its envelope names it; null for a noun that only holds verbs (`issue`, `issue dep`) and for `mcp start`. */
@@ -167,9 +232,9 @@ export function commandTable(program: Command): CommandTable {
 					name: argument.name(),
 					required: argument.required,
 					variadic: argument.variadic,
-					choices: argument.argChoices ?? null,
+					choices: argument.argChoices ?? VALUES[`${key} <${argument.name()}>`] ?? null,
 				})),
-				options: command.options.map(optionOf),
+				options: command.options.map((option) => optionOf(option, key)),
 				hidden: !visible.has(command),
 				runs,
 			};
@@ -179,7 +244,7 @@ export function commandTable(program: Command): CommandTable {
 		}
 	};
 	visit(program, [], null);
-	const globals = program.options.map(optionOf);
+	const globals = program.options.map((option) => optionOf(option, ""));
 
 	const find = (path: readonly string[]): CommandEntry | undefined => {
 		let at: CommandEntry | undefined;
@@ -254,20 +319,25 @@ export function helpHint(table: CommandTable, argv: readonly string[]): string {
 	return entry === null ? "Run `shipfr --help`." : `Run \`shipfr ${entry.path.join(" ")} --help\`.`;
 }
 
-function optionOf(option: {
-	readonly flags: string;
-	readonly long?: string | undefined;
-	readonly short?: string | undefined;
-	readonly required: boolean;
-	readonly optional: boolean;
-	readonly argChoices?: string[] | undefined;
-}): CommandOption {
+function optionOf(
+	option: {
+		readonly flags: string;
+		readonly description: string;
+		readonly long?: string | undefined;
+		readonly short?: string | undefined;
+		readonly required: boolean;
+		readonly optional: boolean;
+		readonly argChoices?: string[] | undefined;
+	},
+	path: string,
+): CommandOption {
 	return {
 		flags: option.flags,
+		description: option.description,
 		long: option.long ?? null,
 		short: option.short ?? null,
 		value: option.required ? "required" : option.optional ? "optional" : null,
-		choices: option.argChoices ?? null,
+		choices: option.argChoices ?? VALUES[`${path} ${option.long ?? option.short}`] ?? null,
 	};
 }
 

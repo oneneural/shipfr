@@ -16,7 +16,12 @@ const CLEARABLE: Readonly<Record<string, keyof UpdateDocInput>> = {
 	review: "review",
 };
 
-const CLEARABLE_NAMES = "title, status, date, superseded-by, type, owner or review";
+/** The names `doc update --clear` offers in help and completion; `superseded_by` is taken too. */
+export const DOC_CLEARABLE: readonly string[] = Object.keys(CLEARABLE).filter(
+	(name) => !name.includes("_"),
+);
+
+const CLEARABLE_NAMES = `${DOC_CLEARABLE.slice(0, -1).join(", ")} or ${DOC_CLEARABLE.at(-1)}`;
 
 // `doc`. Documentation (SHIP-13.2, ADR 0010): mounts in the descriptor; documents stay where they are. ShipFR creates
 // and updates documents inside writable mounts, and numbers records such as decisions (ADR 0017).

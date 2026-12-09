@@ -161,7 +161,8 @@ type Clearable = Exclude<
 	| "blocked_owner"
 	| "blocked_next_action"
 >;
-const CLEARABLE: readonly Clearable[] = [
+/** The fields `issue edit --clear` names; `issue bulk` takes those of them it changes (`BULK_FIELDS`). */
+export const CLEARABLE: readonly Clearable[] = [
 	"priority",
 	"assignee",
 	"delegate",
