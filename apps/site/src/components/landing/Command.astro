@@ -1,8 +1,8 @@
 ---
 /**
- * A command the page shows, after a `$` prompt: one line on a wide screen, wrapping between words on a narrow one so
- * none is cut off, and never inside a word such as `--title` (Words.astro). Every command here runs on the released
- * CLI.
+ * A command the page shows, after a `$` prompt: on one line where it fits, wrapping between words where it doesn't (the
+ * first step's in an equal column), so none is cut off, and never inside a word such as `--title` (Words.astro). Every
+ * command here runs on the released CLI.
  */
 import Words from "./Words.astro";
 
@@ -14,7 +14,7 @@ const { command } = Astro.props;
 ---
 
 <p
-	class="m-0 rounded-lg border border-border bg-surface px-3 py-2.5 font-mono text-xs text-foreground md:text-[13px] xl:whitespace-nowrap"
+	class="m-0 rounded-lg border border-border bg-surface px-3 py-2.5 font-mono text-xs text-foreground md:text-[13px]"
 >
 	<span class="text-accent-text" aria-hidden="true">$</span> <code class="font-mono"><Words text={command} /></code>
 </p>

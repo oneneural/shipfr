@@ -1,7 +1,8 @@
 ---
 /**
  * The facts (docs/design/website, "8. Facts"), worded as the site's claims must be: "once installed" for offline,
- * "no ShipFR account", and the local tool's exact license for "free".
+ * "no ShipFR account", and the local tool's exact license for "free". The section's heading is for screen readers only,
+ * so the outline doesn't put the four titles under "Three ways in, one queue".
  */
 const facts = [
 	{
@@ -28,6 +29,7 @@ const facts = [
 ---
 
 <section class="border-b border-border">
+	<h2 class="sr-only">Facts</h2>
 	<ul class="mx-auto m-0 grid max-w-[1280px] list-none p-0 md:grid-cols-2 lg:grid-cols-4">
 		{
 			facts.map(({ label, title, line }) => (

@@ -8,6 +8,7 @@
  * scripts/timeline.ts starts it unless motion is reduced, when it waits for its play button. Without JavaScript the
  * video hides, because a browser then gives it its own controls over the poster: the poster stays and nothing downloads.
  * The timeline is real text: every chapter shows in full (`data-static`) until scripts/timeline.ts follows the video.
+ * It takes focus from a script only (`tabindex="-1"`), when the play button it sits under goes while focused.
  */
 import { PauseIcon, PlayIcon } from "lucide-react";
 import { CHAPTERS, HERO } from "../../data/hero.ts";
@@ -57,8 +58,9 @@ const time = (seconds: number): string =>
 </div>
 <div class="border-b border-border">
 	<ol
-		class="mx-auto m-0 grid max-w-[1280px] list-none grid-cols-2 p-0 md:grid-cols-4"
+		class="mx-auto m-0 grid max-w-[1280px] list-none grid-cols-2 p-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary md:grid-cols-4"
 		aria-label="What the video shows"
+		tabindex="-1"
 		data-timeline
 		data-static
 	>
@@ -103,8 +105,9 @@ const time = (seconds: number): string =>
 		background: rgb(0 0 0 / 78%);
 		border-color: rgb(255 255 255 / 40%);
 	}
+	/* The band stays dark in both themes, so the ring is light in both (--video-band-focus). */
 	.hero-play:focus-visible {
-		outline: 2px solid var(--primary);
+		outline: 2px solid var(--video-band-focus);
 		outline-offset: 2px;
 	}
 	.hero-play[data-state="paused"] {

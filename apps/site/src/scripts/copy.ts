@@ -2,7 +2,7 @@
  * The copy buttons beside a command (components/landing/CopyCommand.astro). A click puts the command on the clipboard;
  * the button shows a check and its live region says "Copied" for 1.5 s. Where the clipboard refuses (an old browser, a
  * page not served over HTTPS), the command is selected instead, ready to copy by hand, and the live region says so.
- * That message is for screen readers only: shown, it would cover the command it has just selected.
+ * That message is for screen readers only: the selection shows it on screen.
  */
 
 const SHOWN_MS = 1500;

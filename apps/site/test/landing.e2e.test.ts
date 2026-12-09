@@ -232,6 +232,48 @@ describe.skipIf(browser === null)("the landing page", () => {
 		}
 	});
 
+	test('shows "Copied" without covering the command or anything else', async () => {
+		for (const width of [1280, 1024, 768, 390, 320]) {
+			const { page, url, close } = await openPage("/", { width });
+			try {
+				await page
+					.context()
+					.grantPermissions(["clipboard-read", "clipboard-write"], { origin: url });
+				for (const section of ["[data-hero]", "[data-sign-off]"]) {
+					const box = page.locator(`${section} [data-copy-box]`);
+					await box.scrollIntoViewIfNeeded();
+					await box.getByRole("button", { name: "Copy the install command" }).click();
+					await expect
+						.poll(async () => (await box.locator("[data-copy-bubble]").textContent())?.trim())
+						.toBe("Copied");
+					// The bubble's box against every line of text and every link button in the section: the command's
+					// words, the headline, the kicker, the Node note, "Read the docs", "Get started".
+					const covered = await js<string[]>(
+						page,
+						`(() => {
+							const section = document.querySelector(${JSON.stringify(section)});
+							const bubble = section.querySelector("[data-copy-bubble]");
+							const b = bubble.getBoundingClientRect();
+							const overlaps = (r) => r.width > 0 && r.height > 0 && r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom;
+							const rects = (element) => {
+								if (element.tagName === "A") return [element.getBoundingClientRect()];
+								const range = document.createRange();
+								range.selectNodeContents(element);
+								return [...range.getClientRects()];
+							};
+							return [...section.querySelectorAll("h1, h2, p, a, code")]
+								.filter((element) => !element.contains(bubble) && rects(element).some(overlaps))
+								.map((element) => element.textContent.trim().replace(/\\s+/g, " ").slice(0, 40));
+						})()`,
+					);
+					expect(covered, `${section} at ${width} px`).toEqual([]);
+				}
+			} finally {
+				await close();
+			}
+		}
+	});
+
 	test("follows the video", async () => {
 		const { page, pageErrors, close } = await openPage("/", {
 			before: loading,
@@ -389,6 +431,116 @@ describe.skipIf(browser === null)("the landing page", () => {
 		}
 	});
 
+	test("rings the focused play button so it shows on the video band", async () => {
+		for (const colorScheme of ["light", "dark"] as const) {
+			const { page, close } = await openPage("/", {
+				colorScheme,
+				reducedMotion: true,
+				before: loading,
+				waitUntil: "domcontentloaded",
+			});
+			try {
+				const play = page.getByRole("button", { name: "Play the video" });
+				await play.waitFor();
+				await play.focus();
+				// The ring's contrast with the band (near black in both themes, as is what plays on it), as WCAG 1.4.11
+				// counts it: at least 3:1.
+				const ring = await js<{ visible: boolean; style: string; contrast: number }>(
+					page,
+					`(() => {
+						const button = document.querySelector("[data-hero-play]");
+						const rgb = (color) => {
+							const context = document.createElement("canvas").getContext("2d");
+							context.fillStyle = color;
+							context.fillRect(0, 0, 1, 1);
+							return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+						};
+						const luminance = (color) => {
+							const [r, g, b] = rgb(color).map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+							return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+						};
+						const style = getComputedStyle(button);
+						const [light, dark] = [luminance(style.outlineColor), luminance(getComputedStyle(document.documentElement).getPropertyValue("--video-band"))].sort((a, b) => b - a);
+						return { visible: button.matches(":focus-visible"), style: style.outlineStyle, contrast: (light + 0.05) / (dark + 0.05) };
+					})()`,
+				);
+				expect(ring.visible && ring.style, colorScheme).toBe("solid");
+				expect(ring.contrast, colorScheme).toBeGreaterThanOrEqual(3);
+			} finally {
+				await close();
+			}
+		}
+	});
+
+	test("keeps the visitor's place when Play can't load the video", async () => {
+		const { page, pageErrors, close } = await openPage("/", {
+			reducedMotion: true,
+			before: missing,
+		});
+		try {
+			const play = page.getByRole("button", { name: "Play the video" });
+			await play.focus();
+			await page.keyboard.press("Enter");
+			// No cut loads, so the button goes (pressed, it first turns into Pause while the video tries to load); focus
+			// moves to the timeline under it, not to the page's start.
+			await expect
+				.poll(() => js<boolean>(page, `document.querySelector("[data-hero-play]").hidden`))
+				.toBe(true);
+			expect(
+				await js(
+					page,
+					`document.activeElement.hasAttribute("data-timeline") ? "timeline" : document.activeElement.outerHTML.slice(0, 80)`,
+				),
+			).toBe("timeline");
+			expect((await timelineOf(page)).static).toBe(true);
+			expect(pageErrors).toEqual([]);
+		} finally {
+			await close();
+		}
+	});
+
+	test("puts every subheading under its section's heading", async () => {
+		const { page, close } = await openPage("/");
+		try {
+			// An h3 belongs to the h2 before it; that h2 must be in the h3's own section, so the outline doesn't put one
+			// section's titles under another's heading.
+			const strays = await js<string[]>(
+				page,
+				`(() => {
+					let h2 = null;
+					const strays = [];
+					for (const heading of document.querySelectorAll("main h2, main h3")) {
+						if (heading.tagName === "H2") h2 = heading;
+						else if (h2 === null || h2.closest("section") !== heading.closest("section")) strays.push(heading.textContent.trim());
+					}
+					return strays;
+				})()`,
+			);
+			expect(strays).toEqual([]);
+		} finally {
+			await close();
+		}
+	});
+
+	test("gives How it works equal columns", async () => {
+		for (const width of [1024, 1280, 1440]) {
+			const { page, close } = await openPage("/", { width });
+			try {
+				const widths = await js<number[]>(
+					page,
+					`[...[...document.querySelectorAll("main section")].find((section) => section.querySelector("h2")?.textContent.includes("How it works")).querySelectorAll("ol > li")].map((step) => step.getBoundingClientRect().width)`,
+				);
+				expect(widths, `${width} px`).toHaveLength(3);
+				expect(
+					Math.max(...widths) - Math.min(...widths),
+					`${width} px: ${widths.join(", ")}`,
+				).toBeLessThanOrEqual(1);
+			} finally {
+				await close();
+			}
+		}
+	});
+
 	test("works on a phone", async () => {
 		const { page, pageErrors, close } = await openPage("/", { width: 390, height: 844 });
 		try {
@@ -420,16 +572,21 @@ describe.skipIf(browser === null)("the landing page", () => {
 			expect(rows[0]).toBe(rows[1]);
 			expect(rows[2]).toBe(rows[3]);
 
-			for (const [selector, least] of [
-				["[data-theme-cycle]", 34],
-				["header button[aria-label='Menu']", 34],
-				["[data-hero] [data-copy-box]", 40],
-				["[data-hero] a[href='/docs/']", 40],
-				["[data-sign-off] [data-copy-box]", 40],
-				["[data-sign-off] a[href='/docs/quickstart/']", 40],
+			// Tap targets: 34 px for an icon button, both ways (the copy buttons are what a finger hits, not their box),
+			// and 40 px tall for the main buttons.
+			for (const [selector, least, square] of [
+				["[data-theme-cycle]", 34, true],
+				["header button[aria-label='Menu']", 34, true],
+				["[data-hero] [data-copy]", 34, true],
+				["[data-sign-off] [data-copy]", 34, true],
+				["[data-hero] [data-copy-box]", 40, false],
+				["[data-hero] a[href='/docs/']", 40, false],
+				["[data-sign-off] [data-copy-box]", 40, false],
+				["[data-sign-off] a[href='/docs/quickstart/']", 40, false],
 			] as const) {
 				const box = await page.locator(selector).boundingBox();
 				expect(box?.height, selector).toBeGreaterThanOrEqual(least);
+				if (square) expect(box?.width, selector).toBeGreaterThanOrEqual(least);
 			}
 			expect(pageErrors).toEqual([]);
 		} finally {

@@ -1,10 +1,10 @@
 ---
 /**
  * A command in a box with a copy button (docs/design/website, "2. Hero" and "9. Sign-off"): the button turns into a
- * check and "Copied" shows beside it for 1.5 s, said by its live region (scripts/copy.ts). The live region is always
- * rendered, so a screen reader knows it before it speaks; only its visible bubble hides while empty. Without
- * JavaScript the button stays hidden and the command can be selected as text. Under 768 px the box takes the full
- * width.
+ * check and "Copied" shows for 1.5 s in a tag on the box's top right corner, over the button and clear of the command,
+ * said by its live region (scripts/copy.ts). The live region is always rendered, so a screen reader knows it before it
+ * speaks; only its visible tag hides while empty. Without JavaScript the button stays hidden and the command can be
+ * selected as text. Under 768 px the box takes the full width and the button is a 34 px tap target.
  */
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { cn } from "../../lib/utils.ts";
@@ -22,7 +22,7 @@ const { command, label, class: className } = Astro.props;
 
 <div
 	class={cn(
-		"relative flex min-h-10 items-center justify-between gap-3 rounded-lg border border-border-strong bg-surface py-1.5 pr-2 pl-3.5 font-mono text-[12.5px] text-foreground md:inline-flex md:justify-start md:text-[13.5px]",
+		"relative flex min-h-10 items-center justify-between gap-3 rounded-lg border border-border-strong bg-surface py-0.5 pr-0.5 pl-3.5 font-mono text-[12.5px] text-foreground md:inline-flex md:justify-start md:py-1.5 md:pr-2 md:text-[13.5px]",
 		className,
 	)}
 	data-copy-box
@@ -30,7 +30,7 @@ const { command, label, class: className } = Astro.props;
 	<code class="min-w-0 font-mono"><span class="text-accent-text" aria-hidden="true">$</span> <span data-copy-text><Words text={command} /></span></code>
 	<button
 		type="button"
-		class="group invisible grid size-7 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent p-0 text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary data-[copied]:text-accent-text"
+		class="group invisible grid size-[34px] shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent p-0 text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary data-[copied]:text-accent-text md:size-7"
 		data-copy={command}
 		aria-label={label}
 		title={label}
@@ -38,9 +38,11 @@ const { command, label, class: className } = Astro.props;
 		<CopyIcon className="group-data-[copied]:hidden" size={14} strokeWidth={1.8} aria-hidden="true" />
 		<CheckIcon className="hidden group-data-[copied]:block" size={14} strokeWidth={1.8} aria-hidden="true" />
 	</button>
-	<span class="pointer-events-none absolute top-1/2 right-10 -translate-y-1/2" role="status" data-copy-status
-		><span class="bg-surface pl-2 font-sans text-xs font-semibold text-accent-text empty:hidden" data-copy-bubble
-		></span><span class="sr-only" data-copy-note></span></span
+	<span class="pointer-events-none absolute right-0 bottom-full translate-y-1.5" role="status" data-copy-status
+		><span
+			class="block rounded-md bg-primary px-1.5 py-px font-sans text-[11.5px] leading-4 font-semibold whitespace-nowrap text-primary-foreground empty:hidden"
+			data-copy-bubble></span
+		><span class="sr-only" data-copy-note></span></span
 	>
 </div>
 

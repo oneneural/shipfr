@@ -54,10 +54,14 @@ function follow(video: HTMLVideoElement, timeline: HTMLElement, button: HTMLButt
 	}
 
 	function fail(): void {
+		// The button goes with the video; if it had focus (Play pressed with no cut to load), the timeline under it takes
+		// focus, so a keyboard user keeps their place instead of starting again from the top of the page.
+		const focused = document.activeElement === button;
 		failed = true;
 		playing = false;
 		cancelAnimationFrame(frame);
 		show();
+		if (focused) timeline.focus();
 	}
 
 	function start(): void {
