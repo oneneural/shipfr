@@ -1,0 +1,20 @@
+{
+  "method": "mountDocs",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "path": "src",
+        "key": "source",
+        "exclude": [
+          "drafts"
+        ]
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

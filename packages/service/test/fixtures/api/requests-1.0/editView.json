@@ -1,0 +1,24 @@
+{
+  "method": "editView",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "view-1",
+        "name": "Open and started",
+        "query": {
+          "status": [
+            "todo",
+            "in_progress"
+          ]
+        },
+        "actor": "dana"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

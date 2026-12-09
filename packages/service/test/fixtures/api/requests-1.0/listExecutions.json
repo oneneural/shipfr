@@ -1,0 +1,29 @@
+{
+  "method": "listExecutions",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "issue": "ATL-43",
+        "agent": "claude-1",
+        "live": true,
+        "limit": 5
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

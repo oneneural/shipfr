@@ -1,0 +1,211 @@
+{
+  "method": "seed",
+  "requests": [
+    {
+      "method": "addProject",
+      "body": {
+        "cwd": "{project}"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "createMilestone",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "title": "Launch",
+        "due": "2026-12-20",
+        "body": "The first public release.\n"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "createEpic",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "title": "Sign in",
+        "body": "Every way in.\n"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "createCycle",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "starts": "2026-11-23",
+        "ends": "2026-12-06",
+        "title": "Week 48"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "createRelease",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "version": "0.12.0",
+        "title": "Trips",
+        "due": "2026-12-20"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "saveView",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "name": "Open work",
+        "query": {
+          "status": [
+            "todo"
+          ]
+        },
+        "sort": "priority",
+        "actor": "dana"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "mountDocs",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "path": "docs",
+        "key": "docs"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "createDoc",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "path": "docs/decisions",
+        "series": "decision",
+        "title": "Keep trips in Markdown",
+        "body": "We keep trips in Markdown.\n"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "addComment",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-42",
+        "body": "Looks good.",
+        "author": {
+          "actor": "dana",
+          "via": "cli"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "askRequest",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-42",
+        "kind": "decision",
+        "title": "Which port?",
+        "body": "The service needs one.\n",
+        "options": [
+          {
+            "key": "a",
+            "label": "4660"
+          },
+          {
+            "key": "b",
+            "label": "4670"
+          }
+        ],
+        "answer_by": "person",
+        "author": {
+          "actor": "claude-1",
+          "via": "cli"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "addAgent",
+      "body": {
+        "name": "claude-1",
+        "client": "claude-code",
+        "notes": "Executor"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "startExecution",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-43",
+        "holder": {
+          "token": "ttttttttttttttttttttttttttttttttttttttttttt",
+          "actor": "claude-1",
+          "via": "mcp claude-code",
+          "agent": "claude-1",
+          "session": "019b3fa1-2ce8-7000-8000-0000000000ab"
+        },
+        "lease_minutes": 60
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "method": "cancelExecution",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-43-e1",
+        "reason": "Stop for the review.\n",
+        "author": {
+          "actor": "dana",
+          "via": "cli"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

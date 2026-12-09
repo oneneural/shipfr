@@ -1,0 +1,30 @@
+{
+  "method": "listIssues",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "status": [
+          "todo",
+          "in_progress"
+        ],
+        "limit": 2
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

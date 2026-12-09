@@ -1,0 +1,29 @@
+{
+  "method": "saveView",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "name": "Bugs",
+        "query": {
+          "status": [
+            "todo"
+          ],
+          "type": [
+            "bug"
+          ]
+        },
+        "sort": "priority",
+        "direction": "asc",
+        "layout": "board",
+        "actor": "dana",
+        "idempotency_key": "view-1"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

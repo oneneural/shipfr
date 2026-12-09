@@ -1,0 +1,11 @@
+{
+  "method": "listProjects",
+  "requests": [
+    {
+      "body": {},
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "method": "showAgent",
+  "requests": [
+    {
+      "body": {
+        "name": "claude-1"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

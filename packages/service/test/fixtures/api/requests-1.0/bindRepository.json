@@ -1,0 +1,16 @@
+{
+  "method": "bindRepository",
+  "requests": [
+    {
+      "body": {
+        "cwd": "{home}/dev/code",
+        "project": "ATL",
+        "key": "atlas-code",
+        "no_remote": true
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

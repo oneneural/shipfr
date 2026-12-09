@@ -1,0 +1,15 @@
+{
+  "method": "rebuildIndex",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

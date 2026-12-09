@@ -36,6 +36,7 @@ const RUNNING: ServiceStatus = {
 	pid: 4242,
 	address: "http://127.0.0.1:50445",
 	version: "1.2.3",
+	api_version: "1.0",
 	started_at: "2026-11-29T11:00:00Z",
 	uptime_seconds: 3600,
 	requests: 12,

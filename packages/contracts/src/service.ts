@@ -16,6 +16,11 @@ export interface ServiceStatus {
 	readonly address: string | null;
 	/** The shipfr version the service runs. */
 	readonly version: string | null;
+	/**
+	 * The HTTP API version it serves (ADR 0035), `API_VERSION` of its build, such as `1.0`. Null when it isn't running,
+	 * or when it is a service from before ADR 0035, which didn't say.
+	 */
+	readonly api_version: string | null;
 	/** When it started, ISO 8601 in UTC. */
 	readonly started_at: string | null;
 	readonly uptime_seconds: number | null;
@@ -592,6 +597,20 @@ export function isWriteCall(method: keyof ShipfrApi, input: unknown): boolean {
 	const value = (input as Readonly<Record<string, unknown>>)[key];
 	return value !== undefined && value !== false && value !== null;
 }
+
+/**
+ * The HTTP API version (ADR 0035): a major and a minor, each a whole number. The major is the path's (`/v1/`); the minor
+ * goes up by one in a change that adds to the API. Within a major only additions are made, so a program written for
+ * `1.0` keeps working on every `1.N`.
+ */
+export const API_VERSION = "1.0";
+
+/**
+ * The header that says the API version (ADR 0035): on every answer under `/v1/`, `API_VERSION`; on a request,
+ * optionally, the version the program was written for. One the service doesn't have, another major or a newer minor,
+ * is refused with `api.version_unsupported` before the route runs. Without it nothing is checked.
+ */
+export const API_VERSION_HEADER = "ShipFR-API-Version";
 
 /**
  * `GET ?project=<ref>&src=<address>[&document=<path>]`: an image's bytes, by `showImage`'s rules (SHIP-305.3); a

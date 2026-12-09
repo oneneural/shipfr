@@ -1,0 +1,25 @@
+{
+  "method": "askRequest",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-41",
+        "kind": "question",
+        "title": "Which map?",
+        "body": "Pick a map provider.\n",
+        "answer_by": "person",
+        "author": {
+          "actor": "claude-1",
+          "via": "cli"
+        },
+        "idempotency_key": "ask-1"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

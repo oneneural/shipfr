@@ -1,0 +1,21 @@
+{
+  "method": "listLiveClaims",
+  "requests": [
+    {
+      "body": {},
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "method": "listRequests",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "issue": "ATL-42",
+        "state": [
+          "pending",
+          "answered"
+        ]
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

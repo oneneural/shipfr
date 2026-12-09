@@ -1,14 +1,15 @@
 import { randomBytes } from "node:crypto";
 import type { AddressInfo, Socket } from "node:net";
 import { createAdaptorServer } from "@hono/node-server";
-import type {
-	ImageReader,
-	LogSink,
-	ServiceSettings,
-	ServiceStatus,
-	ShipfrApi,
-	ShipfrError,
-	StoppedReason,
+import {
+	API_VERSION,
+	type ImageReader,
+	type LogSink,
+	type ServiceSettings,
+	type ServiceStatus,
+	type ShipfrApi,
+	type ShipfrError,
+	type StoppedReason,
 } from "@shipfr/contracts";
 import {
 	type BrowserKey,
@@ -170,6 +171,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		pid,
 		address: address(),
 		version,
+		api_version: API_VERSION,
 		started_at: startedAt.toISOString().replace(/\.\d{3}Z$/, "Z"),
 		uptime_seconds: Math.max(0, Math.floor((now().getTime() - startedAt.getTime()) / 1000)),
 		requests,

@@ -1,0 +1,13 @@
+{
+  "method": "relocateProject",
+  "requests": [
+    {
+      "body": {
+        "cwd": "{project}"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

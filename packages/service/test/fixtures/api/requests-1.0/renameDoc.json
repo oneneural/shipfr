@@ -1,0 +1,17 @@
+{
+  "method": "renameDoc",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "from": "docs/guide.md",
+        "to": "docs/handbook.md"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

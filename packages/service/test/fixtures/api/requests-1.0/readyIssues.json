@@ -1,0 +1,16 @@
+{
+  "method": "readyIssues",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "limit": 5
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

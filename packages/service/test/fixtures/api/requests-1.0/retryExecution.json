@@ -1,0 +1,20 @@
+{
+  "method": "retryExecution",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-43",
+        "author": {
+          "actor": "dana",
+          "via": "cli"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

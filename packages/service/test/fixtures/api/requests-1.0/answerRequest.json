@@ -1,0 +1,35 @@
+{
+  "method": "answerRequest",
+  "requests": [
+    {
+      "method": "showRequest",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "id": "ATL-42-q1"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "id": "ATL-42-q1",
+        "request_revision": "{0.value.request.revision}",
+        "option": "a",
+        "body": "4660, it is free.\n",
+        "author": {
+          "actor": "dana",
+          "via": "terminal"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

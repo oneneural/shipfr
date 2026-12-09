@@ -258,7 +258,7 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 
 describe("the service client", () => {
 	it.each(Object.keys(inputs) as (keyof ShipfrApi)[])(
-		"sends %s to its route with the token and its input, and returns the outcome",
+		"sends %s to its route with the token, its input and the API version, and returns the outcome",
 		async (method) => {
 			const { fetch, sent } = fakeFetch(() => json(ok));
 			const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
@@ -268,7 +268,11 @@ describe("the service client", () => {
 				{
 					url: `${ADDRESS}${API_ROUTES[method]}`,
 					method: "POST",
-					headers: { authorization: "Bearer tk", "content-type": "application/json" },
+					headers: {
+						authorization: "Bearer tk",
+						"content-type": "application/json",
+						"ShipFR-API-Version": "1.0",
+					},
 					body: inputs[method][0] ?? {},
 				},
 			]);
@@ -442,7 +446,7 @@ describe("the client in the web app, with no token", () => {
 			{
 				url: API_ROUTES.listProjects,
 				method: "POST",
-				headers: { "content-type": "application/json" },
+				headers: { "content-type": "application/json", "ShipFR-API-Version": "1.0" },
 				body: {},
 			},
 		]);

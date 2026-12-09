@@ -406,6 +406,7 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 		pid: 42,
 		address: `http://127.0.0.1:${PORT}`,
 		version: "0.2.0-pre.1",
+		api_version: "1.0",
 		started_at: "2026-11-30T10:00:00Z",
 		uptime_seconds: 5,
 		requests: 0,

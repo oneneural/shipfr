@@ -1,0 +1,19 @@
+{
+  "method": "createEpic",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "title": "Sharing",
+        "status": "open",
+        "due": "2027-01-15",
+        "body": "Share a trip.\n"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # The service's HTTP API
 
-Version 1, on `http://127.0.0.1:<port>`, and with the network setting on, also at this machine's network addresses ([on the local network](#on-the-local-network)).
+API version 1.0, under `/v1/` ([versions](#versions)), on `http://127.0.0.1:<port>`, and with the network setting on, also at this machine's network addresses ([on the local network](#on-the-local-network)).
 The route table and the statuses are constants in `@shipfr/contracts` (`API_ROUTES`, `HTTP_STATUS`); `@shipfr/client` is the one client.
 The same port serves the web app, which needs no sign-in ([below](#the-web-app), [ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
 
@@ -12,7 +12,7 @@ The same port serves the web app, which needs no sign-in ([below](#the-web-app),
 | `POST /v1/listProjects`, `POST /v1/workspace`, `POST /v1/home`, `POST /v1/listAgents`, `POST /v1/listLiveClaims` | `{}` (`listLiveClaims` also takes a `scope` for one project) | The method's `Outcome` |
 | `POST /v1/collectDiagnostics` | `{}` | `Outcome<DiagnosticsBundle>`, what `shipfr diagnostics` writes; token only (below) |
 | `POST /v1/checkHealth` | `{ scope, all?, links? }` | `Outcome<HealthReport>`, what `shipfr doctor` checks; a page's call from loopback only (below) |
-| `GET /v1/service` | none | `Outcome<ServiceStatus>`; `requests` counts the requests answered before this one, and `local` says whether this request came over loopback ([this machine only](#this-machine-only)) |
+| `GET /v1/service` | none | `Outcome<ServiceStatus>`; `requests` counts the requests answered before this one, `api_version` is the API version it serves ([versions](#versions)), and `local` says whether this request came over loopback ([this machine only](#this-machine-only)) |
 | `GET /v1/image?project=<ref>&src=<address>[&document=<path>]` | none | An image's bytes, or its refusal as an `Outcome` ([images](#images)) |
 | `GET /v1/web/key` | none | `Outcome<WebKey>`: the data folder's `browser.key`, base64url, with `Cache-Control: no-store` ([the browser key](#the-browser-key)) |
 | `GET /v1/events` | none; optionally `Last-Event-ID: <cursor>` | `text/event-stream` of `ServiceEvent`s ([events](#events)) |
@@ -90,13 +90,13 @@ Core still checks every value.
 | HTTP | When |
 | --- | --- |
 | 200 | Success |
-| 400 | `invalid_argument` |
+| 400 | `invalid_argument`, a malformed `ShipFR-API-Version` among them ([versions](#versions)) |
 | 401 | The wrong token, no `Authorization: Bearer <token>` on a route outside the browser's list, or a credential in the URL (`service.refused`, `details.reason: "token"`) |
 | 403 | `service.refused`: a wrong `Host`, `Origin` or peer, a browser request from another page, or another user on this machine ([below](#what-403-refuses)); `access.read_only`: the read token on a write ([below](#the-read-token)) |
 | 404 | `not_found`, or an unknown route |
 | 409 | `ambiguous_project`, `ambiguous_issue`, `recovery_required`, `conflict` |
 | 413 | A body over `limits.request_bytes` (8 MiB by default, read when the service starts): `limit.exceeded` with `limit`, `max` and `size` (from `Content-Length`, or `max + 1` without one) |
-| 422 | `validation_failed` (`content.secret` among them), `schema_unsupported` |
+| 422 | `validation_failed` (`content.secret` among them), `schema_unsupported` (`api.version_unsupported` among them, [versions](#versions)) |
 | 503 | `store_unavailable` |
 
 Every failure's `error.hint` names the next step: core's hint, or the code's own from `NEXT_STEPS` in `@shipfr/contracts`, the same text the CLI and MCP give; an `internal` error's message says it is a bug in ShipFR ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#calm-errors-that-name-the-next-step-ship-99)).
@@ -129,6 +129,36 @@ Every write names how it keeps a caller from changing what it didn't see: `API_G
 
 - **Some modes are stricter,** listed in the guard's `modes`: `editIssue` with `body` or a section `set`, `editMilestone`, `editEpic`, `editCycle`, `editRelease` and `editView` with `body`, `editRelease` with `regenerate_notes`, and `removeView` need `expected_revision`. Without it the answer is `400 invalid_input`, `details: { field: "expected_revision", reason: "revision_required" }`, with a hint naming the show command that gives it (`shipfr issue show ATL-42`), and nothing is written.
 - **A stale revision** is `409 conflict.stale_revision` (or `upgrade.stale_plan`, `conflict.source_changed`, `conflict.config_changed`, `conflict.target_changed`) with nothing written, and `details.current_revision` where the route gives one.
+
+## Versions
+
+The API's version is `1.0`: `API_VERSION` in `@shipfr/contracts`, a major and a minor, each a whole number. The major is the path's, `/v1/` ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#the-api-version-ship-194-calls-6-7)).
+
+- **Told.** Every answer under `/v1/` carries `ShipFR-API-Version: 1.0` (`API_VERSION_HEADER`): a success, every refusal, a route not found, a thrown error and the event stream. The web app's pages don't. `GET /v1/service` has `api_version: "1.0"`, and `shipfr service status --json` shows it, null when no service runs or the running one is from before this version.
+- **Asked, if a program wants.** A request may send `ShipFR-API-Version: <major>.<minor>`, the version the program was written for. The service answers it when the major is its own and the minor is its own or lower.
+  Otherwise it is `422 api.version_unsupported` (`schema_unsupported`, CLI exit 5), `details: { requested, supported: "1.0" }`, hint "This program needs a newer ShipFR: upgrade it, or use the program's version for API 1.0.", and nothing runs.
+  A value that isn't two whole numbers is `400 invalid_input`, `details.field: "ShipFR-API-Version"`. Without the header nothing is checked.
+- **Where it is checked:** after the owner, Host, Origin, peer, URL and token checks, and before the read-only check and the body, on every route under `/v1/`.
+- **`@shipfr/client`** sends `ShipFR-API-Version: 1.0` on every request and on the event stream. ShipFR's own CLI and MCP also keep requiring the service's exact shipfr version (`service.version_mismatch`); the header is for every other program.
+
+**The promise within a major:**
+
+| Allowed in a minor | Never without a new major |
+| --- | --- |
+| A new method or route | Removing or renaming a method, route, input key or output key |
+| A new optional input key | Making an optional input key required, or a new required key |
+| A new output key, event kind or output enum value | Narrowing what an input accepts: a removed enum value, a tighter type or bound |
+| A new error code, in an existing category | Changing a code's category, a status, or what a key means |
+| A wider input: a new enum value, a looser bound | Changing the envelope (`Outcome`) |
+
+A client branches on the error's category, and treats an unknown code as its category, an unknown output key as absent and an unknown event kind as "something changed" ([events](#events)).
+A breaking change is a new major at `/v2/`, served beside `/v1/` for at least one shipfr minor release; the CHANGELOG names the date `/v1/` ends.
+
+**How the promise is tested.** `test/fixtures/api/requests-1.0/` holds a file of fixed 1.0 requests for each method, with what API 1.0 answered each, and `seed.json`, the requests that set up the project they act on.
+`apps/shipfr/test/api-requests-1.0.test.ts` sends every one through the service over the real core, each method's on a fresh copy of the seeded project, and fails on a success that became a refusal, a refusal whose category changed, or a missing `ShipFR-API-Version`.
+In a request, `{home}` and `{project}` name the test's folders, and a whole string `{<n>.<path>}` is a value from the file's earlier answer number n (counted from 0), as a program reads a revision before it writes.
+`test/api-requests.test.ts` checks there is a file for every method in `API_ROUTES`, and that every body fits its input schema.
+A new method adds its own file, with the answers it gets; a file already there changes only with a new major.
 
 ## Checks
 

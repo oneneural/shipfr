@@ -1,0 +1,16 @@
+{
+  "method": "checkImportBundle",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "bundle": "tickets.jsonl"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "method": "startExecution",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-42",
+        "holder": {
+          "token": "ttttttttttttttttttttttttttttttttttttttttttt",
+          "actor": "claude-1",
+          "via": "mcp claude-code",
+          "agent": "claude-1",
+          "session": "019b3fa1-2ce8-7000-8000-0000000000ab"
+        },
+        "lease_minutes": 30,
+        "idempotency_key": "start-1"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

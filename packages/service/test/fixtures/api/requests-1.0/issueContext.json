@@ -1,0 +1,18 @@
+{
+  "method": "issueContext",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "ATL-42",
+        "budget_bytes": 8192,
+        "format": "json"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

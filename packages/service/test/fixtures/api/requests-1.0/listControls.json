@@ -1,0 +1,30 @@
+{
+  "method": "listControls",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "issue": "ATL-43"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "execution": "ATL-43-e1",
+        "state": [
+          "pending"
+        ]
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

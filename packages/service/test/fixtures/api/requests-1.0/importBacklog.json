@@ -1,0 +1,30 @@
+{
+  "method": "importBacklog",
+  "requests": [
+    {
+      "method": "mountDocs",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "path": "decisions",
+        "key": "decisions"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "folder": "backlog",
+        "mode": "dry_run"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

@@ -1,5 +1,7 @@
 import {
 	API_ROUTES,
+	API_VERSION,
+	API_VERSION_HEADER,
 	type Outcome,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
@@ -81,7 +83,8 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 
 /**
  * A client for the local service. Each method sends its input to the method's route and returns the service's
- * `Outcome` unchanged. Transport failures become outcomes too: `service.unavailable` (with `details.sent` saying
+ * `Outcome` unchanged. Every request, the event stream's too, says the API version it was written for
+ * (`ShipFR-API-Version: 1.0`, ADR 0035). Transport failures become outcomes too: `service.unavailable` (with `details.sent` saying
  * whether the request left), or `service.refused` when the service turned it away (401, 403).
  */
 export function createServiceClient(options: ServiceClientOptions): ServiceClient {
@@ -101,6 +104,9 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 				headers: {
 					...(options.token === undefined ? {} : { authorization: `Bearer ${options.token}` }),
 					...(body === undefined ? {} : { "content-type": "application/json" }),
+					// The API version this client was written for (ADR 0035): a service that doesn't serve it refuses the request
+					// unrun (`api.version_unsupported`) rather than answer it some other way.
+					[API_VERSION_HEADER]: API_VERSION,
 				},
 				credentials: "same-origin",
 				...(body === undefined ? {} : { body: JSON.stringify(body) }),

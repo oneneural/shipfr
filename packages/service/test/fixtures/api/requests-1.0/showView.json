@@ -1,0 +1,16 @@
+{
+  "method": "showView",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "view-1"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

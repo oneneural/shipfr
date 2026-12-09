@@ -1,0 +1,42 @@
+{
+  "method": "importBundle",
+  "requests": [
+    {
+      "method": "createProject",
+      "body": {
+        "key": "OPS",
+        "name": "Ops",
+        "folder": "ops"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}",
+          "project": "OPS"
+        },
+        "bundle": "{project}/tickets.jsonl",
+        "mode": "init"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}",
+          "project": "OPS"
+        },
+        "bundle": "{project}/tickets.jsonl",
+        "mode": "dry_run"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}
