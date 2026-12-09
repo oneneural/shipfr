@@ -29,6 +29,10 @@ describe("accessOf", () => {
 		expect(accessOf(new Error("boom"))).toBe("error");
 	});
 
+	it("keeps a step only this machine's pages take where it was tried: a LAN page keeps the board (ADR 0034)", () => {
+		expect(accessOf(new ApiError(refused("local_only")))).toBe("error");
+	});
+
 	it("reads an unavailable service as unreachable", () => {
 		const down = { code: "service.unavailable", message: "down" } as ShipfrError;
 		expect(accessOf(new ApiError(down))).toBe("unreachable");

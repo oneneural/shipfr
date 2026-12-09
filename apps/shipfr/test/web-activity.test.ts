@@ -193,9 +193,11 @@ describe.skipIf(browser === null)("the activity feed in the browser (SHIP-314.3)
 		expect(path(page)).toBe("/projects/STU/activity?kind=moved");
 		await page.waitForSelector("[data-activity-empty]");
 		expect(
-			await js<string>(page, `document.querySelector("[data-activity-empty]").textContent`),
-		).toBe("No activity matches these filters.");
-		await page.click("[data-activity-clear]");
+			await js<string>(page, `document.querySelector("[data-activity-empty] p").textContent`),
+		).toBe("No activity matches these filters");
+		// The empty state's own step clears them too (ADR 0034), keeping the project.
+		await page.click("[data-activity-empty-clear]");
+		await shows(page, `location.pathname + location.search === "/projects/STU/activity"`);
 		await shows(page, `${count} === 1`);
 		expect(await js<string[]>(page, rows)).toStrictEqual([`project.added ${userInfo().username}`]);
 

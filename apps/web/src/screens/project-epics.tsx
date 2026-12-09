@@ -17,6 +17,7 @@ import { type FormEvent, type ReactElement, useEffect, useId, useMemo, useState 
 import { epicQuery, epicsQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { EditableTitle } from "../components/edit-fields.tsx";
+import { EmptyButtons, EmptyState } from "../components/empty-state.tsx";
 import { type IssueRefs, Markdown } from "../components/markdown.tsx";
 import { MilestoneProgressBar } from "../components/milestone-progress.tsx";
 import { PriorityIcon } from "../components/priority-icon.tsx";
@@ -121,13 +122,24 @@ function EpicList({ project }: { project: ProjectSummary }): ReactElement {
 					<RowsSkeleton />
 				) : null
 			) : epics.length === 0 ? (
-				<div className="flex max-w-xl flex-col gap-3 px-6 py-6">
-					<p>
-						{name} has no epics yet. An epic groups the issues of one larger piece of work, and
-						shows how far they are.
-					</p>
-					<CopyCommand command={'shipfr epic create --title "Sign in"'} />
-				</div>
+				<EmptyState
+					name="epics"
+					title="No epics yet"
+					sentence={`An epic groups the issues of one larger piece of work in ${name}, and shows how far they are.`}
+				>
+					{writable(project) ? (
+						<EmptyButtons>
+							<Button data-empty-create="" onClick={() => newEpic.set(project.uid)}>
+								<Plus strokeWidth={1.5} aria-hidden="true" />
+								New epic
+							</Button>
+						</EmptyButtons>
+					) : (
+						<CopyCommand
+							command={`shipfr epic create --title "Sign in" --project ${projectRef(project)}`}
+						/>
+					)}
+				</EmptyState>
 			) : (
 				<div data-epic-list="" className="min-h-0 flex-1 overflow-y-auto pb-4">
 					<div

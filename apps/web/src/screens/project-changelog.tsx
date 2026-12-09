@@ -4,12 +4,13 @@ import { Check, Copy } from "lucide-react";
 import { type ReactElement, useEffect, useState } from "react";
 import { changelogQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
+import { EmptyState } from "../components/empty-state.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import { useIssueRefs } from "../issue-refs.ts";
 import { useDelayed } from "../lib/hooks.ts";
-import { projectName } from "../state.ts";
+import { projectName, projectRef } from "../state.ts";
 
 /**
  * A project's changelog (ADR 0031): each released and rolled-back release newest first, with its notes, as the CLI's
@@ -53,13 +54,17 @@ export function ProjectChangelog({ project }: { project: ProjectListItem }): Rea
 							<p className="text-muted-foreground text-sm">Reading the changelog…</p>
 						) : null
 					) : changelog.releases.length === 0 ? (
-						<div data-changelog="empty" className="flex max-w-[560px] flex-col gap-3">
-							<p className="text-sm">
-								No release has shipped yet. Each release you ship shows here, newest first, with the
-								notes written from the issues it shipped.
-							</p>
-							<CopyCommand command="shipfr release ship <version>" />
-						</div>
+						<EmptyState
+							name="changelog"
+							data-changelog="empty"
+							variant="section"
+							title="No release has shipped yet"
+							sentence="Each release you ship shows here, newest first, with notes written from its issues."
+						>
+							<CopyCommand
+								command={`shipfr release ship <version> --project ${projectRef(project)}`}
+							/>
+						</EmptyState>
 					) : (
 						<article data-changelog="releases" aria-label={`${name} changelog`}>
 							<Markdown text={shown} variant="document" issueRefs={issueRefs} />

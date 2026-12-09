@@ -136,7 +136,7 @@ describe.skipIf(browser === null)(
 			const page = await w.openAt("/projects/STU/overview");
 			await shows(page, `document.querySelector("[data-goals-empty]") !== null`);
 			expect(await js(page, `document.querySelector("[data-goals-empty]").textContent`)).toContain(
-				"No milestones yet.",
+				"No milestones yet",
 			);
 			expect(await js(page, `document.querySelector("[data-progress-empty]") !== null`)).toBe(true);
 			// Once m-1 is done in Atlas, it has milestones but none open, and says that.
@@ -144,7 +144,7 @@ describe.skipIf(browser === null)(
 			await page.goto(new URL("/projects/ATL/overview", page.url()).href);
 			await shows(
 				page,
-				`document.querySelector("[data-goals-empty]")?.textContent.includes("No open milestones: all 2 are marked done.") === true`,
+				`document.querySelector("[data-goals-empty]")?.textContent.includes("All 2 are marked done") === true`,
 			);
 		});
 

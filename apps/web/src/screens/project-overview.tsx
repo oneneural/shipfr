@@ -11,8 +11,10 @@ import { AlertTriangle, Flag, FolderGit2, House, Link2Off, UserRound } from "luc
 import type { ReactElement, ReactNode } from "react";
 import { issuesQuery, milestonesQuery, projectQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
+import { EMPTY_LINK, EmptyButtons, EmptyState } from "../components/empty-state.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { MilestoneProgressBar } from "../components/milestone-progress.tsx";
+import { MountAction, UnmountButton } from "../components/mount-docs.tsx";
 import { Problems } from "../components/problems.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
@@ -129,7 +131,7 @@ export function ProjectOverview({ project }: { project: ProjectListItem }): Reac
 								<Repositories repositories={detail.repositories ?? []} projectRef={ref} />
 							</Section>
 							<Section title="Doc mounts" count={detail.documentation.length}>
-								<Mounts mounts={detail.documentation} projectRef={ref} />
+								<Mounts mounts={detail.documentation} project={project} />
 							</Section>
 							{detail.overview === null || detail.overview.trim() === "" ? null : (
 								<Section title="About">
@@ -191,13 +193,14 @@ function Repositories({
 }): ReactElement {
 	if (repositories.length === 0) {
 		return (
-			<div className="flex max-w-xl flex-col gap-3 text-sm">
-				<p className="text-muted-foreground">
-					No code repositories are bound. Bind one, from inside its checkout, so agents working in
-					it reach this project.
-				</p>
+			<EmptyState
+				name="overview-repositories"
+				variant="section"
+				title="No repositories bound"
+				sentence="Bind one from inside its checkout, so agents working there reach this project."
+			>
 				<CopyCommand command={`shipfr project bind --project ${ref}`} />
-			</div>
+			</EmptyState>
 		);
 	}
 	return (
@@ -244,37 +247,57 @@ function Repositories({
 	);
 }
 
+/**
+ * The project's doc mounts, each with Unmount (on this machine, ADR 0034), and Mount a folder beneath them; with none,
+ * an empty state whose step is mounting one.
+ */
 function Mounts({
 	mounts,
-	projectRef: ref,
+	project,
 }: {
 	mounts: readonly DocMount[];
-	projectRef: string;
+	project: ProjectListItem;
 }): ReactElement {
+	const ref = projectRef(project);
 	if (mounts.length === 0) {
-		return <p className="text-muted-foreground text-sm">No docs are mounted.</p>;
+		return (
+			<EmptyState
+				name="overview-mounts"
+				variant="section"
+				title="No docs mounted"
+				sentence="Mount a folder to read its Markdown in Docs; nothing is copied or changed."
+			>
+				<EmptyButtons>
+					<MountAction project={project} variant="outline" size="sm" />
+				</EmptyButtons>
+			</EmptyState>
+		);
 	}
 	return (
-		<ul className="flex flex-col text-sm">
-			{mounts.map((mount) => (
-				<li
-					key={mount.key}
-					className="grid grid-cols-[140px_minmax(0,1fr)_auto] items-center gap-x-6 border-b border-border/60 py-2 last:border-b-0"
-				>
-					<span className="font-mono text-[13px]">{mount.key}</span>
-					<Link
-						to="/projects/$ref/docs"
-						params={{ ref }}
-						className="truncate font-mono text-[13px] text-muted-foreground underline-offset-4 hover:underline"
+		<div className="flex flex-col items-start gap-3">
+			<ul data-mounts="" className="flex flex-col self-stretch text-sm">
+				{mounts.map((mount) => (
+					<li
+						key={mount.key}
+						className="grid grid-cols-[140px_minmax(0,1fr)_auto] items-center gap-x-6 border-b border-border/60 py-2 last:border-b-0"
 					>
-						{mount.path}
-					</Link>
-					<span className="text-muted-foreground text-xs">
-						{mount.editable === false ? "Read-only" : "Writable"}
-					</span>
-				</li>
-			))}
-		</ul>
+						<span className="font-mono text-[13px]">{mount.key}</span>
+						<Link
+							to="/projects/$ref/docs"
+							params={{ ref }}
+							className="truncate font-mono text-[13px] text-muted-foreground underline-offset-4 hover:underline"
+						>
+							{mount.path}
+						</Link>
+						<span className="flex items-center gap-2 text-muted-foreground text-xs">
+							{mount.editable === false ? "Read-only" : "Writable"}
+							<UnmountButton project={project} mount={mount} />
+						</span>
+					</li>
+				))}
+			</ul>
+			<MountAction project={project} variant="outline" size="sm" />
+		</div>
 	);
 }
 
@@ -315,14 +338,21 @@ function Goals({ project }: { project: ProjectListItem }): ReactElement {
 			) : milestones === undefined || goals === undefined ? (
 				<Waiting pending={list.isPending} />
 			) : goals.length === 0 ? (
-				<div data-goals-empty="" className="flex max-w-xl flex-col gap-3 text-sm">
-					<p className="text-muted-foreground">
-						{milestones.length === 0
-							? "No milestones yet. A milestone groups issues toward one outcome and shows how far they are."
-							: `No open milestones: all ${milestones.length} are marked done.`}
-					</p>
-					<CopyCommand command={'shipfr milestone create --title "First release"'} />
-				</div>
+				<EmptyState
+					name="overview-goals"
+					data-goals-empty=""
+					variant="section"
+					title={milestones.length === 0 ? "No milestones yet" : "No open milestones"}
+					sentence={
+						milestones.length === 0
+							? "A milestone groups issues toward one outcome and shows how far they are."
+							: `All ${milestones.length} are marked done; a new one shows here.`
+					}
+				>
+					<CopyCommand
+						command={`shipfr milestone create --title "First release" --project ${ref}`}
+					/>
+				</EmptyState>
 			) : (
 				<ul data-goals="" className="flex flex-col">
 					{goals.map((goal) => (
@@ -421,10 +451,19 @@ function ProjectStatus({ project }: { project: ProjectListItem }): ReactElement 
 			</Section>
 			<Section title="Recent progress">
 				{progress.doneTotal + progress.changedTotal === 0 ? (
-					<p data-progress-empty="" className="text-muted-foreground text-sm">
-						No issues yet. Each issue moved to Done, and every other change, shows here as it
-						happens.
-					</p>
+					<EmptyState
+						name="overview-progress"
+						data-progress-empty=""
+						variant="section"
+						title="No issues yet"
+						sentence="Each issue moved to Done, and every other change, shows here as it happens."
+					>
+						<EmptyButtons>
+							<Link to="/projects/$ref" params={{ ref }} className={EMPTY_LINK}>
+								Go to Issues
+							</Link>
+						</EmptyButtons>
+					</EmptyState>
 				) : (
 					<div className="flex flex-col gap-4">
 						<ProgressList

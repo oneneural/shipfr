@@ -23,6 +23,7 @@ import {
 import { cycleQuery, cyclesQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { EditableTitle } from "../components/edit-fields.tsx";
+import { EmptyButtons, EmptyState } from "../components/empty-state.tsx";
 import { type IssueRefs, Markdown } from "../components/markdown.tsx";
 import { MilestoneProgressBar } from "../components/milestone-progress.tsx";
 import { PriorityIcon } from "../components/priority-icon.tsx";
@@ -125,13 +126,24 @@ function CycleList({ project }: { project: ProjectSummary }): ReactElement {
 					<RowsSkeleton />
 				) : null
 			) : cycles.length === 0 ? (
-				<div className="flex max-w-xl flex-col gap-3 px-6 py-6">
-					<p>
-						{name} has no cycles. Cycles are optional: each is a span of dates the team plans issues
-						into, and shows how far they are and how many days are left.
-					</p>
-					<CopyCommand command="shipfr cycle create --starts 2026-12-01 --ends 2026-12-14" />
-				</div>
+				<EmptyState
+					name="cycles"
+					title="No cycles yet"
+					sentence={`Cycles are optional: each is a span of dates ${name} plans issues into, and shows how far they are.`}
+				>
+					{writable(project) ? (
+						<EmptyButtons>
+							<Button data-empty-create="" onClick={() => newCycle.set(project.uid)}>
+								<Plus strokeWidth={1.5} aria-hidden="true" />
+								New cycle
+							</Button>
+						</EmptyButtons>
+					) : (
+						<CopyCommand
+							command={`shipfr cycle create --starts 2026-12-01 --ends 2026-12-14 --project ${projectRef(project)}`}
+						/>
+					)}
+				</EmptyState>
 			) : (
 				<div data-cycle-list="" className="min-h-0 flex-1 overflow-y-auto pb-4">
 					<div

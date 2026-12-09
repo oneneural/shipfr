@@ -34,15 +34,16 @@ import {
 import { docQuery, docsQuery } from "../api.ts";
 import { AppendHere } from "../components/append-here.tsx";
 import { BrokenLinks, BrokenLinksEntry } from "../components/broken-links.tsx";
-import { CopyCommand } from "../components/copy-command.tsx";
 import { DocEditor } from "../components/doc-editor.tsx";
 import { DocLifecycle } from "../components/doc-lifecycle.tsx";
+import { EmptyButtons, EmptyState } from "../components/empty-state.tsx";
 import {
 	type DocLinks,
 	type HeadingAppending,
 	Markdown,
 	plainClick,
 } from "../components/markdown.tsx";
+import { MountAction, UnmountButton } from "../components/mount-docs.tsx";
 import { Problems } from "../components/problems.tsx";
 import { Property } from "../components/property.tsx";
 import { RenameDocDialog } from "../components/rename-doc.tsx";
@@ -78,6 +79,7 @@ import { useIssueRefs } from "../issue-refs.ts";
 import { fullTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed, useWidth } from "../lib/hooks.ts";
+import { useLocal } from "../local.ts";
 import { useShortcuts } from "../shortcuts.ts";
 import { ApiError, projectName, projectRef } from "../state.ts";
 
@@ -148,7 +150,7 @@ export function ProjectDocs({
 					<p className="text-muted-foreground">{list.error.message}</p>
 				</div>
 			) : noMounts ? (
-				<NothingMounted name={name} />
+				<NothingMounted project={project} />
 			) : (
 				<div className="flex min-h-0 flex-1">
 					<aside
@@ -159,7 +161,10 @@ export function ProjectDocs({
 						{list.data === undefined ? null : (
 							<Decisions projectRef={ref} list={list.data} open={path} />
 						)}
-						<h2 className="px-2 pb-2 font-medium text-muted-foreground text-xs">Mounted files</h2>
+						<div className="flex items-center justify-between gap-2 pb-2 pl-2">
+							<h2 className="font-medium text-muted-foreground text-xs">Mounted files</h2>
+							<MountMore project={project} />
+						</div>
 						{list.data === undefined ? (
 							slow ? (
 								<TreeSkeleton />
@@ -167,7 +172,7 @@ export function ProjectDocs({
 						) : (
 							<>
 								<DocTree projectRef={ref} list={list.data} open={path} />
-								<MountProblems list={list.data} />
+								<MountProblems list={list.data} project={project} />
 							</>
 						)}
 					</aside>
@@ -175,12 +180,18 @@ export function ProjectDocs({
 						{links ? (
 							<BrokenLinks projectRef={ref} projectUid={project.uid} />
 						) : path === null ? (
-							list.data === undefined ? null : (
-								<p className="px-8 py-6 text-muted-foreground">
-									{list.data.documents.length === 0
-										? "The mounted folders hold no Markdown documents yet."
-										: "Pick a document from the tree."}
-								</p>
+							list.data === undefined ? null : list.data.documents.length === 0 ? (
+								<EmptyState
+									name="docs-empty-mounts"
+									title="No documents yet"
+									sentence="A Markdown file saved in one of the mounted folders shows here."
+								>
+									<EmptyButtons>
+										<MountAction project={project} variant="outline" />
+									</EmptyButtons>
+								</EmptyState>
+							) : (
+								<p className="px-8 py-6 text-muted-foreground">Pick a document from the tree.</p>
 							)
 						) : (
 							<DocumentView
@@ -293,16 +304,24 @@ function RecordStatus({ status }: { status: string }): ReactElement {
 	);
 }
 
-function NothingMounted({ name }: { name: string }): ReactElement {
+/** No docs mounted (ADR 0034): mount a folder here, or on another machine, the command. */
+function NothingMounted({ project }: { project: ProjectSummary }): ReactElement {
 	return (
-		<div className="flex max-w-xl flex-col gap-3 px-6 py-6">
-			<p>
-				No docs are mounted in {name}. Mount a folder to read its Markdown here; nothing is copied
-				or changed.
-			</p>
-			<CopyCommand command="shipfr doc mount docs" />
-		</div>
+		<EmptyState
+			name="docs"
+			title="No docs mounted"
+			sentence={`Mount a folder of ${projectName(project)} to read its Markdown here; nothing is copied or changed.`}
+		>
+			<EmptyButtons>
+				<MountAction project={project} />
+			</EmptyButtons>
+		</EmptyState>
 	);
+}
+
+/** Beside "Mounted files": mount another folder, on this machine only (ADR 0034). */
+function MountMore({ project }: { project: ProjectSummary }): ReactElement | null {
+	return useLocal() ? <MountAction project={project} variant="ghost" size="icon" /> : null;
 }
 
 function TreeSkeleton(): ReactElement {
@@ -321,15 +340,28 @@ const MOUNT_STATE_TEXT: Readonly<Record<Exclude<MountView["state"], "ok">, strin
 	outside_root: "outside the project",
 };
 
-function MountProblems({ list }: { list: DocList }): ReactElement | null {
+function MountProblems({
+	list,
+	project,
+}: {
+	list: DocList;
+	project: ProjectSummary;
+}): ReactElement | null {
 	const mounts = list.mounts.filter((mount) => mount.state !== "ok");
 	if (mounts.length === 0 && list.skipped.length === 0) return null;
 	return (
 		<ul className="mt-4 flex flex-col gap-1 border-t px-2 pt-3 text-muted-foreground text-xs">
 			{mounts.map((mount) => (
-				<li key={mount.key} data-mount-problem={mount.key}>
-					<span className="font-mono">{mount.path}</span>:{" "}
-					{MOUNT_STATE_TEXT[mount.state as Exclude<MountView["state"], "ok">]}
+				<li
+					key={mount.key}
+					data-mount-problem={mount.key}
+					className="flex items-center justify-between gap-2"
+				>
+					<span className="min-w-0">
+						<span className="font-mono">{mount.path}</span>:{" "}
+						{MOUNT_STATE_TEXT[mount.state as Exclude<MountView["state"], "ok">]}
+					</span>
+					<UnmountButton project={project} mount={mount} />
 				</li>
 			))}
 			{list.skipped.map((file) => (

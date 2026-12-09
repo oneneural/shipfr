@@ -15,7 +15,9 @@ import {
 import { type ReactElement, Suspense, useEffect } from "react";
 import { activityParams } from "./activity.ts";
 import { projectsQuery } from "./api.ts";
+import { AddFolderDialog } from "./components/add-folder.tsx";
 import { CommandPalette } from "./components/command-palette.tsx";
+import { MountDocsDialog } from "./components/mount-docs.tsx";
 import { NewProjectDialog } from "./components/new-project.tsx";
 import { PausedNotice } from "./components/paused-notice.tsx";
 import { ArchivedNotice } from "./components/project-notice.tsx";
@@ -122,6 +124,8 @@ function Shell(): ReactElement {
 			{offered === undefined ? null : <CommandPalette projects={offered} current={current} />}
 			<ShortcutHost />
 			<NewProjectDialog />
+			<AddFolderDialog />
+			<MountDocsDialog />
 			<SecretConfirmDialog />
 		</div>
 	);
