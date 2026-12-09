@@ -60,7 +60,8 @@ The service suites (`service-*.test.ts`) start real services from the built bina
 
 - the lifecycle, the network boundary, files left by a killed service, another version, the idle exit, and a start that outlives its shell;
 - every command both ways with the same text, JSON, stderr, exit code and file bytes (`service-parity`);
-- the service and an in-process CLI racing one edit (`service-locks`).
+- the service and an in-process CLI racing one edit (`service-locks`);
+- the test teardown stopping a start that no lock names yet (`service-teardown`).
 
 `service-stop.test.ts` checks that `service stop` waits for the process to exit.
 
@@ -157,7 +158,8 @@ On Atlas, with a mounted doc and an issue full of remote images, links, raw HTML
 ## Services and ports
 
 Every service a test starts stops after it.
-`harness.ts` stops each service a machine's data folder names (from `service start`, `shipfr open` or an MCP server), after each test and again after the file, before it removes the machine.
+`harness.ts` stops each service of a machine's data folder (from `service start`, `shipfr open` or an MCP server), after each test and again after the file, before it removes the machine.
+It finds them by the lock and record, and by the data folder in each service process's environment, so a start still booting that no lock names yet is stopped too (`service-teardown.test.ts`): two MCP servers that connect at once can each start one.
 The run's end check (`test/services.ts`) fails the run and names the test if one still runs.
 
 Every test listener takes its port from the repo's `test/ports.ts` (4300 to 4399):

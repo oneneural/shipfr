@@ -34,8 +34,8 @@ const made: string[] = [];
 const everMade: string[] = [];
 
 /**
- * Stops every service a machine's data folder names, however it was started (a test, `shipfr open`, an MCP server),
- * then removes the machine. This runs after the test file's own afterEach hooks (they close its MCP clients and child
+ * Stops every service of a machine's data folder, however it was started (a test, `shipfr open`, an MCP server), one
+ * that no lock names yet included, then removes the machine. This runs after the test file's own afterEach hooks (they close its MCP clients and child
  * processes), and again after the file for every machine it made (SHIP-280).
  */
 async function clear(folders: readonly string[]): Promise<void> {
