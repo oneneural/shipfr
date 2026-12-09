@@ -109,7 +109,7 @@ export function registerRelease(cli: Runner, program: Command): void {
 		.option("--no-url", "clear the URL")
 		.option(
 			"--body-file <path>",
-			"replace the notes with this file's text, or standard input with -",
+			"replace the notes with this file's text, or standard input with -; needs --expected-revision",
 		)
 		.option("--expected-revision <revision>", REVISION_HELP)
 		.option("--idempotency-key <key>", KEY_HELP)

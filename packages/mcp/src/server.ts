@@ -50,7 +50,7 @@ export interface McpServerOptions {
 }
 
 const INSTRUCTIONS = `ShipFR keeps a developer's projects and issues as Markdown files. Every result is the JSON envelope \`shipfr --json\` prints: ok, data and meta.warnings, or error with a stable code to branch on.
-- Read before you write: issue_show (or issue_list) gives each issue's revision; pass it to issue_edit as expected_revision.
+- Read before you write: issue_show (or issue_list) gives each issue's revision; pass it to issue_edit as expected_revision. A whole body (an issue's, milestone's, epic's, cycle's or release's) or a section set (issue_section with mode set) replaces text, so it always needs the revision you read, over MCP, the CLI and HTTP alike; an append doesn't.
 - On conflict.stale_revision someone changed the issue since you read it: show it again, then decide whether to retry.
 - Give issue_create, issue_edit, issue_move, issue_block, issue_unblock, issue_dep_add, issue_dep_remove and issue_criteria a new idempotency_key (a UUID) per change. If a call's answer is lost (service.unavailable), send the same call with the same key: it is applied at most once.
 - To find work, call issue_next with claim: true: it picks the first ready issue and claims it for you in one step, or answers ready.none when nothing is free. issue_ready lists all of them, in order.

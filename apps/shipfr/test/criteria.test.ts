@@ -264,7 +264,8 @@ describe("on a claimed issue only the live holder checks or unchecks", () => {
 		).toBe("conflict.claim_held");
 		const bodyFile = join(w.m.home, "flipped.md");
 		writeFileSync(bodyFile, flipped);
-		expect(cli(w, ["issue", "edit", "ATL-43", "--body-file", bodyFile], "agent-c").code).toBe(4);
+		const edit = ["issue", "edit", "ATL-43", "--body-file", bodyFile];
+		expect(cli(w, [...edit, "--expected-revision", await revision()], "agent-c").code).toBe(4);
 		expect(readFileSync(file, "utf8")).toBe(before);
 
 		// Adding and removing stay open to anyone.

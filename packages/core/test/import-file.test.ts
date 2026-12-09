@@ -504,6 +504,27 @@ describe("shipfr import csv", () => {
 		expect(check.counts).toContainEqual({ kind: "issue", compared: 3, differing: 0 });
 	});
 
+	it("refuses a file or config changed since the dry run, writing nothing (ADR 0035)", async () => {
+		const { api, content } = setup({ configs: { "csv.md": CSV_CONFIG } });
+		const report = value(await dryRun(api));
+		const read = {
+			mode: "apply" as const,
+			source_revision: report.source.revision,
+			config_revision: report.config.revision,
+			plan_revision: report.plan_revision,
+		};
+		const before = state(content);
+		const stale = `sha256:${"0".repeat(64)}`;
+		expect(error(await call(api, "csv", { ...read, source_revision: stale })).code).toBe(
+			"conflict.source_changed",
+		);
+		expect(error(await call(api, "csv", { ...read, config_revision: stale })).code).toBe(
+			"conflict.config_changed",
+		);
+		expect(state(content)).toBe(before);
+		expect(value(await call<BundleImportApplied>(api, "csv", read)).written).toBe(4);
+	});
+
 	it("refuses a row that can't become a record by its row number, writing nothing (AC-3)", async () => {
 		const sheet = `${SHEET}OPS-4,,Open,,,,,two,,,\r\nOPS-1,Again,Open,,,,,,,,\r\n`;
 		const { api, content } = setup({ files: { [CSV]: sheet }, configs: { "csv.md": CSV_CONFIG } });

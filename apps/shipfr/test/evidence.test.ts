@@ -12,7 +12,7 @@ import type {
 	Outcome,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
-import { failed, machine, success } from "./harness.ts";
+import { failed, machine, revisionIn, success } from "./harness.ts";
 import { bin, serviceFiles, startService } from "./service-harness.ts";
 
 // SHIP-329.3 (ADR 0026): evidence on acceptance criteria, one file each in .shipfr/evidence/, recorded from the CLI, a
@@ -50,8 +50,20 @@ async function withCriteria(): Promise<{ m: M; atlas: string; ref: string; file:
 		),
 	).data;
 	const ref = created.issue.id ?? "";
+	const read = await revisionIn(m, "issue", ref, atlas);
 	const plan = await m.run(
-		["issue", "note", ref, "--section", "plan", "--set", "--body-file", "-"],
+		[
+			"issue",
+			"note",
+			ref,
+			"--section",
+			"plan",
+			"--set",
+			"--body-file",
+			"-",
+			"--expected-revision",
+			read,
+		],
 		atlas,
 		undefined,
 		"1. Add a share token.\n2. Render the trip read-only.\n",
@@ -216,10 +228,22 @@ describe("evidence from the CLI (ADR 0026)", () => {
 		expect(shown.stdout).toContain(`AC-1  stale  ${ref}-ev1: the criterion changed`);
 
 		// The plan changed: every record is stale for every criterion.
+		const read = await revisionIn(m, "issue", ref, atlas);
 		expect(
 			(
 				await m.run(
-					["issue", "note", ref, "--section", "plan", "--set", "--body-file", "-"],
+					[
+						"issue",
+						"note",
+						ref,
+						"--section",
+						"plan",
+						"--set",
+						"--body-file",
+						"-",
+						"--expected-revision",
+						read,
+					],
 					atlas,
 					undefined,
 					"1. Something else.\n",

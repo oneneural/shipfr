@@ -268,7 +268,7 @@ export type ApiAccess = "read" | "write";
  * reads a file at a path the caller names, with the service's permissions. Two reads become writes with one input,
  * in `API_ACCESS_WRITE_WHEN`.
  */
-export const API_ACCESS: Readonly<Record<keyof ShipfrApi, ApiAccess>> = {
+const ACCESS = {
 	addProject: "write",
 	createProject: "write",
 	home: "read",
@@ -382,6 +382,193 @@ export const API_ACCESS: Readonly<Record<keyof ShipfrApi, ApiAccess>> = {
 	collectDiagnostics: "read",
 	checkHealth: "read",
 	pruneProject: "write",
+} as const satisfies Readonly<Record<keyof ShipfrApi, ApiAccess>>;
+
+export const API_ACCESS: Readonly<Record<keyof ShipfrApi, ApiAccess>> = ACCESS;
+
+/** The methods `API_ACCESS` classes `write`: those `API_GUARD` names a guard for. */
+export type WriteMethod = {
+	[M in keyof typeof ACCESS]: (typeof ACCESS)[M] extends "write" ? M : never;
+}[keyof typeof ACCESS];
+
+/**
+ * How a write keeps a caller from changing what it didn't see (ADR 0035), one class per write method:
+ *
+ * - `revision_required`: the caller names what it read, and a stale value is refused with nothing written.
+ * - `revision_optional`: takes the revision read, optionally; without one the write applies to what ShipFR reads under
+ *   the project lock, checked again at the write.
+ * - `create`: a new file or folder, named under the project lock, never written over.
+ * - `first_wins`: one answer with a fixed name; a second is a conflict.
+ * - `claim`: fenced by the holder's token and the claim's generation (ADR 0009).
+ * - `state`: names the state it wants, so a repeat, or a caller that saw an old state, can't undo another change.
+ * - `derived`: writes only what is rebuilt from the files.
+ * - `no_write`: writes nothing; classed `write` only to keep it from the read token.
+ */
+export type ApiGuardClass =
+	| "revision_required"
+	| "revision_optional"
+	| "create"
+	| "first_wins"
+	| "claim"
+	| "state"
+	| "derived"
+	| "no_write";
+
+/**
+ * A mode of a call, as its input selects it: each key, dotted for a nested one (`section.mode`), with the value it must
+ * have, or `true` for any value but `false` or `null` (as `isWriteCall` reads a key).
+ */
+export type ApiGuardWhen = Readonly<Record<string, string | true>>;
+
+/** A mode in which a method has another guard than its own, such as `editIssue` given a `body`. */
+export interface ApiGuardMode {
+	readonly when: ApiGuardWhen;
+	readonly class: ApiGuardClass;
+	/** The input keys this mode's guard reads: the revision read, or the idempotency key. */
+	readonly fields: readonly string[];
+}
+
+/** A write method's guard (ADR 0035), which the reference shows as `x-shipfr-guard`. */
+export interface ApiGuard {
+	readonly class: ApiGuardClass;
+	/**
+	 * The input keys the guard reads: the revision read (`expected_revision`, `plan_revision`, ...), a plan's digests,
+	 * or a create's `idempotency_key`. Dotted for a key in each item (`items.expected_revision`). Empty when it reads none.
+	 */
+	readonly fields: readonly string[];
+	/** The mode the class holds in, when only one does: `upgradeProject`'s revision is needed with `mode: "apply"`. */
+	readonly when?: ApiGuardWhen;
+	/** The modes that change the guard, a stricter one first. */
+	readonly modes?: readonly ApiGuardMode[];
+}
+
+const REVISION = ["expected_revision"] as const;
+const KEYED = ["idempotency_key"] as const;
+const BODY_REPLACE: ApiGuardMode = {
+	when: { body: true },
+	class: "revision_required",
+	fields: REVISION,
+};
+
+/**
+ * Every write method's guard (ADR 0035), exhaustive over `WriteMethod`, so a new write doesn't compile until it names
+ * one. Each `revision_required` field, and each mode that requires one, is refused without it as `invalid_input`
+ * (`details.reason: "revision_required"`) and stale as a 409 conflict, with nothing written. The reference
+ * (`x-shipfr-guard`) and the tests read it.
+ */
+export const API_GUARD: Readonly<Record<WriteMethod, ApiGuard>> = {
+	// The caller names what it read.
+	updateDoc: { class: "revision_required", fields: REVISION },
+	appendDoc: { class: "revision_required", fields: REVISION },
+	removeView: { class: "revision_required", fields: REVISION },
+	reviewPlan: { class: "revision_required", fields: ["plan_revision"] },
+	answerRequest: { class: "revision_required", fields: ["request_revision"] },
+	withdrawRequest: { class: "revision_required", fields: ["request_revision"] },
+	bulkEditIssues: { class: "revision_required", fields: ["items.expected_revision"] },
+	upgradeProject: {
+		class: "revision_required",
+		fields: ["plan_revision"],
+		when: { mode: "apply" },
+	},
+	// `plan_revision` when the project is in use (`conflict.target_changed`), for each of the three imports.
+	importBacklog: {
+		class: "revision_required",
+		fields: ["source_revision", "plan_revision"],
+		when: { mode: "apply" },
+	},
+	importBundle: {
+		class: "revision_required",
+		fields: ["source_revision", "config_revision", "plan_revision"],
+		when: { mode: "apply" },
+		modes: [{ when: { mode: "init" }, class: "create", fields: [] }],
+	},
+	importFile: {
+		class: "revision_required",
+		fields: ["source_revision", "config_revision", "plan_revision"],
+		when: { mode: "apply" },
+		modes: [{ when: { mode: "init" }, class: "create", fields: [] }],
+	},
+	pruneProject: { class: "revision_required", fields: ["expected"] },
+	// A splice of named fields; a whole-body replace (and a section set) needs the revision.
+	editIssue: {
+		class: "revision_optional",
+		fields: REVISION,
+		modes: [
+			BODY_REPLACE,
+			{ when: { "section.mode": "set" }, class: "revision_required", fields: REVISION },
+		],
+	},
+	rankIssue: { class: "revision_optional", fields: REVISION },
+	editMilestone: { class: "revision_optional", fields: REVISION, modes: [BODY_REPLACE] },
+	editEpic: { class: "revision_optional", fields: REVISION, modes: [BODY_REPLACE] },
+	editCycle: { class: "revision_optional", fields: REVISION, modes: [BODY_REPLACE] },
+	editRelease: {
+		class: "revision_optional",
+		fields: REVISION,
+		modes: [
+			BODY_REPLACE,
+			{ when: { regenerate_notes: true }, class: "revision_required", fields: REVISION },
+		],
+	},
+	editView: { class: "revision_optional", fields: REVISION, modes: [BODY_REPLACE] },
+	mountDocs: { class: "revision_optional", fields: REVISION },
+	unmountDocs: { class: "revision_optional", fields: REVISION },
+	useWorkflow: { class: "revision_optional", fields: REVISION },
+	submitIssue: { class: "revision_optional", fields: REVISION },
+	renameDoc: { class: "revision_optional", fields: ["plan"] },
+	// A new file or folder, never written over.
+	createIssue: { class: "create", fields: KEYED },
+	addComment: { class: "create", fields: KEYED },
+	addGitLink: { class: "create", fields: KEYED },
+	addEvidence: { class: "create", fields: KEYED },
+	askRequest: { class: "create", fields: KEYED },
+	cancelExecution: { class: "create", fields: KEYED },
+	retryExecution: { class: "create", fields: KEYED },
+	createMilestone: { class: "create", fields: KEYED },
+	createEpic: { class: "create", fields: KEYED },
+	createCycle: { class: "create", fields: KEYED },
+	createRelease: { class: "create", fields: KEYED },
+	saveView: { class: "create", fields: KEYED },
+	createDoc: { class: "create", fields: KEYED },
+	createProject: { class: "create", fields: [] },
+	createBackup: { class: "create", fields: [] },
+	restoreBackup: { class: "create", fields: [], when: { mode: "apply" } },
+	// One answer with a fixed name.
+	ackControl: { class: "first_wins", fields: [] },
+	// Fenced by the claim (and `nextIssue` with `claim`, a read otherwise).
+	claimIssue: { class: "claim", fields: [] },
+	renewClaim: { class: "claim", fields: [] },
+	releaseClaim: { class: "claim", fields: [] },
+	startExecution: { class: "claim", fields: [] },
+	resumeExecution: { class: "claim", fields: [] },
+	postProgress: { class: "claim", fields: [] },
+	postHandoff: { class: "claim", fields: [] },
+	// Names the state it wants.
+	addProject: {
+		class: "state",
+		fields: [],
+		modes: [
+			{ when: { copy: "fork" }, class: "revision_required", fields: REVISION },
+			{ when: { init: true }, class: "create", fields: [] },
+		],
+	},
+	relocateProject: { class: "state", fields: [] },
+	detachCheckout: { class: "state", fields: [] },
+	archiveProject: { class: "state", fields: [] },
+	unarchiveProject: { class: "state", fields: [] },
+	unregisterProject: { class: "state", fields: [] },
+	bindRepository: { class: "state", fields: [] },
+	unbindRepository: { class: "state", fields: [] },
+	setHome: { class: "state", fields: [] },
+	setSettings: { class: "state", fields: [] },
+	addAgent: { class: "state", fields: [] },
+	removeAgent: { class: "state", fields: [] },
+	revokeClaim: { class: "state", fields: [] },
+	resetClaims: { class: "state", fields: [] },
+	// Each issue checked against its revision as ShipFR read it.
+	moveUnfinished: { class: "state", fields: [] },
+	rebuildIndex: { class: "derived", fields: [] },
+	checkImportBundle: { class: "no_write", fields: [] },
 };
 
 /**

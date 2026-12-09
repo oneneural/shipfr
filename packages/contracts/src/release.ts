@@ -253,7 +253,7 @@ export interface EditReleaseInput extends SecretAllowance {
 	readonly due?: string | null;
 	readonly tag?: string | null;
 	readonly url?: string | null;
-	/** The new body: everything after the closing `---` line, as for `EditIssueInput.body`. */
+	/** The new body: everything after the closing `---` line, as for `EditIssueInput.body`; needs `expected_revision`. */
 	readonly body?: string;
 	/** `released` (ship) or `rolled_back` (roll back), any case; `planned` is never set again. */
 	readonly status?: string;
@@ -270,7 +270,7 @@ export interface EditReleaseInput extends SecretAllowance {
 	/**
 	 * Replace the body with the notes regenerated from the frozen `shipped` list (ADR 0031): only on a released or
 	 * rolled-back release (else `release.wrong_status`), and not with `body` or `status`. Show `releaseNotes`' diff
-	 * first, and pass its revision as `expected_revision`.
+	 * first, and pass its revision as `expected_revision`, which it needs (ADR 0035), as a new `body` does.
 	 */
 	readonly regenerate_notes?: boolean;
 	/** As for `EditIssueInput.expected_revision`. */

@@ -36,6 +36,7 @@ A milestone with an error is listed with its diagnostics and never written until
 
 `createMilestone` and `editMilestone` (`milestone-writes.ts`) run under the project lock, journaled as `milestone.create` and `milestone.edit`, and take an idempotency key like an issue write.
 An edit splices only the changed values into the bytes read, refused as `conflict.stale_revision` when the file is no longer at `expected_revision`.
+A new `body` replaces text the caller must have read, so it needs `expected_revision` ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#a-guard-on-every-write-ship-194-call-9)): without it, `invalid_input` with `details.reason: "revision_required"`, nothing written.
 An interrupted milestone write is settled when the service starts, as an issue write is.
 
 ## Change events

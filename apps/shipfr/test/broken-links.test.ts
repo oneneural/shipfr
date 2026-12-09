@@ -9,7 +9,7 @@ import type {
 	Outcome,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { machine, type Run, snapshot, success } from "./harness.ts";
+import { machine, type Run, revisionIn, snapshot, success } from "./harness.ts";
 import { serviceFiles, shipfr, startService } from "./service-harness.ts";
 import { mcpCall } from "./web-harness.ts";
 
@@ -46,7 +46,15 @@ async function atlas(m: M): Promise<string> {
 	expect((await m.run(["doc", "mount", "docs"], root)).code).toBe(0);
 	const body = join(m.home, "body.md");
 	writeFileSync(body, "Follow [the spec](docs/spec.md) and [the plan](docs/plan.md).\n");
-	expect((await m.run(["issue", "edit", "ATL-42", "--body-file", body], root)).code).toBe(0);
+	const read = await revisionIn(m, "issue", "ATL-42", root);
+	expect(
+		(
+			await m.run(
+				["issue", "edit", "ATL-42", "--body-file", body, "--expected-revision", read],
+				root,
+			)
+		).code,
+	).toBe(0);
 	return root;
 }
 

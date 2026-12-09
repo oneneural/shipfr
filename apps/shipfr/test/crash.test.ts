@@ -218,7 +218,19 @@ describe("a view write killed mid-way, retried with the same key", () => {
 			const { m, atlas } = await registered();
 			expect((await run(m, ["view", "save", "--name", "Gone"], atlas)).code).toBe(0);
 			expect((await run(m, ["view", "save", "--name", "Kept"], atlas)).code).toBe(0);
-			const args = ["view", "remove", "view-1", "--idempotency-key", KEY, "--json"];
+			const shown = await run(m, ["view", "show", "view-1", "--json"], atlas);
+			const { revision } = success<{ view: { revision: string } }>(shown).data.view;
+			// The revision it read, given again with the resend, as a resend gives its first input.
+			const args = [
+				"view",
+				"remove",
+				"view-1",
+				"--expected-revision",
+				revision,
+				"--idempotency-key",
+				KEY,
+				"--json",
+			];
 			await killed(m, args, atlas, point);
 
 			const retry = await run(m, args, atlas);

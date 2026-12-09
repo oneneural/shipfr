@@ -169,7 +169,7 @@ export interface EditCycleInput extends SecretAllowance {
 	readonly title?: string | null;
 	readonly starts?: string;
 	readonly ends?: string;
-	/** The new body: everything after the closing `---` line, as for `EditIssueInput.body`. */
+	/** The new body: everything after the closing `---` line, as for `EditIssueInput.body`; needs `expected_revision`. */
 	readonly body?: string;
 	/** As for `EditIssueInput.expected_revision`. */
 	readonly expected_revision?: string;

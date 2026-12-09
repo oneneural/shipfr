@@ -29,7 +29,7 @@ import type {
 import { createZipWriter, openZipFile } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { main } from "../src/compose.ts";
-import { failed, machine, type Run, snapshot, success } from "./harness.ts";
+import { failed, machine, type Run, revisionIn, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
 
 // SHIP-345.4, ADR 0032: `shipfr backup restore` on another machine, two temporary HOME and SHIPFR_HOME pairs. A
@@ -99,7 +99,18 @@ async function machineA(): Promise<{ a: M; root: string; backup: string; created
 	expect((await a.run(["project", "add"], root)).code).toBe(0);
 	writeFileSync(join(a.data, "review.key"), KEY, { mode: 0o600 });
 	const noted = await a.run(
-		["issue", "note", "ATL-42", "--section", "plan", "--set", "--body-file", "-"],
+		[
+			"issue",
+			"note",
+			"ATL-42",
+			"--section",
+			"plan",
+			"--set",
+			"--body-file",
+			"-",
+			"--expected-revision",
+			await revisionIn(a, "issue", "ATL-42", root),
+		],
 		root,
 		undefined,
 		`${PLAN}\n`,
@@ -521,7 +532,18 @@ describe("the review key's trust (AC-4)", () => {
 		expect((await b.run(["project", "add", "--init", "--key", "BCN"], own)).code).toBe(0);
 		expect((await b.run(["issue", "create", "--title", "Light the beacon"], own)).code).toBe(0);
 		const noted = await b.run(
-			["issue", "note", "BCN-1", "--section", "plan", "--set", "--body-file", "-"],
+			[
+				"issue",
+				"note",
+				"BCN-1",
+				"--section",
+				"plan",
+				"--set",
+				"--body-file",
+				"-",
+				"--expected-revision",
+				await revisionIn(b, "issue", "BCN-1", own),
+			],
 			own,
 			undefined,
 			`${PLAN}\n`,
@@ -854,7 +876,18 @@ describe("a crafted backup (review r1)", () => {
 		const { a, root, backup } = await machineA();
 		// A second backup of the same project, now with two approvals.
 		const noted = await a.run(
-			["issue", "note", "ATL-41", "--section", "plan", "--set", "--body-file", "-"],
+			[
+				"issue",
+				"note",
+				"ATL-41",
+				"--section",
+				"plan",
+				"--set",
+				"--body-file",
+				"-",
+				"--expected-revision",
+				await revisionIn(a, "issue", "ATL-41", root),
+			],
 			root,
 			undefined,
 			`${PLAN}\n`,

@@ -7,7 +7,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
 import { machine } from "./harness.ts";
-import { shipfr, startService } from "./service-harness.ts";
+import { revisionNow, shipfr, startService } from "./service-harness.ts";
 import { browser, forgetPlaces, js, PANE_COOKIE, shows, showsLive } from "./web-harness.ts";
 
 // SHIP-333.3 (ADR 0029, call 9): the inbox in a real browser (web-harness.ts) against the built binary and web build.
@@ -54,7 +54,18 @@ async function setup(
 	const planFile = join(m.root, "plan.md");
 	writeFileSync(planFile, "1. Write the install steps.\n2. Check them on a clean machine.\n");
 	const set = shipfr(
-		["issue", "note", "ATL-9", "--section", "plan", "--set", "--body-file", planFile],
+		[
+			"issue",
+			"note",
+			"ATL-9",
+			"--section",
+			"plan",
+			"--set",
+			"--body-file",
+			planFile,
+			"--expected-revision",
+			revisionNow("issue", "ATL-9", atlas, m),
+		],
 		atlas,
 		m,
 	);
