@@ -1,6 +1,6 @@
 # Contributing to ShipFR
 
-Thanks for helping. This page is the short version for people; [AGENTS.md](AGENTS.md) holds every rule in full, for you and for any coding agent you work with.
+Thanks for helping. This page is the short version for people; [AGENTS.md](AGENTS.md) holds every rule in full, for you and for any coding agent you work with. How ShipFR is built, and where each behaviour lives: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Ask, report or propose
 
@@ -12,7 +12,7 @@ Thanks for helping. This page is the short version for people; [AGENTS.md](AGENT
 
 ## Security
 
-Don't report a vulnerability in a public issue. Use GitHub's [private vulnerability reporting](https://github.com/oneneural/shipfr/security/advisories/new) instead. In scope: the local service, its token and what a browser may call without it, and any write to a user's files.
+Don't report a vulnerability in a public issue. Use GitHub's [private vulnerability reporting](https://github.com/oneneural/shipfr/security/advisories/new) instead, or email [security@oneneural.ai](mailto:security@oneneural.ai) if you can't use GitHub. In scope: the local service, its token and what a browser may call without it, and any write to a user's files. [SECURITY.md](SECURITY.md) has the supported versions and the full scope.
 
 ## Set up
 
@@ -26,6 +26,38 @@ pnpm check
 
 `pnpm check` builds everything, checks types, lint, formatting and unused code, then runs every test. [AGENTS.md](AGENTS.md#setup-and-commands) lists the other commands and how to run your build of `shipfr`.
 
+## Your first change
+
+1. Pick an issue labelled [good first issue](https://github.com/oneneural/shipfr/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22), and say in a comment that you're taking it.
+2. Branch from `main`:
+
+   ```bash
+   git switch -c fix/short-summary
+   ```
+
+3. Write a test that fails without your change, in the `test/` folder of the package you change, then make it pass. Run that package's tests on their own, for example core's:
+
+   ```bash
+   pnpm vitest run --project core
+   ```
+
+4. Run everything again:
+
+   ```bash
+   pnpm check
+   ```
+
+5. Commit with a sign-off. Git signs with your name and email, so set them once if you haven't:
+
+   ```bash
+   git config --global user.name "Your Name"
+   git config --global user.email you@example.com
+   git commit -s -am "fix(core): say what changed"
+   ```
+
+   `-a` commits the files Git already tracks; `git add` a new test file first.
+6. Run `pnpm release:pack` and `pnpm release:smoke`, which every pull request needs too ([Make a change](#make-a-change)). Then fork the repository on GitHub, push the branch to your fork and open a pull request, as [below](#pull-requests).
+
 ## Make a change
 
 1. Branch from `main`: `type/short-summary`, for example `fix/stale-claim-message`. The prefix gives your pull request its `type:` label, and the paths you change its `area:` labels.
@@ -35,6 +67,15 @@ pnpm check
 5. Run `pnpm check`, `pnpm release:pack` and `pnpm release:smoke`. All three must pass.
 
 Where things live and why: [ARCHITECTURE.md](ARCHITECTURE.md) and the [architecture decision records](docs/adr/README.md).
+
+## Changing the file format
+
+The file format is what a person edits by hand and what other tools read and write, so a change to it is a decision first:
+
+- **Open an issue first** and agree on the change with the maintainers before you build it.
+- **An ADR records it:** what changes, why, and what happens to files written before it ([how to write one](docs/adr/README.md)). The format today is [ADR 0001](docs/adr/0001-file-format-v1.md) and the records that amend it; what an edit may change is the [editing profile](packages/markdown/docs/editing-profile.md).
+- **The specification, its JSON Schemas and its conformance corpus change together,** in the same pull request as the code, so a tool checked against any one of them agrees with ShipFR.
+- **Files written before keep working.** A change they don't meet raises `schema_version` and adds an upgrade step, which `shipfr project upgrade` applies when the person asks; a read never rewrites a file ([ADR 0032](docs/adr/0032-backup-restore-and-format-upgrades.md#format-upgrades-calls-8-9)).
 
 ## Commits and sign-off
 

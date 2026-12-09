@@ -36,8 +36,12 @@ const PINNED_ADR_AGENTS = new Set(["ship-cl", "ship-cl5", "ship-cord-4"]);
 /** The documented example user of the docs' JSON and paths. */
 const EXAMPLE_USERS = new Set(["dana"]);
 
-/** Addresses the repo publishes on purpose: the Code of Conduct contact and the public remote's user. */
-const PUBLIC_ADDRESSES = new Set(["shipfr@oneneural.ai", "git@github.com"]);
+/** Addresses the repo publishes on purpose: the Code of Conduct and security contacts, and the public remote's user. */
+const PUBLIC_ADDRESSES = new Set([
+	"shipfr@oneneural.ai",
+	"security@oneneural.ai",
+	"git@github.com",
+]);
 const EXAMPLE_DOMAIN = /(?:^|\.)(?:example\.(?:com|org|net)|example|test|invalid|localhost)$/i;
 
 /** Record and milestone IDs the docs use as product examples (`--milestone m-1`, `doc show decision-1`). */
