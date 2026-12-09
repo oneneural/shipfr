@@ -155,18 +155,21 @@ describe("shipfr feedback", () => {
 		});
 	});
 
-	it("refuses both forms at once, an argument and --project, as usage errors", async () => {
-		for (const argv of [
-			["feedback", "--bug", "--idea"],
-			["feedback", "crash"],
-			["feedback", "--project", "ATL"],
-		]) {
+	it("refuses both forms at once, an argument and --project, as usage errors with the message users see", async () => {
+		for (const [argv, message] of [
+			[["feedback", "--bug", "--idea"], "Pick one form: --bug or --idea."],
+			[
+				["feedback", "crash"],
+				"Too many arguments for 'feedback'. Expected 0 arguments but got 1: crash.",
+			],
+			[["feedback", "--project", "ATL"], "feedback takes no --project."],
+		] as const) {
 			const result = await run([...argv, "--json"]);
 			expect(result.code, argv.join(" ")).toBe(2);
 			expect(JSON.parse(result.stdout)).toMatchObject({
 				ok: false,
 				command: "feedback",
-				error: { category: "invalid_argument" },
+				error: { code: "invalid_input", category: "invalid_argument", message },
 			});
 			expect(result.opened).toEqual([]);
 			expect(result.touched).toEqual([]);

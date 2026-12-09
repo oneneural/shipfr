@@ -11,13 +11,13 @@ import * as human from "../human.ts";
 import type { Runner } from "../runner.ts";
 
 // `shipfr feedback` (SHIP-366): opens GitHub's bug report or feature request form in the browser, filled in with the
-// ShipFR, OS and Node versions. It builds a link and nothing else: no project, no service, no request of its own. The
+// ShipFR and Node versions and the OS. It builds a link and nothing else: no project, no service, no request of its own. The
 // person reads the form and sends it, or not.
 export function registerFeedback(cli: Runner, program: Command): void {
 	program
 		.command("feedback")
 		.description(
-			"report a bug or suggest an idea on GitHub: opens the form in your browser with the ShipFR, OS and Node versions filled in. ShipFR sends nothing; you read the form and send it",
+			"report a bug or suggest an idea on GitHub: opens the form in your browser with the ShipFR and Node versions and the OS filled in. ShipFR sends nothing; you read the form and send it",
 		)
 		.option("--bug", "the bug report form (the default)")
 		.option("--idea", "the feature request form")
@@ -30,9 +30,6 @@ export function registerFeedback(cli: Runner, program: Command): void {
 				browser: boolean;
 				project?: string;
 			}>();
-			if (command.args.length > 0) {
-				return cli.usage(`feedback takes no argument: ${command.args[0]}.`);
-			}
 			if (options.project !== undefined) return cli.usage("feedback takes no --project.");
 			if (options.bug === true && options.idea === true) {
 				return cli.usage("Pick one form: --bug or --idea.");
