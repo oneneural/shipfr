@@ -78,7 +78,10 @@ function alive(pid: number): boolean {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Stops a service: SIGTERM (it removes its record and lock), then SIGKILL if it is still running after `ms`. */
+/**
+ * Stops a service: SIGTERM (it removes its record and lock), then SIGKILL if it is still running after `ms`, and waits
+ * up to `ms` more for it to be gone.
+ */
 async function stop(pid: number, ms = 5_000): Promise<void> {
 	try {
 		process.kill(pid, "SIGTERM");
@@ -93,6 +96,8 @@ async function stop(pid: number, ms = 5_000): Promise<void> {
 		} catch {
 			// It exited just now.
 		}
+		const killed = Date.now() + ms;
+		while (alive(pid) && Date.now() < killed) await sleep(25);
 	}
 }
 
@@ -123,7 +128,16 @@ export async function stopServices(dataFolder: string, ms = 5_000): Promise<void
 	const pids = new Set(
 		[pidIn(lock), pidIn(join(folder, "service.json"))].filter((pid) => pid !== null),
 	);
-	for (const service of services()) {
+	// A process list that can't be read now (ENOMEM or EAGAIN on a loaded machine) leaves the pids the files name, each
+	// still checked as this checkout's service before it is stopped, so the harness goes on to its next machine; the
+	// run's end check catches anything left.
+	let listed: Service[] = [];
+	try {
+		listed = services();
+	} catch {
+		// The files' pids alone.
+	}
+	for (const service of listed) {
 		if (dataFolderOf(service.pid) === dataFolder) pids.add(service.pid);
 	}
 	await Promise.all(
