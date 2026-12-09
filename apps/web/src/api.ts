@@ -18,6 +18,8 @@ import {
 	type ExecutionList,
 	type ExecutionShow,
 	type GitLinkList,
+	type HealthReport,
+	type HomeInfo,
 	type ImageShow,
 	type IndexStatus,
 	type IssueList,
@@ -37,6 +39,9 @@ import {
 	type SearchInput,
 	type SearchResult,
 	type ServiceStatus,
+	type SettingsShow,
+	type WorkflowView,
+	type WorkspaceInfo,
 } from "@shipfr/contracts";
 import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
 import type { ImageSource } from "./images.ts";
@@ -331,6 +336,45 @@ export const serviceStatusQuery = queryOptions({
 	staleTime: Number.POSITIVE_INFINITY,
 	retry: false,
 });
+
+/**
+ * The settings screen's reads of this machine (ADR 0034). The limits and retention (`showSettings`) are read again on
+ * `settings.changed`; health, the home and the data folder on any project change (`invalidationsFor`). Health, home and
+ * data folder are this machine's own: a page elsewhere is refused `local_only`, which the screen says, so none retries.
+ */
+export const settingsQuery = queryOptions({
+	queryKey: ["settings"],
+	queryFn: (): Promise<SettingsShow> => unwrap(service.showSettings()),
+	retry: false,
+});
+
+export const healthQuery = queryOptions({
+	queryKey: ["health"],
+	queryFn: (): Promise<HealthReport> =>
+		unwrap(service.checkHealth({ scope: { cwd: NO_FOLDER }, all: true })),
+	retry: false,
+});
+
+export const homeQuery = queryOptions({
+	queryKey: ["home"],
+	queryFn: (): Promise<HomeInfo> => unwrap(service.home()),
+	retry: false,
+});
+
+export const workspaceQuery = queryOptions({
+	queryKey: ["workspace"],
+	queryFn: (): Promise<WorkspaceInfo> => unwrap(service.workspace()),
+	retry: false,
+});
+
+/** A project's workflow (ADR 0012): its states and categories. Under the project's key, so its changes read it again. */
+export const workflowQuery = (projectUid: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "workflow"],
+		queryFn: (): Promise<WorkflowView> =>
+			unwrap(service.showWorkflow({ scope: { cwd: NO_FOLDER, project: projectUid } })),
+		retry: false,
+	});
 
 /** A project's descriptor as `showProject` reads it: its overview, repositories and mounts (SHIP-282.11). */
 export const projectQuery = (projectUid: string) =>

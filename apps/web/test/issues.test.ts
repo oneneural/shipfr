@@ -597,8 +597,31 @@ describe("invalidationsFor", () => {
 				["search"],
 				["index"],
 				["activity"],
+				// The settings screen's reads of this machine (ADR 0034).
+				["health"],
+				["home"],
+				["workspace"],
 			]);
 		}
+	});
+
+	it("refreshes only the settings on a setting's change (ADR 0034)", () => {
+		expect(
+			invalidationsFor({
+				type: "change",
+				cursor: "r.2",
+				at: "2026-12-09T12:00:00Z",
+				kind: "settings.changed",
+				origin: "shipfr",
+				project: null,
+				issue: null,
+				revision: null,
+				fields: null,
+				name: "limits.document_bytes",
+				previous: 1048576,
+				value: 2097152,
+			}),
+		).toStrictEqual([["settings"]]);
 	});
 
 	it("refreshes the project's issues on a claim change, so the list shows who holds each (SHIP-260)", () => {

@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, Ellipsis, X } from "lucide-react";
 import type { ReactElement } from "react";
 import { NO_FOLDER, projectsQuery, service } from "../api.ts";
+import { cn } from "../lib/cn.ts";
 import {
 	type ArchiveNotice,
 	archiveAction,
@@ -46,37 +47,9 @@ export function ProjectActions({
 	onState: (state: ArchiveState) => void;
 	onFocus: () => void;
 }): ReactElement {
-	const queryClient = useQueryClient();
 	const action = archiveAction(project);
 	const name = projectName(project);
-
-	const run = async (): Promise<void> => {
-		if (state.pending !== null) return;
-		const { change } = action;
-		onState({ pending: action.pending, notice: null });
-		const input = { cwd: NO_FOLDER, ref: project.uid };
-		const outcome =
-			change === "archive"
-				? await service.archiveProject(input)
-				: await service.unarchiveProject(input);
-		if (outcome.ok) {
-			await queryClient.invalidateQueries({ queryKey: ["projects"] });
-			onState({
-				pending: null,
-				notice: outcome.value.changed ? null : unchangedNotice(change, name),
-			});
-			return;
-		}
-		if (answerLost(outcome)) {
-			const list = await queryClient
-				.fetchQuery({ ...projectsQuery, staleTime: 0 })
-				.catch((): ProjectList | null => null);
-			const now = list?.projects.find((each) => each.uid === project.uid);
-			onState({ pending: null, notice: lostNotice(change, name, now) });
-			return;
-		}
-		onState({ pending: null, notice: archiveRefusal(outcome.error) });
-	};
+	const run = useArchive(project, state, onState);
 
 	return (
 		<Menu>
@@ -118,20 +91,65 @@ export function ProjectActions({
 	);
 }
 
+/**
+ * Archives or unarchives a project as `archiveAction` says, by its UID, and tells `onState` how it went: pending while
+ * sent, then a note or a refusal (SHIP-301). The projects page's row menu and the project's settings use it.
+ */
+export function useArchive(
+	project: ProjectListItem,
+	state: ArchiveState,
+	onState: (state: ArchiveState) => void,
+): () => Promise<void> {
+	const queryClient = useQueryClient();
+	const action = archiveAction(project);
+	const name = projectName(project);
+
+	return async (): Promise<void> => {
+		if (state.pending !== null) return;
+		const { change } = action;
+		onState({ pending: action.pending, notice: null });
+		const input = { cwd: NO_FOLDER, ref: project.uid };
+		const outcome =
+			change === "archive"
+				? await service.archiveProject(input)
+				: await service.unarchiveProject(input);
+		if (outcome.ok) {
+			await queryClient.invalidateQueries({ queryKey: ["projects"] });
+			onState({
+				pending: null,
+				notice: outcome.value.changed ? null : unchangedNotice(change, name),
+			});
+			return;
+		}
+		if (answerLost(outcome)) {
+			const list = await queryClient
+				.fetchQuery({ ...projectsQuery, staleTime: 0 })
+				.catch((): ProjectList | null => null);
+			const now = list?.projects.find((each) => each.uid === project.uid);
+			onState({ pending: null, notice: lostNotice(change, name, now) });
+			return;
+		}
+		onState({ pending: null, notice: archiveRefusal(outcome.error) });
+	};
+}
+
 /** Under the row: "Archiving…" while sent, then a refusal or a note beside the project, until dismissed. */
 export function ArchiveStatus({
 	state,
 	onDismiss,
+	inset = "px-6 pb-3 pl-12",
 }: {
 	state: ArchiveState;
 	onDismiss: () => void;
+	/** Its padding: under a row, the row's indent. */
+	inset?: string;
 }): ReactElement | null {
 	if (state.pending !== null) {
 		return (
 			<p
 				data-project-pending=""
 				role="status"
-				className="px-6 pb-3 pl-12 text-muted-foreground text-sm"
+				className={cn(inset, "text-muted-foreground text-sm")}
 			>
 				{state.pending}
 			</p>
@@ -143,7 +161,7 @@ export function ArchiveStatus({
 		<div
 			data-project-refusal={notice.tone}
 			role={notice.tone === "refused" ? "alert" : "status"}
-			className="flex items-start gap-2 px-6 pb-3 pl-12 text-sm"
+			className={cn(inset, "flex items-start gap-2 text-sm")}
 		>
 			<div className="flex min-w-0 flex-1 flex-col gap-1">
 				<p className={notice.tone === "refused" ? "text-destructive" : undefined}>

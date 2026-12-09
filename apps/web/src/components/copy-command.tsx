@@ -36,3 +36,39 @@ export function CopyCommand({ command }: { command: string }): ReactElement {
 		</div>
 	);
 }
+
+/**
+ * A command in a settings row (ADR 0034): the command in Geist Mono, then a quiet button that copies it. Smaller than
+ * `CopyCommand`, for a row that already says what the command does. `data-command` holds the command.
+ */
+export function InlineCommand({ command }: { command: string }): ReactElement {
+	const [copied, setCopied] = useState(false);
+	useEffect(() => {
+		if (!copied) return;
+		const timer = setTimeout(() => setCopied(false), 1000);
+		return () => clearTimeout(timer);
+	}, [copied]);
+	return (
+		<span data-command={command} className="flex min-w-0 max-w-full items-center gap-1">
+			<code className="min-w-0 truncate rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[12px] text-foreground/90">
+				{command}
+			</code>
+			<Tooltip content={copied ? "Copied" : "Copy command"}>
+				<Button
+					variant="ghost"
+					size="icon"
+					aria-label={copied ? "Copied" : `Copy ${command}`}
+					onClick={() => {
+						void navigator.clipboard?.writeText(command).then(() => setCopied(true));
+					}}
+				>
+					{copied ? (
+						<Check className="animate-in fade-in zoom-in-75 text-primary duration-200" />
+					) : (
+						<Copy />
+					)}
+				</Button>
+			</Tooltip>
+		</span>
+	);
+}

@@ -401,6 +401,35 @@ describe("the network setting on", () => {
 		expect(calls.map(([name]) => name)).toStrictEqual(["checkHealth", "checkHealth"]);
 	});
 
+	it("answers home and workspace to a page on this machine only, and showSettings to any page (ADR 0034)", async () => {
+		const { send, calls, fromPage } = setup();
+		for (const path of [API_ROUTES.home, API_ROUTES.workspace]) {
+			const elsewhere = await send(`${NETWORK}${path}`, { headers: fromPage(NETWORK), body: "{}" });
+			expect(await refusal(elsewhere), path).toStrictEqual({ status: 403, reason: "local_only" });
+		}
+		expect(calls).toStrictEqual([]);
+		for (const path of [API_ROUTES.home, API_ROUTES.workspace]) {
+			const here = await send(`${LOOPBACK}${path}`, {
+				peer: "127.0.0.1",
+				headers: fromPage(LOOPBACK),
+				body: "{}",
+			});
+			expect(here.status, path).toBe(200);
+		}
+		// The limits and retention name no path: a page on the network reads them too, and never sets one.
+		const settings = await send(`${NETWORK}${API_ROUTES.showSettings}`, {
+			headers: fromPage(NETWORK),
+			body: "{}",
+		});
+		expect(settings.status).toBe(200);
+		const set = await send(`${NETWORK}${API_ROUTES.setSettings}`, {
+			headers: fromPage(NETWORK),
+			body: JSON.stringify({ name: "limits.bulk_items", value: 5000 }),
+		});
+		expect(await refusal(set)).toStrictEqual({ status: 401, reason: "token" });
+		expect(calls.map(([name]) => name)).toStrictEqual(["home", "workspace", "showSettings"]);
+	});
+
 	it("refuses a browser on a public peer, whatever it sends", async () => {
 		const { send, calls, fromPage } = setup();
 		for (const [url, method] of [

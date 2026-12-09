@@ -610,11 +610,14 @@ export type QueryPrefix = readonly string[];
  * `title` (or one made outside ShipFR, whose fields aren't known): a frontmatter key added or removed moves the body's
  * lines. The project's requests (`["requests", uid]`, read by the sidebar on every page) only for a request's event, a
  * project change, an issue made, renamed or deleted, and an issue file edited outside ShipFR, whose `id` may have
- * changed (a request names its issue by ID).
+ * changed (a request names its issue by ID). A project change also makes the settings screen's machine reads stale
+ * (`["health"]`, `["home"]`, `["workspace"]`: the registry, a checkout or a path changed); a setting's change
+ * (`settings.changed`, ADR 0034) only the settings (`["settings"]`).
  */
 export function invalidationsFor(event: ServiceEvent): readonly QueryPrefix[] | "all" {
 	if (event.type === "resync") return "all";
 	if (event.type !== "change") return [];
+	if (event.kind === "settings.changed") return [["settings"]];
 	const project = ["project", event.project.uid];
 	// A renewal or a progress report makes no activity entry (ADR 0024): the Activity pages aren't read again for it.
 	const derived = [
@@ -631,9 +634,12 @@ export function invalidationsFor(event: ServiceEvent): readonly QueryPrefix[] | 
 			: [];
 	const claims = touchesClaims(event.kind) ? [["live-claims"]] : [];
 	return event.kind.startsWith("project.")
-		? [["projects"], project, ...requests, ...claims, ...links, ...derived]
+		? [["projects"], project, ...requests, ...claims, ...links, ...derived, ...MACHINE_READS]
 		: [project, ...requests, ...claims, ...links, ...derived];
 }
+
+/** The settings screen's reads of this machine that a project change can make stale (ADR 0034). */
+const MACHINE_READS: readonly QueryPrefix[] = [["health"], ["home"], ["workspace"]];
 
 /** A change after which the live claims across the projects may read differently: a claim's, an execution's or a project's. */
 function touchesClaims(kind: string): boolean {

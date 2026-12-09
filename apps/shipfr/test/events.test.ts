@@ -101,7 +101,7 @@ describe("the service's event stream", () => {
 		await diagnosed(() => until(() => watcher.changes().filter((c) => !gap(c)).length >= 6));
 		await new Promise((resolve) => setTimeout(resolve, 400));
 		const gone = watcher.changes().filter(gap);
-		expect(gone.map((c) => [c.project.path, c.revision === null])).toStrictEqual(
+		expect(gone.map((c) => [c.project?.path, c.revision === null])).toStrictEqual(
 			gone.length === 0
 				? []
 				: [
@@ -223,6 +223,48 @@ describe("the service's event stream", () => {
 			["project.edited", "shipfr", ["documentation"], revisionOf(mounted, ["revision"])],
 			["project.edited", "shipfr", ["documentation"], revisionOf(unmounted, ["revision"])],
 			["issue.edited", "external", null, expect.stringMatching(/^sha256:/)],
+		]);
+	});
+
+	it("gets settings.changed for a setting set or unset through the service, and none for one left as it was (ADR 0034)", async () => {
+		const m = machine();
+		await startService(m);
+		const watcher = await watch(m);
+
+		expect(shipfr(["settings", "set", "limits.document_bytes", "2MiB"], m.home, m).code).toBe(0);
+		expect(shipfr(["settings", "set", "limits.document_bytes", "2MiB"], m.home, m).code).toBe(0);
+		expect(shipfr(["settings", "unset", "limits.document_bytes"], m.home, m).code).toBe(0);
+		await watcher.settle(2);
+		expect(
+			watcher.changes().map((c) =>
+				c.kind === "settings.changed"
+					? {
+							kind: c.kind,
+							origin: c.origin,
+							project: c.project,
+							name: c.name,
+							previous: c.previous,
+							value: c.value,
+						}
+					: c,
+			),
+		).toStrictEqual([
+			{
+				kind: "settings.changed",
+				origin: "shipfr",
+				project: null,
+				name: "limits.document_bytes",
+				previous: 1024 * 1024,
+				value: 2 * 1024 * 1024,
+			},
+			{
+				kind: "settings.changed",
+				origin: "shipfr",
+				project: null,
+				name: "limits.document_bytes",
+				previous: 2 * 1024 * 1024,
+				value: 1024 * 1024,
+			},
 		]);
 	});
 
