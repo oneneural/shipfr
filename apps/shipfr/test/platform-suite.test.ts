@@ -38,6 +38,20 @@ function silentSkips(source: string): number[] {
 	return lines;
 }
 
+/**
+ * Where a test's title says it is skipped, `skipped(…)`, but the test always runs: a plain `it(`, `test(` or
+ * `describe(` (the second Windows run ran two such tests and failed them). The line of each.
+ */
+function unskipped(source: string): number[] {
+	const lines: number[] = [];
+	for (const call of source.matchAll(
+		/\b(?:it|test|describe)(?:\.(?:only|concurrent|sequential))*\(\s*skipped\(/g,
+	)) {
+		lines.push(source.slice(0, call.index).split("\n").length);
+	}
+	return lines;
+}
+
 /** The index of the parenthesis that closes the one opened just before `from`. */
 function closing(source: string, from: number): number {
 	let depth = 1;
@@ -84,6 +98,28 @@ describe("the platform suite", () => {
 			silentSkips(readFileSync(`${repository}${file}`, "utf8")).map((line) => `${file}:${line}`),
 		);
 		expect(silent).toStrictEqual([]);
+	});
+
+	it("runs no test whose title says it is skipped", () => {
+		const running = PLATFORM_FILES.flatMap((file) =>
+			unskipped(readFileSync(`${repository}${file}`, "utf8")).map((line) => `${file}:${line}`),
+		);
+		expect(running).toStrictEqual([]);
+	});
+
+	it("finds a test titled skipped that always runs", () => {
+		expect(
+			unskipped(
+				[
+					'it.skipIf(WHY !== undefined)(skipped("reads a pipe", WHY), () => {});',
+					'it(\n\tskipped("refuses port 1", lowPortWhy()),\n\t() => {},\n);',
+					'describe(skipped("on Linux", WHY), () => {});',
+					'test.concurrent( skipped("x", WHY), () => {});',
+					'const title = skipped("reads a pipe", WHY);',
+					"it(title, () => {});",
+				].join("\n"),
+			),
+		).toStrictEqual([2, 6, 7]);
 	});
 
 	it("finds a skip that names no reason", () => {

@@ -184,9 +184,12 @@ describe("asking Git where a folder is", spawns, () => {
 		expect(refused.kind === "unavailable" && refused.message).toContain(deep);
 		expect(await windows.checkout(deep, null)).toStrictEqual(refused);
 		expect(await windows.origin(deep)).toBeNull();
-		expect(await createGitReader({ env: s.env, platform: "linux" }).inspect(deep)).toStrictEqual({
-			kind: "none",
-		});
+		// Only a host that isn't Windows can run Git there: on Windows the real Git can't enter it either.
+		if (process.platform !== "win32") {
+			expect(await createGitReader({ env: s.env, platform: "linux" }).inspect(deep)).toStrictEqual({
+				kind: "none",
+			});
+		}
 		// A missing folder is none on every system, long or not.
 		expect(await windows.inspect(join(deep, "gone"))).toStrictEqual({ kind: "none" });
 	});
