@@ -14,7 +14,8 @@ import { createRunner } from "../src/runner.ts";
 // SHIP-364.7, ADR 0036: `shipfr completion powershell` gives a Register-ArgumentCompleter script from the command
 // table, for PowerShell 7 and Windows PowerShell 5.1. Without PowerShell, its tables are read here and checked
 // against the command table and bash's lookups, and its code against the syntax 5.1 reads; where pwsh (or Windows'
-// powershell.exe) is installed, as on Windows (platforms.yml), TabExpansion2 completes through it.
+// powershell.exe) is installed, as on Windows (platforms.yml), TabExpansion2 completes through it. A line that
+// completes nothing there says why: the token at the cursor, and what the completer answers when called directly.
 
 const VERSION = "1.2.3";
 
@@ -46,14 +47,14 @@ function tables(text: string): {
 	const dictionaries = new Map<string, Map<string, string | string[]>>();
 	const list = (value: string): string[] =>
 		[...value.matchAll(/'(?:[^']|'')*'/g)].map((match) => unquote(match[0]));
-	for (const [, name, key, value] of text.matchAll(/^\t\$(\w+)\[('(?:[^']|'')*')\] = (.*)$/gm)) {
+	for (const [, name, key, value] of text.matchAll(/^\t+\$(\w+)\[('(?:[^']|'')*')\] = (.*)$/gm)) {
 		if (name === undefined || key === undefined || value === undefined) continue;
 		const dictionary = dictionaries.get(name) ?? new Map<string, string | string[]>();
 		dictionaries.set(name, dictionary);
 		if (dictionary.has(unquote(key))) throw new Error(`${name} sets ${key} twice`);
 		dictionary.set(unquote(key), value.startsWith("@(") ? list(value) : unquote(value));
 	}
-	const common = /^\t\$common = (@\(.*\))$/m.exec(text)?.[1] ?? "";
+	const common = /^\t+\$common = (@\(.*\))$/m.exec(text)?.[1] ?? "";
 	return { dictionaries, common: list(common) };
 }
 
@@ -84,16 +85,56 @@ const names = (pairs: string | string[] | undefined): string[] =>
 
 describe("shipfr completion powershell", () => {
 	it("registers one native completer for shipfr and npm's two shims, naming its version and how to load it", () => {
-		expect(script.split("\n").slice(0, 6)).toStrictEqual([
+		const lines = script.split("\n");
+		expect(lines.slice(0, 8)).toStrictEqual([
 			`# shipfr completion for powershell, from ShipFR ${VERSION}. Load it again after an upgrade.`,
 			"# Load it in this shell:  shipfr completion powershell | Out-String | Invoke-Expression",
 			"# Load it in every shell: add that line to your profile, the file $PROFILE names.",
-			"# It works in PowerShell 7 and in Windows PowerShell 5.1.",
+			"# It works in PowerShell 7 and in Windows PowerShell 5.1, where it also defines TabExpansion.",
 			"# It never runs ShipFR: every command, flag and fixed value it completes is written below.",
-			"Register-ArgumentCompleter -Native -CommandName 'shipfr', 'shipfr.cmd', 'shipfr.ps1' -ScriptBlock {",
+			// A scope of its own: in PowerShell 7 loading it defines nothing else.
+			"& {",
+			"\t$complete = {",
+			"\t\tparam($wordToComplete, $commandAst, $cursorPosition)",
 		]);
-		expect(script.endsWith("\n}\n")).toBe(true);
+		// The completer's block closes before it is registered, at the script's own level.
+		const registered = lines.indexOf(
+			"\tRegister-ArgumentCompleter -Native -CommandName 'shipfr', 'shipfr.cmd', 'shipfr.ps1' -ScriptBlock $complete",
+		);
+		expect(lines[registered - 1]).toBe("\t}");
+		expect(
+			lines.slice(8, registered - 1).every((line) => line === "" || line.startsWith("\t\t")),
+		).toBe(true);
+		expect(script.endsWith("\n\t}\n}\n")).toBe(true);
 		expect(script.match(/Register-ArgumentCompleter/g)).toHaveLength(1);
+	});
+
+	// Windows PowerShell 5.1 has no case for a bare `--` in its completion (PowerShell 6.0 added it), so it calls no
+	// completer there; it calls a function named TabExpansion first, if there is one (PowerShell 7.4 stopped). Where 5.1
+	// runs, "powershell completes" below proves it; here, that the hook is 5.1's only and passes other lines on.
+	it("in Windows PowerShell 5.1 only, answers a bare -- through TabExpansion and passes every other line on", () => {
+		const lines = script.split("\n");
+		const gate = lines.indexOf("\tif ($PSVersionTable.PSVersion.Major -lt 6) {");
+		expect(gate).toBeGreaterThan(0);
+		const hook = lines.slice(gate, lines.indexOf("\t}", gate) + 1);
+		expect(lines.slice(gate + hook.length)).toStrictEqual(["}", ""]);
+		// The function TabExpansion before it, taken before this one replaces it, gets every line this one doesn't answer.
+		expect(hook.slice(1, 4)).toStrictEqual([
+			"\t\t$previous = $null",
+			"\t\t$defined = Get-Item -Path 'function:TabExpansion' -ErrorAction Ignore",
+			"\t\tif ($null -ne $defined) { $previous = $defined.ScriptBlock }",
+		]);
+		expect(hook).toContain("\t\t\tparam($line, $lastWord)");
+		expect(hook).toContain("\t\t\tif ($lastWord -ceq '--') {");
+		expect(hook).toContain(
+			"\t\t\t\t\tif (@('shipfr', 'shipfr.cmd', 'shipfr.ps1') -contains $name) {",
+		);
+		expect(hook).toContain("\t\t\t\t\t\treturn & $complete '--' $command $line.Length");
+		expect(hook).toContain("\t\t\tif ($null -ne $previous) { & $previous $line $lastWord }");
+		expect(hook.at(-2)).toBe(
+			"\t\tSet-Item -Path 'function:global:TabExpansion' -Value $hook.GetNewClosure()",
+		);
+		expect(script.match(/TabExpansion'/g)).toHaveLength(2);
 	});
 
 	it("is ASCII, so Windows PowerShell 5.1 reads a saved copy the same in any code page", () => {
@@ -293,22 +334,61 @@ beforeAll(() => {
 	writeFileSync(join(work, "backlog.csv"), "title\n");
 	saved = join(root, "shipfr.ps1");
 	writeFileSync(saved, script);
-	// Loads the script as a profile would, then completes each line of a file with the cursor at its end, printing the
-	// completions of each on one line, separated by \x1f.
+	// Runs the file -Before names, if any, then loads the script as a profile would, then completes each line of a file with the
+	// cursor at its end, printing the completions of each on one line, separated by \x1f. A line that completes nothing
+	// gets, after \x1e, why: PowerShell's version, the token at the cursor, whether a TabExpansion is defined (Windows
+	// PowerShell 5.1 calls it first) and what the script's completer, $complete, answers when called directly.
 	driver = join(root, "driver.ps1");
 	writeFileSync(
 		driver,
 		[
-			"param([string]$Script, [string]$Lines)",
+			"param([string]$Script, [string]$Lines, [string]$Before = '')",
 			// Progress records ("Preparing modules for first use") go to a redirected stderr as CLIXML.
 			"$ProgressPreference = 'SilentlyContinue'",
 			"$ErrorActionPreference = 'Stop'",
-			"Get-Content -Raw -LiteralPath $Script | Invoke-Expression",
+			"if ($Before -ne '') { Get-Content -Raw -LiteralPath $Before | Invoke-Expression }",
+			"$text = Get-Content -Raw -LiteralPath $Script",
+			"$text | Invoke-Expression",
+			"function Why([string]$line) {",
+			"\ttry {",
+			"\t\t$tokens = $null",
+			"\t\t$errors = $null",
+			"\t\t$ast = [System.Management.Automation.Language.Parser]::ParseInput($line, [ref]$tokens, [ref]$errors)",
+			"\t\t$at = $null",
+			"\t\tforeach ($token in $tokens) {",
+			"\t\t\tif ($token.Kind -ne 'EndOfInput' -and $token.Extent.EndOffset -eq $line.Length) { $at = $token }",
+			"\t\t}",
+			"\t\t$word = ''",
+			"\t\t$kind = 'none, a new word'",
+			"\t\tif ($null -ne $at) { $word = $at.Text; $kind = [string]$at.Kind }",
+			"\t\t$command = $null",
+			"\t\tforeach ($node in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true)) { $command = $node }",
+			"\t\t$whole = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$null)",
+			"\t\t$assigned = $whole.Find({ $args[0] -is [System.Management.Automation.Language.AssignmentStatementAst] -and $args[0].Left.Extent.Text -eq '$complete' }, $true)",
+			"\t\t$block = $assigned.Right.Extent.Text",
+			"\t\t$complete = [scriptblock]::Create($block.Substring(1, $block.Length - 2))",
+			"\t\t$direct = 'no command at the cursor'",
+			"\t\tif ($null -ne $command) {",
+			"\t\t\t$words = @(& $complete $word $command $line.Length | ForEach-Object { $_.CompletionText })",
+			"\t\t\t$direct = 'nothing'",
+			"\t\t\tif ($words.Count -gt 0) { $direct = ($words | Select-Object -First 4) -join ' ' }",
+			"\t\t\tif ($words.Count -gt 4) { $direct = $direct + ' and ' + ($words.Count - 4) + ' more' }",
+			"\t\t}",
+			"\t\t$hook = 'none'",
+			"\t\tif (Test-Path -Path 'function:TabExpansion') { $hook = 'defined' }",
+			`\t\treturn "PowerShell $($PSVersionTable.PSVersion), the token at the cursor $kind '$word', TabExpansion $hook, the completer called directly answers $direct"`,
+			"\t} catch {",
+			`\t\treturn "no reason found: $_"`,
+			"\t}",
+			"}",
 			"$separator = [string][char]0x1f",
+			"$because = [string][char]0x1e",
 			"foreach ($line in [System.IO.File]::ReadAllLines($Lines)) {",
 			"\t$found = TabExpansion2 -inputScript $line -cursorColumn $line.Length",
 			"\t$texts = @($found.CompletionMatches | ForEach-Object { $_.CompletionText })",
-			"\t[Console]::Out.WriteLine($texts -join $separator)",
+			"\t$out = $texts -join $separator",
+			"\tif ($texts.Count -eq 0) { $out = $because + ((Why $line) -replace '\s+', ' ') }",
+			"\t[Console]::Out.WriteLine($out)",
 			"}",
 			"",
 		].join("\n"),
@@ -340,8 +420,32 @@ function withoutProgress(stderr: string): string {
 	return stderr.startsWith("#< CLIXML") && rest === "" ? "" : stderr;
 }
 
+/** What PowerShell completed for a line and, when that is nothing, why: the driver's diagnosis. */
+interface Answer {
+	readonly words: string[];
+	readonly why: string;
+}
+
+/** The driver's line for one completion: the words separated by \x1f, else \x1e and why there are none. */
+function readAnswer(line: string): Answer {
+	const [words = "", why = ""] = line.split("\x1e");
+	return { words: words.split("\x1f").filter((word) => word !== ""), why };
+}
+
+interface Options {
+	/** PATH for PowerShell, in place of this one. */
+	readonly path?: string;
+	/** PowerShell run before the script loads, as a profile's earlier lines would. */
+	readonly before?: string;
+}
+
 /** What PowerShell completes for each line, with the cursor at its end; one PowerShell runs every line. */
-function complete(shell: Shell, lines: readonly string[], path?: string): string[][] {
+function complete(shell: Shell, lines: readonly string[], options: Options = {}): string[][] {
+	return answers(shell, lines, options).map((answer) => answer.words);
+}
+
+/** The same, each with why it completes nothing when it does. */
+function answers(shell: Shell, lines: readonly string[], options: Options = {}): Answer[] {
 	const file = join(root, `lines-${shell}.txt`);
 	writeFileSync(file, `${lines.join("\n")}\n`);
 	const result = spawnSync(
@@ -357,21 +461,26 @@ function complete(shell: Shell, lines: readonly string[], path?: string): string
 			saved,
 			"-Lines",
 			file,
+			...(options.before === undefined ? [] : ["-Before", before(shell, options.before)]),
 		],
 		{
 			cwd: work,
 			encoding: "utf8",
 			windowsHide: true,
-			env: path === undefined ? process.env : withPath(path),
+			env: options.path === undefined ? process.env : withPath(options.path),
 		},
 	);
 	if (result.error !== undefined) throw result.error;
 	expect(withoutProgress(result.stderr), `${shell} wrote to stderr`).toBe("");
 	expect(result.status).toBe(0);
-	return result.stdout
-		.split(/\r?\n/)
-		.slice(0, lines.length)
-		.map((line) => line.split("\x1f").filter((word) => word !== ""));
+	return result.stdout.split(/\r?\n/).slice(0, lines.length).map(readAnswer);
+}
+
+/** A file holding PowerShell to run first, so no quoting of a command line reaches it. */
+function before(shell: Shell, text: string): string {
+	const file = join(root, `before-${shell}.ps1`);
+	writeFileSync(file, `${text}\n`);
+	return file;
 }
 
 for (const shell of SHELLS) {
@@ -383,18 +492,22 @@ for (const shell of SHELLS) {
 
 	describe.skipIf(why !== undefined)(skipped(`${shell} completes`, why), () => {
 		it("commands, subcommands and flags, leaving hidden ones out", spawns, () => {
-			const [is, top, show, dep, mcp, direction, project, version, alias, after] = complete(shell, [
-				"shipfr is",
-				"shipfr ",
-				"shipfr issue sh",
-				"shipfr issue dep a",
-				"shipfr mcp s",
-				"shipfr issue list --dir",
-				"shipfr --pro",
-				"shipfr issue list --vers",
-				"shipfr doc edit --cl",
-				"shipfr --project issue issue li",
-			]);
+			const [is, top, show, dep, mcp, direction, project, version, alias, after, bare] = complete(
+				shell,
+				[
+					"shipfr is",
+					"shipfr ",
+					"shipfr issue sh",
+					"shipfr issue dep a",
+					"shipfr mcp s",
+					"shipfr issue list --dir",
+					"shipfr --pro",
+					"shipfr issue list --vers",
+					"shipfr doc edit --cl",
+					"shipfr --project issue issue li",
+					"shipfr --",
+				],
+			);
 			expect(is).toStrictEqual(["issue"]);
 			expect(top).toContain("completion");
 			expect(top).toContain("doctor");
@@ -407,7 +520,41 @@ for (const shell of SHELLS) {
 			expect(version).toStrictEqual([]);
 			expect(alias).toStrictEqual(["--clear"]);
 			expect(after).toStrictEqual(["list", "link", "links"]);
+			// A bare --: Windows PowerShell 5.1 answers it through the script's TabExpansion.
+			expect(bare).toEqual(expect.arrayContaining(["--json", "--project", "--help"]));
+			expect((bare ?? []).every((word) => word.startsWith("--"))).toBe(true);
 		});
+
+		// In Windows PowerShell 5.1, a TabExpansion defined before the script's still answers every line the script's
+		// doesn't. The script defines none in PowerShell 6 and later, and 7.4 and later call none.
+		const tabExpansion =
+			shell === "pwsh"
+				? "the script defines TabExpansion in Windows PowerShell 5.1 only"
+				: undefined;
+		it.skipIf(tabExpansion !== undefined)(
+			skipped(
+				"with a TabExpansion defined before it, which keeps answering its own lines",
+				tabExpansion,
+			),
+			spawns,
+			() => {
+				const [own, flags, other] = complete(
+					shell,
+					["other --x", "shipfr issue dep --", "other --"],
+					{
+						before: [
+							"function global:TabExpansion($line, $lastWord) {",
+							"\tif ($lastWord -ceq '--x') { 'from-before' }",
+							"}",
+						].join("\n"),
+					},
+				);
+				expect(own).toStrictEqual(["from-before"]);
+				expect(flags).toContain("--expected-revision");
+				expect((flags ?? []).every((word) => word.startsWith("--"))).toBe(true);
+				expect(other).toStrictEqual([]);
+			},
+		);
 
 		it("fixed values, after a flag, with = and as arguments", spawns, () => {
 			const [spaced, joined, clients, settings, shells, sort] = complete(shell, [
@@ -444,12 +591,19 @@ for (const shell of SHELLS) {
 			writeFileSync(join(bin, "shipfr.ps1"), "#!/usr/bin/env pwsh\nexit 0\n");
 			writeFileSync(join(bin, "shipfr.cmd"), "@exit /b 0\r\n");
 			const separator = process.platform === "win32" ? ";" : ":";
-			const answers = complete(
+			const found = complete(
 				shell,
-				["shipfr is", "shipfr.cmd is", "shipfr.ps1 is", "shipfr issue list --dir"],
-				`${bin}${separator}${process.env.PATH ?? process.env.Path ?? ""}`,
+				[
+					"shipfr is",
+					"shipfr.cmd is",
+					"shipfr.ps1 is",
+					"shipfr issue list --dir",
+					"shipfr.ps1 issue dep --",
+				],
+				{ path: `${bin}${separator}${process.env.PATH ?? process.env.Path ?? ""}` },
 			);
-			expect(answers).toStrictEqual([["issue"], ["issue"], ["issue"], ["--direction"]]);
+			expect(found.slice(0, 4)).toStrictEqual([["issue"], ["issue"], ["issue"], ["--direction"]]);
+			expect(found[4]).toContain("--expected-revision");
 		});
 
 		// A new command or flag is in the table, so it completes with no edit here.
@@ -483,13 +637,17 @@ for (const shell of SHELLS) {
 				const first = entry.arguments[0];
 				if (!children && first?.choices) ask([...entry.path, ""], first.choices, true);
 			}
-			const answers = complete(shell, lines);
+			const found = answers(shell, lines);
 			const wrong = expected.flatMap(({ has, exact }, index) => {
-				const got = answers[index] ?? [];
+				const { words: got, why } = found[index] ?? {
+					words: [],
+					why: "PowerShell printed no line",
+				};
 				const ok = exact
 					? JSON.stringify(got) === JSON.stringify(has)
 					: has.every((word) => got.includes(word));
-				return ok ? [] : [`${lines[index]}: ${got.join(" ")} (wanted ${has.join(" ")})`];
+				const because = why === "" ? "" : `; why: ${why}`;
+				return ok ? [] : [`${lines[index]}: ${got.join(" ")} (wanted ${has.join(" ")}${because})`];
 			});
 			expect(wrong).toStrictEqual([]);
 			expect(lines.length).toBeGreaterThan(300);

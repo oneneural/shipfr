@@ -469,8 +469,43 @@ function fishScript(completion: Completion, version: string): string {
 }
 
 // PowerShell: one native argument completer, its lookups as ordinal dictionaries filled from the table and its walk
-// (POWERSHELL_ENGINE) inside the script block, so loading it defines nothing else. npm installs `shipfr.cmd` and
-// `shipfr.ps1` beside each other, so the completer is registered under those names too.
+// (POWERSHELL_ENGINE) inside its script block. npm installs `shipfr.cmd` and `shipfr.ps1` beside each other, so the
+// completer is registered under those names too. The script runs in a scope of its own, so in PowerShell 7 loading it
+// defines nothing else. Windows PowerShell 5.1 calls no native completer for a bare `--` (PowerShell 6.0 added that),
+// but calls a function named TabExpansion, if there is one, before its own completion (until PowerShell 7.4): in 5.1
+// only, the script defines one that answers a bare `--` after shipfr through the same completer and passes every other
+// line to the TabExpansion before it.
+
+/** Windows PowerShell 5.1's TabExpansion: a bare `--` after shipfr through `$complete`, the rest to `$previous`. */
+const POWERSHELL_51_HOOK = [
+	"\t# Windows PowerShell 5.1 calls no completer for a bare --, but calls a function named TabExpansion first: this one",
+	"\t# answers a bare -- after shipfr and passes every other line to the TabExpansion before it, if there was one.",
+	"\tif ($PSVersionTable.PSVersion.Major -lt 6) {",
+	"\t\t$previous = $null",
+	"\t\t$defined = Get-Item -Path 'function:TabExpansion' -ErrorAction Ignore",
+	"\t\tif ($null -ne $defined) { $previous = $defined.ScriptBlock }",
+	"\t\t$hook = {",
+	"\t\t\tparam($line, $lastWord)",
+	"\t\t\tif ($lastWord -ceq '--') {",
+	"\t\t\t\t$tokens = $null",
+	"\t\t\t\t$errors = $null",
+	"\t\t\t\t$ast = [System.Management.Automation.Language.Parser]::ParseInput($line, [ref]$tokens, [ref]$errors)",
+	"\t\t\t\t$command = $null",
+	"\t\t\t\tforeach ($node in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true)) {",
+	"\t\t\t\t\tif ($node.Extent.EndOffset -eq $line.Length) { $command = $node }",
+	"\t\t\t\t}",
+	"\t\t\t\tif ($null -ne $command) {",
+	"\t\t\t\t\t$name = [System.IO.Path]::GetFileName([string]$command.GetCommandName())",
+	"\t\t\t\t\tif (@('shipfr', 'shipfr.cmd', 'shipfr.ps1') -contains $name) {",
+	"\t\t\t\t\t\treturn & $complete '--' $command $line.Length",
+	"\t\t\t\t\t}",
+	"\t\t\t\t}",
+	"\t\t\t}",
+	"\t\t\tif ($null -ne $previous) { & $previous $line $lastWord }",
+	"\t\t}",
+	"\t\tSet-Item -Path 'function:global:TabExpansion' -Value $hook.GetNewClosure()",
+	"\t}",
+].join("\n");
 
 /** A PowerShell string as written: single quotes, and a quote inside doubled. */
 const psQuote = (text: string): string => `'${text.replaceAll("'", "''")}'`;
@@ -500,6 +535,32 @@ const psPairs = (items: readonly (readonly [string, string])[]): string =>
 	`@(${items.flatMap(([word, about]) => [psQuote(word), psQuote(about)]).join(", ")})`;
 
 function powershellScript(completion: Completion, version: string): string {
+	return `${[
+		header("powershell", version, [
+			"Load it in this shell:  shipfr completion powershell | Out-String | Invoke-Expression",
+			"Load it in every shell: add that line to your profile, the file $PROFILE names.",
+			"It works in PowerShell 7 and in Windows PowerShell 5.1, where it also defines TabExpansion.",
+		]),
+		"& {",
+		"\t$complete = {",
+		indented(completer(completion)),
+		"\t}",
+		"\tRegister-ArgumentCompleter -Native -CommandName 'shipfr', 'shipfr.cmd', 'shipfr.ps1' -ScriptBlock $complete",
+		"",
+		POWERSHELL_51_HOOK,
+		"}",
+	].join("\n")}\n`;
+}
+
+/** Each line one tab further in, an empty one left empty. */
+const indented = (text: string): string =>
+	text
+		.split("\n")
+		.map((line) => (line === "" ? line : `\t${line}`))
+		.join("\n");
+
+/** The completer's script block without its braces: its parameters, the lookups and the walk. */
+function completer(completion: Completion): string {
 	const { nodes, common } = completion;
 	const answer = (flag: Flag): string => `${flag.takes} ${spec(flag.value)}`;
 	const child = firstOf(
@@ -548,13 +609,7 @@ function powershellScript(completion: Completion, version: string): string {
 					psPairs(node.flags.map((item) => [item.name, item.description] as const)),
 				] as const,
 		);
-	return `${[
-		header("powershell", version, [
-			"Load it in this shell:  shipfr completion powershell | Out-String | Invoke-Expression",
-			"Load it in every shell: add that line to your profile, the file $PROFILE names.",
-			"It works in PowerShell 7 and in Windows PowerShell 5.1.",
-		]),
-		"Register-ArgumentCompleter -Native -CommandName 'shipfr', 'shipfr.cmd', 'shipfr.ps1' -ScriptBlock {",
+	return [
 		"\tparam($wordToComplete, $commandAst, $cursorPosition)",
 		"",
 		psDictionary("child", "The command a word names under a command: its key.", "string", child),
@@ -600,6 +655,5 @@ function powershellScript(completion: Completion, version: string): string {
 		`\t$common = ${psPairs(common.map((item) => [item.name, item.description] as const))}`,
 		"",
 		POWERSHELL_ENGINE,
-		"}",
-	].join("\n")}\n`;
+	].join("\n");
 }
