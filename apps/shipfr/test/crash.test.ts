@@ -15,6 +15,7 @@ import type {
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { diedAt } from "./crash-point.ts";
 import { failed, machine, type Run, snapshot, success } from "./harness.ts";
 import { alive, bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
@@ -63,7 +64,8 @@ function run(
 			stderr += chunk.toString("utf8");
 		});
 		child.once("error", reject);
-		child.once("exit", (code, signal) => resolve({ code: code ?? -1, signal, stdout, stderr }));
+		// On close, not exit: a killed process's last line on standard error may still be in the pipe at its exit.
+		child.once("close", (code, signal) => resolve({ code: code ?? -1, signal, stdout, stderr }));
 	});
 }
 
@@ -97,7 +99,7 @@ function runtime(m: M): { receipts: { key: string; state: string }[]; writes: nu
 /** Kills a write at `point` and checks the process died there, leaving its journal entry. */
 async function killed(m: M, args: readonly string[], cwd: string, point: string): Promise<void> {
 	const crashed = await run(m, args, cwd, { crash: point, via: entry });
-	expect(crashed.signal, crashed.stderr).toBe("SIGKILL");
+	expect(diedAt(crashed, point, process.platform), JSON.stringify(crashed)).toBe(true);
 	expect(runtime(m).writes).toBe(1);
 }
 

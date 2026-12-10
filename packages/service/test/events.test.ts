@@ -1,5 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -13,6 +12,7 @@ import {
 } from "@shipfr/contracts";
 import { createServiceFiles } from "@shipfr/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { tempRoot } from "../../../test/temp.ts";
 import {
 	createEventLog,
 	createServiceApp,
@@ -207,7 +207,7 @@ describe("the event stream of a running service", () => {
 	});
 
 	async function start(options: { idleMs?: number; keep?: number } = {}) {
-		const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-events-")));
+		const root = tempRoot("shipfr-events-");
 		made.push(root);
 		const files = createServiceFiles(join(root, "data"));
 		const events = createEventLog({

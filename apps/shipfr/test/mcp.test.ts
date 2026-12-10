@@ -1,4 +1,4 @@
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { cpSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -35,6 +35,7 @@ import type {
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { bindTestPort, testPorts } from "../../../test/ports.ts";
+import { parentOf, runningServices } from "../../../test/services.ts";
 import { machine, snapshot, VERSION } from "./harness.ts";
 import {
 	alive,
@@ -370,13 +371,12 @@ describe("shipfr mcp start (AC1)", () => {
 			expect(stderr).toContain("started the ShipFR service");
 			// The service is the only process left, and it is no longer the MCP server's child. Its new parent is PID 1,
 			// or a subreaper that adopts orphans (systemd --user, some containers and CI runners), so only the server's
-			// PID is ruled out.
+			// PID is ruled out. Windows never gives a process a new parent: it still names the server, which has exited.
 			expect(alive(pid)).toBe(true);
-			const parent = Number(
-				execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).trim(),
-			);
-			expect(Number.isInteger(parent) && parent >= 1).toBe(true);
-			expect(parent).not.toBe(child.pid);
+			const parent = parentOf(pid);
+			expect(parent !== null && Number.isInteger(parent) && parent >= 1).toBe(true);
+			if (process.platform !== "win32") expect(parent).not.toBe(child.pid);
+			else if (child.pid !== undefined) expect(alive(child.pid)).toBe(false);
 			expect(cli<{ running: boolean }>(["service", "status"], m.home, m).data.running).toBe(true);
 		}));
 
@@ -690,12 +690,8 @@ describe("one service for every agent (AC4)", () => {
 			if (a === undefined || b === undefined) throw new Error("no agents");
 			await Promise.all([call(a, "project_show"), call(b, "project_show")]);
 			const pid = await servicePid(m);
-			const pids = execFileSync("pgrep", ["-f", `${bin} service start --foreground`], {
-				encoding: "utf8",
-			})
-				.trim()
-				.split("\n")
-				.map(Number)
+			const pids = runningServices()
+				.map((service) => service.pid)
 				.filter((p) => serviceFiles(m).read()?.pid === p);
 			expect(pids).toStrictEqual([pid]);
 

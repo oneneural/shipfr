@@ -1,6 +1,5 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Outcome, ServiceControl, ServiceStart, ShipfrApi } from "@shipfr/contracts";
 import { API_ROUTES } from "@shipfr/contracts";
@@ -8,6 +7,7 @@ import { type RunServiceResult, runService } from "@shipfr/service";
 import { createServiceFiles, type ServiceFiles } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { bindTestPort, portRefused, portUnavailable } from "../../../test/ports.ts";
+import { tempRoot } from "../../../test/temp.ts";
 import { mcpApi } from "../src/mcp-api.ts";
 import { routedApi } from "../src/routed-api.ts";
 
@@ -32,7 +32,7 @@ afterEach(async () => {
 });
 
 function serviceFiles(): ServiceFiles {
-	const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-race-")));
+	const root = tempRoot("shipfr-race-");
 	made.push(root);
 	return createServiceFiles(join(root, "data"));
 }

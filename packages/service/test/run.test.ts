@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
-import { networkInterfaces, tmpdir } from "node:os";
+import { readdirSync, rmSync, statSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
 import { createServiceFiles, type ServiceFiles } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { lowPortWhy, sharedPorts } from "../../../test/ports.ts";
 import { skipped } from "../../../test/skips.ts";
+import { tempRoot } from "../../../test/temp.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { portReserved, type RunServiceResult, runService } from "../src/index.ts";
 import { onTestPort } from "./listen.ts";
@@ -24,7 +25,7 @@ afterEach(async () => {
 });
 
 function files(): ServiceFiles {
-	const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-service-")));
+	const root = tempRoot("shipfr-service-");
 	made.push(root);
 	return createServiceFiles(join(root, "data"));
 }
