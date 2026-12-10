@@ -19,6 +19,7 @@ export const PLATFORM_AREAS: readonly {
 			"packages/store/test/claims-store.test.ts",
 			"packages/store/test/service-files.test.ts",
 			"packages/store/test/process.test.ts",
+			"packages/store/test/locks.test.ts",
 			"apps/shipfr/test/service-locks.test.ts",
 			"apps/shipfr/test/service-start-race.test.ts",
 		],
@@ -31,7 +32,9 @@ export const PLATFORM_AREAS: readonly {
 			"packages/store/test/document-writes.test.ts",
 			"packages/store/test/write-journal.test.ts",
 			"packages/store/test/runtime-store.test.ts",
+			"packages/store/test/held-files.test.ts",
 			"apps/shipfr/test/crash.test.ts",
+			"apps/shipfr/test/held-files.test.ts",
 		],
 	},
 	{

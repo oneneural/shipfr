@@ -12,6 +12,8 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import type { ProjectList, RelocateProjectResult } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
+import { holdFile } from "../../../test/held-file.ts";
+import { readOnlyFolder } from "../../../test/read-only-folder.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { tilded } from "./tilde.ts";
 
@@ -294,12 +296,15 @@ describe("relocating is refused with nothing written", () => {
 		const { m, atlas } = await registered();
 		const copy = m.project("atlas", "atlas-copy");
 		const old = join(atlas, ".shipfr", "project.md");
-		chmodSync(old, 0o000);
+		// On Windows `chmod` can't take reading away: another program holds the file open without sharing instead.
+		const held = process.platform === "win32" ? await holdFile(old, "None") : undefined;
+		if (held === undefined) chmodSync(old, 0o000);
 		try {
 			const error = await refused(m, copy, "conflict.project_present", 4, [copy]);
 			expect(error.message).toContain("so ShipFR can't tell whether");
 		} finally {
-			chmodSync(old, 0o644);
+			if (held === undefined) chmodSync(old, 0o644);
+			await held?.release();
 		}
 	});
 
@@ -341,11 +346,11 @@ describe("relocating is refused with nothing written", () => {
 	it("when the data folder can't be written (exit 6), leaving the registry and no temporary file", async () => {
 		const { m, atlas } = await registered();
 		const work = move(atlas, join(m.home, "work", "atlas"));
-		chmodSync(m.data, 0o555);
+		const writable = readOnlyFolder(m.data);
 		try {
 			await refused(m, work, "io.failure", 6, [work]);
 		} finally {
-			chmodSync(m.data, 0o700);
+			writable();
 		}
 		expect(Object.keys(snapshot(m.data)).sort()).toStrictEqual([
 			".",

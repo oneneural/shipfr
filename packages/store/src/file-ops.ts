@@ -1,4 +1,7 @@
 import { link, open, rename, unlink } from "node:fs/promises";
+import { platform } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
+import { errorCode, HeldFileError } from "./io-failure.ts";
 
 /** The part of an open file a write uses. Node's `FileHandle` is one. */
 export interface WriteHandle {
@@ -18,6 +21,96 @@ export interface FileOps {
 	/** Creates `to` as another name of `from`; fails with EEXIST when `to` exists. */
 	link(from: string, to: string): Promise<void>;
 	unlink(path: string): Promise<void>;
+	/**
+	 * The same calls tried once, when these retry (Windows' held-file retry): for a best-effort cleanup whose failure
+	 * is swallowed, which must not wait out the bound while a lock is held.
+	 */
+	readonly once?: FileOps;
 }
 
-export const nodeFileOps: FileOps = { open, rename, link, unlink };
+/** `ops`' calls tried once: its `once`, or `ops` itself when it doesn't retry. */
+export function onceOf(ops: FileOps): FileOps {
+	return ops.once ?? ops;
+}
+
+/** Node's calls, tried once. */
+export const plainFileOps: FileOps = { open, rename, link, unlink };
+
+/**
+ * How long a rename, link or unlink keeps trying while another program holds the file on Windows (ADR 0036, call 8):
+ * about a second, what a CLI write can wait without seeming stuck.
+ */
+export const HELD_FILE_BOUND_MS = 1000;
+
+/** The errors Windows gives when another program has a file open without delete sharing (an editor, a scanner). */
+const HELD_CODES: ReadonlySet<string> = new Set(["EPERM", "EACCES", "EBUSY"]);
+
+/** The first wait between tries, doubled after each, up to the longest. */
+const FIRST_WAIT_MS = 10;
+const LONGEST_WAIT_MS = 250;
+
+export interface HeldFileRetry {
+	/** How long a call keeps trying, in milliseconds; `HELD_FILE_BOUND_MS` when omitted. */
+	readonly boundMs?: number;
+	/** Waits between tries; tests pass a fake one. */
+	readonly wait?: (ms: number) => Promise<void>;
+	/** The time now in milliseconds; tests pass a fake clock. */
+	readonly now?: () => number;
+	/** Told of each refused try before the wait, so a test can release the file then. */
+	readonly onRetry?: (error: unknown) => void;
+}
+
+/**
+ * `ops`, except that a rename, link or unlink refused with EPERM, EACCES or EBUSY is tried again with backoff until
+ * `boundMs` has passed, then fails with a `HeldFileError`. Any other error, EEXIST included, fails at once. Windows
+ * refuses these calls while another program holds the file open without delete sharing; the caller still removes its
+ * temporary file on the failure, so the old file stays as it was.
+ */
+export function retryHeldFiles(
+	ops: FileOps,
+	{
+		boundMs = HELD_FILE_BOUND_MS,
+		wait = (ms) => sleep(ms),
+		now = Date.now,
+		onRetry,
+	}: HeldFileRetry = {},
+): FileOps {
+	const retried =
+		<A extends unknown[]>(call: (...args: A) => Promise<void>) =>
+		async (...args: A): Promise<void> => {
+			const start = now();
+			let delay = FIRST_WAIT_MS;
+			for (;;) {
+				try {
+					await call(...args);
+					return;
+				} catch (error) {
+					if (!HELD_CODES.has(errorCode(error) ?? "")) throw error;
+					const waited = now() - start;
+					if (waited >= boundMs) throw new HeldFileError(error, waited);
+					onRetry?.(error);
+					await wait(Math.min(delay, boundMs - waited));
+					delay = Math.min(delay * 2, LONGEST_WAIT_MS);
+				}
+			}
+		};
+	return {
+		open: (path, flags, mode) => ops.open(path, flags, mode),
+		rename: retried((from: string, to: string) => ops.rename(from, to)),
+		link: retried((from: string, to: string) => ops.link(from, to)),
+		unlink: retried((path: string) => ops.unlink(path)),
+		once: onceOf(ops),
+	};
+}
+
+/** The calls a write makes on `os`: on Windows `ops` with the held-file retry, elsewhere `ops` tried once. */
+export function fileOpsFor(
+	os: NodeJS.Platform,
+	retry: HeldFileRetry = {},
+	ops: FileOps = plainFileOps,
+): FileOps {
+	return os === "win32" ? retryHeldFiles(ops, retry) : ops;
+}
+
+/** The calls every write of this process makes. */
+export const nodeFileOps: FileOps = fileOpsFor(platform());
