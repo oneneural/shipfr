@@ -34,7 +34,9 @@ import { caught, failure, success } from "./outcome.ts";
 import type { RecordFile } from "./planning-records.ts";
 import type {
 	ContentReader,
+	GitReader,
 	IssueFolderRead,
+	RegistryReader,
 	ReviewSeals,
 	ShipfrFilesReader,
 	SourceRead,
@@ -50,6 +52,7 @@ import {
 	viewResolutionFile,
 } from "./requests.ts";
 import { viewReview } from "./reviews.ts";
+import { resolveProject } from "./scope.ts";
 import { suspectedInSource } from "./secret-writes.ts";
 import { fileDiagnostics } from "./upgrade-rules.ts";
 import { validateDescriptor } from "./validate-descriptor.ts";
@@ -75,6 +78,12 @@ export interface ProjectCheckPorts {
 	readonly files: Pick<ShipfrFilesReader, "listShipfrFiles">;
 	/** Checks a review's or a resolution's seal, as their reads do; it never makes a key. */
 	readonly seals: Pick<ReviewSeals, "check">;
+	/**
+	 * With `git`, how `checkProject` finds the project of a folder with no descriptor of its own, as every command does:
+	 * a registered worktree or a repository binding. Read only. None: the nearest descriptor alone (tests).
+	 */
+	readonly registry?: Pick<RegistryReader, "read">;
+	readonly git?: GitReader;
 }
 
 /**
@@ -215,9 +224,11 @@ export async function checkProjectFiles(
 }
 
 /**
- * `shipfr project check` (ADR 0037, call 3): with `path`, exactly that folder; without it, the nearest folder at or
- * above `cwd` that holds `.shipfr/project.md`, like Git. No registry is read, so a folder is checked the same way
- * registered or not. `invalid_input` when `path` is no folder, `not_found.project` when there is no descriptor.
+ * `shipfr project check` (ADR 0037, call 3): with `path`, exactly that folder. Without it, the project the current
+ * folder is in, as every command finds it: the nearest folder at or above `cwd` that holds `.shipfr/project.md`,
+ * registered or not; in none, the registered project a worktree of its repository or a repository binding reaches
+ * (with `registry` and `git`). Nothing is written. `invalid_input` when `path` is no folder, `not_found.project` when
+ * no descriptor is found.
  */
 export async function checkProject(
 	ports: ProjectCheckPorts,
@@ -245,14 +256,34 @@ async function checkAsked(
 		});
 	}
 	if (input.path !== undefined) return checkProjectFiles(ports, folder);
+	// The folder's own descriptor decides, registered or not, as it does for every command (ADR 0016, call 3).
 	const root = await content.findProjectRoot(folder);
-	if (root === null) {
-		return failure("not_found.project", `No ${DESCRIPTOR_FILE} at or above ${folder}.`, {
-			hint: "Run it in a project's folder, or give the folder: `shipfr project check <folder>`.",
-			details: { path: folder },
-		});
-	}
-	return checkProjectFiles(ports, root);
+	if (root !== null) return checkProjectFiles(ports, root);
+	const reached = await reachedProject(ports, folder);
+	if (reached !== null && !reached.ok) return reached;
+	if (reached !== null) return checkProjectFiles(ports, reached.value);
+	return failure("not_found.project", `No ${DESCRIPTOR_FILE} at or above ${folder}.`, {
+		hint: "Run it in a project's folder, or give the folder: `shipfr project check <folder>`.",
+		details: { path: folder },
+	});
+}
+
+/**
+ * The folder of the registered project a folder with no descriptor reaches, as `resolveProject` finds it for every
+ * command: another worktree of a registered checkout's repository, or a repository binding. Null when none does (or
+ * no registry is given); an error only when the answer is ambiguous or the registry can't be read.
+ */
+async function reachedProject(
+	ports: ProjectCheckPorts,
+	folder: string,
+): Promise<Outcome<string> | null> {
+	const { content, registry, git } = ports;
+	if (registry === undefined || git === undefined) return null;
+	const { entries } = await registry.read();
+	const projects = await Promise.all(entries.map((entry) => viewProject(content, entry, false)));
+	const resolved = await resolveProject({ cwd: folder }, projects, content, git);
+	if (resolved.ok) return success(resolved.value.path);
+	return resolved.error.code === "scope.no_project" ? null : resolved;
 }
 
 /** The files in each state, and the diagnostics of each severity they have in all. */

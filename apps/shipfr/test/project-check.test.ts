@@ -1,4 +1,5 @@
-import { cpSync, existsSync, lstatSync, readdirSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, lstatSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Envelope, ProjectCheck } from "@shipfr/contracts";
@@ -25,6 +26,28 @@ function modes(root: string): Record<string, number> {
 		found[path] = lstatSync(join(root, path)).mode & 0o7777;
 	}
 	return found;
+}
+
+/** Git in the machine's temporary HOME, with no system configuration. */
+function git(home: string, cwd: string, ...args: string[]): void {
+	const run = spawnSync(
+		"git",
+		[
+			"-c",
+			"user.name=t",
+			"-c",
+			"user.email=t@example.invalid",
+			"-c",
+			"commit.gpgsign=false",
+			...args,
+		],
+		{
+			cwd,
+			env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1" },
+			encoding: "utf8",
+		},
+	);
+	if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr}`);
 }
 
 describe("shipfr project check", () => {
@@ -147,6 +170,33 @@ describe("shipfr project check", () => {
 		}
 		expect(found).toStrictEqual([]);
 		expect(existsSync(m.data)).toBe(false);
+	});
+
+	it("finds the project as every command does: from a bound repository and its worktree, writing nothing", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		expect((await m.run(["project", "add"], atlas)).code).toBe(0);
+		const code = m.folder("dev/code/apps/web");
+		writeFileSync(join(code, "app.ts"), "export {};\n");
+		const repo = join(m.home, "dev", "code");
+		git(m.home, repo, "init", "-q", "-b", "main");
+		git(m.home, repo, "add", "-A");
+		git(m.home, repo, "commit", "-q", "-m", "code");
+		const wt = join(m.home, "dev", "code-wt");
+		git(m.home, repo, "worktree", "add", "-q", wt, "-b", "feat-x");
+		expect((await m.run(["project", "bind", "--project", "ATL"], repo)).code).toBe(0);
+		const before = [snapshot(m.home), modes(m.home)];
+		const direct = checkOf(await m.run(["project", "check", "--json"], atlas));
+		for (const cwd of [repo, code, join(wt, "apps", "web")]) {
+			const run = await m.run(["project", "check", "--json"], cwd);
+			expect([cwd, run.code]).toStrictEqual([cwd, 0]);
+			expect(checkOf(run)).toStrictEqual(direct);
+		}
+		expect(direct.root).toBe(atlas);
+		expect([snapshot(m.home), modes(m.home)]).toStrictEqual(before);
+		// A folder's own descriptor still decides, registered or not, even in the bound repository.
+		cpSync(join(atlas, ".shipfr"), join(code, ".shipfr"), { recursive: true });
+		expect(checkOf(await m.run(["project", "check", "--json"], code)).root).toBe(code);
 	});
 
 	it("is not_found.project (exit 3) with no descriptor, and a usage error with --project", async () => {

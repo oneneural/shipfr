@@ -69,7 +69,10 @@ export interface ProjectCheck {
 /** `shipfr project check [<folder>]` (ADR 0037): the folder given, or the project at or above `cwd`. */
 export interface CheckProjectInput {
 	readonly cwd: string;
-	/** Exactly this folder, relative to `cwd`. Left out: the nearest folder at or above `cwd` holding a descriptor. */
+	/**
+	 * Exactly this folder, relative to `cwd`. Left out: the nearest folder at or above `cwd` holding a descriptor, else
+	 * the registered project a worktree or a repository binding reaches, as for every command.
+	 */
 	readonly path?: string;
 }
 
