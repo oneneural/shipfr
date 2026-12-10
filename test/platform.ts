@@ -93,6 +93,7 @@ export const PLATFORM_AREAS: readonly {
 		area: "the owner check",
 		files: [
 			"packages/service/test/owner.test.ts",
+			"packages/service/test/owner-windows.test.ts",
 			"packages/store/test/browser-key.test.ts",
 			"apps/shipfr/test/owner-second-user.test.ts",
 		],

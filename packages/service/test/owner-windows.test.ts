@@ -1,31 +1,40 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { createConnection, createServer, type Server, type Socket } from "node:net";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { API_ROUTES, type Outcome, type ServiceStatus, type ShipfrApi } from "@shipfr/contracts";
+import { createServiceFiles } from "@shipfr/store";
 import { afterAll, describe, expect, it } from "vitest";
 import { bindTestPort } from "../../../test/ports.ts";
 import { skipped } from "../../../test/skips.ts";
+import { type RunServiceResult, windowsAccount } from "../src/index.ts";
+import { onTestPort } from "./listen.ts";
 
-// SHIP-364.6's spike (ADR 0036, call 4): can `netstat -ano` and `tasklist` tell a second Windows user's connection from
-// the owner's, within the owner check's 2 s? It makes a second local user on the runner (`New-LocalUser`, which needs
-// an administrator: the runner's own user is one), starts a process as that user (`Start-Process -Credential`, else a
-// scheduled task) that connects to a listener here, and looks up both ends the way the owner check would.
+// ADR 0036, call 4-A: on Windows the service tells its owner's connections from another user's with netstat and
+// tasklist. This makes a second local user on the machine (`New-LocalUser`, which needs an administrator: a CI
+// runner's own user is one), starts a process as them (`Start-Process -Credential`) that asks a running service with
+// the token and without, and expects both refused (403, reason owner) while the owner's requests are answered. The
+// service asks `whoami` for its own account as it starts (`windowsAccount`), as a user's does. The
+// spike that chose 4-A (SHIP-364.6, runs 48664815929 and 48670816267) saw the second user refused in 93 ms and the
+// owner let in in 149 ms.
 //
-// It writes `owner-windows-spike.json` in SHIPFR_TEST_REPORT's folder after every step, so a run that stops anywhere
-// still says how far it got. Every process it starts has its standard input closed (nothing can wait on a prompt), a
-// hard time limit after which its whole tree is killed (`taskkill /T /F`), and its output pipes let go, so no
-// grandchild holding them can keep the test or the worker alive. The second user's process and the user itself are
-// removed in a `finally`. The password never reaches the report.
-
-const BUDGET_MS = 2000;
-/** The whole test's bound: the sum of its steps' own limits stays below it. */
-const TEST_MS = 240_000;
+// Nothing here may hold the run open (the spike's runs hung after their last step): every process started is kept in
+// a ledger by PID; the second user's process makes its two requests, reports and exits by itself; at the end every
+// process of the ledger still running, and every process the second user runs, is named in the report and killed by
+// PID. `owner-windows.json` in SHIPFR_TEST_REPORT's folder records each step as it happens and what still holds this
+// worker when the file ends; a worker still alive a minute after that ends itself, so a hang fails within minutes.
 
 const skip =
 	process.platform === "win32"
 		? undefined
 		: "the second user is a Windows account made with New-LocalUser";
+
+/** The test's bound: every step's own limit fits inside it. */
+const TEST_MS = 180_000;
+/** How long this worker may outlive the file before it ends itself. */
+const WORKER_GRACE_MS = 60_000;
 
 interface Ran {
 	readonly code: number | string;
@@ -34,12 +43,11 @@ interface Ran {
 	readonly ms: number;
 }
 
-/** Every process the spike started, in order: its PID, program, and how it ended, for the report. */
+/** Every process the test started: its PID, program, and how it ended. */
 const ledger: { pid: number | undefined; file: string; ended?: number | string }[] = [];
 
 /** Kills `pid` and every process it started. */
-function killTree(pid: number | undefined): void {
-	if (pid === undefined) return;
+function killTree(pid: number): void {
 	spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
 		stdio: "ignore",
 		windowsHide: true,
@@ -48,9 +56,9 @@ function killTree(pid: number | undefined): void {
 }
 
 /**
- * Runs `file` with standard input closed, and answers by `timeoutMs` whatever happens: past it the process tree is
- * killed and the answer is `timeout`. It answers when the process exits, not when its pipes close, since a grandchild
- * may keep them open; what was read by then is what it said.
+ * Runs `file` with standard input closed and answers by `timeoutMs` whatever happens: past it the process tree is
+ * killed and the answer is `timeout`. It answers when the process exits (its pipes 2 s later at most), since a process
+ * it started may hold them.
  */
 function run(
 	file: string,
@@ -62,6 +70,7 @@ function run(
 		let stdout = "";
 		let stderr = "";
 		let done = false;
+		let grace: NodeJS.Timeout | undefined;
 		const child = spawn(file, args, { env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
 		const entry: (typeof ledger)[number] = { pid: child.pid, file };
 		ledger.push(entry);
@@ -76,10 +85,9 @@ function run(
 			resolve({ code, stdout, stderr, ms: Math.round(performance.now() - start) });
 		};
 		const timer = setTimeout(() => {
-			killTree(child.pid);
+			if (child.pid !== undefined) killTree(child.pid);
 			finish("timeout");
 		}, timeoutMs);
-		let grace: NodeJS.Timeout | undefined;
 		child.stdout?.setEncoding("utf8").on("data", (text: string) => {
 			stdout += text;
 		});
@@ -88,17 +96,17 @@ function run(
 		});
 		child.once("error", (error: NodeJS.ErrnoException) => finish(error.code ?? "error"));
 		child.once("close", (code) => finish(code ?? "killed"));
-		// The process is gone but something still holds its pipes: answer soon with what was read.
 		child.once("exit", (code) => {
 			grace = setTimeout(() => finish(code ?? "killed"), 2000);
 		});
 	});
 }
 
-/** PowerShell running `script`, non-interactive, nothing to confirm. */
+/**
+ * Windows PowerShell running `script`, non-interactive, with nothing to confirm, and without PSModulePath: the
+ * workflow's shell is PowerShell 7, whose module path 5.1 would inherit and then fail to load its own modules.
+ */
 function powershell(script: string, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<Ran> {
-	// The workflow's step runs in PowerShell 7, whose PSModulePath Windows PowerShell 5.1 would inherit and then fail
-	// to load its own modules (ConvertTo-SecureString, New-LocalUser, Start-Process): without it, 5.1 uses its own.
 	const own = Object.fromEntries(
 		Object.entries(env).filter(([name]) => name.toLowerCase() !== "psmodulepath"),
 	);
@@ -114,66 +122,41 @@ function powershell(script: string, env: NodeJS.ProcessEnv, timeoutMs: number): 
 	);
 }
 
-/** The PID netstat gives the TCP socket whose local end is `local` and remote end `remote` (`127.0.0.1:4300`). */
-function netstatPid(text: string, local: string, remote: string): number | undefined {
-	for (const line of text.split(/\r?\n/)) {
-		const [proto, from, to, ...rest] = line.trim().split(/\s+/);
-		if (proto !== "TCP" || from !== local || to !== remote) continue;
-		const pid = rest.at(-1);
-		if (pid !== undefined && /^\d+$/.test(pid)) return Number(pid);
-	}
-	return undefined;
-}
-
-/** Whether `tasklist /fo csv /nh` lists the process `pid` (its second column). */
-function listed(text: string, pid: number): boolean {
-	return text.split(/\r?\n/).some((line) => line.split('","')[1] === String(pid));
-}
-
-interface Lookup {
-	readonly pid?: number;
-	readonly owner: boolean;
-	readonly ms: number;
-	readonly [fact: string]: unknown;
-}
-
-/** One lookup as the owner check would make it: netstat for the peer's PID, then tasklist by that PID and the owner. */
-async function lookUp(peerPort: number, servicePort: number, owner: string): Promise<Lookup> {
-	const start = performance.now();
-	const netstat = await run("netstat", ["-ano", "-p", "TCP"], { timeoutMs: 10_000 });
-	const pid = netstatPid(netstat.stdout, `127.0.0.1:${peerPort}`, `127.0.0.1:${servicePort}`);
-	const rows = { code: netstat.code, ms: netstat.ms, rows: netstat.stdout.split("\n").length };
-	if (pid === undefined) {
-		return { owner: false, ms: Math.round(performance.now() - start), netstat: rows };
-	}
-	const tasklist = await run(
-		"tasklist",
-		["/fi", `PID eq ${pid}`, "/fi", `USERNAME eq ${owner}`, "/fo", "csv", "/nh"],
-		{ timeoutMs: 10_000 },
+/** The PIDs `tasklist /fo csv /nh` lists (its second column). */
+function pidsIn(text: string): Set<number> {
+	return new Set(
+		text
+			.split(/\r?\n/)
+			.map((line) => Number(line.split('","')[1]))
+			.filter((pid) => Number.isInteger(pid) && pid > 0),
 	);
-	return {
-		pid,
-		owner: listed(tasklist.stdout, pid),
-		ms: Math.round(performance.now() - start),
-		netstat: rows,
-		tasklist: {
-			code: tasklist.code,
-			ms: tasklist.ms,
-			stdout: tasklist.stdout.trim().slice(0, 400),
-		},
-	};
 }
 
-/** The second user's process: connect to the listener and hold the connection open a while. */
-const HOLD = (port: number): string =>
-	`$c = [Net.Sockets.TcpClient]::new('127.0.0.1', ${port}); Start-Sleep -Seconds 25; $c.Close()`;
+/**
+ * What the second user's process runs: two requests to the service, with the token and without, each on its own
+ * connection, then both answers to the report port, and it exits. Its environment is its own user's, so every value is
+ * in the text.
+ */
+function secondUserScript(service: number, report: number, token: string): string {
+	const ask = (headers: string): string =>
+		`$c = [Net.Sockets.TcpClient]::new('127.0.0.1', ${service}); $c.ReceiveTimeout = 15000; $s = $c.GetStream(); $w = [IO.StreamWriter]::new($s); $w.Write("GET /v1/service HTTP/1.1\`r\`nHost: 127.0.0.1:${service}\`r\`n${headers}Connection: close\`r\`n\`r\`n"); $w.Flush(); $out += [IO.StreamReader]::new($s).ReadToEnd() + "\`n=====\`n"; $c.Close()`;
+	const tryAsk = (headers: string): string =>
+		`try { ${ask(headers)} } catch { $out += "failed: $($_.Exception.Message)\`n=====\`n" }`;
+	return [
+		"$out = ''",
+		tryAsk(`Authorization: Bearer ${token}\`r\`n`),
+		tryAsk(""),
+		`$b = [Net.Sockets.TcpClient]::new('127.0.0.1', ${report}); $bw = [IO.StreamWriter]::new($b.GetStream()); $bw.Write($out); $bw.Flush(); $b.Close()`,
+	].join("; ");
+}
 
-describe("the owner check's spike on Windows (SHIP-364.6, ADR 0036 call 4)", () => {
-	const user = `shipfrspk${randomBytes(3).toString("hex")}`;
-	const task = `ShipFR spike ${user}`;
+describe("the owner check on Windows (ADR 0036)", () => {
+	const user = `shipfrown${randomBytes(3).toString("hex")}`;
 	const report: Record<string, unknown> = { user, steps: [] };
 	const servers: Server[] = [];
 	const sockets: Socket[] = [];
+	const folders: string[] = [];
+	const running: Extract<RunServiceResult, { kind: "started" }>[] = [];
 
 	/** Writes the report as it stands, so a run that stops anywhere leaves what it found. */
 	const save = (): void => {
@@ -181,9 +164,8 @@ describe("the owner check's spike on Windows (SHIP-364.6, ADR 0036 call 4)", () 
 		if (folder === "") return;
 		const at = isAbsolute(folder) ? folder : join(import.meta.dirname, "..", "..", "..", folder);
 		mkdirSync(at, { recursive: true });
-		writeFileSync(join(at, "owner-windows-spike.json"), `${JSON.stringify(report, null, 2)}\n`);
+		writeFileSync(join(at, "owner-windows.json"), `${JSON.stringify(report, null, 2)}\n`);
 	};
-	/** Records one step's facts and saves. */
 	const note = (step: string, facts: unknown): void => {
 		report[step] = facts;
 		(report.steps as string[]).push(step);
@@ -191,37 +173,94 @@ describe("the owner check's spike on Windows (SHIP-364.6, ADR 0036 call 4)", () 
 	};
 
 	afterAll(async () => {
+		for (const service of running.splice(0)) {
+			service.stop("asked");
+			await service.stopped;
+		}
 		for (const socket of sockets) socket.destroy();
 		// Not awaited: a connection nobody here holds must not keep the hook waiting.
 		for (const server of servers) server.close();
+		for (const folder of folders) rmSync(folder, { recursive: true, force: true });
 		if (skip !== undefined) return;
 		await new Promise<void>((resolve) => setImmediate(resolve));
-		// What still keeps this worker's event loop alive once the file is done: a run that never ends says why here.
 		note("afterAll", {
 			resources: process.getActiveResourcesInfo(),
 			ledger,
 			at: new Date().toISOString(),
 		});
+		// A worker still alive a minute after its file has something holding it: it says what, and ends itself, so the
+		// run fails now rather than at the workflow's timeout. A worker that exits as it should never gets here.
+		setTimeout(() => {
+			note("workerStillAlive", {
+				resources: process.getActiveResourcesInfo(),
+				at: new Date().toISOString(),
+			});
+			process.kill(process.pid);
+		}, WORKER_GRACE_MS).unref();
 	});
 
 	it.skipIf(skip !== undefined)(
-		skipped("tells a second user's connection from the owner's within 2 s", skip),
+		skipped(
+			"refuses a second user's requests, token or not (403, reason owner), and answers the owner's",
+			skip,
+		),
 		{ timeout: TEST_MS },
 		async () => {
-			const owner = `${process.env.USERDOMAIN ?? ""}\\${process.env.USERNAME ?? ""}`;
-			note("owner", owner);
-			note("whoami", (await run("whoami", [], { timeoutMs: 10_000 })).stdout.trim());
+			note("owner", await windowsAccount());
 
-			// The listener, and each connection as it arrives.
-			const arrived: Socket[] = [];
-			let notify = (): void => undefined;
-			const { server, port } = await bindTestPort(
+			// A running service with the real check; every API method only says it ran.
+			const ran: string[] = [];
+			const api = Object.fromEntries(
+				Object.keys(API_ROUTES).map((name) => [
+					name,
+					async (): Promise<Outcome<string>> => {
+						ran.push(name);
+						return { ok: true, value: name, warnings: [] };
+					},
+				]),
+			) as unknown as ShipfrApi;
+			const root = mkdtempSync(join(tmpdir(), "shipfr-owner-windows-"));
+			folders.push(root);
+			const files = createServiceFiles(join(root, "data"));
+			const result = await onTestPort({
+				api,
+				files,
+				idleMs: 300_000,
+				version: "0.2.0-pre.1",
+				pid: process.pid,
+			});
+			if (result.kind !== "started") throw new Error(result.kind);
+			running.push(result);
+			expect(result.status.owner_check).toBe("enforced");
+			const port = Number(new URL(result.status.address ?? "").port);
+			const token = (await files.read()).record?.token ?? "";
+			note("service", { port, owner_check: result.status.owner_check });
+
+			// The owner, with the token and without: answered, and the page is the owner's.
+			const base = `http://127.0.0.1:${port}/v1/service`;
+			const mine = await fetch(base, { headers: { authorization: `Bearer ${token}` } });
+			const page = await fetch(base);
+			const local = ((await page.json()) as { value: ServiceStatus }).value.local;
+			note("ownerAnswers", { token: mine.status, page: page.status, local });
+			expect([mine.status, page.status, local]).toStrictEqual([200, 200, true]);
+			ran.length = 0;
+
+			// Where the second user's process sends what it was answered.
+			let reported = (_text: string): void => undefined;
+			const answers = new Promise<string>((resolve) => {
+				reported = resolve;
+			});
+			const { server: back, port: backPort } = await bindTestPort(
 				(candidate) =>
 					new Promise<{ server: Server; port: number } | undefined>((resolve, reject) => {
 						const listener = createServer((socket) => {
-							arrived.push(socket);
 							sockets.push(socket);
-							notify();
+							let text = "";
+							socket.setEncoding("utf8");
+							socket.on("data", (chunk: string) => {
+								text += chunk;
+							});
+							socket.once("end", () => reported(text));
 						});
 						listener.once("error", (error: NodeJS.ErrnoException) =>
 							error.code === "EADDRINUSE" ? resolve(undefined) : reject(error),
@@ -231,139 +270,91 @@ describe("the owner check's spike on Windows (SHIP-364.6, ADR 0036 call 4)", () 
 						);
 					}),
 			);
-			servers.push(server);
-			note("port", port);
-			/** The next connection to arrive, or undefined after `ms`. */
-			const next = (ms: number): Promise<Socket | undefined> =>
-				new Promise((resolve) => {
-					const count = arrived.length;
-					const timer = setTimeout(() => resolve(undefined), ms);
-					notify = () => {
-						if (arrived.length > count) {
-							clearTimeout(timer);
-							resolve(arrived[arrived.length - 1]);
-						}
-					};
-				});
+			servers.push(back);
 
-			// The owner's own connection.
-			const ownerArrives = next(10_000);
-			const mine = createConnection(port, "127.0.0.1");
-			sockets.push(mine);
-			const ownerSide = await ownerArrives;
-			if (ownerSide === undefined) throw new Error("the owner's own connection never arrived");
-			const ownerLookup = await lookUp(ownerSide.remotePort ?? 0, port, owner);
-			note("ownerLookup", ownerLookup);
-
-			// The second user. 14 characters at most: `net user` asks to confirm a longer one, and New-LocalUser keeps the
-			// same limit clear of any prompt. Upper, lower, digit and symbol, for the password policy.
+			// The second user: a password of 14 characters at most (net user asks to confirm a longer one), with upper,
+			// lower, digit and symbol for the password policy. It is never written to the report.
 			const password = `Sp1!${randomBytes(8).toString("base64url").slice(0, 10)}`;
 			const scrub = (text: string): string =>
-				text.split(password).join("<password>").slice(0, 2000);
-			const said = (ran: Ran): Record<string, unknown> => ({
-				code: ran.code,
-				ms: ran.ms,
-				stdout: scrub(ran.stdout.trim()),
-				stderr: scrub(ran.stderr.trim()),
+				text.split(password).join("<password>").split(token).join("<token>").slice(0, 2000);
+			const said = (r: Ran): Record<string, unknown> => ({
+				code: r.code,
+				ms: r.ms,
+				stdout: scrub(r.stdout.trim()),
+				stderr: scrub(r.stderr.trim()),
 			});
 			const env = {
 				...process.env,
-				SPIKE_USER: user,
-				SPIKE_PW: password,
-				SPIKE_TASK: task,
-				SPIKE_HOLD: HOLD(port),
+				SHIPFR_OTHER_USER: user,
+				SHIPFR_OTHER_PW: password,
+				SHIPFR_OTHER_SCRIPT: secondUserScript(port, backPort, token),
 			};
-			const account = "$env:COMPUTERNAME + '\\' + $env:SPIKE_USER";
-			// .NET alone, so no module has to load for it.
-			const secure = "([System.Net.NetworkCredential]::new('', $env:SPIKE_PW).SecurePassword)";
-			const ps = "(Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe')";
-			let holder: number | undefined;
-			let otherLookup: Lookup | undefined;
+			const secure =
+				"([System.Net.NetworkCredential]::new('', $env:SHIPFR_OTHER_PW).SecurePassword)";
+			let second: number | undefined;
+			let text: string | undefined;
 			try {
-				note(
-					"powershell",
-					said(await powershell(`"$($PSVersionTable.PSVersion) | $env:PSModulePath"`, env, 15_000)),
-				);
 				const made = await powershell(
-					`New-LocalUser -Name $env:SPIKE_USER -Password ${secure} -AccountNeverExpires -PasswordNeverExpires | Out-Null; 'made'`,
+					`New-LocalUser -Name $env:SHIPFR_OTHER_USER -Password ${secure} -AccountNeverExpires -PasswordNeverExpires | Out-Null; 'made'`,
 					env,
-					20_000,
+					30_000,
 				);
 				note("createUser", said(made));
-				if (made.code !== 0) {
-					// No prompt at 14 characters, and standard input is closed anyway.
-					note(
-						"createUserNet",
-						said(await run("net", ["user", user, password, "/add"], { timeoutMs: 20_000 })),
-					);
-				}
+				expect(made.code, JSON.stringify(said(made))).toBe(0);
 				// Secondary Logon, which Start-Process -Credential needs: started without waiting on it.
-				note(
-					"seclogonConfig",
-					said(
-						await run("sc.exe", ["config", "seclogon", "start=", "demand"], { timeoutMs: 10_000 }),
-					),
-				);
-				note(
-					"seclogonStart",
-					said(await run("sc.exe", ["start", "seclogon"], { timeoutMs: 10_000 })),
-				);
-				const otherArrives = next(75_000);
-				const a = await powershell(
-					`$cred = [pscredential]::new(${account}, ${secure}); $p = Start-Process -FilePath ${ps} -ArgumentList @('-NoProfile', '-NonInteractive', '-Command', $env:SPIKE_HOLD) -Credential $cred -WorkingDirectory $env:SystemRoot -WindowStyle Hidden -PassThru; "pid=$($p.Id)"`,
-					env,
-					25_000,
-				);
-				note("methodA", said(a));
-				holder = Number(/pid=(\d+)/.exec(a.stdout)?.[1] ?? Number.NaN) || undefined;
-				if (holder === undefined) {
-					// Batch logon (a scheduled task with a password) is granted to Performance Log Users by default.
-					const b = await powershell(
-						`Add-LocalGroupMember -SID 'S-1-5-32-559' -Member $env:SPIKE_USER; $action = New-ScheduledTaskAction -Execute ${ps} -Argument ('-NoProfile -NonInteractive -Command ' + $env:SPIKE_HOLD); Register-ScheduledTask -TaskName $env:SPIKE_TASK -Action $action -User (${account}) -Password $env:SPIKE_PW -RunLevel Limited -Force | Out-Null; Start-ScheduledTask -TaskName $env:SPIKE_TASK; 'started'`,
+				note("seclogon", said(await run("sc.exe", ["start", "seclogon"], { timeoutMs: 10_000 })));
+				// The launcher and the answers are waited for together: the test goes on once the second user has
+				// reported, however long the launcher itself takes (the spike's took 20 s), and each is timed.
+				const launched = performance.now();
+				const [started, answered] = await Promise.all([
+					powershell(
+						`$cred = [pscredential]::new($env:COMPUTERNAME + '\\' + $env:SHIPFR_OTHER_USER, ${secure}); $p = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe') -ArgumentList @('-NoProfile', '-NonInteractive', '-Command', $env:SHIPFR_OTHER_SCRIPT) -Credential $cred -WorkingDirectory $env:SystemRoot -WindowStyle Hidden -PassThru; "pid=$($p.Id)"`,
 						env,
-						25_000,
-					);
-					note("methodB", said(b));
-				}
-				const otherSide = await otherArrives;
-				note("otherArrived", otherSide !== undefined);
-				if (otherSide !== undefined) {
-					otherLookup = await lookUp(otherSide.remotePort ?? 0, port, owner);
-					note("otherLookup", otherLookup);
-					if (otherLookup.pid !== undefined) {
-						// The same PID without the user filter: proves the PID was right and only the user differs.
-						const any = await run(
-							"tasklist",
-							["/fi", `PID eq ${otherLookup.pid}`, "/v", "/fo", "csv", "/nh"],
-							{ timeoutMs: 10_000 },
-						);
-						note("otherProcess", scrub(any.stdout.trim()).slice(0, 600));
-					}
-				}
+						60_000,
+					),
+					Promise.race([
+						answers.then((said) => ({ said, ms: Math.round(performance.now() - launched) })),
+						new Promise<undefined>((resolve) =>
+							setTimeout(() => resolve(undefined), 90_000).unref(),
+						),
+					]),
+				]);
+				note("startSecond", said(started));
+				second = Number(/pid=(\d+)/.exec(started.stdout)?.[1] ?? Number.NaN) || undefined;
+				text = answered?.said;
+				note("secondAnswers", {
+					ms: answered?.ms ?? null,
+					text: text === undefined ? null : scrub(text),
+				});
 			} finally {
-				note("bodyEnd", { holder, other: otherLookup?.pid, at: new Date().toISOString() });
-				killTree(holder);
-				killTree(otherLookup?.pid);
-				// Whether each process the spike started, or the second user's, still runs after the kills.
-				const pids = [
+				// The second user's process has exited by itself once it reported. Anything left (of the ledger, the
+				// second process, or anything else the second user runs, its console host included) is named, then
+				// killed by PID, before the user is removed.
+				const all = await run("tasklist", ["/fo", "csv", "/nh"], { timeoutMs: 15_000 });
+				const theirs = await run(
+					"tasklist",
+					["/fi", `USERNAME eq ${process.env.COMPUTERNAME ?? ""}\\${user}`, "/fo", "csv", "/nh"],
+					{ timeoutMs: 15_000 },
+				);
+				const listedNow = pidsIn(all.stdout);
+				const mineLeft = [
 					...new Set(
-						[...ledger.map((started) => started.pid), holder, otherLookup?.pid].filter(
-							(pid): pid is number => pid !== undefined,
+						[...ledger.map((started) => started.pid), second].filter(
+							(pid): pid is number => pid !== undefined && listedNow.has(pid),
 						),
 					),
 				];
-				const listing = await run("tasklist", ["/fo", "csv", "/nh"], { timeoutMs: 10_000 });
-				note(
-					"stillRunning",
-					pids.filter((pid) => listed(listing.stdout, pid)),
-				);
+				const theirsLeft = [...pidsIn(theirs.stdout)];
+				for (const pid of new Set([...mineLeft, ...theirsLeft])) killTree(pid);
 				const removed = await powershell(
-					"Remove-LocalUser -Name $env:SPIKE_USER; 'removed'",
+					"Remove-LocalUser -Name $env:SHIPFR_OTHER_USER; 'removed'",
 					env,
-					15_000,
+					20_000,
 				);
 				note("cleanup", {
-					task: (await run("schtasks", ["/delete", "/tn", task, "/f"], { timeoutMs: 15_000 })).code,
+					second: second ?? null,
+					stillRunning: mineLeft,
+					theirs: scrub(theirs.stdout.trim()),
 					user: removed.code,
 					...(removed.code === 0
 						? {}
@@ -373,14 +364,15 @@ describe("the owner check's spike on Windows (SHIP-364.6, ADR 0036 call 4)", () 
 				});
 			}
 
-			expect(ownerLookup).toMatchObject({ pid: process.pid, owner: true });
-			if (otherLookup === undefined) throw new Error("the second user's connection never arrived");
-			expect(otherLookup.pid).toBeTypeOf("number");
-			expect(otherLookup.pid).not.toBe(process.pid);
-			expect(otherLookup.owner).toBe(false);
-			expect(report.otherProcess).toContain(`"${otherLookup.pid}"`);
-			expect(ownerLookup.ms).toBeLessThan(BUDGET_MS);
-			expect(otherLookup.ms).toBeLessThan(BUDGET_MS);
+			// Both of the second user's requests were refused as another user's, and neither reached the API.
+			expect(second, "Start-Process -Credential gave no PID").toBeTypeOf("number");
+			expect(text, "the second user's process never reported").toBeTypeOf("string");
+			const [withToken = "", without = ""] = (text ?? "").split("\n=====\n");
+			for (const answer of [withToken, without]) {
+				expect(answer).toMatch(/^HTTP\/1\.1 403 /);
+				expect(answer).toContain('"reason":"owner"');
+			}
+			expect(ran).toStrictEqual([]);
 		},
 	);
 });
