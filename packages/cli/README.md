@@ -345,7 +345,7 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
 - `shipfr feedback [--bug | --idea] [--no-browser]`: opens GitHub's bug report form (the default) or feature request form in the browser, filled in with the ShipFR version, the OS name (the form asks you to add its version) and, for a bug, the Node version, and prints the link (`--json`: `{ form, url, opened }`).
   The link holds nothing else: no path, project or doctor output. It takes no `--project`, starts no service and makes no request; a browser that won't start is warning `browser.open_failed`.
 - `shipfr service start [--port N] [--foreground]`: starts one background service for the user on 127.0.0.1 and prints its address and pid; when one runs, reports it and changes nothing.
-  The port is `--port`, else `SHIPFR_SERVICE_PORT`, else the port setting, else one the OS picks; a taken port is `service.start_failed` with `details.reason: "port_in_use"`, never another port.
+  The port is `--port`, else `SHIPFR_SERVICE_PORT`, else the port setting, else one the OS picks; a taken port is `service.start_failed` with `details.reason: "port_in_use"`, and one the system refuses (an excluded range on Windows, below 1024 elsewhere) `details.reason: "port_reserved"`, never another port.
   `--foreground` runs the service in this process until it stops (what the background start runs).
   The `service` commands take no `--project`.
 - `shipfr service set [--port N | --port auto] [--network | --no-network]`: keeps the service's port, and whether it also listens on the local network, in the data folder's `config.json` ([ADR 0022](../../docs/adr/0022-the-service-can-listen-on-the-local-network.md)).

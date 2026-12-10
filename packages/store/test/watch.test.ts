@@ -451,6 +451,22 @@ describe("watchProjectFolders", waitsForFileEvents, () => {
 		expect(w.watch.current()).toBe(false);
 	});
 
+	// Windows' way, run here too. A folder replaced is left to watch-check.test.ts's synthetic events: Linux's recursive
+	// `fs.watch` (Node's own, over inotify) doesn't follow a folder made again, which is why Linux never uses it.
+	it("through one watcher on the root, hints by name, and lets the project folder move while watched", async () => {
+		const { root, issues } = project();
+		const w = watching(root, [], { shared: true });
+		await settled(w, root);
+		await untilMade(
+			() => writeFileSync(join(issues, "ATL-1-one.md"), "a"),
+			() => w.names().includes("ATL-1-one.md"),
+		);
+		expect(w.watch.current()).toBe(true);
+		renameSync(root, `${root}-moved`);
+		made.push(`${root}-moved`);
+		expect(w.watch.current()).toBe(false);
+	});
+
 	it("is current while .shipfr is missing, and no longer once it appears", () => {
 		const root = tempRoot("shipfr-watch-");
 		made.push(root);
