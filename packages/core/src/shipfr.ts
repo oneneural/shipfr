@@ -685,7 +685,9 @@ function buildShipfr(ports: Ports): Shipfr {
 			),
 		// The one write to issue files: it gets the writer and the project locks, and checks the branch under the lock.
 		editIssue: ({ scope, ...edit }) =>
-			guard(() => inProject(scope, "write", (project) => editIssue(ports, project, edit))),
+			guard(() =>
+				inProject(scope, "write", (project) => editIssue(ports, project, edit, scope.project)),
+			),
 		// Each item is its own issue edit in its own project (ADR 0031), the registry and descriptors read once.
 		bulkEditIssues: ({ scope, ...input }) =>
 			guard(() => {
@@ -818,7 +820,7 @@ function buildShipfr(ports: Ports): Shipfr {
 		editMilestone: ({ scope, actor, ...input }) =>
 			guard(() =>
 				inProject(scope, "write", (project) =>
-					as(actor, (by) => editMilestone(by, project, input)),
+					as(actor, (by) => editMilestone(by, project, input, scope.project)),
 				),
 			),
 		// Epic files (ADR 0031), read and written as milestone files are.
@@ -832,7 +834,9 @@ function buildShipfr(ports: Ports): Shipfr {
 			),
 		editEpic: ({ scope, actor, ...input }) =>
 			guard(() =>
-				inProject(scope, "write", (project) => as(actor, (by) => editEpic(by, project, input))),
+				inProject(scope, "write", (project) =>
+					as(actor, (by) => editEpic(by, project, input, scope.project)),
+				),
 			),
 		// Cycle files (ADR 0031), read and written as epic files are; a cycle's phase comes from the clock's local date.
 		listCycles: ({ scope }) =>
@@ -849,7 +853,9 @@ function buildShipfr(ports: Ports): Shipfr {
 			),
 		editCycle: ({ scope, actor, ...input }) =>
 			guard(() =>
-				inProject(scope, "write", (project) => as(actor, (by) => editCycle(by, project, input))),
+				inProject(scope, "write", (project) =>
+					as(actor, (by) => editCycle(by, project, input, scope.project)),
+				),
 			),
 		// Each unfinished issue is its own issue edit, with its own lock, gates and journal entry (ADR 0031).
 		moveUnfinished: ({ scope, ...input }) =>
@@ -873,7 +879,12 @@ function buildShipfr(ports: Ports): Shipfr {
 			guard(() =>
 				inProject(scope, "write", (project) =>
 					as(actor, (by) =>
-						editRelease(by, project, { ...input, ...(actor === undefined ? {} : { actor }) }),
+						editRelease(
+							by,
+							project,
+							{ ...input, ...(actor === undefined ? {} : { actor }) },
+							scope.project,
+						),
 					),
 				),
 			),
@@ -894,11 +905,15 @@ function buildShipfr(ports: Ports): Shipfr {
 			),
 		editView: ({ scope, actor, ...input }) =>
 			guard(() =>
-				inProject(scope, "write", (project) => as(actor, (by) => editView(by, project, input))),
+				inProject(scope, "write", (project) =>
+					as(actor, (by) => editView(by, project, input, scope.project)),
+				),
 			),
 		removeView: ({ scope, actor, ...input }) =>
 			guard(() =>
-				inProject(scope, "write", (project) => as(actor, (by) => removeView(by, project, input))),
+				inProject(scope, "write", (project) =>
+					as(actor, (by) => removeView(by, project, input, scope.project)),
+				),
 			),
 		// Claims change only the runtime store, in one transaction each; reads of them never write (SHIP-37).
 		claimIssue: claim("claim"),

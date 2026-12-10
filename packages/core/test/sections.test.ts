@@ -306,7 +306,7 @@ describe("issue sections: refusals", () => {
 		expect(refused).toMatchObject({
 			code: "invalid_input",
 			details: { field: "expected_revision", reason: "revision_required" },
-			hint: "Run `shipfr issue show ATL-1` and pass its revision with --expected-revision.",
+			hint: "Run `shipfr issue show ATL-1` and send its revision as expected_revision (--expected-revision in the CLI).",
 		});
 		expect(shipfr.text()).toBe(before);
 		ok(await shipfr.blind({ name: "notes", mode: "append", text: "Seen." }));

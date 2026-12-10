@@ -19,6 +19,7 @@ pnpm release:pack     # pack the installable tarball
 pnpm release:smoke    # install that tarball in a temporary prefix and run it end to end, offline
 pnpm docs:images      # make the docs' screenshots again (docs/assets/README.md says when)
 pnpm bench            # measure the performance budgets on the 19.7 fixture (docs/performance.md); not part of check
+pnpm api:reference    # write the HTTP API's reference, packages/service/docs/openapi.json, after a route, input or guard change
 ```
 
 `pnpm check` runs, in order: `tsc -b`, `pnpm build:web`, `pnpm build:site`, each package's `tsc --noEmit` over its source and tests, `biome ci`, `sherif`, `knip`, the private-reference and own-keys checks, then Vitest. Run one package's tests with `pnpm vitest run --project core`.

@@ -160,6 +160,8 @@ export async function editEpic(
 	ports: EpicPorts,
 	project: ProjectDetail,
 	input: Omit<EditEpicInput, "scope">,
+	/** The project the caller named (`scope.project`), if any, for the command a refusal names. */
+	named?: string,
 ): Promise<Outcome<EpicEdit>> {
 	const asked = parseEditValues(input);
 	if (!asked.ok) return asked;
@@ -174,6 +176,7 @@ export async function editEpic(
 			"epic",
 			input.ref,
 			WHOLE_BODY,
+			named,
 		);
 		if (refused !== undefined) return refused;
 	}

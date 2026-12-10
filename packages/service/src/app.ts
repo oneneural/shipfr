@@ -12,6 +12,7 @@ import {
 	isWriteCall,
 	type LogSink,
 	MAX_REQUEST_BYTES,
+	OPENAPI_ROUTE,
 	type Outcome,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
@@ -27,6 +28,7 @@ import type { BrowserKey } from "@shipfr/store";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { BROWSER_ROUTES, LOCAL_ONLY } from "./browser-routes.ts";
 import { createEventLog, type EventLog } from "./event-log.ts";
 import { DEFAULT_HEARTBEAT_MS, eventStream } from "./event-stream.ts";
 import { isLocalPeer, isLoopbackPeer } from "./network.ts";
@@ -38,6 +40,7 @@ import {
 	type OwnerConnection,
 } from "./owner.ts";
 import { forOffLoopback, placesIn, saysAnotherPath } from "./paths.ts";
+import { apiReference, referenceText } from "./reference.ts";
 import { INPUT_SCHEMAS } from "./schemas.ts";
 import { NO_WEB_APP, PAGE_HEADERS, type WebApp, type WebFile } from "./web.ts";
 
@@ -47,7 +50,7 @@ export interface ServiceAppOptions {
 	readonly token: string;
 	/**
 	 * The per-session read token (ADR 0035): a request that carries it may call the read methods (`API_ACCESS`), the
-	 * status, the event stream and the images; every other route answers 403 `access.read_only` before it runs. None:
+	 * status, the event stream, the images and the reference; every other route answers 403 `access.read_only` before it runs. None:
 	 * no read token is accepted.
 	 */
 	readonly readToken?: string;
@@ -677,6 +680,16 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		return answer(c, await browserKey.read());
 	});
 
+	// The API's reference (ADR 0035), as built into this service, for the token, the read token and a page: the document
+	// itself, not an `Outcome`, in the file's bytes. It names no place on this machine, but goes the way every answer
+	// does, so a page off loopback is told none.
+	app.get(OPENAPI_ROUTE, async (c) =>
+		c.body(referenceText(await shown(c, apiReference())), 200, {
+			"content-type": "application/json; charset=utf-8",
+			"cache-control": "no-cache",
+		}),
+	);
+
 	// `local` tells a page whether it may add a folder and change mounts (ADR 0034): from loopback (off the network
 	// every peer is), on a service whose owner check can say the page is the owner's.
 	app.get(SERVICE_STATUS_ROUTE, async (c) => {
@@ -816,7 +829,8 @@ const CREDENTIAL_PARAMS: ReadonlySet<string> = new Set([
 
 /**
  * The routes beyond the methods a read-only connection may not call (ADR 0035): the stop, a control rather than a
- * read, and the web app's key, which a program has no need of. The status, the event stream and the images answer it.
+ * read, and the web app's key, which a program has no need of. The status, the event stream, the images and the
+ * reference answer it.
  */
 const READ_REFUSED_ROUTES: ReadonlySet<string> = new Set([
 	`POST ${SERVICE_STOP_ROUTE}`,
@@ -864,174 +878,6 @@ function isThisMachine(
 	const address = peer.startsWith("::ffff:") ? peer.slice(7) : peer;
 	return network.addresses().includes(address);
 }
-
-/**
- * The methods a browser may call without the token (ADR 0020, ADR 0023): the reads the web app uses (an issue's comments among them,
- * SHIP-300.5; adding one needs the token; a project's ready work and its executions for Home, SHIP-299.4; the images
- * documents and issue bodies show, SHIP-305.3, with `GET /v1/image`; one execution and its entries for the agents
- * view, the issue's agent work and the execution page, SHIP-314.1; the activity log for the Activity pages,
- * SHIP-314.3; a project's broken and ambiguous document links, SHIP-330.3), creating
- * an issue, editing one,
- * moving one in the manual order (SHIP-289.3), ending a project's claims after a confirmation (SHIP-289.9),
- * creating a project in the home (SHIP-299.3), saving a document in a writable mount (SHIP-305.5), archiving or
- * unarchiving a project (SHIP-301), a person's review of an issue's plan with its reviews (ADR 0026: a token call
- * needs the CLI's terminal mark for that), a person's observation recorded as evidence, with an issue's evidence
- * (ADR 0026), an issue's Git links with their history, adding one as told (ADR 0028), the requests to people
- * with a person's answer or withdrawal from the inbox and the issue page (ADR 0029; asking one needs the token), and
- * the live claims across the projects for the status bar, the epics and cycles, created and edited as the local user,
- * with a cycle's unfinished issues moved on, the releases, created, edited, shipped and rolled back as the local user
- * (ADR 0031),
- * and a person's cancel, retry or withdrawal of a control on an agent's attempt (ADR 0030's amendment; a page never
- * answers one as its runner), and, from this machine's loopback only, adding a folder that already holds a project
- * and mounting and unmounting docs (ADR 0034), and the settings screen's reads (ADR 0034): health, the home and the
- * data folder from this machine's loopback only, the limits and retention from any page.
- * Everything else, initialising a folder, unregistering a project, changing the home or a setting,
- * binding, import, workflow, document create, milestone, agent and execution writes, every other claim write
- * and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
- */
-const BROWSER_METHODS: readonly Method[] = [
-	"listProjects",
-	"showProject",
-	"listIssues",
-	"showIssue",
-	"listComments",
-	"listReviews",
-	"listEvidence",
-	"listMilestones",
-	"showMilestone",
-	"listDocs",
-	"showDoc",
-	"listDocLinks",
-	"showImage",
-	"search",
-	"indexStatus",
-	"showWorkflow",
-	"listAgents",
-	// ADR 0031: the status bar's active agents outside a project.
-	"listLiveClaims",
-	// ADR 0031's amendment to ADR 0020: the browser plans epics.
-	"listEpics",
-	"showEpic",
-	"createEpic",
-	"editEpic",
-	// And cycles, with moving a cycle's unfinished issues on.
-	"listCycles",
-	"showCycle",
-	"createCycle",
-	"editCycle",
-	"moveUnfinished",
-	// ADR 0031's amendment to ADR 0020: the browser plans releases, ships and rolls them back (SHIP-337.7).
-	"listReleases",
-	"showRelease",
-	"createRelease",
-	"editRelease",
-	// ADR 0031: the changelog view, and the notes the browser shows before it regenerates them.
-	"releaseNotes",
-	"releaseChangelog",
-	// ADR 0031's amendment to ADR 0020: the browser saves, edits and removes views (SHIP-337.11).
-	"listViews",
-	"showView",
-	"saveView",
-	"editView",
-	"removeView",
-	"readyIssues",
-	"listExecutions",
-	"showExecution",
-	"listActivity",
-	"createIssue",
-	"editIssue",
-	// ADR 0031's amendment to ADR 0020: the browser changes many issues at once, as the local user.
-	"bulkEditIssues",
-	"rankIssue",
-	"resetClaims",
-	"createProject",
-	"updateDoc",
-	"appendDoc",
-	"renameDoc",
-	"archiveProject",
-	"unarchiveProject",
-	"reviewPlan",
-	"addEvidence",
-	"listGitLinks",
-	"addGitLink",
-	"showRequest",
-	"listRequests",
-	"answerRequest",
-	"withdrawRequest",
-	// ADR 0030's amendment to ADR 0020: a person cancels, retries or withdraws from the web, as the local user.
-	"cancelExecution",
-	"retryExecution",
-	"ackControl",
-	// ADR 0034's amendment to ADR 0020: a page on this machine adds a folder that holds a project, and mounts and
-	// unmounts docs, as the local user, from this machine only (`LOCAL_ONLY`).
-	"addProject",
-	"mountDocs",
-	"unmountDocs",
-	// ADR 0034: the settings screen's health, home and data folder, from this machine's own pages only (`LOCAL_ONLY`),
-	// and its limits and retention, from any page the service answers. `setSettings` stays token-only (ADR 0033).
-	"checkHealth",
-	"home",
-	"workspace",
-	"showSettings",
-];
-
-/** A browser route only this machine's own pages may call, and what a page elsewhere is told (`LOCAL_ONLY`). */
-interface LocalOnly {
-	/** What the page may not do, for the refusal's message. */
-	readonly what: string;
-	/** The refusal's message off loopback. */
-	readonly offLoopback: string;
-	/** The step to take instead, on this machine. */
-	readonly hint: string;
-	/** Whether the page must also be told to be the owner's: a write to the user's folders or registry. */
-	readonly owner: boolean;
-}
-
-/** A write to the user's folders or registry: the command to run instead, on the machine ShipFR runs on. */
-function localWrite(what: string, command: string): LocalOnly {
-	return {
-		what,
-		offLoopback: `Only a page on this machine's 127.0.0.1 can ${what}; this page came from another address.`,
-		hint: `On the machine ShipFR runs on, run \`${command}\`, or open ShipFR there with \`shipfr open\`.`,
-		owner: true,
-	};
-}
-
-/** A read of this machine's paths (ADR 0034): shown on this machine only, with the command that shows it there. */
-function localRead(what: string, command: string): LocalOnly {
-	return {
-		what: `read ${what}`,
-		offLoopback: `${what[0]?.toUpperCase()}${what.slice(1)} is shown on this machine only: it names paths a network peer has no need of.`,
-		hint: `Open ShipFR at http://127.0.0.1 on the machine it runs on, or run \`${command}\` there.`,
-		owner: false,
-	};
-}
-
-/**
- * The browser routes only this machine's loopback may call (ADR 0034), by route, checked before a body is read: a page
- * elsewhere is refused with `local_only` and told what to run instead. `checkHealth` shows the data folder, the
- * registry's paths, PATH, MCP client files and file modes, and `home` and `workspace` the home's and the data folder's
- * paths; the writes reach the user's folders and registry, and also need the owner check. A token call is unchanged.
- */
-const LOCAL_ONLY: ReadonlyMap<string, LocalOnly> = new Map([
-	[
-		`POST ${API_ROUTES.checkHealth}`,
-		{
-			what: "check this machine's health",
-			offLoopback: `${API_ROUTES.checkHealth} is shown on this machine only: it reads paths, PATH and file modes a network peer has no need of.`,
-			hint: "Open ShipFR at http://127.0.0.1 on the machine it runs on, or run `shipfr doctor` there.",
-			owner: false,
-		},
-	],
-	[`POST ${API_ROUTES.home}`, localRead("the ShipFR home", "shipfr home")],
-	[`POST ${API_ROUTES.workspace}`, localRead("the data folder", "shipfr workspace")],
-	[
-		`POST ${API_ROUTES.addProject}`,
-		localWrite("add a project folder", "shipfr project add <folder>"),
-	],
-	[`POST ${API_ROUTES.mountDocs}`, localWrite("mount docs", "shipfr doc mount <folder>")],
-	[`POST ${API_ROUTES.unmountDocs}`, localWrite("unmount docs", "shipfr doc unmount <key>")],
-]);
 
 /**
  * The browser writes that must name the local user, and the terminal command to use instead: a service that can't
@@ -1124,18 +970,6 @@ const IMAGE_HEADERS: Readonly<Record<string, string>> = {
 	"referrer-policy": "no-referrer",
 	"cache-control": "no-store",
 };
-
-/**
- * The routes a browser may call without the token: ADR 0020's methods, the images, the event stream, the status and the
- * key the page seals its private cookies with (ADR 0033).
- */
-const BROWSER_ROUTES: ReadonlySet<string> = new Set([
-	...BROWSER_METHODS.map((method) => `POST ${API_ROUTES[method]}`),
-	`GET ${IMAGE_ROUTE}`,
-	`GET ${EVENTS_ROUTE}`,
-	`GET ${SERVICE_STATUS_ROUTE}`,
-	`GET ${WEB_KEY_ROUTE}`,
-]);
 
 /**
  * A browser's request as the local user makes it: a create's (issue or project), an edit's, a move's, a reset's, an

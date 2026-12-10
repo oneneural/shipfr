@@ -3623,7 +3623,6 @@ export const RESEARCH_UID = "019b3fa1-2ce8-7000-8000-000000000002";
 
 export const uid = (n: number): string => `019b3fa1-2ce8-7000-8000-${String(n).padStart(12, "0")}`;
 
-/** An issue file: the seven required keys from `n`, with `changes` applied (null removes a key) and `extra` lines. */
 /**
  * For an edit that replaces a whole body or sets a section without a revision, the issue's revision as shown now
  * (ADR 0035 needs it), so a test about something else still makes the write; nothing for any other edit.
@@ -3642,6 +3641,7 @@ export async function readFor(
 		: {};
 }
 
+/** An issue file: the seven required keys from `n`, with `changes` applied (null removes a key) and `extra` lines. */
 export function issueText(
 	n: number,
 	changes: Record<string, string | null> = {},

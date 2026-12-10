@@ -456,12 +456,19 @@ const BODY_REPLACE: ApiGuardMode = {
 };
 
 /**
- * Every write method's guard (ADR 0035), exhaustive over `WriteMethod`, so a new write doesn't compile until it names
- * one. Each `revision_required` field, and each mode that requires one, is refused without it as `invalid_input`
- * (`details.reason: "revision_required"`) and stale as a 409 conflict, with nothing written. The reference
- * (`x-shipfr-guard`) and the tests read it.
+ * The methods with a guard: every write, and `nextIssue`, a read that takes a claim with `claim`
+ * (`API_ACCESS_WRITE_WHEN`). `listControls` with `runner`, the other such read, has none: its check-in is bookkeeping,
+ * the runner's latest kept, not a record anyone edits.
  */
-export const API_GUARD: Readonly<Record<WriteMethod, ApiGuard>> = {
+export type GuardedMethod = WriteMethod | "nextIssue";
+
+/**
+ * Every write method's guard (ADR 0035), exhaustive over `WriteMethod`, so a new write doesn't compile until it names
+ * one, and `nextIssue`'s, which holds with `claim`. Each `revision_required` field, and each mode that requires one, is
+ * refused without it as `invalid_input` (`details.reason: "revision_required"`) and stale as a 409 conflict, with
+ * nothing written. The reference (`x-shipfr-guard`) and the tests read it.
+ */
+export const API_GUARD: Readonly<Record<GuardedMethod, ApiGuard>> = {
 	// The caller names what it read.
 	updateDoc: { class: "revision_required", fields: REVISION },
 	appendDoc: { class: "revision_required", fields: REVISION },
@@ -540,7 +547,8 @@ export const API_GUARD: Readonly<Record<WriteMethod, ApiGuard>> = {
 	restoreBackup: { class: "create", fields: [], when: { mode: "apply" } },
 	// One answer with a fixed name.
 	ackControl: { class: "first_wins", fields: [] },
-	// Fenced by the claim (and `nextIssue` with `claim`, a read otherwise).
+	// Fenced by the claim; `nextIssue` only with `claim`, a read otherwise.
+	nextIssue: { class: "claim", fields: [], when: { claim: true } },
 	claimIssue: { class: "claim", fields: [] },
 	renewClaim: { class: "claim", fields: [] },
 	releaseClaim: { class: "claim", fields: [] },
@@ -631,6 +639,12 @@ export interface WebKey {
 
 /** Why `browser.key` can't be used: it is never repaired or replaced (`store.browser_key_invalid`). */
 export type BrowserKeyInvalidReason = "not_a_file" | "wrong_size" | "not_owned" | "unreadable";
+
+/**
+ * `GET`: the API's reference (ADR 0035), the OpenAPI 3.1 document this service was built with, as JSON, for the token,
+ * the read token and the web app's pages. Not an `Outcome`: the document itself.
+ */
+export const OPENAPI_ROUTE = "/v1/openapi.json";
 
 /** `GET`: the service's `Outcome<ServiceStatus>`. */
 export const SERVICE_STATUS_ROUTE = "/v1/service";

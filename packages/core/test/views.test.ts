@@ -550,7 +550,7 @@ describe("view remove", () => {
 		expect(error(await api.removeView({ scope, ref: "view-2" }))).toMatchObject({
 			code: "invalid_input",
 			details: { field: "expected_revision", reason: "revision_required" },
-			hint: "Run `shipfr view show view-2` and pass its revision with --expected-revision.",
+			hint: "Run `shipfr view show view-2` and send its revision as expected_revision (--expected-revision in the CLI).",
 		});
 		expect(content.viewWrites).toStrictEqual([]);
 		const removed = value(await api.removeView({ scope, ref: "view-2", expected_revision: read }));

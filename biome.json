@@ -14,7 +14,8 @@
 			"!**/*.md",
 			"!**/test/fixtures",
 			"!docs/format/conformance",
-			"!.mcp.json"
+			"!.mcp.json",
+			"!packages/service/docs/openapi.json"
 		]
 	},
 	"formatter": {

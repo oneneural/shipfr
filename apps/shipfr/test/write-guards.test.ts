@@ -4,6 +4,8 @@ import {
 	API_GUARD,
 	API_ROUTES,
 	type ApiGuard,
+	type ApiGuardWhen,
+	type GuardedMethod,
 	type Outcome,
 	type ShipfrApi,
 	type WriteMethod,
@@ -16,17 +18,18 @@ import { startService } from "./service-harness.ts";
 // removal need the revision read: without one they are invalid_input (details.reason revision_required) over HTTP and
 // the CLI, in-process and through the service, naming the show command, with nothing written. And every route that
 // takes a revision refuses a stale one with 409, writing nothing: here over HTTP for each that a project can be set up
-// for in one step, and for the rest by the test named in ELSEWHERE, which this file checks still exists.
+// for in one step, and for the rest by the test named in ELSEWHERE, which this file checks still exists. Which calls
+// need a blind case is read from API_GUARD, so a new mode that requires the revision fails here until it has one.
 
 const STALE = `sha256:${"0".repeat(64)}`;
 const scope = (cwd: string) => ({ scope: { cwd } });
 
 /** The methods whose guard, or a mode of it, reads a revision the caller sends. */
-function revisionGuarded(): WriteMethod[] {
+function revisionGuarded(): GuardedMethod[] {
 	const reads = (guard: Pick<ApiGuard, "class" | "fields">): boolean =>
 		(guard.class === "revision_required" || guard.class === "revision_optional") &&
 		guard.fields.length > 0;
-	return (Object.entries(API_GUARD) as [WriteMethod, ApiGuard][])
+	return (Object.entries(API_GUARD) as [GuardedMethod, ApiGuard][])
 		.filter(([, guard]) => reads(guard) || (guard.modes ?? []).some(reads))
 		.map(([method]) => method)
 		.sort();
@@ -126,13 +129,52 @@ function staleCases(project: string): Readonly<Partial<Record<WriteMethod, [unkn
 	};
 }
 
-/** The tightened inputs, each without a revision, with the show command its hint names. */
-function blindCases(project: string): readonly [WriteMethod, unknown, string][] {
+/** A guard's case as this file keys it: the method, and the mode's `when` unless it holds always. */
+const blindKey = (method: GuardedMethod, when?: ApiGuardWhen): string =>
+	when === undefined ? method : `${method} ${JSON.stringify(when)}`;
+
+/**
+ * The calls that reach ShipFR's rules without the revision they need, read from API_GUARD: each class or mode that
+ * requires `expected_revision` where the method's input schema, as the reference shows it, leaves it optional. (Where
+ * the schema requires it, the body is refused before ShipFR's rules, as any missing key is.)
+ */
+function tightened(): string[] {
+	const reference = JSON.parse(
+		readFileSync(
+			join(import.meta.dirname, "..", "..", "..", "packages", "service", "docs", "openapi.json"),
+			"utf8",
+		),
+	) as {
+		paths: Record<
+			string,
+			{ post?: { requestBody: { content: Record<string, { schema: { required?: string[] } }> } } }
+		>;
+	};
+	const optional = (method: GuardedMethod): boolean =>
+		!(
+			reference.paths[API_ROUTES[method]]?.post?.requestBody.content["application/json"]?.schema
+				.required ?? []
+		).includes("expected_revision");
+	const requires = (guard: Pick<ApiGuard, "class" | "fields">): boolean =>
+		guard.class === "revision_required" && guard.fields.includes("expected_revision");
+	return (Object.entries(API_GUARD) as [GuardedMethod, ApiGuard][])
+		.filter(([method]) => optional(method))
+		.flatMap(([method, guard]) => [
+			...(requires(guard) ? [blindKey(method, guard.when)] : []),
+			...(guard.modes ?? []).filter(requires).map((mode) => blindKey(method, mode.when)),
+		])
+		.sort();
+}
+
+/** The tightened inputs, each without a revision, with the show command its hint names, keyed as `tightened`. */
+function blindCases(project: string): Readonly<Record<string, readonly [unknown, string]>> {
 	const s = scope(project);
-	return [
-		["editIssue", { ...s, ref: "ATL-42", body: "Blind.\n" }, "shipfr issue show ATL-42"],
-		[
-			"editIssue",
+	return {
+		'editIssue {"body":true}': [
+			{ ...s, ref: "ATL-42", body: "Blind.\n" },
+			"shipfr issue show ATL-42",
+		],
+		'editIssue {"section.mode":"set"}': [
 			{
 				...s,
 				ref: "ATL-42",
@@ -141,20 +183,49 @@ function blindCases(project: string): readonly [WriteMethod, unknown, string][] 
 			},
 			"shipfr issue show ATL-42",
 		],
-		["editMilestone", { ...s, ref: "m-1", body: "Blind.\n" }, "shipfr milestone show m-1"],
-		["editEpic", { ...s, ref: "epic-1", body: "Blind.\n" }, "shipfr epic show epic-1"],
-		["editCycle", { ...s, ref: "cycle-1", body: "Blind.\n" }, "shipfr cycle show cycle-1"],
-		["editRelease", { ...s, ref: "0.12.0", body: "Blind.\n" }, "shipfr release show 0.12.0"],
-		["editRelease", { ...s, ref: "0.12.0", regenerate_notes: true }, "shipfr release show 0.12.0"],
-		["editView", { ...s, ref: "view-1", body: "Blind.\n" }, "shipfr view show view-1"],
-		["removeView", { ...s, ref: "view-1" }, "shipfr view show view-1"],
-	];
+		'editMilestone {"body":true}': [
+			{ ...s, ref: "m-1", body: "Blind.\n" },
+			"shipfr milestone show m-1",
+		],
+		'editEpic {"body":true}': [
+			{ ...s, ref: "epic-1", body: "Blind.\n" },
+			"shipfr epic show epic-1",
+		],
+		'editCycle {"body":true}': [
+			{ ...s, ref: "cycle-1", body: "Blind.\n" },
+			"shipfr cycle show cycle-1",
+		],
+		'editRelease {"body":true}': [
+			{ ...s, ref: "0.12.0", body: "Blind.\n" },
+			"shipfr release show 0.12.0",
+		],
+		'editRelease {"regenerate_notes":true}': [
+			{ ...s, ref: "0.12.0", regenerate_notes: true },
+			"shipfr release show 0.12.0",
+		],
+		'editView {"body":true}': [
+			{ ...s, ref: "view-1", body: "Blind.\n" },
+			"shipfr view show view-1",
+		],
+		removeView: [{ ...s, ref: "view-1" }, "shipfr view show view-1"],
+	};
 }
 
-/** The same through the CLI, each with its text on standard input. */
-const CLI_BLIND: readonly [readonly string[], string][] = [
-	[["issue", "edit", "ATL-42", "--body-file", "-"], "shipfr issue show ATL-42"],
-	[
+/** Tightened calls a project can't be set up for in one step, and the test that covers them without a revision. */
+const BLIND_ELSEWHERE: Readonly<Record<string, readonly [file: string, title: string]>> = {
+	'addProject {"copy":"fork"}': [
+		"packages/core/test/copies.test.ts",
+		"answers a fork without a revision with project.copy_found, which gives it",
+	],
+};
+
+/** The same through the CLI, each with its text on standard input, keyed as `tightened`. */
+const CLI_BLIND: Readonly<Record<string, readonly [readonly string[], string]>> = {
+	'editIssue {"body":true}': [
+		["issue", "edit", "ATL-42", "--body-file", "-"],
+		"shipfr issue show ATL-42",
+	],
+	'editIssue {"section.mode":"set"}': [
 		[
 			"issue",
 			"note",
@@ -169,13 +240,34 @@ const CLI_BLIND: readonly [readonly string[], string][] = [
 		],
 		"shipfr issue show ATL-42",
 	],
-	[["milestone", "edit", "m-1", "--body-file", "-"], "shipfr milestone show m-1"],
-	[["epic", "edit", "epic-1", "--body-file", "-"], "shipfr epic show epic-1"],
-	[["cycle", "edit", "cycle-1", "--body-file", "-"], "shipfr cycle show cycle-1"],
-	[["release", "edit", "0.12.0", "--body-file", "-"], "shipfr release show 0.12.0"],
-	[["view", "edit", "view-1", "--body-file", "-"], "shipfr view show view-1"],
-	[["view", "remove", "view-1"], "shipfr view show view-1"],
-];
+	'editMilestone {"body":true}': [
+		["milestone", "edit", "m-1", "--body-file", "-"],
+		"shipfr milestone show m-1",
+	],
+	'editEpic {"body":true}': [
+		["epic", "edit", "epic-1", "--body-file", "-"],
+		"shipfr epic show epic-1",
+	],
+	'editCycle {"body":true}': [
+		["cycle", "edit", "cycle-1", "--body-file", "-"],
+		"shipfr cycle show cycle-1",
+	],
+	'editRelease {"body":true}': [
+		["release", "edit", "0.12.0", "--body-file", "-"],
+		"shipfr release show 0.12.0",
+	],
+	'editView {"body":true}': [
+		["view", "edit", "view-1", "--body-file", "-"],
+		"shipfr view show view-1",
+	],
+	removeView: [["view", "remove", "view-1"], "shipfr view show view-1"],
+};
+
+/** Tightened calls the CLI never makes blind, and why. */
+const CLI_NEVER_BLIND: Readonly<Record<string, string>> = {
+	'editRelease {"regenerate_notes":true}': "release notes --regenerate sends the revision it read",
+	'addProject {"copy":"fork"}': "project add --fork reads the copy's revision first",
+};
 
 /** A project with one of each record a guarded route names, made through the CLI in-process. */
 async function planned() {
@@ -233,11 +325,28 @@ describe("a guard on every write (ADR 0035)", () => {
 		expect(missing).toStrictEqual([]);
 	});
 
+	it("gives every call that needs a revision a blind case, here or named, over HTTP and the CLI", () => {
+		const needed = tightened();
+		const here = Object.keys(blindCases("/"));
+		const named = Object.keys(BLIND_ELSEWHERE);
+		expect([...here, ...named].sort()).toStrictEqual(needed);
+		expect(here.filter((key) => named.includes(key))).toStrictEqual([]);
+		const cli = Object.keys(CLI_BLIND);
+		const never = Object.keys(CLI_NEVER_BLIND);
+		expect([...cli, ...never].sort()).toStrictEqual(needed);
+		expect(cli.filter((key) => never.includes(key))).toStrictEqual([]);
+		const root = join(import.meta.dirname, "..", "..", "..");
+		const missing = Object.entries(BLIND_ELSEWHERE).filter(
+			([, [file, title]]) => !readFileSync(join(root, file), "utf8").includes(`it("${title}"`),
+		);
+		expect(missing).toStrictEqual([]);
+	});
+
 	it("refuses each tightened replace without its revision, in-process and through the service, writing nothing", async () => {
 		const { m, project } = await planned();
 		const cli = async (): Promise<string[]> => {
 			const wrong: string[] = [];
-			for (const [args, show] of CLI_BLIND) {
+			for (const [args, show] of Object.values(CLI_BLIND)) {
 				const before = snapshot(project);
 				const run = await m.run([...args, "--json"], project, undefined, "Blind.\n");
 				const { error } = failed(run);
@@ -246,7 +355,8 @@ describe("a guard on every write (ADR 0035)", () => {
 					error.code !== "invalid_input" ||
 					error.details?.reason !== "revision_required" ||
 					error.details.field !== "expected_revision" ||
-					error.hint !== `Run \`${show}\` and pass its revision with --expected-revision.` ||
+					error.hint !==
+						`Run \`${show}\` and send its revision as expected_revision (--expected-revision in the CLI).` ||
 					JSON.stringify(snapshot(project)) !== JSON.stringify(before)
 				) {
 					wrong.push(`${args.join(" ")}: ${run.code} ${run.stdout}`);
@@ -269,17 +379,19 @@ describe("a guard on every write (ADR 0035)", () => {
 			return { status: response.status, outcome: (await response.json()) as Outcome<unknown> };
 		};
 		const wrong: string[] = [];
-		for (const [method, body, show] of blindCases(project)) {
+		for (const [key, [body, show]] of Object.entries(blindCases(project))) {
+			const method = key.split(" ")[0] as keyof ShipfrApi;
 			const before = snapshot(project);
 			const { status, outcome } = await post(method, body);
 			if (
 				status !== 400 ||
 				outcome.ok ||
 				outcome.error.details?.reason !== "revision_required" ||
-				outcome.error.hint !== `Run \`${show}\` and pass its revision with --expected-revision.` ||
+				outcome.error.hint !==
+					`Run \`${show}\` and send its revision as expected_revision (--expected-revision in the CLI).` ||
 				JSON.stringify(snapshot(project)) !== JSON.stringify(before)
 			) {
-				wrong.push(`${method}: ${status} ${JSON.stringify(outcome)}`);
+				wrong.push(`${key}: ${status} ${JSON.stringify(outcome)}`);
 			}
 		}
 		expect(wrong).toStrictEqual([]);

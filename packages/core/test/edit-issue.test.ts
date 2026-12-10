@@ -674,12 +674,25 @@ describe("editIssue: labels, estimate and body", () => {
 				code: "invalid_input",
 				message:
 					"Setting the whole body replaces text you must have read, so it needs the revision you read (expected_revision). Nothing was written.",
-				hint: "Run `shipfr issue show ATL-1` and pass its revision with --expected-revision.",
+				hint: "Run `shipfr issue show ATL-1` and send its revision as expected_revision (--expected-revision in the CLI).",
 				details: { field: "expected_revision", reason: "revision_required" },
 			});
 		}
 		expect(ports.locks.taken).toStrictEqual([]);
 		expect(text(ONE)).toBe(LISTS);
+	});
+
+	it("names the project the caller named in the refusal's command, as they named it", async () => {
+		const { ports } = atlas({ [ONE]: LISTS });
+		const api = createShipfr(ports);
+		const hint = async (project: string): Promise<string | undefined> =>
+			error(await api.editIssue({ scope: { cwd: "/", project }, ref: "ATL-1", body: "Blind.\n" }))
+				.hint;
+		for (const project of ["ATL", ATLAS_UID]) {
+			expect(await hint(project)).toBe(
+				`Run \`shipfr issue show ATL-1 --project ${project}\` and send its revision as expected_revision (--expected-revision in the CLI).`,
+			);
+		}
 	});
 
 	it("treats a body that differs only in its newlines as unchanged, and lists only what was written", async () => {

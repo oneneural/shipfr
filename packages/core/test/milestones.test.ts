@@ -301,7 +301,7 @@ describe("milestone edit", () => {
 			{
 				code: "invalid_input",
 				details: { field: "expected_revision", reason: "revision_required" },
-				hint: "Run `shipfr milestone show m-1` and pass its revision with --expected-revision.",
+				hint: "Run `shipfr milestone show m-1` and send its revision as expected_revision (--expected-revision in the CLI).",
 			},
 		);
 		expect(content.milestoneText(ROOT, "m-1-email-sign-in.md")).toBe(before);
