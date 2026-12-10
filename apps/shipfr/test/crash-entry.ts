@@ -15,11 +15,10 @@
 // SHIPFR_TEST_UPGRADE=1 gives `project upgrade` the test-only step (`upgrade-step.ts`, ADR 0032 call 8), and
 // SHIPFR_TEST_UPGRADE_KILL=N kills it once it has written N files.
 import { writeSync } from "node:fs";
-import { link, open, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import process from "node:process";
 import type { RuntimeStore } from "@shipfr/core";
-import type { FileOps } from "@shipfr/store";
+import { type FileOps, nodeFileOps } from "@shipfr/store";
 import { main } from "../src/compose.ts";
 import { crashLine } from "./crash-point.ts";
 import { TEST_STEP } from "./upgrade-step.ts";
@@ -47,7 +46,13 @@ const place =
 		await call(...args);
 		if (first && at === "renamed") die(at);
 	};
-const fileOps: FileOps = { open, unlink, rename: place(rename), link: place(link) };
+// The store's own calls (on Windows with its held-file retry), so a kill lands where the real binary's write would be.
+const fileOps: FileOps = {
+	open: nodeFileOps.open,
+	unlink: nodeFileOps.unlink,
+	rename: place(nodeFileOps.rename),
+	link: place(nodeFileOps.link),
+};
 
 const runtime = (store: RuntimeStore): RuntimeStore => ({
 	reserveKey: (request) => store.reserveKey(request),

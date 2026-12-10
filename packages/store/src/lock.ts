@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { open, readFile, unlink } from "node:fs/promises";
+import { open, readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { PortFailure } from "@shipfr/core";
+import { nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 
 export interface LockHolder {
@@ -38,14 +39,17 @@ export async function withLock<T>(
 	for (;;) {
 		if (await tryCreate(path, holder)) break;
 		const current = await readHolder(path);
-		if (current !== null && isStale(current)) {
-			await removeIfToken(path, current.token);
-			continue;
-		}
+		const stale = current !== null && isStale(current);
+		// A stale lock that can't be removed (Windows refuses while another program has it open) waits as a live one.
+		if (stale && (await removeIfToken(path, current.token))) continue;
 		if (Date.now() >= deadline) {
+			const who =
+				current === null
+					? ""
+					: ` (pid ${current.pid} on ${current.host}, since ${current.created_at}${stale ? ", no longer running" : ""})`;
 			throw new PortFailure({
 				code: "store.locked",
-				message: `Another ShipFR process holds ${path}${current === null ? "" : ` (pid ${current.pid} on ${current.host}, since ${current.created_at})`}.`,
+				message: `${stale ? "A ShipFR process that no longer runs left" : "Another ShipFR process holds"} ${path}${who}.`,
 				hint: "Try again in a moment. If no ShipFR process is running, delete the lock file.",
 				details: { path, ...(current === null ? {} : { pid: current.pid, host: current.host }) },
 			});
@@ -114,8 +118,12 @@ export function isProcessAlive(pid: number): boolean {
 	}
 }
 
-async function removeIfToken(path: string, token: string): Promise<void> {
+/** Removes the lock if it still holds `token`. False only when that removal failed; the lock is still there. */
+async function removeIfToken(path: string, token: string): Promise<boolean> {
 	const current = await readHolder(path);
-	if (current?.token !== token) return;
-	await unlink(path).catch(() => undefined);
+	if (current?.token !== token) return true;
+	return nodeFileOps.unlink(path).then(
+		() => true,
+		(error: unknown) => errorCode(error) === "ENOENT",
+	);
 }

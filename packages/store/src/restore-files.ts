@@ -7,7 +7,6 @@ import {
 	open,
 	readdir,
 	readFile,
-	rename,
 	rm,
 	rmdir,
 	utimes,
@@ -22,7 +21,7 @@ import {
 	type RestoreTargetState,
 } from "@shipfr/core";
 import { syncFolder } from "./atomic.ts";
-import { nodeFileOps } from "./file-ops.ts";
+import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { withLock } from "./lock.ts";
 import { openZipFile } from "./zip-reader.ts";
@@ -115,7 +114,11 @@ function inside(root: string, path: string): string {
  * `dataFolder` holds the restore locks: `locks/restore-<16 hex>.lock`, named by the SHA-256 of the target's path. A
  * restore holds one from choosing its target to its last step, so two restores of one target never interleave.
  */
-export function createRestoreFolders(dataFolder: string): RestoreFolders {
+export function createRestoreFolders(
+	dataFolder: string,
+	/** The calls the commit's rename makes: with the held-file retry on Windows; tests pass their own. */
+	{ fileOps = nodeFileOps }: { readonly fileOps?: FileOps } = {},
+): RestoreFolders {
 	return {
 		async withTargetLock(target, work) {
 			const folder = join(dataFolder, "locks");
@@ -233,12 +236,12 @@ export function createRestoreFolders(dataFolder: string): RestoreFolders {
 			} catch (error) {
 				throw ioFailure("write", root, error);
 			}
-			return staging(root, target);
+			return staging(root, target, fileOps);
 		},
 	};
 }
 
-function staging(root: string, target: string): RestoreStaging {
+function staging(root: string, target: string, ops: FileOps): RestoreStaging {
 	const made = new Set<string>([root]);
 	const ensureFolder = async (folder: string): Promise<void> => {
 		if (made.has(folder)) return;
@@ -318,8 +321,9 @@ function staging(root: string, target: string): RestoreStaging {
 				return "exists";
 			}
 			try {
-				// A rename never replaces a folder holding files (ENOTEMPTY or EEXIST), nor a file (ENOTDIR).
-				await rename(root, target);
+				// A rename never replaces a folder holding files (ENOTEMPTY or EEXIST), nor a file (ENOTDIR). On Windows it
+				// is tried again while another program (a scanner) holds a file just written in the folder.
+				await ops.rename(root, target);
 			} catch (error) {
 				const code = errorCode(error);
 				if (code === "ENOTEMPTY" || code === "EEXIST" || code === "ENOTDIR" || code === "EISDIR") {

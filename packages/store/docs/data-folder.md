@@ -112,10 +112,15 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
 - **The lock:** `config.lock` beside the registry, created with O_EXCL and holding the owner's pid, host, start time and a random token.
   A lock whose process on this host no longer runs is removed; a live one is waited for (about 2 seconds), then `store.locked`, which is retryable.
   Only the token's owner removes the lock.
+  A stale lock that can't be removed (on Windows, another program holding it open) is waited for as a live one, then `store.locked` says its holder no longer runs.
   Two processes that find the same stale lock at the same moment can race; one-shot CLI runs make that rare, and the service becomes the single writer.
 - **Under the lock** the registry is read again, core decides (add, move, keep or refuse), and a change is written to a temporary file beside it, fsynced, renamed over `config.json`, and the folder fsynced.
   A crash leaves the old file or the new one, and at most a hidden `.config.json.<pid>.<random>.tmp`, safe to delete.
   The registry and the descriptor are not in the [write journal](#the-write-journal), which covers issue files only: both writes are already all or nothing, and rare.
+- **A file another program holds (Windows).** Windows refuses a rename, link or unlink while another program (an editor, a sync tool, a virus scanner) has the file open without delete sharing, with EPERM, EACCES or EBUSY.
+  On Windows only, every such call a write makes (`nodeFileOps`, a lock's removal, a restore's last rename) is tried again with growing waits (10 ms doubling, at most 250 ms a wait) for up to 1 second (`HELD_FILE_BOUND_MS`, [ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#a-held-file-ship-197-call-8)).
+  Still refused, the write is `io.failure` with the hint to close the file in the other program; the temporary file is removed, so the old file is as it was, and no idempotency receipt is kept.
+  Elsewhere each call is tried once.
 - **A new descriptor** (`project add --init`, `project create`) is created the way an issue file is ([below](#creating-an-issue-file)): hard-linked to `project.md` from a temporary file in `.shipfr/`, then replaced by an identical copy.
   The link fails if a file appeared in the meantime, so an existing descriptor is never overwritten.
   The temporary files are always removed.
@@ -375,7 +380,7 @@ An MCP server's token is made per process and never written anywhere.
 4. **Look once more:** read the file again; if its revision is no longer the expected one (an editor saved meanwhile), remove the temporary file and report `stale`.
 5. **Rename** the temporary file over the issue file, then fsync the folder.
 
-A failure at any step removes the temporary file and reports `io.failure` with the reason (for example `EACCES` for a read-only folder, `ENOSPC` for a full disk); the old file is complete, since it is only ever replaced by a rename.
+A failure at any step removes the temporary file and reports `io.failure` with the reason (for example `EACCES` for a read-only folder, `ENOSPC` for a full disk, or on Windows a file another program holds, [after its retry](#writing-safely)); the old file is complete, since it is only ever replaced by a rename.
 A folder fsync that the platform can't do (Windows) is ignored, as the rename has happened.
 
 **Crashes.** The entry is recorded between steps 2 and 3, with the temporary file's name.

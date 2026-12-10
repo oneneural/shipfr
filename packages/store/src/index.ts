@@ -38,7 +38,15 @@ export {
 	DIAGNOSTICS_DATA_FILES,
 	type DiagnosticsFiles,
 } from "./diagnostics-files.ts";
-export type { FileOps, WriteHandle } from "./file-ops.ts";
+export {
+	type FileOps,
+	fileOpsFor,
+	HELD_FILE_BOUND_MS,
+	type HeldFileRetry,
+	nodeFileOps,
+	retryHeldFiles,
+	type WriteHandle,
+} from "./file-ops.ts";
 export { createGitReader, type GitReaderOptions } from "./git.ts";
 export { createHealthFiles, findShipfr, type HealthFiles } from "./health-files.ts";
 export { createHolderTokens, HOLDERS_FOLDER, type HolderTokens } from "./holder-tokens.ts";

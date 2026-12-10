@@ -92,7 +92,8 @@ describe("creating an issue file on disk", () => {
 		const root = project();
 		await createFileContentStore().createIssueFile(root, NAME, FILE);
 		const mode = statSync(join(issues(root), NAME)).mode & 0o777;
-		expect(mode).toBe(0o644 & ~process.umask());
+		// Windows keeps only the read-only attribute: a new, writable file reads back 0666.
+		expect(mode).toBe(process.platform === "win32" ? 0o666 : 0o644 & ~process.umask());
 	});
 
 	it("never writes over an existing file: exists, with its bytes untouched and no temporary file", async () => {
