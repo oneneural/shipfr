@@ -18,22 +18,21 @@ A missing folder means the project has none of that kind.
 | --- | --- | --- | --- |
 | `issues/` | Issues | `<issue ID>-<slug>.md` | [Issues](issues.md) |
 | `workflows/` | Workflows | `<name>.md` | [Workflows](workflows.md) |
-| `milestones/` | Milestones | `m-<n>-<slug>.md` | [ADR 0017](../adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md) |
-| `epics/` | Epics | `epic-<n>-<slug>.md` | [ADR 0031](../adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md) |
-| `cycles/` | Cycles | `cycle-<n>[-<slug>].md` | [ADR 0031](../adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md) |
-| `releases/` | Releases | `release-<n>-<version slug>.md` | [ADR 0031](../adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md) |
-| `views/` | Saved views | `view-<n>-<slug>.md` | [ADR 0031](../adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md) |
-| `comments/` | Comments on issues | `<issue ID>-c<n>.md` | [ADR 0021](../adr/0021-comments-are-one-markdown-file-each.md) |
-| `reviews/` | Reviews: approvals, change requests, overrides, reopens | `<issue ID>-r<n>.md` | [ADR 0026](../adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md) |
-| `evidence/` | Evidence records | `<issue ID>-ev<n>.md` | [ADR 0026](../adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md) |
-| `git-links/` | Git link records | `<issue ID>-g<n>.md` | [ADR 0028](../adr/0028-git-links-are-one-markdown-file-each.md) |
-| `requests/` | Requests to people, and their resolutions | `<issue ID>-q<n>.md`, `<request ID>-resolution.md` | [ADR 0029](../adr/0029-requests-to-people-and-the-agent-delegate.md) |
-| `controls/` | Controls on an attempt, and their acknowledgements | `<execution ID>-c<n>.md`, `<control ID>-ack.md` | [ADR 0030](../adr/0030-runs-runners-workspaces-dispatch-and-controls.md) |
-| `executions/` | Executions: an agent's attempts at an issue | `<issue ID>-e<n>.md` | [ADR 0014](../adr/0014-agent-profiles-executions-handoffs-and-reconnects.md) |
-| `imports/` | Import config files | `<name>.md` | [ADR 0019](../adr/0019-importing-from-any-source.md) |
+| `milestones/` | Milestones | `m-<n>-<slug>.md` | [Planning records](planning.md#milestones) |
+| `epics/` | Epics | `epic-<n>-<slug>.md` | [Planning records](planning.md#epics) |
+| `cycles/` | Cycles | `cycle-<n>[-<slug>].md` | [Planning records](planning.md#cycles) |
+| `releases/` | Releases | `release-<n>-<version slug>.md` | [Planning records](planning.md#releases) |
+| `views/` | Saved views | `view-<n>-<slug>.md` | [Planning records](planning.md#saved-views) |
+| `comments/` | Comments on issues | `<issue ID>-c<n>.md` | [Records of work](records.md#comments) |
+| `reviews/` | Reviews: approvals, change requests, overrides, reopens | `<issue ID>-r<n>.md` | [Records of work](records.md#reviews) |
+| `evidence/` | Evidence records | `<issue ID>-ev<n>.md` | [Records of work](records.md#evidence) |
+| `git-links/` | Git link records | `<issue ID>-g<n>.md` | [Records of work](records.md#git-links) |
+| `requests/` | Requests to people, and their resolutions | `<issue ID>-q<n>.md`, `<request ID>-resolution.md` | [Records of work](records.md#requests-and-resolutions) |
+| `controls/` | Controls on an attempt, and their acknowledgements | `<execution ID>-c<n>.md`, `<control ID>-ack.md` | [Records of work](records.md#controls-and-acknowledgements) |
+| `executions/` | Executions: an agent's attempts at an issue | `<issue ID>-e<n>.md` | [Records of work](records.md#executions) |
+| `imports/` | Import config files | `<name>.md` | [Import config files](imports.md) |
 
-The IDs in file names are on the [identity](identity.md) page.
-The planning and record kinds get their own pages in the rest of the spec; until then, the ADRs in the last column hold their keys.
+The IDs in file names are on the [identity](identity.md) page. Mounted documents, outside `.shipfr/`, are on the [documents](documents.md) page.
 
 ## Reserved names
 

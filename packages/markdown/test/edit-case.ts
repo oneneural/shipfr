@@ -10,7 +10,7 @@ import {
 } from "../src/index.ts";
 
 /**
- * An edit case's `edit.json` (docs/format/conformance/README.md): `editSource`'s input without the revision, which is
+ * An edit case's `edit.json` (docs/format/conformance.md): `editSource`'s input without the revision, which is
  * `before.md`'s, or a section write that `planSection` plans on the body as line edits.
  */
 export interface EditCase {

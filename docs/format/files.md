@@ -181,6 +181,6 @@ A plan with no line left has no revision.
 
 ### Executions, links and images
 
-- **Execution files** have entries in their bodies; the records part of the spec gives them.
+- **Execution files** have entries in their bodies ([records of work](records.md#entries)).
 - **Relative links and wiki links** to documents are on the [links](links.md#documents-and-body-links) page.
 - **Image references** are resolved as relative links are, from the project root for an issue body.

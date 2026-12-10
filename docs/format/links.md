@@ -94,7 +94,7 @@ duplicate_of: "019b3fa1-2ce8-7000-8000-000000000042"
 ## Documents and body links
 
 A document is a Markdown file (`.md` or `.markdown`) in one of the descriptor's mounts, not left out by the mount's exclusions, and readable as text.
-Mounts and documents get their own page in the rest of the spec; until then, [ADR 0010](../adr/0010-documents-are-mounted-in-place-and-linked-by-path.md) and [ADR 0027](../adr/0027-connected-documents.md) hold their rules.
+Mounts, documents and their record IDs are on the [documents](documents.md) page.
 
 - **An issue's `documents`** is a list of paths from the project root, such as `docs/sign-in.md`.
   An entry resolves when it equals a document's path exactly, case included, after Unicode NFC normalization.

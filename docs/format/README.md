@@ -28,17 +28,12 @@ Two related formats are outside it:
 | [The descriptor](project.md) | `.shipfr/project.md` |
 | [Issues](issues.md) | `.shipfr/issues/*.md` |
 | [Workflows](workflows.md) | `.shipfr/workflows/*.md`, the presets, a status against its workflow |
-
-The rest of the spec is being written:
-
-- `planning.md`: milestones, epics, cycles, releases and views;
-- `records.md`: comments, reviews, evidence, Git links, requests, controls and executions;
-- `imports.md`: import config files;
-- `documents.md`: mounts, documents and decisions;
-- `conformance.md`: the corpus and how another tool runs it;
-- `changes.md`: the spec's own dated changes.
-
-Until those pages exist, the keys of those files are in the ADRs that [layout](layout.md#the-folders) links.
+| [Planning records](planning.md) | Milestones, epics, cycles, releases and saved views |
+| [Records of work](records.md) | Comments, reviews, evidence, Git links, requests and resolutions, controls and acknowledgements, executions, and seals |
+| [Import config files](imports.md) | `.shipfr/imports/*.md`, and the import bundle by reference |
+| [Documents](documents.md) | Mounts, documents' record and lifecycle keys, decisions |
+| [Conformance](conformance.md) | The classes, the corpus, how another tool runs it, and ShipFR's answer |
+| [Changes](changes.md) | The spec's own dated changes |
 
 Each file kind's frontmatter has a JSON Schema in [schemas/](schemas/README.md), a necessary check of its keys.
 
@@ -60,7 +55,7 @@ A tool conforms to format 1 in one or more of three classes:
 | Writer | Write files that `shipfr project check` passes with no error |
 | Editor | Give every edit case's exact bytes, and keep unknown keys, `extensions`, YAML comments and bodies byte for byte |
 
-The corpus is `docs/format/conformance/`: small projects with the result every reader must give, and edit cases with the bytes every editor must produce.
+The corpus is `docs/format/conformance/`: small projects with the result every reader must give, and edit cases with the bytes every editor must produce. [Conformance](conformance.md) says how any tool runs it.
 Each example in these pages is a file of the corpus, marked `<!-- fixture: <path> -->` above it, and a test keeps them byte-equal.
 
 ## What is normative
@@ -95,7 +90,7 @@ They are never errors, never change a file's validity, and no corpus case trigge
 
 ## Diagnostics
 
-The codes these pages give, by the page that gives them. The rest of the spec adds the codes of the other file kinds.
+Every code a file can get, by the page that gives it.
 
 | Code | Severity | Given when | Page |
 | --- | --- | --- | --- |
@@ -135,10 +130,30 @@ The codes these pages give, by the page that gives them. The rest of the spec ad
 | `workflow.invalid` | error | The project's workflow can't be used; the descriptor stays valid | [Workflows](workflows.md#the-projects-workflow) |
 | `documentation.invalid_mount` | warning | A mount in the descriptor's `documentation` breaks its rule | [The descriptor](project.md#keys) |
 | `repositories.invalid` | warning | An item of the descriptor's `repositories` breaks its rule | [The descriptor](project.md#repositories) |
+| `cycle.overlap` | warning | Two cycles' dates share a day | [Planning records](planning.md#cycles) |
+| `release.duplicate_version` | warning | Two releases have the same `version` | [Planning records](planning.md#releases) |
+| `view.unknown_query_key` | warning | A view's `query` has a key the query doesn't define | [Planning records](planning.md#the-query) |
+| `review.unverified` | note | A review's seal can't be verified, so it counts for nothing | [Records of work](records.md#reviews) |
+| `request.resolution_ignored` | note | A valid resolution doesn't count for its request | [Records of work](records.md#requests-and-resolutions) |
+| `request.changed_since_answer` | warning | The request changed after it was resolved | [Records of work](records.md#requests-and-resolutions) |
+| `control.ack_ignored` | note | An acknowledgement doesn't answer its control | [Records of work](records.md#controls-and-acknowledgements) |
+| `execution.runner_ignored` | warning | An execution's `runner` breaks its rule and is read as absent | [Records of work](records.md#executions) |
+| `execution.unknown_control` | note | A runner's `controls` names a control the format doesn't define | [Records of work](records.md#executions) |
+| `execution.dispatch_ignored` | warning | An execution's `dispatch_key` or `retry_of` breaks its rule and is read as absent | [Records of work](records.md#executions) |
+| `execution.unknown_entry` | note | A level-2 heading of an execution's body is no entry | [Records of work](records.md#entries) |
+| `execution.entry_order` | warning | An entry comes after the end, or out of its number | [Records of work](records.md#entries) |
+| `execution.end_mismatch` | warning | The last entry disagrees with `outcome` | [Records of work](records.md#entries) |
+| `import.config_invalid` | error | An import config file has a key, or a value, it may not hold | [Import config files](imports.md#every-problem-is-an-error) |
+| `document.malformed_frontmatter` | warning | A document's frontmatter can't be read; the whole file is its body | [Documents](documents.md#frontmatter) |
+| `document.bad_value` | warning | A document's record or lifecycle key is of the wrong form, and is ignored | [Documents](documents.md#record-and-lifecycle-keys) |
+| `document.duplicate_id` | warning | Two documents have the same record ID | [Documents](documents.md#record-and-lifecycle-keys) |
+
+`documentation.missing`, `documentation.outside_root` and `documentation.landing_unresolved` are about a mount, not a file: ShipFR gives them when it lists documents, and no file gets them ([documents](documents.md#warnings-about-the-listing)).
+A reader's own warnings, outside the format, are not listed ([severity and validity](#severity-and-validity)).
 
 ## Version and changes
 
 This is format 1, and the spec has no version of its own.
-A change that keeps `schema_version: 1` is a dated entry in the spec's changes page, naming the first ShipFR release that reads it, and changes the spec, the schemas and the corpus in one pull request.
+A change that keeps `schema_version: 1` is a dated entry in [changes](changes.md), naming the first ShipFR release that reads it, and changes the spec, the schemas and the corpus in one pull request.
 A change that raises `schema_version` starts format 2 beside format 1 ([versioning](versioning.md#when-the-version-changes)).
 Renaming a diagnostic code, or changing its severity, is a format change.

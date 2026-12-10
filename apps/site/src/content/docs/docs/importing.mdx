@@ -58,6 +58,8 @@ shipfr import bundle bundle.jsonl --verify
 
 The bundle is the snapshot every later step reads. The mapping file is yours to edit and commit; it also records the import's origin.
 
+A converter writes a bundle, never ShipFR's files: the import writes those. A tool that writes or edits a project's files itself follows the [file format](/docs/file-format/), which also gives the mapping file's keys.
+
 ### The bundle
 
 A bundle is a UTF-8 [JSON Lines](https://jsonlines.org) file, `bundle.jsonl`: one JSON object per line.

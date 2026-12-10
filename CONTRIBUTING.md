@@ -93,7 +93,7 @@ A coding agent checks each docs-only pull request, and closes it only when it co
 The file format is what a person edits by hand and what other tools read and write, so a change to it is a decision first:
 
 - **Open an issue first** and agree on the change with the maintainers before you build it.
-- **An ADR records it:** what changes, why, and what happens to files written before it ([how to write one](docs/adr/README.md)). The format today is [ADR 0001](docs/adr/0001-file-format-v1.md) and the records that amend it; what an edit may change is the [editing profile](packages/markdown/docs/editing-profile.md).
+- **An ADR records it:** what changes, why, and what happens to files written before it ([how to write one](docs/adr/README.md)). The format today is [the specification](docs/format/README.md), with a dated entry in its [changes](docs/format/changes.md) for each change other tools must follow; what an edit may change is the [editing profile](packages/markdown/docs/editing-profile.md).
 - **The specification, its JSON Schemas and its conformance corpus change together,** in the same pull request as the code, so a tool checked against any one of them agrees with ShipFR.
 - **Files written before keep working.** A change they don't meet raises `schema_version` and adds an upgrade step, which `shipfr project upgrade` applies when the person asks; a read never rewrites a file ([ADR 0032](docs/adr/0032-backup-restore-and-format-upgrades.md#format-upgrades-calls-8-9)).
 

@@ -92,7 +92,7 @@ The user's files are the product. Treat every write to them with care:
 - **Source-preserving edits.** Splice the change into the original bytes; never re-serialise YAML or Markdown or rewrite a body.
 - **Failure-case tests** for every write path: a stale revision, a killed write, a malformed file, a file changed outside ShipFR.
 
-The file format is [ADR 0001](docs/adr/0001-file-format-v1.md); what an edit may change is the [editing profile](packages/markdown/docs/editing-profile.md).
+The file format is [specified in `docs/format/`](docs/format/README.md), with [ADR 0001](docs/adr/0001-file-format-v1.md) as its history; what an edit may change is the [editing profile](packages/markdown/docs/editing-profile.md).
 
 ## Verify through the user's entry point
 
