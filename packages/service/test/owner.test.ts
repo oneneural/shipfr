@@ -635,6 +635,12 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 	});
 });
 
+/**
+ * Windows discards what a connection reset with SO_LINGER 0 still had to send, or the service hadn't read yet
+ * (WSAECONNRESET), so a request sent just before a reset may never reach the service at all.
+ */
+const DROPS_ON_RESET = process.platform === "win32";
+
 describe("a running service and a connection reset after its request (ADR 0033)", () => {
 	const folders: string[] = [];
 	const running: Extract<RunServiceResult, { kind: "started" }>[] = [];
@@ -694,17 +700,31 @@ describe("a running service and a connection reset after its request (ADR 0033)"
 			`POST /v1/listProjects HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: http://127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}`,
 			() => client.resetAndDestroy(),
 		);
-		// The request reaches the owner check (refused there) or, through a hole, the API.
-		expect(await Promise.race([atGate, atApi])).toBe("gate");
+		const resetEnds = {
+			remoteAddress: "127.0.0.1",
+			remotePort: clientPort,
+			localAddress: "127.0.0.1",
+			localPort: port,
+		};
+		if (!DROPS_ON_RESET) {
+			// The request reaches the owner check (refused there) or, through a hole, the API.
+			expect(await Promise.race([atGate, atApi])).toBe("gate");
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			expect(ran).toStrictEqual([]);
+			expect(asked).toStrictEqual([resetEnds]);
+			return;
+		}
+		// Windows may drop what the reset connection sent before the service reads it, so neither may come. Another
+		// connection's request is answered after it: by then the reset one was judged by its opening ends, or dropped.
+		const after = await fetch(`http://127.0.0.1:${port}/v1/listProjects`, {
+			method: "POST",
+			headers: { origin: `http://127.0.0.1:${port}`, "content-type": "application/json" },
+			body: "{}",
+		});
+		expect(after.status).toBe(403);
 		await new Promise<void>((resolve) => setImmediate(resolve));
 		expect(ran).toStrictEqual([]);
-		expect(asked).toStrictEqual([
-			{
-				remoteAddress: "127.0.0.1",
-				remotePort: clientPort,
-				localAddress: "127.0.0.1",
-				localPort: port,
-			},
-		]);
+		const judged = asked.filter((ends) => ends.remotePort === clientPort);
+		expect([[], [resetEnds]]).toContainEqual(judged);
 	});
 });
