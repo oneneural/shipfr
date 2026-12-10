@@ -270,15 +270,10 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				const tail = await files.readLogTail(5);
 				// The service's own words for a taken port (ADR 0022), or one the system refuses (ADR 0036), rather
 				// than "exited".
-				const host = saved.network ? ANY_IPV4 : LOOPBACK;
 				const error =
 					exited === undefined || port.value === 0
 						? null
-						: tail.includes("EADDRINUSE")
-							? portInUse(port.value, host)
-							: tail.includes("EACCES")
-								? portReserved(port.value, host, os)
-								: null;
+						: portFailure(tail, port.value, saved.network ? ANY_IPV4 : LOOPBACK, os);
 				if (error !== null) {
 					return {
 						ok: false,
@@ -529,7 +524,6 @@ function unresponsive(
 	});
 }
 
-/** The port: `--port`, else `SHIPFR_SERVICE_PORT`, else the port setting (ADR 0022), else 0 (the OS picks). */
 /**
  * How `service start` starts the service in the background: in its own session with no stdin, so closing the terminal
  * that ran it doesn't stop it; its output to its log; from the data folder; and with no console window on Windows,
@@ -549,6 +543,23 @@ export function serviceSpawnOptions(
 	};
 }
 
+/**
+ * What a background service's log tail says of its port: taken (`port_in_use`) or refused by the system
+ * (`port_reserved`), told only by its failed listen (`listen EADDRINUSE`, `listen EACCES`), never by another failure
+ * the tail holds (an EACCES opening a file, say); null otherwise.
+ */
+export function portFailure(
+	tail: string,
+	port: number,
+	host: string,
+	os: NodeJS.Platform,
+): ShipfrError | null {
+	if (/\blisten EADDRINUSE\b/.test(tail)) return portInUse(port, host);
+	if (/\blisten EACCES\b/.test(tail)) return portReserved(port, host, os);
+	return null;
+}
+
+/** The port: `--port`, else `SHIPFR_SERVICE_PORT`, else the port setting (ADR 0022), else 0 (the OS picks). */
 function portOf(
 	input: ServiceStartInput,
 	env: Readonly<Record<string, string | undefined>>,

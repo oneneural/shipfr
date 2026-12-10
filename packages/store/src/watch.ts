@@ -15,7 +15,7 @@ import { errorCode } from "./io-failure.ts";
 
 /**
  * The most folders of a project's mounts watched one by one with `fs.watch` (SHIP-13.12), shallowest first, where
- * mounts aren't watched recursively (everywhere but macOS). The files of the rest are still compared by
+ * mounts aren't watched recursively (Linux; macOS and Windows watch each mount recursively). The files of the rest are still compared by
  * `checkDocuments()`, so a change there shows within a check's interval.
  */
 export const MOUNT_FOLDER_CAP = 256;

@@ -148,6 +148,7 @@ describe("running the service", () => {
 
 	it("on Windows, with the network on, finds a port another program holds on loopback alone, before it binds (ADR 0036)", async () => {
 		const f = files();
+		const log: string[] = [];
 		const taken = await start(files());
 		const port = Number(new URL(taken.status.address ?? "").port);
 		// Windows would bind 0.0.0.0 beside the loopback holder; the loopback bind first is refused there as here.
@@ -160,6 +161,7 @@ describe("running the service", () => {
 			version: "x",
 			pid: 1,
 			platform: "win32",
+			log: logLines(log).log,
 		});
 		if (result.kind === "started") running.push(result);
 		expect(result).toMatchObject({
@@ -167,6 +169,10 @@ describe("running the service", () => {
 			error: { details: { reason: "port_in_use", port, host: "0.0.0.0" } },
 		});
 		expect(readdirSync(f.folder)).toStrictEqual([]);
+		// The loopback bind refused it, not the bind on every interface (which Linux would refuse too, Windows not).
+		expect(log.at(-1)).toMatch(
+			new RegExp(` could not listen: .*EADDRINUSE.* 127\\.0\\.0\\.1:${port}\\b`),
+		);
 	});
 
 	it("on Windows, with the network on, starts on a free port: the loopback bind it tries first is closed before its own", async () => {

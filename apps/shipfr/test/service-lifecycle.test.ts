@@ -4,7 +4,7 @@ import { networkInterfaces } from "node:os";
 import { describe, expect, it } from "vitest";
 import { bindTestPort, DEAD_PORT, lowPortWhy, PORT_FLAG_PORTS } from "../../../test/ports.ts";
 import { skipped } from "../../../test/skips.ts";
-import { serviceSpawnOptions } from "../src/service-control.ts";
+import { portFailure, serviceSpawnOptions } from "../src/service-control.ts";
 import { machine, VERSION } from "./harness.ts";
 import {
 	alive,
@@ -168,6 +168,31 @@ describe("shipfr service start, status and stop", () => {
 			expect(text.stderr).toContain("error: Port 1 needs privileges this user doesn't have");
 		},
 	);
+
+	it("tell a port's failure from the log's failed listen only, never another EACCES or EADDRINUSE in it", () => {
+		const line = (text: string): string => `2026-12-10T13:23:18.366Z service: ${text}`;
+		expect(
+			portFailure(
+				line("could not listen: listen EACCES: permission denied 127.0.0.1:1 (Error, EACCES)"),
+				1,
+				"127.0.0.1",
+				"linux",
+			)?.details,
+		).toStrictEqual({ reason: "port_reserved", port: 1, host: "127.0.0.1" });
+		expect(
+			portFailure(
+				line("could not listen: listen EADDRINUSE: address already in use 0.0.0.0:4941"),
+				4941,
+				"0.0.0.0",
+				"win32",
+			)?.details,
+		).toStrictEqual({ reason: "port_in_use", port: 4941, host: "0.0.0.0" });
+		const opened = [
+			line("crash: EACCES: permission denied, open '/data/service/service.json' (Error, EACCES)"),
+			line("could not write its record: EADDRINUSE"),
+		].join("\n");
+		expect(portFailure(opened, 4941, "127.0.0.1", "win32")).toBeNull();
+	});
 
 	it("refuse a bad SHIPFR_SERVICE_PORT or SHIPFR_SERVICE_IDLE_MS", () => {
 		const m = machine();
