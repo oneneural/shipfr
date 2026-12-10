@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import * as CONTRACTS from "@shipfr/contracts";
 import {
 	FORMAT_SCHEMAS,
 	type ForkedFrom,
@@ -20,6 +21,7 @@ import { EVIDENCE_RULES } from "../src/evidence.ts";
 import { EXECUTION_RULES } from "../src/executions.ts";
 import type { FileRules } from "../src/frontmatter-rules.ts";
 import { GIT_LINK_RULES } from "../src/git-links.ts";
+import { KEYS as IMPORT_KEYS } from "../src/import-config.ts";
 import { checkSchema, faultMessage, type SchemaFault } from "../src/json-schema.ts";
 import { MILESTONE_RULES } from "../src/milestones.ts";
 import { rulesOf } from "../src/planning-records.ts";
@@ -158,6 +160,33 @@ function schemaCheck(
 }
 
 const NAMES = caseNames();
+
+/**
+ * Each kind's keys as core's rules name them, read apart from the schemas: its `FileRules`, with the keys a schema
+ * also requires, or for an import config the keys core takes.
+ */
+const RULE_TABLES: readonly [ProjectFileKind, FileRules | readonly string[], readonly string[]][] =
+	[
+		["project", DESCRIPTOR_RULES, []],
+		["issue", ISSUE_RULES, []],
+		["workflow", WORKFLOW_RULES, []],
+		["milestone", MILESTONE_RULES, []],
+		["epic", rulesOf(EPIC), []],
+		["cycle", rulesOf(CYCLE), []],
+		["release", rulesOf(RELEASE), []],
+		["view", rulesOf(VIEW), []],
+		["comment", COMMENT_RULES, []],
+		// A review's and evidence's `plan_revision` is required as a key, which may be null.
+		["review", REVIEW_RULES, ["plan_revision"]],
+		["evidence", EVIDENCE_RULES, ["plan_revision"]],
+		["git-link", GIT_LINK_RULES, []],
+		["request", REQUEST_RULES, []],
+		["request-resolution", RESOLUTION_RULES, []],
+		["control", CONTROL_RULES, []],
+		["control-ack", ACK_RULES, []],
+		["execution", EXECUTION_RULES, []],
+		["import", IMPORT_KEYS, []],
+	];
 
 const hex = (n: number, digit = "0"): string => digit.repeat(n);
 
@@ -315,6 +344,23 @@ const EDGES: Readonly<Record<string, readonly string[]>> = {
 		"ATL-1-k1",
 		"AC-1",
 		"AC-01",
+	],
+	url: [
+		"https://github.com/example/atlas/pull/7",
+		"https://GitHub.com/example/atlas/pull/7",
+		"https://github.com/example/atlas/pull/7/",
+		"https://github.com/example/atlas/pull/7?x=1",
+		"https://github.com/example/atlas/pull/7#top",
+		"https://user@github.com/example/atlas/pull/7",
+		"http://github.com/example/atlas/pull/7",
+		"http://ci.example.com/runs/42",
+		"HTTPS://ci.example.com/runs/42",
+		"https://ci.example.com",
+		"ftp://ci.example.com/runs/42",
+		"mailto:dana@example.com",
+		"trips/weekend.md",
+		"/trips/weekend.md",
+		"../trips.md",
 	],
 	slug: [
 		"a",
@@ -515,14 +561,114 @@ function schemaPatterns(kind: ProjectFileKind): Set<string> {
 	return found;
 }
 
-/** The values a path is set to: every type, every edge value, and near copies of a string it held. */
-function valuesFor(was: unknown): unknown[] {
-	return [
+/**
+ * The values a path is set to: every type, every edge value, the values its schema lists (`enum`, `const`), every value
+ * a corpus file of its kind holds there, and near copies of a string it held.
+ */
+function valuesFor(kind: ProjectFileKind, path: Path, was: unknown): unknown[] {
+	const seeds = SEEDS.get(kind);
+	const pattern = patternOf(path);
+	const last = path.at(-1);
+	const named = [
+		...(seeds?.get(pattern) ?? []),
+		// A key of a mapping the schema types by `additionalProperties`, such as an import's columns.
+		...(typeof last === "string" ? (seeds?.get(`${patternOf(path.slice(0, -1))}.?`) ?? []) : []),
+	];
+	const known = [...named, was].filter((value) => typeof value === "string");
+	const values = [
 		...(was === undefined ? [] : [DROP]),
 		...VALUES,
 		...EDGE_STRINGS,
+		...named,
+		// Every word of each table contracts gives that holds a value seen here: all of a key's values, read apart from its schema.
+		...WORD_TABLES.filter((table) => known.some((value) => table.includes(value))).flat(),
 		...(typeof was === "string" ? variantsOf(was) : []),
+		...(typeof was === "number" || was === undefined ? numbersNear(was) : []),
 	];
+	const seen = new Set<string>();
+	return values.filter((value) => {
+		const key =
+			value === DROP ? "drop" : typeof value === "number" ? String(value) : JSON.stringify(value);
+		if (seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
+}
+
+/** The tables of words contracts exports (a list of strings, or a mapping of each word to true), such as the outcomes. */
+const WORD_TABLES: readonly (readonly string[])[] = Object.values(CONTRACTS).flatMap(
+	(value): string[][] => {
+		if (Array.isArray(value)) {
+			return value.length > 0 && value.every((each) => typeof each === "string") ? [value] : [];
+		}
+		if (
+			isRecord(value) &&
+			Object.keys(value).length > 0 &&
+			Object.values(value).every((each) => each === true)
+		) {
+			return [Object.keys(value)];
+		}
+		return [];
+	},
+);
+
+/** Whole numbers at the bounds a rule might set, and next to the number a path held. */
+function numbersNear(was: number | undefined): number[] {
+	const bounds = [
+		2, 3, 4, 5, 6, 7, 8, 9, 10, 31, 32, 33, 63, 64, 65, 99, 100, 101, 255, 256, 500, 501, 1000,
+	];
+	return was === undefined ? bounds : [...bounds, was - 1, was + 1, was * 10];
+}
+
+/** For each kind and path pattern, the values its schema lists and every value a corpus file holds there. */
+const SEEDS = seedsOf();
+
+function seedsOf(): Map<ProjectFileKind, Map<string, unknown[]>> {
+	const seeds = new Map<ProjectFileKind, Map<string, unknown[]>>();
+	const addTo = (kind: ProjectFileKind, pattern: string, value: unknown): void => {
+		const kindSeeds = seeds.get(kind) ?? new Map<string, unknown[]>();
+		seeds.set(kind, kindSeeds);
+		kindSeeds.set(pattern, [...(kindSeeds.get(pattern) ?? []), value]);
+	};
+	for (const kind of PROJECT_FILE_KINDS) {
+		const schema = FORMAT_SCHEMAS[kind];
+		const seen = new Set<string>();
+		const visit = (node: SchemaNode | undefined, at: readonly string[]): void => {
+			if (node === undefined) return;
+			const pattern = at.join(".");
+			if (node.$ref !== undefined && !seen.has(`${node.$ref} ${pattern}`)) {
+				seen.add(`${node.$ref} ${pattern}`);
+				visit(schema.$defs?.[node.$ref.slice("#/$defs/".length)], at);
+			}
+			if (node.const !== undefined) addTo(kind, pattern, node.const);
+			for (const value of node.enum ?? []) addTo(kind, pattern, value);
+			for (const [key, child] of Object.entries(node.properties ?? {})) visit(child, [...at, key]);
+			if (node.items !== undefined) visit(node.items, [...at, "*"]);
+			if (typeof node.additionalProperties === "object")
+				visit(node.additionalProperties, [...at, "?"]);
+			for (const branch of [...(node.allOf ?? []), ...(node.anyOf ?? []), ...(node.oneOf ?? [])]) {
+				visit(branch, at);
+			}
+			visit(node.then, at);
+		};
+		visit(schema, []);
+	}
+	for (const name of NAMES) {
+		for (const path of Object.keys(expectedOf(name).files)) {
+			const frontmatter = frontmatterOf(name, path);
+			if (frontmatter === null) continue;
+			const kind = kindOf(path, frontmatter);
+			const visit = (value: unknown, at: Path): void => {
+				if (at.length > 0) addTo(kind, patternOf(at), value);
+				if (Array.isArray(value)) {
+					for (const [index, item] of value.entries()) visit(item, [...at, index]);
+				} else if (isRecord(value))
+					for (const [key, item] of Object.entries(value)) visit(item, [...at, key]);
+			};
+			visit(frontmatter, []);
+		}
+	}
+	return seeds;
 }
 
 /**
@@ -547,7 +693,7 @@ function mutationsOf(base: Base, patterns: ReadonlySet<string>): Mutation[] {
 	};
 	const visit = (data: Readonly<Record<string, unknown>>, value: unknown, at: Path): void => {
 		const add = (path: Path, was: unknown): void => {
-			mutations.push({ base, data, path, values: valuesFor(was) });
+			mutations.push({ base, data, path, values: valuesFor(base.kind, path, was) });
 		};
 		if (Array.isArray(value)) {
 			value.forEach((item, index) => {
@@ -601,10 +747,78 @@ const CHUNKS = MUTATED_KINDS.flatMap((kind) => {
 const NOT_SHAPE_RULES: readonly {
 	kind: ProjectFileKind;
 	why: string;
-	broken: (data: Readonly<Record<string, unknown>>) => boolean;
-	/** A valid file changed to break the rule. */
+	/** Whether a file breaks the rule; `home` is the UID of the project it is judged against. */
+	broken: (data: Readonly<Record<string, unknown>>, home: string) => boolean;
+	/** A valid file changed to break the rule, from the first base `on` takes (any base of the kind without it). */
 	example: (data: Readonly<Record<string, unknown>>) => Record<string, unknown>;
+	on?: (data: Readonly<Record<string, unknown>>) => boolean;
 }[] = [
+	{
+		kind: "project",
+		why: "a forked_from naming the project's own uid",
+		broken: ({ uid, forked_from: forks }) =>
+			Array.isArray(forks) && forks.some((fork) => isRecord(fork) && fork.uid === uid),
+		example: (data) => ({ ...data, forked_from: [{ uid: data.uid, at: "2026-12-09T10:00:00Z" }] }),
+	},
+	{
+		kind: "issue",
+		why: "a blocked_by entry naming the issue itself",
+		broken: ({ uid, blocked_by: entries }, home) => namesItself(entries, uid, home),
+		example: (data) => ({ ...data, blocked_by: [data.uid] }),
+	},
+	{
+		kind: "issue",
+		why: "a related entry naming the issue itself",
+		broken: ({ uid, related }, home) => namesItself(related, uid, home),
+		example: (data) => ({ ...data, related: [data.uid] }),
+	},
+	{
+		kind: "request",
+		why: "two options with one key",
+		broken: ({ options }) => hasTwice(listOf(options).map((option) => option.key)),
+		example: (data) => {
+			const [first, second, ...rest] = listOf(data.options);
+			return { ...data, options: [first, { ...second, key: first?.key }, ...rest] };
+		},
+		on: (data) => listOf(data.options).length >= 2,
+	},
+	{
+		kind: "evidence",
+		why: "two criteria with one id",
+		broken: ({ criteria }) => hasTwice(listOf(criteria).map((criterion) => criterion.id)),
+		example: (data) => {
+			const [first] = listOf(data.criteria);
+			return { ...data, criteria: [first, { ...first }] };
+		},
+	},
+	{
+		kind: "import",
+		why: "two sources mapped to a target that takes one",
+		broken: (data) =>
+			mappingsOf(data).some((targets) =>
+				hasTwice(targets.filter((target) => target !== "?" && !MANY_TARGETS.has(String(target)))),
+			),
+		example: (data) => ({ ...data, columns: { ...listOf([data.columns])[0], Other: "title" } }),
+		on: (data) => data.source === "csv",
+	},
+	{
+		kind: "import",
+		why: "no source mapped to title or to status, with none undecided",
+		broken: (data) => {
+			if (data.source !== "csv" && data.source !== "json") return false;
+			const targets = mappingsOf(data)[0] ?? [];
+			return !targets.includes("?") && !(targets.includes("title") && targets.includes("status"));
+		},
+		example: (data) => {
+			// Title's column goes, and each undecided one is skipped, so nothing is left open.
+			const { Title: _title, ...rest } = listOf([data.columns])[0] ?? {};
+			const columns = Object.fromEntries(
+				Object.entries(rest).map(([from, to]) => [from, to === "?" ? "skip" : to]),
+			);
+			return { ...data, columns };
+		},
+		on: (data) => data.source === "csv" && isRecord(data.columns) && data.columns.Title === "title",
+	},
 	{
 		kind: "cycle",
 		why: "ends before starts",
@@ -657,6 +871,36 @@ const NOT_SHAPE_RULES: readonly {
 	},
 ];
 
+/** Whether a kind's rules are a list of its keys (an import config's) rather than its `FileRules`. */
+function isKeyList(rules: FileRules | readonly string[]): rules is readonly string[] {
+	return Array.isArray(rules);
+}
+
+/** The targets that take several sources in an import's columns, paths or keys (core's import-config.ts). */
+const MANY_TARGETS: ReadonlySet<string> = new Set(["labels", "blocked_by", "field", "skip"]);
+
+/** An import config's mappings of sources to targets, by the key its reader maps them in: the targets of each. */
+function mappingsOf(data: Readonly<Record<string, unknown>>): unknown[][] {
+	const key = data.source === "csv" ? "columns" : data.source === "json" ? "paths" : "keys";
+	const mapping = data[key];
+	return isRecord(mapping) ? [Object.values(mapping)] : [];
+}
+
+/** The mappings in a list. */
+function listOf(value: unknown): Record<string, unknown>[] {
+	return Array.isArray(value) ? value.filter(isRecord) : [];
+}
+
+/** Whether a list of links names the issue itself: its UID, or a mapping of the home project and its UID. */
+function namesItself(entries: unknown, uid: unknown, home: string): boolean {
+	return (
+		Array.isArray(entries) &&
+		entries.some((entry) =>
+			isRecord(entry) ? entry.project_uid === home && entry.issue_uid === uid : entry === uid,
+		)
+	);
+}
+
 /** A workflow's file with one state's keys changed. */
 function withState(
 	data: Readonly<Record<string, unknown>>,
@@ -703,27 +947,13 @@ describe("the file format's schemas", () => {
 	});
 
 	it("name every key core's rules name, and require the keys core requires", () => {
-		const tables: readonly [ProjectFileKind, FileRules, readonly string[]][] = [
-			["project", DESCRIPTOR_RULES, []],
-			["issue", ISSUE_RULES, []],
-			["workflow", WORKFLOW_RULES, []],
-			["milestone", MILESTONE_RULES, []],
-			["epic", rulesOf(EPIC), []],
-			["cycle", rulesOf(CYCLE), []],
-			["release", rulesOf(RELEASE), []],
-			["view", rulesOf(VIEW), []],
-			["comment", COMMENT_RULES, []],
-			// A review's and evidence's `plan_revision` is required as a key, which may be null.
-			["review", REVIEW_RULES, ["plan_revision"]],
-			["evidence", EVIDENCE_RULES, ["plan_revision"]],
-			["git-link", GIT_LINK_RULES, []],
-			["request", REQUEST_RULES, []],
-			["request-resolution", RESOLUTION_RULES, []],
-			["control", CONTROL_RULES, []],
-			["control-ack", ACK_RULES, []],
-			["execution", EXECUTION_RULES, []],
-		];
-		for (const [kind, rules, alsoRequired] of tables) {
+		for (const [kind, rules, alsoRequired] of RULE_TABLES) {
+			if (isKeyList(rules)) {
+				expect(Object.keys(FORMAT_SCHEMAS[kind].properties ?? {}).sort(), kind).toStrictEqual(
+					[...rules].sort(),
+				);
+				continue;
+			}
 			const schema = FORMAT_SCHEMAS[kind];
 			const keys = ["schema_version", ...Object.keys(rules.keys), ...rules.reserved].sort();
 			expect(Object.keys(schema.properties ?? {}).sort(), kind).toStrictEqual(keys);
@@ -897,7 +1127,9 @@ describe("the file format's schemas", () => {
 					const { faults, ajv: ajvPasses } = schemaCheck(kind, data);
 					const schema = faults.length === 0;
 					const broken = schema
-						? NOT_SHAPE_RULES.filter((rule) => rule.kind === kind && rule.broken(data))
+						? NOT_SHAPE_RULES.filter(
+								(rule) => rule.kind === kind && rule.broken(data, base.owner.uid),
+							)
 						: [];
 					const shown = `${base.name}: ${base.path}: ${path.join(".")} ${value === DROP ? "dropped" : `= ${shortValue(value)}`}`;
 					// ajv reads JSON, which has no infinite number and no NaN: it is asked only of data JSON holds.
@@ -918,24 +1150,26 @@ describe("the file format's schemas", () => {
 	it.each(NOT_SHAPE_RULES)(
 		"excuse only $why, a rule core keeps and the $kind schema can't say",
 		(rule) => {
-			const base = BASES.find((each) => each.kind === rule.kind);
+			const base = BASES.find((each) => each.kind === rule.kind && (rule.on?.(each.data) ?? true));
 			if (base === undefined) throw new Error(`no valid ${rule.kind} file to break`);
 			const data = rule.example(base.data);
-			expect(rule.broken(base.data)).toBe(false);
-			expect(rule.broken(data)).toBe(true);
+			expect(rule.broken(base.data, base.owner.uid)).toBe(false);
+			expect(rule.broken(data, base.owner.uid)).toBe(true);
 			expect(schemaCheck(rule.kind, data).faults).toStrictEqual([]);
 			expect(judge(base, data)).toBe(false);
 		},
 	);
 
-	it.each(MUTATED_KINDS)("mutate every key and list item the %s schema names", (kind) => {
-		const mutated = new Set(
-			CHUNKS.filter((chunk) => chunk.kind === kind).flatMap((chunk) =>
-				chunk.mutations.map((mutation) => patternOf(mutation.path)),
-			),
-		);
-		expect([...schemaPatterns(kind)].filter((pattern) => !mutated.has(pattern))).toStrictEqual([]);
-	});
+	it.each(RULE_TABLES)(
+		"start from a valid file holding each key core's rules name for a %s",
+		(kind, rules) => {
+			const held = new Set(
+				BASES.filter((base) => base.kind === kind).flatMap((base) => Object.keys(base.data)),
+			);
+			const keys = isKeyList(rules) ? rules : ["schema_version", ...Object.keys(rules.keys)];
+			expect(keys.filter((key) => !held.has(key))).toStrictEqual([]);
+		},
+	);
 
 	it("mutate a valid file of every kind under .shipfr/", () => {
 		expect(MUTATED_KINDS).toStrictEqual(

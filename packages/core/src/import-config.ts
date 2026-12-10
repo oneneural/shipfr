@@ -126,7 +126,7 @@ const SOURCE_REVISION = /^sha256:[0-9a-f]{64}$/;
 const UNDECIDED = "?";
 
 /** Every key the file may hold, in the order `--init` writes them. */
-const KEYS = [
+export const KEYS = [
 	"schema_version",
 	"source",
 	"namespace",
