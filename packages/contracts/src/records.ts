@@ -110,8 +110,8 @@ export interface StartInfo {
 	readonly current: Pick<ProjectSummary, "uid" | "key" | "name" | "path"> | null;
 }
 
-/** The shells `shipfr completion` writes a script for (ADR 0034). */
-export const COMPLETION_SHELLS = ["bash", "zsh", "fish"] as const;
+/** The shells `shipfr completion` writes a script for (ADR 0034; PowerShell, ADR 0036). */
+export const COMPLETION_SHELLS = ["bash", "zsh", "fish", "powershell"] as const;
 
 export type CompletionShell = (typeof COMPLETION_SHELLS)[number];
 

@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { platform as osPlatform } from "node:os";
 import { kill } from "node:process";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -22,6 +24,7 @@ import { pathCheck } from "@shipfr/core";
 import { MCP_PROTOCOL_VERSIONS } from "@shipfr/mcp";
 import { findShipfr, isProcessAlive } from "@shipfr/store";
 import { type ClaudeCodeFolders, claudeCodeFolders, readMcpClient } from "./mcp-clients.ts";
+import { windowsEntry } from "./mcp-setup.ts";
 
 export interface McpDoctorDeps {
 	/** The folder the client will start the server in. */
@@ -37,6 +40,8 @@ export interface McpDoctorDeps {
 	/** How long the handshake may take, and how long a closed server has to exit. */
 	readonly handshakeMs?: number;
 	readonly exitMs?: number;
+	/** The system the client runs on; this one's when left out. Windows starts the entry through `cmd /c` (ADR 0036). */
+	readonly platform?: NodeJS.Platform;
 }
 
 const STDERR_TAIL = 2048;
@@ -381,23 +386,39 @@ interface Handshake {
 }
 
 /**
+ * What the doctor starts: the `shipfr` found on PATH with `mcp start`, or on Windows the entry `mcp setup` gives there,
+ * `cmd /c shipfr mcp start`, which finds npm's `shipfr.cmd` on PATH as a client's entry does (ADR 0036, call 11).
+ */
+export function doctorCommand(
+	platform: NodeJS.Platform,
+	found: string,
+	agent: string | undefined,
+	readOnly: boolean,
+): { readonly command: string; readonly args: string[] } {
+	const args = [
+		"mcp",
+		"start",
+		...(readOnly ? ["--read-only"] : []),
+		...(agent === undefined ? [] : ["--agent", agent]),
+	];
+	if (platform !== "win32") return { command: found, args };
+	const entry = windowsEntry({ command: "shipfr", args });
+	return { command: entry.command, args: [...entry.args] };
+}
+
+/**
  * Starts `shipfr mcp start` as a client does, with the MCP SDK's client: the handshake within the deadline, every
  * page of `tools/list`, then `server_info`. Then it closes the server's input, and kills a server that hasn't exited.
  */
 async function handshakeWith(
 	deps: McpDoctorDeps,
-	command: string,
+	found: string,
 	agent: string | undefined,
 	readOnly: boolean,
 ): Promise<Outcome<Handshake>> {
+	const os = deps.platform ?? osPlatform();
 	const transport = new StdioClientTransport({
-		command,
-		args: [
-			"mcp",
-			"start",
-			...(readOnly ? ["--read-only"] : []),
-			...(agent === undefined ? [] : ["--agent", agent]),
-		],
+		...doctorCommand(os, found, agent, readOnly),
 		cwd: deps.cwd,
 		env: definedOnly(deps.env),
 		stderr: "pipe",
@@ -468,15 +489,19 @@ async function handshakeWith(
 			: failed("protocol", `shipfr mcp start spoke no protocol the doctor agrees with: ${message}`);
 	} finally {
 		clearTimeout(timer);
-		await closeServer(client, transport, deps.exitMs ?? 5_000);
+		await closeServer(client, transport, deps.exitMs ?? 5_000, os);
 	}
 }
 
-/** Closes the server's input; a server still running after `ms` is killed. */
+/**
+ * Closes the server's input; a server still running after `ms` is killed. On Windows the process is cmd, so its
+ * tree goes with it (`taskkill /T`): ending cmd alone would leave the server running.
+ */
 async function closeServer(
 	client: Client,
 	transport: StdioClientTransport,
 	ms: number,
+	os: NodeJS.Platform,
 ): Promise<void> {
 	const pid = transport.pid;
 	let timer: NodeJS.Timeout | undefined;
@@ -487,12 +512,17 @@ async function closeServer(
 		}),
 	]);
 	clearTimeout(timer);
-	if (pid !== null && isProcessAlive(pid)) {
-		try {
-			kill(pid, "SIGKILL");
-		} catch {
-			// It exited meanwhile.
-		}
+	if (pid === null || !isProcessAlive(pid)) return;
+	if (os === "win32") {
+		await new Promise((resolve) => {
+			execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, resolve);
+		});
+		return;
+	}
+	try {
+		kill(pid, "SIGKILL");
+	} catch {
+		// It exited meanwhile.
 	}
 }
 
@@ -506,7 +536,11 @@ async function clientCheck(
 	folders: ClaudeCodeFolders | null,
 	readOnly: boolean,
 ): Promise<Ran> {
-	const read = await readMcpClient({ home: deps.home, env: deps.env }, client, folders);
+	const read = await readMcpClient(
+		{ home: deps.home, env: deps.env, platform: deps.platform ?? osPlatform() },
+		client,
+		folders,
+	);
 	if (read.status === "ok" && readOnly) {
 		const { name, path, entry } = read.details as {
 			name?: string;
@@ -515,11 +549,15 @@ async function clientCheck(
 		};
 		if (!(entry?.args ?? []).includes("--read-only")) {
 			const named = name === undefined || name === MCP_ENTRY_NAME ? "" : ` --name ${name}`;
+			// Claude Code's entry on Windows is the person's own local one, which ShipFR never writes (ADR 0036).
+			const local = (deps.platform ?? osPlatform()) === "win32" && client === "claude-code";
 			return warned(
 				"client",
 				"mcp.client_entry_differs",
 				`${client}'s entry ${name ?? MCP_ENTRY_NAME} in ${path ?? "its file"} starts shipfr mcp start without --read-only, so its agent can write.`,
-				`Run \`shipfr mcp setup ${client} --read-only --write --replace${named}\`.`,
+				local
+					? `Run \`shipfr mcp setup claude-code --read-only${named}\`: it prints Claude Code's command for a read-only local entry.`
+					: `Run \`shipfr mcp setup ${client} --read-only --write --replace${named}\`.`,
 				{ ...read.details, read_only: false },
 			);
 		}
