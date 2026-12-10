@@ -14,7 +14,7 @@ import type {
 import { afterEach } from "vitest";
 import { budget, describeBudget } from "../../../test/budgets.ts";
 import { childEnv } from "../../../test/child-env.ts";
-import { bindTestPort, portRefused, testPorts } from "../../../test/ports.ts";
+import { bindTestPort, portRefused, portUnavailable, testPorts } from "../../../test/ports.ts";
 
 // The built `shipfr` binary: the service runs as its own process, as it does for a person.
 export const bin = fileURLToPath(new URL("../dist/bin.js", import.meta.url));
@@ -124,11 +124,11 @@ export function serveOnTestPort(
 }
 
 /**
- * Whether a failed start, in an outcome or an envelope, was refused because its port was taken (the service's
- * `port_in_use`, ADR 0022; its message no longer says EADDRINUSE).
+ * Whether a failed start, in an outcome or an envelope, was refused because its port was taken or refused (the
+ * service's `port_in_use`, ADR 0022, or `port_reserved`, ADR 0036; neither message says EADDRINUSE or EACCES).
  */
 export function portInUse(error: Pick<ShipfrError, "details">): boolean {
-	return error.details?.reason === "port_in_use";
+	return portUnavailable(error.details?.reason);
 }
 
 /** Whether the machine's last service start found its port taken or refused (each start writes its log afresh). */

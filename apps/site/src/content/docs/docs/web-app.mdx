@@ -76,7 +76,7 @@ shipfr service stop
 - `service start` runs it on 127.0.0.1. `service status` shows its pid, address, version, uptime and requests answered.
 - While it runs, every command goes through it, with the same output, exit code and file bytes. When it doesn't, commands run in-process under the same lock files, so the two never write at once.
 - It listens on 127.0.0.1 only (unless you [open it to your network](#open-the-board-from-another-machine)), needs a per-session token kept in a file only you can read, and stops by itself after 30 minutes with no request.
-- `shipfr service set --port 50445` keeps one port for every start; without it the OS picks a free one each time. `service start --port` still sets one for a single start. A port another program holds is an error, never a silent other port.
+- `shipfr service set --port 50445` keeps one port for every start; without it the OS picks a free one each time. `service start --port` still sets one for a single start. A port another program holds is an error, never a silent other port. So is one the system refuses: on Windows a port in an excluded range (`netsh interface ipv4 show excludedportrange protocol=tcp` lists them), elsewhere one below 1024.
 - A crash leaves nothing that blocks the next start. A write that was interrupted is finished or undone at the next start or the next write to that project ([the write journal](https://github.com/oneneural/shipfr/blob/main/packages/store/docs/data-folder.md#the-write-journal)).
 - Every write, from the CLI, an agent or the browser, is streamed to connected clients as a change event. Edits made outside ShipFR (your editor, `mv`, a `git checkout`) are streamed too, marked `external`, within about a second.
 

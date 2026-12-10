@@ -3,11 +3,12 @@ import {
 	mkdirSync,
 	renameSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { type WatchMount, watchMountOf } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { type FolderWatch, type WatchOptions, watchProjectFolders } from "../src/index.ts";
@@ -21,6 +22,26 @@ const open: FolderWatch[] = [];
 afterEach(() => {
 	for (const watch of open.splice(0)) watch.close();
 });
+
+/**
+ * Spins until the clock has passed `path`'s change time by more than a tick. A file system stamps the change time from
+ * a coarse clock (15.6 ms on Windows), so two edits within one tick can carry the same one, and an edit that keeps the
+ * size and the modification time is then the same stats: only after a tick can the change time tell it.
+ */
+function pastTick(path: string): void {
+	const changed = statSync(path).ctimeMs;
+	const deadline = Date.now() + 1_000;
+	while (Date.now() <= changed + 20 && Date.now() < deadline) {
+		// Spinning: the wait is for the clock to move, not for anything to happen.
+	}
+}
+
+/** A path below the root as a test names it, with `/` on every system. */
+const relativeTo = (root: string, path: string): string =>
+	path
+		.slice(root.length + 1)
+		.split(sep)
+		.join("/") || ".";
 
 function project(withIssues = true): { root: string; issues: string; descriptor: string } {
 	const root = tempFolder();
@@ -89,6 +110,7 @@ describe("FolderWatch.check", () => {
 		const mtime = new Date("2026-01-01T00:00:00Z");
 		utimesSync(file, mtime, mtime);
 		const w = watch(root);
+		pastTick(file);
 		writeFileSync(file, "bbbb");
 		utimesSync(file, mtime, mtime);
 		expect(names(w)).toStrictEqual(["ATL-1-one.md"]);
@@ -320,6 +342,7 @@ describe("FolderWatch.checkDocuments", () => {
 		const mtime = new Date("2026-01-01T00:00:00Z");
 		utimesSync(guide, mtime, mtime);
 		expect(paths(w)).toStrictEqual(["docs/guide.md"]);
+		pastTick(guide);
 		writeFileSync(guide, "# Gxide\n");
 		utimesSync(guide, mtime, mtime);
 		expect(paths(w)).toStrictEqual(["docs/guide.md"]);
@@ -421,10 +444,10 @@ describe("FolderWatch.checkDocuments", () => {
 		const { root, docs } = mounted();
 		const opened: string[] = [];
 		const spy: WatchOptions["watch"] = (path, listener) => {
-			opened.push(path.slice(root.length + 1) || ".");
+			opened.push(relativeTo(root, path));
 			return fsWatch(path, listener);
 		};
-		const w = watchMounts(root, [], { watch: spy, recursive: false });
+		const w = watchMounts(root, [], { watch: spy, recursive: false, shared: false });
 		// `.shipfr/comments`, `.shipfr/controls`, `.shipfr/cycles`, `.shipfr/epics`, `.shipfr/evidence`, `.shipfr/git-links`,
 		// `.shipfr/milestones`, `.shipfr/releases`, `.shipfr/requests`, `.shipfr/reviews`, `.shipfr/views` and `.shipfr/workflows` are tried
 		// too; they don't exist here, so nothing is watched there (SHIP-272, SHIP-282.11, SHIP-300.5, ADR 0026, ADR 0028,
@@ -471,7 +494,7 @@ describe("FolderWatch.checkDocuments", () => {
 				opened,
 				listeners,
 				watch: (path, listener, deep) => {
-					const at = path.slice(root.length + 1) || ".";
+					const at = relativeTo(root, path);
 					opened.push([at, deep]);
 					listeners.set(at, listener);
 					return fsWatch(path, () => undefined);
@@ -484,7 +507,11 @@ describe("FolderWatch.checkDocuments", () => {
 			writeFileSync(join(root, "README.md"), "# Atlas\n");
 			const readme = watchMountOf({ key: "readme", path: "README.md", exclude: [], landing: null });
 			const spy = spied(root);
-			const w = watchMounts(root, [docsMount(), readme], { watch: spy.watch, recursive: true });
+			const w = watchMounts(root, [docsMount(), readme], {
+				watch: spy.watch,
+				recursive: true,
+				shared: false,
+			});
 			expect(spy.opened.filter(([at]) => !at.startsWith(".shipfr")).sort()).toStrictEqual([
 				[".", false],
 				["docs", true],
@@ -504,6 +531,7 @@ describe("FolderWatch.checkDocuments", () => {
 			const w = watchProjectFolders(root, (h) => hints.push(h), [docsMount()], {
 				watch: spy.watch,
 				recursive: true,
+				shared: false,
 			});
 			open.push(w);
 			const send = spy.listeners.get("docs");
@@ -545,6 +573,123 @@ describe("FolderWatch.checkDocuments", () => {
 			rmSync(join(docs, "guides"), { recursive: true });
 			expect(paths(w)).toStrictEqual(["docs/guides/a.md"]);
 			expect(w.checkDocuments()).toBeNull();
+		});
+	});
+
+	// On Windows a handle open on a folder stops every folder above it from being renamed, so every folder of a project
+	// is watched through one recursive watcher on its root, the one handle, which doesn't stop the root's own move
+	// (ADR 0036). Its events are fed here by hand, with the system's separator, as Windows names them.
+	describe("shared (Windows)", () => {
+		function rooted(root: string): {
+			opened: [string, boolean][];
+			send: (type: string, ...path: string[]) => void;
+			watch: NonNullable<WatchOptions["watch"]>;
+		} {
+			const opened: [string, boolean][] = [];
+			const listeners = new Map<string, (type: string, name: string | null) => void>();
+			return {
+				opened,
+				send: (type, ...path) => {
+					const listener = listeners.get(".");
+					if (listener === undefined) throw new Error("the root isn't watched");
+					listener(type, path.length === 0 ? null : join(...path));
+				},
+				watch: (path, listener, deep) => {
+					const at = relativeTo(root, path);
+					opened.push([at, deep]);
+					listeners.set(at, listener);
+					return fsWatch(path, () => undefined);
+				},
+			};
+		}
+
+		function sharing(mounts: readonly WatchMount[]) {
+			const { root, docs } = mounted();
+			const hints: unknown[] = [];
+			const spy = rooted(root);
+			const w = watchProjectFolders(root, (h) => hints.push(h), mounts, {
+				watch: spy.watch,
+				recursive: true,
+				shared: true,
+			});
+			open.push(w);
+			return { root, docs, hints, spy, w };
+		}
+
+		it("opens one watcher, recursive, on the project root, for the project's folders and its mounts", () => {
+			const { spy, w } = sharing([docsMount()]);
+			expect(spy.opened).toStrictEqual([[".", true]]);
+			expect(w.current()).toBe(true);
+			expect(w.folders()).toStrictEqual({ total: 2, watched: 2 });
+		});
+
+		it("gives each folder's listener the events of its own entries, and nothing for the rest of the tree", () => {
+			const { hints, spy } = sharing([docsMount()]);
+			spy.send("rename", ".shipfr", "issues", "ATL-1-one.md");
+			spy.send("change", ".shipfr", "project.md");
+			spy.send("rename", ".shipfr", "issues", ".ATL-1-one.md.1.tmp");
+			spy.send("change", "docs", "api", "http.md");
+			spy.send("change", "docs", "drafts", "wip.md");
+			spy.send("change", "node_modules", "x", "README.md");
+			spy.send("change", "README.md");
+			expect(hints).toStrictEqual([
+				{ kind: "names", names: ["ATL-1-one.md"] },
+				{ kind: "names", names: [] },
+				{ kind: "documents", paths: ["docs/api/http.md"], unwatched: [] },
+			]);
+		});
+
+		it("drops a folder's `change`, its content's, but not the folder made, removed or replaced", () => {
+			const { root, hints, spy, w } = sharing([docsMount()]);
+			spy.send("change", ".shipfr", "issues");
+			spy.send("change", "docs", "api");
+			spy.send("change", ".shipfr");
+			expect(hints).toStrictEqual([]);
+			rmSync(join(root, ".shipfr", "issues"), { recursive: true });
+			mkdirSync(join(root, ".shipfr", "issues"));
+			spy.send("rename", ".shipfr", "issues");
+			expect(hints).toStrictEqual([{ kind: "all", reason: "issues_folder" }]);
+			// Watched again through the same watcher: nothing more is opened, and the new folder's events come.
+			expect(spy.opened).toStrictEqual([[".", true]]);
+			hints.length = 0;
+			spy.send("rename", ".shipfr", "issues", "ATL-2-two.md");
+			expect(hints).toStrictEqual([{ kind: "names", names: ["ATL-2-two.md"] }]);
+			expect(w.current()).toBe(true);
+		});
+
+		it("gives an event with no name to every folder, as each watcher of its own would", () => {
+			const { hints, spy } = sharing([docsMount()]);
+			spy.send("change");
+			expect(hints).toContainEqual({ kind: "all", reason: "unnamed" });
+			expect(hints).toContainEqual({ kind: "documents", paths: "all", reason: "unnamed" });
+		});
+
+		it("watches a mount reached through a link by a watcher of its own, which the root's doesn't see", () => {
+			const { root } = project();
+			mkdirSync(join(root, "elsewhere", "api"), { recursive: true });
+			writeFileSync(join(root, "elsewhere", "guide.md"), "# Guide\n");
+			symlinkSync(join(root, "elsewhere"), join(root, "docs"), "junction");
+			const spy = rooted(root);
+			const w = watchProjectFolders(root, () => undefined, [docsMount()], {
+				watch: spy.watch,
+				recursive: true,
+				shared: true,
+			});
+			open.push(w);
+			expect(spy.opened).toStrictEqual([
+				[".", true],
+				["docs", true],
+			]);
+		});
+
+		it("stops hearing a folder once it is closed, and every folder once the watch is", () => {
+			const { hints, spy, w } = sharing([docsMount()]);
+			w.mounts([]);
+			spy.send("change", "docs", "guide.md");
+			expect(hints).toStrictEqual([]);
+			w.close();
+			spy.send("rename", ".shipfr", "issues", "ATL-1-one.md");
+			expect(hints).toStrictEqual([]);
 		});
 	});
 

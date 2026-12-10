@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import type { AddressInfo, Socket } from "node:net";
+import { type AddressInfo, createServer, type Server, type Socket } from "node:net";
+import { platform } from "node:os";
 import { createAdaptorServer } from "@hono/node-server";
 import {
 	API_VERSION,
@@ -109,6 +110,8 @@ export interface RunServiceOptions {
 	readonly log?: LogSink;
 	/** Hands the funnel each token this run made, the read token too (ADR 0035), so no log line ever shows one (ADR 0033). */
 	readonly hold?: (credential: string) => void;
+	/** The system it runs on, for Windows' own port rules (ADR 0036); this one by default (tests fake it). */
+	readonly platform?: NodeJS.Platform;
 }
 
 export type RunServiceResult =
@@ -289,33 +292,39 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	}
 
 	const host = network ? ANY_IPV4 : LOOPBACK;
+	const os = options.platform ?? platform();
 	try {
-		await new Promise<void>((resolve, reject) => {
-			server.once("error", reject);
-			server.listen(options.port, host, () => {
-				server.off("error", reject);
-				resolve();
-			});
-		});
+		// Windows lets a bind on every interface succeed beside another program's on loopback alone, which then keeps
+		// the port's loopback connections, the board's own: a loopback bind of the port first, closed at once, finds it
+		// (ADR 0036). Elsewhere the bind below is refused as it is.
+		if (network && os === "win32" && options.port !== 0) {
+			const probe = createServer();
+			await listen(probe, options.port, LOOPBACK);
+			await new Promise<void>((resolve) => probe.close(() => resolve()));
+		}
+		await listen(server, options.port, host);
 	} catch (error) {
 		await files.releaseLock(session).catch(() => undefined);
 		const reason = error instanceof Error ? error.message : String(error);
 		log("service", "could not listen", error);
 		// A port that is taken is never swapped for another: the address must stay what the settings say (ADR 0022).
-		const taken = (error as { code?: unknown }).code === "EADDRINUSE";
+		const code = (error as { code?: unknown }).code;
 		return {
 			kind: "failed",
-			error: taken
-				? portInUse(options.port, host)
-				: {
-						code: "service.start_failed",
-						message: `The service could not listen on ${host}:${options.port}: ${reason}`,
-						hint:
-							options.port === 0
-								? "Try again in a moment."
-								: "Choose another port with `shipfr service set --port <port>` or `--port`, or let the OS pick one: `shipfr service set --port auto`.",
-						details: { port: options.port, host },
-					},
+			error:
+				code === "EADDRINUSE"
+					? portInUse(options.port, host)
+					: code === "EACCES" && options.port !== 0
+						? portReserved(options.port, host, os)
+						: {
+								code: "service.start_failed",
+								message: `The service could not listen on ${host}:${options.port}: ${reason}`,
+								hint:
+									options.port === 0
+										? "Try again in a moment."
+										: "Choose another port with `shipfr service set --port <port>` or `--port`, or let the OS pick one: `shipfr service set --port auto`.",
+								details: { port: options.port, host },
+							},
 		};
 	}
 	port = (server.address() as AddressInfo).port;
@@ -374,6 +383,39 @@ export function portInUse(port: number, host: string): ShipfrError {
 		hint: "Stop the program that uses it, or choose another port: `shipfr service set --port <port>`, or `--port <port>` for one start.",
 		details: { reason: "port_in_use", port, host },
 	};
+}
+
+/**
+ * The error for a port the system refuses this user (EACCES, ADR 0036): on Windows one in a range it keeps for itself
+ * (Hyper-V, WSL, Docker), or held by a program that asked for it alone; elsewhere one below 1024, which needs
+ * privileges. The port is never swapped for another.
+ */
+export function portReserved(port: number, host: string, os: NodeJS.Platform): ShipfrError {
+	const choose = "`shipfr service set --port <port>`, or `--port <port>` for one start";
+	return os === "win32"
+		? {
+				code: "service.start_failed",
+				message: `Windows refused port ${port}: it is in a range Windows keeps for itself, or a program holds it alone, so the service could not listen on ${host}:${port}.`,
+				hint: `Choose a port outside the excluded ranges, which \`netsh interface ipv4 show excludedportrange protocol=tcp\` lists: ${choose}.`,
+				details: { reason: "port_reserved", port, host },
+			}
+		: {
+				code: "service.start_failed",
+				message: `Port ${port} needs privileges this user doesn't have, so the service could not listen on ${host}:${port}.`,
+				hint: `Choose a port from 1024 up: ${choose}.`,
+				details: { reason: "port_reserved", port, host },
+			};
+}
+
+/** Listens on `port` at `host`, or rejects with the system's error (EADDRINUSE, EACCES). */
+function listen(server: Server, port: number, host: string): Promise<void> {
+	return new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(port, host, () => {
+			server.off("error", reject);
+			resolve();
+		});
+	});
 }
 
 /**

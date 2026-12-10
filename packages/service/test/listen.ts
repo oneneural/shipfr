@@ -1,5 +1,5 @@
 import type { LogSink } from "@shipfr/contracts";
-import { bindTestPort, portRefused } from "../../../test/ports.ts";
+import { bindTestPort, portRefused, portUnavailable } from "../../../test/ports.ts";
 import { type RunServiceResult, runService } from "../src/index.ts";
 
 /** Runs the service on a test port (`test/ports.ts`), binding the next one when a port is taken or refused. */
@@ -17,7 +17,7 @@ export function onTestPort(
 		const result = await runService({ ...options, port, log });
 		if (
 			result.kind === "failed" &&
-			(result.error.details?.reason === "port_in_use" || portRefused(result.error.message))
+			(portUnavailable(result.error.details?.reason) || portRefused(result.error.message))
 		)
 			return undefined;
 		kept = true;

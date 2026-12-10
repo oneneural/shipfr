@@ -31,6 +31,7 @@ export {
 	DEFAULT_IDLE_MS,
 	LOOPBACK,
 	portInUse,
+	portReserved,
 	type RunServiceOptions,
 	type RunServiceResult,
 	runService,

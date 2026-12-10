@@ -2,7 +2,13 @@ import { createServer, type Server } from "node:net";
 import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
 import { createServiceFiles, createServiceSettings } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
-import { bindTestPort, portRefused, sharedPorts, testPorts } from "../../../test/ports.ts";
+import {
+	bindTestPort,
+	portRefused,
+	portUnavailable,
+	sharedPorts,
+	testPorts,
+} from "../../../test/ports.ts";
 import { createServiceControl } from "../src/service-control.ts";
 import { machine } from "./harness.ts";
 import { portInUse, serveOnTestPort, shipfr, startService } from "./service-harness.ts";
@@ -136,6 +142,13 @@ describe("a port Windows refuses (EACCES)", () => {
 		);
 		expect(portRefused(Object.assign(new Error("gone"), { code: "ENOENT" }))).toBe(false);
 		expect(portRefused(undefined)).toBe(false);
+	});
+
+	it("is told by the service's own reason too, whose message no longer quotes EACCES (SHIP-364.5)", () => {
+		expect(portUnavailable("port_reserved")).toBe(true);
+		expect(portUnavailable("port_in_use")).toBe(true);
+		expect(portUnavailable("owner")).toBe(false);
+		expect(portUnavailable(undefined)).toBe(false);
 	});
 
 	it("moves a listener to the next port, and throws any other failure as it is", async () => {
