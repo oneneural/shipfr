@@ -2,7 +2,13 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { describe, expect, it } from "vitest";
-import { bindTestPort, DEAD_PORT, lowPortWhy, PORT_FLAG_PORTS } from "../../../test/ports.ts";
+import {
+	bindTestPort,
+	DEAD_PORT,
+	excludedPort,
+	lowPortWhy,
+	PORT_FLAG_PORTS,
+} from "../../../test/ports.ts";
 import { skipped } from "../../../test/skips.ts";
 import { portFailure, serviceSpawnOptions } from "../src/service-control.ts";
 import { machine, VERSION } from "./harness.ts";
@@ -141,10 +147,11 @@ describe("shipfr service start, status and stop", () => {
 		expect(readdirSync(serviceFiles(m).folder)).toStrictEqual(["service.log"]);
 	});
 
-	it(
+	const LOW_PORT = lowPortWhy();
+	it.skipIf(LOW_PORT !== undefined)(
 		skipped(
 			"refuse a port the system refuses this user with its own message and hint, from the service's log (ADR 0036)",
-			lowPortWhy(),
+			LOW_PORT,
 		),
 		() => {
 			const m = machine();
@@ -167,6 +174,34 @@ describe("shipfr service start, status and stop", () => {
 			const text = shipfr(["service", "start", "--port", "1"], m.home, m);
 			expect(text.code).toBe(6);
 			expect(text.stderr).toContain("error: Port 1 needs privileges this user doesn't have");
+		},
+	);
+
+	const EXCLUDED = excludedPort();
+	it.skipIf("why" in EXCLUDED)(
+		skipped(
+			"refuse a port in one of this Windows' excluded ranges with its own message and hint, from the service's log (ADR 0036)",
+			"why" in EXCLUDED ? EXCLUDED.why : undefined,
+		),
+		() => {
+			if (!("port" in EXCLUDED)) return;
+			const { port } = EXCLUDED;
+			const m = machine();
+			const start = shipfr(["service", "start", "--port", String(port), "--json"], m.home, m);
+			expect(start.code).toBe(6);
+			const envelope = JSON.parse(start.stdout);
+			expect(envelope).toMatchObject({
+				ok: false,
+				command: "service.start",
+				error: {
+					code: "service.start_failed",
+					message: `Windows refused port ${port}: it is in a range Windows keeps for itself, or a program holds it alone, so the service could not listen on 127.0.0.1:${port}.`,
+					hint: "Choose a port outside the excluded ranges, which `netsh interface ipv4 show excludedportrange protocol=tcp` lists: `shipfr service set --port <port>`, or `--port <port>` for one start.",
+					details: { reason: "port_reserved", port, host: "127.0.0.1" },
+				},
+			});
+			expect(envelope.error.details.log_tail).toContain("EACCES");
+			expect(readdirSync(serviceFiles(m).folder)).toStrictEqual(["service.log"]);
 		},
 	);
 

@@ -4,6 +4,8 @@ import { createServiceFiles, createServiceSettings } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	bindTestPort,
+	excludedPort,
+	excludedRanges,
 	portRefused,
 	portUnavailable,
 	sharedPorts,
@@ -149,6 +151,43 @@ describe("a port Windows refuses (EACCES)", () => {
 		expect(portUnavailable("port_in_use")).toBe(true);
 		expect(portUnavailable("owner")).toBe(false);
 		expect(portUnavailable(undefined)).toBe(false);
+	});
+
+	it("finds a port in one of Windows' excluded ranges from netsh's list, or says why there is none (SHIP-364.5)", () => {
+		const netsh = [
+			"",
+			"Protocol tcp Port Exclusion Ranges",
+			"",
+			"Start Port    End Port",
+			"----------    --------",
+			"        80          80",
+			"      5357        5357",
+			"     50000       50059     *",
+			"     50060       50159",
+			"",
+			"* - Administered port exclusions.",
+			"",
+		].join("\r\n");
+		expect(excludedRanges(netsh)).toStrictEqual([
+			[80, 80],
+			[5357, 5357],
+			[50000, 50059],
+			[50060, 50159],
+		]);
+		expect(excludedPort("win32", () => netsh)).toStrictEqual({ port: 50060 });
+		expect(
+			excludedPort("win32", () => "Protocole tcp\r\n\r\nPort de début    Port de fin\r\n"),
+		).toStrictEqual({
+			why: "this Windows excludes no port range",
+		});
+		expect(
+			excludedPort("win32", () => {
+				throw new Error("spawn netsh ENOENT");
+			}),
+		).toStrictEqual({ why: "netsh could not list the excluded port ranges (spawn netsh ENOENT)" });
+		expect(excludedPort("linux", () => netsh)).toStrictEqual({
+			why: "only Windows excludes ranges of ports",
+		});
 	});
 
 	it("moves a listener to the next port, and throws any other failure as it is", async () => {

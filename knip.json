@@ -1,6 +1,6 @@
 {
 	"$schema": "https://unpkg.com/knip@6/schema.json",
-	"ignoreBinaries": ["unshare", "bsdtar", "icacls", "subst"],
+	"ignoreBinaries": ["unshare", "bsdtar", "icacls", "subst", "netsh"],
 	"workspaces": {
 		"apps/shipfr": {
 			"entry": ["src/bin.ts", "scripts/*.ts"]
