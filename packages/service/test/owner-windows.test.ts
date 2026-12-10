@@ -140,10 +140,6 @@ describe("the owner check's spike on Windows (SHIP-364.6, ADR 0036 call 4)", () 
 		for (const socket of sockets) socket.destroy();
 		for (const server of servers) await new Promise((resolve) => server.close(resolve));
 		if (skip !== undefined) return;
-		report.cleanup = {
-			task: (await run("schtasks", ["/delete", "/tn", task, "/f"])).code,
-			user: (await run("net", ["user", user, "/delete"])).code,
-		};
 		const folder = process.env.SHIPFR_TEST_REPORT?.trim() ?? "";
 		if (folder === "") return;
 		const at = isAbsolute(folder) ? folder : join(import.meta.dirname, "..", "..", "..", folder);
@@ -199,45 +195,56 @@ describe("the owner check's spike on Windows (SHIP-364.6, ADR 0036 call 4)", () 
 			const ownerLookup = await lookUp(ownerSide.remotePort ?? 0, port, owner);
 			report.ownerLookup = ownerLookup;
 
-			// The second user, and its connection.
+			// The second user, and its connection. The user and the task go in the finally, whatever happened; the
+			// password is never written to the report (each output is scrubbed of it too).
 			const password = `Sp1!${randomBytes(12).toString("base64url")}`;
-			report.netUserAdd = (await run("net", ["user", user, password, "/add"])).code;
-			const otherArrives = next();
-			const started = await run(
-				"powershell.exe",
-				["-NoProfile", "-NonInteractive", "-Command", START_AS_SECOND],
-				{
-					...process.env,
-					SPIKE_USER: user,
-					SPIKE_PW: password,
-					SPIKE_TASK: task,
-					SPIKE_HOLD: HOLD(port),
-				},
-				60_000,
-			);
-			report.start = {
-				code: started.code,
-				ms: started.ms,
-				stdout: started.stdout.trim(),
-				stderr: started.stderr.trim().slice(0, 2000),
-			};
-			const otherSide = await otherArrives;
-			const otherLookup = await lookUp(otherSide.remotePort ?? 0, port, owner);
-			report.otherLookup = otherLookup;
-			if (otherLookup.pid !== undefined) {
-				// The same PID without the user filter: proves the PID was right and only the user differs.
-				const any = await run("tasklist", [
-					"/fi",
-					`PID eq ${otherLookup.pid}`,
-					"/v",
-					"/fo",
-					"csv",
-					"/nh",
-				]);
-				report.otherProcess = any.stdout.trim().slice(0, 600);
+			const scrub = (text: string): string => text.split(password).join("<password>");
+			let otherLookup: Awaited<ReturnType<typeof lookUp>> | undefined;
+			try {
+				report.netUserAdd = (await run("net", ["user", user, password, "/add"])).code;
+				const otherArrives = next();
+				const started = await run(
+					"powershell.exe",
+					["-NoProfile", "-NonInteractive", "-Command", START_AS_SECOND],
+					{
+						...process.env,
+						SPIKE_USER: user,
+						SPIKE_PW: password,
+						SPIKE_TASK: task,
+						SPIKE_HOLD: HOLD(port),
+					},
+					60_000,
+				);
+				report.start = {
+					code: started.code,
+					ms: started.ms,
+					stdout: scrub(started.stdout.trim()),
+					stderr: scrub(started.stderr.trim()).slice(0, 2000),
+				};
+				const otherSide = await otherArrives;
+				otherLookup = await lookUp(otherSide.remotePort ?? 0, port, owner);
+				report.otherLookup = otherLookup;
+				if (otherLookup.pid !== undefined) {
+					// The same PID without the user filter: proves the PID was right and only the user differs.
+					const any = await run("tasklist", [
+						"/fi",
+						`PID eq ${otherLookup.pid}`,
+						"/v",
+						"/fo",
+						"csv",
+						"/nh",
+					]);
+					report.otherProcess = scrub(any.stdout.trim()).slice(0, 600);
+				}
+			} finally {
+				report.cleanup = {
+					task: (await run("schtasks", ["/delete", "/tn", task, "/f"])).code,
+					user: (await run("net", ["user", user, "/delete"])).code,
+				};
 			}
 
 			expect(ownerLookup).toMatchObject({ pid: process.pid, owner: true });
+			if (otherLookup === undefined) throw new Error("the second user's connection never arrived");
 			expect(otherLookup.pid).toBeTypeOf("number");
 			expect(otherLookup.pid).not.toBe(process.pid);
 			expect(otherLookup.owner).toBe(false);
