@@ -24,6 +24,19 @@ export interface Machine {
 	readonly data: string;
 }
 
+/** How long one `shipfr` run may take before it is killed. */
+const RUN_MS = 30_000;
+
+/** What a run returns. */
+export interface Ran {
+	readonly code: number | null;
+	readonly stdout: string;
+	readonly stderr: string;
+}
+
+/** How each run ended, beyond its code: kept beside it, so a run still compares as `{ code, stdout, stderr }`. */
+const endings = new WeakMap<Ran, string>();
+
 /** Runs the built binary (or another entry, such as the crash tests') to completion with the machine's HOME and SHIPFR_HOME. */
 export function shipfr(
 	args: readonly string[],
@@ -31,7 +44,8 @@ export function shipfr(
 	m: Machine,
 	env: Record<string, string> = {},
 	entry: string = bin,
-): { code: number | null; stdout: string; stderr: string } {
+): Ran {
+	const began = Date.now();
 	const result = spawnSync(process.execPath, [entry, ...args], {
 		cwd,
 		env: childEnv({
@@ -42,9 +56,44 @@ export function shipfr(
 			...env,
 		}),
 		encoding: "utf8",
-		timeout: 30_000,
+		timeout: RUN_MS,
 	});
-	return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+	const ran: Ran = { code: result.status, stdout: result.stdout, stderr: result.stderr };
+	endings.set(ran, ending(args, result, Date.now() - began));
+	return ran;
+}
+
+/** One line saying how a run ended: its exit code, or why it has none (killed at the timeout, a signal, not started). */
+export function ending(
+	args: readonly string[],
+	result: { status: number | null; signal: NodeJS.Signals | null; error?: Error },
+	ms: number,
+): string {
+	const command = `\`shipfr ${args.join(" ")}\``;
+	const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
+	if (code === "ETIMEDOUT")
+		return `${command} was still running after ${RUN_MS} ms and was killed (${result.signal ?? "no signal"})`;
+	if (result.error !== undefined && result.status === null && result.signal === null)
+		return `${command} could not run: ${result.error.message}`;
+	if (result.signal !== null) return `${command} was killed by ${result.signal} after ${ms} ms`;
+	return `${command} exited ${result.status} after ${ms} ms`;
+}
+
+/**
+ * How a run of `shipfr` ended and what it printed, for an assertion's message, so a failure on a machine no one can
+ * watch (a Windows runner) says whether the command failed, was killed at the timeout or never started.
+ */
+export function ranAs(run: Ran): string {
+	// A run that never started has no output at all (undefined, whatever its type says).
+	const tail = (text: string | undefined): string => {
+		const all = text ?? "";
+		return all.length > 4000 ? `…${all.slice(-4000)}` : all;
+	};
+	return [
+		endings.get(run) ?? `exited ${run.code}`,
+		`stderr: ${tail(run.stderr) || "(none)"}`,
+		`stdout: ${tail(run.stdout) || "(none)"}`,
+	].join("\n");
 }
 
 /**
@@ -94,13 +143,14 @@ export async function startService(
 	return bindTestPort(async (port) => {
 		const flag = port === 0 ? [] : ["--port", String(port)];
 		const run = shipfr(["service", "start", ...flag, "--json"], m.home, m, env, entry);
+		if (run.code === null) throw new Error(ranAs(run));
 		const envelope = JSON.parse(run.stdout) as Envelope<ServiceStart>;
 		if (!envelope.ok) {
 			if (portInUse(envelope.error) || taken(envelope.error.details.log_tail)) return undefined;
-			throw new Error(run.stdout);
+			throw new Error(ranAs(run));
 		}
 		const { status } = envelope.data;
-		if (status.pid === null || status.address === null) throw new Error(run.stdout);
+		if (status.pid === null || status.address === null) throw new Error(ranAs(run));
 		started.push({ pid: status.pid, m });
 		const bound = Number(new URL(status.address).port);
 		return { ...status, pid: status.pid, address: status.address, port: bound };
