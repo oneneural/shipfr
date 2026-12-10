@@ -1844,7 +1844,9 @@ function isTempOf(file: string, temp: string): boolean {
 function regularFileNowUpTo(path: string, max: number): Buffer | null {
 	let fd: number;
 	try {
-		fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | NON_BLOCK);
+		// Without O_NOFOLLOW (Windows), a link is refused by its lstat first, as `readRegularUpTo` does.
+		if (NO_FOLLOW === 0 && lstatSync(path).isSymbolicLink()) return null;
+		fd = openSync(path, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
 	} catch {
 		return null;
 	}

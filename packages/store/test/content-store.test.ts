@@ -10,7 +10,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { holdFile } from "../../../test/held-file.ts";
 import { skipped } from "../../../test/skips.ts";
+import { spawns } from "../../../test/timeouts.ts";
 import { createFileContentStore } from "../src/index.ts";
 import { snapshot, tempFolder } from "./temp.ts";
 
@@ -231,7 +233,7 @@ describe("reading issue files", () => {
 		});
 	});
 
-	it("reports a file over 1 MiB, or one it may not read, as unreadable", async () => {
+	it("reports a file over 1 MiB, or one it may not read, as unreadable", spawns, async () => {
 		const root = withIssues();
 		const issues = join(root, ".shipfr", "issues");
 		writeFileSync(join(issues, "ATL-6-big.md"), `${ISSUE}${"x".repeat(1024 * 1024)}`);
@@ -246,19 +248,24 @@ describe("reading issue files", () => {
 				path: ".shipfr/issues/ATL-6-big.md",
 			},
 		});
-		writeFileSync(join(issues, "ATL-7-locked.md"), ISSUE);
-		chmodSync(join(issues, "ATL-7-locked.md"), 0o000);
+		const locked = join(issues, "ATL-7-locked.md");
+		writeFileSync(locked, ISSUE);
+		// A file it may not read: on Windows one another program holds open without sharing (EBUSY), as `chmod` can't
+		// take away reading there; elsewhere mode 0000 (EACCES).
+		const held = process.platform === "win32" ? await holdFile(locked, "None") : undefined;
+		if (held === undefined) chmodSync(locked, 0o000);
 		try {
 			const read = await store.readIssueFile(root, "ATL-7-locked.md");
 			// Root reads anything, so the refusal shows only for other users.
 			if (process.getuid?.() !== 0) {
 				expect(read).toMatchObject({
 					kind: "unreadable",
-					message: expect.stringContaining("EACCES"),
+					message: expect.stringContaining(held === undefined ? "EACCES" : "EBUSY"),
 				});
 			}
 		} finally {
-			chmodSync(join(issues, "ATL-7-locked.md"), 0o644);
+			if (held === undefined) chmodSync(locked, 0o644);
+			await held?.release();
 		}
 	});
 

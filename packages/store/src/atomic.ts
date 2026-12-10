@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { type FileOps, nodeFileOps, type WriteHandle } from "./file-ops.ts";
+import { type FileOps, nodeFileOps, onceOf, type WriteHandle } from "./file-ops.ts";
 import { errorCode } from "./io-failure.ts";
 
 /**
@@ -119,6 +119,9 @@ export async function createFile(
 		await ops.unlink(claim).catch(() => undefined);
 		throw error;
 	}
+	// The cleanup after the link is best effort and runs under the project lock: each call is tried once, never
+	// waiting out the held-file retry (the file is complete either way).
+	const once = onceOf(ops);
 	try {
 		const linked = await sameFile(claim);
 		try {
@@ -127,13 +130,13 @@ export async function createFile(
 			if (errorCode(error) === "EEXIST") return false;
 			throw error;
 		}
-		await ops.unlink(claim).catch(() => undefined);
+		await once.unlink(claim).catch(() => undefined);
 		if (linked !== null && (await sameFile(path)) === linked) {
-			await ops.rename(copy, path).catch(() => undefined);
+			await once.rename(copy, path).catch(() => undefined);
 		}
 	} finally {
-		await ops.unlink(claim).catch(() => undefined);
-		await ops.unlink(copy).catch(() => undefined);
+		await once.unlink(claim).catch(() => undefined);
+		await once.unlink(copy).catch(() => undefined);
 	}
 	await syncFolder(dirname(path), ops);
 	return true;
