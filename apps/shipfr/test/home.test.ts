@@ -21,6 +21,7 @@ import type {
 } from "@shipfr/contracts";
 import { createHomeFolders } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { refusedRealHome } from "../../../test/real-home-guard.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
@@ -62,7 +63,7 @@ function git(m: M, cwd: string, ...args: string[]): string {
 		],
 		{
 			cwd,
-			env: { PATH: process.env.PATH, HOME: m.home, GIT_CONFIG_NOSYSTEM: "1" },
+			env: childEnv({ PATH: process.env.PATH, HOME: m.home, GIT_CONFIG_NOSYSTEM: "1" }),
 			encoding: "utf8",
 		},
 	);

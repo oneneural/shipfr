@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:net";
 import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
 import { createServiceFiles, createServiceSettings } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
-import { bindTestPort, sharedPorts, testPorts } from "../../../test/ports.ts";
+import { bindTestPort, portRefused, sharedPorts, testPorts } from "../../../test/ports.ts";
 import { createServiceControl } from "../src/service-control.ts";
 import { machine } from "./harness.ts";
 import { portInUse, serveOnTestPort, shipfr, startService } from "./service-harness.ts";
@@ -108,5 +108,88 @@ describe("a port another run holds", () => {
 		const service = await startService(m, {}, undefined, after(taken));
 		expect(service.port).not.toBe(taken);
 		expect(testPorts()).toContain(service.port);
+	});
+});
+
+// SHIP-364.2: Windows reserves ranges of ports (Hyper-V, WSL, Docker) and refuses a bind there with EACCES, where
+// another program's port gives EADDRINUSE. Either way the port can't be had, so the picker moves on.
+describe("a port Windows refuses (EACCES)", () => {
+	const refusal = (code: string, port: number): NodeJS.ErrnoException =>
+		Object.assign(new Error(`listen ${code}: permission denied 127.0.0.1:${port}`), {
+			code,
+			syscall: "listen",
+		});
+
+	it("is told apart from any other failure, as an error, a message or a log", () => {
+		expect(portRefused(refusal("EACCES", 4312))).toBe(true);
+		expect(portRefused(refusal("EADDRINUSE", 4312))).toBe(true);
+		expect(
+			portRefused(
+				"The service could not listen on 127.0.0.1:4312: listen EACCES: permission denied 127.0.0.1:4312",
+			),
+		).toBe(true);
+		expect(portRefused(new Error('{"ok":false,"error":{"log_tail":"listen EACCES: …"}}'))).toBe(
+			true,
+		);
+		expect(portRefused(new Error("EACCES: permission denied, open '/data/service.json'"))).toBe(
+			false,
+		);
+		expect(portRefused(Object.assign(new Error("gone"), { code: "ENOENT" }))).toBe(false);
+		expect(portRefused(undefined)).toBe(false);
+	});
+
+	it("moves a listener to the next port, and throws any other failure as it is", async () => {
+		const [first, second, third] = testPorts();
+		const tried: number[] = [];
+		const bound = await bindTestPort(
+			async (port) => {
+				tried.push(port);
+				if (port === first) throw refusal("EACCES", port);
+				return port === second ? undefined : port;
+			},
+			[first, second, third] as number[],
+		);
+		expect(tried).toStrictEqual([first, second, third]);
+		expect(bound).toBe(third);
+
+		const other = new Error("EACCES: permission denied, open '/data/service.json'");
+		await expect(
+			bindTestPort(async () => Promise.reject(other), [first, second] as number[]),
+		).rejects.toBe(other);
+	});
+
+	it("names the last refusal when every port was refused", async () => {
+		const [first, second] = testPorts() as number[];
+		const failed = bindTestPort<number>(
+			async (port) => {
+				throw refusal("EACCES", port);
+			},
+			[first, second] as number[],
+		);
+		await expect(failed).rejects.toThrow(
+			`every test port was taken or refused: ${first} to ${second}`,
+		);
+		await expect(failed).rejects.toMatchObject({
+			cause: { code: "EACCES", message: expect.stringContaining(`${second}`) },
+		});
+	});
+
+	it("moves a service in the test's process to the next port", async () => {
+		const [first, second] = testPorts() as number[];
+		const control = {
+			serve: async ({ port }: { port?: number | "auto" }) =>
+				port === first
+					? ({
+							ok: false,
+							error: {
+								code: "service.start_failed",
+								message: `The service could not listen on 127.0.0.1:${port}: listen EACCES: permission denied 127.0.0.1:${port}`,
+								details: { port, host: "127.0.0.1" },
+							},
+						} as const)
+					: ({ ok: true, value: { port }, warnings: [] } as const),
+		} as unknown as Parameters<typeof serveOnTestPort>[0];
+		const served = await serveOnTestPort(control, [first, second] as number[]);
+		expect(served.value).toStrictEqual({ port: second });
 	});
 });

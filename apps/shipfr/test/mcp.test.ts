@@ -33,6 +33,7 @@ import type {
 	SuccessEnvelope,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { bindTestPort, testPorts } from "../../../test/ports.ts";
 import { machine, snapshot, VERSION } from "./harness.ts";
 import {
@@ -88,14 +89,14 @@ function env(m: M, extra: Record<string, string> = {}): Record<string, string> {
 		if (port === undefined) throw new Error("no test port");
 		ports.set(m.data, port);
 	}
-	return {
+	return childEnv({
 		PATH: process.env.PATH ?? "",
 		HOME: m.home,
 		SHIPFR_HOME: m.data,
 		NO_COLOR: "1",
 		SHIPFR_SERVICE_PORT: String(port),
 		...extra,
-	};
+	});
 }
 
 /** Starts `shipfr mcp start` in `cwd` and connects the SDK's client to it. */

@@ -72,7 +72,7 @@ The full picture is in [ARCHITECTURE.md](ARCHITECTURE.md).
 ## Tests
 
 - **Test first.** Tests live in each package's `test/` folder, one Vitest project per package (`vitest.config.ts`).
-- **Ports come from `test/ports.ts`** (4300 to 4399; `SHIPFR_TEST_PORTS` gives a checkout its own block). A listener binds its port itself and moves to the next when it is taken; never probe a port and bind it later.
+- **Ports come from `test/ports.ts`** (4300 to 4399; `SHIPFR_TEST_PORTS` gives a checkout its own block). A listener binds its port itself and moves to the next when it is taken or refused (EACCES, a port Windows reserves); never probe a port and bind it later.
 - **No real HOME, no network.** A test that needs files uses a new temporary folder. Use temporary fixture projects and fake providers, never your own accounts or data. The run fails, naming the test, if a test reaches the real `~/ShipFR` (`test/real-home.ts`).
 - **No service outlives its test.** apps/shipfr's `machine()` stops every service of its data folder after each test, one still starting included; the run fails at its end if one still runs (`test/services.ts`). A test that starts a service elsewhere stops it itself.
 - **Timeouts.** A test that starts a process gets 60 s (`test/timeouts.ts`). Every other test keeps Vitest's defaults and sets its own only to go above them.
@@ -81,6 +81,7 @@ The full picture is in [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Speed budgets** compare CPU time (`process.cpuUsage`) with a baseline taken in the same run, never the wall clock. The end-to-end tests' product budgets (a live change within 2 s) are the one exception: they stretch with the machine's load through `test/budgets.ts`, and every other end-to-end wait is an arrival check.
 - **File-event tests** run after the rest, one file at a time, as the projects `store-watch` and `shipfr-watch` (`vitest.config.ts`), because a busy macOS `fseventsd` is slow or drops events. A test that waits for file events goes there and uses `test/file-events.ts`.
 - **Browser tests** (`apps/shipfr/test/*web*`, `apps/site/test/*.e2e.test.ts`) use playwright-core with the installed Google Chrome, never a downloaded browser, against the built web app or site. Without Chrome they skip locally and fail in CI.
+- **The platform suite** (`test/platform.ts`) is the tests of the seven areas Windows support rests on ([ADR 0036](docs/adr/0036-windows-support-release-channels-and-publishing.md)). `SHIPFR_TEST_SUITE=platform pnpm test` runs it; `.github/workflows/platforms.yml` runs it on Windows, by hand ([releasing](docs/releasing.md#run-the-tests-on-windows)). A skip there names its reason in its title (`skipped`, `test/skips.ts`).
 - **Fixtures are byte-exact** (`.gitattributes` marks `test/fixtures/` as `-text`). Never let an editor or formatter touch them.
 - **One heavy run at a time.** `pnpm check`, the full test run and the release smoke each load the machine; don't run two at once.
 

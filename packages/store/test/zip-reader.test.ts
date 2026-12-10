@@ -9,6 +9,7 @@ import { EXPORT_FILE_MAX_BYTES } from "@shipfr/contracts";
 import type { ArchiveEntry } from "@shipfr/core";
 import { PortFailure } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
+import { skipped } from "../../../test/skips.ts";
 import {
 	createZipWriter,
 	openZip,
@@ -32,6 +33,13 @@ const PYTHON = has("python3");
 const ZIP = has("zip", "-v");
 const BSDTAR = has("bsdtar");
 const CI = process.env.CI !== undefined;
+const NO_ZIP = ZIP
+	? undefined
+	: process.platform === "win32"
+		? "Windows has no Info-ZIP zip"
+		: CI
+			? undefined
+			: "Info-ZIP's zip is not installed";
 
 /** Every entry's path, kind, size, time and bytes. */
 async function readBack(
@@ -273,9 +281,10 @@ describe("reading back archives", () => {
 		},
 	);
 
-	// Info-ZIP's `zip` is on CI's runners; a machine without it skips this locally, and CI fails without it.
-	it.skipIf(!ZIP && !CI)(
-		"reads archives zip makes, with the same names, bytes and times",
+	// Info-ZIP's `zip` is on Ubuntu's runners; a machine without it skips this locally, and CI fails without it, except
+	// on Windows, whose runners don't have it.
+	it.skipIf(NO_ZIP !== undefined)(
+		skipped("reads archives zip makes, with the same names, bytes and times", NO_ZIP),
 		async () => {
 			if (!ZIP) throw new Error("zip isn't installed (CI needs it for this test)");
 			const folder = tempFolder();

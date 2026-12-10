@@ -7,6 +7,7 @@ import { API_ROUTES, type Outcome, type ServiceStatus, type ShipfrApi } from "@s
 import { createServiceFiles } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { bindTestPort } from "../../../test/ports.ts";
+import { skipped } from "../../../test/skips.ts";
 import {
 	type ConnectionEnds,
 	createConnectionEnds,
@@ -207,7 +208,10 @@ describe("the owner check on Linux, from /proc/net/tcp and tcp6", () => {
 		});
 
 		it.skipIf(process.platform !== "linux")(
-			"finds a real loopback connection's owner in the kernel's own table",
+			skipped(
+				"finds a real loopback connection's owner in the kernel's own table",
+				process.platform === "linux" ? undefined : "it reads Linux's own table, /proc/net/tcp",
+			),
 			async () => {
 				const accepted = new Promise<Socket>((resolve) => {
 					const server = createServer((socket) => {

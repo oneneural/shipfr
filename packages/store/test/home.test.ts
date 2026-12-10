@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { createHomeFolders } from "../src/index.ts";
 import { snapshot, tempFolder } from "./temp.ts";
@@ -36,7 +37,7 @@ function git(user: string, cwd: string, ...args: string[]): void {
 		],
 		{
 			cwd,
-			env: { PATH: process.env.PATH, HOME: user, GIT_CONFIG_NOSYSTEM: "1" },
+			env: childEnv({ PATH: process.env.PATH, HOME: user, GIT_CONFIG_NOSYSTEM: "1" }),
 			encoding: "utf8",
 		},
 	);

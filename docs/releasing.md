@@ -181,6 +181,22 @@ To keep it that way:
 
 A failure is still a failure: a test that fails on a busy machine and passes alone is a bug in the test to fix, not a reason to tag anyway.
 
+## Run the tests on Windows
+
+Windows runs on GitHub's `windows-latest` only, and only by hand: `.github/workflows/platforms.yml` ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md)).
+While the repository is private every minute is paid, so a maintainer dispatches it within the maintainers' budget for it, one run at a time.
+
+```bash
+gh workflow run platforms.yml -f suite=platform              # the platform suite (test/platform.ts), on .node-version's Node
+gh workflow run platforms.yml -f suite=full                  # every test
+gh workflow run platforms.yml -f suite="packages/store/test/watch.test.ts apps/shipfr/test/crash.test.ts"
+gh workflow run platforms.yml -f suite=platform -f node=24.16.0
+```
+
+- **One job, no matrix.** It installs, builds (the site too, unless the suite is `platform`), and runs the tests in PowerShell, so they meet a Windows PATH: no `sh`, no `zip`. It stops after its `timeout-minutes`; a second dispatch waits for the first.
+- **Read a run without running it again.** `gh run view <run-id> --log-failed` shows the failures, and `gh run download <run-id> -n test-report` gets `vitest.json` (Vitest's JSON report) and `skips.json` (every skipped test with its reason).
+- **The same report locally:** `SHIPFR_TEST_REPORT=reports SHIPFR_TEST_SUITE=platform pnpm test`.
+
 ## Cut a pre-release
 
 1. In a pull request, set `version` in `apps/shipfr/package.json` (for example `0.2.0-pre.1`) and run `pnpm install` so the lockfile agrees.

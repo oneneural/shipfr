@@ -13,7 +13,8 @@ import type {
 } from "@shipfr/contracts";
 import { afterEach } from "vitest";
 import { budget, describeBudget } from "../../../test/budgets.ts";
-import { bindTestPort, testPorts } from "../../../test/ports.ts";
+import { childEnv } from "../../../test/child-env.ts";
+import { bindTestPort, portRefused, testPorts } from "../../../test/ports.ts";
 
 // The built `shipfr` binary: the service runs as its own process, as it does for a person.
 export const bin = fileURLToPath(new URL("../dist/bin.js", import.meta.url));
@@ -33,7 +34,13 @@ export function shipfr(
 ): { code: number | null; stdout: string; stderr: string } {
 	const result = spawnSync(process.execPath, [entry, ...args], {
 		cwd,
-		env: { PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1", ...env },
+		env: childEnv({
+			PATH: process.env.PATH,
+			HOME: m.home,
+			SHIPFR_HOME: m.data,
+			NO_COLOR: "1",
+			...env,
+		}),
 		encoding: "utf8",
 		timeout: 30_000,
 	});
@@ -76,7 +83,7 @@ export function alive(pid: number): boolean {
 
 /**
  * Starts the machine's service in the background on a test port (`test/ports.ts`), binding the next port when the
- * service finds one taken.
+ * service finds one taken or refused.
  */
 export async function startService(
 	m: Machine,
@@ -102,7 +109,7 @@ export async function startService(
 
 /**
  * Runs a service in the test's own process (`ServiceControl.serve`) on a test port, moving to the next port when one
- * is taken, as `startService` does for the binary's.
+ * is taken or refused, as `startService` does for the binary's.
  */
 export function serveOnTestPort(
 	control: Pick<ServiceControl, "serve">,
@@ -111,7 +118,7 @@ export function serveOnTestPort(
 	return bindTestPort(async (port) => {
 		const served = await control.serve({ port });
 		if (served.ok) return served;
-		if (portInUse(served.error)) return undefined;
+		if (portInUse(served.error) || portRefused(served.error.message)) return undefined;
 		throw new Error(served.error.message);
 	}, ports);
 }
@@ -124,14 +131,14 @@ export function portInUse(error: Pick<ShipfrError, "details">): boolean {
 	return error.details?.reason === "port_in_use";
 }
 
-/** Whether the machine's last service start found its port taken (each start writes its log afresh). */
+/** Whether the machine's last service start found its port taken or refused (each start writes its log afresh). */
 export function portTaken(m: Machine): boolean {
 	const { log } = serviceFiles(m);
 	return existsSync(log) && taken(readFileSync(log, "utf8"));
 }
 
 function taken(log: unknown): boolean {
-	return typeof log === "string" && log.includes("EADDRINUSE");
+	return typeof log === "string" && (log.includes("EADDRINUSE") || portRefused(log));
 }
 
 /**

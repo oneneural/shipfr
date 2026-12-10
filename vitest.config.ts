@@ -1,5 +1,9 @@
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
+import type { InlineConfig } from "vitest/node";
+import { platformFiles } from "./test/platform.ts";
+import { SkipReport } from "./test/skips.ts";
 import { PROCESS_TIMEOUT } from "./test/timeouts.ts";
 import { testWorkers } from "./test/workers.ts";
 
@@ -54,34 +58,63 @@ const processes = { testTimeout: PROCESS_TIMEOUT, hookTimeout: PROCESS_TIMEOUT }
 // SHIPFR_TEST_WORKERS caps the run's workers on a shared machine (test/workers.ts).
 const maxWorkers = testWorkers();
 
+// SHIPFR_TEST_SUITE=platform runs only the platform suite (test/platform.ts): each project keeps its settings and runs
+// its platform files, and the site, which has none, stays out. Unset, every test runs.
+const suite = process.env.SHIPFR_TEST_SUITE?.trim() ?? "";
+if (suite !== "" && suite !== "platform") {
+	throw new Error(
+		`SHIPFR_TEST_SUITE is ${JSON.stringify(suite)}: platform, or unset for every test.`,
+	);
+}
+const platform = suite === "platform";
+const included = (root: string, files: readonly string[]): string[] =>
+	platform ? files.filter((file) => platformFiles(root).includes(file)) : [...files];
+
+// SHIPFR_TEST_REPORT=<folder> also writes the run's JSON report and its skips with their reasons there, for a run on a
+// machine nobody can look at (.github/workflows/platforms.yml). Unset, only the console report.
+const reportFolder = process.env.SHIPFR_TEST_REPORT?.trim() ?? "";
+const reporters: Pick<InlineConfig, "reporters"> =
+	reportFolder === ""
+		? {}
+		: {
+				reporters: [
+					"default",
+					["json", { outputFile: join(resolve(reportFolder), "vitest.json") }],
+					new SkipReport(here("."), join(resolve(reportFolder), "skips.json")),
+				],
+			};
+
 export default defineConfig({
 	test: {
 		...maxWorkers,
+		...reporters,
 		// At the end of the run: fails it, naming the test, if a ShipFR service it started still runs (SHIP-280), or if a
 		// test reached the real ShipFR home, which the setup file refuses in every worker (SHIP-282.3).
 		globalSetup: [here("test/services.ts"), here("test/real-home.ts")],
 		setupFiles: [here("test/real-home-guard.ts")],
 		projects: [
-			...Object.entries(projects).map(([name, root]) => ({
-				extends: true,
-				test: {
-					name,
-					root: here(root),
-					include: ["test/**/*.test.ts"],
-					exclude: [
-						...configDefaults.exclude,
-						...(name in fileEvents ? fileEvents[name as keyof typeof fileEvents].files : []),
-					],
-					...(name === "shipfr" ? processes : {}),
-				},
-			})),
-			here("apps/site/vitest.config.ts"),
+			...Object.entries(projects)
+				.filter(([, root]) => !platform || platformFiles(root).length > 0)
+				.map(([name, root]) => ({
+					extends: true,
+					test: {
+						name,
+						root: here(root),
+						include: platform ? platformFiles(root) : ["test/**/*.test.ts"],
+						exclude: [
+							...configDefaults.exclude,
+							...(name in fileEvents ? fileEvents[name as keyof typeof fileEvents].files : []),
+						],
+						...(name === "shipfr" ? processes : {}),
+					},
+				})),
+			...(platform ? [] : [here("apps/site/vitest.config.ts")]),
 			...Object.entries(fileEvents).map(([package_, { name, files }], index) => ({
 				extends: true,
 				test: {
 					name,
 					root: here(projects[package_ as keyof typeof fileEvents]),
-					include: [...files],
+					include: included(projects[package_ as keyof typeof fileEvents], files),
 					fileParallelism: false,
 					sequence: { groupOrder: index + 1 },
 					...(package_ === "shipfr" ? processes : {}),

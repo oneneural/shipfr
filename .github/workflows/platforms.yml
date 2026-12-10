@@ -1,0 +1,88 @@
+# Runs ShipFR's tests on Windows, by hand only: the platform suite (test/platform.ts), every test, or the test files
+# named, on one Node version. It uploads the run's JSON report and its skips with their reasons (vitest.config.ts,
+# SHIPFR_TEST_REPORT), so failures can be read without running it again. ADR 0036; while the repo is private every
+# minute is paid, so only a maintainer dispatches it, one run at a time, within the maintainers' budget for it.
+# Third-party actions are pinned to commit SHAs (the version is in the comment).
+name: Platforms
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "What to run: platform (the platform suite), full (every test), or test files separated by spaces"
+        required: true
+        default: platform
+        type: string
+      node:
+        description: "Node version (empty: the contributor toolchain's, .node-version)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platforms
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    # From Linux runs scaled for Windows (SHIP-364.2's pull request): the platform suite took 3.5 min on 6 workers and
+    # the full suite 15 min; each run's minutes are recorded on SHIP-364, and these bounds move with them.
+    timeout-minutes: ${{ inputs.suite == 'full' && 150 || 40 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The token stays out of .git/config while install, build and tests run.
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # An empty input falls back to the file.
+          node-version: ${{ inputs.node }}
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm build
+      # The service serves the built web app, in the platform suite too (service-network.test.ts).
+      - name: Build the web app
+        run: pnpm build:web
+      # The site's tests drive the built site in the runner's Chrome; the platform suite has none. Its build script sets
+      # ASTRO_TELEMETRY_DISABLED in POSIX syntax, which cmd.exe (pnpm's shell on Windows) can't run, so the script's two
+      # commands run here with the variable in the step's env (apps/shipfr/test/platform-suite.test.ts keeps them the same).
+      - name: Build the site
+        if: ${{ inputs.suite != 'platform' }}
+        env:
+          ASTRO_TELEMETRY_DISABLED: "1"
+        run: pnpm --filter @shipfr/site run sync:reference && pnpm --filter @shipfr/site exec astro build --force
+      # PowerShell, Windows' own shell, so the tests meet the PATH a Windows user has (no sh, no zip).
+      # Below the job's bound, so a run that hangs still leaves its console output and whatever report Vitest wrote.
+      - name: Test
+        timeout-minutes: ${{ inputs.suite == 'full' && 135 || 32 }}
+        shell: pwsh
+        env:
+          SUITE: ${{ inputs.suite }}
+          SHIPFR_TEST_REPORT: reports
+        run: |
+          $suite = $env:SUITE.Trim()
+          if ($suite -eq "platform") {
+            $env:SHIPFR_TEST_SUITE = "platform"
+            pnpm vitest run
+          } elseif ($suite -eq "full") {
+            pnpm vitest run
+          } else {
+            $files = $suite -split '\s+' | Where-Object { $_ -ne "" }
+            pnpm vitest run @files
+          }
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: test-report
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 14

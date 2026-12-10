@@ -1,6 +1,11 @@
+# Source stays LF on every checkout, Windows' included (Git for Windows converts to CRLF by default, and Biome refuses
+# CRLF source). Git finds binary files itself and leaves them alone.
+* text=auto eol=lf
 # Test fixtures are byte-exact: no line-ending conversion, no diff filters.
 **/test/fixtures/** -text
 # The format corpus is byte-exact too: each example in docs/format/ is one of its files.
 docs/format/conformance/** -text
 # The API reference is written byte for byte by pnpm api:reference, and checked against what the service builds.
 packages/service/docs/openapi.json -text
+# Third-party license texts, copied byte for byte from each package's tarball (apps/shipfr/scripts/vendored.ts).
+apps/shipfr/licenses/** -text

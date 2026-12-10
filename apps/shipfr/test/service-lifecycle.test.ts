@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "
 import { networkInterfaces } from "node:os";
 import { describe, expect, it } from "vitest";
 import { bindTestPort, DEAD_PORT, PORT_FLAG_PORTS } from "../../../test/ports.ts";
+import { skipped } from "../../../test/skips.ts";
 import { machine, VERSION } from "./harness.ts";
 import {
 	alive,
@@ -401,38 +402,51 @@ describe("the idle exit", () => {
 	});
 });
 
+// Windows' form of this test, a service started with no console window, comes with the service's Windows changes
+// (ADR 0036).
+const NO_SESSIONS =
+	process.platform === "win32"
+		? "Windows has no /bin/sh, process groups or controlling terminals"
+		: undefined;
+
 describe("the background service", () => {
-	it("has no stdin and its own session, so it outlives the shell that started it", async () => {
-		const m = machine();
-		// A shell that starts the service and exits at once, as a terminal closing would.
-		const shell = spawnSync(
-			"/bin/sh",
-			["-c", `"${process.execPath}" "${bin}" service start --json; exit 0`],
-			{
-				cwd: m.home,
-				env: { PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+	it.skipIf(NO_SESSIONS !== undefined)(
+		skipped(
+			"has no stdin and its own session, so it outlives the shell that started it",
+			NO_SESSIONS,
+		),
+		async () => {
+			const m = machine();
+			// A shell that starts the service and exits at once, as a terminal closing would.
+			const shell = spawnSync(
+				"/bin/sh",
+				["-c", `"${process.execPath}" "${bin}" service start --json; exit 0`],
+				{
+					cwd: m.home,
+					env: { PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+					encoding: "utf8",
+				},
+			);
+			const pid = JSON.parse(shell.stdout).data.status.pid as number;
+			track(pid, m);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			expect(alive(pid)).toBe(true);
+			const ps = spawnSync("ps", ["-o", "pid=,pgid=,tty=", "-p", String(pid)], {
 				encoding: "utf8",
-			},
-		);
-		const pid = JSON.parse(shell.stdout).data.status.pid as number;
-		track(pid, m);
-		await new Promise((resolve) => setTimeout(resolve, 300));
-		expect(alive(pid)).toBe(true);
-		const ps = spawnSync("ps", ["-o", "pid=,pgid=,tty=", "-p", String(pid)], {
-			encoding: "utf8",
-		}).stdout.trim();
-		const [, pgid, tty] = ps.split(/\s+/);
-		// Detached: its own process group and no controlling terminal, so a terminal's hangup never reaches it.
-		expect(pgid).toBe(String(pid));
-		expect(tty).toMatch(/^\?\??$/);
-		// Standard input is /dev/null: it holds nothing of the terminal.
-		const stdin =
-			process.platform === "linux"
-				? spawnSync("readlink", [`/proc/${pid}/fd/0`], { encoding: "utf8" }).stdout
-				: spawnSync("lsof", ["-p", String(pid), "-a", "-d", "0"], { encoding: "utf8" }).stdout;
-		expect(stdin).toMatch(/\/dev\/null/);
-		expect(JSON.parse(shipfr(["service", "status", "--json"], m.home, m).stdout).data.pid).toBe(
-			pid,
-		);
-	});
+			}).stdout.trim();
+			const [, pgid, tty] = ps.split(/\s+/);
+			// Detached: its own process group and no controlling terminal, so a terminal's hangup never reaches it.
+			expect(pgid).toBe(String(pid));
+			expect(tty).toMatch(/^\?\??$/);
+			// Standard input is /dev/null: it holds nothing of the terminal.
+			const stdin =
+				process.platform === "linux"
+					? spawnSync("readlink", [`/proc/${pid}/fd/0`], { encoding: "utf8" }).stdout
+					: spawnSync("lsof", ["-p", String(pid), "-a", "-d", "0"], { encoding: "utf8" }).stdout;
+			expect(stdin).toMatch(/\/dev\/null/);
+			expect(JSON.parse(shipfr(["service", "status", "--json"], m.home, m).stdout).data.pid).toBe(
+				pid,
+			);
+		},
+	);
 });

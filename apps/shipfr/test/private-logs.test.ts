@@ -7,7 +7,7 @@ import type { ShipfrApi } from "@shipfr/contracts";
 import { runService, type WatchFolders } from "@shipfr/service";
 import { createServiceFiles, createServiceSettings, watchProjectFolders } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
-import { bindTestPort, testPorts } from "../../../test/ports.ts";
+import { bindTestPort, portRefused, testPorts } from "../../../test/ports.ts";
 import { createLogFunnel, createServing, main } from "../src/compose.ts";
 import { createServiceControl } from "../src/service-control.ts";
 import { machine, VERSION } from "./harness.ts";
@@ -180,7 +180,8 @@ describe("service.log (AC-1)", () => {
 				},
 				ownerCheck: () => Promise.resolve({ kind: "failed", cause: secrets(live) }),
 			});
-			return result.kind === "failed" && result.error.details?.reason === "port_in_use"
+			return result.kind === "failed" &&
+				(result.error.details?.reason === "port_in_use" || portRefused(result.error.message))
 				? undefined
 				: result;
 		});

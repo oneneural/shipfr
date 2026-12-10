@@ -11,8 +11,12 @@ import { join } from "node:path";
 import type { MountFilter } from "@shipfr/core";
 import { revisionOf } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
+import { skipped } from "../../../test/skips.ts";
 import { createFileContentStore } from "../src/index.ts";
 import { snapshot, tempFolder } from "./temp.ts";
+
+// Windows has no named pipes in the file system, so there is nothing to wait on.
+const NO_FIFO = process.platform === "win32" ? "Windows has no FIFOs (mkfifo)" : undefined;
 
 // SHIP-13.2, ADR 0010: the store resolves mounts and documents on disk and never writes while reading; links are
 // followed only while they stay inside their mount.
@@ -305,8 +309,8 @@ describe("readDocument", () => {
 		expect(opened).toStrictEqual([]);
 	});
 
-	it.skipIf(process.platform === "win32")(
-		"doesn't block on a pipe named like a document",
+	it.skipIf(NO_FIFO !== undefined)(
+		skipped("doesn't block on a pipe named like a document", NO_FIFO),
 		async () => {
 			const root = project();
 			const fifo = join(root, "docs", "pipe.md");
