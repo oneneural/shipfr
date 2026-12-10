@@ -12,7 +12,7 @@ import { arch, platform } from "node:os";
 import { delimiter, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { McpDoctor, McpSetup, SuccessEnvelope } from "@shipfr/contracts";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
 
@@ -20,7 +20,7 @@ import { bin, shipfr, startService } from "./service-harness.ts";
 // listed by the client itself and checked with `shipfr mcp doctor`, plain and read-only. Everything runs in a temporary
 // HOME, CODEX_HOME and XDG folders, the client gets only the environment written here (never the caller's profile),
 // and no model is called. A client not on PATH is skipped, as in CI, which has none. The guide's table of tested
-// clients ("Tested clients" in connect-an-agent.mdx) names exactly these clients, checked below.
+// clients ("Tested clients" in connect-an-agent.mdx) names exactly these clients, and each installed one's version.
 
 interface RealClient {
 	/** The name the guide's table gives it. */
@@ -94,7 +94,10 @@ function clientEnv(m: Machine, shim: string, port: number): Record<string, strin
 	return env;
 }
 
-/** Runs the client with only `env`, from `cwd`, and gives its output (and standard output alone) without colour codes. */
+/**
+ * Runs the client with only `env`, from `cwd`, and gives its output (and standard output alone) without colour codes.
+ * A run that couldn't start, timed out or was killed says so at the end of `out`.
+ */
 function client(
 	command: string,
 	args: readonly string[],
@@ -102,17 +105,69 @@ function client(
 	env: Record<string, string>,
 ): { code: number | null; out: string; stdout: string } {
 	const run = spawnSync(command, args, { cwd, env, encoding: "utf8", timeout: 45_000 });
-	const stdout = stripVTControlCharacters(run.stdout);
-	return { code: run.status, out: stdout + stripVTControlCharacters(run.stderr), stdout };
+	const stdout = stripVTControlCharacters(run.stdout ?? "");
+	const stderr = stripVTControlCharacters(run.stderr ?? "");
+	const ended =
+		run.error !== undefined
+			? `\n(${command} ${args.join(" ")}: ${run.error.message})`
+			: run.signal !== null
+				? `\n(${command} ${args.join(" ")}: ended by ${run.signal})`
+				: "";
+	return { code: run.status, out: stdout + stderr + ended, stdout };
 }
 
 /** The version the client says it is, and prints it with the platform, so a run shows what it tested. */
-function tested(c: RealClient, cwd: string, env: Record<string, string>): string {
-	const { out } = client(c.command, ["--version"], cwd, env);
+function tested(c: RealClient): string {
+	const m = machine();
+	const { out } = client(c.command, ["--version"], m.home, clientEnv(m, m.folder("bin"), 0));
 	const version = /\d+\.\d+\.\d+/.exec(out)?.[0];
 	if (version === undefined) throw new Error(`${c.command} --version said ${JSON.stringify(out)}`);
 	process.stderr.write(`Tested ${c.name} ${version} on ${platform()} ${arch()}\n`);
 	return version;
+}
+
+const GUIDE = "apps/site/src/content/docs/docs/connect-an-agent.mdx";
+const guide = readFileSync(new URL(`../../../${GUIDE}`, import.meta.url), "utf8");
+
+/** The rows of the guide's table under "## Tested clients", as cells. */
+function rows(): string[][] {
+	const section = guide.split(/^## Tested clients$/m)[1]?.split(/^## /m)[0] ?? "";
+	const lines = section.split("\n").filter((line) => line.startsWith("|"));
+	return lines.slice(2).map((line) =>
+		line
+			.split("|")
+			.slice(1, -1)
+			.map((cell) => cell.trim()),
+	);
+}
+
+/** The clients given their tests below, each by `forClient`. */
+const described = new Set<string>();
+
+/**
+ * The tests of one client in CLIENTS, skipped when it isn't on PATH: first that the guide's table names the version
+ * found, then `body`'s.
+ */
+function forClient(name: string, body: () => void): void {
+	const c = CLIENTS.find((each) => each.name === name);
+	if (c === undefined) throw new Error(`${name} is not in CLIENTS`);
+	described.add(name);
+	describe.skipIf(found(c.command) === null)(`${name}, as installed`, () => {
+		let version = "";
+		beforeAll(() => {
+			version = tested(c);
+		});
+
+		it("is the version the guide's table names", () => {
+			const row = rows().find((cells) => cells[0] === name);
+			expect(
+				row?.[1],
+				`${GUIDE} names ${name} ${row?.[1] ?? "(no row)"}, but ${version} is installed: once the tests below pass, update its row's version, platform and date`,
+			).toBe(version);
+		});
+
+		body();
+	});
 }
 
 function doctor(
@@ -148,11 +203,7 @@ function allPassed(envelope: SuccessEnvelope<McpDoctor>, names: readonly string[
 	expect(envelope.meta.warnings).toStrictEqual([]);
 }
 
-const claude = CLIENTS[0] as RealClient;
-const codex = CLIENTS[1] as RealClient;
-const opencode = CLIENTS[2] as RealClient;
-
-describe.skipIf(found(claude.command) === null)("Claude Code, as installed", () => {
+forClient("Claude Code", () => {
 	/** Approves the project's server in the temporary user settings, as a person does at Claude Code's first start. */
 	function approve(m: Machine): void {
 		const folder = join(m.home, ".claude");
@@ -162,7 +213,6 @@ describe.skipIf(found(claude.command) === null)("Claude Code, as installed", () 
 
 	it("lists the entry setup wrote as connected, and the doctor passes", async () => {
 		const { m, atlas, env } = await prepared();
-		tested(claude, atlas, env);
 		expect(setup(["claude-code"], atlas, m, env).entry.args).toStrictEqual(PLAIN);
 		// Before approval Claude Code doesn't start a project's server.
 		expect(client("claude", ["mcp", "list"], atlas, env).out).toMatch(
@@ -200,7 +250,7 @@ describe.skipIf(found(claude.command) === null)("Claude Code, as installed", () 
 	});
 });
 
-describe.skipIf(found(codex.command) === null)("Codex, as installed", () => {
+forClient("Codex", () => {
 	interface CodexServer {
 		readonly name: string;
 		readonly enabled: boolean;
@@ -220,7 +270,6 @@ describe.skipIf(found(codex.command) === null)("Codex, as installed", () => {
 
 	it("lists the entry setup wrote, and the doctor passes", async () => {
 		const { m, atlas, env } = await prepared();
-		tested(codex, atlas, env);
 		setup(["codex"], atlas, m, env);
 		expect(listed(atlas, env)).toMatchObject({
 			enabled: true,
@@ -256,7 +305,7 @@ describe.skipIf(found(codex.command) === null)("Codex, as installed", () => {
 
 // `shipfr mcp setup` doesn't write OpenCode's file, so its entry is the guide's, written by hand, and its doctor runs
 // without --client.
-describe.skipIf(found(opencode.command) === null)("OpenCode, as installed", () => {
+forClient("OpenCode", () => {
 	function entry(cwd: string, args: readonly string[]): void {
 		const config = { mcp: { shipfr: { type: "local", command: ["shipfr", ...args] } } };
 		writeFileSync(join(cwd, "opencode.json"), `${JSON.stringify(config, null, 2)}\n`);
@@ -264,7 +313,6 @@ describe.skipIf(found(opencode.command) === null)("OpenCode, as installed", () =
 
 	it("lists the entry as connected, and the doctor passes", async () => {
 		const { m, atlas, env } = await prepared();
-		tested(opencode, atlas, env);
 		entry(atlas, PLAIN);
 		const listed = client("opencode", ["mcp", "list"], atlas, env);
 		expect(listed.code, listed.out).toBe(0);
@@ -289,23 +337,6 @@ describe.skipIf(found(opencode.command) === null)("OpenCode, as installed", () =
 });
 
 describe("the guide's tested clients", () => {
-	const guide = readFileSync(
-		new URL("../../site/src/content/docs/docs/connect-an-agent.mdx", import.meta.url),
-		"utf8",
-	);
-
-	/** The rows of the table under "## Tested clients", as cells. */
-	function rows(): string[][] {
-		const section = guide.split(/^## Tested clients$/m)[1]?.split(/^## /m)[0] ?? "";
-		const lines = section.split("\n").filter((line) => line.startsWith("|"));
-		return lines.slice(2).map((line) =>
-			line
-				.split("|")
-				.slice(1, -1)
-				.map((cell) => cell.trim()),
-		);
-	}
-
 	it("lists exactly the clients this test runs, each with its version, platform and date", () => {
 		const table = rows();
 		expect(table.map((cells) => cells[0])).toStrictEqual(CLIENTS.map((c) => c.name));
@@ -314,5 +345,9 @@ describe("the guide's tested clients", () => {
 			expect(where, name).toMatch(/^(Linux|macOS|Windows)\b/);
 			expect(date, name).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 		}
+	});
+
+	it("has tests for every client in CLIENTS", () => {
+		expect([...described].sort()).toStrictEqual(CLIENTS.map((c) => c.name).sort());
 	});
 });

@@ -125,11 +125,13 @@ These are the clients' settings, not ShipFR's, as the tested versions below read
   ```json
   {
     "permissions": { "deny": ["Edit(./**)", "Read(~/.local/share/shipfr/**)"] },
-    "sandbox": { "enabled": true, "allowUnsandboxedCommands": false }
+    "sandbox": { "enabled": true, "failIfUnavailable": true, "allowUnsandboxedCommands": false }
   }
   ```
 
-- **Codex:** start it with `codex --sandbox read-only`, or set `sandbox_mode = "read-only"` in `config.toml`. The sandbox covers the shell commands the model runs: they can read files but not write them, and can't reach the network, so a token they read is no use to them. ShipFR's MCP server is started by Codex itself, not by the model, so `--read-only` on its entry is what keeps it from writing.
+  `failIfUnavailable` matters: without a working sandbox (on Linux it needs `bubblewrap` and `socat` installed), Claude Code would otherwise start anyway and run shell commands unconfined. With it, Claude Code refuses to start. On macOS, write the `Read` rule for your data folder, `Read(~/Library/Application Support/shipfr/**)`, or for `$SHIPFR_HOME` if you set it.
+
+- **Codex:** start it with `codex --sandbox read-only`, or set `sandbox_mode = "read-only"` in `config.toml`. The sandbox covers the shell commands the model runs: they can read files but not write them, and can't reach the network, so a token they read is no use to those commands. Another MCP server, or a command you approve to run outside the sandbox, isn't covered. ShipFR's MCP server is started by Codex itself, not by the model, so `--read-only` on its entry is what keeps it from writing.
 
 - **OpenCode:** it has no sandbox, so use its permissions, in the project's `opencode.json` beside its entry: deny edits, shell commands and files outside the project, the data folder among them.
 
@@ -240,6 +242,7 @@ How you answer: [Review and handoffs](/docs/review-and-handoffs/#answer-an-agent
 
 A client is listed here only when a test ran against it, and with the version tested.
 The test (`apps/shipfr/test/mcp-real-clients.test.ts` in the repository) runs each installed client in a temporary `HOME`, `CODEX_HOME` and XDG folders: it adds ShipFR's entry, has the client list its servers, and runs `shipfr mcp doctor`, each plain and with `--read-only`. No model is called, and no listing needed an account or the network.
+The test fails when an installed client's version isn't the one in this table, so a row changes only after a run.
 
 | Client | Version | Platform | Tested | What was checked |
 | --- | --- | --- | --- | --- |
