@@ -58,6 +58,7 @@ async function run(
 		writeBackup: refuse("writeBackup"),
 		restoreBackupInto: refuse("restoreBackupInto"),
 		trustBackupKey: refuse("trustBackupKey"),
+		checkProject: refuse("checkProject"),
 		...(host === null ? {} : { host }),
 	} satisfies CliIo);
 	return { code, stdout, stderr, opened, touched };

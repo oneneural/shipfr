@@ -1,7 +1,7 @@
 import type { CheckedFile, Outcome, ProjectCheck } from "@shipfr/contracts";
 import { parseSource, reviewSealMessage } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
-import { checkProjectFiles } from "../src/project-check.ts";
+import { checkProject, checkProjectFiles } from "../src/project-check.ts";
 import { MemoryShipfrFiles } from "./archive-memory.ts";
 import {
 	ATLAS_UID,
@@ -189,5 +189,45 @@ describe("checkProjectFiles", () => {
 		ports.content.unlistableComments.set(ROOT, "permission denied");
 		const checked = await checkProjectFiles(ports, ROOT);
 		expect(checked.ok ? null : checked.error.code).toBe("io.failure");
+	});
+});
+
+describe("checkProject", () => {
+	it("counts the files in each state and the diagnostics of each severity, and names the folder", async () => {
+		const ports = folder(descriptorText(ATLAS_UID, "ATL", "Atlas"));
+		ports.content.issue(ROOT, "ATL-1-a.md", issueText(1));
+		ports.content.issue(ROOT, "ATL-2-b.md", { unreadable: "it is a symbolic link" });
+		const check = ok(await checkProject(ports, { cwd: ROOT }));
+		expect(check.root).toBe(ROOT);
+		expect(check.counts).toStrictEqual({
+			files: 3,
+			valid: 2,
+			newer: 0,
+			invalid: 1,
+			errors: 1,
+			warnings: 0,
+			notes: 0,
+		});
+	});
+
+	it("finds the project at or above the current folder, and checks exactly a folder it is given", async () => {
+		const ports = folder(descriptorText(ATLAS_UID, "ATL", "Atlas"));
+		ports.content.folder(`${ROOT}/src/app`);
+		expect(ok(await checkProject(ports, { cwd: `${ROOT}/src/app` })).root).toBe(ROOT);
+		expect(ok(await checkProject(ports, { cwd: "/work", path: "atlas" })).root).toBe(ROOT);
+		// A folder given is the project itself: one inside it is not walked up from.
+		const inside = await checkProject(ports, { cwd: ROOT, path: "src" });
+		expect(inside.ok ? null : inside.error.code).toBe("not_found.project");
+	});
+
+	it("is not_found.project with no descriptor at or above, and invalid_input for no folder", async () => {
+		const ports = folder(null);
+		const none = await checkProject(ports, { cwd: ROOT });
+		expect(none.ok ? null : [none.error.code, none.error.message]).toStrictEqual([
+			"not_found.project",
+			`No .shipfr/project.md at or above ${ROOT}.`,
+		]);
+		const missing = await checkProject(ports, { cwd: ROOT, path: "gone" });
+		expect(missing.ok ? null : missing.error.code).toBe("invalid_input");
 	});
 });

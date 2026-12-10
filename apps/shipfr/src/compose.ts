@@ -19,6 +19,7 @@ import type {
 import {
 	type BackupRowsReader,
 	type Clock,
+	checkProject,
 	createActivitySink,
 	createReconciler,
 	createShipfr,
@@ -493,6 +494,17 @@ export function main(io: AppIo): Promise<number> {
 			}),
 		trustBackupKey: ({ backup, ...input }) =>
 			inProcess.trustBackupKey({ ...input, backup: resolve(io.cwd, backup) }),
+		// `project check` (ADR 0037): this process reads the folder, never the service, and uses no registry, index,
+		// lock or runtime store. The seal check is doctor's, which never sets a looser key's mode back.
+		checkProject: (input) =>
+			checkProject(
+				{
+					content: ports.content,
+					files: createShipfrFilesReader(),
+					seals: createSealChecks(dataFolder),
+				},
+				input,
+			),
 		api,
 		readOnlyApi,
 		service,

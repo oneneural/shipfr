@@ -75,6 +75,8 @@ Any other call that was sent and lost its answer is reported, never run again: i
 A [read-only](../../../packages/cli/docs/output.md#read-only) run (`--read-only` or `SHIPFR_READ_ONLY`) gets another `ShipfrApi`, `readOnlyApi`: `mcp-api.ts`'s `serviceApi` with `readOnly`, so every call goes through the service with its read token and none runs in-process, except `checkHealth` (`shipfr doctor`), which only reads.
 The CLI switches to it once Commander has parsed the global flag; the in-process calls `SHIPFR_PROJECTS_HOME` makes go through the service too.
 
+`shipfr project check` is no `ShipfrApi` call: `compose.ts` gives the CLI `checkProject`, core's check over the content store, the `.shipfr/` listing and doctor's seal check (`createSealChecks`), always in this process, read-only runs included. It uses no registry, index, lock or runtime store, so the data folder isn't touched ([ADR 0037](../../../docs/adr/0037-the-published-file-format-its-corpus-schemas-and-project-check.md#shipfr-project-check-call-3)).
+
 ### `src/service-control.ts`
 
 Runs the `service` commands:

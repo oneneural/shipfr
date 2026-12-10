@@ -212,7 +212,7 @@ export {
 	REVIEW_TEMP_PREFIX,
 	REVIEWS_SCOPE,
 } from "./ports.ts";
-export { checkProjectFiles, type ProjectCheckPorts } from "./project-check.ts";
+export { checkProject, checkProjectFiles, type ProjectCheckPorts } from "./project-check.ts";
 export {
 	createReconciler,
 	READS_PER_TURN,

@@ -47,6 +47,8 @@ For each case, read `project/` as a project and compare with `expected.json`:
 
 Messages and line numbers are never compared. A warning of a reader's own, such as ShipFR's `content.secret_suspected`, is not part of the format: no case triggers one, and a reader leaves it out.
 
+To compare your reader with ShipFR on any folder, a case's `project/` included, run `shipfr project check <folder> --json`: its `files` (in `data`, or in `error.details` when a file has an error) is ShipFR's answer, with messages and lines beside the compared fields ([output](../../../packages/cli/docs/output.md#checking-a-projects-files)).
+
 ## edit.json
 
 One edit, as ShipFR's `@shipfr/markdown` takes it (`editSource`), without a revision. Its keys, nested ones too, are exactly these:
