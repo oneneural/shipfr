@@ -235,6 +235,29 @@ describe("editSource refuses lists and mappings it can't splice safely", () => {
 		});
 	});
 
+	it.each([
+		["a comment line between items", ["labels:", "  - a", "  # why", "  - b"]],
+		["a comment on an item", ["labels:", "  - a # why", "  - b"]],
+		["a comment after the key", ["labels: # why", "  - a"]],
+	])("refuses to clear a block list with %s, so no comment is dropped", (_what, lines) => {
+		const result = attempt(file("title: T", ...lines), labels(null));
+		expect(result).toMatchObject({
+			ok: false,
+			error: { code: "refused", diagnostics: [{ code: "refused.value_comment", key: "labels" }] },
+		});
+	});
+
+	it("clears a block list in place of its item lines, keeping its key's line and a comment line after it", () => {
+		const result = attempt(
+			file("title: T", "labels:", "  - a", "  - b", "# after the list", "next: 1"),
+			labels(null),
+		);
+		if (!result.ok) expect.fail(JSON.stringify(result.error));
+		expect(decoder.decode(result.bytes)).toBe(
+			file("title: T", "labels: null", "# after the list", "next: 1"),
+		);
+	});
+
 	it("keeps refusing a scalar edit of a list", () => {
 		expect(attempt(file("labels: [a]"), [{ key: "labels", value: "a" }])).toMatchObject({
 			ok: false,
