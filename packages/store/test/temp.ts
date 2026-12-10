@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
-import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach } from "vitest";
+import { tempRoot } from "../../../test/temp.ts";
 
 const made: string[] = [];
 
 /** A new empty folder (a real path) removed after the test. Tests never touch the user's home. */
 export function tempFolder(): string {
-	const folder = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-store-")));
+	const folder = tempRoot("shipfr-store-");
 	made.push(folder);
 	return folder;
 }

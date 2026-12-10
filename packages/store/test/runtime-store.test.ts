@@ -12,7 +12,6 @@ import {
 import { join } from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
 import type { KeyRequest, WriteEntry } from "@shipfr/core";
 import { PortFailure } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
@@ -494,7 +493,8 @@ describe("the runtime store", () => {
 		const store = open(data);
 		await store.reserveKey(request("setup"));
 		store.close();
-		const module = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+		// A file URL: import() takes no bare Windows path (D:\...), only a URL (SHIP-364.12).
+		const module = new URL("../src/index.ts", import.meta.url).href;
 		const keys = 20;
 		const start = Date.now() + 400;
 		const racer = (project: string): Promise<string> => {
