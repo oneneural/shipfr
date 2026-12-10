@@ -4,6 +4,7 @@ import {
 	mkdirSync,
 	readdirSync,
 	realpathSync,
+	renameSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -107,10 +108,15 @@ describe("an issue whose path passes 260 characters (AC-2)", () => {
 		const deep = ["a", "b", "c", "d"].map((letter) => letter.repeat(60)).join("/");
 		const atlas = m.project("atlas", `${deep}/atlas`);
 		expect(atlas.length).toBeGreaterThan(260);
-		execFileSync("git", ["-c", "core.longpaths=true", "init", "-q", atlas], {
+		// Git for Windows can't make or enter a folder this long, so the repository is made in a short folder and its
+		// .git moved in by Node, which reaches long paths on every system.
+		const short = m.folder("repo");
+		execFileSync("git", ["init", "-q"], {
+			cwd: short,
 			env: childEnv({ PATH: process.env.PATH, HOME: m.home, GIT_CONFIG_NOSYSTEM: "1" }),
 			windowsHide: true,
 		});
+		renameSync(join(short, ".git"), join(atlas, ".git"));
 		data<ProjectDetail>(await m.run(["project", "add", "--json"], atlas));
 		const entry = (m.registry() as { projects: { git: { common_dir: string } | null }[] })
 			.projects[0];

@@ -123,7 +123,10 @@ export function createHomeFolders({
 				const info = await stat(located);
 				return { path: located, kind: info.isDirectory() ? "folder" : "not_a_folder" };
 			} catch (error) {
-				if (errorCode(error) === "ENOENT") return { path: located, kind: "missing" };
+				// Windows answers ENOENT, not ENOTDIR, for a path under a file: the nearest ancestor there says which.
+				if (errorCode(error) === "ENOENT") {
+					return { path: located, kind: (await underFile(located)) ? "not_a_folder" : "missing" };
+				}
 				if (errorCode(error) === "ENOTDIR") return { path: located, kind: "not_a_folder" };
 				throw ioFailure("read", located, error);
 			}
@@ -187,6 +190,22 @@ async function realOr(path: string): Promise<string> {
 		return await realpath(path);
 	} catch {
 		return path;
+	}
+}
+
+/**
+ * Whether the nearest ancestor of a missing path that is there is something other than a folder: how a path under a
+ * file is told from a missing one on Windows, which answers ENOENT for both.
+ */
+export async function underFile(path: string): Promise<boolean> {
+	for (let at = dirname(path); ; at = dirname(at)) {
+		try {
+			return !(await stat(at)).isDirectory();
+		} catch (error) {
+			const code = errorCode(error);
+			if (code === "ENOTDIR") return true;
+			if (code !== "ENOENT" || dirname(at) === at) return false;
+		}
 	}
 }
 
