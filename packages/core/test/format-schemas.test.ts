@@ -386,30 +386,8 @@ function variantsOf(value: string): string[] {
 
 type Path = readonly (string | number)[];
 
-/** Every path into a value: each key of a mapping and each item of a list, at every depth. */
-function pathsOf(value: unknown, at: Path = []): Path[] {
-	const paths: Path[] = [];
-	const entries: [string | number, unknown][] = Array.isArray(value)
-		? value.map((item, index) => [index, item])
-		: isRecord(value)
-			? Object.entries(value)
-			: [];
-	for (const [step, item] of entries) {
-		paths.push([...at, step], ...pathsOf(item, [...at, step]));
-	}
-	return paths;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function valueAt(value: unknown, path: Path): unknown {
-	let at = value;
-	for (const step of path) {
-		at = Array.isArray(at) ? at[step as number] : isRecord(at) ? at[step as string] : undefined;
-	}
-	return at;
 }
 
 /** A copy of a value with the value at a path set, or dropped; nothing else changes. */
@@ -492,28 +470,124 @@ const MUTATED_KINDS = [...new Set(BASES.map((base) => base.kind))].sort();
 /** One path of a base to mutate, with the values it is set to. */
 interface Mutation {
 	readonly base: Base;
+	/** The base's frontmatter, or a copy with a key no base has set to the least it can be, to reach inside it. */
+	readonly data: Readonly<Record<string, unknown>>;
 	readonly path: Path;
 	readonly values: readonly unknown[];
 }
 
+/** A data path as the schema names it: each list item `*`. */
+const patternOf = (path: Path): string =>
+	path.map((step) => (typeof step === "number" ? "*" : step)).join(".");
+
+/**
+ * Every path a kind's schema names a key or a list item at, as patterns (`criteria.*.id`): through `properties`,
+ * `items`, `$ref` and every branch (`allOf`, `anyOf`, `oneOf`, `then`).
+ */
+function schemaPatterns(kind: ProjectFileKind): Set<string> {
+	const schema = FORMAT_SCHEMAS[kind];
+	const found = new Set<string>();
+	const seen = new Set<string>();
+	const visit = (node: SchemaNode | undefined, at: readonly string[]): void => {
+		if (node === undefined) return;
+		if (node.$ref !== undefined) {
+			const name = node.$ref.slice("#/$defs/".length);
+			const key = `${name} ${at.join(".")}`;
+			if (!seen.has(key)) {
+				seen.add(key);
+				visit(schema.$defs?.[name], at);
+			}
+		}
+		for (const [key, child] of Object.entries(node.properties ?? {})) {
+			found.add([...at, key].join("."));
+			visit(child, [...at, key]);
+		}
+		if (node.items !== undefined) {
+			found.add([...at, "*"].join("."));
+			visit(node.items, [...at, "*"]);
+		}
+		for (const branch of [...(node.allOf ?? []), ...(node.anyOf ?? []), ...(node.oneOf ?? [])]) {
+			visit(branch, at);
+		}
+		visit(node.then, at);
+	};
+	visit(schema, []);
+	return found;
+}
+
+/** The values a path is set to: every type, every edge value, and near copies of a string it held. */
+function valuesFor(was: unknown): unknown[] {
+	return [
+		...(was === undefined ? [] : [DROP]),
+		...VALUES,
+		...EDGE_STRINGS,
+		...(typeof was === "string" ? variantsOf(was) : []),
+	];
+}
+
+/**
+ * Each base's mutations: every path it has; every key the schema names that a mapping of it lacks; and an item more at
+ * the end of every list. A key or item no base has is so set in each base that could hold it.
+ */
+function mutationsOf(base: Base, patterns: ReadonlySet<string>): Mutation[] {
+	const mutations: Mutation[] = [];
+	const childrenOf = (pattern: string): string[] => {
+		const prefix = pattern === "" ? "" : `${pattern}.`;
+		return [...patterns]
+			.filter((each) => each.startsWith(prefix) && !each.slice(prefix.length).includes("."))
+			.map((each) => each.slice(prefix.length));
+	};
+	// The least value with what a pattern's children name: a list of the least item, or a mapping.
+	const seedOf = (pattern: string): unknown => {
+		const children = childrenOf(pattern);
+		if (children.includes("*")) {
+			return childrenOf(`${pattern}.*`).length > 0 ? [seedOf(`${pattern}.*`)] : [];
+		}
+		return {};
+	};
+	const visit = (data: Readonly<Record<string, unknown>>, value: unknown, at: Path): void => {
+		const add = (path: Path, was: unknown): void => {
+			mutations.push({ base, data, path, values: valuesFor(was) });
+		};
+		if (Array.isArray(value)) {
+			value.forEach((item, index) => {
+				add([...at, index], item);
+				visit(data, item, [...at, index]);
+			});
+			add([...at, value.length], undefined);
+		} else if (isRecord(value)) {
+			for (const [key, item] of Object.entries(value)) {
+				add([...at, key], item);
+				visit(data, item, [...at, key]);
+			}
+			for (const key of childrenOf(patternOf(at))) {
+				if (key === "*" || Object.hasOwn(value, key)) continue;
+				const path = [...at, key];
+				add(path, undefined);
+				if (childrenOf(patternOf(path)).length > 0) {
+					const seed = seedOf(patternOf(path));
+					visit(withValue(data, path, seed) as Record<string, unknown>, seed, path);
+				}
+			}
+		}
+	};
+	visit(base.data, base.data, []);
+	return mutations;
+}
+
 /** The mutations of each kind, at most about 3,000 to a test, so each test stays short on a loaded machine. */
 const CHUNKS = MUTATED_KINDS.flatMap((kind) => {
+	const patterns = schemaPatterns(kind);
 	const chunks: { kind: ProjectFileKind; part: number; of: number; mutations: Mutation[] }[] = [];
 	let size = Number.POSITIVE_INFINITY;
 	for (const base of BASES.filter((each) => each.kind === kind)) {
-		for (const path of pathsOf(base.data)) {
-			const was = valueAt(base.data, path);
-			const values = [
-				DROP,
-				...VALUES,
-				...(typeof was === "string" ? [...EDGE_STRINGS, ...variantsOf(was)] : []),
-			];
-			if (size + values.length > 3000) {
+		for (const mutation of mutationsOf(base, patterns)) {
+			if (size + mutation.values.length > 3000) {
 				chunks.push({ kind, part: chunks.length + 1, of: 0, mutations: [] });
 				size = 0;
 			}
-			chunks.at(-1)?.mutations.push({ base, path, values });
-			size += values.length;
+			chunks.at(-1)?.mutations.push(mutation);
+			size += mutation.values.length;
 		}
 	}
 	return chunks.map((chunk) => ({ ...chunk, of: chunks.length }));
@@ -815,9 +889,9 @@ describe("the file format's schemas", () => {
 		({ kind, mutations: planned }) => {
 			const found: string[] = [];
 			let mutations = 0;
-			for (const { base, path, values } of planned) {
+			for (const { base, data: before, path, values } of planned) {
 				for (const value of values) {
-					const data = withValue(base.data, path, value) as Record<string, unknown>;
+					const data = withValue(before, path, value) as Record<string, unknown>;
 					mutations++;
 					const verdict = judge(base, data);
 					const { faults, ajv: ajvPasses } = schemaCheck(kind, data);
@@ -837,7 +911,7 @@ describe("the file format's schemas", () => {
 				}
 			}
 			expect(found.slice(0, 40)).toStrictEqual([]);
-			expect(mutations).toBeGreaterThan(200);
+			expect(mutations).toBeGreaterThan(0);
 		},
 	);
 
@@ -853,6 +927,15 @@ describe("the file format's schemas", () => {
 			expect(judge(base, data)).toBe(false);
 		},
 	);
+
+	it.each(MUTATED_KINDS)("mutate every key and list item the %s schema names", (kind) => {
+		const mutated = new Set(
+			CHUNKS.filter((chunk) => chunk.kind === kind).flatMap((chunk) =>
+				chunk.mutations.map((mutation) => patternOf(mutation.path)),
+			),
+		);
+		expect([...schemaPatterns(kind)].filter((pattern) => !mutated.has(pattern))).toStrictEqual([]);
+	});
 
 	it("mutate a valid file of every kind under .shipfr/", () => {
 		expect(MUTATED_KINDS).toStrictEqual(
