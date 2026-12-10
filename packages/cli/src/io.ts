@@ -3,12 +3,11 @@ import type {
 	BackupCreated,
 	BackupKeyTrusted,
 	BackupRestored,
-	CheckProjectInput,
 	ExportArchiveInput,
 	ExportSiteInput,
 	McpControl,
 	Outcome,
-	ProjectCheck,
+	ProjectChecker,
 	RestoreIntoInput,
 	ServiceControl,
 	ShipfrApi,
@@ -105,9 +104,9 @@ export interface CliIo {
 	trustBackupKey(input: TrustBackupKeyInput): Promise<Outcome<BackupKeyTrusted>>;
 	/**
 	 * Checks a project folder's files (`project check`, ADR 0037) in this process, never through the service: it reads
-	 * the folder, registered or not, and writes nothing. `path` is relative to `cwd`.
+	 * the folder, registered or not, and changes nothing in the project or the data folder. `path` is relative to `cwd`.
 	 */
-	checkProject(input: CheckProjectInput): Promise<Outcome<ProjectCheck>>;
+	readonly checkProject: ProjectChecker["checkProject"];
 	/** Starts, inspects and stops the local service. */
 	readonly service: ServiceControl;
 	/**

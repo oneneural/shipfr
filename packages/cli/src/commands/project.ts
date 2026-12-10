@@ -369,11 +369,12 @@ export function registerProject(cli: Runner, program: Command): void {
 		});
 
 	// `project check` (ADR 0037, call 3): every file of a folder judged against the file format, for a tool's author as
-	// much as for a person. It runs in this process and reads only: no registration, index, service, lock or write.
+	// much as for a person. It runs in this process and reads only: no registration, index, service or lock, and
+	// nothing changes in the project or the data folder.
 	project
 		.command("check [folder]")
 		.description(
-			"check every file of a project folder against the file format, registered or not (default: the project here); reads only, registers and writes nothing",
+			"check every file of a project folder against the file format, registered or not (default: the project here); reads only, and changes nothing in the project or the data folder",
 		)
 		.action(async (folder: string | undefined, _options: unknown, command: Command) => {
 			cli.ran = "project.check";
@@ -401,7 +402,9 @@ export function registerProject(cli: Runner, program: Command): void {
 					invalid > 0
 						? `${invalid} ${invalid === 1 ? "file is" : "files are"} invalid; nothing was changed.`
 						: `${errors} ${errors === 1 ? "error" : "errors"} found; nothing was changed.`,
-				hint: "Fix each error listed above, then run `shipfr project check` again.",
+				hint: cli.json
+					? "Each file and its diagnostics are in error.details.files: fix each error, then run `shipfr project check` again."
+					: "Fix each error listed above, then run `shipfr project check` again.",
 				details: { ...check },
 			});
 		});

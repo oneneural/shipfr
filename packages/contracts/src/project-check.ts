@@ -77,7 +77,7 @@ export interface CheckProjectInput {
 }
 
 /**
- * Checks a project folder's files, registered or not, and writes nothing. Beside `ShipfrApi`, like `ArchiveExporter`:
+ * Checks a project folder's files, registered or not, and changes nothing in the project or the data folder. Beside `ShipfrApi`, like `ArchiveExporter`:
  * it runs in the CLI's own process, so it reads the folder its caller names, never through the service, and has no
  * HTTP route or MCP tool (ADR 0037, call 3).
  */

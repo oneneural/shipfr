@@ -98,6 +98,9 @@ describe("shipfr project check", () => {
 			".shipfr/issues/MSY-9-broken-yaml.md",
 		]);
 		expect(error.message).toBe("10 files are invalid; nothing was changed.");
+		expect(error.hint).toBe(
+			"Each file and its diagnostics are in error.details.files: fix each error, then run `shipfr project check` again.",
+		);
 		// Each file's diagnostics come errors first.
 		for (const file of check.files) {
 			const ranks = file.diagnostics.map((d) => ["error", "warning", "note"].indexOf(d.severity));
@@ -117,6 +120,9 @@ describe("shipfr project check", () => {
 		expect(named.findIndex(([state]) => state !== "invalid")).toBe(broken.length);
 		expect(text.stdout).toContain("  error   line 6   `title` must be a string; found 2026.");
 		expect(text.stderr).toContain("error: 10 files are invalid; nothing was changed.");
+		expect(text.stderr).toContain(
+			"hint: Fix each error listed above, then run `shipfr project check` again.",
+		);
 	});
 
 	it("AC-2: keeps every file's bytes, mode and time, and registers, indexes and starts nothing", async () => {
