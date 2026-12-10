@@ -57,6 +57,10 @@ async function sent(
 			ok: false,
 			error: { code: "internal", message: "trust is not used here." },
 		}),
+		checkProject: async () => ({
+			ok: false,
+			error: { code: "internal", message: "project check is not used here." },
+		}),
 		readFile: async () => new TextEncoder().encode("Body.\n"),
 		stdout: { write: () => true, isTTY: false },
 		stderr: { write: () => true, isTTY: false },

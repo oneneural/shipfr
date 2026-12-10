@@ -154,6 +154,7 @@ async function run(
 		writeBackup: refuse,
 		restoreBackupInto: refuse,
 		trustBackupKey: refuse,
+		checkProject: refuse,
 		stdout: { write: (t: string) => (stdout += t), isTTY: false },
 		stderr: { write: (t: string) => (stderr += t), isTTY: false },
 		api: shipfr,
