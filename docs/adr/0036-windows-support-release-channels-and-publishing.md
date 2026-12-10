@@ -144,6 +144,13 @@ The refusal is `invalid_input` with a reason that names the rule. Files already 
 
 On win32, each folder mount is watched by one recursive watcher on its folder, as on macOS, and a path under an excluded folder is dropped before anything else. An overflow, an event with no name, is handled as `all`, as now. One handle per mount means no handle on each folder to block a move. Events from excluded folders are filtered in JavaScript.
 
+**2026-12-10, SHIP-364.5, after the first runner run:** a handle on any folder below still blocks the move. Renaming a watched project failed with EPERM, because `.shipfr/` and `issues/` each had their own watcher. So on win32 every watcher of a project, `.shipfr/`'s folders and the mounts alike, is a route of one recursive watcher on the project root (`options.shared` in `packages/store/src/watch.ts`), the one handle, opened by libuv with delete sharing, which doesn't block the root's own move. Its events are routed in JavaScript to the folder each names, so the hints are the same as from a watcher per folder. Two more differences, both from that run:
+
+- A folder's content changing changes its own write time, which Windows reports as a `change` for the folder in its parent. That `change` is dropped: it said `issues/` was replaced, so `issues/`'s watcher was started again and the file's own event lost.
+- A mount reached through a link, outside the root's tree, still gets a watcher of its own, which the root's doesn't see into.
+
+The cost: the root's watcher hears the whole project (`node_modules`, `.git`, build output), each event dropped after a path lookup, and a burst that overflows its buffer is an event with no name, so every file is looked at (`all`), as before. Linux keeps a watcher per folder: Node's recursive watch there arms every folder below and doesn't follow a folder made again.
+
 #### The owner check on Windows (SHIP-61; call 4)
 
 - **Built, if the spike shows it works.** For a new connection from this machine, the service finds the peer socket's PID with `netstat -ano` (no admin needed), then asks `tasklist /fi "PID eq <pid>" /fi "USERNAME eq <domain>\<user>"`, which lists the process only if it is the owner's.
@@ -252,7 +259,7 @@ The service's spawn sets `windowsHide`, and a port Windows reserves is reported 
 
 ## Amendment to ADR 0006: recursive watching on Windows
 
-Folder mounts are watched recursively on Windows too, as on macOS ([watching on Windows](#watching-on-windows-ship-197-call-10)).
+Folder mounts are watched recursively on Windows too, as on macOS ([watching on Windows](#watching-on-windows-ship-197-call-10)). Amended 2026-12-10 by SHIP-364.5: on Windows every watcher of a project is a route of one recursive watcher on its root, so nothing below the root holds a handle.
 
 ## Amendment to ADR 0010: paths keep `/`, and Windows' names are refused
 
@@ -316,7 +323,7 @@ The plan's calls 1, 2, 3, 5 and 6 are the founder's, answered in decision-77; th
 SHIP-364.3 builds [machine paths](#machine-paths-on-windows-ship-197-call-7), [long paths](#long-paths-ship-197) and [the names Windows refuses](#names-windows-refuses-ship-197), against the first runner run (SHIP-364.2, run 48547912820). The decisions stand; these are the details the code settled:
 
 - **The path port rides on the content reader.** `MachinePaths` (`resolve`, `same`, `inside`) is an optional member of core's `ContentReader`, which every project lookup already gets; the store's `createMachinePaths(platform)` implements it with Node's `win32` and `posix` path modules, and `apps/shipfr` passes `bin.ts`'s platform to the content store. Without it (core's tests) paths compare as text, as before. `resolveProject` uses it for the nearest registered folder, a checkout, a worktree's copy and an unavailable project named by its path, so `c:\dev\atlas` names the project registered at `C:\dev\atlas`.
-- **The native realpath everywhere a machine path is made.** Folders already reached core through `fs/promises`' `realpath`, the native one: on Windows it upper-cases the drive letter, expands 8.3 names and resolves junctions and `subst` drives, so the registry holds one form. The documents reader and the watcher used the JavaScript `realpathSync` for a mount and the native one for its documents; on the runner (8.3 `RUNNER~1` temporary paths) every document was then outside its mount. Both now use the native one throughout, as the CLI does for the home it shows as `~` (`~\dev\atlas` on Windows).
+- **The native realpath everywhere a machine path is made.** Folders already reached core through `fs/promises`' `realpath`, the native one: on Windows it upper-cases the drive letter, expands 8.3 names and resolves junctions and `subst` drives, so the registry holds one form. The documents reader and the watcher used the JavaScript `realpathSync` for a mount and the native one for its documents; on the runner (8.3 `RUNNER~1` temporary paths) every document was then outside its mount. The documents reader now uses the native one throughout, and so does the watcher where it keys a file mount's folder beside `scanMount`'s; the watcher's check that a folder is the one at its place in the root's tree (SHIP-364.5) keeps the JavaScript one on both sides. The CLI shows the home as `~` from its native real path too (`~\dev\atlas` on Windows).
 - **Git's short working folder is the path's root,** not the data folder: `C:\` or `/`, which always exists and needs no port, with `git -C <folder> -c core.longpaths=true`. Git's `cannot change to` is read as a missing folder, as a missing working folder was. The service's spawn is SHIP-364.5's.
 - **The refusal** is `invalid_input` with reason `windows_name`, its message naming the segment and the rule, for `doc create`, `doc rename` (the new path) and `project create`'s folder. Reading and listing files already there is unchanged.
 - **Proven on Linux; on Windows by the next combined run:** `apps/shipfr/test/windows-paths.test.ts` (one project from `C:\`, `c:\`, a `subst` drive and a junction, skipped elsewhere with its reason; an issue path past 260 characters in a Git repository whose own folder passes 260), with the unit tests of the port and the names in the platform suite.

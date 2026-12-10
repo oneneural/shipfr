@@ -2,8 +2,9 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { describe, expect, it } from "vitest";
-import { bindTestPort, DEAD_PORT, PORT_FLAG_PORTS } from "../../../test/ports.ts";
+import { bindTestPort, DEAD_PORT, lowPortWhy, PORT_FLAG_PORTS } from "../../../test/ports.ts";
 import { skipped } from "../../../test/skips.ts";
+import { portFailure, serviceSpawnOptions } from "../src/service-control.ts";
 import { machine, VERSION } from "./harness.ts";
 import {
 	alive,
@@ -138,6 +139,60 @@ describe("shipfr service start, status and stop", () => {
 		});
 		expect(envelope.error.details.log_tail).toContain("EADDRINUSE");
 		expect(readdirSync(serviceFiles(m).folder)).toStrictEqual(["service.log"]);
+	});
+
+	it(
+		skipped(
+			"refuse a port the system refuses this user with its own message and hint, from the service's log (ADR 0036)",
+			lowPortWhy(),
+		),
+		() => {
+			const m = machine();
+			const start = shipfr(["service", "start", "--port", "1", "--json"], m.home, m);
+			expect(start.code).toBe(6);
+			const envelope = JSON.parse(start.stdout);
+			expect(envelope).toMatchObject({
+				ok: false,
+				command: "service.start",
+				error: {
+					code: "service.start_failed",
+					message:
+						"Port 1 needs privileges this user doesn't have, so the service could not listen on 127.0.0.1:1.",
+					hint: "Choose a port from 1024 up: `shipfr service set --port <port>`, or `--port <port>` for one start.",
+					details: { reason: "port_reserved", port: 1, host: "127.0.0.1" },
+				},
+			});
+			expect(envelope.error.details.log_tail).toContain("EACCES");
+			expect(readdirSync(serviceFiles(m).folder)).toStrictEqual(["service.log"]);
+			const text = shipfr(["service", "start", "--port", "1"], m.home, m);
+			expect(text.code).toBe(6);
+			expect(text.stderr).toContain("error: Port 1 needs privileges this user doesn't have");
+		},
+	);
+
+	it("tell a port's failure from the log's failed listen only, never another EACCES or EADDRINUSE in it", () => {
+		const line = (text: string): string => `2026-12-10T13:23:18.366Z service: ${text}`;
+		expect(
+			portFailure(
+				line("could not listen: listen EACCES: permission denied 127.0.0.1:1 (Error, EACCES)"),
+				1,
+				"127.0.0.1",
+				"linux",
+			)?.details,
+		).toStrictEqual({ reason: "port_reserved", port: 1, host: "127.0.0.1" });
+		expect(
+			portFailure(
+				line("could not listen: listen EADDRINUSE: address already in use 0.0.0.0:4941"),
+				4941,
+				"0.0.0.0",
+				"win32",
+			)?.details,
+		).toStrictEqual({ reason: "port_in_use", port: 4941, host: "0.0.0.0" });
+		const opened = [
+			line("crash: EACCES: permission denied, open '/data/service/service.json' (Error, EACCES)"),
+			line("could not write its record: EADDRINUSE"),
+		].join("\n");
+		expect(portFailure(opened, 4941, "127.0.0.1", "win32")).toBeNull();
 	});
 
 	it("refuse a bad SHIPFR_SERVICE_PORT or SHIPFR_SERVICE_IDLE_MS", () => {
@@ -403,8 +458,7 @@ describe("the idle exit", () => {
 	});
 });
 
-// Windows' form of this test, a service started with no console window, comes with the service's Windows changes
-// (ADR 0036).
+// Windows' form of this test is the one after it: a service started with no console window (ADR 0036).
 const NO_SESSIONS =
 	process.platform === "win32"
 		? "Windows has no /bin/sh, process groups or controlling terminals"
@@ -445,6 +499,41 @@ describe("the background service", () => {
 					? spawnSync("readlink", [`/proc/${pid}/fd/0`], { encoding: "utf8" }).stdout
 					: spawnSync("lsof", ["-p", String(pid), "-a", "-d", "0"], { encoding: "utf8" }).stdout;
 			expect(stdin).toMatch(/\/dev\/null/);
+			expect(JSON.parse(shipfr(["service", "status", "--json"], m.home, m).stdout).data.pid).toBe(
+				pid,
+			);
+		},
+	);
+
+	it("is started in its own session with no stdin, its output to its log, from the data folder, and no window on Windows", () => {
+		expect(serviceSpawnOptions(7, "/data", { HOME: "/home/dana" })).toStrictEqual({
+			detached: true,
+			windowsHide: true,
+			stdio: ["ignore", 7, 7],
+			cwd: "/data",
+			env: { HOME: "/home/dana" },
+		});
+	});
+
+	it.skipIf(process.platform !== "win32")(
+		skipped(
+			"on Windows, outlives the command that started it, with no window of its own",
+			process.platform === "win32" ? undefined : "Windows' form of the test above",
+		),
+		async () => {
+			const m = machine();
+			const pid = JSON.parse(shipfr(["service", "start", "--json"], m.home, m).stdout).data.status
+				.pid as number;
+			track(pid, m);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			expect(alive(pid)).toBe(true);
+			// A process with a console window of its own has a main window; a hidden or absent one, none (0).
+			const window = spawnSync(
+				"powershell.exe",
+				["-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${pid}).MainWindowHandle`],
+				{ encoding: "utf8", windowsHide: true },
+			).stdout.trim();
+			expect(window).toBe("0");
 			expect(JSON.parse(shipfr(["service", "status", "--json"], m.home, m).stdout).data.pid).toBe(
 				pid,
 			);

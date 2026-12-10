@@ -9,7 +9,7 @@ import type {
 	ServiceStatus,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { bindTestPort } from "../../../test/ports.ts";
+import { bindTestPort, portUnavailable } from "../../../test/ports.ts";
 import { skipped } from "../../../test/skips.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { machine } from "./harness.ts";
@@ -207,7 +207,7 @@ function startOnNetwork(m: Machine): Promise<{ port: number }> {
 		const run = shipfr(["service", "start", "--json"], m.home, m);
 		const envelope = JSON.parse(run.stdout) as Envelope<ServiceStart>;
 		if (!envelope.ok) {
-			if (envelope.error.details.reason === "port_in_use") return undefined;
+			if (portUnavailable(envelope.error.details.reason)) return undefined;
 			throw new Error(run.stdout);
 		}
 		if (envelope.data.status.pid === null) throw new Error(run.stdout);

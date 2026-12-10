@@ -62,7 +62,8 @@ The filesystem adapters core runs on: the user data folder, the project registry
   It reads and writes no file's content.
   With `mounts` (core's `watchMountOf`), it also watches the mounts' documents:
   on macOS (`options.recursive`) each folder mount by one recursive watcher, dropping events under an excluded path first, since closing a watcher there blocks the event loop ([ADR 0006](../../docs/adr/0006-watching-project-files.md#2026-12-03-mounted-documents-ship-1312));
-  elsewhere each folder `scanMount` walks, one by one and never an excluded one, up to `MOUNT_FOLDER_CAP` (256, shallowest first; `options.mountFolderCap`).
+  on Windows likewise; on Linux each folder `scanMount` walks, one by one and never an excluded one, up to `MOUNT_FOLDER_CAP` (256, shallowest first; `options.mountFolderCap`).
+  On Windows (`options.shared`) every one of those watchers is a route of one recursive watcher on the project root, so no handle is held below the root and the project, its `.shipfr/` or a mount can be moved while it is watched; a `change` that names a folder (its content's) is dropped, and a mount reached through a link gets a watcher of its own ([ADR 0036](../../docs/adr/0036-windows-support-release-channels-and-publishing.md#watching-on-windows-ship-197-call-10)).
   It hints `documents` with project-relative paths, or `all` when a folder came or went.
   `checkDocuments()` walks the mounts again and compares each document's stats and the set of folders, naming the paths in folders beyond the cap as `unwatched`; `mounts(next)` follows new mounts, opening and closing only the folders that differ; `folders()` counts them.
 - `scanMount(root, mount, filter)` (in `documents.ts`): the one synchronous walk of a mount that `listMount` (doc list and search), the watcher and its check share.

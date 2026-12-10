@@ -3,6 +3,7 @@ import {
 	appendFileSync,
 	mkdirSync,
 	readFileSync,
+	realpathSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
@@ -833,8 +834,18 @@ describe("changes whose file events were dropped (SHIP-13.11)", () => {
 		// On macOS, while a watcher in the process starts or stops, the others lose their events for a moment. Here the
 		// moment the plain project's watcher starts, ATL-9 is edited and its events are dropped for good.
 		let wroteAt = 0;
+		// The service has the project's path as the registry keeps it, which on Windows can be the long form of a
+		// temporary folder's short (8.3) one: the same folder is told by its real path.
+		const real = (path: string): string => {
+			try {
+				return realpathSync.native(path);
+			} catch {
+				return path;
+			}
+		};
+		const plainReal = real(plain);
 		const folders: WatchFolders = (root, onHint) => {
-			if (root === plain && wroteAt === 0) {
+			if (wroteAt === 0 && real(root) === plainReal) {
 				wroteAt = Date.now();
 				appendFileSync(edited, "\nIn the window.\n");
 			}

@@ -7,7 +7,7 @@ import { API_ROUTES } from "@shipfr/contracts";
 import { type RunServiceResult, runService } from "@shipfr/service";
 import { createServiceFiles, type ServiceFiles } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
-import { bindTestPort, portRefused } from "../../../test/ports.ts";
+import { bindTestPort, portRefused, portUnavailable } from "../../../test/ports.ts";
 import { mcpApi } from "../src/mcp-api.ts";
 import { routedApi } from "../src/routed-api.ts";
 
@@ -61,7 +61,7 @@ async function serve(files: ServiceFiles, api: ShipfrApi): Promise<Started> {
 			pid: process.pid,
 		});
 		return run.kind === "failed" &&
-			(run.error.details?.reason === "port_in_use" || portRefused(run.error.message))
+			(portUnavailable(run.error.details?.reason) || portRefused(run.error.message))
 			? undefined
 			: run;
 	});
