@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServiceClient } from "@shipfr/client";
@@ -15,6 +15,7 @@ import { afterEach } from "vitest";
 import { budget, describeBudget } from "../../../test/budgets.ts";
 import { childEnv } from "../../../test/child-env.ts";
 import { bindTestPort, portRefused, portUnavailable, testPorts } from "../../../test/ports.ts";
+import { compileCacheFolder } from "../src/compile-cache.ts";
 
 // The built `shipfr` binary: the service runs as its own process, as it does for a person.
 export const bin = fileURLToPath(new URL("../dist/bin.js", import.meta.url));
@@ -27,6 +28,15 @@ export interface Machine {
 /** How long one `shipfr` run may take before it is killed. */
 const RUN_MS = 30_000;
 
+/**
+ * When a run still going starts saying what keeps it open (run-trace.ts, through SHIPFR_TEST_TRACE): a third of the way
+ * to the kill, so a run killed at the timeout has looked a few times.
+ */
+const TRACE_AFTER_MS = 10_000;
+
+/** The trace every run loads (`--import`), writing to its fourth pipe. */
+const TRACE = new URL("./run-trace.ts", import.meta.url).href;
+
 /** What a run returns. */
 export interface Ran {
 	readonly code: number | null;
@@ -37,30 +47,46 @@ export interface Ran {
 /** How each run ended, beyond its code: kept beside it, so a run still compares as `{ code, stdout, stderr }`. */
 const endings = new WeakMap<Ran, string>();
 
-/** Runs the built binary (or another entry, such as the crash tests') to completion with the machine's HOME and SHIPFR_HOME. */
+/**
+ * Runs the built binary (or another entry, such as the crash tests') to completion with the machine's HOME and
+ * SHIPFR_HOME, killed after `timeoutMs`. A run killed then says what its trace saw (run-trace.ts).
+ */
 export function shipfr(
 	args: readonly string[],
 	cwd: string,
 	m: Machine,
 	env: Record<string, string> = {},
 	entry: string = bin,
+	timeoutMs: number = RUN_MS,
 ): Ran {
 	const began = Date.now();
-	const result = spawnSync(process.execPath, [entry, ...args], {
+	const runEnv = childEnv({
+		PATH: process.env.PATH,
+		HOME: m.home,
+		SHIPFR_HOME: m.data,
+		NO_COLOR: "1",
+		SHIPFR_TEST_TRACE: String(TRACE_AFTER_MS),
+		...env,
+	});
+	const result = spawnSync(process.execPath, ["--import", TRACE, entry, ...args], {
 		cwd,
-		env: childEnv({
-			PATH: process.env.PATH,
-			HOME: m.home,
-			SHIPFR_HOME: m.data,
-			NO_COLOR: "1",
-			...env,
-		}),
+		env: runEnv,
 		encoding: "utf8",
-		timeout: RUN_MS,
+		timeout: timeoutMs,
+		stdio: ["pipe", "pipe", "pipe", "pipe"],
 	});
 	const ran: Ran = { code: result.status, stdout: result.stdout, stderr: result.stderr };
-	endings.set(ran, ending(args, result, Date.now() - began));
+	let ended = ending(args, result, Date.now() - began, timeoutMs);
+	if (timedOut(result)) {
+		const cache = compileCacheFolder({ env: runEnv, platform: process.platform, home: m.home });
+		ended += `\n${traced(result.output?.[3] ?? "", Number(runEnv.SHIPFR_TEST_TRACE), cache === undefined ? null : filesIn(cache))}`;
+	}
+	endings.set(ran, ended);
 	return ran;
+}
+
+function timedOut(result: { error?: Error }): boolean {
+	return (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
 }
 
 /** One line saying how a run ended: its exit code, or why it has none (killed at the timeout, a signal, not started). */
@@ -68,15 +94,60 @@ export function ending(
 	args: readonly string[],
 	result: { status: number | null; signal: NodeJS.Signals | null; error?: Error },
 	ms: number,
+	timeoutMs: number = RUN_MS,
 ): string {
 	const command = `\`shipfr ${args.join(" ")}\``;
-	const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
-	if (code === "ETIMEDOUT")
-		return `${command} was still running after ${RUN_MS} ms and was killed (${result.signal ?? "no signal"})`;
+	if (timedOut(result))
+		return `${command} was still running after ${timeoutMs} ms and was killed (${result.signal ?? "no signal"})`;
 	if (result.error !== undefined && result.status === null && result.signal === null)
 		return `${command} could not run: ${result.error.message}`;
 	if (result.signal !== null) return `${command} was killed by ${result.signal} after ${ms} ms`;
 	return `${command} exited ${result.status} after ${ms} ms`;
+}
+
+/** The machine's compile cache when a run was killed: its folder and how many files it holds (none when missing). */
+export interface CacheFiles {
+	readonly folder: string;
+	readonly files: number;
+}
+
+function filesIn(folder: string): CacheFiles {
+	try {
+		const entries = readdirSync(folder, { recursive: true, withFileTypes: true });
+		return { folder, files: entries.filter((entry) => entry.isFile()).length };
+	} catch {
+		return { folder, files: 0 };
+	}
+}
+
+/**
+ * What a run killed at the timeout was doing, from its trace (run-trace.ts): past its exit event, in Node's own teardown
+ * (writing its compile cache, `cache`, is the one such step that writes files); its event loop held open, and by what;
+ * or blocked on its main thread, when nothing ran after `after` ms.
+ */
+export function traced(trace: string, after: number, cache: CacheFiles | null): string {
+	const lines = trace
+		.split("\n")
+		.map((text) => /^(\d+) (drained|exit|open)\b ?(.*)$/.exec(text))
+		.filter((match) => match !== null)
+		.map(([, ms, kind, rest]) => ({ ms: Number(ms), kind, rest: rest ?? "" }));
+	const at = (kind: string) => lines.find((line) => line.kind === kind);
+	const exit = at("exit");
+	const drained = at("drained");
+	const opened = lines.filter((line) => line.kind === "open");
+	const cached =
+		cache === null
+			? "no compile cache"
+			: `its compile cache then held ${cache.files} files (${cache.folder})`;
+	if (exit !== undefined) {
+		return `trace: it reached its exit event at ${exit.ms} ms (code ${exit.rest}), so Node's own teardown was still running, such as writing its compile cache; ${cached}`;
+	}
+	const loop = drained === undefined ? "" : `; its event loop drained at ${drained.ms} ms`;
+	if (opened.length > 0) {
+		const held = opened.map((line) => `at ${line.ms} ms ${line.rest}`).join("; ");
+		return `trace: it never reached its exit event; its event loop was held open: ${held}${loop}`;
+	}
+	return `trace: it never reached its exit event, and nothing ran on its main thread from ${after} ms: a synchronous call blocked it${loop}; ${cached}`;
 }
 
 /**

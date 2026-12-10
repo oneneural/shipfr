@@ -16,7 +16,7 @@ import {
 import { skipped, skipReason } from "../../../test/skips.ts";
 import { tempRoot } from "../../../test/temp.ts";
 import { crashLine, diedAt } from "./crash-point.ts";
-import { ending, ranAs, shipfr } from "./service-harness.ts";
+import { ending, ranAs, shipfr, traced } from "./service-harness.ts";
 
 // SHIP-364.2, ADR 0036: the platform suite holds the tests of the seven areas, and every skip in it says why, so a run
 // on a machine nobody can look at (windows-latest) shows what it didn't test and the reason.
@@ -352,6 +352,75 @@ describe("a run's ending, in a failure's message", () => {
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
+	});
+});
+
+// The third Windows run had `shipfr project add` print its result and still run at 30 s (killed, SIGTERM), with nothing
+// to say what it was doing. Each run now carries a trace (run-trace.ts) that a run killed at the timeout explains.
+describe("a run killed at the timeout, by its trace", () => {
+	const cache = { folder: "C:\\Users\\r\\AppData\\Local\\shipfr-cache\\compile", files: 312 };
+
+	it("tells Node's teardown after the exit event, a loop held open and a blocked main thread apart", () => {
+		expect(traced("850 drained\n851 exit 0\n", 10_000, cache)).toBe(
+			"trace: it reached its exit event at 851 ms (code 0), so Node's own teardown was still running, such as writing its compile cache; its compile cache then held 312 files (C:\\Users\\r\\AppData\\Local\\shipfr-cache\\compile)",
+		);
+		expect(traced("10004 open ProcessWrap, PipeWrap\n15010 open PipeWrap\n", 10_000, cache)).toBe(
+			"trace: it never reached its exit event; its event loop was held open: at 10004 ms ProcessWrap, PipeWrap; at 15010 ms PipeWrap",
+		);
+		expect(traced("", 10_000, null)).toBe(
+			"trace: it never reached its exit event, and nothing ran on its main thread from 10000 ms: a synchronous call blocked it; no compile cache",
+		);
+		expect(traced("900 drained\n", 10_000, null)).toBe(
+			"trace: it never reached its exit event, and nothing ran on its main thread from 10000 ms: a synchronous call blocked it; its event loop drained at 900 ms; no compile cache",
+		);
+	});
+
+	// Real runs of a stand-in entry that prints as `project add` does and then doesn't end, each killed at 5 s; the trace
+	// starts looking at 2 s, after the entry has loaded even on a busy machine.
+	const stuck = (code: string): string => {
+		const root = tempRoot("shipfr-traced-");
+		try {
+			const entry = join(root, "entry.mjs");
+			writeFileSync(entry, `process.stdout.write("Registered ATL  Atlas\\n");\n${code}\n`);
+			const run = shipfr(
+				add,
+				root,
+				{ home: root, data: root },
+				{ SHIPFR_TEST_TRACE: "2000" },
+				entry,
+				5_000,
+			);
+			expect(run.code).toBeNull();
+			expect(run.stdout).toBe("Registered ATL  Atlas\n");
+			// The trace has its own pipe: the run's stderr stays the program's.
+			expect(run.stderr).toBe("");
+			return ranAs(run);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	};
+	const add = ["project", "add"];
+
+	it("names what holds a run's event loop open", () => {
+		expect(stuck("setInterval(() => undefined, 1000);")).toMatch(
+			/^`shipfr project add` was still running after 5000 ms and was killed \(SIGTERM\)\ntrace: it never reached its exit event; its event loop was held open: at \d+ ms (?:PipeWrap, )*Timeout\nstderr: \(none\)\nstdout: Registered ATL {2}Atlas\n$/,
+		);
+	});
+
+	it("tells a run that reached its exit event and then didn't end", () => {
+		expect(
+			stuck(
+				"process.on('exit', () => { const end = Date.now() + 60_000; while (Date.now() < end); });",
+			),
+		).toMatch(
+			/\ntrace: it reached its exit event at \d+ ms \(code 0\), so Node's own teardown was still running, such as writing its compile cache; its compile cache then held \d+ files \(.+\)\n/,
+		);
+	});
+
+	it("tells a run whose main thread was blocked", () => {
+		expect(stuck("const end = Date.now() + 60_000; while (Date.now() < end);")).toMatch(
+			/\ntrace: it never reached its exit event, and nothing ran on its main thread from 2000 ms: a synchronous call blocked it; its compile cache then held \d+ files \(.+\)\n/,
+		);
 	});
 });
 
