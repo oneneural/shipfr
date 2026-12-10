@@ -27,7 +27,7 @@ import type {
 	UpgradeStep,
 } from "./ports.ts";
 import { DESCRIPTOR_FILE, entryOf, viewProject } from "./project-view.ts";
-import { upgradeErrors } from "./upgrade-rules.ts";
+import { type FileOwner, upgradeErrors } from "./upgrade-rules.ts";
 import { decorate, gateWrite } from "./worktree.ts";
 import { archivedError, unavailableError } from "./writable.ts";
 
@@ -449,7 +449,7 @@ async function planUpgrade(
 			});
 			continue;
 		}
-		const judged = judge(entry.path, read.bytes, steps, latest, project.uid);
+		const judged = judge(entry.path, read.bytes, steps, latest, project);
 		count(folder, judged.version);
 		if (kind === "descriptor") descriptorVersion = judged.version;
 		if (judged.kind === "left") {
@@ -549,8 +549,8 @@ function judge(
 	bytes: Uint8Array,
 	steps: readonly UpgradeStep[],
 	latest: number,
-	/** The descriptor's `uid`, which an issue's link entries are judged by. */
-	home: string,
+	/** The project the file is judged against, as its read judges it: its UID, forks and key. */
+	owner: FileOwner,
 ): Judged {
 	const invalid = (
 		version: number | null,
@@ -591,7 +591,7 @@ function judge(
 		if (step === undefined) break;
 		if (through.length === 0) {
 			// A file that already breaks a rule is left and listed, never upgraded: a person fixes it first.
-			const broken = upgradeErrors(path, parsed, home);
+			const broken = upgradeErrors(path, parsed, owner);
 			if (broken.length > 0) {
 				return invalid(
 					version,
@@ -635,7 +635,7 @@ function judge(
 			);
 		}
 		// A step never writes a file that fails validation afterwards (ADR 0032).
-		const breaks = upgradeErrors(path, reread, home);
+		const breaks = upgradeErrors(path, reread, owner);
 		if (breaks.length > 0) {
 			return invalid(
 				version,

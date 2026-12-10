@@ -112,6 +112,12 @@ export function resolutionName(requestId: string): string {
 	return `${requestId}${RESOLUTION_SUFFIX}.md`;
 }
 
+/** The request file a resolution's file name answers (`ATL-44-q1.md` for `ATL-44-q1-resolution.md`), or null. */
+export function requestOfResolution(name: string): string | null {
+	const suffix = `${RESOLUTION_SUFFIX}.md`;
+	return name.endsWith(suffix) ? `${name.slice(0, -suffix.length)}.md` : null;
+}
+
 /** The issue ID a request ID starts with. */
 export function issueIdOf(requestId: string): string | null {
 	return REQUEST_ID.exec(requestId)?.[1] ?? null;
@@ -245,7 +251,7 @@ const sealValue: ValueCheck = (value) =>
 			: { code: "validation.bad_value", expected: "hmac-sha256: and 64 lowercase hex digits" };
 
 /** ADR 0029's frontmatter of a request file; `options` against `kind` is checked after. */
-export const REQUEST_RULES: FileRules = {
+const REQUEST_RULES: FileRules = {
 	noun: "The request",
 	keys: {
 		uid: { required: true, check: uid },
@@ -346,7 +352,7 @@ export interface RequestRecord {
 }
 
 /** A request file as it is on disk (ADR 0029): its values where they follow their rule, and every problem. */
-function viewRequestFile(
+export function viewRequestFile(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
 	owner: ProjectOwner,
@@ -481,9 +487,35 @@ export async function viewResolutionFile(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
 	owner: ProjectOwner,
-	seals: ReviewSeals,
+	seals: Pick<ReviewSeals, "check">,
 	request?: Pick<RequestFile, "uid" | "issueUid">,
 ): Promise<ResolutionFile> {
+	const judged = resolutionFileOf(name, read, owner, request);
+	// The seal is checked on a valid file only: an invalid one never counts, whatever its seal.
+	if (!judged.valid || read.kind !== "read" || !read.source.ok) return judged;
+	const { source } = read;
+	const seal = typeof source.data.seal === "string" ? source.data.seal : null;
+	if (seal === null) return { ...judged, unverified: "no_seal" };
+	const checked = await seals.check(resolutionSealMessage(source.data, source.body), seal, {
+		// Trusted keys are listed by the project's own UID: a fork's carried records verify with this machine's key
+		// only (ADR 0034).
+		projectUid: owner.uid,
+		path: judged.file,
+		sha256: source.revision.slice("sha256:".length),
+	});
+	return { ...judged, unverified: checked === "verified" ? null : checked };
+}
+
+/**
+ * A resolution file judged by its own rules alone (and against its `request` when given), its seal not checked
+ * (`unverified` null). The format upgrade judges a resolution by these rules (ADR 0032).
+ */
+export function resolutionFileOf(
+	name: string,
+	read: Exclude<SourceRead, { kind: "missing" }>,
+	owner: ProjectOwner,
+	request?: Pick<RequestFile, "uid" | "issueUid">,
+): ResolutionFile {
 	const file = `${REQUESTS_FOLDER}/${name}`;
 	const none = {
 		name,
@@ -552,23 +584,6 @@ export async function viewResolutionFile(
 	// A secret written outside ShipFR (ADR 0033): warned where it is, never shown.
 	diagnostics.push(...suspectedInSource(file, source));
 	const ordered = sortDiagnostics(diagnostics);
-	const valid = !hasError(ordered);
-	// The seal is checked on a valid file only: an invalid one never counts, whatever its seal.
-	let unverified: UnverifiedReason | null = null;
-	if (valid) {
-		const seal = value<string>("seal");
-		if (seal === null) unverified = "no_seal";
-		else {
-			const checked = await seals.check(resolutionSealMessage(source.data, source.body), seal, {
-				// Trusted keys are listed by the project's own UID: a fork's carried records verify with this machine's key
-				// only (ADR 0034).
-				projectUid: owner.uid,
-				path: file,
-				sha256: source.revision.slice("sha256:".length),
-			});
-			unverified = checked === "verified" ? null : checked;
-		}
-	}
 	return {
 		name,
 		file,
@@ -586,9 +601,9 @@ export async function viewResolutionFile(
 		session: value("session"),
 		createdAt: value("created_at"),
 		body: planText(source.body),
-		unverified,
+		unverified: null,
 		diagnostics: ordered,
-		valid,
+		valid: !hasError(ordered),
 	};
 }
 

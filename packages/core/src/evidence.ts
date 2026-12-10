@@ -168,7 +168,7 @@ const execution: ValueCheck = (value) =>
 			: { code: "validation.bad_value", expected: "an issue's ID, -e and a number (ATL-44-e1)" };
 
 /** ADR 0026's frontmatter of an evidence file; `plan_revision`, which may be null, is checked after. */
-export const EVIDENCE_RULES: FileRules = {
+const EVIDENCE_RULES: FileRules = {
 	noun: "The evidence",
 	keys: {
 		uid: { required: true, check: uid },

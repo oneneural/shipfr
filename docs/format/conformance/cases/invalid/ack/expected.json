@@ -1,0 +1,47 @@
+{
+	"files": {
+		".shipfr/controls/ATL-1-e1-c1-ack.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "outcome"
+				},
+				{
+					"code": "control.ack_ignored",
+					"severity": "note"
+				}
+			]
+		},
+		".shipfr/controls/ATL-1-e1-c1.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/controls/ATL-1-e1-c2-ack.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "control.ack_ignored",
+					"severity": "note"
+				}
+			]
+		},
+		".shipfr/controls/ATL-1-e1-c2.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/executions/ATL-1-e1.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

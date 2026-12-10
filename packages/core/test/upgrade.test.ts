@@ -732,6 +732,86 @@ describe("files an upgrade leaves (review r1)", () => {
 		expect(broken?.message).toMatch(/`columns` has no meaning for a markdown import/);
 	});
 
+	it("judges every record as its read does, and never writes one a read then judges invalid (ADR 0037 C12)", async () => {
+		const record = (lines: readonly string[]): string =>
+			[
+				"---",
+				"schema_version: 1",
+				`project_uid: "${ATLAS_UID}"`,
+				`issue_uid: "${uid(1)}"`,
+				...lines,
+			]
+				.concat([
+					"actor: dana",
+					"via: mcp claude-code",
+					"created_at: 2026-11-02T09:00:00Z",
+					"---",
+					"",
+				])
+				.join("\n");
+		const link = record([
+			`uid: "${uid(801)}"`,
+			"id: ATL-1-g1",
+			"kind: branch",
+			"branch: atl-1",
+			"source: told",
+		]);
+		const evidence = record([
+			`uid: "${uid(802)}"`,
+			"id: ATL-1-ev1",
+			"criteria:",
+			"  - id: AC-1",
+			`    text_sha256: "sha256:${"7".repeat(64)}"`,
+			"outcome: passed",
+			"provenance: observed",
+			"source: pnpm test",
+		]);
+		const decision = record([
+			`uid: "${uid(803)}"`,
+			"id: ATL-1-q2",
+			"kind: decision",
+			"title: Train or car?",
+			"options: []",
+			"answer_by: person",
+		]);
+		const clearsBranch: UpgradeStep = {
+			id: "test.clears-branch",
+			from: 1,
+			to: 2,
+			applies: (path) => path.startsWith(".shipfr/git-links/"),
+			edits: () => [{ key: "branch", value: null }],
+		};
+		const { api, files } = atlas([
+			clearsBranch,
+			{ ...STEP, applies: (path) => !path.includes("/git-links/") },
+		]);
+		files.set(".shipfr/git-links/ATL-1-g1.md", link);
+		files.set(".shipfr/evidence/ATL-1-ev1.md", evidence);
+		files.set(".shipfr/requests/ATL-1-q2.md", decision);
+		files.set(
+			".shipfr/comments/ATL-1-c2.md",
+			COMMENT.replace(ATLAS_UID, uid(990)).replace("ATL-1-c1", "ATL-1-c2"),
+		);
+		const plan = ok(await dryRun(api));
+		const left = (path: string) => plan.left.find((l) => l.path === path);
+		// A step that would leave a branch link without its branch is refused: the read would judge it invalid.
+		expect(left(".shipfr/git-links/ATL-1-g1.md")?.reason).toBe("refused");
+		expect(left(".shipfr/git-links/ATL-1-g1.md")?.message).toMatch(
+			/would make .* break a rule \(`branch` is required for a branch link\.\)/,
+		);
+		// Files that already break a rule only a read judged before are left as they are.
+		expect(left(".shipfr/evidence/ATL-1-ev1.md")?.message).toMatch(
+			/breaks a rule.*`plan_revision` is required/,
+		);
+		expect(left(".shipfr/requests/ATL-1-q2.md")?.message).toMatch(
+			/breaks a rule.*found an empty list/,
+		);
+		expect(left(".shipfr/comments/ATL-1-c2.md")?.message).toMatch(
+			/breaks a rule.*`project_uid` is/,
+		);
+		expect(plan.files.map((f) => f.path)).toContain(".shipfr/comments/ATL-1-c1.md");
+	});
+
 	it("leaves a file another write left blocked, and keeps that write's entry", async () => {
 		const { api, ports, files, content } = atlas();
 		const issue2 = files.files.get(".shipfr/issues/ATL-2-api.md") as Uint8Array;

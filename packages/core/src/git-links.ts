@@ -252,7 +252,7 @@ const changedPaths: ValueCheck = (value) => {
 };
 
 /** ADR 0028's frontmatter of a Git link file. */
-export const GIT_LINK_RULES: FileRules = {
+const GIT_LINK_RULES: FileRules = {
 	noun: "The Git link",
 	keys: {
 		uid: { required: true, check: uid },

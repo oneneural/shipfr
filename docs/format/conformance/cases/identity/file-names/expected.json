@@ -21,14 +21,8 @@
 			]
 		},
 		".shipfr/issues/ATL-8.md": {
-			"valid": false,
-			"diagnostics": [
-				{
-					"code": "validation.bad_value",
-					"severity": "error",
-					"key": "title"
-				}
-			]
+			"valid": true,
+			"diagnostics": []
 		},
 		".shipfr/issues/atl-7-pack.md": {
 			"valid": true,

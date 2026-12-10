@@ -1,0 +1,32 @@
+{
+	"files": {
+		".shipfr/imports/notes.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "import.config_invalid",
+					"severity": "error",
+					"key": "delimiter"
+				}
+			]
+		},
+		".shipfr/imports/tracker.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "import.config_invalid",
+					"severity": "error",
+					"key": "colour"
+				}
+			]
+		},
+		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}
