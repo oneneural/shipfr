@@ -162,9 +162,10 @@ On Atlas, with a mounted doc and an issue full of remote images, links, raw HTML
 
 Every service a test starts stops after it.
 `harness.ts` stops each service of a machine's data folder (from `service start`, `shipfr open` or an MCP server), after each test and again after the file, before it removes the machine.
+Each of those teardowns reads the process list once for all its machines (`stopServices` takes every data folder), since on Windows each read is a PowerShell process.
 It finds them by the lock and record, and by the data folder in each service process's environment, so a start still booting that no lock names yet is stopped too (`service-teardown.test.ts`): two MCP servers that connect at once can each start one.
 The run's end check (`test/services.ts`) fails the run and names the test if one still runs.
-On Windows, which has no `ps`, the process list comes from CIM through PowerShell, with each process's parent and start.
+On Windows, which has no `ps`, the process list comes from CIM through PowerShell, with each process's parent and start, and without PowerShell's progress output.
 Windows can't show another process's environment, so there a machine's services are those the lock and record name and every service the test worker started, directly or through processes still running; a start whose starter has already exited is left to the end check, which can't name the test there.
 A process list that can't be read leaves the end check out rather than failing the run.
 `mcp.test.ts` reads a process's parent and the running services through the same helpers (`parentOf`, `runningServices`), not `ps` or `pgrep`.
