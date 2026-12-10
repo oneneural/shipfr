@@ -2,6 +2,7 @@ import { appendFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import { REAL_HOME, REAL_HOME_LOG } from "./real-home.ts";
 
@@ -22,7 +23,10 @@ const WRAPPED = [
 /** Whether `path` is the real home or inside it. */
 function inRealHome(path: unknown): boolean {
 	if (typeof path !== "string" && !(path instanceof URL)) return false;
-	const absolute = resolve(path instanceof URL ? path.pathname : path);
+	// A file URL as its path on any system (on Windows, `pathname` is `/C:/…`).
+	const named =
+		path instanceof URL ? (path.protocol === "file:" ? fileURLToPath(path) : path.pathname) : path;
+	const absolute = resolve(named);
 	return absolute === REAL_HOME || absolute.startsWith(`${REAL_HOME}${sep}`);
 }
 

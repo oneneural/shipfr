@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { PLATFORM_AREAS, PLATFORM_FILES, platformFiles } from "../../../test/platform.ts";
+import { isService, processListing, servicesIn, setup } from "../../../test/services.ts";
 import { skipped, skipReason } from "../../../test/skips.ts";
 
 // SHIP-364.2, ADR 0036: the platform suite holds the tests of the seven areas, and every skip in it says why, so a run
@@ -105,5 +107,123 @@ describe("a skip's reason", () => {
 		expect(skipReason("reads a pipe (skipped: one)", "the note")).toBe("the note");
 		expect(skipReason("reads a pipe", undefined)).toBeNull();
 		expect(skipReason("reads a pipe", "")).toBeNull();
+	});
+});
+
+// Review r1 of the first Windows workflow: the run's setup listed processes with `ps`, which Windows doesn't have, so
+// Vitest would have stopped before any test on the paid runner. What the setup and the spawn helpers do on Windows is
+// checked here, with the platform faked, so a setup failure shows on Linux first.
+describe("the tests' setup on Windows, faked here", () => {
+	const app = "D:\\a\\shipfr\\shipfr\\apps\\shipfr";
+
+	it("lists node processes through PowerShell's CIM, the script encoded, and ps elsewhere", () => {
+		const [program, args] = processListing("win32");
+		expect(program).toBe("powershell.exe");
+		expect(args.slice(0, 3)).toStrictEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
+		expect(Buffer.from(args[3] ?? "", "base64").toString("utf16le")).toBe(
+			"Get-CimInstance Win32_Process -Filter \"Name = 'node.exe'\" | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.CommandLine }",
+		);
+		expect(processListing("linux")).toStrictEqual([
+			"ps",
+			["-A", "-ww", "-o", "pid=", "-o", "args="],
+		]);
+	});
+
+	it("finds this checkout's services in Windows' listing: backslashes, any case, quoted paths, CRLF", () => {
+		const listing = [
+			'4120 "C:\\hostedtoolcache\\windows\\node\\26.13.1\\x64\\node.exe" D:\\a\\shipfr\\shipfr\\apps\\shipfr\\dist\\bin.js service start --foreground',
+			'4188 "C:\\node.exe" "d:\\A\\shipfr\\shipfr\\apps\\shipfr\\dist\\bin.js" service start --foreground',
+			"4200 C:\\node.exe D:\\a\\shipfr\\shipfr\\apps\\shipfr\\dist\\bin.js mcp start",
+			"4300 C:\\node.exe D:\\other\\apps\\shipfr\\dist\\bin.js service start --foreground",
+			"4400 ",
+			"",
+		].join("\r\n");
+		expect(servicesIn(listing, app, "win32").map((service) => service.pid)).toStrictEqual([
+			4120, 4188,
+		]);
+		expect(
+			isService(
+				"/usr/bin/node /work/shipfr/apps/shipfr/dist/bin.js service start --foreground",
+				"/work/shipfr/apps/shipfr",
+				"linux",
+			),
+		).toBe(true);
+		expect(
+			isService(
+				"/usr/bin/node /work/SHIPFR/apps/shipfr/dist/bin.js service start --foreground",
+				"/work/shipfr/apps/shipfr",
+				"linux",
+			),
+		).toBe(false);
+	});
+
+	it("starts the run when the process list can't be read, as with no ps, and leaves the end check out", async () => {
+		const path = process.env.PATH;
+		const log = process.env.SHIPFR_TEST_MACHINE_LOG;
+		process.env.PATH = "";
+		try {
+			const check = setup();
+			process.env.PATH = path;
+			await expect(check()).resolves.toBeUndefined();
+		} finally {
+			process.env.PATH = path;
+			if (log === undefined) delete process.env.SHIPFR_TEST_MACHINE_LOG;
+			else process.env.SHIPFR_TEST_MACHINE_LOG = log;
+		}
+	});
+
+	it("gives a process what Windows needs, and a home inside the test's HOME", () => {
+		const parent = {
+			SystemRoot: "C:\\Windows",
+			windir: "C:\\Windows",
+			SystemDrive: "C:",
+			TEMP: "C:\\Users\\runneradmin\\AppData\\Local\\Temp",
+			TMP: "C:\\Users\\runneradmin\\AppData\\Local\\Temp",
+			ComSpec: "C:\\Windows\\system32\\cmd.exe",
+			PATHEXT: ".COM;.EXE;.BAT;.CMD",
+			USERPROFILE: "C:\\Users\\runneradmin",
+			LOCALAPPDATA: "C:\\Users\\runneradmin\\AppData\\Local",
+			GITHUB_TOKEN: "never passed on",
+		};
+		const env = { PATH: "C:\\bin", HOME: "D:\\t\\home", SHIPFR_HOME: "D:\\t\\data", NO_COLOR: "1" };
+		expect(childEnv(env, "win32", parent)).toStrictEqual({
+			SystemRoot: "C:\\Windows",
+			SystemDrive: "C:",
+			windir: "C:\\Windows",
+			TEMP: "C:\\Users\\runneradmin\\AppData\\Local\\Temp",
+			TMP: "C:\\Users\\runneradmin\\AppData\\Local\\Temp",
+			ComSpec: "C:\\Windows\\system32\\cmd.exe",
+			PATHEXT: ".COM;.EXE;.BAT;.CMD",
+			USERPROFILE: "D:\\t\\home",
+			APPDATA: "D:\\t\\home\\AppData\\Roaming",
+			LOCALAPPDATA: "D:\\t\\home\\AppData\\Local",
+			...env,
+		});
+		expect(
+			childEnv({ ...env, USERPROFILE: "D:\\u" }, "win32", { systemroot: "C:\\W" }),
+		).toMatchObject({
+			SystemRoot: "C:\\W",
+			USERPROFILE: "D:\\u",
+		});
+		expect(childEnv({ ...env, SHIPFR_ACTOR: undefined }, "linux", parent)).toStrictEqual(env);
+	});
+});
+
+// The workflow builds the site with the script's own commands, since cmd.exe can't run its POSIX `VAR=value` prefix.
+describe("the Windows workflow's site build", () => {
+	it("runs the site's build script, its variable in the step's env", () => {
+		const script = (
+			JSON.parse(readFileSync(`${repository}apps/site/package.json`, "utf8")) as {
+				scripts: Record<string, string>;
+			}
+		).scripts;
+		expect(script.build).toBe(
+			"pnpm sync:reference && ASTRO_TELEMETRY_DISABLED=1 astro build --force",
+		);
+		const workflow = readFileSync(`${repository}.github/workflows/platforms.yml`, "utf8");
+		expect(workflow).toContain('ASTRO_TELEMETRY_DISABLED: "1"');
+		expect(workflow).toContain(
+			"run: pnpm --filter @shipfr/site run sync:reference && pnpm --filter @shipfr/site exec astro build --force",
+		);
 	});
 });

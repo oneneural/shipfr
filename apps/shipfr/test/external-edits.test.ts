@@ -21,6 +21,7 @@ import type {
 import type { WatchFolders } from "@shipfr/service";
 import { createServiceFiles, createServiceSettings, watchProjectFolders } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { diagnosed, witness } from "../../../test/file-events.ts";
 import { createLogFunnel, createServing } from "../src/compose.ts";
 import { createServiceControl } from "../src/service-control.ts";
@@ -144,7 +145,7 @@ function gitIn(m: M, cwd: string): (...args: string[]) => void {
 				"commit.gpgsign=false",
 				...args,
 			],
-			{ cwd, env: { PATH: process.env.PATH, HOME: m.home }, encoding: "utf8" },
+			{ cwd, env: childEnv({ PATH: process.env.PATH, HOME: m.home }), encoding: "utf8" },
 		);
 		if (run.status !== 0) throw new Error(run.stderr);
 	};
@@ -166,7 +167,7 @@ function shipfrAsync(args: readonly string[], cwd: string, m: M): Promise<{ code
 	return new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, [bin, ...args], {
 			cwd,
-			env: { PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+			env: childEnv({ PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" }),
 			stdio: "ignore",
 		});
 		child.once("error", reject);

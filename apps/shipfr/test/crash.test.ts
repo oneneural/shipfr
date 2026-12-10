@@ -14,6 +14,7 @@ import type {
 	ViewSave,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, type Run, snapshot, success } from "./harness.ts";
 import { alive, bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
@@ -45,13 +46,13 @@ function run(
 	return new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, [via, ...args], {
 			cwd,
-			env: {
+			env: childEnv({
 				PATH: process.env.PATH,
 				HOME: m.home,
 				SHIPFR_HOME: m.data,
 				NO_COLOR: "1",
 				...(crash === undefined ? {} : { SHIPFR_TEST_CRASH: crash }),
-			},
+			}),
 		});
 		let stdout = "";
 		let stderr = "";

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { stopServices } from "../../../test/services.ts";
 import { machine } from "./harness.ts";
 import { alive, bin, startService } from "./service-harness.ts";
@@ -12,7 +13,7 @@ import { alive, bin, startService } from "./service-harness.ts";
 function bootService(m: ReturnType<typeof machine>) {
 	const child = spawn(process.execPath, [bin, "service", "start", "--foreground"], {
 		cwd: m.home,
-		env: { PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+		env: childEnv({ PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" }),
 		detached: true,
 		stdio: "ignore",
 	});

@@ -13,6 +13,7 @@ import type {
 } from "@shipfr/contracts";
 import { afterEach } from "vitest";
 import { budget, describeBudget } from "../../../test/budgets.ts";
+import { childEnv } from "../../../test/child-env.ts";
 import { bindTestPort, portRefused, testPorts } from "../../../test/ports.ts";
 
 // The built `shipfr` binary: the service runs as its own process, as it does for a person.
@@ -33,7 +34,13 @@ export function shipfr(
 ): { code: number | null; stdout: string; stderr: string } {
 	const result = spawnSync(process.execPath, [entry, ...args], {
 		cwd,
-		env: { PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1", ...env },
+		env: childEnv({
+			PATH: process.env.PATH,
+			HOME: m.home,
+			SHIPFR_HOME: m.data,
+			NO_COLOR: "1",
+			...env,
+		}),
 		encoding: "utf8",
 		timeout: 30_000,
 	});

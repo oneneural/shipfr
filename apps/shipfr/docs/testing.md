@@ -161,6 +161,9 @@ Every service a test starts stops after it.
 `harness.ts` stops each service of a machine's data folder (from `service start`, `shipfr open` or an MCP server), after each test and again after the file, before it removes the machine.
 It finds them by the lock and record, and by the data folder in each service process's environment, so a start still booting that no lock names yet is stopped too (`service-teardown.test.ts`): two MCP servers that connect at once can each start one.
 The run's end check (`test/services.ts`) fails the run and names the test if one still runs.
+On Windows, which has no `ps`, the process list comes from CIM through PowerShell; Windows can't show another process's environment, so there each machine's services are found by the lock and record alone, and the end check can't name the test. A process list that can't be read leaves the end check out rather than failing the run.
+
+A process a test starts gets its environment from `childEnv` (`test/child-env.ts`): what the test names (PATH, a temporary HOME, SHIPFR_HOME), and on Windows the system variables a process needs there (SystemRoot, TEMP, TMP and the like) and USERPROFILE, APPDATA and LOCALAPPDATA inside that HOME, so the child never finds the real home.
 
 Every test listener takes its port from the repo's `test/ports.ts` (4300 to 4399):
 
