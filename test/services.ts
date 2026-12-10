@@ -35,14 +35,16 @@ export interface Service {
 }
 
 /**
- * The program and arguments that list the running processes as `<pid> <command line>` lines: `ps` on macOS and
- * Linux; on Windows, which has no `ps`, the node processes from CIM through PowerShell, the script encoded so no
- * quoting reaches it.
+ * A process in a listing. On Windows also its parent's pid and when it started (milliseconds since 1601), which a
+ * teardown there needs (`descendantsOf`); elsewhere those are null.
  */
-export function processListing(platform: NodeJS.Platform): [string, string[]] {
-	if (platform !== "win32") return ["ps", ["-A", "-ww", "-o", "pid=", "-o", "args="]];
-	const script =
-		"Get-CimInstance Win32_Process -Filter \"Name = 'node.exe'\" | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.CommandLine }";
+export interface Listed extends Service {
+	readonly parent: number | null;
+	readonly started: number | null;
+}
+
+/** The program and arguments that run a PowerShell script, encoded so no quoting reaches it. */
+function powershell(script: string): [string, string[]] {
 	return [
 		"powershell.exe",
 		[
@@ -54,19 +56,65 @@ export function processListing(platform: NodeJS.Platform): [string, string[]] {
 	];
 }
 
+/**
+ * The program and arguments that list the running processes: `<pid> <command line>` lines from `ps` on macOS and
+ * Linux; on Windows, which has no `ps`, the node processes from CIM, as `<pid> <parent pid> <start> <command line>`.
+ */
+export function processListing(platform: NodeJS.Platform): [string, string[]] {
+	if (platform !== "win32") return ["ps", ["-A", "-ww", "-o", "pid=", "-o", "args="]];
+	return powershell(
+		"Get-CimInstance Win32_Process -Filter \"Name = 'node.exe'\" | ForEach-Object { '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, $(if ($_.CreationDate) { [long][math]::Floor($_.CreationDate.ToFileTimeUtc() / 10000) } else { 0 }), $_.CommandLine }",
+	);
+}
+
+/** The processes in a listing `processListing` printed for `platform`. */
+export function processesIn(listing: string, platform: NodeJS.Platform): Listed[] {
+	const windows = platform === "win32";
+	const line = windows ? /^\s*(\d+)\s+(\d+)\s+(\d+) ?(.*)$/ : /^\s*(\d+)\s+(.*)$/;
+	const found: Listed[] = [];
+	for (const text of listing.split(/\r?\n/)) {
+		const match = line.exec(text);
+		if (match === null) continue;
+		const [pid, parent, started, command] = windows
+			? match.slice(1)
+			: [match[1], undefined, undefined, match[2]];
+		found.push({
+			pid: Number(pid),
+			parent: parent === undefined ? null : Number(parent),
+			started: started === undefined || started === "0" ? null : Number(started),
+			command: command ?? "",
+		});
+	}
+	return found;
+}
+
 /** The services of the checkout at `checkoutApp` (its apps/shipfr) in a listing `processListing` printed. */
 export function servicesIn(
 	listing: string,
 	checkoutApp: string,
 	platform: NodeJS.Platform,
 ): Service[] {
-	const found: Service[] = [];
-	for (const line of listing.split(/\r?\n/)) {
-		const match = /^\s*(\d+)\s+(.*)$/.exec(line);
-		if (match === null) continue;
-		const [, pid, command] = match;
-		if (pid !== undefined && command !== undefined && isService(command, checkoutApp, platform)) {
-			found.push({ pid: Number(pid), command });
+	return processesIn(listing, platform)
+		.filter((listed) => isService(listed.command, checkoutApp, platform))
+		.map(({ pid, command }) => ({ pid, command }));
+}
+
+/**
+ * The processes `root` started, directly or through processes still running, in a Windows listing. Windows keeps a
+ * process's parent pid after that parent exits, for another process to take, so a process counts only when it started
+ * after the parent it names.
+ */
+export function descendantsOf(root: number, processes: readonly Listed[]): Set<number> {
+	const byPid = new Map(processes.map((listed) => [listed.pid, listed]));
+	const found = new Set<number>();
+	const parents = [root];
+	for (let parent = parents.pop(); parent !== undefined; parent = parents.pop()) {
+		const since = byPid.get(parent)?.started ?? null;
+		for (const listed of processes) {
+			if (listed.parent !== parent || listed.pid === root || found.has(listed.pid)) continue;
+			if (since !== null && (listed.started === null || listed.started < since)) continue;
+			found.add(listed.pid);
+			parents.push(listed.pid);
 		}
 	}
 	return found;
@@ -90,17 +138,34 @@ export function isService(
 	);
 }
 
-/** Every service of this checkout now running. */
-function services(): Service[] {
+/** The processes now running, as `processListing` lists them on this platform. */
+function processesNow(): Listed[] {
 	const [program, args] = processListing(process.platform);
 	const listing = execFileSync(program, args, { encoding: "utf8", windowsHide: true });
-	return servicesIn(listing, app, process.platform);
+	return processesIn(listing, process.platform);
+}
+
+/** Every service of this checkout now running. */
+export function runningServices(): Service[] {
+	return processesNow().filter((listed) => isService(listed.command, app, process.platform));
+}
+
+/** The pid of the process that started `pid`, or null when it no longer runs: `ps` or, on Windows, CIM. */
+export function parentOf(pid: number): number | null {
+	if (process.platform === "win32") {
+		return processesNow().find((listed) => listed.pid === pid)?.parent ?? null;
+	}
+	const parent = execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], {
+		encoding: "utf8",
+	}).trim();
+	return parent === "" ? null : Number(parent);
 }
 
 /** Whether `pid` is now a service of this checkout (a pid in a stale lock may have gone to another process). */
 function isOurService(pid: number): boolean {
 	try {
-		if (process.platform === "win32") return services().some((service) => service.pid === pid);
+		if (process.platform === "win32")
+			return runningServices().some((service) => service.pid === pid);
 		const command = execFileSync("ps", ["-ww", "-o", "args=", "-p", String(pid)], {
 			encoding: "utf8",
 		});
@@ -157,7 +222,9 @@ function pidIn(path: string): number | null {
 /**
  * Stops every service of this checkout for the data folder, however it was started: those its service lock or record
  * names, and every other one whose SHIPFR_HOME is the folder. A lock still being written (a start under way) is
- * waited for, up to `ms`.
+ * waited for, up to `ms`. Windows can't tell another process's environment, so there the other ones are every service
+ * this test worker started, directly or through processes still running: a worker runs one test file, a test at a
+ * time, and its teardown is for that test's machines.
  *
  * The lock names only the service that won it. Two MCP servers connecting at once each start one when neither finds
  * a lock yet; the loser exits once it sees the winner, but it can still be booting when the test ends. Stopped by its
@@ -173,20 +240,29 @@ export async function stopServices(dataFolder: string, ms = 5_000): Promise<void
 	);
 	// A process list that can't be read now (ENOMEM or EAGAIN on a loaded machine) leaves the pids the files name, each
 	// still checked as this checkout's service before it is stopped, so the harness goes on to its next machine; the
-	// run's end check catches anything left. Windows can't tell another process's environment (`dataFolderOf`), so
-	// there the files' pids are all, and the end check catches a start that lost the race.
-	let listed: Service[] = [];
+	// run's end check catches anything left. On Windows a start that lost the race to a service whose starter has
+	// exited is in no file and no longer this worker's: the end check catches it if it is still running then.
+	let listed: Listed[] | null = null;
 	try {
-		if (process.platform !== "win32") listed = services();
+		listed = processesNow();
 	} catch {
 		// The files' pids alone.
 	}
-	for (const service of listed) {
-		if (dataFolderOf(service.pid) === dataFolder) pids.add(service.pid);
+	const ours = listed?.filter((service) => isService(service.command, app, process.platform));
+	if (process.platform === "win32" && listed !== null) {
+		const started = descendantsOf(process.pid, listed);
+		for (const service of ours ?? []) if (started.has(service.pid)) pids.add(service.pid);
+	} else {
+		for (const service of ours ?? []) {
+			if (dataFolderOf(service.pid) === dataFolder) pids.add(service.pid);
+		}
 	}
-	await Promise.all(
-		[...pids].filter((pid) => alive(pid) && isOurService(pid)).map((pid) => stop(pid)),
-	);
+	// On Windows the listing just read tells which pids are services; elsewhere `ps` asks for each.
+	const isOurs = (pid: number): boolean =>
+		process.platform === "win32" && ours !== undefined
+			? ours.some((service) => service.pid === pid)
+			: isOurService(pid);
+	await Promise.all([...pids].filter((pid) => alive(pid) && isOurs(pid)).map((pid) => stop(pid)));
 }
 
 /** Notes that the test now running made a machine at `folder`, so a service left there can be named after it. */
@@ -227,7 +303,7 @@ function testOf(dataFolder: string | null, log: string): string {
 /** The services of this checkout now running, or null when the process list can't be read: never a failed setup. */
 function servicesNow(): Service[] | null {
 	try {
-		return services();
+		return runningServices();
 	} catch {
 		return null;
 	}

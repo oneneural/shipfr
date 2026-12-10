@@ -4,13 +4,10 @@ import {
 	existsSync,
 	lstatSync,
 	mkdirSync,
-	mkdtempSync,
 	readdirSync,
 	readFileSync,
-	realpathSync,
 	rmSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Envelope, FailureEnvelope, SuccessEnvelope } from "@shipfr/contracts";
@@ -18,6 +15,7 @@ import type { UpgradePorts } from "@shipfr/core";
 import type { FileOps } from "@shipfr/store";
 import { afterAll, afterEach, expect } from "vitest";
 import { logMachine, stopServices } from "../../../test/services.ts";
+import { tempRoot } from "../../../test/temp.ts";
 import { main } from "../src/compose.ts";
 import { TEST_STEP } from "./upgrade-step.ts";
 
@@ -41,7 +39,8 @@ const everMade: string[] = [];
 async function clear(folders: readonly string[]): Promise<void> {
 	for (const folder of folders) {
 		await stopServices(join(folder, "home", "shipfr-data"));
-		rmSync(folder, { recursive: true, force: true });
+		// Retried: on Windows a process just stopped can hold the folder for a moment (EPERM, EBUSY).
+		rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
 	}
 }
 
@@ -61,7 +60,7 @@ const NOW = new Date("2026-11-29T12:00:00.500Z");
  * folders copied byte for byte from the fixtures. Nothing touches the real home.
  */
 export function machine() {
-	const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-e2e-")));
+	const root = tempRoot("shipfr-e2e-");
 	made.push(root);
 	everMade.push(root);
 	const { testPath, currentTestName } = expect.getState();

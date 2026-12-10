@@ -14,7 +14,6 @@ import {
 import { join } from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
 import type { ClaimDecision, ClaimRecord, ClaimState } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { spawns } from "../../../test/timeouts.ts";
@@ -191,7 +190,8 @@ describe("claims in runtime.sqlite", () => {
 		await setup.readClaim(KEY);
 		await setup.updateClaim(KEY, TOKEN, keep(null, false));
 		setup.close();
-		const module = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+		// A file URL: import() takes no bare Windows path (D:\...), only a URL (SHIP-364.12).
+		const module = new URL("../src/index.ts", import.meta.url).href;
 		const issues = 20;
 		const start = Date.now() + 400;
 		const racer = (token: string): Promise<string> => {
@@ -235,7 +235,8 @@ describe("claims in runtime.sqlite", () => {
 
 describe("processes opening a new runtime.sqlite at once", spawns, () => {
 	it("all get it set up, with one claim between them and no store.locked or foreign file", async () => {
-		const module = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+		// A file URL: import() takes no bare Windows path (D:\...), only a URL (SHIP-364.12).
+		const module = new URL("../src/index.ts", import.meta.url).href;
 		for (let round = 0; round < 5; round += 1) {
 			// No file yet: every process races to create, check and migrate it, as a first claim can (no project lock).
 			const data = tempFolder();
@@ -431,7 +432,8 @@ describe("holder tokens", () => {
 		spawns,
 		async () => {
 			const data = tempFolder();
-			const module = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+			// A file URL: import() takes no bare Windows path (D:\...), only a URL (SHIP-364.12).
+			const module = new URL("../src/index.ts", import.meta.url).href;
 			const start = Date.now() + 400;
 			const racer = (): Promise<string> => {
 				const script = `

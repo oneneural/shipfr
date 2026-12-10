@@ -46,6 +46,8 @@ The end-to-end tests copy the byte-exact projects in `test/fixtures/` into a new
 - the files `issue create` writes, in `create-expected/`;
 - broken descriptors.
 
+The temporary folder is a real path from the root's `test/temp.ts` (`tempRoot`), as ShipFR records one: the native real path, which on Windows also expands an 8.3 short name such as `RUNNER~1`.
+
 They run every command in-process and check:
 
 - text, JSON and exit codes, and that read commands change nothing;
@@ -112,6 +114,7 @@ The web app's own tests and the rest of the browser tests: [apps/web/docs/testin
 
 `crash.test.ts` kills a real `shipfr` process with SIGKILL at each step of an issue create and edit: after the journal entry, after the temporary files, after the rename or link, before the receipt.
 It goes through `test/crash-entry.ts`: the real app with a test-only way to stop itself, which never ships.
+Before each kill it names the step on standard error, and `test/crash-point.ts` tells the kill from any other end: SIGKILL on macOS and Linux, exit code 1 and no signal on Windows.
 The built binary then retries with the same key: one consistent file, no temporary file, exactly one receipt.
 
 It also covers:
@@ -161,7 +164,10 @@ Every service a test starts stops after it.
 `harness.ts` stops each service of a machine's data folder (from `service start`, `shipfr open` or an MCP server), after each test and again after the file, before it removes the machine.
 It finds them by the lock and record, and by the data folder in each service process's environment, so a start still booting that no lock names yet is stopped too (`service-teardown.test.ts`): two MCP servers that connect at once can each start one.
 The run's end check (`test/services.ts`) fails the run and names the test if one still runs.
-On Windows, which has no `ps`, the process list comes from CIM through PowerShell; Windows can't show another process's environment, so there each machine's services are found by the lock and record alone, and the end check can't name the test. A process list that can't be read leaves the end check out rather than failing the run.
+On Windows, which has no `ps`, the process list comes from CIM through PowerShell, with each process's parent and start.
+Windows can't show another process's environment, so there a machine's services are those the lock and record name and every service the test worker started, directly or through processes still running; a start whose starter has already exited is left to the end check, which can't name the test there.
+A process list that can't be read leaves the end check out rather than failing the run.
+`mcp.test.ts` reads a process's parent and the running services through the same helpers (`parentOf`, `runningServices`), not `ps` or `pgrep`.
 
 A process a test starts gets its environment from `childEnv` (`test/child-env.ts`): what the test names (PATH, a temporary HOME, SHIPFR_HOME), and on Windows the system variables a process needs there (SystemRoot, TEMP, TMP and the like) and USERPROFILE, APPDATA and LOCALAPPDATA inside that HOME, so the child never finds the real home.
 

@@ -1,18 +1,9 @@
-import {
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	realpathSync,
-	renameSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type WatchMount, watchMountOf } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { ARRIVAL_MS, diagnosed, waitsForFileEvents } from "../../../test/file-events.ts";
+import { tempRoot } from "../../../test/temp.ts";
 import {
 	createFileContentStore,
 	type FolderHint,
@@ -34,7 +25,7 @@ afterEach(() => {
 });
 
 function project(withIssues = true): { root: string; issues: string } {
-	const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-watch-")));
+	const root = tempRoot("shipfr-watch-");
 	made.push(root);
 	const issues = join(root, ".shipfr", "issues");
 	mkdirSync(withIssues ? issues : join(root, ".shipfr"), { recursive: true });
@@ -170,7 +161,7 @@ describe("watchProjectFolders", waitsForFileEvents, () => {
 	});
 
 	it("hints the delete of a descriptor ShipFR created", async () => {
-		const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-watch-")));
+		const root = tempRoot("shipfr-watch-");
 		made.push(root);
 		mkdirSync(join(root, ".shipfr", "issues"), { recursive: true });
 		const descriptor = join(root, ".shipfr", "project.md");
@@ -461,7 +452,7 @@ describe("watchProjectFolders", waitsForFileEvents, () => {
 	});
 
 	it("is current while .shipfr is missing, and no longer once it appears", () => {
-		const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-watch-")));
+		const root = tempRoot("shipfr-watch-");
 		made.push(root);
 		const w = watching(root);
 		expect(w.watch.current()).toBe(true);

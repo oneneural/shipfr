@@ -7,18 +7,21 @@
 // - `temp`: once the temporary files are written and flushed, before the rename (an edit) or link (a create);
 // - `renamed`: just after that rename or link;
 // - `receipt`: after the write and its read-back, just before the entry ends with the receipt.
-// Without the variable it is `shipfr`. A service it starts runs this file too, with the same variable.
+// Without the variable it is `shipfr`. A service it starts runs this file too, with the same variable. Before each kill
+// it names the step on standard error (crash-point.ts), since on Windows a kill ends a process as a failure does.
 // SHIPFR_TEST_RESTORE kills a `backup restore` after one of its steps (ADR 0032): `files` (written in the temporary
 // folder), `rename`, `runtime`, `registry` or `key` (trusted at the terminal). SHIPFR_TEST_TTY=1 makes standard input
 // and output read as a terminal, for a restore that asks to trust its key.
 // SHIPFR_TEST_UPGRADE=1 gives `project upgrade` the test-only step (`upgrade-step.ts`, ADR 0032 call 8), and
 // SHIPFR_TEST_UPGRADE_KILL=N kills it once it has written N files.
+import { writeSync } from "node:fs";
 import { link, open, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import process from "node:process";
 import type { RuntimeStore } from "@shipfr/core";
 import type { FileOps } from "@shipfr/store";
 import { main } from "../src/compose.ts";
+import { crashLine } from "./crash-point.ts";
 import { TEST_STEP } from "./upgrade-step.ts";
 
 const at = process.env.SHIPFR_TEST_CRASH ?? "";
@@ -26,7 +29,9 @@ const restoreAt = process.env.SHIPFR_TEST_RESTORE ?? "";
 const tty = process.env.SHIPFR_TEST_TTY === "1";
 const upgrading = process.env.SHIPFR_TEST_UPGRADE === "1";
 const upgradeKill = Number(process.env.SHIPFR_TEST_UPGRADE_KILL ?? "0");
-const die = (): never => {
+const die = (point: string): never => {
+	// Written at once, so it is out before the kill.
+	writeSync(2, `${crashLine(point)}\n`);
 	process.kill(process.pid, "SIGKILL");
 	throw new Error("unreachable");
 };
@@ -38,9 +43,9 @@ const place =
 	async (...args: A): Promise<void> => {
 		const first = !placed;
 		placed = true;
-		if (first && at === "temp") die();
+		if (first && at === "temp") die(at);
 		await call(...args);
-		if (first && at === "renamed") die();
+		if (first && at === "renamed") die(at);
 	};
 const fileOps: FileOps = { open, unlink, rename: place(rename), link: place(link) };
 
@@ -59,7 +64,7 @@ const runtime = (store: RuntimeStore): RuntimeStore => ({
 	readAllClaims: (projectUids) => store.readAllClaims(projectUids),
 	updateClaim: async (key, token, decide) => {
 		const updated = await store.updateClaim(key, token, decide);
-		if (at === "claimed") die();
+		if (at === "claimed") die(at);
 		return updated;
 	},
 	readFence: (key, token) => store.readFence(key, token),
@@ -73,11 +78,11 @@ const runtime = (store: RuntimeStore): RuntimeStore => ({
 		store.checkInRunner(projectUid, runner, instance, at),
 	beginWrite: async (entry) => {
 		const id = await store.beginWrite(entry);
-		if (at === "journaled") die();
+		if (at === "journaled") die(at);
 		return id;
 	},
 	endWrite: async (id, end, now) => {
-		if (at === "receipt") die();
+		if (at === "receipt") die(at);
 		await store.endWrite(id, end, now);
 	},
 });
@@ -105,7 +110,7 @@ process.exitCode = await main({
 				upgrade: {
 					steps: [TEST_STEP],
 					afterFile: (written: number) => {
-						if (written === upgradeKill) die();
+						if (written === upgradeKill) die(`upgrade file ${written}`);
 					},
 				},
 			}
@@ -114,7 +119,7 @@ process.exitCode = await main({
 		? {}
 		: {
 				restoreStep: (step: string) => {
-					if (step === restoreAt) die();
+					if (step === restoreAt) die(`restore ${step}`);
 				},
 			}),
 });
