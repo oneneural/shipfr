@@ -581,6 +581,7 @@ Every `shipfr` process, a command, the service or the MCP server, starts by turn
 
 `createGitReader` answers which work tree, repository and branch a folder is in, for [ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md):
 one `git --no-optional-locks -c core.fsmonitor=false rev-parse --path-format=absolute --git-common-dir --show-toplevel --symbolic-full-name HEAD` in the folder, with every `GIT_*` variable removed from the environment and a 5-second limit.
+Every Git call names its folder with `-C <folder> -c core.longpaths=true` and starts in the folder's root (`/`, `C:\`), so a folder whose path passes Windows' 260 characters is reached too ([ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#long-paths-ship-197)); Git's `cannot change to` reads as a folder that doesn't exist.
 A detached HEAD asks once more for its commit, an unborn branch for its ref (`git symbolic-ref -q HEAD`).
 Paths come back as real paths.
 A folder outside a work tree (or a bare repository, or a folder that doesn't exist) is `none`; no `git` binary, a timeout or any other failure is `unavailable`.
