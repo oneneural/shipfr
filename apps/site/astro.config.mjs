@@ -69,6 +69,7 @@ export default defineConfig({
 						"docs/reference/cli",
 						"docs/reference/mcp-tools",
 						{ label: "HTTP API", slug: "docs/reference/http-api" },
+						"docs/file-format",
 					],
 				},
 				{ label: "more", items: [{ label: "Changelog", link: "/changelog/" }] },

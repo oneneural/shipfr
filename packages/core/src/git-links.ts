@@ -221,15 +221,18 @@ const pullRequestUrl: ValueCheck = (value) => {
 		: { code: "validation.bad_value", expected: "an https URL with no user, query or fragment" };
 };
 
-const positiveInteger: ValueCheck = (value) =>
-	typeof value === "number" && Number.isSafeInteger(value) && value > 0
-		? null
-		: { code: "validation.wrong_type", expected: "a whole number from 1" };
+/** A whole number from `min`: any other type is wrong_type, a whole number out of range is bad_value. */
+const wholeNumberFrom =
+	(min: number): ValueCheck =>
+	(value) =>
+		typeof value !== "number" || !Number.isInteger(value)
+			? { code: "validation.wrong_type", expected: `a whole number from ${min}` }
+			: Number.isSafeInteger(value) && value >= min
+				? null
+				: { code: "validation.bad_value", expected: `a whole number from ${min}` };
 
-const count: ValueCheck = (value) =>
-	typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-		? null
-		: { code: "validation.wrong_type", expected: "a whole number from 0" };
+const positiveInteger = wholeNumberFrom(1);
+const count = wholeNumberFrom(0);
 
 const changedPaths: ValueCheck = (value) => {
 	if (!Array.isArray(value)) return { code: "validation.wrong_type", expected: "a list of paths" };

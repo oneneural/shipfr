@@ -542,6 +542,33 @@ describe("reading Git links", () => {
 		});
 	});
 
+	it("gives a whole number out of range bad_value, and any other number wrong_type, as files.md says", async () => {
+		const { api, content } = atlas();
+		const at = (minute: number, changes: Record<string, string>): Record<string, string> => ({
+			created_at: `"2026-11-30T10:0${minute}:00Z"`,
+			branch: `"atl-1-work-${minute}"`,
+			...changes,
+		});
+		content
+			.gitLink(ROOT, "ATL-1-g1.md", linkText("ATL-1-g1", 1, at(1, { number: "0" })))
+			.gitLink(ROOT, "ATL-1-g2.md", linkText("ATL-1-g2", 1, at(2, { paths_truncated: "-1" })))
+			.gitLink(ROOT, "ATL-1-g3.md", linkText("ATL-1-g3", 1, at(3, { number: "1.5" })))
+			.gitLink(ROOT, "ATL-1-g4.md", linkText("ATL-1-g4", 1, at(4, { paths_truncated: '"2"' })))
+			.gitLink(ROOT, "ATL-1-g5.md", linkText("ATL-1-g5", 1, at(5, { number: "9007199254740992" })))
+			.gitLink(ROOT, "ATL-1-g6.md", linkText("ATL-1-g6", 1, at(6, { paths_truncated: "0" })));
+		const listed = value(await api.listGitLinks({ scope, ref: "ATL-1" }));
+		expect(
+			listed.records.map((link) => link.diagnostics.map((d) => [d.code, d.key])),
+		).toStrictEqual([
+			[["validation.bad_value", "number"]],
+			[["validation.bad_value", "paths_truncated"]],
+			[["validation.wrong_type", "number"]],
+			[["validation.wrong_type", "paths_truncated"]],
+			[["validation.bad_value", "number"]],
+			[],
+		]);
+	});
+
 	it("carries them on issue show, warns of a record with errors, and never changes the revision", async () => {
 		const { api } = linked();
 		const before = value(await api.showIssue({ scope, ref: "ATL-1" }));

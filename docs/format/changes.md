@@ -1,0 +1,22 @@
+# Changes
+
+The spec's own changes, newest first. Format 1 has no version but `schema_version: 1`, so this page is how another tool learns what changed and when ShipFR started reading it.
+
+## What gets an entry
+
+- **A change that keeps `schema_version: 1`:** a reserved key gets a meaning, or a new optional key that a format 1 reader can ignore without misreading or damaging a file ([versioning](versioning.md#when-the-version-changes)).
+- **A diagnostic code renamed, or its severity changed,** since other tools compare them ([conformance](conformance.md)).
+- **A rule made stricter or looser,** when a file one reader accepts would be judged otherwise.
+
+Each entry is dated, names the first ShipFR release that reads the change, and lands in the pull request that changes the spec, its schema and the [corpus](conformance.md#the-corpus) together.
+A change that raises `schema_version` starts format 2 beside this one instead.
+Wording, examples and new corpus cases that pin what the spec already says get no entry.
+
+## Entries
+
+### 2026-12-10: format 1 is published
+
+- **First read by:** the first ShipFR release after 0.12.0-pre.1, the one whose changelog lists `shipfr project check`.
+- **What:** this specification, its JSON Schemas and its conformance corpus describe format 1 from then on. Every file ShipFR has written is format 1.
+- **Before it,** format 1 was described by [ADR 0001](../adr/0001-file-format-v1.md) and its dated amendments.
+  Where ShipFR's reading of a file changed so that the spec could follow the ADRs, [ADR 0037](../adr/0037-the-published-file-format-its-corpus-schemas-and-project-check.md#the-code-is-fixed) lists each change; where the spec follows the code, it says so too.

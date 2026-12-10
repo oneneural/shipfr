@@ -1,0 +1,58 @@
+---
+title: File format
+description: ShipFR's files are a published format, with a specification, a JSON Schema for each kind of file and a conformance corpus, so another tool can read, write and edit them as ShipFR does.
+---
+
+import ComingSoon from "../../../components/docs/ComingSoon.astro";
+
+A ShipFR project is plain Markdown files with YAML frontmatter, in a `.shipfr/` folder you commit with your code.
+Their format is published: **ShipFR project format 1**, the format every file's `schema_version: 1` names.
+Any tool can read, write and edit the files, and check its work against ShipFR's own answers.
+
+## Who it is for
+
+- **Authors of tools and scripts** that read a project's issues, write records into it, or edit it: a converter, a report, a bot, another editor.
+- **Coding agents** that write the files directly rather than through the CLI or MCP.
+- **Anyone who wants their data to outlive ShipFR.** The files are the project, and the format says what each key means without ShipFR.
+
+To bring issues in from another tracker, you don't need the format: write an [import bundle](/docs/importing/#import-from-any-tracker), and ShipFR writes the files.
+
+## What it holds
+
+The specification is in the repository, at [`docs/format/`](https://github.com/oneneural/shipfr/blob/main/docs/format/README.md):
+
+| Part | Holds |
+| --- | --- |
+| [Layout](https://github.com/oneneural/shipfr/blob/main/docs/format/layout.md) and [files](https://github.com/oneneural/shipfr/blob/main/docs/format/files.md) | Every folder under `.shipfr/`, encoding, frontmatter, YAML, values, and which parts of a body have meaning |
+| [Identity](https://github.com/oneneural/shipfr/blob/main/docs/format/identity.md), [links](https://github.com/oneneural/shipfr/blob/main/docs/format/links.md) and [versioning](https://github.com/oneneural/shipfr/blob/main/docs/format/versioning.md) | UIDs and readable IDs, every link and wiki link, and what a newer file means |
+| [The descriptor](https://github.com/oneneural/shipfr/blob/main/docs/format/project.md), [issues](https://github.com/oneneural/shipfr/blob/main/docs/format/issues.md) and [workflows](https://github.com/oneneural/shipfr/blob/main/docs/format/workflows.md) | Each file kind's keys, with what a bad value gives |
+| [Planning records](https://github.com/oneneural/shipfr/blob/main/docs/format/planning.md) and [records of work](https://github.com/oneneural/shipfr/blob/main/docs/format/records.md) | Milestones, epics, cycles, releases and views; comments, reviews, evidence, Git links, requests, controls and executions |
+| [Import config files](https://github.com/oneneural/shipfr/blob/main/docs/format/imports.md) and [documents](https://github.com/oneneural/shipfr/blob/main/docs/format/documents.md) | The mapping an import reads, and the record and lifecycle keys of your documents and decisions |
+| [Conformance](https://github.com/oneneural/shipfr/blob/main/docs/format/conformance.md) and [changes](https://github.com/oneneural/shipfr/blob/main/docs/format/changes.md) | How a tool proves it conforms, and every change since the format was published |
+
+Every rule says which diagnostic a broken file gets, an error, a warning or a note, and the codes are part of the format.
+
+## Check your work
+
+- **JSON Schemas.** [`docs/format/schemas/`](https://github.com/oneneural/shipfr/blob/main/docs/format/schemas/README.md) holds a Draft 2020-12 schema for each kind of file's frontmatter. A file that fails its schema is invalid; passing it is not enough, since the rules that compare files are in the specification.
+- **The conformance corpus.** [`docs/format/conformance/`](https://github.com/oneneural/shipfr/tree/main/docs/format/conformance) holds small projects with the result every reader must give, and edits with the exact bytes every editor must produce. A runner in any language reads its `expected.json` files and compares; [conformance](https://github.com/oneneural/shipfr/blob/main/docs/format/conformance.md) says how. ShipFR runs the whole corpus on every change to its code.
+
+### shipfr project check
+
+<ComingSoon />
+
+`shipfr project check` checks every file of a project folder against the format, registered or not, and changes nothing:
+
+```sh
+shipfr project check path/to/project
+shipfr project check path/to/project --json
+```
+
+It lists each file with its errors, warnings and notes, and exits 0 with no error and 5 with any.
+Its `--json` answer is what the corpus compares, so you can run it on the files your tool wrote, or on a corpus case, and diff it with your own reader.
+
+## Versions
+
+The format changes only in ways a format 1 reader can ignore safely: a reserved key gets a meaning, or a new optional key appears. Each change is a dated entry in [changes](https://github.com/oneneural/shipfr/blob/main/docs/format/changes.md), naming the first release that reads it.
+A change a format 1 reader could misread starts format 2, with format 1 kept beside it and an upgrade for your projects.
+A file with a newer `schema_version` than your ShipFR knows is shown read-only and never written, so update ShipFR.
