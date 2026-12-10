@@ -20,7 +20,11 @@ import { bin, shipfr, startService } from "./service-harness.ts";
 // listed by the client itself and checked with `shipfr mcp doctor`, plain and read-only. Everything runs in a temporary
 // HOME, CODEX_HOME and XDG folders, the client gets only the environment written here (never the caller's profile),
 // and no model is called. A client not on PATH is skipped, as in CI, which has none. The guide's table of tested
-// clients ("Tested clients" in connect-an-agent.mdx) names exactly these clients, and each installed one's version.
+// clients ("Tested clients" in connect-an-agent.mdx) names exactly these clients. An installed client whose version
+// isn't the table's is a warning on stderr, since clients update themselves often and that is no fault of the change
+// under test. With SHIPFR_TEST_CLIENT_VERSIONS=1, the run that refreshes the table, the mismatch fails instead:
+// `SHIPFR_TEST_CLIENT_VERSIONS=1 pnpm vitest run --project shipfr apps/shipfr/test/mcp-real-clients.test.ts`, then set
+// the row's version, platform and date to what it printed.
 
 interface RealClient {
 	/** The name the guide's table gives it. */
@@ -141,12 +145,15 @@ function rows(): string[][] {
 	);
 }
 
+/** Whether this run refreshes the guide's table, so a version that isn't the table's fails (SHIPFR_TEST_CLIENT_VERSIONS). */
+const REFRESHING = !["", "0", undefined].includes(process.env.SHIPFR_TEST_CLIENT_VERSIONS);
+
 /** The clients given their tests below, each by `forClient`. */
 const described = new Set<string>();
 
 /**
- * The tests of one client in CLIENTS, skipped when it isn't on PATH: first that the guide's table names the version
- * found, then `body`'s.
+ * The tests of one client in CLIENTS, skipped when it isn't on PATH: first the guide's table against the version found
+ * (a warning, or a failure under SHIPFR_TEST_CLIENT_VERSIONS), then `body`'s.
  */
 function forClient(name: string, body: () => void): void {
 	const c = CLIENTS.find((each) => each.name === name);
@@ -158,12 +165,17 @@ function forClient(name: string, body: () => void): void {
 			version = tested(c);
 		});
 
-		it("is the version the guide's table names", () => {
+		it("is the version the guide's table names, or says it isn't", () => {
 			const row = rows().find((cells) => cells[0] === name);
-			expect(
-				row?.[1],
-				`${GUIDE} names ${name} ${row?.[1] ?? "(no row)"}, but ${version} is installed: once the tests below pass, update its row's version, platform and date`,
-			).toBe(version);
+			if (row?.[1] === version) return;
+			const message = `${GUIDE} names ${name} ${row?.[1] ?? "(no row)"}, but ${version} is installed: once the tests below pass, update its row's version, platform and date`;
+			if (!REFRESHING) {
+				process.stderr.write(
+					`Warning: ${message} (SHIPFR_TEST_CLIENT_VERSIONS=1 makes this fail)\n`,
+				);
+				return;
+			}
+			expect(row?.[1], message).toBe(version);
 		});
 
 		body();

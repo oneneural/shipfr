@@ -242,7 +242,8 @@ How you answer: [Review and handoffs](/docs/review-and-handoffs/#answer-an-agent
 
 A client is listed here only when a test ran against it, and with the version tested.
 The test (`apps/shipfr/test/mcp-real-clients.test.ts` in the repository) runs each installed client in a temporary `HOME`, `CODEX_HOME` and XDG folders: it adds ShipFR's entry, has the client list its servers, and runs `shipfr mcp doctor`, each plain and with `--read-only`. No model is called, and no listing needed an account or the network.
-The test fails when an installed client's version isn't the one in this table, so a row changes only after a run.
+An installed client whose version isn't this table's is a warning, because clients update themselves often.
+A row is refreshed by a run with `SHIPFR_TEST_CLIENT_VERSIONS=1`, under which that mismatch fails: once every check passes, its version, platform and date become the ones the run printed.
 
 | Client | Version | Platform | Tested | What was checked |
 | --- | --- | --- | --- | --- |
