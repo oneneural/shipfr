@@ -504,6 +504,10 @@ export class MemoryContent implements ContentStore {
 		return this.folders.has(resolved) ? resolved : null;
 	}
 
+	async folderExists(root: string, path: string): Promise<boolean> {
+		return this.folders.has(this.real(posix.join(root, path)));
+	}
+
 	async findProjectRoot(start: string): Promise<string | null> {
 		for (let dir = start; ; dir = posix.dirname(dir)) {
 			if (this.descriptors.has(dir)) return dir;

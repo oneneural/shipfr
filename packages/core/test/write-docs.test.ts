@@ -127,12 +127,39 @@ describe("createDoc", () => {
 		["docs/a.txt", "not_markdown"],
 		["archive/new.md", "read_only"],
 		["odd/new.md", "read_only"],
+		// Names Windows can't hold, refused on every system (ADR 0036, SHIP-364.3).
+		["docs/con.md", "windows_name"],
+		["docs/nul.md", "windows_name"],
+		["docs/CON.md", "windows_name"],
+		["docs/Lpt9.notes.md", "windows_name"],
+		["docs/con/a.md", "windows_name"],
+		["docs/notes./a.md", "windows_name"],
+		["docs/notes /a.md", "windows_name"],
+		["docs/what?.md", "windows_name"],
+		["docs/a<b>.md", "windows_name"],
 	])("refuses %s (%s) and writes nothing", async (path, reason) => {
 		const { api, content } = atlas();
 		const failed = error(await api.createDoc({ scope, path, body: "x\n" }));
 		expect(failed.code).toBe("invalid_input");
 		expect(failed.details?.reason).toBe(reason);
 		expect(content.documentWrites).toStrictEqual([]);
+	});
+
+	it("puts a document in a folder already there whatever its name, and refuses only the folders it makes (SHIP-364.3)", async () => {
+		const { api, content, text } = atlas();
+		// A mount's folders made before the rule, or on another system: the person's, used as they are.
+		content.document(ROOT, "docs/Notes: inbox/old.md", "old\n").folder(`${ROOT}/docs/drafts.`);
+		const made = value(await api.createDoc({ scope, path: "docs/Notes: inbox/a.md", body: "a\n" }));
+		expect(made.document.path).toBe("docs/Notes: inbox/a.md");
+		expect(text("docs/Notes: inbox/a.md")).toBe("a\n");
+		value(await api.createDoc({ scope, path: "docs/drafts./b.md", body: "b\n" }));
+		// A folder it would make below one already there is still checked, and so is the file's own name.
+		for (const path of ["docs/Notes: inbox/new: one/c.md", "docs/Notes: inbox/con.md"]) {
+			expect(error(await api.createDoc({ scope, path, body: "x\n" })).details).toMatchObject({
+				reason: "windows_name",
+				path,
+			});
+		}
 	});
 
 	it("never writes over a file: conflict.document_exists", async () => {

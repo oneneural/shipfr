@@ -25,6 +25,7 @@ import { childEnv } from "../../../test/child-env.ts";
 import { refusedRealHome } from "../../../test/real-home-guard.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
+import { tilded } from "./tilde.ts";
 
 // SHIP-282.3: projects in the ShipFR home (ADR 0016). `shipfr project create` makes one, `shipfr home` shows the home,
 // `home set` and SHIPFR_PROJECTS_HOME move it, and `project list` says where each project lives.
@@ -80,7 +81,7 @@ describe("shipfr project create", () => {
 		const run = await m.run(["project", "create", "ATL", "--name", "Atlas"]);
 		expect(run).toStrictEqual({
 			code: 0,
-			stdout: `Created ATL  Atlas in ~/ShipFR/atlas\nUID     ${FIRST_UID}\nMounts  docs, decisions\nHome    ~/ShipFR, not a Git repository\n`,
+			stdout: `Created ATL  Atlas in ${tilded("ShipFR", "atlas")}\nUID     ${FIRST_UID}\nMounts  docs, decisions\nHome    ${tilded("ShipFR")}, not a Git repository\n`,
 			stderr: "",
 		});
 		expect(readFileSync(join(atlas, ".shipfr", "project.md"), "utf8")).toBe(ATLAS_DESCRIPTOR);
@@ -146,7 +147,7 @@ describe("shipfr project create", () => {
 			],
 		});
 		expect((await m.run(["project", "create", "ATL"])).stdout).toContain(
-			"Home    ~/ShipFR, branch main, 2 uncommitted paths: commit them in ~/ShipFR when ready (ShipFR doesn't)\n",
+			`Home    ${tilded("ShipFR")}, branch main, 2 uncommitted paths: commit them in ${tilded("ShipFR")} when ready (ShipFR doesn't)\n`,
 		);
 	});
 
@@ -229,8 +230,7 @@ describe("shipfr home", () => {
 		const shown = await m.run(["home"]);
 		expect(shown).toStrictEqual({
 			code: 0,
-			stdout:
-				"Home  ~/ShipFR (the default; not created yet: `shipfr project create` creates it)\nGit   not a Git repository\n\nNo projects in the home yet: `shipfr project create KEY --name NAME` makes one.\n",
+			stdout: `Home  ${tilded("ShipFR")} (the default; not created yet: \`shipfr project create\` creates it)\nGit   not a Git repository\n\nNo projects in the home yet: \`shipfr project create KEY --name NAME\` makes one.\n`,
 			stderr: "",
 		});
 		const json = success<HomeInfo>(await m.run(["home", "--json"]));
@@ -329,8 +329,8 @@ describe("shipfr home", () => {
 		const human = await m.run(["home"]);
 		expect(human.stdout).toBe(
 			[
-				"Home  ~/ShipFR (the default)",
-				"Git   branch main, 5 uncommitted paths: commit them in ~/ShipFR when ready (ShipFR doesn't)",
+				`Home  ${tilded("ShipFR")} (the default)`,
+				`Git   branch main, 5 uncommitted paths: commit them in ${tilded("ShipFR")} when ready (ShipFR doesn't)`,
 				"",
 				"FOLDER    KEY  NAME",
 				"atl       ATL  ATL    registered",
@@ -385,7 +385,7 @@ describe("shipfr home", () => {
 
 		const human = await m.run(["home", "set", join(m.home, "ShipFR")]);
 		expect(human.stdout).toBe(
-			"Set the home\nHome  ~/ShipFR\nWas   ~/work/projects\nProjects already registered stay where they are; `shipfr project create` makes new ones here.\n",
+			`Set the home\nHome  ${tilded("ShipFR")}\nWas   ${tilded("work", "projects")}\nProjects already registered stay where they are; \`shipfr project create\` makes new ones here.\n`,
 		);
 	});
 
@@ -427,7 +427,7 @@ describe("shipfr home", () => {
 			source: "env",
 		});
 		expect((await m.runWith(env, ["workspace"])).stdout).toContain(
-			"Home         ~/elsewhere (SHIPFR_PROJECTS_HOME)\n",
+			`Home         ${tilded("elsewhere")} (SHIPFR_PROJECTS_HOME)\n`,
 		);
 
 		const set = success<SetHomeResult>(await m.runWith(env, ["home", "set", "next", "--json"]));
@@ -488,10 +488,10 @@ describe("shipfr project list", () => {
 		expect((await m.run(["project", "list"])).stdout).toBe(
 			[
 				"KEY   NAME    ISSUES  IN      PATH",
-				"ATL   Atlas   5       folder  ~/dev/atlas",
-				"SHIP  ShipFR  0       home    ~/ShipFR/shipfr",
+				`ATL   Atlas   5       folder  ${tilded("dev", "atlas")}`,
+				`SHIP  ShipFR  0       home    ${tilded("ShipFR", "shipfr")}`,
 				"",
-				"2 projects, 1 in the home (~/ShipFR)",
+				`2 projects, 1 in the home (${tilded("ShipFR")})`,
 				"",
 			].join("\n"),
 		);

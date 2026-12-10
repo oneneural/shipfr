@@ -44,6 +44,11 @@ export interface CliIo {
 	readonly argv: readonly string[];
 	readonly cwd: string;
 	readonly env: Readonly<Record<string, string | undefined>>;
+	/**
+	 * The user's home folder as given and its real path when that differs, each shown as `~` (SHIP-364.3). None: `HOME`
+	 * alone.
+	 */
+	readonly homes?: readonly string[];
 	readonly stdin: InputStream;
 	/** The bytes of a file a command names, such as `--body-file notes.md`, relative to `cwd`. */
 	readFile(path: string): Promise<Uint8Array>;

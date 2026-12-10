@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
+import { parse } from "node:path";
 import type { CheckoutRead, CommitRead, GitRead, GitReader, Place, PlacesRead } from "@shipfr/core";
 
 export interface GitReaderOptions {
@@ -9,6 +10,8 @@ export interface GitReaderOptions {
 	readonly timeoutMs?: number;
 	/** The program to run; tests pass another. */
 	readonly command?: string;
+	/** The system Git runs on: on Windows a folder whose path is too long for Git to enter is refused (ADR 0036). */
+	readonly platform?: NodeJS.Platform;
 }
 
 /** What one Git call answered: its output, or why it failed. */
@@ -35,19 +38,21 @@ export function createGitReader({
 	env,
 	timeoutMs = 5000,
 	command = "git",
+	platform = "linux",
 }: GitReaderOptions): GitReader {
-	const clean: Record<string, string> = {};
-	for (const [name, value] of Object.entries(env)) {
-		if (value !== undefined && !name.startsWith("GIT_")) clean[name] = value;
-	}
+	const clean = gitEnv(env);
 
-	const run = (cwd: string, args: readonly string[], input?: string): Promise<Ran> =>
-		new Promise((resolve) => {
+	const run = async (folder: string, args: readonly string[], input?: string): Promise<Ran> => {
+		// A folder that isn't there is missing, whatever language Git would say it in.
+		if (!(await exists(folder))) return refused(`${folder} is not there`, true);
+		const tooLong = gitCantEnter(folder, platform);
+		if (tooLong !== null) return refused(tooLong, false);
+		return new Promise((resolve) => {
 			const child = execFile(
 				command,
-				["--no-optional-locks", "-c", "core.fsmonitor=false", ...args],
+				[...inFolder(folder), "--no-optional-locks", "-c", "core.fsmonitor=false", ...args],
 				{
-					cwd,
+					cwd: shortCwd(folder),
 					env: clean,
 					timeout: timeoutMs,
 					encoding: "utf8",
@@ -63,8 +68,8 @@ export function createGitReader({
 					const code = (error as { code?: unknown }).code;
 					resolve({
 						ok: false,
-						// ENOENT for the program itself; a missing cwd shows up the same way, and is checked by the caller.
-						missing: code === "ENOENT",
+						// ENOENT for the program itself; a missing folder shows up the same way, and is checked by the caller.
+						missing: code === "ENOENT" || isMissingFolder(String(stderr)),
 						timedOut: error.killed === true,
 						exitCode: typeof code === "number" ? code : null,
 						stderr: String(stderr),
@@ -76,6 +81,7 @@ export function createGitReader({
 			child.stdin?.on("error", () => undefined);
 			child.stdin?.end(input ?? "");
 		});
+	};
 
 	const inspect = async (folder: string): Promise<GitRead> => {
 		const ran = await run(folder, [
@@ -380,4 +386,55 @@ function subjectOf(object: string): string | null {
 
 function firstLine(text: string): string {
 	return text.trim().split("\n")[0] ?? "";
+}
+
+/**
+ * Git runs in a folder through `-C`, from a short working folder, the folder's root (ADR 0036, long paths): Windows
+ * can't start a process in a folder whose path passes 260 characters, while Git reaches one with `core.longpaths`.
+ */
+export function inFolder(folder: string): string[] {
+	return ["-C", folder, "-c", "core.longpaths=true"];
+}
+
+/** The working folder Git starts in: the root of the folder it works in, which always exists and is short. */
+export function shortCwd(folder: string): string {
+	return parse(folder).root || folder;
+}
+
+/** A call refused before Git runs: `missing` for a folder that isn't there, else with why. */
+function refused(message: string, missing: boolean): Ran {
+	return { ok: false, missing, timedOut: false, exitCode: null, stderr: "", message };
+}
+
+/**
+ * The environment Git runs with: every `GIT_*` variable removed, so a hook's `GIT_DIR` can't point it elsewhere, and
+ * its messages in English (`LC_ALL=C`, which makes gettext ignore `LANGUAGE`), since ShipFR reads a few of them.
+ */
+export function gitEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
+	const clean: Record<string, string> = {};
+	for (const [name, value] of Object.entries(env)) {
+		if (value !== undefined && !name.startsWith("GIT_") && name !== "LANGUAGE") clean[name] = value;
+	}
+	clean.LC_ALL = "C";
+	return clean;
+}
+
+/**
+ * The longest folder path Git for Windows enters: `-C` changes folder while Git reads its options, before
+ * `core.longpaths` is read, so a folder of MAX_PATH less 12 characters or more is refused (ADR 0036, long paths).
+ */
+const WINDOWS_GIT_FOLDER_MAX = 247;
+
+/**
+ * Why Git can't be run in `folder` on `platform`, or null when it can: on Windows, a folder whose path passes
+ * {@link WINDOWS_GIT_FOLDER_MAX} characters is refused before Git runs, so nothing is half done (ADR 0036).
+ */
+export function gitCantEnter(folder: string, platform: NodeJS.Platform): string | null {
+	if (platform !== "win32" || folder.length <= WINDOWS_GIT_FOLDER_MAX) return null;
+	return `Git can't enter ${folder} on Windows: its path is ${folder.length} characters, past the ${WINDOWS_GIT_FOLDER_MAX} Git can enter. Move the project to a shorter path to use Git with it`;
+}
+
+/** True when Git said it can't enter the folder `-C` names: the folder is gone, as a missing working folder was. */
+function isMissingFolder(stderr: string): boolean {
+	return /^fatal: cannot change to /m.test(stderr);
 }

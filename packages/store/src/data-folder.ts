@@ -1,4 +1,4 @@
-import { join, win32 } from "node:path";
+import { posix, win32 } from "node:path";
 
 export interface DataFolderInput {
 	/** The environment, passed in so nothing reads `process.env` directly. */
@@ -14,13 +14,17 @@ export interface DataFolderInput {
 export function resolveDataFolder({ env, platform, home }: DataFolderInput): string {
 	const override = nonEmpty(env.SHIPFR_HOME);
 	if (override !== undefined) return override;
-	if (platform === "darwin") return join(home, "Library", "Application Support", "shipfr");
+	// Each platform's path joins with its own separator, whatever system works it out (SHIP-364.3).
 	if (platform === "win32") {
 		return win32.join(nonEmpty(env.LOCALAPPDATA) ?? win32.join(home, "AppData", "Local"), "shipfr");
 	}
+	if (platform === "darwin") return posix.join(home, "Library", "Application Support", "shipfr");
 	const xdg = nonEmpty(env.XDG_DATA_HOME);
 	// The XDG spec ignores a relative XDG_DATA_HOME.
-	return join(xdg?.startsWith("/") === true ? xdg : join(home, ".local", "share"), "shipfr");
+	return posix.join(
+		xdg?.startsWith("/") === true ? xdg : posix.join(home, ".local", "share"),
+		"shipfr",
+	);
 }
 
 function nonEmpty(value: string | undefined): string | undefined {

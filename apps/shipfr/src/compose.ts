@@ -230,6 +230,7 @@ function realPorts(
 		},
 		content: createFileContentStore({
 			limits,
+			platform: io.platform,
 			...(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
 		}),
 		limits,
@@ -275,9 +276,9 @@ function realPorts(
 		agents: createFileAgents(dataFolder),
 		backlog: createBacklogReader({ limits }),
 		bundle: createBundleReader({ limits }),
-		git: createGitReader({ env: io.env }),
+		git: createGitReader({ env: io.env, platform: io.platform }),
 		// SHIPFR_PROJECTS_HOME and ~/ShipFR (ADR 0016): the home, from the environment bin.ts passes.
-		home: createHomeFolders({ env: io.env, home: io.home }),
+		home: createHomeFolders({ env: io.env, home: io.home, platform: io.platform }),
 		locks: createFileProjectLocks(dataFolder),
 		clock: io.clock ?? { now: () => new Date() },
 		ids: io.ids ?? { uuid: () => randomUUIDv7() },
@@ -463,6 +464,7 @@ export function main(io: AppIo): Promise<number> {
 	};
 	const run = runCli({
 		...io,
+		homes: homesOf(nonEmpty(io.env.HOME) ?? io.home),
 		stdout,
 		// The service's stderr is its log: an `error:` line from a failed serve goes through the funnel (ADR 0033).
 		stderr: logs.mode === "service" ? funnelledOutput(logs.service) : stderr,
@@ -676,10 +678,17 @@ function inputOf(stream: AppIo["stdin"]): InputStream {
 	};
 }
 
-/** The home as given and as its real path, each shown as `~` in diagnostics. */
+function nonEmpty(value: string | undefined): string | undefined {
+	return value === undefined || value === "" ? undefined : value;
+}
+
+/**
+ * The home as given and as its real path, each shown as `~` in diagnostics and the CLI's output. The system's own
+ * realpath, as ShipFR's recorded paths take it: on Windows it expands a short 8.3 name such as `RUNNER~1` (SHIP-364.3).
+ */
 function homesOf(home: string): string[] {
 	try {
-		const real = realpathSync(home);
+		const real = realpathSync.native(home);
 		return real === home ? [home] : [home, real];
 	} catch {
 		return [home];

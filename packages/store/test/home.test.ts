@@ -46,7 +46,11 @@ function git(user: string, cwd: string, ...args: string[]): void {
 
 describe("the home's inputs", () => {
 	it("defaults to ShipFR in the user's home, and takes SHIPFR_PROJECTS_HOME when it is set and not empty", () => {
-		expect(homeIn("/home/dana")).toMatchObject({ override: null, fallback: "/home/dana/ShipFR" });
+		// The fallback is a path on this machine, so it joins with this system's separator.
+		expect(homeIn("/home/dana")).toMatchObject({
+			override: null,
+			fallback: join("/home/dana", "ShipFR"),
+		});
 		expect(homeIn("/home/dana", { SHIPFR_PROJECTS_HOME: "" }).override).toBeNull();
 		expect(homeIn("/home/dana", { SHIPFR_PROJECTS_HOME: "rel" }).override).toBe("rel");
 	});
@@ -119,6 +123,37 @@ describe("the home's Git state", () => {
 			});
 			git(user, path, "checkout", "-q", "--detach");
 			expect((await homeIn(user).status(path)).branch).toBeNull();
+		},
+	);
+
+	it(
+		"is unavailable on Windows for a home too long for Git to enter, before Git runs (ADR 0036)",
+		spawns,
+		async () => {
+			const user = tempFolder();
+			let deep = user;
+			while (deep.length <= 247) deep = join(deep, "h".repeat(40));
+			mkdirSync(deep, { recursive: true });
+			// Git answers none for this folder outside a repository; on Windows it is refused before it runs.
+			const env = childEnv({ PATH: process.env.PATH, HOME: user, GIT_CONFIG_NOSYSTEM: "1" });
+			expect(
+				await createHomeFolders({ env, home: user, platform: "linux" }).status(deep),
+			).toStrictEqual({
+				state: "none",
+				branch: null,
+				uncommitted: null,
+			});
+			const home = createHomeFolders({ env, home: user, platform: "win32" });
+			expect(await home.status(deep)).toStrictEqual({
+				state: "unavailable",
+				branch: null,
+				uncommitted: null,
+			});
+			expect(await home.status(join(deep, "gone"))).toStrictEqual({
+				state: "none",
+				branch: null,
+				uncommitted: null,
+			});
 		},
 	);
 

@@ -51,6 +51,7 @@ import {
 	type WebOpen,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
+import { shownIn } from "../src/human/format.ts";
 import { tilde } from "../src/human.ts";
 import { type Browser, type CliIo, type HolderTokens, runCli } from "../src/index.ts";
 
@@ -1913,8 +1914,35 @@ describe("tilde", () => {
 		["/srv/atlas", "/home/dana", "/srv/atlas"],
 		["/home/dana/x", undefined, "/home/dana/x"],
 		["/x", "/", "/x"],
+		// Windows (SHIP-364.3): either separator, any case, the drive's root no home.
+		["C:\\Users\\dana\\dev\\atlas", "C:\\Users\\dana", "~\\dev\\atlas"],
+		["c:\\users\\DANA\\dev", "C:\\Users\\dana\\", "~\\dev"],
+		["C:\\Users\\dana", "C:\\Users\\dana", "~"],
+		["C:/Users/dana/dev", "C:\\Users\\dana", "~/dev"],
+		["C:\\Users\\danaX\\atlas", "C:\\Users\\dana", "C:\\Users\\danaX\\atlas"],
+		["D:\\atlas", "C:\\Users\\dana", "D:\\atlas"],
+		["C:\\atlas", "C:\\", "C:\\atlas"],
+		["\\\\server\\share\\dana\\atlas", "\\\\server\\share\\dana", "~\\atlas"],
 	])("%s with home %s is %s", (path, home, expected) => {
 		expect(tilde(path, home)).toBe(expected);
+	});
+
+	it("shortens under the home as given or its real path, the first that holds it", () => {
+		const homes = ["C:\\Users\\RUNNER~1", "C:\\Users\\runneradmin"];
+		expect(tilde("C:\\Users\\runneradmin\\dev\\atlas", homes)).toBe("~\\dev\\atlas");
+		expect(tilde("C:\\Users\\RUNNER~1\\dev", homes)).toBe("~\\dev");
+		expect(tilde("/home/dana/dev", ["/home/link", "/home/dana"])).toBe("~/dev");
+		expect(tilde("/srv/atlas", [])).toBe("/srv/atlas");
+	});
+});
+
+describe("shownIn", () => {
+	it("joins a project file to a folder with the folder's own separator", () => {
+		expect(shownIn("~/dev/atlas", ".shipfr/project.md")).toBe("~/dev/atlas/.shipfr/project.md");
+		expect(shownIn("~\\dev\\atlas", ".shipfr/project.md")).toBe(
+			"~\\dev\\atlas\\.shipfr\\project.md",
+		);
+		expect(shownIn("~", ".shipfr/project.md")).toBe("~/.shipfr/project.md");
 	});
 });
 

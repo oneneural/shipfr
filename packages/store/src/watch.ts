@@ -879,7 +879,7 @@ function scanMounts(
 		}
 		if (scan.mount === "file") {
 			const location = dirname(scan.location);
-			const real = realOrNull(location);
+			const real = nativeRealOrNull(location);
 			if (real === null) continue;
 			const name = basename(mount.path);
 			const had = byReal.get(real);
@@ -989,9 +989,22 @@ function depth(prefix: string): number {
 	return prefix === "" ? 0 : prefix.split("/").length;
 }
 
+/**
+ * The JavaScript realpath, which keeps the case and the short names it is given: `routed` compares a folder's real path
+ * with the root's joined with the folder's own spelling, so both sides need it.
+ */
 function realOrNull(path: string): string | null {
 	try {
 		return realpathSync(path);
+	} catch {
+		return null;
+	}
+}
+
+/** The system's own realpath, as `scanMount` gives its folders, so a folder of a file mount keys the same (SHIP-364.3). */
+function nativeRealOrNull(path: string): string | null {
+	try {
+		return realpathSync.native(path);
 	} catch {
 		return null;
 	}

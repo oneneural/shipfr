@@ -59,6 +59,7 @@ export {
 	type SearchIndexOptions,
 } from "./index-store.ts";
 export { isProcessAlive } from "./lock.ts";
+export { createMachinePaths } from "./machine-paths.ts";
 export { createFileProjectLocks } from "./project-locks.ts";
 export {
 	createFileLimits,

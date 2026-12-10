@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import { holdFile } from "../../../test/held-file.ts";
 import { readOnlyFolder } from "../../../test/read-only-folder.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
+import { tilded } from "./tilde.ts";
 
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 const ADDED = "2026-11-29T12:00:00Z";
@@ -50,10 +51,10 @@ describe("shipfr project relocate", () => {
 			code: 0,
 			stdout: [
 				"Relocated ATL  Atlas",
-				"From  ~/dev/atlas",
-				"To    ~/dev/atlas-renamed",
+				`From  ${tilded("dev", "atlas")}`,
+				`To    ${tilded("dev", "atlas-renamed")}`,
 				`UID   ${ATLAS_UID}`,
-				"The old folder ~/dev/atlas no longer holds this project.",
+				`The old folder ${tilded("dev", "atlas")} no longer holds this project.`,
 				"",
 			].join("\n"),
 			stderr: "",
@@ -123,7 +124,9 @@ describe("shipfr project relocate", () => {
 
 		const run = await m.run(["project", "relocate"], work);
 		expect(run.code).toBe(0);
-		expect(run.stdout).toContain("The old path ~/dev/atlas now leads to this folder.\n");
+		expect(run.stdout).toContain(
+			`The old path ${tilded("dev", "atlas")} now leads to this folder.\n`,
+		);
 		expect(m.registry()).toMatchObject({ projects: [{ path: work }] });
 	});
 
@@ -146,7 +149,7 @@ describe("shipfr project relocate", () => {
 		const again = await m.run(["project", "relocate"], second);
 		expect(again).toStrictEqual({
 			code: 0,
-			stdout: "ATL  Atlas is already registered at ~/archive/2026/atlas. Nothing changed.\n",
+			stdout: `ATL  Atlas is already registered at ${tilded("archive", "2026", "atlas")}. Nothing changed.\n`,
 			stderr: "",
 		});
 		expect(registryBytes(m)).toStrictEqual(registry);

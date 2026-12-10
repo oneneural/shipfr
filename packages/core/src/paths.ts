@@ -1,3 +1,5 @@
+import type { MachinePaths } from "./ports.ts";
+
 // Core never touches the filesystem: paths arrive as absolute real paths from the content store, so comparing
 // them is string work. Both separators count, so Windows paths compare correctly too.
 
@@ -14,4 +16,27 @@ export function baseName(path: string): string {
 	const segments = path.split(/[/\\]/).filter((segment) => segment !== "");
 	const last = segments.at(-1) ?? "";
 	return /^[A-Za-z]:$/.test(last) && segments.length === 1 ? "" : last;
+}
+
+/**
+ * The machine path rules without a port (tests): a path resolved as text with `/` (as on macOS and Linux), compared
+ * exactly, and inside another with either separator after it.
+ */
+const TEXT_PATHS: MachinePaths = {
+	resolve(cwd, ref) {
+		const parts: string[] = [];
+		for (const part of (ref.startsWith("/") ? ref : `${cwd}/${ref}`).split("/")) {
+			if (part === "" || part === ".") continue;
+			if (part === "..") parts.pop();
+			else parts.push(part);
+		}
+		return `/${parts.join("/")}`;
+	},
+	same: (a, b) => a === b,
+	inside: isInside,
+};
+
+/** The machine path rules a content reader carries (ADR 0036, call 7), else `TEXT_PATHS`. */
+export function pathsOf(content: { readonly paths?: MachinePaths }): MachinePaths {
+	return content.paths ?? TEXT_PATHS;
 }

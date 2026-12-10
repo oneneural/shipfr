@@ -7,6 +7,7 @@ import {
 import { pathRegistered, registerProject } from "./add-project.ts";
 import { parseActor } from "./claims.ts";
 import { slugOf } from "./create-issue.ts";
+import { windowsNameProblem } from "./doc-paths.ts";
 import { childPath, locateHome } from "./home.ts";
 import { failure, success } from "./outcome.ts";
 import type { DescriptorField, Ports } from "./ports.ts";
@@ -142,6 +143,13 @@ function checkInput(input: CreateProjectInput): Outcome<CheckedInput> {
 			`The folder "${folder}" must be one folder name of 1 to ${FOLDER_MAX} characters, not starting with "." and without / or \\.`,
 			{ details: { folder } },
 		);
+	}
+	const windows = windowsNameProblem(folder);
+	if (windows !== null) {
+		return failure("invalid_input", `The folder "${folder}" can't be made: ${windows}.`, {
+			hint: "Choose another folder with --folder: ShipFR makes no folder Windows can't hold, so the project opens on every system.",
+			details: { folder, reason: "windows_name" },
+		});
 	}
 	let actor: string | null = null;
 	if (input.actor !== undefined) {

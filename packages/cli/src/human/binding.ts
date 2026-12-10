@@ -1,5 +1,5 @@
 import type { BindingResult, ProjectRepository } from "@shipfr/contracts";
-import { type HumanContext, labelled, tilde } from "./format.ts";
+import { type HumanContext, labelled, shownIn, tilde } from "./format.ts";
 
 // Human output of `project bind` and `project unbind` (ADR 0016), and the repositories `project show` lists.
 
@@ -19,7 +19,7 @@ export function bindingResult(result: BindingResult, ctx: HumanContext): string 
 	const { style } = ctx;
 	const { repository, project } = result;
 	const name = project.key ?? tilde(project.path, ctx.home);
-	const descriptor = `${tilde(project.path, ctx.home)}/.shipfr/project.md`;
+	const descriptor = shownIn(tilde(project.path, ctx.home), ".shipfr/project.md");
 	switch (result.change) {
 		case "unchanged":
 			return `Repository ${repositoryName(repository)} is already bound to ${name} here. Nothing changed.\n`;

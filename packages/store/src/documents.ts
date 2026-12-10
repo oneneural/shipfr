@@ -125,7 +125,7 @@ export function createDocumentReader(openForRead: OpenForRead = openSync): {
 		async readDocument(root, mount, file, limit) {
 			const mountReal = mountRealOf(root, mount);
 			if (mountReal === null) return { kind: "refused", reason: "missing" };
-			const real = nativeRealOrNullSync(file.location);
+			const real = realOrNullSync(file.location);
 			if (real === null) return { kind: "refused", reason: "missing" };
 			if (!inside(mountReal, real)) return { kind: "refused", reason: "outside_mount" };
 			let fd: number;
@@ -145,7 +145,7 @@ export function createDocumentReader(openForRead: OpenForRead = openSync): {
 				const bytes = new Uint8Array(readFileSync(fd));
 				if (bytes.length > limit) return { kind: "refused", reason: "too_large" };
 				// A link along the way swapped while the file was opened: the bytes may not be this document's.
-				if (nativeRealOrNullSync(file.location) !== real)
+				if (realOrNullSync(file.location) !== real)
 					return { kind: "refused", reason: "outside_mount" };
 				return { kind: "read", bytes, size: bytes.length, modifiedAt: info.mtime.toISOString() };
 			} catch (error) {
@@ -172,14 +172,11 @@ function resolveMount(root: string, mount: string): ResolvedMount {
 
 /**
  * A mount's real path when it is a folder or file inside the root, else null: what `resolveMount` checks, for reading
- * one document. It takes the native realpath, as the document's own check does, so both sides of that check come from
- * one function (on a case-insensitive volume the JavaScript one keeps the case it was given, the native one the
- * disk's). `resolveMount`'s JavaScript realpath walks every ancestor of the root and the mount with an lstat each,
- * which `doc list` paid once per document (SHIP-279).
+ * one document, without the stats `resolveMount` takes, which `doc list` paid once per document (SHIP-279).
  */
 function mountRealOf(root: string, mount: string): string | null {
-	const rootReal = nativeRealOrNullSync(root);
-	const real = nativeRealOrNullSync(locate(root, mount));
+	const rootReal = realOrNullSync(root);
+	const real = realOrNullSync(locate(root, mount));
 	if (rootReal === null || real === null || !inside(rootReal, real)) return null;
 	const info = statOrNullSync(real);
 	return info?.isDirectory() || info?.isFile() ? real : null;
@@ -350,15 +347,13 @@ function inside(folder: string, path: string): boolean {
 	return path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
 }
 
+/**
+ * A path's real path, from the system's own realpath, as `fs/promises`' `realpath` gives it too: every real path in
+ * this file comes from it, so both sides of each `inside` check agree. On Windows the JavaScript one keeps a short 8.3
+ * name (`RUNNER~1`) and the case it was given, so a mount and its own documents differed (SHIP-364.3); on a
+ * case-insensitive macOS volume it kept the case it was given.
+ */
 function realOrNullSync(path: string): string | null {
-	try {
-		return realpathSync(path);
-	} catch {
-		return null;
-	}
-}
-
-function nativeRealOrNullSync(path: string): string | null {
 	try {
 		return realpathSync.native(path);
 	} catch {
