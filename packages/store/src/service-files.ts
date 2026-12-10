@@ -16,6 +16,7 @@ import { replaceFile } from "./atomic.ts";
 import { type FileOps, nodeFileOps, type WriteHandle } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { isStale } from "./lock.ts";
+import { makeDataFolder } from "./windows-acl.ts";
 
 /** Who holds the service lock: one running service, for its whole life. */
 export interface ServiceLock {
@@ -252,7 +253,7 @@ export function stoppedCleanly(state: ServiceFilesState, session: string): boole
 
 async function ensureFolder(dataFolder: string, folder: string): Promise<void> {
 	try {
-		await mkdir(dataFolder, { recursive: true, mode: 0o700 });
+		await makeDataFolder(dataFolder);
 		await mkdir(folder, { mode: 0o700 }).catch((error: unknown) => {
 			if (errorCode(error) !== "EEXIST") throw error;
 		});

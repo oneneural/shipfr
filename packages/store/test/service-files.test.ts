@@ -12,10 +12,13 @@ import {
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { expectPrivate, NO_MODE_TO_LOOSEN } from "../../../test/private.ts";
+import { skipped } from "../../../test/skips.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import {
 	createLiveCredentials,
 	createServiceFiles,
+	nodeFolderGuard,
 	type ServiceFilesState,
 	type ServiceLock,
 	type ServiceRecord,
@@ -81,11 +84,11 @@ describe("the service files", () => {
 		} finally {
 			process.umask(before);
 		}
-		expect(mode(data)).toBe(0o700);
-		expect(mode(files.folder)).toBe(0o700);
-		expect(mode(files.lockPath)).toBe(0o600);
-		expect(mode(files.recordPath)).toBe(0o600);
-		expect(mode(files.logPath)).toBe(0o600);
+		await expectPrivate(data, 0o700, nodeFolderGuard.read);
+		await expectPrivate(files.folder, 0o700, nodeFolderGuard.read);
+		await expectPrivate(files.lockPath, 0o600, nodeFolderGuard.read);
+		await expectPrivate(files.recordPath, 0o600, nodeFolderGuard.read);
+		await expectPrivate(files.logPath, 0o600, nodeFolderGuard.read);
 		const state = await files.read();
 		expect(state.lock).toStrictEqual(lockOf("s1"));
 		expect(state.record).toStrictEqual(recordOf(lockOf("s1")));
@@ -104,7 +107,7 @@ describe("the service files", () => {
 		await files.claim(lock);
 		const record: ServiceRecord = { ...recordOf(lock), read_token: "r3ad-t0ken" };
 		await files.writeRecord(record);
-		expect(mode(files.recordPath)).toBe(0o600);
+		await expectPrivate(files.recordPath, 0o600, nodeFolderGuard.read);
 		expect((await files.read()).record).toStrictEqual(record);
 		// An older service's record, written before the read token: it still reads, with no read token.
 		const older = { ...recordOf(lock) } as Record<string, unknown>;
@@ -117,16 +120,22 @@ describe("the service files", () => {
 		expect((await files.read()).record).toStrictEqual(recordOf(lock));
 	});
 
-	it("make a looser service folder private again, leaving the data folder's own mode alone", async () => {
-		const data = join(tempFolder(), "data");
-		mkdirSync(join(data, "service"), { recursive: true });
-		chmodSync(data, 0o755);
-		chmodSync(join(data, "service"), 0o755);
-		const files = createServiceFiles(data);
-		await files.claim(lockOf("s1"));
-		expect(mode(files.folder)).toBe(0o700);
-		expect(mode(data)).toBe(0o755);
-	});
+	it.skipIf(NO_MODE_TO_LOOSEN !== undefined)(
+		skipped(
+			"make a looser service folder private again, leaving the data folder's own mode alone",
+			NO_MODE_TO_LOOSEN,
+		),
+		async () => {
+			const data = join(tempFolder(), "data");
+			mkdirSync(join(data, "service"), { recursive: true });
+			chmodSync(data, 0o755);
+			chmodSync(join(data, "service"), 0o755);
+			const files = createServiceFiles(data);
+			await files.claim(lockOf("s1"));
+			expect(mode(files.folder)).toBe(0o700);
+			expect(mode(data)).toBe(0o755);
+		},
+	);
 
 	it("refuse a service folder that is a link, or a file", async () => {
 		const root = tempFolder();

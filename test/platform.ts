@@ -110,6 +110,10 @@ const PLATFORM_OTHERS: readonly {
 	{ row: "opening the browser", files: ["apps/shipfr/test/browser.test.ts"] },
 	{ row: "MCP client entries", files: ["apps/shipfr/test/mcp-windows.test.ts"] },
 	{ row: "shell completion", files: ["packages/cli/test/completion-powershell.test.ts"] },
+	{
+		row: "private files",
+		files: ["packages/store/test/windows-acl.test.ts", "apps/shipfr/test/data-folder-acl.test.ts"],
+	},
 ];
 
 /** Every file of the platform suite, once each. */

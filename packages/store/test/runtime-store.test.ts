@@ -15,10 +15,13 @@ import { DatabaseSync } from "node:sqlite";
 import type { KeyRequest, WriteEntry } from "@shipfr/core";
 import { PortFailure } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { expectPrivate, NO_MODE_TO_LOOSEN } from "../../../test/private.ts";
+import { skipped } from "../../../test/skips.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import {
 	createFileRuntimeStore,
 	type FileRuntimeStore,
+	nodeFolderGuard,
 	RECEIPT_RETENTION_MS,
 	RUNTIME_FILE,
 	RUNTIME_SCHEMA_VERSION,
@@ -75,10 +78,10 @@ describe("the runtime store", () => {
 		expect(await store.reserveKey(request("k1"))).toStrictEqual({ kind: "new" });
 		const path = join(data, RUNTIME_FILE);
 		expect(store.path).toBe(path);
-		expect(mode(data)).toBe(0o700);
-		expect(mode(path)).toBe(0o600);
-		expect(mode(`${path}-wal`)).toBe(0o600);
-		expect(mode(`${path}-shm`)).toBe(0o600);
+		await expectPrivate(data, 0o700, nodeFolderGuard.read);
+		await expectPrivate(path, 0o600, nodeFolderGuard.read);
+		await expectPrivate(`${path}-wal`, 0o600, nodeFolderGuard.read);
+		await expectPrivate(`${path}-shm`, 0o600, nodeFolderGuard.read);
 		const db = new DatabaseSync(path, { readOnly: true });
 		try {
 			expect({ ...db.prepare("PRAGMA user_version").get() }).toStrictEqual({
@@ -146,16 +149,19 @@ describe("the runtime store", () => {
 		expect((await store.reserveKey(request("other", { now: after }))).kind).toBe("pending");
 	});
 
-	it("sets a looser mode back to 0600", async () => {
-		const data = tempFolder();
-		const path = join(data, RUNTIME_FILE);
-		const first = open(data);
-		await first.reserveKey(request("k1"));
-		first.close();
-		chmodSync(path, 0o644);
-		await open(data).reserveKey(request("k2"));
-		expect(mode(path)).toBe(0o600);
-	});
+	it.skipIf(NO_MODE_TO_LOOSEN !== undefined)(
+		skipped("sets a looser mode back to 0600", NO_MODE_TO_LOOSEN),
+		async () => {
+			const data = tempFolder();
+			const path = join(data, RUNTIME_FILE);
+			const first = open(data);
+			await first.reserveKey(request("k1"));
+			first.close();
+			chmodSync(path, 0o644);
+			await open(data).reserveKey(request("k2"));
+			expect(mode(path)).toBe(0o600);
+		},
+	);
 
 	describe("refuses, never recreates or writes,", () => {
 		const cases: [string, (path: string) => void, string][] = [

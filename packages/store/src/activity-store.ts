@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
+import { chmodSync, closeSync, lstatSync, openSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import {
@@ -19,6 +19,7 @@ import type {
 	ActivityStore,
 } from "@shipfr/core";
 import { errorCode } from "./io-failure.ts";
+import { makeDataFolderSync } from "./windows-acl.ts";
 
 /** The activity log's file in the data folder (ADR 0024). */
 export const ACTIVITY_FILE = "activity.sqlite";
@@ -501,7 +502,7 @@ function sqlite(): typeof import("node:sqlite") {
 }
 
 function openForWriting(dataFolder: string, path: string, busyTimeoutMs: number): DatabaseSync {
-	mkdirSync(dataFolder, { recursive: true, mode: 0o700 });
+	makeDataFolderSync(dataFolder);
 	try {
 		// Made with 0600 before SQLite sees it, so the umask can't widen it; SQLite gives -wal and -shm the same mode.
 		closeSync(openSync(path, "wx", 0o600));

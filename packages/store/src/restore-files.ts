@@ -24,6 +24,7 @@ import { syncFolder } from "./atomic.ts";
 import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { withLock } from "./lock.ts";
+import { makeDataFolder } from "./windows-acl.ts";
 import { openZipFile } from "./zip-reader.ts";
 
 // A restore's files (ADR 0032, steps 1 and 4): the backup opened with the safe zip reader, and the target written
@@ -123,6 +124,7 @@ export function createRestoreFolders(
 		async withTargetLock(target, work) {
 			const folder = join(dataFolder, "locks");
 			try {
+				await makeDataFolder(dataFolder);
 				await mkdir(folder, { recursive: true, mode: 0o700 });
 			} catch (error) {
 				throw ioFailure("write", folder, error);

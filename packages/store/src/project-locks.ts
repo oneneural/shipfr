@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { ProjectLocks } from "@shipfr/core";
 import { ioFailure } from "./io-failure.ts";
 import { type LockOptions, withLock } from "./lock.ts";
+import { makeDataFolder } from "./windows-acl.ts";
 
 const UID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -20,6 +21,7 @@ export function createFileProjectLocks(
 			// Registry UIDs are checked when read; this keeps a lock path from ever leaving the folder.
 			if (!UID.test(projectUid)) throw new Error(`not a project UID: ${projectUid}`);
 			try {
+				await makeDataFolder(dataFolder);
 				await mkdir(folder, { recursive: true, mode: 0o700 });
 			} catch (error) {
 				throw ioFailure("create the locks folder", folder, error);

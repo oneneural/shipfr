@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
+import { nodeFolderGuard } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
 import {
 	bindTestPort,
@@ -9,6 +10,7 @@ import {
 	lowPortWhy,
 	PORT_FLAG_PORTS,
 } from "../../../test/ports.ts";
+import { expectPrivate } from "../../../test/private.ts";
 import { skipped } from "../../../test/skips.ts";
 import { portFailure, serviceSpawnOptions } from "../src/service-control.ts";
 import { machine, VERSION } from "./harness.ts";
@@ -23,8 +25,6 @@ import {
 	until,
 } from "./service-harness.ts";
 import { tilded } from "./tilde.ts";
-
-const mode = (path: string): number => statSync(path).mode & 0o777;
 
 function deadPid(): number {
 	return Number(
@@ -246,11 +246,12 @@ describe("shipfr service start, status and stop", () => {
 		const m = machine();
 		await startService(m);
 		const files = serviceFiles(m);
-		expect(mode(files.folder)).toBe(0o700);
-		expect(mode(m.data)).toBe(0o700);
-		expect(mode(files.record)).toBe(0o600);
-		expect(mode(files.lock)).toBe(0o600);
-		expect(mode(files.log)).toBe(0o600);
+		// On Windows the data folder's access list, set when the service made it, and inherited by everything inside.
+		await expectPrivate(files.folder, 0o700, nodeFolderGuard.read);
+		await expectPrivate(m.data, 0o700, nodeFolderGuard.read);
+		await expectPrivate(files.record, 0o600, nodeFolderGuard.read);
+		await expectPrivate(files.lock, 0o600, nodeFolderGuard.read);
+		await expectPrivate(files.log, 0o600, nodeFolderGuard.read);
 		expect(readFileSync(files.log, "utf8")).not.toContain(files.read()?.token ?? "?");
 	});
 });

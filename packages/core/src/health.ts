@@ -31,6 +31,7 @@ import {
 	type ContentReader,
 	type DiagnosticsPorts,
 	type GitReader,
+	type HealthFolder,
 	type HealthJournal,
 	type HealthPorts,
 	type IssueFolderRead,
@@ -381,81 +382,7 @@ async function dataChecks(
 	const checks: HealthCheck[] = [];
 
 	// folder
-	const at = { path: folder.path };
-	if (folder.kind === null) {
-		checks.push(
-			check(
-				"data",
-				"folder",
-				"warn",
-				"doctor.data_folder",
-				`ShipFR isn't set up on this machine yet: its data folder ${folder.path} is made with your first project.`,
-				"Run `shipfr project add` in a folder that holds a project, or `shipfr project add --init --key <KEY>` to start one. If you set SHIPFR_HOME, check it names the folder you meant.",
-				{ ...at, problem: "not_set_up" },
-			),
-		);
-	} else if (folder.kind !== "folder") {
-		checks.push(
-			check(
-				"data",
-				"folder",
-				"fail",
-				"doctor.data_folder",
-				`The data folder ${folder.path} is ${folder.kind === "link" ? "a symbolic link" : "not a folder"}; ShipFR keeps its own state only in a real folder.`,
-				`Move ${folder.path} away and put a folder there (or set SHIPFR_HOME to one), then \`chmod 700\` it.`,
-				{ ...at, problem: folder.kind === "link" ? "link" : "not_a_folder" },
-			),
-		);
-	} else if (folder.owned === false) {
-		checks.push(
-			check(
-				"data",
-				"folder",
-				"fail",
-				"doctor.data_folder",
-				`The data folder ${folder.path} belongs to another user, so ShipFR can't keep its state there safely.`,
-				`Ask its owner, or an administrator, to give it to you: \`sudo chown -R "$(id -un)" ${shell(folder.path)}\`.`,
-				{ ...at, problem: "not_owned", mode: folder.mode },
-			),
-		);
-	} else if (
-		folder.owned === true &&
-		folder.mode !== null &&
-		modeBits(folder.mode, 0o077) === 0 &&
-		folder.mode !== "0700"
-	) {
-		// Others can't reach it, but you can't use it all: ShipFR can't write its state there.
-		checks.push(
-			check(
-				"data",
-				"folder",
-				"fail",
-				"doctor.data_folder",
-				`The data folder ${folder.path} is ${folder.mode}, so ShipFR can't ${modeBits(folder.mode, 0o200) === 0 ? "write" : "read"} its own state there.`,
-				`chmod 700 ${shell(folder.path)}`,
-				{ ...at, problem: "mode", mode: folder.mode },
-			),
-		);
-	} else if (folder.owned === true && folder.mode !== "0700") {
-		checks.push(
-			check(
-				"data",
-				"folder",
-				"fail",
-				"doctor.data_folder",
-				`The data folder ${folder.path} is ${folder.mode}, so other users on this machine can ${modeReach(folder.mode)} it; it holds tokens and keys.`,
-				`chmod 700 ${shell(folder.path)}`,
-				{ ...at, problem: "mode", mode: folder.mode },
-			),
-		);
-	} else {
-		checks.push(
-			check("data", "folder", "ok", null, `The data folder ${folder.path} is yours alone.`, null, {
-				...at,
-				mode: folder.mode,
-			}),
-		);
-	}
+	checks.push(folderCheck(folder));
 
 	// registry
 	const registryPath = deps.registry.location.registryPath;
@@ -632,6 +559,114 @@ function storeProblems(
 		}
 	}
 	return problems;
+}
+
+/**
+ * `data/folder`: the data folder is a real folder, the user's, and private. Privacy is its mode on macOS and Linux
+ * (0700), and its access list on Windows, where `acl` says who it lets in (ADR 0036): only the user, SYSTEM and
+ * Administrators, or others too, with the `icacls` command that makes it private.
+ */
+export function folderCheck(folder: HealthFolder): HealthCheck {
+	const at = { path: folder.path };
+	const windows = folder.acl !== undefined;
+	if (folder.kind === null) {
+		return check(
+			"data",
+			"folder",
+			"warn",
+			"doctor.data_folder",
+			`ShipFR isn't set up on this machine yet: its data folder ${folder.path} is made with your first project.`,
+			"Run `shipfr project add` in a folder that holds a project, or `shipfr project add --init --key <KEY>` to start one. If you set SHIPFR_HOME, check it names the folder you meant.",
+			{ ...at, problem: "not_set_up" },
+		);
+	}
+	if (folder.kind !== "folder") {
+		return check(
+			"data",
+			"folder",
+			"fail",
+			"doctor.data_folder",
+			`The data folder ${folder.path} is ${folder.kind === "link" ? "a symbolic link" : "not a folder"}; ShipFR keeps its own state only in a real folder.`,
+			windows
+				? `Move ${folder.path} away (or set SHIPFR_HOME to another folder): ShipFR makes the folder again, private, with your next project.`
+				: `Move ${folder.path} away and put a folder there (or set SHIPFR_HOME to one), then \`chmod 700\` it.`,
+			{ ...at, problem: folder.kind === "link" ? "link" : "not_a_folder" },
+		);
+	}
+	if (folder.acl?.kind === "open") {
+		return check(
+			"data",
+			"folder",
+			"fail",
+			"doctor.data_folder",
+			`The data folder ${folder.path} lets other accounts on this machine in (${folder.acl.others.join(", ")}); it holds tokens and keys.`,
+			folder.acl.fix,
+			{ ...at, problem: "acl", others: folder.acl.others },
+		);
+	}
+	if (folder.acl?.kind === "unreadable") {
+		return check(
+			"data",
+			"folder",
+			"skipped",
+			null,
+			`ShipFR can't read the access list of the data folder ${folder.path} (${folder.acl.cause}).`,
+			null,
+			{ ...at, reason: "unreadable" },
+		);
+	}
+	if (folder.owned === false) {
+		return check(
+			"data",
+			"folder",
+			"fail",
+			"doctor.data_folder",
+			`The data folder ${folder.path} belongs to another user, so ShipFR can't keep its state there safely.`,
+			`Ask its owner, or an administrator, to give it to you: \`sudo chown -R "$(id -un)" ${shell(folder.path)}\`.`,
+			{ ...at, problem: "not_owned", mode: folder.mode },
+		);
+	}
+	if (
+		folder.owned === true &&
+		folder.mode !== null &&
+		modeBits(folder.mode, 0o077) === 0 &&
+		folder.mode !== "0700"
+	) {
+		// Others can't reach it, but you can't use it all: ShipFR can't write its state there.
+		return check(
+			"data",
+			"folder",
+			"fail",
+			"doctor.data_folder",
+			`The data folder ${folder.path} is ${folder.mode}, so ShipFR can't ${modeBits(folder.mode, 0o200) === 0 ? "write" : "read"} its own state there.`,
+			`chmod 700 ${shell(folder.path)}`,
+			{ ...at, problem: "mode", mode: folder.mode },
+		);
+	}
+	if (folder.owned === true && folder.mode !== "0700") {
+		return check(
+			"data",
+			"folder",
+			"fail",
+			"doctor.data_folder",
+			`The data folder ${folder.path} is ${folder.mode}, so other users on this machine can ${modeReach(folder.mode)} it; it holds tokens and keys.`,
+			`chmod 700 ${shell(folder.path)}`,
+			{ ...at, problem: "mode", mode: folder.mode },
+		);
+	}
+	// On Windows the mode says nothing (a folder reads back 0666 or 0777): the access list is what was checked.
+	return check(
+		"data",
+		"folder",
+		"ok",
+		null,
+		`The data folder ${folder.path} is yours alone.`,
+		null,
+		{
+			...at,
+			...(windows ? { acl: "private" } : { mode: folder.mode }),
+		},
+	);
 }
 
 /** What other users may do with a file of this mode: read, write or reach. */

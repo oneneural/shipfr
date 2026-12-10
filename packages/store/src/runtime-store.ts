@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
+import { chmodSync, closeSync, lstatSync, openSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { type BackupRow, EXECUTION_OUTCOMES } from "@shipfr/contracts";
@@ -33,6 +33,7 @@ import {
 	type WriteEntry,
 } from "@shipfr/core";
 import { errorCode, ioFailure } from "./io-failure.ts";
+import { makeDataFolderSync } from "./windows-acl.ts";
 
 /** A keyed write's result, as core hands it over and gets it back. */
 type Receipt = Extract<KeyState, { kind: "done" }>["receipt"];
@@ -1009,7 +1010,7 @@ async function openRuntime(dataFolder: string, path: string, busyTimeoutMs: numb
 	// Loaded here, not at the top: only a write needs SQLite, so read commands never load it.
 	const { DatabaseSync } = await import("node:sqlite");
 	try {
-		mkdirSync(dataFolder, { recursive: true, mode: 0o700 });
+		makeDataFolderSync(dataFolder);
 	} catch (error) {
 		throw ioFailure("create the data folder", dataFolder, error);
 	}

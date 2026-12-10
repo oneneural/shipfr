@@ -2,7 +2,7 @@ export { activityOf, createActivitySink, fanOut } from "./activity.ts";
 export { AGENT_NAME } from "./agents.ts";
 export { watchMountOf } from "./docs.ts";
 export { appendEntry, type PostedEntry } from "./execution-writes.ts";
-export { NODE_MIN, nodeCheck, pathCheck } from "./health.ts";
+export { folderCheck, NODE_MIN, nodeCheck, pathCheck } from "./health.ts";
 export { type StartSettle, settleOnStart } from "./journal.ts";
 export {
 	grouped,
@@ -100,6 +100,7 @@ export type {
 	GitRead,
 	GitReader,
 	HealthFolder,
+	HealthFolderAcl,
 	HealthInstall,
 	HealthJournal,
 	HealthJournalEntry,

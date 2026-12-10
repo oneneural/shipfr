@@ -13,8 +13,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { expectPrivate, NO_MODE_TO_LOOSEN } from "../../../test/private.ts";
 import { skipped } from "../../../test/skips.ts";
-import { BROWSER_KEY_FILE, createBrowserKey } from "../src/index.ts";
+import { BROWSER_KEY_FILE, createBrowserKey, nodeFolderGuard } from "../src/index.ts";
 
 // ADR 0033: browser.key, the key the web app seals its private cookies with. Made once, 0600; a file that can't be
 // used is never repaired or replaced.
@@ -47,8 +48,8 @@ describe("browser.key", () => {
 		if (!first.ok) throw new Error(first.error.message);
 		expect(Buffer.from(first.value.key, "base64url")).toHaveLength(32);
 		expect(readFileSync(path)).toStrictEqual(Buffer.from(first.value.key, "base64url"));
-		expect(lstatSync(path).mode & 0o777).toBe(0o600);
-		expect(lstatSync(data).mode & 0o777).toBe(0o700);
+		await expectPrivate(path, 0o600, nodeFolderGuard.read);
+		await expectPrivate(data, 0o700, nodeFolderGuard.read);
 		expect(await createBrowserKey(data).read()).toStrictEqual(first);
 		// No temporary file is left.
 		expect(readdirSync(data)).toStrictEqual([BROWSER_KEY_FILE]);
@@ -62,18 +63,21 @@ describe("browser.key", () => {
 		expect(keys[0]?.ok).toBe(true);
 	});
 
-	it("sets a looser mode back to 0600 once it knows the file is a key", async () => {
-		const { data, path } = dataFolder();
-		mkdirSync(data);
-		writeFileSync(path, Buffer.alloc(32, 1), { mode: 0o644 });
-		chmodSync(path, 0o644);
-		const read = await createBrowserKey(data).read();
-		expect(read).toMatchObject({
-			ok: true,
-			value: { key: Buffer.alloc(32, 1).toString("base64url") },
-		});
-		expect(lstatSync(path).mode & 0o777).toBe(0o600);
-	});
+	it.skipIf(NO_MODE_TO_LOOSEN !== undefined)(
+		skipped("sets a looser mode back to 0600 once it knows the file is a key", NO_MODE_TO_LOOSEN),
+		async () => {
+			const { data, path } = dataFolder();
+			mkdirSync(data);
+			writeFileSync(path, Buffer.alloc(32, 1), { mode: 0o644 });
+			chmodSync(path, 0o644);
+			const read = await createBrowserKey(data).read();
+			expect(read).toMatchObject({
+				ok: true,
+				value: { key: Buffer.alloc(32, 1).toString("base64url") },
+			});
+			expect(lstatSync(path).mode & 0o777).toBe(0o600);
+		},
+	);
 
 	it.each([
 		["not_a_file", (path: string) => mkdirSync(path)],
@@ -104,10 +108,26 @@ describe("browser.key", () => {
 		mkdirSync(data);
 		writeFileSync(`${path}.real`, Buffer.alloc(32, 5), { mode: 0o644 });
 		chmodSync(`${path}.real`, 0o644);
+		// Windows reads 0644 back as 0666: what counts is that the mode is the one it had.
+		const before = lstatSync(`${path}.real`).mode;
 		symlinkSync(`${path}.real`, path);
 		const read = await createBrowserKey(data).read();
 		expect(read).toMatchObject({ ok: false, error: { details: { reason: "not_a_file" } } });
-		expect(lstatSync(`${path}.real`).mode & 0o777).toBe(0o644);
+		expect(lstatSync(`${path}.real`).mode).toBe(before);
+	});
+
+	it("refuses a link by looking at it first, where the open would follow it (Windows has no O_NOFOLLOW)", async () => {
+		for (const target of ["file", "folder"] as const) {
+			const { data, path } = dataFolder();
+			mkdirSync(data);
+			const real = join(data, `real-${target}`);
+			if (target === "file") writeFileSync(real, Buffer.alloc(32, 6), { mode: 0o600 });
+			else mkdirSync(real);
+			symlinkSync(real, path, target === "file" ? "file" : "dir");
+			const read = await createBrowserKey(data, { noFollow: false }).read();
+			expect(read).toMatchObject({ ok: false, error: { details: { path, reason: "not_a_file" } } });
+			expect(lstatSync(path).isSymbolicLink()).toBe(true);
+		}
 	});
 
 	it.skipIf(NO_FIFO !== undefined)(
