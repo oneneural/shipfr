@@ -1,0 +1,14 @@
+{
+	"section": {
+		"mode": "set",
+		"names": [
+			"Plan",
+			"Implementation Plan"
+		],
+		"heading": "Plan",
+		"lines": [
+			"1. Send the code.",
+			"2. Check it."
+		]
+	}
+}

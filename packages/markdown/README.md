@@ -63,3 +63,4 @@ core's `test/context.test.ts` builds the packs from them byte for byte, and `tes
 and check that the imported issue is what the ADR's mapping makes of its Backlog.md source.
 `test/fixtures/format-v1-reviews/` and `test/format-v1-reviews.test.ts` do the same for [ADR 0026](../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md)'s issue with a plan, reviews, evidence and workflow with the new gates,
 and read them by the ADR's rules independently of the code: the plan's revision, the seals (made with a test key), the criteria digests and staleness.
+`test/conformance-edits.test.ts` runs the format corpus's edit cases ([`docs/format/conformance/edits/`](../../docs/format/conformance/README.md#editjson)): each `edit.json` applied to its `before.md` must give its `after.md`, byte for byte.

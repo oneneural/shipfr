@@ -1,0 +1,16 @@
+{
+	"section": {
+		"mode": "set",
+		"names": [
+			"Notes",
+			"Implementation Notes"
+		],
+		"heading": "Notes",
+		"lines": [
+			"New text.",
+			"",
+			"- one",
+			"- two"
+		]
+	}
+}

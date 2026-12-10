@@ -1,0 +1,17 @@
+{
+	"fields": [
+		{
+			"key": "priority",
+			"value": "low"
+		},
+		{
+			"key": "assignee",
+			"value": "lee"
+		},
+		{
+			"key": "due",
+			"value": "2027-01-31",
+			"quote": true
+		}
+	]
+}

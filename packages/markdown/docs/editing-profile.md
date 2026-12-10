@@ -62,6 +62,7 @@ Otherwise `change` is `edited`, `edited` lists each changed key and whether it w
 Every byte outside the edited values (and outside the inserted lines).
 The golden tests check this on every editable fixture, both against a checked-in expected file and against an independent byte replacement of the edited lines:
 the status goldens here, one golden per field, quote style and newline variant through the CLI (`apps/shipfr/test/fixtures/fields-expected/`), and one per list, estimate and body form (`apps/shipfr/test/fixtures/lists-expected/`).
+The format's conformance corpus pins a set of them for other editors: `test/conformance-edits.test.ts` applies each case in [`docs/format/conformance/edits/`](../../../docs/format/conformance/README.md#editjson) and compares the result byte for byte.
 That covers:
 
 - LF, CRLF and mixed line endings; a BOM; emoji, CJK, right-to-left text and combining marks; a missing final newline; a closing delimiter at the end of the file; an empty body.
@@ -88,7 +89,7 @@ A value already in the file keeps its style: a plain `assignee: yes` stays plain
 A single- or double-quoted value keeps its quotes.
 
 **Clearing** (a `null` value) writes plain `null` in place of the value, whatever its quotes were (a quoted `"null"` would be a string), and keeps a trailing comment.
-A key that already reads as null (`null`, `~`, no value) or is missing is left as it is: omitted and null mean the same (ADR 0001), so a clear never adds or removes a line.
+A key that already reads as null (`null`, `~`, no value) or is missing is left as it is: omitted and null mean the same (ADR 0001), so clearing it never adds or removes a line.
 
 ## Lists, mappings and the body
 
@@ -112,6 +113,7 @@ What ShipFR writes, by what the file has:
 - **A mapping where the file has a single value, with `replaceScalar` (only `duplicate_of`, ADR 0031, when it changes from a UID to another project's issue):** the flow mapping in place of the value's text, on its line; a comment after it stays.
   Without `replaceScalar` it is `refused.value_shape`. The other way, a UID in place of a mapping, is `replaceCollection`'s.
 - **A clear of a list or mapping:** `null` in place of the whole value: for a block value that means in place of its entry lines, which are the value; the key's line stays and nothing else moves.
+  A comment inside the value (after `key:` on the key's line, on an item, or on a line between items) refuses the clear (`refused.value_comment`), so no comment is dropped; a comment line after the last item isn't part of the value and stays.
   An empty or missing one is left as it is.
   Callers clear rather than write an empty list.
 - **A single value where the file has a list or mapping, with `replaceCollection` (`workflow use`, for a `workflow` written that way, and `duplicate_of` changing from a mapping to a UID):** the value in place of the whole list or mapping, as a clear puts `null`:
