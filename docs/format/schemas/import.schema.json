@@ -1,0 +1,645 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:shipfr:format:1:import",
+  "title": "import",
+  "description": "An import config, .shipfr/imports/<name>.md: how an import maps a source onto the project. Every key is checked, and an unknown one is refused.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "source",
+    "namespace",
+    "statuses"
+  ],
+  "properties": {
+    "schema_version": {
+      "description": "the integer 1",
+      "const": 1
+    },
+    "source": {
+      "enum": [
+        "bundle",
+        "csv",
+        "json",
+        "markdown"
+      ]
+    },
+    "namespace": {
+      "description": "the extensions namespace the import writes: lowercase letters and digits, starting with a letter, at most 64, and not shipfr",
+      "type": "string",
+      "pattern": "^(?!shipfr$)[a-z][a-z0-9]{0,63}$"
+    },
+    "delimiter": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "description": "the cell delimiter: \",\", \";\", \"\\t\" (a tab) or \"|\"",
+          "enum": [
+            ",",
+            ";",
+            "\t",
+            "|",
+            "\\t"
+          ]
+        }
+      ]
+    },
+    "list_separator": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "description": "what separates a list's values in one cell or string: text on one line",
+          "type": "string",
+          "pattern": "^[^\\n\\r]+$"
+        }
+      ]
+    },
+    "records": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "description": "the dotted path to the array of records, such as issues",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      ]
+    },
+    "split": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "enum": [
+            "file",
+            "heading",
+            "task"
+          ]
+        }
+      ]
+    },
+    "heading_level": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        }
+      ]
+    },
+    "columns": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "description": "each column to what it becomes, or ? while undecided",
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "id",
+              "key",
+              "title",
+              "status",
+              "priority",
+              "type",
+              "labels",
+              "assignee",
+              "created_at",
+              "updated_at",
+              "due",
+              "estimate.points",
+              "estimate.hours",
+              "estimate.days",
+              "parent",
+              "milestone",
+              "blocked_by",
+              "body",
+              "url",
+              "field",
+              "skip",
+              "?"
+            ]
+          }
+        }
+      ]
+    },
+    "paths": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "description": "each path to what it becomes, or ? while undecided",
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "id",
+              "key",
+              "title",
+              "status",
+              "priority",
+              "type",
+              "labels",
+              "assignee",
+              "created_at",
+              "updated_at",
+              "due",
+              "estimate.points",
+              "estimate.hours",
+              "estimate.days",
+              "parent",
+              "milestone",
+              "blocked_by",
+              "body",
+              "url",
+              "field",
+              "skip",
+              "?"
+            ]
+          }
+        }
+      ]
+    },
+    "keys": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "description": "each key to what it becomes, or ? while undecided",
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "id",
+              "key",
+              "title",
+              "status",
+              "priority",
+              "type",
+              "labels",
+              "assignee",
+              "created_at",
+              "updated_at",
+              "due",
+              "estimate.points",
+              "estimate.hours",
+              "estimate.days",
+              "parent",
+              "milestone",
+              "blocked_by",
+              "url",
+              "field",
+              "skip",
+              "?"
+            ]
+          }
+        }
+      ]
+    },
+    "statuses": {
+      "description": "each source status to the slug of a state of the project's workflow, or ? while undecided",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^(?:\\?|[a-z][a-z0-9_]*)$"
+      }
+    },
+    "priorities": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "description": "each source priority to a priority, null for none, or ?",
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "urgent",
+              "high",
+              "medium",
+              "low",
+              "?",
+              null
+            ]
+          }
+        }
+      ]
+    },
+    "types": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "description": "each source type to a ShipFR type, or ?",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^(?:\\?|[a-z][a-z0-9-]{0,31})$"
+          }
+        }
+      ]
+    },
+    "ids": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "enum": [
+            "keep",
+            "renumber",
+            "?"
+          ]
+        }
+      ]
+    },
+    "people": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "description": "each person's id to the assignee written, one line",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[^\\n\\r]*\\S[^\\n\\r]*$"
+          }
+        }
+      ]
+    },
+    "labels": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "description": "each label to its new name, or null to drop it",
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "fields": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "description": "each field to extension or label, or ?",
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "extension",
+              "label",
+              "?"
+            ]
+          }
+        }
+      ]
+    },
+    "relations": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "description": "each relation type to where it goes, or ?",
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "blocked_by",
+              "parent",
+              "documents",
+              "extension",
+              "?"
+            ]
+          }
+        }
+      ]
+    },
+    "milestones": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "enum": [
+            "milestone",
+            "?"
+          ]
+        }
+      ]
+    },
+    "comments": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "enum": [
+            "write",
+            "skip",
+            "?"
+          ]
+        }
+      ]
+    },
+    "attachments": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "enum": [
+            "link",
+            "skip",
+            "?"
+          ]
+        }
+      ]
+    },
+    "workflow": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "enum": [
+            "existing",
+            "generate",
+            "?"
+          ]
+        }
+      ]
+    },
+    "origin": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "description": "what ShipFR records of an import: source_revision, started_at, completed_at",
+          "type": "object",
+          "required": [
+            "source_revision",
+            "started_at"
+          ],
+          "properties": {
+            "source_revision": {
+              "$ref": "#/$defs/sha256"
+            },
+            "started_at": {
+              "$ref": "#/$defs/text"
+            },
+            "completed_at": {
+              "$ref": "#/$defs/text"
+            }
+          }
+        }
+      ]
+    },
+    "extensions": {
+      "description": "a mapping of namespaces",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "const": "csv"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "columns"
+        ],
+        "properties": {
+          "columns": {
+            "type": "object"
+          },
+          "records": {
+            "description": "absent: only a json import has records",
+            "not": {}
+          },
+          "paths": {
+            "description": "absent: a csv import maps columns",
+            "not": {}
+          },
+          "keys": {
+            "description": "absent: a csv import maps columns",
+            "not": {}
+          },
+          "split": {
+            "description": "absent: only a markdown import splits",
+            "not": {}
+          },
+          "heading_level": {
+            "description": "absent: only a markdown import splits at a heading",
+            "not": {}
+          },
+          "comments": {
+            "description": "absent: a row carries no comments",
+            "not": {}
+          },
+          "attachments": {
+            "description": "absent: a row carries no attachments",
+            "not": {}
+          },
+          "relations": {
+            "description": "absent: blocked_by is the one relation a row carries, mapped in columns",
+            "not": {}
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "const": "json"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "paths"
+        ],
+        "properties": {
+          "paths": {
+            "type": "object"
+          },
+          "delimiter": {
+            "description": "absent: only a csv import has a delimiter",
+            "not": {}
+          },
+          "columns": {
+            "description": "absent: a json import maps paths",
+            "not": {}
+          },
+          "keys": {
+            "description": "absent: a json import maps paths",
+            "not": {}
+          },
+          "split": {
+            "description": "absent: only a markdown import splits",
+            "not": {}
+          },
+          "heading_level": {
+            "description": "absent: only a markdown import splits at a heading",
+            "not": {}
+          },
+          "comments": {
+            "description": "absent: a record carries no comments",
+            "not": {}
+          },
+          "attachments": {
+            "description": "absent: a record carries no attachments",
+            "not": {}
+          },
+          "relations": {
+            "description": "absent: blocked_by is the one relation a record carries, mapped in paths",
+            "not": {}
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "const": "markdown"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "delimiter": {
+            "description": "absent: Markdown has no cells",
+            "not": {}
+          },
+          "list_separator": {
+            "description": "absent: a key's list is a YAML list, or a line's values separated by commas",
+            "not": {}
+          },
+          "records": {
+            "description": "absent: each file, heading or task item is a record, as split says",
+            "not": {}
+          },
+          "columns": {
+            "description": "absent: Markdown has keys, mapped in keys",
+            "not": {}
+          },
+          "paths": {
+            "description": "absent: Markdown has keys, mapped in keys",
+            "not": {}
+          },
+          "comments": {
+            "description": "absent: a Markdown record carries no comments",
+            "not": {}
+          },
+          "attachments": {
+            "description": "absent: a Markdown record carries no attachments",
+            "not": {}
+          },
+          "relations": {
+            "description": "absent: blocked_by and parent are the relations a Markdown record carries",
+            "not": {}
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "const": "bundle"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "delimiter": {
+            "description": "absent: only a csv import has a delimiter",
+            "not": {}
+          },
+          "list_separator": {
+            "description": "absent: a bundle's lists are JSON lists",
+            "not": {}
+          },
+          "records": {
+            "description": "absent: only a json import has records",
+            "not": {}
+          },
+          "columns": {
+            "description": "absent: only a csv import maps columns",
+            "not": {}
+          },
+          "paths": {
+            "description": "absent: only a json import maps paths",
+            "not": {}
+          },
+          "split": {
+            "description": "absent: only a markdown import splits",
+            "not": {}
+          },
+          "heading_level": {
+            "description": "absent: only a markdown import splits at a heading",
+            "not": {}
+          },
+          "keys": {
+            "description": "absent: only a markdown import maps keys",
+            "not": {}
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "text": {
+      "description": "a string",
+      "type": "string"
+    },
+    "sha256": {
+      "description": "sha256: and 64 lowercase hexadecimal digits",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  }
+}

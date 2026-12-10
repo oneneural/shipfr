@@ -63,7 +63,7 @@ const agentName: ValueCheck = (value) =>
 				};
 
 /** ADR 0021's frontmatter of a comment file. */
-const COMMENT_RULES: FileRules = {
+export const COMMENT_RULES: FileRules = {
 	noun: "The comment",
 	keys: {
 		uid: { required: true, check: uid },

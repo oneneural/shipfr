@@ -5,6 +5,9 @@
 		"apps/shipfr": {
 			"entry": ["src/bin.ts", "scripts/*.ts"]
 		},
+		"packages/contracts": {
+			"entry": ["src/index.ts", "scripts/*.ts"]
+		},
 		"apps/site": {
 			"entry": ["scripts/*.ts"]
 		},

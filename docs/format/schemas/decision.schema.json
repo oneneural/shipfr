@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:shipfr:format:1:decision",
+  "title": "decision",
+  "description": "A mounted document whose id is decision-<n>: a document's keys, with a decision's statuses. Every problem with one is a warning (document.bad_value) and the key is ignored, so each is described, not constrained.",
+  "type": "object",
+  "required": [],
+  "properties": {
+    "id": {
+      "description": "decision- and a number, such as decision-42"
+    },
+    "title": {
+      "description": "the document's title: one line; another value is ignored"
+    },
+    "date": {
+      "description": "a date (2026-12-03) or an RFC 3339 timestamp, of a real calendar day"
+    },
+    "status": {
+      "description": "one of proposed, accepted, rejected, superseded"
+    },
+    "superseded_by": {
+      "description": "what supersedes it: a record ID, or a document path from the project root ending .md or .markdown"
+    },
+    "type": {
+      "description": "a lowercase slug of at most 40 characters, such as spec or runbook (letters and digits, parts joined by -)"
+    },
+    "owner": {
+      "description": "a single line"
+    },
+    "reviewed_at": {
+      "description": "a date (2026-12-03) or an RFC 3339 timestamp, of a real calendar day"
+    },
+    "reviewed_revision": {
+      "description": "sha256: and the 64 lowercase hex digits of the body reviewed"
+    },
+    "archived_at": {
+      "description": "a date (2026-12-03) or an RFC 3339 timestamp, of a real calendar day"
+    }
+  }
+}

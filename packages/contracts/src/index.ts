@@ -491,6 +491,7 @@ export {
 	type FeedbackForm,
 	type FeedbackLink,
 } from "./feedback.ts";
+export { FORMAT_SCHEMAS, formatSchemaId, formatSchemaText } from "./format-schemas.ts";
 export {
 	type AddGitLinkInput,
 	type DerivedGitLink,
@@ -702,6 +703,7 @@ export {
 	type TextField,
 	type UnreadProject,
 } from "./issue.ts";
+export { SCHEMA_DRAFT, type SchemaNode, type SchemaType } from "./json-schema.ts";
 export {
 	DEFAULT_LIMITS,
 	LIMIT_NAMES,

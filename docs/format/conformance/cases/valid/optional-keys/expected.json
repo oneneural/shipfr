@@ -1,0 +1,111 @@
+{
+	"files": {
+		".shipfr/comments/ATL-1-c1.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/comments/ATL-1-c2.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/controls/ATL-1-e1-c1-ack.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/controls/ATL-1-e1-c1.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/cycles/cycle-1-first-week.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/epics/epic-1-trips.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/evidence/ATL-1-ev1.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/executions/ATL-1-e1.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/executions/ATL-1-e2.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/git-links/ATL-1-g1.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/git-links/ATL-1-g2.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/imports/export.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/imports/notes.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/imports/tickets.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/imports/tracker.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/milestones/m-1-book-the-trip.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/releases/release-1-1-0-0.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/requests/ATL-1-q1-resolution.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "request.resolution_ignored",
+					"severity": "note"
+				}
+			]
+		},
+		".shipfr/requests/ATL-1-q1.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/reviews/ATL-1-r1.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "review.unverified",
+					"severity": "note",
+					"key": "seal"
+				}
+			]
+		},
+		".shipfr/views/view-1-todo.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/workflows/trips.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

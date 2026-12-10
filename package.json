@@ -24,6 +24,7 @@
 		"release:pack": "pnpm build && pnpm build:web && node apps/shipfr/scripts/pack.ts",
 		"release:smoke": "node apps/shipfr/scripts/smoke.ts",
 		"docs:images": "node apps/shipfr/scripts/screenshots.ts",
+		"docs:schemas": "pnpm build && node packages/contracts/scripts/format-schemas.ts",
 		"bench": "node apps/shipfr/scripts/bench.ts",
 		"bench:fixture": "node apps/shipfr/scripts/bench-fixture.ts",
 		"api:reference": "pnpm build && node packages/service/scripts/api-reference.ts"

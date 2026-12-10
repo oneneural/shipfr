@@ -129,7 +129,7 @@ const refused: ValueCheck = (value) => {
 };
 
 /** ADR 0026's frontmatter of a review file; `plan_revision` and the keys some decisions need are checked after. */
-const REVIEW_RULES: FileRules = {
+export const REVIEW_RULES: FileRules = {
 	noun: "The review",
 	keys: {
 		uid: { required: true, check: uid },

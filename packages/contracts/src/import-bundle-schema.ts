@@ -3,6 +3,7 @@ import {
 	type BundleRecordKind,
 	IMPORT_BUNDLE_VERSION,
 } from "./import-bundle.ts";
+import { SCHEMA_DRAFT, type SchemaNode, type SchemaType } from "./json-schema.ts";
 import { WORKFLOW_CATEGORIES } from "./workflow.ts";
 
 /**
@@ -10,37 +11,19 @@ import { WORKFLOW_CATEGORIES } from "./workflow.ts";
  * It describes one line of `bundle.jsonl`: the header, or one record told apart by `kind`. What one line can't say,
  * `shipfr import check` adds: line 1 is the header and no other line is, and each `id` is used once per kind.
  *
- * Draft 2020-12, with only the keywords core's checker reads (`checkBundleLine`): `$ref` to `#/$defs/...`, `oneOf`
- * (of objects told apart by `kind`, or the header), `type`, `const`, `enum`, `pattern`, `minLength`,
- * `exclusiveMinimum`, `required`, `properties`, `additionalProperties: false` and `items`. A `description` on a
- * definition is what the checker says a value must be.
+ * Draft 2020-12, with keywords core's checker reads (`json-schema.ts`, shared with the file format's schemas): `$ref` to
+ * `#/$defs/...`, `oneOf` (of objects told apart by `kind`, or the header), `type`, `const`, `enum`, `pattern`,
+ * `minLength`, `exclusiveMinimum`, `required`, `properties`, `additionalProperties: false` and `items`. A
+ * `description` on a definition is what the checker says a value must be.
  *
  * Versioning: `shipfr_import` stays 1 while a change only adds an optional key; renaming or removing a key, or changing
  * what one means, makes it 2, and ShipFR keeps reading 1. An older ShipFR refuses a key it doesn't know by name.
  */
 
-/** One node of the schema, as far as the bundle's schema uses JSON Schema. */
-export interface BundleSchemaNode {
-	readonly $schema?: string;
-	readonly $id?: string;
-	readonly $ref?: string;
-	readonly $defs?: Readonly<Record<string, BundleSchemaNode>>;
-	readonly title?: string;
-	readonly description?: string;
-	readonly type?: BundleSchemaType | readonly BundleSchemaType[];
-	readonly const?: string | number;
-	readonly enum?: readonly string[];
-	readonly pattern?: string;
-	readonly minLength?: number;
-	readonly exclusiveMinimum?: number;
-	readonly required?: readonly string[];
-	readonly properties?: Readonly<Record<string, BundleSchemaNode>>;
-	readonly additionalProperties?: false;
-	readonly items?: BundleSchemaNode;
-	readonly oneOf?: readonly BundleSchemaNode[];
-}
+/** One node of the schema: the node every ShipFR schema is made of. */
+export type BundleSchemaNode = SchemaNode;
 
-export type BundleSchemaType = "object" | "array" | "string" | "number" | "boolean" | "null";
+export type BundleSchemaType = SchemaType;
 
 /** The schema's `$id`: a name, never fetched. */
 export const IMPORT_BUNDLE_SCHEMA_ID = `urn:shipfr:import-bundle:${IMPORT_BUNDLE_VERSION}`;
@@ -70,7 +53,7 @@ function record(
 }
 
 export const IMPORT_BUNDLE_SCHEMA: BundleSchemaNode = {
-	$schema: "https://json-schema.org/draft/2020-12/schema",
+	$schema: SCHEMA_DRAFT,
 	$id: IMPORT_BUNDLE_SCHEMA_ID,
 	title: "ShipFR import bundle line",
 	description:

@@ -14,6 +14,7 @@
 			"!**/*.md",
 			"!**/test/fixtures",
 			"!docs/format/conformance",
+			"!docs/format/schemas/*.json",
 			"!.mcp.json",
 			"!packages/service/docs/openapi.json"
 		]

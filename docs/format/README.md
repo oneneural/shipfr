@@ -40,6 +40,8 @@ The rest of the spec is being written:
 
 Until those pages exist, the keys of those files are in the ADRs that [layout](layout.md#the-folders) links.
 
+Each file kind's frontmatter has a JSON Schema in [schemas/](schemas/README.md), a necessary check of its keys.
+
 ## Words
 
 - **Rules:** sentences with must, must not or may, the key tables, and every statement of which diagnostic a file gets and with what severity are rules of the format ([what is normative](#what-is-normative)). Examples and text marked informative describe or explain.
@@ -73,7 +75,7 @@ Each example in these pages is a file of the corpus, marked `<!-- fixture: <path
 | | The seal's key and its HMAC input |
 | | Everything about ShipFR's runtime store, index, registry and data folder |
 
-A JSON Schema can't say everything: a real calendar date, the rules that compare files, and a status against a custom workflow need the prose, and the corpus covers them.
+A JSON Schema can't say everything: the rules that compare files and a status against a custom workflow need the prose, and the corpus covers them ([what the schemas check](schemas/README.md#a-necessary-check-not-a-sufficient-one)).
 
 ## Severity and validity
 
