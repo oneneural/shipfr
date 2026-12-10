@@ -549,7 +549,7 @@
     }
   },
   "info": {
-    "description": "The local ShipFR service's HTTP API, on http://127.0.0.1:<port> (the address in the data folder's service/service.json, or `shipfr service status`). The hand-written guide is packages/service/docs/http-api.md in the ShipFR repository.\n\nEvery route answers JSON: a method's `Outcome`, `{ ok: true, value, warnings }` or `{ ok: false, error }`, a failure at its category's status. Within API 1 only additions are made: a client treats an unknown error code as its category, an unknown output key as absent and an unknown event kind as \"something changed\".\n\nRequest bodies are the shape the service checks before ShipFR's rules, not the rules that join keys. Outputs are named, not modelled: `value` is an open object whose `x-shipfr-type` names its TypeScript type in @shipfr/contracts.\n\nExtensions: `x-shipfr-access` is `read` or `write` (a write is refused to the read token), with `write_when`, the input key that makes a read write; `x-shipfr-browser` says whether a page may call the route without the token, and `local_only` from this machine's loopback only; `x-shipfr-guard` is how a write keeps a caller from changing what it didn't see (its class, the input fields it reads, the mode it holds in and the modes that change it); `x-shipfr-type` names the output.",
+    "description": "The local ShipFR service's HTTP API, on http://127.0.0.1:<port> (the address in the data folder's service/service.json, or `shipfr service status`). The hand-written guide is packages/service/docs/http-api.md in the ShipFR repository.\n\nEvery route answers JSON: a method's `Outcome`, `{ ok: true, value, warnings }` or `{ ok: false, error }`, a failure at its category's status. Within API 1 only additions are made: a client treats an unknown error code as its category, an unknown output key as absent and an unknown event kind as \"something changed\".\n\nRequest bodies are the shape the service checks before ShipFR's rules, not the rules that join keys. Outputs are named, not modelled: `value` is an open object whose `x-shipfr-type` names its TypeScript type in @shipfr/contracts.\n\nExtensions: `x-shipfr-access` is `read` or `write` (a write is refused to the read token), with `write_when`, the input key that makes a read write; `x-shipfr-browser` says whether a page may call the route without the token, and `local_only`, with the network setting on, from this machine's loopback only; `x-shipfr-guard` is how a write keeps a caller from changing what it didn't see (its class, the input fields it reads, the mode it holds in and the modes that change it); `x-shipfr-type` names the output.",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -17006,7 +17006,7 @@
           }
         ],
         "x-shipfr-browser": {
-          "local_only": false,
+          "local_only": true,
           "page": true
         },
         "x-shipfr-type": "WebKey"

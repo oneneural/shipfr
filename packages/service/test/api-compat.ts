@@ -42,12 +42,10 @@ function operation(where: string, old: Node, cur: Node, found: string[]): void {
 		}
 	}
 	parameters(where, list(old.parameters), list(cur.parameters), found);
-	const oldStatuses = Object.keys(object(old.responses)).sort();
-	const newStatuses = Object.keys(object(cur.responses)).sort();
-	if (oldStatuses.join() !== newStatuses.join()) {
-		found.push(
-			`${where}: the statuses changed from ${oldStatuses.join(", ")} to ${newStatuses.join(", ")}`,
-		);
+	// A status a client handled is kept; a new one is a new failure case, as a new code is.
+	const newStatuses = Object.keys(object(cur.responses));
+	for (const status of Object.keys(object(old.responses))) {
+		if (!newStatuses.includes(status)) found.push(`${where}: no longer answers ${status}`);
 	}
 	access(where, object(old["x-shipfr-access"]), object(cur["x-shipfr-access"]), found);
 	// A page's routes are the web app's, which the same service serves, so a page never meets another version's;
@@ -93,58 +91,71 @@ function parameters(where: string, old: unknown[], cur: unknown[], found: string
 	}
 }
 
-const REVISIONS = new Set(["revision_required", "revision_optional"]);
+/** Whether a guard's class may become another within a major: the same, or a required revision made optional. */
+function looser(from: string, to: string): boolean {
+	return from === to || (from === "revision_required" && to === "revision_optional");
+}
 
 /**
- * A guard may not become stricter (ADR 0035): `revision_optional` to `revision_required`, a mode that needs a revision
- * it didn't, a field it read renamed or gone, or a new field a required revision reads.
+ * A guard may change only by loosening (ADR 0035): a required revision made optional, a new optional field (such as an
+ * idempotency key). Any other change is a break: a class that became another (`state` to `claim`, `revision_optional` to
+ * `revision_required`), a field it read renamed or gone, a new field a required revision reads, the mode it holds in
+ * changed, and a mode added, changed or dropped so that a call meets a class it didn't.
  */
 function guard(where: string, oldValue: unknown, newValue: unknown, found: string[]): void {
-	if (oldValue === undefined) return;
+	if (oldValue === undefined || newValue === undefined) return;
 	const old = object(oldValue);
 	const cur = object(newValue);
 	const at = `${where} guard`;
-	if (newValue === undefined) return;
-	const oldFields = strings(old.fields);
-	const newFields = strings(cur.fields);
-	for (const field of oldFields) {
-		if (!newFields.includes(field)) found.push(`${at}: no longer reads ${field}`);
-	}
-	if (cur.class === "revision_required") {
-		if (old.class !== "revision_required") {
-			found.push(`${at}: ${String(old.class)} became revision_required`);
-		} else {
-			if (JSON.stringify(old.when) !== JSON.stringify(cur.when) && old.when !== undefined) {
-				found.push(`${at}: needs a revision when ${JSON.stringify(cur.when ?? "always")} now`);
-			}
-			for (const field of newFields) {
-				if (!oldFields.includes(field)) found.push(`${at}: needs ${field} now`);
-			}
+	guardPart(at, old, cur, found);
+	if (JSON.stringify(old.when) !== JSON.stringify(cur.when)) {
+		// A revision that was always required and is now required in one mode only is looser.
+		const narrowed =
+			old.when === undefined &&
+			old.class === "revision_required" &&
+			cur.class === "revision_required";
+		if (!narrowed) {
+			const said = (when: unknown): string =>
+				when === undefined ? "always" : JSON.stringify(when);
+			found.push(`${at}: holds ${said(cur.when)} now, not ${said(old.when)}`);
 		}
-	} else if (REVISIONS.has(String(old.class)) && !REVISIONS.has(String(cur.class))) {
-		found.push(`${at}: ${String(old.class)} became ${String(cur.class)}`);
 	}
 	const oldModes = list(old.modes).map(object);
-	const alwaysRequired = old.class === "revision_required" && old.when === undefined;
-	for (const mode of list(cur.modes).map(object)) {
-		if (mode.class !== "revision_required" || alwaysRequired) continue;
+	const newModes = list(cur.modes).map(object);
+	const same = (a: Node, b: Node): boolean => JSON.stringify(a.when) === JSON.stringify(b.when);
+	for (const mode of newModes) {
 		const when = JSON.stringify(mode.when);
-		const before = oldModes.find(
-			(candidate) =>
-				candidate.class === "revision_required" && JSON.stringify(candidate.when) === when,
-		);
-		if (before === undefined) {
-			found.push(`${at}: a new mode needs a revision, ${when}`);
-			continue;
+		const before = oldModes.find((candidate) => same(candidate, mode));
+		if (before !== undefined) guardPart(`${at} when ${when}`, before, mode, found);
+		else if (!looser(String(old.class), String(mode.class))) {
+			found.push(
+				`${at}: a new mode, ${when}, is ${String(mode.class)} where it was ${String(old.class)}`,
+			);
 		}
-		const was = strings(before.fields);
-		for (const field of strings(mode.fields)) {
-			if (!was.includes(field)) found.push(`${at}: needs ${field} when ${when} now`);
+	}
+	for (const mode of oldModes) {
+		if (newModes.some((candidate) => same(candidate, mode))) continue;
+		if (!looser(String(mode.class), String(cur.class))) {
+			found.push(
+				`${at}: the mode ${JSON.stringify(mode.when)} is ${String(cur.class)} now, not ${String(mode.class)}`,
+			);
 		}
-		for (const field of was) {
-			if (!strings(mode.fields).includes(field)) {
-				found.push(`${at}: no longer reads ${field} when ${when}`);
-			}
+	}
+}
+
+/** One guard or mode against what it was: its class, and the fields it reads. */
+function guardPart(at: string, old: Node, cur: Node, found: string[]): void {
+	const from = String(old.class);
+	const to = String(cur.class);
+	if (!looser(from, to)) found.push(`${at}: ${from} became ${to}`);
+	const was = strings(old.fields);
+	const now = strings(cur.fields);
+	for (const field of was) {
+		if (!now.includes(field)) found.push(`${at}: no longer reads ${field}`);
+	}
+	if (to === "revision_required") {
+		for (const field of now) {
+			if (!was.includes(field)) found.push(`${at}: needs ${field} now`);
 		}
 	}
 }

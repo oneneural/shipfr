@@ -17,6 +17,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
 	apiReference,
+	type JsonObject,
 	type RecordedVersion,
 	referenceText,
 	routesDigest,
@@ -68,6 +69,32 @@ describe("the API reference (ADR 0035)", () => {
 		expect(versions.find((entry) => entry.version === API_VERSION)?.sha256).toBe(
 			routesDigest(apiReference()),
 		);
+	});
+
+	it("keeps a released fixture for every recorded version but this one, each the reference that version recorded", () => {
+		const versions = read(join(fixtures, "versions.json")) as unknown as RecordedVersion[];
+		const kept = released().map((name) => name.slice(1, -".json".length));
+		// Every version before this one was released, so its fixture holds later builds to it.
+		const missing = versions
+			.map((entry) => entry.version)
+			.filter((version) => version !== API_VERSION && !kept.includes(version));
+		expect(missing).toStrictEqual([]);
+		// A fixture is the reference its version recorded: not emptied, not made again from another build.
+		const wrong = kept.filter(
+			(version) =>
+				versions.find((entry) => entry.version === version)?.sha256 !==
+				routesDigest(read(join(fixtures, `v${version}.json`)) as JsonObject),
+		);
+		expect(wrong).toStrictEqual([]);
+	});
+
+	it("records the routes, not their wording: a description changes the file, not the digest", () => {
+		const reference = structuredClone(apiReference()) as Record<string, unknown>;
+		const status = node(node(reference.paths)[SERVICE_STATUS_ROUTE]).get as Record<string, unknown>;
+		status.description = "Reworded.";
+		expect(routesDigest(reference as JsonObject)).toBe(routesDigest(apiReference()));
+		status.operationId = "renamed";
+		expect(routesDigest(reference as JsonObject)).not.toBe(routesDigest(apiReference()));
 	});
 
 	it("says its version, and has a route for every method and the six routes beyond them", () => {
@@ -258,7 +285,12 @@ describe("the compatibility check (ADR 0035)", () => {
 		).toStrictEqual(["POST /v1/listIssues body.limit: maximum fell to 50"]);
 	});
 
-	it("fails on a removed route, a read made a write, and a changed status or category", () => {
+	it("fails on a removed route, a read made a write, a status no longer answered, and a changed status or category", () => {
+		expect(
+			broken((reference) => {
+				delete at(reference, "paths", API_ROUTES.showIssue, "post", "responses")["409"];
+			}),
+		).toStrictEqual(["POST /v1/showIssue: no longer answers 409"]);
 		expect(
 			broken((reference) => {
 				delete at(reference, "paths")[API_ROUTES.showIssue];
@@ -300,7 +332,9 @@ describe("the compatibility check (ADR 0035)", () => {
 					fields: ["expected_revision"],
 				});
 			}),
-		).toStrictEqual(['POST /v1/editEpic guard: a new mode needs a revision, {"title":true}']);
+		).toStrictEqual([
+			'POST /v1/editEpic guard: a new mode, {"title":true}, is revision_required where it was revision_optional',
+		]);
 		expect(
 			broken((reference) => {
 				guardOf(reference, "updateDoc").fields = ["revision"];
@@ -309,6 +343,55 @@ describe("the compatibility check (ADR 0035)", () => {
 			"POST /v1/updateDoc guard: no longer reads expected_revision",
 			"POST /v1/updateDoc guard: needs revision now",
 		]);
+	});
+
+	it("fails on any other guard change: another class, a mode dropped or added, the mode it holds in", () => {
+		const guardOf = (reference: Mutable, method: keyof ShipfrApi): Mutable =>
+			at(reference, "paths", API_ROUTES[method], "post", "x-shipfr-guard");
+		expect(
+			broken((reference) => {
+				guardOf(reference, "addAgent").class = "claim";
+			}),
+		).toStrictEqual(["POST /v1/addAgent guard: state became claim"]);
+		expect(
+			broken((reference) => {
+				guardOf(reference, "checkImportBundle").class = "claim";
+			}),
+		).toStrictEqual(["POST /v1/checkImportBundle guard: no_write became claim"]);
+		expect(
+			broken((reference) => {
+				delete guardOf(reference, "nextIssue").when;
+			}),
+		).toStrictEqual(['POST /v1/nextIssue guard: holds always now, not {"claim":true}']);
+		expect(
+			broken((reference) => {
+				guardOf(reference, "addAgent").modes = [
+					{ when: { name: true }, class: "claim", fields: [] },
+				];
+			}),
+		).toStrictEqual([
+			'POST /v1/addAgent guard: a new mode, {"name":true}, is claim where it was state',
+		]);
+		expect(
+			broken((reference) => {
+				delete guardOf(reference, "importBundle").modes;
+			}),
+		).toStrictEqual([
+			'POST /v1/importBundle guard: the mode {"mode":"init"} is revision_required now, not create',
+		]);
+	});
+
+	it("allows a guard to loosen: a required revision made optional, a new optional field", () => {
+		expect(
+			broken((reference) => {
+				const guard = at(reference, "paths", API_ROUTES.removeView, "post", "x-shipfr-guard");
+				guard.class = "revision_optional";
+				const create = at(reference, "paths", API_ROUTES.createProject, "post", "x-shipfr-guard");
+				create.fields = ["idempotency_key"];
+				const responses = at(reference, "paths", API_ROUTES.showIssue, "post", "responses");
+				responses["418"] = responses["409"];
+			}),
+		).toStrictEqual([]);
 	});
 
 	it("allows what a minor may add: a method, an optional key, a wider enum, an error code", () => {

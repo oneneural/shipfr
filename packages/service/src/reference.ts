@@ -203,10 +203,14 @@ function security(read: boolean, page: boolean): Json[] {
 	return [{ token: [] }, ...(read ? [{ read_token: [] }] : []), ...(page ? [{ browser: [] }] : [])];
 }
 
-/** Whether a page may call a route without the token (ADR 0020, ADR 0023), and if so, from this machine only. */
+/**
+ * Whether a page may call a route without the token (ADR 0020, ADR 0023), and if so, whether only from this machine's
+ * loopback when the service listens on the network: the `LOCAL_ONLY` routes, and the web key, which a page on the
+ * network never gets (ADR 0033).
+ */
 function browser(route: string): JsonObject {
 	return BROWSER_ROUTES.has(route)
-		? { page: true, local_only: LOCAL_ONLY.has(route) }
+		? { page: true, local_only: LOCAL_ONLY.has(route) || route === `GET ${WEB_KEY_ROUTE}` }
 		: { page: false };
 }
 
@@ -409,7 +413,7 @@ Every route answers JSON: a method's \`Outcome\`, \`{ ok: true, value, warnings 
 
 Request bodies are the shape the service checks before ShipFR's rules, not the rules that join keys. Outputs are named, not modelled: \`value\` is an open object whose \`x-shipfr-type\` names its TypeScript type in @shipfr/contracts.
 
-Extensions: \`x-shipfr-access\` is \`read\` or \`write\` (a write is refused to the read token), with \`write_when\`, the input key that makes a read write; \`x-shipfr-browser\` says whether a page may call the route without the token, and \`local_only\` from this machine's loopback only; \`x-shipfr-guard\` is how a write keeps a caller from changing what it didn't see (its class, the input fields it reads, the mode it holds in and the modes that change it); \`x-shipfr-type\` names the output.`;
+Extensions: \`x-shipfr-access\` is \`read\` or \`write\` (a write is refused to the read token), with \`write_when\`, the input key that makes a read write; \`x-shipfr-browser\` says whether a page may call the route without the token, and \`local_only\`, with the network setting on, from this machine's loopback only; \`x-shipfr-guard\` is how a write keeps a caller from changing what it didn't see (its class, the input fields it reads, the mode it holds in and the modes that change it); \`x-shipfr-type\` names the output.`;
 
 /** Builds the reference. */
 function build(): JsonObject {
@@ -575,12 +579,23 @@ export interface RecordedVersion {
 }
 
 /**
- * The digest a version records (ADR 0035): SHA-256 of the reference's `paths`, as `referenceText` writes them: the
- * routes, their inputs and their guards, which change only with the minor. A new error code or a reworded description
- * changes the file, not the digest.
+ * The digest a version records (ADR 0035): SHA-256 of the reference's `paths` without their descriptions, as
+ * `referenceText` writes them: the routes, their inputs and their guards, which change only with the minor. A new error
+ * code (in `components`) or a reworded description changes the file, not the digest.
  */
 export function routesDigest(reference: JsonObject): string {
 	return createHash("sha256")
-		.update(referenceText(reference.paths ?? {}))
+		.update(referenceText(withoutDescriptions(reference.paths ?? {})))
 		.digest("hex");
+}
+
+/** A value without its `description` texts: a key whose value is a schema (a property named so) is kept. */
+function withoutDescriptions(value: Json): Json {
+	if (Array.isArray(value)) return value.map(withoutDescriptions);
+	if (typeof value !== "object" || value === null) return value;
+	return Object.fromEntries(
+		Object.entries(value as JsonObject)
+			.filter(([key, entry]) => !(key === "description" && typeof entry === "string"))
+			.map(([key, entry]) => [key, withoutDescriptions(entry)]),
+	);
 }
