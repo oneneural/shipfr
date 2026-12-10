@@ -50,6 +50,14 @@ documentation:
 `;
 
 /** Git in the machine's temporary HOME, with no system configuration. */
+/**
+ * A path as the hints show it, one POSIX shell word: as it is when plain, else single-quoted, as a Windows path (its
+ * backslashes) is, which PowerShell and Git Bash read as it is.
+ */
+function word(path: string): string {
+	return /^[\w@%+=:,./~-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`;
+}
+
 function git(m: M, cwd: string, ...args: string[]): string {
 	const run = spawnSync(
 		"git",
@@ -294,7 +302,7 @@ describe("shipfr home", () => {
 				key: "ATL",
 				name: "ATL",
 				state: "registered_elsewhere",
-				hint: `Registered at ${join(home, "atl")}. If you moved it here, run \`shipfr project relocate\` in ${join(home, "atl-copy")}; if it is a copy, run \`shipfr project add\` there to attach it as another checkout or fork it.`,
+				hint: `Registered at ${join(home, "atl")}. If you moved it here, run \`shipfr project relocate\` in ${word(join(home, "atl-copy"))}; if it is a copy, run \`shipfr project add\` there to attach it as another checkout or fork it.`,
 			},
 			{
 				folder: "bet",
@@ -312,7 +320,7 @@ describe("shipfr home", () => {
 				key: "NEW",
 				name: "Fresh",
 				state: "unregistered",
-				hint: `shipfr project add ${fresh}`,
+				hint: `shipfr project add ${word(fresh)}`,
 			},
 			{
 				folder: "gam",
@@ -341,8 +349,8 @@ describe("shipfr home", () => {
 				"",
 				"5 projects",
 				"",
-				`atl-copy: Registered at ${join(home, "atl")}. If you moved it here, run \`shipfr project relocate\` in ${join(home, "atl-copy")}; if it is a copy, run \`shipfr project add\` there to attach it as another checkout or fork it.`,
-				`fresh: shipfr project add ${fresh}`,
+				`atl-copy: Registered at ${join(home, "atl")}. If you moved it here, run \`shipfr project relocate\` in ${word(join(home, "atl-copy"))}; if it is a copy, run \`shipfr project add\` there to attach it as another checkout or fork it.`,
+				`fresh: shipfr project add ${word(fresh)}`,
 				"",
 			].join("\n"),
 		);

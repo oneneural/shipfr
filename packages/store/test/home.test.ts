@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { spawns } from "../../../test/timeouts.ts";
+import { underFile } from "../src/home.ts";
 import { createHomeFolders } from "../src/index.ts";
 import { snapshot, tempFolder } from "./temp.ts";
 
@@ -134,15 +135,18 @@ describe("the home's Git state", () => {
 			let deep = user;
 			while (deep.length <= 247) deep = join(deep, "h".repeat(40));
 			mkdirSync(deep, { recursive: true });
-			// Git answers none for this folder outside a repository; on Windows it is refused before it runs.
+			// Git answers none for this folder outside a repository; on Windows it is refused before it runs. Only a host
+			// that isn't Windows can run Git there: on Windows the real Git can't enter it either, so it is unavailable.
 			const env = childEnv({ PATH: process.env.PATH, HOME: user, GIT_CONFIG_NOSYSTEM: "1" });
-			expect(
-				await createHomeFolders({ env, home: user, platform: "linux" }).status(deep),
-			).toStrictEqual({
-				state: "none",
-				branch: null,
-				uncommitted: null,
-			});
+			if (process.platform !== "win32") {
+				expect(
+					await createHomeFolders({ env, home: user, platform: "linux" }).status(deep),
+				).toStrictEqual({
+					state: "none",
+					branch: null,
+					uncommitted: null,
+				});
+			}
 			const home = createHomeFolders({ env, home: user, platform: "win32" });
 			expect(await home.status(deep)).toStrictEqual({
 				state: "unavailable",
@@ -187,7 +191,20 @@ describe("locating a new home", () => {
 			path: join(user, "file"),
 			kind: "not_a_folder",
 		});
+		// Under a file, however deep (Windows answers ENOENT there, not ENOTDIR); under a missing folder, missing.
 		expect((await home.locate(user, "file/inside")).kind).toBe("not_a_folder");
+		expect((await home.locate(user, "file/inside/deeper")).kind).toBe("not_a_folder");
+		expect((await home.locate(user, "gone/inside")).kind).toBe("missing");
+	});
+
+	it("tells a path under a file from a missing one by the nearest ancestor there", async () => {
+		const user = tempFolder();
+		writeFileSync(join(user, "file"), "x\n");
+		mkdirSync(join(user, "folder"));
+		expect(await underFile(join(user, "file", "inside"))).toBe(true);
+		expect(await underFile(join(user, "file", "inside", "deeper"))).toBe(true);
+		expect(await underFile(join(user, "folder", "inside"))).toBe(false);
+		expect(await underFile(join(user, "gone", "inside", "deeper"))).toBe(false);
 	});
 });
 
