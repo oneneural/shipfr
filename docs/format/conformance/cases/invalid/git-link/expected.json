@@ -30,6 +30,26 @@
 				}
 			]
 		},
+		".shipfr/git-links/ATL-1-g4.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "number"
+				}
+			]
+		},
+		".shipfr/git-links/ATL-1-g5.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "paths_truncated"
+				}
+			]
+		},
 		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
 			"valid": true,
 			"diagnostics": []

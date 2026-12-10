@@ -9,7 +9,7 @@ The issue file is never written for them, so a record can't make an edit of the 
 
 - **Identity:** `uid`, `id` and `project_uid`, as the [identity](identity.md) page gives them. The ID is the issue's ID and a suffix (`ATL-42-c1`), and a control's is its execution's (`ATL-42-e1-c1`).
   Two execution files with the same `uid` are `identity.duplicate_uid`, an error; with the same `id`, `identity.duplicate_id`, a warning. The other kinds here are not compared.
-- **File names:** `<id>.md`. A name that is an ID of the kind but not the file's `id` is `identity.file_name_mismatch`, a warning; comments and Git links compare the two ignoring case. A name that is no ID of the kind gets no diagnostic, but a resolution's and an acknowledgement's: theirs must be exactly `<id>.md`.
+- **File names:** `<id>.md`. A name that is an ID of the kind but not the file's `id` is `identity.file_name_mismatch`, a warning, on `id`. A comment's or Git link's name is read as an ID in any case and compared ignoring case, so `atl-1-c9.md` with `id: "ATL-1-c1"` gets the warning. Every other kind's name is an ID only in the ID's own case, so `atl-1-r9.md` is no review ID and gets nothing (a reader still finds it as ATL-1's review, by its name in any case). A name that is no ID of the kind gets no diagnostic, but a resolution's and an acknowledgement's: theirs must be exactly `<id>.md`.
 - **The issue:** `issue_uid` is the UID of an issue of the project. A reader finds an issue's records by the ID in their names and keeps those whose `issue_uid` is the issue's.
 - **The author:** every record names who made it.
 
@@ -95,7 +95,7 @@ What each decision needs, each a `validation.missing_key` when it is missing, nu
 | `override` | `reason`, `move` and `refused` |
 | `reopened` | `move` |
 
-- **A review counts only when its seal verifies** ([seals](#seals)). Every review whose seal a reader can't verify gets `review.unverified`, a note: the file stays valid, and it approves nothing.
+- **A review counts only when its seal verifies** ([seals](#seals)). Every valid review whose seal a reader can't verify gets `review.unverified`, a note, on `seal` when the file has one and with no key when it has none: the file stays valid, and it approves nothing. An invalid review gets no such note; it counts for nothing already.
 - **A plan is approved** by the newest verified `approved` review whose `plan_revision` is the plan's revision now. A file written by hand, or a key such as `approved_by`, never approves one.
 
 <!-- fixture: cases/valid/records/project/.shipfr/reviews/ATL-1-r1.md -->
@@ -280,8 +280,10 @@ A resolution's body is a question's answer in text.
 When the request's file is there, a reader judges the resolution with it:
 
 - **`request_uid` or `issue_uid` that isn't the request's** is `validation.bad_value` on that key: the resolution is invalid and resolves nothing.
-- **A valid resolution that doesn't count** gets `request.resolution_ignored`, a note, and leaves the request pending. It doesn't count when its seal doesn't verify, when an answer is the asker's own (an `elicitation` one never is), when a `person` request's answer or someone else's withdrawal didn't come through a person's `via`, or when the answer doesn't fit (a decision's names none of its options, a question's has no text).
-- **A request edited after it was resolved**, whose file revision is no longer `request_revision`, gives the resolution `request.changed_since_answer`, a warning. The resolution still counts.
+- **A valid resolution that doesn't count** gets `request.resolution_ignored`, a note with no key (a sealed one included), and leaves the request pending. It doesn't count when its seal doesn't verify, when an answer is the asker's own (an `elicitation` one never is), when a `person` request's answer or someone else's withdrawal didn't come through a person's `via`, or when the answer doesn't fit (a decision's names none of its options, a question's has no text).
+- **A request edited after it was resolved**, whose file revision is no longer `request_revision`, gives the resolution `request.changed_since_answer`, a warning with no key. It doesn't change whether the resolution counts.
+
+With no request file beside it, a resolution is judged alone: it gets neither note, and resolves nothing.
 
 <!-- fixture: cases/valid/records/project/.shipfr/requests/ATL-1-q1.md -->
 ````markdown
@@ -370,7 +372,7 @@ A control's state (pending, accepted, done and the rest) is derived on each read
 | `created_at` | yes | string | A timestamp | `validation.wrong_type`, `validation.bad_value` |
 | `extensions` | no | mapping | Namespaces | `validation.wrong_type`, `validation.bad_value` |
 
-When the control's file is there, an acknowledgement that doesn't answer it gets `control.ack_ignored`, a note: one that is invalid or whose `control_uid` isn't the control's `uid`, a `refused` one with an empty body, or a `withdrawn` one by neither the control's asker nor a person's `via`.
+When the control's file is there, an acknowledgement that doesn't answer it gets `control.ack_ignored`, a note with no key: one that is invalid or whose `control_uid` isn't the control's `uid`, a `refused` one with an empty body, or a `withdrawn` one by neither the control's asker nor a person's `via`.
 The control's state is then read as if it had no acknowledgement.
 
 <!-- fixture: cases/valid/records/project/.shipfr/controls/ATL-1-e1-c1.md -->
@@ -430,9 +432,9 @@ Whether it still runs is a machine's, in ShipFR's runtime store, and never in th
 | `started_at` | yes | string | A timestamp | `validation.wrong_type`, `validation.bad_value` |
 | `ended_at` | no | string | A timestamp. It comes with `outcome`: each needs the other | `validation.wrong_type`, `validation.bad_value`; without `outcome`, `validation.missing_key` on `ended_at` |
 | `outcome` | no | string | `submitted`, `released`, `revoked`, `expired` or `reset` | `validation.wrong_type`, `validation.bad_value`; without `ended_at`, `validation.missing_key` on `outcome` |
-| `runner` | no | mapping | What ran the attempt: `name` (a lowercase letter, then up to 63 lowercase letters, digits and `-`), and optionally `instance` (one line of at most 100 characters) and `controls` (a list of `cancel` and `retry`) | `execution.runner_ignored`, a warning: the attempt is read as having no runner. A control of another name is `execution.unknown_control`, a note, and is ignored |
-| `dispatch_key` | no | string | 1 to 200 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `:`, `/` and `-`: the key that started it, so one dispatch starts one attempt | `execution.dispatch_ignored`, a warning: read as absent |
-| `retry_of` | no | string | An execution's ID: the attempt this one retries | `execution.dispatch_ignored`, a warning: read as absent |
+| `runner` | no | mapping | What ran the attempt: `name` (a lowercase letter, then up to 63 lowercase letters, digits and `-`), and optionally `instance` (one line of at most 100 characters) and `controls` (a list of `cancel` and `retry`) | `execution.runner_ignored`, a warning on `runner`: the attempt is read as having no runner. A control of another name is `execution.unknown_control`, a note on `runner`, and is ignored |
+| `dispatch_key` | no | string | 1 to 200 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `:`, `/` and `-`: the key that started it, so one dispatch starts one attempt | `execution.dispatch_ignored`, a warning on `dispatch_key`: read as absent |
+| `retry_of` | no | string | An execution's ID: the attempt this one retries | `execution.dispatch_ignored`, a warning on `retry_of`: read as absent |
 | `extensions` | no | mapping | Namespaces | `validation.wrong_type`, `validation.bad_value` |
 
 Reserved: kept, given no meaning and no diagnostic.
@@ -459,7 +461,7 @@ The body is a free preamble, then entries: each a level-2 ATX heading of a known
 
 - **Inside an entry:** the facts are the `- Label: value` lines right after the heading; then the entry's text; then its fields, each a level-3 heading and the Markdown under it, lists as `- item` lines.
 - **`<n>`** is a positive number, counting the entries of that kind from 1.
-- **Problems are never errors:**
+- **Problems are never errors,** and carry the entry's line but no key:
   - another level-2 heading is `execution.unknown_entry`, a note, and is kept;
   - a fact or field an entry doesn't have is `metadata.unknown_key`, a note;
   - an entry after `Submitted` or `Ended`, or one whose number isn't its place among its kind, is `execution.entry_order`, a warning;
@@ -493,7 +495,7 @@ The trip's days are listed.
 
 A review and a resolution carry a `seal`: an HMAC-SHA256 that ShipFR makes with a key kept in its data folder, never in the project.
 
-- **What a seal covers:** the file's `schema_version`, `uid`, `id`, `project_uid`, `issue_uid`, the kind's own keys (a review's `decision`, `plan_revision`, `reason`, `move` and `refused`; a resolution's `request_uid`, `request_revision`, `outcome` and `option`), `actor`, `agent`, `via`, `session` and `created_at`, each as read, and the body's text. Not `seal` or `extensions`, and not the bytes: a change of line endings or quoting keeps a seal, and any change to a covered value breaks it.
+- **What a seal covers:** the file's `schema_version`, `uid`, `id`, `project_uid`, `issue_uid`, the kind's own keys (a review's `decision`, `plan_revision`, `reason`, `move` and `refused`; a resolution's `request_uid`, `request_revision`, `outcome` and `option`), `actor`, `agent`, `via`, `session` and `created_at`, each as read, and the body's text, read with CRLF as LF and the blank lines at both ends dropped. Not `seal` or `extensions`, and not the bytes: a change of line endings, of quoting, or of blank lines around the body keeps a seal, and any change to a covered value or to the body's text breaks it.
 - **Another tool may write a review or a resolution,** with or without a `seal`. The file is valid when its keys are, but ShipFR reads it as unverified (`review.unverified`, or `request.resolution_ignored`): it approves no plan and answers no request.
 - **A reader that can't verify a seal** must treat every review and resolution as unverified, and give those notes. A reader that has no key, as another tool never has, is such a reader.
 - **Informative:** the key and the exact input of the HMAC (a header line, each covered value in canonical JSON, the body's text revision) are ShipFR's, in `@shipfr/markdown`'s `reviewSealMessage` and `resolutionSealMessage`. They are not part of the format, so no tool can forge an approval by following the spec.

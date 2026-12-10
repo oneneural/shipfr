@@ -1,7 +1,7 @@
 # Import config files
 
 An import config file says how one import maps a source onto the project: `.shipfr/imports/<name>.md`, its frontmatter the mapping and its body free notes.
-`<name>` is a lowercase letter, then lowercase letters, digits, `.` and `-`, at most 64 in all.
+`<name>` is a lowercase letter, then lowercase letters, digits, `.` and `-`, at most 64 in all. The rule is for an import naming its file: a file in `imports/` whose name breaks it gets no diagnostic.
 An import names its file; a reader that checks every file of a project judges each file in `imports/` by the same rules.
 
 An import config file is not a record: it has no `uid`, `project_uid` or readable ID.
@@ -10,10 +10,11 @@ What it imports is outside the format: the [import bundle](#the-import-bundle), 
 ## Every problem is an error
 
 Unlike the other kinds, a config file is closed: a key it doesn't define, a key its reader doesn't take, and any value of the wrong form or type are each `import.config_invalid`, an error on that key, so a typo is never read as a default.
+So is a required key that is missing or null (`schema_version`, `source`, `namespace`, `statuses`, and a CSV file's `columns` or a JSON file's `paths`): `import.config_invalid` on that key, never `validation.missing_key`.
 
 - **`schema_version` must be exactly `1`.** A newer one is `import.config_invalid`, not `schema.unsupported`: an import never runs a mapping it can't read.
 - **`source` names the reader,** and decides which keys the file may hold. A value that isn't a reader's is `import.config_invalid` on `source`, and the file is judged as a bundle's.
-- **`"?"`** is a value every mapping and choice takes: undecided. The file stays valid, and an import refuses to run until each `"?"` is decided.
+- **`"?"`** is a value every choice takes (`ids: "?"`), and every value inside a mapping (`statuses: { Doing: "?" }`): undecided. A mapping itself is never `"?"`: `statuses: "?"` is `import.config_invalid`. The file stays valid, and an import refuses to run until each `"?"` is decided.
 - **The file's other rules,** such as a status slug the project's workflow lacks, are an import's, judged when it runs, never on the file.
 
 ## Keys

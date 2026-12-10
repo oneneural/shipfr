@@ -19,6 +19,7 @@ import { GIT_LINK_RULES } from "../src/git-links.ts";
 import { KEYS as IMPORT_KEYS } from "../src/import-config.ts";
 import { MILESTONE_RULES } from "../src/milestones.ts";
 import { rulesOf } from "../src/planning-records.ts";
+import { readRecordKeys } from "../src/record-ids.ts";
 import { RELEASE } from "../src/releases.ts";
 import { REQUEST_RULES, RESOLUTION_RULES } from "../src/requests.ts";
 import { REVIEW_RULES } from "../src/reviews.ts";
@@ -174,21 +175,40 @@ function parse(file: URL): ReadSource {
 }
 
 describe("the diagnostics table", () => {
-	it("lists every code a corpus case gives", () => {
-		const listed = new Set(
-			lines("README.md").flatMap((line) => /^\| `([a-z_]+\.[a-z_]+)` \|/.exec(line)?.[1] ?? []),
-		);
-		const given = new Set<string>();
-		for (const file of corpusFiles(new URL("cases/", corpus))) {
-			if (!file.pathname.endsWith("/expected.json")) continue;
-			const expected = JSON.parse(readFileSync(file, "utf8")) as {
-				files: Record<string, { diagnostics: { code: string }[] }>;
-			};
-			for (const { diagnostics } of Object.values(expected.files)) {
-				for (const { code } of diagnostics) given.add(code);
-			}
+	// Each code's Key cell: the keys it names in backticks, "the key" for any key, and "none" for no key.
+	const keyCells = new Map(
+		lines("README.md").flatMap((line) => {
+			const cells = line.split("|").map((cell) => cell.trim());
+			const code = /^`([a-z_]+\.[a-z_]+)`$/.exec(cells[1] ?? "")?.[1];
+			return code === undefined ? [] : [[code, cells[3] ?? ""] as const];
+		}),
+	);
+	const given: { case: string; code: string; key: string | undefined }[] = [];
+	for (const file of corpusFiles(new URL("cases/", corpus))) {
+		if (!file.pathname.endsWith("/expected.json")) continue;
+		const expected = JSON.parse(readFileSync(file, "utf8")) as {
+			files: Record<string, { diagnostics: { code: string; key?: string }[] }>;
+		};
+		for (const { diagnostics } of Object.values(expected.files)) {
+			for (const { code, key } of diagnostics) given.push({ case: file.pathname, code, key });
 		}
-		expect(sorted([...given].filter((code) => !listed.has(code)))).toStrictEqual([]);
+	}
+
+	it("lists every code a corpus case gives", () => {
+		expect(
+			sorted([...new Set(given.map((d) => d.code))].filter((c) => !keyCells.has(c))),
+		).toStrictEqual([]);
+	});
+
+	it("gives the key every corpus diagnostic carries", () => {
+		const wrong = given.filter(({ code, key }) => {
+			const cell = keyCells.get(code);
+			if (cell === undefined) return false;
+			if (key === undefined) return !/\bnone\b/.test(cell);
+			if (/\bthe key\b/.test(cell)) return false;
+			return ![...cell.matchAll(/`([a-z0-9_]+)`/g)].some((m) => m[1] === key);
+		});
+		expect(wrong.map((d) => `${d.code} ${d.key ?? "(no key)"} in ${d.case}`)).toStrictEqual([]);
 	});
 });
 
@@ -277,6 +297,27 @@ describe("the key tables list every key the validators define or reserve", () =>
 			expect([key, cell]).toStrictEqual([key, required.has(key) ? "yes" : "no"]);
 		}
 	});
+
+	it.each(["document", "decision"])(
+		"%s: the keys a bad value of gives document.bad_value are the ones core's readRecordKeys checks",
+		(marker) => {
+			const rows = lines("documents.md");
+			const at = rows.indexOf(`<!-- keys: ${marker} -->`);
+			const badValue = new Map<string, boolean>();
+			for (const line of rows.slice(at + 3)) {
+				if (!line.startsWith("|")) break;
+				const cells = line.split("|").map((cell) => cell.trim());
+				const key = /^`([a-z0-9_]+)`$/.exec(cells[1] ?? "")?.[1] ?? "";
+				badValue.set(key, (cells[5] ?? "").includes("`document.bad_value`"));
+			}
+			// Every key of the table with a value no rule takes, so each key core checks is named once.
+			const read = readRecordKeys(Object.fromEntries([...badValue.keys()].map((key) => [key, {}])));
+			expect(read.diagnostics.every((d) => d.code === "document.bad_value")).toBe(true);
+			expect(sorted(new Set(read.diagnostics.map((d) => d.key ?? "")))).toStrictEqual(
+				sorted([...badValue].filter(([, bad]) => bad).map(([key]) => key)),
+			);
+		},
+	);
 
 	it("a workflow's states", () => {
 		const keys = table("workflows.md", "keys: workflow-state");

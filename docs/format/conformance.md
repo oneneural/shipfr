@@ -51,7 +51,7 @@ The corpus is [`docs/format/conformance/`](conformance/README.md), plain files a
 - **`files`** lists, by path from the project root with `/` between segments, every file the format gives a kind: the descriptor, each `.md` file directly in one of the folders [layout](layout.md#the-folders) names, and each document of a mount ([documents](documents.md#what-a-mount-holds)).
   It lists none of what a reader skips: a name starting with `.`, another extension, a subfolder of a record folder, a reserved folder, a file no mount holds, or a listed Markdown file that isn't a document ([documents](documents.md#what-a-reader-skips)).
 - **`valid`** is false when the file has an error other than `workflow.invalid`, which is about the project and leaves the descriptor valid ([severity and validity](README.md#severity-and-validity)). A file with a newer `schema_version` and no error is valid, with its `schema.unsupported` warning.
-- **`diagnostics`** each have a `code`, a `severity` (`error`, `warning` or `note`), and a `key` when the diagnostic is about one top-level key. A diagnostic about a body, such as a link in it, or about the file as a whole, has no key.
+- **`diagnostics`** each have a `code`, a `severity` (`error`, `warning` or `note`), and a `key` when the diagnostic is about one top-level key. A diagnostic about a body, such as a link in it, or about the file as a whole, has no key. The Key column of the [diagnostics](README.md#diagnostics) table gives each code's key, cross-file ones included.
 - **No other key** is allowed, at any level: a runner refuses one rather than ignore it.
 
 ## Running the project cases
@@ -64,7 +64,7 @@ For each case, read `cases/<group>/<name>/project/` as a project, and compare wi
 4. **Notes:** give each listed note. A reader may give notes the case doesn't list.
 
 A case passes when every file passes all four. Messages, line and column numbers, and the order of diagnostics are never compared.
-A warning of a reader's own, outside the format, such as ShipFR's `content.secret_suspected`, is no diagnostic of the format: no case triggers one, and a runner leaves it out before it compares.
+A diagnostic of a reader's own is one whose code the [diagnostics](README.md#diagnostics) table doesn't list, such as ShipFR's `content.secret_suspected`. It is outside the format: no case triggers one, and a runner leaves it out before it compares. A runner that reads only the format's codes needs no such step.
 
 ## edit.json
 

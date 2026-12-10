@@ -91,7 +91,7 @@ due: "2026-12-31"
 | `created_at` | no | string | A timestamp | `validation.wrong_type`, `validation.bad_value` |
 | `extensions` | no | mapping | Namespaces | `validation.wrong_type`, `validation.bad_value` |
 
-- **No two cycles share a day.** Two readable cycles whose dates overlap are each `cycle.overlap`, a warning on `starts`. Both stay valid; a writer must not make an overlap.
+- **No two cycles share a day.** Two cycles whose dates overlap are each `cycle.overlap`, a warning on `starts`. A cycle is compared when its `starts` and `ends` follow their rules and `ends` is not before `starts`, even if another of its keys is an error. The warning makes no file invalid; a writer must not make an overlap.
 - **Both days are in the cycle,** so a one-day cycle has `starts` equal to `ends`.
 
 <!-- fixture: cases/valid/planning/project/.shipfr/cycles/cycle-1-first-week.md -->
@@ -179,7 +179,7 @@ shipped:
 
 ### The query
 
-- **Fields:** `status`, `label`, `assignee`, `delegate`, `type`, `priority`, `parent`, `milestone`, `epic`, `cycle` and `release` each take a value or a list of values, each a string or a number as written (`none` among them); `blocked` and `claimed` take `true` or `false`. A field of another type is `validation.wrong_type` on `query`.
+- **Fields:** `status`, `label`, `assignee`, `delegate`, `type`, `priority`, `parent`, `milestone`, `epic`, `cycle` and `release` each take a value or a list of values, each a string or a number as written (`none` among them); `blocked` and `claimed` take `true` or `false`. A field of another type is `validation.wrong_type` on `query`. A field that is null is no filter, and gets no diagnostic.
 - **A value the project lacks** (a status, a milestone) is no problem in the file: the view keeps no issue for it.
 - **A key the query doesn't define** is `view.unknown_query_key`, a warning on `query`, once per key. The view stays valid and runs without it, and an editor keeps it with its value.
 
