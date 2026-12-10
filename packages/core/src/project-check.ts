@@ -419,11 +419,12 @@ async function recordFiles(
 				details: { path: root },
 			});
 		}
+		// Every file of the folder read at once, as the reads read theirs; one removed meanwhile is gone, not a problem.
+		const all = await Promise.all(
+			listed.names.map(async (name) => [name, await readFile(content, root, name)] as const),
+		);
 		const reads = new Map<string, Exclude<SourceRead, { kind: "missing" }>>();
-		for (const name of listed.names) {
-			const read = await readFile(content, root, name);
-			if (read.kind !== "missing") reads.set(name, read);
-		}
+		for (const [name, read] of all) if (read.kind !== "missing") reads.set(name, read);
 		for (const [name, read] of reads) {
 			const path = `${folder}/${name}`;
 			if (kind === "review") {

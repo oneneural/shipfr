@@ -11,7 +11,15 @@ import {
 	projectFolder,
 	shapeProblems,
 } from "../../../test/conformance.ts";
+import { loadIssueComments } from "../src/comments.ts";
+import { controlViewOf, loadControls } from "../src/controls.ts";
+import { loadIssueEvidence } from "../src/evidence.ts";
+import { loadExecutions } from "../src/executions.ts";
+import { loadIssueGitLinks } from "../src/git-links.ts";
+import { type ImportReader, readImportConfig } from "../src/import-config.ts";
 import { checkProjectFiles } from "../src/project-check.ts";
+import { loadRequests, requestViewOf } from "../src/requests.ts";
+import { loadIssueReviews } from "../src/reviews.ts";
 import { type FileOwner, upgradeErrors } from "../src/upgrade-rules.ts";
 import { MemoryShipfrFiles } from "./archive-memory.ts";
 import { MemoryContent, MemorySeals } from "./memory-ports.ts";
@@ -120,6 +128,110 @@ function comparesFiles(kind: string, d: { code: string; key?: string }): boolean
 const ON_THEIR_OWN = new Set<string>(
 	PROJECT_FILE_KINDS.filter((kind) => !["issue", "document", "decision"].includes(kind)),
 );
+
+/** A diagnostic as the reads and the check are compared: every field, the message and line included. */
+type Shown = { code: string; severity: string; key?: string; message: string; line?: number };
+const fully = (d: Shown): string =>
+	`${d.severity} ${d.code} (${d.key ?? ""}) line ${d.line ?? ""}: ${d.message}`;
+
+/** The issue ID an issue's record file name starts with (`ATL-1` for `ATL-1-c2.md`), for the loaders by issue. */
+const ISSUE_RECORD = /^(.+)-(?:c|r|ev|g)[0-9]+\.md$/;
+
+/**
+ * What ShipFR's own reads give each record file of a case, by path and kind, through the loaders the commands use
+ * (`issue show`'s comments, reviews, evidence and Git links, `request list`, `control list`, the executions) and an
+ * import's own config reader. The check builds on the per-file rules; this holds it to the reads themselves.
+ */
+async function readsOf(
+	name: string,
+	owner: FileOwner,
+): Promise<Map<string, { kind: string; diagnostics: readonly Shown[] }>> {
+	const { content, files, seals } = projectOf(name);
+	const found = new Map<string, { kind: string; diagnostics: readonly Shown[] }>();
+	const ok = <T>(outcome: { ok: true; value: T } | { ok: false }): T => {
+		if (!outcome.ok) throw new Error(`${name}: a read failed`);
+		return outcome.value;
+	};
+	const issueIds = (folder: string): string[] => [
+		...new Set(
+			[...files.files.keys()].flatMap((path) => {
+				if (!path.startsWith(`.shipfr/${folder}/`)) return [];
+				const id = ISSUE_RECORD.exec(path.slice(folder.length + 9))?.[1];
+				return id === undefined ? [] : [id];
+			}),
+		),
+	];
+	// By issue, as `issue show` reads them; a uid of null keeps every file the name gives the issue.
+	for (const id of issueIds("comments")) {
+		for (const file of ok(await loadIssueComments(content, ROOT, owner, { id, uid: null }))) {
+			found.set(file.file, { kind: "comment", diagnostics: file.diagnostics });
+		}
+	}
+	for (const id of issueIds("reviews")) {
+		for (const file of ok(
+			await loadIssueReviews({ content, seals }, ROOT, owner, { id, uid: null }),
+		)) {
+			found.set(file.file, { kind: "review", diagnostics: file.diagnostics });
+		}
+	}
+	for (const id of issueIds("evidence")) {
+		for (const file of ok(await loadIssueEvidence(content, ROOT, owner, { id, uid: null }))) {
+			found.set(file.file, { kind: "evidence", diagnostics: file.diagnostics });
+		}
+	}
+	for (const id of issueIds("git-links")) {
+		for (const file of ok(await loadIssueGitLinks(content, ROOT, owner, { id, uid: null }))) {
+			found.set(file.view.file, { kind: "git-link", diagnostics: file.view.diagnostics });
+		}
+	}
+	for (const record of ok(await loadRequests({ content, seals }, ROOT, owner))) {
+		const view = requestViewOf(record, new Map());
+		found.set(view.file, { kind: "request", diagnostics: view.diagnostics });
+		if (view.resolution !== null) {
+			found.set(view.resolution.file, {
+				kind: "request-resolution",
+				diagnostics: view.resolution.diagnostics,
+			});
+		}
+	}
+	const context = { attempts: new Map(), dispatched: new Map(), issueIds: new Map() };
+	for (const record of ok(await loadControls(content, ROOT, owner))) {
+		const view = controlViewOf(record, context);
+		found.set(view.file, { kind: "control", diagnostics: view.diagnostics });
+		if (view.ack !== null) {
+			found.set(view.ack.file, { kind: "control-ack", diagnostics: view.ack.diagnostics });
+		}
+	}
+	for (const file of ok(await loadExecutions(content, ROOT, owner))) {
+		found.set(file.file, { kind: "execution", diagnostics: file.diagnostics });
+	}
+	// An import reads its config with the reader the command names: here, the one the file's `source` names.
+	for (const path of files.files.keys()) {
+		if (!/^\.shipfr\/imports\/[^/]+\.md$/.test(path)) continue;
+		const read = await content.readImportConfig(ROOT, path.slice(".shipfr/imports/".length));
+		if (read.kind !== "read" || !read.source.ok) throw new Error(`${name}: ${path} can't be read`);
+		const named = read.source.data.source;
+		const reader: ImportReader =
+			named === "csv" || named === "json" || named === "markdown" ? named : "bundle";
+		const config = readImportConfig(read.source, path, reader);
+		found.set(path, { kind: "import", diagnostics: config.ok ? [] : config.diagnostics });
+	}
+	return found;
+}
+
+/** The record kinds the reads above reach. */
+const RECORD_KINDS = [
+	"comment",
+	"review",
+	"evidence",
+	"git-link",
+	"request",
+	"request-resolution",
+	"control",
+	"control-ack",
+	"execution",
+	"import",
+];
 
 const NAMES = caseNames();
 
@@ -230,5 +342,33 @@ describe("the conformance corpus", () => {
 			}
 		}
 		expect(found).toStrictEqual([]);
+	});
+
+	it("gives each record file what ShipFR's own reads give it, message and line included", async () => {
+		const found: string[] = [];
+		const reached = new Set<string>();
+		for (const name of NAMES) {
+			const owner = ownerOf(name);
+			if (owner === null) continue;
+			const reads = await readsOf(name, owner);
+			for (const file of (await checkOf(name)).files) {
+				if (!RECORD_KINDS.includes(file.kind)) continue;
+				const read = reads.get(file.path);
+				if (read === undefined) {
+					found.push(`${name}: ${file.path}: no read gives it`);
+					continue;
+				}
+				reached.add(file.kind);
+				const check = file.diagnostics.map(fully).sort();
+				const want = read.diagnostics.map(fully).sort();
+				if (read.kind !== file.kind || check.join("\n") !== want.join("\n")) {
+					found.push(
+						`${name}: ${file.path}: the check gives ${file.kind} ${JSON.stringify(check)}, the read ${read.kind} ${JSON.stringify(want)}`,
+					);
+				}
+			}
+		}
+		expect(found).toStrictEqual([]);
+		expect([...reached].sort()).toStrictEqual([...RECORD_KINDS].sort());
 	});
 });
