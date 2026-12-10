@@ -15,8 +15,9 @@ import { fileURLToPath } from "node:url";
 // or times out before stopping it leaves it running after the run, its temporary folder gone (SHIP-280). Two things
 // stop that:
 // - `stopServices` stops every service of one test machine's data folder, whoever started it (a test, `shipfr open`, or
-//   an MCP server that started it on its own); apps/shipfr's harness calls it for every machine after each test and
-//   again after each file, for a test still running past its timeout.
+//   an MCP server that started it on its own), one still starting that no lock names yet included; apps/shipfr's
+//   harness calls it for every machine after each test and again after each file, for a test still running past its
+//   timeout.
 // - this file is the run's Vitest globalSetup: at the end of the run it stops any service of this checkout the run
 //   started that still runs, names each with the test that made its machine, and fails the run.
 
@@ -77,7 +78,10 @@ function alive(pid: number): boolean {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Stops a service: SIGTERM (it removes its record and lock), then SIGKILL if it is still running after `ms`. */
+/**
+ * Stops a service: SIGTERM (it removes its record and lock), then SIGKILL if it is still running after `ms`, and waits
+ * up to `ms` more for it to be gone.
+ */
 async function stop(pid: number, ms = 5_000): Promise<void> {
 	try {
 		process.kill(pid, "SIGTERM");
@@ -92,6 +96,8 @@ async function stop(pid: number, ms = 5_000): Promise<void> {
 		} catch {
 			// It exited just now.
 		}
+		const killed = Date.now() + ms;
+		while (alive(pid) && Date.now() < killed) await sleep(25);
 	}
 }
 
@@ -106,8 +112,13 @@ function pidIn(path: string): number | null {
 }
 
 /**
- * Stops every service of this checkout that the data folder's service lock or record names, however it was started.
- * A lock still being written (a start under way) is waited for, up to `ms`.
+ * Stops every service of this checkout for the data folder, however it was started: those its service lock or record
+ * names, and every other one whose SHIPFR_HOME is the folder. A lock still being written (a start under way) is
+ * waited for, up to `ms`.
+ *
+ * The lock names only the service that won it. Two MCP servers connecting at once each start one when neither finds
+ * a lock yet; the loser exits once it sees the winner, but it can still be booting when the test ends. Stopped by its
+ * name alone, the winner would leave the lock free for that loser, which then takes it and runs on.
  */
 export async function stopServices(dataFolder: string, ms = 5_000): Promise<void> {
 	const folder = join(dataFolder, "service");
@@ -117,7 +128,21 @@ export async function stopServices(dataFolder: string, ms = 5_000): Promise<void
 	const pids = new Set(
 		[pidIn(lock), pidIn(join(folder, "service.json"))].filter((pid) => pid !== null),
 	);
-	for (const pid of pids) if (alive(pid) && isOurService(pid)) await stop(pid);
+	// A process list that can't be read now (ENOMEM or EAGAIN on a loaded machine) leaves the pids the files name, each
+	// still checked as this checkout's service before it is stopped, so the harness goes on to its next machine; the
+	// run's end check catches anything left.
+	let listed: Service[] = [];
+	try {
+		listed = services();
+	} catch {
+		// The files' pids alone.
+	}
+	for (const service of listed) {
+		if (dataFolderOf(service.pid) === dataFolder) pids.add(service.pid);
+	}
+	await Promise.all(
+		[...pids].filter((pid) => alive(pid) && isOurService(pid)).map((pid) => stop(pid)),
+	);
 }
 
 /** Notes that the test now running made a machine at `folder`, so a service left there can be named after it. */
