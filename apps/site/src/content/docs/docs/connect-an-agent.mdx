@@ -117,8 +117,35 @@ An agent that can run a shell as you can still:
 
 `SHIPFR_READ_ONLY` and `--read-only` guard an agent's mistakes, not an agent that sets them itself.
 
-To fence such an agent, use the client's own sandbox and permissions: deny it writes to the project and reads of ShipFR's data folder.
+To fence such an agent, use the client's own sandbox and permissions as well: deny it writes to the project, and reads of ShipFR's data folder (`~/.local/share/shipfr` on Linux, `~/Library/Application Support/shipfr` on macOS, or `$SHIPFR_HOME`), where the service keeps its tokens.
+These are the clients' settings, not ShipFR's, as the tested versions below read them: check them against your client's docs.
+
+- **Claude Code:** deny edits to the project and reads of the data folder, and turn its sandbox on, so its shell commands meet the same rules: Claude Code applies its `Edit` and `Read` deny rules to them too. Keep the file outside the project, so the agent can't edit it, and start Claude Code with it: `claude --settings ~/fenced.json`.
+
+  ```json
+  {
+    "permissions": { "deny": ["Edit(./**)", "Read(~/.local/share/shipfr/**)"] },
+    "sandbox": { "enabled": true, "failIfUnavailable": true, "allowUnsandboxedCommands": false }
+  }
+  ```
+
+  `failIfUnavailable` matters: without a working sandbox (on Linux it needs `bubblewrap` and `socat` installed), Claude Code would otherwise start anyway and run shell commands unconfined. With it, Claude Code refuses to start. On macOS, write the `Read` rule for your data folder, `Read(~/Library/Application Support/shipfr/**)`, or for `$SHIPFR_HOME` if you set it.
+
+- **Codex:** start it with `codex --sandbox read-only`, or set `sandbox_mode = "read-only"` in `config.toml`. The sandbox covers the shell commands the model runs: they can read files but not write them, and can't reach the network, so a token they read is no use to those commands. Another MCP server, or a command you approve to run outside the sandbox, isn't covered. ShipFR's MCP server is started by Codex itself, not by the model, so `--read-only` on its entry is what keeps it from writing.
+
+- **OpenCode:** it has no sandbox, so use its permissions, in the project's `opencode.json` beside its entry: deny edits, shell commands and files outside the project, the data folder among them.
+
+  ```json
+  { "permission": { "edit": "deny", "bash": "deny", "external_directory": "deny" } }
+  ```
+
 The rules are in [ADR 0035](https://github.com/oneneural/shipfr/blob/main/docs/adr/0035-read-only-agents-and-a-versioned-http-api.md).
+
+### Your own programs
+
+A program of your own can use the same local HTTP API that MCP and the CLI use. Given the read token, it gets the same refusals: every write answers `access.read_only` (HTTP 403).
+The [HTTP API reference](/docs/reference/http-api/) says where the tokens are and what the read token may call ([the read token](/docs/reference/http-api/#the-read-token)), how versions work ([versions](/docs/reference/http-api/#versions)) and which guard each write needs ([write guards](/docs/reference/http-api/#write-guards)).
+Every route and input is in its OpenAPI document, [`openapi.json`](https://github.com/oneneural/shipfr/blob/main/packages/service/docs/openapi.json), which a running service also answers at `GET /v1/openapi.json`.
 
 ## Other MCP clients
 
@@ -129,6 +156,15 @@ Any other MCP client takes the same entry by hand:
 ```
 
 Start the client in the project's folder, so the server finds the project.
+
+OpenCode takes it in `opencode.json` in the project's folder, as a `local` server whose command is one list. `shipfr mcp setup` doesn't write this file, so add it by hand:
+
+```json
+{ "mcp": { "shipfr": { "type": "local", "command": ["shipfr", "mcp", "start"] } } }
+```
+
+For a read-only agent, add `"--read-only"` to the list. Check it with `opencode mcp list`, which starts the server and should report it connected, and with `shipfr mcp doctor` (with `--read-only` for that entry): the doctor's `--client` doesn't cover OpenCode.
+Like `.mcp.json`, the file is shared with everyone who uses the repository once you commit it.
 
 ## What your agent can do
 
@@ -204,9 +240,18 @@ How you answer: [Review and handoffs](/docs/review-and-handoffs/#answer-an-agent
 
 ## Tested clients
 
-Checked on 2026-12-03 under a temporary `HOME` and `CODEX_HOME`, with no model called:
+A client is listed here only when a test ran against it, and with the version tested.
+The test (`apps/shipfr/test/mcp-real-clients.test.ts` in the repository) runs each installed client in a temporary `HOME`, `CODEX_HOME` and XDG folders: it adds ShipFR's entry, has the client list its servers, and runs `shipfr mcp doctor`, each plain and with `--read-only`. No model is called, and no listing needed an account or the network.
+An installed client whose version isn't this table's is a warning, because clients update themselves often.
+A row is refreshed by a run with `SHIPFR_TEST_CLIENT_VERSIONS=1`, under which that mismatch fails: once every check passes, its version, platform and date become the ones the run printed.
 
-| Client | Version | What was checked |
-| --- | --- | --- |
-| Claude Code | 2.1.335 | `claude mcp add --scope project` writes the `.mcp.json` shape ShipFR reads and writes (its `type` and `env` keys kept); `claude mcp list` reads the entry `--write` added and, once the project's server is approved, starts `shipfr mcp start` and reports it connected |
-| Codex | 0.172.0 | `codex mcp add` writes the same bytes `--write` adds to its `config.toml`; `codex mcp list` reads the entry; `codex exec` starts the server in its working folder (where it runs, or `-C`) |
+| Client | Version | Platform | Tested | What was checked |
+| --- | --- | --- | --- | --- |
+| Claude Code | 2.1.341 | Linux x86-64 | 2026-12-10 | `shipfr mcp setup claude-code --write`, then `--read-only --write --replace`. `claude mcp list` says the server is waiting for approval; once it is approved in the user settings, it starts `shipfr mcp start` (or `--read-only`) and reports it connected. `shipfr mcp doctor --client claude-code` passes, and with `--read-only` its `access` check passes too |
+| Codex | 0.169.1 | Linux x86-64 | 2026-12-10 | `shipfr mcp setup codex --write`, then `--read-only --write --replace`. `codex mcp list --json` reads each entry as written. `shipfr mcp doctor --client codex` passes, and with `--read-only` its `access` check passes too |
+| OpenCode | 1.19.6 | Linux x86-64 | 2026-12-10 | The entry under [Other MCP clients](#other-mcp-clients), written by hand, plain and with `--read-only`. `opencode mcp list` starts the server and reports it connected. `shipfr mcp doctor` passes, and with `--read-only` its `access` check passes too |
+
+Earlier, on 2026-12-03 and before read-only existed, Claude Code 2.1.335 and Codex 0.172.0 were checked by hand on macOS: `claude mcp add --scope project` and `codex mcp add` write the entry `--write` adds, each client's listing reads it, and `codex exec` starts the server in its working folder (where it runs, or `-C`).
+
+Not tested, so not listed: Cursor, whose agent needs an account, and Pi, which has no MCP support of its own (its README says so, as of 0.73.1).
+Another MCP client may well work with the entry under [Other MCP clients](#other-mcp-clients); it just hasn't been tested.
