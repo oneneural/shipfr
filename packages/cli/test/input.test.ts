@@ -85,6 +85,10 @@ async function run(
 			ok: false,
 			error: { code: "internal", message: "trust is not used here." },
 		}),
+		checkProject: async () => ({
+			ok: false,
+			error: { code: "internal", message: "project check is not used here." },
+		}),
 		readFile: async (path: string) => {
 			const file = files[path];
 			if (file === undefined) throw new Error(`ENOENT: no such file or directory, open '${path}'`);

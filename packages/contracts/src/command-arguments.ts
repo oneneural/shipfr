@@ -18,6 +18,7 @@ export const COMMAND_ARGUMENTS: Readonly<Record<string, number>> = {
 	"project show": 0,
 	"project reset-claims": 0,
 	"project upgrade": 0,
+	"project check": 0,
 	workspace: 0,
 	home: 0,
 	"home set": 1,

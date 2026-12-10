@@ -1153,6 +1153,32 @@ It takes `import csv`'s modes, flags, usage errors and results, above; `--name` 
 - **Warnings:** `schema.unsupported` for each newer file and `upgrade.file_invalid` for each invalid one. A read of a project a step applies to notes `schema.upgrade_available` with the command, and writes nothing.
 - The data (`--json`) is `ProjectUpgrade`: `project`, `mode`, `latest`, `descriptor_version`, `versions` (`folder`, `version`, `files`), `sealed`, `steps` (`id`, `from`, `to`, `files`), `files` (`path`, `from`, `to`, `steps`, `revision`, `new_revision` and, on a dry run, `diff`: `op` ` `, `-` or `+`, `line`, `text`), `left` (`path`, `version`, `reason`, `message`), `plan_revision`, `snapshot` (`path`, `size`, after an apply that wrote) and `up_to_date`.
 
+## Checking a project's files
+
+`project check [<folder>]` judges every file of a project folder against the [file format](../../../docs/format/README.md), registered or not, as ShipFR's reads judge it ([ADR 0037](../../../docs/adr/0037-the-published-file-format-its-corpus-schemas-and-project-check.md#shipfr-project-check-call-3)). It is for a tool's author as much as for a person: its `--json` answer is what the [conformance corpus](../../../docs/format/conformance/README.md) compares. The command is `project.check`.
+
+- **The folder:** the one given, exactly (one with no `.shipfr/project.md` is `not_found.project`, exit 3, even inside another project; one that doesn't exist is `invalid_input`, exit 2). Without one, the project the current folder is in, in this order: the nearest folder at or above it that holds `.shipfr/project.md`, registered or not; else the registered project another worktree of its repository or a [repository binding](#through-a-repository-binding) reaches, so it works from a bound code repository and its worktrees; else `not_found.project`. The registry and Git are only read. `--project` is a usage error, and a folder is checked the same way registered or not.
+- **Read-only:** it runs in the CLI's own process, never through the service, and registers nothing, builds no index, takes no lock and changes nothing in the project or the data folder (an unregistered check doesn't even make the data folder). It works offline and with the service down.
+- **What it reads:** `.shipfr/project.md`, every record folder under `.shipfr/`, the workflow and import config files, and the documents the descriptor mounts. A name a reader skips isn't listed.
+- **The answer:** `ProjectCheck`: `root` (the folder checked), `files` sorted by path, each `{ path, kind, state, diagnostics }` (`kind` one of `PROJECT_FILE_KINDS`; `state` `valid`, `newer` or `invalid`; every diagnostic with `code`, `severity`, `message`, and `key` and `line` when it has them, errors first), and `counts` (`files`, `valid`, `newer`, `invalid`, `errors`, `warnings`, `notes`).
+- **Exit:** 0 with no error (warnings and notes allowed), the check as `data`. Any error is `validation.failed` (exit 5), with the same `{ root, files, counts }` in `error.details`, message `3 files are invalid; nothing was changed.` (`1 error found` when the only error is the descriptor's `workflow.invalid`, which leaves its file valid), hint ``Fix each error listed above, then run `shipfr project check` again.`` (with `--json`, ``Each file and its diagnostics are in error.details.files: fix each error, then run `shipfr project check` again.``)
+  So `jq '.data // .error.details'` reads the check either way.
+- **Text output:** the folder and the counts, then each file with a diagnostic, by its worst one (files with an error first, then a warning, then only notes), its state coloured by that severity, each diagnostic under it; a file with none isn't listed. So a descriptor whose only error is `workflow.invalid` shows as `valid` among the files with an error. Paths and messages are printed with control characters escaped. With an error, the error follows on standard error:
+
+```text
+Checked ~/dev/messy: 18 files (8 valid, 10 invalid); 22 errors, 8 warnings, 1 note.
+
+invalid  .shipfr/issues/MSY-3-missing-keys.md  (issue)
+  error            `title` is required. (validation.missing_key)
+...
+valid    .shipfr/issues/MSY-8-renamed.md  (issue)
+  warning line 4   The file name starts with MSY-8, but `id` is MSY-80; the name is only a hint. (identity.file_name_mismatch)
+error: 10 files are invalid; nothing was changed. (validation.failed)
+hint: Fix each error listed above, then run `shipfr project check` again.
+```
+
+There is no MCP tool or HTTP route for it: it reads a folder its caller names, so it runs only in the caller's process.
+
 ## Archiving and unregistering a project
 
 `project archive [<ref>]`, `project unarchive [<ref>]` and `project unregister [<ref>]` ([ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#archiving-and-removing-a-project)) change this machine's registry only:
@@ -1811,7 +1837,7 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 ### Exit 3
 
 - `scope.no_project` (`not_found`): the current directory is in no registered project, or its nearest project folder (the nearest `.shipfr/project.md`, even inside another registered project's folder) is not registered.
-- `not_found.project` (`not_found`): `--project` matches no registered project.
+- `not_found.project` (`not_found`): `--project` matches no registered project; or `project check` found no `.shipfr/project.md` in the folder given, or none at or above the current one and no worktree or binding reaches a project.
   When a registered project is unavailable, so its key can't be read, `details.unavailable` lists each (`uid`, `path`) and the hint says to name it by UID or path.
 - `not_found.issue` (`not_found`): `issue show` found no issue with that ID or UID.
 - `not_found.document` (`not_found`): `doc show`, or `issue edit --add-doc`: the path is not a document of the project.
@@ -1913,7 +1939,7 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 
 ### Exit 5
 
-- `validation.failed` (`validation_failed`): the descriptor breaks file format v1 (`project add`, `project relocate`, or any write to the project, `issue create` included), or `issue edit` was asked to write an issue with errors; `details.diagnostics` lists every problem.
+- `validation.failed` (`validation_failed`): the descriptor breaks file format v1 (`project add`, `project relocate`, or any write to the project, `issue create` included), or `issue edit` was asked to write an issue with errors; `details.diagnostics` lists every problem. From `project check`, a file of the folder has an error; `details` is the whole check ([above](#checking-a-projects-files)).
 - `content.secret` (`validation_failed`): a write would add a secret to a project file ([secrets](#secrets)); `details` has `path`, `field`, `pattern` and `line`, never the value (an import's, `files` too, one per file). Nothing was written.
 - `workflow.transition_refused` (`validation_failed`): `issue move`, `issue edit --status`, `issue create --status` or `issue submit`: the move isn't a transition of the workflow, a gate of the state entered doesn't hold, or (submit) no review state can be reached (`review_state`);
   `details.reasons` lists every reason ([moving](#moving-an-issue)).
@@ -1983,6 +2009,8 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**New after v0.12.0-pre.1, project check** ([ADR 0037](../../../docs/adr/0037-the-published-file-format-its-corpus-schemas-and-project-check.md#shipfr-project-check-call-3), [above](#checking-a-projects-files)): `project check` (`project.check`; `checkProject` on `ProjectChecker`, in the CLI's process only, no HTTP route or MCP tool), `CheckProjectInput`, `ProjectChecker`, `ProjectCheckCounts`, and `root` and `counts` on `ProjectCheck`; `checkProject` on `CliIo`.
 
 **New after v0.12.0-pre.1, feedback** ([above](#sending-feedback)): `feedback` (`feedback`; `FeedbackLink` with `form`, `url` and `opened`), `--bug`, `--idea` and `--no-browser`, and its warning `browser.open_failed`; the constants `FEEDBACK_NEW_ISSUE_URL`, `FEEDBACK_CHOOSER_URL`, `FEEDBACK_TEMPLATES`, `FEEDBACK_FIELDS` and `FEEDBACK_OS_NAMES`, and the types `FeedbackForm` and `FeedbackField`, in `@shipfr/contracts`; `host` (`{ platform, node }`) on `CliIo`.
 

@@ -73,6 +73,10 @@ async function run(
 			local.push("trustBackupKey");
 			return recorded;
 		},
+		checkProject: async () => {
+			local.push("checkProject");
+			return recorded;
+		},
 		service: control<ServiceControl>(service),
 		mcp: control<McpControl>(mcp),
 		browser: { open: async () => true },
@@ -169,6 +173,16 @@ describe("a read-only run", () => {
 			"--read-only",
 		]);
 		expect(keyless.local).toStrictEqual(["writeBackup"]);
+	});
+
+	it("runs project check in this process, since it only reads", async () => {
+		const ran = await run(["project", "check", "--read-only"]);
+		expect([ran.local, ran.full, ran.readOnly, ran.service]).toStrictEqual([
+			["checkProject"],
+			[],
+			[],
+			[],
+		]);
 	});
 
 	it("tells mcp start, setup and doctor, and refuses setup --write under the variable alone", async () => {

@@ -1,3 +1,4 @@
+import type { Outcome } from "./api.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 
 // Checking every file of a project folder against the published format (ADR 0037): what core's `checkProjectFiles`
@@ -46,7 +47,40 @@ export interface CheckedFile {
 	readonly diagnostics: readonly Diagnostic[];
 }
 
+/** How many files are in each state, and how many diagnostics of each severity they have in all. */
+export interface ProjectCheckCounts {
+	readonly files: number;
+	readonly valid: number;
+	readonly newer: number;
+	readonly invalid: number;
+	readonly errors: number;
+	readonly warnings: number;
+	readonly notes: number;
+}
+
 /** Every file of a project folder the format gives a kind, sorted by path. Names a reader skips are not listed. */
 export interface ProjectCheck {
+	/** The project folder checked: the one holding `.shipfr/project.md`. */
+	readonly root: string;
 	readonly files: readonly CheckedFile[];
+	readonly counts: ProjectCheckCounts;
+}
+
+/** `shipfr project check [<folder>]` (ADR 0037): the folder given, or the project at or above `cwd`. */
+export interface CheckProjectInput {
+	readonly cwd: string;
+	/**
+	 * Exactly this folder, relative to `cwd`. Left out: the nearest folder at or above `cwd` holding a descriptor, else
+	 * the registered project a worktree or a repository binding reaches, as for every command.
+	 */
+	readonly path?: string;
+}
+
+/**
+ * Checks a project folder's files, registered or not, and changes nothing in the project or the data folder. Beside `ShipfrApi`, like `ArchiveExporter`:
+ * it runs in the CLI's own process, so it reads the folder its caller names, never through the service, and has no
+ * HTTP route or MCP tool (ADR 0037, call 3).
+ */
+export interface ProjectChecker {
+	checkProject(input: CheckProjectInput): Promise<Outcome<ProjectCheck>>;
 }

@@ -1,7 +1,8 @@
 # The conformance corpus
 
 Small projects with the result every reader of [ShipFR project format 1](../README.md) must give, and edit cases with the bytes every editor must produce.
-ShipFR runs every case in its checks: projects in memory (`packages/core/test/conformance.test.ts`) and through its file readers (`packages/store/test/conformance-store.test.ts`), edit cases in `packages/markdown/test/conformance-edits.test.ts`.
+ShipFR runs every case in its checks: projects in memory and through its file readers, and edit cases (the `conformance*.test.ts` of `packages/core`, `store` and `markdown`).
+For ShipFR's answer on any folder, run `shipfr project check <folder> --json`.
 
 ## Layout
 

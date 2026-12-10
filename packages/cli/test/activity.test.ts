@@ -130,6 +130,10 @@ async function run(argv: string[], api: ShipfrApi) {
 			ok: false,
 			error: { code: "internal", message: "trust is not used here." },
 		}),
+		checkProject: async () => ({
+			ok: false,
+			error: { code: "internal", message: "project check is not used here." },
+		}),
 		readFile: async () => new Uint8Array(),
 		stdout: { write: (t: string) => (stdout += t), isTTY: false },
 		stderr: { write: (t: string) => (stderr += t), isTTY: false },

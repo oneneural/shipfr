@@ -7,6 +7,7 @@ import type {
 	ExportSiteInput,
 	McpControl,
 	Outcome,
+	ProjectChecker,
 	RestoreIntoInput,
 	ServiceControl,
 	ShipfrApi,
@@ -101,6 +102,11 @@ export interface CliIo {
 	 * this process, only after a person confirms at the terminal. `backup` is relative to `cwd`.
 	 */
 	trustBackupKey(input: TrustBackupKeyInput): Promise<Outcome<BackupKeyTrusted>>;
+	/**
+	 * Checks a project folder's files (`project check`, ADR 0037) in this process, never through the service: it reads
+	 * the folder, registered or not, and changes nothing in the project or the data folder. `path` is relative to `cwd`.
+	 */
+	readonly checkProject: ProjectChecker["checkProject"];
 	/** Starts, inspects and stops the local service. */
 	readonly service: ServiceControl;
 	/**

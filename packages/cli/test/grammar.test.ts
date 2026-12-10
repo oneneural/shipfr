@@ -60,6 +60,7 @@ async function run(
 		writeBackup: unused,
 		restoreBackupInto: unused,
 		trustBackupKey: unused,
+		checkProject: unused,
 		readFile: async () => new Uint8Array(),
 		stdout: { write: (t: string) => (stdout += t), isTTY: false },
 		stderr: { write: (t: string) => (stderr += t), isTTY: false },

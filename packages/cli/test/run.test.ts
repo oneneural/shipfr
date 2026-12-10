@@ -312,6 +312,10 @@ async function run(
 		writeBackup: backup,
 		restoreBackupInto: restore,
 		trustBackupKey: trust,
+		checkProject: async () => ({
+			ok: false,
+			error: { code: "internal", message: "project check is not used here." },
+		}),
 		service,
 		mcp,
 		browser,

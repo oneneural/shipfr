@@ -26,6 +26,7 @@ export const COMMAND_NAMES = [
 	"project.unarchive",
 	"project.unregister",
 	"project.upgrade",
+	"project.check",
 	"issue.list",
 	"issue.show",
 	"issue.deps",

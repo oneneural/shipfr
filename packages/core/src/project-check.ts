@@ -1,9 +1,11 @@
 import type {
 	CheckedFile,
 	CheckedFileState,
+	CheckProjectInput,
 	Diagnostic,
 	Outcome,
 	ProjectCheck,
+	ProjectCheckCounts,
 	ProjectDetail,
 	ProjectFileKind,
 } from "@shipfr/contracts";
@@ -28,11 +30,13 @@ import { bodyLinkWarnings } from "./link-problems.ts";
 import { resolveLinks } from "./links.ts";
 import { loadMilestones, withMilestoneLinks } from "./milestones.ts";
 import { readMounts } from "./mounts.ts";
-import { failure, success } from "./outcome.ts";
+import { caught, failure, success } from "./outcome.ts";
 import type { RecordFile } from "./planning-records.ts";
 import type {
 	ContentReader,
+	GitReader,
 	IssueFolderRead,
+	RegistryReader,
 	ReviewSeals,
 	ShipfrFilesReader,
 	SourceRead,
@@ -48,6 +52,7 @@ import {
 	viewResolutionFile,
 } from "./requests.ts";
 import { viewReview } from "./reviews.ts";
+import { resolveProject } from "./scope.ts";
 import { suspectedInSource } from "./secret-writes.ts";
 import { fileDiagnostics } from "./upgrade-rules.ts";
 import { validateDescriptor } from "./validate-descriptor.ts";
@@ -73,6 +78,12 @@ export interface ProjectCheckPorts {
 	readonly files: Pick<ShipfrFilesReader, "listShipfrFiles">;
 	/** Checks a review's or a resolution's seal, as their reads do; it never makes a key. */
 	readonly seals: Pick<ReviewSeals, "check">;
+	/**
+	 * With `git`, how `checkProject` finds the project of a folder with no descriptor of its own, as every command does:
+	 * a registered worktree or a repository binding. Read only. None: the nearest descriptor alone (tests).
+	 */
+	readonly registry?: Pick<RegistryReader, "read">;
+	readonly git?: GitReader;
 }
 
 /**
@@ -209,7 +220,86 @@ export async function checkProjectFiles(
 	}
 
 	checked.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-	return success({ files: checked });
+	return success({ root, files: checked, counts: countsOf(checked) });
+}
+
+/**
+ * `shipfr project check` (ADR 0037, call 3): with `path`, exactly that folder. Without it, the project the current
+ * folder is in, as every command finds it: the nearest folder at or above `cwd` that holds `.shipfr/project.md`,
+ * registered or not; in none, the registered project a worktree of its repository or a repository binding reaches
+ * (with `registry` and `git`). Nothing is written. `invalid_input` when `path` is no folder, `not_found.project` when
+ * no descriptor is found.
+ */
+export async function checkProject(
+	ports: ProjectCheckPorts,
+	input: CheckProjectInput,
+): Promise<Outcome<ProjectCheck>> {
+	try {
+		return await checkAsked(ports, input);
+	} catch (error) {
+		// A port's failure (a folder that can't be read) is its error, as for every read; anything else is internal.
+		return caught(error);
+	}
+}
+
+async function checkAsked(
+	ports: ProjectCheckPorts,
+	input: CheckProjectInput,
+): Promise<Outcome<ProjectCheck>> {
+	const { content } = ports;
+	const asked = input.path ?? ".";
+	const folder = await content.resolveDirectory(input.cwd, asked);
+	if (folder === null) {
+		return failure("invalid_input", `There is no folder at ${asked}.`, {
+			hint: "Give the folder that holds the project's .shipfr/ folder.",
+			details: { path: asked },
+		});
+	}
+	if (input.path !== undefined) return checkProjectFiles(ports, folder);
+	// The folder's own descriptor decides, registered or not, as it does for every command (ADR 0016, call 3).
+	const root = await content.findProjectRoot(folder);
+	if (root !== null) return checkProjectFiles(ports, root);
+	const reached = await reachedProject(ports, folder);
+	if (reached !== null && !reached.ok) return reached;
+	if (reached !== null) return checkProjectFiles(ports, reached.value);
+	return failure("not_found.project", `No ${DESCRIPTOR_FILE} at or above ${folder}.`, {
+		hint: "Run it in a project's folder, or give the folder: `shipfr project check <folder>`.",
+		details: { path: folder },
+	});
+}
+
+/**
+ * The folder of the registered project a folder with no descriptor reaches, as `resolveProject` finds it for every
+ * command: another worktree of a registered checkout's repository, or a repository binding. Null when none does (or
+ * no registry is given); an error only when the answer is ambiguous or the registry can't be read.
+ */
+async function reachedProject(
+	ports: ProjectCheckPorts,
+	folder: string,
+): Promise<Outcome<string> | null> {
+	const { content, registry, git } = ports;
+	if (registry === undefined || git === undefined) return null;
+	const { entries } = await registry.read();
+	const projects = await Promise.all(entries.map((entry) => viewProject(content, entry, false)));
+	const resolved = await resolveProject({ cwd: folder }, projects, content, git);
+	if (resolved.ok) return success(resolved.value.path);
+	return resolved.error.code === "scope.no_project" ? null : resolved;
+}
+
+/** The files in each state, and the diagnostics of each severity they have in all. */
+function countsOf(files: readonly CheckedFile[]): ProjectCheckCounts {
+	const severity = (name: Diagnostic["severity"]): number =>
+		files.reduce((n, file) => n + file.diagnostics.filter((d) => d.severity === name).length, 0);
+	const state = (name: CheckedFileState): number => files.filter((f) => f.state === name).length;
+	return {
+		files: files.length,
+		valid: state("valid"),
+		newer: state("newer"),
+		invalid: state("invalid"),
+		errors: severity("error"),
+		warnings: severity("warning"),
+		notes: severity("note"),
+	};
 }
 
 /** The project the files are judged against, the descriptor's own diagnostics, and whether its `uid` can be compared. */

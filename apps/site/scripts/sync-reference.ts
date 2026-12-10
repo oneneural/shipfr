@@ -69,6 +69,7 @@ async function help(argv: readonly string[]): Promise<string> {
 		writeBackup: unused,
 		restoreBackupInto: unused,
 		trustBackupKey: unused,
+		checkProject: unused,
 	});
 	if (code !== 0 || output.trim() === "") throw new Error(`No help for shipfr ${argv.join(" ")}`);
 	return output;

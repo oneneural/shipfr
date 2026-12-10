@@ -776,8 +776,11 @@ export { NEXT_STEPS, withNextStep } from "./next-steps.ts";
 export {
 	type CheckedFile,
 	type CheckedFileState,
+	type CheckProjectInput,
 	PROJECT_FILE_KINDS,
 	type ProjectCheck,
+	type ProjectCheckCounts,
+	type ProjectChecker,
 	type ProjectFileKind,
 } from "./project-check.ts";
 export type {

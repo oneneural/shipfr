@@ -367,6 +367,47 @@ export function registerProject(cli: Runner, program: Command): void {
 			});
 			cli.report("project.upgrade", outcome, (value, here) => human.projectUpgrade(value, here));
 		});
+
+	// `project check` (ADR 0037, call 3): every file of a folder judged against the file format, for a tool's author as
+	// much as for a person. It runs in this process and reads only: no registration, index, service or lock, and
+	// nothing changes in the project or the data folder.
+	project
+		.command("check [folder]")
+		.description(
+			"check every file of a project folder against the file format, registered or not (default: the project here); reads only, and changes nothing in the project or the data folder",
+		)
+		.action(async (folder: string | undefined, _options: unknown, command: Command) => {
+			cli.ran = "project.check";
+			const { project: flag } = command.optsWithGlobals<{ project?: string }>();
+			if (flag !== undefined) {
+				return cli.usage("project check takes a folder, not --project.");
+			}
+			const outcome = await cli.io.checkProject({
+				cwd: cli.io.cwd,
+				...(folder === undefined ? {} : { path: folder }),
+			});
+			if (!outcome.ok) return cli.fail("project.check", outcome.error);
+			const check = outcome.value;
+			if (check.counts.errors === 0) {
+				return cli.report("project.check", outcome, (value, here) =>
+					human.projectCheck(value, here),
+				);
+			}
+			// Any error is validation.failed (exit 5), with the whole check in its details, as `data` would hold it.
+			if (!cli.json) cli.io.stdout.write(human.projectCheck(check, cli.ctx));
+			const { invalid, errors } = check.counts;
+			cli.fail("project.check", {
+				code: "validation.failed",
+				message:
+					invalid > 0
+						? `${invalid} ${invalid === 1 ? "file is" : "files are"} invalid; nothing was changed.`
+						: `${errors} ${errors === 1 ? "error" : "errors"} found; nothing was changed.`,
+				hint: cli.json
+					? "Each file and its diagnostics are in error.details.files: fix each error, then run `shipfr project check` again."
+					: "Fix each error listed above, then run `shipfr project check` again.",
+				details: { ...check },
+			});
+		});
 }
 
 export function registerWorkspace(cli: Runner, program: Command): void {
