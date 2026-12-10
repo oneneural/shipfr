@@ -20,7 +20,7 @@ The end-to-end test hashes every file of the data folder and the project (bytes,
 `HealthPorts` (optional on `Ports`; without it `checkHealth` is `internal`), next to `DiagnosticsPorts`:
 
 - `ranIn`: `"cli"`, `"mcp"` or `"service"`, which the app sets for the process it composes.
-- `inspectFolder()`: the data folder's kind (`folder`, `link`, `file`, `other` or none), mode and whether this user owns it.
+- `inspectFolder()`: the data folder's kind (`folder`, `link`, `file`, `other` or none), mode and whether this user owns it; on Windows, for a folder, its access list (`acl`): `private`, `open` with the other accounts' SIDs and the `icacls` command that makes it private, or `unreadable` with the cause ([ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#2026-12-11-the-data-folders-access-list-as-built-ship-3646)).
 - `schemas`: the runtime, index and activity schema versions this ShipFR knows.
 - `readJournal()`: the write journal's unsettled entries (project, operation, file, `open` or `blocked`, started), or `unreadable`.
 - `install` (none in the service's process): Node's version, `findShipfr()` (the `shipfr` on PATH and whether it is this one) and `readMcpClients(ask)` (Claude Code's and Codex's entries, read by `apps/shipfr/src/mcp-clients.ts`, the reader `mcp doctor` uses).
@@ -44,7 +44,7 @@ In this order, each `{ group, name, status, code, message, fix, details }`; `cod
 | `install/node` | fail below 24.16.0 (`NODE_MIN`) | `doctor.node_old` | Install Node 24.16.0 or later |
 | `install/path` | fail with none on PATH; warn for another one first | `mcp.not_on_path`, `mcp.path_mismatch` | The PATH line, or put this one first |
 | `install/mcp` | warn when an entry runs something else, or no client has one | `mcp.client_entry_differs`, `mcp.client_not_configured` | `shipfr mcp setup <client> --write`, then `shipfr mcp doctor` |
-| `data/folder` | warn when not set up yet (no folder); fail when a link, another user's, open to others or not usable by you | `doctor.data_folder` | `shipfr project add` (or `--init`), `chmod 700 <path>`, or the owner to fix |
+| `data/folder` | warn when not set up yet (no folder); fail when a link, another user's, open to others or not usable by you; on Windows, fail when its access list lets in anyone but you, SYSTEM and Administrators (`problem: "acl"`, `details.others`), skipped when it can't be read | `doctor.data_folder` | `shipfr project add` (or `--init`), `chmod 700 <path>`, the `icacls` command on Windows, or the owner to fix |
 | `data/registry` | fail | `store.registry_invalid`, `doctor.duplicate_uid` | The file to fix; `shipfr project unregister <path>` |
 | `data/stores` | fail or warn, one finding per problem | `doctor.store` (`details.file`, `details.problem`) | Upgrade, move the file away, `chmod`, or `chown` |
 | `service/service` | warn | `service.unavailable` (`stale`, `owner_check`), `service.version_mismatch` | `shipfr service stop`, then `shipfr open` |

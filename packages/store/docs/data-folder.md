@@ -14,6 +14,10 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 The data folder is not the ShipFR home, the folder of project content (`~/ShipFR` by default, [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)): `SHIPFR_HOME` names the data folder, and the home has its own setting (below).
 `shipfr workspace` prints it.
 Read commands never create it; the first write (`shipfr project add`, or `issue edit` with a custom `SHIPFR_HOME`) does, with mode 0700.
+On Windows, where a mode means nothing, ShipFR then sets the new folder's access list with `icacls`: the user, SYSTEM and Administrators, full control, inherited by everything inside, and nothing inherited from the parent ([ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#2026-12-11-the-data-folders-access-list-as-built-ship-3646)).
+If `icacls` fails, the new, empty folder is removed and the write fails with `io.failure`, so the next write tries again.
+A folder that was already there is never changed: `shipfr doctor` fails one that lets other accounts in, with the `icacls` command that makes it private.
+Every store makes the folder through `makeDataFolder` (`windows-acl.ts`); a test fails on a `mkdir` of the data folder anywhere else.
 Node's compile cache is kept outside it, in the platform's cache folder ([below](#the-compile-cache)).
 
 ## The registry, `config.json`
