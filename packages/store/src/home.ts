@@ -4,7 +4,7 @@ import { mkdir, readdir, realpath, rmdir, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { HomeGit } from "@shipfr/contracts";
 import type { HomeFolders, HomeListing, HomeTarget } from "@shipfr/core";
-import { inFolder, shortCwd } from "./git.ts";
+import { gitCantEnter, gitEnv, inFolder, shortCwd } from "./git.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 
 export interface HomeFoldersOptions {
@@ -16,6 +16,8 @@ export interface HomeFoldersOptions {
 	readonly timeoutMs?: number;
 	/** The program to run; tests pass another. */
 	readonly command?: string;
+	/** The system Git runs on: on Windows a home whose path is too long for Git to enter is `unavailable` (ADR 0036). */
+	readonly platform?: NodeJS.Platform;
 }
 
 /**
@@ -28,12 +30,10 @@ export function createHomeFolders({
 	home,
 	timeoutMs = 5000,
 	command = "git",
+	platform = "linux",
 }: HomeFoldersOptions): HomeFolders {
 	const override = env.SHIPFR_PROJECTS_HOME;
-	const clean: Record<string, string> = {};
-	for (const [name, value] of Object.entries(env)) {
-		if (value !== undefined && !name.startsWith("GIT_")) clean[name] = value;
-	}
+	const clean = gitEnv(env);
 
 	return {
 		override: override === undefined || override === "" ? null : override,
@@ -63,7 +63,13 @@ export function createHomeFolders({
 			return { kind: "read", real, folders: folders.sort() };
 		},
 
-		status(path): Promise<HomeGit> {
+		async status(path): Promise<HomeGit> {
+			if (gitCantEnter(path, platform) !== null) {
+				// Refused before Git runs: Git for Windows can't enter a folder this long.
+				return (await isFolder(path))
+					? { state: "unavailable", branch: null, uncommitted: null }
+					: { state: "none", branch: null, uncommitted: null };
+			}
 			return new Promise((done) => {
 				execFile(
 					command,

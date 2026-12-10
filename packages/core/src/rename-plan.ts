@@ -21,7 +21,7 @@ import {
 	wikiNameKey,
 } from "@shipfr/markdown";
 import { folderOf } from "./doc-links.ts";
-import { checkPathForm, isMarkdownName, windowsPathProblem } from "./doc-paths.ts";
+import { checkPathForm, isMarkdownName, windowsMadeProblem } from "./doc-paths.ts";
 import {
 	collectDocuments,
 	findDocument,
@@ -129,7 +129,9 @@ export async function planRename(
 		});
 	}
 	const to = form.path;
-	const windows = windowsPathProblem(to);
+	const windows = await windowsMadeProblem(to, (folder) =>
+		content.folderExists(project.path, folder),
+	);
 	if (windows !== null) return windowsRefusal(`${to} can't be the new path`, windows, to);
 	if (isDefaultExcluded(to)) {
 		return invalid(

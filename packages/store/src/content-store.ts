@@ -424,6 +424,16 @@ export function createFileContentStore({
 			}
 		},
 
+		async folderExists(root, path) {
+			const absolute = join(root, ...path.split("/"));
+			try {
+				return (await stat(absolute)).isDirectory();
+			} catch (error) {
+				if (NOT_THERE.has(errorCode(error) ?? "")) return false;
+				throw ioFailure("open the folder", absolute, error);
+			}
+		},
+
 		async findProjectRoot(start) {
 			for (let folder = start; ; folder = dirname(folder)) {
 				if (await isFile(descriptorPath(folder))) return folder;

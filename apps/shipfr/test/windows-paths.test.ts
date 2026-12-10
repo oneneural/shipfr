@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, realpathSync, symlinkSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	realpathSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type {
 	BackupCreated,
@@ -96,7 +103,7 @@ describe("an issue whose path passes 260 characters (AC-2)", () => {
 	it("is created, edited, claimed, backed up, restored and exported", async () => {
 		const m = machine();
 		// Folders deep enough that the project folder's own path passes 260 characters wherever the temporary folder
-		// is: too long for a process to start in on Windows, so Git reaches it with -C and core.longpaths (ADR 0036).
+		// is: too long for a process to start in, or for Git to enter, on Windows (ADR 0036).
 		const deep = ["a", "b", "c", "d"].map((letter) => letter.repeat(60)).join("/");
 		const atlas = m.project("atlas", `${deep}/atlas`);
 		expect(atlas.length).toBeGreaterThan(260);
@@ -105,10 +112,16 @@ describe("an issue whose path passes 260 characters (AC-2)", () => {
 			windowsHide: true,
 		});
 		data<ProjectDetail>(await m.run(["project", "add", "--json"], atlas));
-		// Git answered for the folder: the registry records its repository.
 		const entry = (m.registry() as { projects: { git: { common_dir: string } | null }[] })
 			.projects[0];
-		expect(entry?.git?.common_dir).toBe(join(realpathSync.native(atlas), ".git"));
+		if (process.platform === "win32") {
+			// Git for Windows can't enter a folder this long (-C is applied before core.longpaths is read), so ShipFR
+			// refuses the call before Git runs and records no repository (ADR 0036, long paths); the rest works.
+			expect(entry?.git).toBeNull();
+		} else {
+			// Git answered for the folder: the registry records its repository.
+			expect(entry?.git?.common_dir).toBe(join(realpathSync.native(atlas), ".git"));
+		}
 
 		const title = "Write the long path guide for every system ShipFR runs on, Windows too";
 		const created = data<IssueCreate>(
@@ -184,4 +197,33 @@ describe("names Windows can't hold (AC-3)", () => {
 		expect(failed(dotted).error.details).toMatchObject({ reason: "windows_name" });
 		expect(readdirSync(join(m.home, "ShipFR"))).toStrictEqual(["notes"]);
 	});
+
+	const windows =
+		process.platform === "win32" ? "Windows can't hold a folder named `Notes: inbox`" : undefined;
+	it.skipIf(windows !== undefined)(
+		skipped(
+			"puts a document in a folder already there, whatever its name, and refuses only what it makes",
+			windows,
+		),
+		async () => {
+			const m = machine();
+			expect((await m.run(["project", "create", "NOTE", "--name", "Notes"])).code).toBe(0);
+			const root = join(m.home, "ShipFR", "notes");
+			// A mount made before the rule, on Linux or macOS: its folder and its subfolder are the person's.
+			mkdirSync(join(root, "Notes: inbox", "later?"), { recursive: true });
+			writeFileSync(join(root, "Notes: inbox", "old.md"), "# Old\n");
+			expect((await m.run(["doc", "mount", "Notes: inbox"], root)).code).toBe(0);
+			for (const path of ["Notes: inbox/a.md", "Notes: inbox/later?/b.md"]) {
+				const run = await m.run(["doc", "create", path, "--json"], root);
+				expect(run.code, `${path}: ${run.stdout}${run.stderr}`).toBe(0);
+				expect(existsSync(join(root, ...path.split("/")))).toBe(true);
+			}
+			const made = await m.run(["doc", "create", "Notes: inbox/new: one/c.md", "--json"], root);
+			expect(failed(made).error).toMatchObject({
+				code: "invalid_input",
+				details: { reason: "windows_name", path: "Notes: inbox/new: one/c.md" },
+			});
+			expect(existsSync(join(root, "Notes: inbox", "new: one"))).toBe(false);
+		},
+	);
 });

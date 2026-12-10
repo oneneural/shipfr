@@ -39,6 +39,15 @@ describe("reading", () => {
 		expect(await store.resolveDirectory(root, ".shipfr/project.md")).toBeNull();
 	});
 
+	it("says whether a folder is at a path relative to the root (SHIP-364.3)", async () => {
+		const root = project();
+		expect(await store.folderExists(root, "src")).toBe(true);
+		expect(await store.folderExists(root, "src/deep")).toBe(true);
+		expect(await store.folderExists(root, "missing")).toBe(false);
+		expect(await store.folderExists(root, ".shipfr/project.md")).toBe(false);
+		expect(await store.folderExists(root, ".shipfr/project.md/below")).toBe(false);
+	});
+
 	it("finds the nearest project root at or above a folder", async () => {
 		const root = project();
 		expect(await store.findProjectRoot(join(root, "src", "deep"))).toBe(root);

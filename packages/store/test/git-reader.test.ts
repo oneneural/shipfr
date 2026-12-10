@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { describe, expect, it } from "vitest";
+import { skipped } from "../../../test/skips.ts";
 import { spawns } from "../../../test/timeouts.ts";
+import { gitCantEnter } from "../src/git.ts";
 import { createGitReader } from "../src/index.ts";
 import { tempFolder } from "./temp.ts";
 
@@ -168,4 +170,53 @@ describe("asking Git where a folder is", spawns, () => {
 		const reader = createGitReader({ env: { ...s.env, PATH: join(s.root, "nowhere") } });
 		expect(await reader.inspect(repo)).toMatchObject({ kind: "unavailable" });
 	});
+
+	it("refuses a folder too long for Git on Windows before Git runs, and runs it elsewhere (ADR 0036)", async () => {
+		const s = scratch();
+		// A real folder whose path passes 247 characters: Git for Windows changes into -C's folder before it reads
+		// core.longpaths, so on win32 the call is refused, naming the path; Linux runs Git as before.
+		let deep = s.root;
+		while (deep.length <= 247) deep = join(deep, "d".repeat(40));
+		mkdirSync(deep, { recursive: true });
+		const windows = createGitReader({ env: s.env, platform: "win32" });
+		const refused = await windows.inspect(deep);
+		expect(refused).toMatchObject({ kind: "unavailable" });
+		expect(refused.kind === "unavailable" && refused.message).toContain(deep);
+		expect(await windows.checkout(deep, null)).toStrictEqual(refused);
+		expect(await windows.origin(deep)).toBeNull();
+		expect(await createGitReader({ env: s.env, platform: "linux" }).inspect(deep)).toStrictEqual({
+			kind: "none",
+		});
+		// A missing folder is none on every system, long or not.
+		expect(await windows.inspect(join(deep, "gone"))).toStrictEqual({ kind: "none" });
+	});
+
+	it("allows Git a Windows folder of 247 characters and refuses one of 248", () => {
+		const folder = (length: number): string => `C:\\${"a".repeat(length - 3)}`;
+		expect(folder(247)).toHaveLength(247);
+		expect(gitCantEnter(folder(247), "win32")).toBeNull();
+		expect(gitCantEnter(folder(248), "win32")).toContain("248 characters");
+		expect(gitCantEnter(folder(300), "linux")).toBeNull();
+		expect(gitCantEnter(folder(300), "darwin")).toBeNull();
+	});
+
+	const noShell = process.platform === "win32" ? "a fake git is a shell script" : undefined;
+	it.skipIf(noShell !== undefined)(
+		skipped("reads Git's answers in English whatever the person's language", noShell),
+		async () => {
+			const s = scratch();
+			// A Git that answers in German unless LC_ALL=C: a folder outside a repository is still none, and a missing one
+			// is found missing before Git runs.
+			const german = join(s.root, "git-de");
+			writeFileSync(
+				german,
+				'#!/bin/sh\nif [ "$LC_ALL" = C ]; then echo "fatal: not a git repository" >&2; else echo "fatal: kein Git-Repository" >&2; fi\nexit 128\n',
+			);
+			chmodSync(german, 0o755);
+			const env = { ...s.env, LANG: "de_DE.UTF-8", LANGUAGE: "de", LC_ALL: "de_DE.UTF-8" };
+			const reader = createGitReader({ env, command: german });
+			expect(await reader.inspect(s.root)).toStrictEqual({ kind: "none" });
+			expect(await reader.inspect(join(s.root, "gone"))).toStrictEqual({ kind: "none" });
+		},
+	);
 });

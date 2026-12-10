@@ -196,6 +196,11 @@ export interface ContentReader {
 	readonly paths?: MachinePaths;
 	/** The real path of the folder at `path` resolved against `base`, or null when there is no such folder. */
 	resolveDirectory(base: string, path: string): Promise<string | null>;
+	/**
+	 * True when a folder is at `path`, relative to the project root and `/`-separated, a link to one included: a write
+	 * refuses only the folders it would make that Windows can't hold (ADR 0036).
+	 */
+	folderExists(root: string, path: string): Promise<boolean>;
 	/** The nearest folder at or above `start` (a real path) that holds `.shipfr/project.md`, or null. */
 	findProjectRoot(start: string): Promise<string | null>;
 	readDescriptor(root: string): Promise<SourceRead>;

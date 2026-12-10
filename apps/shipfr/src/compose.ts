@@ -276,9 +276,9 @@ function realPorts(
 		agents: createFileAgents(dataFolder),
 		backlog: createBacklogReader({ limits }),
 		bundle: createBundleReader({ limits }),
-		git: createGitReader({ env: io.env }),
+		git: createGitReader({ env: io.env, platform: io.platform }),
 		// SHIPFR_PROJECTS_HOME and ~/ShipFR (ADR 0016): the home, from the environment bin.ts passes.
-		home: createHomeFolders({ env: io.env, home: io.home }),
+		home: createHomeFolders({ env: io.env, home: io.home, platform: io.platform }),
 		locks: createFileProjectLocks(dataFolder),
 		clock: io.clock ?? { now: () => new Date() },
 		ids: io.ids ?? { uuid: () => randomUUIDv7() },

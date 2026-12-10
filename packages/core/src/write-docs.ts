@@ -17,7 +17,7 @@ import {
 	isWithin,
 	joinPath,
 	relativeTo,
-	windowsPathProblem,
+	windowsMadeProblem,
 } from "./doc-paths.ts";
 import {
 	bodyRevision,
@@ -142,6 +142,11 @@ export async function createDoc(
 					];
 					body = body === "" ? "" : `\n${body}`;
 				}
+				// Only what this write makes: a folder already there keeps its name (ADR 0036).
+				const windows = await windowsMadeProblem(path, (folder) =>
+					ports.content.folderExists(current.path, folder),
+				);
+				if (windows !== null) return windowsRefusal(`${path} can't be created`, windows, path);
 				const place = writableMount(current, path);
 				if (!place.ok) return place;
 				const mount = place.value;
@@ -446,8 +451,6 @@ function checkCreate(input: Omit<CreateDocInput, "scope">, max: number): Outcome
 			{ path },
 		);
 	}
-	const windows = windowsPathProblem(path);
-	if (windows !== null) return windowsRefusal(`${path} can't be created`, windows, path);
 	const body = input.body ?? "";
 	if (typeof body !== "string" || body.includes("\0")) {
 		return invalid("The text must not contain a NUL character.", "body", {});

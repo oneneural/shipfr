@@ -66,20 +66,21 @@ export function isMarkdownName(name: string): boolean {
 	return MARKDOWN.test(name) && !/^\.(?:md|markdown)$/i.test(name);
 }
 
-/** The names Windows keeps for devices, with or without an extension, in any case (ADR 0036). */
-const DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+/** The names Windows keeps for devices, with or without an extension, in any case (ADR 0036): `¹²³` are superscripts. */
+const DEVICE =
+	/^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3])(?:\.|$)/i;
 /** The characters a Windows name can't hold, beside `/`, `\` and control characters. */
 const WINDOWS_FORBIDDEN = /[<>:"|?*]/;
 
 /**
  * Why Windows can't hold a file or folder by this name, or null when it can (ADR 0036, names Windows refuses): a
- * device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`) with or without an extension, a name
+ * device name (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM1` to `COM9`, `LPT1` to `LPT9`, and `COM`/`LPT` with `¹`, `²` or `³`) with or without an extension, a name
  * ending in a dot or a space, one of `<>:"|?*`, or a control character. ShipFR refuses to make one on every system, so
  * a project made on macOS or Linux can be checked out on Windows; files already there are read as they are.
  */
 export function windowsNameProblem(name: string): string | null {
 	if (DEVICE.test(name)) {
-		return `\`${name}\` is a name Windows keeps for a device (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9), with any extension`;
+		return `\`${name}\` is a name Windows keeps for a device (CON, PRN, AUX, NUL, CONIN$, CONOUT$, COM1 to COM9, LPT1 to LPT9, COM¹ to COM³, LPT¹ to LPT³), with any extension`;
 	}
 	if (name.endsWith(".") || name.endsWith(" ")) {
 		return `\`${name}\` ends in a ${name.endsWith(".") ? "dot" : "space"}, which Windows drops from a name`;
@@ -91,11 +92,21 @@ export function windowsNameProblem(name: string): string | null {
 	return null;
 }
 
-/** Why Windows can't hold one of the files or folders of a relative `/`-separated path, or null (`windowsNameProblem`). */
-export function windowsPathProblem(path: string): string | null {
-	for (const segment of segmentsOf(path)) {
-		const problem = windowsNameProblem(segment);
+/**
+ * Why Windows can't hold a file or folder a write makes at the relative `/`-separated `path`, or null
+ * (`windowsNameProblem`): the file's own name, and each folder on its way that `exists` says isn't there yet. A folder
+ * already there is the person's, used as it is, whatever its name (ADR 0036 refuses only what ShipFR makes).
+ */
+export async function windowsMadeProblem(
+	path: string,
+	exists: (folder: string) => Promise<boolean>,
+): Promise<string | null> {
+	const segments = segmentsOf(path);
+	let made = false;
+	for (let i = 0; i < segments.length - 1; i++) {
+		made = made || !(await exists(segments.slice(0, i + 1).join("/")));
+		const problem = made ? windowsNameProblem(segments[i] ?? "") : null;
 		if (problem !== null) return problem;
 	}
-	return null;
+	return windowsNameProblem(segments.at(-1) ?? "");
 }
