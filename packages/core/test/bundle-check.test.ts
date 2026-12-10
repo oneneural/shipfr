@@ -229,6 +229,23 @@ describe("parseBundle", () => {
 		]);
 	});
 
+	it("reports a key named like a JavaScript built-in as unknown, as it does any key the schema doesn't name", () => {
+		// Before the checker moved to json-schema.ts, `properties[key]` read Object.prototype and let these through.
+		for (const key of ["toString", "constructor", "__proto__", "hasOwnProperty", "valueOf"]) {
+			const line = `{"kind":"issue","id":"t-1","title":"Sign in","status":"Open","${key}":1}`;
+			const header = `{"shipfr_import":1,"source":{"name":"a","${key}":1}}`;
+			const estimate = `{"kind":"issue","id":"t-2","title":"Pick","status":"Open","estimate":{"value":1,"unit":"points","${key}":1}}`;
+			expect(
+				parseBundle(bytes(HEADER, line, estimate)).problems.map((p) => [p.line, p.code, p.key]),
+				key,
+			).toStrictEqual([
+				[2, "import.bundle_key_unknown", key],
+				[3, "import.bundle_key_unknown", `estimate.${key}`],
+			]);
+			expect(codes(bytes(header)), key).toStrictEqual([[1, "import.bundle_key_unknown"]]);
+		}
+	});
+
 	it("reports a record without a kind, or of a kind the schema doesn't name", () => {
 		const parsed = parseBundle(bytes(HEADER, '{"id":"x","title":"T"}', '{"kind":"epic","id":"e"}'));
 		expect(parsed.problems.map((p) => [p.line, p.code, p.key])).toStrictEqual([

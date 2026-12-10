@@ -195,17 +195,12 @@ const DEFS = {
 		type: "object",
 		required: ["slug", "label", "category", "next"],
 		properties: {
-			slug: {
-				description:
-					"a state's slug: 1 to 32 characters, a lowercase letter, then lowercase letters, digits and _, and not any",
-				type: "string",
-				pattern: "^(?!any$)[a-z][a-z0-9_]{0,31}$",
-			},
+			slug: { $ref: "#/$defs/slug" },
 			label: { $ref: "#/$defs/line" },
 			category: { enum: [...WORKFLOW_CATEGORIES] },
 			next: {
 				description: "any, or a list of the slugs of this workflow's states",
-				anyOf: [{ const: "any" }, { type: "array", items: { type: "string" } }],
+				anyOf: [{ const: "any" }, { type: "array", items: { $ref: "#/$defs/slug" } }],
 			},
 			requires: {
 				anyOf: [
@@ -214,6 +209,12 @@ const DEFS = {
 				],
 			},
 		},
+	},
+	slug: {
+		description:
+			"a state's slug: 1 to 32 characters, a lowercase letter, then lowercase letters, digits and _, and not any",
+		type: "string",
+		pattern: "^(?!any$)[a-z][a-z0-9_]{0,31}$",
 	},
 	option: {
 		description: `a decision's option: key, label, and an optional description`,
@@ -426,7 +427,7 @@ const KINDS: Readonly<Record<ProjectFileKind, Kind>> = {
 				type: "object",
 				required: ["value", "unit"],
 				properties: {
-					value: { type: "number", exclusiveMinimum: 0 },
+					value: { type: "number", exclusiveMinimum: 0, maximum: Number.MAX_VALUE },
 					unit: oneOfValues(ESTIMATE_UNITS),
 				},
 				additionalProperties: false,

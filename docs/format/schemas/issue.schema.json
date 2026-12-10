@@ -220,7 +220,8 @@
           "properties": {
             "value": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "exclusiveMinimum": 0,
+              "maximum": 1.7976931348623157e+308
             },
             "unit": {
               "enum": [

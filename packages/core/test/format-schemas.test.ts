@@ -30,6 +30,7 @@ import { type FileOwner, fileDiagnostics } from "../src/upgrade-rules.ts";
 import { DESCRIPTOR_RULES } from "../src/validate-descriptor.ts";
 import { ISSUE_RULES } from "../src/validate-issue.ts";
 import { STATE_KEYS, WORKFLOW_RULES } from "../src/validate-workflow.ts";
+import { date, timestamp } from "../src/values.ts";
 import { VIEW } from "../src/views.ts";
 
 // The file format's JSON Schemas (ADR 0037, SHIP-365.4) against core's own rules: every corpus file passes its schema
@@ -158,6 +159,459 @@ function schemaCheck(
 
 const NAMES = caseNames();
 
+const hex = (n: number, digit = "0"): string => digit.repeat(n);
+
+/**
+ * Values on both sides of each pattern a `$def` gives, and of the IDs and slugs written inline. Every mutation sets a
+ * string-valued path to each of them, so a pattern looser or stricter than core's rule fails the mutation test.
+ */
+const EDGES: Readonly<Record<string, readonly string[]>> = {
+	uid: [
+		"01890a5d-ac96-7740-8000-00000000000a",
+		"01890A5D-AC96-7740-8000-00000000000A",
+		"01890a5d-ac96-7740-8000-00000000000",
+		"01890a5d-ac96-7740-8000-00000000000aa",
+		"01890a5dac9677408000-00000000000a",
+		"{01890a5d-ac96-7740-8000-00000000000a}",
+	],
+	timestamp: [
+		"2024-02-29T23:59:59Z",
+		"2023-02-29T00:00:00Z",
+		"2026-12-10T10:00:00.5Z",
+		"2026-12-10T10:00:00+05:30",
+		"2026-12-10T10:00:00+00:00",
+		"2026-12-10T10:00:60Z",
+		"2026-12-10T24:00:00Z",
+		"2026-12-10t10:00:00z",
+		"2026-12-10T10:00:00",
+		"2026-12-10 10:00:00Z",
+	],
+	date: [
+		"2024-02-29",
+		"2023-02-29",
+		"1900-02-29",
+		"2000-02-29",
+		"2026-04-30",
+		"2026-04-31",
+		"2026-13-01",
+		"2026-00-10",
+		"2026-12-1",
+		"0000-01-01",
+		"20261210",
+	],
+	line: [
+		"a",
+		" a ",
+		"\t",
+		" ",
+		"　",
+		"​",
+		"\u0085",
+		"a\u0085",
+		"a b",
+		"a ",
+		"a\rb",
+		"a\nb",
+		"a\u0000b",
+		"😀",
+	],
+	agent: ["a", "a-1", "a".repeat(32), "a".repeat(33), "a".repeat(64), "A", "1a", "a_b", "-a"],
+	sha256: [
+		`sha256:${hex(64)}`,
+		`sha256:${hex(64, "a")}`,
+		`sha256:${hex(64, "A")}`,
+		`sha256:${hex(63)}`,
+		`sha256:${hex(65)}`,
+		`SHA256:${hex(64)}`,
+		`sha256:${hex(64, "g")}`,
+	],
+	seal: [
+		`hmac-sha256:${hex(64)}`,
+		`hmac-sha256:${hex(64, "A")}`,
+		`hmac-sha256:${hex(63)}`,
+		`hmac-sha256:${hex(65)}`,
+	],
+	commit: [hex(7), hex(6), hex(40, "a"), hex(64), hex(65), hex(7, "A"), hex(7, "g")],
+	repository: ["ab", "a", "a".repeat(32), "a".repeat(33), "a-", "1a", "Ab", "a_b"],
+	execution_id: [
+		"ATL-1-e1",
+		"ATL-1.2-e3",
+		"ATL-1-e0",
+		"ATL-1-e01",
+		"AB-1-e1",
+		"A-1-e1",
+		"ATL-01-e1",
+		"ATL-1-E1",
+	],
+	branch: [
+		"main",
+		"feat/x",
+		"x".repeat(255),
+		"x".repeat(256),
+		"-x",
+		"a..b",
+		"a.lock",
+		"a.lock/b",
+		"refs/x",
+		"a/",
+		"a.",
+		"a b",
+		"@",
+		"a@{b",
+		"a//b",
+		".a",
+		"a/.b",
+		"a~b",
+		"a:b",
+		"/a",
+		"é",
+	],
+	path: [
+		"a/b",
+		"x".repeat(1024),
+		"x".repeat(1025),
+		"/a",
+		"C:x",
+		"a\\b",
+		"a//b",
+		"./a",
+		"a/..",
+		"a/./b",
+		"a/",
+		"a\nb",
+		"...",
+		".a",
+	],
+	option_key: ["a", "1", "a-b", "-a", "A", "a_b", "a".repeat(32), "a".repeat(33)],
+	issue_id: [
+		"ATL-1",
+		"AB-1",
+		"A-1",
+		"ABCDEFGHIJ-1",
+		"ABCDEFGHIJK-1",
+		"ATL-0",
+		"ATL-01",
+		"ATL-1.1",
+		"ATL-1.0",
+		"ATL-1.",
+		"atl-1",
+		"A1-1",
+		"1A-1",
+	],
+	record_id: [
+		"m-1",
+		"m-0",
+		"m-01",
+		"e-1",
+		"cycle-1",
+		"r-1",
+		"v-1",
+		"ATL-1-c1",
+		"ATL-1-r1",
+		"ATL-1-ev1",
+		"ATL-1-g1",
+		"ATL-1-q1",
+		"ATL-1-q1-resolution",
+		"ATL-1-k1",
+		"AC-1",
+		"AC-01",
+	],
+	slug: [
+		"a",
+		"any",
+		"a_b",
+		"a-b",
+		"A",
+		"1a",
+		"a".repeat(32),
+		"a".repeat(33),
+		"todo",
+		"done",
+		"in_progress",
+	],
+};
+const EDGE_STRINGS = [...new Set(Object.values(EDGES).flat())];
+
+/** A path dropped: a mapping's key removed, or a list's item taken out. */
+const DROP = Symbol("drop");
+
+/** Values every path is set to, of each JSON type, and the numbers YAML gives that JSON has no form for. */
+const VALUES: readonly unknown[] = [
+	null,
+	0,
+	-1,
+	1,
+	1.5,
+	12345,
+	Number.MAX_VALUE,
+	Number.POSITIVE_INFINITY,
+	Number.NEGATIVE_INFINITY,
+	Number.NaN,
+	"",
+	" ",
+	"x",
+	"two\nlines",
+	true,
+	false,
+	[],
+	["x"],
+	[1],
+	[null],
+	[{}],
+	{},
+	{ a: 1 },
+	{ shipfr: {} },
+	{ acme: {} },
+	{ "acme.tools-1": { a: 1 } },
+	{ Acme: {} },
+];
+
+/** Changes of a string that keep it close: its case, a character more or less, white space around it. */
+function variantsOf(value: string): string[] {
+	return [
+		value.toUpperCase(),
+		value.toLowerCase(),
+		`${value}x`,
+		`${value}0`,
+		`${value}-`,
+		value.slice(0, -1),
+		value.slice(1),
+		`x${value}`,
+		` ${value}`,
+		`${value} `,
+		`${value}\n`,
+		value.repeat(2),
+	];
+}
+
+type Path = readonly (string | number)[];
+
+/** Every path into a value: each key of a mapping and each item of a list, at every depth. */
+function pathsOf(value: unknown, at: Path = []): Path[] {
+	const paths: Path[] = [];
+	const entries: [string | number, unknown][] = Array.isArray(value)
+		? value.map((item, index) => [index, item])
+		: isRecord(value)
+			? Object.entries(value)
+			: [];
+	for (const [step, item] of entries) {
+		paths.push([...at, step], ...pathsOf(item, [...at, step]));
+	}
+	return paths;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function valueAt(value: unknown, path: Path): unknown {
+	let at = value;
+	for (const step of path) {
+		at = Array.isArray(at) ? at[step as number] : isRecord(at) ? at[step as string] : undefined;
+	}
+	return at;
+}
+
+/** A copy of a value with the value at a path set, or dropped; nothing else changes. */
+function withValue(value: unknown, path: Path, next: unknown): unknown {
+	const [step, ...rest] = path;
+	if (step === undefined) return next;
+	if (Array.isArray(value)) {
+		const copy = [...value];
+		if (rest.length === 0 && next === DROP) copy.splice(step as number, 1);
+		else copy[step as number] = withValue(copy[step as number], rest, next);
+		return copy;
+	}
+	const record = value as Record<string, unknown>;
+	if (rest.length === 0 && next === DROP) {
+		const { [step as string]: _dropped, ...without } = record;
+		return without;
+	}
+	return { ...record, [step]: withValue(record[step as string], rest, next) };
+}
+
+function shortValue(value: unknown): string {
+	if (typeof value === "number" && !Number.isFinite(value)) return String(value);
+	const text = JSON.stringify(value) ?? String(value);
+	return text.length > 60 ? `${text.slice(0, 57)}...` : text;
+}
+
+/**
+ * A value's structure: its mappings' keys, its lists' lengths, its booleans, and the type of every other value. Two
+ * files of one structure have the same paths to mutate, so one of them is enough.
+ */
+function structureOf(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(structureOf);
+	if (isRecord(value)) {
+		return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, structureOf(item)]));
+	}
+	return typeof value === "boolean" || value === null ? value : typeof value;
+}
+
+/** A valid corpus file under `.shipfr/`: one a read alone gives no shape error, and one of each structure. */
+interface Base {
+	readonly name: string;
+	readonly path: string;
+	readonly kind: ProjectFileKind;
+	readonly data: Record<string, unknown>;
+	readonly source: Extract<ReturnType<typeof parseSource>, { ok: true }>;
+	readonly owner: FileOwner;
+}
+
+/** Whether a read of a file with this frontmatter gives it no shape error. */
+function judge(
+	base: Pick<Base, "path" | "source" | "owner">,
+	data: Record<string, unknown>,
+): boolean {
+	const read = { kind: "read" as const, source: { ...base.source, data }, modifiedAt: null };
+	return !(fileDiagnostics(base.path, read, base.owner) ?? []).some(
+		(d) => d.severity === "error" && SHAPE_CODES.has(d.code),
+	);
+}
+
+function basesOf(): Base[] {
+	const bases = new Map<string, Base>();
+	for (const name of NAMES) {
+		const owner = ownerOf(name);
+		if (owner === null) continue;
+		for (const path of Object.keys(expectedOf(name).files)) {
+			if (!path.startsWith(".shipfr/")) continue;
+			const source = parseSource(readFileSync(new URL(path, projectFolder(name))));
+			if (!source.ok || !judge({ path, source, owner }, source.data)) continue;
+			const kind = kindOf(path, source.data);
+			const key = JSON.stringify([kind, structureOf(source.data)]);
+			if (!bases.has(key)) bases.set(key, { name, path, kind, data: source.data, source, owner });
+		}
+	}
+	return [...bases.values()];
+}
+
+const BASES = basesOf();
+const MUTATED_KINDS = [...new Set(BASES.map((base) => base.kind))].sort();
+
+/** One path of a base to mutate, with the values it is set to. */
+interface Mutation {
+	readonly base: Base;
+	readonly path: Path;
+	readonly values: readonly unknown[];
+}
+
+/** The mutations of each kind, at most about 3,000 to a test, so each test stays short on a loaded machine. */
+const CHUNKS = MUTATED_KINDS.flatMap((kind) => {
+	const chunks: { kind: ProjectFileKind; part: number; of: number; mutations: Mutation[] }[] = [];
+	let size = Number.POSITIVE_INFINITY;
+	for (const base of BASES.filter((each) => each.kind === kind)) {
+		for (const path of pathsOf(base.data)) {
+			const was = valueAt(base.data, path);
+			const values = [
+				DROP,
+				...VALUES,
+				...(typeof was === "string" ? [...EDGE_STRINGS, ...variantsOf(was)] : []),
+			];
+			if (size + values.length > 3000) {
+				chunks.push({ kind, part: chunks.length + 1, of: 0, mutations: [] });
+				size = 0;
+			}
+			chunks.at(-1)?.mutations.push({ base, path, values });
+			size += values.length;
+		}
+	}
+	return chunks.map((chunk) => ({ ...chunk, of: chunks.length }));
+});
+
+/**
+ * The rules a mutation can break that compare one value of a file with another, which no JSON Schema says: a file
+ * breaking one passes its schema and a read refuses it. Each names exactly when it is broken, so it excuses nothing
+ * else.
+ */
+const NOT_SHAPE_RULES: readonly {
+	kind: ProjectFileKind;
+	why: string;
+	broken: (data: Readonly<Record<string, unknown>>) => boolean;
+	/** A valid file changed to break the rule. */
+	example: (data: Readonly<Record<string, unknown>>) => Record<string, unknown>;
+}[] = [
+	{
+		kind: "cycle",
+		why: "ends before starts",
+		broken: ({ starts, ends }) =>
+			typeof starts === "string" &&
+			typeof ends === "string" &&
+			date(starts) === null &&
+			ends < starts,
+		example: (data) => ({ ...data, ends: "2000-01-01" }),
+	},
+	{
+		kind: "workflow",
+		why: "a next naming no state of the workflow",
+		broken: ({ states }) => {
+			const slugs = new Set(statesOf(states).map((state) => state.slug));
+			return statesOf(states).some(
+				(state) => Array.isArray(state.next) && state.next.some((slug) => !slugs.has(slug)),
+			);
+		},
+		example: (data) => withState(data, 0, { next: ["nowhere"] }),
+	},
+	{
+		kind: "workflow",
+		why: "two states with one slug",
+		broken: ({ states }) => hasTwice(statesOf(states).map((state) => state.slug)),
+		example: (data) => {
+			const [first, second] = statesOf(data.states);
+			// The second state takes the first's slug, and every next naming it names the first.
+			const states = statesOf(data.states).map((state, index) => ({
+				...state,
+				slug: index === 1 ? first?.slug : state.slug,
+				next: Array.isArray(state.next)
+					? state.next.map((slug) => (slug === second?.slug ? first?.slug : slug))
+					: state.next,
+			}));
+			return { ...data, states };
+		},
+	},
+	{
+		kind: "workflow",
+		why: "two states with one label, ignoring case",
+		broken: ({ states }) =>
+			hasTwice(
+				statesOf(states).map((state) =>
+					typeof state.label === "string" ? state.label.toLowerCase() : state.label,
+				),
+			),
+		example: (data) =>
+			withState(data, 1, { label: String(statesOf(data.states)[0]?.label).toUpperCase() }),
+	},
+];
+
+/** A workflow's file with one state's keys changed. */
+function withState(
+	data: Readonly<Record<string, unknown>>,
+	at: number,
+	keys: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+	const states = statesOf(data.states).map((state, index) =>
+		index === at ? { ...state, ...keys } : state,
+	);
+	return { ...data, states };
+}
+
+/** A workflow's states that are mappings. */
+function statesOf(states: unknown): Record<string, unknown>[] {
+	return Array.isArray(states) ? states.filter(isRecord) : [];
+}
+
+function hasTwice(values: readonly unknown[]): boolean {
+	const strings = values.filter((value) => typeof value === "string");
+	return new Set(strings).size < strings.length;
+}
+
+/** Whether JSON holds a value as it is: YAML's `.inf`, `-.inf` and `.nan` have no JSON form. */
+function isJson(value: unknown): boolean {
+	if (typeof value === "number") return Number.isFinite(value);
+	if (Array.isArray(value)) return value.every(isJson);
+	return isRecord(value) ? Object.values(value).every(isJson) : true;
+}
+
 describe("the file format's schemas", () => {
 	it("are one valid draft 2020-12 schema per file kind, named by its $id", () => {
 		expect(Object.keys(FORMAT_SCHEMAS)).toStrictEqual([...PROJECT_FILE_KINDS]);
@@ -254,68 +708,156 @@ describe("the file format's schemas", () => {
 		expect(failed).toBeGreaterThan(30);
 	});
 
-	it("fail a mutated valid file exactly when a read gives it an error, as ajv does", () => {
-		const values: readonly unknown[] = [
-			null,
-			0,
-			-1,
-			1.5,
-			12345,
-			"",
-			" ",
-			"x",
-			"two\nlines",
-			true,
-			[],
-			["x"],
-			[1],
-			{},
-			{ a: 1 },
-			{ shipfr: {} },
-		];
+	it("take exactly the dates and timestamps core takes, over the whole calendar", () => {
+		const defs = FORMAT_SCHEMAS.cycle.$defs ?? {};
+		const datePattern = new RegExp(defs.date?.pattern ?? "", "u");
+		const timestampPattern = new RegExp(defs.timestamp?.pattern ?? "", "u");
 		const found: string[] = [];
-		let mutations = 0;
-		for (const name of NAMES) {
-			const owner = ownerOf(name);
-			if (owner === null) continue;
-			for (const path of Object.keys(expectedOf(name).files)) {
-				if (!path.startsWith(".shipfr/")) continue;
-				const bytes = readFileSync(new URL(path, projectFolder(name)));
-				const source = parseSource(bytes);
-				if (!source.ok) continue;
-				const judge = (data: Record<string, unknown>): boolean => {
-					const read = { kind: "read" as const, source: { ...source, data }, modifiedAt: null };
-					const errors = (fileDiagnostics(path, read, owner) ?? []).filter(
-						(d) => d.severity === "error" && SHAPE_CODES.has(d.code),
-					);
-					return errors.length === 0;
-				};
-				// Only a file a read alone gives no error is a base.
-				if (!judge(source.data)) continue;
-				const kind = kindOf(path, source.data);
-				for (const key of Object.keys(source.data)) {
-					const { [key]: _dropped, ...without } = source.data;
-					for (const data of [
-						without,
-						...values.map((value) => ({ ...source.data, [key]: value })),
+		const pad = (n: number, width: number): string => String(n).padStart(width, "0");
+		const dates: string[] = [];
+		// 28 to 30 February in every year, for the leap years; every month and day 0 to 32 in years of each kind.
+		for (let year = 0; year <= 9999; year++) {
+			for (const day of [28, 29, 30]) dates.push(`${pad(year, 4)}-02-${day}`);
+		}
+		for (const year of [0, 1900, 2000, 2023, 2024, 9999]) {
+			for (let month = 0; month <= 13; month++) {
+				for (let day = 0; day <= 32; day++)
+					dates.push(`${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}`);
+			}
+		}
+		for (const value of dates) {
+			if (datePattern.test(value) !== (date(value) === null)) found.push(`date ${value}`);
+		}
+		const days = [
+			"0000-02-29",
+			"0004-02-29",
+			"0100-02-29",
+			"1900-02-28",
+			"1900-02-29",
+			"2000-02-29",
+			"2023-02-29",
+			"2024-02-29",
+			"2026-04-30",
+			"2026-04-31",
+			"2026-12-31",
+			"2026-13-01",
+			"2026-00-01",
+			"2100-02-29",
+			"2400-02-29",
+			"9999-12-31",
+		];
+		const times = [
+			"00:00:00",
+			"09:05:07",
+			"23:59:59",
+			"24:00:00",
+			"23:60:00",
+			"23:59:60",
+			"9:00:00",
+			"12:00",
+		];
+		const ends = [
+			"Z",
+			".5Z",
+			".123456789Z",
+			".Z",
+			"z",
+			"",
+			"+00:00",
+			"+05:30",
+			"-00:00",
+			"Z ",
+			" Z",
+		];
+		for (const day of days) {
+			for (const time of times) {
+				for (const end of ends) {
+					for (const value of [
+						`${day}T${time}${end}`,
+						`${day}t${time}${end}`,
+						`${day} ${time}${end}`,
 					]) {
-						mutations++;
-						const core = judge(data);
-						const { faults, ajv: ajvPasses } = schemaCheck(kind, data);
-						const schema = faults.length === 0;
-						const shown = `${name}: ${path}: ${key} ${Object.hasOwn(data, key) ? `= ${JSON.stringify(data[key])}` : "dropped"}`;
-						if (schema !== ajvPasses) found.push(`${shown}: ajv says ${ajvPasses}`);
-						if (core !== schema) {
-							found.push(
-								`${shown}: core ${core ? "accepts" : "refuses"} it, the ${kind} schema ${schema ? "passes" : `fails: ${faults.map((f) => faultMessage(f, "The frontmatter")).join(" ")}`}`,
-							);
+						if (timestampPattern.test(value) !== (timestamp(value) === null)) {
+							found.push(`timestamp ${value}`);
 						}
 					}
 				}
 			}
 		}
 		expect(found).toStrictEqual([]);
-		expect(mutations).toBeGreaterThan(5000);
+		// Every year's 28 February, the 2,425 leap years' 29th, and the six years' real days.
+		expect(dates.filter((value) => date(value) === null).length).toBe(10_000 + 2_425 + 6 * 365 + 3);
+	});
+
+	it("hold edge values on both sides of every pattern a $def gives", () => {
+		const found: string[] = [];
+		const patterns = new Map<string, string>();
+		for (const kind of PROJECT_FILE_KINDS) {
+			for (const [name, node] of Object.entries(FORMAT_SCHEMAS[kind].$defs ?? {})) {
+				if (node.pattern !== undefined) patterns.set(name, node.pattern);
+			}
+		}
+		for (const [name, pattern] of patterns) {
+			const edges = Object.hasOwn(EDGES, name) ? EDGES[name] : undefined;
+			if (edges === undefined) {
+				found.push(`$defs.${name} has no edge values`);
+				continue;
+			}
+			const regex = new RegExp(pattern, "u");
+			if (!edges.some((edge) => regex.test(edge))) found.push(`$defs.${name}: no edge passes`);
+			if (!edges.some((edge) => !regex.test(edge))) found.push(`$defs.${name}: no edge fails`);
+		}
+		expect(found).toStrictEqual([]);
+	});
+
+	it.each(CHUNKS)(
+		"fail mutated valid $kind files (part $part of $of) exactly when a read gives an error, at every path, as ajv does",
+		({ kind, mutations: planned }) => {
+			const found: string[] = [];
+			let mutations = 0;
+			for (const { base, path, values } of planned) {
+				for (const value of values) {
+					const data = withValue(base.data, path, value) as Record<string, unknown>;
+					mutations++;
+					const verdict = judge(base, data);
+					const { faults, ajv: ajvPasses } = schemaCheck(kind, data);
+					const schema = faults.length === 0;
+					const broken = schema
+						? NOT_SHAPE_RULES.filter((rule) => rule.kind === kind && rule.broken(data))
+						: [];
+					const shown = `${base.name}: ${base.path}: ${path.join(".")} ${value === DROP ? "dropped" : `= ${shortValue(value)}`}`;
+					// ajv reads JSON, which has no infinite number and no NaN: it is asked only of data JSON holds.
+					if (schema !== ajvPasses && isJson(data)) found.push(`${shown}: ajv says ${ajvPasses}`);
+					const expected = schema && broken.length === 0;
+					if (verdict !== expected) {
+						found.push(
+							`${shown}: core ${verdict ? "accepts" : "refuses"} it; the ${kind} schema ${schema ? "passes" : `fails: ${faults.map((f) => faultMessage(f, "The frontmatter")).join(" ")}`}${broken.length > 0 ? `; it breaks ${broken.map((rule) => rule.why).join(", ")}` : ""}`,
+						);
+					}
+				}
+			}
+			expect(found.slice(0, 40)).toStrictEqual([]);
+			expect(mutations).toBeGreaterThan(200);
+		},
+	);
+
+	it.each(NOT_SHAPE_RULES)(
+		"excuse only $why, a rule core keeps and the $kind schema can't say",
+		(rule) => {
+			const base = BASES.find((each) => each.kind === rule.kind);
+			if (base === undefined) throw new Error(`no valid ${rule.kind} file to break`);
+			const data = rule.example(base.data);
+			expect(rule.broken(base.data)).toBe(false);
+			expect(rule.broken(data)).toBe(true);
+			expect(schemaCheck(rule.kind, data).faults).toStrictEqual([]);
+			expect(judge(base, data)).toBe(false);
+		},
+	);
+
+	it("mutate a valid file of every kind under .shipfr/", () => {
+		expect(MUTATED_KINDS).toStrictEqual(
+			PROJECT_FILE_KINDS.filter((kind) => kind !== "document" && kind !== "decision").sort(),
+		);
 	});
 });
 

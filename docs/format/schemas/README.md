@@ -30,7 +30,9 @@ Each schema's `$id` is `urn:shipfr:format:1:<kind>`: a name, never fetched.
 - **Null is the same as leaving a key out:** every optional key also takes null. A required key doesn't, since a null required key is missing.
 - **An empty list is the same as leaving a list out**, so list keys take `[]` unless a rule needs items.
 - **`schema_version` is an integer** of at least 1. JSON Schema's integer is a number with no fraction, so `1.0` passes, as ShipFR reads it. A later version passes too: ShipFR reads such a file as far as format 1 reads it, and never writes it.
+- **YAML's `.inf`, `-.inf` and `.nan` have no JSON form.** ShipFR refuses them as an estimate's `value`, which the schema bounds by `maximum` for a validator that sees them, and takes them as any other number in a view's `query`.
 - Patterns are ECMA-262 regular expressions with Unicode, as JSON Schema says.
+  Some use lookaheads (`(?!...)`), which validators built on RE2, such as Go's, can't compile: the `branch`, `path`, `slug` and `extensions` definitions, evidence's `artifact`, a Git link's `remote`, and an import config's `namespace`.
 
 ## Keys a schema describes but doesn't constrain
 
@@ -49,6 +51,10 @@ Tests keep them in step with ShipFR:
 
 - the files here equal the constants (`packages/contracts/test/format-schemas.test.ts`);
 - each schema names every key ShipFR's rules name, and requires the keys they require;
-- every corpus file passes its schema unless it has a shape error, and fails it when it has one; a valid file with one key dropped or changed fails its schema exactly when ShipFR gives it an error; and ajv agrees with ShipFR's own checker on each (`packages/core/test/format-schemas.test.ts`).
+- every corpus file passes its schema unless it has a shape error, and fails it when it has one;
+- the date and timestamp patterns take exactly the values ShipFR takes: 28 to 30 February of every year from 0000 to 9999, and every month and day from 0 to 32 in years of each kind;
+- each pattern of the shared definitions has edge values on both sides of it;
+- a valid corpus file with one value dropped or changed, at any depth (a key, a list item, a key of a list item's mapping), fails its schema exactly when ShipFR gives it an error. The values are of every type, every edge value, and near copies of the value it had. The rules that compare one value with another (a cycle's `ends` before its `starts`, a workflow's `next` naming no state, two states with one slug or label) are listed in the test, each with an example ShipFR refuses and the schema passes;
+- ajv agrees with ShipFR's own checker on each, wherever the data is JSON (`packages/core/test/format-schemas.test.ts`).
 
 A change to the format changes the spec, its schema and the corpus in one pull request ([ADR 0037](../../adr/0037-the-published-file-format-its-corpus-schemas-and-project-check.md)).
