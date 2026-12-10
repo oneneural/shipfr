@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 
@@ -104,6 +105,48 @@ export function lowPortWhy(): string | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+/** The ranges `netsh interface ipv4 show excludedportrange protocol=tcp` lists, as `[start, end]`, in its order. */
+export function excludedRanges(netsh: string): [number, number][] {
+	const ranges: [number, number][] = [];
+	for (const line of netsh.split(/\r?\n/)) {
+		const range = /^\s*(\d+)\s+(\d+)\b/.exec(line);
+		if (range) ranges.push([Number(range[1]), Number(range[2])]);
+	}
+	return ranges;
+}
+
+/**
+ * A port in one of this Windows' excluded ranges, where a listen is refused (EACCES), or why there is none: only
+ * Windows has them, and a machine may exclude no range. `netsh` lists them; its words may be in the system's language,
+ * but its numbers are not. The first port of the widest range from 1024 up is taken.
+ */
+export function excludedPort(
+	platform: NodeJS.Platform = process.platform,
+	list: () => string = netshExclusions,
+): { readonly port: number } | { readonly why: string } {
+	if (platform !== "win32") return { why: "only Windows excludes ranges of ports" };
+	let text: string;
+	try {
+		text = list();
+	} catch (error) {
+		const first = String((error as Error).message).split(/\r?\n/)[0];
+		return { why: `netsh could not list the excluded port ranges (${first})` };
+	}
+	const ranges = excludedRanges(text).filter(([start]) => start >= 1024);
+	const widest = ranges.sort((a, b) => b[1] - b[0] - (a[1] - a[0]))[0];
+	return widest === undefined
+		? { why: "this Windows excludes no port range" }
+		: { port: widest[0] };
+}
+
+function netshExclusions(): string {
+	return execFileSync("netsh", ["interface", "ipv4", "show", "excludedportrange", "protocol=tcp"], {
+		encoding: "utf8",
+		windowsHide: true,
+		timeout: 10_000,
+	});
 }
 
 /**

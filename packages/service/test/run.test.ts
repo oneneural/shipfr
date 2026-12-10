@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
 import { createServiceFiles, type ServiceFiles } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
-import { lowPortWhy, sharedPorts } from "../../../test/ports.ts";
+import { excludedPort, lowPortWhy, sharedPorts } from "../../../test/ports.ts";
 import { skipped } from "../../../test/skips.ts";
 import { tempRoot } from "../../../test/temp.ts";
 import { spawns } from "../../../test/timeouts.ts";
@@ -198,10 +198,13 @@ describe("running the service", () => {
 		expect(response.status).toBe(200);
 	});
 
-	it(
+	// Windows ran this while its title said it was skipped (the second Windows run): the reason went in the title, but
+	// the test was a plain `it`. Each skip here is `it.skipIf`, and platform-suite.test.ts finds one that isn't.
+	const LOW_PORT = lowPortWhy();
+	it.skipIf(LOW_PORT !== undefined)(
 		skipped(
 			"says a port the system refuses this user is reserved, with its own message and hint (EACCES, ADR 0036)",
-			lowPortWhy(),
+			LOW_PORT,
 		),
 		async () => {
 			const f = files();
@@ -225,6 +228,36 @@ describe("running the service", () => {
 					hint: "Choose a port from 1024 up: `shipfr service set --port <port>`, or `--port <port>` for one start.",
 					details: { reason: "port_reserved", port: 1, host: "127.0.0.1" },
 				},
+			});
+			expect(readdirSync(f.folder)).toStrictEqual([]);
+			expect(log.at(-1)).toMatch(/ could not listen: .*EACCES/);
+		},
+	);
+
+	const EXCLUDED = excludedPort();
+	it.skipIf("why" in EXCLUDED)(
+		skipped(
+			"says a port in one of this Windows' excluded ranges is reserved, with its own message and hint (ADR 0036)",
+			"why" in EXCLUDED ? EXCLUDED.why : undefined,
+		),
+		async () => {
+			if (!("port" in EXCLUDED)) return;
+			const { port } = EXCLUDED;
+			const f = files();
+			const log: string[] = [];
+			const result = await runService({
+				api,
+				files: f,
+				port,
+				idleMs: 60_000,
+				version: "x",
+				pid: 1,
+				log: logLines(log).log,
+			});
+			if (result.kind === "started") running.push(result);
+			expect(result).toStrictEqual({
+				kind: "failed",
+				error: portReserved(port, "127.0.0.1", "win32"),
 			});
 			expect(readdirSync(f.folder)).toStrictEqual([]);
 			expect(log.at(-1)).toMatch(/ could not listen: .*EACCES/);
