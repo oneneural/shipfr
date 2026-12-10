@@ -63,7 +63,10 @@ describe("the platform suite", () => {
 			"test/client.test.ts",
 			"test/subscribe.test.ts",
 		]);
-		expect(platformFiles("packages/core")).toStrictEqual([]);
+		expect(platformFiles("packages/core")).toStrictEqual([
+			"test/scope-paths.test.ts",
+			"test/windows-names.test.ts",
+		]);
 		expect(platformFiles("packages/stor")).toStrictEqual([]);
 	});
 
