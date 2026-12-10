@@ -97,8 +97,8 @@ Runs the `service` commands:
 
 ### `src/browser.ts`
 
-Opens a link in the person's browser for `shipfr open`: the program in `BROWSER` if set, else `open` on macOS and `xdg-open` elsewhere.
-It starts it detached, with no shell and the link as its only argument.
+Opens a link in the person's browser for `shipfr open`: the program in `BROWSER` if set, else `open` on macOS, `rundll32.exe url.dll,FileProtocolHandler` on Windows and `xdg-open` elsewhere.
+It starts it detached, with no shell and no console window, the link one argument (`browserCommand` builds it per platform).
 Tests pass their own `browser` in `AppIo`.
 
 ### `src/mcp-api.ts`
@@ -172,7 +172,7 @@ A stranger's first run, end to end, on the packed tarball installed into a prefi
 
 - install offline, into a prefix not yet on PATH;
 - bare `shipfr`;
-- completion in bash, zsh and fish;
+- completion in bash, zsh and fish, and PowerShell's script printed;
 - `doctor` finding the planted problem (no `shipfr` on PATH) with its fix, then passing;
 - the web's first run in Chrome, and **Add a folder you have**;
 - **Mount a folder** from the browser;

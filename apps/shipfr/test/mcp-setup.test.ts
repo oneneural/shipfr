@@ -41,6 +41,7 @@ describe("shipfr mcp setup claude-code", () => {
 				"mcp",
 				"start",
 			],
+			local_command: null,
 			config: {
 				path: join(atlas, ".mcp.json"),
 				scope: "project",

@@ -1,5 +1,5 @@
-// The platform suite (ADR 0036): the tests of the seven areas Windows support rests on, so that "the same tests on
-// macOS, Linux and Windows" is one list. `SHIPFR_TEST_SUITE=platform pnpm test` runs only these, each in its own
+// The platform suite (ADR 0036): the tests of the seven areas Windows support rests on, and of the other rows of the
+// ADR's table that have a Windows-only test, so that "the same tests on macOS, Linux and Windows" is one list. `SHIPFR_TEST_SUITE=platform pnpm test` runs only these, each in its own
 // package's project with that project's settings (vitest.config.ts); `.github/workflows/platforms.yml` runs them on
 // windows-latest. A file can guard more than one area; it runs once.
 //
@@ -94,9 +94,22 @@ export const PLATFORM_AREAS: readonly {
 	},
 ];
 
+/**
+ * The tests of ADR 0036's other rows that run on Windows, beside the seven areas: what differs there besides them,
+ * each with a Windows-only test that skips elsewhere with its reason (SHIP-364.7).
+ */
+const PLATFORM_OTHERS: readonly {
+	readonly row: string;
+	readonly files: readonly string[];
+}[] = [
+	{ row: "opening the browser", files: ["apps/shipfr/test/browser.test.ts"] },
+	{ row: "MCP client entries", files: ["apps/shipfr/test/mcp-windows.test.ts"] },
+	{ row: "shell completion", files: ["packages/cli/test/completion-powershell.test.ts"] },
+];
+
 /** Every file of the platform suite, once each. */
 export const PLATFORM_FILES: readonly string[] = [
-	...new Set(PLATFORM_AREAS.flatMap(({ files }) => files)),
+	...new Set([...PLATFORM_AREAS, ...PLATFORM_OTHERS].flatMap(({ files }) => files)),
 ];
 
 /** The platform suite's files in the package or app at `root` (`packages/store`), relative to it. */

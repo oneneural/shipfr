@@ -336,6 +336,15 @@ async function journey(): Promise<string> {
 		const parsed = run(program, shell === "fish" ? ["--no-execute", file] : ["-n", file], home);
 		check(parsed.code === 0 && parsed.stderr === "", `${shell} parses it`, parsed);
 	}
+	// PowerShell's script, which its own tests drive in pwsh (packages/cli/test/completion-powershell.test.ts).
+	const powershell = shipfr(["completion", "powershell"], home);
+	check(
+		powershell.code === 0 &&
+			powershell.stdout.includes("# shipfr completion for powershell") &&
+			powershell.stdout.includes("Register-ArgumentCompleter -Native -CommandName 'shipfr'"),
+		"shipfr completion powershell prints its script",
+		powershell,
+	);
 	const bashPath = shells.bash;
 	if (bashPath !== null && bashPath !== undefined) {
 		const completes = (words: readonly string[]): string =>
@@ -353,7 +362,10 @@ async function journey(): Promise<string> {
 		);
 		const [noun, verb, names] = bash.stdout.split("\n");
 		check(
-			bash.code === 0 && noun === "issue" && verb === "show" && names === "bash zsh fish",
+			bash.code === 0 &&
+				noun === "issue" &&
+				verb === "show" &&
+				names === "bash zsh fish powershell",
 			"bash completes `shipfr is` to issue, `shipfr issue sh` to show and `shipfr completion` to the shells",
 			bash,
 		);

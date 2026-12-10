@@ -50,16 +50,21 @@ function table(): CommandTable {
 	return buildProgram(cli, { writeOut: () => undefined, writeErr: () => undefined }).table;
 }
 
+/** The shells driven here; PowerShell's script has its own tests (completion-powershell.test.ts). */
+const POSIX_SHELLS = ["bash", "zsh", "fish"] as const;
+type PosixShell = (typeof POSIX_SHELLS)[number];
+
 /** Whether a shell is installed: it starts and exits 0. */
-function installed(shell: CompletionShell): boolean {
+function installed(shell: PosixShell): boolean {
 	const result = spawnSync(shell, ["-c", "exit 0"], { stdio: "ignore" });
 	return result.error === undefined && result.status === 0;
 }
 
-const HAS = Object.fromEntries(
-	COMPLETION_SHELLS.map((shell) => [shell, installed(shell)]),
-) as Record<CompletionShell, boolean>;
-const named = (shell: CompletionShell, title: string): string =>
+const HAS = Object.fromEntries(POSIX_SHELLS.map((shell) => [shell, installed(shell)])) as Record<
+	PosixShell,
+	boolean
+>;
+const named = (shell: PosixShell, title: string): string =>
 	HAS[shell] ? title : `${title} (skipped: ${shell} isn't installed)`;
 
 let root = "";
@@ -199,6 +204,11 @@ describe("shipfr completion", () => {
 		expect(stdout).not.toContain("source <(");
 		expect(stdout).toContain("mkdir -p ~/.zfunc");
 		expect(stdout).toContain("shipfr completion fish | source");
+		expect(stdout).toContain("shipfr completion powershell | Out-String | Invoke-Expression");
+		expect(stdout).toContain("$PROFILE");
+		// A new Windows account has no profile folder, and the Restricted policy loads no profile.
+		expect(stdout).toContain("New-Item -ItemType Directory -Force (Split-Path $PROFILE)");
+		expect(stdout).toContain("Set-ExecutionPolicy -Scope CurrentUser RemoteSigned");
 		expect(stdout).toContain("\nExamples:\n");
 	});
 });
@@ -241,12 +251,12 @@ describe("the fixed values", () => {
 });
 
 describe("each script parses in its shell", () => {
-	const check: Record<CompletionShell, (path: string) => readonly [string, string[]]> = {
+	const check: Record<PosixShell, (path: string) => readonly [string, string[]]> = {
 		bash: (path) => ["bash", ["-n", path]],
 		zsh: (path) => ["zsh", ["-n", path]],
 		fish: (path) => ["fish", ["--no-execute", path]],
 	};
-	for (const name of COMPLETION_SHELLS) {
+	for (const name of POSIX_SHELLS) {
 		it.skipIf(!HAS[name])(named(name, `${name} parses it`), spawns, () => {
 			const [command, args] = check[name](scripts[name]);
 			shell(command, args);
