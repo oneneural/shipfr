@@ -3,7 +3,7 @@ import { open, readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { PortFailure } from "@shipfr/core";
-import { nodeFileOps } from "./file-ops.ts";
+import { plainFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 
 export interface LockHolder {
@@ -17,6 +17,8 @@ export interface LockOptions {
 	/** How long to wait for a live holder before giving up with `store.locked`. */
 	readonly timeoutMs?: number;
 	readonly retryMs?: number;
+	/** Removes the lock file; tests pass a failing one. Tried once a pass, never retried (see `removeIfToken`). */
+	readonly unlink?: (path: string) => Promise<void>;
 }
 
 /**
@@ -27,7 +29,7 @@ export interface LockOptions {
 export async function withLock<T>(
 	path: string,
 	work: () => Promise<T>,
-	{ timeoutMs = 2000, retryMs = 25 }: LockOptions = {},
+	{ timeoutMs = 2000, retryMs = 25, unlink = plainFileOps.unlink }: LockOptions = {},
 ): Promise<T> {
 	const holder: LockHolder = {
 		pid: process.pid,
@@ -40,8 +42,9 @@ export async function withLock<T>(
 		if (await tryCreate(path, holder)) break;
 		const current = await readHolder(path);
 		const stale = current !== null && isStale(current);
-		// A stale lock that can't be removed (Windows refuses while another program has it open) waits as a live one.
-		if (stale && (await removeIfToken(path, current.token))) continue;
+		// A stale lock that can't be removed (Windows refuses while another program has it open) waits as a live one;
+		// the next pass reads its holder again before trying once more.
+		if (stale && (await removeIfToken(path, current.token, unlink))) continue;
 		if (Date.now() >= deadline) {
 			const who =
 				current === null
@@ -59,7 +62,7 @@ export async function withLock<T>(
 	try {
 		return await work();
 	} finally {
-		await removeIfToken(path, holder.token);
+		await removeIfToken(path, holder.token, unlink);
 	}
 }
 
@@ -118,11 +121,21 @@ export function isProcessAlive(pid: number): boolean {
 	}
 }
 
-/** Removes the lock if it still holds `token`. False only when that removal failed; the lock is still there. */
-async function removeIfToken(path: string, token: string): Promise<boolean> {
+/**
+ * Removes the lock if it still holds `token`. False only when that removal failed; the lock is still there.
+ *
+ * One unlink, never the held-file retry, on every system: a retry would unlink without reading the token again, so
+ * once the file was let go it could remove the lock another writer had just made in its place. `withLock`'s loop
+ * reads the holder again before each try.
+ */
+async function removeIfToken(
+	path: string,
+	token: string,
+	unlink: (path: string) => Promise<void>,
+): Promise<boolean> {
 	const current = await readHolder(path);
 	if (current?.token !== token) return true;
-	return nodeFileOps.unlink(path).then(
+	return unlink(path).then(
 		() => true,
 		(error: unknown) => errorCode(error) === "ENOENT",
 	);

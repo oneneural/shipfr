@@ -43,7 +43,7 @@ async function holder(lock: string): Promise<ChildProcessWithoutNullStreams> {
 	return child;
 }
 
-/** The pid of a process that has exited. */
+/** The pid of a process that has exited (the system may give it to a new process soon after, rarely within a test). */
 async function deadPid(): Promise<number> {
 	const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
 	await once(child, "exit");
@@ -119,6 +119,44 @@ describe("a project lock and its holder", spawns, () => {
 			createFileProjectLocks(data, WAIT).withProjectLock(UID, async () => "never"),
 		);
 		expect(failure.error).toMatchObject({ code: "store.locked", details: { path: lock } });
+		expect(readFileSync(lock, "utf8")).toBe(theirs);
+	});
+
+	it("never removes the lock another writer made in place of a stale one: one unlink a pass, the holder read again first", async () => {
+		const { data, lock } = locks();
+		writeFileSync(
+			lock,
+			JSON.stringify({
+				pid: await deadPid(),
+				host: hostname(),
+				created_at: "2026-11-29T12:00:00Z",
+				token: "dead",
+			}),
+		);
+		// Another writer's lock, made while this one's unlink of the stale lock was refused (on Windows, while another
+		// program held it): a retried unlink, which doesn't read the token again, would remove it.
+		const theirs = JSON.stringify({
+			pid: process.pid,
+			host: hostname(),
+			created_at: "2026-11-29T12:00:01Z",
+			token: "theirs",
+		});
+		const unlinked: string[] = [];
+		const unlink = async (path: string): Promise<void> => {
+			unlinked.push(readFileSync(path, "utf8"));
+			writeFileSync(path, theirs);
+			throw Object.assign(new Error("EPERM: operation not permitted, unlink"), { code: "EPERM" });
+		};
+		const failure = await lockedFailure(
+			createFileProjectLocks(data, { ...WAIT, unlink }).withProjectLock(UID, async () => "never"),
+		);
+		expect(failure.error).toMatchObject({
+			code: "store.locked",
+			details: { path: lock, pid: process.pid },
+		});
+		expect(failure.error.message).toMatch(/^Another ShipFR process holds /);
+		expect(unlinked).toHaveLength(1);
+		expect(JSON.parse(unlinked[0] ?? "{}")).toMatchObject({ token: "dead" });
 		expect(readFileSync(lock, "utf8")).toBe(theirs);
 	});
 

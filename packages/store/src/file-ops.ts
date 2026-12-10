@@ -21,10 +21,20 @@ export interface FileOps {
 	/** Creates `to` as another name of `from`; fails with EEXIST when `to` exists. */
 	link(from: string, to: string): Promise<void>;
 	unlink(path: string): Promise<void>;
+	/**
+	 * The same calls tried once, when these retry (Windows' held-file retry): for a best-effort cleanup whose failure
+	 * is swallowed, which must not wait out the bound while a lock is held.
+	 */
+	readonly once?: FileOps;
+}
+
+/** `ops`' calls tried once: its `once`, or `ops` itself when it doesn't retry. */
+export function onceOf(ops: FileOps): FileOps {
+	return ops.once ?? ops;
 }
 
 /** Node's calls, tried once. */
-const plainFileOps: FileOps = { open, rename, link, unlink };
+export const plainFileOps: FileOps = { open, rename, link, unlink };
 
 /**
  * How long a rename, link or unlink keeps trying while another program holds the file on Windows (ADR 0036, call 8):
@@ -89,6 +99,7 @@ export function retryHeldFiles(
 		rename: retried((from: string, to: string) => ops.rename(from, to)),
 		link: retried((from: string, to: string) => ops.link(from, to)),
 		unlink: retried((path: string) => ops.unlink(path)),
+		once: onceOf(ops),
 	};
 }
 

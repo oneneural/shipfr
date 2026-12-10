@@ -26,7 +26,7 @@ import { snapshot, tempFolder } from "./temp.ts";
 // the tests named "a held file on Windows" hold the file in a real PowerShell child and run only there.
 
 const HINT =
-	"Another program has the file open (an editor, a sync tool or a virus scanner). Close it there, then try again.";
+	"Another program may have the file open (an editor, a sync tool or a virus scanner), or the file is read-only or this user may not change it. Close it in that program, or check its permissions, then try again.";
 
 /** A clock that moves only when the retry waits, and the waits it was asked for. */
 function fakeClock(): Required<Pick<HeldFileRetry, "now" | "wait">> & { waits: number[] } {
@@ -258,6 +258,35 @@ describe("an issue file another program holds", () => {
 		expect(retries).toBe(2);
 		expect(readFileSync(file, "utf8")).toBe(ISSUE.replace("status: todo", "status: done"));
 		expect(readdirSync(issues)).toStrictEqual([NAME]);
+	});
+
+	it("tries a create's cleanup once, never waiting out the bound under the lock", async () => {
+		const { root, issues } = project();
+		const clock = fakeClock();
+		// Every temporary file held: its removal refused, as by a scanner looking at a new file.
+		const ops = retryHeldFiles(
+			{
+				open,
+				rename,
+				link,
+				unlink: async (path) => {
+					if (path.endsWith(".tmp")) throw refusal("EBUSY");
+					await unlink(path);
+				},
+			},
+			clock,
+		);
+		const result = await createFileContentStore({ fileOps: ops }).createIssueFile(
+			root,
+			NEW_NAME,
+			NEW_FILE,
+		);
+		expect(result.kind).toBe("created");
+		expect(clock.waits).toStrictEqual([]);
+		expect(readdirSync(issues).filter((name) => !name.startsWith("."))).toStrictEqual([
+			NAME,
+			NEW_NAME,
+		]);
 	});
 
 	it("fails a create whose name another program holds, leaving no file and no temporary file", async () => {

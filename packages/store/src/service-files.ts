@@ -1,5 +1,14 @@
 import { readFileSync, statSync } from "node:fs";
-import { chmod, type FileHandle, lstat, mkdir, open, readFile, stat } from "node:fs/promises";
+import {
+	chmod,
+	type FileHandle,
+	lstat,
+	mkdir,
+	open,
+	readFile,
+	stat,
+	unlink,
+} from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import type { CredentialSource } from "@shipfr/core";
@@ -121,7 +130,7 @@ export function createServiceFiles(
 	const unlinkIf = async (path: string, session: string, parse: typeof parseLock) => {
 		const current = parse(await readText(path));
 		if (current?.session !== session) return false;
-		await ops.unlink(path).catch(() => undefined);
+		await unlink(path).catch(() => undefined);
 		return true;
 	};
 
@@ -143,7 +152,7 @@ export function createServiceFiles(
 					continue;
 				}
 				if (state.lock === null && state.lockBroken) {
-					await ops.unlink(lockPath).catch(() => undefined);
+					await unlink(lockPath).catch(() => undefined);
 					continue;
 				}
 				return { claimed: false, holder: state.lock };
@@ -178,7 +187,7 @@ export function createServiceFiles(
 				if (state.lock !== null)
 					removed = (await unlinkIf(lockPath, state.lock.session, parseLock)) || removed;
 				else {
-					await ops.unlink(lockPath).catch(() => undefined);
+					await unlink(lockPath).catch(() => undefined);
 					removed = true;
 				}
 			}

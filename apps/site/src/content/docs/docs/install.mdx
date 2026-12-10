@@ -138,7 +138,7 @@ ShipFR keeps two kinds of files apart.
 | Windows | `%LOCALAPPDATA%\shipfr` |
 
 Read commands never create the data folder; the first write does.
-On Windows, a write to a file another program has open (an editor, a sync tool or a virus scanner) waits up to a second for it, then stops with nothing changed and asks you to close the file there.
+On Windows, a write to a file another program has open (an editor, a sync tool or a virus scanner) waits up to a second for it, then stops with nothing changed and asks you to close the file there, or to check that it isn't read-only.
 Every file ShipFR writes there is listed in [the data folder](https://github.com/oneneural/shipfr/blob/main/packages/store/docs/data-folder.md).
 
 Two environment variables move them:

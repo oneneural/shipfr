@@ -17,9 +17,12 @@ export class HeldFileError extends Error {
 	}
 }
 
-/** The hint of a write another program's open file refused. */
+/**
+ * The hint of a write still refused after the held-file retry. Windows gives the same errors for a file another
+ * program holds open as for a read-only file or a missing permission, so the hint names both.
+ */
 const HELD_FILE_HINT =
-	"Another program has the file open (an editor, a sync tool or a virus scanner). Close it there, then try again.";
+	"Another program may have the file open (an editor, a sync tool or a virus scanner), or the file is read-only or this user may not change it. Close it in that program, or check its permissions, then try again.";
 
 /**
  * The hint of a hard link the file system refused: FAT32 and exFAT have none (Windows says EISDIR or ENOTSUP, Linux

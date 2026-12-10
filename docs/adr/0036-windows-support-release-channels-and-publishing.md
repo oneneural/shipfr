@@ -116,8 +116,14 @@ Each row is what differs on Windows, the change and its test. Every row is to be
 **2026-12-10, SHIP-364.4: the bound is 1 second.** `HELD_FILE_BOUND_MS` in `packages/store/src/file-ops.ts`: tries 10 ms apart at first, each wait doubled up to 250 ms, the last cut to end at the bound, so a held call is tried about 9 times. The measurement: the first runner run (SHIP-364.2) wrote thousands of temporary files, renames and links with no retry at all, and none of its 120 failures was a scanner's EPERM, EACCES or EBUSY, so a scanner's hold there is shorter than a write's own steps and 1 second is ample; a held edit's real wait is recorded in each Windows run's report (`held_edit_ms` in the meta of `packages/store/test/held-files.test.ts`'s "a held file on Windows" test). Where the retry applies:
 
 - every write through `FileOps` (issue, document and record files, `config.json`, `agents.json`, the service's record), since `nodeFileOps` is `fileOpsFor(platform())`;
-- a lock's removal (`withLock`, the service's lock and record): a stale lock still refused at the lock's deadline is `store.locked`, saying its holder no longer runs, never a loop;
 - a backup restore's last rename of its hidden folder, which a scanner holding a file just written there would refuse.
+
+Where it doesn't, on every system (review r1 of the PR):
+
+- **A lock's removal** (`withLock`'s project, registry and restore locks, the service's lock and record) is one unlink, unlike the table's row above says. A retried unlink doesn't read the lock's token again, so once a held stale lock was let go it could remove the lock another writer had just made in its place, and both would write. `withLock` instead reads the holder again before each try until its deadline; a stale lock still there then is `store.locked`, saying its holder no longer runs, never a loop.
+- **A best-effort cleanup whose failure is swallowed** (`createFile`'s removal of its two temporary files and its last rename) is tried once (`FileOps.once`), so it never waits out the bound three times while the project lock is held.
+
+Windows gives the same errors for a read-only file or a missing permission as for a held one, so the hint after the bound names both: "Another program may have the file open (an editor, a sync tool or a virus scanner), or the file is read-only or this user may not change it. Close it in that program, or check its permissions, then try again."
 
 A hard link the file system refuses (FAT32 or exFAT, which have none) is not retried, since Windows gives EISDIR or ENOTSUP for it: the create fails at once with `io.failure` and a hint that the file system may not support hard links.
 

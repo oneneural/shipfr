@@ -20,7 +20,7 @@ const ISSUES = [".shipfr", "issues"];
 const ATL_42 = "ATL-42-add-email-sign-in.md";
 const KEY = "0b5c2f4e-7a1d-4c3b-9e8f-112233445577";
 const HINT =
-	"Another program has the file open (an editor, a sync tool or a virus scanner). Close it there, then try again.";
+	"Another program may have the file open (an editor, a sync tool or a virus scanner), or the file is read-only or this user may not change it. Close it in that program, or check its permissions, then try again.";
 const ARGS = [
 	"issue",
 	"edit",
