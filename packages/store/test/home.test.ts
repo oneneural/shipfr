@@ -46,7 +46,11 @@ function git(user: string, cwd: string, ...args: string[]): void {
 
 describe("the home's inputs", () => {
 	it("defaults to ShipFR in the user's home, and takes SHIPFR_PROJECTS_HOME when it is set and not empty", () => {
-		expect(homeIn("/home/dana")).toMatchObject({ override: null, fallback: "/home/dana/ShipFR" });
+		// The fallback is a path on this machine, so it joins with this system's separator.
+		expect(homeIn("/home/dana")).toMatchObject({
+			override: null,
+			fallback: join("/home/dana", "ShipFR"),
+		});
 		expect(homeIn("/home/dana", { SHIPFR_PROJECTS_HOME: "" }).override).toBeNull();
 		expect(homeIn("/home/dana", { SHIPFR_PROJECTS_HOME: "rel" }).override).toBe("rel");
 	});

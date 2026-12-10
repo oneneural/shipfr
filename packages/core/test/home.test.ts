@@ -75,6 +75,27 @@ describe("createProject", () => {
 		expect(ports.registry.writes).toBe(0);
 	});
 
+	it.each([
+		["con", "a name Windows keeps for a device"],
+		["Nul.backup", "a name Windows keeps for a device"],
+		["atlas.", "ends in a dot"],
+		["atlas ", "ends in a space"],
+		["at:las", "holds `:`"],
+	])(
+		"refuses the folder %j, which Windows can't hold, before writing (SHIP-364.3)",
+		async (folder, why) => {
+			const ports = memoryPorts();
+			const result = await createShipfr(ports).createProject({ key: "ATL", name: "Atlas", folder });
+			expect(result).toMatchObject({
+				ok: false,
+				error: { code: "invalid_input", details: { folder, reason: "windows_name" } },
+			});
+			expect(result.ok ? "" : result.error.message).toContain(why);
+			expect(ports.home.folders.size).toBe(0);
+			expect(ports.registry.writes).toBe(0);
+		},
+	);
+
 	it("removes the empty folders it made when the descriptor can't be written", async () => {
 		const ports = memoryPorts();
 		ports.content.createDescriptor = () =>

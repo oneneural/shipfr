@@ -65,3 +65,37 @@ const MARKDOWN = /\.(?:md|markdown)$/i;
 export function isMarkdownName(name: string): boolean {
 	return MARKDOWN.test(name) && !/^\.(?:md|markdown)$/i.test(name);
 }
+
+/** The names Windows keeps for devices, with or without an extension, in any case (ADR 0036). */
+const DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+/** The characters a Windows name can't hold, beside `/`, `\` and control characters. */
+const WINDOWS_FORBIDDEN = /[<>:"|?*]/;
+
+/**
+ * Why Windows can't hold a file or folder by this name, or null when it can (ADR 0036, names Windows refuses): a
+ * device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`) with or without an extension, a name
+ * ending in a dot or a space, one of `<>:"|?*`, or a control character. ShipFR refuses to make one on every system, so
+ * a project made on macOS or Linux can be checked out on Windows; files already there are read as they are.
+ */
+export function windowsNameProblem(name: string): string | null {
+	if (DEVICE.test(name)) {
+		return `\`${name}\` is a name Windows keeps for a device (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9), with any extension`;
+	}
+	if (name.endsWith(".") || name.endsWith(" ")) {
+		return `\`${name}\` ends in a ${name.endsWith(".") ? "dot" : "space"}, which Windows drops from a name`;
+	}
+	const forbidden = WINDOWS_FORBIDDEN.exec(name)?.[0];
+	if (forbidden !== undefined)
+		return `\`${name}\` holds \`${forbidden}\`, which Windows doesn't allow in a name`;
+	if (UNSAFE.test(name)) return `\`${name}\` holds a control character`;
+	return null;
+}
+
+/** Why Windows can't hold one of the files or folders of a relative `/`-separated path, or null (`windowsNameProblem`). */
+export function windowsPathProblem(path: string): string | null {
+	for (const segment of segmentsOf(path)) {
+		const problem = windowsNameProblem(segment);
+		if (problem !== null) return problem;
+	}
+	return null;
+}

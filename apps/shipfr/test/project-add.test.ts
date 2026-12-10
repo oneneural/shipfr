@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { AddProjectResult, ProjectDetail } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { failed, fixtureBytes, machine, snapshot, success } from "./harness.ts";
+import { tilded } from "./tilde.ts";
 
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 
@@ -16,7 +17,7 @@ describe("shipfr project add", () => {
 
 		expect(run).toStrictEqual({
 			code: 0,
-			stdout: `Registered ATL  Atlas\nPath  ~/dev/atlas\nUID   ${ATLAS_UID}\n`,
+			stdout: `Registered ATL  Atlas\nPath  ${tilded("dev", "atlas")}\nUID   ${ATLAS_UID}\n`,
 			stderr: "",
 		});
 		expect(snapshot(atlas)).toStrictEqual(before);
@@ -38,7 +39,7 @@ describe("shipfr project add", () => {
 		expect(success<AddProjectResult>(again).data.outcome).toBe("already_registered");
 		expect(readFileSync(m.registryPath)).toStrictEqual(registry);
 		expect((await m.run(["project", "add"], atlas)).stdout).toBe(
-			"ATL  Atlas is already registered at ~/dev/atlas. Nothing changed.\n",
+			`ATL  Atlas is already registered at ${tilded("dev", "atlas")}. Nothing changed.\n`,
 		);
 	});
 
@@ -133,7 +134,7 @@ describe("shipfr project add", () => {
 			code: 0,
 			stdout: [
 				"Registered NEW  Newer",
-				"Path   ~/dev/newer",
+				`Path   ${tilded("dev", "newer")}`,
 				"UID    019b3fa1-2ce8-7000-8000-000000000004",
 				"State  read-only: a newer schema, never written by this ShipFR",
 				"",
@@ -161,7 +162,9 @@ describe("shipfr project add", () => {
 		expect(json.meta.warnings).toMatchObject([{ code: "schema.unsupported", severity: "warning" }]);
 
 		const list = await m.run(["project", "list"]);
-		expect(list.stdout.split("\n")[1]).toBe("NEW  Newer  0       folder  ~/dev/newer  read-only");
+		expect(list.stdout.split("\n")[1]).toBe(
+			`NEW  Newer  0       folder  ${tilded("dev", "newer")}  read-only`,
+		);
 		const show = success<ProjectDetail>(await m.run(["project", "show", "--json"], newer));
 		expect(show.data).toMatchObject({ key: "NEW", name: "Newer", state: "read_only" });
 		expect(snapshot(newer)).toStrictEqual(before);
@@ -208,8 +211,7 @@ describe("shipfr project add --init", () => {
 
 		expect(run).toStrictEqual({
 			code: 0,
-			stdout:
-				"Created ~/dev/research/.shipfr/project.md and registered RES  Research notes\nUID  019b3fa1-2ce8-7000-8000-aaaaaaaaaaa1\n",
+			stdout: `Created ${tilded("dev", "research", ".shipfr", "project.md")} and registered RES  Research notes\nUID  019b3fa1-2ce8-7000-8000-aaaaaaaaaaa1\n`,
 			stderr: "",
 		});
 		expect(readFileSync(join(folder, ".shipfr", "project.md"), "utf8")).toBe(

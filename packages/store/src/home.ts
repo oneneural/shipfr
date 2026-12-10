@@ -4,6 +4,7 @@ import { mkdir, readdir, realpath, rmdir, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { HomeGit } from "@shipfr/contracts";
 import type { HomeFolders, HomeListing, HomeTarget } from "@shipfr/core";
+import { inFolder, shortCwd } from "./git.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 
 export interface HomeFoldersOptions {
@@ -67,6 +68,7 @@ export function createHomeFolders({
 				execFile(
 					command,
 					[
+						...inFolder(path),
 						"--no-optional-locks",
 						"-c",
 						"core.fsmonitor=false",
@@ -77,7 +79,13 @@ export function createHomeFolders({
 						"--",
 						".",
 					],
-					{ cwd: path, env: clean, timeout: timeoutMs, encoding: "utf8", windowsHide: true },
+					{
+						cwd: shortCwd(path),
+						env: clean,
+						timeout: timeoutMs,
+						encoding: "utf8",
+						windowsHide: true,
+					},
 					(error, stdout, stderr) => {
 						if (error === null) {
 							done(parseStatus(stdout));

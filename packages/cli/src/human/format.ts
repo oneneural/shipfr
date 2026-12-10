@@ -26,7 +26,8 @@ import type { Style } from "../style.ts";
 /** How human output is rendered: styling, the home folder shown as `~`, and the terminal width on a TTY. */
 export interface HumanContext {
 	readonly style: Style;
-	readonly home: string | undefined;
+	/** The home folder as given, and its real path when that differs; each is shown as `~`. */
+	readonly home: string | readonly string[] | undefined;
 	/** Set only on a TTY: long titles are cut to fit. */
 	readonly width?: number;
 	/** The Git worktree the command ran in, when it reached the project's registered checkout from another one. */
@@ -346,12 +347,46 @@ export function shortRevision(revision: string): string {
 	return revision.replace(/^(sha256:[0-9a-f]{12})[0-9a-f]+$/, "$1");
 }
 
-/** Shows a path under the home folder as `~/...`. */
-export function tilde(path: string, home: string | undefined): string {
-	if (home === undefined || home === "" || home === "/") return path;
+/**
+ * Shows a path under the home folder as `~/...`, or `~\...` on Windows. `home` is the home as given, and its real path
+ * when that differs (a short 8.3 name or a link): ShipFR records real paths. A Windows home, one with a drive letter
+ * or a UNC prefix, is matched case-insensitively and with either separator, as Windows names it (SHIP-364.3).
+ */
+export function tilde(path: string, home: string | readonly string[] | undefined): string {
+	const homes = home === undefined ? [] : typeof home === "string" ? [home] : home;
+	for (const each of homes) {
+		const shown = underHome(path, each);
+		if (shown !== null) return shown;
+	}
+	return path;
+}
+
+/**
+ * A project file's path (`/`-separated, relative) inside a machine folder as shown: with `\` on a Windows path, so
+ * `~\dev\atlas` gives `~\dev\atlas\.shipfr\project.md`, and with `/` elsewhere.
+ */
+export function shownIn(folder: string, file: string): string {
+	const windows = folder.includes("\\") && !folder.includes("/");
+	return windows ? `${folder}\\${file.replaceAll("/", "\\")}` : `${folder}/${file}`;
+}
+
+/** `path` as `~` and the rest when it is `home` or inside it; null otherwise. */
+function underHome(path: string, home: string): string | null {
+	if (home === "") return null;
+	if (/^(?:[A-Za-z]:[\\/]|\\\\)/.test(home)) {
+		const root = home.replace(/[\\/]+$/, "");
+		// A drive's root (`C:\`) is no home to shorten paths under, as `/` isn't.
+		if (/^[A-Za-z]:$/.test(root)) return null;
+		const folded = (text: string): string => text.replaceAll("/", "\\").toLowerCase();
+		if (folded(path.slice(0, root.length)) !== folded(root)) return null;
+		const rest = path.slice(root.length);
+		if (rest === "" || /^[\\/]+$/.test(rest)) return "~";
+		return /^[\\/]/.test(rest) ? `~${rest}` : null;
+	}
+	if (home === "/") return null;
 	if (path === home) return "~";
 	const prefix = home.endsWith("/") ? home : `${home}/`;
-	return path.startsWith(prefix) ? `~/${path.slice(prefix.length)}` : path;
+	return path.startsWith(prefix) ? `~/${path.slice(prefix.length)}` : null;
 }
 
 /** A document's headings, one a line: its line, its level as `#`s, its text and the headings it is under. */

@@ -76,7 +76,7 @@ export function createRunner(io: CliIo, json: boolean): Runner {
 	const timeZone = io.env.TZ;
 	const ctx: human.HumanContext = {
 		style: createStyle(colour),
-		home: io.env.HOME,
+		home: io.homes ?? io.env.HOME,
 		...(width === undefined ? {} : { width }),
 		...(timeZone === undefined || timeZone === "" ? {} : { timeZone }),
 	};

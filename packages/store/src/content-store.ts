@@ -84,6 +84,7 @@ import {
 import { createDocumentReader, type OpenForRead, stampOf } from "./documents.ts";
 import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
+import { createMachinePaths } from "./machine-paths.ts";
 import { createParseCache } from "./parse-cache.ts";
 
 /**
@@ -103,6 +104,8 @@ export interface ContentStoreOptions {
 	readonly parseCacheBytes?: number;
 	/** `limits.document_bytes` (ADR 0033), what every project file is read and written up to; none: its default. */
 	readonly limits?: LimitsSource;
+	/** The platform whose machine path rules core compares by (ADR 0036, call 7); none: core compares paths as text. */
+	readonly platform?: NodeJS.Platform;
 }
 
 /** Project files on disk. Reading never writes, creates or touches anything (SHIP-45). */
@@ -111,6 +114,7 @@ export function createFileContentStore({
 	openDocument,
 	parseCacheBytes,
 	limits,
+	platform,
 }: ContentStoreOptions = {}): ContentStore {
 	/** `limits.document_bytes` now: a file larger is not read, and no write leaves one larger (ADR 0033). */
 	const max = (): number => (limits?.current() ?? DEFAULT_LIMITS).document_bytes;
@@ -407,6 +411,7 @@ export function createFileContentStore({
 	return {
 		...createDocumentReader(openDocument),
 		...(limits === undefined ? {} : { limits }),
+		...(platform === undefined ? {} : { paths: createMachinePaths(platform) }),
 
 		async resolveDirectory(base, path) {
 			const absolute = resolve(base, path);

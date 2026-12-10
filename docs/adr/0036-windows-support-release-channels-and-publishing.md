@@ -311,6 +311,16 @@ The plan's calls 1, 2, 3, 5 and 6 are the founder's, answered in decision-77; th
 - The tarball install's users run `npm uninstall -g shipfr` once before installing `@oneneural/shipfr`.
 - No project file, `--json` envelope or HTTP API version changes.
 
+## 2026-12-10: Paths, as built (SHIP-364.3)
+
+SHIP-364.3 builds [machine paths](#machine-paths-on-windows-ship-197-call-7), [long paths](#long-paths-ship-197) and [the names Windows refuses](#names-windows-refuses-ship-197), against the first runner run (SHIP-364.2, run 48547912820). The decisions stand; these are the details the code settled:
+
+- **The path port rides on the content reader.** `MachinePaths` (`resolve`, `same`, `inside`) is an optional member of core's `ContentReader`, which every project lookup already gets; the store's `createMachinePaths(platform)` implements it with Node's `win32` and `posix` path modules, and `apps/shipfr` passes `bin.ts`'s platform to the content store. Without it (core's tests) paths compare as text, as before. `resolveProject` uses it for the nearest registered folder, a checkout, a worktree's copy and an unavailable project named by its path, so `c:\dev\atlas` names the project registered at `C:\dev\atlas`.
+- **The native realpath everywhere a machine path is made.** Folders already reached core through `fs/promises`' `realpath`, the native one: on Windows it upper-cases the drive letter, expands 8.3 names and resolves junctions and `subst` drives, so the registry holds one form. The documents reader and the watcher used the JavaScript `realpathSync` for a mount and the native one for its documents; on the runner (8.3 `RUNNER~1` temporary paths) every document was then outside its mount. Both now use the native one throughout, as the CLI does for the home it shows as `~` (`~\dev\atlas` on Windows).
+- **Git's short working folder is the path's root,** not the data folder: `C:\` or `/`, which always exists and needs no port, with `git -C <folder> -c core.longpaths=true`. Git's `cannot change to` is read as a missing folder, as a missing working folder was. The service's spawn is SHIP-364.5's.
+- **The refusal** is `invalid_input` with reason `windows_name`, its message naming the segment and the rule, for `doc create`, `doc rename` (the new path) and `project create`'s folder. Reading and listing files already there is unchanged.
+- **Proven on Linux; on Windows by the next combined run:** `apps/shipfr/test/windows-paths.test.ts` (one project from `C:\`, `c:\`, a `subst` drive and a junction, skipped elsewhere with its reason; an issue path past 260 characters in a Git repository whose own folder passes 260), with the unit tests of the port and the names in the platform suite.
+
 ## Sources
 
 - SHIP-364's plan, the coordinator's go and the plan's calls answered in decision-77, 2026-12-09, in the tracker; decision-76 on Actions minutes.

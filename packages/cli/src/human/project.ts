@@ -22,6 +22,7 @@ import {
 	STATE_LABEL,
 	shortRevision,
 	shown,
+	shownIn,
 	tilde,
 	title,
 } from "./format.ts";
@@ -180,7 +181,7 @@ export function addResult(result: AddProjectResult, ctx: HumanContext): string {
 	const name = style.bold(title(project));
 	switch (outcome) {
 		case "initialized":
-			return `${style.ok("Created")} ${path}/${project.descriptor.file} and registered ${name}\n${labelled([["UID", project.uid]], style).join("\n")}\n`;
+			return `${style.ok("Created")} ${shownIn(path, project.descriptor.file)} and registered ${name}\n${labelled([["UID", project.uid]], style).join("\n")}\n`;
 		case "registered":
 			return `${style.ok("Registered")} ${name}\n${labelled(
 				[

@@ -60,8 +60,10 @@ function scratch() {
 		const lines = readFileSync(log, "utf8").split("\n").filter(Boolean);
 		writeFileSync(log, "");
 		return lines.map((line) => {
-			expect(line.startsWith(`${READ_ONLY} `)).toBe(true);
-			return line.slice(READ_ONLY.length + 1);
+			// Each call names its folder with -C, from a short working folder, with long paths on (ADR 0036).
+			const call = /^-C \S+ -c core\.longpaths=true (.*)$/.exec(line)?.[1] ?? "";
+			expect(call.startsWith(`${READ_ONLY} `)).toBe(true);
+			return call.slice(READ_ONLY.length + 1);
 		});
 	};
 	const reader = createGitReader({ env, command: wrapper });

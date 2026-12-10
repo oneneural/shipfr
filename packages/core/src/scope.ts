@@ -1,9 +1,9 @@
 import type { Outcome, ProjectDetail, Scope, ShipfrError } from "@shipfr/contracts";
 import { bindHint, inBinding } from "./bound-folder.ts";
 import { failure, success } from "./outcome.ts";
-import { isInside } from "./paths.ts";
+import { pathsOf } from "./paths.ts";
 import { checkOldPath, folderProject, movedError } from "./placement.ts";
-import type { ContentReader, GitReader } from "./ports.ts";
+import type { ContentReader, GitReader, MachinePaths } from "./ports.ts";
 import { copyIn, otherWorktree } from "./worktree.ts";
 
 const UID_ANY_CASE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -60,9 +60,11 @@ export async function resolveProject(
 		if (found?.kind === "project") return reached(found);
 		if (found?.kind === "moved") return { ok: false, error: found.error };
 		// A path names an unavailable project as registered, though its folder is gone (ADR 0013).
+		// On Windows `c:\dev\atlas` names the project registered at `C:\dev\atlas` (ADR 0036, call 7).
+		const paths = pathsOf(content);
 		const gone =
 			folder === null
-				? projects.find((p) => p.state === "missing" && p.path === lexicalPath(cwd, ref))
+				? projects.find((p) => p.state === "missing" && paths.same(p.path, paths.resolve(cwd, ref)))
 				: undefined;
 		if (gone !== undefined) return success(gone);
 		// A key can't name an unavailable project (its key is in the descriptor): list them, so a person sees the
@@ -167,13 +169,14 @@ async function inFolder(
 	content: ContentReader,
 	git: GitReader,
 ): Promise<InFolder | null> {
-	const registered = deepestContaining(projects, folder);
+	const paths = pathsOf(content);
+	const registered = deepestContaining(projects, folder, paths);
 	const root = await content.findProjectRoot(folder);
 	// A registered root at or below the nearest descriptor is the project, also when its own descriptor is missing or
 	// broken now (it is shown with its problems).
-	if (registered !== undefined && (root === null || isInside(root, registered.path))) {
+	if (registered !== undefined && (root === null || paths.inside(root, registered.path))) {
 		// A linked worktree can be inside the registered folder and inherit its descriptor.
-		if (folder !== registered.path) {
+		if (!paths.same(folder, registered.path)) {
 			const here = await git.inspect(folder);
 			if (here.kind === "worktree" && (await otherWorktree(git, registered, here)) !== null) {
 				return { kind: "project", project: registered, worktree: here.root };
@@ -185,12 +188,12 @@ async function inFolder(
 	const entry = project === null ? undefined : projects.find((p) => p.uid === project.uid);
 	// An attached checkout shares the registered checkout's queue (ADR 0034): its descriptor has the project's UID, so
 	// one that no longer holds it is skipped and resolves as any folder does.
-	if (root !== null && entry !== undefined && entry.path !== root) {
-		if ((entry.checkouts ?? []).some((checkout) => checkout.path === root)) {
+	if (root !== null && entry !== undefined && !paths.same(entry.path, root)) {
+		if ((entry.checkouts ?? []).some((checkout) => paths.same(checkout.path, root))) {
 			return { kind: "project", project: entry, checkout: root };
 		}
 	}
-	const other = await inWorktree(projects, folder, root, entry, git);
+	const other = await inWorktree(projects, folder, root, entry, git, paths);
 	if (other !== null) return other;
 	if (root === null) return null;
 	if (project !== null && entry !== undefined) {
@@ -216,6 +219,7 @@ async function inWorktree(
 	root: string | null,
 	byUid: ProjectDetail | undefined,
 	git: GitReader,
+	paths: MachinePaths,
 ): Promise<InFolder | null> {
 	const recorded = projects.filter((p) => p.git !== null);
 	if (byUid === undefined && recorded.length === 0) return null;
@@ -232,31 +236,21 @@ async function inWorktree(
 		if (project.git?.common_dir !== here.commonDir) continue;
 		const registered = await otherWorktree(git, project, here);
 		const copy = registered === null ? null : copyIn(project, registered, here);
-		if (copy === null || !isInside(copy, folder)) continue;
+		if (copy === null || !paths.inside(copy, folder)) continue;
 		if (best === null || copy.length > best.copy.length) best = { project, copy };
 	}
 	if (best === null) return null;
 	// Another project's descriptor nearer the folder wins, as the nearest descriptor always does.
-	if (root !== null && root !== best.copy && isInside(best.copy, root)) return null;
+	if (root !== null && !paths.same(root, best.copy) && paths.inside(best.copy, root)) return null;
 	return { kind: "project", project: best.project, worktree: here.root };
 }
 
 function deepestContaining(
 	projects: readonly ProjectDetail[],
 	folder: string,
+	paths: MachinePaths,
 ): ProjectDetail | undefined {
 	return projects
-		.filter((p) => isInside(p.path, folder))
+		.filter((p) => paths.inside(p.path, folder))
 		.sort((a, b) => b.path.length - a.path.length)[0];
-}
-
-/** `ref` as an absolute path from `cwd`, worked out from the text alone: `.` and `..` resolved, no trailing `/`. */
-function lexicalPath(cwd: string, ref: string): string {
-	const parts: string[] = [];
-	for (const part of (ref.startsWith("/") ? ref : `${cwd}/${ref}`).split("/")) {
-		if (part === "" || part === ".") continue;
-		if (part === "..") parts.pop();
-		else parts.push(part);
-	}
-	return `/${parts.join("/")}`;
 }

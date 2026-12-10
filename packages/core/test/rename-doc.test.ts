@@ -331,6 +331,20 @@ describe("renameDoc", () => {
 		});
 	});
 
+	it.each(["docs/con.md", "docs/aux/x.md", "docs/x./y.md", "docs/x|y.md"])(
+		"refuses the new path %s, which Windows can't hold, with nothing written (SHIP-364.3)",
+		async (to) => {
+			const { api, has } = atlas();
+			const refused = error(await api.renameDoc({ scope, from: FROM, to }));
+			expect(refused).toMatchObject({
+				code: "invalid_input",
+				details: { reason: "windows_name", path: to },
+			});
+			expect(has(FROM)).toBe(true);
+			expect(has(to)).toBe(false);
+		},
+	);
+
 	it("finishes a rename killed after it created the new file, at the next write; links resolve meanwhile", async () => {
 		const { api, plan, content, has, text, issue, ports } = atlas();
 		const planned = await plan();

@@ -134,6 +134,7 @@ export type {
 	KeyRequest,
 	KeyState,
 	LimitsSource,
+	MachinePaths,
 	MarkdownFile,
 	MarkdownRead,
 	MarkedText,

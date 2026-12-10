@@ -21,7 +21,7 @@ import {
 	wikiNameKey,
 } from "@shipfr/markdown";
 import { folderOf } from "./doc-links.ts";
-import { checkPathForm, isMarkdownName } from "./doc-paths.ts";
+import { checkPathForm, isMarkdownName, windowsPathProblem } from "./doc-paths.ts";
 import {
 	collectDocuments,
 	findDocument,
@@ -47,7 +47,7 @@ import {
 	type WriteJournal,
 } from "./ports.ts";
 import { rewriteLinks, spliced, type TextSplice } from "./rename-links.ts";
-import { invalid, readOnly, writableMount } from "./write-docs.ts";
+import { invalid, readOnly, windowsRefusal, writableMount } from "./write-docs.ts";
 
 // A document's rename (ADR 0027, SHIP-330.6): the plan of every file it touches, and the steps that carry it out. The
 // planner only reads; `carryOut` writes each step under its own journal entry, and `settleRename` finishes or undoes a
@@ -129,6 +129,8 @@ export async function planRename(
 		});
 	}
 	const to = form.path;
+	const windows = windowsPathProblem(to);
+	if (windows !== null) return windowsRefusal(`${to} can't be the new path`, windows, to);
 	if (isDefaultExcluded(to)) {
 		return invalid(
 			`${to} can't be the new path: it is inside \`.shipfr\`, a hidden folder or \`node_modules\`.`,

@@ -127,6 +127,16 @@ describe("createDoc", () => {
 		["docs/a.txt", "not_markdown"],
 		["archive/new.md", "read_only"],
 		["odd/new.md", "read_only"],
+		// Names Windows can't hold, refused on every system (ADR 0036, SHIP-364.3).
+		["docs/con.md", "windows_name"],
+		["docs/nul.md", "windows_name"],
+		["docs/CON", "windows_name"],
+		["docs/Lpt9.notes.md", "windows_name"],
+		["docs/con/a.md", "windows_name"],
+		["docs/notes./a.md", "windows_name"],
+		["docs/notes /a.md", "windows_name"],
+		["docs/what?.md", "windows_name"],
+		["docs/a<b>.md", "windows_name"],
 	])("refuses %s (%s) and writes nothing", async (path, reason) => {
 		const { api, content } = atlas();
 		const failed = error(await api.createDoc({ scope, path, body: "x\n" }));

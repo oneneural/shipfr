@@ -11,7 +11,14 @@ import {
 } from "@shipfr/contracts";
 import { checkActor } from "./archive-project.ts";
 import { slugOf } from "./create-issue.ts";
-import { checkPathForm, isMarkdownName, isWithin, joinPath, relativeTo } from "./doc-paths.ts";
+import {
+	checkPathForm,
+	isMarkdownName,
+	isWithin,
+	joinPath,
+	relativeTo,
+	windowsPathProblem,
+} from "./doc-paths.ts";
 import {
 	bodyRevision,
 	findDocument,
@@ -439,6 +446,8 @@ function checkCreate(input: Omit<CreateDocInput, "scope">, max: number): Outcome
 			{ path },
 		);
 	}
+	const windows = windowsPathProblem(path);
+	if (windows !== null) return windowsRefusal(`${path} can't be created`, windows, path);
 	const body = input.body ?? "";
 	if (typeof body !== "string" || body.includes("\0")) {
 		return invalid("The text must not contain a NUL character.", "body", {});
@@ -762,6 +771,17 @@ export function tooLarge<T>(path: string, size: number, max: number): Outcome<T>
 
 function shownOf(project: ProjectDetail): string {
 	return project.key ?? project.path;
+}
+
+/**
+ * A path a file or folder can't be made at, as Windows can't hold its name (ADR 0036): refused on every system, so the
+ * project can be checked out on Windows.
+ */
+export function windowsRefusal<T>(what: string, problem: string, path: string): Outcome<T> {
+	return invalid(`${what}: ${problem}.`, "windows_name", {
+		hint: "Choose another name: ShipFR makes no file or folder Windows can't hold, so the project opens on every system.",
+		path,
+	});
 }
 
 export function invalid<T>(

@@ -167,6 +167,21 @@ export type IssueStampsRead =
 	  }
 	| { readonly kind: "unreadable"; readonly message: string };
 
+/**
+ * The rules machine paths follow on this system (ADR 0036, call 7): the registry's project paths, checkouts, bindings,
+ * the home and a command's folder. On Windows a path is native (`C:\work\atlas`, `\\server\share`) and two that
+ * differ only in case or separator name the same place; on macOS and Linux a path is compared as it is. Project files
+ * keep `/` on every system and never come through here.
+ */
+export interface MachinePaths {
+	/** `ref` from `cwd` as an absolute path, worked out from the text alone: `.` and `..` resolved, no trailing separator. */
+	resolve(cwd: string, ref: string): string;
+	/** True when two absolute paths name the same place. */
+	same(a: string, b: string): boolean;
+	/** True when `path` is `root` or inside it. */
+	inside(root: string, path: string): boolean;
+}
+
 /** Reading project files. Read operations get only this, so they can't write (SHIP-45). */
 export interface ContentReader {
 	/**
@@ -174,6 +189,11 @@ export interface ContentReader {
 	 * limit at its default (tests).
 	 */
 	readonly limits?: LimitsSource;
+	/**
+	 * This system's rules for machine paths (ADR 0036, call 7), given from the platform `bin.ts` reads. None: paths are
+	 * compared as text, `/` or `\` between folders (tests).
+	 */
+	readonly paths?: MachinePaths;
 	/** The real path of the folder at `path` resolved against `base`, or null when there is no such folder. */
 	resolveDirectory(base: string, path: string): Promise<string | null>;
 	/** The nearest folder at or above `start` (a real path) that holds `.shipfr/project.md`, or null. */

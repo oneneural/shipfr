@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
+import { parse } from "node:path";
 import type { CheckoutRead, CommitRead, GitRead, GitReader, Place, PlacesRead } from "@shipfr/core";
 
 export interface GitReaderOptions {
@@ -41,13 +42,13 @@ export function createGitReader({
 		if (value !== undefined && !name.startsWith("GIT_")) clean[name] = value;
 	}
 
-	const run = (cwd: string, args: readonly string[], input?: string): Promise<Ran> =>
+	const run = (folder: string, args: readonly string[], input?: string): Promise<Ran> =>
 		new Promise((resolve) => {
 			const child = execFile(
 				command,
-				["--no-optional-locks", "-c", "core.fsmonitor=false", ...args],
+				[...inFolder(folder), "--no-optional-locks", "-c", "core.fsmonitor=false", ...args],
 				{
-					cwd,
+					cwd: shortCwd(folder),
 					env: clean,
 					timeout: timeoutMs,
 					encoding: "utf8",
@@ -63,8 +64,8 @@ export function createGitReader({
 					const code = (error as { code?: unknown }).code;
 					resolve({
 						ok: false,
-						// ENOENT for the program itself; a missing cwd shows up the same way, and is checked by the caller.
-						missing: code === "ENOENT",
+						// ENOENT for the program itself; a missing folder shows up the same way, and is checked by the caller.
+						missing: code === "ENOENT" || isMissingFolder(String(stderr)),
 						timedOut: error.killed === true,
 						exitCode: typeof code === "number" ? code : null,
 						stderr: String(stderr),
@@ -380,4 +381,22 @@ function subjectOf(object: string): string | null {
 
 function firstLine(text: string): string {
 	return text.trim().split("\n")[0] ?? "";
+}
+
+/**
+ * Git runs in a folder through `-C`, from a short working folder, the folder's root (ADR 0036, long paths): Windows
+ * can't start a process in a folder whose path passes 260 characters, while Git reaches one with `core.longpaths`.
+ */
+export function inFolder(folder: string): string[] {
+	return ["-C", folder, "-c", "core.longpaths=true"];
+}
+
+/** The working folder Git starts in: the root of the folder it works in, which always exists and is short. */
+export function shortCwd(folder: string): string {
+	return parse(folder).root || folder;
+}
+
+/** True when Git said it can't enter the folder `-C` names: the folder is gone, as a missing working folder was. */
+function isMissingFolder(stderr: string): boolean {
+	return /^fatal: cannot change to /m.test(stderr);
 }

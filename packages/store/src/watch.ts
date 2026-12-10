@@ -845,9 +845,10 @@ function depth(prefix: string): number {
 	return prefix === "" ? 0 : prefix.split("/").length;
 }
 
+/** The system's own realpath, as `scanMount` gives its folders, so a folder of a file mount keys the same (SHIP-364.3). */
 function realOrNull(path: string): string | null {
 	try {
-		return realpathSync(path);
+		return realpathSync.native(path);
 	} catch {
 		return null;
 	}
