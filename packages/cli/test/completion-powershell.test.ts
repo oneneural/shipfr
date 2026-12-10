@@ -36,6 +36,12 @@ function table(): CommandTable {
 
 const script = completionScript(table(), "powershell", VERSION);
 
+/**
+ * A command with flags of its own, `--expected-revision` among them, which the PowerShell tests complete a bare `--`
+ * after; bash checks it below, so a command with only subcommands (`issue dep`) fails here, not on Windows.
+ */
+const WITH_FLAGS = "issue dep add";
+
 /** A PowerShell single-quoted string's text. */
 const unquote = (quoted: string): string => quoted.slice(1, -1).replaceAll("''", "'");
 
@@ -288,6 +294,31 @@ describe("its lookups", () => {
 			expect(asks.length).toBeGreaterThan(500);
 		},
 	);
+
+	// The line the PowerShell tests type for a command's own flags, completed by bash's script from the same table.
+	it.skipIf(noBash !== undefined)(
+		skipped(
+			`give ${WITH_FLAGS}'s own flags after a bare --, as the PowerShell tests expect`,
+			noBash,
+		),
+		spawns,
+		() => {
+			const words = ["shipfr", ...WITH_FLAGS.split(" "), "--"];
+			const program = [
+				completionScript(table(), "bash", VERSION),
+				`COMP_WORDS=(${words.join(" ")}); COMP_CWORD=${words.length - 1}; COMPREPLY=(); _shipfr; printf '%s\\n' "\${COMPREPLY[@]}"`,
+			].join("\n");
+			const result = spawnSync("bash", ["--norc", "--noprofile", "-s"], {
+				input: program,
+				encoding: "utf8",
+				env: { PATH: process.env.PATH ?? "", LC_ALL: "C" },
+			});
+			expect(result.stderr).toBe("");
+			const flags = result.stdout.split("\n").filter((word) => word !== "");
+			expect(flags).toContain("--expected-revision");
+			expect(flags.every((word) => word.startsWith("--"))).toBe(true);
+		},
+	);
 });
 
 describe("PowerShell's stderr", () => {
@@ -387,7 +418,7 @@ beforeAll(() => {
 			"\t$found = TabExpansion2 -inputScript $line -cursorColumn $line.Length",
 			"\t$texts = @($found.CompletionMatches | ForEach-Object { $_.CompletionText })",
 			"\t$out = $texts -join $separator",
-			"\tif ($texts.Count -eq 0) { $out = $because + ((Why $line) -replace '\s+', ' ') }",
+			"\tif ($texts.Count -eq 0) { $out = $because + ((Why $line) -replace '\\s+', ' ') }",
 			"\t[Console]::Out.WriteLine($out)",
 			"}",
 			"",
@@ -540,7 +571,7 @@ for (const shell of SHELLS) {
 			() => {
 				const [own, flags, other] = complete(
 					shell,
-					["other --x", "shipfr issue dep --", "other --"],
+					["other --x", `shipfr ${WITH_FLAGS} --`, "other --"],
 					{
 						before: [
 							"function global:TabExpansion($line, $lastWord) {",
@@ -598,7 +629,7 @@ for (const shell of SHELLS) {
 					"shipfr.cmd is",
 					"shipfr.ps1 is",
 					"shipfr issue list --dir",
-					"shipfr.ps1 issue dep --",
+					`shipfr.ps1 ${WITH_FLAGS} --`,
 				],
 				{ path: `${bin}${separator}${process.env.PATH ?? process.env.Path ?? ""}` },
 			);
