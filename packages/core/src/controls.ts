@@ -83,6 +83,12 @@ export function ackName(controlId: string): string {
 	return `${controlId}${ACK_SUFFIX}.md`;
 }
 
+/** The control file an acknowledgement's file name answers (`ATL-44-e1-c1.md` for `ATL-44-e1-c1-ack.md`), or null. */
+export function controlOfAck(name: string): string | null {
+	const suffix = `${ACK_SUFFIX}.md`;
+	return name.endsWith(suffix) ? `${name.slice(0, -suffix.length)}.md` : null;
+}
+
 /** The execution ID a control ID starts with (`ATL-44-e1` for `ATL-44-e1-c1`). */
 function executionIdOf(controlId: string): string | null {
 	const match = CONTROL_ID.exec(controlId);
@@ -158,7 +164,7 @@ const runnerName: ValueCheck = (value) =>
 				};
 
 /** ADR 0030's frontmatter of a control file. */
-export const CONTROL_RULES: FileRules = {
+const CONTROL_RULES: FileRules = {
 	noun: "The control",
 	keys: {
 		uid: { required: true, check: uid },
@@ -178,7 +184,7 @@ export const CONTROL_RULES: FileRules = {
 };
 
 /** ADR 0030's frontmatter of an acknowledgement file. */
-export const ACK_RULES: FileRules = {
+const ACK_RULES: FileRules = {
 	noun: "The acknowledgement",
 	keys: {
 		uid: { required: true, check: uid },
@@ -264,7 +270,7 @@ function checkProject(
 }
 
 /** A control file as it is on disk (ADR 0030): its values where they follow their rule, and every problem. */
-function viewControlFile(
+export function viewControlFile(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
 	owner: ProjectOwner,
@@ -329,7 +335,7 @@ function viewControlFile(
 }
 
 /** An acknowledgement file as it is on disk (ADR 0030): its values and every problem. It is never repaired. */
-function viewAckFile(
+export function viewAckFile(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
 	owner: ProjectOwner,

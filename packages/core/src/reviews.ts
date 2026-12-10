@@ -191,8 +191,43 @@ export async function viewReview(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
 	owner: ProjectOwner,
-	seals: ReviewSeals,
+	seals: Pick<ReviewSeals, "check">,
 ): Promise<ReviewFile> {
+	const judged = reviewFileOf(name, read, owner);
+	// The seal is checked on a valid file only: an invalid one never counts, whatever its seal.
+	if (!judged.valid || read.kind !== "read" || !read.source.ok) return judged;
+	const { source } = read;
+	const seal = typeof source.data.seal === "string" ? source.data.seal : null;
+	let unverified: UnverifiedReason | null = "no_seal";
+	if (seal !== null) {
+		const checked = await seals.check(reviewSealMessage(source.data, source.body), seal, {
+			// Trusted keys are listed by the project's own UID: a fork's carried reviews verify with this machine's key
+			// only (ADR 0034).
+			projectUid: owner.uid,
+			path: judged.file,
+			sha256: source.revision.slice("sha256:".length),
+		});
+		unverified = checked === "verified" ? null : checked;
+	}
+	if (unverified === null) return judged;
+	const note: Diagnostic = {
+		code: "review.unverified",
+		severity: "note",
+		message: UNVERIFIED_MESSAGE[unverified] as string,
+		...(unverified === "no_seal" ? {} : locate(source)("seal")),
+	};
+	return { ...judged, unverified, diagnostics: sortDiagnostics([...judged.diagnostics, note]) };
+}
+
+/**
+ * A review file judged by its own rules alone, its seal not checked (`unverified` null): what `viewReview` gives but
+ * the seal's note. The format upgrade judges a review by these rules (ADR 0032).
+ */
+export function reviewFileOf(
+	name: string,
+	read: Exclude<SourceRead, { kind: "missing" }>,
+	owner: ProjectOwner,
+): ReviewFile {
 	const file = `${REVIEWS_FOLDER}/${name}`;
 	const none = {
 		name,
@@ -291,34 +326,6 @@ export async function viewReview(
 	// A secret written outside ShipFR (ADR 0033): warned where it is, never shown.
 	diagnostics.push(...suspectedInSource(file, source));
 	const ordered = sortDiagnostics(diagnostics);
-	const valid = !hasError(ordered);
-	// The seal is checked on a valid file only: an invalid one never counts, whatever its seal.
-	let unverified: UnverifiedReason | null = null;
-	if (valid) {
-		const seal = value<string>("seal");
-		if (seal === null) unverified = "no_seal";
-		else {
-			const checked = await seals.check(reviewSealMessage(source.data, source.body), seal, {
-				// Trusted keys are listed by the project's own UID: a fork's carried reviews verify with this machine's key
-				// only (ADR 0034).
-				projectUid: owner.uid,
-				path: file,
-				sha256: source.revision.slice("sha256:".length),
-			});
-			unverified = checked === "verified" ? null : checked;
-		}
-	}
-	const notes: Diagnostic[] =
-		unverified === null
-			? []
-			: [
-					{
-						code: "review.unverified",
-						severity: "note",
-						message: UNVERIFIED_MESSAGE[unverified] as string,
-						...(unverified === "no_seal" ? {} : at("seal")),
-					},
-				];
 	return {
 		name,
 		file,
@@ -337,9 +344,9 @@ export async function viewReview(
 		session: value("session"),
 		createdAt: value("created_at"),
 		body: planText(source.body) ?? "",
-		unverified,
-		diagnostics: sortDiagnostics([...ordered, ...notes]),
-		valid,
+		unverified: null,
+		diagnostics: ordered,
+		valid: !hasError(ordered),
 	};
 }
 

@@ -1,46 +1,26 @@
 import { type Dirent, readdirSync, readFileSync } from "node:fs";
-import type { ProjectCheck } from "@shipfr/contracts";
+import type { ForkedFrom, ProjectCheck } from "@shipfr/contracts";
+import { PROJECT_FILE_KINDS } from "@shipfr/contracts";
+import { parseSource } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
+import {
+	caseNames,
+	differences,
+	type Expected,
+	expectedOf,
+	projectFolder,
+	shapeProblems,
+} from "../../../test/conformance.ts";
 import { checkProjectFiles } from "../src/project-check.ts";
+import { type FileOwner, upgradeErrors } from "../src/upgrade-rules.ts";
 import { MemoryShipfrFiles } from "./archive-memory.ts";
-import { MemoryContent } from "./memory-ports.ts";
+import { MemoryContent, MemorySeals } from "./memory-ports.ts";
 
-// The conformance corpus (docs/format/conformance/, ADR 0037): every case's project is read as ShipFR's reads read
-// it, and the result must be its expected.json: each file's validity, every error and warning by code, severity and
-// key, and every note it lists. Messages, lines and the order of diagnostics are informative.
+// The conformance corpus (docs/format/conformance/, ADR 0037): every case's project is read in memory as ShipFR's
+// reads read it, and the result must be its expected.json. The store's conformance test reads the same cases through
+// ShipFR's own file readers, so their rules on what is listed are tested too.
 
-const CASES = new URL("../../../docs/format/conformance/cases/", import.meta.url);
 const ROOT = "/case";
-
-/** A warning of a reader's own, never part of the format: no case lists it, and none is compared. */
-const READERS_OWN = new Set(["content.secret_suspected"]);
-
-interface ExpectedDiagnostic {
-	readonly code: string;
-	readonly severity: "error" | "warning" | "note";
-	readonly key?: string;
-}
-
-interface ExpectedFile {
-	readonly valid: boolean;
-	readonly diagnostics: readonly ExpectedDiagnostic[];
-}
-
-interface Expected {
-	readonly files: Readonly<Record<string, ExpectedFile>>;
-}
-
-/** Every case, as `<group>/<name>`, sorted. */
-function caseNames(): string[] {
-	return readdirSync(CASES, { withFileTypes: true })
-		.filter((group) => group.isDirectory())
-		.flatMap((group) =>
-			readdirSync(new URL(`${group.name}/`, CASES), { withFileTypes: true })
-				.filter((entry) => entry.isDirectory())
-				.map((entry) => `${group.name}/${entry.name}`),
-		)
-		.sort();
-}
 
 /** Every regular file under `folder`, by its path from it, with `/` separators. */
 function filesUnder(folder: URL, prefix = ""): [string, Buffer][] {
@@ -51,15 +31,36 @@ function filesUnder(folder: URL, prefix = ""): [string, Buffer][] {
 	});
 }
 
+/** How each record folder's file is put in memory. */
+const FOLDERS: Readonly<
+	Record<string, (content: MemoryContent, name: string, bytes: Buffer) => void>
+> = {
+	workflows: (c, n, b) => c.workflow(ROOT, n, b),
+	issues: (c, n, b) => c.issue(ROOT, n, b),
+	milestones: (c, n, b) => c.milestone(ROOT, n, b),
+	epics: (c, n, b) => c.epic(ROOT, n, b),
+	cycles: (c, n, b) => c.cycle(ROOT, n, b),
+	releases: (c, n, b) => c.release(ROOT, n, b),
+	views: (c, n, b) => c.view(ROOT, n, b),
+	comments: (c, n, b) => c.comment(ROOT, n, b),
+	reviews: (c, n, b) => c.review(ROOT, n, b),
+	evidence: (c, n, b) => c.evidenceFile(ROOT, n, b),
+	"git-links": (c, n, b) => c.gitLink(ROOT, n, b),
+	requests: (c, n, b) => c.requestFile(ROOT, n, b),
+	controls: (c, n, b) => c.controlFile(ROOT, n, b),
+	executions: (c, n, b) => c.execution(ROOT, n, b),
+	imports: (c, n, b) => c.importConfig(ROOT, n, b),
+};
+
 /**
  * A case's project in memory, as the store lists it: a record folder's `*.md` files directly in it, never a name
  * starting with `.`; every file under `.shipfr/` in its listing; every other file as a file of the project.
  */
-function projectOf(name: string): { content: MemoryContent; files: MemoryShipfrFiles } {
+function projectOf(name: string) {
 	const content = new MemoryContent();
 	const files = new MemoryShipfrFiles();
 	content.folder(ROOT);
-	for (const [path, bytes] of filesUnder(new URL(`${name}/project/`, CASES))) {
+	for (const [path, bytes] of filesUnder(projectFolder(name))) {
 		const segments = path.split("/");
 		if (segments[0] !== ".shipfr") {
 			content.document(ROOT, path, bytes);
@@ -73,68 +74,12 @@ function projectOf(name: string): { content: MemoryContent; files: MemoryShipfrF
 			continue;
 		}
 		const [, folder, file] = segments;
-		if (segments.length !== 3 || file === undefined || !file.endsWith(".md")) continue;
-		if (folder === "workflows") content.workflow(ROOT, file, bytes);
-		else if (folder === "issues") content.issue(ROOT, file, bytes);
-		else if (folder === "milestones") content.milestone(ROOT, file, bytes);
-		else if (folder === "epics") content.epic(ROOT, file, bytes);
-		else if (folder === "cycles") content.cycle(ROOT, file, bytes);
-		else if (folder === "releases") content.release(ROOT, file, bytes);
-		else if (folder === "views") content.view(ROOT, file, bytes);
+		if (segments.length !== 3 || folder === undefined || file === undefined) continue;
+		if (!file.endsWith(".md") || !Object.hasOwn(FOLDERS, folder)) continue;
+		FOLDERS[folder]?.(content, file, bytes);
 	}
-	return { content, files };
-}
-
-/** One diagnostic as the corpus compares it. */
-function shown(d: ExpectedDiagnostic): string {
-	return `${d.severity} ${d.code}${d.key === undefined ? "" : ` (${d.key})`}`;
-}
-
-/**
- * Every way the check's answer differs from a case's expected.json, each naming the case and the file: a file listed
- * on one side only, another validity, an error or warning missing or extra, or a listed note not given.
- */
-function differences(name: string, expected: Expected, check: ProjectCheck): string[] {
-	const found: string[] = [];
-	const given = new Map(check.files.map((file) => [file.path, file]));
-	for (const path of Object.keys(expected.files)) {
-		if (!given.has(path)) found.push(`${name}: ${path}: expected, but not reported`);
-	}
-	for (const file of check.files) {
-		const want = Object.hasOwn(expected.files, file.path) ? expected.files[file.path] : undefined;
-		if (want === undefined) {
-			found.push(`${name}: ${file.path}: reported, but not in expected.json`);
-			continue;
-		}
-		const valid = file.state !== "invalid";
-		if (valid !== want.valid) {
-			found.push(`${name}: ${file.path}: valid is ${valid}, expected ${want.valid}`);
-		}
-		const actual = file.diagnostics
-			.filter((d) => !READERS_OWN.has(d.code))
-			.map((d) =>
-				shown({
-					code: d.code,
-					severity: d.severity,
-					...(d.key === undefined ? {} : { key: d.key }),
-				}),
-			);
-		const left = [...actual];
-		for (const d of want.diagnostics) {
-			const at = left.indexOf(shown(d));
-			if (at === -1) found.push(`${name}: ${file.path}: missing ${shown(d)}`);
-			else left.splice(at, 1);
-		}
-		// A reader may give notes the case doesn't list, never an error or a warning.
-		for (const extra of left) {
-			if (!extra.startsWith("note ")) found.push(`${name}: ${file.path}: unexpected ${extra}`);
-		}
-	}
-	return found;
-}
-
-function expectedOf(name: string): Expected {
-	return JSON.parse(readFileSync(new URL(`${name}/expected.json`, CASES), "utf8")) as Expected;
+	// No key: a sealed review or resolution is one this machine can't check, as for another tool's files.
+	return { content, files, seals: new MemorySeals() };
 }
 
 async function checkOf(name: string): Promise<ProjectCheck> {
@@ -142,6 +87,39 @@ async function checkOf(name: string): Promise<ProjectCheck> {
 	if (!checked.ok) throw new Error(`${name}: ${checked.error.code}: ${checked.error.message}`);
 	return checked.value;
 }
+
+/** The project a case's files are judged against, read from its descriptor; null when it has no usable `uid`. */
+function ownerOf(name: string): FileOwner | null {
+	const bytes = readFileSync(new URL(".shipfr/project.md", projectFolder(name)));
+	const source = parseSource(bytes);
+	if (!source.ok) return null;
+	const { uid, key, forked_from: forks } = source.data;
+	if (typeof uid !== "string" || !/^[0-9a-f-]{36}$/.test(uid)) return null;
+	return {
+		uid,
+		key: typeof key === "string" ? key : null,
+		forked_from: Array.isArray(forks) ? (forks as ForkedFrom[]) : [],
+		descriptor: { file: ".shipfr/project.md", revision: source.revision },
+	};
+}
+
+/**
+ * The errors only a rule that compares files gives, which the upgrade, judging one file, can't: duplicates, and a
+ * resolution's request against its request file.
+ */
+function comparesFiles(kind: string, d: { code: string; key?: string }): boolean {
+	if (d.code === "identity.duplicate_uid" || d.code === "workflow.invalid") return true;
+	return (
+		kind === "request-resolution" &&
+		d.code === "validation.bad_value" &&
+		(d.key === "request_uid" || d.key === "issue_uid")
+	);
+}
+
+/** Kinds whose read adds no rule but duplicates beyond the file's own: their errors and the upgrade's are the same. */
+const ON_THEIR_OWN = new Set<string>(
+	PROJECT_FILE_KINDS.filter((kind) => !["issue", "document", "decision"].includes(kind)),
+);
 
 const NAMES = caseNames();
 
@@ -173,13 +151,43 @@ describe("the conformance corpus", () => {
 		]);
 	});
 
-	it("has a valid file and a file with an error or warning of every project kind", async () => {
+	it("refuses an expected.json with a key its shape doesn't have", () => {
+		const path = ".shipfr/project.md";
+		expect(
+			shapeProblems("x/y", {
+				files: {
+					[path]: {
+						valid: true,
+						diagnostics: [
+							{ code: "a.b", severity: "warning", key: "uid", line: 3 },
+							{ code: "a.c", severity: "info" },
+						],
+						notes: [],
+					},
+				},
+				version: 1,
+			}),
+		).toStrictEqual([
+			`x/y: expected.json: unknown key "version"`,
+			`x/y: ${path}: unknown key "notes"`,
+			`x/y: ${path}: diagnostics[0]: unknown key "line"`,
+			`x/y: ${path}: diagnostics[1]: severity is not error, warning or note`,
+		]);
+		expect(shapeProblems("x/y", { files: { [path]: { valid: "yes" } } })).toStrictEqual([
+			`x/y: ${path}: valid is not true or false`,
+			`x/y: ${path}: diagnostics is not a list`,
+		]);
+	});
+
+	it("has a valid file and a file with an error or warning of every kind", async () => {
 		const kinds = new Map<string, { valid: boolean; diagnosed: boolean }>();
 		for (const name of NAMES) {
 			for (const file of (await checkOf(name)).files) {
 				const seen = kinds.get(file.kind) ?? { valid: false, diagnosed: false };
 				kinds.set(file.kind, {
-					valid: seen.valid || (file.state !== "invalid" && file.diagnostics.length === 0),
+					valid:
+						seen.valid ||
+						(file.state !== "invalid" && file.diagnostics.every((d) => d.severity === "note")),
 					diagnosed: seen.diagnosed || file.diagnostics.some((d) => d.severity !== "note"),
 				});
 			}
@@ -188,17 +196,39 @@ describe("the conformance corpus", () => {
 		const covered = [...kinds]
 			.filter(([, seen]) => seen.valid && seen.diagnosed)
 			.map(([kind]) => kind);
-		expect(covered.sort()).toStrictEqual([
-			"cycle",
-			"decision",
-			"document",
-			"epic",
-			"issue",
-			"milestone",
-			"project",
-			"release",
-			"view",
-			"workflow",
-		]);
+		expect(covered.sort()).toStrictEqual([...new Set(PROJECT_FILE_KINDS)].sort());
+	});
+
+	it("is judged by the upgrade as by the check, so an upgrade never writes a file a read judges invalid", async () => {
+		const found: string[] = [];
+		for (const name of NAMES) {
+			const owner = ownerOf(name);
+			if (owner === null) continue;
+			for (const file of (await checkOf(name)).files) {
+				if (!file.path.startsWith(".shipfr/")) continue;
+				const source = parseSource(readFileSync(new URL(file.path, projectFolder(name))));
+				// A file that doesn't parse is never upgraded.
+				if (!source.ok) continue;
+				const shown = (d: { code: string; key?: string }) =>
+					`${d.code}${d.key ? ` (${d.key})` : ""}`;
+				const upgrade = upgradeErrors(file.path, source, owner).map(shown).sort();
+				const check = file.diagnostics.filter((d) => d.severity === "error");
+				// Every error the upgrade finds, a read gives.
+				for (const error of upgrade) {
+					if (!check.some((d) => shown(d) === error)) {
+						found.push(`${name}: ${file.path}: the upgrade's ${error} isn't the check's`);
+					}
+				}
+				if (!ON_THEIR_OWN.has(file.kind)) continue;
+				// Every error a read gives of the file alone, the upgrade finds.
+				for (const d of check) {
+					if (d.key === "schema_version" || comparesFiles(file.kind, d)) continue;
+					if (!upgrade.includes(shown(d))) {
+						found.push(`${name}: ${file.path}: the check's ${shown(d)} isn't the upgrade's`);
+					}
+				}
+			}
+		}
+		expect(found).toStrictEqual([]);
 	});
 });

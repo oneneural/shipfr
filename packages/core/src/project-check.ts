@@ -7,11 +7,20 @@ import type {
 	ProjectDetail,
 	ProjectFileKind,
 } from "@shipfr/contracts";
+import {
+	faultOf as ackFault,
+	controlOfAck,
+	isControlName,
+	viewAckFile,
+	viewControlFile,
+} from "./controls.ts";
 import { loadCycles, withCycleLinks } from "./cycles.ts";
 import { targetOf } from "./dependencies.ts";
 import { checkedDocument, documentWalk } from "./docs.ts";
 import { loadEpics, withEpicLinks } from "./epics.ts";
+import { loadExecutions } from "./executions.ts";
 import { locate, type ReadSource, sortDiagnostics } from "./frontmatter-rules.ts";
+import { IMPORTS_FOLDER } from "./import-config.ts";
 import type { IssueFile } from "./issue-view.ts";
 import { loadProjectIssues } from "./issues.ts";
 import { unreadableDiagnostic } from "./limits.ts";
@@ -21,12 +30,26 @@ import { loadMilestones, withMilestoneLinks } from "./milestones.ts";
 import { readMounts } from "./mounts.ts";
 import { failure, success } from "./outcome.ts";
 import type { RecordFile } from "./planning-records.ts";
-import type { ContentReader, ShipfrFilesReader, SourceRead } from "./ports.ts";
+import type {
+	ContentReader,
+	IssueFolderRead,
+	ReviewSeals,
+	ShipfrFilesReader,
+	SourceRead,
+} from "./ports.ts";
 import { DESCRIPTOR_FILE, viewProject } from "./project-view.ts";
 import { parseRecordId } from "./record-ids.ts";
 import { duplicateLoop } from "./related-links.ts";
 import { loadReleases, withReleaseLinks } from "./releases.ts";
+import {
+	judge as judgeRequest,
+	requestOfResolution,
+	viewRequestFile,
+	viewResolutionFile,
+} from "./requests.ts";
+import { viewReview } from "./reviews.ts";
 import { suspectedInSource } from "./secret-writes.ts";
+import { fileDiagnostics } from "./upgrade-rules.ts";
 import { validateDescriptor } from "./validate-descriptor.ts";
 import { validateWorkflow } from "./validate-workflow.ts";
 import { loadViews } from "./views.ts";
@@ -36,8 +59,9 @@ import { readWorkflow } from "./workflow.ts";
 // and `shipfr project check` shows. It reads through the content reader's own calls, so a file is judged as `issue
 // show`, `doc show` and the planning reads judge it, and it writes nothing: no registration, index or lock is used.
 
-/** The folder of workflow files: the one folder the check lists through the `.shipfr/` listing. */
+/** The folders the check lists through the `.shipfr/` listing, since no read lists them: workflows and import configs. */
 const WORKFLOWS_FOLDER = ".shipfr/workflows/";
+const IMPORTS_FOLDER_SLASH = `${IMPORTS_FOLDER}/`;
 
 /** When an unregistered folder was "added": never, since the check registers nothing. */
 const NEVER = "1970-01-01T00:00:00.000Z";
@@ -45,8 +69,10 @@ const NEVER = "1970-01-01T00:00:00.000Z";
 export interface ProjectCheckPorts {
 	/** Every read the check makes of a file, under the rules every read follows (links, size, what is listed). */
 	readonly content: ContentReader;
-	/** The listing of `.shipfr/`, for the workflow files, which no read lists. */
+	/** The listing of `.shipfr/`, for the workflow and import config files, which no read lists. */
 	readonly files: Pick<ShipfrFilesReader, "listShipfrFiles">;
+	/** Checks a review's or a resolution's seal, as their reads do; it never makes a key. */
+	readonly seals: Pick<ReviewSeals, "check">;
 }
 
 /**
@@ -92,12 +118,23 @@ export async function checkProjectFiles(
 		});
 	}
 	for (const entry of listing.entries) {
-		if (!entry.path.startsWith(WORKFLOWS_FOLDER)) continue;
-		const name = entry.path.slice(WORKFLOWS_FOLDER.length);
-		if (name.includes("/") || !name.endsWith(".md")) continue;
-		const file = await content.readWorkflowFile(root, name);
-		if (file.kind !== "missing") add(entry.path, "workflow", workflowDiagnostics(entry.path, file));
+		const workflow = nameIn(entry.path, WORKFLOWS_FOLDER);
+		if (workflow !== null) {
+			const file = await content.readWorkflowFile(root, workflow);
+			if (file.kind !== "missing")
+				add(entry.path, "workflow", workflowDiagnostics(entry.path, file));
+		}
+		const config = nameIn(entry.path, IMPORTS_FOLDER_SLASH);
+		if (config !== null) {
+			const file = await content.readImportConfig(root, config);
+			if (file.kind !== "missing")
+				add(entry.path, "import", fileDiagnostics(entry.path, file, project) ?? []);
+		}
 	}
+
+	const records = await recordFiles(ports, project);
+	if (!records.ok) return records;
+	for (const file of records.value) add(file.path, file.kind, file.diagnostics);
 
 	const issues = await loadProjectIssues(content, project, workflow);
 	if (!issues.ok) return issues;
@@ -303,6 +340,141 @@ async function entryWarnings(
 		}
 	}
 	return warnings;
+}
+
+/** The name of a `*.md` file directly in `folder` (which ends in `/`), or null for any other path. */
+function nameIn(path: string, folder: string): string | null {
+	if (!path.startsWith(folder)) return null;
+	const name = path.slice(folder.length);
+	return name.includes("/") || !name.endsWith(".md") ? null : name;
+}
+
+/** A record file of the project as the check reports it. */
+interface RecordResult {
+	readonly path: string;
+	readonly kind: ProjectFileKind;
+	readonly diagnostics: readonly Diagnostic[];
+}
+
+type FolderLister = (content: ContentReader, root: string) => Promise<IssueFolderRead>;
+type FileReader = (content: ContentReader, root: string, name: string) => Promise<SourceRead>;
+
+/** The record folders read one file at a time, each with its kind and the content reader's own list and read calls. */
+const RECORD_FOLDERS: readonly (readonly [string, ProjectFileKind, FolderLister, FileReader])[] = [
+	[
+		".shipfr/comments",
+		"comment",
+		(c, r) => c.listCommentFiles(r),
+		(c, r, n) => c.readCommentFile(r, n),
+	],
+	[
+		".shipfr/reviews",
+		"review",
+		(c, r) => c.listReviewFiles(r),
+		(c, r, n) => c.readReviewFile(r, n),
+	],
+	[
+		".shipfr/evidence",
+		"evidence",
+		(c, r) => c.listEvidenceFiles(r),
+		(c, r, n) => c.readEvidenceFile(r, n),
+	],
+	[
+		".shipfr/git-links",
+		"git-link",
+		(c, r) => c.listGitLinkFiles(r),
+		(c, r, n) => c.readGitLinkFile(r, n),
+	],
+	[
+		".shipfr/requests",
+		"request",
+		(c, r) => c.listRequestFiles(r),
+		(c, r, n) => c.readRequestFile(r, n),
+	],
+	[
+		".shipfr/controls",
+		"control",
+		(c, r) => c.listControlFiles(r),
+		(c, r, n) => c.readControlFile(r, n),
+	],
+];
+
+/**
+ * Every record file of the project but the planning kinds, judged as its read judges it: each by its own rules
+ * (`fileDiagnostics`), a review's and a resolution's seal checked, a resolution with its request and an
+ * acknowledgement with its control when the folder has them, and the executions with the rules that compare them.
+ * `io.failure` when a record folder can't be listed, as for the reads.
+ */
+async function recordFiles(
+	ports: ProjectCheckPorts,
+	project: ProjectDetail,
+): Promise<Outcome<RecordResult[]>> {
+	const { content, seals } = ports;
+	const root = project.path;
+	const found: RecordResult[] = [];
+	for (const [folder, kind, list, readFile] of RECORD_FOLDERS) {
+		const listed = await list(content, root);
+		if (listed.kind === "unreadable") {
+			return failure("io.failure", `${folder} at ${root} can't be read: ${listed.message}.`, {
+				details: { path: root },
+			});
+		}
+		const reads = new Map<string, Exclude<SourceRead, { kind: "missing" }>>();
+		for (const name of listed.names) {
+			const read = await readFile(content, root, name);
+			if (read.kind !== "missing") reads.set(name, read);
+		}
+		for (const [name, read] of reads) {
+			const path = `${folder}/${name}`;
+			if (kind === "review") {
+				found.push({
+					path,
+					kind,
+					diagnostics: (await viewReview(name, read, project, seals)).diagnostics,
+				});
+				continue;
+			}
+			if (kind === "request") {
+				const asked = requestOfResolution(name);
+				if (asked === null) {
+					found.push({ path, kind, diagnostics: viewRequestFile(name, read, project).diagnostics });
+					continue;
+				}
+				const requestRead = reads.get(asked);
+				const request =
+					requestRead === undefined ? undefined : viewRequestFile(asked, requestRead, project);
+				const resolution = await viewResolutionFile(name, read, project, seals, request);
+				// With its request, the resolution is shown as `request show` shows it: its notes and changed warning.
+				const shown =
+					request === undefined
+						? resolution.diagnostics
+						: (judgeRequest({ request, resolution }).resolution?.diagnostics ??
+							resolution.diagnostics);
+				found.push({ path, kind: "request-resolution", diagnostics: shown });
+				continue;
+			}
+			if (kind === "control" && !isControlName(name)) {
+				const ack = viewAckFile(name, read, project);
+				const asked = controlOfAck(name);
+				const controlRead = asked === null ? undefined : reads.get(asked);
+				const fault =
+					asked === null || controlRead === undefined
+						? null
+						: ackFault(viewControlFile(asked, controlRead, project), ack);
+				const note: Diagnostic[] =
+					fault === null ? [] : [{ code: "control.ack_ignored", severity: "note", message: fault }];
+				found.push({ path, kind: "control-ack", diagnostics: [...ack.diagnostics, ...note] });
+				continue;
+			}
+			found.push({ path, kind, diagnostics: fileDiagnostics(path, read, project) ?? [] });
+		}
+	}
+	const executions = await loadExecutions(content, root, project);
+	if (!executions.ok) return executions;
+	for (const file of executions.value) {
+		found.push({ path: file.file, kind: "execution", diagnostics: file.diagnostics });
+	}
+	return success(found);
 }
 
 /** Valid with no error but `workflow.invalid` (about the project, not its file); newer with a newer `schema_version`. */

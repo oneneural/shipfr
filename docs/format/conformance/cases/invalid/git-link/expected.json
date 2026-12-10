@@ -1,0 +1,42 @@
+{
+	"files": {
+		".shipfr/git-links/ATL-1-g1.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.missing_key",
+					"severity": "error",
+					"key": "kind"
+				}
+			]
+		},
+		".shipfr/git-links/ATL-1-g2.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.missing_key",
+					"severity": "error",
+					"key": "kind"
+				}
+			]
+		},
+		".shipfr/git-links/ATL-1-g3.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "commit"
+				}
+			]
+		},
+		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

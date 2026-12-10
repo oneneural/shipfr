@@ -1,7 +1,7 @@
 # The conformance corpus
 
 Small projects with the result every reader of [ShipFR project format 1](../README.md) must give.
-ShipFR runs every case in its own checks (`packages/core/test/conformance.test.ts`).
+ShipFR runs every case in its own checks: in memory (`packages/core/test/conformance.test.ts`), and through its own file readers (`packages/store/test/conformance-store.test.ts`).
 
 ## Layout
 
@@ -31,6 +31,7 @@ Every file is under 4096 bytes, and the folder is byte-exact: read each file's b
 - **`files`** lists, by path from the project root, every file the format gives a kind. A name a reader skips (a dotfile, another extension, a subfolder of a record folder, a reserved folder, a file no mount lists) is not listed.
 - **`valid`** is false when the file has an error, but `workflow.invalid`, which is about the project and leaves the descriptor valid. A file with a newer `schema_version` and no error is valid, with its `schema.unsupported` warning.
 - **`diagnostics`** each have a `code`, a `severity`, and a `key` when the diagnostic is about one top-level key. A diagnostic about a body, such as a link in it, has no key.
+- **No other key** is part of the shape: a runner refuses an expected.json with one, rather than ignore it.
 
 ## Running it
 

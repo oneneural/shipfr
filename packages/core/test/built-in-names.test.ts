@@ -72,7 +72,11 @@ describe("a name every object inherits is unknown", () => {
 		if (!source.ok) throw new Error("not parsed");
 		for (const name of BUILT_IN)
 			expect(
-				upgradeErrors(`.shipfr/${name}/x.md`, source, "019b3fa1-2ce8-7000-8000-000000000001"),
+				upgradeErrors(`.shipfr/${name}/x.md`, source, {
+					uid: "019b3fa1-2ce8-7000-8000-000000000001",
+					key: "ATL",
+					descriptor: { file: ".shipfr/project.md", revision: null },
+				}),
 			).toStrictEqual([]);
 	});
 
