@@ -1,0 +1,13 @@
+{
+	"section": {
+		"mode": "append",
+		"names": [
+			"Notes",
+			"Implementation Notes"
+		],
+		"heading": "Notes",
+		"lines": [
+			"2026-12-10 lee: A new section, with the file's line breaks."
+		]
+	}
+}

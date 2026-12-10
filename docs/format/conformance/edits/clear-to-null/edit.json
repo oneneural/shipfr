@@ -1,0 +1,16 @@
+{
+	"fields": [
+		{
+			"key": "priority",
+			"value": null
+		},
+		{
+			"key": "assignee",
+			"value": null
+		},
+		{
+			"key": "due",
+			"value": null
+		}
+	]
+}

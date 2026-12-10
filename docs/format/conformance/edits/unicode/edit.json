@@ -1,0 +1,17 @@
+{
+	"fields": [
+		{
+			"key": "title",
+			"value": "Zoë's café ✨"
+		},
+		{
+			"key": "assignee",
+			"value": "Łukasz"
+		},
+		{
+			"key": "due",
+			"value": "2027-02-28",
+			"quote": true
+		}
+	]
+}

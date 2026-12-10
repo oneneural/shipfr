@@ -1,0 +1,13 @@
+{
+	"lines": [
+		{
+			"kind": "replace",
+			"from": 1,
+			"to": 2,
+			"lines": [
+				"New body,",
+				"on two lines."
+			]
+		}
+	]
+}

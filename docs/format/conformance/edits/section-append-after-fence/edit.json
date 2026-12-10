@@ -1,0 +1,13 @@
+{
+	"section": {
+		"mode": "append",
+		"names": [
+			"Notes",
+			"Implementation Notes"
+		],
+		"heading": "Notes",
+		"lines": [
+			"2026-12-10 lee: The fence above stays as it is."
+		]
+	}
+}
