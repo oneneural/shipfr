@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { skipped } from "../../../test/skips.ts";
 import { BROWSER_KEY_FILE, createBrowserKey } from "../src/index.ts";
 
 // ADR 0033: browser.key, the key the web app seals its private cookies with. Made once, 0600; a file that can't be
@@ -31,6 +32,13 @@ function dataFolder(): { root: string; data: string; path: string } {
 }
 
 const uid = process.getuid?.();
+const NO_FIFO = process.platform === "win32" ? "Windows has no FIFOs (mkfifo)" : undefined;
+const WRITES_ANYWHERE =
+	uid === 0
+		? "root reads and writes in any folder"
+		: process.platform === "win32"
+			? "Windows has no POSIX modes to take a folder's rights away (chmod)"
+			: undefined;
 
 describe("browser.key", () => {
 	it("is made with the first read, 32 bytes at 0600, and read the same after", async () => {
@@ -102,8 +110,8 @@ describe("browser.key", () => {
 		expect(lstatSync(`${path}.real`).mode & 0o777).toBe(0o644);
 	});
 
-	it.skipIf(process.platform === "win32")(
-		"refuses a FIFO at once, without waiting on it",
+	it.skipIf(NO_FIFO !== undefined)(
+		skipped("refuses a FIFO at once, without waiting on it", NO_FIFO),
 		async () => {
 			const { data, path } = dataFolder();
 			mkdirSync(data);
@@ -126,8 +134,8 @@ describe("browser.key", () => {
 		expect(readFileSync(path)).toStrictEqual(Buffer.alloc(32, 3));
 	});
 
-	it.skipIf(uid === 0 || process.platform === "win32")(
-		"refuses a data folder it can't read or write in",
+	it.skipIf(WRITES_ANYWHERE !== undefined)(
+		skipped("refuses a data folder it can't read or write in", WRITES_ANYWHERE),
 		async () => {
 			const { root, data } = dataFolder();
 			mkdirSync(data);

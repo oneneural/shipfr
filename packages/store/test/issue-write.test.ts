@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { PortFailure } from "@shipfr/core";
 import { revisionOf } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
+import { skipped } from "../../../test/skips.ts";
 import { createFileContentStore, createFileProjectLocks, type FileOps } from "../src/index.ts";
 import { bind, failing } from "./failing-ops.ts";
 import { QUEUED_LOCK, queues } from "./queued.ts";
@@ -37,6 +38,7 @@ const ISSUE = [
 const NAME = "ATL-42-add-email-sign-in.md";
 const PROJECT_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 const isRoot = process.getuid?.() === 0;
+const ROOT_WRITES = isRoot ? "root writes any file, in any folder" : undefined;
 
 function project(text = ISSUE): { root: string; file: string; original: Buffer } {
 	const root = tempFolder();
@@ -271,7 +273,7 @@ describe("setting an issue's status on disk", () => {
 			expect(snapshot(root)).toStrictEqual(before);
 		});
 
-		it.skipIf(isRoot)("a file this user can't write", async () => {
+		it.skipIf(isRoot)(skipped("a file this user can't write", ROOT_WRITES), async () => {
 			const { root, file, original } = project();
 			chmodSync(file, 0o444);
 			const before = snapshot(root);
@@ -292,7 +294,10 @@ describe("setting an issue's status on disk", () => {
 	});
 
 	it.skipIf(isRoot)(
-		"reports io.failure for a read-only folder, with the old file and no temporary file",
+		skipped(
+			"reports io.failure for a read-only folder, with the old file and no temporary file",
+			ROOT_WRITES,
+		),
 		async () => {
 			const { root, file, original } = project();
 			const folder = join(root, ".shipfr", "issues");

@@ -15,6 +15,7 @@ import type {
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { bindTestPort } from "../../../test/ports.ts";
+import { skipped } from "../../../test/skips.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, track } from "./service-harness.ts";
@@ -96,7 +97,10 @@ async function startOnNetwork(m: Machine): Promise<{ port: number; status: Servi
 }
 
 describe.skipIf(here === undefined)(
-	"the board from another machine on the network (ADR 0022)",
+	skipped(
+		"the board from another machine on the network (ADR 0022)",
+		here === undefined ? "this machine has no network address besides loopback" : undefined,
+	),
 	() => {
 		it(
 			"opens the board at the network address with no sign-in, reads and edits issues; nothing else gets in",

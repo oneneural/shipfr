@@ -1,0 +1,103 @@
+// The platform suite (ADR 0036): the tests of the seven areas Windows support rests on, so that "the same tests on
+// macOS, Linux and Windows" is one list. `SHIPFR_TEST_SUITE=platform pnpm test` runs only these, each in its own
+// package's project with that project's settings (vitest.config.ts); `.github/workflows/platforms.yml` runs them on
+// windows-latest. A file can guard more than one area; it runs once.
+//
+// Every skip in these files names its reason in its title (`skipped`, test/skips.ts), which
+// apps/shipfr/test/platform-suite.test.ts checks on every run; none is left in the seven areas once Windows is claimed
+// (SHIP-364).
+
+/** The seven areas and their tests, as paths from the repository's root. */
+export const PLATFORM_AREAS: readonly {
+	readonly area: string;
+	readonly files: readonly string[];
+}[] = [
+	{
+		area: "locking",
+		files: [
+			"packages/store/test/issue-write.test.ts",
+			"packages/store/test/claims-store.test.ts",
+			"packages/store/test/service-files.test.ts",
+			"apps/shipfr/test/service-locks.test.ts",
+			"apps/shipfr/test/service-start-race.test.ts",
+		],
+	},
+	{
+		area: "atomic replace",
+		files: [
+			"packages/store/test/issue-write.test.ts",
+			"packages/store/test/issue-create.test.ts",
+			"packages/store/test/document-writes.test.ts",
+			"packages/store/test/write-journal.test.ts",
+			"packages/store/test/runtime-store.test.ts",
+			"apps/shipfr/test/crash.test.ts",
+		],
+	},
+	{
+		area: "paths",
+		files: [
+			"packages/store/test/data-folder.test.ts",
+			"packages/store/test/home.test.ts",
+			"packages/store/test/registry.test.ts",
+			"packages/store/test/documents.test.ts",
+			"packages/store/test/content-store.test.ts",
+			"packages/service/test/paths.test.ts",
+			"apps/shipfr/test/project-add.test.ts",
+			"apps/shipfr/test/project-relocate.test.ts",
+			"apps/shipfr/test/home.test.ts",
+		],
+	},
+	{
+		area: "watching",
+		files: [
+			"packages/store/test/watch.test.ts",
+			"packages/store/test/watch-check.test.ts",
+			"packages/service/test/watch.test.ts",
+			"apps/shipfr/test/external-edits.test.ts",
+			"apps/shipfr/test/external-doc-edits.test.ts",
+		],
+	},
+	{
+		area: "IPC",
+		files: [
+			"packages/client/test/client.test.ts",
+			"packages/client/test/subscribe.test.ts",
+			"packages/service/test/events.test.ts",
+			"apps/shipfr/test/events.test.ts",
+			"apps/shipfr/test/mcp.test.ts",
+			"apps/shipfr/test/ports.test.ts",
+		],
+	},
+	{
+		area: "the service",
+		files: [
+			"packages/service/test/run.test.ts",
+			"apps/shipfr/test/service-lifecycle.test.ts",
+			"apps/shipfr/test/service-stop.test.ts",
+			"apps/shipfr/test/service-teardown.test.ts",
+			"apps/shipfr/test/service-set-older.test.ts",
+			"apps/shipfr/test/idle-stop-race.test.ts",
+			"apps/shipfr/test/service-network.test.ts",
+		],
+	},
+	{
+		area: "the owner check",
+		files: [
+			"packages/service/test/owner.test.ts",
+			"packages/store/test/browser-key.test.ts",
+			"apps/shipfr/test/owner-second-user.test.ts",
+		],
+	},
+];
+
+/** Every file of the platform suite, once each. */
+export const PLATFORM_FILES: readonly string[] = [
+	...new Set(PLATFORM_AREAS.flatMap(({ files }) => files)),
+];
+
+/** The platform suite's files in the package or app at `root` (`packages/store`), relative to it. */
+export function platformFiles(root: string): string[] {
+	return PLATFORM_FILES.filter((file) => file.startsWith(`${root}/`)).map((file) =>
+		file.slice(root.length + 1),
+	);
+}

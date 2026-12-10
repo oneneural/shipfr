@@ -10,8 +10,12 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { skipped } from "../../../test/skips.ts";
 import { createFileContentStore } from "../src/index.ts";
 import { snapshot, tempFolder } from "./temp.ts";
+
+// Windows has no named pipes in the file system, so there is nothing to wait on.
+const NO_FIFO = process.platform === "win32" ? "Windows has no FIFOs (mkfifo)" : undefined;
 
 const store = createFileContentStore();
 const DESCRIPTOR =
@@ -258,8 +262,11 @@ describe("reading issue files", () => {
 		}
 	});
 
-	it.skipIf(process.platform === "win32")(
-		"never waits on a pipe named like an issue file or the descriptor: the read is synchronous",
+	it.skipIf(NO_FIFO !== undefined)(
+		skipped(
+			"never waits on a pipe named like an issue file or the descriptor: the read is synchronous",
+			NO_FIFO,
+		),
 		async () => {
 			const root = withIssues();
 			execFileSync("mkfifo", [join(root, ".shipfr", "issues", "ATL-10-pipe.md")]);

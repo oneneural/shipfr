@@ -10,6 +10,7 @@ import type {
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { bindTestPort } from "../../../test/ports.ts";
+import { skipped } from "../../../test/skips.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { machine } from "./harness.ts";
 import { type Machine, serviceFiles, shipfr, startService, track } from "./service-harness.ts";
@@ -44,6 +45,7 @@ function noSecondUser(): string | undefined {
 
 const skip = noSecondUser();
 const python = spawnSync("python3", ["--version"]).status === 0;
+const noPython = python ? undefined : "python3 is not installed";
 
 /**
  * The second user's writes as another page would forge them, each on its own connection reset (RST) as soon as it is
@@ -105,7 +107,7 @@ function secondUserReads(path: string): boolean {
 const owner: Answer = { status: 403, reason: "owner" };
 
 describe.skipIf(skip !== undefined)(
-	`a second user on this machine (ADR 0033)${skip ? `: ${skip}` : ""}`,
+	skipped("a second user on this machine (ADR 0033)", skip),
 	() => {
 		it(
 			"is refused on loopback, with the token or without, and can't read service.json; the owner is served",
@@ -151,7 +153,7 @@ describe.skipIf(skip !== undefined)(
 		);
 
 		it.skipIf(!python)(
-			`can't write by resetting its connection once the request is sent${python ? "" : ": python3 is not installed"}`,
+			skipped("can't write by resetting its connection once the request is sent", noPython),
 			spawns,
 			async () => {
 				const m = machine();
@@ -174,7 +176,10 @@ describe.skipIf(skip !== undefined)(
 		);
 
 		it.skipIf(here === undefined)(
-			"is refused at this machine's network address with the network setting on; the owner is served there",
+			skipped(
+				"is refused at this machine's network address with the network setting on; the owner is served there",
+				here === undefined ? "this machine has no network address besides loopback" : undefined,
+			),
 			spawns,
 			async () => {
 				const m = machine();

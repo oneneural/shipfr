@@ -8,7 +8,8 @@ import { availableParallelism } from "node:os";
 // - 4391 to 4398: tests about `--port` itself (`PORT_FLAG_PORTS`), and no other test;
 // - 4399: never bound (`DEAD_PORT`), a port nothing listens on.
 // A port is never probed and then bound: the listener itself binds it, and a port found taken (another suite on the
-// machine, a service of an earlier test still closing) moves it to the next one.
+// machine, a service of an earlier test still closing) or refused (EACCES: Windows reserves ranges of ports for
+// Hyper-V, WSL and Docker, and refuses a bind there) moves it to the next one.
 
 /** A port nothing listens on: never bound by any test, and the smoke test's dead registry. */
 export const DEAD_PORT = 4399;
@@ -75,18 +76,39 @@ export function testPorts(): readonly number[] {
 }
 
 /**
- * Binds a listener on the first of `ports` that isn't taken. `bind` binds `port` itself and resolves `undefined`
- * only when the port was taken (EADDRINUSE); any other failure it throws.
+ * Whether a failure to listen means the port can't be had here, so the next one is tried: taken (EADDRINUSE), or
+ * refused (EACCES, a port in a range Windows reserves). Takes the error, or text that quotes it: a message, a log, a
+ * `--json` envelope (`listen EACCES: permission denied 127.0.0.1:4312`).
+ */
+export function portRefused(failure: unknown): boolean {
+	if (typeof failure === "string") return /\blisten (EADDRINUSE|EACCES)\b/.test(failure);
+	if (typeof failure !== "object" || failure === null) return false;
+	const { code, message } = failure as { code?: unknown; message?: unknown };
+	return code === "EADDRINUSE" || code === "EACCES" || portRefused(message);
+}
+
+/**
+ * Binds a listener on the first of `ports` that isn't taken or refused. `bind` binds `port` itself and resolves
+ * `undefined` when the port was taken (EADDRINUSE); a failure it throws moves on to the next port when `portRefused`
+ * says the port can't be had (EACCES included), and is thrown as it is otherwise.
  */
 export async function bindTestPort<T>(
 	bind: (port: number) => Promise<T | undefined>,
 	ports: readonly number[] = testPorts(),
 ): Promise<T> {
+	let refused: unknown;
 	for (const port of ports) {
-		const bound = await bind(port);
-		if (bound !== undefined) return bound;
+		try {
+			const bound = await bind(port);
+			if (bound !== undefined) return bound;
+		} catch (error) {
+			if (!portRefused(error)) throw error;
+			refused = error;
+		}
 	}
-	throw new Error(`every test port was taken: ${ports[0]} to ${ports.at(-1)}`);
+	throw new Error(`every test port was taken or refused: ${ports[0]} to ${ports.at(-1)}`, {
+		cause: refused,
+	});
 }
 
 function range(from: number, to: number): number[] {
