@@ -154,7 +154,7 @@ A JSON Schema can't say everything: a real calendar date, the rules that compare
   | `cases/<group>/<name>/project/` | A small project: `.shipfr/` and, when the case needs them, mounted documents |
   | `cases/<group>/<name>/expected.json` | The result a reader must give, below |
   | `edits/<name>/before.md` | The file before the edit |
-  | `edits/<name>/edit.json` | One operation: set a key, clear a key to null, insert a key, set a status, or append a section entry |
+  | `edits/<name>/edit.json` | One edit, as `@shipfr/markdown` takes it: keys to set, clear or insert (a status among them), with the body replaced, body lines edited or a section written |
   | `edits/<name>/after.md` | The exact bytes after it |
   | `README.md` | How another tool runs the corpus, in any language |
 
@@ -192,7 +192,8 @@ Source preservation is ShipFR's promise, so a tool that edits the files must kee
 
 ### ShipFR runs the corpus
 
-- **`packages/core/test/conformance.test.ts`** reads the corpus with Node's fs in the test (core stays pure), runs every case through core's `checkProjectFiles`, the function `project check` uses, and every edit case through `@shipfr/markdown`, and fails on any difference, naming the case and the file.
+- **`packages/core/test/conformance.test.ts`** reads the corpus with Node's fs in the test (core stays pure), runs every case through core's `checkProjectFiles`, the function `project check` uses, and fails on any difference, naming the case and the file.
+- **`packages/markdown/test/conformance-edits.test.ts`** runs every edit case through `@shipfr/markdown`, the package that owns editing, and fails on any byte that differs, naming the case.
 - **It runs in `pnpm check`,** so "ShipFR passes its own corpus" holds on every pull request.
 - **Core's `checkProjectFiles(listing, reader)`** composes each kind's rules (what `upgradeErrors` judges) with the rules that compare files, through ports, so the CLI, the corpus test and a later MCP tool give one answer.
 

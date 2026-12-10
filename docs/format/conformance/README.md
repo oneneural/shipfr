@@ -48,18 +48,18 @@ Messages and line numbers are informative and never compared. A warning of a rea
 
 ## edit.json
 
-One edit, as ShipFR's `@shipfr/markdown` takes it (`editSource`), without a revision:
+One edit, as ShipFR's `@shipfr/markdown` takes it (`editSource`), without a revision. Its keys, nested ones too, are exactly these:
 
 ```json
 { "fields": [{ "key": "due", "value": "2027-01-31", "quote": true }] }
 ```
 
-- **`fields`** sets top-level keys, in order: `key`, and `value` (a string, number, boolean, list, mapping, or `null` to clear). A missing key is inserted. `quote: true` double-quotes a string where it is new.
+- **`fields`** sets keys, in order: `key`, and `value` (a string, number, boolean, list, mapping, or `null` to clear). A missing key is inserted. `quote: true` double-quotes a string only where the key is inserted or its old value reads as null.
 - **`body`** replaces everything after the closing `---` line.
-- **`lines`** edits body lines, counted from 0 after that line, columns in UTF-16 code units: `splice` (`line`, `start`, `end`, `text`), `insert` (`before`, `lines`) or `replace` (`from`, `to`, `lines`), each with its `kind`.
+- **`lines`** edits body lines: line 0 is the one after the closing `---` line, and columns count UTF-16 code units. Each has a `kind`: `splice` (`line`, `start`, `end`, `text`), `insert` (`before`, `lines`) or `replace` (`from`, `to`, `lines`); `end` and `to` are exclusive.
 - **`section`** writes to a [section](../files.md#sections): `mode` (`append` an entry or `set` the text), `names` (tried in order), `heading` (for a missing section) and `lines`. `set` replaces the text after the heading; `append` adds after the last line that isn't blank; a missing section goes at the body's end. A blank line goes before the new lines, and before a heading that follows.
 
-`fields` comes with at most one of the others.
+`fields` comes with at most one of the others. New lines take the file's line break.
 
 ## Running the edit cases
 

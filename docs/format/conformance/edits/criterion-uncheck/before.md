@@ -32,8 +32,8 @@ People sign in to Atlas with an email address and a one-time code.
 
 ## Acceptance criteria
 
-- [x] A code sent to the address signs the person in.
-- [ ] A used or expired code is refused.
+- [x] AC-1 A code sent to the address signs the person in.
+- [ ] AC-2 A used or expired code is refused.
 
 ## Notes
 

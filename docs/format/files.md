@@ -111,6 +111,7 @@ A key's value is the text after `key:` on the key's line, or, for a block list o
 Setting or clearing a key replaces that value and nothing else, and the key's own line stays.
 
 - **Replacing a value** splices the new value in place of the old one, in the old one's quote style, keeping a comment after it. A plain value becomes double-quoted only when it wouldn't read back as written (the rule above).
+- **Changing a block list** edits its item lines only: a kept item's line stays byte for byte, a removed item's line is deleted, and a new item is one line after the last item. A reorder moves an item's line to the end.
 - **Clearing a value** writes `null` in place of it. For a block list or block mapping, `null` goes on the key's line and the item lines, which are the value, go.
   A comment line after the last item stays: it isn't part of the value.
 - **Adding a key** the file lacks inserts one line, `key: value`, just before the closing `---`, with the file's line break.

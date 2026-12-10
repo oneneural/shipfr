@@ -1,0 +1,11 @@
+{
+	"lines": [
+		{
+			"kind": "insert",
+			"before": 9,
+			"lines": [
+				"- [ ] AC-3 A third wrong code locks the address for a minute."
+			]
+		}
+	]
+}

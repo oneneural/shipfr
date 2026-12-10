@@ -10,7 +10,8 @@ const FILES = ["after.md", "before.md", "edit.json"];
 /** The corpus's limit on one file's size. */
 const MAX_BYTES = 4096;
 
-const names = readdirSync(EDITS, { withFileTypes: true })
+const entries = readdirSync(EDITS, { withFileTypes: true });
+const names = entries
 	.filter((entry) => entry.isDirectory())
 	.map((entry) => entry.name)
 	.sort();
@@ -27,9 +28,11 @@ function firstDifference(want: Uint8Array, got: Uint8Array): string | null {
 }
 
 describe("conformance corpus: edit cases", () => {
-	it("holds at least 15 cases, each its three files under the size limit", () => {
+	it("holds at least 15 cases, each its three files under the size limit, and nothing else", () => {
 		expect(names.length).toBeGreaterThanOrEqual(15);
-		const problems: string[] = [];
+		const problems = entries
+			.filter((entry) => !entry.isDirectory())
+			.map((entry) => `${entry.name}: not a case folder`);
 		for (const name of names) {
 			const files = readdirSync(new URL(`${name}/`, EDITS)).sort();
 			if (files.join() !== FILES.join()) problems.push(`${name}: has ${files.join(", ")}`);
@@ -39,6 +42,29 @@ describe("conformance corpus: edit cases", () => {
 			}
 		}
 		if (problems.length > 0) expect.fail(problems.join("\n"));
+	});
+
+	it.each([
+		["an unknown top-level key", '{ "field": [] }', "edit.json has unknown keys: field"],
+		[
+			"a misspelled key in a field",
+			'{ "fields": [{ "key": "status", "value": "done", "quoted": true }] }',
+			"fields[0] has unknown keys: quoted",
+		],
+		[
+			"a key of another kind in a line edit",
+			'{ "lines": [{ "kind": "insert", "before": 0, "lines": ["a"], "to": 1 }] }',
+			"lines[0] has unknown keys: to",
+		],
+		["an unknown line edit kind", '{ "lines": [{ "kind": "delete" }] }', "lines[0].kind is not"],
+		[
+			"a misspelled key in a section",
+			'{ "section": { "mode": "set", "names": ["Plan"], "heading": "Plan", "line": ["a"] } }',
+			"section lacks lines",
+		],
+		["two of body, lines and section", '{ "body": "", "lines": [] }', "give one"],
+	])("refuses an edit.json with %s", (_what, text, message) => {
+		expect(() => readEditCase(text)).toThrow(message);
 	});
 
 	it.each(names)("%s", (name) => {
