@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:shipfr:format:1:document",
+  "title": "document",
+  "description": "A mounted document's frontmatter: its record and lifecycle keys. Every problem with one is a warning (document.bad_value) and the key is ignored, so each is described, not constrained; the document is always read.",
+  "type": "object",
+  "required": [],
+  "properties": {
+    "id": {
+      "description": "a record ID: a series (a lowercase letter, then lowercase letters and digits), - and a number, such as doc-4"
+    },
+    "title": {
+      "description": "the document's title: one line; another value is ignored"
+    },
+    "date": {
+      "description": "a date (2026-12-03) or an RFC 3339 timestamp, of a real calendar day"
+    },
+    "status": {
+      "description": "any single line, the document's own state"
+    },
+    "superseded_by": {
+      "description": "what supersedes it: a record ID, or a document path from the project root ending .md or .markdown"
+    },
+    "type": {
+      "description": "a lowercase slug of at most 40 characters, such as spec or runbook (letters and digits, parts joined by -)"
+    },
+    "owner": {
+      "description": "a single line"
+    },
+    "reviewed_at": {
+      "description": "a date (2026-12-03) or an RFC 3339 timestamp, of a real calendar day"
+    },
+    "reviewed_revision": {
+      "description": "sha256: and the 64 lowercase hex digits of the body reviewed"
+    },
+    "archived_at": {
+      "description": "a date (2026-12-03) or an RFC 3339 timestamp, of a real calendar day"
+    }
+  }
+}

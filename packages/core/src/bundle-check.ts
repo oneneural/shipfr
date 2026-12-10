@@ -5,14 +5,24 @@ import {
 	type BundleRecord,
 	type BundleRecordKind,
 	type BundleSchemaNode,
-	type BundleSchemaType,
 	type CheckImportBundleInput,
 	type DiagnosticCode,
 	IMPORT_BUNDLE_SCHEMA,
 	IMPORT_BUNDLE_VERSION,
 	type ImportBundleHeader,
 	type Outcome,
+	type SchemaType,
 } from "@shipfr/contracts";
+import {
+	checkSchema,
+	isJsonObject as isObject,
+	type Json,
+	type JsonObject,
+	resolveRef,
+	type SchemaFault,
+	shortJson,
+	typeWords,
+} from "./json-schema.ts";
 import { limitExceededError } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type { BundleRead, BundleReader } from "./ports.ts";
@@ -40,11 +50,8 @@ export interface ParsedBundle {
 }
 
 type Kind = BundleRecordKind | "header";
-type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
-type JsonObject = { [key: string]: Json };
 
 const BOM = [0xef, 0xbb, 0xbf] as const;
-const DEFS = IMPORT_BUNDLE_SCHEMA.$defs ?? {};
 
 /** The line's branches of the schema's `oneOf`: each record kind by its `kind` constant, and the header. */
 const BRANCHES = (() => {
@@ -156,7 +163,7 @@ export function parseBundle(bytes: Uint8Array): ParsedBundle {
 				return finish();
 			}
 			const found: BundleProblem[] = [];
-			check(BRANCHES.header, value, "", { line, kind: "header", record: null }, found);
+			check(BRANCHES.header, value, { line, kind: "header", record: null }, found);
 			problems.push(...found);
 			if (found.length === 0) header = value as unknown as ImportBundleHeader;
 			continue;
@@ -192,7 +199,7 @@ export function parseBundle(bytes: Uint8Array): ParsedBundle {
 		const recordKind = kind as BundleRecordKind;
 		counts[recordKind] += 1;
 		const found: BundleProblem[] = [];
-		check(node, value, "", { line, kind: recordKind, record }, found);
+		check(node, value, { line, kind: recordKind, record }, found);
 		if (record !== null) {
 			const seen = ids.get(recordKind) as Map<string, number>;
 			const at = seen.get(record);
@@ -342,101 +349,43 @@ interface At {
 }
 
 /**
- * Checks a value against a schema node, adding a problem for each key that fails; a failing key's insides are not
- * checked. A definition's `description` says what its value must be. True when nothing failed.
+ * Checks a line against its branch of the schema (core's shared checker), adding a problem for each key that fails; a
+ * failing key's insides are not checked. A definition's `description` says what its value must be.
  */
-function check(
-	given: BundleSchemaNode,
-	value: Json,
-	path: string,
-	at: At,
-	out: BundleProblem[],
-): boolean {
-	const node = resolve(given);
-	const must = node.description ?? null;
-	const shown = path === "" ? "The line" : `\`${path}\``;
-	const bad = (wanted: string): false => {
-		out.push(
-			problem(at.line, "import.bundle_value", at.kind, at.record, {
-				...(path === "" ? {} : { key: path }),
-				message: `${shown} must be ${wanted} (it is ${shortJson(value)}).`,
-			}),
-		);
-		return false;
-	};
-	if (node.const !== undefined && value !== node.const) return bad(JSON.stringify(node.const));
-	if (node.enum !== undefined && !(typeof value === "string" && node.enum.includes(value))) {
-		return bad(`one of ${node.enum.join(", ")}`);
-	}
-	if (node.type !== undefined) {
-		const types: readonly BundleSchemaType[] =
-			typeof node.type === "string" ? [node.type] : node.type;
-		if (!types.some((type) => isType(value, type))) {
-			return bad(must ?? types.map(typeWords).join(" or "));
-		}
-	}
-	if (typeof value === "string") {
-		if (node.minLength !== undefined && [...value].length < node.minLength) {
-			return bad(must ?? `at least ${node.minLength} characters`);
-		}
-		if (node.pattern !== undefined && !new RegExp(node.pattern, "u").test(value)) {
-			return bad(must ?? `of the form ${node.pattern}`);
-		}
-	}
-	if (
-		typeof value === "number" &&
-		node.exclusiveMinimum !== undefined &&
-		!(value > node.exclusiveMinimum)
-	) {
-		return bad(`greater than ${node.exclusiveMinimum}`);
-	}
-	let ok = true;
-	if (Array.isArray(value) && node.items !== undefined) {
-		value.forEach((item, i) => {
-			ok = check(node.items as BundleSchemaNode, item, `${path}[${i}]`, at, out) && ok;
-		});
-	}
-	if (isObject(value)) {
-		const properties = node.properties ?? {};
-		for (const key of node.required ?? []) {
-			if (Object.hasOwn(value, key)) continue;
-			ok = false;
-			out.push(
-				problem(at.line, "import.bundle_key_missing", at.kind, at.record, {
-					key: join(path, key),
-					message: `Missing required key \`${join(path, key)}\`.`,
-				}),
-			);
-		}
-		for (const key of Object.keys(value)) {
-			const property = properties[key];
-			if (property === undefined) {
-				if (node.additionalProperties !== false) continue;
-				ok = false;
-				const inFields = path === "" && Object.hasOwn(properties, "fields");
-				out.push(
-					problem(at.line, "import.bundle_key_unknown", at.kind, at.record, {
-						key: join(path, key),
-						message: `Unknown key \`${join(path, key)}\`${inFields ? "; a field the schema doesn't name goes in `fields`" : ""}.`,
-					}),
-				);
-				continue;
-			}
-			ok = check(property, value[key] as Json, join(path, key), at, out) && ok;
-		}
-	}
-	return ok;
+function check(node: BundleSchemaNode, value: Json, at: At, out: BundleProblem[]): void {
+	const faults: SchemaFault[] = [];
+	checkSchema(IMPORT_BUNDLE_SCHEMA, value, faults, node);
+	for (const fault of faults) out.push(problemOf(fault, at));
 }
 
-/** A node with its `$ref` followed (only `#/$defs/<name>`). */
-function resolve(node: BundleSchemaNode): BundleSchemaNode {
-	if (node.$ref === undefined) return node;
-	const name = node.$ref.replace(/^#\/\$defs\//, "");
-	const target = DEFS[name];
-	if (target === undefined || name === node.$ref) {
-		throw new Error(`The import bundle schema names ${node.$ref}, which it doesn't define.`);
+/** A fault of the shared checker as the bundle reports it: its code, key and message. */
+function problemOf(fault: SchemaFault, at: At): BundleProblem {
+	switch (fault.kind) {
+		case "missing":
+			return problem(at.line, "import.bundle_key_missing", at.kind, at.record, {
+				key: fault.key,
+				message: `Missing required key \`${fault.key}\`.`,
+			});
+		case "unknown": {
+			const inFields = fault.path === "" && Object.hasOwn(fault.parent.properties ?? {}, "fields");
+			return problem(at.line, "import.bundle_key_unknown", at.kind, at.record, {
+				key: fault.key,
+				message: `Unknown key \`${fault.key}\`${inFields ? "; a field the schema doesn't name goes in `fields`" : ""}.`,
+			});
+		}
+		default: {
+			const shown = fault.path === "" ? "The line" : `\`${fault.path}\``;
+			return problem(at.line, "import.bundle_value", at.kind, at.record, {
+				...(fault.path === "" ? {} : { key: fault.path }),
+				message: `${shown} must be ${fault.wanted} (it is ${shortJson(fault.value)}).`,
+			});
+		}
 	}
-	return resolve(target);
+}
+
+/** A node of the bundle's schema with its `$ref` followed. */
+function resolve(node: BundleSchemaNode): BundleSchemaNode {
+	return resolveRef(IMPORT_BUNDLE_SCHEMA, node);
 }
 
 /** A value that should name another record: checked once the whole bundle is read. */
@@ -523,45 +472,8 @@ function startsWithBom(bytes: Uint8Array): boolean {
 	return bytes[0] === BOM[0] && bytes[1] === BOM[1] && bytes[2] === BOM[2];
 }
 
-function isObject(value: unknown): value is JsonObject {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isType(value: Json, type: BundleSchemaType): boolean {
-	switch (type) {
-		case "object":
-			return isObject(value);
-		case "array":
-			return Array.isArray(value);
-		case "null":
-			return value === null;
-		case "number":
-			return typeof value === "number";
-		default:
-			return typeof value === type;
-	}
-}
-
-function typeWords(type: BundleSchemaType): string {
-	return type === "null"
-		? "null"
-		: type === "array" || type === "object"
-			? `an ${type}`
-			: `a ${type}`;
-}
-
 function describe(value: Json): string {
 	if (value === null) return "null";
 	if (Array.isArray(value)) return "an array";
-	return typeWords(typeof value as BundleSchemaType);
-}
-
-/** A value as JSON, cut to 40 characters. */
-function shortJson(value: Json): string {
-	const text = value === undefined ? "missing" : JSON.stringify(value);
-	return text.length > 40 ? `${text.slice(0, 37)}...` : text;
-}
-
-function join(path: string, key: string): string {
-	return path === "" ? key : `${path}.${key}`;
+	return typeWords(typeof value as SchemaType);
 }
