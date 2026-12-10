@@ -25,7 +25,7 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
   `shipfr <noun> --help` ends with examples: the noun's happy path and one `--json` line read with `jq`.
 - `shipfr <noun>` without its verb prints the noun's help on stdout and exits 2; with `--json`, only the failure envelope.
 - Every error ends with a hint naming the next step: core's when it gives one, otherwise the code's own from `NEXT_STEPS` in `@shipfr/contracts`, as MCP and the HTTP API give it; a usage error names the command's help, and an internal error points to `shipfr diagnostics` ([output](docs/output.md#every-error-names-the-next-step)).
-- `shipfr completion bash|zsh|fish`: prints a script that completes commands, subcommands, flags and fixed values, made from the command table; `shipfr completion --help` says how to load it in each shell.
+- `shipfr completion bash|zsh|fish|powershell`: prints a script that completes commands, subcommands, flags and fixed values, made from the command table; `shipfr completion --help` says how to load it in each shell.
   Nothing runs at Tab: project keys, issue IDs and workflow states aren't completed. `--json` gives `completion` with `data: { shell, version, script }` ([output](docs/output.md#completion)).
 
 - `shipfr project add [path]`: registers the project at or above the folder (default: here).

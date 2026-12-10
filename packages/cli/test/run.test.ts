@@ -3499,6 +3499,7 @@ describe("mcp setup and mcp doctor", () => {
 		name: "shipfr",
 		entry: { command: "shipfr", args: ["mcp", "start"] },
 		client_command: ["codex", "mcp", "add", "shipfr", "--", "shipfr", "mcp", "start"],
+		local_command: null,
 		config: {
 			path: "/home/dana/.codex/config.toml",
 			scope: "user",
@@ -3614,6 +3615,79 @@ describe("mcp setup and mcp doctor", () => {
 		expect(result.stdout).toContain(
 			"Added the MCP server shipfr in ~/.codex/config.toml:\n  [mcp_servers.x]\n",
 		);
+	});
+
+	// SHIP-364.7, ADR 0036 call 11: on Windows the shared .mcp.json keeps `shipfr mcp start`, and the person adds their
+	// own local entry through cmd with Claude Code's command.
+	it("names Claude Code's command for a local entry on Windows, written or not", async () => {
+		const shared = { command: "shipfr", args: ["mcp", "start"] };
+		const windows: McpSetup = {
+			client: "claude-code",
+			name: "shipfr",
+			entry: shared,
+			client_command: [
+				"claude",
+				"mcp",
+				"add",
+				"--scope",
+				"project",
+				"shipfr",
+				"--",
+				"shipfr",
+				"mcp",
+				"start",
+			],
+			local_command: [
+				"claude",
+				"mcp",
+				"add",
+				"--scope",
+				"local",
+				"shipfr",
+				"--",
+				"cmd",
+				"/c",
+				"shipfr",
+				"mcp",
+				"start",
+			],
+			config: {
+				path: "/home/dana/dev/atlas/.mcp.json",
+				scope: "project",
+				state: "absent",
+				revision: null,
+				current: null,
+			},
+			snippet: '"shipfr": {\n  "command": "shipfr"\n}',
+			write: null,
+		};
+		const local = "claude mcp add --scope local shipfr -- cmd /c shipfr mcp start";
+		const printed = await run(["mcp", "setup", "claude-code"], fakeApi(ok(null)), {
+			mcp: control({ setup: ok(windows) }),
+		});
+		expect(printed.code).toBe(0);
+		expect(printed.stdout).toContain(
+			`  On Windows, also add your own entry here, which Claude Code starts instead; the shared\n  file keeps shipfr mcp start for teammates on other systems:\n    ${local}\n`,
+		);
+		const written = await run(["mcp", "setup", "claude-code", "--write"], fakeApi(ok(null)), {
+			mcp: control({
+				setup: ok({
+					...windows,
+					write: {
+						change: "added",
+						previous_revision: null,
+						revision: "sha256:bbbb",
+						lines: ['"shipfr": {'],
+					},
+				}),
+			}),
+		});
+		expect(written.stdout).toContain(
+			`On Windows, Claude Code can't start that entry: add your own here, which it starts instead:\n    ${local}\n`,
+		);
+		// Elsewhere, and for Codex, there is no such line.
+		const codex = await run(["mcp", "setup", "codex"], fakeApi(ok(null)), { mcp: control({}) });
+		expect(codex.stdout).not.toContain("On Windows");
 	});
 
 	it("answers --json with the setup envelope", async () => {

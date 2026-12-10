@@ -24,6 +24,8 @@ export interface McpSetupDeps {
 	readonly api: ShipfrApi;
 	readonly env: Readonly<Record<string, string | undefined>>;
 	readonly home: string;
+	/** The system the client runs on: Windows gets a machine-local entry through `cmd /c` (ADR 0036). */
+	readonly platform: NodeJS.Platform;
 }
 
 /** Where each client keeps its servers, and in which format (ADR 0015). */
@@ -48,12 +50,26 @@ function mcpEntry(agent: string | undefined, readOnly: boolean): McpEntry {
 	};
 }
 
+/**
+ * The same entry for one Windows machine: `cmd /c shipfr mcp start` (ADR 0036, call 11). npm installs `shipfr.cmd`,
+ * which a client that starts its server without a shell can't run, so cmd finds and runs it. Never written into a
+ * file shared through a project, which teammates on macOS and Linux read too.
+ */
+export function windowsEntry(entry: McpEntry): McpEntry {
+	return { command: "cmd", args: ["/c", entry.command, ...entry.args] };
+}
+
 /** The client's own command that adds the entry, for a person to run. */
 function clientCommand(client: McpClientName, name: string, entry: McpEntry): string[] {
 	const run = ["--", entry.command, ...entry.args];
 	return client === "claude-code"
 		? ["claude", "mcp", "add", "--scope", "project", name, ...run]
 		: ["codex", "mcp", "add", name, ...run];
+}
+
+/** Claude Code's own command that adds a machine-local entry: its local scope, for this project on this machine. */
+export function claudeLocalCommand(name: string, entry: McpEntry): string[] {
+	return ["claude", "mcp", "add", "--scope", "local", name, "--", entry.command, ...entry.args];
 }
 
 /** Codex's own file: `$CODEX_HOME/config.toml`, or `~/.codex/config.toml` when `CODEX_HOME` is unset. */
@@ -67,7 +83,9 @@ export function codexConfigPath(env: McpSetupDeps["env"], home: string): string 
 /**
  * `shipfr mcp setup <client>`: the entry, the client's own command and what its file holds; with `write`, adds the
  * entry to that file and nothing else. Claude Code's file is the project's `.mcp.json` (never `~/.claude.json`);
- * Codex's is the user's own `config.toml`, for every folder.
+ * Codex's is the user's own `config.toml`, for every folder. On Windows (ADR 0036, call 11) the shared `.mcp.json`
+ * keeps `shipfr mcp start`, and the result names Claude Code's command for the person's own local entry through
+ * `cmd /c`; Codex's file is the user's own, so it gets that entry itself.
  */
 export async function mcpSetup(
 	deps: McpSetupDeps,
@@ -107,7 +125,9 @@ export async function mcpSetup(
 			};
 		}
 	}
-	const entry = mcpEntry(input.agent, input.read_only === true);
+	const shared = mcpEntry(input.agent, input.read_only === true);
+	const windows = deps.platform === "win32";
+	const entry = windows && client === "codex" ? windowsEntry(shared) : shared;
 	const warnings: Diagnostic[] = [];
 	let path: string;
 	let worktree: string | undefined;
@@ -165,6 +185,8 @@ export async function mcpSetup(
 			name,
 			entry,
 			client_command: clientCommand(client, name, entry),
+			local_command:
+				windows && client === "claude-code" ? claudeLocalCommand(name, windowsEntry(shared)) : null,
 			config: {
 				path,
 				scope: client === "claude-code" ? "project" : "user",

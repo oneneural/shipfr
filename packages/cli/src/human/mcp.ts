@@ -28,7 +28,7 @@ export function mcpSetup(setup: McpSetup, ctx: HumanContext): string {
 	if (setup.write !== null) {
 		const { change, lines } = setup.write;
 		if (change === "unchanged") {
-			return `${path} already has the MCP server ${setup.name} running ${shellLine([setup.entry.command, ...setup.entry.args])}. Nothing changed.\n${next(setup, ctx)}`;
+			return `${path} already has the MCP server ${setup.name} running ${shellLine([setup.entry.command, ...setup.entry.args])}. Nothing changed.\n${windows(setup)}${next(setup, ctx)}`;
 		}
 		const verb = change === "added" ? "Added" : "Replaced the command and args of";
 		const moved =
@@ -37,7 +37,7 @@ export function mcpSetup(setup: McpSetup, ctx: HumanContext): string {
 				: ctx.binding !== undefined && path !== tilde(`${ctx.binding.root}/.mcp.json`, ctx.home)
 					? `${style.dim(`Written in the bound checkout, not this worktree: commit .mcp.json for worktrees to have it.`)}\n`
 					: "";
-		return `${style.ok(verb)} the MCP server ${setup.name} in ${path}:\n${indent(lines.join("\n"))}\n${moved}${next(setup, ctx)}`;
+		return `${style.ok(verb)} the MCP server ${setup.name} in ${path}:\n${indent(lines.join("\n"))}\n${moved}${windows(setup)}${next(setup, ctx)}`;
 	}
 	const now: Record<McpSetup["config"]["state"], string> = {
 		absent: "no file yet",
@@ -55,6 +55,14 @@ export function mcpSetup(setup: McpSetup, ctx: HumanContext): string {
 		"  Or let ShipFR add it:",
 		`    shipfr mcp setup ${setup.client}${readOnly ? " --read-only" : ""}${setup.name === "shipfr" ? "" : ` --name ${setup.name}`}${setup.entry.args.includes("--agent") ? ` --agent ${setup.entry.args.at(-1)}` : ""} --write${setup.config.state === "differs" ? " --replace" : ""}`,
 		"",
+		...(setup.local_command === null
+			? []
+			: [
+					"  On Windows, also add your own entry here, which Claude Code starts instead; the shared",
+					`  file keeps ${shellLine([setup.entry.command, ...setup.entry.args])} for teammates on other systems:`,
+					`    ${shellLine(setup.local_command)}`,
+					"",
+				]),
 		`File: ${path} (${where})`,
 		`Now:  ${now[setup.config.state]}`,
 		"",
@@ -62,6 +70,12 @@ export function mcpSetup(setup: McpSetup, ctx: HumanContext): string {
 		indent(setup.snippet.replace(/\n$/, "")),
 	];
 	return `${lines.join("\n")}\n`;
+}
+
+/** On Windows, Claude Code's command for the person's own entry, which the shared file can't be (ADR 0036). */
+function windows(setup: McpSetup): string {
+	if (setup.local_command === null) return "";
+	return `On Windows, Claude Code can't start that entry: add your own here, which it starts instead:\n    ${shellLine(setup.local_command)}\n`;
 }
 
 /** What to do after setting up: check it. */

@@ -313,3 +313,148 @@ end
 
 complete -c shipfr -e
 complete -c shipfr -f -a '(__shipfr_complete)'`;
+
+// PowerShell's engine runs inside the completer's script block, after the lookups as ordinal dictionaries
+// ($child, $flag, $commonFlag, $arg, $variadic, $words, $flags and $common): PowerShell's own hash tables ignore case,
+// and a command's -s and -S are two flags. It is the walk bash's `_shipfr` does, in the syntax of Windows PowerShell 5.1
+// and PowerShell 7 alike: no ternary, no ?? and no && (packages/cli/test/completion-powershell.test.ts).
+export const POWERSHELL_ENGINE = shell`	$ordinal = [System.StringComparison]::Ordinal
+
+	# One menu entry: the text, its kind (ParameterName or ParameterValue) and its tooltip, which can't be empty.
+	$result = {
+		param([string]$text, [string]$tip, [string]$kind)
+		if ($tip -eq '') { $tip = $text }
+		[System.Management.Automation.CompletionResult]::new($text, $text, $kind, $tip)
+	}
+
+	# The answer for a flag that takes a value under the command $at: required or optional, then what it completes to.
+	$flagOf = {
+		param([string]$at, [string]$name)
+		$wanted = $at + '/' + $name
+		if ($flag.ContainsKey($wanted)) { return $flag[$wanted] }
+		if ($commonFlag.ContainsKey($name)) { return $commonFlag[$name] }
+		return $null
+	}
+
+	# What a value completes to ($spec: choices or list and the values, file, folder or none), for $word, each with
+	# $prefix. A list completes the value after the last comma.
+	$values = {
+		param([string]$spec, [string]$word, [string]$prefix)
+		$parts = $spec.Split(' ')
+		$kind = $parts[0]
+		if ($kind -ceq 'choices' -or $kind -ceq 'list') {
+			$before = ''
+			if ($kind -ceq 'list' -and $word.Contains(',')) {
+				$at = $word.LastIndexOf(',')
+				$before = $word.Substring(0, $at + 1)
+				$word = $word.Substring($at + 1)
+			}
+			for ($i = 1; $i -lt $parts.Count; $i += 1) {
+				if ($parts[$i].StartsWith($word, $ordinal)) {
+					& $result ($prefix + $before + $parts[$i]) $parts[$i] 'ParameterValue'
+				}
+			}
+		} elseif ($kind -ceq 'file' -or $kind -ceq 'folder') {
+			foreach ($found in [System.Management.Automation.CompletionCompleters]::CompleteFilename($word)) {
+				if ($kind -ceq 'folder' -and $found.ResultType -ne 'ProviderContainer') { continue }
+				[System.Management.Automation.CompletionResult]::new(($prefix + $found.CompletionText), $found.ListItemText, $found.ResultType, $found.ToolTip)
+			}
+		}
+	}
+
+	# The words typed before the cursor; the one at the cursor is $wordToComplete.
+	$typed = New-Object 'System.Collections.Generic.List[string]'
+	foreach ($element in $commandAst.CommandElements) {
+		if ($element.Extent.StartOffset -ge $cursorPosition) { break }
+		if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+			$typed.Add($element.Value)
+		} else {
+			$typed.Add($element.Extent.Text)
+		}
+	}
+	$cur = [string]$wordToComplete
+	$n = $typed.Count
+	if ($cur -ne '') { $n -= 1 }
+	if ($n -lt 1) { return }
+
+	# Walk the words before the cursor: commands, flags (stepping over a value), then arguments.
+	$key = ''
+	$value = ''
+	$position = 0
+	$ended = $false
+	$i = 1
+	while ($i -lt $n) {
+		$w = $typed[$i]
+		$i += 1
+		if ($ended) {
+			$position += 1
+			continue
+		}
+		if ($w -ceq '--') {
+			$ended = $true
+			continue
+		}
+		if ($w.Length -gt 1 -and $w.StartsWith('-', $ordinal)) {
+			if ($w.Contains('=')) { continue }
+			$r = & $flagOf $key $w
+			if ($null -ne $r) {
+				if ($i -eq $n) {
+					$value = $w
+				} elseif ($r.StartsWith('required', $ordinal) -or -not $typed[$i].StartsWith('-', $ordinal)) {
+					$i += 1
+				}
+			}
+			continue
+		}
+		$next = $key + '/' + $w
+		if ($position -eq 0 -and $child.ContainsKey($next)) {
+			$key = $child[$next]
+		} else {
+			$position += 1
+		}
+	}
+	if ($value -ne '') {
+		$r = & $flagOf $key $value
+		if ($null -ne $r) {
+			$spec = $r.Substring($r.IndexOf(' ') + 1)
+			$offered = @(& $values $spec $cur '')
+			if (-not ($r.StartsWith('optional', $ordinal) -and $offered.Count -eq 0)) { return $offered }
+		}
+	}
+	if (-not $ended) {
+		if ($cur.StartsWith('-', $ordinal) -and $cur.Contains('=')) {
+			$at = $cur.IndexOf('=')
+			$name = $cur.Substring(0, $at)
+			$r = & $flagOf $key $name
+			if ($null -ne $r) {
+				$spec = $r.Substring($r.IndexOf(' ') + 1)
+				$rest = $cur.Substring($at + 1)
+				& $values $spec $rest ($name + '=')
+			}
+			return
+		}
+		if ($cur.StartsWith('-', $ordinal)) {
+			$offered = @()
+			if ($flags.ContainsKey($key)) { $offered += $flags[$key] }
+			$offered += $common
+			for ($j = 0; $j -lt $offered.Count; $j += 2) {
+				if ($offered[$j].StartsWith($cur, $ordinal)) { & $result $offered[$j] $offered[$j + 1] 'ParameterName' }
+			}
+			return
+		}
+		if ($position -eq 0 -and $words.ContainsKey($key)) {
+			$offered = $words[$key]
+			for ($j = 0; $j -lt $offered.Count; $j += 2) {
+				if ($offered[$j].StartsWith($cur, $ordinal)) { & $result $offered[$j] $offered[$j + 1] 'ParameterValue' }
+			}
+			return
+		}
+	}
+	$spec = $null
+	$at = $key + '/' + $position
+	if ($arg.ContainsKey($at)) {
+		$spec = $arg[$at]
+	} elseif ($variadic.ContainsKey($key)) {
+		$spec = $variadic[$key]
+	}
+	if ($null -ne $spec) { & $values $spec $cur '' }`;

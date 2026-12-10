@@ -53,7 +53,7 @@ The CLI's command table (`src/commands/table.ts`) gives each command its name, s
 
 ## Completion
 
-`shipfr completion bash|zsh|fish` prints a shell script on stdout, made from the command table ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#completion-ship-99-call-2)); its first line names the ShipFR version it came from.
+`shipfr completion bash|zsh|fish|powershell` prints a shell script on stdout, made from the command table ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#completion-ship-99-call-2)); its first line names the ShipFR version it came from.
 Another shell is a usage error (`invalid_input`, exit 2). `--json` gives the script in an envelope:
 
 ```json
@@ -1673,6 +1673,7 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
   "client": "codex", "name": "shipfr",
   "entry": { "command": "shipfr", "args": ["mcp", "start"] },
   "client_command": ["codex", "mcp", "add", "shipfr", "--", "shipfr", "mcp", "start"],
+  "local_command": null,
   "config": { "path": "/Users/dana/.codex/config.toml", "scope": "user", "state": "missing_entry", "revision": "sha256:...", "current": null },
   "snippet": "[mcp_servers.shipfr]\ncommand = \"shipfr\"\nargs = [\"mcp\", \"start\"]\n",
   "write": {
@@ -1688,12 +1689,14 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
   With `--read-only` the entry's `args` are `["mcp", "start", "--read-only"]`, then `--agent <name>` when given; under `SHIPFR_READ_ONLY` alone `--write` is refused ([read-only](#read-only)). In Claude Code's shared `.mcp.json`, a read-only entry makes every collaborator's agent read-only.
   Warnings: `setup.agent_shared` (`--agent` in Claude Code's shared `.mcp.json`), `scope.no_project` (Codex set up outside a project).
   From another Git worktree, Claude Code's file is the registered checkout's and `meta.worktree` names the worktree.
+  On Windows ([ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#the-mcp-entry-on-windows-ship-197-call-11)), Codex's entry is `cmd /c shipfr mcp start`, and Claude Code's `.mcp.json` keeps `shipfr mcp start` for teammates on other systems while `local_command` is Claude Code's own command for the person's local entry, `claude mcp add --scope local shipfr -- cmd /c shipfr mcp start`; it is null elsewhere and for Codex.
   Through a repository binding, it is `.mcp.json` in the bound checkout (the folder `project bind` ran in), `meta.binding` names the route, and from another worktree the text says the file was written in the bound checkout.
   `mcp doctor`'s `project` check and `McpProject` carry `route` (`descriptor`, `worktree` or `binding`) and `binding`.
 - `mcp doctor`: `checks` (each `name`: `shipfr`, `project`, `agent`, `service`, `mcp`, `access`, `client`; `status`: `ok`, `warn`, `fail` or `skipped`; `message`, `hint`, `details`), `project` (`uid`, `key`, `name`, `path`, `state`, `workflow`, `worktree`), `protocol_version`,
   `protocol_versions` and `tools` (`count`, `names`).
   Warnings: `mcp.path_mismatch`, `mcp.client_not_configured` (`details.paths` read; `details.written` when only the checkout setup wrote in, not this worktree, has the entry),
   `mcp.client_entry_differs` (ShipFR's entry, by command `shipfr` or name `shipfr`, runs something else; other tools' entries are never reported).
+  On Windows an entry starts only through `cmd /c`: one that runs `shipfr` itself warns `mcp.client_entry_differs`, its hint the local `claude mcp add` command for Claude Code (in `details.local_command`) or `mcp setup codex --write --replace`, and the `mcp` check starts `cmd /c shipfr mcp start`.
   With `--read-only` (or `SHIPFR_READ_ONLY`) it starts `mcp start --read-only` and adds the check `access`, which passes when `server_info` says `access: "read"` and fails `mcp.handshake_failed` (`details.reason: "access"`) otherwise; with `--client`, an entry without `--read-only` warns `mcp.client_entry_differs` with the hint `shipfr mcp setup <client> --read-only --write --replace`.
   The first failed check is the error, with every check in `details.checks`; in text the checks are printed on stdout above the error.
 

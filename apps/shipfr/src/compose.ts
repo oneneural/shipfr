@@ -304,7 +304,8 @@ function healthPorts(io: ApiIo, dataFolder: string, ranIn: HealthRanIn): HealthP
 						node: io.node ?? null,
 						findShipfr: () =>
 							findShipfr({ path: io.env.PATH ?? "", entry: io.entry, version: VERSION }),
-						readMcpClients: (ask) => readMcpClients({ home: io.home, env: io.env }, ask),
+						readMcpClients: (ask) =>
+							readMcpClients({ home: io.home, env: io.env, platform: io.platform }, ask),
 					},
 				}),
 	};
@@ -536,7 +537,12 @@ export function main(io: AppIo): Promise<number> {
 			...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
 			setup: (input) =>
 				mcpSetup(
-					{ api: input.read_only === true ? readOnlyApi : api, env: io.env, home: io.home },
+					{
+						api: input.read_only === true ? readOnlyApi : api,
+						env: io.env,
+						home: io.home,
+						platform: io.platform,
+					},
 					input,
 				),
 			doctor: (input) =>
@@ -548,6 +554,7 @@ export function main(io: AppIo): Promise<number> {
 						version: VERSION,
 						api: input.read_only === true ? readOnlyApi : api,
 						service: input.read_only === true ? readOnlyService : service,
+						platform: io.platform,
 						...(io.entry === undefined ? {} : { entry: io.entry }),
 					},
 					input,

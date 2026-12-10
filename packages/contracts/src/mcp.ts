@@ -86,7 +86,10 @@ export const MCP_ENTRY_NAME = "shipfr";
 /** A valid `--name`: 1 to 64 letters, digits, `-` or `_`. */
 export const MCP_ENTRY_NAME_PATTERN: RegExp = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** What a client's configuration entry runs: `shipfr mcp start`, and `--agent <name>` when given. */
+/**
+ * What a client's configuration entry runs: `shipfr mcp start`, and `--agent <name>` when given. On Windows a
+ * machine-local entry runs it through `cmd /c` (ADR 0036): npm installs `shipfr.cmd`, which needs a shell.
+ */
 export interface McpEntry {
 	readonly command: string;
 	readonly args: readonly string[];
@@ -123,6 +126,12 @@ export interface McpSetup {
 	readonly entry: McpEntry;
 	/** The client's own command that adds the entry, as its words, for a person to run. */
 	readonly client_command: readonly string[];
+	/**
+	 * On Windows, for Claude Code: its own command that adds the person's machine-local entry, `cmd /c shipfr mcp start`
+	 * in its local scope, which it uses instead of the shared `.mcp.json`'s (ADR 0036, call 11). Null elsewhere, and for
+	 * Codex, whose entry is the user's own file.
+	 */
+	readonly local_command: readonly string[] | null;
 	readonly config: {
 		/** The file `--write` edits, absolute. */
 		readonly path: string;
