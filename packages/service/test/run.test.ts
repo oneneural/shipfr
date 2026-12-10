@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
 import { createServiceFiles, type ServiceFiles } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
-import { sharedPorts } from "../../../test/ports.ts";
+import { lowPortWhy, sharedPorts } from "../../../test/ports.ts";
+import { skipped } from "../../../test/skips.ts";
 import { spawns } from "../../../test/timeouts.ts";
-import { type RunServiceResult, runService } from "../src/index.ts";
+import { portReserved, type RunServiceResult, runService } from "../src/index.ts";
 import { onTestPort } from "./listen.ts";
 import { logLines } from "./log-lines.ts";
 
@@ -127,6 +128,8 @@ describe("running the service", () => {
 				pid: 1,
 				log: logLines(log).log,
 			});
+			// A service that started by mistake is stopped, so it can't answer a later test on its port.
+			if (result.kind === "started") running.push(result);
 			const host = network ? "0.0.0.0" : "127.0.0.1";
 			expect(result).toStrictEqual({
 				kind: "failed",
@@ -141,6 +144,94 @@ describe("running the service", () => {
 		}
 		// The log keeps Node's own words, EADDRINUSE included.
 		expect(log.at(-1)).toMatch(/ could not listen: .*EADDRINUSE/);
+	});
+
+	it("on Windows, with the network on, finds a port another program holds on loopback alone, before it binds (ADR 0036)", async () => {
+		const f = files();
+		const taken = await start(files());
+		const port = Number(new URL(taken.status.address ?? "").port);
+		// Windows would bind 0.0.0.0 beside the loopback holder; the loopback bind first is refused there as here.
+		const result = await runService({
+			api,
+			files: f,
+			port,
+			network: true,
+			idleMs: 60_000,
+			version: "x",
+			pid: 1,
+			platform: "win32",
+		});
+		if (result.kind === "started") running.push(result);
+		expect(result).toMatchObject({
+			kind: "failed",
+			error: { details: { reason: "port_in_use", port, host: "0.0.0.0" } },
+		});
+		expect(readdirSync(f.folder)).toStrictEqual([]);
+	});
+
+	it("on Windows, with the network on, starts on a free port: the loopback bind it tries first is closed before its own", async () => {
+		const f = files();
+		const result = await onTestPort({
+			api,
+			files: f,
+			network: true,
+			idleMs: 60_000,
+			version: "x",
+			pid: process.pid,
+			platform: "win32",
+		});
+		if (result.kind !== "started") throw new Error(result.kind);
+		running.push(result);
+		const { record } = await f.read();
+		const response = await post(
+			result.status.address ?? "",
+			record?.token ?? "",
+			API_ROUTES.workspace,
+		);
+		expect(response.status).toBe(200);
+	});
+
+	it(
+		skipped(
+			"says a port the system refuses this user is reserved, with its own message and hint (EACCES, ADR 0036)",
+			lowPortWhy(),
+		),
+		async () => {
+			const f = files();
+			const log: string[] = [];
+			const result = await runService({
+				api,
+				files: f,
+				port: 1,
+				idleMs: 60_000,
+				version: "x",
+				pid: 1,
+				log: logLines(log).log,
+			});
+			if (result.kind === "started") running.push(result);
+			expect(result).toStrictEqual({
+				kind: "failed",
+				error: {
+					code: "service.start_failed",
+					message:
+						"Port 1 needs privileges this user doesn't have, so the service could not listen on 127.0.0.1:1.",
+					hint: "Choose a port from 1024 up: `shipfr service set --port <port>`, or `--port <port>` for one start.",
+					details: { reason: "port_reserved", port: 1, host: "127.0.0.1" },
+				},
+			});
+			expect(readdirSync(f.folder)).toStrictEqual([]);
+			expect(log.at(-1)).toMatch(/ could not listen: .*EACCES/);
+		},
+	);
+
+	it("on Windows says a refused port is in an excluded range, and how to list them", () => {
+		expect(portReserved(50000, "127.0.0.1", "win32")).toStrictEqual({
+			code: "service.start_failed",
+			message:
+				"Windows refused port 50000: it is in a range Windows keeps for itself, or a program holds it alone, so the service could not listen on 127.0.0.1:50000.",
+			hint: "Choose a port outside the excluded ranges, which `netsh interface ipv4 show excludedportrange protocol=tcp` lists: `shipfr service set --port <port>`, or `--port <port>` for one start.",
+			details: { reason: "port_reserved", port: 50000, host: "127.0.0.1" },
+		});
 	});
 
 	it("stops on request: removes its record, finishes, closes and releases its lock", async () => {

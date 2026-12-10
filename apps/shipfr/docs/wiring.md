@@ -88,7 +88,8 @@ Runs the `service` commands:
 - `start` and `stop` remove files a stopped service left.
 - `set` writes the port and network settings in `config.json` (the store's `createServiceSettings`) and compares them with a running service's to say whether it needs a restart ([ADR 0022](../../../docs/adr/0022-the-service-can-listen-on-the-local-network.md)).
   `start` and `--foreground` read them at every start: the port when neither `--port` nor `SHIPFR_SERVICE_PORT` gives one, and `network` for `runService`.
-  When a background start's service exits on a taken port, `start` answers the same `port_in_use` error the service logged.
+  When a background start's service exits on a taken port, `start` answers the same `port_in_use` error the service logged, and on a refused one (EACCES) the same `port_reserved` error.
+  The background service is spawned detached, with no stdin, its output to its log, from the data folder, and `windowsHide`, so Windows opens no console window for it (`serviceSpawnOptions`).
 - `open` adds the same page at each network address the running service reports (`network_urls`).
 - `status` adds the settings as `config.json` has them now.
 

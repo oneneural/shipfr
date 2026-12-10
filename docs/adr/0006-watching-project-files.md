@@ -306,3 +306,5 @@ Controls on attempts and their acknowledgements are one Markdown file each in `.
 ## 2026-12-09: Recursive watching on Windows (ADR 0036)
 
 On Windows, each folder mount is watched by one recursive watcher on its folder, as on macOS, and a path under an excluded folder is dropped first. No handle is held on each folder, so a relocate or restore isn't blocked by one. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#watching-on-windows-ship-197-call-10) records it, to be confirmed by the first run on a Windows runner.
+
+That run showed a handle below the root still blocks the project's move, so on Windows (2026-12-10, SHIP-364.5) every watcher of a project, `.shipfr/`'s folders included, is a route of one recursive watcher on the project root, whose events are routed to each folder's listener; ADR 0036's section says how.

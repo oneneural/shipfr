@@ -1,6 +1,6 @@
 import { type FSWatcher, lstatSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
 import { platform } from "node:os";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import {
 	COMMENTS_SCOPE,
 	CONTROLS_SCOPE,
@@ -100,12 +100,20 @@ export interface WatchOptions {
 	readonly mountFolderCap?: number;
 	/**
 	 * Whether each folder mount is watched by one recursive watcher on its own folder rather than folder by folder.
-	 * Default: on macOS only, where closing a watcher blocks the event loop while libuv rebuilds the process's one
-	 * FSEvents stream (up to seconds each while `fseventsd` is busy, ADR 0006), so a mount costs one close, not one
-	 * per folder. Elsewhere a recursive watch arms every folder below, excluded ones included (Linux), so folders are
-	 * watched one by one, never an excluded one.
+	 * Default: on macOS, where closing a watcher blocks the event loop while libuv rebuilds the process's one FSEvents
+	 * stream (up to seconds each while `fseventsd` is busy, ADR 0006), so a mount costs one close, not one per folder;
+	 * and on Windows, which watches a tree itself and holds no handle below (ADR 0036). On Linux a recursive watch arms
+	 * every folder below, excluded ones included, so folders are watched one by one, never an excluded one.
 	 */
 	readonly recursive?: boolean;
+	/**
+	 * Whether every folder of the project is watched through one recursive watcher on the project root, its events
+	 * routed here to each folder's listener, rather than by a watcher of its own. Default: on Windows only, where a
+	 * handle open on a folder stops every folder above it from being renamed (a project moved for a relocate, a
+	 * restore), while the root's own handle, opened with delete sharing, doesn't stop the root's move. A folder outside
+	 * the root's tree (a mount reached through a link) still gets a watcher of its own.
+	 */
+	readonly shared?: boolean;
 	/** Tests only: what opens a watcher, to see which folders are watched. */
 	readonly watch?: (
 		path: string,
@@ -128,10 +136,13 @@ export interface WatchOptions {
  * doesn't exist yet isn't watched: the four are picked up when `.shipfr/` reports them, and `current()` turns false
  * when any appears.
  *
- * With `mounts`, it also watches the mounts' documents (SHIP-13.12). On macOS (`recursive`), each folder mount by one
- * recursive watcher on its folder, dropping any path under an excluded one before anything else; elsewhere each
- * folder the walk of a mount enters (`scanMount`, so never an excluded one), one by one, up to the cap. A file mount
- * watches its folder, not recursively, for its own name only.
+ * With `mounts`, it also watches the mounts' documents (SHIP-13.12). On macOS and Windows (`recursive`), each folder
+ * mount by one recursive watcher on its folder, dropping any path under an excluded one before anything else; on
+ * Linux each folder the walk of a mount enters (`scanMount`, so never an excluded one), one by one, up to the cap. A
+ * file mount watches its folder, not recursively, for its own name only.
+ *
+ * On Windows (`shared`), each of those watchers is a route of one recursive watcher on the project root, so no handle
+ * is held below the root and the project, its `.shipfr/` or a mount can be moved while it is watched (ADR 0036).
  */
 export function watchProjectFolders(
 	root: string,
@@ -144,7 +155,9 @@ export function watchProjectFolders(
 		((path: string, listener: (type: string, name: string | null) => void, recursive: boolean) =>
 			watch(path, { persistent: true, recursive }, listener));
 	const cap = options.mountFolderCap ?? MOUNT_FOLDER_CAP;
-	const recursive = options.recursive ?? platform() === "darwin";
+	const os = platform();
+	const shared = options.shared ?? os === "win32";
+	const recursive = options.recursive ?? (os === "darwin" || os === "win32");
 	const shipfr = join(root, ".shipfr");
 	const issues = join(shipfr, "issues");
 	const workflows = join(shipfr, "workflows");
@@ -160,20 +173,20 @@ export function watchProjectFolders(
 	const requests = join(shipfr, "requests");
 	const controls = join(shipfr, "controls");
 	let closed = false;
-	let top: FSWatcher | null = null;
-	let inner: FSWatcher | null = null;
-	let flows: FSWatcher | null = null;
-	let marks: FSWatcher | null = null;
-	let plans: FSWatcher | null = null;
-	let rounds: FSWatcher | null = null;
-	let ships: FSWatcher | null = null;
-	let lenses: FSWatcher | null = null;
-	let notes: FSWatcher | null = null;
-	let verdicts: FSWatcher | null = null;
-	let proofs: FSWatcher | null = null;
-	let links: FSWatcher | null = null;
-	let asks: FSWatcher | null = null;
-	let stops: FSWatcher | null = null;
+	let top: Watcher | null = null;
+	let inner: Watcher | null = null;
+	let flows: Watcher | null = null;
+	let marks: Watcher | null = null;
+	let plans: Watcher | null = null;
+	let rounds: Watcher | null = null;
+	let ships: Watcher | null = null;
+	let lenses: Watcher | null = null;
+	let notes: Watcher | null = null;
+	let verdicts: Watcher | null = null;
+	let proofs: Watcher | null = null;
+	let links: Watcher | null = null;
+	let asks: Watcher | null = null;
+	let stops: Watcher | null = null;
 	let topId = identity(shipfr);
 	let innerId = identity(issues);
 	let flowsId = identity(workflows);
@@ -191,7 +204,7 @@ export function watchProjectFolders(
 
 	let mountSet: readonly WatchMount[] = mounts;
 	/** The watched mount folders, by real path. */
-	const mountWatchers = new Map<string, { folder: MountFolder; watcher: FSWatcher | null }>();
+	const mountWatchers = new Map<string, { folder: MountFolder; watcher: Watcher | null }>();
 	let mountScan: MountsScan = emptyScan();
 
 	const closeAll = (): void => {
@@ -226,17 +239,22 @@ export function watchProjectFolders(
 		stops = null;
 		for (const { watcher } of mountWatchers.values()) watcher?.close();
 		mountWatchers.clear();
+		routes.clear();
+		deepRoutes.clear();
+		rootWatcher?.close();
+		rootWatcher = null;
 	};
 	const fail = (error: unknown): void => {
 		if (closed) return;
 		closeAll();
 		onHint({ kind: "failed", message: error instanceof Error ? error.message : String(error) });
 	};
-	const open = (
+	/** A watcher of its own on `path`; null when there is no folder there (or it failed, reported once the caller has it). */
+	const own = (
 		path: string,
 		listener: (name: string | null) => void,
-		deep = false,
-	): FSWatcher | null => {
+		deep: boolean,
+	): Watcher | null => {
 		try {
 			const watcher = startWatch(
 				path,
@@ -254,6 +272,108 @@ export function watchProjectFolders(
 			queueMicrotask(() => fail(error));
 			return null;
 		}
+	};
+
+	// With `shared`: the one recursive watcher on the root, and the folders it stands in for, by their path relative to
+	// the root (`/`-separated, "" for the root; case folded on Windows, whose names are): those watched by name, and
+	// those watched with everything below.
+	let rootWatcher: FSWatcher | null = null;
+	let realRoot: string | null = null;
+	const routes = new Map<string, Set<Route>>();
+	const deepRoutes = new Set<Route>();
+
+	/** An event from the root's watcher, given to each folder's listener as that folder's own watcher would. */
+	const dispatch = (type: string, name: string | null): void => {
+		if (closed) return;
+		if (name === null) {
+			// The system gave no name (an overflow on Windows): every folder hears it, as each watcher would.
+			for (const route of [...deepRoutes, ...[...routes.values()].flatMap((set) => [...set])]) {
+				route.listener(null);
+			}
+			return;
+		}
+		const parts = name.split(sep === "\\" ? /[\\/]/ : "/").filter((part) => part !== "");
+		if (parts.length === 0) return;
+		const full = fold(parts.join("/"));
+		const named = routes.get(fold(parts.slice(0, -1).join("/")));
+		const below = [...deepRoutes].filter(
+			(route) => route.key === "" || full.startsWith(`${route.key}/`),
+		);
+		if (named === undefined && below.length === 0) return;
+		// A folder's content changing changes its own write time on Windows, a `change` for the folder in its parent:
+		// it says nothing the folder's own events don't, and taking it for the folder replaced would watch it again.
+		if (type === "change" && isFolder(join(root, ...parts))) return;
+		const last = parts.at(-1) ?? "";
+		for (const route of [...(named ?? [])]) route.listener(last);
+		for (const route of below) {
+			const depthOf = route.key === "" ? 0 : route.key.split("/").length;
+			route.listener(parts.slice(depthOf).join(sep));
+		}
+	};
+
+	/**
+	 * `path` watched through the root's watcher; null when there is no folder there, and "outside" when it isn't the
+	 * folder at that place in the root's tree (a link leads elsewhere), which the root's watcher doesn't see.
+	 */
+	const routed = (
+		path: string,
+		listener: (name: string | null) => void,
+		deep: boolean,
+	): Watcher | null | "outside" => {
+		if (!isFolder(path)) return null;
+		const rel = relative(root, path);
+		if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return "outside";
+		realRoot ??= realOrNull(root);
+		if (realRoot === null) return null;
+		const real = realOrNull(path);
+		if (real === null) return null;
+		if (real !== (rel === "" ? realRoot : join(realRoot, rel))) return "outside";
+		if (rootWatcher === null) {
+			try {
+				rootWatcher = startWatch(root, dispatch, true);
+				rootWatcher.on("error", fail);
+			} catch (error) {
+				const code = errorCode(error);
+				if (code === "ENOENT" || code === "ENOTDIR") return null;
+				queueMicrotask(() => fail(error));
+				return null;
+			}
+		}
+		const key = fold(
+			rel
+				.split(sep)
+				.filter((part) => part !== "")
+				.join("/"),
+		);
+		const route: Route = { key, listener: (name) => listener(name) };
+		if (deep) deepRoutes.add(route);
+		else {
+			const set = routes.get(key) ?? new Set<Route>();
+			set.add(route);
+			routes.set(key, set);
+		}
+		return {
+			close: () => {
+				if (deep) deepRoutes.delete(route);
+				else {
+					const set = routes.get(key);
+					set?.delete(route);
+					if (set?.size === 0) routes.delete(key);
+				}
+			},
+		};
+	};
+
+	const open = (
+		path: string,
+		listener: (name: string | null) => void,
+		deep = false,
+	): Watcher | null => {
+		if (shared) {
+			const watcher = routed(path, listener, deep);
+			if (watcher !== "outside") return watcher;
+		}
+		return own(path, listener, deep);
 	};
 
 	const armIssues = (): void => {
@@ -527,7 +647,7 @@ export function watchProjectFolders(
 				continue;
 			}
 			had?.watcher?.close();
-			const entry: { folder: MountFolder; watcher: FSWatcher | null } = { folder, watcher: null };
+			const entry: { folder: MountFolder; watcher: Watcher | null } = { folder, watcher: null };
 			mountWatchers.set(real, entry);
 			entry.watcher = open(
 				folder.location,
@@ -662,6 +782,30 @@ export function watchProjectFolders(
 				: { total: mountScan.total, watched: mountWatchers.size },
 		close: closeAll,
 	};
+}
+
+/** What closes a folder's watch: its own watcher, or its place among the shared watcher's routes. */
+interface Watcher {
+	close(): void;
+}
+
+/** A folder the shared watcher stands in for: its path relative to the root, and its listener. */
+interface Route {
+	readonly key: string;
+	readonly listener: (name: string | null) => void;
+}
+
+/** A route's key as it is compared: Windows' names are told apart without their case. */
+function fold(key: string): string {
+	return sep === "\\" ? key.toLowerCase() : key;
+}
+
+function isFolder(path: string): boolean {
+	try {
+		return statSync(path).isDirectory();
+	} catch {
+		return false;
+	}
 }
 
 /** A mount folder to watch: where it is, its path relative to the project root and to its mount, and its filter. */

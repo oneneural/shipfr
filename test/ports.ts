@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 
 // Every test listener in the workspace takes its port from here, so no two pickers share ports without knowing.
@@ -85,6 +86,33 @@ export function portRefused(failure: unknown): boolean {
 	if (typeof failure !== "object" || failure === null) return false;
 	const { code, message } = failure as { code?: unknown; message?: unknown };
 	return code === "EADDRINUSE" || code === "EACCES" || portRefused(message);
+}
+
+/**
+ * Why port 1 can't show a refused port here, if it can't: Windows and macOS refuse no low port, root may bind it, and
+ * a Linux whose unprivileged ports start at 1 lets anyone.
+ */
+export function lowPortWhy(): string | undefined {
+	if (process.platform === "win32")
+		return "Windows refuses no low port, and its excluded ranges differ per machine";
+	if (process.getuid?.() === 0) return "root may listen on any port";
+	if (process.platform === "darwin") return "macOS lets every user listen on a low port";
+	if (process.platform !== "linux") return undefined;
+	try {
+		const start = Number(readFileSync("/proc/sys/net/ipv4/ip_unprivileged_port_start", "utf8"));
+		return start <= 1 ? "this Linux lets every user listen on port 1" : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Whether a ShipFR service's refusal to start, by its `details.reason`, means the port can't be had here: taken
+ * (`port_in_use`), or refused by the system (`port_reserved`: EACCES, a port in a range Windows reserves), whose message
+ * no longer quotes the system's words.
+ */
+export function portUnavailable(reason: unknown): boolean {
+	return reason === "port_in_use" || reason === "port_reserved";
 }
 
 /**
