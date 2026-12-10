@@ -1,12 +1,12 @@
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { link, open, rename, unlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
 import { createServiceFiles, createServiceSettings, type FileOps } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { testPorts } from "../../../test/ports.ts";
+import { tempRoot } from "../../../test/temp.ts";
 import { createServiceControl } from "../src/service-control.ts";
 import { portInUse } from "./service-harness.ts";
 
@@ -61,7 +61,7 @@ const controlFor = (data: string, fileOps?: FileOps) =>
 
 describe("two services starting at once", () => {
 	it("the second waits while the first's lock is created but not yet written, then gets the first", async () => {
-		const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-race-")));
+		const root = tempRoot("shipfr-race-");
 		made.push(root);
 		const data = join(root, "data");
 		const lockPath = join(data, "service", "service.lock");

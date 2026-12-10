@@ -12,7 +12,6 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
 import type { ActivityRecord } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { spawns } from "../../../test/timeouts.ts";
@@ -536,7 +535,8 @@ describe("a log ShipFR can't use", () => {
 
 describe("processes recording at once", spawns, () => {
 	it("keeps every entry of two processes writing a new log at the same moment, 5 of 5", async () => {
-		const module = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+		// A file URL: import() takes no bare Windows path (D:\...), only a URL (SHIP-364.12).
+		const module = new URL("../src/index.ts", import.meta.url).href;
 		for (let round = 0; round < 5; round += 1) {
 			const data = tempFolder();
 			const start = Date.now() + 400;

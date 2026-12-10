@@ -4,20 +4,18 @@ import {
 	existsSync,
 	lstatSync,
 	mkdirSync,
-	mkdtempSync,
 	readdirSync,
 	readFileSync,
-	realpathSync,
 	rmSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Envelope, FailureEnvelope, SuccessEnvelope } from "@shipfr/contracts";
 import type { UpgradePorts } from "@shipfr/core";
 import type { FileOps } from "@shipfr/store";
 import { afterAll, afterEach, expect } from "vitest";
-import { logMachine, stopServices } from "../../../test/services.ts";
+import { logMachine, type StopOptions, stopServices } from "../../../test/services.ts";
+import { tempRoot } from "../../../test/temp.ts";
 import { main } from "../src/compose.ts";
 import { TEST_STEP } from "./upgrade-step.ts";
 
@@ -34,14 +32,20 @@ const made: string[] = [];
 const everMade: string[] = [];
 
 /**
- * Stops every service of a machine's data folder, however it was started (a test, `shipfr open`, an MCP server), one
- * that no lock names yet included, then removes the machine. This runs after the test file's own afterEach hooks (they
- * close its MCP clients and child processes), and again after the file for every machine it made (SHIP-280).
+ * Stops every service of the machines' data folders, however it was started (a test, `shipfr open`, an MCP server),
+ * one that no lock names yet included, then removes the machines. This runs after the test file's own afterEach hooks
+ * (they close its MCP clients and child processes), and again after the file for every machine it made (SHIP-280).
+ * It reads the process list once however many machines there are (`service-teardown.test.ts`).
  */
-async function clear(folders: readonly string[]): Promise<void> {
+export async function clear(folders: readonly string[], options?: StopOptions): Promise<void> {
+	// One read of the process list for every machine: on Windows each read is a PowerShell process.
+	await stopServices(
+		folders.map((folder) => join(folder, "home", "shipfr-data")),
+		options,
+	);
 	for (const folder of folders) {
-		await stopServices(join(folder, "home", "shipfr-data"));
-		rmSync(folder, { recursive: true, force: true });
+		// Retried: on Windows a process just stopped can hold the folder for a moment (EPERM, EBUSY).
+		rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
 	}
 }
 
@@ -61,7 +65,7 @@ const NOW = new Date("2026-11-29T12:00:00.500Z");
  * folders copied byte for byte from the fixtures. Nothing touches the real home.
  */
 export function machine() {
-	const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-e2e-")));
+	const root = tempRoot("shipfr-e2e-");
 	made.push(root);
 	everMade.push(root);
 	const { testPath, currentTestName } = expect.getState();

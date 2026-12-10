@@ -3,8 +3,17 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { PLATFORM_AREAS, PLATFORM_FILES, platformFiles } from "../../../test/platform.ts";
-import { isService, processListing, servicesIn, setup } from "../../../test/services.ts";
+import {
+	descendantsOf,
+	isService,
+	type Listed,
+	processesIn,
+	processListing,
+	servicesIn,
+	setup,
+} from "../../../test/services.ts";
 import { skipped, skipReason } from "../../../test/skips.ts";
+import { crashLine, diedAt } from "./crash-point.ts";
 
 // SHIP-364.2, ADR 0036: the platform suite holds the tests of the seven areas, and every skip in it says why, so a run
 // on a machine nobody can look at (windows-latest) shows what it didn't test and the reason.
@@ -116,12 +125,12 @@ describe("a skip's reason", () => {
 describe("the tests' setup on Windows, faked here", () => {
 	const app = "D:\\a\\shipfr\\shipfr\\apps\\shipfr";
 
-	it("lists node processes through PowerShell's CIM, the script encoded, and ps elsewhere", () => {
+	it("lists node processes through PowerShell's CIM, the script encoded and without progress output, and ps elsewhere", () => {
 		const [program, args] = processListing("win32");
 		expect(program).toBe("powershell.exe");
 		expect(args.slice(0, 3)).toStrictEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
 		expect(Buffer.from(args[3] ?? "", "base64").toString("utf16le")).toBe(
-			"Get-CimInstance Win32_Process -Filter \"Name = 'node.exe'\" | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.CommandLine }",
+			"$ProgressPreference = 'SilentlyContinue'; Get-CimInstance Win32_Process -Filter \"Name = 'node.exe'\" | ForEach-Object { '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, $(if ($_.CreationDate) { [long][math]::Floor($_.CreationDate.ToFileTimeUtc() / 10000) } else { 0 }), $_.CommandLine }",
 		);
 		expect(processListing("linux")).toStrictEqual([
 			"ps",
@@ -131,11 +140,11 @@ describe("the tests' setup on Windows, faked here", () => {
 
 	it("finds this checkout's services in Windows' listing: backslashes, any case, quoted paths, CRLF", () => {
 		const listing = [
-			'4120 "C:\\hostedtoolcache\\windows\\node\\26.13.1\\x64\\node.exe" D:\\a\\shipfr\\shipfr\\apps\\shipfr\\dist\\bin.js service start --foreground',
-			'4188 "C:\\node.exe" "d:\\A\\shipfr\\shipfr\\apps\\shipfr\\dist\\bin.js" service start --foreground',
-			"4200 C:\\node.exe D:\\a\\shipfr\\shipfr\\apps\\shipfr\\dist\\bin.js mcp start",
-			"4300 C:\\node.exe D:\\other\\apps\\shipfr\\dist\\bin.js service start --foreground",
-			"4400 ",
+			'4120 900 13410000000000 "C:\\hostedtoolcache\\windows\\node\\26.13.1\\x64\\node.exe" D:\\a\\shipfr\\shipfr\\apps\\shipfr\\dist\\bin.js service start --foreground',
+			'4188 900 13410000000001 "C:\\node.exe" "d:\\A\\shipfr\\shipfr\\apps\\shipfr\\dist\\bin.js" service start --foreground',
+			"4200 900 13410000000002 C:\\node.exe D:\\a\\shipfr\\shipfr\\apps\\shipfr\\dist\\bin.js mcp start",
+			"4300 900 13410000000003 C:\\node.exe D:\\other\\apps\\shipfr\\dist\\bin.js service start --foreground",
+			"4400 900 0 ",
 			"",
 		].join("\r\n");
 		expect(servicesIn(listing, app, "win32").map((service) => service.pid)).toStrictEqual([
@@ -155,6 +164,54 @@ describe("the tests' setup on Windows, faked here", () => {
 				"linux",
 			),
 		).toBe(false);
+	});
+
+	it("reads each process's parent and start from Windows' listing, and only the command line elsewhere", () => {
+		expect(
+			processesIn("4120 900 13410000000000 C:\\node.exe a.js\r\n4400 900 0 \r\n", "win32"),
+		).toStrictEqual([
+			{ pid: 4120, parent: 900, started: 13410000000000, command: "C:\\node.exe a.js" },
+			{ pid: 4400, parent: 900, started: null, command: "" },
+		]);
+		expect(processesIn("  77 /usr/bin/node a.js\n", "linux")).toStrictEqual([
+			{ pid: 77, parent: null, started: null, command: "/usr/bin/node a.js" },
+		]);
+	});
+
+	it("finds what the worker started, through processes still running, never a process older than its parent", () => {
+		const at = (pid: number, parent: number, started: number): Listed => ({
+			pid,
+			parent,
+			started,
+			command: "node",
+		});
+		const listed = [
+			at(10, 1, 100), // the worker
+			at(11, 10, 110), // a service it started itself
+			at(12, 10, 120), // an MCP server
+			at(13, 12, 130), // the service that server started
+			at(14, 10, 50), // older than the worker: its parent was an earlier process with the worker's pid
+			at(15, 14, 140), // started by that one, so not the worker's either
+			at(16, 99, 160), // its parent exited: it can't be traced to the worker
+			at(17, 13, 170),
+		];
+		expect([...descendantsOf(10, listed)].sort()).toStrictEqual([11, 12, 13, 17]);
+		expect(descendantsOf(99, listed)).toStrictEqual(new Set([16]));
+		expect(descendantsOf(10, [at(10, 11, 100), at(11, 10, 110)])).toStrictEqual(new Set([11]));
+	});
+
+	it("knows a crash point's kill: SIGKILL on POSIX, exit code 1 on Windows, after the point's own line", () => {
+		const stderr = `warning: something\n${crashLine("renamed")}\n`;
+		expect(diedAt({ code: null, signal: "SIGKILL", stderr }, "renamed", "linux")).toBe(true);
+		expect(diedAt({ code: 1, signal: null, stderr }, "renamed", "win32")).toBe(true);
+		// Another point, a plain failure, or a kill of the other platform's form is not the crash point.
+		expect(diedAt({ code: 1, signal: null, stderr }, "temp", "win32")).toBe(false);
+		expect(diedAt({ code: 1, signal: null, stderr: "error: failed\n" }, "renamed", "win32")).toBe(
+			false,
+		);
+		expect(diedAt({ code: 1, signal: null, stderr }, "renamed", "linux")).toBe(false);
+		expect(diedAt({ code: 0, signal: null, stderr }, "renamed", "win32")).toBe(false);
+		expect(diedAt({ code: null, signal: "SIGKILL", stderr: "" }, "renamed", "darwin")).toBe(false);
 	});
 
 	it("starts the run when the process list can't be read, as with no ps, and leaves the end check out", async () => {

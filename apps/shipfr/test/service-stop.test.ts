@@ -1,10 +1,10 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
 import { createServiceFiles, createServiceSettings } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
+import { tempRoot } from "../../../test/temp.ts";
 import { createServiceControl } from "../src/service-control.ts";
 import { serveOnTestPort } from "./service-harness.ts";
 
@@ -22,7 +22,7 @@ const api = Object.fromEntries(
 
 describe("service stop", () => {
 	it("waits for the service's pid to exit after its lock is released, before answering", async () => {
-		const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-stop-")));
+		const root = tempRoot("shipfr-stop-");
 		made.push(root);
 		const files = createServiceFiles(join(root, "data"));
 		// The service runs in this process, so its pid lives on; the check says it runs for five more polls.
@@ -50,7 +50,7 @@ describe("service stop", () => {
 	});
 
 	it("waits for a service whose watchers take longer than 10 s to close, and answers stopped (SHIP-275)", async () => {
-		const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-stop-")));
+		const root = tempRoot("shipfr-stop-");
 		made.push(root);
 		const files = createServiceFiles(join(root, "data"));
 		// On a busy macOS closing a file watcher blocks for seconds (ADR 0006): this one's close takes 10.5 s, past
