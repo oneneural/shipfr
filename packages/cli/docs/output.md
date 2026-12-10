@@ -54,6 +54,9 @@ The CLI's command table (`src/commands/table.ts`) gives each command its name, s
 ## Completion
 
 `shipfr completion bash|zsh|fish|powershell` prints a shell script on stdout, made from the command table ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#completion-ship-99-call-2)); its first line names the ShipFR version it came from.
+PowerShell's script registers one native completer for `shipfr`, `shipfr.cmd` and `shipfr.ps1` and runs in a scope of its own, so in PowerShell 7 it defines nothing else.
+Windows PowerShell 5.1 calls no native completer for a bare `--` (PowerShell 6.0 added that), so there the script also defines `TabExpansion`, which 5.1 calls before its own completion.
+It answers a bare `--` after shipfr through the same completer and passes every other line to the `TabExpansion` defined before it.
 Another shell is a usage error (`invalid_input`, exit 2). `--json` gives the script in an envelope:
 
 ```json

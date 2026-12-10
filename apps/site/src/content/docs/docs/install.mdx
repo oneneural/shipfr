@@ -67,6 +67,8 @@ Add-Content $PROFILE 'shipfr completion powershell | Out-String | Invoke-Express
 
 The first line makes your profile's folder, which a new Windows account doesn't have yet. PowerShell loads no profile while its execution policy is Restricted, the default for Windows PowerShell 5.1: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` lets it load your own.
 
+In Windows PowerShell 5.1 the script also defines a `TabExpansion` function, because 5.1 calls no completer for a bare `--`: it answers that word after `shipfr` and passes every other line to the `TabExpansion` you had before, if any.
+
 The script never runs ShipFR when you press Tab, so it doesn't complete project keys or issue IDs. Make it again after an upgrade; `shipfr completion --help` has the other ways to load it.
 
 When a command fails, it says what happened, whether anything was written, and ends with the next step to take:
