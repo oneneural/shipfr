@@ -42,6 +42,7 @@ import {
 	bin,
 	type Machine,
 	portTaken,
+	ranAs,
 	serviceFiles,
 	shipfr,
 	startService,
@@ -152,8 +153,9 @@ async function servicePid(m: Machine): Promise<number> {
 
 function cli<T>(args: readonly string[], cwd: string, m: Machine): SuccessEnvelope<T> {
 	const run = shipfr([...args, "--json"], cwd, m);
+	if (run.code === null) throw new Error(ranAs(run));
 	const envelope = JSON.parse(run.stdout) as Envelope<T>;
-	if (!envelope.ok) throw new Error(run.stdout);
+	if (!envelope.ok) throw new Error(ranAs(run));
 	return envelope;
 }
 
@@ -187,7 +189,8 @@ async function running(fixture = "atlas"): Promise<{ m: M; project: string }> {
 function registered(fixture = "atlas"): { m: M; project: string } {
 	const m = machine();
 	const project = m.project(fixture);
-	expect(shipfr(["project", "add"], project, m).code).toBe(0);
+	const add = shipfr(["project", "add"], project, m);
+	expect(add.code, `the test's setup, before any MCP server runs: ${ranAs(add)}`).toBe(0);
 	return { m, project };
 }
 
@@ -387,10 +390,27 @@ describe("shipfr mcp start (AC1)", () => {
 		const pid = agent.transport.pid;
 		if (pid === null) throw new Error("no pid");
 		await servicePid(m);
+		// The SDK's close ends the server's stdin, then kills it if it still runs 2 s later (SIGTERM, then SIGKILL), so
+		// only its own exit code says it exited by itself. The SDK keeps the process to itself: read it before closing.
+		const server = (agent.transport as unknown as { _process?: ChildProcess })._process;
+		if (server === undefined)
+			throw new Error("the SDK's transport no longer keeps its process as _process");
+		const ended = new Promise<string>((resolve) => {
+			if (server.exitCode !== null || server.signalCode !== null)
+				resolve(`had already ended (code ${server.exitCode}, signal ${server.signalCode})`);
+			server.once("exit", (code, signal) => resolve(`exited with code ${code}, signal ${signal}`));
+		});
 		const closing = Date.now();
 		await agent.client.close();
-		await until(() => !alive(pid), 2_000);
-		expect(Date.now() - closing).toBeLessThan(2_000);
+		await until(() => !alive(pid), 2_000).catch(() => undefined);
+		const took = Date.now() - closing;
+		const how = alive(pid)
+			? `still ran ${took} ms after its client closed`
+			: `${await ended} ${took} ms after its client closed`;
+		const why = `the MCP server (pid ${pid}) ${how}; its stderr:\n${agent.stderr || "(none)"}`;
+		expect(alive(pid), why).toBe(false);
+		expect(server.exitCode, why).toBe(0);
+		expect(took, why).toBeLessThan(2_000);
 		expect(cli<{ running: boolean }>(["service", "status"], m.home, m).data.running).toBe(true);
 	});
 

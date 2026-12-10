@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
@@ -13,7 +14,9 @@ import {
 	setup,
 } from "../../../test/services.ts";
 import { skipped, skipReason } from "../../../test/skips.ts";
+import { tempRoot } from "../../../test/temp.ts";
 import { crashLine, diedAt } from "./crash-point.ts";
+import { ending, ranAs, shipfr } from "./service-harness.ts";
 
 // SHIP-364.2, ADR 0036: the platform suite holds the tests of the seven areas, and every skip in it says why, so a run
 // on a machine nobody can look at (windows-latest) shows what it didn't test and the reason.
@@ -302,6 +305,53 @@ describe("the tests' setup on Windows, faked here", () => {
 			USERPROFILE: "D:\\u",
 		});
 		expect(childEnv({ ...env, SHIPFR_ACTOR: undefined }, "linux", parent)).toStrictEqual(env);
+	});
+});
+
+// The second Windows run failed mcp.test.ts in its setup with only "expected null to be +0": a `shipfr` run killed at the
+// harness's timeout, its stderr thrown away. A failed run now says how it ended and what it printed.
+describe("a run's ending, in a failure's message", () => {
+	const add = ["project", "add"];
+
+	it("tells a run killed at the timeout, a signal, one that never started and an exit code apart", () => {
+		const timedOut = Object.assign(new Error("spawnSync node ETIMEDOUT"), { code: "ETIMEDOUT" });
+		expect(ending(add, { status: null, signal: "SIGTERM", error: timedOut }, 30_004)).toBe(
+			"`shipfr project add` was still running after 30000 ms and was killed (SIGTERM)",
+		);
+		const missing = Object.assign(new Error("spawnSync node ENOENT"), { code: "ENOENT" });
+		expect(ending(add, { status: null, signal: null, error: missing }, 3)).toBe(
+			"`shipfr project add` could not run: spawnSync node ENOENT",
+		);
+		expect(ending(add, { status: null, signal: "SIGKILL" }, 812)).toBe(
+			"`shipfr project add` was killed by SIGKILL after 812 ms",
+		);
+		expect(ending(add, { status: 1, signal: null }, 640)).toBe(
+			"`shipfr project add` exited 1 after 640 ms",
+		);
+	});
+
+	it("gives a real run's ending with its stderr and stdout, and still compares as code, stdout and stderr", () => {
+		const root = tempRoot("shipfr-ending-");
+		try {
+			const entry = join(root, "entry.mjs");
+			writeFileSync(
+				entry,
+				'process.stdout.write("out"); process.stderr.write("why"); process.exit(3);\n',
+			);
+			const run = shipfr(add, root, { home: root, data: root }, {}, entry);
+			expect(run).toStrictEqual({ code: 3, stdout: "out", stderr: "why" });
+			expect(ranAs(run)).toMatch(
+				/^`shipfr project add` exited 3 after \d+ ms\nstderr: why\nstdout: out$/,
+			);
+			// A run that never started (here its folder is missing) has no output to show, and says so.
+			const nowhere = shipfr(add, join(root, "gone"), { home: root, data: root }, {}, entry);
+			expect(nowhere.code).toBeNull();
+			expect(ranAs(nowhere)).toMatch(
+				/^`shipfr project add` could not run: spawnSync .+ ENOENT\nstderr: \(none\)\nstdout: \(none\)$/,
+			);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
 
