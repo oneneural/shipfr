@@ -14,10 +14,10 @@ import { fileURLToPath } from "node:url";
 // A ShipFR service a test starts runs on its own (detached, stopping only after 30 minutes idle), so a test that fails
 // or times out before stopping it leaves it running after the run, its temporary folder gone (SHIP-280). Two things
 // stop that:
-// - `stopServices` stops every service of one test machine's data folder, whoever started it (a test, `shipfr open`, or
+// - `stopServices` stops every service of test machines' data folders, whoever started it (a test, `shipfr open`, or
 //   an MCP server that started it on its own), one still starting that no lock names yet included; apps/shipfr's
-//   harness calls it for every machine after each test and again after each file, for a test still running past its
-//   timeout.
+//   harness calls it once for a test's machines after the test, and once for all the file's machines after the file,
+//   for a test still running past its timeout.
 // - this file is the run's Vitest globalSetup: at the end of the run it stops any service of this checkout the run
 //   started that still runs, names each with the test that made its machine, and fails the run.
 
@@ -45,13 +45,15 @@ export interface Listed extends Service {
 
 /** The program and arguments that run a PowerShell script, encoded so no quoting reaches it. */
 function powershell(script: string): [string, string[]] {
+	// No progress records: they would reach the run's log as CLIXML ("Preparing modules for first use").
+	const quiet = `$ProgressPreference = 'SilentlyContinue'; ${script}`;
 	return [
 		"powershell.exe",
 		[
 			"-NoProfile",
 			"-NonInteractive",
 			"-EncodedCommand",
-			Buffer.from(script, "utf16le").toString("base64"),
+			Buffer.from(quiet, "utf16le").toString("base64"),
 		],
 	];
 }
@@ -139,9 +141,14 @@ export function isService(
 }
 
 /** The processes now running, as `processListing` lists them on this platform. */
-function processesNow(): Listed[] {
+export function processesNow(): Listed[] {
 	const [program, args] = processListing(process.platform);
-	const listing = execFileSync(program, args, { encoding: "utf8", windowsHide: true });
+	// Its standard error is kept, not passed on, so nothing the listing prints reaches the run's report.
+	const listing = execFileSync(program, args, {
+		encoding: "utf8",
+		windowsHide: true,
+		stdio: ["ignore", "pipe", "pipe"],
+	});
 	return processesIn(listing, process.platform);
 }
 
@@ -161,11 +168,12 @@ export function parentOf(pid: number): number | null {
 	return parent === "" ? null : Number(parent);
 }
 
-/** Whether `pid` is now a service of this checkout (a pid in a stale lock may have gone to another process). */
+/**
+ * Whether `pid` is now a service of this checkout (a pid in a stale lock may have gone to another process), asked of
+ * `ps` on macOS and Linux.
+ */
 function isOurService(pid: number): boolean {
 	try {
-		if (process.platform === "win32")
-			return runningServices().some((service) => service.pid === pid);
 		const command = execFileSync("ps", ["-ww", "-o", "args=", "-p", String(pid)], {
 			encoding: "utf8",
 		});
@@ -219,49 +227,70 @@ function pidIn(path: string): number | null {
 	}
 }
 
+/** How `stopServices` reads and judges the process list; tests count the reads and fake the platform. */
+export interface StopOptions {
+	/** How long a lock still being written is waited for. */
+	readonly ms?: number;
+	/** Reads the running processes, as `processListing` lists them. */
+	readonly list?: () => Listed[];
+	/** The platform whose rules find a folder's services. */
+	readonly platform?: NodeJS.Platform;
+}
+
 /**
- * Stops every service of this checkout for the data folder, however it was started: those its service lock or record
- * names, and every other one whose SHIPFR_HOME is the folder. A lock still being written (a start under way) is
- * waited for, up to `ms`. Windows can't tell another process's environment, so there the other ones are every service
- * this test worker started, directly or through processes still running: a worker runs one test file, a test at a
- * time, and its teardown is for that test's machines.
+ * Stops every service of this checkout for the data folders, however it was started: those a folder's service lock or
+ * record names, and every other one whose SHIPFR_HOME is one of the folders. A lock still being written (a start under
+ * way) is waited for, up to `ms`. Windows can't tell another process's environment, so there the other ones are every
+ * service this test worker started, directly or through processes still running: a worker runs one test file, a test
+ * at a time, and its teardown is for that test's machines.
+ *
+ * The process list is read once for all the folders: on Windows each read is a PowerShell process, so a file's
+ * afterAll over 30 machines makes one, not 30.
  *
  * The lock names only the service that won it. Two MCP servers connecting at once each start one when neither finds
  * a lock yet; the loser exits once it sees the winner, but it can still be booting when the test ends. Stopped by its
  * name alone, the winner would leave the lock free for that loser, which then takes it and runs on.
  */
-export async function stopServices(dataFolder: string, ms = 5_000): Promise<void> {
-	const folder = join(dataFolder, "service");
-	const lock = join(folder, "service.lock");
+export async function stopServices(
+	dataFolders: string | readonly string[],
+	{ ms = 5_000, list = processesNow, platform = process.platform }: StopOptions = {},
+): Promise<void> {
+	const folders = typeof dataFolders === "string" ? [dataFolders] : dataFolders;
 	const deadline = Date.now() + ms;
-	while (existsSync(lock) && pidIn(lock) === null && Date.now() < deadline) await sleep(25);
-	const pids = new Set(
-		[pidIn(lock), pidIn(join(folder, "service.json"))].filter((pid) => pid !== null),
-	);
+	const pids = new Set<number>();
+	for (const dataFolder of folders) {
+		const folder = join(dataFolder, "service");
+		const lock = join(folder, "service.lock");
+		while (existsSync(lock) && pidIn(lock) === null && Date.now() < deadline) await sleep(25);
+		for (const pid of [pidIn(lock), pidIn(join(folder, "service.json"))]) {
+			if (pid !== null) pids.add(pid);
+		}
+	}
 	// A process list that can't be read now (ENOMEM or EAGAIN on a loaded machine) leaves the pids the files name, each
-	// still checked as this checkout's service before it is stopped, so the harness goes on to its next machine; the
-	// run's end check catches anything left. On Windows a start that lost the race to a service whose starter has
-	// exited is in no file and no longer this worker's: the end check catches it if it is still running then.
+	// still checked as this checkout's service before it is stopped (on macOS and Linux), so the harness goes on to its
+	// next machine; the run's end check catches anything left. On Windows a start that lost the race to a service whose
+	// starter has exited is in no file and no longer this worker's: the end check catches it if it is still running then.
 	let listed: Listed[] | null = null;
 	try {
-		listed = processesNow();
+		listed = list();
 	} catch {
 		// The files' pids alone.
 	}
-	const ours = listed?.filter((service) => isService(service.command, app, process.platform));
-	if (process.platform === "win32" && listed !== null) {
+	const windows = platform === "win32";
+	const ours = listed?.filter((service) => isService(service.command, app, platform)) ?? [];
+	if (windows && listed !== null) {
 		const started = descendantsOf(process.pid, listed);
-		for (const service of ours ?? []) if (started.has(service.pid)) pids.add(service.pid);
-	} else {
-		for (const service of ours ?? []) {
-			if (dataFolderOf(service.pid) === dataFolder) pids.add(service.pid);
+		for (const service of ours) if (started.has(service.pid)) pids.add(service.pid);
+	} else if (!windows) {
+		const wanted = new Set(folders);
+		for (const service of ours) {
+			const data = dataFolderOf(service.pid);
+			if (data !== null && wanted.has(data)) pids.add(service.pid);
 		}
 	}
-	// On Windows the listing just read tells which pids are services; elsewhere `ps` asks for each.
+	// On Windows the listing just read tells which pids are services, with no second read; elsewhere `ps` asks for each.
 	const isOurs = (pid: number): boolean =>
-		process.platform === "win32" && ours !== undefined
-			? ours.some((service) => service.pid === pid)
-			: isOurService(pid);
+		windows ? ours.some((service) => service.pid === pid) : isOurService(pid);
 	await Promise.all([...pids].filter((pid) => alive(pid) && isOurs(pid)).map((pid) => stop(pid)));
 }
 

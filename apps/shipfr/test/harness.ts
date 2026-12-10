@@ -14,7 +14,7 @@ import type { Envelope, FailureEnvelope, SuccessEnvelope } from "@shipfr/contrac
 import type { UpgradePorts } from "@shipfr/core";
 import type { FileOps } from "@shipfr/store";
 import { afterAll, afterEach, expect } from "vitest";
-import { logMachine, stopServices } from "../../../test/services.ts";
+import { logMachine, type StopOptions, stopServices } from "../../../test/services.ts";
 import { tempRoot } from "../../../test/temp.ts";
 import { main } from "../src/compose.ts";
 import { TEST_STEP } from "./upgrade-step.ts";
@@ -32,13 +32,18 @@ const made: string[] = [];
 const everMade: string[] = [];
 
 /**
- * Stops every service of a machine's data folder, however it was started (a test, `shipfr open`, an MCP server), one
- * that no lock names yet included, then removes the machine. This runs after the test file's own afterEach hooks (they
- * close its MCP clients and child processes), and again after the file for every machine it made (SHIP-280).
+ * Stops every service of the machines' data folders, however it was started (a test, `shipfr open`, an MCP server),
+ * one that no lock names yet included, then removes the machines. This runs after the test file's own afterEach hooks
+ * (they close its MCP clients and child processes), and again after the file for every machine it made (SHIP-280).
+ * It reads the process list once however many machines there are (`service-teardown.test.ts`).
  */
-async function clear(folders: readonly string[]): Promise<void> {
+export async function clear(folders: readonly string[], options?: StopOptions): Promise<void> {
+	// One read of the process list for every machine: on Windows each read is a PowerShell process.
+	await stopServices(
+		folders.map((folder) => join(folder, "home", "shipfr-data")),
+		options,
+	);
 	for (const folder of folders) {
-		await stopServices(join(folder, "home", "shipfr-data"));
 		// Retried: on Windows a process just stopped can hold the folder for a moment (EPERM, EBUSY).
 		rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
 	}

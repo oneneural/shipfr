@@ -125,12 +125,12 @@ describe("a skip's reason", () => {
 describe("the tests' setup on Windows, faked here", () => {
 	const app = "D:\\a\\shipfr\\shipfr\\apps\\shipfr";
 
-	it("lists node processes through PowerShell's CIM, the script encoded, and ps elsewhere", () => {
+	it("lists node processes through PowerShell's CIM, the script encoded and without progress output, and ps elsewhere", () => {
 		const [program, args] = processListing("win32");
 		expect(program).toBe("powershell.exe");
 		expect(args.slice(0, 3)).toStrictEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
 		expect(Buffer.from(args[3] ?? "", "base64").toString("utf16le")).toBe(
-			"Get-CimInstance Win32_Process -Filter \"Name = 'node.exe'\" | ForEach-Object { '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, $(if ($_.CreationDate) { [long][math]::Floor($_.CreationDate.ToFileTimeUtc() / 10000) } else { 0 }), $_.CommandLine }",
+			"$ProgressPreference = 'SilentlyContinue'; Get-CimInstance Win32_Process -Filter \"Name = 'node.exe'\" | ForEach-Object { '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, $(if ($_.CreationDate) { [long][math]::Floor($_.CreationDate.ToFileTimeUtc() / 10000) } else { 0 }), $_.CommandLine }",
 		);
 		expect(processListing("linux")).toStrictEqual([
 			"ps",
