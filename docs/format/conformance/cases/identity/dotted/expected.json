@@ -1,0 +1,30 @@
+{
+	"files": {
+		".shipfr/issues/ATL-42-add-email-sign-in.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/issues/ATL-42.0-not-an-id.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "id"
+				}
+			]
+		},
+		".shipfr/issues/ATL-42.1-send-the-code.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/issues/ATL-42.1.3-retry-a-failed-send.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

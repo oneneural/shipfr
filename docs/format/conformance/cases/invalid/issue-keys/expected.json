@@ -1,0 +1,88 @@
+{
+	"files": {
+		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.missing_key",
+					"severity": "error",
+					"key": "title"
+				},
+				{
+					"code": "validation.missing_key",
+					"severity": "error",
+					"key": "created_at"
+				}
+			]
+		},
+		".shipfr/issues/ATL-2-book-the-train.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "status"
+				},
+				{
+					"code": "validation.wrong_type",
+					"severity": "error",
+					"key": "priority"
+				},
+				{
+					"code": "validation.wrong_type",
+					"severity": "error",
+					"key": "blocked"
+				},
+				{
+					"code": "validation.wrong_type",
+					"severity": "error",
+					"key": "labels"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "estimate"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "due"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "type"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "blocked_type"
+				},
+				{
+					"code": "rank.invalid",
+					"severity": "warning",
+					"key": "rank"
+				}
+			]
+		},
+		".shipfr/issues/ATL-3-pack.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "uid"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "id"
+				}
+			]
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

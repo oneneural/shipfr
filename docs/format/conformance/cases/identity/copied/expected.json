@@ -1,0 +1,48 @@
+{
+	"files": {
+		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.project_mismatch",
+					"severity": "error",
+					"key": "project_uid"
+				}
+			]
+		},
+		".shipfr/issues/BKL-2-book-the-train.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.project_mismatch",
+					"severity": "error",
+					"key": "id"
+				}
+			]
+		},
+		".shipfr/milestones/m-1-email-sign-in.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.project_mismatch",
+					"severity": "error",
+					"key": "project_uid"
+				}
+			]
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/releases/release-1-1-0-0.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.project_mismatch",
+					"severity": "error",
+					"key": "project_uid"
+				}
+			]
+		}
+	}
+}

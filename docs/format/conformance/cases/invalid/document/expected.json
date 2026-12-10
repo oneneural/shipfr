@@ -1,0 +1,37 @@
+{
+	"files": {
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		"docs/broken.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "document.malformed_frontmatter",
+					"severity": "warning"
+				}
+			]
+		},
+		"docs/notes.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "document.bad_value",
+					"severity": "warning",
+					"key": "id"
+				},
+				{
+					"code": "document.bad_value",
+					"severity": "warning",
+					"key": "type"
+				},
+				{
+					"code": "document.bad_value",
+					"severity": "warning",
+					"key": "reviewed_at"
+				}
+			]
+		}
+	}
+}

@@ -1,0 +1,26 @@
+{
+	"files": {
+		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/issues/ATL-2-share-the-plan.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "link.unresolved",
+					"severity": "warning",
+					"key": "blocked_by"
+				}
+			]
+		},
+		".shipfr/issues/ATL-3-carried.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

@@ -1,19 +1,19 @@
 import type { Diagnostic } from "@shipfr/contracts";
 import { COMMENT_RULES } from "./comments.ts";
 import { ACK_RULES, CONTROL_RULES, isControlName } from "./controls.ts";
-import { CYCLE } from "./cycles.ts";
+import { CYCLE, datesOrderErrors } from "./cycles.ts";
 import { EPIC } from "./epics.ts";
 import { EVIDENCE_RULES } from "./evidence.ts";
 import { EXECUTION_RULES } from "./executions.ts";
 import { type FileRules, type ReadSource, validateFrontmatter } from "./frontmatter-rules.ts";
 import { GIT_LINK_RULES } from "./git-links.ts";
 import { type ImportReader, readImportConfig } from "./import-config.ts";
+import { viewIssue } from "./issue-view.ts";
 import { MILESTONE_RULES } from "./milestones.ts";
 import { rulesOf } from "./planning-records.ts";
 import { RELEASE } from "./releases.ts";
 import { REQUEST_RULES } from "./requests.ts";
 import { validateDescriptor } from "./validate-descriptor.ts";
-import { validateIssue } from "./validate-issue.ts";
 import { validateWorkflow } from "./validate-workflow.ts";
 import { VIEW } from "./views.ts";
 
@@ -23,7 +23,6 @@ import { VIEW } from "./views.ts";
 const RULES: Readonly<Record<string, FileRules>> = {
 	".shipfr/milestones": MILESTONE_RULES,
 	".shipfr/epics": rulesOf(EPIC),
-	".shipfr/cycles": rulesOf(CYCLE),
 	".shipfr/releases": rulesOf(RELEASE),
 	".shipfr/views": rulesOf(VIEW),
 	".shipfr/comments": COMMENT_RULES,
@@ -36,9 +35,14 @@ const RULES: Readonly<Record<string, FileRules>> = {
 /**
  * The errors this ShipFR finds in one record or the descriptor on its own, as its reads judge it, but for
  * `schema_version`, which the upgrade judges itself: a file a step moved to the next version is judged by the rest.
- * Rules that compare files (identity, links) and an issue's status against the workflow are not judged here.
+ * `home` is the descriptor's `uid`, which an issue's link entries are judged by. Rules that compare files (identity,
+ * links) and an issue's status against the workflow are not judged here.
  */
-export function upgradeErrors(path: string, source: ReadSource): readonly Diagnostic[] {
+export function upgradeErrors(
+	path: string,
+	source: ReadSource,
+	home: string,
+): readonly Diagnostic[] {
 	const slash = path.lastIndexOf("/");
 	const folder = path.slice(0, slash);
 	const name = path.slice(slash + 1);
@@ -46,17 +50,19 @@ export function upgradeErrors(path: string, source: ReadSource): readonly Diagno
 		path === ".shipfr/project.md"
 			? validateDescriptor(source).diagnostics
 			: folder === ".shipfr/issues"
-				? validateIssue(source, null).diagnostics
-				: folder === ".shipfr/workflows"
-					? validateWorkflow(source).diagnostics
-					: folder === ".shipfr/imports"
-						? importErrors(source, path)
-						: folder === ".shipfr/controls"
-							? validateFrontmatter(source, isControlName(name) ? CONTROL_RULES : ACK_RULES)
-									.diagnostics
-							: Object.hasOwn(RULES, folder)
-								? validateFrontmatter(source, RULES[folder] as FileRules).diagnostics
-								: [];
+				? viewIssue(name, { kind: "read", source, modifiedAt: null }, home).detail.diagnostics
+				: folder === ".shipfr/cycles"
+					? cycleErrors(source)
+					: folder === ".shipfr/workflows"
+						? validateWorkflow(source).diagnostics
+						: folder === ".shipfr/imports"
+							? importErrors(source, path)
+							: folder === ".shipfr/controls"
+								? validateFrontmatter(source, isControlName(name) ? CONTROL_RULES : ACK_RULES)
+										.diagnostics
+								: Object.hasOwn(RULES, folder)
+									? validateFrontmatter(source, RULES[folder] as FileRules).diagnostics
+									: [];
 	return found.filter((d) => d.severity === "error" && d.key !== "schema_version");
 }
 
@@ -67,4 +73,14 @@ function importErrors(source: ReadSource, path: string): readonly Diagnostic[] {
 		named === "csv" || named === "json" || named === "markdown" ? named : "bundle";
 	const read = readImportConfig(source, path, reader);
 	return read.ok ? [] : read.diagnostics;
+}
+
+/** A cycle file judged as a read judges it on its own: its keys, then `ends` against `starts`. */
+function cycleErrors(source: ReadSource): readonly Diagnostic[] {
+	const validation = validateFrontmatter(source, rulesOf(CYCLE));
+	const values: Record<string, unknown> = {};
+	for (const key of ["starts", "ends"]) {
+		if (!validation.brokenKeys.has(key)) values[key] = source.data[key];
+	}
+	return [...validation.diagnostics, ...datesOrderErrors(values, source)];
 }

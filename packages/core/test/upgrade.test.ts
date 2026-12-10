@@ -662,6 +662,40 @@ describe("files an upgrade leaves (review r1)", () => {
 		);
 	});
 
+	it("judges a cycle's dates and an issue's own link entries as a read does (ADR 0037 C12)", async () => {
+		const { api, files } = atlas();
+		const cycle = (n: number, starts: string, ends: string): string =>
+			[
+				"---",
+				"schema_version: 1",
+				`uid: "${uid(700 + n)}"`,
+				`id: cycle-${n}`,
+				`project_uid: "${ATLAS_UID}"`,
+				`starts: "${starts}"`,
+				`ends: "${ends}"`,
+				"---",
+				"",
+			].join("\n");
+		files.set(".shipfr/cycles/cycle-1.md", cycle(1, "2026-12-07", "2026-12-18"));
+		files.set(".shipfr/cycles/cycle-2.md", cycle(2, "2026-12-14", "2026-12-07"));
+		// Waiting on itself through a mapping of its own project: the read's one error on `blocked_by`.
+		files.set(
+			".shipfr/issues/ATL-9-self.md",
+			issueText(9, {}, [
+				"blocked_by:",
+				`  - project_uid: "${ATLAS_UID}"`,
+				`    issue_uid: "${uid(9)}"`,
+			]),
+		);
+		const plan = ok(await dryRun(api));
+		expect(plan.files.map((f) => f.path)).toContain(".shipfr/cycles/cycle-1.md");
+		const left = (path: string) => plan.left.find((l) => l.path === path);
+		expect(left(".shipfr/cycles/cycle-2.md")?.message).toMatch(
+			/breaks a rule.*`ends` is 2026-12-07, before `starts`/,
+		);
+		expect(left(".shipfr/issues/ATL-9-self.md")?.message).toMatch(/breaks a rule.*blocked_by/);
+	});
+
 	it("judges an import config by the reader its source names, markdown included (ADR 0037 C11)", async () => {
 		const onlyMoves: UpgradeStep = {
 			id: "test.moves-imports",

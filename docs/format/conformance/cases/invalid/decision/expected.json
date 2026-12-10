@@ -1,0 +1,43 @@
+{
+	"files": {
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		"docs/decision-1-use-email-codes.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "document.bad_value",
+					"severity": "warning",
+					"key": "status"
+				},
+				{
+					"code": "link.document_unresolved",
+					"severity": "warning",
+					"key": "superseded_by"
+				}
+			]
+		},
+		"docs/decision-2-copy.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "document.duplicate_id",
+					"severity": "warning",
+					"key": "id"
+				}
+			]
+		},
+		"docs/decision-2-keep-sessions.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "document.duplicate_id",
+					"severity": "warning",
+					"key": "id"
+				}
+			]
+		}
+	}
+}

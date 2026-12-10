@@ -1,0 +1,47 @@
+{
+	"files": {
+		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "link.milestone_unresolved",
+					"severity": "warning",
+					"key": "milestone_uid"
+				},
+				{
+					"code": "link.epic_unresolved",
+					"severity": "warning",
+					"key": "epic_uid"
+				},
+				{
+					"code": "link.cycle_unresolved",
+					"severity": "warning",
+					"key": "cycle_uid"
+				},
+				{
+					"code": "link.release_unresolved",
+					"severity": "warning",
+					"key": "release_uid"
+				}
+			]
+		},
+		".shipfr/issues/ATL-2-book-the-train.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "link.epic_unresolved",
+					"severity": "warning",
+					"key": "epic_uid"
+				}
+			]
+		},
+		".shipfr/milestones/m-1-email-sign-in.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

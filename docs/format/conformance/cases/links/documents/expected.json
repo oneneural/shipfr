@@ -1,0 +1,56 @@
+{
+	"files": {
+		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "link.document_unresolved",
+					"severity": "warning",
+					"key": "documents"
+				},
+				{
+					"code": "link.document_unresolved",
+					"severity": "warning",
+					"key": "documents"
+				},
+				{
+					"code": "link.document_unresolved",
+					"severity": "warning"
+				},
+				{
+					"code": "link.document_ambiguous",
+					"severity": "warning"
+				},
+				{
+					"code": "link.document_unresolved",
+					"severity": "warning"
+				},
+				{
+					"code": "link.document_unresolved",
+					"severity": "warning"
+				}
+			]
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		"docs/guide.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "link.document_unresolved",
+					"severity": "warning"
+				}
+			]
+		},
+		"docs/old/setup.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		"docs/setup.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

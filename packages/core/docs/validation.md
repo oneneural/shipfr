@@ -155,6 +155,19 @@ Projects have the same states, plus `missing` for a registration whose folder no
 
 Errors make a file invalid; warnings and notes are shown and block nothing. Diagnostics come errors first, then warnings, then notes, each in file order. Each names its `key` and, when the key is in the file, its 1-based `line`.
 
+## Checking a whole project
+
+`checkProjectFiles(ports, root)` (`src/project-check.ts`) judges every file of a project folder the format gives a kind, registered or not, as the reads judge each one ([ADR 0037](../../../docs/adr/0037-the-published-file-format-its-corpus-schemas-and-project-check.md)). It is what the [conformance corpus](../../../docs/format/conformance/README.md) runs, and it writes nothing: no registration, index, lock or journal.
+
+- **What it reads:** the descriptor, issues, every workflow file, milestones, epics, cycles, releases, views and the mounted documents, through the content reader's own calls (so a link, a non-regular file or one over `limits.document_bytes` is `file.unreadable` as in every read), and the `.shipfr/` listing for the workflow files. The record folders of comments, reviews, evidence, Git links, requests, controls, executions and imports are not judged yet.
+- **The project:** read from the descriptor, with its own `uid` as the entry's. Issues are read with that `uid` as their home, so a link mapping naming it is this project's. A descriptor that gives no `uid` in its rule's form (unreadable, unparsed, missing or malformed) still has every other file judged, without comparing any `project_uid`.
+- **Each file's diagnostics** are those its read gives: `issue show`'s for an issue, its `documents` and body links' warnings included, and the warnings about its own `related` and `duplicate_of` entries of this project, each on its key (`link.related_unresolved`, `link.duplicate_unresolved`, `link.duplicate_cycle`). An entry for another project gets none, since whether it resolves depends on what a reader can read. `doc show`'s for a document; the planning reads' for a planning record.
+- **`workflow.invalid`** is given on the descriptor's `workflow` key and leaves it valid; the workflow file's own errors are on that file. Every workflow file is judged by the same rules, the project's or not.
+- **Each file** has a `kind` (`project`, `issue`, `workflow`, `milestone`, `epic`, `cycle`, `release`, `view`, `document`, or `decision` for a document whose record ID is in the `decision` series) and a `state`: `invalid` with any error but `workflow.invalid`, `newer` with `schema.unsupported`, else `valid`. A listed Markdown file that is no document (too large, not text) is left out, as `doc list` skips it.
+- **Failures:** `not_found.project` when the folder has no descriptor; `io.failure` when a record folder or `.shipfr/` can't be listed.
+
+The upgrade judges one file by the same rules (`upgradeErrors`, `src/upgrade-rules.ts`): an issue through `viewIssue` with the project's `uid`, so an entry naming the issue itself is the read's error, and a cycle with `ends` before `starts`.
+
 ## Registration checks
 
 These compare a registry entry with the disk, in `src/project-view.ts`:

@@ -7,7 +7,15 @@
 	},
 	"files": {
 		"ignoreUnknown": false,
-		"includes": ["**", "!**/dist", "!**/coverage", "!**/*.md", "!**/test/fixtures", "!.mcp.json"]
+		"includes": [
+			"**",
+			"!**/dist",
+			"!**/coverage",
+			"!**/*.md",
+			"!**/test/fixtures",
+			"!docs/format/conformance",
+			"!.mcp.json"
+		]
 	},
 	"formatter": {
 		"enabled": true,

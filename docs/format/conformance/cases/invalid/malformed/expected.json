@@ -1,0 +1,71 @@
+{
+	"files": {
+		".shipfr/issues/ATL-1-unterminated.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "malformed.unterminated_frontmatter",
+					"severity": "error"
+				}
+			]
+		},
+		".shipfr/issues/ATL-2-bad-yaml.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "malformed.yaml",
+					"severity": "error"
+				}
+			]
+		},
+		".shipfr/issues/ATL-3-duplicate-key.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "malformed.duplicate_key",
+					"severity": "error"
+				}
+			]
+		},
+		".shipfr/issues/ATL-4-no-frontmatter.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "refused.no_frontmatter",
+					"severity": "error"
+				}
+			]
+		},
+		".shipfr/issues/ATL-5-not-a-mapping.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "malformed.not_a_mapping",
+					"severity": "error"
+				}
+			]
+		},
+		".shipfr/issues/ATL-6-binary.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "malformed.binary",
+					"severity": "error"
+				}
+			]
+		},
+		".shipfr/issues/ATL-7-encoding.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "malformed.encoding",
+					"severity": "error"
+				}
+			]
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

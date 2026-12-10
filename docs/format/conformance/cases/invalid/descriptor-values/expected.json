@@ -1,0 +1,39 @@
+{
+	"files": {
+		".shipfr/project.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "created_at"
+				},
+				{
+					"code": "validation.wrong_type",
+					"severity": "error",
+					"key": "description"
+				},
+				{
+					"code": "validation.wrong_type",
+					"severity": "error",
+					"key": "forked_from"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "extensions"
+				},
+				{
+					"code": "documentation.invalid_mount",
+					"severity": "warning",
+					"key": "documentation"
+				},
+				{
+					"code": "repositories.invalid",
+					"severity": "warning",
+					"key": "repositories"
+				}
+			]
+		}
+	}
+}

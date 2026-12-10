@@ -773,6 +773,13 @@ export {
 	type ShowMilestoneInput,
 } from "./milestone.ts";
 export { NEXT_STEPS, withNextStep } from "./next-steps.ts";
+export {
+	type CheckedFile,
+	type CheckedFileState,
+	PROJECT_FILE_KINDS,
+	type ProjectCheck,
+	type ProjectFileKind,
+} from "./project-check.ts";
 export type {
 	ProjectPrune,
 	PruneExpected,
