@@ -69,6 +69,12 @@ The service suites (`service-*.test.ts`) start real services from the built bina
 
 `shipfr` in `service-harness.ts` runs the built binary and kills a run still going after 30 s.
 `ranAs(run)` says how a run ended (its exit code, killed at that timeout, killed by a signal, or never started) with what it printed: put it in an assertion's message, as `mcp.test.ts` does, so a failure on a runner no one watches explains itself.
+Every run loads `test/run-trace.ts` (`--import`), which writes only to a fourth pipe, never to stdout or stderr.
+For a run killed at the timeout, `ranAs` adds what that trace saw, and the number of files in the machine's compile cache:
+
+- past its exit event: Node's own teardown, such as writing the compile cache, was still running;
+- the event loop held open after 10 s, with what held it (Node's names: `ProcessWrap` for a child, `PipeWrap` for a pipe, the process's stdio included);
+- neither: a synchronous call blocked the main thread.
 
 `events.test.ts` follows the service's event stream through `@shipfr/client`:
 
