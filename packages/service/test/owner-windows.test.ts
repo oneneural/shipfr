@@ -34,6 +34,9 @@ interface Ran {
 	readonly ms: number;
 }
 
+/** Every process the spike started, in order: its PID, program, and how it ended, for the report. */
+const ledger: { pid: number | undefined; file: string; ended?: number | string }[] = [];
+
 /** Kills `pid` and every process it started. */
 function killTree(pid: number | undefined): void {
 	if (pid === undefined) return;
@@ -60,6 +63,8 @@ function run(
 		let stderr = "";
 		let done = false;
 		const child = spawn(file, args, { env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+		const entry: (typeof ledger)[number] = { pid: child.pid, file };
+		ledger.push(entry);
 		const finish = (code: number | string): void => {
 			if (done) return;
 			done = true;
@@ -67,6 +72,7 @@ function run(
 			clearTimeout(grace);
 			child.stdout?.destroy();
 			child.stderr?.destroy();
+			entry.ended = code;
 			resolve({ code, stdout, stderr, ms: Math.round(performance.now() - start) });
 		};
 		const timer = setTimeout(() => {
@@ -184,10 +190,18 @@ describe("the owner check's spike on Windows (SHIP-364.6, ADR 0036 call 4)", () 
 		save();
 	};
 
-	afterAll(() => {
+	afterAll(async () => {
 		for (const socket of sockets) socket.destroy();
 		// Not awaited: a connection nobody here holds must not keep the hook waiting.
 		for (const server of servers) server.close();
+		if (skip !== undefined) return;
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		// What still keeps this worker's event loop alive once the file is done: a run that never ends says why here.
+		note("afterAll", {
+			resources: process.getActiveResourcesInfo(),
+			ledger,
+			at: new Date().toISOString(),
+		});
 	});
 
 	it.skipIf(skip !== undefined)(
@@ -327,8 +341,22 @@ describe("the owner check's spike on Windows (SHIP-364.6, ADR 0036 call 4)", () 
 					}
 				}
 			} finally {
+				note("bodyEnd", { holder, other: otherLookup?.pid, at: new Date().toISOString() });
 				killTree(holder);
 				killTree(otherLookup?.pid);
+				// Whether each process the spike started, or the second user's, still runs after the kills.
+				const pids = [
+					...new Set(
+						[...ledger.map((started) => started.pid), holder, otherLookup?.pid].filter(
+							(pid): pid is number => pid !== undefined,
+						),
+					),
+				];
+				const listing = await run("tasklist", ["/fo", "csv", "/nh"], { timeoutMs: 10_000 });
+				note(
+					"stillRunning",
+					pids.filter((pid) => listed(listing.stdout, pid)),
+				);
 				const removed = await powershell(
 					"Remove-LocalUser -Name $env:SPIKE_USER; 'removed'",
 					env,
