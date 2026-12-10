@@ -96,7 +96,7 @@ describe("shipfr service start, status and stop", () => {
 		const statusText = shipfr(["service", "status"], atlas, m).stdout;
 		expect(statusText).toMatch(
 			new RegExp(
-				`^Status       running\nAddress      http://127\\.0\\.0\\.1:${port}\nOwner check  ${process.platform === "win32" ? "unavailable: another user on this machine can reach this service" : "enforced"}\nPID          ${pid}\nVersion      ${VERSION.replaceAll(".", "\\.")}\nAPI          1\\.0\nStarted      \\S+ \\(up \\d+s\\)\nRequests     \\d+\nData folder  ${tilded("shipfr-data").replaceAll("\\", "\\\\")}\n$`,
+				`^Status       running\nAddress      http://127\\.0\\.0\\.1:${port}\nOwner check  enforced\nPID          ${pid}\nVersion      ${VERSION.replaceAll(".", "\\.")}\nAPI          1\\.0\nStarted      \\S+ \\(up \\d+s\\)\nRequests     \\d+\nData folder  ${tilded("shipfr-data").replaceAll("\\", "\\\\")}\n$`,
 			),
 		);
 

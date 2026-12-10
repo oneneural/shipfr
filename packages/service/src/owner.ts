@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { endianness, platform, tmpdir } from "node:os";
+import { endianness, platform, tmpdir, userInfo } from "node:os";
 
 /**
  * The owner check (ADR 0033): which OS user holds the other end of a connection from this machine. Only the
@@ -275,7 +275,7 @@ export type ToolResult = LsofResult;
 
 /** Runs Windows' `netstat` or `tasklist` with these arguments, within `timeoutMs`. */
 export type WindowsToolRunner = (
-	tool: "netstat" | "tasklist",
+	tool: "netstat" | "tasklist" | "whoami",
 	args: readonly string[],
 	timeoutMs: number,
 ) => Promise<ToolResult>;
@@ -372,11 +372,33 @@ export function tasklistHas(text: string, pid: number): boolean {
 }
 
 /**
+ * On Windows, the account this process runs as, `<domain>\\<user>` as `tasklist` names it (ADR 0036): the domain (or
+ * the computer's name, for a local account) from `whoami`, the user's name from the OS, since `whoami` prints in the
+ * console's code page. Undefined when either can't be told: the service then has no owner check, as before.
+ */
+export async function windowsAccount(
+	run: WindowsToolRunner = runWindowsTool,
+	user: () => string = () => userInfo().username,
+	timeoutMs = 10_000,
+): Promise<string | undefined> {
+	const result = await run("whoami", [], timeoutMs);
+	if (result.kind !== "ran" || result.code !== 0) return undefined;
+	const domain = /^([^\\\s]+)\\[^\\]+$/.exec(result.stdout.trim())?.[1];
+	let name: string;
+	try {
+		name = user();
+	} catch {
+		return undefined;
+	}
+	return domain === undefined || name.trim() === "" ? undefined : `${domain}\\${name}`;
+}
+
+/**
  * Windows' own tools. Windows looks for a bare program name in the working folder first, so they run in the system's
  * temporary folder for this user, which no other user can write to.
  */
 function runWindowsTool(
-	tool: "netstat" | "tasklist",
+	tool: "netstat" | "tasklist" | "whoami",
 	args: readonly string[],
 	timeoutMs: number,
 ): Promise<ToolResult> {

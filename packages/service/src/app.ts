@@ -104,7 +104,7 @@ export interface ServiceAppOptions {
 	 * process can't tell): no owner check.
 	 */
 	readonly ownerUid?: number;
-	/** On Windows, the account the service runs as (`HOST\\dana`), read in `bin.ts`; its owner check names it (ADR 0036). */
+	/** On Windows, the account the service runs as (`HOST\\dana`, `windowsAccount`); its owner check names it (ADR 0036). */
 	readonly ownerAccount?: string;
 	/** Finds who holds a connection's other end; this platform's check for the owner by default (tests fake it). */
 	readonly ownerCheck?: OwnerCheck;

@@ -32,6 +32,7 @@ export {
 	tasklistHas,
 	WINDOWS_TIMEOUT_MS,
 	type WindowsToolRunner,
+	windowsAccount,
 	windowsOwnerCheck,
 } from "./owner.ts";
 export {

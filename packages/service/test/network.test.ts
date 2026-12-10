@@ -593,7 +593,7 @@ describe("this machine's own browser routes (ADR 0034)", () => {
 			method: "GET",
 		});
 		expect(((await response.json()) as { value: ServiceStatus }).value.local).toBe(true);
-		// Without an owner check (Windows) no page may, loopback or not.
+		// Without an owner check (a UID or account it can't tell) no page may, loopback or not.
 		const windows = setup({ owner: false });
 		expect(
 			await (async () => {

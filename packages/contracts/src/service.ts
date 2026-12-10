@@ -41,7 +41,7 @@ export interface ServiceStatus {
 	/**
 	 * Only in `GET /v1/service`'s answer (ADR 0034): whether a page may add a folder or change a project's mounts, that
 	 * is, the request came over this machine's loopback (always so when the service listens on 127.0.0.1 only) and the
-	 * service's owner check can tell the page is the owner's. False on Windows, where there is none.
+	 * service's owner check can tell the page is the owner's. False on a service with no owner check.
 	 */
 	readonly local?: boolean;
 }

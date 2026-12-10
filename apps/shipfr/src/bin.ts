@@ -36,13 +36,8 @@ if (mode !== "cli") {
 	process.on("warning", (warning) => logs.line("warning", "", warning));
 }
 const user = osUser();
-// Only this user's connections from this machine reach the service (ADR 0033): by UID, and on Windows, which has no
-// UID, by the account `tasklist` names a process's user with, `DOMAIN\user` (ADR 0036).
+// Only this user's connections from this machine reach the service (ADR 0033); Windows has no UID to check.
 const ownerUid = process.platform === "win32" ? undefined : process.getuid?.();
-const ownerAccount =
-	process.platform === "win32" && process.env.USERDOMAIN && user !== undefined
-		? `${process.env.USERDOMAIN}\\${user}`
-		: undefined;
 process.exitCode = await main({
 	argv: process.argv.slice(2),
 	cwd: process.cwd(),
@@ -53,7 +48,6 @@ process.exitCode = await main({
 	home,
 	...(user === undefined ? {} : { user }),
 	...(ownerUid === undefined ? {} : { ownerUid }),
-	...(ownerAccount === undefined ? {} : { ownerAccount }),
 	stdin: process.stdin,
 	stdout: process.stdout,
 	stderr: process.stderr,

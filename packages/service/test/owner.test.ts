@@ -28,6 +28,7 @@ import {
 	tasklistHas,
 	WINDOWS_TIMEOUT_MS,
 	type WindowsToolRunner,
+	windowsAccount,
 	windowsOwnerCheck,
 } from "../src/index.ts";
 import { onTestPort } from "./listen.ts";
@@ -450,6 +451,36 @@ describe("the owner check on Windows, from netstat and tasklist (ADR 0036)", () 
 		return Object.assign(run, { calls });
 	}
 	const ran = (stdout: string, code = 0): ToolResult => ({ kind: "ran", code, stdout });
+
+	it("names the service's own account: whoami's domain, the OS's user name", async () => {
+		const whoami =
+			(stdout: string, code = 0): WindowsToolRunner =>
+			async (tool, args) => {
+				expect([tool, args]).toStrictEqual(["whoami", []]);
+				return { kind: "ran", code, stdout };
+			};
+		expect(await windowsAccount(whoami("fv-az1\\runneradmin\r\n"), () => "runneradmin")).toBe(
+			"fv-az1\\runneradmin",
+		);
+		// whoami prints in the console's code page; the name comes from the OS.
+		expect(await windowsAccount(whoami("pc\\j?rg\r\n"), () => "jörg")).toBe("pc\\jörg");
+		expect(await windowsAccount(whoami("CORP\\Dana Smith\r\n"), () => "Dana Smith")).toBe(
+			"CORP\\Dana Smith",
+		);
+		expect(await windowsAccount(whoami("pc\\dana", 1), () => "dana")).toBeUndefined();
+		expect(await windowsAccount(whoami("dana"), () => "dana")).toBeUndefined();
+		expect(await windowsAccount(whoami("pc\\dana"), () => "")).toBeUndefined();
+		const throws = (): string => {
+			throw new Error("no user");
+		};
+		expect(await windowsAccount(whoami("pc\\dana"), throws)).toBeUndefined();
+		expect(
+			await windowsAccount(
+				async () => ({ kind: "missing" }),
+				() => "dana",
+			),
+		).toBeUndefined();
+	});
 
 	it("finds the peer's PID in netstat and asks tasklist whether the owner runs it", async () => {
 		const run = tools(ran(NETSTAT));

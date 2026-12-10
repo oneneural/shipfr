@@ -117,8 +117,6 @@ export interface AppIo {
 	 * Windows, and in tests that run the service in this process without the check.
 	 */
 	readonly ownerUid?: number;
-	/** On Windows, the account the service checks each connection from this machine against (ADR 0036). */
-	readonly ownerAccount?: string;
 	readonly stdout: AppOutput;
 	readonly stderr: AppOutput;
 	/** Standard input, read only for `--body-file -`. None reads as empty. */
@@ -439,7 +437,6 @@ export function main(io: AppIo): Promise<number> {
 			...(io.user === undefined ? {} : { user: io.user }),
 			home: io.home,
 			...(io.ownerUid === undefined ? {} : { ownerUid: io.ownerUid }),
-			...(io.ownerAccount === undefined ? {} : { ownerAccount: io.ownerAccount }),
 			...(io.execPath === undefined ? {} : { execPath: io.execPath }),
 			...(io.entry === undefined ? {} : { entry: io.entry }),
 			...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),

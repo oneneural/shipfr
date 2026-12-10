@@ -21,7 +21,12 @@ import {
 import { createServiceApp } from "./app.ts";
 import { createEventLog, type EventLog } from "./event-log.ts";
 import { ANY_IPV4, machineAddresses } from "./network.ts";
-import { createConnectionEnds, createOwnerCheck, type OwnerCheck } from "./owner.ts";
+import {
+	createConnectionEnds,
+	createOwnerCheck,
+	type OwnerCheck,
+	windowsAccount,
+} from "./owner.ts";
 import type { ProjectWatching } from "./watch.ts";
 import type { WebApp } from "./web.ts";
 
@@ -76,11 +81,11 @@ export interface RunServiceOptions {
 	readonly home?: string;
 	/**
 	 * The OS user the service runs as, by UID, read in `apps/shipfr/src/bin.ts`: only their connections from this
-	 * machine are answered (ADR 0033). On Windows `ownerAccount` names them instead. Neither: no owner check, and the
-	 * status says `owner_check: "unavailable"`.
+	 * machine are answered (ADR 0033). On Windows `ownerAccount` names them instead, or without it the service asks
+	 * `whoami` as it starts (`windowsAccount`). Neither: no owner check, and the status says `owner_check: "unavailable"`.
 	 */
 	readonly ownerUid?: number;
-	/** On Windows, the account the service runs as (`HOST\\dana`), read in `bin.ts`; its owner check names it (ADR 0036). */
+	/** On Windows, the account the service runs as (`HOST\\dana`); its owner check names it (ADR 0036). */
 	readonly ownerAccount?: string;
 	/** Finds who holds a connection's other end; this platform's check for the owner by default (tests fake it). */
 	readonly ownerCheck?: OwnerCheck;
@@ -166,9 +171,13 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	const network = options.network === true;
 	const addresses = options.addresses ?? machineAddresses;
 	const settings = options.settings ?? { port: null, network: false };
-	const ownerCheck =
-		options.ownerCheck ??
-		createOwnerCheck({ uid: options.ownerUid, account: options.ownerAccount });
+	// On Windows, which has no UID, the service asks for its own account once as it starts (ADR 0036).
+	const account =
+		options.ownerAccount ??
+		(options.ownerCheck === undefined && options.ownerUid === undefined && platform() === "win32"
+			? await windowsAccount()
+			: undefined);
+	const ownerCheck = options.ownerCheck ?? createOwnerCheck({ uid: options.ownerUid, account });
 	const address = (): string => `http://${LOOPBACK}:${port}`;
 	const status = (requests: number): ServiceStatus => ({
 		running: true,
