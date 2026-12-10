@@ -1,0 +1,53 @@
+{
+	"files": {
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/views/view-1-open-work.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.missing_key",
+					"severity": "error",
+					"key": "name"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "sort"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "direction"
+				}
+			]
+		},
+		".shipfr/views/view-2-mine.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "view.unknown_query_key",
+					"severity": "warning",
+					"key": "query"
+				},
+				{
+					"code": "view.unknown_query_key",
+					"severity": "warning",
+					"key": "query"
+				}
+			]
+		},
+		".shipfr/views/view-3-blocked.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.wrong_type",
+					"severity": "error",
+					"key": "query"
+				}
+			]
+		}
+	}
+}

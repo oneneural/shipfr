@@ -1,0 +1,54 @@
+{
+	"files": {
+		".shipfr/cycles/cycle-1.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/epics/epic-1-accounts.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/issues/ATL-31-design-the-session-model.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/issues/ATL-42-add-email-sign-in.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "metadata.unknown_key",
+					"severity": "note",
+					"key": "reviewer"
+				}
+			]
+		},
+		".shipfr/issues/ATL-42.1-send-the-sign-in-code-by-email.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/issues/ATL-43-sign-in-with-a-magic-link.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/milestones/m-1-email-sign-in.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/releases/release-1-0-1-0.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/workflows/delivery.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		"docs/sign-in.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

@@ -31,6 +31,7 @@ import {
 	type MountFilter,
 	type MountRead,
 	PortFailure,
+	type SearchIndex,
 	type WatchMount,
 } from "./ports.ts";
 import { isSeries, parseRecordId, readRecordKeys } from "./record-ids.ts";
@@ -443,9 +444,27 @@ async function recordsOf(walk: DocumentWalk, owner: CollectedDocuments["owner"])
 	return { ids, supersededBy, paths };
 }
 
+/**
+ * A read document with every warning `doc show` gives it: those only the whole project tells (a record ID another has,
+ * a `superseded_by` none is), then one for each body link that names no document, or several. For the project check.
+ */
+export async function checkedDocument(
+	content: ContentReader,
+	project: ProjectDetail,
+	document: DocumentDetail,
+	walk: DocumentWalk,
+): Promise<DocumentDetail> {
+	return withLinkWarnings(
+		{ content },
+		project,
+		await withRecordWarnings(content, project, document, walk),
+		walk,
+	);
+}
+
 /** A document shown with a warning for each body link that names no document, or several (ADR 0027). */
 async function withLinkWarnings(
-	ports: BacklinkPorts,
+	ports: Pick<BacklinkPorts, "content"> & { readonly index?: Pick<SearchIndex, "documentLinks"> },
 	project: ProjectDetail,
 	document: DocumentDetail,
 	walk: DocumentWalk,

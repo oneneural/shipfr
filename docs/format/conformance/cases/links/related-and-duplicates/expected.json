@@ -1,0 +1,72 @@
+{
+	"files": {
+		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "link.related_unresolved",
+					"severity": "warning",
+					"key": "related"
+				}
+			]
+		},
+		".shipfr/issues/ATL-2-book-the-train.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "related"
+				}
+			]
+		},
+		".shipfr/issues/ATL-3-book-the-hotel.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "link.duplicate_unresolved",
+					"severity": "warning",
+					"key": "duplicate_of"
+				}
+			]
+		},
+		".shipfr/issues/ATL-4-pack.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "link.duplicate_cycle",
+					"severity": "warning",
+					"key": "duplicate_of"
+				}
+			]
+		},
+		".shipfr/issues/ATL-5-pack-a-bag.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "link.duplicate_cycle",
+					"severity": "warning",
+					"key": "duplicate_of"
+				}
+			]
+		},
+		".shipfr/issues/ATL-6-go.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "link.duplicate_cycle",
+					"severity": "warning",
+					"key": "duplicate_of"
+				}
+			]
+		},
+		".shipfr/issues/ATL-7-leave.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

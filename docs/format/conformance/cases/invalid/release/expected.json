@@ -1,0 +1,48 @@
+{
+	"files": {
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/releases/release-1.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.missing_key",
+					"severity": "error",
+					"key": "version"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "status"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "source"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "tag"
+				}
+			]
+		},
+		".shipfr/releases/release-2-1-1-0.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "shipped"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "url"
+				}
+			]
+		}
+	}
+}

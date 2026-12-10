@@ -1,0 +1,22 @@
+{
+	"files": {
+		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "metadata.unknown_key",
+					"severity": "note",
+					"key": "reviewer"
+				}
+			]
+		},
+		".shipfr/issues/ATL-2-book-the-train.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/project.md": {
+			"valid": true,
+			"diagnostics": []
+		}
+	}
+}

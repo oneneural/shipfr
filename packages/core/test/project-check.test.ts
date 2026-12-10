@@ -1,0 +1,115 @@
+import type { CheckedFile, Outcome, ProjectCheck } from "@shipfr/contracts";
+import { describe, expect, it } from "vitest";
+import { checkProjectFiles } from "../src/project-check.ts";
+import { MemoryShipfrFiles } from "./archive-memory.ts";
+import { ATLAS_UID, descriptorText, issueText, MemoryContent } from "./memory-ports.ts";
+
+// Core's check of a whole project folder (ADR 0037): the cases the corpus can't hold, such as a file that can't be
+// read, and that the check writes nothing. The corpus itself runs in conformance.test.ts.
+
+const ROOT = "/work/atlas";
+
+function folder(descriptor: string | { unreadable: string } | null) {
+	const content = new MemoryContent().folder(ROOT);
+	const files = new MemoryShipfrFiles();
+	if (typeof descriptor === "string") {
+		content.descriptor(ROOT, descriptor);
+		files.set(".shipfr/project.md", descriptor);
+	} else if (descriptor !== null) {
+		content.unreadableDescriptors.set(ROOT, descriptor.unreadable);
+		files.set(".shipfr/project.md", "unreadable");
+	}
+	return { content, files };
+}
+
+function ok(checked: Outcome<ProjectCheck>): ProjectCheck {
+	if (!checked.ok) throw new Error(`${checked.error.code}: ${checked.error.message}`);
+	return checked.value;
+}
+
+const brief = (file: CheckedFile) => [
+	file.path,
+	file.kind,
+	file.state,
+	file.diagnostics.map((d) => `${d.code}${d.key === undefined ? "" : ` ${d.key}`}`),
+];
+
+describe("checkProjectFiles", () => {
+	it("is not_found.project for a folder without a descriptor", async () => {
+		const checked = await checkProjectFiles(folder(null), ROOT);
+		expect(checked.ok ? null : checked.error.code).toBe("not_found.project");
+	});
+
+	it("gives file.unreadable to an entry it can't read, and writes nothing", async () => {
+		const ports = folder(descriptorText(ATLAS_UID, "ATL", "Atlas"));
+		ports.content.issue(ROOT, "ATL-1-a.md", issueText(1));
+		ports.content.issue(ROOT, "ATL-2-b.md", { unreadable: "it is a symbolic link" });
+		const check = ok(await checkProjectFiles(ports, ROOT));
+		expect(check.files.map(brief)).toStrictEqual([
+			[".shipfr/issues/ATL-1-a.md", "issue", "valid", []],
+			[".shipfr/issues/ATL-2-b.md", "issue", "invalid", ["file.unreadable"]],
+			[".shipfr/project.md", "project", "valid", []],
+		]);
+		expect(ports.content.writes).toBe(0);
+		expect(ports.content.issueWrites).toStrictEqual([]);
+		expect(ports.content.issueCreates).toStrictEqual([]);
+		expect(ports.content.descriptorWrites).toStrictEqual([]);
+	});
+
+	it("judges every file when the descriptor gives no uid, comparing no project_uid", async () => {
+		for (const descriptor of [
+			{ unreadable: "permission denied" },
+			"---\nschema_version: 1\nkey: ATL\nname: Atlas\n",
+			"---\nschema_version: 1\nuid: 42\nkey: ATL\nname: Atlas\n---\n",
+			'---\nschema_version: 1\nuid: "Atlas"\nkey: ATL\nname: Atlas\n---\n',
+		]) {
+			const ports = folder(descriptor);
+			ports.content.issue(ROOT, "ATL-1-a.md", issueText(1));
+			ports.content.issue(ROOT, "ATL-2-b.md", issueText(2, { title: null }));
+			const check = ok(await checkProjectFiles(ports, ROOT));
+			const issues = check.files.filter((file) => file.kind === "issue").map(brief);
+			expect(issues).toStrictEqual([
+				[".shipfr/issues/ATL-1-a.md", "issue", "valid", []],
+				[".shipfr/issues/ATL-2-b.md", "issue", "invalid", ["validation.missing_key title"]],
+			]);
+			expect(check.files.find((file) => file.kind === "project")?.state).toBe("invalid");
+		}
+	});
+
+	it("says newer for a valid file with a newer schema_version", async () => {
+		const ports = folder(descriptorText(ATLAS_UID, "ATL", "Atlas"));
+		ports.content.issue(ROOT, "ATL-1-a.md", issueText(1, { schema_version: "2" }));
+		ports.content.issue(ROOT, "ATL-2-b.md", issueText(2, { schema_version: "2", title: null }));
+		const check = ok(await checkProjectFiles(ports, ROOT));
+		expect(check.files.filter((file) => file.kind === "issue").map(brief)).toStrictEqual([
+			[".shipfr/issues/ATL-1-a.md", "issue", "newer", ["schema.unsupported schema_version"]],
+			[
+				".shipfr/issues/ATL-2-b.md",
+				"issue",
+				"invalid",
+				["validation.missing_key title", "schema.unsupported schema_version"],
+			],
+		]);
+	});
+
+	it("is io.failure when a folder can't be listed", async () => {
+		const ports = folder(descriptorText(ATLAS_UID, "ATL", "Atlas"));
+		ports.content.unlistable.set(ROOT, "permission denied");
+		const checked = await checkProjectFiles(ports, ROOT);
+		expect(checked.ok ? null : checked.error.code).toBe("io.failure");
+	});
+
+	it("judges a workflow file found only in the listing", async () => {
+		const ports = folder(descriptorText(ATLAS_UID, "ATL", "Atlas"));
+		ports.files.set(".shipfr/workflows/gone.md", "---\n");
+		ports.content.workflow(ROOT, "odd.md", "no frontmatter\n");
+		ports.files.set(".shipfr/workflows/odd.md", "no frontmatter\n");
+		ports.files.set(".shipfr/workflows/notes.txt", "not a workflow\n");
+		const check = ok(await checkProjectFiles(ports, ROOT));
+		// A listed file gone before it is read is no file; one that is there is judged by every rule.
+		expect(check.files.map(brief)).toStrictEqual([
+			[".shipfr/project.md", "project", "valid", []],
+			[".shipfr/workflows/odd.md", "workflow", "invalid", ["refused.no_frontmatter"]],
+		]);
+	});
+});

@@ -8,7 +8,7 @@ import {
 	type ProjectDetail,
 	type WorkflowState,
 } from "@shipfr/contracts";
-import { type FileRules, locate, sortDiagnostics } from "./frontmatter-rules.ts";
+import { type FileRules, locate, type ReadSource, sortDiagnostics } from "./frontmatter-rules.ts";
 import type { IssueFile } from "./issue-view.ts";
 import { failure, success } from "./outcome.ts";
 import {
@@ -111,23 +111,32 @@ export function overlaps(a: CycleDates, b: CycleDates): boolean {
 }
 
 /**
+ * A cycle file's one rule beyond its keys' own (ADR 0031): `ends` before `starts` makes it invalid. `values` are the
+ * keys that follow their own rule; a read and an upgrade both judge a file by it.
+ */
+export function datesOrderErrors(
+	values: Readonly<Record<string, unknown>>,
+	source: Pick<ReadSource, "keyLines">,
+): Diagnostic[] {
+	const { starts, ends } = values;
+	if (typeof starts !== "string" || typeof ends !== "string" || ends >= starts) return [];
+	return [
+		{
+			code: "validation.bad_value",
+			severity: "error",
+			message: `\`ends\` is ${ends}, before \`starts\`, ${starts}; it must be the same day or later.`,
+			...locate(source)("ends"),
+		},
+	];
+}
+
+/**
  * The checks of a cycle file beyond its keys' own rules (ADR 0031): `ends` before `starts` makes it invalid; two
  * readable cycles whose dates share a day, made by hand, each get the warning `cycle.overlap`.
  */
 function checkCycles(files: readonly CycleFile[]): CycleFile[] {
 	const extra = new Map<CycleFile, Diagnostic[]>(files.map((file) => [file, []]));
-	for (const file of files) {
-		const starts = file.values.starts;
-		const ends = file.values.ends;
-		if (typeof starts === "string" && typeof ends === "string" && ends < starts) {
-			extra.get(file)?.push({
-				code: "validation.bad_value",
-				severity: "error",
-				message: `\`ends\` is ${ends}, before \`starts\`, ${starts}; it must be the same day or later.`,
-				...locate(file)("ends"),
-			});
-		}
-	}
+	for (const file of files) extra.get(file)?.push(...datesOrderErrors(file.values, file));
 	const dated = files.flatMap((file) => {
 		const dates = datesOf(file);
 		return dates === null ? [] : [{ file, dates }];

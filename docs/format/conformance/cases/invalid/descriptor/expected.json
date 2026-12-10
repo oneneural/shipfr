@@ -1,0 +1,28 @@
+{
+	"files": {
+		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
+			"valid": true,
+			"diagnostics": []
+		},
+		".shipfr/project.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "validation.missing_key",
+					"severity": "error",
+					"key": "name"
+				},
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"key": "key"
+				},
+				{
+					"code": "metadata.unknown_key",
+					"severity": "note",
+					"key": "owner"
+				}
+			]
+		}
+	}
+}
