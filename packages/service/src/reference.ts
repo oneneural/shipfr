@@ -576,6 +576,11 @@ export interface RecordedVersion {
 	readonly version: string;
 	/** `routesDigest` of the reference that version froze. */
 	readonly sha256: string;
+	/**
+	 * SHA-256 of its released fixture's bytes, `test/fixtures/api/v<version>.json`, recorded when the fixture is added, so
+	 * no part of the fixture (its components included) changes after.
+	 */
+	readonly fixture?: string;
 }
 
 /**

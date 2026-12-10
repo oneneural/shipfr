@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -23,6 +24,40 @@ import {
 	routesDigest,
 } from "../src/reference.ts";
 import { incompatibilities } from "./api-compat.ts";
+
+/**
+ * What is wrong with the released fixtures, test/fixtures/api/v<version>.json, given as `files` by version: every
+ * recorded version but this one has one, each has the routes its version recorded (so it isn't emptied or made again
+ * from a later build) and the bytes pinned when it was added (so no component changes either).
+ */
+function fixtureProblems(
+	versions: readonly RecordedVersion[],
+	files: ReadonlyMap<string, Buffer>,
+	current: string = API_VERSION,
+): string[] {
+	const problems: string[] = [];
+	for (const entry of versions) {
+		const name = `v${entry.version}.json`;
+		const bytes = files.get(entry.version);
+		if (bytes === undefined) {
+			if (entry.version !== current) problems.push(`${name}: missing`);
+			continue;
+		}
+		const fixture = JSON.parse(bytes.toString("utf8")) as JsonObject;
+		if (routesDigest(fixture) !== entry.sha256) {
+			problems.push(`${name}: not the routes ${entry.version} recorded`);
+		}
+		if (createHash("sha256").update(bytes).digest("hex") !== entry.fixture) {
+			problems.push(`${name}: not the file ${entry.version} pinned`);
+		}
+	}
+	for (const version of files.keys()) {
+		if (!versions.some((entry) => entry.version === version)) {
+			problems.push(`v${version}.json: no version records it`);
+		}
+	}
+	return problems;
+}
 
 // ADR 0035, the reference: OpenAPI 3.1 built from the code, committed as docs/openapi.json and checked two ways. Fresh
 // and versioned: the file is what the service builds now, and a change to the routes, their inputs or their guards
@@ -71,21 +106,40 @@ describe("the API reference (ADR 0035)", () => {
 		);
 	});
 
-	it("keeps a released fixture for every recorded version but this one, each the reference that version recorded", () => {
+	it("keeps a released fixture for every recorded version but this one, each the file that version pinned", () => {
 		const versions = read(join(fixtures, "versions.json")) as unknown as RecordedVersion[];
-		const kept = released().map((name) => name.slice(1, -".json".length));
-		// Every version before this one was released, so its fixture holds later builds to it.
-		const missing = versions
-			.map((entry) => entry.version)
-			.filter((version) => version !== API_VERSION && !kept.includes(version));
-		expect(missing).toStrictEqual([]);
-		// A fixture is the reference its version recorded: not emptied, not made again from another build.
-		const wrong = kept.filter(
-			(version) =>
-				versions.find((entry) => entry.version === version)?.sha256 !==
-				routesDigest(read(join(fixtures, `v${version}.json`)) as JsonObject),
+		const files = new Map(
+			released().map((name) => [
+				name.slice(1, -".json".length),
+				readFileSync(join(fixtures, name)),
+			]),
 		);
-		expect(wrong).toStrictEqual([]);
+		expect(fixtureProblems(versions, files)).toStrictEqual([]);
+	});
+
+	it("fails on a released fixture missing, emptied, or changed anywhere, its components included", () => {
+		const versions = read(join(fixtures, "versions.json")) as unknown as RecordedVersion[];
+		const bytes = readFileSync(join(fixtures, "v1.0.json"));
+		// Once API 1.1 is current, 1.0's fixture must be there.
+		expect(fixtureProblems(versions, new Map(), "1.1")).toStrictEqual(["v1.0.json: missing"]);
+		expect(fixtureProblems(versions, new Map([["1.0", Buffer.from("{}\n")]]))).toStrictEqual([
+			"v1.0.json: not the routes 1.0 recorded",
+			"v1.0.json: not the file 1.0 pinned",
+		]);
+		// An error code removed and the envelope emptied leave the routes' digest as it was; the pinned bytes see them.
+		const edited = JSON.parse(bytes.toString("utf8")) as {
+			components: Record<string, Record<string, unknown>>;
+		};
+		delete edited.components["x-shipfr-errors"]?.["workflow.unmapped_status"];
+		(edited.components.schemas as Record<string, unknown>).Outcome = {};
+		const text = Buffer.from(referenceText(edited as unknown as JsonObject));
+		expect(fixtureProblems(versions, new Map([["1.0", text]]))).toStrictEqual([
+			"v1.0.json: not the file 1.0 pinned",
+		]);
+		const unpinned = versions.map(({ fixture: _, ...entry }) => entry);
+		expect(fixtureProblems(unpinned, new Map([["1.0", bytes]]))).toStrictEqual([
+			"v1.0.json: not the file 1.0 pinned",
+		]);
 	});
 
 	it("records the routes, not their wording: a description changes the file, not the digest", () => {
@@ -323,7 +377,9 @@ describe("the compatibility check (ADR 0035)", () => {
 			broken((reference) => {
 				guardOf(reference, "rankIssue").class = "revision_required";
 			}),
-		).toStrictEqual(["POST /v1/rankIssue guard: revision_optional became revision_required"]);
+		).toStrictEqual([
+			"POST /v1/rankIssue guard otherwise: revision_optional became revision_required",
+		]);
 		expect(
 			broken((reference) => {
 				(guardOf(reference, "editEpic").modes as unknown[]).push({
@@ -333,61 +389,107 @@ describe("the compatibility check (ADR 0035)", () => {
 				});
 			}),
 		).toStrictEqual([
-			'POST /v1/editEpic guard: a new mode, {"title":true}, is revision_required where it was revision_optional',
+			'POST /v1/editEpic guard when {"title":true}: revision_optional became revision_required',
 		]);
 		expect(
 			broken((reference) => {
 				guardOf(reference, "updateDoc").fields = ["revision"];
 			}),
 		).toStrictEqual([
-			"POST /v1/updateDoc guard: no longer reads expected_revision",
-			"POST /v1/updateDoc guard: needs revision now",
+			"POST /v1/updateDoc guard otherwise: no longer reads expected_revision",
+			"POST /v1/updateDoc guard otherwise: needs revision now",
 		]);
 	});
 
-	it("fails on any other guard change: another class, a mode dropped or added, the mode it holds in", () => {
+	it("fails on any other guard change: another class, a mode added or changed, the mode it holds in", () => {
 		const guardOf = (reference: Mutable, method: keyof ShipfrApi): Mutable =>
 			at(reference, "paths", API_ROUTES[method], "post", "x-shipfr-guard");
 		expect(
 			broken((reference) => {
 				guardOf(reference, "addAgent").class = "claim";
 			}),
-		).toStrictEqual(["POST /v1/addAgent guard: state became claim"]);
+		).toStrictEqual(["POST /v1/addAgent guard otherwise: state became claim"]);
 		expect(
 			broken((reference) => {
 				guardOf(reference, "checkImportBundle").class = "claim";
 			}),
-		).toStrictEqual(["POST /v1/checkImportBundle guard: no_write became claim"]);
+		).toStrictEqual(["POST /v1/checkImportBundle guard otherwise: no_write became claim"]);
 		expect(
 			broken((reference) => {
 				delete guardOf(reference, "nextIssue").when;
 			}),
-		).toStrictEqual(['POST /v1/nextIssue guard: holds always now, not {"claim":true}']);
+		).toStrictEqual(["POST /v1/nextIssue guard otherwise: none became claim"]);
 		expect(
 			broken((reference) => {
 				guardOf(reference, "addAgent").modes = [
 					{ when: { name: true }, class: "claim", fields: [] },
 				];
 			}),
-		).toStrictEqual([
-			'POST /v1/addAgent guard: a new mode, {"name":true}, is claim where it was state',
-		]);
+		).toStrictEqual(['POST /v1/addAgent guard when {"name":true}: state became claim']);
 		expect(
 			broken((reference) => {
-				delete guardOf(reference, "importBundle").modes;
+				const init = (guardOf(reference, "importBundle").modes as Mutable[])[0] as Mutable;
+				init.class = "revision_required";
 			}),
 		).toStrictEqual([
-			'POST /v1/importBundle guard: the mode {"mode":"init"} is revision_required now, not create',
+			'POST /v1/importBundle guard when {"mode":"init"}: create became revision_required',
 		]);
 	});
 
-	it("allows a guard to loosen: a required revision made optional, a new optional field", () => {
+	it("fails on a new mode that needs a revision outside the mode the guard held in", () => {
+		const guardOf = (reference: Mutable, method: keyof ShipfrApi): Mutable =>
+			at(reference, "paths", API_ROUTES[method], "post", "x-shipfr-guard");
+		expect(
+			broken((reference) => {
+				(guardOf(reference, "importBundle").modes as unknown[]).push({
+					when: { mode: "plan" },
+					class: "revision_required",
+					fields: ["plan_revision"],
+				});
+			}),
+		).toStrictEqual([
+			'POST /v1/importBundle guard when {"mode":"plan"}: none became revision_required',
+			'POST /v1/importBundle guard when {"mode":"plan"}: needs plan_revision now',
+		]);
+	});
+
+	it("fails on a guard added where there was none", () => {
+		expect(
+			broken((reference) => {
+				at(reference, "paths", API_ROUTES.listControls, "post")["x-shipfr-guard"] = {
+					class: "revision_required",
+					fields: ["expected_revision"],
+				};
+			}),
+		).toStrictEqual([
+			"POST /v1/listControls guard otherwise: none became revision_required",
+			"POST /v1/listControls guard otherwise: needs expected_revision now",
+		]);
+	});
+
+	it("fails on a new mode that reads a field no guard read before", () => {
+		expect(
+			broken((reference) => {
+				const guard = at(reference, "paths", API_ROUTES.removeView, "post", "x-shipfr-guard");
+				guard.modes = [
+					...((guard.modes as unknown[] | undefined) ?? []),
+					{ when: { force: true }, class: "revision_required", fields: ["other_revision"] },
+				];
+			}),
+		).toStrictEqual([
+			'POST /v1/removeView guard when {"force":true}: no longer reads expected_revision',
+			'POST /v1/removeView guard when {"force":true}: needs other_revision now',
+		]);
+	});
+
+	it("allows a guard to loosen: a required revision made optional, a new optional field, a guard gone", () => {
 		expect(
 			broken((reference) => {
 				const guard = at(reference, "paths", API_ROUTES.removeView, "post", "x-shipfr-guard");
 				guard.class = "revision_optional";
 				const create = at(reference, "paths", API_ROUTES.createProject, "post", "x-shipfr-guard");
 				create.fields = ["idempotency_key"];
+				delete at(reference, "paths", API_ROUTES.rankIssue, "post")["x-shipfr-guard"];
 				const responses = at(reference, "paths", API_ROUTES.showIssue, "post", "responses");
 				responses["418"] = responses["409"];
 			}),
