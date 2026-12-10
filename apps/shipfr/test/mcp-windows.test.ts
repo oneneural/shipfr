@@ -1,5 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -15,6 +14,7 @@ import type { McpClientRead } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { skipped } from "../../../test/skips.ts";
+import { tempRoot } from "../../../test/temp.ts";
 import { claudeCodeFolders, readMcpClient } from "../src/mcp-clients.ts";
 import { doctorCommand, mcpDoctor } from "../src/mcp-doctor.ts";
 import { mcpSetup } from "../src/mcp-setup.ts";
@@ -34,7 +34,7 @@ afterEach(() => {
 
 /** A temporary home, a project folder in it, and Codex's folder. */
 function folders(): { home: string; project: string; codex: string } {
-	const root = realpathSync.native(mkdtempSync(join(tmpdir(), "shipfr-mcp-windows-")));
+	const root = tempRoot("shipfr-mcp-windows-");
 	roots.push(root);
 	const home = join(root, "home");
 	const project = join(home, "dev", "atlas");

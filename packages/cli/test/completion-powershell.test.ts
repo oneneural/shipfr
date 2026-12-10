@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { COMPLETION_SHELLS, MCP_CLIENTS, SETTING_NAMES } from "@shipfr/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { skipped } from "../../../test/skips.ts";
+import { tempRoot } from "../../../test/temp.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import type { CommandTable } from "../src/commands/table.ts";
 import { completionScript } from "../src/completion.ts";
@@ -268,7 +268,7 @@ let saved = "";
 let driver = "";
 
 beforeAll(() => {
-	root = mkdtempSync(join(tmpdir(), "shipfr-completion-ps-"));
+	root = tempRoot("shipfr-completion-ps-");
 	work = join(root, "work");
 	mkdirSync(join(work, "notes"), { recursive: true });
 	writeFileSync(join(work, "backlog.csv"), "title\n");
