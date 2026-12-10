@@ -76,10 +76,13 @@ export interface RunServiceOptions {
 	readonly home?: string;
 	/**
 	 * The OS user the service runs as, by UID, read in `apps/shipfr/src/bin.ts`: only their connections from this
-	 * machine are answered (ADR 0033). None (Windows): no owner check, and the status says `owner_check: "unavailable"`.
+	 * machine are answered (ADR 0033). On Windows `ownerAccount` names them instead. Neither: no owner check, and the
+	 * status says `owner_check: "unavailable"`.
 	 */
 	readonly ownerUid?: number;
-	/** Finds who holds a connection's other end; this platform's check for `ownerUid` by default (tests fake it). */
+	/** On Windows, the account the service runs as (`HOST\\dana`), read in `bin.ts`; its owner check names it (ADR 0036). */
+	readonly ownerAccount?: string;
+	/** Finds who holds a connection's other end; this platform's check for the owner by default (tests fake it). */
 	readonly ownerCheck?: OwnerCheck;
 	/** Reads the images documents and issue bodies show (SHIP-305.3), for `GET /v1/image`. None: no images. */
 	readonly images?: ImageReader;
@@ -165,7 +168,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	const settings = options.settings ?? { port: null, network: false };
 	const ownerCheck =
 		options.ownerCheck ??
-		(options.ownerUid === undefined ? undefined : createOwnerCheck(options.ownerUid));
+		createOwnerCheck({ uid: options.ownerUid, account: options.ownerAccount });
 	const address = (): string => `http://${LOOPBACK}:${port}`;
 	const status = (requests: number): ServiceStatus => ({
 		running: true,

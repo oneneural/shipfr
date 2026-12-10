@@ -16,6 +16,7 @@ import {
 	type LsofResult,
 	lsofHolds,
 	lsofOwnerCheck,
+	netstatPid,
 	type OwnerAnswer,
 	type OwnerCheck,
 	type OwnerConnection,
@@ -23,6 +24,11 @@ import {
 	procOwnerCheck,
 	type RunServiceResult,
 	socketUid,
+	type ToolResult,
+	tasklistHas,
+	WINDOWS_TIMEOUT_MS,
+	type WindowsToolRunner,
+	windowsOwnerCheck,
 } from "../src/index.ts";
 import { onTestPort } from "./listen.ts";
 import { logLines } from "./log-lines.ts";
@@ -234,7 +240,7 @@ describe("the owner check on Linux, from /proc/net/tcp and tcp6", () => {
 				const uid = process.getuid?.() ?? -1;
 				expect(await procOwnerCheck(uid)(socket)).toStrictEqual({ kind: "owner" });
 				expect(await procOwnerCheck(uid + 1)(socket)).toStrictEqual({ kind: "other" });
-				expect(await createOwnerCheck(uid)?.(socket)).toStrictEqual({ kind: "owner" });
+				expect(await createOwnerCheck({ uid })?.(socket)).toStrictEqual({ kind: "owner" });
 			},
 		);
 	});
@@ -390,12 +396,146 @@ describe("the owner check on macOS, from lsof", () => {
 });
 
 describe("createOwnerCheck", () => {
-	it("checks on Linux and macOS, not on Windows or without a UID", () => {
-		expect(createOwnerCheck(OWNER, "linux")).toBeTypeOf("function");
-		expect(createOwnerCheck(OWNER, "darwin")).toBeTypeOf("function");
-		expect(createOwnerCheck(OWNER, "win32")).toBeUndefined();
-		expect(createOwnerCheck(OWNER, "freebsd")).toBeUndefined();
-		expect(createOwnerCheck(undefined, "linux")).toBeUndefined();
+	it("checks by UID on Linux and macOS, by account on Windows, and not elsewhere or without them", () => {
+		expect(createOwnerCheck({ uid: OWNER }, "linux")).toBeTypeOf("function");
+		expect(createOwnerCheck({ uid: OWNER }, "darwin")).toBeTypeOf("function");
+		expect(createOwnerCheck({ account: "HOST\\dana" }, "win32")).toBeTypeOf("function");
+		expect(createOwnerCheck({ uid: OWNER }, "win32")).toBeUndefined();
+		expect(createOwnerCheck({ account: "" }, "win32")).toBeUndefined();
+		expect(createOwnerCheck({ uid: OWNER }, "freebsd")).toBeUndefined();
+		expect(createOwnerCheck({}, "linux")).toBeUndefined();
+	});
+});
+
+describe("the owner check on Windows, from netstat and tasklist (ADR 0036)", () => {
+	const ACCOUNT = "FV-AZ1\\runneradmin";
+	const conn4: OwnerConnection = {
+		remoteAddress: "127.0.0.1",
+		remotePort: PEER_PORT,
+		localAddress: "127.0.0.1",
+		localPort: SERVICE_PORT,
+	};
+	// `netstat -ano -p TCP` on the runner (run 48664815929): the listener, the client's socket (its local end is the
+	// peer's) and the service's own, a TIME_WAIT row of an earlier client, and another program's.
+	const NETSTAT = [
+		"",
+		"Active Connections",
+		"",
+		"  Proto  Local Address          Foreign Address        State           PID",
+		`  TCP    127.0.0.1:${SERVICE_PORT}         0.0.0.0:0              LISTENING       8628`,
+		`  TCP    127.0.0.1:${PEER_PORT}        127.0.0.1:${SERVICE_PORT}         ESTABLISHED     5120`,
+		`  TCP    127.0.0.1:${SERVICE_PORT}         127.0.0.1:${PEER_PORT}        ESTABLISHED     8628`,
+		`  TCP    127.0.0.1:50999        127.0.0.1:${SERVICE_PORT}         TIME_WAIT       0`,
+		"  TCP    10.1.0.4:50100         20.42.73.24:443        ESTABLISHED     2312",
+		"",
+	].join("\r\n");
+	const NETSTAT6 = [
+		"  Proto  Local Address          Foreign Address        State           PID",
+		`  TCP    [::1]:${PEER_PORT}            [::1]:${SERVICE_PORT}             ESTABLISHED     5120`,
+		`  TCP    [::1]:${SERVICE_PORT}             [::1]:${PEER_PORT}            ESTABLISHED     8628`,
+	].join("\r\n");
+	const LISTED = '"powershell.exe","5120","Console","1","98,312 K"\r\n';
+	const NONE = "INFO: No tasks are running which match the specified criteria.\r\n";
+
+	/** Fake tools: netstat answers `netstat`, tasklist `tasklist`; each call is kept with its time limit. */
+	function tools(
+		netstat: ToolResult,
+		tasklist: ToolResult = { kind: "ran", code: 0, stdout: LISTED },
+	): WindowsToolRunner & { calls: [string, readonly string[], number][] } {
+		const calls: [string, readonly string[], number][] = [];
+		const run: WindowsToolRunner = async (tool, args, timeoutMs) => {
+			calls.push([tool, args, timeoutMs]);
+			return tool === "netstat" ? netstat : tasklist;
+		};
+		return Object.assign(run, { calls });
+	}
+	const ran = (stdout: string, code = 0): ToolResult => ({ kind: "ran", code, stdout });
+
+	it("finds the peer's PID in netstat and asks tasklist whether the owner runs it", async () => {
+		const run = tools(ran(NETSTAT));
+		expect(await windowsOwnerCheck(ACCOUNT, { run })(conn4)).toStrictEqual({ kind: "owner" });
+		expect(run.calls.map(([tool, args]) => [tool, args])).toStrictEqual([
+			["netstat", ["-ano", "-p", "TCP"]],
+			["tasklist", ["/fi", "PID eq 5120", "/fi", `USERNAME eq ${ACCOUNT}`, "/fo", "csv", "/nh"]],
+		]);
+		// Both share the 2 s.
+		expect(run.calls.every(([, , ms]) => ms > 0 && ms <= WINDOWS_TIMEOUT_MS)).toBe(true);
+	});
+
+	it("is another user's when tasklist doesn't list the PID for the owner, in any language", async () => {
+		expect(
+			await windowsOwnerCheck(ACCOUNT, { run: tools(ran(NETSTAT), ran(NONE)) })(conn4),
+		).toStrictEqual({ kind: "other" });
+		expect(
+			await windowsOwnerCheck(ACCOUNT, {
+				run: tools(ran(NETSTAT), ran("INFORMATIONEN: Es werden keine Aufgaben ausgeführt.\r\n")),
+			})(conn4),
+		).toStrictEqual({ kind: "other" });
+	});
+
+	it("reads IPv6 and mapped peers from their own table", async () => {
+		const run = tools(ran(NETSTAT6));
+		const conn6 = { ...conn4, remoteAddress: "::1", localAddress: "::1" };
+		expect(await windowsOwnerCheck(ACCOUNT, { run })(conn6)).toStrictEqual({ kind: "owner" });
+		expect(run.calls[0]?.[1]).toStrictEqual(["-ano", "-p", "TCPv6"]);
+		const mapped = `  TCP    [::ffff:127.0.0.1]:${PEER_PORT}   [::ffff:127.0.0.1]:${SERVICE_PORT}   ESTABLISHED  5120`;
+		expect(netstatPid(mapped, ["127.0.0.1", PEER_PORT], ["127.0.0.1", SERVICE_PORT])).toBe(5120);
+		const conn = { ...conn4, remoteAddress: "::ffff:127.0.0.1" };
+		expect(await windowsOwnerCheck(ACCOUNT, { run: tools(ran(NETSTAT)) })(conn)).toStrictEqual({
+			kind: "owner",
+		});
+	});
+
+	it("never takes the service's own socket, a TIME_WAIT row or another connection for the peer's", () => {
+		expect(netstatPid(NETSTAT, ["127.0.0.1", PEER_PORT], ["127.0.0.1", SERVICE_PORT])).toBe(5120);
+		expect(netstatPid(NETSTAT, ["127.0.0.1", 50999], ["127.0.0.1", SERVICE_PORT])).toBeUndefined();
+		expect(netstatPid(NETSTAT, ["127.0.0.1", 51000], ["127.0.0.1", SERVICE_PORT])).toBeUndefined();
+		expect(tasklistHas(LISTED, 5120)).toBe(true);
+		expect(tasklistHas(LISTED, 512)).toBe(false);
+		expect(tasklistHas(NONE, 5120)).toBe(false);
+	});
+
+	it("fails closed: no row, a tool missing, failing or too slow, the 2 s spent, a closed socket", async () => {
+		const check = (netstat: ToolResult, tasklist?: ToolResult) =>
+			windowsOwnerCheck(ACCOUNT, { run: tools(netstat, tasklist) })(conn4);
+		expect(await check(ran("  Proto  Local Address\r\n"))).toStrictEqual({
+			kind: "failed",
+			cause: "no socket row for the connection",
+		});
+		expect(await check({ kind: "missing" })).toStrictEqual({
+			kind: "failed",
+			cause: "netstat is not there",
+		});
+		expect(await check({ kind: "timeout" })).toStrictEqual({
+			kind: "failed",
+			cause: "netstat took too long",
+		});
+		expect(await check(ran("", 1))).toStrictEqual({
+			kind: "failed",
+			cause: "netstat failed (exit 1)",
+		});
+		expect(await check(ran(NETSTAT), { kind: "timeout" })).toStrictEqual({
+			kind: "failed",
+			cause: "tasklist took too long",
+		});
+		expect(await check(ran(NETSTAT), { kind: "error", message: "EPERM" })).toStrictEqual({
+			kind: "failed",
+			cause: "tasklist failed (EPERM)",
+		});
+		// netstat used the whole budget: tasklist is never asked.
+		const slow = tools(ran(NETSTAT));
+		const spent = windowsOwnerCheck(ACCOUNT, {
+			run: async (tool, args, ms) => {
+				if (tool === "netstat") await new Promise((resolve) => setTimeout(resolve, 5));
+				return slow(tool, args, ms);
+			},
+			timeoutMs: 1,
+		});
+		expect(await spent(conn4)).toStrictEqual({ kind: "failed", cause: "netstat took too long" });
+		expect(slow.calls.map(([tool]) => tool)).toStrictEqual(["netstat"]);
+		expect(
+			await windowsOwnerCheck(ACCOUNT, { run: tools(ran(NETSTAT)) })({ localPort: SERVICE_PORT }),
+		).toStrictEqual({ kind: "failed", cause: "the connection has no address" });
 	});
 });
 

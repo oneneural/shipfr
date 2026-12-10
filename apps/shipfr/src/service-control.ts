@@ -74,6 +74,8 @@ export interface ServiceControlDeps {
 	readonly home?: string;
 	/** The OS user's UID: only their connections from this machine reach the service (ADR 0033). None on Windows. */
 	readonly ownerUid?: number;
+	/** On Windows, the OS user's account (`HOST\\dana`), for the same check (ADR 0036). */
+	readonly ownerAccount?: string;
 	/** The funnel for the foreground service's log lines (the log file, when started in the background). */
 	readonly log: LogSink;
 	/** Hands the funnel a credential the service holds (its token), so no log line shows it. */
@@ -329,6 +331,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 						...(deps.user === undefined ? {} : { user: deps.user }),
 						...(deps.home === undefined ? {} : { home: deps.home }),
 						...(deps.ownerUid === undefined ? {} : { ownerUid: deps.ownerUid }),
+						...(deps.ownerAccount === undefined ? {} : { ownerAccount: deps.ownerAccount }),
 						// The key the web app seals its private cookies with, in the data folder (ADR 0033).
 						browserKey: createBrowserKey(
 							files.dataFolder,
