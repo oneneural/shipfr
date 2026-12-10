@@ -17,8 +17,8 @@ export const examples: Examples = {
 			"fish (mkdir -p the folder first)",
 		],
 		[
-			"Add-Content $PROFILE 'shipfr completion powershell | Out-String | Invoke-Expression'",
-			"PowerShell 7 or Windows PowerShell 5.1: loads it in each new session",
+			"shipfr completion powershell | Add-Content $PROFILE",
+			"PowerShell 7 or Windows PowerShell 5.1: adds it to your profile",
 		],
 	],
 	script: [
