@@ -118,12 +118,13 @@ describe("an issue whose path passes 260 characters (AC-2)", () => {
 		});
 		renameSync(join(short, ".git"), join(atlas, ".git"));
 		data<ProjectDetail>(await m.run(["project", "add", "--json"], atlas));
-		const entry = (m.registry() as { projects: { git: { common_dir: string } | null }[] })
-			.projects[0];
+		const entry = (m.registry() as { projects: { git?: { common_dir: string } }[] }).projects[0];
+		expect(entry).toBeDefined();
 		if (process.platform === "win32") {
 			// Git for Windows can't enter a folder this long (-C is applied before core.longpaths is read), so ShipFR
-			// refuses the call before Git runs and records no repository (ADR 0036, long paths); the rest works.
-			expect(entry?.git).toBeNull();
+			// refuses the call before Git runs and records no repository (ADR 0036, long paths); the rest works. The
+			// registry's `git` is optional: an entry with no repository has no `git` key (data-folder.md).
+			expect(entry).not.toHaveProperty("git");
 		} else {
 			// Git answered for the folder: the registry records its repository.
 			expect(entry?.git?.common_dir).toBe(join(realpathSync.native(atlas), ".git"));
