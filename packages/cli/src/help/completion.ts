@@ -18,7 +18,7 @@ export const examples: Examples = {
 		],
 		[
 			"shipfr completion powershell | Add-Content $PROFILE",
-			"PowerShell 7 or Windows PowerShell 5.1: adds it to your profile",
+			"PowerShell 7 or Windows PowerShell 5.1: adds it to your profile (make its folder first, as above)",
 		],
 	],
 	script: [

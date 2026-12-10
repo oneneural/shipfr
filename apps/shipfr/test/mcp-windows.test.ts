@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { skipped } from "../../../test/skips.ts";
 import { tempRoot } from "../../../test/temp.ts";
-import { claudeCodeFolders, readMcpClient } from "../src/mcp-clients.ts";
+import { claudeCodeFolders, readMcpClient, sameWindowsFolder } from "../src/mcp-clients.ts";
 import { doctorCommand, mcpDoctor } from "../src/mcp-doctor.ts";
 import { mcpSetup } from "../src/mcp-setup.ts";
 
@@ -166,7 +166,7 @@ describe("mcp setup on Windows", () => {
 /** Writes Claude Code's files: the project's `.mcp.json`, and `~/.claude.json`'s local scope for the project. */
 function claudeFiles(
 	at: ReturnType<typeof folders>,
-	files: { shared?: McpEntry; local?: McpEntry; user?: McpEntry },
+	files: { shared?: McpEntry; local?: McpEntry; user?: McpEntry; key?: string },
 ): void {
 	if (files.shared !== undefined) {
 		writeFileSync(
@@ -181,7 +181,7 @@ function claudeFiles(
 				...(files.user === undefined ? {} : { mcpServers: { shipfr: files.user } }),
 				...(files.local === undefined
 					? {}
-					: { projects: { [at.project]: { mcpServers: { shipfr: files.local } } } }),
+					: { projects: { [files.key ?? at.project]: { mcpServers: { shipfr: files.local } } } }),
 			}),
 		);
 	}
@@ -300,6 +300,107 @@ describe("mcp doctor's client check on Windows", () => {
 			code: "mcp.client_entry_differs",
 			hint: "Run `shipfr mcp setup codex --write --replace --name shipfr` to point it at shipfr.",
 		});
+	});
+
+	it("finds the local entry under the project's key as Claude Code may write it on Windows", async () => {
+		const at = folders();
+		// Forward slashes, and another case of the whole path (its drive letter's included, on Windows).
+		for (const key of [
+			at.project.replaceAll("/", "\\"),
+			at.project.toUpperCase(),
+			`${at.project.replaceAll("/", "\\").toLowerCase()}\\`,
+		]) {
+			claudeFiles(at, { local: THROUGH_CMD, key });
+			const read = await readClaude("win32", at);
+			if (read.status !== "ok") expect({ key, read }).toBeNull();
+		}
+		// The exact key wins over another that is the same folder.
+		writeFileSync(
+			join(at.home, ".claude.json"),
+			JSON.stringify({
+				projects: {
+					[at.project.toUpperCase()]: { mcpServers: { shipfr: PLAIN } },
+					[at.project]: { mcpServers: { shipfr: THROUGH_CMD } },
+				},
+			}),
+		);
+		expect(await readClaude("win32", at)).toMatchObject({ status: "ok" });
+		// macOS and Linux keep their folders' own spelling: another case is another folder.
+		claudeFiles(at, { local: PLAIN, key: at.project.toUpperCase() });
+		expect(await readClaude("linux", at)).toMatchObject({ code: "mcp.client_not_configured" });
+	});
+
+	it("matches Windows folders by either separator, any case and a trailing separator", () => {
+		const same: [string, string][] = [
+			["C:\\Users\\ana\\dev\\atlas", "C:/Users/ana/dev/atlas"],
+			["c:\\Users\\ana\\dev\\atlas", "C:/Users/ana/dev/atlas"],
+			["C:\\USERS\\Ana\\Dev\\Atlas", "c:/users/ana/dev/atlas/"],
+			["\\\\server\\share\\atlas", "//server/share/atlas"],
+			["C:\\", "C:/"],
+		];
+		const other: [string, string][] = [
+			["C:\\Users\\ana\\dev\\atlas", "D:/Users/ana/dev/atlas"],
+			["C:\\Users\\ana\\dev\\atlas", "C:/Users/ana/dev/atlas2"],
+			["C:\\Users\\ana\\dev", "C:/Users/ana/dev/atlas"],
+		];
+		const wrong = [
+			...same.filter(([a, b]) => !sameWindowsFolder(a, b)),
+			...other.filter(([a, b]) => sameWindowsFolder(a, b)),
+		];
+		expect(wrong).toStrictEqual([]);
+	});
+
+	it("takes npm's shipfr.cmd, by name or path, for ShipFR's on Windows", async () => {
+		const at = folders();
+		const npm = "C:\\Users\\ana\\AppData\\Roaming\\npm\\shipfr.cmd";
+		for (const command of ["shipfr.cmd", "SHIPFR.CMD", npm]) {
+			// Through cmd it starts.
+			claudeFiles(at, { local: { command: "cmd", args: ["/c", command, ...START] } });
+			const through = await readClaude("win32", at);
+			if (through.status !== "ok") expect({ command, through }).toBeNull();
+			// Without cmd, Node can't start a .cmd: the doctor names it, under any name the entry has.
+			rmSync(join(at.home, ".claude.json"));
+			writeFileSync(
+				join(at.project, ".mcp.json"),
+				JSON.stringify({ mcpServers: { atlas: { command, args: START } } }),
+			);
+			const plain = await readClaude("win32", at);
+			expect(plain).toMatchObject({
+				code: "mcp.client_entry_differs",
+				message: expect.stringContaining(
+					`runs \`${command} mcp start\`, which claude-code can't start on Windows`,
+				),
+				details: {
+					name: "atlas",
+					local_command: [
+						"claude",
+						"mcp",
+						"add",
+						"--scope",
+						"local",
+						"atlas",
+						"--",
+						"cmd",
+						"/c",
+						command,
+						...START,
+					],
+				},
+			});
+			rmSync(join(at.project, ".mcp.json"));
+		}
+		// On macOS and Linux, shipfr.cmd is ShipFR's entry but starts nothing there.
+		claudeFiles(at, { shared: { command: "shipfr.cmd", args: START } });
+		expect(await readClaude("linux", at)).toMatchObject({
+			code: "mcp.client_entry_differs",
+			hint: "Run `shipfr mcp setup claude-code --write --replace --name shipfr` to point it at shipfr.",
+		});
+		// Another tool's .cmd is not ShipFR's.
+		writeFileSync(
+			join(at.project, ".mcp.json"),
+			JSON.stringify({ mcpServers: { other: { command: "notshipfr.cmd", args: START } } }),
+		);
+		expect(await readClaude("win32", at)).toMatchObject({ code: "mcp.client_not_configured" });
 	});
 
 	it("never takes another tool's server through cmd for ShipFR's", async () => {

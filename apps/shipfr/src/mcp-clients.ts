@@ -67,6 +67,8 @@ interface Place {
 	readonly at: string[];
 	/** Claude Code's scope this place is, for the command that changes an entry there; none for Codex. */
 	readonly scope?: "project" | "local" | "user";
+	/** For Claude Code's local scope: the folder its `projects` key names, matched as Windows matches folders there. */
+	readonly folder?: string;
 }
 
 interface Found {
@@ -90,12 +92,12 @@ async function findEntry(
 		const read = await readClientConfig(place.path, place.format);
 		// A missing or broken file holds no entry; it is the client's, and the doctor only reads it.
 		if (!read.ok) continue;
-		const servers = serversAt(read.value.value, place.at) ?? {};
+		const servers = serversIn(read.value.value, place, platform) ?? {};
 		for (const [name, value] of Object.entries(servers)) {
 			const entry = entryOf(value);
 			if (entry === null) continue;
 			const run = throughCmd(entry) ?? entry;
-			if (!(runsShipfr(run.command) || name === MCP_ENTRY_NAME)) continue;
+			if (!(isShipfr(run.command) || name === MCP_ENTRY_NAME)) continue;
 			if (startsHere(entry, platform)) return { runs: true, place, name, entry };
 			other ??= { runs: false, place, name, entry };
 		}
@@ -129,6 +131,7 @@ export async function readMcpClient(
 						format: "json" as const,
 						at: ["projects", folder, "mcpServers"],
 						scope: "local" as const,
+						folder,
 					})),
 					{ path: claude, format: "json", at: ["mcpServers"], scope: "user" },
 				];
@@ -145,7 +148,7 @@ export async function readMcpClient(
 		};
 	}
 	// On Windows, an entry that starts `shipfr mcp start` elsewhere but not through cmd (ADR 0036, call 11).
-	if (found !== null && windows && startsMcpServer(found.entry)) {
+	if (found !== null && windows && startsMcpServer(found.entry, "win32")) {
 		return needsShell(client, found);
 	}
 	if (found !== null) {
@@ -247,12 +250,12 @@ function needsShell(client: McpClientName, found: Found): McpClientRead {
  */
 function startsHere(entry: McpEntry, platform: NodeJS.Platform): boolean {
 	const run = platform === "win32" ? throughCmd(entry) : entry;
-	return run !== null && startsMcpServer(run);
+	return run !== null && startsMcpServer(run, platform);
 }
 
-/** `shipfr … mcp start`, as macOS and Linux start it. */
-function startsMcpServer(entry: McpEntry): boolean {
-	return runsShipfr(entry.command) && startsMcp(entry.args);
+/** `shipfr … mcp start`, as macOS and Linux start it; on Windows `shipfr.cmd … mcp start` too. */
+function startsMcpServer(entry: McpEntry, platform: NodeJS.Platform): boolean {
+	return runsShipfr(entry.command, platform) && startsMcp(entry.args);
 }
 
 /** What `cmd /c <command> <args>` runs (cmd's `/d`, `/q` and `/s` before `/c` allowed, any case); null otherwise. */
@@ -265,9 +268,44 @@ function throughCmd(entry: McpEntry): McpEntry | null {
 	return command === undefined ? null : { command, args };
 }
 
-/** The command of ShipFR's entry: `shipfr`, or a path to it. */
-function runsShipfr(command: string): boolean {
-	return command === "shipfr" || /[/\\]shipfr$/.test(command);
+/**
+ * Whether the command runs ShipFR on `platform`: `shipfr` or a path to it, and on Windows npm's `shipfr.cmd` too, by
+ * name or path (any case of `.cmd`).
+ */
+function runsShipfr(command: string, platform: NodeJS.Platform): boolean {
+	return (platform === "win32" ? /(^|[/\\])shipfr(\.cmd)?$/i : /(^|[/\\])shipfr$/).test(command);
+}
+
+/** Whether the command is ShipFR's on some system, so an entry naming `shipfr.cmd` is ShipFR's on macOS and Linux too. */
+function isShipfr(command: string): boolean {
+	return runsShipfr(command, "win32");
+}
+
+/**
+ * The servers at a place in its file. Claude Code's local scope is keyed by its folder, which on Windows it may
+ * write with `/` for `\\` and another case (`C:/Users/...` for `c:\\Users\\...`): the exact key first, then on
+ * Windows the first key that is the same folder there.
+ */
+function serversIn(
+	value: Readonly<Record<string, unknown>> | null,
+	place: Place,
+	platform: NodeJS.Platform,
+): Readonly<Record<string, unknown>> | null {
+	const exact = serversAt(value, place.at);
+	if (exact !== null || place.folder === undefined || platform !== "win32") return exact;
+	const projects = serversAt(value, ["projects"]);
+	const key = Object.keys(projects ?? {}).find((k) => sameWindowsFolder(k, place.folder ?? ""));
+	return key === undefined ? null : serversAt(projects, [key, "mcpServers"]);
+}
+
+/** Whether two paths name the same folder on Windows: either separator, any case, a trailing separator or none. */
+export function sameWindowsFolder(a: string, b: string): boolean {
+	const plain = (path: string): string =>
+		path
+			.replaceAll("/", "\\")
+			.replace(/(?<=.)\\+$/, "")
+			.toLowerCase();
+	return plain(a) === plain(b);
 }
 
 /** `mcp` followed by `start` among the args. */

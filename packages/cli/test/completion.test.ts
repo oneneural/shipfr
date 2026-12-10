@@ -206,6 +206,9 @@ describe("shipfr completion", () => {
 		expect(stdout).toContain("shipfr completion fish | source");
 		expect(stdout).toContain("shipfr completion powershell | Out-String | Invoke-Expression");
 		expect(stdout).toContain("$PROFILE");
+		// A new Windows account has no profile folder, and the Restricted policy loads no profile.
+		expect(stdout).toContain("New-Item -ItemType Directory -Force (Split-Path $PROFILE)");
+		expect(stdout).toContain("Set-ExecutionPolicy -Scope CurrentUser RemoteSigned");
 		expect(stdout).toContain("\nExamples:\n");
 	});
 });

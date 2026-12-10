@@ -249,6 +249,25 @@ describe("its lookups", () => {
 	);
 });
 
+describe("PowerShell's stderr", () => {
+	it("is empty when it holds only progress records, and kept whole when it holds anything else", () => {
+		const progress = (text: string): string =>
+			`<Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><T>System.Object</T></TN><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>${text}</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj>`;
+		const objs = (inner: string): string =>
+			`<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">${inner}</Objs>`;
+		const only = `#< CLIXML\r\n${objs(progress("Preparing modules for first use."))}\r\n`;
+		const twice = `${only}#< CLIXML\r\n${objs(progress("a") + progress("b"))}`;
+		const error = `#< CLIXML\r\n${objs(`${progress("a")}<S S="Error">Get-Content : not found_x000D__x000A_</S>`)}`;
+		expect([only, twice, "", error, "plain error\n"].map(withoutProgress)).toStrictEqual([
+			"",
+			"",
+			"",
+			error,
+			"plain error\n",
+		]);
+	});
+});
+
 /** pwsh is PowerShell 7 on any system; powershell is Windows PowerShell 5.1, on Windows only. */
 const SHELLS = ["pwsh", "powershell"] as const;
 type Shell = (typeof SHELLS)[number];
@@ -281,6 +300,8 @@ beforeAll(() => {
 		driver,
 		[
 			"param([string]$Script, [string]$Lines)",
+			// Progress records ("Preparing modules for first use") go to a redirected stderr as CLIXML.
+			"$ProgressPreference = 'SilentlyContinue'",
 			"$ErrorActionPreference = 'Stop'",
 			"Get-Content -Raw -LiteralPath $Script | Invoke-Expression",
 			"$separator = [string][char]0x1f",
@@ -304,6 +325,19 @@ function withPath(path: string): NodeJS.ProcessEnv {
 		Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PATH"),
 	);
 	return { ...env, PATH: path };
+}
+
+/**
+ * PowerShell's stderr without its progress records, which a redirected stderr gets as CLIXML when progress is shown
+ * before the driver silences it ("Preparing modules for first use"); any other record keeps the whole of it.
+ */
+function withoutProgress(stderr: string): string {
+	const rest = stderr
+		.replaceAll("#< CLIXML", "")
+		.replace(/<Obj S="progress"[\s\S]*?<\/Obj>/g, "")
+		.replace(/<Objs\b[^>]*>\s*<\/Objs>/g, "")
+		.trim();
+	return stderr.startsWith("#< CLIXML") && rest === "" ? "" : stderr;
 }
 
 /** What PowerShell completes for each line, with the cursor at its end; one PowerShell runs every line. */
@@ -332,7 +366,7 @@ function complete(shell: Shell, lines: readonly string[], path?: string): string
 		},
 	);
 	if (result.error !== undefined) throw result.error;
-	expect(result.stderr, `${shell} wrote to stderr`).toBe("");
+	expect(withoutProgress(result.stderr), `${shell} wrote to stderr`).toBe("");
 	expect(result.status).toBe(0);
 	return result.stdout
 		.split(/\r?\n/)
