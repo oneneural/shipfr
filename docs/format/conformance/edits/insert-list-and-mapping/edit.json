@@ -1,0 +1,17 @@
+{
+	"fields": [
+		{
+			"key": "labels",
+			"value": [
+				"a"
+			]
+		},
+		{
+			"key": "estimate",
+			"value": {
+				"value": 2,
+				"unit": "hours"
+			}
+		}
+	]
+}

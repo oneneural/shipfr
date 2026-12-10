@@ -1,0 +1,12 @@
+{
+	"fields": [
+		{
+			"key": "labels",
+			"value": [
+				"security",
+				"ux",
+				"needs: review"
+			]
+		}
+	]
+}

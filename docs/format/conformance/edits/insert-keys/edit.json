@@ -1,0 +1,25 @@
+{
+	"fields": [
+		{
+			"key": "title",
+			"value": "Multi edit"
+		},
+		{
+			"key": "status",
+			"value": "review"
+		},
+		{
+			"key": "priority",
+			"value": "low"
+		},
+		{
+			"key": "assignee",
+			"value": "lee"
+		},
+		{
+			"key": "due",
+			"value": "2027-02-28",
+			"quote": true
+		}
+	]
+}

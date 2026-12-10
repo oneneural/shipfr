@@ -62,6 +62,7 @@ Otherwise `change` is `edited`, `edited` lists each changed key and whether it w
 Every byte outside the edited values (and outside the inserted lines).
 The golden tests check this on every editable fixture, both against a checked-in expected file and against an independent byte replacement of the edited lines:
 the status goldens here, one golden per field, quote style and newline variant through the CLI (`apps/shipfr/test/fixtures/fields-expected/`), and one per list, estimate and body form (`apps/shipfr/test/fixtures/lists-expected/`).
+The format's conformance corpus pins a set of them for other editors: `test/conformance-edits.test.ts` applies each case in [`docs/format/conformance/edits/`](../../../docs/format/conformance/README.md#editjson) and compares the result byte for byte.
 That covers:
 
 - LF, CRLF and mixed line endings; a BOM; emoji, CJK, right-to-left text and combining marks; a missing final newline; a closing delimiter at the end of the file; an empty body.
