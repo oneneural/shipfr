@@ -10,11 +10,14 @@ Load it in this shell:
   bash   eval "$(shipfr completion bash)"
   zsh    eval "$(shipfr completion zsh)"    (after compinit)
   fish   shipfr completion fish | source
+  powershell
+         shipfr completion powershell | Out-String | Invoke-Expression
 
 To load it in every new shell, put the bash or zsh line in ~/.bashrc or
-~/.zshrc, or save the script where your shell finds completions, as the
-examples below do, after making the folder (mkdir -p ~/.zfunc for zsh). It
-never runs ShipFR at Tab: make it again after an upgrade.`;
+~/.zshrc, and the PowerShell line in your profile ($PROFILE), or save the
+script where your shell finds completions, as the examples below do, after
+making the folder (mkdir -p ~/.zfunc for zsh). It never runs ShipFR at Tab:
+make it again after an upgrade.`;
 
 // `shipfr completion <shell>` (ADR 0034, call 2): prints a static script, generated from the command table, that
 // completes commands, subcommands, flags and fixed values. The table is read when the command runs, after every

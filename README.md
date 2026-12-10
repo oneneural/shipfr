@@ -45,7 +45,7 @@ shipfr --version
 ```
 
 The tarball has no dependencies. Upgrade by installing a newer one the same way; remove it with `npm uninstall -g shipfr`.
-For Tab completion in bash, zsh or fish, see `shipfr completion --help`.
+For Tab completion in bash, zsh, fish or PowerShell, see `shipfr completion --help`.
 
 ## Start in two minutes
 

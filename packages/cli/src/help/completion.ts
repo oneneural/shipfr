@@ -16,6 +16,10 @@ export const examples: Examples = {
 			"shipfr completion fish > ~/.config/fish/completions/shipfr.fish",
 			"fish (mkdir -p the folder first)",
 		],
+		[
+			"Add-Content $PROFILE 'shipfr completion powershell | Out-String | Invoke-Expression'",
+			"PowerShell 7 or Windows PowerShell 5.1: loads it in each new session",
+		],
 	],
 	script: [
 		"shipfr completion bash --json | jq -r .data.version",

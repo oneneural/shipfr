@@ -1,0 +1,394 @@
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type {
+	McpEntry,
+	McpSetup,
+	McpSetupInput,
+	Outcome,
+	ProjectDetail,
+	ServiceControl,
+	ShipfrApi,
+} from "@shipfr/contracts";
+import type { McpClientRead } from "@shipfr/core";
+import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
+import { skipped } from "../../../test/skips.ts";
+import { claudeCodeFolders, readMcpClient } from "../src/mcp-clients.ts";
+import { doctorCommand, mcpDoctor } from "../src/mcp-doctor.ts";
+import { mcpSetup } from "../src/mcp-setup.ts";
+
+// SHIP-364.7, ADR 0036 call 11: files shared through a project keep `shipfr mcp start`; on Windows `mcp setup` gives
+// the person's machine-local entry, `cmd /c shipfr mcp start` (Codex's user config, Claude Code's local scope), and
+// `mcp doctor` names a project entry that can't start there. The platform is injected, so Windows' answers are
+// checked on any machine; the doctor's real start through cmd runs on Windows only (platforms.yml).
+
+const UID = "019b3fa1-2ce8-7000-8000-000000000001";
+const fake = fileURLToPath(new URL("./fake-mcp-entry.ts", import.meta.url));
+
+const roots: string[] = [];
+afterEach(() => {
+	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+/** A temporary home, a project folder in it, and Codex's folder. */
+function folders(): { home: string; project: string; codex: string } {
+	const root = realpathSync.native(mkdtempSync(join(tmpdir(), "shipfr-mcp-windows-")));
+	roots.push(root);
+	const home = join(root, "home");
+	const project = join(home, "dev", "atlas");
+	const codex = join(home, ".codex");
+	mkdirSync(project, { recursive: true });
+	return { home, project, codex };
+}
+
+const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
+
+function project(path: string): ProjectDetail {
+	return {
+		uid: UID,
+		key: "ATL",
+		name: "Atlas",
+		path,
+		added_at: "2026-12-01T00:00:00.000Z",
+		state: "ok",
+		diagnostics: [],
+		issue_count: 0,
+		git: null,
+		archived_at: null,
+		description: null,
+		created_at: null,
+		overview: null,
+		documentation: [],
+		descriptor: { file: ".shipfr/project.md", revision: null },
+	};
+}
+
+function api(path: string): ShipfrApi {
+	return {
+		showProject: async () => ok(project(path)),
+		showWorkflow: async () => ok({ workflow: "software" }),
+		showAgent: async ({ name }: { name: string }) => ok({ name }),
+	} as unknown as ShipfrApi;
+}
+
+async function setup(
+	platform: NodeJS.Platform,
+	at: ReturnType<typeof folders>,
+	input: Omit<McpSetupInput, "scope">,
+): Promise<McpSetup> {
+	const outcome = await mcpSetup(
+		{ api: api(at.project), env: { CODEX_HOME: at.codex }, home: at.home, platform },
+		{ scope: { cwd: at.project }, ...input },
+	);
+	if (!outcome.ok) throw new Error(outcome.error.message);
+	return outcome.value;
+}
+
+const START = ["mcp", "start"];
+const THROUGH_CMD: McpEntry = { command: "cmd", args: ["/c", "shipfr", ...START] };
+const LOCAL = ["claude", "mcp", "add", "--scope", "local", "shipfr", "--", "cmd", "/c", "shipfr"];
+
+describe("mcp setup on Windows", () => {
+	it("keeps the shared .mcp.json as on macOS and Linux, and names Claude Code's command for a local entry", async () => {
+		const windows = folders();
+		const linux = folders();
+		const there = await setup("win32", windows, { client: "claude-code", write: true });
+		const here = await setup("linux", linux, { client: "claude-code", write: true });
+		// The shared file is the same bytes on every system, so teammates on macOS and Linux can start it.
+		expect(readFileSync(join(windows.project, ".mcp.json"), "utf8")).toBe(
+			readFileSync(join(linux.project, ".mcp.json"), "utf8"),
+		);
+		expect(there.entry).toStrictEqual({ command: "shipfr", args: START });
+		expect(there.client_command).toStrictEqual(here.client_command);
+		expect(there.local_command).toStrictEqual([...LOCAL, ...START]);
+		expect(here.local_command).toBeNull();
+		expect((await setup("darwin", folders(), { client: "claude-code" })).local_command).toBeNull();
+	});
+
+	it("puts --read-only and --agent in the local command, after mcp start", async () => {
+		const there = await setup("win32", folders(), {
+			client: "claude-code",
+			read_only: true,
+			agent: "ship-cl",
+		});
+		expect(there.local_command).toStrictEqual([
+			...LOCAL,
+			...START,
+			"--read-only",
+			"--agent",
+			"ship-cl",
+		]);
+	});
+
+	it("writes Codex's own file with cmd /c, and Codex's command says the same", async () => {
+		const at = folders();
+		const there = await setup("win32", at, { client: "codex", write: true });
+		expect(there.entry).toStrictEqual(THROUGH_CMD);
+		expect(there.client_command).toStrictEqual([
+			"codex",
+			"mcp",
+			"add",
+			"shipfr",
+			"--",
+			"cmd",
+			"/c",
+			"shipfr",
+			...START,
+		]);
+		expect(there.local_command).toBeNull();
+		expect(readFileSync(join(at.codex, "config.toml"), "utf8")).toBe(
+			'[mcp_servers.shipfr]\ncommand = "cmd"\nargs = ["/c", "shipfr", "mcp", "start"]\n',
+		);
+		// An entry an older ShipFR wrote, `shipfr mcp start`, differs from it: --replace gives it cmd.
+		const linux = folders();
+		await setup("linux", linux, { client: "codex", write: true });
+		const after = await setup("win32", linux, { client: "codex" });
+		expect(after.config).toMatchObject({
+			state: "differs",
+			current: { command: "shipfr", args: START },
+		});
+	});
+
+	it("leaves Codex's entry as it was on macOS and Linux", async () => {
+		for (const platform of ["linux", "darwin"] as const) {
+			const at = folders();
+			const here = await setup(platform, at, { client: "codex", write: true });
+			expect(here.entry).toStrictEqual({ command: "shipfr", args: START });
+			expect(readFileSync(join(at.codex, "config.toml"), "utf8")).toBe(
+				'[mcp_servers.shipfr]\ncommand = "shipfr"\nargs = ["mcp", "start"]\n',
+			);
+		}
+	});
+});
+
+/** Writes Claude Code's files: the project's `.mcp.json`, and `~/.claude.json`'s local scope for the project. */
+function claudeFiles(
+	at: ReturnType<typeof folders>,
+	files: { shared?: McpEntry; local?: McpEntry; user?: McpEntry },
+): void {
+	if (files.shared !== undefined) {
+		writeFileSync(
+			join(at.project, ".mcp.json"),
+			JSON.stringify({ mcpServers: { shipfr: files.shared } }),
+		);
+	}
+	if (files.local !== undefined || files.user !== undefined) {
+		writeFileSync(
+			join(at.home, ".claude.json"),
+			JSON.stringify({
+				...(files.user === undefined ? {} : { mcpServers: { shipfr: files.user } }),
+				...(files.local === undefined
+					? {}
+					: { projects: { [at.project]: { mcpServers: { shipfr: files.local } } } }),
+			}),
+		);
+	}
+}
+
+function readClaude(platform: NodeJS.Platform, at: ReturnType<typeof folders>) {
+	return readMcpClient(
+		{ home: at.home, env: { CODEX_HOME: at.codex }, platform },
+		"claude-code",
+		claudeCodeFolders(at.project, {
+			root: at.project,
+			written: at.project,
+			checkout: "registered",
+		}),
+	);
+}
+
+function readCodex(platform: NodeJS.Platform, at: ReturnType<typeof folders>, toml: string) {
+	mkdirSync(at.codex, { recursive: true });
+	writeFileSync(join(at.codex, "config.toml"), toml);
+	return readMcpClient({ home: at.home, env: { CODEX_HOME: at.codex }, platform }, "codex", null);
+}
+
+const PLAIN: McpEntry = { command: "shipfr", args: START };
+
+describe("mcp doctor's client check on Windows", () => {
+	it("names a shared .mcp.json entry that can't start there, and the local command that fixes it", async () => {
+		const at = folders();
+		claudeFiles(at, { shared: PLAIN });
+		const read = await readClaude("win32", at);
+		expect(read).toMatchObject({
+			status: "warn",
+			code: "mcp.client_entry_differs",
+			message: `claude-code's entry shipfr in ${join(at.project, ".mcp.json")} runs \`shipfr mcp start\`, which claude-code can't start on Windows: npm's shipfr.cmd needs a shell, as \`cmd /c shipfr mcp start\` gives it.`,
+			hint: `Keep ${join(at.project, ".mcp.json")} as it is for teammates on other systems, and run \`claude mcp add --scope local shipfr -- cmd /c shipfr mcp start\` here to add your own entry, which Claude Code uses instead.`,
+			details: { scope: "project", local_command: [...LOCAL, ...START] },
+		} satisfies Partial<McpClientRead>);
+		// The same file is fine on macOS and Linux.
+		expect(await readClaude("linux", at)).toMatchObject({ status: "ok", code: null });
+		expect(await readClaude("darwin", at)).toMatchObject({ status: "ok", code: null });
+	});
+
+	it("passes with the local entry through cmd beside the shared one, as Claude Code starts the local one", async () => {
+		const at = folders();
+		claudeFiles(at, { shared: PLAIN, local: THROUGH_CMD });
+		expect(await readClaude("win32", at)).toMatchObject({
+			status: "ok",
+			details: { path: join(at.home, ".claude.json"), entry: THROUGH_CMD },
+		});
+		// cmd's own spellings: any case, .exe, and /d /s before /c.
+		for (const local of [
+			{ command: "CMD.EXE", args: ["/C", "shipfr", ...START] },
+			{ command: "C:\\Windows\\System32\\cmd.exe", args: ["/d", "/s", "/c", "shipfr", ...START] },
+		]) {
+			claudeFiles(at, { local });
+			expect(await readClaude("win32", at)).toMatchObject({ status: "ok" });
+		}
+		// On macOS and Linux, a cmd entry starts nothing: the shared one is what runs.
+		claudeFiles(at, { local: THROUGH_CMD });
+		expect(await readClaude("linux", at)).toMatchObject({
+			status: "ok",
+			details: { path: join(at.project, ".mcp.json") },
+		});
+	});
+
+	it("tells a local or user entry without cmd to be added again with it", async () => {
+		const local = folders();
+		claudeFiles(local, { local: PLAIN });
+		expect(await readClaude("win32", local)).toMatchObject({
+			code: "mcp.client_entry_differs",
+			hint: "Run `claude mcp remove --scope local shipfr`, then `claude mcp add --scope local shipfr -- cmd /c shipfr mcp start`.",
+		});
+		const user = folders();
+		claudeFiles(user, { user: { command: "shipfr", args: [...START, "--read-only"] } });
+		expect(await readClaude("win32", user)).toMatchObject({
+			code: "mcp.client_entry_differs",
+			hint: "Run `claude mcp remove --scope user shipfr`, then `claude mcp add --scope local shipfr -- cmd /c shipfr mcp start --read-only`.",
+		});
+	});
+
+	it("gives the local command when Claude Code has no entry, and setup's for Codex", async () => {
+		const at = folders();
+		expect(await readClaude("win32", at)).toMatchObject({
+			code: "mcp.client_not_configured",
+			hint: "Run `claude mcp add --scope local shipfr -- cmd /c shipfr mcp start` here to add your own entry; `shipfr mcp setup claude-code` prints it.",
+			details: { local_command: [...LOCAL, ...START] },
+		});
+		expect(await readClaude("linux", at)).toMatchObject({
+			code: "mcp.client_not_configured",
+			hint: "Run `shipfr mcp setup claude-code --write`.",
+		});
+		expect(
+			await readMcpClient(
+				{ home: at.home, env: { CODEX_HOME: at.codex }, platform: "win32" },
+				"codex",
+				null,
+			),
+		).toMatchObject({
+			code: "mcp.client_not_configured",
+			hint: "Run `shipfr mcp setup codex --write`.",
+		});
+	});
+
+	it("passes Codex's entry through cmd on Windows, and names one without it", async () => {
+		const at = folders();
+		const cmd = '[mcp_servers.shipfr]\ncommand = "cmd"\nargs = ["/c", "shipfr", "mcp", "start"]\n';
+		const plain = '[mcp_servers.shipfr]\ncommand = "shipfr"\nargs = ["mcp", "start"]\n';
+		expect(await readCodex("win32", at, cmd)).toMatchObject({ status: "ok" });
+		expect(await readCodex("win32", at, plain)).toMatchObject({
+			code: "mcp.client_entry_differs",
+			hint: "Run `shipfr mcp setup codex --write --replace --name shipfr` to give it `cmd /c`.",
+		});
+		// On macOS and Linux it is the other way round.
+		expect(await readCodex("linux", at, plain)).toMatchObject({ status: "ok" });
+		expect(await readCodex("linux", at, cmd)).toMatchObject({
+			code: "mcp.client_entry_differs",
+			hint: "Run `shipfr mcp setup codex --write --replace --name shipfr` to point it at shipfr.",
+		});
+	});
+
+	it("never takes another tool's server through cmd for ShipFR's", async () => {
+		const at = folders();
+		writeFileSync(
+			join(at.project, ".mcp.json"),
+			JSON.stringify({
+				mcpServers: { backlog: { command: "cmd", args: ["/c", "backlog", "mcp", "start"] } },
+			}),
+		);
+		expect(await readClaude("win32", at)).toMatchObject({ code: "mcp.client_not_configured" });
+	});
+});
+
+describe("what mcp doctor starts", () => {
+	it("is the entry through cmd on Windows, and the shipfr found on PATH elsewhere", () => {
+		expect(doctorCommand("win32", "C:\\npm\\shipfr", "ship-cl", true)).toStrictEqual({
+			command: "cmd",
+			args: ["/c", "shipfr", ...START, "--read-only", "--agent", "ship-cl"],
+		});
+		expect(doctorCommand("linux", "/usr/local/bin/shipfr", undefined, false)).toStrictEqual({
+			command: "/usr/local/bin/shipfr",
+			args: START,
+		});
+	});
+});
+
+const notWindows =
+	process.platform === "win32" ? undefined : "cmd.exe and npm's shipfr.cmd are Windows'";
+
+const running: ServiceControl = {
+	start: async () =>
+		ok({
+			outcome: "already_running",
+			status: {
+				running: true,
+				stale: false,
+				data_folder: "D:\\d",
+				pid: 1,
+				address: "http://127.0.0.1:5600",
+				version: "1.0.0",
+				started_at: null,
+				uptime_seconds: null,
+				requests: null,
+			},
+		}),
+} as unknown as ServiceControl;
+
+describe("on Windows", () => {
+	// npm's two shims on PATH, as a global install leaves them: `shipfr` for Git Bash and `shipfr.cmd`, here running
+	// the doctor tests' scripted server. The doctor starts `cmd /c shipfr mcp start`, as Codex's entry does after
+	// `mcp setup codex --write`.
+	it.skipIf(notWindows !== undefined)(
+		skipped(
+			"mcp setup codex --write gives an entry that mcp doctor starts through cmd",
+			notWindows,
+		),
+		async () => {
+			const at = folders();
+			const bin = join(at.home, "npm");
+			mkdirSync(bin);
+			writeFileSync(join(bin, "shipfr"), "#!/bin/sh\nexit 1\n");
+			writeFileSync(
+				join(bin, "shipfr.cmd"),
+				`@echo off\r\nset FAKE_MCP=ok\r\nset FAKE_MCP_UID=${UID}\r\n"${process.execPath}" "${fake}" %*\r\n`,
+			);
+			const system = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+			const env = childEnv({ PATH: `${bin};${system}`, HOME: at.home, CODEX_HOME: at.codex });
+			const written = await setup("win32", at, { client: "codex", write: true });
+			expect(written.entry).toStrictEqual(THROUGH_CMD);
+			const outcome = await mcpDoctor(
+				{
+					cwd: at.project,
+					env,
+					home: at.home,
+					version: "1.0.0",
+					api: api(at.project),
+					service: running,
+					platform: "win32",
+				},
+				{ client: "codex" },
+			);
+			expect(outcome.ok ? outcome.value.checks : outcome.error).toMatchObject([
+				{ name: "shipfr", status: "ok" },
+				{ name: "project", status: "ok" },
+				{ name: "service", status: "ok" },
+				{ name: "mcp", status: "ok" },
+				{ name: "client", status: "ok" },
+			]);
+		},
+	);
+});

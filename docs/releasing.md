@@ -154,7 +154,7 @@ In this order, against the installed tarball:
     - On the second machine, `backup restore --dry-run` would register IMP, loses no link and writes nothing; the restore gives IMP's files byte for byte, the claim carried and none live, and the index built.
     - The restored IMP has the same issue IDs and UIDs with IMP-1 unclaimed, `--verify` finds nothing lost, and `project upgrade --dry-run` finds it at the newest format.
 22. **A stranger's first run** (`apps/shipfr/scripts/first-run.ts`), on a machine of its own: the tarball installed again into a new prefix, HOME and SHIPFR_HOME, on the smoke test's port.
-    - Bare `shipfr` gives the happy path and "No projects yet"; `completion bash|zsh|fish` each parse in their shell, where installed, and bash completes a command, a verb and the shells.
+    - Bare `shipfr` gives the happy path and "No projects yet"; `completion bash|zsh|fish` each parse in their shell, where installed, `completion powershell` prints its script, and bash completes a command, a verb and the shells.
     - `shipfr doctor` with the prefix not on PATH fails with `mcp.not_on_path` and its fix, makes no data folder, and passes once the prefix is on PATH.
     - In Chrome: the board says "No projects yet" with its three ways in and the import command for a `TODO.md`; **Add a folder you have** registers a repository that already holds a project, and **Mount a folder** mounts its `docs/`.
     - The `TODO.md` imports (`--init`, dry run, apply, verify, the file unchanged) and the board shows its issues. A copy of the folder asks attach or fork (`project.copy_found`), and `--fork` makes a new project, the original byte for byte as it was.

@@ -39,6 +39,12 @@ Run `shipfr doctor` first: it checks your install, data folder, service and proj
    shipfr mcp setup codex --write
    ```
 
+   On Windows, Claude Code can't start `shipfr mcp start` without a shell, and `.mcp.json` keeps it for teammates on other systems. Add your own entry once in the project's folder, which Claude Code starts instead (`shipfr mcp setup claude-code` prints it). Codex's entry gets `cmd /c` from `--write` itself:
+
+   ```sh
+   claude mcp add --scope local shipfr -- cmd /c shipfr mcp start
+   ```
+
 4. Check the connection, in the folder the client starts the server in:
 
    ```sh
@@ -217,6 +223,7 @@ Warnings don't fail the doctor:
 
 - A `shipfr` on `PATH` that isn't the one you ran (`mcp.path_mismatch`). A wrapper script that runs this one, as some package and version managers install, counts as this one.
 - With `--client`, no entry for ShipFR (`mcp.client_not_configured`), or ShipFR's entry running something other than `shipfr mcp start` (`mcp.client_entry_differs`). With `--read-only --client`, an entry without `--read-only` warns `mcp.client_entry_differs` too, naming `shipfr mcp setup <client> --read-only --write --replace`.
+- On Windows, with `--client`, an entry that runs `shipfr` without `cmd /c` warns `mcp.client_entry_differs`, naming the command that adds your own entry. The doctor itself starts `cmd /c shipfr mcp start`.
 
 What the doctor looks at:
 

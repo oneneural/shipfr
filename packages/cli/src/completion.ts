@@ -1,11 +1,11 @@
 import type { CompletionShell } from "@shipfr/contracts";
 import type { CommandEntry, CommandTable } from "./commands/table.ts";
-import { BASH_ENGINE, FISH_ENGINE, ZSH_ENGINE } from "./completion-engines.ts";
+import { BASH_ENGINE, FISH_ENGINE, POWERSHELL_ENGINE, ZSH_ENGINE } from "./completion-engines.ts";
 
-// Shell completion (ADR 0034, call 2): a static script for bash, zsh or fish, generated from the command table. The
-// script holds every command, flag and fixed value it completes, so nothing runs ShipFR at Tab: no process, no
-// registry, no network. Each shell gets the same lookups, written as `case` (or fish's `switch`) over the table, and a
-// short function that walks the words typed so far through them.
+// Shell completion (ADR 0034, call 2): a static script for bash, zsh, fish or PowerShell (ADR 0036), generated from
+// the command table. The script holds every command, flag and fixed value it completes, so nothing runs ShipFR at
+// Tab: no process, no registry, no network. Each shell gets the same lookups, written as `case` (fish's `switch`,
+// PowerShell's dictionaries) over the table, and a short function that walks the words typed so far through them.
 
 /** What a flag's value or an argument completes to. */
 type Value =
@@ -76,6 +76,8 @@ export function completionScript(
 			return zshScript(completion, version);
 		case "fish":
 			return fishScript(completion, version);
+		case "powershell":
+			return powershellScript(completion, version);
 	}
 }
 
@@ -464,4 +466,140 @@ function fishScript(completion: Completion, version: string): string {
 		].join("\n"),
 		FISH_ENGINE,
 	].join("\n\n")}\n`;
+}
+
+// PowerShell: one native argument completer, its lookups as ordinal dictionaries filled from the table and its walk
+// (POWERSHELL_ENGINE) inside the script block, so loading it defines nothing else. npm installs `shipfr.cmd` and
+// `shipfr.ps1` beside each other, so the completer is registered under those names too.
+
+/** A PowerShell string as written: single quotes, and a quote inside doubled. */
+const psQuote = (text: string): string => `'${text.replaceAll("'", "''")}'`;
+
+/** A lookup's entries, values quoted; the first of a key wins, as the first arm of a `case` does. */
+function firstOf(pairs: readonly (readonly [string, string])[]): [string, string][] {
+	const seen = new Map<string, string>();
+	for (const [key, value] of pairs) if (!seen.has(key)) seen.set(key, psQuote(value));
+	return [...seen];
+}
+
+function psDictionary(
+	name: string,
+	about: string,
+	values: "string" | "object",
+	entries: readonly (readonly [string, string])[],
+): string {
+	return [
+		`\t# ${about}`,
+		`\t$${name} = [System.Collections.Generic.Dictionary[string, ${values}]]::new([System.StringComparer]::Ordinal)`,
+		...entries.map(([key, value]) => `\t$${name}[${psQuote(key)}] = ${value}`),
+	].join("\n");
+}
+
+/** Words with what each does, as one flat array: word, description, word, description. */
+const psPairs = (items: readonly (readonly [string, string])[]): string =>
+	`@(${items.flatMap(([word, about]) => [psQuote(word), psQuote(about)]).join(", ")})`;
+
+function powershellScript(completion: Completion, version: string): string {
+	const { nodes, common } = completion;
+	const answer = (flag: Flag): string => `${flag.takes} ${spec(flag.value)}`;
+	const child = firstOf(
+		nodes.flatMap((node) =>
+			node.children.map(([word, key]) => [`${node.key}/${word}`, key] as const),
+		),
+	);
+	const flag = firstOf(
+		nodes.flatMap((node) =>
+			node.flags
+				.filter((item) => item.takes !== null)
+				.flatMap((item) =>
+					item.names.map((name) => [`${node.key}/${name}`, answer(item)] as const),
+				),
+		),
+	);
+	const commonFlag = firstOf(
+		common
+			.filter((item) => item.takes !== null)
+			.flatMap((item) => item.names.map((name) => [name, answer(item)] as const)),
+	);
+	const arg = firstOf(
+		nodes.flatMap((node) =>
+			node.args.flatMap((value, index) =>
+				node.variadic && index === node.args.length - 1
+					? []
+					: [[`${node.key}/${index}`, spec(value)] as const],
+			),
+		),
+	);
+	const variadic = firstOf(
+		nodes.flatMap((node) => {
+			const last = node.args.at(-1);
+			return node.variadic && last !== undefined ? [[node.key, spec(last)] as const] : [];
+		}),
+	);
+	const words = nodes
+		.filter((node) => node.words.length > 0)
+		.map((node) => [node.key, psPairs(node.words)] as const);
+	const flags = nodes
+		.filter((node) => node.flags.length > 0)
+		.map(
+			(node) =>
+				[
+					node.key,
+					psPairs(node.flags.map((item) => [item.name, item.description] as const)),
+				] as const,
+		);
+	return `${[
+		header("powershell", version, [
+			"Load it in this shell:  shipfr completion powershell | Out-String | Invoke-Expression",
+			"Load it in every shell: add that line to your profile, the file $PROFILE names.",
+			"It works in PowerShell 7 and in Windows PowerShell 5.1.",
+		]),
+		"Register-ArgumentCompleter -Native -CommandName 'shipfr', 'shipfr.cmd', 'shipfr.ps1' -ScriptBlock {",
+		"\tparam($wordToComplete, $commandAst, $cursorPosition)",
+		"",
+		psDictionary("child", "The command a word names under a command: its key.", "string", child),
+		"",
+		psDictionary(
+			"flag",
+			"A flag that takes a value: required or optional, then what the value completes to.",
+			"string",
+			flag,
+		),
+		"",
+		psDictionary(
+			"commonFlag",
+			"The same for the flags every command takes, under any command.",
+			"string",
+			commonFlag,
+		),
+		"",
+		psDictionary(
+			"arg",
+			"A command's argument by its position from 0: what it completes to.",
+			"string",
+			arg,
+		),
+		"",
+		psDictionary(
+			"variadic",
+			"A command whose last argument takes several words: what each one completes to.",
+			"string",
+			variadic,
+		),
+		"",
+		psDictionary("words", "The commands under a command, with what each does.", "object", words),
+		"",
+		psDictionary(
+			"flags",
+			"The flags a command takes, besides the common ones, with what each does.",
+			"object",
+			flags,
+		),
+		"",
+		"\t# The flags every command takes, with what each does.",
+		`\t$common = ${psPairs(common.map((item) => [item.name, item.description] as const))}`,
+		"",
+		POWERSHELL_ENGINE,
+		"}",
+	].join("\n")}\n`;
 }
