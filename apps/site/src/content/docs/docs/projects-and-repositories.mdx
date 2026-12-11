@@ -3,8 +3,6 @@ title: Projects and repositories
 description: Start a project next to your code or in the ShipFR home, bind it to your code repositories, and work on one queue from every Git worktree.
 ---
 
-import ComingSoon from "../../../components/docs/ComingSoon.astro";
-
 A project is a folder with a `.shipfr/` folder in it: its issues, docs, decisions and settings, as files.
 It can live in your code repository, next to the code, or in the ShipFR home with your code repositories bound to it.
 You can keep several independent projects on one machine.
@@ -121,8 +119,6 @@ A project outside Git works the same, and so does a machine without `git`. Why: 
 
 ## A second copy of a project
 
-<ComingSoon />
-
 A second clone, a copied folder or a synced folder holds the same project, with the same UID. While the registered folder still holds it, `shipfr project add` in the copy asks what the copy is ([ADR 0034](https://github.com/oneneural/shipfr/blob/main/docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md)):
 
 ```sh
@@ -174,8 +170,6 @@ A project whose folder is missing or unmounted shows as unavailable, never as em
 To move a project to another machine, export it as an archive and register it there: [Export an archive](/docs/importing/#export-an-archive).
 
 ## Back up, restore and upgrade a project
-
-<ComingSoon />
 
 Three commands keep a project safe across machines and ShipFR versions ([ADR 0032](https://github.com/oneneural/shipfr/blob/main/docs/adr/0032-backup-restore-and-format-upgrades.md)):
 
@@ -265,8 +259,6 @@ This ShipFR has no format change yet, so it answers that there is nothing to upg
 
 ## Keep secrets out of your files
 
-<ComingSoon />
-
 Project files are meant to be committed and shared, so ShipFR refuses to write a secret into one:
 
 ```console
@@ -285,8 +277,6 @@ hint: Remove it, or run the command again with --allow-secret if it is meant to 
 Why: [ADR 0033](https://github.com/oneneural/shipfr/blob/main/docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#secrets-stay-out-ship-104-calls-4-5).
 
 ## Size limits
-
-<ComingSoon />
 
 ShipFR keeps files and requests to sizes you can change:
 
@@ -316,8 +306,6 @@ shipfr settings unset limits.document_bytes
 Why: [ADR 0033](https://github.com/oneneural/shipfr/blob/main/docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#size-limits-ship-107-calls-1-8).
 
 ## Choose what ShipFR keeps
-
-<ComingSoon />
 
 Retention settings sit beside the limits in `config.json`, set with the same commands:
 

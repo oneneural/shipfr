@@ -3,8 +3,6 @@ title: File format
 description: ShipFR's files are a published format, with a specification, a JSON Schema for each kind of file and a conformance corpus, so another tool can read, write and edit them as ShipFR does.
 ---
 
-import ComingSoon from "../../../components/docs/ComingSoon.astro";
-
 A ShipFR project is plain Markdown files with YAML frontmatter, in a `.shipfr/` folder you commit with your code.
 Their format is published: **ShipFR project format 1**, the format every file's `schema_version: 1` names.
 Any tool can read, write and edit the files, and check its work against ShipFR's own answers.
@@ -38,8 +36,6 @@ Every rule says which diagnostic a broken file gets, an error, a warning or a no
 - **The conformance corpus.** [`docs/format/conformance/`](https://github.com/oneneural/shipfr/tree/main/docs/format/conformance) holds small projects with the result every reader must give, and edits with the exact bytes every editor must produce. A runner in any language reads its `expected.json` files and compares; [conformance](https://github.com/oneneural/shipfr/blob/main/docs/format/conformance.md) says how. ShipFR runs the whole corpus on every change to its code.
 
 ### shipfr project check
-
-<ComingSoon />
 
 `shipfr project check` checks every file of a project folder against the format, registered or not, and changes nothing:
 

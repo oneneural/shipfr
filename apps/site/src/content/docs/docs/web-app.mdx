@@ -3,7 +3,6 @@ title: The web app
 description: Open ShipFR's web app on your machine, find your way around it, run the local service, and reach the board from another machine on your network.
 ---
 
-import ComingSoon from "../../../components/docs/ComingSoon.astro";
 import Screenshot from "../../../components/docs/Screenshot.astro";
 
 The web app shows your projects' issues, docs and agents, live, in your browser.
@@ -147,8 +146,6 @@ A board left open reconnects after a restart, on the saved port.
 
 ## A shared machine
 
-<ComingSoon />
-
 On a machine other people log in to, each person runs their own service, with their own data folder and port. Yours answers only you:
 
 - **Another user is refused.** On Linux, macOS and Windows, every connection from this machine (`127.0.0.1`, or with the network setting on, this machine's own address) is checked for the user at its other end; another user's is refused with `This ShipFR belongs to another user on this machine.`, even holding your token. They can't read the token either: `service.json` is readable only by you.
@@ -160,8 +157,6 @@ On a machine other people log in to, each person runs their own service, with th
 Why and how: [ADR 0033](https://github.com/oneneural/shipfr/blob/main/docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#only-the-owner-reaches-the-service-ship-61-calls-2-3) and [its sealed preferences](https://github.com/oneneural/shipfr/blob/main/docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#the-browsers-private-preferences-are-sealed-call-3).
 
 ## Logs stay private
-
-<ComingSoon />
 
 The service's log (`service/service.log` in the data folder, readable only by you, emptied at each start) and MCP's lines in your client's log never hold a request, an issue's or document's text, a search or a secret:
 
@@ -179,8 +174,6 @@ shipfr mcp: (ZodError)
 Why: [ADR 0033](https://github.com/oneneural/shipfr/blob/main/docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#private-logs-ship-105-call-6).
 
 ## Diagnostics, made only when you ask
-
-<ComingSoon />
 
 When something breaks and someone asks what your ShipFR looks like, run this in any folder:
 

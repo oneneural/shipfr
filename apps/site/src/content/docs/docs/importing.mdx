@@ -3,19 +3,17 @@ title: Importing
 description: Bring issues into ShipFR from Backlog.md, a spreadsheet, a JSON export, Markdown or any tracker through an import bundle, and export a project as a bundle or an archive.
 ---
 
-import ComingSoon from "../../../components/docs/ComingSoon.astro";
-
 ShipFR imports in a few steps that never guess: a dry run says exactly what it would write, the import writes it all or nothing, and a check proves nothing was lost.
 It never runs your converter and never opens the network.
 
 - **A Backlog.md folder** imports directly: [Import from Backlog.md](#import-from-backlogmd).
 - **A spreadsheet saved as CSV, or a JSON export,** imports through a mapping file: [Import a spreadsheet or a JSON export](#import-a-spreadsheet-or-a-json-export).
-- **A folder of Markdown notes, or one file such as a TODO list,** imports as issues, from the next release: [Import Markdown](#import-markdown). So do **Linear's and Jira's CSV exports**, through the CSV reader: [Recipes: Linear and Jira](#recipes-linear-and-jira).
+- **A folder of Markdown notes, or one file such as a TODO list,** imports as issues: [Import Markdown](#import-markdown). So do **Linear's and Jira's CSV exports**, through the CSV reader: [Recipes: Linear and Jira](#recipes-linear-and-jira).
 - **Any other tracker** comes in through one file, the import bundle, which a short converter you (or your coding agent) write produces: [Import from any tracker](#import-from-any-tracker).
 
 Every import goes into a new project or [one already in use](#import-into-a-project-in-use), adding records only.
 `shipfr export bundle` writes a ShipFR project as a bundle, and `shipfr export archive` writes its files as they are, in one zip with a manifest.
-A project's issues, documents and decisions also export as read-only pages, to share with someone who has no ShipFR (from the next release): [Share a read-only site](#share-a-read-only-site).
+A project's issues, documents and decisions also export as read-only pages, to share with someone who has no ShipFR: [Share a read-only site](#share-a-read-only-site).
 The design is [ADR 0019](https://github.com/oneneural/shipfr/blob/main/docs/adr/0019-importing-from-any-source.md).
 
 ## Import from Backlog.md
@@ -498,8 +496,6 @@ Fix the file and run the dry run again: the file's revision changed, so the impo
 
 ## Import Markdown
 
-<ComingSoon />
-
 A folder of Markdown notes, or one Markdown file such as a plan or a TODO list, imports as issues with `shipfr import markdown <path>`: the bundle's modes, revisions, dry run, import and check, through `.shipfr/imports/markdown.md` (or `--name`), into an empty project or [one in use](#import-into-a-project-in-use) ([ADR 0034](https://github.com/oneneural/shipfr/blob/main/docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#generic-markdown-import-ship-232-call-9)).
 The source is only read: nothing in it is ever written, moved or renamed.
 
@@ -574,8 +570,6 @@ Then `shipfr import markdown TODO.md --dry-run` lists each issue with its source
 
 ## Recipes: Linear and Jira
 
-<ComingSoon />
-
 Linear and Jira export CSV, and the CSV reader imports it ([above](#import-a-spreadsheet-or-a-json-export)). `--init` matches most columns by name; the steps below say what to decide.
 The column names and date formats below were not checked against a real export. Check your export's header (`--init` lists every column with samples), map a column by the name it has there, and map `created_at`, `updated_at` or `due` only if its cells hold ISO dates (`2026-12-09` or `2026-12-09T10:15:00Z`); otherwise map it to `field`.
 
@@ -632,7 +626,7 @@ Comments, attachments and issue links other than the parent are not read from a 
 ## Import into a project in use
 
 A project that already has issues, milestones or comments takes an import as additions only: the import writes new files and never changes or removes one that is there.
-The same commands do it, for a bundle, a CSV or JSON file, a Backlog.md folder, and Markdown (from the next release).
+The same commands do it, for a bundle, a CSV or JSON file, a Backlog.md folder, and Markdown.
 
 - **The dry run says so.** Its Target line reads `in use: 4 issues, 1 milestone, 2 documents, 3 comments (the import adds records only)`, and an "IDs" section lists each record's source ID and the ID it gets.
 - **IDs:**
@@ -670,7 +664,7 @@ Each problem has its line, the record's kind and `id` when it could read them, t
 
 - **Exit 0** with no error (warnings allowed), **exit 5** (`import.bundle_invalid`) with any. Text output prints the first 50 problems; `--json` lists up to 1,000 and counts them all (`errors`, `warnings`, `truncated`).
 - A bundle that can't be read (no file there, or a folder without `bundle.jsonl`) is `import.source_invalid` (exit 5), with `details.reason` `missing`, `no_bundle` or `unreadable`.
-- A bundle larger than `limits.import_bytes` (64 MiB by default, [a limit you can set](/docs/projects-and-repositories/#size-limits) from the next release) is `limit.exceeded` (exit 5) with `details.limit`, `max` and `size`, and is never read (until the next release: `import.source_invalid` with `details.reason` `too_large`).
+- A bundle larger than `limits.import_bytes` (64 MiB by default, [a limit you can set](/docs/projects-and-repositories/#size-limits)) is `limit.exceeded` (exit 5) with `details.limit`, `max` and `size`, and is never read.
 - The check reads the bundle and writes nothing: no project is needed, and neither the bundle nor any project changes.
 - The JSON data is `BundleCheck`: `bundle` (`path`, `revision`, `lines`, `files`), `source` (the header's), `counts` per kind, `problems`, `errors`, `warnings`, `truncated` and `valid` ([the output contract](https://github.com/oneneural/shipfr/blob/main/packages/cli/docs/output.md#checking-an-import-bundle)).
 
@@ -760,7 +754,7 @@ Nothing in the project was written. Unpack it anywhere and register it: unzip at
 
 **What it leaves out** is this machine's state, listed in the manifest with why: claims and executions' leases, the search index, activity, where the project and its bound repositories are on this machine, locks and the write journal, the local service's files, Git history, other files in the mounts, and documents in bound repositories.
 A symbolic link is never followed out of the project or archived; it is listed as skipped, as is a file over 64 MiB, a pipe or a file that can't be read.
-The 10 MiB and 64 MiB are the defaults of the limits `limits.image_bytes` and `limits.asset_bytes`, from the next release ([size limits](/docs/projects-and-repositories/#size-limits)).
+The 10 MiB and 64 MiB are the defaults of the limits `limits.image_bytes` and `limits.asset_bytes` ([size limits](/docs/projects-and-repositories/#size-limits)).
 
 **The manifest,** `shipfr-export.json`, names the project and every file:
 
@@ -800,27 +794,20 @@ shipfr project add
 ```
 
 The project has the same UID, issues, documents and revisions, and starts with no claims. Modification times come back to the second.
-On the machine that still has the original registered, `project add` asks whether the copy is another checkout of it or a fork, from the next release ([a second copy of a project](/docs/projects-and-repositories/#a-second-copy-of-a-project)).
-(Until the next release, it refuses the copy as for any copy: run `shipfr project relocate` in the copy to move the registration to it, or unregister the original first.)
+On the machine that still has the original registered, `project add` asks whether the copy is another checkout of it or a fork ([a second copy of a project](/docs/projects-and-repositories/#a-second-copy-of-a-project)).
 Bind its repositories again with `shipfr project bind`.
 
 ### Carry the working state too
-
-<ComingSoon />
 
 To carry the working state too, the claims, executions and the key that seals approvals, use `shipfr backup create` and `shipfr backup restore` instead.
 A backup is this archive plus that state, restored with a report of what it kept ([Back up, restore and upgrade a project](/docs/projects-and-repositories/#back-up-restore-and-upgrade-a-project)).
 
 ### Images an issue shows
 
-<ComingSoon />
-
 The archive also carries the images an issue's body shows from inside the project folder, by the same rules as a mount's images, so an issue's pictures travel too.
 One outside the project folder, through a link or not, is listed as skipped.
 
 ## Share a read-only site
-
-<ComingSoon />
 
 `shipfr export site` writes the issues, documents and decisions you pick as a folder of HTML pages, to share with someone who has no ShipFR: zip it, put it on a drive or a static host, or open `index.html` straight from the disk ([the command](https://github.com/oneneural/shipfr/blob/main/packages/cli/docs/output.md#exporting-a-static-site), [ADR 0034](https://github.com/oneneural/shipfr/blob/main/docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#a-read-only-static-site-ship-202-calls-10-11-12)).
 
