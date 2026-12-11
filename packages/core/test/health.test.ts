@@ -49,6 +49,13 @@ describe("pathCheck", () => {
 			pathCheck({ version: "1.0.0", self, onPath: "/usr/local/bin/shipfr", same: true }),
 		).toMatchObject({ status: "ok", code: null, fix: null });
 	});
+	it("tells sh to export PATH, and PowerShell on Windows to put npm's prefix, where shipfr.cmd is, on $env:Path", () => {
+		const none = { version: "1.0.0", self, onPath: null, same: false };
+		expect(pathCheck(none).fix).toContain('`export PATH="$(npm prefix -g)/bin:$PATH"`');
+		const windows = pathCheck(none, "powershell").fix ?? "";
+		expect(windows).toContain('`$env:Path = "$(npm prefix -g);$env:Path"`');
+		expect(windows).not.toContain("export");
+	});
 });
 
 describe("folderCheck (ADR 0036: the data folder's access list on Windows)", () => {

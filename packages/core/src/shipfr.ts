@@ -102,6 +102,7 @@ import { createMilestone, editMilestone } from "./milestone-writes.ts";
 import { mountDocs, unmountDocs } from "./mount-docs.ts";
 import { claimNext, peekNext } from "./next.ts";
 import { caught, failure, success } from "./outcome.ts";
+import { pathsOf } from "./paths.ts";
 import {
 	type ClaimReader,
 	type Clock,
@@ -1397,6 +1398,7 @@ function buildShipfr(ports: Ports): Shipfr {
 					};
 					return exportSite(
 						{
+							paths: pathsOf(reader.content),
 							listIssues: async (ask) => listIssues(reader.content, claims, project, ask),
 							showIssue: (ref) => showIssue(lookup, claims, project, ref),
 							listDocs: async (ask) => {

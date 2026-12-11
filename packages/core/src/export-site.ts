@@ -40,9 +40,9 @@ import {
 	resolveWikiTarget,
 	wikiIndex,
 } from "@shipfr/markdown";
-import { compare, digestOf, isWithin } from "./export-archive.ts";
+import { compare, digestOf, inShipfrFolder } from "./export-archive.ts";
 import { failure, success } from "./outcome.ts";
-import type { ShipfrFilesReader, SitePorts, SiteSink } from "./ports.ts";
+import type { MachinePaths, ShipfrFilesReader, SitePorts, SiteSink } from "./ports.ts";
 import { resolveAddress } from "./relative-address.ts";
 import { detailsOf } from "./secret-writes.ts";
 import { findSecrets } from "./secrets.ts";
@@ -58,6 +58,8 @@ import { checkProjectReadable } from "./writable.ts";
 
 /** The project reads the export makes, each the same call the API makes for the project in scope. */
 export interface SiteReads {
+	/** This system's machine path rules (ADR 0036, call 7): where the site goes, and whether that is in `.shipfr`. */
+	readonly paths: MachinePaths;
 	listIssues(ask: SiteIssueQuery & { readonly view?: string }): Promise<Outcome<IssueListRead>>;
 	showIssue(ref: string): Promise<Outcome<IssueShow>>;
 	listDocs(ask: { readonly series?: string }): Promise<Outcome<readonly DocumentSummary[]>>;
@@ -122,11 +124,10 @@ export async function exportSite(
 		});
 	}
 
-	const target =
-		input.output ?? `${input.cwd.replace(/[\\/]+$/, "")}/${rootName(project.path)}-site`;
+	const target = input.output ?? reads.paths.join(input.cwd, `${rootName(project.path)}-site`);
 	// Inside `.shipfr/` is refused before anything is made there.
 	const real = await site.writer.locate(target);
-	if (isWithin(`${project.path}/.shipfr`, real)) {
+	if (inShipfrFolder(reads.paths, project, real)) {
 		return failure(
 			"invalid_input",
 			`${target} is inside the project's .shipfr folder, which holds only project files.`,

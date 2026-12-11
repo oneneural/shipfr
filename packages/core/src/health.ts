@@ -26,6 +26,7 @@ import { documentBytes } from "./limits.ts";
 import { auditLinks } from "./link-audit.ts";
 import { listDocLinks } from "./link-problems.ts";
 import { failure, success } from "./outcome.ts";
+import { pathsOf } from "./paths.ts";
 import { folderProject } from "./placement.ts";
 import {
 	type ContentReader,
@@ -35,6 +36,7 @@ import {
 	type HealthJournal,
 	type HealthPorts,
 	type IssueFolderRead,
+	type MachinePaths,
 	type McpClientRead,
 	type McpClientsAsk,
 	PortFailure,
@@ -48,6 +50,7 @@ import {
 import { DESCRIPTOR_FILE, markDuplicateKeys, viewProject } from "./project-view.ts";
 import { goneBindings } from "./repositories.ts";
 import { resolveProject } from "./scope.ts";
+import { type FixShell, shellWord } from "./shell-words.ts";
 import { upgradeNote } from "./upgrade.ts";
 import { readWarnings } from "./worktree.ts";
 
@@ -248,7 +251,8 @@ async function installChecks(deps: HealthDeps, cwd: string, here: Here): Promise
 		install.findShipfr(),
 		install.readMcpClients({ cwd, project: here }),
 	]);
-	return [nodeCheck(install.node), pathCheck(shipfr), mcpCheck(clients)];
+	const shell = fixShell(deps);
+	return [nodeCheck(install.node), pathCheck(shipfr, shell), mcpCheck(clients, shell)];
 }
 
 function notHere(name: "node" | "path" | "mcp"): string {
@@ -285,7 +289,7 @@ export function nodeCheck(node: string | null): HealthCheck {
  * `install/path` (and `mcp doctor`'s `shipfr` check, ADR 0034): whether a client starting `shipfr` from PATH starts
  * this ShipFR.
  */
-export function pathCheck(found: ShipfrOnPath): HealthCheck {
+export function pathCheck(found: ShipfrOnPath, shell: FixShell = "sh"): HealthCheck {
 	const details = { version: found.version, path: found.self, on_path: found.onPath };
 	if (found.onPath === null) {
 		return check(
@@ -294,7 +298,10 @@ export function pathCheck(found: ShipfrOnPath): HealthCheck {
 			"fail",
 			"mcp.not_on_path",
 			"No shipfr is on PATH, so a terminal or an MCP client can't start ShipFR.",
-			'Add the folder holding the shipfr command to PATH, such as `export PATH="$(npm prefix -g)/bin:$PATH"` in your shell\'s profile, or install ShipFR so it is there (see the README).',
+			shell === "powershell"
+				? // npm puts shipfr.cmd in its prefix itself on Windows, not in a bin folder under it.
+					'Add the folder holding shipfr.cmd to PATH, such as `$env:Path = "$(npm prefix -g);$env:Path"` in your PowerShell profile ($PROFILE), or install ShipFR so it is there (see the README).'
+				: 'Add the folder holding the shipfr command to PATH, such as `export PATH="$(npm prefix -g)/bin:$PATH"` in your shell\'s profile, or install ShipFR so it is there (see the README).',
 			details,
 		);
 	}
@@ -322,9 +329,10 @@ export function pathCheck(found: ShipfrOnPath): HealthCheck {
 
 /**
  * `install/mcp`: Claude Code's and Codex's entries for ShipFR, read only. An entry that runs something else warns;
- * so does having none in either client. One configured client is enough: few people use both.
+ * so does having none in either client. One configured client is enough: few people use both. On Windows Claude Code's
+ * entry is the person's own local one, through `cmd /c` (ADR 0036, call 11), so its fix is Claude Code's command.
  */
-function mcpCheck(clients: readonly McpClientRead[]): HealthCheck {
+function mcpCheck(clients: readonly McpClientRead[], shell: FixShell): HealthCheck {
 	const details = {
 		clients: clients.map((c) => ({
 			client: c.client,
@@ -353,7 +361,7 @@ function mcpCheck(clients: readonly McpClientRead[]): HealthCheck {
 			"warn",
 			"mcp.client_not_configured",
 			`No MCP client has an entry that starts shipfr mcp start (${clients.map((c) => c.client).join(" and ")} looked at), so your agents don't reach ShipFR.`,
-			"Run `shipfr mcp setup claude-code --write` or `shipfr mcp setup codex --write`; then `shipfr mcp doctor` to test a live connection.",
+			`${notConfigured(clients, shell)}; then \`shipfr mcp doctor\` to test a live connection.`,
 			details,
 		);
 	}
@@ -366,6 +374,16 @@ function mcpCheck(clients: readonly McpClientRead[]): HealthCheck {
 		null,
 		details,
 	);
+}
+
+/** What `install/mcp` says to run when no client has an entry: each client's setup, Claude Code's own on Windows. */
+function notConfigured(clients: readonly McpClientRead[], shell: FixShell): string {
+	const local = clients.find((c) => c.client === "claude-code")?.details.local_command;
+	if (shell === "powershell" && Array.isArray(local) && local.every((w) => typeof w === "string")) {
+		// Its words are plain (`claude`, `--`, `cmd`, `/c`, flags), as `mcp doctor`'s hint gives them.
+		return `Run \`${local.join(" ")}\` in the project, or \`shipfr mcp setup codex --write\``;
+	}
+	return "Run `shipfr mcp setup claude-code --write` or `shipfr mcp setup codex --write`";
 }
 
 // data
@@ -411,7 +429,7 @@ async function dataChecks(
 					"fail",
 					"doctor.duplicate_uid",
 					`${registryPath} registers the project ${uid} ${paths.length} times (${paths.join(", ")}); each command finds only the first.`,
-					`Unregister all but one: \`shipfr project unregister ${shell(paths.at(-1) ?? "")}\`.`,
+					`Unregister all but one: \`shipfr project unregister ${shellWord(paths.at(-1) ?? "", fixShell(deps))}\`.`,
 					{ path: registryPath, uid, paths },
 				),
 			);
@@ -434,7 +452,13 @@ async function dataChecks(
 	}
 
 	// stores
-	const stores = storeProblems(files.files, files.schemas, deps.health.schemas, files.path);
+	const stores = storeProblems(
+		files.files,
+		files.schemas,
+		deps.health.schemas,
+		files.path,
+		pathsOf(deps.content),
+	);
 	checks.push(
 		...(stores.length > 0
 			? stores
@@ -468,10 +492,10 @@ function storeProblems(
 	},
 	known: HealthPorts["schemas"],
 	dataFolder: string,
+	paths: MachinePaths,
 ): HealthCheck[] {
 	const problems: HealthCheck[] = [];
-	const pathOf = (name: string): string =>
-		`${dataFolder.replace(/[/\\]+$/, "")}/${name.replace(/\/$/, "")}`;
+	const pathOf = (name: string): string => paths.join(dataFolder, name.replace(/\/$/, ""));
 	const problem = (
 		status: HealthStatus,
 		file: string,
@@ -537,7 +561,7 @@ function storeProblems(
 				file.name,
 				"not_owned",
 				`${path} belongs to another user, so ShipFR may not read or change it.`,
-				`Ask its owner, or an administrator, to give it to you: \`sudo chown "$(id -un)" ${shell(path)}\`.`,
+				`Ask its owner, or an administrator, to give it to you: \`sudo chown "$(id -un)" ${shellWord(path, "sh")}\`.`,
 			);
 			continue;
 		}
@@ -553,7 +577,7 @@ function storeProblems(
 				file.name,
 				"mode",
 				`${path} holds credentials and is ${file.mode}, so other users on this machine can ${modeReach(file.mode)} it.`,
-				`chmod ${folder ? "700" : "600"} ${shell(path)}`,
+				`chmod ${folder ? "700" : "600"} ${shellWord(path, "sh")}`,
 				{ mode: file.mode },
 			);
 		}
@@ -622,7 +646,7 @@ export function folderCheck(folder: HealthFolder): HealthCheck {
 			"fail",
 			"doctor.data_folder",
 			`The data folder ${folder.path} belongs to another user, so ShipFR can't keep its state there safely.`,
-			`Ask its owner, or an administrator, to give it to you: \`sudo chown -R "$(id -un)" ${shell(folder.path)}\`.`,
+			`Ask its owner, or an administrator, to give it to you: \`sudo chown -R "$(id -un)" ${shellWord(folder.path, "sh")}\`.`,
 			{ ...at, problem: "not_owned", mode: folder.mode },
 		);
 	}
@@ -639,7 +663,7 @@ export function folderCheck(folder: HealthFolder): HealthCheck {
 			"fail",
 			"doctor.data_folder",
 			`The data folder ${folder.path} is ${folder.mode}, so ShipFR can't ${modeBits(folder.mode, 0o200) === 0 ? "write" : "read"} its own state there.`,
-			`chmod 700 ${shell(folder.path)}`,
+			`chmod 700 ${shellWord(folder.path, "sh")}`,
 			{ ...at, problem: "mode", mode: folder.mode },
 		);
 	}
@@ -650,7 +674,7 @@ export function folderCheck(folder: HealthFolder): HealthCheck {
 			"fail",
 			"doctor.data_folder",
 			`The data folder ${folder.path} is ${folder.mode}, so other users on this machine can ${modeReach(folder.mode)} it; it holds tokens and keys.`,
-			`chmod 700 ${shell(folder.path)}`,
+			`chmod 700 ${shellWord(folder.path, "sh")}`,
 			{ ...at, problem: "mode", mode: folder.mode },
 		);
 	}
@@ -715,7 +739,7 @@ async function serviceCheck(deps: HealthDeps): Promise<HealthCheck> {
 				"service",
 				"warn",
 				"service.unavailable",
-				`No service runs, but a stopped one left its files in ${status.data_folder}/service.`,
+				`No service runs, but a stopped one left its files in ${pathsOf(deps.content).join(status.data_folder, "service")}.`,
 				"Run `shipfr service stop` to remove them, then `shipfr open` to start it again.",
 				{ ...facts, problem: "stale" },
 			);
@@ -775,7 +799,7 @@ async function projectChecks(
 ): Promise<HealthCheck[]> {
 	const about = { project: projectOf(project) };
 	const name = shown(project);
-	const checks: HealthCheck[] = [stateCheck(project)];
+	const checks: HealthCheck[] = [stateCheck(project, pathsOf(deps.content))];
 	if (project.state === "missing") {
 		// Nothing else can be read in a folder that isn't there: `state` already fails.
 		for (const each of [
@@ -813,7 +837,9 @@ async function projectChecks(
 
 	// state: also each record folder ShipFR reads, which a command fails on when it can't be listed.
 	const unreadable = project.state === "ok" ? await unreadableFolders(deps.content, project) : [];
-	if (unreadable.length > 0) checks[0] = foldersCheck(project, unreadable);
+	if (unreadable.length > 0) {
+		checks[0] = foldersCheck(project, unreadable, pathsOf(deps.content), fixShell(deps));
+	}
 
 	// format
 	checks.push(...(await each("format", () => formatCheck(deps, project))));
@@ -828,7 +854,11 @@ async function projectChecks(
 	checks.push(...(await each("checkouts", () => checkoutsCheck(deps, project))));
 
 	// journal
-	checks.push(...(await each("journal", async () => journalCheck(project, journal, registered))));
+	checks.push(
+		...(await each("journal", async () =>
+			journalCheck(project, journal, registered, fixShell(deps)),
+		)),
+	);
 
 	// bindings
 	checks.push(...(await each("bindings", () => bindingsCheck(deps, project))));
@@ -898,13 +928,19 @@ function madeBefore(bytes: Uint8Array, forks: readonly ForkedFrom[]): boolean {
 	return !Number.isNaN(at) && at <= Date.parse(fork.at);
 }
 
-/** `project/state` failing for record folders that can't be listed (an `io.failure` for any command reading them). */
+/**
+ * `project/state` failing for record folders that can't be listed (an `io.failure` for any command reading them). The
+ * fix gives you the folder back: `chmod u+rwx` on macOS and Linux; on Windows, where an access list entry keeps you out,
+ * `icacls /reset`, which drops the folder's own entries for those it inherits from the project.
+ */
 function foldersCheck(
 	project: ProjectDetail,
 	unreadable: readonly { readonly folder: string; readonly message: string }[],
+	machine: MachinePaths,
+	shell: FixShell,
 ): HealthCheck {
 	const name = shown(project);
-	const paths = unreadable.map((u) => `${project.path}/${u.folder}`);
+	const paths = unreadable.map((u) => machine.join(project.path, u.folder));
 	const first = unreadable[0];
 	return check(
 		"project",
@@ -912,7 +948,9 @@ function foldersCheck(
 		"fail",
 		"io.failure",
 		`${name}: ${unreadable.length === 1 ? `${first?.folder} can't be read` : `${unreadable.length} folders can't be read (${unreadable.map((u) => u.folder).join(", ")})`}, so commands that read ${unreadable.length === 1 ? "it" : "them"} fail: ${first?.message ?? ""}`,
-		`chmod u+rwx ${paths.map(shell).join(" ")}`,
+		shell === "powershell"
+			? paths.map((path) => `icacls ${shellWord(path, shell)} /reset`).join("; ")
+			: `chmod u+rwx ${paths.map((path) => shellWord(path, shell)).join(" ")}`,
 		{
 			project: projectOf(project),
 			state: project.state,
@@ -975,7 +1013,7 @@ async function gitCheck(deps: HealthDeps, project: ProjectDetail): Promise<Healt
 			git.code,
 			git.message,
 			git.code === "project.branch_switched"
-				? `git -C ${shell(project.path)} switch ${home}`
+				? `git -C ${shellWord(project.path, fixShell(deps))} switch ${home}`
 				: "Make `git` runnable (install it or fix PATH); if the folder left Git for good, run `shipfr project relocate` in it.",
 			{ ...about, home_branch: home },
 		);
@@ -1005,6 +1043,7 @@ function journalCheck(
 	project: ProjectDetail,
 	journal: HealthJournal,
 	registered: ReadonlySet<string>,
+	shell: FixShell,
 ): HealthCheck {
 	const about = { project: projectOf(project) };
 	const name = shown(project);
@@ -1037,7 +1076,7 @@ function journalCheck(
 					"warn",
 					"conflict.write_interrupted",
 					`A fork of ${name} was left part-way in ${folders.join(", ")}${mine.length > 0 ? `, and ${name} has ${mine.length} unfinished ${mine.length === 1 ? "write" : "writes"}` : ""}.`,
-					`Run \`shipfr project add\` in ${folders.map(shell).join(", ")}: it settles the fork first${mine.length > 0 ? `; then any write in ${name} settles the rest` : ""}.`,
+					`Run \`shipfr project add\` in ${folders.map((folder) => shellWord(folder, shell)).join(", ")}: it settles the fork first${mine.length > 0 ? `; then any write in ${name} settles the rest` : ""}.`,
 					{
 						...about,
 						forks: folders.slice(0, DETAILS_MAX),
@@ -1125,7 +1164,7 @@ async function checkoutsCheck(deps: HealthDeps, project: ProjectDetail): Promise
 		"warn",
 		"doctor.checkout_gone",
 		`${gone.length === 1 ? `${gone[0]}, attached as a checkout of ${name}, no longer holds it` : `${gone.length} checkouts attached to ${name} no longer hold it (${gone.join(", ")})`}: commands there don't reach ${name}.`,
-		gone.map((path) => `shipfr project detach ${shell(path)}`).join("; "),
+		gone.map((path) => `shipfr project detach ${shellWord(path, fixShell(deps))}`).join("; "),
 		{ ...about, gone: gone.slice(0, DETAILS_MAX) },
 	);
 }
@@ -1286,7 +1325,7 @@ async function forkAfterChecks(deps: HealthDeps, project: ProjectDetail): Promis
 	);
 }
 
-function stateCheck(project: ProjectDetail): HealthCheck {
+function stateCheck(project: ProjectDetail, paths: MachinePaths): HealthCheck {
 	const about = { project: projectOf(project) };
 	const name = shown(project);
 	const errors = project.diagnostics.filter((d) => d.severity === "error");
@@ -1338,7 +1377,7 @@ function stateCheck(project: ProjectDetail): HealthCheck {
 		"fail",
 		code,
 		`${name}'s descriptor is invalid: ${first?.message ?? "it doesn't parse"}`,
-		`Fix ${project.path}/${DESCRIPTOR_FILE}${where}; \`shipfr project show --project ${ref(project)}\` lists every problem.`,
+		`Fix ${paths.join(project.path, DESCRIPTOR_FILE)}${where}; \`shipfr project show --project ${ref(project)}\` lists every problem.`,
 		details,
 	);
 }
@@ -1506,7 +1545,7 @@ async function recordLinks(deps: HealthDeps, project: ProjectDetail): Promise<He
 			"warn",
 			"doctor.link_unresolved",
 			`${name}: ${link.from}'s ${link.kind} names ${targetOf(link)}, which isn't there.`,
-			`Fix ${link.kind} in ${project.path}/${link.from}, or remove it.`,
+			`Fix ${link.kind} in ${pathsOf(deps.content).join(project.path, link.from)}, or remove it.`,
 			{ ...about, from: link.from, key: link.kind, to: link.to },
 		),
 	);
@@ -1714,7 +1753,7 @@ function compareVersions(a: string, b: string): number {
 	return 0;
 }
 
-/** A path as a shell word: as it is when it is plain, else single-quoted. */
-function shell(path: string): string {
-	return /^[\w@%+=:,./~-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`;
+/** The shell the fixes are written for: PowerShell on Windows (ADR 0036), sh elsewhere and when none is given. */
+function fixShell(deps: HealthDeps): FixShell {
+	return deps.health.shell ?? "sh";
 }

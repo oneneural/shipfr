@@ -16,6 +16,7 @@ export function createMachinePaths(platform: NodeJS.Platform): MachinePaths {
 				if (path === root) return true;
 				return path.startsWith(root.endsWith("/") ? root : `${root}/`);
 			},
+			join: (folder, ...parts) => posix.join(folder, ...parts),
 		};
 	}
 	return {
@@ -27,6 +28,8 @@ export function createMachinePaths(platform: NodeJS.Platform): MachinePaths {
 			if (here === top) return true;
 			return here.startsWith(top.endsWith("\\") ? top : `${top}\\`);
 		},
+		// `win32.join` takes `/` as a separator too, so a project path's `/` comes out as `\`.
+		join: (folder, ...parts) => win32.join(folder, ...parts),
 	};
 }
 

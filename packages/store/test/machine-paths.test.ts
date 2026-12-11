@@ -51,3 +51,25 @@ describe("machine paths on macOS and Linux", () => {
 		expect(createMachinePaths("darwin").same("/Users/dana", "/Users/dana")).toBe(true);
 	});
 });
+
+describe("joining a project path onto a machine path", () => {
+	it("uses each system's separator, never a literal / onto a Windows path", () => {
+		const windows = createMachinePaths("win32");
+		expect(windows.join("C:\\Users\\dana\\atlas", ".shipfr/issues")).toBe(
+			"C:\\Users\\dana\\atlas\\.shipfr\\issues",
+		);
+		expect(windows.join("C:\\data\\shipfr\\", "backups", "ATL-1.zip")).toBe(
+			"C:\\data\\shipfr\\backups\\ATL-1.zip",
+		);
+		expect(windows.join("\\\\server\\share\\atlas", "docs/a.md")).toBe(
+			"\\\\server\\share\\atlas\\docs\\a.md",
+		);
+		const linux = createMachinePaths("linux");
+		expect(linux.join("/home/dana/atlas", ".shipfr/issues")).toBe(
+			"/home/dana/atlas/.shipfr/issues",
+		);
+		expect(linux.join("/home/dana/data/", "backups", "ATL-1.zip")).toBe(
+			"/home/dana/data/backups/ATL-1.zip",
+		);
+	});
+});

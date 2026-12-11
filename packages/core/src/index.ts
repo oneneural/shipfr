@@ -226,4 +226,5 @@ export {
 	type ReconcileScope,
 } from "./reconcile.ts";
 export { findSecrets, maskSecrets, type SecretMatch } from "./secrets.ts";
+export { type FixShell, fixShellOf, quotedWord, shellWord } from "./shell-words.ts";
 export { createShipfr, type Shipfr } from "./shipfr.ts";
