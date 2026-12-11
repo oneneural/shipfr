@@ -128,6 +128,32 @@ describe("the tools' output", () => {
 			`icacls "C:\\Users\\bob\\ShipFR data" /inheritance:r /grant:r "*${USER}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"`,
 		);
 	});
+
+	it("removes every other account's explicit entry, which /grant:r and /inheritance:r both keep (run 48689338509)", () => {
+		// An explicit Users entry, as `icacls <folder> /grant *S-1-5-32-545:(OI)(CI)RX` leaves it, and one for Everyone.
+		const sddl = `${PROTECTED_PRIVATE}(A;OICI;0x1200a9;;;BU)(A;;FR;;;WD)`;
+		const read = daclOf(sddl, USER);
+		expect(read).toStrictEqual({ kind: "open", others: ["S-1-5-32-545", "S-1-1-0"] });
+		const others = read?.kind === "open" ? read.others : [];
+		expect(protectArguments("C:\\data", USER, others)).toStrictEqual([
+			"C:\\data",
+			"/inheritance:r",
+			"/remove:g",
+			"*S-1-5-32-545",
+			"*S-1-1-0",
+			"/grant:r",
+			`*${USER}:(OI)(CI)F`,
+			"*S-1-5-18:(OI)(CI)F",
+			"*S-1-5-32-544:(OI)(CI)F",
+		]);
+		expect(protectCommand("C:\\data", USER, others)).toBe(
+			`icacls "C:\\data" /inheritance:r /remove:g "*S-1-5-32-545" "*S-1-1-0" /grant:r "*${USER}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"`,
+		);
+		// An alias that names no SID icacls takes is left out, not passed on as an invalid one.
+		expect(protectArguments("C:\\data", USER, ["LA"])).toStrictEqual(
+			protectArguments("C:\\data", USER),
+		);
+	});
 });
 
 /** Fake whoami and icacls: `/save` writes `sddl` (UTF-16, as icacls does) unless `code` says it failed. */
@@ -278,7 +304,11 @@ describe("doctor's look at the data folder (ADR 0036)", () => {
 		mkdirSync(data);
 		expect(await createHealthFiles(data, { guard: open }).inspectFolder()).toMatchObject({
 			kind: "folder",
-			acl: { kind: "open", others: ["S-1-5-32-545"], fix: protectCommand(data, USER) },
+			acl: {
+				kind: "open",
+				others: ["S-1-5-32-545"],
+				fix: protectCommand(data, USER, ["S-1-5-32-545"]),
+			},
 		});
 	});
 

@@ -73,7 +73,7 @@ export function createHealthFiles(
 /** What `doctor` is told of a folder's access list: an open one with the command that makes it private. */
 function aclFacts(folder: string, acl: FolderAclRead): HealthFolderAcl {
 	if (acl.kind === "open") {
-		return { kind: "open", others: acl.others, fix: protectCommand(folder, acl.user) };
+		return { kind: "open", others: acl.others, fix: protectCommand(folder, acl.user, acl.others) };
 	}
 	return acl.kind === "private" ? { kind: "private" } : acl;
 }

@@ -79,7 +79,7 @@ describe("the data folder's access list on Windows (ADR 0036)", () => {
 
 			// The hint's command, as a person would run it, makes it private.
 			if (read === null || read.kind !== "open") throw new Error("expected an open access list");
-			execFileSync("icacls", protectArguments(data, read.user));
+			execFileSync("icacls", protectArguments(data, read.user, read.others));
 			expect(await folderCheck(m, data)).toMatchObject({ status: "ok" });
 		},
 	);

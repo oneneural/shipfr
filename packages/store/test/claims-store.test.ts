@@ -11,11 +11,11 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import type { ClaimDecision, ClaimRecord, ClaimState } from "@shipfr/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { expectPrivate, NO_MODE_TO_LOOSEN } from "../../../test/private.ts";
 import { skipped } from "../../../test/skips.ts";
 import { spawns } from "../../../test/timeouts.ts";
@@ -38,9 +38,30 @@ const KEY = { projectUid: PROJECT, issueUid: ISSUE };
 const TOKEN = "t".repeat(43);
 const OTHER_TOKEN = "u".repeat(43);
 
+// On Windows the first tests here took about 2 s each in run 48689338509 and 60 ms in the run before, with the same
+// code. There, each step's time since the one before goes to `claims-store-times.json` in SHIPFR_TEST_REPORT's folder,
+// written as it happens, so a run says where the time goes: a test's own steps, its close, or the cleanup between tests.
+const timesTo = process.platform === "win32" ? (process.env.SHIPFR_TEST_REPORT?.trim() ?? "") : "";
+const times: [string, number][] = [];
+let since = performance.now();
+function mark(step: string): void {
+	if (timesTo === "") return;
+	const now = performance.now();
+	times.push([step, Math.round(now - since)]);
+	since = now;
+	const folder = isAbsolute(timesTo)
+		? timesTo
+		: join(import.meta.dirname, "..", "..", "..", timesTo);
+	mkdirSync(folder, { recursive: true });
+	writeFileSync(join(folder, "claims-store-times.json"), `${JSON.stringify(times, null, 1)}\n`);
+}
+
 const stores: FileRuntimeStore[] = [];
+beforeEach((context) => mark(`start: ${context.task.name}`));
 afterEach(() => {
+	mark("body ended");
 	for (const store of stores.splice(0)) store.close();
+	mark("stores closed");
 });
 
 function open(dataFolder: string): FileRuntimeStore {
@@ -93,7 +114,9 @@ describe("claims in runtime.sqlite", () => {
 	it("grants, keeps only the token's digest, and knows the holder again", async () => {
 		const data = tempFolder();
 		const store = open(data);
+		mark("folder made, store made");
 		const first = await store.updateClaim(KEY, TOKEN, keep(record(), true));
+		mark("first updateClaim (opens runtime.sqlite)");
 		expect(first).toStrictEqual({
 			record: null,
 			holds: false,
@@ -111,9 +134,12 @@ describe("claims in runtime.sqlite", () => {
 			heldGeneration: 1,
 			executions: [],
 		});
+		mark("second updateClaim");
 		expect((await store.updateClaim(KEY, OTHER_TOKEN, keep(null, false))).holds).toBe(false);
 		expect((await store.updateClaim(KEY, null, keep(null, false))).holds).toBe(false);
+		mark("two more updateClaim");
 		store.close();
+		mark("closed");
 
 		const db = new DatabaseSync(join(data, RUNTIME_FILE), { readOnly: true });
 		try {

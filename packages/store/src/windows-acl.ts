@@ -123,11 +123,22 @@ export function savedSddl(bytes: Uint8Array): string | undefined {
 		.find((line) => line.startsWith("D:") || /^[OG]:/.test(line));
 }
 
-/** The arguments of `icacls` that make `folder` private to the user `userSid`, SYSTEM and Administrators. */
-export function protectArguments(folder: string, userSid: string): string[] {
+/**
+ * The arguments of `icacls` that make `folder` private to the user `userSid`, SYSTEM and Administrators. `/inheritance:r`
+ * drops what the folder inherits and `/grant:r` replaces the three's own entries, but an explicit entry for anyone else
+ * stays: `others` (the SIDs an `open` read found) are removed by name too (run 48689338509, where an explicit Users
+ * entry outlived the fix). An alias SDDL couldn't resolve is no SID icacls takes, and is left out.
+ */
+export function protectArguments(
+	folder: string,
+	userSid: string,
+	others: readonly string[] = [],
+): string[] {
+	const removed = others.filter((sid) => /^S-1-[0-9-]+$/i.test(sid)).map((sid) => `*${sid}`);
 	return [
 		folder,
 		"/inheritance:r",
+		...(removed.length === 0 ? [] : ["/remove:g", ...removed]),
 		"/grant:r",
 		`*${userSid}:(OI)(CI)F`,
 		`*${SYSTEM_SID}:(OI)(CI)F`,
@@ -136,8 +147,12 @@ export function protectArguments(folder: string, userSid: string): string[] {
 }
 
 /** The command a person runs to make `folder` private, as `doctor`'s hint gives it. */
-export function protectCommand(folder: string, userSid: string): string {
-	const [, ...rest] = protectArguments(folder, userSid);
+export function protectCommand(
+	folder: string,
+	userSid: string,
+	others: readonly string[] = [],
+): string {
+	const [, ...rest] = protectArguments(folder, userSid, others);
 	return `icacls "${folder}" ${rest.map((arg) => (arg.startsWith("*") ? `"${arg}"` : arg)).join(" ")}`;
 }
 

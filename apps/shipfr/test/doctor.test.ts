@@ -108,7 +108,7 @@ async function letOthersRead(
 	execFileSync("icacls", [folder, "/grant", "*S-1-5-32-545:(OI)(CI)RX"]);
 	const read = await nodeFolderGuard.read(folder);
 	if (read === null || read.kind === "unreadable") throw new Error(`no access list: ${folder}`);
-	const fix = protectArguments(folder, read.user);
+	const fix = protectArguments(folder, read.user, read.kind === "open" ? read.others : []);
 	return {
 		fix: `icacls "${folder}" ${fix
 			.slice(1)
