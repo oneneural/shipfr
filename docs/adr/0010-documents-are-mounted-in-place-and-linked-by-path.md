@@ -131,7 +131,7 @@ macOS volumes are usually case-insensitive and normalization-insensitive (APFS),
 - **Stored links match exactly.** An entry in `documents` resolves only when its NFC form equals a listed path, character for character, case included. A hand-written link that differs only in case is `link.document_unresolved`, with a hint naming the listed path, on every platform. So a link that works on a Mac works on Linux.
 - **Given paths are found, then answered in the listed spelling.** A path a person types (`shipfr doc show docs/Readme.md`, `--add-doc`) is normalized to NFC and resolved on disk; where the volume finds it under another case or normalization, ShipFR answers with, and stores, the listed spelling. On a case-sensitive volume the same path is simply not found.
 - **Two names that differ only in case** on a case-sensitive volume are two documents.
-- Windows is not tested in M1 (doc-3).
+- Windows is not tested in M1 (doc-3). [ADR 0036](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197) claims Windows since publication day.
 
 ### Diagnostics and errors
 
@@ -303,7 +303,7 @@ For the next tasks:
 - **SHIP-13.3** indexes documents by document path; watching mount folders, with the default exclusions kept out of the watcher, moved to **SHIP-13.12** (ADR 0006's section of 2026-12-03).
 - **SHIP-13.4** writes `documents` with today's profile and derives linked issues in the index. Built 2026-12-03: `issue edit --add-doc`, `--remove-doc` and `--clear documents` (MCP `add_documents`, `remove_documents`, `documents`) resolve each new path with `doc show`'s rules under the project lock and store the listed spelling; `issue show` lists each link with its title or why it doesn't resolve (`link.document_unresolved`, only there, not in `issue list`); `doc show` lists `linked_issues` from the index's `links` table (schema 2, ADR 0011), trusted only where an issue file's stamp still matches and read from the files otherwise, so it is always current, needs no watcher, survives deleting the index, and writes nothing.
 - **SHIP-13.5** renders documents with the issue-body rules, routes web URLs through the same path rules, and shows the mounts' tree and landing pages. Built 2026-12-03: the web app's Docs view (`/projects/<ref>/docs/<stored path>`) shows the mounted-files tree and a document with its path, its text rendered with the issue-body rules plus fenced code highlighted from a pinned set of languages, its frontmatter, and its linked issues; the issue page lists its linked docs. A URL's path goes to `showDoc` as it is, so the same rules refuse it and nothing is read; a relative link in a document opens another document in the app only when it resolves to a listed one. With no document named, the first mount's landing page opens, else its README or index ([apps/web](../../apps/web/docs/structure.md#docs)).
-- **Limits accepted for M1:** documents are read-only; a file name containing `%` can't be mounted or linked; links stay within one project; Windows paths are refused, not supported, and Windows is untested.
+- **Limits accepted for M1:** documents are read-only; a file name containing `%` can't be mounted or linked; links stay within one project; Windows paths are refused, not supported, and Windows is untested. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197) claims Windows since publication day.
 
 ## 2026-12-03: Writable documents, record IDs and the decisions mount (SHIP-282.2)
 
