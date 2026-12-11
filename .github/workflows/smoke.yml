@@ -1,0 +1,92 @@
+# The smoke test (apps/shipfr/scripts/smoke.ts) on one runner, on the toolchain Node (.node-version) and then on the
+# package's minimum (engines.node, ADR 0002), with outbound network denied. Called, never run alone: the caller packs
+# the tarball and uploads it as the run's `tarball` artifact first. The Release workflow calls it on Ubuntu and Windows,
+# the Platforms workflow on Windows. Third-party actions are pinned to commit SHAs (the version is in the comment).
+name: Smoke test
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: "The runner: ubuntu-latest or windows-latest"
+        required: true
+        type: string
+      minimum:
+        description: "The package's minimum Node, the second Node the smoke test runs on"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: smoke on ${{ inputs.os }}
+    runs-on: ${{ inputs.os }}
+    # Each smoke step is bounded below this, so a run that hangs still leaves its log (SHIP-364's runs 5 and 6). On
+    # Windows both took 9 min with the install (SHIP-364.8's run 48712129460).
+    timeout-minutes: ${{ inputs.os == 'windows-latest' && 40 || 30 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The token stays out of .git/config while the smoke test runs.
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      # Only for playwright-core, which first-run.ts drives the runner's Chrome with; nothing is built here. On the
+      # toolchain Node, since the workspace's own engines refuse the minimum.
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tarball
+          path: apps/shipfr/release
+      # The smoke test runs in a network namespace of its own (unshare), outbound network denied but loopback; Ubuntu
+      # 24.04 blocks the unprivileged user namespace that needs, so it is allowed for this run.
+      - name: Allow unprivileged user namespaces
+        if: ${{ runner.os == 'Linux' }}
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The smoke test adds its own block rules and removes them (smoke.ts, windowsSandbox), but never turns the firewall
+      # on: on the runner, that is this step's.
+      - name: Turn Windows Firewall on
+        if: ${{ runner.os == 'Windows' }}
+        run: |
+          netsh advfirewall set allprofiles state on
+          netsh advfirewall show currentprofile state
+      # npm and the installed shipfr run on the Node that runs the script (it puts that Node first on PATH). The last
+      # line must say how the network was denied: without the sandbox the smoke test passes with "NOT denied".
+      - name: Smoke-test on the toolchain Node
+        timeout-minutes: 15
+        shell: pwsh
+        env:
+          DENIED: ${{ runner.os == 'Windows' && 'windows-firewall' || 'unshare' }}
+        run: |
+          node --version
+          node apps/shipfr/scripts/smoke.ts | Tee-Object -FilePath smoke-toolchain.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $last = Get-Content smoke-toolchain.log | Select-Object -Last 1
+          if ($last -notmatch "^Smoke test passed: .*outbound network denied \($env:DENIED") { Write-Output "The network was not denied: $last"; exit 1 }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.minimum }}
+      - name: Smoke-test on the minimum Node
+        timeout-minutes: 15
+        shell: pwsh
+        env:
+          DENIED: ${{ runner.os == 'Windows' && 'windows-firewall' || 'unshare' }}
+        run: |
+          node --version
+          node apps/shipfr/scripts/smoke.ts | Tee-Object -FilePath smoke-minimum.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $last = Get-Content smoke-minimum.log | Select-Object -Last 1
+          if ($last -notmatch "^Smoke test passed: .*outbound network denied \($env:DENIED") { Write-Output "The network was not denied: $last"; exit 1 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: smoke-logs-${{ runner.os }}
+          path: smoke-*.log
+          if-no-files-found: warn
+          retention-days: 14

@@ -17,8 +17,8 @@ pnpm release:pack     # builds the code and the web app, bundles and packs apps/
 pnpm release:smoke    # installs it in a temporary prefix with outbound network denied and runs it end to end (the list is below)
 ```
 
-Run both locally before every pull request (the CI workflow that would run them is disabled while the repo is private).
-Until the public beta, the Release workflow only packs: `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` run locally before each tag instead ([cut a pre-release](#cut-a-pre-release)).
+Run both locally before every pull request: while the repo is private, CI runs only when a maintainer starts it ([what runs where](#what-runs-where)).
+The Release workflow runs `pnpm check`'s steps, the pack and the smoke test again on each tag, before it makes the release ([cut a pre-release](#cut-a-pre-release)).
 
 ### The network is denied
 
@@ -33,7 +33,7 @@ The whole smoke test runs with outbound network denied but loopback:
   Loopback is exempt from the firewall.
   Windows resolves names in its DNS Client service, which the rules don't cover, so there the check is that Node can't send a DNS query itself, and the last line says name lookups aren't blocked ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md#2026-12-11-the-smoke-test-on-windows-as-built-ship-3648)).
 - **Its first checks show the denial:** a connection to 192.0.2.1 (TEST-NET-1, an address no host has) fails at once with `EPERM` or `ENETUNREACH` (`EACCES` on Windows), and a DNS lookup of `example.com` fails.
-- **Where none works** (Linux without unprivileged user namespaces, Windows without an administrator or with the firewall off), it says `outbound network NOT denied` on one line and runs without. The Release workflow's smoke job (commented out until the public beta) allows user namespaces first, which Ubuntu 24.04 blocks by default.
+- **Where none works** (Linux without unprivileged user namespaces, Windows without an administrator or with the firewall off), it says `outbound network NOT denied` on one line and runs without. The workflows allow user namespaces first, which Ubuntu 24.04 blocks by default, and turn Windows Firewall on (`smoke.yml`).
 - **Its last line** says how the network was denied.
 
 `SHIPFR_SMOKE_PORT` moves its service off 4390, so two checkouts can run it at once.
@@ -48,7 +48,7 @@ The test that no code path even tries to reach out is `apps/shipfr/test/no-netwo
 - A package's NOTICE file, if it has one, ships beside its license.
 
 After an upgrade of the MCP SDK or mermaid, copy the new versions' license texts from their npm tarballs and update the table. The web app's lazy chunks (mermaid) go through the same checks; elkjs, whose license is outside the allowlist, is kept out of the build by a stub (`apps/web/vite.config.ts`), and `apps/shipfr/test/third-party.test.ts` checks the pack would refuse it.
-The CI workflow runs `pnpm build:web` before the tests (the browser tests need it) and the pack; the Release workflow runs it before the pack.
+The CI and Release workflows run `pnpm build:web` and `pnpm build:site` before the tests (the browser tests need both) and the pack.
 
 ### Check a downloaded tarball
 
@@ -72,8 +72,8 @@ cd - && "$DIR/$FILE/bin/node" apps/shipfr/scripts/smoke.ts   # or pass a tarball
 ```
 
 Its first line names the tarball; it must end with `Smoke test passed`. The machine's own Node and global npm are untouched.
-The Release workflow's smoke job does the same: it packs once on the toolchain Node, then smoke-tests that tarball on the minimum and on the toolchain Node, both read from those files.
-Until the public beta that job is commented out, so a release is smoke-tested only by the local run before its tag.
+The Release workflow does the same: it packs once on the toolchain Node, then smoke-tests that tarball on Ubuntu and on Windows, each on the toolchain Node and then on the minimum, both read from those files (`.github/workflows/smoke.yml`).
+While the repo is private macOS isn't in it, since its minutes cost six times Windows': run `pnpm release:pack && pnpm release:smoke` on a Mac before the tag.
 When the minimum changes, change `engines.node` (the bundle's build target follows it, `apps/shipfr/scripts/node-target.ts`), this section's example and the docs that name it, and smoke on the new minimum.
 
 ### What the smoke test runs
@@ -164,6 +164,28 @@ In this order, against the installed tarball:
     - `export site` writes every issue and document, and the site opens from `file://`: search finds an imported issue, its page opens, a link between documents works, and no page asks for anything outside its folder or the service.
     - Without Chrome the browser parts go through the CLI and are named as skipped; in CI they fail. It also runs alone: `node apps/shipfr/scripts/first-run.ts [tarball] [--port <n>]`.
 
+## What runs where
+
+| Where | When | What |
+| --- | --- | --- |
+| Your machine | Before every pull request and every tag | `pnpm check`, `pnpm release:pack` and `pnpm release:smoke`, one at a time; before a tag, the smoke test on a Mac too |
+| CI (`.github/workflows/ci.yml`) | By hand while the repo is private; on every pull request and push to `main` once it is public | Linux: `pnpm check`'s steps, the pack and the smoke test. Windows and macOS: the platform suite (`test/platform.ts`) |
+| Release (`.github/workflows/release.yml`) | On a `v*` tag | Linux: `pnpm check`'s steps and the pack. Ubuntu and Windows: the smoke test of that tarball on the toolchain and the minimum Node. Then the pre-release |
+| Platforms (`.github/workflows/platforms.yml`) | By hand | Windows: the platform suite, every test, the files named, or the smoke test ([below](#run-the-tests-on-windows)) |
+
+While the repo is private every minute of a run is paid, so only a maintainer starts CI, picking the platforms (Linux alone by default):
+
+```bash
+gh workflow run ci.yml --ref <branch>                                  # Linux: about 20 min
+gh workflow run ci.yml --ref <branch> -f linux=false -f windows=true   # the platform suite on Windows: about 30 min
+gh workflow run ci.yml --ref <branch> -f macos=true                    # Linux and the platform suite on macOS
+```
+
+A Release run takes about 20 Linux minutes for the checks, 10 for the Ubuntu smoke test and 9 Windows minutes for the Windows one.
+Each job has a `timeout-minutes`, and the test and smoke steps a shorter one, so a run that hangs still leaves its log.
+The tests run with CI set, so a browser test without Chrome and the zip reader's Info-ZIP test without `zip` fail rather than skip on Linux; both workflows install `zip` if the runner lacks it, and in the Release workflow a step after the tests fails unless that test passed.
+`gh run download <run-id> -n test-report` gets a Release run's test report (`test-report-Linux`, `-Windows` or `-macOS` for CI's), and `-n smoke-logs-Linux` or `-n smoke-logs-Windows` its smoke test's output.
+
 ## Run the release checks on a busy machine
 
 `pnpm check` passes while another checkout on the machine runs its own tests.
@@ -198,7 +220,7 @@ gh workflow run platforms.yml -f suite=smoke                 # the smoke test on
 ```
 
 - **One job, no matrix.** It installs, builds (the site too, unless the suite is `platform`), and runs the tests in PowerShell, so they meet a Windows PATH: no `sh`, no `zip`. It stops after its `timeout-minutes`; a second dispatch waits for the first.
-- **The smoke test** (`suite=smoke`) is two jobs instead: `pack` makes the tarball on Ubuntu, as the Release workflow does, and `smoke` turns Windows Firewall on and runs `smoke.ts` on that tarball on the toolchain Node, then on the minimum. Each fails unless its last line says the network was denied; `gh run download <run-id> -n smoke-logs` gets both runs' output.
+- **The smoke test** (`suite=smoke`) is two jobs instead: `pack` makes the tarball on Ubuntu, as the Release workflow does, and `smoke` (`smoke.yml`, the job the Release workflow runs) turns Windows Firewall on and runs `smoke.ts` on that tarball on the toolchain Node, then on the minimum. Each fails unless its last line says the network was denied; `gh run download <run-id> -n smoke-logs-Windows` gets both runs' output.
 - **Read a run without running it again.** `gh run view <run-id> --log-failed` shows the failures, and `gh run download <run-id> -n test-report` gets `vitest.json` (Vitest's JSON report) and `skips.json` (every skipped test with its reason).
 - **The same report locally:** `SHIPFR_TEST_REPORT=reports SHIPFR_TEST_SUITE=platform pnpm test`.
 
@@ -214,7 +236,7 @@ gh workflow run platforms.yml -f suite=smoke                 # the smoke test on
    Update the docs' pages for what this release ships, so the site shows it as released ([apps/site](../apps/site/README.md#write-the-docs)). `git grep -nE "<ComingSoon|next release" apps/site/src/content` lists each place.
    Remove `<ComingSoon />` from its section, delete the words "from the next release" (with the comma or brackets around them) from a sentence, and delete each aside that starts "until the next release" whole: it describes the release before this one.
    Merge it once `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` pass locally on its last commit, one at a time, and record the commands and their results with the release.
-   Until the public beta this local run is the release's only check: the CI workflow is disabled while the repo is private, and the Release workflow no longer runs the tests or the smoke test, to save the private repo's Actions minutes.
+   The Release workflow runs them again on the tag; running them first spares a failed tag. While the repo is private, also smoke-test on a Mac ([above](#smoke-test-on-the-oldest-supported-node)).
    On a machine others share, run them as [below](#run-the-release-checks-on-a-busy-machine).
 2. Tag the merge commit on `main` and push the tag:
 
@@ -225,9 +247,9 @@ gh workflow run platforms.yml -f suite=smoke                 # the smoke test on
    git push origin v0.2.0-pre.1
    ```
 
-3. The Release workflow (`.github/workflows/release.yml`) runs on the tag. It checks the tag is exactly `v` plus the version, then installs, builds (the web app too) and packs on the toolchain Node.
-   Its typecheck, lint, test and smoke steps are commented out until the public beta; with them back, it also checks the code and smoke-tests the installed tarball on the oldest supported Node and on the toolchain Node ([above](#smoke-test-on-the-oldest-supported-node)).
-   It creates the pre-release `v0.2.0-pre.1` with `shipfr-0.2.0-pre.1.tgz` and `shipfr-0.2.0-pre.1.tgz.sha256`, with notes from the merged pull requests.
+3. The Release workflow (`.github/workflows/release.yml`) runs on the tag. It checks the tag is exactly `v` plus the version, then, on the toolchain Node, installs, builds (the web app and the site too), typechecks, lints, runs every test, checks the Info-ZIP test passed, and packs.
+   It smoke-tests that tarball on Ubuntu and on Windows, each on the toolchain Node and the oldest supported Node ([above](#smoke-test-on-the-oldest-supported-node)).
+   Only once every job has passed, it creates the pre-release `v0.2.0-pre.1` with `shipfr-0.2.0-pre.1.tgz` and `shipfr-0.2.0-pre.1.tgz.sha256`, with notes from the merged pull requests.
    Then add the same Thanks section at the end of those notes (Edit release on GitHub, or `gh release edit v0.2.0-pre.1 --notes-file <file>` with the notes and the section).
    Once the release is out, the community loop tells each reporter on their GitHub issue, closes it as completed, and checks that both the changelog and the notes credit them.
 4. Check it from the release:
@@ -243,5 +265,5 @@ gh workflow run platforms.yml -f suite=smoke                 # the smoke test on
 
 - **The tag doesn't match the version:** the first step fails and no release is made. Delete the tag (`git push origin :refs/tags/<tag>` and `git tag -d <tag>`), fix the version or the tag, and push again.
 - **A local check or the smoke test fails:** don't tag. Fix it in a pull request and run the checks again.
-- **A step of the Release workflow fails:** no release is made. Fix it in a pull request, then move the tag to the new commit (delete and push it again), or tag the next `-pre.<n>`.
+- **A step of the Release workflow fails:** no release is made. `gh run view <run-id> --log-failed` shows why, and the test report and smoke logs are the run's artifacts ([what runs where](#what-runs-where)). Fix it in a pull request, then move the tag to the new commit (delete and push it again), or tag the next `-pre.<n>`.
 - **A release needs pulling:** `gh release delete <tag> --repo oneneural/shipfr` removes the release; the tag stays until you delete it.
