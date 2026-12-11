@@ -1,12 +1,27 @@
-import type { DocRenameResult, Outcome, ProjectDetail, RenameDocInput } from "@shipfr/contracts";
+import type {
+	Diagnostic,
+	DocRenameResult,
+	Outcome,
+	ProjectDetail,
+	RenameDocInput,
+} from "@shipfr/contracts";
 import { checkActor } from "./archive-project.ts";
 import { findDocument } from "./docs.ts";
 import { refOf } from "./issues.ts";
 import { interrupted, journaledWrite } from "./journal.ts";
 import { limitExceeded } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
+import type { DocumentMove } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
-import { carryOut, planRename, type RenameEntryPlan, reportRename } from "./rename-plan.ts";
+import {
+	type CarriedOut,
+	carryOut,
+	inPlaceTemp,
+	type PlannedRename,
+	planRename,
+	type RenameEntryPlan,
+	reportRename,
+} from "./rename-plan.ts";
 import { decorate, gateWrite } from "./worktree.ts";
 import { checkProjectReadable, checkProjectWritable } from "./writable.ts";
 import { type DocWritePorts, invalid } from "./write-docs.ts";
@@ -113,6 +128,18 @@ export async function renameDoc(
 					}
 				}
 				if (moved === null) return failure("internal", `${plan.from} has no plan to move it.`);
+				if (planned.value.inPlace) {
+					const renamed = await renameInPlace(ports, current, planned.value, actor.value);
+					if (!renamed.ok) return renamed;
+					const shown = await findDocument(ports.content, current, plan.to);
+					const result: DocRenameResult = {
+						project: refOf(current),
+						change: "renamed",
+						plan,
+						document: shown.kind === "found" ? shown.document : null,
+					};
+					return renamed.value.length === 0 ? success(result) : success(result, renamed.value);
+				}
 
 				const entryPlan: RenameEntryPlan = { to: plan.to };
 				const own = await ports.runtime.beginWrite({
@@ -191,4 +218,120 @@ export async function renameDoc(
 		);
 		return decorate(written, gate.value, undefined);
 	});
+}
+
+/**
+ * A case-only rename on a volume that finds a name under another case (ADR 0027): `from` and `to` are one file, so
+ * creating `to` would find it there and removing `from` would remove it. The document is moved in place instead, in
+ * two moves through a hidden name of its own in the folder (a volume such as Linux's casefold ignores a rename to the
+ * same name in another case), under the rename's own journal entry, which names that hidden name, so a rename killed
+ * between them is finished by the next write (`settleRename`). Then its own links, if a move changes them, and every
+ * referrer are written as in any rename; `from` is never removed. Answers the warnings to give.
+ */
+async function renameInPlace(
+	ports: DocWritePorts,
+	project: ProjectDetail,
+	planned: PlannedRename,
+	actor: string | null,
+): Promise<Outcome<Diagnostic[]>> {
+	const { plan, fromMount, toMount, fromRevision, moved } = planned;
+	const temp = inPlaceTemp(plan.from, fromRevision);
+	const entryPlan: RenameEntryPlan = { to: plan.to, temp };
+	const own = await ports.runtime.beginWrite({
+		projectUid: project.uid,
+		operation: "doc.rename",
+		key: null,
+		issueUid: null,
+		issueId: null,
+		file: plan.from,
+		expectedRevision: fromRevision,
+		newRevision: moved?.plan.new_revision ?? fromRevision,
+		temps: [],
+		planned: entryPlan,
+		startedAt: ports.clock.now().toISOString(),
+	});
+	const endOwn = (): Promise<void> =>
+		ports.runtime.endWrite(own, { key: null, receipt: null }, ports.clock.now());
+	const aside = await ports.content.moveDocument(
+		project.path,
+		{ mount: fromMount.path, path: plan.from },
+		temp,
+		fromRevision,
+	);
+	if (aside.kind !== "moved") {
+		await endOwn();
+		return notMoved(plan.from, temp, aside);
+	}
+	const placed = await ports.content.moveDocument(
+		project.path,
+		{ mount: toMount.path, path: temp },
+		plan.to,
+		fromRevision,
+	);
+	if (placed.kind !== "moved") {
+		// Put back under its old name; if even that fails, the entry stays open and the next write settles it.
+		const back = await ports.content.moveDocument(
+			project.path,
+			{ mount: fromMount.path, path: temp },
+			plan.from,
+			fromRevision,
+		);
+		if (back.kind === "moved") await endOwn();
+		return notMoved(plan.from, plan.to, placed);
+	}
+	// Its own links, when the new name changes them, are written at `to` like a referrer's.
+	const self =
+		moved !== null && moved.plan.new_revision !== null && moved.plan.new_revision !== fromRevision
+			? [
+					{
+						...moved,
+						mount: toMount,
+						plan: { ...moved.plan, path: plan.to, action: "edit" as const },
+					},
+				]
+			: [];
+	const done: CarriedOut = await carryOut(ports, project, {
+		...planned,
+		referrers: [...self, ...planned.referrers],
+	});
+	await endOwn();
+	const written = done.documents.find((document) => document.path === plan.to);
+	return success(
+		await reportRename(
+			ports,
+			project,
+			planned,
+			{ ...done, documents: done.documents.filter((document) => document.path !== plan.to) },
+			{ revision: written?.revision ?? fromRevision, actor },
+		),
+	);
+}
+
+/** Why a case-only rename's move didn't happen; nothing was written. */
+function notMoved(
+	from: string,
+	to: string,
+	move: Exclude<DocumentMove, { kind: "moved" }>,
+): Outcome<never> {
+	switch (move.kind) {
+		case "stale":
+			return failure(
+				"conflict.stale_revision",
+				`${from} changed while it was renamed, so it was not renamed and nothing was written.`,
+				{
+					hint: "Rename it again.",
+					details: { path: from, current_revision: move.currentRevision },
+				},
+			);
+		case "missing":
+			return failure("not_found.document", `${from} is gone, so it was not renamed.`, {
+				details: { path: from, reason: "missing" },
+			});
+		case "exists":
+			return failure(
+				"conflict.document_exists",
+				`${to} already exists, so ${from} was not renamed and nothing was written.`,
+				{ hint: "Choose another path, or move that file away first.", details: { path: to } },
+			);
+	}
 }

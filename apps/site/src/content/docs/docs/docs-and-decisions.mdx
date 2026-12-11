@@ -40,6 +40,7 @@ shipfr doc rename docs/setup.md docs/install.md --dry-run
 - `doc create` writes a new document inside a mount, never over a file. It refuses a name Windows can't hold, on every system, so the project opens on Windows too: `con`, `nul.md` and the other device names, a name ending in a dot or a space, or one with `<>:"|?*`. A folder already there is used as it is, whatever its name.
 - `doc append` adds text at the end of a heading's section, keeping every other byte.
 - `doc rename --dry-run` shows every link it would rewrite; `--plan <digest>` applies it.
+- `doc rename docs/Guide.md docs/guide.md` changes only the case of a name, on every system: where the file system ignores case (Windows, and macOS by default) the file is renamed in place. Changing a folder's case that way is refused: rename the folder yourself, then the document.
 
 ## Decisions
 

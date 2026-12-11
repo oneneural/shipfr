@@ -83,6 +83,11 @@ export interface PlannedRename {
 	readonly moved: PlannedFile | null;
 	/** The files whose links change, by path. */
 	readonly referrers: readonly PlannedFile[];
+	/**
+	 * A case-only rename on a volume that finds a name under another case: `from` and `to` are one file, so it is
+	 * moved in place (through a name of its own, `inPlaceTemp`) and never removed.
+	 */
+	readonly inPlace: boolean;
 }
 
 /**
@@ -106,11 +111,14 @@ export async function planRename(
 	let from: string;
 	let fromMount: DocMount;
 	let fromRevision: string;
-	if (found.kind === "found") {
+	// A settle of a case-only rename finds `from` under the new spelling: it is gone, as a moved `from` is.
+	const movedInPlace = resume && found.kind === "found" && found.document.path === asked.to;
+	if (found.kind === "found" && !movedInPlace) {
 		from = found.document.path;
 		fromMount = found.mount;
 		fromRevision = found.document.revision;
-	} else if (resume && found.reason === "missing") {
+	} else if (found.kind === "found" || (resume && found.reason === "missing")) {
+		// Found here only as `to` (`movedInPlace`, a settle's).
 		// A settle asks what still links a `from` that is gone: its mount is the one that holds its path.
 		const held = writableMount(project, asked.from);
 		if (!held.ok) return held;
@@ -155,7 +163,20 @@ export async function planRename(
 	const place = writableMount(project, to);
 	if (!place.ok) return place;
 	const toMount = place.value;
-	if (!resume && (await content.inspectMount(project.path, to)).kind !== "missing") {
+	let inPlace = false;
+	const taken = !resume && (await content.inspectMount(project.path, to)).kind !== "missing";
+	if (taken) {
+		const same = await sameFile(content, project.path, from, to);
+		if (same === "folder") {
+			return invalid(
+				`${to} differs from ${from} only in case, in a folder too: rename that folder itself, outside ShipFR, then the document. Nothing was written.`,
+				"case_only_folder",
+				{ path: to },
+			);
+		}
+		inPlace = same === "file";
+	}
+	if (taken && !inPlace) {
 		return failure(
 			"conflict.document_exists",
 			`${to} already exists, so ${from} was not renamed and nothing was written.`,
@@ -296,7 +317,36 @@ export async function planRename(
 		fromRevision,
 		moved: movedFile,
 		referrers,
+		inPlace,
 	});
+}
+
+/**
+ * Whether `to`, which the volume finds, is `from` itself under another case (ADR 0027, a case-only rename): the same
+ * file, by its volume and file number, that its folder lists under `from`'s name. `folder` when the two paths' folders
+ * differ too, which a move inside one folder can't change; `other` for any other file.
+ */
+async function sameFile(
+	content: ContentStore,
+	root: string,
+	from: string,
+	to: string,
+): Promise<"file" | "folder" | "other"> {
+	if (from.toLowerCase() !== to.toLowerCase()) return "other";
+	const [was, now] = await Promise.all([
+		content.documentIdentity(root, from),
+		content.documentIdentity(root, to),
+	]);
+	if (was === null || now === null || was.id !== now.id) return "other";
+	const name = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
+	if (now.listed !== name(from)) return "other";
+	return folderOf(from) === folderOf(to) ? "file" : "folder";
+}
+
+/** The hidden name in `from`'s folder a case-only rename moves the document through: `.<name>.rename-<8 hex>`. */
+export function inPlaceTemp(from: string, revision: string): string {
+	const slash = from.lastIndexOf("/");
+	return `${from.slice(0, slash + 1)}.${from.slice(slash + 1)}.rename-${revision.slice("sha256:".length, "sha256:".length + 8)}`;
 }
 
 /** One document's side of a rename: its new text and bytes, its changed lines, and the links it can't rewrite. */
@@ -645,6 +695,8 @@ export async function carryOut(
 		if (write.kind === "written") documents.push({ path: plan.path, revision: write.revision });
 		else if (write.kind !== "unchanged") skipped.push({ path: plan.path, why: whyNot(write.kind) });
 	}
+	// A case-only rename moved `from` itself: there is nothing left to remove.
+	if (planned.inPlace) return { documents, issues, skipped, removed: true };
 	const gone = await refusedAs(
 		ports.content.removeDocument(
 			project.path,
@@ -694,6 +746,8 @@ function whyNot(kind: string): string {
 /** The rename's own journal entry's plan: where the document goes. */
 export interface RenameEntryPlan {
 	readonly to: string;
+	/** A case-only rename's hidden name in the folder, which holds the document between its two moves. */
+	readonly temp?: string;
 	/**
 	 * Set only on an entry that keeps a settled rename's warnings until a write's answer carries them (`isToTell`):
 	 * the rename is over, and nothing is left to settle.
@@ -862,6 +916,9 @@ export async function settleRename(
 		};
 	};
 	if (typeof to !== "string") return end();
+	if (typeof entryPlan?.temp === "string") {
+		return settleInPlace(ports, project, entry, { to, temp: entryPlan.temp }, { end, block });
+	}
 	const there = await content.documentRevision(project.path, to);
 	if (there.kind === "missing") return end();
 	if (there.kind !== "read" || there.revision !== entry.newRevision) {
@@ -918,6 +975,21 @@ export async function settleRename(
 		const kept = await content.documentRevision(project.path, entry.file);
 		return block(kept.kind === "read" ? kept.revision : null, warnings);
 	}
+	return keepToTell(ports, entry, to, warnings, end);
+}
+
+/**
+ * Ends a settled rename's entry, or, with warnings, replaces it by one that keeps them until a write's answer carries
+ * them (`isToTell`).
+ */
+async function keepToTell(
+	ports: RenamePorts,
+	entry: InterruptedWrite,
+	to: string,
+	warnings: readonly Diagnostic[],
+	end: () => Promise<RenameSettle>,
+): Promise<RenameSettle> {
+	const { runtime, clock } = ports;
 	if (warnings.length === 0) return end();
 	// Kept until a write's answer carries them: the new entry is made before this one ends, so a kill between the two
 	// loses nothing.
@@ -936,4 +1008,65 @@ export async function settleRename(
 	});
 	await runtime.endWrite(entry.id, { key: null, receipt: null }, clock.now());
 	return { block: null, warnings, toTell };
+}
+
+/**
+ * Settles a case-only rename a process left open (ADR 0027): `from` and `to` are one file on this volume, moved
+ * through the hidden name `temp`, so the file is found by where it is:
+ * - at `temp` with the revision it had: killed between the two moves, so it is moved on to `to` and the rename
+ *   finished; a `temp` changed since, or a `to` someone made meanwhile, leaves it there and the entry `blocked`;
+ * - its folder lists it under `from`'s name: killed before the first move, so nothing was written and it is over;
+ * - listed under `to`'s name: killed after the moves, so the links still leading to `from` are rewritten;
+ * - gone, or anything else: over when gone, else `blocked`, with nothing written.
+ */
+async function settleInPlace(
+	ports: RenamePorts,
+	project: ProjectDetail,
+	entry: InterruptedWrite,
+	names: { readonly to: string; readonly temp: string },
+	settle: {
+		readonly end: () => Promise<RenameSettle>;
+		readonly block: (current: string | null) => Promise<RenameSettle>;
+	},
+): Promise<RenameSettle> {
+	const { content } = ports;
+	const { to, temp } = names;
+	const { end, block } = settle;
+	const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
+	const parked = await content.documentRevision(project.path, temp);
+	if (parked.kind === "read") {
+		if (parked.revision !== entry.expectedRevision) return block(parked.revision);
+		const mount = writableMount(project, to);
+		if (!mount.ok) return block(parked.revision);
+		const moved = await refusedAs(
+			content.moveDocument(
+				project.path,
+				{ mount: mount.value.path, path: temp },
+				to,
+				parked.revision,
+			),
+		);
+		if (moved.kind !== "moved") return block(parked.revision);
+	} else if (parked.kind === "missing") {
+		const here = await content.documentIdentity(project.path, to);
+		if (here === null || here.listed === nameOf(entry.file)) return end();
+		if (here.listed !== nameOf(to)) return block(null);
+	} else {
+		return block(null);
+	}
+	const planned = await planRename(content, project, { from: entry.file, to }, true);
+	if (!planned.ok) return block(null);
+	let done: CarriedOut;
+	try {
+		done = await carryOut(ports, project, { ...planned.value, fromRevision: "", inPlace: true });
+	} catch (error) {
+		if (!(error instanceof PortFailure)) throw error;
+		return block(null);
+	}
+	const now = await content.documentRevision(project.path, to);
+	const warnings = await reportRename(ports, project, planned.value, done, {
+		revision: now.kind === "read" ? now.revision : (entry.newRevision ?? ""),
+		actor: null,
+	});
+	return keepToTell(ports, entry, to, warnings, end);
 }
