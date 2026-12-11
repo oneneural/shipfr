@@ -25,6 +25,7 @@ import {
 	createShipfr,
 	type EventSink,
 	fanOut,
+	fixShellOf,
 	type HealthPorts,
 	type IdGenerator,
 	type LimitsSource,
@@ -293,6 +294,8 @@ function healthPorts(io: ApiIo, dataFolder: string, ranIn: HealthRanIn): HealthP
 	const files = createHealthFiles(dataFolder);
 	return {
 		ranIn,
+		// Fixes are written for the shell a person here pastes them in: PowerShell on Windows (ADR 0036).
+		shell: fixShellOf(io.platform),
 		inspectFolder: files.inspectFolder,
 		schemas: files.schemas,
 		readJournal: files.readJournal,
@@ -303,7 +306,13 @@ function healthPorts(io: ApiIo, dataFolder: string, ranIn: HealthRanIn): HealthP
 					install: {
 						node: io.node ?? null,
 						findShipfr: () =>
-							findShipfr({ path: io.env.PATH ?? "", entry: io.entry, version: VERSION }),
+							findShipfr({
+								path: io.env.PATH ?? "",
+								entry: io.entry,
+								version: VERSION,
+								platform: io.platform,
+								...(io.env.PATHEXT === undefined ? {} : { pathext: io.env.PATHEXT }),
+							}),
 						readMcpClients: (ask) =>
 							readMcpClients({ home: io.home, env: io.env, platform: io.platform }, ask),
 					},

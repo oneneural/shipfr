@@ -10,7 +10,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import type {
@@ -22,16 +22,19 @@ import type {
 } from "@shipfr/contracts";
 import { nodeFolderGuard, protectArguments } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { skipped } from "../../../test/skips.ts";
 import { main } from "../src/compose.ts";
+import { diedAt } from "./crash-point.ts";
 import { machine, type Run, revisionIn, snapshot } from "./harness.ts";
-import { alive, shipfr, startService } from "./service-harness.ts";
+import { alive, bin, type Ran, shipfr, startService } from "./service-harness.ts";
 import { mcpCall } from "./web-harness.ts";
 
 // SHIP-357.5, ADR 0034: `shipfr doctor` says what is wrong and how to fix it. Each row of the doctor table is planted
 // in a temporary HOME, found with its code and fix, and ok once the fix is run. Doctor changes no byte in the data
 // folder or the project and starts no service; the same checks come through the CLI, HTTP and MCP; a fail exits 5
-// with every check in details.
+// with every check in details. Each fix is run as printed, in the shell a person pastes it in: PowerShell on Windows,
+// its default shell, and sh elsewhere (SHIP-364.14, ADR 0036).
 
 type M = ReturnType<typeof machine>;
 
@@ -43,18 +46,138 @@ afterEach(() => {
 	for (const undo of restore.splice(0)) undo();
 });
 
-/** Git, which the project checks run, as on a person's PATH. */
-const gitPath = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+const WINDOWS = process.platform === "win32";
 
-/** A folder holding an executable `shipfr`, so `install/path` finds one, as on a person's machine. */
+/**
+ * The folder of Git, which the project checks run, on this PATH, as the system runs it: on Windows `git.exe`, never
+ * the Git Bash path `sh -c "command -v git"` gives there.
+ */
+const gitFolder = ((): string => {
+	const name = WINDOWS ? "git.exe" : "git";
+	for (const folder of (process.env.PATH ?? "").split(delimiter)) {
+		if (folder !== "" && existsSync(join(folder, name))) return folder;
+	}
+	throw new Error(`no ${name} on PATH`);
+})();
+
+/**
+ * A folder holding this checkout's built `shipfr`, so `install/path` finds one and a pasted fix runs ShipFR, as on a
+ * person's machine: npm's `shipfr.cmd` on Windows, which cmd and PowerShell find; an sh script elsewhere.
+ */
 function binFolder(m: M): string {
 	const folder = join(m.root, "bin");
 	if (!existsSync(folder)) {
 		mkdirSync(folder);
-		writeFileSync(join(folder, "shipfr"), "#!/bin/sh\nexit 0\n");
-		chmodSync(join(folder, "shipfr"), 0o755);
+		writeShim(shim(folder, bin));
 	}
 	return folder;
+}
+
+/** A `shipfr` in `folder` that runs `entry` with this Node: its path and text. */
+function shim(folder: string, entry: string): [string, string] {
+	return WINDOWS
+		? [join(folder, "shipfr.cmd"), `@"${process.execPath}" "${entry}" %*\r\n`]
+		: [join(folder, "shipfr"), `#!/bin/sh\nexec "${process.execPath}" "${entry}" "$@"\n`];
+}
+
+/** Writes `shim`'s file, executable. */
+function writeShim([path, text]: [string, string]): void {
+	writeFileSync(path, text);
+	chmodSync(path, 0o755);
+}
+
+/** The command in a fix: the text in its first backticks, or the whole fix when it has none. */
+function commandOf(fix: string | null): string {
+	if (fix === null) throw new Error("no fix");
+	return /`([^`]+)`/.exec(fix)?.[1] ?? fix;
+}
+
+/**
+ * A fix's command (`commandOf`) as a person pastes it, in `cwd`: in Windows PowerShell on Windows, the default shell
+ * there, and in sh elsewhere. `first` goes on PATH before this machine's `shipfr` and Git.
+ */
+function paste(
+	m: M,
+	fix: string | null,
+	cwd: string,
+	first: readonly string[] = [],
+	env: Record<string, string> = {},
+): Ran {
+	const command = commandOf(fix);
+	const system = process.env.SystemRoot ?? "C:\\Windows";
+	const powershell = join(system, "System32", "WindowsPowerShell", "v1.0");
+	const path = [
+		...first,
+		binFolder(m),
+		gitFolder,
+		...(WINDOWS ? [join(system, "System32"), powershell] : ["/usr/bin", "/bin"]),
+	];
+	const run = spawnSync(
+		WINDOWS ? join(powershell, "powershell.exe") : "/bin/sh",
+		WINDOWS
+			? ["-NoProfile", "-NonInteractive", "-Command", `${command}; exit $LASTEXITCODE`]
+			: ["-c", command],
+		{
+			cwd,
+			env: childEnv({
+				PATH: path.join(delimiter),
+				HOME: m.home,
+				SHIPFR_HOME: m.data,
+				NO_COLOR: "1",
+				...env,
+			}),
+			encoding: "utf8",
+			windowsHide: true,
+			timeout: 30_000,
+		},
+	);
+	return { code: run.status, stdout: run.stdout, stderr: run.stderr };
+}
+
+/** `paste`, which must exit 0. */
+function pasted(m: M, fix: string | null, cwd: string): void {
+	const ran = paste(m, fix, cwd);
+	expect(ran.code, `${commandOf(fix)}\n${ran.stdout}${ran.stderr}`).toBe(0);
+}
+
+/** Claude Code's command that adds the person's own entry on Windows (ADR 0036, call 11), as doctor prints it. */
+const LOCAL_COMMAND = [
+	"claude",
+	"mcp",
+	"add",
+	"--scope",
+	"local",
+	"shipfr",
+	"--",
+	"cmd",
+	"/c",
+	"shipfr",
+	"mcp",
+	"start",
+];
+
+/**
+ * On Windows, runs `fix`'s Claude Code command in PowerShell against a fake `claude` that keeps its arguments, checks
+ * Claude Code would get the local command, then writes the local entry Claude Code adds for the project.
+ */
+function addLocalEntry(m: M, atlas: string, fix: string | null): void {
+	expect(fix).toContain(`\`${LOCAL_COMMAND.join(" ")}\``);
+	const tools = m.folder("claude-bin");
+	const record = join(tools, "record.cjs");
+	const kept = join(tools, "arguments.json");
+	writeFileSync(
+		record,
+		'require("node:fs").writeFileSync(process.env.SHIPFR_TEST_KEEP, JSON.stringify(process.argv.slice(2)));\n',
+	);
+	writeFileSync(join(tools, "claude.cmd"), `@"${process.execPath}" "${record}" %*\r\n`);
+	const ran = paste(m, fix, atlas, [tools], { SHIPFR_TEST_KEEP: kept });
+	expect(ran.code, ran.stdout + ran.stderr).toBe(0);
+	expect(JSON.parse(readFileSync(kept, "utf8"))).toEqual(LOCAL_COMMAND.slice(1));
+	const entry = { type: "stdio", command: "cmd", args: ["/c", "shipfr", "mcp", "start"], env: {} };
+	writeFileSync(
+		join(m.home, ".claude.json"),
+		`${JSON.stringify({ projects: { [atlas]: { mcpServers: { shipfr: entry } } } })}\n`,
+	);
 }
 
 /** `shipfr doctor --json` in-process, with a `shipfr` on PATH; the report, from data or from the error's details. */
@@ -65,7 +188,7 @@ async function doctor(
 	env: Record<string, string> = {},
 ): Promise<{ run: Run; report: HealthReport }> {
 	const run = await m.runWith(
-		{ PATH: `${binFolder(m)}${delimiter}${dirname(gitPath)}`, ...env },
+		{ PATH: `${binFolder(m)}${delimiter}${gitFolder}`, ...env },
 		["doctor", "--json", ...args],
 		cwd,
 	);
@@ -91,6 +214,19 @@ function chmodUntilEnd(path: string, mode: number): void {
 	const was = lstatSync(path).mode & 0o7777;
 	chmodSync(path, mode);
 	restore.push(() => chmodSync(path, was));
+}
+
+/**
+ * Keeps everyone, you included, from listing `folder` until the test ends: mode 000 on macOS and Linux; on Windows,
+ * where a mode keeps no one out, an access list entry denying Everyone the folder's listing (ADR 0036).
+ */
+function unlistableUntilEnd(folder: string): void {
+	if (!WINDOWS) {
+		chmodUntilEnd(folder, 0o000);
+		return;
+	}
+	execFileSync("icacls", [folder, "/deny", "*S-1-1-0:(RD)"]);
+	restore.push(() => execFileSync("icacls", [folder, "/remove:d", "*S-1-1-0"]));
 }
 
 /**
@@ -123,6 +259,16 @@ const NO_FOLDER_WRITE_BIT =
 	process.platform === "win32"
 		? "Windows ignores a folder's read-only attribute, so chmod 0500 takes no write away"
 		: undefined;
+
+/** Windows has no owner on a file for doctor to judge a credential's mode by: its privacy is the data folder's access list. */
+const NO_FILE_OWNER = WINDOWS
+	? "Windows gives a file no owner UID and no mode that keeps others out: a credential is private by the data folder's access list, which data/folder checks (ADR 0036)"
+	: undefined;
+
+/** Windows lets every account traverse a folder it can't list, so no folder's access makes resolving a binding throw. */
+const NO_UNTRAVERSABLE = WINDOWS
+	? "Windows grants every account Bypass traverse checking, so no folder's access list makes resolving a binding throw; the guard is the same code on every system"
+	: undefined;
 
 /** The checks of one name, in order. */
 function named(report: HealthReport, name: HealthCheckName): HealthCheck[] {
@@ -165,23 +311,32 @@ function git(m: M, cwd: string, ...args: string[]): string {
 	return run.stdout;
 }
 
-/** Runs the crash entry until it kills itself at `step`, leaving what a killed process leaves. */
+/**
+ * Runs the crash entry until it kills itself at `step`, leaving what a killed process leaves; a kill shows as SIGKILL
+ * on macOS and Linux and as exit code 1 after the step's line on Windows (crash-point.ts).
+ */
 function crashAt(m: M, cwd: string, step: string, args: readonly string[]): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, [crashEntry, ...args], {
 			cwd,
-			env: {
+			env: childEnv({
 				PATH: process.env.PATH,
 				HOME: m.home,
 				SHIPFR_HOME: m.data,
 				NO_COLOR: "1",
 				SHIPFR_TEST_CRASH: step,
-			},
-			stdio: "ignore",
+			}),
+			stdio: ["ignore", "ignore", "pipe"],
+		});
+		let stderr = "";
+		child.stderr?.on("data", (chunk: Buffer) => {
+			stderr += chunk.toString("utf8");
 		});
 		child.once("error", reject);
-		child.once("exit", (_code, signal) =>
-			signal === "SIGKILL" ? resolve() : reject(new Error(`exited without the crash (${signal})`)),
+		child.once("close", (code, signal) =>
+			diedAt({ code, signal, stderr }, step, process.platform)
+				? resolve()
+				: reject(new Error(`exited without the crash (code ${code}, ${signal}): ${stderr}`)),
 		);
 	});
 }
@@ -249,6 +404,25 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 		const missing = one((await doctor(m, atlas, [], { PATH: empty })).report, "path");
 		expect(missing).toMatchObject({ status: "fail", code: "mcp.not_on_path" });
 		expect(missing.fix).toContain("PATH");
+		// The fix's example, pasted: npm's global prefix (a fake npm's) goes first on PATH.
+		const prefix = m.folder("npm-prefix");
+		const npm = m.folder("npm-bin");
+		writeShim(
+			WINDOWS
+				? [join(npm, "npm.cmd"), `@echo ${prefix}\r\n`]
+				: [join(npm, "npm"), `#!/bin/sh\necho ${prefix}\n`],
+		);
+		const added = paste(
+			m,
+			`${commandOf(missing.fix)}; ${WINDOWS ? "[Console]::Out.Write($env:Path)" : 'printf %s "$PATH"'}`,
+			atlas,
+			[npm],
+		);
+		expect(added.code, added.stderr).toBe(0);
+		expect(
+			added.stdout.startsWith(`${WINDOWS ? prefix : join(prefix, "bin")}${delimiter}`),
+			added.stdout,
+		).toBe(true);
 		// This ShipFR's script, and another `shipfr` first on PATH: clients start that one.
 		const entry = join(m.root, "this-shipfr.js");
 		writeFileSync(entry, "");
@@ -273,7 +447,7 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 		};
 		expect(await report()).toMatchObject({ status: "warn", code: "mcp.path_mismatch" });
 		// The fix: the one on PATH is a wrapper that runs this one, as a package manager's shim does.
-		writeFileSync(join(binFolder(m), "shipfr"), `#!/bin/sh\nexec node "${entry}" "$@"\n`);
+		writeShim(shim(binFolder(m), entry));
 		expect(await report()).toMatchObject({ status: "ok", code: null });
 		expect(one((await doctor(m, atlas)).report, "path").status).toBe("ok");
 	});
@@ -282,9 +456,15 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 		const { m, atlas } = await registered();
 		const before = one((await doctor(m, atlas)).report, "mcp");
 		expect(before).toMatchObject({ status: "warn", code: "mcp.client_not_configured" });
-		expect(before.fix).toContain("shipfr mcp setup claude-code --write");
 		expect(before.fix).toContain("shipfr mcp doctor");
-		expect((await m.run(["mcp", "setup", "claude-code", "--write"], atlas)).code).toBe(0);
+		if (WINDOWS) {
+			// Claude Code's entry on Windows is the person's own, through cmd (ADR 0036, call 11): its command, or Codex's.
+			expect(before.fix).toContain("`shipfr mcp setup codex --write`");
+			addLocalEntry(m, atlas, before.fix);
+		} else {
+			expect(before.fix).toContain("shipfr mcp setup claude-code --write");
+			pasted(m, before.fix, atlas);
+		}
 		const after = one((await doctor(m, atlas)).report, "mcp");
 		expect(after).toMatchObject({ status: "ok", code: null });
 		expect(after.message).toContain("shipfr mcp doctor");
@@ -302,14 +482,14 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 			code: "mcp.client_entry_differs",
 		});
 		expect(differs.fix).toContain("`shipfr mcp setup claude-code --write --replace --name shipfr`");
-		expect(
-			(
-				await m.run(
-					["mcp", "setup", "claude-code", "--write", "--replace", "--name", "shipfr"],
-					atlas,
-				)
-			).code,
-		).toBe(0);
+		pasted(m, differs.fix, atlas);
+		if (WINDOWS) {
+			// The shared file now runs `shipfr mcp start`, as teammates on other systems need; this machine needs its own
+			// entry through cmd, which Claude Code starts in its place (ADR 0036, call 11).
+			const shared = one((await doctor(m, atlas)).report, "mcp");
+			expect(shared).toMatchObject({ status: "warn", code: "mcp.client_entry_differs" });
+			addLocalEntry(m, atlas, shared.fix?.replace(/^Keep [^`]*/, "") ?? null);
+		}
 		expect(one((await doctor(m, atlas)).report, "mcp").status).toBe("ok");
 	});
 
@@ -354,6 +534,7 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 	it("data/folder: a data folder others can read fails with chmod 700 (on Windows, icacls)", async () => {
 		const { m, atlas } = await registered();
 		const open = await letOthersRead(m.data, 0o755);
+		restore.push(open.close);
 		const found = one((await doctor(m, atlas)).report, "folder");
 		expect(found).toMatchObject({
 			group: "data",
@@ -361,7 +542,7 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 			code: "doctor.data_folder",
 			fix: open.fix,
 		});
-		open.close();
+		pasted(m, found.fix, atlas);
 		expect(one((await doctor(m, atlas)).report, "folder").status).toBe("ok");
 	});
 
@@ -380,8 +561,7 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 		const duplicate = one((await doctor(m, atlas)).report, "registry");
 		expect(duplicate).toMatchObject({ status: "fail", code: "doctor.duplicate_uid" });
 		expect(duplicate.fix).toBe(`Unregister all but one: \`shipfr project unregister ${copy}\`.`);
-		const fixed = await m.run(["project", "unregister", copy], atlas);
-		expect(fixed.code, fixed.stdout + fixed.stderr).toBe(0);
+		pasted(m, duplicate.fix, atlas);
 		expect(one((await doctor(m, atlas)).report, "registry").status).toBe("ok");
 
 		writeFileSync(m.registryPath, "{ not json");
@@ -392,7 +572,7 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 		expect(one((await doctor(m, atlas)).report, "registry").status).toBe("ok");
 	});
 
-	it("data/stores: a newer runtime store fails, a damaged activity log warns, a credential others can read warns", async () => {
+	it("data/stores: a newer runtime store fails and a damaged activity log warns, each naming its file", async () => {
 		const { m, atlas } = await registered();
 		for (const args of [["issue", "claim", "ATL-42", "--actor", "agent-1"], ["activity"]]) {
 			expect((await m.run(args, atlas)).code).toBe(0);
@@ -425,19 +605,26 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 		expect(damaged).toMatchObject({ status: "warn", code: "doctor.store" });
 		expect(damaged.details).toMatchObject({ file: activity, problem: "damaged" });
 		writeFileSync(activity, log);
-
-		const holders = join(m.data, "holders");
-		chmodSync(holders, 0o755);
-		restore.push(() => chmodSync(holders, 0o700));
-		const open = one((await doctor(m, atlas)).report, "stores");
-		expect(open).toMatchObject({
-			status: "warn",
-			code: "doctor.store",
-			fix: `chmod 700 ${holders}`,
-		});
-		chmodSync(holders, 0o700);
 		expect(one((await doctor(m, atlas)).report, "stores").status).toBe("ok");
 	});
+
+	it.skipIf(NO_FILE_OWNER !== undefined)(
+		skipped("data/stores: a credential others can read warns with chmod 700", NO_FILE_OWNER),
+		async () => {
+			const { m, atlas } = await registered();
+			expect((await m.run(["issue", "claim", "ATL-42", "--actor", "agent-1"], atlas)).code).toBe(0);
+			const holders = join(m.data, "holders");
+			chmodUntilEnd(holders, 0o755);
+			const open = one((await doctor(m, atlas)).report, "stores");
+			expect(open).toMatchObject({
+				status: "warn",
+				code: "doctor.store",
+				fix: `chmod 700 ${holders}`,
+			});
+			pasted(m, open.fix, atlas);
+			expect(one((await doctor(m, atlas)).report, "stores").status).toBe("ok");
+		},
+	);
 
 	it("service/service: a killed service's files warn, and `shipfr service stop` clears them", async () => {
 		const { m, atlas } = await registered();
@@ -450,7 +637,7 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 			code: "service.unavailable",
 			fix: "Run `shipfr service stop` to remove them, then `shipfr open` to start it again.",
 		});
-		expect(shipfr(["service", "stop"], atlas, m).code).toBe(0);
+		pasted(m, stale.fix, atlas);
 		expect(one((await doctor(m, atlas)).report, "service")).toMatchObject({
 			status: "ok",
 			details: { running: false },
@@ -484,23 +671,24 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 				details: { reason: "missing" },
 			});
 		}
-		expect((await m.run(["project", "relocate"], moved)).code).toBe(0);
+		expect(one(report, "state").fix).toContain("`shipfr project relocate`");
+		pasted(m, one(report, "state").fix, moved);
 		expect(one((await doctor(m, moved)).report, "state").status).toBe("ok");
 	});
 
-	it("project/state: a record folder that can't be listed fails with chmod; the report still comes", async () => {
+	it("project/state: a record folder that can't be listed fails with the fix that gives it back (on Windows, icacls); the report still comes", async () => {
 		const { m, atlas } = await registered();
 		const issues = join(atlas, ".shipfr", "issues");
-		chmodUntilEnd(issues, 0o000);
+		unlistableUntilEnd(issues);
 		const { run, report } = await doctor(m, atlas);
 		expect(run.code).toBe(5);
 		expect(one(report, "state")).toMatchObject({
 			status: "fail",
 			code: "io.failure",
-			fix: `chmod u+rwx ${issues}`,
+			fix: WINDOWS ? `icacls ${issues} /reset` : `chmod u+rwx ${issues}`,
 			details: { unreadable: [".shipfr/issues"] },
 		});
-		chmodSync(issues, 0o755);
+		pasted(m, one(report, "state").fix, atlas);
 		expect(one((await doctor(m, atlas)).report, "state").status).toBe("ok");
 	});
 
@@ -531,6 +719,8 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 			code: "schema.upgrade_available",
 			fix: "shipfr project upgrade --dry-run --project ATL",
 		});
+		// As printed, it runs: this checkout's shipfr has no format step, so it finds nothing to upgrade.
+		pasted(m, one(report, "format").fix, atlas);
 		const plan = JSON.parse(
 			(await m.runUpgrading(["project", "upgrade", "--dry-run", "--json"], atlas)).stdout,
 		) as { data: { plan_revision: string } };
@@ -560,7 +750,7 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 			code: "project.branch_switched",
 			fix: `git -C ${atlas} switch main`,
 		});
-		git(m, atlas, "switch", "-q", "main");
+		pasted(m, paused.fix, atlas);
 		expect(one((await doctor(m, atlas)).report, "git").status).toBe("ok");
 	});
 
@@ -575,9 +765,9 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 			code: "project.copy_found",
 			details: { copies: [copy] },
 		});
-		expect(found.fix).toContain("shipfr project add --attach");
-		expect(found.fix).toContain("shipfr project add --fork");
-		expect((await m.run(["project", "add", "--attach"], copy)).code).toBe(0);
+		expect(found.fix).toContain("`shipfr project add --attach`");
+		expect(found.fix).toContain("`shipfr project add --fork`");
+		pasted(m, found.fix, copy);
 		const attached = (await doctor(m, atlas)).report;
 		expect(one(attached, "copies").status).toBe("ok");
 		expect(one(attached, "checkouts")).toMatchObject({ status: "ok", details: { checkouts: 1 } });
@@ -596,7 +786,7 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 			fix: `shipfr project detach ${copy}`,
 			details: { gone: [copy] },
 		});
-		expect((await m.run(["project", "detach", copy], atlas)).code).toBe(0);
+		pasted(m, one((await doctor(m, atlas)).report, "checkouts").fix, atlas);
 		expect(one((await doctor(m, atlas)).report, "checkouts")).toMatchObject({
 			status: "ok",
 			details: { checkouts: 0 },
@@ -737,36 +927,42 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 			code: "project.binding_stale",
 			fix: "shipfr project unbind --local code --project ATL",
 		});
-		expect(
-			(await m.run(["project", "unbind", "--local", "code", "--project", "ATL"], atlas)).code,
-		).toBe(0);
+		pasted(m, stale.fix, atlas);
 		expect(one((await doctor(m, atlas)).report, "bindings").status).toBe("ok");
 	});
 
-	it("one check that can't read is skipped with its reason, never the whole report", async () => {
-		const m = machine();
-		const atlas = join(m.home, "ShipFR", "atlas");
-		cpSync(fileURLToPath(new URL("./fixtures/atlas", import.meta.url)), atlas, { recursive: true });
-		expect((await m.run(["project", "add"], atlas)).code).toBe(0);
-		const code = m.folder("dev/code");
-		writeFileSync(join(code, "README.md"), "# Code\n");
-		git(m, code, "init", "-q", "-b", "main");
-		git(m, code, "remote", "add", "origin", "git@github.com:example/code.git");
-		git(m, code, "add", "-A");
-		git(m, code, "commit", "-q", "-m", "code");
-		expect(shipfr(["project", "bind", "--project", "ATL"], code, m).code).toBe(0);
-		// The bound folder's parent can't be searched: resolving the binding throws.
-		chmodUntilEnd(join(m.home, "dev"), 0o000);
-		const { run, report } = await doctor(m, atlas);
-		expect([0, 5], run.stdout).toContain(run.code);
-		const bindings = one(report, "bindings");
-		expect(bindings).toMatchObject({ status: "skipped", code: null, fix: null });
-		expect(typeof bindings.details.reason).toBe("string");
-		expect(one(report, "journal").status).toBe("ok");
-		expect(one(report, "index").status).not.toBe("skipped");
-		chmodSync(join(m.home, "dev"), 0o755);
-		expect(one((await doctor(m, atlas)).report, "bindings").status).toBe("ok");
-	});
+	it.skipIf(NO_UNTRAVERSABLE !== undefined)(
+		skipped(
+			"one check that can't read is skipped with its reason, never the whole report",
+			NO_UNTRAVERSABLE,
+		),
+		async () => {
+			const m = machine();
+			const atlas = join(m.home, "ShipFR", "atlas");
+			cpSync(fileURLToPath(new URL("./fixtures/atlas", import.meta.url)), atlas, {
+				recursive: true,
+			});
+			expect((await m.run(["project", "add"], atlas)).code).toBe(0);
+			const code = m.folder("dev/code");
+			writeFileSync(join(code, "README.md"), "# Code\n");
+			git(m, code, "init", "-q", "-b", "main");
+			git(m, code, "remote", "add", "origin", "git@github.com:example/code.git");
+			git(m, code, "add", "-A");
+			git(m, code, "commit", "-q", "-m", "code");
+			expect(shipfr(["project", "bind", "--project", "ATL"], code, m).code).toBe(0);
+			// The bound folder's parent can't be searched: resolving the binding throws.
+			chmodUntilEnd(join(m.home, "dev"), 0o000);
+			const { run, report } = await doctor(m, atlas);
+			expect([0, 5], run.stdout).toContain(run.code);
+			const bindings = one(report, "bindings");
+			expect(bindings).toMatchObject({ status: "skipped", code: null, fix: null });
+			expect(typeof bindings.details.reason).toBe("string");
+			expect(one(report, "journal").status).toBe("ok");
+			expect(one(report, "index").status).not.toBe("skipped");
+			chmodSync(join(m.home, "dev"), 0o755);
+			expect(one((await doctor(m, atlas)).report, "bindings").status).toBe("ok");
+		},
+	);
 
 	it("links/documents: a broken link warns with doc links --problems; writing the document fixes it", async () => {
 		const { m, atlas } = await registered();
@@ -833,7 +1029,7 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 			fix: "shipfr index rebuild",
 			details: { state: "missing" },
 		});
-		expect((await m.run(["index", "rebuild"], atlas)).code).toBe(0);
+		pasted(m, "shipfr index rebuild", atlas);
 		expect(one((await doctor(m, atlas)).report, "index").status).toBe("ok");
 	});
 
@@ -847,7 +1043,7 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 			fix: "shipfr index rebuild",
 			details: { state: "damaged" },
 		});
-		expect((await m.run(["index", "rebuild"], atlas)).code).toBe(0);
+		pasted(m, damaged.fix, atlas);
 		expect(one((await doctor(m, atlas)).report, "index")).toMatchObject({ status: "ok" });
 	});
 });

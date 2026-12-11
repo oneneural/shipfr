@@ -458,7 +458,9 @@ export class MemoryContent implements ContentStore {
 	}
 
 	folder(path: string): this {
-		for (let dir = path; dir !== "/"; dir = posix.dirname(dir)) this.folders.add(dir);
+		// Up to `/`, or to the `.` a path without `/` (a Windows one) ends at.
+		for (let dir = path; posix.dirname(dir) !== dir; dir = posix.dirname(dir))
+			this.folders.add(dir);
 		return this;
 	}
 
@@ -511,7 +513,8 @@ export class MemoryContent implements ContentStore {
 	async findProjectRoot(start: string): Promise<string | null> {
 		for (let dir = start; ; dir = posix.dirname(dir)) {
 			if (this.descriptors.has(dir)) return dir;
-			if (dir === "/") return null;
+			// `/`, or the `.` a path without `/` (a Windows one) ends at.
+			if (posix.dirname(dir) === dir) return null;
 		}
 	}
 

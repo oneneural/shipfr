@@ -1,0 +1,152 @@
+import type { HealthCheck, HealthCheckName, HealthReport } from "@shipfr/contracts";
+import { describe, expect, it } from "vitest";
+import { checkHealth, type HealthDeps } from "../src/health.ts";
+import type { DiagnosticsPorts, HealthPorts, MachinePaths } from "../src/ports.ts";
+import type { FixShell } from "../src/shell-words.ts";
+import {
+	ATLAS_UID,
+	descriptorText,
+	MemoryContent,
+	MemoryRegistry,
+	memoryPorts,
+} from "./memory-ports.ts";
+import { WINDOWS_PATHS } from "./windows-paths.ts";
+
+// SHIP-364.14: each fix `shipfr doctor` prints is a command a person pastes as it is, so a machine path in it is joined
+// with the system's separator and is one word of the shell the fixes are written for: sh on macOS and Linux,
+// PowerShell on Windows (ADR 0036). Windows' own tests run each printed fix in PowerShell (apps/shipfr doctor.test.ts);
+// these check the text on any system.
+
+const DESCRIPTOR = descriptorText(ATLAS_UID, "ATL", "Atlas");
+
+interface Machine {
+	readonly paths: MachinePaths | undefined;
+	readonly data: string;
+	/** A project folder whose path holds a space and a `$`, as a Windows user name may. */
+	readonly odd: string;
+	readonly plain: string;
+	readonly gone: string;
+}
+
+const WINDOWS: Machine = {
+	paths: WINDOWS_PATHS,
+	data: "C:\\Users\\dana $x\\AppData\\Local\\shipfr",
+	odd: "C:\\Users\\dana $x\\my dev\\atlas",
+	plain: "C:\\Users\\dana\\dev\\atlas",
+	gone: "C:\\Users\\dana\\copy\\atlas",
+};
+
+const POSIX: Machine = {
+	paths: undefined,
+	data: "/home/dana/.local/share/shipfr",
+	odd: "/home/dana/my dev/atlas",
+	plain: "/home/dana/dev/atlas",
+	gone: "/home/dana/copy/atlas",
+};
+
+/** `checkHealth` over memory ports: `odd` and `plain` both register ATL, `plain` has a gone checkout and no issues folder it can list. */
+async function report(at: Machine, shell: FixShell | undefined): Promise<HealthReport> {
+	const content = new MemoryContent()
+		.descriptor(at.odd, DESCRIPTOR)
+		.descriptor(at.plain, DESCRIPTOR);
+	if (at.paths !== undefined) Object.assign(content, { paths: at.paths });
+	content.unlistable.set(at.plain, "operation not permitted");
+	const registry = new MemoryRegistry().with(
+		{
+			uid: ATLAS_UID,
+			path: at.plain,
+			added_at: "2026-11-01T09:00:00Z",
+			checkouts: [{ path: at.gone, added_at: "2026-11-02T09:00:00Z" }],
+		},
+		{ uid: ATLAS_UID, path: at.odd, added_at: "2026-11-01T09:00:00Z" },
+	);
+	const ports = memoryPorts(content, registry);
+	const health: HealthPorts = {
+		ranIn: "cli",
+		...(shell === undefined ? {} : { shell }),
+		inspectFolder: async () => ({ path: at.data, kind: "folder", mode: "0700", owned: null }),
+		schemas: { runtime: 1, index: 1, activity: 1 },
+		readJournal: async () => ({ kind: "read", entries: [] }),
+		seals: ports.seals,
+	};
+	const diagnostics = {
+		inspectDataFolder: async () => ({
+			path: at.data,
+			exists: true,
+			files: [
+				{
+					name: "activity.sqlite",
+					credential: false,
+					kind: "file",
+					size: 1,
+					mode: "0600",
+					owned: null,
+				},
+			],
+			schemas: { runtime: null, index: null, activity: null },
+		}),
+		serviceStatus: async () => null,
+	} as unknown as DiagnosticsPorts;
+	const deps: HealthDeps = {
+		health,
+		diagnostics,
+		content: ports.content,
+		registry: ports.registry,
+		git: ports.git,
+		home: ports.home,
+		index: ports.index,
+		credentials: [],
+	};
+	const outcome = await checkHealth(deps, { scope: { cwd: at.plain }, all: true });
+	if (!outcome.ok) throw new Error(outcome.error.message);
+	return outcome.value;
+}
+
+function fixes(found: HealthReport, name: HealthCheckName): (string | null)[] {
+	return found.checks.filter((c: HealthCheck) => c.name === name).map((c) => c.fix);
+}
+
+describe("doctor's fixes on Windows, written for PowerShell", () => {
+	it("gives each path as one PowerShell word: bare when plain, else quoted", async () => {
+		const found = await report(WINDOWS, "powershell");
+		expect(fixes(found, "registry")).toEqual([
+			"Unregister all but one: `shipfr project unregister 'C:\\Users\\dana $x\\my dev\\atlas'`.",
+		]);
+		expect(fixes(found, "checkouts")).toContain(
+			"shipfr project detach C:\\Users\\dana\\copy\\atlas",
+		);
+	});
+
+	it("gives back a folder that can't be listed with icacls /reset, joined with \\", async () => {
+		const found = await report(WINDOWS, "powershell");
+		const state = found.checks.find((c) => c.name === "state" && c.code === "io.failure");
+		expect(state).toMatchObject({
+			status: "fail",
+			fix: "icacls C:\\Users\\dana\\dev\\atlas\\.shipfr\\issues /reset",
+			details: { unreadable: [".shipfr/issues"] },
+		});
+	});
+
+	it("names a store's file with the system's separator", async () => {
+		const found = await report(WINDOWS, "powershell");
+		const stores = found.checks.find((c) => c.name === "stores");
+		expect(stores?.details).toMatchObject({ file: `${WINDOWS.data}\\activity.sqlite` });
+	});
+});
+
+describe("doctor's fixes on macOS and Linux, written for sh", () => {
+	it("single-quotes a path with a space, and gives a folder back with chmod", async () => {
+		for (const shell of ["sh", undefined] as const) {
+			const found = await report(POSIX, shell);
+			expect(fixes(found, "registry")).toEqual([
+				"Unregister all but one: `shipfr project unregister '/home/dana/my dev/atlas'`.",
+			]);
+			expect(fixes(found, "checkouts")).toContain("shipfr project detach /home/dana/copy/atlas");
+			const state = found.checks.find((c) => c.name === "state" && c.code === "io.failure");
+			expect(state?.fix).toBe("chmod u+rwx /home/dana/dev/atlas/.shipfr/issues");
+			expect(found.checks.find((c) => c.name === "stores")?.details).toMatchObject({
+				file: `${POSIX.data}/activity.sqlite`,
+			});
+		}
+	});
+});

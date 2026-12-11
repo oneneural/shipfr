@@ -3,6 +3,7 @@ import { mkdirSync, rmdirSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, rmdir } from "node:fs/promises";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
+import { quotedWord } from "@shipfr/core";
 
 // The data folder's privacy on Windows (ADR 0036, call 9). POSIX modes mean nothing there (`chmod` only sets
 // read-only), so when ShipFR creates the data folder it sets the folder's ACL with `icacls`: the user, SYSTEM and
@@ -153,7 +154,8 @@ export function protectCommand(
 	others: readonly string[] = [],
 ): string {
 	const [, ...rest] = protectArguments(folder, userSid, others);
-	return `icacls "${folder}" ${rest.map((arg) => (arg.startsWith("*") ? `"${arg}"` : arg)).join(" ")}`;
+	// Quoted as PowerShell, Windows' default shell, reads it: a folder holding `$` or a backtick single-quoted.
+	return `icacls ${quotedWord(folder, "powershell")} ${rest.map((arg) => (arg.startsWith("*") ? `"${arg}"` : arg)).join(" ")}`;
 }
 
 /** How a Windows tool answered: its exit code (or the error's code) and its output. */

@@ -12,7 +12,7 @@ import { publish } from "./events.ts";
 import { refOf } from "./issues.ts";
 import { interrupted, isDescriptorWrite, journaledWrite } from "./journal.ts";
 import { failure, success } from "./outcome.ts";
-import { baseName, isInside } from "./paths.ts";
+import { baseName, pathsOf } from "./paths.ts";
 import {
 	type DescriptorListEdit,
 	type GitRead,
@@ -61,9 +61,10 @@ export async function bindRepository(
 	if (!planned.ok) return planned;
 	const { item, local } = planned.value;
 	const shown = (p: ProjectDetail): string => p.key ?? p.path;
-	const base = item.path_base === null ? here.root : `${here.root}/${item.path_base}`;
+	const paths = pathsOf(ports.content);
+	const base = item.path_base === null ? here.root : paths.join(here.root, item.path_base);
 
-	const inside = projects.find((p) => isInside(p.path, base));
+	const inside = projects.find((p) => paths.inside(p.path, base));
 	if (inside !== undefined) {
 		return taken(
 			`${base} is inside the project folder of ${shown(inside)}, whose own descriptor always decides there, so it can't be bound.`,
@@ -278,7 +279,8 @@ async function plan(
 		}
 		if (form.path !== ".") {
 			const folder = await ports.content.resolveDirectory(here.root, form.path);
-			if (folder === null || folder !== `${here.root}/${form.path}`) {
+			const paths = pathsOf(ports.content);
+			if (folder === null || !paths.same(folder, paths.join(here.root, form.path))) {
 				return invalid(
 					`${form.path} is not a folder of the repository at ${here.root}.`,
 					"path_base",

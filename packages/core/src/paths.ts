@@ -19,8 +19,8 @@ export function baseName(path: string): string {
 }
 
 /**
- * The machine path rules without a port (tests): a path resolved as text with `/` (as on macOS and Linux), compared
- * exactly, and inside another with either separator after it.
+ * The machine path rules without a port (tests): a path resolved and joined as text with `/` (as on macOS and Linux),
+ * compared exactly, and inside another with either separator after it.
  */
 const TEXT_PATHS: MachinePaths = {
 	resolve(cwd, ref) {
@@ -34,6 +34,7 @@ const TEXT_PATHS: MachinePaths = {
 	},
 	same: (a, b) => a === b,
 	inside: isInside,
+	join: (folder, ...parts) => [folder.replace(/[/\\]+$/, ""), ...parts].join("/"),
 };
 
 /** The machine path rules a content reader carries (ADR 0036, call 7), else `TEXT_PATHS`. */

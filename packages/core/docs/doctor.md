@@ -20,6 +20,7 @@ The end-to-end test hashes every file of the data folder and the project (bytes,
 `HealthPorts` (optional on `Ports`; without it `checkHealth` is `internal`), next to `DiagnosticsPorts`:
 
 - `ranIn`: `"cli"`, `"mcp"` or `"service"`, which the app sets for the process it composes.
+- `shell`: the shell the fixes are written for, `"powershell"` on Windows (its default shell) and `"sh"` elsewhere or when none is given ([fixes](#fixes)).
 - `inspectFolder()`: the data folder's kind (`folder`, `link`, `file`, `other` or none), mode and whether this user owns it; on Windows, for a folder, its access list (`acl`): `private`, `open` with the other accounts' SIDs and the `icacls` command that makes it private, or `unreadable` with the cause ([ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#2026-12-11-the-data-folders-access-list-as-built-ship-3646)).
 - `schemas`: the runtime, index and activity schema versions this ShipFR knows.
 - `readJournal()`: the write journal's unsettled entries (project, operation, file, `open` or `blocked`, started), or `unreadable`.
@@ -48,7 +49,7 @@ In this order, each `{ group, name, status, code, message, fix, details }`; `cod
 | `data/registry` | fail | `store.registry_invalid`, `doctor.duplicate_uid` | The file to fix; `shipfr project unregister <path>` |
 | `data/stores` | fail or warn, one finding per problem | `doctor.store` (`details.file`, `details.problem`) | Upgrade, move the file away, `chmod`, or `chown` |
 | `service/service` | warn | `service.unavailable` (`stale`, `owner_check`), `service.version_mismatch` | `shipfr service stop`, then `shipfr open` |
-| `project/state` | fail when missing, invalid, read-only, or a record folder can't be listed | Its first error's code (`registry.project_missing`, a descriptor's diagnostic), or `io.failure` (`details.unreadable`) | `shipfr project relocate`, the file and line to fix, an upgrade, or `chmod u+rwx <folder>` |
+| `project/state` | fail when missing, invalid, read-only, or a record folder can't be listed | Its first error's code (`registry.project_missing`, a descriptor's diagnostic), or `io.failure` (`details.unreadable`) | `shipfr project relocate`, the file and line to fix, an upgrade, or `chmod u+rwx <folder>` (on Windows `icacls <folder> /reset`) |
 | `project/format` | warn | `schema.upgrade_available` | `shipfr project upgrade --dry-run --project <KEY>` |
 | `project/git` | fail | `project.branch_switched`, `project.git_unavailable` | `git -C <path> switch <branch>` |
 | `project/copies` | warn | `project.copy_found` | `shipfr project add --attach` or `--fork`, run in the copy |
@@ -64,6 +65,14 @@ In this order, each `{ group, name, status, code, message, fix, details }`; `cod
 - **`data/stores`:** the runtime store damaged or newer fails, the activity log damaged warns; any file in the data folder another user owns fails; a credential (`review.key`, `browser.key`, `holders/`, `service/service.json`) other users can reach warns.
 - **Skipped:** a check whose input can't be read is `skipped` with `details.reason`; a read that throws skips only its own check, never the report. A project whose folder is gone fails `state`, and its other project and link checks are skipped (`missing`). In the service's process the three install checks are skipped (`in_service`).
 - **Details** hold paths, counts and codes, at most 20 of a list (`DETAILS_MAX`), never a body, a token or a key.
+
+## Fixes
+
+A fix is a command a person pastes as it is, so it is written for `HealthPorts.shell` (`shell-words.ts`, [ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#2026-12-11-doctor-on-windows-as-built-ship-36414)):
+
+- **A machine path in it** is joined with the system's separator (`MachinePaths.join`: `C:\work\atlas\.shipfr\issues` on Windows) and is one word of that shell (`shellWord`). sh: bare when plain, else single-quoted. PowerShell: bare when only letters, digits and `_ . : \ / ~ -`, which cmd takes bare too; else double-quoted, which PowerShell and cmd both read, unless it holds `$`, a backtick or PowerShell's curly double quotes, then single-quoted with each single quote twice (PowerShell only).
+- **On Windows** `install/path` names `$env:Path = "$(npm prefix -g);$env:Path"` for the PowerShell profile, since npm puts `shipfr.cmd` in its prefix itself; `install/mcp` with no entry names Claude Code's local command through `cmd /c` ([ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#the-mcp-entry-on-windows-ship-197-call-11)) or Codex's setup; `project/state` gives a folder back with `icacls <folder> /reset`, which drops the folder's own access entries for those it inherits. The `chmod` and `chown` fixes need a file owner, which Windows doesn't give, so they never show there.
+- **Proven** by `apps/shipfr/test/doctor.test.ts`, which runs each fix it plants as printed: in Windows PowerShell on Windows, in sh elsewhere.
 
 What the copies checks judge ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#a-copied-project-attach-or-fork-ship-73-calls-6-7-8)):
 
