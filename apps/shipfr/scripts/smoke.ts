@@ -5,15 +5,20 @@
 // offline, so the install fails if it needs anything beyond the tarball. The whole run, the journey helper at its end
 // included (journey.ts), happens with outbound network denied but loopback (SHIP-13.7): it runs itself again inside
 // macOS's sandbox-exec, or on Linux in a network namespace of its own (unshare) where only loopback is up and the
-// local resolvers' sockets are hidden.
-import { spawn, spawnSync } from "node:child_process";
+// local resolvers' sockets are hidden. On Windows, run as an administrator, Windows Firewall blocks outbound
+// connections for the programs the run starts (windowsSandbox below); Windows' own forms of the POSIX-only checks are
+// marked where they are.
+import { type SpawnSyncReturns, spawn, spawnSync } from "node:child_process";
+import { createSocket } from "node:dgram";
 import { lookup } from "node:dns/promises";
 import {
 	appendFileSync,
+	closeSync,
 	cpSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	openSync,
 	readdirSync,
 	readFileSync,
 	realpathSync,
@@ -25,15 +30,18 @@ import {
 } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, delimiter, dirname, join, relative, sep } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { compileCacheFolder } from "../src/compile-cache.ts";
+import { installedLayout, npmCommand, runnable, system32, windowsEnv } from "./installed.ts";
 import { DEAD_REGISTRY, offlineNpmEnv, packedTarball } from "./offline-install.ts";
 
+const windows = process.platform === "win32";
 // The service's port in the smoke test, kept for it in the workspace's test/ports.ts (no other test binds it).
-// SHIPFR_SMOKE_PORT moves it, so two checkouts can run the smoke test at once.
-const SERVICE_PORT = process.env.SHIPFR_SMOKE_PORT ?? "4390";
+// SHIPFR_SMOKE_PORT moves it, so two checkouts can run the smoke test at once. On Windows, without it, the first port
+// from 4390 that Windows hasn't reserved (Hyper-V and others exclude ranges, where a bind fails with EACCES).
+const SERVICE_PORT = process.env.SHIPFR_SMOKE_PORT ?? (windows ? windowsPort(4390) : "4390");
 const app = fileURLToPath(new URL("..", import.meta.url));
 
 // Outbound network denied, loopback allowed: the profile sandbox-exec runs the smoke test under on macOS.
@@ -61,6 +69,7 @@ function denyNetwork(): string {
 	const inside = process.env[DENIED];
 	if (inside !== undefined) return inside;
 	const self = [process.execPath, fileURLToPath(import.meta.url), ...process.argv.slice(2)];
+	if (windows) return windowsSandbox(self);
 	let wrapper: { how: string; command: string; args: string[] } | undefined;
 	if (process.platform === "darwin")
 		wrapper = {
@@ -104,6 +113,198 @@ function denyNetwork(): string {
 		process.exit(1);
 	}
 	process.exit(inner.status ?? 1);
+}
+
+/** The first line a program said, or its exit, for a message. */
+function firstLine(run: {
+	error?: Error;
+	status: number | null;
+	stdout?: string;
+	stderr?: string;
+}): string {
+	return (
+		`${run.error?.message ?? ""}\n${run.stdout ?? ""}\n${run.stderr ?? ""}`
+			.split(/\r?\n/)
+			.map((line) => line.trim())
+			.find((line) => line !== "") ?? `exit ${run.status}`
+	);
+}
+
+/**
+ * Windows' netsh with these arguments, bounded. They go on its command line as its documentation writes them, a value
+ * with a space quoted after its `=` (`program="C:\Program Files\…"`), not as Node would quote the whole argument.
+ */
+function netsh(args: readonly string[]): SpawnSyncReturns<string> {
+	const line = args
+		.map((arg) => (arg.includes(" ") ? arg.replace(/^([^=]+=)?(.*)$/, '$1"$2"') : arg))
+		.join(" ");
+	return spawnSync(join(system32(), "netsh.exe"), [line], {
+		encoding: "utf8",
+		timeout: 30_000,
+		windowsHide: true,
+		windowsVerbatimArguments: true,
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+}
+
+/** `name` in a folder on the caller's PATH, or null. */
+function onWindowsPath(name: string): string | null {
+	for (const folder of (process.env.PATH ?? "").split(delimiter)) {
+		if (folder !== "" && existsSync(join(folder, name))) return join(folder, name);
+	}
+	return null;
+}
+
+/**
+ * The programs a run on Windows starts that could open a connection: the Node running this script (npm, the shim's
+ * node, the service, MCP, journey.ts and first-run.ts all run that same file), Chrome (first-run.ts's browser) and Git
+ * for Windows' git.exe, its HTTP helpers and ssh.exe.
+ */
+function windowsPrograms(): string[] {
+	const programs = [process.execPath];
+	const chrome =
+		process.env.SHIPFR_TEST_CHROME ??
+		["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+			.map((name) => process.env[name])
+			.filter((folder): folder is string => folder !== undefined && folder !== "")
+			.map((folder) => join(folder, "Google", "Chrome", "Application", "chrome.exe"))
+			.find((file) => existsSync(file));
+	if (chrome !== undefined) programs.push(chrome);
+	const git = onWindowsPath("git.exe");
+	if (git !== null) {
+		programs.push(git);
+		const gitRoot = [dirname(dirname(git)), dirname(dirname(dirname(git)))].find((folder) =>
+			existsSync(join(folder, "cmd", "git.exe")),
+		);
+		const parts = [
+			["cmd", "git.exe"],
+			["mingw64", "bin", "git.exe"],
+			["mingw64", "libexec", "git-core", "git.exe"],
+			["mingw64", "libexec", "git-core", "git-remote-http.exe"],
+			["mingw64", "libexec", "git-core", "git-remote-https.exe"],
+			["usr", "bin", "ssh.exe"],
+		];
+		if (gitRoot !== undefined)
+			for (const part of parts) {
+				const file = join(gitRoot, ...part);
+				if (existsSync(file)) programs.push(file);
+			}
+	}
+	return [...new Set(programs)];
+}
+
+/**
+ * Windows: with Windows Firewall on, adds an outbound block rule for each program the run starts (windowsPrograms), runs
+ * this script again, removes the rules whatever happened, and exits with the run's code. The Windows Filtering Platform
+ * refuses a blocked program's connection whatever the program does, and Windows Firewall exempts loopback, so the
+ * service, MCP and Chrome still reach 127.0.0.1. Names are the gap: Windows resolves them in its DNS Client service, not
+ * in the program, so a lookup can still be answered (blocking that service would cut the runner's own connection to
+ * GitHub too); the run checks that Node can't send a DNS query itself, and the last line says so. Needs an
+ * administrator; it never turns the firewall on, and without either it says the network is NOT denied.
+ */
+function windowsSandbox(self: readonly string[]): string {
+	const notDenied = (why: string): string => {
+		process.stdout.write(`smoke: outbound network NOT denied: ${why}\n`);
+		return "none";
+	};
+	const state = netsh(["advfirewall", "show", "currentprofile", "state"]);
+	if (state.status !== 0)
+		return notDenied(`netsh can't read Windows Firewall's state (${firstLine(state)})`);
+	if (!/^State\s+ON\b/im.test(state.stdout))
+		return notDenied(
+			"Windows Firewall is off for the current network profile (an administrator turns it on with `netsh advfirewall set allprofiles state on`)",
+		);
+	const rule = `shipfr-smoke-${process.pid}`;
+	const remove = (): void => {
+		const removed = netsh(["advfirewall", "firewall", "delete", "rule", `name=${rule}`]);
+		if (removed.status !== 0)
+			process.stderr.write(
+				`smoke: could not remove the firewall rules ${rule} (${firstLine(removed)}); remove them with \`netsh advfirewall firewall delete rule name=${rule}\`\n`,
+			);
+	};
+	const programs = windowsPrograms();
+	for (const program of programs) {
+		const added = netsh([
+			"advfirewall",
+			"firewall",
+			"add",
+			"rule",
+			`name=${rule}`,
+			"dir=out",
+			"action=block",
+			`program=${program}`,
+			"enable=yes",
+			"profile=any",
+		]);
+		if (added.status !== 0) {
+			if (program !== programs[0]) remove();
+			return notDenied(
+				`Windows Firewall took no rule for ${program} (${firstLine(added)}): run it as an administrator`,
+			);
+		}
+	}
+	const names = [...new Set(programs.map((program) => basename(program)))].join(", ");
+	const how = `windows-firewall: ${names} blocked outbound, loopback exempt; name lookups by Windows' DNS Client service not blocked`;
+	let inner: ReturnType<typeof spawnSync>;
+	try {
+		inner = spawnSync(self[0] as string, self.slice(1), {
+			stdio: "inherit",
+			env: { ...process.env, [DENIED]: how },
+			timeout: 40 * 60_000,
+		});
+	} finally {
+		remove();
+	}
+	if (inner.error !== undefined) {
+		process.stderr.write(
+			`smoke: FAILED: the run inside the firewall rules: ${inner.error.message}\n`,
+		);
+		process.exit(1);
+	}
+	process.exit(inner.status ?? 1);
+}
+
+/** The first port from `start` (not the dead registry's) outside the ranges Windows excludes, as netsh lists them. */
+function windowsPort(start: number): string {
+	const shown = netsh(["interface", "ipv4", "show", "excludedportrange", "protocol=tcp"]);
+	const ranges = [...(shown.stdout ?? "").matchAll(/^\s*(\d+)\s+(\d+)/gm)].map(
+		(match) => [Number(match[1]), Number(match[2])] as const,
+	);
+	for (let port = start; port < start + 1000; port += 1) {
+		if (port !== 4399 && !ranges.some(([low, high]) => port >= low && port <= high))
+			return String(port);
+	}
+	return String(start);
+}
+
+/** What a DNS query for example.com that Node sends itself, over UDP to 1.1.1.1:53, gets within 2 s. */
+function directDnsQuery(): Promise<string> {
+	return new Promise((done) => {
+		const socket = createSocket("udp4");
+		let finished = false;
+		const finish = (result: string): void => {
+			if (finished) return;
+			finished = true;
+			clearTimeout(timer);
+			socket.close();
+			done(result);
+		};
+		const timer = setTimeout(() => finish("no answer in 2 s"), 2000);
+		// The header (an ID, recursion desired, one question), then example.com, type A, class IN.
+		const query = Buffer.concat([
+			Buffer.from([0x53, 0x4d, 0x01, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 7]),
+			Buffer.from("example"),
+			Buffer.from([3]),
+			Buffer.from("com"),
+			Buffer.from([0, 0, 1, 0, 1]),
+		]);
+		socket.once("message", () => finish("answered"));
+		socket.once("error", (error: NodeJS.ErrnoException) => finish(String(error.code)));
+		socket.send(query, 53, "1.1.1.1", (error) => {
+			if (error !== null && error !== undefined)
+				finish(String((error as NodeJS.ErrnoException).code));
+		});
+	});
 }
 
 const denied = denyNetwork();
@@ -175,7 +376,9 @@ if (!existsSync(tarball)) fail(`no tarball at ${tarball}`);
 const version = /^shipfr-(.+)\.tgz$/.exec(basename(tarball))?.[1];
 if (version === undefined) fail(`${basename(tarball)} is not named shipfr-<version>.tgz`);
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-smoke-")));
+// On Windows the native realpath, which gives the long form of an 8.3 name (RUNNER~1) as ShipFR records it.
+const made = mkdtempSync(join(tmpdir(), "shipfr-smoke-"));
+const root = windows ? realpathSync.native(made) : realpathSync(made);
 kept = root;
 const home = join(root, "home");
 const prefix = join(root, "prefix");
@@ -184,18 +387,33 @@ mkdirSync(home);
 mkdirSync(prefix);
 
 // Only what npm and shipfr need, so nothing comes from the caller's npm config, pnpm's script variables or HOME.
-const path = `${dirname(process.execPath)}:${process.env.PATH ?? ""}`;
+const path = `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ""}`;
 const npmEnv = offlineNpmEnv(root, home, prefix, path);
 const shipfrEnv: Record<string, string> = {
 	PATH: path,
 	HOME: home,
 	SHIPFR_HOME: data,
 	NO_COLOR: "1",
+	...windowsEnv(root, home),
 };
-const bin = join(prefix, "bin", "shipfr");
+const { bin, modules } = installedLayout(prefix);
+let installedRun: ReturnType<typeof runnable> | undefined;
+/** The program and leading arguments that run the installed shipfr (installed.ts), read once it is installed. */
+function launcher(): ReturnType<typeof runnable> {
+	installedRun ??= runnable(bin);
+	return installedRun;
+}
+/** `~` and these folders under it, as shipfr shows a path in the home (`\` on Windows). */
+const underHome = (...parts: string[]): string => ["~", ...parts].join(sep);
 
 function npm(args: readonly string[]): Run {
-	const result = spawnSync("npm", args, { cwd: root, env: npmEnv, encoding: "utf8" });
+	const command = npmCommand();
+	const result = spawnSync(command.file, [...command.args, ...args], {
+		cwd: root,
+		env: npmEnv,
+		encoding: "utf8",
+		timeout: 300_000,
+	});
 	return {
 		label: `npm ${args.join(" ")}`,
 		code: result.status,
@@ -210,10 +428,11 @@ function shipfr(
 	input?: string,
 	env: Record<string, string> = shipfrEnv,
 ): Run {
-	const result = spawnSync(bin, args, {
+	const result = spawnSync(launcher().file, [...launcher().args, ...args], {
 		cwd,
 		env,
 		encoding: "utf8",
+		timeout: 120_000,
 		...(input === undefined ? {} : { input }),
 	});
 	return {
@@ -224,10 +443,40 @@ function shipfr(
 	};
 }
 
+/**
+ * Windows: `shipfr.cmd args` through cmd.exe, as a person's shell starts it. Each argument with more than a path's
+ * characters is quoted, which cmd.exe leaves alone and Node unquotes; none here holds a quote, `%` or `!`.
+ */
+function cmdShim(args: readonly string[], cwd: string): Run {
+	const quote = (arg: string): string => {
+		if (/["%!]/.test(arg)) fail(`cmdShim can't pass ${arg} through cmd.exe as it is`);
+		return /^[\w.:\\/-]+$/.test(arg) ? arg : `"${arg.replace(/(\\+)$/, "$1$1")}"`;
+	};
+	const line = [bin, ...args].map(quote).join(" ");
+	const result = spawnSync(
+		process.env.ComSpec ?? join(system32(), "cmd.exe"),
+		["/d", "/s", "/c", `"${line}"`],
+		{
+			cwd,
+			env: shipfrEnv,
+			encoding: "utf8",
+			timeout: 120_000,
+			windowsHide: true,
+			windowsVerbatimArguments: true,
+		},
+	);
+	return {
+		label: `cmd.exe /d /s /c "shipfr.cmd ${args.join(" ")}"`,
+		code: result.status,
+		stdout: result.stdout ?? "",
+		stderr: result.stderr ?? result.error?.message ?? "",
+	};
+}
+
 /** Runs `shipfr` without waiting for it, so several can run at once. */
 function shipfrAsync(args: readonly string[], cwd: string): Promise<Run> {
 	return new Promise((done) => {
-		const child = spawn(bin, args, { cwd, env: shipfrEnv });
+		const child = spawn(launcher().file, [...launcher().args, ...args], { cwd, env: shipfrEnv });
 		let stdout = "";
 		let stderr = "";
 		child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
@@ -238,6 +487,38 @@ function shipfrAsync(args: readonly string[], cwd: string): Promise<Run> {
 		});
 		child.on("close", (code) => done({ label: `shipfr ${args.join(" ")}`, code, stdout, stderr }));
 	});
+}
+
+/**
+ * Windows: runs `shipfr args` with its standard output a pipe this script closes at once, its standard error into
+ * `errFile` and its exit code into `codeFile`, as `sh -c '{ shipfr args 2>err; echo $? >code; } | :'` does.
+ */
+async function closedPipe(
+	args: readonly string[],
+	cwd: string,
+	errFile: string,
+	codeFile: string,
+): Promise<{ status: number }> {
+	const err = openSync(errFile, "w");
+	const child = spawn(launcher().file, [...launcher().args, ...args], {
+		cwd,
+		env: shipfrEnv,
+		stdio: ["ignore", "pipe", err],
+	});
+	closeSync(err);
+	child.stdout?.destroy();
+	const code = await new Promise<number | string | null>((done) => {
+		const timer = setTimeout(() => {
+			child.kill("SIGKILL");
+			done("killed after 60 s");
+		}, 60_000);
+		child.once("close", (exit) => {
+			clearTimeout(timer);
+			done(exit);
+		});
+	});
+	writeFileSync(codeFile, `${code}\n`);
+	return { status: 0 };
 }
 
 function envelopeOf(run: Run): Envelope | undefined {
@@ -294,11 +575,15 @@ async function claimRace(cwd: string, rounds: number, how: string): Promise<void
  * returns the request answered, recorded on disk as that person's from that client.
  */
 async function elicitedAnswer(work: string, env: Record<string, string>): Promise<void> {
-	const person = spawn(bin, ["mcp", "start", "--actor", "smoke-agent"], {
-		cwd: work,
-		env,
-		stdio: ["pipe", "pipe", "pipe"],
-	});
+	const person = spawn(
+		launcher().file,
+		[...launcher().args, "mcp", "start", "--actor", "smoke-agent"],
+		{
+			cwd: work,
+			env,
+			stdio: ["pipe", "pipe", "pipe"],
+		},
+	);
 	let out = "";
 	let err = "";
 	person.stdout.on("data", (chunk: Buffer) => {
@@ -393,8 +678,14 @@ async function killAtTemp(
 	cwd: string,
 	folder: string,
 ): Promise<{ killed: boolean; beforeRename: boolean }> {
-	const child = spawn(bin, args, { cwd, env: shipfrEnv, stdio: "ignore" });
+	const child = spawn(launcher().file, [...launcher().args, ...args], {
+		cwd,
+		env: shipfrEnv,
+		stdio: "ignore",
+	});
 	let closed = false;
+	// Windows reports no signal for a process it terminated, so there the kill landing is TerminateProcess succeeding.
+	let sent = false;
 	const exited = new Promise<void>((done) =>
 		child.on("close", () => {
 			closed = true;
@@ -407,7 +698,7 @@ async function killAtTemp(
 	const deadline = Date.now() + 5000;
 	while (!closed && Date.now() < deadline) {
 		if (readdirSync(folder).some(own)) {
-			child.kill("SIGKILL");
+			sent = child.kill("SIGKILL");
 			break;
 		}
 		await new Promise((next) => setImmediate(next));
@@ -415,7 +706,7 @@ async function killAtTemp(
 	if (!closed && Date.now() >= deadline) child.kill("SIGKILL");
 	await exited;
 	return {
-		killed: child.signalCode === "SIGKILL",
+		killed: child.signalCode === "SIGKILL" || (windows && sent && child.exitCode !== 0),
 		beforeRename: readdirSync(folder).some(own),
 	};
 }
@@ -445,7 +736,7 @@ function json(
 
 /** Stops the service this script started: asks it, then kills that pid if it is still there. */
 function stopService(pid: number): void {
-	spawnSync(bin, ["service", "stop"], { cwd: home, env: shipfrEnv, encoding: "utf8" });
+	shipfr(["service", "stop"], home);
 	try {
 		process.kill(pid, 0);
 		process.kill(pid, "SIGKILL");
@@ -495,12 +786,57 @@ function treeState(folder: string): [string, { bytes: string; mtime: number; mod
 		.map((name) => [name, fileState(join(folder, name))]);
 }
 
+let ownSid: string | undefined;
+/**
+ * Windows: who the ACL of `path` lets in besides its owner, SYSTEM and Administrators (by SID, from `icacls /save`,
+ * entries that only pass on to new children left out); none for a private file. ADR 0036 call 9: the data folder's ACL,
+ * which everything in it inherits.
+ */
+function windowsOthers(path: string): string[] {
+	const tool = (name: string, args: readonly string[]) =>
+		spawnSync(join(system32(), name), args, {
+			encoding: "utf8",
+			timeout: 30_000,
+			windowsHide: true,
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+	ownSid ??=
+		/"(S-1-[\d-]+)"\s*$/m.exec(tool("whoami.exe", ["/user", "/fo", "csv", "/nh"]).stdout)?.[1] ??
+		"";
+	if (ownSid === "") return ["whoami named no SID for this user"];
+	const saved = join(root, "acl.txt");
+	rmSync(saved, { force: true });
+	const ran = tool("icacls.exe", [path, "/save", saved]);
+	if (ran.status !== 0 || !existsSync(saved)) return [`icacls: ${firstLine(ran)}`];
+	const bytes = readFileSync(saved);
+	const text =
+		[bytes.toString("utf16le"), bytes.toString("utf8")].find((t) => t.includes("D:")) ?? "";
+	const dacl = /D:[^\r\n]*/.exec(text)?.[0] ?? "";
+	if (dacl === "" || dacl.includes("NO_ACCESS_CONTROL"))
+		return [`no ACL in icacls' answer (${dacl || "none"})`];
+	const allowed = new Set(["SY", "BA", "S-1-5-18", "S-1-5-32-544", ownSid]);
+	// SDDL writes the built-in Administrator (a runner's user) as LA.
+	if (ownSid.endsWith("-500")) allowed.add("LA");
+	return [...dacl.matchAll(/\(([^)]*)\)/g)]
+		.map((match) => (match[1] ?? "").split(";"))
+		.filter((ace) => ace[0] === "A" && !(ace[1] ?? "").includes("IO"))
+		.map((ace) => ace[5] ?? "")
+		.filter((sid) => !allowed.has(sid));
+}
+
+/** Only its owner can read `path`: its POSIX mode is `mode`, or on Windows its ACL lets in no one else (windowsOthers). */
+function ownerOnly(path: string, mode: number): boolean {
+	return windows ? windowsOthers(path).length === 0 : (statSync(path).mode & 0o777) === mode;
+}
+
 function fileState(file: string): { bytes: string; mtime: number; mode: number } {
 	const stat = statSync(file);
 	return { bytes: readFileSync(file, "latin1"), mtime: stat.mtimeMs, mode: stat.mode & 0o7777 };
 }
 
 process.stdout.write(`Smoke test of ${tarball}\n  in ${root}\n`);
+if (windows && process.env.SHIPFR_SMOKE_PORT === undefined)
+	process.stdout.write(`  service port ${SERVICE_PORT}, outside the ports Windows excludes\n`);
 
 try {
 	// The network: denied for this whole run, loopback aside. A connection to TEST-NET-1 (an address no host has, so
@@ -522,15 +858,27 @@ try {
 				done(String(error.code));
 			});
 		});
+		// A blocked program's connection fails with WSAEACCES on Windows.
 		check(
-			tcp === "EPERM" || tcp === "ENETUNREACH",
+			tcp === "EPERM" || tcp === "ENETUNREACH" || (windows && tcp === "EACCES"),
 			`outbound network denied (${denied}): a connection to 192.0.2.1:80 fails at once (${tcp})`,
 		);
 		const name = await lookup("example.com").then(
 			() => "resolved",
 			(error: NodeJS.ErrnoException) => String(error.code),
 		);
-		check(name !== "resolved", `a DNS lookup of example.com fails (${name})`);
+		if (windows) {
+			// Windows' DNS Client service resolves names for every program, outside the firewall rule (windowsSandbox):
+			// what this Node can't do is ask a resolver itself.
+			const query = await directDnsQuery();
+			check(
+				query !== "answered",
+				`a DNS query sent straight to 1.1.1.1:53 gets no answer (${query})`,
+			);
+			process.stdout.write(
+				`  --  a DNS lookup of example.com through Windows' DNS Client service: ${name} (not covered by the firewall rule)\n`,
+			);
+		} else check(name !== "resolved", `a DNS lookup of example.com fails (${name})`);
 	}
 
 	// Install: from the tarball alone, offline, into the temporary prefix.
@@ -540,12 +888,12 @@ try {
 		"npm install --global <tarball> works offline with no registry",
 		install,
 	);
-	const installed = readdirSync(join(prefix, "lib", "node_modules"));
+	const installed = readdirSync(modules);
 	check(
 		installed.length === 1 && installed[0] === "shipfr",
 		`the global prefix holds only shipfr (${installed.join(", ")})`,
 	);
-	const pkg = join(prefix, "lib", "node_modules", "shipfr");
+	const pkg = join(modules, "shipfr");
 	check(!existsSync(join(pkg, "node_modules")), "shipfr installed with no dependencies");
 
 	// npm must refuse to publish it, even to a registry that would accept the token.
@@ -568,6 +916,16 @@ try {
 		`shipfr --version prints ${version}`,
 		versionRun,
 	);
+	// Windows: the rest runs the node and JS file npm's shim names (installed.ts); here the shim itself, as cmd.exe and
+	// PowerShell start it when a person types `shipfr`.
+	if (windows) {
+		const viaShim = cmdShim(["--version"], home);
+		check(
+			viaShim.code === 0 && viaShim.stdout.trim() === version,
+			`shipfr.cmd --version, through cmd.exe, prints ${version}`,
+			viaShim,
+		);
+	}
 	// SHIP-148.4: the entry turns on Node's compile cache in the platform's cache folder, and a warm start prints the same.
 	const cache = join(
 		compileCacheFolder({ env: {}, platform: process.platform, home }) ?? "",
@@ -1424,6 +1782,14 @@ try {
 		hitsOf(found).includes("docs/guide.md text") && found.data?.index === "file",
 		`search finds the mounted document by its words (${hitsOf(found).join(", ")})`,
 	);
+	if (windows) {
+		const spaced = cmdShim(["search", "plan trip", "--json"], work);
+		check(
+			spaced.code === 0 && spaced.stdout.includes('"path": "docs/guide.md"'),
+			'shipfr.cmd search "plan trip" --json, through cmd.exe, finds the document: a quoted argument reaches shipfr whole',
+			spaced,
+		);
+	}
 	const byId = json(["search", "atl-42"], work, "search", true);
 	check(
 		hitsOf(byId)[0] === "ATL-42 id",
@@ -1440,8 +1806,10 @@ try {
 	);
 	const indexFile = join(data, "index.sqlite");
 	check(
-		existsSync(indexFile) && (statSync(indexFile).mode & 0o777) === 0o600,
-		"search made index.sqlite with mode 0600",
+		existsSync(indexFile) && ownerOnly(indexFile, 0o600),
+		windows
+			? "search made index.sqlite, readable only by its owner (its ACL)"
+			: "search made index.sqlite with mode 0600",
 	);
 	const indexStatus = json(["index", "status", "--project", work], work, "index.status", true);
 	const searched = (indexStatus.data?.projects as { state: string }[] | undefined) ?? [];
@@ -1524,7 +1892,7 @@ try {
 	const fromLinked = json(["issue", "list"], linked, "issue.list", true);
 	check(
 		(fromLinked.data?.project as { path?: string } | undefined)?.path === repo &&
-			JSON.stringify(fromLinked).includes(`"worktree":"${linked}"`),
+			JSON.stringify(fromLinked).includes(`"worktree":${JSON.stringify(linked)}`),
 		"issue list in the second worktree reads the registered checkout's queue and names the worktree",
 	);
 	// One queue: what one worktree writes, the other reads at once, claims included.
@@ -1615,18 +1983,21 @@ try {
 		ownSwitchEdit,
 	);
 
-	// A reader that stops at once (`| :`): no stack trace, and the command's own exit code.
-	const piped = spawnSync(
-		"sh",
-		[
-			"-c",
-			'{ "$0" issue list 2>"$1"; echo $? >"$2"; } | :',
-			bin,
-			join(root, "pipe.err"),
-			join(root, "pipe.code"),
-		],
-		{ cwd: work, env: shipfrEnv, encoding: "utf8" },
-	);
+	// A reader that stops at once (`| :`): no stack trace, and the command's own exit code. Windows has no sh: there the
+	// pipe shipfr writes its list into is closed before it writes (EPIPE), as when the reader has gone.
+	const piped = windows
+		? await closedPipe(["issue", "list"], work, join(root, "pipe.err"), join(root, "pipe.code"))
+		: spawnSync(
+				"sh",
+				[
+					"-c",
+					'{ "$0" issue list 2>"$1"; echo $? >"$2"; } | :',
+					bin,
+					join(root, "pipe.err"),
+					join(root, "pipe.code"),
+				],
+				{ cwd: work, env: shipfrEnv, encoding: "utf8" },
+			);
 	const pipeErr = readFileSync(join(root, "pipe.err"), "utf8");
 	const pipeCode = readFileSync(join(root, "pipe.code"), "utf8").trim();
 	check(
@@ -1722,8 +2093,8 @@ try {
 	check(
 		keyedIssues.length === 1 &&
 			JSON.stringify(keyedAgain.data) === JSON.stringify(keyedFirst.data) &&
-			(statSync(join(data, "runtime.sqlite")).mode & 0o777) === 0o600,
-		"issue create with the same --idempotency-key twice makes one issue and the same result; runtime.sqlite is 0600",
+			ownerOnly(join(data, "runtime.sqlite"), 0o600),
+		`issue create with the same --idempotency-key twice makes one issue and the same result; runtime.sqlite is ${windows ? "readable only by its owner (its ACL)" : "0600"}`,
 	);
 
 	// SHIP-12.3: a keyed write killed mid-way (SIGKILL the moment its temporary file appears, so between the write
@@ -1801,10 +2172,12 @@ try {
 		"service status: running, with its pid, version and uptime",
 	);
 	check(
-		(statSync(serviceFolder).mode & 0o777) === 0o700 &&
-			(statSync(join(serviceFolder, "service.json")).mode & 0o777) === 0o600 &&
-			(statSync(join(serviceFolder, "service.lock")).mode & 0o777) === 0o600,
-		"the service's folder is 0700 and its record and lock are 0600",
+		ownerOnly(serviceFolder, 0o700) &&
+			ownerOnly(join(serviceFolder, "service.json"), 0o600) &&
+			ownerOnly(join(serviceFolder, "service.lock"), 0o600),
+		windows
+			? "the service's folder, record and lock are readable only by their owner (their ACLs)"
+			: "the service's folder is 0700 and its record and lock are 0600",
 	);
 	const requestsBefore = running.data?.requests as number;
 	const throughService = json(["issue", "list"], work, "issue.list", true);
@@ -1835,11 +2208,13 @@ try {
 	};
 	check(
 		diagnostics.data?.path === diagnosticsFile &&
-			(statSync(diagnosticsFile).mode & 0o777) === 0o600 &&
+			ownerOnly(diagnosticsFile, 0o600) &&
 			bundle.format === "shipfr-diagnostics" &&
 			bundle.shipfr?.install === "package" &&
 			bundle.service?.running === true,
-		"diagnostics writes one 0600 file through the service, as the installed package",
+		windows
+			? "diagnostics writes one file only its owner can read through the service, as the installed package"
+			: "diagnostics writes one 0600 file through the service, as the installed package",
 	);
 	const refused = json(["diagnostics", "--output", diagnosticsFile], work, "diagnostics", false);
 	check(refused.error?.code === "diagnostics.exists", "diagnostics never writes over a file");
@@ -1969,7 +2344,7 @@ try {
 
 	// MCP: `shipfr mcp start` from the installed binary, driven by hand-written JSON-RPC lines as an agent's client
 	// sends them. It starts the service, answers over stdio only, and exits 0 when its stdin closes.
-	const mcp = spawn(bin, ["mcp", "start"], {
+	const mcp = spawn(launcher().file, [...launcher().args, "mcp", "start"], {
 		cwd: work,
 		env: { ...shipfrEnv, SHIPFR_SERVICE_PORT: SERVICE_PORT },
 		stdio: ["pipe", "pipe", "pipe"],
@@ -2428,15 +2803,18 @@ try {
 	);
 
 	// The M2 loop again in a project outside any Git repository, with no git to run (SHIP-109): PATH holds only the
-	// installed shipfr and node.
+	// installed shipfr and node. On Windows, Node's own folder (node.exe and npm, a link would be another program to the
+	// firewall) and System32, whose netstat, tasklist and whoami the service's owner check runs.
 	const noGit = join(root, "no-git-path");
 	mkdirSync(noGit);
-	symlinkSync(process.execPath, join(noGit, "node"));
+	if (!windows) symlinkSync(process.execPath, join(noGit, "node"));
 	helper(
 		["--without-git"],
 		{
 			...shipfrEnv,
-			PATH: `${dirname(bin)}:${noGit}`,
+			PATH: windows
+				? [dirname(bin), dirname(process.execPath), system32()].join(delimiter)
+				: `${dirname(bin)}:${noGit}`,
 			SHIPFR_SERVICE_PORT: SERVICE_PORT,
 		},
 		1,
@@ -2448,7 +2826,9 @@ try {
 	const made = shipfr(["project", "create", "HOM", "--name", "Home project"], home);
 	check(
 		made.code === 0 &&
-			made.stdout.startsWith("Created HOM  Home project in ~/ShipFR/home-project") &&
+			made.stdout.startsWith(
+				`Created HOM  Home project in ${underHome("ShipFR", "home-project")}`,
+			) &&
 			existsSync(join(homeProject, "docs")) &&
 			existsSync(join(homeProject, "decisions")),
 		"project create makes HOM in the home with its docs and decisions folders",
@@ -2514,10 +2894,10 @@ try {
 	check(
 		shownBound.code === 0 &&
 			shownBound.stdout.includes(
-				"Reached     through bound repository home-code, ~/dev/home-code-wt\n",
+				`Reached     through bound repository home-code, ${underHome("dev", "home-code-wt")}\n`,
 			) &&
 			shownBound.stdout.includes(
-				"home-code  github.com/example/home-code  whole repository  bound here, ~/dev/home-code\n",
+				`home-code  github.com/example/home-code  whole repository  bound here, ${underHome("dev", "home-code")}\n`,
 			),
 		"project show from the worktree says how it was reached and lists the repository, bound here",
 		shownBound,
@@ -2641,7 +3021,7 @@ try {
 	check(
 		backupFile.startsWith(join(data, "backups", "IMP-")) &&
 			backupFile.endsWith(".zip") &&
-			(statSync(backupFile).mode & 0o777) === 0o600,
+			ownerOnly(backupFile, 0o600),
 		"backup create writes IMP's backup into the data folder's backups/, readable only by its owner",
 	);
 	const listedBackups = json(["backup", "list"], home, "backup.list", true);
@@ -2649,7 +3029,12 @@ try {
 	const homeB = join(root, "home-b");
 	mkdirSync(homeB);
 	const dataB = join(root, "shipfr-data-b");
-	const envB = { ...shipfrEnv, HOME: homeB, SHIPFR_HOME: dataB };
+	const envB = {
+		...shipfrEnv,
+		HOME: homeB,
+		SHIPFR_HOME: dataB,
+		...(windows ? { USERPROFILE: homeB } : {}),
+	};
 	const restoreDry = json(
 		["backup", "restore", backupFile, "--dry-run"],
 		homeB,
@@ -2747,7 +3132,8 @@ try {
 		process.stdout.write(`smoke: WARNING: ${firstRunWarning}\n`);
 	}
 } finally {
-	rmSync(root, { recursive: true, force: true });
+	// Windows may still hold a file a process that just exited had open: retry for a moment.
+	rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
 process.stdout.write(

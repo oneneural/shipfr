@@ -49,6 +49,7 @@ import { connect } from "node:net";
 import { delimiter, dirname, join } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
+import { runnable } from "./installed.ts";
 
 interface Envelope {
 	readonly ok: boolean;
@@ -133,16 +134,25 @@ const home = process.env.HOME ?? stop("HOME is not set");
 
 function findBin(): string {
 	if (flags.bin !== undefined) return flags.bin;
+	const name = process.platform === "win32" ? "shipfr.cmd" : "shipfr";
 	for (const folder of (process.env.PATH ?? "").split(delimiter)) {
-		const candidate = join(folder, "shipfr");
+		const candidate = join(folder, name);
 		if (folder !== "" && existsSync(candidate)) return candidate;
 	}
 	return stop("no shipfr on PATH; install the package or pass --bin <path>");
 }
 const bin = findBin();
+/** The program and leading arguments that run `bin`: on Windows the node and JS file npm's shim names (installed.ts). */
+const launch = runnable(bin);
+const shipfr = (args: readonly string[]): string[] => [...launch.args, ...args];
 
 function run(args: readonly string[], cwd: string): Envelope {
-	const result = spawnSync(bin, [...args, "--json"], { cwd, env: process.env, encoding: "utf8" });
+	const result = spawnSync(launch.file, shipfr([...args, "--json"]), {
+		cwd,
+		env: process.env,
+		encoding: "utf8",
+		timeout: 120_000,
+	});
 	try {
 		return JSON.parse(result.stdout) as Envelope;
 	} catch {
@@ -195,7 +205,7 @@ class Agent {
 		this.name = name;
 		const args = ["mcp", "start", "--actor", name];
 		if (profile !== undefined) args.push("--agent", profile);
-		this.child = spawn(bin, args, { cwd, env: process.env });
+		this.child = spawn(launch.file, shipfr(args), { cwd, env: process.env });
 		children.push(this.child);
 		this.child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
 			this.stderr += chunk;
@@ -306,7 +316,7 @@ function networkProbe(): Promise<string> {
 		socket.once("error", (error: NodeJS.ErrnoException) => {
 			clearTimeout(timer);
 			const why =
-				error.code === "EPERM"
+				error.code === "EPERM" || error.code === "EACCES"
 					? "a sandbox denies outbound connections"
 					: error.code === "ENETUNREACH"
 						? "there is no network route: the network is off"
@@ -330,7 +340,11 @@ async function step(name: string, body: () => Promise<string>): Promise<boolean>
 
 // Setup: a project of its own.
 const network = await networkProbe();
-const version = spawnSync(bin, ["--version"], { env: process.env, encoding: "utf8" }).stdout.trim();
+const version = spawnSync(launch.file, shipfr(["--version"]), {
+	env: process.env,
+	encoding: "utf8",
+	timeout: 120_000,
+}).stdout.trim();
 const taken = new Set(
 	((must(["project", "list"], home).projects as { key: string | null }[] | undefined) ?? []).map(
 		(p) => p.key,
@@ -354,7 +368,12 @@ try {
 	rows.push(["Setup", "FAIL", error.message]);
 } finally {
 	for (const child of children) if (child.exitCode === null) child.kill("SIGKILL");
-	if (!ranBefore) spawnSync(bin, ["service", "stop"], { cwd: home, env: process.env });
+	if (!ranBefore)
+		spawnSync(launch.file, shipfr(["service", "stop"]), {
+			cwd: home,
+			env: process.env,
+			timeout: 120_000,
+		});
 }
 
 const cell = (text: string): string => text.replaceAll("|", "\\|").replaceAll("\n", " ");
@@ -848,8 +867,9 @@ async function agentLoop(): Promise<string> {
 	);
 
 	// The preflight a person runs where the client will start the server: the project, the protocol and the tools.
-	const doctor = spawnSync(bin, ["mcp", "doctor", "--json"], {
+	const doctor = spawnSync(launch.file, shipfr(["mcp", "doctor", "--json"]), {
 		cwd: project,
+		timeout: 120_000,
 		env: { ...process.env, PATH: `${dirname(bin)}${delimiter}${process.env.PATH ?? ""}` },
 		encoding: "utf8",
 	});

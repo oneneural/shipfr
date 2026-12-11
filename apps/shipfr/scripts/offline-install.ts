@@ -3,6 +3,7 @@
 // beyond the tarball fails.
 import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { windowsEnv } from "./installed.ts";
 
 /** A registry nothing answers at, kept for it in the workspace's test/ports.ts. */
 export const DEAD_REGISTRY = "http://127.0.0.1:4399/";
@@ -26,7 +27,8 @@ export function packedTarball(app: string, given: string | undefined): string {
 
 /**
  * npm's environment for an offline install into `prefix`, under `home`, with its cache and config in `root`: only what
- * npm needs, so nothing comes from the caller's npm config, pnpm's script variables or HOME.
+ * npm needs, so nothing comes from the caller's npm config, pnpm's script variables or HOME (on Windows, with the
+ * machine's own variables a program there needs, installed.ts).
  */
 export function offlineNpmEnv(
 	root: string,
@@ -48,5 +50,6 @@ export function offlineNpmEnv(
 		npm_config_update_notifier: "false",
 		npm_config_fetch_retries: "0",
 		npm_config_fetch_timeout: "2000",
+		...windowsEnv(root, home),
 	};
 }
