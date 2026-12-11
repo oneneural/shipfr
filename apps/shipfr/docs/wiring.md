@@ -128,11 +128,12 @@ Bundles and packs the tarball:
 
 - with the licenses of code a package carries inside its own files, listed in `vendored.ts` with their texts in `licenses/`;
 - judging each license in `third-party.ts`: the allowlist, an SPDX `OR` by its allowed alternative, and the few manifests without a `license` field by their license file;
-- adds the built web app and the site renderer and checks their packages' licenses too (OFL-1.1 only for font files).
+- adds the built web app and the site renderer and checks their packages' licenses too (OFL-1.1 only for font files);
+- stages the manifest `@oneneural/shipfr` (`npm-package.ts`) and renames npm's `oneneural-shipfr-<version>.tgz` to the Release's `shipfr-<version>.tgz`.
 
 ### `scripts/smoke.ts`
 
-Installs a tarball offline and runs, with outbound network denied (`sandbox-exec` on macOS, `unshare` on Linux):
+Installs a tarball offline, checks its manifest and that `npm publish --dry-run --tag latest --access public` passes on it, and runs, with outbound network denied (`sandbox-exec` on macOS, `unshare` on Linux):
 
 - the Read journey, field edits, a clear, labels, an estimate, a body edit, a move with `project relocate`, a closed pipe and a quoted `no`;
 - dependencies and blocks, workflows with gated moves, acceptance criteria and issue creation;
@@ -150,6 +151,7 @@ Then:
 - a project in the ShipFR home bound to a repository and reached from its worktree, with a sub-issue, a milestone and a note there;
 - the synthetic Backlog.md fixture imported: dry run, apply, verify with zero differences.
 - a backup of that project with a live claim, restored on a second HOME and SHIPFR_HOME with the same files and IDs, no claim live, a verify that finds nothing lost and nothing to upgrade;
+- the move from a tarball install of the old `shipfr` package to `@oneneural/shipfr`, on a prefix of its own;
 - a stranger's first run (`first-run.ts`).
 
 ### `scripts/journey.ts`
@@ -186,9 +188,13 @@ Without Chrome the browser parts go through the CLI and are named as skipped (sm
 
 What `smoke.ts` and `first-run.ts` share to install a tarball offline: npm's environment (a temporary prefix, cache and config, and a registry at a dead local address) and finding the tarball `release:pack` wrote.
 
+### `scripts/npm-package.ts`
+
+The package npm gets: its name, `@oneneural/shipfr`, the repository URL trusted publishing checks, the staged manifest `pack.ts` writes, and the tarball's two names (npm's and the Release's).
+
 ### `scripts/release-tag.ts`
 
-Checks a tag against the version.
+Checks a tag against the version. In the Release workflow it also writes the release's kind: a pre-release for `-pre.<n>`, latest for the beta's `-beta.<n>`.
 
 ### `scripts/private-refs.ts`
 
@@ -206,12 +212,12 @@ Not a release script: `pnpm lint` runs it. It fails on a lookup of a plain-objec
 
 ## The installable package
 
-The installable package is one tarball, `shipfr-<version>.tgz`, attached to each GitHub pre-release ([ADR 0002](../../../docs/adr/0002-ship-shipfr-as-one-bundled-file.md)). It holds:
+The installable package is one tarball, `shipfr-<version>.tgz`, attached to each GitHub Release, and the same bytes go to npm as `@oneneural/shipfr` ([ADR 0002](../../../docs/adr/0002-ship-shipfr-as-one-bundled-file.md), [ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#the-npm-package-ship-198-decision-71)). It holds:
 
 - `dist/bin.js` and `dist/compose.js`: the whole command, the local service and the MCP server included. `bin.js` is the entry, a few kB that turn on Node's compile cache and import `compose.js`, which holds the rest. Every ShipFR package and its libraries are bundled in: commander, yaml, mdast-util-from-markdown (for document titles), hono, @hono/node-server, zod and the MCP SDK (@modelcontextprotocol/server and core). It loads nothing but Node's own modules.
 - `web/`: the web app the service serves (`index.html` and content-hashed scripts, styles and fonts), built from `apps/web` ([ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
 - `static/render.js`: the static site's renderer, built from `apps/web/src/static/render.tsx`, which `shipfr export site` imports only when it runs ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#rendering-and-links-call-10)).
 - `LICENSE`: ShipFR's license, AGPL-3.0-or-later.
 - `THIRD-PARTY-NOTICES.md`: the bundled libraries' licenses, including those the MCP SDK carries inside its own files (ajv, ajv-formats, content-type, fast-deep-equal, fast-uri, json-schema-traverse). A second section holds those of the web app: React, TanStack Router and Query, Base UI, Lucide, Tailwind CSS and the rest, and the Inter and Geist Mono fonts under the SIL Open Font License 1.1. A third holds those the site renderer bundles.
-- `package.json`: no dependencies, and `private`, so npm refuses to publish it.
+- `package.json`: `@oneneural/shipfr`, public (`publishConfig.access`), with the one `shipfr` command, `engines.node`, `repository.url` exactly as npm's trusted publishing checks it, and no dependencies (`scripts/npm-package.ts`). The workspace package stays `shipfr`.
 - `README.md`: the app's README.

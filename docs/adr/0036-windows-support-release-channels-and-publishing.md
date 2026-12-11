@@ -423,6 +423,19 @@ SHIP-364.9 builds [the Release and CI workflows](#the-release-and-ci-workflows-s
 - **5 shards, not 3.** CI run 48729724917 on 3 shards failed only by time: shard 3 hit its 30-min bound, shard 1 took 29.7 min and shard 2 17.7, so the suite is about 80 Linux minutes and Vitest's split (by a hash of the paths, even by count) is uneven in time.
   With 5, each test step is bounded at 40 min and its job at 50. Each job pays its own install and build, so `check.yml` is about 95 Linux minutes (about $0.55), a CI run on Linux about 105 with the Ubuntu smoke test (about $0.63), and a release about $0.70 with the Windows smoke test.
 
+## 2026-12-11: The npm package and the publish job, as built (SHIP-364.10)
+
+SHIP-364.10 builds [the npm package](#the-npm-package-ship-198-decision-71), [the version form](#the-version-form-and-the-release-ship-198-call-6) and [the publishing method](#the-publishing-method-ship-198-call-2). The decision stands; these are the details the code settled:
+
+- **The manifest in one place.** `apps/shipfr/scripts/npm-package.ts` holds the name, the repository URL and the staged manifest; `pack.ts` writes it and fails if `apps/shipfr/package.json`'s `repository.url` isn't exactly the one trusted publishing checks. The source's `repository.directory` is kept.
+- **The release's kind comes from `release-tag.ts`.** The tag job writes `kind=prerelease` or `kind=latest` to its outputs, and the release job passes `--prerelease` or `--latest`. `-beta.<n>` and a version without a pre-release part are latest; `-pre.<n>` and any other form stay pre-releases.
+- **The publish job is off until switched on.** It runs only when the repository variable `NPM_PUBLISH` is `true`. Unset, a tag makes its GitHub Release and skips the job, so no tag before publication day tries an OIDC publish the private repo can't make. A variable rather than the `-beta` form: a `-beta` tag before the repo is public would otherwise fail. Setting it is a publication-day step, after the trusted publisher ([releasing](../releasing.md#switch-it-on)).
+- **The Release's bytes, checked.** The job downloads `shipfr-<version>.tgz` and its `.sha256` from the GitHub Release itself and checks them before `npm stage publish`, rather than taking the workflow's artifact, so what npm gets is what the Release holds.
+- **npm.** The job runs on the toolchain Node, checks `npm --version` against 11.15.0 and installs npm 11.20.0 if it is older.
+- **The trusted publisher** is added allowed to stage a publish (npm's `--allow-stage-publish`); npm recommends leaving plain publish off for it.
+- **The move, offline.** The smoke test makes the old `shipfr` package from the installed one (the same files, the name `shipfr` and `private: true`, as every pre-release tarball had), packs it with npm and checks the move on a prefix of its own: the old one installs and registers a project, `@oneneural/shipfr` beside it is `EEXIST`, and after `npm uninstall -g shipfr` the new one installs and lists that project. npm's bin-links refuses the same way for Windows' `.cmd` and `.ps1` shims.
+- **No EPRIVATE check.** The smoke test's check that npm refuses to publish the package becomes `npm publish --dry-run --tag latest --access public` passing on it, offline.
+
 ## Sources
 
 - SHIP-364's plan, the coordinator's go and the plan's calls answered in decision-77, 2026-12-09, in the tracker; decision-76 on Actions minutes.

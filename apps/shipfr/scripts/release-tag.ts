@@ -1,6 +1,7 @@
 // Checks that a release tag names the package's version: `node apps/shipfr/scripts/release-tag.ts v0.1.0-pre.1`.
-// The release workflow runs it before installing anything, so it imports only `node:*`.
-import { readFileSync } from "node:fs";
+// The release workflow runs it before installing anything, so it imports only `node:*`. In the workflow (GITHUB_OUTPUT
+// set) it also writes the release's kind, `kind=prerelease` or `kind=latest`, for the job that makes the GitHub Release.
+import { appendFileSync, readFileSync } from "node:fs";
 import process from "node:process";
 
 // Semantic Versioning 2.0.0, from semver.org.
@@ -23,6 +24,19 @@ export function checkReleaseTag(tag: string, version: string): TagCheck {
 	return { ok: true };
 }
 
+export type ReleaseKind = "prerelease" | "latest";
+
+/**
+ * How the GitHub Release is marked (ADR 0036): the beta's `0.<minor>.0-beta.<n>` and a version without a pre-release
+ * part are marked latest, so `/releases/latest` finds them; a `-pre.<n>` version, or any other form, is a pre-release.
+ */
+export function releaseKind(version: string): ReleaseKind {
+	const match = SEMVER.exec(version);
+	if (match === null) return "prerelease";
+	const pre = match[4];
+	return pre === undefined || /^beta\.(0|[1-9]\d*)$/.test(pre) ? "latest" : "prerelease";
+}
+
 if (import.meta.main) {
 	const tag = process.argv[2] ?? "";
 	const manifest = new URL("../package.json", import.meta.url);
@@ -30,6 +44,9 @@ if (import.meta.main) {
 	const check = checkReleaseTag(tag, version);
 	if (check.ok) {
 		process.stdout.write(`${tag} matches shipfr ${version}\n`);
+		const output = process.env.GITHUB_OUTPUT;
+		if (output !== undefined && output !== "")
+			appendFileSync(output, `kind=${releaseKind(version)}\n`);
 	} else {
 		process.stderr.write(`release-tag: ${check.reason}\n`);
 		process.exitCode = 1;

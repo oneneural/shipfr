@@ -33,7 +33,15 @@ ShipFR skips the ceremony: issues in Markdown, agents that claim work, and you r
 
 ## Install
 
-You need Node 24.16.0 or later. Pick the newest version on the [releases page](https://github.com/oneneural/shipfr/releases), then download, check and install it:
+You need Node 24.16.0 or later. From the beta, `0.13.0-beta.1`, ShipFR is on npm as `@oneneural/shipfr`, and the command it installs is `shipfr`:
+
+```bash
+npm install -g @oneneural/shipfr          # the release tagged latest
+npm install -g @oneneural/shipfr@<version> # or an exact version
+shipfr --version
+```
+
+Each release is also on the [releases page](https://github.com/oneneural/shipfr/releases) as a tarball with its SHA-256, the same bytes npm holds, for an install you check yourself or one without the registry:
 
 ```bash
 VERSION=0.12.0-pre.2
@@ -44,7 +52,15 @@ npm install -g "./shipfr-$VERSION.tgz"
 shipfr --version
 ```
 
-The tarball has no dependencies. Upgrade by installing a newer one the same way; remove it with `npm uninstall -g shipfr`.
+The package has no dependencies. Upgrade by installing a newer one the same way; remove it with `npm uninstall -g @oneneural/shipfr`.
+
+**Moving from a tarball install of a pre-release.** Releases before the beta installed as the package `shipfr`. It and `@oneneural/shipfr` both own the `shipfr` command, so npm refuses the new one (`EEXIST`) until the old one is gone. Remove it first; your projects and ShipFR's data folder stay as they are:
+
+```bash
+npm uninstall -g shipfr
+npm install -g @oneneural/shipfr
+```
+
 For Tab completion in bash, zsh, fish or PowerShell, see `shipfr completion --help`.
 
 ## Start in two minutes

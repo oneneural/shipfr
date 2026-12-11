@@ -35,7 +35,8 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { compileCacheFolder } from "../src/compile-cache.ts";
 import { installedLayout, npmCommand, runnable, system32, windowsEnv } from "./installed.ts";
-import { DEAD_REGISTRY, offlineNpmEnv, packedTarball } from "./offline-install.ts";
+import { PACKAGE_NAME } from "./npm-package.ts";
+import { offlineNpmEnv, packedTarball } from "./offline-install.ts";
 
 const windows = process.platform === "win32";
 // The service's port in the smoke test, kept for it in the workspace's test/ports.ts (no other test binds it).
@@ -406,11 +407,11 @@ function launcher(): ReturnType<typeof runnable> {
 /** `~` and these folders under it, as shipfr shows a path in the home (`\` on Windows). */
 const underHome = (...parts: string[]): string => ["~", ...parts].join(sep);
 
-function npm(args: readonly string[]): Run {
+function npm(args: readonly string[], cwd = root, env = npmEnv): Run {
 	const command = npmCommand();
 	const result = spawnSync(command.file, [...command.args, ...args], {
-		cwd: root,
-		env: npmEnv,
+		cwd,
+		env,
 		encoding: "utf8",
 		timeout: 300_000,
 	});
@@ -888,26 +889,36 @@ try {
 		"npm install --global <tarball> works offline with no registry",
 		install,
 	);
-	const installed = readdirSync(modules);
-	check(
-		installed.length === 1 && installed[0] === "shipfr",
-		`the global prefix holds only shipfr (${installed.join(", ")})`,
+	const installed = readdirSync(modules).flatMap((name) =>
+		name.startsWith("@") ? readdirSync(join(modules, name)).map((n) => `${name}/${n}`) : [name],
 	);
-	const pkg = join(modules, "shipfr");
+	check(
+		installed.length === 1 && installed[0] === PACKAGE_NAME,
+		`the global prefix holds only ${PACKAGE_NAME} (${installed.join(", ")})`,
+	);
+	const pkg = join(modules, ...PACKAGE_NAME.split("/"));
 	check(!existsSync(join(pkg, "node_modules")), "shipfr installed with no dependencies");
-
-	// npm must refuse to publish it, even to a registry that would accept the token.
-	writeFileSync(
-		join(home, ".npmrc"),
-		`${DEAD_REGISTRY.replace(/^http:/, "")}:_authToken=smoke-test-token\n`,
-	);
-	const publish = npm(["publish", tarball, "--tag", "pre"]);
+	const manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")) as Record<
+		string,
+		unknown
+	>;
 	check(
-		publish.code !== 0 && publish.stderr.includes("EPRIVATE"),
-		"npm publish refuses the package (EPRIVATE)",
+		manifest.name === PACKAGE_NAME &&
+			manifest.private === undefined &&
+			JSON.stringify(manifest.publishConfig) === '{"access":"public"}' &&
+			JSON.stringify(manifest.bin) === '{"shipfr":"./dist/bin.js"}',
+		`its manifest is ${PACKAGE_NAME}, public, with the shipfr command`,
+	);
+
+	// npm would publish it as it is (ADR 0036): a dry run, offline, with the flags the Release's publish job passes.
+	const publish = npm(["publish", tarball, "--dry-run", "--tag", "latest", "--access", "public"]);
+	check(
+		publish.code === 0 &&
+			publish.stdout.includes(`+ ${PACKAGE_NAME}@${version}`) &&
+			publish.stderr.includes("with tag latest and public access (dry-run)"),
+		"npm publish --dry-run --tag latest --access public passes on it",
 		publish,
 	);
-	rmSync(join(home, ".npmrc"));
 
 	// --version
 	const versionRun = shipfr(["--version"], home);
@@ -3101,6 +3112,118 @@ try {
 	check(
 		(upgradeB.data as { up_to_date?: boolean } | undefined)?.up_to_date === true,
 		"project upgrade --dry-run on the restored IMP finds it at the newest format",
+	);
+
+	// The move from a tarball install (ADR 0036): every release before the beta installed as the package `shipfr`, and
+	// it and @oneneural/shipfr both own the `shipfr` command. On a prefix, HOME and SHIPFR_HOME of its own: the old
+	// package, made here from this one with the name every tarball had (`shipfr`, private), so no registry is needed;
+	// the new one refused beside it; `npm uninstall -g shipfr`; then the new one, which finds the old one's project.
+	const moved = join(root, "moved");
+	const movedHome = join(moved, "home");
+	const movedPrefix = join(moved, "prefix");
+	mkdirSync(movedHome, { recursive: true });
+	mkdirSync(movedPrefix);
+	const movedNpm = offlineNpmEnv(moved, movedHome, movedPrefix, path);
+	const movedEnv = {
+		...shipfrEnv,
+		HOME: movedHome,
+		SHIPFR_HOME: join(moved, "shipfr-data"),
+		...(windows ? { USERPROFILE: movedHome } : {}),
+	};
+	const movedLayout = installedLayout(movedPrefix);
+	const movedShipfr = (args: readonly string[], cwd: string): Run => {
+		const command = runnable(movedLayout.bin);
+		const result = spawnSync(command.file, [...command.args, ...args], {
+			cwd,
+			env: movedEnv,
+			encoding: "utf8",
+			timeout: 120_000,
+		});
+		return {
+			label: `shipfr ${args.join(" ")}`,
+			code: result.status,
+			stdout: result.stdout,
+			stderr: result.stderr,
+		};
+	};
+	/** The packages in the moved prefix, and the one its `shipfr` command runs from (the JS file npm's shim names). */
+	const movedState = (): { packages: string; command: string } => {
+		const packages = existsSync(movedLayout.modules)
+			? readdirSync(movedLayout.modules).flatMap((name) =>
+					name.startsWith("@")
+						? readdirSync(join(movedLayout.modules, name)).map((n) => `${name}/${n}`)
+						: [name],
+				)
+			: [];
+		let command = "none";
+		if (existsSync(movedLayout.bin)) {
+			const file = windows
+				? (runnable(movedLayout.bin).args[0] ?? "")
+				: realpathSync(movedLayout.bin);
+			command = relative(movedLayout.modules, file).split(sep).slice(0, -2).join("/");
+		}
+		return { packages: packages.join(", "), command };
+	};
+	const oldPackage = join(moved, "old-package");
+	cpSync(pkg, oldPackage, { recursive: true });
+	const { publishConfig: _scoped, ...unscoped } = manifest;
+	writeFileSync(
+		join(oldPackage, "package.json"),
+		`${JSON.stringify({ ...unscoped, name: "shipfr", private: true }, null, "\t")}\n`,
+	);
+	const oldPack = npm(["pack", "--pack-destination", moved], oldPackage, movedNpm);
+	const oldTarball = join(moved, `shipfr-${version}.tgz`);
+	check(
+		oldPack.code === 0 && existsSync(oldTarball),
+		"the old package, shipfr, packs from the installed one, offline",
+		oldPack,
+	);
+	const oldInstall = npm(["install", "--global", oldTarball], moved, movedNpm);
+	check(
+		oldInstall.code === 0 &&
+			movedState().packages === "shipfr" &&
+			movedState().command === "shipfr",
+		"a tarball install of the old package gives the shipfr command from shipfr",
+		oldInstall,
+	);
+	const movedWork = join(moved, "work");
+	mkdirSync(movedWork);
+	const oldProject = movedShipfr(
+		["project", "add", "--init", "--key", "MVD", "--name", "Moved"],
+		movedWork,
+	);
+	check(oldProject.code === 0, "the old install registers a project, MVD", oldProject);
+	const newRefused = npm(["install", "--global", tarball], moved, movedNpm);
+	check(
+		newRefused.code !== 0 &&
+			newRefused.stderr.includes("EEXIST") &&
+			movedState().packages === "shipfr" &&
+			movedState().command === "shipfr",
+		`npm refuses ${PACKAGE_NAME} beside it (EEXIST on the shipfr command), and the old one stays`,
+		newRefused,
+	);
+	const uninstall = npm(["uninstall", "--global", "shipfr"], moved, movedNpm);
+	check(
+		uninstall.code === 0 && movedState().packages === "" && movedState().command === "none",
+		"npm uninstall -g shipfr removes the old package and its command",
+		uninstall,
+	);
+	const newInstall = npm(["install", "--global", tarball], moved, movedNpm);
+	check(
+		newInstall.code === 0 &&
+			movedState().packages === PACKAGE_NAME &&
+			movedState().command === PACKAGE_NAME,
+		`then ${PACKAGE_NAME} installs, and the shipfr command runs from it (${movedState().command})`,
+		newInstall,
+	);
+	const movedVersion = movedShipfr(["--version"], movedHome);
+	const movedProjects = movedShipfr(["project", "list"], movedHome);
+	check(
+		movedVersion.stdout === `${version}\n` &&
+			movedProjects.code === 0 &&
+			movedProjects.stdout.includes("MVD"),
+		"the moved install prints its version and lists the project the old one registered",
+		movedProjects,
 	);
 
 	// A stranger's first run (scripts/first-run.ts, ADR 0034): the same tarball installed again on a machine of its own
