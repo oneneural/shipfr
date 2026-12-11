@@ -4,6 +4,10 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+- ShipFR supports Windows 10 and 11 on x64, beside macOS and Linux (WSL counts as Linux), with Node 24.16 or later. Locking, safe writes, paths, file watching, the local service and its owner check pass their tests on Windows, and every release is installed and run end to end on all three systems before it is published. Windows on ARM is untested, and a project on a network drive, a FAT32 or exFAT volume or in a OneDrive folder isn't supported ([install](https://shipfr.dev/docs/install/)). If PowerShell's execution policy blocks npm's `shipfr.ps1`, run `shipfr.cmd`.
+- Install ShipFR from npm: from the beta, `npm install -g @oneneural/shipfr` installs the `shipfr` command, and `@oneneural/shipfr@<version>` pins one. Each release's GitHub Release holds the same bytes as `shipfr-<version>.tgz` with its SHA-256, and the beta's is marked latest, not pre-release. A pre-release installed from its tarball is the package `shipfr`, which npm won't install beside the new one (`EEXIST`): run `npm uninstall -g shipfr` once first. Your projects and the data folder stay as they are.
+- Each release is checked on GitHub before it is made: the build, typecheck, lint and every test on Linux, then the smoke test of its tarball on Linux and Windows, on Node 24.16 and the toolchain's Node. npm gets that very tarball, through npm's trusted publishing with no token stored, and only once a maintainer approves it with 2FA.
+
 ## 0.12.0-pre.2 (2026-12-11)
 
 - The command an import or export prints to run next now pastes as it reads. On Windows it names the file by its whole path, quoted for PowerShell where needed: it gave `'~\code\atlas\TODO.md'`, which PowerShell passes on as it is. Elsewhere a path needing quotes is given whole too, since sh expands no `~` in quotes. On Windows an import also names its source by the file's name, `TODO.md`, where it named the whole path.

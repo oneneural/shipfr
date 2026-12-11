@@ -7,7 +7,11 @@ import { Steps } from "@astrojs/starlight/components";
 
 One install gives you the `shipfr` command: the CLI, an MCP server for your coding agents and a web app.
 
-Needs Node 24.16 or later. macOS, Linux and Windows. Windows hasn't been tested yet.
+Needs Node 24.16 or later, on macOS, Linux or Windows 10 and 11 on x64. WSL counts as Linux.
+Every release is installed and run end to end on all three before it is published.
+
+- **Untested:** Windows on ARM.
+- **Not supported:** a project on a network drive, on a FAT32 or exFAT volume, or in a folder OneDrive syncs. FAT32 and exFAT have no hard links, which ShipFR makes a new file with; a network drive may not report a file's changes; and OneDrive may leave a placeholder where a file was.
 
 ## Install ShipFR
 
@@ -34,6 +38,8 @@ Needs Node 24.16 or later. macOS, Linux and Windows. Windows hasn't been tested 
    ```
 
    It prints the version you installed. `shipfr help` lists every command, and `shipfr <command> help <subcommand>` explains one, such as `shipfr issue help create`.
+
+   On Windows npm installs `shipfr.cmd` and `shipfr.ps1`. If PowerShell says running scripts is disabled, its execution policy blocks the `.ps1`: run `shipfr.cmd --version` instead, or let your own scripts run with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
 </Steps>
 
