@@ -16,6 +16,7 @@ import {
 } from "@shipfr/core";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { REVIEW_KEY_FILE } from "./review-key.ts";
+import { makeDataFolder } from "./windows-acl.ts";
 
 // Backups (ADR 0032): the data folder's `backups/`, and the review key read for a backup. The key's bytes leave this
 // module only to be written into a backup's `review.key` entry: no message, error or detail here holds them.
@@ -36,7 +37,7 @@ export function createBackupFolder(dataFolder: string): BackupFolder {
 		path,
 		async ensure(): Promise<string> {
 			try {
-				await mkdir(dataFolder, { recursive: true, mode: 0o700 });
+				await makeDataFolder(dataFolder);
 				await mkdir(path, { mode: 0o700 }).catch((error: unknown) => {
 					if (errorCode(error) !== "EEXIST") throw error;
 				});

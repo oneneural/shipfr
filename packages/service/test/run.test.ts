@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
-import { readdirSync, rmSync, statSync } from "node:fs";
+import { readdirSync, rmSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
-import { createServiceFiles, type ServiceFiles } from "@shipfr/store";
+import { createServiceFiles, nodeFolderGuard, type ServiceFiles } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { excludedPort, lowPortWhy, sharedPorts } from "../../../test/ports.ts";
+import { expectPrivate } from "../../../test/private.ts";
 import { skipped } from "../../../test/skips.ts";
 import { tempRoot } from "../../../test/temp.ts";
 import { spawns } from "../../../test/timeouts.ts";
@@ -73,8 +74,8 @@ describe("running the service", () => {
 		expect(record?.address).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
 		expect(sharedPorts()).toContain(Number(new URL(record?.address ?? "").port));
 		expect(lock?.session).toBe(record?.session);
-		expect(statSync(f.recordPath).mode & 0o777).toBe(0o600);
-		expect(statSync(f.lockPath).mode & 0o777).toBe(0o600);
+		await expectPrivate(f.recordPath, 0o600, nodeFolderGuard.read);
+		await expectPrivate(f.lockPath, 0o600, nodeFolderGuard.read);
 		const response = await post(
 			service.status.address ?? "",
 			record?.token ?? "",

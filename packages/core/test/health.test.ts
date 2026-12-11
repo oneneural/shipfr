@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NODE_MIN, nodeCheck, pathCheck } from "../src/index.ts";
+import { folderCheck, NODE_MIN, nodeCheck, pathCheck } from "../src/index.ts";
 
 // SHIP-357.5, ADR 0034: the install checks that need no file, judged the same by `shipfr doctor` and `mcp doctor`.
 
@@ -48,5 +48,48 @@ describe("pathCheck", () => {
 		expect(
 			pathCheck({ version: "1.0.0", self, onPath: "/usr/local/bin/shipfr", same: true }),
 		).toMatchObject({ status: "ok", code: null, fix: null });
+	});
+});
+
+describe("folderCheck (ADR 0036: the data folder's access list on Windows)", () => {
+	const path = "C:\\Users\\bob\\AppData\\Local\\shipfr";
+	const folder = { path, kind: "folder", mode: "0666", owned: null } as const;
+
+	it("is ok when the access list lets in only the user, SYSTEM and Administrators", () => {
+		expect(folderCheck({ ...folder, acl: { kind: "private" } })).toMatchObject({
+			status: "ok",
+			details: { path, acl: "private" },
+		});
+	});
+
+	it("fails an access list that lets others in, naming them, with the icacls command", () => {
+		const fix = `icacls "${path}" /inheritance:r /grant:r "*S-1-5-21-1-2-3-1001:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"`;
+		expect(
+			folderCheck({ ...folder, acl: { kind: "open", others: ["S-1-5-32-545"], fix } }),
+		).toMatchObject({
+			status: "fail",
+			code: "doctor.data_folder",
+			message: `The data folder ${path} lets other accounts on this machine in (S-1-5-32-545); it holds tokens and keys.`,
+			fix,
+			details: { path, problem: "acl", others: ["S-1-5-32-545"] },
+		});
+	});
+
+	it("skips an access list it can't read, with the reason", () => {
+		expect(
+			folderCheck({ ...folder, acl: { kind: "unreadable", cause: "icacls failed (exit 5)" } }),
+		).toMatchObject({ status: "skipped", details: { reason: "unreadable" } });
+	});
+
+	it("never tells Windows to chmod, and keeps the mode checks elsewhere", () => {
+		const link = folderCheck({ ...folder, kind: "link", mode: null, acl: { kind: "private" } });
+		expect(link).toMatchObject({ status: "fail", details: { problem: "link" } });
+		expect(link.fix).not.toContain("chmod");
+		expect(folderCheck({ path: "/data", kind: "folder", mode: "0755", owned: true })).toMatchObject(
+			{ status: "fail", fix: "chmod 700 /data", details: { problem: "mode" } },
+		);
+		expect(folderCheck({ path: "/data", kind: "folder", mode: "0700", owned: true })).toMatchObject(
+			{ status: "ok", details: { mode: "0700" } },
+		);
 	});
 });

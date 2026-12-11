@@ -1,4 +1,4 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentProfile } from "@shipfr/contracts";
 import {
@@ -13,6 +13,7 @@ import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { jsonFault } from "./json-fault.ts";
 import { type LockOptions, withLock } from "./lock.ts";
+import { makeDataFolder } from "./windows-acl.ts";
 
 /** The `agents.json` format version this ShipFR reads and writes. */
 const AGENTS_VERSION = 1;
@@ -63,7 +64,7 @@ export function createFileAgents(
 		},
 		async update(decide): Promise<AgentsDecision> {
 			try {
-				await mkdir(dataFolder, { recursive: true, mode: 0o700 });
+				await makeDataFolder(dataFolder);
 			} catch (error) {
 				throw ioFailure("create the data folder", dataFolder, error);
 			}

@@ -16,12 +16,15 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import type { ClaimDecision, ClaimRecord, ClaimState } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { expectPrivate, NO_MODE_TO_LOOSEN } from "../../../test/private.ts";
+import { skipped } from "../../../test/skips.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import {
 	createFileRuntimeStore,
 	createHolderTokens,
 	type FileRuntimeStore,
 	HOLDERS_FOLDER,
+	nodeFolderGuard,
 	RUNTIME_FILE,
 } from "../src/index.ts";
 import { tempFolder } from "./temp.ts";
@@ -396,21 +399,24 @@ describe("holder tokens", () => {
 		expect(again).toStrictEqual(first);
 		expect(other.ok && other.value).not.toBe(first.ok && first.value);
 		const folder = join(data, HOLDERS_FOLDER);
-		expect(mode(folder)).toBe(0o700);
+		await expectPrivate(folder, 0o700, nodeFolderGuard.read);
 		const file = join(folder, sha256("ship-cl"));
-		expect(mode(file)).toBe(0o600);
+		await expectPrivate(file, 0o600, nodeFolderGuard.read);
 		expect(readdirSync(folder).sort()).toStrictEqual([sha256("ship-cl"), sha256("ship-cx")].sort());
 	});
 
-	it("sets a looser file back to 0600", async () => {
-		const data = tempFolder();
-		const tokens = createHolderTokens(data);
-		await tokens.tokenFor("ship-cl");
-		const file = join(data, HOLDERS_FOLDER, sha256("ship-cl"));
-		chmodSync(file, 0o644);
-		await tokens.tokenFor("ship-cl");
-		expect(mode(file)).toBe(0o600);
-	});
+	it.skipIf(NO_MODE_TO_LOOSEN !== undefined)(
+		skipped("sets a looser file back to 0600", NO_MODE_TO_LOOSEN),
+		async () => {
+			const data = tempFolder();
+			const tokens = createHolderTokens(data);
+			await tokens.tokenFor("ship-cl");
+			const file = join(data, HOLDERS_FOLDER, sha256("ship-cl"));
+			chmodSync(file, 0o644);
+			await tokens.tokenFor("ship-cl");
+			expect(mode(file)).toBe(0o600);
+		},
+	);
 
 	it.each<[string, (file: string, data: string) => void]>([
 		["a link", (file, data) => symlinkSync(join(data, "elsewhere"), file)],

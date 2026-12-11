@@ -1,11 +1,12 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { chmod, link, lstat, mkdir, open, readFile, unlink } from "node:fs/promises";
+import { chmod, link, lstat, open, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { PortFailure, type ReviewSeals, type SealCheck, type SealSubject } from "@shipfr/core";
 import { syncFolder, tempPath } from "./atomic.ts";
 import { nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { sealVerifies, trustedKeysFor } from "./trusted-keys.ts";
+import { makeDataFolder } from "./windows-acl.ts";
 
 /** The review key's file in the data folder (ADR 0026). */
 export const REVIEW_KEY_FILE = "review.key";
@@ -29,7 +30,7 @@ export function createReviewSeals(dataFolder: string): ReviewSeals {
 			try {
 				let key = await readKey(path);
 				if (key === null) {
-					await mkdir(dataFolder, { recursive: true, mode: 0o700 });
+					await makeDataFolder(dataFolder);
 					key = (await createKey(path)) ?? (await readKey(path));
 				}
 				if (key === null) throw refused(path, "vanished while it was read");

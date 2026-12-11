@@ -982,7 +982,7 @@ describe("the service's own routes", () => {
 		await send(API_ROUTES.workspace, { body: {}, headers: { authorization: "Bearer no" } });
 		const response = await send(SERVICE_STATUS_ROUTE, { method: "GET" });
 		expect(response.status).toBe(200);
-		// `local` is false: this service has no owner check, as on Windows, so no page adds a folder or mounts (ADR 0034).
+		// `local` is false: this service has no owner check, so no page adds a folder or mounts (ADR 0034).
 		expect(await response.json()).toStrictEqual(ok({ ...status(3), local: false }));
 	});
 

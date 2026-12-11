@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { endianness, platform } from "node:os";
+import { endianness, platform, tmpdir, userInfo } from "node:os";
 
 /**
  * The owner check (ADR 0033): which OS user holds the other end of a connection from this machine. Only the
@@ -55,18 +55,32 @@ export function createConnectionEnds(): ConnectionEnds {
 /** How long `lsof` may take before the check gives up and refuses (ADR 0033). */
 export const LSOF_TIMEOUT_MS = 2000;
 
+/** How long Windows' `netstat` and `tasklist` may take together before the check gives up and refuses (ADR 0036). */
+export const WINDOWS_TIMEOUT_MS = 2000;
+
+/** The service's own OS user: a UID on Linux and macOS, an account (`HOST\dana`, `DOMAIN\dana`) on Windows. */
+export interface ServiceOwner {
+	readonly uid?: number | undefined;
+	readonly account?: string | undefined;
+}
+
 /**
- * The owner check for this platform and user: `/proc/net/tcp` on Linux, `lsof` on macOS. None on Windows (Node can't
- * read a socket's owner there), on other systems, or when no UID is given: the service then reports `owner_check:
- * "unavailable"` and serves as before (ADR 0033, call 2).
+ * The owner check for this platform and user: `/proc/net/tcp` on Linux, `lsof` on macOS, `netstat` and `tasklist` on
+ * Windows (ADR 0036). None on other systems, or without the owner's UID (or on Windows their account): the service
+ * then reports `owner_check: "unavailable"` and serves as before (ADR 0033, call 2).
  */
 export function createOwnerCheck(
-	ownerUid: number | undefined,
+	owner: ServiceOwner,
 	system: NodeJS.Platform = platform(),
 ): OwnerCheck | undefined {
-	if (ownerUid === undefined) return undefined;
-	if (system === "linux") return procOwnerCheck(ownerUid);
-	if (system === "darwin") return lsofOwnerCheck(ownerUid);
+	if (system === "win32") {
+		return owner.account === undefined || owner.account === ""
+			? undefined
+			: windowsOwnerCheck(owner.account);
+	}
+	if (owner.uid === undefined) return undefined;
+	if (system === "linux") return procOwnerCheck(owner.uid);
+	if (system === "darwin") return lsofOwnerCheck(owner.uid);
 	return undefined;
 }
 
@@ -254,6 +268,162 @@ function runLsof(timeoutMs: number): LsofRunner {
 				},
 			);
 		});
+}
+
+/** How a Windows tool answered: its output and exit code, or that it isn't there or took too long. */
+export type ToolResult = LsofResult;
+
+/** Runs Windows' `netstat` or `tasklist` with these arguments, within `timeoutMs`. */
+export type WindowsToolRunner = (
+	tool: "netstat" | "tasklist" | "whoami",
+	args: readonly string[],
+	timeoutMs: number,
+) => Promise<ToolResult>;
+
+/**
+ * Windows (ADR 0036, call 4): `netstat -ano -p TCP` (or `TCPv6`) lists every TCP socket with its process, without
+ * administrator rights; the row whose local end is the peer's and whose remote end is the service's is the peer's
+ * socket, and its PID the peer's process. `tasklist /fi "PID eq <pid>" /fi "USERNAME eq <owner>"` lists that process
+ * only if it runs as the owner: another user's, or one whose user `tasklist` can't read, isn't listed. Both runs share
+ * one 2 s deadline; past it, a tool missing or failing, or no row, the check fails closed.
+ */
+export function windowsOwnerCheck(
+	account: string,
+	options: { readonly run?: WindowsToolRunner; readonly timeoutMs?: number } = {},
+): OwnerCheck {
+	const run = options.run ?? runWindowsTool;
+	const budget = options.timeoutMs ?? WINDOWS_TIMEOUT_MS;
+	return async (connection) => {
+		const ends = endsOf(connection);
+		if (ends === undefined) return { kind: "failed", cause: "the connection has no address" };
+		const start = Date.now();
+		const left = (): number => budget - (Date.now() - start);
+		const peer = unmapped(ends.peer);
+		const service = unmapped(ends.service);
+		const table = ipv4Bytes(peer) === undefined ? "TCPv6" : "TCP";
+		const netstat = await run("netstat", ["-ano", "-p", table], left());
+		const failed = toolFailure("netstat", netstat);
+		if (failed !== undefined) return failed;
+		if (netstat.kind !== "ran") return { kind: "failed", cause: "netstat failed" };
+		const pid = netstatPid(netstat.stdout, [peer, ends.peerPort], [service, ends.servicePort]);
+		if (pid === undefined) return { kind: "failed", cause: "no socket row for the connection" };
+		if (left() <= 0) return { kind: "failed", cause: "netstat took too long" };
+		const tasklist = await run(
+			"tasklist",
+			["/fi", `PID eq ${pid}`, "/fi", `USERNAME eq ${account}`, "/fo", "csv", "/nh"],
+			left(),
+		);
+		const refused = toolFailure("tasklist", tasklist);
+		if (refused !== undefined) return refused;
+		if (tasklist.kind !== "ran") return { kind: "failed", cause: "tasklist failed" };
+		return tasklistHas(tasklist.stdout, pid) ? { kind: "owner" } : { kind: "other" };
+	};
+}
+
+/** Why a tool's answer can't be used; undefined when it ran and exited 0. */
+function toolFailure(tool: string, result: ToolResult): OwnerAnswer | undefined {
+	switch (result.kind) {
+		case "missing":
+			return { kind: "failed", cause: `${tool} is not there` };
+		case "timeout":
+			return { kind: "failed", cause: `${tool} took too long` };
+		case "error":
+			return { kind: "failed", cause: `${tool} failed (${result.message})` };
+		default:
+			return result.code === 0
+				? undefined
+				: { kind: "failed", cause: `${tool} failed (exit ${result.code})` };
+	}
+}
+
+/**
+ * The PID of the TCP socket `netstat -ano` lists with this local end and this remote end, each an address and a port;
+ * undefined when there is none. An IPv6 address is written in brackets, an IPv4 peer of an IPv6 socket as
+ * `[::ffff:127.0.0.1]`. A row of PID 0 (a closed socket the system keeps, TIME_WAIT) is no one's. The state's word is
+ * in the system's language, so only the addresses and the PID are read.
+ */
+export function netstatPid(
+	text: string,
+	local: readonly [string, number],
+	remote: readonly [string, number],
+): number | undefined {
+	const forms = ([address, port]: readonly [string, number]): string[] =>
+		address.includes(":")
+			? [`[${address}]:${port}`]
+			: [`${address}:${port}`, `[::ffff:${address}]:${port}`];
+	const locals = forms(local).map((form) => form.toLowerCase());
+	const remotes = forms(remote).map((form) => form.toLowerCase());
+	for (const line of text.split(/\r?\n/)) {
+		const [proto, from, to, ...rest] = line.trim().split(/\s+/);
+		if (proto?.toUpperCase() !== "TCP" || from === undefined || to === undefined) continue;
+		if (!locals.includes(from.toLowerCase()) || !remotes.includes(to.toLowerCase())) continue;
+		const pid = rest.at(-1);
+		if (pid !== undefined && /^\d+$/.test(pid) && pid !== "0") return Number(pid);
+	}
+	return undefined;
+}
+
+/**
+ * Whether `tasklist /fo csv /nh` lists the process `pid`: a row whose second column is it. Anything else, the
+ * `INFO: No tasks are running…` line in any language included, means it isn't listed.
+ */
+export function tasklistHas(text: string, pid: number): boolean {
+	return text.split(/\r?\n/).some((line) => line.trim().split('","')[1] === String(pid));
+}
+
+/**
+ * On Windows, the account this process runs as, `<domain>\\<user>` as `tasklist` names it (ADR 0036): the domain (or
+ * the computer's name, for a local account) from `whoami`, the user's name from the OS, since `whoami` prints in the
+ * console's code page. Undefined when either can't be told: the service then has no owner check, as before.
+ */
+export async function windowsAccount(
+	run: WindowsToolRunner = runWindowsTool,
+	user: () => string = () => userInfo().username,
+	timeoutMs = 10_000,
+): Promise<string | undefined> {
+	const result = await run("whoami", [], timeoutMs);
+	if (result.kind !== "ran" || result.code !== 0) return undefined;
+	const domain = /^([^\\\s]+)\\[^\\]+$/.exec(result.stdout.trim())?.[1];
+	let name: string;
+	try {
+		name = user();
+	} catch {
+		return undefined;
+	}
+	return domain === undefined || name.trim() === "" ? undefined : `${domain}\\${name}`;
+}
+
+/**
+ * Windows' own tools. Windows looks for a bare program name in the working folder first, so they run in the system's
+ * temporary folder for this user, which no other user can write to.
+ */
+function runWindowsTool(
+	tool: "netstat" | "tasklist" | "whoami",
+	args: readonly string[],
+	timeoutMs: number,
+): Promise<ToolResult> {
+	if (timeoutMs <= 0) return Promise.resolve({ kind: "timeout" });
+	return new Promise((resolve) => {
+		execFile(
+			`${tool}.exe`,
+			args,
+			{
+				cwd: tmpdir(),
+				timeout: timeoutMs,
+				windowsHide: true,
+				encoding: "utf8",
+				maxBuffer: 16 * 1024 * 1024,
+			},
+			(error, stdout) => {
+				if (error === null) return resolve({ kind: "ran", code: 0, stdout });
+				const { code, killed } = error as { code?: unknown; killed?: boolean };
+				if (code === "ENOENT") return resolve({ kind: "missing" });
+				if (killed === true) return resolve({ kind: "timeout" });
+				if (typeof code === "number") return resolve({ kind: "ran", code, stdout });
+				resolve({ kind: "error", message: String(code ?? error.message) });
+			},
+		);
+	});
 }
 
 /** An address as lsof writes it: IPv6 in brackets. */

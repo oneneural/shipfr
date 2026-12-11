@@ -148,6 +148,13 @@ export function processesNow(): Listed[] {
 		encoding: "utf8",
 		windowsHide: true,
 		stdio: ["ignore", "pipe", "pipe"],
+		// A listing that hangs fails (and the check is left out), never holding the run open.
+		timeout: 60_000,
+		// Windows PowerShell 5.1 started from PowerShell 7 (the workflow's shell) would inherit 7's module path and fail
+		// to load its own CIM cmdlets: without it, 5.1 uses its own.
+		env: Object.fromEntries(
+			Object.entries(process.env).filter(([name]) => name.toLowerCase() !== "psmodulepath"),
+		),
 	});
 	return processesIn(listing, process.platform);
 }

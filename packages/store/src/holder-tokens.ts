@@ -5,6 +5,7 @@ import type { Outcome } from "@shipfr/contracts";
 import { syncFolder, tempPath } from "./atomic.ts";
 import { nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
+import { makeDataFolder } from "./windows-acl.ts";
 
 /** The folder of the CLI's holder tokens, in the data folder. */
 export const HOLDERS_FOLDER = "holders";
@@ -54,6 +55,7 @@ export function createHolderTokens(dataFolder: string): HolderTokens {
 		async tokenFor(actor) {
 			const path = pathOf(actor);
 			try {
+				await makeDataFolder(dataFolder);
 				await mkdir(folder, { recursive: true, mode: 0o700 });
 				const info = await lstat(folder);
 				if (!info.isDirectory()) return refused(folder, "is not a folder");

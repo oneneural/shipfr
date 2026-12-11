@@ -2631,7 +2631,18 @@ export interface HealthFolder {
 	/** The permission bits in octal, such as `0700`; null when absent or a link. */
 	readonly mode: string | null;
 	readonly owned: boolean | null;
+	/** On Windows, for a folder, who its access list lets in (ADR 0036); absent where privacy is a POSIX mode. */
+	readonly acl?: HealthFolderAcl;
 }
+
+/**
+ * A Windows folder's access list: only the user, SYSTEM and Administrators (`private`), or others too, by SID, with
+ * the `icacls` command that makes it private, or why it couldn't be read.
+ */
+export type HealthFolderAcl =
+	| { readonly kind: "private" }
+	| { readonly kind: "open"; readonly others: readonly string[]; readonly fix: string }
+	| { readonly kind: "unreadable"; readonly cause: string };
 
 /** The journal's entries, each a write a process began and never ended. */
 export type HealthJournal =

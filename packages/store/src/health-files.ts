@@ -4,10 +4,22 @@ import { access, copyFile, lstat, mkdtemp, readFile, realpath, rm, stat } from "
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { HealthFolder, HealthJournal, HealthJournalEntry, ShipfrOnPath } from "@shipfr/core";
+import type {
+	HealthFolder,
+	HealthFolderAcl,
+	HealthJournal,
+	HealthJournalEntry,
+	ShipfrOnPath,
+} from "@shipfr/core";
 import { ACTIVITY_SCHEMA_VERSION } from "./activity-store.ts";
 import { INDEX_SCHEMA_VERSION } from "./index-store.ts";
 import { RUNTIME_FILE, RUNTIME_SCHEMA_VERSION } from "./runtime-store.ts";
+import {
+	type FolderAclRead,
+	type FolderGuard,
+	nodeFolderGuard,
+	protectCommand,
+} from "./windows-acl.ts";
 
 // What `shipfr doctor` reads of the data folder and the install (ADR 0034, SHIP-357.5). Nothing here creates, changes
 // or removes a file in the data folder: not even a SQLite store's `-wal` or `-shm` file, which a read-only open of a
@@ -19,7 +31,14 @@ export interface HealthFiles {
 	readJournal(): Promise<HealthJournal>;
 }
 
-export function createHealthFiles(dataFolder: string): HealthFiles {
+/**
+ * `guard` reads a Windows folder's access list (ADR 0036); elsewhere it reads none, and the mode says who may reach
+ * the folder.
+ */
+export function createHealthFiles(
+	dataFolder: string,
+	{ guard = nodeFolderGuard }: { readonly guard?: FolderGuard } = {},
+): HealthFiles {
 	const uid = process.getuid?.();
 	return {
 		async inspectFolder() {
@@ -32,12 +51,14 @@ export function createHealthFiles(dataFolder: string): HealthFiles {
 					: info.isFile()
 						? "file"
 						: "other";
+			const acl = kind === "folder" ? await guard.read(dataFolder) : null;
 			return {
 				path: dataFolder,
 				kind,
 				// A link's own mode says nothing (0777 on Linux).
 				mode: kind === "link" ? null : `0${(info.mode & 0o777).toString(8).padStart(3, "0")}`,
 				owned: uid === undefined ? null : info.uid === uid,
+				...(acl === null ? {} : { acl: aclFacts(dataFolder, acl) }),
 			};
 		},
 		schemas: {
@@ -47,6 +68,14 @@ export function createHealthFiles(dataFolder: string): HealthFiles {
 		},
 		readJournal: () => readJournal(join(dataFolder, RUNTIME_FILE)),
 	};
+}
+
+/** What `doctor` is told of a folder's access list: an open one with the command that makes it private. */
+function aclFacts(folder: string, acl: FolderAclRead): HealthFolderAcl {
+	if (acl.kind === "open") {
+		return { kind: "open", others: acl.others, fix: protectCommand(folder, acl.user, acl.others) };
+	}
+	return acl.kind === "private" ? { kind: "private" } : acl;
 }
 
 /**

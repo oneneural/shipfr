@@ -100,10 +100,13 @@ export interface ServiceAppOptions {
 	readonly network?: { readonly addresses: () => readonly string[] };
 	/**
 	 * The OS user the service runs as, by UID (ADR 0033): every connection from this machine must come from them. Read
-	 * in `apps/shipfr/src/bin.ts` and passed in. None (Windows, or a UID the process can't tell): no owner check.
+	 * in `apps/shipfr/src/bin.ts` and passed in. On Windows `ownerAccount` names them instead. Neither (a UID the
+	 * process can't tell): no owner check.
 	 */
 	readonly ownerUid?: number;
-	/** Finds who holds a connection's other end; this platform's check for `ownerUid` by default (tests fake it). */
+	/** On Windows, the account the service runs as (`HOST\\dana`, `windowsAccount`); its owner check names it (ADR 0036). */
+	readonly ownerAccount?: string;
+	/** Finds who holds a connection's other end; this platform's check for the owner by default (tests fake it). */
 	readonly ownerCheck?: OwnerCheck;
 	/**
 	 * The ends each connection opened with (`runService` keeps them from the server's `connection` event), which the
@@ -165,7 +168,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	const vias = new WeakMap<Context, Via>();
 	const ownerCheck =
 		options.ownerCheck ??
-		(options.ownerUid === undefined ? undefined : createOwnerCheck(options.ownerUid));
+		createOwnerCheck({ uid: options.ownerUid, account: options.ownerAccount });
 	// One answer per connection: a browser's keep-alive connection is checked once, not on every request.
 	const owners = new WeakMap<NodeSocket, Promise<OwnerAnswer>>();
 	// A failed check is logged once per cause, so a refused flood doesn't fill the log.

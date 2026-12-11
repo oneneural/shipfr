@@ -7,6 +7,7 @@ import { replaceFile, syncFolder } from "./atomic.ts";
 import { nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { withLock } from "./lock.ts";
+import { makeDataFolder } from "./windows-acl.ts";
 
 // Trusted review keys (ADR 0032's amendment to ADR 0026): `review-keys/` in the data folder, mode 0700, holding for
 // each key `<key_id>.key` (its 32 bytes, 0400) and `<key_id>.json` (its trust record: the projects and reviews it may
@@ -58,7 +59,7 @@ export function createTrustedKeys(dataFolder: string): TrustedKeys {
 				});
 			}
 			try {
-				await mkdir(dataFolder, { recursive: true, mode: 0o700 });
+				await makeDataFolder(dataFolder);
 				await mkdir(folder, { mode: 0o700 }).catch((error: unknown) => {
 					if (errorCode(error) !== "EEXIST") throw error;
 				});

@@ -104,6 +104,26 @@ export {
 	watchProjectFolders,
 } from "./watch.ts";
 export {
+	type AclRun,
+	type AclTools,
+	ADMINISTRATORS_SID,
+	daclOf,
+	type FolderAcl,
+	type FolderAclRead,
+	type FolderGuard,
+	folderGuardFor,
+	makeDataFolder,
+	makeDataFolderSync,
+	nodeFolderGuard,
+	noFolderGuard,
+	protectArguments,
+	protectCommand,
+	SYSTEM_SID,
+	savedSddl,
+	whoamiSid,
+	windowsFolderGuard,
+} from "./windows-acl.ts";
+export {
 	openZip,
 	openZipFile,
 	type ZipArchive,

@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import {
 	ACTIVITY_KINDS,
@@ -34,6 +34,7 @@ import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { jsonFault } from "./json-fault.ts";
 import { type LockOptions, withLock } from "./lock.ts";
+import { makeDataFolder as makePrivateFolder } from "./windows-acl.ts";
 
 /** The registry format version this ShipFR reads and writes. */
 const REGISTRY_VERSION = 1;
@@ -137,7 +138,7 @@ function registryFile(dataFolder: string, { lock = {}, fileOps = nodeFileOps }: 
 
 	async function makeDataFolder(): Promise<void> {
 		try {
-			await mkdir(dataFolder, { recursive: true, mode: 0o700 });
+			await makePrivateFolder(dataFolder);
 		} catch (error) {
 			throw ioFailure("create the data folder", dataFolder, error);
 		}
