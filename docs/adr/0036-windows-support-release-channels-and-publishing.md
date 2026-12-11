@@ -406,6 +406,17 @@ SHIP-364.8 runs [the smoke test](#what-windows-support-means-ship-197-calls-4-7-
 - **Where it runs.** `platforms.yml` with `suite: smoke` packs the tarball on Ubuntu, as the Release workflow does, and smoke-tests it on `windows-latest` on the toolchain Node and the minimum.
 - **Left for SHIP-364.10:** the check of the move from a `shipfr` tarball install to `@oneneural/shipfr` ([moving from a tarball install](#the-npm-package-ship-198-decision-71)) needs the new name, which 364.10 gives the package.
 
+## 2026-12-11: The Release and CI workflows, as built (SHIP-364.9)
+
+SHIP-364.9 builds [the Release and CI workflows](#the-release-and-ci-workflows-ship-321-call-12). decision-82 (2-A) changes when CI runs: by hand only until the repo is public. The rest stands; these are the details the files settled:
+
+- **One Linux job checks and packs.** Release's `pack` job runs `pnpm check`'s steps in its order (build, web app, site, typecheck, lint, every test), then packs, so it installs and builds once.
+- **One smoke job, called twice.** The smoke test is a reusable workflow, `.github/workflows/smoke.yml`, given the runner and the minimum Node. Release calls it on `ubuntu-latest` and `windows-latest`; Platforms' `suite=smoke` calls it on Windows. On each runner one job runs the toolchain Node, then the minimum, as SHIP-364.8's Windows job did, so it installs once (playwright-core for `first-run.ts`, on the toolchain Node, since the workspace's `engines` refuse 24.16). The last line must name that runner's sandbox, `unshare` or `windows-firewall`. macOS joins the matrix once the repo is public; until then a Mac smokes a release before its tag.
+- **The Info-ZIP test is read from the report.** Release installs `zip` if the runner lacks it, runs the tests with `SHIPFR_TEST_REPORT`, and a step reads that test's status from `vitest.json` and fails unless it is `passed`, so the log names it.
+- **CI by hand, picking platforms.** `ci.yml` has `workflow_dispatch` alone, with `linux` (on by default), `windows` and `macos` booleans. Each job's `if` is true for any other event, so publication day only uncomments its `pull_request` and `push` triggers; `gh workflow enable CI` comes first, since a disabled workflow can't be dispatched either.
+- **Two jobs, not a matrix, for the platform suite.** A dispatch may pick Windows or macOS alone, and a job's `if` can't read its matrix value, so `windows` and `macos` are two jobs sharing their steps by a YAML anchor. Windows runs the tests in PowerShell, its default shell there, macOS in bash.
+- **The cost while private** (GitHub's prices of 2026-12-11): a Release run about $0.25 (about 30 Linux minutes and 9 Windows minutes); CI about $0.12 for Linux, $0.30 more for Windows and $1.55 more for macOS.
+
 ## Sources
 
 - SHIP-364's plan, the coordinator's go and the plan's calls answered in decision-77, 2026-12-09, in the tracker; decision-76 on Actions minutes.
