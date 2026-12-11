@@ -429,7 +429,10 @@ async function journey(): Promise<string> {
 	const told = shipfr(["doctor"], home);
 	check(
 		told.code === 5 &&
-			told.stdout.includes("fix: Add the folder holding the shipfr command to PATH") &&
+			// Windows names npm's shim and gives a PowerShell line (core's health.ts).
+			told.stdout.includes(
+				`fix: Add the folder holding ${windows ? "shipfr.cmd" : "the shipfr command"} to PATH`,
+			) &&
 			told.stdout.includes("nothing was changed"),
 		"doctor's human report shows each fix and says nothing was changed",
 		told,
