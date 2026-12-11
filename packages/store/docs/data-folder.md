@@ -119,6 +119,7 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
   Only the token's owner removes the lock.
   Removing a lock is a single unlink on every system, never retried, and the holder is read again before each try: a retry could remove the lock another process had just made in place of a stale one.
   A stale lock that can't be removed (on Windows, another program holding it open) is waited for as a live one, then `store.locked` says its holder no longer runs.
+  On Windows a lock another process is deleting stays until its last handle closes, and creating it meanwhile gives `EPERM`, `EACCES` or `EBUSY`: that is waited for as a live holder too, then `store.locked`, never `io.failure` (two agents taking turns meet it). Elsewhere those errors are a real refusal, `io.failure`.
   Two processes that find the same stale lock at the same moment can still race in the moment between one's read and its unlink; one-shot CLI runs make that rare, and the service becomes the single writer.
 - **Under the lock** the registry is read again, core decides (add, move, keep or refuse), and a change is written to a temporary file beside it, fsynced, renamed over `config.json`, and the folder fsynced.
   A crash leaves the old file or the new one, and at most a hidden `.config.json.<pid>.<random>.tmp`, safe to delete.
@@ -531,7 +532,7 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 
 | File | Holds | Written |
 | --- | --- | --- |
-| `service.lock` | The session, pid, host and start time | O_EXCL when the service starts, removed last when it stops |
+| `service.lock` | The session, pid, host and start time | O_EXCL when the service starts (on Windows a lock still being removed is tried again for about 1 s), removed last when it stops |
 | `service.json` | The record clients use: `schema_version` 1, the session, pid, host, `address` (`http://127.0.0.1:<port>`, also when the service listens on the network), `port`, the bearer `token`, the `read_token` ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#the-read-token-ship-190-call-1): a second bearer that calls only the reads; absent from an older service's record, which still reads) and the `version` | Atomically (temp, fsync, rename) once the port is bound; removed first when it stops |
 | `service.log` | One line each, through the funnel ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#private-logs-ship-105-call-6)): the start and stop lines, errors, an uncaught error's `crash` line and a library's `console` or Node's `warning` lines, secrets masked, at most 500 characters of message; never a request, a file's content or the token | Replaced at each start |
 

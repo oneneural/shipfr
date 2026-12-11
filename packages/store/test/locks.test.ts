@@ -1,6 +1,13 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { PortFailure } from "@shipfr/core";
@@ -9,6 +16,7 @@ import { childEnv } from "../../../test/child-env.ts";
 import { holdFile } from "../../../test/held-file.ts";
 import { skipped } from "../../../test/skips.ts";
 import { spawns } from "../../../test/timeouts.ts";
+import { type FileOps, plainFileOps } from "../src/file-ops.ts";
 import { createFileProjectLocks } from "../src/index.ts";
 import { tempFolder } from "./temp.ts";
 
@@ -201,4 +209,76 @@ describe("a project lock and its holder", spawns, () => {
 			).toBe("written");
 		},
 	);
+});
+
+// SHIP-364.8 (ADR 0036): on Windows a lock another writer is deleting stays until its last handle closes, and creating
+// it meanwhile gives EPERM (EACCES, or EBUSY while a scanner has it). Two agents taking turns met it in the smoke test's
+// no-Git journey as io.failure. It is the lock in flux: waited for within the lock's own deadline, then store.locked.
+describe("a project lock refused as held on Windows", () => {
+	const refused = (code: string): Error =>
+		Object.assign(new Error(`${code}: operation not permitted, open`), { code });
+
+	/** Node's open, except that the first `times` creates of the lock fail with `code`. */
+	function refusing(code: string, times: number): { open: FileOps["open"]; tries: () => number } {
+		let tries = 0;
+		return {
+			open: async (path, flags, mode) => {
+				tries += 1;
+				if (tries <= times) throw refused(code);
+				return plainFileOps.open(path, flags, mode);
+			},
+			tries: () => tries,
+		};
+	}
+
+	it.each(["EPERM", "EACCES", "EBUSY"])(
+		"waits through %s on the create and then runs the write, never io.failure",
+		async (code) => {
+			const { data, lock } = locks();
+			const open = refusing(code, 3);
+			const written = await createFileProjectLocks(data, {
+				...WAIT,
+				open: open.open,
+				platform: "win32",
+			}).withProjectLock(UID, async () => "written");
+			expect(written).toBe("written");
+			expect(open.tries()).toBe(4);
+			expect(existsSync(lock)).toBe(false);
+		},
+	);
+
+	it("gives store.locked with the lock's path once the deadline passes, never io.failure", async () => {
+		const { data, lock } = locks();
+		let ran = false;
+		const failure = await lockedFailure(
+			createFileProjectLocks(data, {
+				...WAIT,
+				open: refusing("EPERM", Number.POSITIVE_INFINITY).open,
+				platform: "win32",
+			}).withProjectLock(UID, async () => {
+				ran = true;
+			}),
+		);
+		expect(failure.error).toMatchObject({
+			code: "store.locked",
+			hint: HINT,
+			details: { path: lock },
+		});
+		expect(ran).toBe(false);
+	});
+
+	it("stays io.failure off Windows, where EPERM on a create is a real refusal", async () => {
+		const { data, lock } = locks();
+		const failure = await lockedFailure(
+			createFileProjectLocks(data, {
+				...WAIT,
+				open: refusing("EPERM", Number.POSITIVE_INFINITY).open,
+				platform: "linux",
+			}).withProjectLock(UID, async () => "never"),
+		);
+		expect(failure.error).toMatchObject({
+			code: "io.failure",
+			details: { path: lock, errno: "EPERM" },
+		});
+	});
 });
