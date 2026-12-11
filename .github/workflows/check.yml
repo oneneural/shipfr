@@ -4,10 +4,10 @@
 # will run. Each job uploads what it made as an artifact of the caller's run: `test-report-Linux-<shard>` and `tarball`,
 # which smoke.yml then installs. Third-party actions are pinned to commit SHAs (the version is in the comment).
 #
-# On GitHub's 2-core runner the whole suite takes about an hour (CI run 48722279417 finished 263 of 553 files in 30 min),
-# so it runs in 3 shards of about 20 min. Each job pays its own install and build (about 1 min each), so the workflow
-# takes about 60 Linux minutes; with the Ubuntu smoke test, a CI or Release run is about 65 to 70 Linux minutes, about
-# $0.40 while the repo is private ($0.006/min).
+# On GitHub's 2-core runner the whole suite takes about 80 minutes (CI run 48729724917's 3 shards took 30+, 29.7 and
+# 17.7 min), so it runs in 5 shards of about 16 min. Each job pays its own install and build (about 1 min each), so the
+# workflow takes about 95 Linux minutes, about $0.55 while the repo is private ($0.006/min); with the Ubuntu smoke test a
+# CI run is about 105 (about $0.63), and a Release run adds the Windows smoke test (about $0.09).
 name: Check
 
 on:
@@ -55,11 +55,12 @@ jobs:
     name: test (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
     # The test step is bounded below this, so a shard that hangs still leaves its console output and report.
-    timeout-minutes: 45
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        # Vitest splits the files by a hash of their paths, evenly by count (111 each), not by time.
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,8 +83,9 @@ jobs:
       # The zip reader's test reads an archive Info-ZIP's zip makes, and fails rather than skips without it in CI.
       - name: Install Info-ZIP's zip
         run: command -v zip || { sudo apt-get update && sudo apt-get install -y zip; }
+      # job-total is the matrix's size, so the shard count is written once, above.
       - name: Test
-        timeout-minutes: 30
+        timeout-minutes: 40
         env:
           SHIPFR_TEST_REPORT: reports
         run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
@@ -96,7 +98,8 @@ jobs:
           retention-days: 14
 
   # The zip reader's Info-ZIP test must have passed, not skipped, in whichever shard ran it: read from every shard's
-  # Vitest JSON report. A skip adds its reason to the title, hence the prefix; no match at all fails too.
+  # Vitest JSON report, wherever the download put it (a folder per artifact). A skip adds its reason to the title, hence
+  # the prefix; no report, or no match at all, fails too.
   report:
     needs: test
     runs-on: ubuntu-latest
@@ -108,7 +111,10 @@ jobs:
           path: reports
       - name: Check the Info-ZIP test passed
         run: |
-          status="$(jq -rs '[.[].testResults[].assertionResults[] | select(.title | startswith("reads archives zip makes, with the same names, bytes and times")) | .status] | join(",")' reports/*/vitest.json)"
+          mapfile -t files < <(find reports -name vitest.json | sort)
+          echo "Reports read: ${files[*]}"
+          test "${#files[@]}" -gt 0
+          status="$(jq -rs '[.[].testResults[].assertionResults[] | select(.title | startswith("reads archives zip makes, with the same names, bytes and times")) | .status] | join(",")' "${files[@]}")"
           echo "The Info-ZIP test (packages/store/test/zip-reader.test.ts): $status"
           test "$status" = passed
 

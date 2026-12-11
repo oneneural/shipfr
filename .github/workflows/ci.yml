@@ -4,9 +4,9 @@
 # proves what a tag of it will run. Third-party actions are pinned to commit SHAs (the version is in the comment).
 #
 # While the repo is private every minute is paid (decision-82, 2-A), so CI runs only by hand, the platforms picked:
-#   gh workflow run ci.yml --ref <branch>                                   # Linux only, about 65 to 70 min, about $0.40
+#   gh workflow run ci.yml --ref <branch>                                   # Linux only, about 105 min, about $0.63
 #   gh workflow run ci.yml --ref <branch> -f windows=true -f macos=true     # and the platform suite on both
-# The Linux minutes are spread over parallel jobs (3 test shards of about 20 min each), so a run ends in about 40 min.
+# The Linux minutes are spread over parallel jobs (5 test shards of about 16 min each), so a run ends in about 45 min.
 # On publication day (SHIP-364.11), uncomment `pull_request` and `push` below: every pull request and push to main then
 # runs all three, and the dispatch stays for a run by hand.
 name: CI
@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       linux:
-        description: "Linux: build, typecheck, lint, every test in 3 shards, the pack and the smoke test (about 65 to 70 min, about $0.40, at $0.006/min while private)"
+        description: "Linux: build, typecheck, lint, every test in 5 shards, the pack and the smoke test (about 105 min, about $0.63, at $0.006/min while private)"
         required: false
         default: true
         type: boolean
@@ -42,7 +42,7 @@ concurrency:
 
 jobs:
   # The Linux checks, the same workflow the Release workflow runs on a tag (check.yml): `pnpm check`'s steps with the
-  # tests in 3 shards, the Info-ZIP check and the pack.
+  # tests in 5 shards, the Info-ZIP check and the pack.
   check:
     # Every push and pull request runs each job; a dispatch runs those its inputs pick.
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.linux }}

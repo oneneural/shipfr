@@ -1,13 +1,13 @@
 # Pushing a tag v<version> that matches apps/shipfr's version runs the Linux checks CI runs (check.yml: `pnpm check`'s
-# steps with the tests in 3 shards, the Info-ZIP check, then the pack, once, on the contributor toolchain's Node
+# steps with the tests in 5 shards, the Info-ZIP check, then the pack, once, on the contributor toolchain's Node
 # (.node-version)), smoke-tests that tarball on Ubuntu and Windows on the package's minimum Node and the toolchain's
 # (smoke.yml), and only then creates a GitHub pre-release with the tarball and its SHA-256. Nothing is published to npm
 # (ADR 0002). How to cut one: docs/releasing.md. Third-party actions are pinned to commit SHAs (the version is in the
 # comment).
 #
-# While the repo is private every minute is paid (decision-80, decision-82): a release is about 65 to 70 Linux minutes
-# (check.yml about 60, each job paying its own install and build, and the Ubuntu smoke job about 10), about $0.40, plus
-# the Windows smoke job's 9 Windows minutes, about $0.09.
+# While the repo is private every minute is paid (decision-80, decision-82): a release is about 105 Linux minutes
+# (check.yml about 95, each job paying its own install and build, and the Ubuntu smoke job about 10), about $0.63, plus
+# the Windows smoke job's 9 Windows minutes, about $0.09: about $0.70 in all.
 name: Release
 
 on:
