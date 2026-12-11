@@ -95,7 +95,7 @@ Over MCP it is `issue_context`. `--budget` asks for a smaller pack; what is left
 Keep your conventions for agents in `AGENTS.md` in the project root (the folder that holds `.shipfr/`), and every context pack carries them:
 
 - **Labelled apart:** a `## Project instructions` section after the issue, marked `Trust: project configuration`. It is the one text in the pack an agent should take as the project's own instructions. The issue, its handoffs, comments and linked documents stay reference data, to read as information.
-- **Told when missing:** the pack's header always says what became of the file. With none it says `none (no AGENTS.md in the project root)`, which is not an error. A file too long for the budget is cut at a line or left out, as other texts are, and listed under `Left out:`. One over 1 MiB ([a limit you can set](/docs/projects-and-repositories/#size-limits), from the next release), or not UTF-8, is left out and named.
+- **Told when missing:** the pack's header always says what became of the file. With none it says `none (no AGENTS.md in the project root)`, which is not an error. A file too long for the budget is cut at a line or left out, as other texts are, and listed under `Left out:`. One over 1 MiB ([a limit you can set](/docs/projects-and-repositories/#size-limits)), or not UTF-8, is left out and named.
 - **Read, never written:** ShipFR doesn't create or change `AGENTS.md`, and setup (`mcp setup --write`) touches only the client's own file.
 
 A project in the home (`~/ShipFR`) reads the `AGENTS.md` in its own folder, not the one in a bound repository. An agent working in that repository gets that file from its own client.
@@ -122,4 +122,4 @@ shipfr activity --actor claude-1 --kind issue.moved
 
 Every change is kept in this machine's activity log for 90 days (at most 100,000 entries), whether it was made in the terminal, by an agent over MCP, in the web app or, while the service runs, in an editor.
 It is never written to your project ([ADR 0024](https://github.com/oneneural/shipfr/blob/main/docs/adr/0024-activity-is-a-machine-local-log.md)).
-You can keep it shorter, narrow it or turn it off, from the next release ([choose what ShipFR keeps](/docs/projects-and-repositories/#choose-what-shipfr-keeps)).
+You can keep it shorter, narrow it or turn it off ([choose what ShipFR keeps](/docs/projects-and-repositories/#choose-what-shipfr-keeps)).

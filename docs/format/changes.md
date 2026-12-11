@@ -16,7 +16,7 @@ Wording, examples and new corpus cases that pin what the spec already says get n
 
 ### 2026-12-10: format 1 is published
 
-- **First read by:** the first ShipFR release after 0.12.0-pre.1, the one whose changelog lists `shipfr project check`.
+- **First read by:** ShipFR 0.12.0-pre.2, the first release whose changelog lists `shipfr project check`.
 - **What:** this specification, its JSON Schemas and its conformance corpus describe format 1 from then on. Every file ShipFR has written is format 1.
 - **Before it,** format 1 was described by [ADR 0001](../adr/0001-file-format-v1.md) and its dated amendments.
   Where ShipFR's reading of a file changed so that the spec could follow the ADRs, [ADR 0037](../adr/0037-the-published-file-format-its-corpus-schemas-and-project-check.md#the-code-is-fixed) lists each change; where the spec follows the code, it says so too.

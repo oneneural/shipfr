@@ -169,22 +169,26 @@ In this order, against the installed tarball:
 | Where | When | What |
 | --- | --- | --- |
 | Your machine | Before every pull request and every tag | `pnpm check`, `pnpm release:pack` and `pnpm release:smoke`, one at a time; before a tag, the smoke test on a Mac too |
-| CI (`.github/workflows/ci.yml`) | By hand while the repo is private; on every pull request and push to `main` once it is public | Linux: `pnpm check`'s steps, the pack and the smoke test. Windows and macOS: the platform suite (`test/platform.ts`) |
-| Release (`.github/workflows/release.yml`) | On a `v*` tag | Linux: `pnpm check`'s steps and the pack. Ubuntu and Windows: the smoke test of that tarball on the toolchain and the minimum Node. Then the pre-release |
+| CI (`.github/workflows/ci.yml`) | By hand while the repo is private; on every pull request and push to `main` once it is public | Linux: `check.yml` (`pnpm check`'s steps, the tests in 5 shards, the Info-ZIP check, the pack), then the smoke test on Ubuntu. Windows and macOS: the platform suite (`test/platform.ts`) |
+| Release (`.github/workflows/release.yml`) | On a `v*` tag | The tag check, then the same `check.yml` as CI. Ubuntu and Windows: the smoke test of that tarball on the toolchain and the minimum Node. Then the pre-release |
 | Platforms (`.github/workflows/platforms.yml`) | By hand | Windows: the platform suite, every test, the files named, or the smoke test ([below](#run-the-tests-on-windows)) |
 
 While the repo is private every minute of a run is paid, so only a maintainer starts CI, picking the platforms (Linux alone by default):
 
 ```bash
-gh workflow run ci.yml --ref <branch>                                  # Linux: about 20 min
+gh workflow run ci.yml --ref <branch>                                  # Linux: about 105 min across its jobs, about $0.63
 gh workflow run ci.yml --ref <branch> -f linux=false -f windows=true   # the platform suite on Windows: about 30 min
 gh workflow run ci.yml --ref <branch> -f macos=true                    # Linux and the platform suite on macOS
 ```
 
-A Release run takes about 20 Linux minutes for the checks, 10 for the Ubuntu smoke test and 9 Windows minutes for the Windows one.
+On GitHub's 2-core runner every test takes about 80 minutes, so `check.yml` runs them in 5 shards (`pnpm test --shard=<i>/5`, the files split evenly by count, not by time) beside the typecheck and lint, then packs.
+Each of its jobs pays its own install and build (about 1 min), so it takes about 95 Linux minutes (about $0.55 while the repo is private), in about 30 of wall time.
+A CI run on Linux adds the Ubuntu smoke test (about 10 min): about 105 Linux minutes, about $0.63.
+A Release run is the same plus the Windows smoke test (9 Windows minutes, about $0.09): about $0.70.
+Because both run `check.yml`, a CI dispatch on a branch proves what its tag's Release run will check.
 Each job has a `timeout-minutes`, and the test and smoke steps a shorter one, so a run that hangs still leaves its log.
-The tests run with CI set, so a browser test without Chrome and the zip reader's Info-ZIP test without `zip` fail rather than skip on Linux; both workflows install `zip` if the runner lacks it, and in the Release workflow a step after the tests fails unless that test passed.
-`gh run download <run-id> -n test-report` gets a Release run's test report (`test-report-Linux`, `-Windows` or `-macOS` for CI's), and `-n smoke-logs-Linux` or `-n smoke-logs-Windows` its smoke test's output.
+The tests run with CI set, so a browser test without Chrome and the zip reader's Info-ZIP test without `zip` fail rather than skip on Linux; each test shard installs `zip` if the runner lacks it, and `check.yml`'s `report` job reads every shard's `vitest.json` and fails unless that test passed.
+`gh run download <run-id> -p 'test-report-Linux-*'` gets a CI or Release run's test reports, one folder per shard (`test-report-Windows` or `-macOS` for CI's platform suite), and `-n smoke-logs-Linux` or `-n smoke-logs-Windows` its smoke test's output.
 
 ## Run the release checks on a busy machine
 
@@ -247,7 +251,7 @@ gh workflow run platforms.yml -f suite=smoke                 # the smoke test on
    git push origin v0.2.0-pre.1
    ```
 
-3. The Release workflow (`.github/workflows/release.yml`) runs on the tag. It checks the tag is exactly `v` plus the version, then, on the toolchain Node, installs, builds (the web app and the site too), typechecks, lints, runs every test, checks the Info-ZIP test passed, and packs.
+3. The Release workflow (`.github/workflows/release.yml`) runs on the tag. It checks the tag is exactly `v` plus the version, then runs CI's `check.yml` on the toolchain Node: it builds (the web app and the site too), typechecks, lints, runs every test in 5 shards, checks the Info-ZIP test passed, and packs.
    It smoke-tests that tarball on Ubuntu and on Windows, each on the toolchain Node and the oldest supported Node ([above](#smoke-test-on-the-oldest-supported-node)).
    Only once every job has passed, it creates the pre-release `v0.2.0-pre.1` with `shipfr-0.2.0-pre.1.tgz` and `shipfr-0.2.0-pre.1.tgz.sha256`, with notes from the merged pull requests.
    Then add the same Thanks section at the end of those notes (Edit release on GitHub, or `gh release edit v0.2.0-pre.1 --notes-file <file>` with the notes and the section).

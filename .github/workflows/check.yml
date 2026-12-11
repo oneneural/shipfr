@@ -1,0 +1,157 @@
+# The Linux checks, one definition for CI and Release: `pnpm check`'s steps, the tests split into shards, a check that the
+# Info-ZIP test passed, then the pack. Called, never run alone: ci.yml calls it on a dispatch (and, once the repo is
+# public, on every pull request and push to main), release.yml on a tag, so a CI dispatch on a branch proves what its tag
+# will run. Each job uploads what it made as an artifact of the caller's run: `test-report-Linux-<shard>` and `tarball`,
+# which smoke.yml then installs. Third-party actions are pinned to commit SHAs (the version is in the comment).
+#
+# On GitHub's 2-core runner the whole suite takes about 80 minutes (CI run 48729724917's 3 shards took 30+, 29.7 and
+# 17.7 min), so it runs in 5 shards of about 16 min. Each job pays its own install and build (about 1 min each), so the
+# workflow takes about 95 Linux minutes, about $0.55 while the repo is private ($0.006/min); with the Ubuntu smoke test a
+# CI run is about 105 (about $0.63), and a Release run adds the Windows smoke test (about $0.09).
+name: Check
+
+on:
+  workflow_call:
+    outputs:
+      minimum:
+        description: "The package's minimum Node (engines.node), the smoke test's second Node"
+        value: ${{ jobs.pack.outputs.minimum }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Everything in `pnpm check` but the tests: the builds the typecheck reads, then the typecheck and the lint.
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The token stays out of .git/config while install, build, tests and the pack run.
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm build
+      - name: Build the web app
+        run: pnpm build:web
+      - name: Build the site
+        run: pnpm build:site
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Lint
+        run: pnpm lint
+
+  # Every test, one shard of the files each (Vitest's --shard, across every project, the file-event projects still last
+  # in each shard). The tests run on the toolchain Node only, since the source runs as TypeScript on it; the installed
+  # package's own Nodes are the smoke test's (ADR 0036, call 12).
+  test:
+    name: test (shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    # The test step is bounded below this, so a shard that hangs still leaves its console output and report.
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        # Vitest splits the files by a hash of their paths, evenly by count (111 each), not by time.
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm build
+      # Before the tests: the browser tests drive the built web app and the built site in the runner's Google Chrome,
+      # and fail rather than skip here (CI is set).
+      - name: Build the web app
+        run: pnpm build:web
+      - name: Build the site
+        run: pnpm build:site
+      # The zip reader's test reads an archive Info-ZIP's zip makes, and fails rather than skips without it in CI.
+      - name: Install Info-ZIP's zip
+        run: command -v zip || { sudo apt-get update && sudo apt-get install -y zip; }
+      # job-total is the matrix's size, so the shard count is written once, above.
+      - name: Test
+        timeout-minutes: 40
+        env:
+          SHIPFR_TEST_REPORT: reports
+        run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: test-report-Linux-${{ matrix.shard }}
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # The zip reader's Info-ZIP test must have passed, not skipped, in whichever shard ran it: read from every shard's
+  # Vitest JSON report, wherever the download put it (a folder per artifact). A skip adds its reason to the title, hence
+  # the prefix; no report, or no match at all, fails too.
+  report:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-report-Linux-*
+          path: reports
+      - name: Check the Info-ZIP test passed
+        run: |
+          mapfile -t files < <(find reports -name vitest.json | sort)
+          echo "Reports read: ${files[*]}"
+          test "${#files[@]}" -gt 0
+          status="$(jq -rs '[.[].testResults[].assertionResults[] | select(.title | startswith("reads archives zip makes, with the same names, bytes and times")) | .status] | join(",")' "${files[@]}")"
+          echo "The Info-ZIP test (packages/store/test/zip-reader.test.ts): $status"
+          test "$status" = passed
+
+  pack:
+    needs: [checks, report]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      minimum: ${{ steps.nodes.outputs.minimum }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm build
+      # The pack ships the built web app.
+      - name: Build the web app
+        run: pnpm build:web
+      - name: Pack the tarball
+        run: node apps/shipfr/scripts/pack.ts
+      # The installed package's minimum Node (engines.node, which pack.ts has checked is `>=X.Y.Z`), the smoke test's
+      # second Node.
+      - name: Name the minimum Node
+        id: nodes
+        run: echo "minimum=$(node -p 'require("./apps/shipfr/package.json").engines.node.slice(2)')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tarball
+          path: |
+            apps/shipfr/release/shipfr-*.tgz
+            apps/shipfr/release/shipfr-*.tgz.sha256
+          if-no-files-found: error
+          retention-days: 7

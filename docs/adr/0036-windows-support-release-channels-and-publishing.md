@@ -416,6 +416,12 @@ SHIP-364.9 builds [the Release and CI workflows](#the-release-and-ci-workflows-s
 - **CI by hand, picking platforms.** `ci.yml` has `workflow_dispatch` alone, with `linux` (on by default), `windows` and `macos` booleans. Each job's `if` is true for any other event, so publication day only uncomments its `pull_request` and `push` triggers; `gh workflow enable CI` comes first, since a disabled workflow can't be dispatched either.
 - **Two jobs, not a matrix, for the platform suite.** A dispatch may pick Windows or macOS alone, and a job's `if` can't read its matrix value, so `windows` and `macos` are two jobs sharing their steps by a YAML anchor. Windows runs the tests in PowerShell, its default shell there, macOS in bash.
 - **The cost while private** (GitHub's prices of 2026-12-11): a Release run about $0.25 (about 30 Linux minutes and 9 Windows minutes); CI about $0.12 for Linux, $0.30 more for Windows and $1.55 more for macOS.
+- **Then the tests in shards, one definition for CI and Release.** CI run 48722279417 stopped at its 30-min test bound with 263 of about 553 files done and none failed: on GitHub's 2-core runner the suite takes over an hour.
+  The Linux checks moved to a reusable workflow, `.github/workflows/check.yml`, which both CI and Release call, so a CI dispatch on a branch runs what its tag will.
+  Its jobs: `checks` (build, web app, site, typecheck, lint), `test` (a matrix of shards, `pnpm test --shard=<i>/<n>`), `report` (the Info-ZIP test's status read from every shard's `vitest.json`) and `pack`.
+  Release checks the tag in a job of its own first.
+- **5 shards, not 3.** CI run 48729724917 on 3 shards failed only by time: shard 3 hit its 30-min bound, shard 1 took 29.7 min and shard 2 17.7, so the suite is about 80 Linux minutes and Vitest's split (by a hash of the paths, even by count) is uneven in time.
+  With 5, each test step is bounded at 40 min and its job at 50. Each job pays its own install and build, so `check.yml` is about 95 Linux minutes (about $0.55), a CI run on Linux about 105 with the Ubuntu smoke test (about $0.63), and a release about $0.70 with the Windows smoke test.
 
 ## Sources
 

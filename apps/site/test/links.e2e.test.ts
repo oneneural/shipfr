@@ -38,17 +38,34 @@ describe.skipIf(browser === null)("reference and changelog", () => {
 		async (colorScheme) => {
 			const source = readFileSync(join(root, "CHANGELOG.md"), "utf8");
 			const released = source.match(/^## (?!\[?Unreleased\b)(.+)$/m)?.[1];
+			// Each entry's opening words, up to the first character that Markdown or its typography could change (code, a link,
+			// emphasis, a quote or a dash): the same on the page as in the source.
+			const opening = (section: string): string[] =>
+				section
+					.split("\n")
+					.filter((line) => line.startsWith("- "))
+					.map(
+						(line) =>
+							line
+								.slice(2)
+								.split(/[^\w ,]/)[0]
+								?.trim() ?? "",
+					)
+					.filter((words) => words.length >= 20);
+			const sections = source.split(/^## /m).slice(1);
+			const isUnreleased = (section: string): boolean => /^\[?Unreleased\b/.test(section);
+			const unreleased = sections.find(isUnreleased) ?? "";
+			const firstRelease = sections.find((section) => !isUnreleased(section)) ?? "";
 			const { page, close } = await openPage("/changelog/", { width: 320, colorScheme });
 			try {
 				const headings = await page.locator("main h2").allTextContents();
 				expect(headings[0]).toBe(released);
 				expect(headings).not.toContain("Unreleased");
-				expect(await page.locator("main").textContent()).toContain(
-					"Save the issue lists you look at often",
-				);
-				expect(await page.locator("main").textContent()).not.toContain(
-					"Import issues from Markdown",
-				);
+				const text = await page.locator("main").textContent();
+				expect(opening(firstRelease)[0]).toBeDefined();
+				expect(text).toContain(opening(firstRelease)[0]);
+				expect(text).toContain("Save the issue lists you look at often");
+				for (const words of opening(unreleased)) expect(text).not.toContain(words);
 				expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
 					320,
 				);
