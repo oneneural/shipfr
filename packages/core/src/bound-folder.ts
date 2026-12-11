@@ -1,7 +1,6 @@
 import type { BindingRoute, Outcome, ProjectDetail } from "@shipfr/contracts";
 import { failure } from "./outcome.ts";
-import { isInside } from "./paths.ts";
-import type { GitReader } from "./ports.ts";
+import type { GitReader, MachinePaths } from "./ports.ts";
 import { normalizeRemote } from "./repositories.ts";
 
 // Resolution rules 4 and 5 of ADR 0016: a folder no descriptor and no worktree rule places reaches the project that
@@ -21,6 +20,7 @@ export async function inBinding(
 	projects: readonly ProjectDetail[],
 	folder: string,
 	git: GitReader,
+	paths: MachinePaths,
 ): Promise<BoundFolder | null> {
 	const bound = projects.filter((project) =>
 		(project.repositories ?? []).some((repository) => repository.local !== null),
@@ -34,8 +34,8 @@ export async function inBinding(
 		for (const repository of project.repositories ?? []) {
 			if (repository.local?.common_dir !== here.commonDir) continue;
 			const base =
-				repository.path_base === null ? here.root : `${here.root}/${repository.path_base}`;
-			if (!isInside(base, folder)) continue;
+				repository.path_base === null ? here.root : paths.join(here.root, repository.path_base);
+			if (!paths.inside(base, folder)) continue;
 			matches.push({
 				project,
 				binding: { key: repository.key, path_base: repository.path_base, root: here.root },

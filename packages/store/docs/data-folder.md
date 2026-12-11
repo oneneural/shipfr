@@ -565,7 +565,7 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 - **`readJournal()`'s fork entries** also give the `project.fork` entry's planned copy folder and former UID, from its `planned` column (`NULL` read for a store older than that column).
 - **`createSealChecks(dataFolder)`:** `ReviewSeals.check` without its repair: a `review.key` whose mode is looser than 0600 is read as it is, never set back, so `project/reviews` changes no mode.
 - **`schemas`:** the runtime, index and activity schema versions this build knows, to compare with the headers `createDiagnosticsFiles` reads.
-- **`findShipfr({ path, entry, version })`:** the first executable `shipfr` on a PATH value, as a client starting `shipfr mcp start` finds it, and whether it is this one: the same file after links, or a wrapper script (a version manager's or package manager's shim) that names this entry. `mcp doctor` uses it too.
+- **`findShipfr({ path, entry, version, platform?, pathext? })`:** the first executable `shipfr` on a PATH value, as a client starting `shipfr mcp start` finds it, and whether it is this one: the same file after links, or a wrapper script (a version manager's or package manager's shim) that names this entry. On Windows a client starts it through `cmd /c` (ADR 0036, call 11), so it looks for `shipfr` with each PATHEXT extension (cmd's `.COM;.EXE;.BAT;.CMD` when unset), never the extensionless sh shim npm writes beside `shipfr.cmd`, and reads a `.cmd` shim's quoted paths, from its own folder (`%~dp0`, `%dp0%`) or absolute, as the entry it runs. `mcp doctor` uses it too.
 
 ## The compile cache
 

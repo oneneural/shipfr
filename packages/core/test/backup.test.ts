@@ -15,6 +15,7 @@ import {
 	type BackupPorts,
 	type BackupRowsRead,
 	createShipfr,
+	type MachinePaths,
 	type PortFailure,
 } from "../src/index.ts";
 import { MemoryArchives, MemoryShipfrFiles } from "./archive-memory.ts";
@@ -27,6 +28,7 @@ import {
 	memoryPorts,
 	uid,
 } from "./memory-ports.ts";
+import { WINDOWS_PATHS } from "./windows-paths.ts";
 
 // SHIP-345.3: `shipfr backup create` and `backup list` (ADR 0032). The content part as `export archive` writes it, the
 // runtime part beside it, the key only in its entry, a dry run that writes nothing, and every failure leaving nothing.
@@ -99,9 +101,12 @@ const EPOCH = {
 };
 
 class MemoryBackupFolder implements BackupFolder {
-	readonly path = BACKUPS;
+	readonly path: string;
 	ensured = 0;
 	files: BackupFileRead[] = [];
+	constructor(path: string = BACKUPS) {
+		this.path = path;
+	}
 	async ensure(): Promise<string> {
 		this.ensured += 1;
 		return this.path;
@@ -122,7 +127,15 @@ class MemoryKey implements BackupKeyReader {
 	}
 }
 
-function atlas(projectKey = "ATL") {
+/** Where the project and the data folder are, and the machine's path rules (none: `/`, as on macOS and Linux). */
+interface Place {
+	readonly root: string;
+	readonly backups: string;
+	readonly paths?: MachinePaths;
+}
+
+function atlas(projectKey = "ATL", place: Place = { root: ROOT, backups: BACKUPS }) {
+	const root = place.root;
 	const descriptor =
 		projectKey === "ATL" ? DESCRIPTOR : DESCRIPTOR.replace('key: "ATL"', `key: "${projectKey}"`);
 	const issue1 = issueText(1, {}, [
@@ -137,12 +150,12 @@ function atlas(projectKey = "ATL") {
 	);
 	const issue2 = issueText(2, { milestone_uid: `"${uid(500)}"` }, [`parent_uid: "${uid(1)}"`]);
 	const content = new MemoryContent()
-		.descriptor(ROOT, descriptor)
-		.issue(ROOT, "ATL-1-sign-in.md", issue1)
-		.issue(ROOT, "ATL-2-api.md", issue2)
-		.document(ROOT, "docs/guide.md", "# Guide\n")
-		.document(ROOT, "assets/sketch.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 7]))
-		.document(ROOT, "assets/big.png", new Uint8Array(10 * 1024 * 1024 + 1));
+		.descriptor(root, descriptor)
+		.issue(root, "ATL-1-sign-in.md", issue1)
+		.issue(root, "ATL-2-api.md", issue2)
+		.document(root, "docs/guide.md", "# Guide\n")
+		.document(root, "assets/sketch.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 7]))
+		.document(root, "assets/big.png", new Uint8Array(10 * 1024 * 1024 + 1));
 	const files = new MemoryShipfrFiles()
 		.set(".shipfr/project.md", descriptor)
 		.set(".shipfr/issues/ATL-1-sign-in.md", issue1)
@@ -153,7 +166,7 @@ function atlas(projectKey = "ATL") {
 		)
 		.set(".shipfr/reviews/ATL-1-r1.md", `---\nschema_version: 1\nissue_uid: "${uid(1)}"\n---\n`);
 	const archives = new MemoryArchives();
-	const folder = new MemoryBackupFolder();
+	const folder = new MemoryBackupFolder(place.backups);
 	const key = new MemoryKey();
 	let onRows: (() => void) | undefined;
 	let rows: BackupRowsRead = {
@@ -178,9 +191,10 @@ function atlas(projectKey = "ATL") {
 	};
 	const registry = new MemoryRegistry().with({
 		uid: ATLAS_UID,
-		path: ROOT,
+		path: root,
 		added_at: "2026-11-01T09:00:00Z",
 	});
+	if (place.paths !== undefined) Object.assign(content, { paths: place.paths });
 	const ports = memoryPorts(content, registry);
 	ports.agents.agents = [
 		{ name: "ship-cl", client: "claude-code", notes: null, added_at: "2026-11-01T09:00:00Z" },
@@ -603,6 +617,44 @@ describe("backup create", () => {
 			expect(archives.opened).toEqual([`${BACKUPS}/atlas-20261129T123456Z.zip`]);
 			expect(made.path).toBe(`${BACKUPS}/atlas-20261129T123456Z.zip`);
 		}
+	});
+
+	it("names the backup and checks its folder by the machine's rules: on Windows a path of its own, with \\", async () => {
+		const root = "C:\\Users\\dana\\ShipFR\\atlas";
+		const backups = "C:\\Users\\dana\\AppData\\Local\\shipfr\\backups";
+		const { api, archives } = atlas("ATL", { root, backups, paths: WINDOWS_PATHS });
+		const made = ok(await api.createBackup({ scope: { cwd: root, project: "ATL" } }));
+		expect(made.path).toBe(`${backups}\\ATL-20261129T123456Z.zip`);
+		expect(archives.committed).toBe(true);
+		// The real path Windows gives may differ in case: still backups/ itself.
+		archives.existing.add(made.path ?? "");
+		archives.real = (target) => target.toLowerCase();
+		expect(ok(await api.createBackup({ scope: { cwd: root, project: "ATL" } })).path).toBe(
+			`${backups}\\ATL-20261129T123456Z-2.zip`,
+		);
+		// A file whose real path is elsewhere is still refused.
+		archives.real = (target) => target.replace("\\backups\\", "\\elsewhere\\");
+		const outside = await api.createBackup({ scope: { cwd: root, project: "ATL" } });
+		expect(outside.ok ? null : outside.error.code).toBe("internal");
+	});
+
+	it("refuses an --output in .shipfr on Windows, by either separator and any case", async () => {
+		const root = "C:\\Users\\dana\\ShipFR\\atlas";
+		const backups = "C:\\Users\\dana\\AppData\\Local\\shipfr\\backups";
+		for (const out of [
+			`${root}\\.shipfr\\backup.zip`,
+			"c:/users/dana/shipfr/atlas/.SHIPFR/b.zip",
+		]) {
+			const { api, archives } = atlas("ATL", { root, backups, paths: WINDOWS_PATHS });
+			const outcome = await api.writeBackup({ scope: { cwd: root, project: "ATL" }, output: out });
+			expect(outcome.ok ? null : outcome.error.code, out).toBe("invalid_input");
+			expect(archives.aborted).toBe(true);
+		}
+		const { api } = atlas("ATL", { root, backups, paths: WINDOWS_PATHS });
+		const beside = "C:\\Users\\dana\\ShipFR\\atlas-backup.zip";
+		expect(
+			ok(await api.writeBackup({ scope: { cwd: root, project: "ATL" }, output: beside })).path,
+		).toBe(beside);
 	});
 
 	it("writes nothing when the opened file's real folder isn't backups/ itself", async () => {

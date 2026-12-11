@@ -284,6 +284,8 @@ async function shipfrCheck(deps: McpDoctorDeps): Promise<{ ran: Ran; found: stri
 		path: deps.env.PATH ?? "",
 		entry: deps.entry,
 		version: deps.version,
+		platform: deps.platform ?? osPlatform(),
+		...(deps.env.PATHEXT === undefined ? {} : { pathext: deps.env.PATHEXT }),
 	});
 	const judged = pathCheck(located);
 	const details = judged.details as Record<string, unknown>;

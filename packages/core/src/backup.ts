@@ -31,7 +31,7 @@ import {
 	digestOf,
 	ENTRY_OVERHEAD,
 	existsError,
-	isWithin,
+	inShipfrFolder,
 	type Planned,
 	planContent,
 	writeContent,
@@ -39,12 +39,14 @@ import {
 import { auditLinks } from "./link-audit.ts";
 import { listDocLinks } from "./link-problems.ts";
 import { failure, success } from "./outcome.ts";
+import { pathsOf } from "./paths.ts";
 import type {
 	AgentStore,
 	ArchiveOpen,
 	ArchiveSink,
 	BackupPorts,
 	ContentReader,
+	MachinePaths,
 	RegistryReader,
 	ReviewSeals,
 	RuntimeStore,
@@ -118,7 +120,7 @@ export async function createBackup(
 		const target = ask.output;
 		const open = await backup.writer.open(target, { private: true });
 		if (open.kind === "exists") return existsError(target, "backup");
-		if (isWithin(`${project.path}/.shipfr`, open.real)) {
+		if (inShipfrFolder(pathsOf(ports.content), project, open.real)) {
 			await open.sink.abort();
 			return failure(
 				"invalid_input",
@@ -204,7 +206,9 @@ async function backUp(
 		return success(answer(part, null, null), part.warnings);
 	}
 
-	const target = given ?? (await openInFolder(backup, project, rows.createdAt, ask.suffix));
+	const target =
+		given ??
+		(await openInFolder(backup, pathsOf(ports.content), project, rows.createdAt, ask.suffix));
 	if (target.kind !== "opened") {
 		return target.kind === "exists"
 			? existsError(target.path, "backup")
@@ -270,13 +274,14 @@ function outsideError(path: string): Outcome<BackupCreated> {
  */
 async function openInFolder(
 	backup: BackupPorts,
+	paths: MachinePaths,
 	project: ProjectDetail,
 	createdAt: string,
 	suffix: BackupAsk["suffix"],
 ): Promise<Target | { readonly kind: "exists" | "outside"; readonly path: string }> {
 	const stamp = createdAt.replace(/[-:]/g, "").replace(/\.\d+/, "");
 	const name = `${fileKey(project)}-${stamp}${suffix === undefined ? "" : `-${suffix}`}`;
-	const base = `${backup.folder.path}/${name}`;
+	const base = paths.join(backup.folder.path, name);
 	// fileKey gives only letters, digits, `.`, `_` and `-`; this holds the line however it is changed.
 	if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(name) || name.includes("..")) {
 		return { kind: "outside", path: `${base}.zip` };
@@ -286,7 +291,7 @@ async function openInFolder(
 	for (let n = 2; n <= 1000; n++) {
 		const open = await backup.writer.open(path, { private: true });
 		if (open.kind === "opened") {
-			if (folderOfPath(open.real) !== folder) {
+			if (!paths.same(folderOfPath(open.real), folder)) {
 				await open.sink.abort();
 				return { kind: "outside", path };
 			}
@@ -297,9 +302,9 @@ async function openInFolder(
 	return { kind: "exists", path };
 }
 
-/** The folder of an absolute path. */
+/** The folder of an absolute machine path, cut at its last separator (`\` or `/` on Windows, `/` elsewhere). */
 function folderOfPath(path: string): string {
-	return path.slice(0, path.lastIndexOf("/"));
+	return path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
 }
 
 /**

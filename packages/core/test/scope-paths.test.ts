@@ -1,18 +1,11 @@
-import { win32 } from "node:path";
 import type { ProjectDetail } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import type { ContentReader, GitReader, MachinePaths } from "../src/ports.ts";
+import type { ContentReader, GitReader } from "../src/ports.ts";
 import { resolveProject } from "../src/scope.ts";
+import { WINDOWS_PATHS as WINDOWS } from "./windows-paths.ts";
 
 // A command finds its project by the machine path rules the content reader carries (ADR 0036, call 7): on Windows a
 // path names a registered project in any case and with either separator (SHIP-364.3).
-
-const fold = (path: string): string => win32.normalize(path).replace(/\\+$/, "").toLowerCase();
-const WINDOWS: MachinePaths = {
-	resolve: (cwd, ref) => win32.resolve(cwd, ref),
-	same: (a, b) => fold(a) === fold(b),
-	inside: (root, path) => fold(path) === fold(root) || fold(path).startsWith(`${fold(root)}\\`),
-};
 
 const project = (path: string, state: ProjectDetail["state"]): ProjectDetail =>
 	({

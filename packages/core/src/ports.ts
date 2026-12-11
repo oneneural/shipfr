@@ -32,6 +32,7 @@ import type {
 } from "@shipfr/contracts";
 import type { BodyLineEdit, NestedMapping, NewExecutionEntry } from "@shipfr/markdown";
 import type { SecretPolicy } from "./secret-writes.ts";
+import type { FixShell } from "./shell-words.ts";
 
 /**
  * The interfaces core needs from the outside world. Adapters implement them (the store for files, the app for the
@@ -180,6 +181,11 @@ export interface MachinePaths {
 	same(a: string, b: string): boolean;
 	/** True when `path` is `root` or inside it. */
 	inside(root: string, path: string): boolean;
+	/**
+	 * The machine path of `parts` inside `folder`: each part a `/`-separated path such as `.shipfr/issues` or a file's
+	 * name, joined with this system's separator (`C:\work\atlas\.shipfr\issues` on Windows), never with a literal `/`.
+	 */
+	join(folder: string, ...parts: readonly string[]): string;
 }
 
 /** Reading project files. Read operations get only this, so they can't write (SHIP-45). */
@@ -2609,6 +2615,11 @@ export interface Ports {
 export interface HealthPorts {
 	/** The process the report is made in, which decides the `install` checks. */
 	readonly ranIn: HealthRanIn;
+	/**
+	 * The shell a fix is written for, as a person pastes it: PowerShell on Windows, its default shell (ADR 0036), from
+	 * the platform `bin.ts` reads. None: sh.
+	 */
+	readonly shell?: FixShell;
 	/** The data folder itself, looked at without following it. */
 	inspectFolder(): Promise<HealthFolder>;
 	/** The schema version this ShipFR writes in each SQLite store: a file with a higher one is newer. */

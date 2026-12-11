@@ -101,7 +101,7 @@ No problems found, 1 warning, 14 ok; nothing was changed.
 ```
 
 - It checks Node, `shipfr` on `PATH`, your MCP clients' entries, the data folder and its stores, the service, each project (its files, format, Git branch, copies in the home, attached checkouts, unfinished writes and forks, repository bindings, and in a fork its carried reviews and records), its document links and the search index.
-- Each problem has a code and a fix: a command to run, or one step. Run each, then `shipfr doctor` again.
+- Each problem has a code and a fix: a command to run, or one step. Run each, then `shipfr doctor` again. On Windows each command is written for PowerShell, the default shell there, and a path in it is quoted as PowerShell reads it.
 - It changes nothing: no file, no service started or stopped, no index rebuilt. It exits 5 when something fails, and 0 when there are only warnings.
 - On a new machine it warns that ShipFR isn't set up yet, until your first `shipfr project add`.
 - Your data folder holds the service's tokens and keys, so it must be yours alone. On macOS and Linux that is mode 0700. On Windows ShipFR sets the folder's access list when it makes the folder (you, SYSTEM and Administrators), and the doctor fails a folder that lets anyone else in, with the `icacls` command that fixes it.

@@ -23,11 +23,13 @@ import { exclusionsOf } from "./exclusions.ts";
 import { isImageName } from "./images.ts";
 import { contentLimits } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
+import { pathsOf } from "./paths.ts";
 import {
 	type ArchivePorts,
 	type ArchiveSink,
 	type ContentReader,
 	type DocumentFile,
+	type MachinePaths,
 	PortFailure,
 	type ShipfrFilesReader,
 } from "./ports.ts";
@@ -165,7 +167,7 @@ async function writeArchive(
 	target: string,
 	real: string,
 ): Promise<Outcome<ArchiveExport>> {
-	if (isWithin(`${project.path}/.shipfr`, real)) {
+	if (inShipfrFolder(pathsOf(content), project, real)) {
 		return failure(
 			"invalid_input",
 			`${target} is inside the project's .shipfr folder, which holds only project files.`,
@@ -779,8 +781,9 @@ function rootName(path: string): string {
 	return (segments.at(-1) ?? "project").normalize("NFC");
 }
 
-export function isWithin(folder: string, path: string): boolean {
-	return path === folder || path.startsWith(`${folder}/`);
+/** Whether `real`, a machine path, is in the project's `.shipfr` folder, by this system's path rules (ADR 0036). */
+export function inShipfrFolder(paths: MachinePaths, project: ProjectDetail, real: string): boolean {
+	return paths.inside(paths.join(project.path, ".shipfr"), real);
 }
 
 export function digestOf(bytes: Uint8Array): string {

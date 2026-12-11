@@ -95,7 +95,7 @@ export async function resolveProject(
 	if (found?.kind === "moved") return { ok: false, error: found.error };
 	// A nearer descriptor, registered or not, always decides (ADR 0016, call 3): bindings only for a folder in none.
 	if (found === null && folder !== null) {
-		const bound = await inBinding(projects, folder, git);
+		const bound = await inBinding(projects, folder, git, pathsOf(content));
 		if (bound?.kind === "ambiguous") return bound.outcome;
 		if (bound?.kind === "project") {
 			return { ok: true, value: bound.project, warnings: [], binding: bound.binding };

@@ -115,6 +115,11 @@ const PLATFORM_OTHERS: readonly {
 		row: "private files",
 		files: ["packages/store/test/windows-acl.test.ts", "apps/shipfr/test/data-folder-acl.test.ts"],
 	},
+	{
+		// Each finding planted and its fix run as printed, in PowerShell on Windows (SHIP-364.14).
+		row: "doctor",
+		files: ["apps/shipfr/test/doctor.test.ts", "packages/store/test/find-shipfr.test.ts"],
+	},
 ];
 
 /** Every file of the platform suite, once each. */

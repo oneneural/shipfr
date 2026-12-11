@@ -2,7 +2,7 @@ import type { Stats } from "node:fs";
 import { constants } from "node:fs";
 import { access, copyFile, lstat, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
 import type {
 	HealthFolder,
@@ -164,22 +164,41 @@ function forkOf(planned: string | null): { folder: string; from: string } | null
 /**
  * This `shipfr` and the first one on `path` (a PATH value), as a client that starts `shipfr mcp start` finds it. The
  * one on PATH is this one when it is the same file, or a wrapper script naming it (version managers' and package
- * managers' shims).
+ * managers' shims). On Windows a client starts it through `cmd /c` (ADR 0036, call 11), which runs only a name with an
+ * extension from PATHEXT, such as npm's `shipfr.cmd`, never the extensionless sh shim npm writes beside it.
  */
 export async function findShipfr(input: {
 	readonly path: string;
 	readonly entry: string | undefined;
 	readonly version: string;
+	/** Whose lookup: `cmd /c`'s on win32. Default: this system's. */
+	readonly platform?: NodeJS.Platform;
+	/** PATHEXT on Windows; cmd's own default when unset. */
+	readonly pathext?: string;
 }): Promise<ShipfrOnPath> {
+	const windows = (input.platform ?? process.platform) === "win32";
 	const self =
 		input.entry === undefined || input.entry === ""
 			? null
 			: await realpath(input.entry).catch(() => input.entry ?? null);
-	const found = await onPath("shipfr", input.path);
+	const names = windows ? windowsNames("shipfr", input.pathext) : ["shipfr"];
+	const found = await onPath(names, input.path);
 	if (found === null) return { version: input.version, self, onPath: null, same: false };
 	const real = await realpath(found).catch(() => found);
-	const same = self === null || real === self || (await wraps(found, self));
+	const same = self === null || real === self || (await wraps(found, self, windows));
 	return { version: input.version, self, onPath: found, same };
+}
+
+/** cmd's PATHEXT when the environment has none. */
+const PATHEXT_DEFAULT = ".COM;.EXE;.BAT;.CMD";
+
+/** The names cmd tries for `name` in each folder, in PATHEXT's order (lower case: Windows' names ignore case). */
+function windowsNames(name: string, pathext: string | undefined): string[] {
+	const extensions = (pathext === undefined || pathext.trim() === "" ? PATHEXT_DEFAULT : pathext)
+		.split(";")
+		.map((ext) => ext.trim().toLowerCase())
+		.filter((ext) => /^\.[a-z0-9]+$/.test(ext));
+	return extensions.map((ext) => `${name}${ext}`);
 }
 
 /** The most of a wrapper script `wraps` reads: shims are a few hundred bytes. */
@@ -187,9 +206,10 @@ const WRAPPER_BYTES = 64 * 1024;
 
 /**
  * Whether `script` is a wrapper that runs `entry`: a text file starting with `#!` that names it, by an absolute path
- * or one relative to the script's folder (`$basedir/...`, as pnpm's and npm's shims write it), symlinks resolved.
+ * or one relative to the script's folder (`$basedir/...`, as pnpm's and npm's shims write it), symlinks resolved. On
+ * Windows, a `.cmd` or `.bat` file naming it in double quotes (`cmdShimPaths`).
  */
-async function wraps(script: string, entry: string): Promise<boolean> {
+async function wraps(script: string, entry: string, windows: boolean): Promise<boolean> {
 	let text: string;
 	try {
 		if ((await stat(script)).size > WRAPPER_BYTES) return false;
@@ -197,8 +217,14 @@ async function wraps(script: string, entry: string): Promise<boolean> {
 	} catch {
 		return false;
 	}
-	if (!text.startsWith("#!")) return false;
 	const folder = dirname(script);
+	if (windows && /\.(cmd|bat)$/i.test(script)) {
+		for (const path of cmdShimPaths(text, folder)) {
+			if ((await realpath(path).catch(() => null)) === entry) return true;
+		}
+		return false;
+	}
+	if (!text.startsWith("#!")) return false;
 	const named = new Set<string>();
 	for (const [, base, path] of text.matchAll(
 		/(\$\{?basedir\}?|\$\(dirname "\$0"\))?(\/[^\s"'`;|&<>()$]+)/g,
@@ -212,17 +238,37 @@ async function wraps(script: string, entry: string): Promise<boolean> {
 	return false;
 }
 
-/** The first executable `name` on a PATH, as a shell finds it; null when there is none. */
-async function onPath(name: string, path: string): Promise<string | null> {
+/**
+ * The paths a Windows `.cmd` shim in `folder` names in double quotes: from its own folder through `%~dp0` (pnpm's) or
+ * `%dp0%` (npm's), or absolute. Anything else in quotes, such as `%_prog%`, names no file.
+ */
+function cmdShimPaths(text: string, folder: string): string[] {
+	const named: string[] = [];
+	// Each quoted string of a line, in order, so a closing quote never opens the next one.
+	for (const [, quoted = ""] of text.matchAll(/"([^"\r\n]*)"/g)) {
+		const relative = /^(?:%~dp0|%dp0%)([^%]+)$/.exec(quoted)?.[1];
+		if (relative !== undefined) {
+			named.push(join(folder, ...relative.split(/[\\/]/).filter((s) => s !== "")));
+		} else if (!quoted.includes("%") && win32.isAbsolute(quoted)) {
+			named.push(quoted);
+		}
+	}
+	return named;
+}
+
+/** The first executable of `names` on a PATH, folder by folder, as a shell finds it; null when there is none. */
+async function onPath(names: readonly string[], path: string): Promise<string | null> {
 	for (const folder of path.split(delimiter)) {
 		if (folder === "") continue;
-		const candidate = join(folder, name);
-		try {
-			if (!(await stat(candidate)).isFile()) continue;
-			await access(candidate, constants.X_OK);
-			return candidate;
-		} catch {
-			// Not here.
+		for (const name of names) {
+			const candidate = join(folder, name);
+			try {
+				if (!(await stat(candidate)).isFile()) continue;
+				await access(candidate, constants.X_OK);
+				return candidate;
+			} catch {
+				// Not here.
+			}
 		}
 	}
 	return null;
