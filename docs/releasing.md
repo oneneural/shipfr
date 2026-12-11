@@ -296,7 +296,7 @@ A staged version stays private until it is approved: until then nothing reaches 
 ### Switch it on
 
 The job runs only when the repository variable `NPM_PUBLISH` is `true`, and is skipped otherwise, so a tag cut before then makes its GitHub Release and nothing else.
-npm's OIDC publish works only once the repo is public, and only for a workflow npm trusts, so switch it on on publication day, after the repo is public, in this order (the npm steps by a maintainer who owns the package, on npmjs.com with 2FA):
+npm's OIDC publish works only once the repo is public, and only for a workflow npm trusts, so switch it on on publication day, after the repo is public, in this order (the npm steps by a maintainer who owns the package, on npmjs.com with 2FA; they are steps 7 to 13 of [publication day](#publication-day)):
 
 1. On `@oneneural/shipfr`'s settings page, add the trusted publisher: GitHub Actions, organization `oneneural`, repository `shipfr`, workflow `release.yml`, allowed to stage a publish. Do it right before the tag: a trusted publisher not used within 2 days expires.
 2. Turn the job on:
@@ -345,6 +345,130 @@ npm install -g @oneneural/shipfr
 ```
 
 Projects and ShipFR's data folder are untouched by either. A machine that installs each release, such as a home server, needs this once.
+
+## Publication day
+
+The day the repository goes public and the beta, `0.13.0-beta.1`, is published to npm ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md#when-the-repo-goes-public-call-5)). It happens once, in this order, and each step waits for the one before it.
+Until then CI runs only by hand, macOS is checked on a Mac, a tag publishes nothing to npm, and the docs say Windows hasn't been tested yet.
+
+Two people act:
+
+- **The owner:** the maintainer who holds the repository's admin rights and owns `@oneneural/shipfr` on npm, signed in with 2FA.
+- **A maintainer:** whoever cuts the release, with `gh` signed in to the repository.
+
+Before the day, two pull requests wait, open:
+
+- **The support claim:** the pages that say ShipFR supports Windows. It merges at step 6, only once every test has passed on Windows.
+- **The beta:** a maintainer's release pull request ([cut a release](#cut-a-release), step 1, with `0.13.0-beta.1`), its local checks run. It merges at step 8.
+
+1. **The license** (the owner). Confirm the license the repository goes public under. `LICENSE`, the `license` field of `apps/shipfr/package.json`, the README and CONTRIBUTING.md say AGPL-3.0-or-later; another choice changes all four in a pull request first.
+
+   ```bash
+   head -2 LICENSE && node -p "require('./apps/shipfr/package.json').license"
+   ```
+
+2. **The repository public** (the owner). From here GitHub's standard runners cost nothing.
+
+   ```bash
+   gh repo edit oneneural/shipfr --visibility public --accept-visibility-change-consequences
+   gh repo view oneneural/shipfr --json visibility   # "PUBLIC"
+   ```
+
+3. **CI on every push and pull request** (a maintainer). Enable CI if it is off, since a disabled workflow runs on no event:
+
+   ```bash
+   gh workflow list --repo oneneural/shipfr --all   # CI must say active
+   gh workflow enable ci.yml --repo oneneural/shipfr
+   ```
+
+   Then open a pull request that uncomments `pull_request` and `push` in the `on:` of `.github/workflows/ci.yml`, and adds `macos-latest` to `release.yml`'s smoke matrix, with `smoke.yml` expecting `sandbox-exec` in the last line on macOS. Merge it once the pull request's own CI run passes.
+
+4. **The first CI run on `main`** (a maintainer). The merge runs CI on `main`: its Linux, Windows and macOS jobs must all pass. The macOS job runs here for the first time.
+
+   ```bash
+   gh run list --repo oneneural/shipfr --workflow ci.yml --branch main --event push --limit 1
+   gh run watch <run-id> --repo oneneural/shipfr --exit-status
+   ```
+
+5. **Every test on Windows, once** (a maintainer). Before ShipFR says it supports Windows, the whole suite runs once on Windows, not only the platform suite ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md#the-platform-suite-and-where-it-runs-ship-197-call-1)). macOS's platform suite ran in step 4's CI run; run it again alone if that job was cancelled.
+
+   ```bash
+   gh workflow run platforms.yml --repo oneneural/shipfr -f suite=full
+   gh run list --repo oneneural/shipfr --workflow platforms.yml --limit 1
+   gh run watch <run-id> --repo oneneural/shipfr --exit-status
+   gh workflow run ci.yml --repo oneneural/shipfr --ref main -f linux=false -f macos=true   # macOS again, only if needed
+   ```
+
+   A failure in step 4 or 5 stops the day: file each failing test as an issue, fix it in a pull request, and run that step again.
+
+6. **The support claim merged** (a maintainer), only once step 5 has passed. The merge deploys the site with the claim.
+
+   ```bash
+   gh pr merge <claim-pr> --repo oneneural/shipfr --squash
+   ```
+
+7. **The trusted publisher** (the owner), right before the tag: one unused for 2 days expires. On the package's settings page on npmjs.com, or from a terminal signed in to npm (npm 11.15.0 or later):
+
+   ```bash
+   npm trust github @oneneural/shipfr --repo oneneural/shipfr --file release.yml --allow-stage-publish
+   npm trust list @oneneural/shipfr
+   ```
+
+8. **Publishing on, and the beta merged** (a maintainer). Turn the publish job on, then rebase the beta's pull request on `main`, moving the claim's CHANGELOG lines from Unreleased under the beta's heading, and merge it once its CI run passes.
+
+   ```bash
+   gh variable set NPM_PUBLISH --repo oneneural/shipfr --body true
+   gh variable list --repo oneneural/shipfr   # NPM_PUBLISH  true
+   ```
+
+9. **The beta tag** (a maintainer). Tag the merge commit ([cut a release](#cut-a-release), step 2) and watch the Release run: its `publish` job ends with `+ @oneneural/shipfr@0.13.0-beta.1 (staged)`.
+
+   ```bash
+   git switch main && git pull --ff-only
+   node apps/shipfr/scripts/release-tag.ts v0.13.0-beta.1
+   git tag v0.13.0-beta.1 && git push origin v0.13.0-beta.1
+   gh run list --repo oneneural/shipfr --workflow release.yml --limit 1
+   gh run watch <run-id> --repo oneneural/shipfr --exit-status
+   ```
+
+10. **The approval** (the owner, with 2FA), as [above](#approve-the-staged-version):
+
+    ```bash
+    npm stage list @oneneural/shipfr
+    npm stage approve <stage-id>
+    ```
+
+11. **The beta under `latest`** (a maintainer):
+
+    ```bash
+    npm view @oneneural/shipfr dist-tags   # latest: '0.13.0-beta.1'
+    ```
+
+12. **npm's bytes are the Release's** (a maintainer). Download the Release's tarball, check its SHA-256, compare npm's tarball with it, then install from npm in a throwaway prefix:
+
+    ```bash
+    cd "$(mktemp -d)"
+    gh release download v0.13.0-beta.1 --repo oneneural/shipfr --pattern 'shipfr-*'
+    shasum -a 256 -c shipfr-0.13.0-beta.1.tgz.sha256
+    npm pack @oneneural/shipfr@0.13.0-beta.1 && cmp oneneural-shipfr-0.13.0-beta.1.tgz shipfr-0.13.0-beta.1.tgz
+    npm install -g @oneneural/shipfr@0.13.0-beta.1 --prefix "$PWD/p" && p/bin/shipfr --version   # 0.13.0-beta.1
+    ```
+
+13. **Tokens off** (the owner). On npmjs.com, set the package's publishing access to "Require two-factor authentication and disallow tokens". Trusted publishing keeps working.
+14. **The placeholders deprecated** (the owner, with 2FA):
+
+    ```bash
+    npm deprecate "@oneneural/shipfr@<=0.0.2" "A placeholder: install the latest version"
+    npm view @oneneural/shipfr@0.0.2 deprecated
+    ```
+
+15. **The site** (a maintainer). The beta's version change rebuilt [shipfr.dev](https://shipfr.dev/) from `main` ([apps/site](../apps/site/README.md#deploy-cloudflare-workers-builds)). Check that the changelog shows the beta, the install page gives `npm install -g @oneneural/shipfr` and the support claim, and a link from the docs into this repository opens without signing in:
+
+    ```bash
+    curl -fsS https://shipfr.dev/changelog/ | grep -c '0.13.0-beta.1'
+    curl -fsS https://shipfr.dev/docs/install/ | grep -c 'Windows 10 and 11'
+    curl -fsSI https://github.com/oneneural/shipfr/blob/main/docs/releasing.md | head -1   # HTTP/2 200
+    ```
 
 ## When it fails
 
