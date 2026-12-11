@@ -71,7 +71,7 @@ const included = (root: string, files: readonly string[]): string[] =>
 	platform ? files.filter((file) => platformFiles(root).includes(file)) : [...files];
 
 // SHIPFR_TEST_REPORT=<folder> also writes the run's JSON report and its skips with their reasons there, for a run on a
-// machine nobody can look at (.github/workflows/platforms.yml). Unset, only the console report.
+// machine nobody can look at (.github/workflows/platforms.yml, check.yml and ci.yml). Unset, only the console report.
 const reportFolder = process.env.SHIPFR_TEST_REPORT?.trim() ?? "";
 const reporters: Pick<InlineConfig, "reporters"> =
 	reportFolder === ""

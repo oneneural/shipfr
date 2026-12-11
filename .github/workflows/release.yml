@@ -1,11 +1,13 @@
-# Pushing a tag v<version> that matches apps/shipfr's version runs `pnpm check`'s steps and packs the tarball once on the
-# contributor toolchain's Node (.node-version), smoke-tests that tarball on Ubuntu and Windows on the package's minimum
-# Node and the toolchain's (smoke.yml), and only then creates a GitHub pre-release with the tarball and its SHA-256.
-# Nothing is published to npm (ADR 0002). How to cut one: docs/releasing.md. Third-party actions are pinned to commit
-# SHAs (the version is in the comment).
+# Pushing a tag v<version> that matches apps/shipfr's version runs the Linux checks CI runs (check.yml: `pnpm check`'s
+# steps with the tests in 3 shards, the Info-ZIP check, then the pack, once, on the contributor toolchain's Node
+# (.node-version)), smoke-tests that tarball on Ubuntu and Windows on the package's minimum Node and the toolchain's
+# (smoke.yml), and only then creates a GitHub pre-release with the tarball and its SHA-256. Nothing is published to npm
+# (ADR 0002). How to cut one: docs/releasing.md. Third-party actions are pinned to commit SHAs (the version is in the
+# comment).
 #
-# While the repo is private every minute is paid (decision-80, decision-82): a release costs about $0.25, the check job
-# about 20 Linux minutes, the Ubuntu smoke job about 10, and the Windows smoke job about 9 Windows minutes.
+# While the repo is private every minute is paid (decision-80, decision-82): a release is about 65 to 70 Linux minutes
+# (check.yml about 60, each job paying its own install and build, and the Ubuntu smoke job about 10), about $0.40, plus
+# the Windows smoke job's 9 Windows minutes, about $0.09.
 name: Release
 
 on:
@@ -20,80 +22,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The same checks as `pnpm check`, each as its own step, then the pack. The tests run on the toolchain Node only, since
-  # the source runs as TypeScript on it; the installed package's own Nodes are the smoke test's (ADR 0036, call 12).
-  pack:
+  # Before anything is installed: a tag that doesn't name the package's version fails here, with no release.
+  tag:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    outputs:
-      minimum: ${{ steps.nodes.outputs.minimum }}
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The token stays out of .git/config while install, build and tests run.
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-      # Before anything is installed: a tag that doesn't name the package's version fails here, with no release.
       - name: Check the tag matches the version
         run: node apps/shipfr/scripts/release-tag.ts "$GITHUB_REF_NAME"
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - name: Install
-        run: pnpm install --frozen-lockfile
-      - name: Build
-        run: pnpm build
-      # Before the tests, which drive the built web app in Chrome, and the pack, which ships it.
-      - name: Build the web app
-        run: pnpm build:web
-      # Before the tests: the site's browser tests drive the built site.
-      - name: Build the site
-        run: pnpm build:site
-      - name: Typecheck
-        run: pnpm typecheck
-      - name: Lint
-        run: pnpm lint
-      # The zip reader's test reads an archive Info-ZIP's zip makes, and fails rather than skips without it in CI.
-      - name: Install Info-ZIP's zip
-        run: command -v zip || { sudo apt-get update && sudo apt-get install -y zip; }
-      # Below the job's bound, so a run that hangs still leaves its console output and whatever report Vitest wrote.
-      - name: Test
-        timeout-minutes: 30
-        env:
-          SHIPFR_TEST_REPORT: reports
-        run: pnpm test
-      - name: Check the Info-ZIP test passed
-        run: |
-          status="$(jq -r '[.testResults[].assertionResults[] | select(.title == "reads archives zip makes, with the same names, bytes and times") | .status] | join(",")' reports/vitest.json)"
-          echo "The Info-ZIP test (packages/store/test/zip-reader.test.ts): $status"
-          test "$status" = passed
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: test-report
-          path: reports/
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Pack the tarball
-        run: node apps/shipfr/scripts/pack.ts
-      # The installed package's minimum Node (engines.node, which pack.ts has checked is `>=X.Y.Z`), the smoke test's
-      # second Node.
-      - name: Name the minimum Node
-        id: nodes
-        run: echo "minimum=$(node -p 'require("./apps/shipfr/package.json").engines.node.slice(2)')" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tarball
-          path: |
-            apps/shipfr/release/shipfr-*.tgz
-            apps/shipfr/release/shipfr-*.tgz.sha256
-          if-no-files-found: error
-          retention-days: 7
+
+  # The same checks as CI's Linux job, then the pack, which uploads the `tarball` artifact the smoke test installs.
+  check:
+    needs: tag
+    uses: ./.github/workflows/check.yml
 
   # The same tarball on each runner, on the minimum and the toolchain Node. macOS joins once the repo is public, when its
   # minutes cost nothing (ADR 0036); until then the founder's Mac smokes a release (decision-82, 1-A).
   smoke:
-    needs: pack
+    needs: check
     strategy:
       fail-fast: false
       matrix:
@@ -101,7 +52,7 @@ jobs:
     uses: ./.github/workflows/smoke.yml
     with:
       os: ${{ matrix.os }}
-      minimum: ${{ needs.pack.outputs.minimum }}
+      minimum: ${{ needs.check.outputs.minimum }}
 
   release:
     needs: smoke

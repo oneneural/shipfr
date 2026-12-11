@@ -1,10 +1,12 @@
-# On Linux, the same checks as `pnpm check`, each as its own step (the web app and the site built before the tests),
-# then the installable tarball is packed and smoke-tested. On Windows and macOS, the platform suite (test/platform.ts,
-# ADR 0036). Third-party actions are pinned to commit SHAs (the version is in the comment).
+# On Linux, the same checks as `pnpm check` (check.yml, the web app and the site built before the tests, the tests in 3
+# shards), then the installable tarball is packed and smoke-tested on Ubuntu (smoke.yml). On Windows and macOS, the
+# platform suite (test/platform.ts, ADR 0036). The Linux part is the Release workflow's own, so a dispatch on a branch
+# proves what a tag of it will run. Third-party actions are pinned to commit SHAs (the version is in the comment).
 #
 # While the repo is private every minute is paid (decision-82, 2-A), so CI runs only by hand, the platforms picked:
-#   gh workflow run ci.yml --ref <branch>                                   # Linux only, about 20 min
+#   gh workflow run ci.yml --ref <branch>                                   # Linux only, about 65 to 70 min, about $0.40
 #   gh workflow run ci.yml --ref <branch> -f windows=true -f macos=true     # and the platform suite on both
+# The Linux minutes are spread over parallel jobs (3 test shards of about 20 min each), so a run ends in about 40 min.
 # On publication day (SHIP-364.11), uncomment `pull_request` and `push` below: every pull request and push to main then
 # runs all three, and the dispatch stays for a run by hand.
 name: CI
@@ -13,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       linux:
-        description: "Linux: build, typecheck, lint, every test, the pack and the smoke test (about 20 min at $0.006/min while private)"
+        description: "Linux: build, typecheck, lint, every test in 3 shards, the pack and the smoke test (about 65 to 70 min, about $0.40, at $0.006/min while private)"
         required: false
         default: true
         type: boolean
@@ -39,59 +41,22 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The Linux checks, the same workflow the Release workflow runs on a tag (check.yml): `pnpm check`'s steps with the
+  # tests in 3 shards, the Info-ZIP check and the pack.
   check:
     # Every push and pull request runs each job; a dispatch runs those its inputs pick.
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.linux }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The token stays out of .git/config while install, build, tests and the smoke test run.
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - name: Install
-        run: pnpm install --frozen-lockfile
-      - name: Build
-        run: pnpm build
-      # Before the tests: the browser tests drive the built web app and the built site in the runner's Google Chrome,
-      # and fail rather than skip here (CI is set).
-      - name: Build the web app
-        run: pnpm build:web
-      - name: Build the site
-        run: pnpm build:site
-      - name: Typecheck
-        run: pnpm typecheck
-      - name: Lint
-        run: pnpm lint
-      # The zip reader's test reads an archive Info-ZIP's zip makes, and fails rather than skips without it in CI.
-      - name: Install Info-ZIP's zip
-        run: command -v zip || { sudo apt-get update && sudo apt-get install -y zip; }
-      # Below the job's bound, so a run that hangs still leaves its console output and whatever report Vitest wrote.
-      - name: Test
-        timeout-minutes: 30
-        env:
-          SHIPFR_TEST_REPORT: reports
-        run: pnpm test
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: test-report-Linux
-          path: reports/
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Pack the tarball
-        run: node apps/shipfr/scripts/pack.ts
-      # The smoke test runs in a network namespace of its own (unshare), which Ubuntu 24.04 blocks unless allowed.
-      - name: Allow unprivileged user namespaces
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Smoke-test the installed tarball
-        timeout-minutes: 15
-        run: pnpm release:smoke
+    uses: ./.github/workflows/check.yml
+
+  # That tarball installed and run on Ubuntu, on the toolchain Node and the minimum, as the Release workflow does
+  # (smoke.yml). Windows smokes it on a tag only.
+  smoke:
+    needs: check
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.linux }}
+    uses: ./.github/workflows/smoke.yml
+    with:
+      os: ubuntu-latest
+      minimum: ${{ needs.check.outputs.minimum }}
 
   # The platform suite, on the contributor toolchain's Node. Windows runs it in PowerShell, its runners' default shell, so
   # the tests meet the PATH a Windows user has (no sh, no zip); macOS in bash. Both jobs run the same steps (the YAML

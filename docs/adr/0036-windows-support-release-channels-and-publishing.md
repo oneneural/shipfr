@@ -416,6 +416,10 @@ SHIP-364.9 builds [the Release and CI workflows](#the-release-and-ci-workflows-s
 - **CI by hand, picking platforms.** `ci.yml` has `workflow_dispatch` alone, with `linux` (on by default), `windows` and `macos` booleans. Each job's `if` is true for any other event, so publication day only uncomments its `pull_request` and `push` triggers; `gh workflow enable CI` comes first, since a disabled workflow can't be dispatched either.
 - **Two jobs, not a matrix, for the platform suite.** A dispatch may pick Windows or macOS alone, and a job's `if` can't read its matrix value, so `windows` and `macos` are two jobs sharing their steps by a YAML anchor. Windows runs the tests in PowerShell, its default shell there, macOS in bash.
 - **The cost while private** (GitHub's prices of 2026-12-11): a Release run about $0.25 (about 30 Linux minutes and 9 Windows minutes); CI about $0.12 for Linux, $0.30 more for Windows and $1.55 more for macOS.
+- **Then the tests in 3 shards, one definition for CI and Release.** CI run 48722279417 stopped at its 30-min test bound with 263 of about 553 files done and none failed: on GitHub's 2-core runner the suite takes about an hour.
+  The Linux checks moved to a reusable workflow, `.github/workflows/check.yml`, which both CI and Release call, so a CI dispatch on a branch runs what its tag will.
+  Its jobs: `checks` (build, web app, site, typecheck, lint), `test` (a matrix of 3, `pnpm test --shard=<i>/3`, each step bounded at 30 min and its job at 45), `report` (the Info-ZIP test's status read from every shard's `vitest.json`) and `pack`.
+  Release checks the tag in a job of its own first. Each job pays its own install and build, so a run is about 65 to 70 Linux minutes, about $0.40, plus $0.09 for the Windows smoke test.
 
 ## Sources
 
