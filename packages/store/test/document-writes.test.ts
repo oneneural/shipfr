@@ -293,6 +293,58 @@ describe("removeDocument", () => {
 	});
 });
 
+describe("moving a document in its folder (a case-only rename's steps, ADR 0027)", () => {
+	it("moves a document that still has the revision read to a free name, never over anything", async () => {
+		const root = project();
+		const store = createFileContentStore();
+		const path = join(root, "docs", "guide.md");
+		const bytes = readFileSync(path);
+		const revision = revisionOf(bytes);
+		const target = { mount: "docs", path: "docs/guide.md" };
+		expect(
+			await store.moveDocument(root, target, "docs/.guide.md.rename-0", `sha256:${"0".repeat(64)}`),
+		).toStrictEqual({
+			kind: "stale",
+			currentRevision: revision,
+		});
+		writeFileSync(join(root, "docs", "taken.md"), "taken\n");
+		expect(await store.moveDocument(root, target, "docs/taken.md", revision)).toStrictEqual({
+			kind: "exists",
+		});
+		expect(read(join(root, "docs", "taken.md"))).toBe("taken\n");
+		await expect(store.moveDocument(root, target, "elsewhere/guide.md", revision)).rejects.toThrow(
+			/same folder/,
+		);
+		expect(readFileSync(path)).toStrictEqual(bytes);
+
+		expect(
+			await store.moveDocument(root, target, "docs/.guide.md.rename-0", revision),
+		).toStrictEqual({
+			kind: "moved",
+		});
+		expect(readdirSync(join(root, "docs")).sort()).toStrictEqual([
+			".guide.md.rename-0",
+			"taken.md",
+		]);
+		expect(readFileSync(join(root, "docs", ".guide.md.rename-0"))).toStrictEqual(bytes);
+		expect(await store.moveDocument(root, target, "docs/other.md", revision)).toStrictEqual({
+			kind: "missing",
+		});
+	});
+
+	it("tells two names of one file from two files, and gives the name its folder lists", async () => {
+		const root = project();
+		const store = createFileContentStore();
+		writeFileSync(join(root, "docs", "other.md"), "# Other\n");
+		const guide = await store.documentIdentity(root, "docs/guide.md");
+		expect(guide).toMatchObject({ listed: "guide.md" });
+		expect(await store.documentIdentity(root, "docs/guide.md")).toStrictEqual(guide);
+		expect((await store.documentIdentity(root, "docs/other.md"))?.id).not.toBe(guide?.id);
+		expect(await store.documentIdentity(root, "docs/missing.md")).toBeNull();
+		expect(await store.documentIdentity(root, "nowhere/missing.md")).toBeNull();
+	});
+});
+
 describe("settling a document write", () => {
 	it("reads the revision by path and removes only the write's own temporary files", async () => {
 		const root = project();

@@ -34,6 +34,7 @@ const fileEvents = {
 			"test/events.test.ts",
 			"test/external-edits.test.ts",
 			"test/external-doc-edits.test.ts",
+			"test/long-path-watch.test.ts",
 			"test/web-issues.test.ts",
 			"test/web-issue-page.test.ts",
 			"test/web-issue-comments.test.ts",

@@ -49,7 +49,9 @@ import type {
 	DocumentCreateWrite,
 	DocumentEdit,
 	DocumentFile,
+	DocumentIdentity,
 	DocumentLocation,
+	DocumentMove,
 	DocumentRead,
 	DocumentRemove,
 	DocumentRevisionRead,
@@ -797,6 +799,36 @@ export class MemoryContent implements ContentStore {
 		});
 		this.documents.delete(absolute);
 		return { kind: "removed" };
+	}
+
+	/** Names are told apart by case here, as on Linux: a file's identity is its path. */
+	async documentIdentity(root: string, path: string): Promise<DocumentIdentity | null> {
+		const absolute = posix.join(root, path);
+		return this.documents.has(absolute) ? { id: absolute, listed: posix.basename(path) } : null;
+	}
+
+	async moveDocument(
+		root: string,
+		target: DocumentTarget,
+		to: string,
+		expectedRevision: string,
+	): Promise<DocumentMove> {
+		this.beforeDocumentWrite?.(root, target.path);
+		const absolute = posix.join(root, target.path);
+		const bytes = this.documents.get(absolute);
+		if (bytes === undefined || this.outsideMount.has(absolute)) return { kind: "missing" };
+		const current = revisionOf(bytes);
+		if (current !== expectedRevision) return { kind: "stale", currentRevision: current };
+		const destination = posix.join(root, to);
+		if (this.documents.has(destination)) return { kind: "exists" };
+		this.documentWrites.push({
+			path: target.path,
+			kind: "remove",
+			locked: (this.locks?.held.size ?? 0) > 0,
+		});
+		this.documents.delete(absolute);
+		this.documents.set(destination, bytes);
+		return { kind: "moved" };
 	}
 
 	async documentRevision(root: string, path: string): Promise<DocumentRevisionRead> {

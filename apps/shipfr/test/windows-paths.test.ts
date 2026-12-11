@@ -2,16 +2,24 @@ import { execFileSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
+	mkdtempSync,
 	readdirSync,
+	readFileSync,
 	realpathSync,
 	renameSync,
+	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type {
 	BackupCreated,
 	BackupRestored,
+	DocLinks,
+	DocList,
+	DocRenameResult,
+	GitLinkAdd,
 	IssueCreate,
 	IssueShow,
 	ProjectDetail,
@@ -231,6 +239,175 @@ describe("names Windows can't hold (AC-3)", () => {
 				details: { reason: "windows_name", path: "Notes: inbox/new: one/c.md" },
 			});
 			expect(existsSync(join(root, "Notes: inbox", "new: one"))).toBe(false);
+		},
+	);
+});
+
+describe("a Git link in a folder too long for Git on Windows (SHIP-364.13, AC-2)", () => {
+	it("refuses --checkout with git_link.no_checkout naming the folder on Windows, and links it elsewhere", async () => {
+		const m = machine();
+		// A repository made at a short path, which Git for Windows can make and commit in, then moved by Node into
+		// folders deep enough that the project's own path passes 247 characters: past what Git can enter on Windows.
+		const short = m.project("atlas", "short");
+		const env = childEnv({ PATH: process.env.PATH, HOME: m.home, GIT_CONFIG_NOSYSTEM: "1" });
+		const git = (...args: string[]): string =>
+			execFileSync(
+				"git",
+				[
+					"-c",
+					"user.name=t",
+					"-c",
+					"user.email=t@example.invalid",
+					"-c",
+					"commit.gpgsign=false",
+					...args,
+				],
+				{ cwd: short, env, encoding: "utf8", windowsHide: true },
+			).trim();
+		git("init", "-q", "-b", "main");
+		git("add", "-A");
+		git("commit", "-q", "-m", "start");
+		git("remote", "add", "origin", "git@github.com:acme/atlas.git");
+		git("update-ref", "refs/remotes/origin/main", "main");
+		git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+		git("switch", "-q", "-c", "atl-42-sign-in");
+		writeFileSync(join(short, "auth.ts"), "export {};\n");
+		git("add", "-A");
+		git("commit", "-q", "-m", "Add auth.ts");
+		const head = git("rev-parse", "HEAD");
+
+		const deep = ["a", "b", "c", "d"].map((letter) => letter.repeat(60)).join("/");
+		const parent = m.folder(deep);
+		renameSync(short, join(parent, "atlas"));
+		const atlas = realpathSync.native(join(parent, "atlas"));
+		expect(atlas.length).toBeGreaterThan(247);
+		data<ProjectDetail>(await m.run(["project", "add", "--json"], atlas));
+
+		// In-process runs get PATH only when asked: Git is found through it.
+		const link = await m.runWith(
+			{ PATH: process.env.PATH ?? "", SHIPFR_ACTOR: "dana" },
+			["issue", "link", "ATL-42", "--checkout", "--json"],
+			atlas,
+		);
+		const links = join(atlas, ".shipfr", "git-links");
+		if (process.platform === "win32") {
+			// Refused before Git runs, naming the folder and its length (ADR 0036, long paths): nothing written.
+			expect(link.code, `${link.stdout}${link.stderr}`).toBe(2);
+			const { error } = failed(link);
+			expect(error).toMatchObject({
+				code: "git_link.no_checkout",
+				details: { path: atlas, reason: "git_unavailable" },
+			});
+			expect(error.message).toContain(atlas);
+			expect(error.message).toContain(`its path is ${atlas.length} characters, past the 247`);
+			expect(existsSync(links)).toBe(false);
+		} else {
+			const added = data<GitLinkAdd>(link);
+			expect(added.link).toMatchObject({
+				kind: "branch",
+				branch: "atl-42-sign-in",
+				head,
+				base: "origin/main",
+				remote: "github.com/acme/atlas",
+				paths: ["auth.ts"],
+				source: "checkout",
+			});
+			expect(readdirSync(links)).toStrictEqual(["ATL-42-g1.md"]);
+		}
+	});
+});
+
+describe("a UNC path to the project's own drive (SHIP-364.13, AC-3)", () => {
+	it.skipIf(notWindows !== undefined)(
+		skipped(
+			"finds the project registered at C:\\ from \\\\localhost\\C$\\, and registers nothing new",
+			notWindows === undefined ? undefined : "UNC paths and drive shares are Windows' own",
+		),
+		async () => {
+			const m = machine();
+			const atlas = m.project("atlas");
+			const real = realpathSync.native(atlas);
+			data<ProjectDetail>(await m.run(["project", "add", "--json"], atlas));
+			expect(registered(m)).toStrictEqual([real]);
+			// `C:\Users\…` as the administrative share of this machine: `\\localhost\C$\Users\…`.
+			const drive = /^([A-Z]):\\/.exec(real)?.[1];
+			expect(drive, real).toBeDefined();
+			const unc = `\\\\localhost\\${drive}$\\${real.slice(3)}`;
+			expect(existsSync(join(unc, ".shipfr", "project.md")), unc).toBe(true);
+
+			const here = data<ProjectDetail>(await m.run(["project", "show", "--json"], unc));
+			expect(here.path).toBe(real);
+			const named = data<ProjectDetail>(
+				await m.run(["project", "show", "--project", unc, "--json"], m.home),
+			);
+			expect(named.path).toBe(real);
+			const issues = await m.run(["issue", "list", "--json"], join(unc, "src"));
+			expect(issues.code, `${issues.stdout}${issues.stderr}`).toBe(0);
+			expect((await m.run(["project", "add"], unc)).code).toBe(0);
+			expect(registered(m)).toStrictEqual([real]);
+		},
+	);
+});
+
+/**
+ * Why a case-only rename can't be shown in `folder`, or undefined when it can: the file system there is
+ * case-insensitive when a file made under one case is found under another (Windows, and macOS by default).
+ */
+function caseSensitive(folder: string): string | undefined {
+	const probe = join(folder, "Case-Probe.txt");
+	writeFileSync(probe, "");
+	const insensitive = existsSync(join(folder, "case-probe.txt"));
+	rmSync(probe);
+	return insensitive
+		? undefined
+		: "this file system tells names apart by case, so a case-only rename is an ordinary rename here";
+}
+
+describe("a case-only rename (SHIP-364.13, AC-4)", () => {
+	const probed = mkdtempSync(join(tmpdir(), "shipfr-case-"));
+	const why = caseSensitive(probed);
+	rmSync(probed, { recursive: true });
+	it.skipIf(why !== undefined)(
+		skipped("renames docs/Guide.md to docs/guide.md, and the links and the listing follow", why),
+		async () => {
+			const m = machine();
+			const root = m.project("atlas");
+			expect((await m.run(["project", "add"], root)).code).toBe(0);
+			mkdirSync(join(root, "docs"));
+			writeFileSync(join(root, "docs", "Guide.md"), "# Guide\n");
+			writeFileSync(join(root, "docs", "setup.md"), "Read the [guide](Guide.md#start).\n");
+			expect((await m.run(["doc", "mount", "docs"], root)).code).toBe(0);
+			const created = data<IssueCreate>(
+				await m.run(
+					["issue", "create", "--title", "Read it", "--add-doc", "docs/Guide.md", "--json"],
+					root,
+				),
+			);
+
+			const renamed = await m.run(
+				["doc", "rename", "docs/Guide.md", "docs/guide.md", "--json"],
+				root,
+			);
+			expect(data<DocRenameResult>(renamed)).toMatchObject({
+				change: "renamed",
+				document: { path: "docs/guide.md" },
+			});
+			// The file has its new name in the folder's own listing, not only under a lookup that ignores case.
+			expect(readdirSync(join(root, "docs")).sort()).toStrictEqual(["guide.md", "setup.md"]);
+			expect(readFileSync(join(root, "docs", "guide.md"), "utf8")).toBe("# Guide\n");
+			expect(readFileSync(join(root, "docs", "setup.md"), "utf8")).toBe(
+				"Read the [guide](guide.md#start).\n",
+			);
+			expect(readFileSync(join(root, created.issue.file), "utf8")).toContain(
+				"documents:\n  - docs/guide.md\n",
+			);
+			const list = data<DocList>(await m.run(["doc", "list", "--json"], root));
+			expect(list.documents.map((doc) => doc.path)).toStrictEqual([
+				"docs/guide.md",
+				"docs/setup.md",
+			]);
+			const problems = data<DocLinks>(await m.run(["doc", "links", "--problems", "--json"], root));
+			expect(problems.links).toStrictEqual([]);
 		},
 	);
 });

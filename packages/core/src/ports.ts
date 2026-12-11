@@ -597,6 +597,26 @@ export type DocumentRemove =
 	/** Not a regular file inside its mount any more: gone, or a link out of it. */
 	| { readonly kind: "missing" };
 
+/**
+ * A file's identity on its volume, and the name its folder lists for it: what tells a case-only rename (ADR 0027) on a
+ * volume that finds a name under another case from a rename onto another file.
+ */
+export interface DocumentIdentity {
+	/** The volume and file number (`dev` and `ino`), opaque to core: two paths with the same `id` are one file. */
+	readonly id: string;
+	/** The file's name as its folder lists it, which on such a volume may differ from the name asked in case. */
+	readonly listed: string;
+}
+
+/** How a document's move to another name in its folder ended. Nothing moved unless it is `moved`. */
+export type DocumentMove =
+	| { readonly kind: "moved" }
+	| { readonly kind: "stale"; readonly currentRevision: string }
+	/** Not a regular file inside its mount any more: gone, or a link out of it. */
+	| { readonly kind: "missing" }
+	/** Something already has the new name, as the volume finds names. */
+	| { readonly kind: "exists" };
+
 /** How a removal by `shipfr prune` ended (ADR 0033). */
 export type RecordRemove =
 	| { readonly kind: "removed" }
@@ -1015,6 +1035,22 @@ export interface ContentWriter {
 		target: DocumentTarget,
 		expectedRevision: string,
 	): Promise<DocumentRemove>;
+	/**
+	 * The identity of the regular file at `path` (relative to the root, links not followed) and the name its folder
+	 * lists for it, or null when there is none.
+	 */
+	documentIdentity(root: string, path: string): Promise<DocumentIdentity | null>;
+	/**
+	 * Moves a document to `to` in the same folder (a case-only rename's two steps, ADR 0027) by one rename, never over
+	 * anything: only if its real path is still inside its mount, its bytes still have `expectedRevision` and nothing
+	 * the volume finds has the name `to`, each read again just before the rename.
+	 */
+	moveDocument(
+		root: string,
+		target: DocumentTarget,
+		to: string,
+		expectedRevision: string,
+	): Promise<DocumentMove>;
 	/** The revision of the document at `path` (relative to the root) now; links are not followed. */
 	documentRevision(root: string, path: string): Promise<DocumentRevisionRead>;
 	/** `settleWrite` for a write to a document: `write.file` is its path relative to the root. */

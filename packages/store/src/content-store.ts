@@ -32,6 +32,8 @@ import {
 	type DescriptorWrite,
 	type DocumentCreateWrite,
 	type DocumentEdit,
+	type DocumentIdentity,
+	type DocumentMove,
 	type DocumentRemove,
 	type DocumentRevisionRead,
 	type DocumentTarget,
@@ -1224,22 +1226,8 @@ export function createFileContentStore({
 			target: DocumentTarget,
 			expectedRevision: string,
 		): Promise<DocumentRemove> {
-			const segments = documentSegments(target.path);
-			const mountSegments = target.mount === "." ? [] : documentSegments(target.mount);
-			const path = join(root, ...segments);
-			const mountLocation = join(root, ...mountSegments);
-			const within = target.mount === target.path ? dirname(mountLocation) : mountLocation;
-			const rootReal = await realpath(root);
-			const mountReal = await realOrNull(within);
-			const folderReal = await realOrNull(dirname(path));
-			if (
-				mountReal === null ||
-				folderReal === null ||
-				!inside(rootReal, mountReal) ||
-				!inside(mountReal, folderReal)
-			) {
-				return { kind: "missing" };
-			}
+			const path = await inItsMount(root, target);
+			if (path === null) return { kind: "missing" };
 			const current = await readForWrite(path);
 			if (current === null) return { kind: "missing" };
 			const before = revisionOf(current.bytes);
@@ -1255,6 +1243,61 @@ export function createFileContentStore({
 				throw ioFailure("write", path, error);
 			}
 			return { kind: "removed" };
+		},
+
+		async documentIdentity(root, path): Promise<DocumentIdentity | null> {
+			const at = join(root, ...documentSegments(path));
+			const id = await identityOf(at);
+			if (id === null) return null;
+			const name = basename(at);
+			let names: string[];
+			try {
+				names = await readdir(dirname(at));
+			} catch (error) {
+				if (NOT_THERE.has(errorCode(error) ?? "")) return null;
+				throw ioFailure("read", dirname(at), error);
+			}
+			if (names.includes(name)) return { id, listed: name };
+			// Found under another spelling: the folder's own name for the same file.
+			for (const listed of names) {
+				if (listed.toLowerCase() !== name.toLowerCase()) continue;
+				if ((await identityOf(join(dirname(at), listed))) === id) return { id, listed };
+			}
+			return { id, listed: name };
+		},
+
+		async moveDocument(
+			root,
+			target: DocumentTarget,
+			to: string,
+			expectedRevision: string,
+		): Promise<DocumentMove> {
+			const from = await inItsMount(root, target);
+			if (from === null) return { kind: "missing" };
+			const toSegments = documentSegments(to);
+			const destination = join(root, ...toSegments);
+			if (dirname(destination) !== dirname(from)) {
+				throw refusal(to, `is not in the same folder as ${target.path}`);
+			}
+			const current = await readForWrite(from);
+			if (current === null) return { kind: "missing" };
+			const before = revisionOf(current.bytes);
+			if (before !== expectedRevision) return { kind: "stale", currentRevision: before };
+			// The lock keeps ShipFR writers out, but not an editor: look once more at both names just before the rename,
+			// which would replace anything at `to`. On a volume that finds a name under another case, `to` is free only
+			// once the file has left `from`, so a case-only rename takes two moves through a name of its own.
+			if ((await identityOf(destination)) !== null) return { kind: "exists" };
+			const latest = await revisionNow(from);
+			if (latest === "") return { kind: "missing" };
+			if (latest !== expectedRevision) return { kind: "stale", currentRevision: latest };
+			try {
+				await fileOps.rename(from, destination);
+			} catch (error) {
+				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
+				throw ioFailure("write", from, error);
+			}
+			await syncFolder(dirname(from), fileOps).catch(() => undefined);
+			return { kind: "moved" };
 		},
 
 		async documentRevision(root, path): Promise<DocumentRevisionRead> {
@@ -1935,6 +1978,41 @@ async function projectedReal(location: string): Promise<string | "not_folder"> {
 		if (dirname(at) === at) return "not_folder";
 		missing.push(basename(at));
 	}
+}
+
+/** The volume and file number of what is at `path` (links not followed), or null when nothing is. */
+async function identityOf(path: string): Promise<string | null> {
+	try {
+		const info = await lstat(path, { bigint: true });
+		return `${info.dev}:${info.ino}`;
+	} catch (error) {
+		if (NOT_THERE.has(errorCode(error) ?? "")) return null;
+		throw ioFailure("read", path, error);
+	}
+}
+
+/**
+ * The absolute path of the document `target` names, when its mount's real path is inside the root and its folder's
+ * real path inside the mount's; null otherwise (gone, or a link out of it).
+ */
+async function inItsMount(root: string, target: DocumentTarget): Promise<string | null> {
+	const segments = documentSegments(target.path);
+	const mountSegments = target.mount === "." ? [] : documentSegments(target.mount);
+	const path = join(root, ...segments);
+	const mountLocation = join(root, ...mountSegments);
+	const within = target.mount === target.path ? dirname(mountLocation) : mountLocation;
+	const rootReal = await realpath(root);
+	const mountReal = await realOrNull(within);
+	const folderReal = await realOrNull(dirname(path));
+	if (
+		mountReal === null ||
+		folderReal === null ||
+		!inside(rootReal, mountReal) ||
+		!inside(mountReal, folderReal)
+	) {
+		return null;
+	}
+	return path;
 }
 
 async function realOrNull(path: string): Promise<string | null> {
