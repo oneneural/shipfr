@@ -1,6 +1,7 @@
 // Packs the installable shipfr tarball: `pnpm release:pack` from the repo root (it builds the code and the web app first).
 // Bundles the tsc-built binary and everything it imports, except Node's own modules, into two files, adds the built web
-// app (`web/`) and the static site's renderer (`static/`), stages a package with no dependencies and runs `npm pack`. The
+// app (`web/`) and the static site's renderer (`static/`), stages `@oneneural/shipfr` with no dependencies
+// (npm-package.ts), runs `npm pack` and names the tarball `shipfr-<version>.tgz`, the Release's asset. The
 // bundle targets the Node in the package's `engines.node` (node-target.ts). ADR 0002 and ADR 0007 say why;
 // docs/releasing.md says how a release uses it.
 import { spawnSync } from "node:child_process";
@@ -13,6 +14,7 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -22,6 +24,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
 import { bundleTarget } from "./node-target.ts";
+import { npmTarball, PACKAGE_NAME, releaseTarball, stagedManifest } from "./npm-package.ts";
 import {
 	type Allows,
 	type Manifest,
@@ -194,22 +197,11 @@ async function bundle(target: string): Promise<ThirdParty[]> {
 	return judged(rest.moduleIds);
 }
 
+/** Writes the staged manifest, `@oneneural/shipfr` (npm-package.ts, ADR 0036), or stops with why it can't. */
 function stageManifest(source: Manifest): void {
-	const manifest = {
-		name: source.name,
-		version: source.version,
-		description: source.description,
-		license: source.license,
-		homepage: source.homepage,
-		repository: source.repository,
-		// npm refuses to publish a private package; pre-releases go to GitHub releases only (ADR 0002).
-		private: true,
-		type: "module",
-		bin: { shipfr: "./dist/bin.js" },
-		files: ["dist", "web", "static", "LICENSE", "THIRD-PARTY-NOTICES.md"],
-		engines: source.engines,
-	};
-	writeFileSync(join(stage, "package.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
+	const staged = stagedManifest(source);
+	if (!staged.ok) fail(`apps/shipfr/package.json: ${staged.reason}`);
+	writeFileSync(join(stage, "package.json"), `${JSON.stringify(staged.manifest, null, "\t")}\n`);
 }
 
 function npmPack(): { tarball: string; files: PackedFile[]; size: number; unpackedSize: number } {
@@ -252,15 +244,18 @@ copyFileSync(join(app, "..", "..", "LICENSE"), join(stage, "LICENSE"));
 stageManifest(source);
 
 const packed = npmPack();
-const expected = `shipfr-${source.version}.tgz`;
-if (packed.tarball !== join(out, expected))
-	fail(`npm pack wrote ${packed.tarball}, expected ${expected}`);
-const digest = createHash("sha256").update(readFileSync(packed.tarball)).digest("hex");
-writeFileSync(`${packed.tarball}.sha256`, `${digest}  ${expected}\n`);
+// npm names the scoped package's tarball oneneural-shipfr-<version>.tgz; the Release's asset keeps its name.
+if (packed.tarball !== join(out, npmTarball(source.version)))
+	fail(`npm pack wrote ${packed.tarball}, expected ${npmTarball(source.version)}`);
+const expected = releaseTarball(source.version);
+const tarball = join(out, expected);
+renameSync(packed.tarball, tarball);
+const digest = createHash("sha256").update(readFileSync(tarball)).digest("hex");
+writeFileSync(`${tarball}.sha256`, `${digest}  ${expected}\n`);
 
 const kB = (bytes: number): string => `${(bytes / 1000).toFixed(1)} kB`;
 const lines = [
-	`Packed ${relative(process.cwd(), packed.tarball)}`,
+	`Packed ${relative(process.cwd(), tarball)} (${PACKAGE_NAME})`,
 	`  packed ${kB(packed.size)}, unpacked ${kB(packed.unpackedSize)}, sha256 ${digest}`,
 	...packed.files
 		.filter((file) => !file.path.startsWith("web/"))

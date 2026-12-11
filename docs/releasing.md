@@ -1,12 +1,16 @@
-# Releasing a pre-release
+# Releasing
 
-How to cut a `shipfr` pre-release.
-While the repo is private, a release is a GitHub pre-release with one tarball and its SHA-256; nothing goes to npm ([ADR 0002](adr/0002-ship-shipfr-as-one-bundled-file.md)).
+How to cut a `shipfr` release.
+A release is a GitHub Release with one tarball, `shipfr-<version>.tgz`, and its SHA-256.
+Once a maintainer switches publishing on, the Release workflow also stages that very tarball on npm as `@oneneural/shipfr` under `latest`, and a maintainer who owns the package approves it with 2FA ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md#the-publishing-method-ship-198-call-2), [publish to npm](#publish-to-npm)).
 Only maintainers tag releases.
 
 ## Versions
 
-`0.<minor>.0-pre.<n>`: the first pre-release of 0.1 is `0.1.0-pre.1`, its next `0.1.0-pre.2`, and 0.2 starts again at `0.2.0-pre.1`.
+- **Pre-releases,** `0.<minor>.0-pre.<n>`: the first pre-release of 0.1 is `0.1.0-pre.1`, its next `0.1.0-pre.2`, and 0.2 starts again at `0.2.0-pre.1`. Their GitHub Release is marked pre-release.
+- **The beta,** `0.<next minor>.0-beta.<n>`, the first `0.13.0-beta.1` ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md#the-version-form-and-the-release-ship-198-call-6)). It sorts after every `0.12.0-pre.<n>` and pins exactly. Its GitHub Release is marked latest, not pre-release, so `/releases/latest` finds it.
+- `release-tag.ts` decides the mark: `-pre.<n>` or any other pre-release form is a pre-release; `-beta.<n>` and a version without a pre-release part are latest.
+
 The version lives only in `apps/shipfr/package.json`.
 A version without a pre-release part (`1.0.0`) needs the maintainers' agreement before it is tagged.
 
@@ -18,7 +22,7 @@ pnpm release:smoke    # installs it in a temporary prefix with outbound network 
 ```
 
 Run both locally before every pull request: while the repo is private, CI runs only when a maintainer starts it ([what runs where](#what-runs-where)).
-The Release workflow runs `pnpm check`'s steps, the pack and the smoke test again on each tag, before it makes the release ([cut a pre-release](#cut-a-pre-release)).
+The Release workflow runs `pnpm check`'s steps, the pack and the smoke test again on each tag, before it makes the release ([cut a release](#cut-a-release)).
 
 ### The network is denied
 
@@ -41,6 +45,8 @@ The test that no code path even tries to reach out is `apps/shipfr/test/no-netwo
 
 ### What `release:pack` checks
 
+- It stages the package npm gets, `@oneneural/shipfr` (`apps/shipfr/scripts/npm-package.ts`): no `private`, `publishConfig.access` public, the one `shipfr` command, the source's `engines.node`, no dependencies, and `repository.url` exactly `git+https://github.com/oneneural/shipfr.git`, which npm's trusted publishing checks (the pack fails on any other). The workspace package stays `shipfr`.
+- npm names a scoped package's tarball `oneneural-shipfr-<version>.tgz`; the pack renames it `shipfr-<version>.tgz`, so the Release's asset keeps its name, and writes its `.sha256`.
 - It prints the tarball's files, sizes (the web app's JS, CSS and fonts on their own) and the bundled libraries with their licenses, the web app's included.
 - It copies the web build (`apps/shipfr/web/`, from `pnpm build:web`) into `web/`, and checks the license of every package the build took in ([ADR 0007](adr/0007-the-web-app-packaging-and-sign-in.md)). OFL-1.1 passes only for a package that contributed nothing but `.woff2` font files.
 - It fails if the bundle loads anything but Node's own modules or bundles a license outside the allowlist. An SPDX `OR` passes when one alternative is on the allowlist, and the notices name the one taken (dompurify: Apache-2.0); a package whose manifest has no `license` field passes only as listed, at its version, in `apps/shipfr/scripts/third-party.ts` (khroma 2.1.0: MIT, from its license file).
@@ -78,7 +84,8 @@ When the minimum changes, change `engines.node` (the bundle's build target follo
 
 ### What the smoke test runs
 
-In this order, against the installed tarball:
+First it installs the tarball, offline: the prefix holds only `@oneneural/shipfr`, with no dependencies, its manifest is public with the `shipfr` command, and `npm publish --dry-run --tag latest --access public` passes on it (to the dead registry, so nothing leaves the machine).
+Then, in this order, against the installed package:
 
 1. **Reads and ready work.** The read commands, then Atlas's ready work (`issue ready`: `ATL-43` alone, with 3 left out by state and 1 blocked, and its `--json` row without a body).
    Then the next one: `next --json` gives `ATL-43` and claims nothing; `issue next --claim` by one actor takes it, a second actor's gets `ready.none` (exit 3), and the first releases it.
@@ -156,7 +163,12 @@ In this order, against the installed tarball:
     - `backup create --project IMP` writes the backup into `backups/` (0600), and `backup list` lists it.
     - On the second machine, `backup restore --dry-run` would register IMP, loses no link and writes nothing; the restore gives IMP's files byte for byte, the claim carried and none live, and the index built.
     - The restored IMP has the same issue IDs and UIDs with IMP-1 unclaimed, `--verify` finds nothing lost, and `project upgrade --dry-run` finds it at the newest format.
-22. **A stranger's first run** (`apps/shipfr/scripts/first-run.ts`), on a machine of its own: the tarball installed again into a new prefix, HOME and SHIPFR_HOME, on the smoke test's port.
+22. **The move from a tarball install** ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md#the-npm-package-ship-198-decision-71)), on a prefix, HOME and SHIPFR_HOME of its own:
+    - It makes the old package from the installed one, with the name every pre-release tarball had (`shipfr`, private), and packs it with npm, offline: no registry, and no old tarball kept in Git.
+    - The old package installs, its `shipfr` command runs from it, and it registers a project.
+    - Installing `@oneneural/shipfr` beside it is refused (`EEXIST` on the `shipfr` command, its `.cmd` and `.ps1` shims on Windows), and the old one still runs.
+    - After `npm uninstall -g shipfr`, `@oneneural/shipfr` installs, the prefix holds only it, its `shipfr` prints the version and lists the project the old one registered.
+23. **A stranger's first run** (`apps/shipfr/scripts/first-run.ts`), on a machine of its own: the tarball installed again into a new prefix, HOME and SHIPFR_HOME, on the smoke test's port.
     - Bare `shipfr` gives the happy path and "No projects yet"; `completion bash|zsh|fish` each parse in their shell, where installed, `completion powershell` prints its script, and bash completes a command, a verb and the shells.
     - `shipfr doctor` with the prefix not on PATH fails with `mcp.not_on_path` and its fix, makes no data folder, and passes once the prefix is on PATH.
     - In Chrome: the board says "No projects yet" with its three ways in and the import command for a `TODO.md`; **Add a folder you have** registers a repository that already holds a project, and **Mount a folder** mounts its `docs/`.
@@ -170,7 +182,7 @@ In this order, against the installed tarball:
 | --- | --- | --- |
 | Your machine | Before every pull request and every tag | `pnpm check`, `pnpm release:pack` and `pnpm release:smoke`, one at a time; before a tag, the smoke test on a Mac too |
 | CI (`.github/workflows/ci.yml`) | By hand while the repo is private; on every pull request and push to `main` once it is public | Linux: `check.yml` (`pnpm check`'s steps, the tests in 5 shards, the Info-ZIP check, the pack), then the smoke test on Ubuntu. Windows and macOS: the platform suite (`test/platform.ts`) |
-| Release (`.github/workflows/release.yml`) | On a `v*` tag | The tag check, then the same `check.yml` as CI. Ubuntu and Windows: the smoke test of that tarball on the toolchain and the minimum Node. Then the pre-release |
+| Release (`.github/workflows/release.yml`) | On a `v*` tag | The tag check, then the same `check.yml` as CI. Ubuntu and Windows: the smoke test of that tarball on the toolchain and the minimum Node. Then the GitHub Release, and, once `NPM_PUBLISH` is on, the staged publish of that tarball to npm ([publish to npm](#publish-to-npm)) |
 | Platforms (`.github/workflows/platforms.yml`) | By hand | Windows: the platform suite, every test, the files named, or the smoke test ([below](#run-the-tests-on-windows)) |
 
 While the repo is private every minute of a run is paid, so only a maintainer starts CI, picking the platforms (Linux alone by default):
@@ -228,9 +240,9 @@ gh workflow run platforms.yml -f suite=smoke                 # the smoke test on
 - **Read a run without running it again.** `gh run view <run-id> --log-failed` shows the failures, and `gh run download <run-id> -n test-report` gets `vitest.json` (Vitest's JSON report) and `skips.json` (every skipped test with its reason).
 - **The same report locally:** `SHIPFR_TEST_REPORT=reports SHIPFR_TEST_SUITE=platform pnpm test`.
 
-## Cut a pre-release
+## Cut a release
 
-1. In a pull request, set `version` in `apps/shipfr/package.json` (for example `0.2.0-pre.1`) and run `pnpm install` so the lockfile agrees.
+1. In a pull request, set `version` in `apps/shipfr/package.json` (for example `0.2.0-pre.1`, or `0.13.0-beta.1` for the beta, [versions](#versions)) and run `pnpm install` so the lockfile agrees.
    Update the release's own case in `apps/shipfr/test/release-tag.test.ts` (it accepts this tag and refuses the previous one) and the version in the README's install steps.
    In [CHANGELOG.md](../CHANGELOG.md), move the entries this version ships from Unreleased under its new version heading. The site publishes only the release sections.
    If the HTTP API's version (`API_VERSION`) has no released reference yet, copy `packages/service/docs/openapi.json` to `packages/service/test/fixtures/api/v<major>.<minor>.json` and run `pnpm api:reference`, which pins the copy's SHA-256 in `versions.json`: the compatibility test then holds every later build to it, and the fixture to its bytes ([the reference](../packages/service/docs/http-api.md#how-the-reference-is-checked)).
@@ -253,7 +265,8 @@ gh workflow run platforms.yml -f suite=smoke                 # the smoke test on
 
 3. The Release workflow (`.github/workflows/release.yml`) runs on the tag. It checks the tag is exactly `v` plus the version, then runs CI's `check.yml` on the toolchain Node: it builds (the web app and the site too), typechecks, lints, runs every test in 5 shards, checks the Info-ZIP test passed, and packs.
    It smoke-tests that tarball on Ubuntu and on Windows, each on the toolchain Node and the oldest supported Node ([above](#smoke-test-on-the-oldest-supported-node)).
-   Only once every job has passed, it creates the pre-release `v0.2.0-pre.1` with `shipfr-0.2.0-pre.1.tgz` and `shipfr-0.2.0-pre.1.tgz.sha256`, with notes from the merged pull requests.
+   Only once every job has passed, it creates the release `v0.2.0-pre.1` with `shipfr-0.2.0-pre.1.tgz` and `shipfr-0.2.0-pre.1.tgz.sha256`, with notes from the merged pull requests: a pre-release for `-pre.<n>`, marked latest for `-beta.<n>`.
+   Then, if `NPM_PUBLISH` is on, its `publish` job stages that tarball on npm: approve it as [below](#publish-to-npm).
    Then add the same Thanks section at the end of those notes (Edit release on GitHub, or `gh release edit v0.2.0-pre.1 --notes-file <file>` with the notes and the section).
    Once the release is out, the community loop tells each reporter on their GitHub issue, closes it as completed, and checks that both the changelog and the notes credit them.
 4. Check it from the release:
@@ -265,9 +278,78 @@ gh workflow run platforms.yml -f suite=smoke                 # the smoke test on
    node <checkout>/apps/shipfr/scripts/smoke.ts shipfr-0.2.0-pre.1.tgz
    ```
 
+## Publish to npm
+
+The package is `@oneneural/shipfr`, published under `latest` through npm's trusted publishing with a staged publish ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md#the-publishing-method-ship-198-call-2)).
+No npm token is stored anywhere: GitHub Actions proves the workflow to npm (OIDC), and a person approves each version with 2FA.
+
+### How the publish job works
+
+The Release workflow's `publish` job runs after the `release` job, on `ubuntu-latest`, with `id-token: write`:
+
+1. It downloads `shipfr-<version>.tgz` and its `.sha256` from the GitHub Release the `release` job made, and checks the checksum. So npm gets the very bytes the Release holds, not a fresh pack.
+2. It checks `npm --version` is 11.15.0 or later, which `npm stage publish` needs, and installs a pinned npm if not.
+3. It runs `npm stage publish shipfr-<version>.tgz --tag latest --access public`. Every publish names `latest`, so the 0.0.2 placeholder leaves it whatever the version's form.
+
+A staged version stays private until it is approved: until then nothing reaches `latest`.
+
+### Switch it on
+
+The job runs only when the repository variable `NPM_PUBLISH` is `true`, and is skipped otherwise, so a tag cut before then makes its GitHub Release and nothing else.
+npm's OIDC publish works only once the repo is public, and only for a workflow npm trusts, so switch it on on publication day, after the repo is public, in this order (the npm steps by a maintainer who owns the package, on npmjs.com with 2FA):
+
+1. On `@oneneural/shipfr`'s settings page, add the trusted publisher: GitHub Actions, organization `oneneural`, repository `shipfr`, workflow `release.yml`, allowed to stage a publish. Do it right before the tag: a trusted publisher not used within 2 days expires.
+2. Turn the job on:
+
+   ```bash
+   gh variable set NPM_PUBLISH --repo oneneural/shipfr --body true
+   ```
+
+3. Tag the release ([cut a release](#cut-a-release)).
+4. Once the first version is published, set the package's publishing access to "Require two-factor authentication and disallow tokens". Trusted publishing keeps working.
+
+To turn it off again: `gh variable delete NPM_PUBLISH --repo oneneural/shipfr`.
+
+### Approve the staged version
+
+The `publish` job's log ends with `+ @oneneural/shipfr@<version> (staged)`.
+A maintainer who owns the package approves it on npmjs.com (the package's staged versions) with 2FA, or from a terminal signed in to npm:
+
+```bash
+npm stage list @oneneural/shipfr      # the staged versions and their ids
+npm stage approve <stage-id>          # asks for 2FA, then publishes it under latest
+```
+
+A version staged by mistake is removed with `npm stage reject <stage-id>` (2FA too); its version number can't be staged again, so the fix is the next `-beta.<n>`.
+
+### Check it on npm
+
+```bash
+npm view @oneneural/shipfr dist-tags          # latest: <version>
+npm view @oneneural/shipfr@<version> dist.shasum dist.integrity
+cd "$(mktemp -d)" && gh release download v<version> --repo oneneural/shipfr --pattern 'shipfr-*'
+npm pack @oneneural/shipfr@<version> && cmp oneneural-shipfr-<version>.tgz shipfr-<version>.tgz   # npm's bytes are the Release's
+```
+
+Then install it as a person would, in a throwaway prefix, and run it: `npm install -g @oneneural/shipfr --prefix "$PWD/p" && p/bin/shipfr --version`.
+After the beta is published, a maintainer who owns the package deprecates the placeholders (2FA): `npm deprecate "@oneneural/shipfr@<=0.0.2" "A placeholder: install the latest version"`.
+
+### Moving from a tarball install
+
+Pre-releases installed from their tarball as the package `shipfr`; from the beta the package is `@oneneural/shipfr`.
+Both own the `shipfr` command, so npm refuses the new one (`EEXIST`) until the old one is removed. The README and the site's install page give the steps, and the smoke test checks them ([item 22](#what-the-smoke-test-runs)):
+
+```bash
+npm uninstall -g shipfr
+npm install -g @oneneural/shipfr
+```
+
+Projects and ShipFR's data folder are untouched by either. A machine that installs each release, such as a home server, needs this once.
+
 ## When it fails
 
 - **The tag doesn't match the version:** the first step fails and no release is made. Delete the tag (`git push origin :refs/tags/<tag>` and `git tag -d <tag>`), fix the version or the tag, and push again.
 - **A local check or the smoke test fails:** don't tag. Fix it in a pull request and run the checks again.
 - **A step of the Release workflow fails:** no release is made. `gh run view <run-id> --log-failed` shows why, and the test report and smoke logs are the run's artifacts ([what runs where](#what-runs-where)). Fix it in a pull request, then move the tag to the new commit (delete and push it again), or tag the next `-pre.<n>`.
+- **The `publish` job fails:** the GitHub Release stands. `gh run view <run-id> --log-failed` shows why: a checksum mismatch (don't publish; pull the release), an npm too old to install, or npm refusing the OIDC exchange (check the trusted publisher's organization, repository and workflow file name, and that the repo is public). Once fixed, `gh run rerun <run-id> --failed` runs the job again on the same Release.
 - **A release needs pulling:** `gh release delete <tag> --repo oneneural/shipfr` removes the release; the tag stays until you delete it.

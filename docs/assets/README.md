@@ -30,6 +30,6 @@ pnpm docs:images        # writes docs/assets/*.webp in about 10 seconds
 It fails, and writes nothing, if a capture shows the list's shortcut bar wrapped or cut off. The pictures show port 7300 and `~` for the temporary HOME.
 On any host, the browser reports a Mac and US English, so the pictures show the Mac's key labels (`⌘⇧P`, `⌥↑`) and US dates.
 
-Run it in a pull request that changes how a captured screen looks, and at each release (see [releasing](../releasing.md#cut-a-pre-release)). It is not part of `pnpm check`. Look at every image in both themes before you commit them.
+Run it in a pull request that changes how a captured screen looks, and at each release (see [releasing](../releasing.md#cut-a-release)). It is not part of `pnpm check`. Look at every image in both themes before you commit them.
 
 The architecture SVGs are hand-written: edit both variants together and keep their colours to the brand and DESIGN.md.
