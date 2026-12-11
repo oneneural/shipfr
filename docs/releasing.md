@@ -29,8 +29,11 @@ The whole smoke test runs with outbound network denied but loopback:
   Inside, it mounts an empty tmpfs over the socket folders of local resolvers that exist (`/run/systemd/resolve` for systemd-resolved, `/run/nscd`).
   A network namespace doesn't cut Unix sockets, so without this a lookup reaches systemd-resolved in the host's namespace, which goes out for it (most systemd distributions resolve this way).
   The host needs unprivileged user namespaces, `ip` and `mount`.
-- **Its first checks show the denial:** a connection to 192.0.2.1 (TEST-NET-1, an address no host has) fails at once with `EPERM` or `ENETUNREACH`, and a DNS lookup of `example.com` fails.
-- **Where neither works** (Linux without unprivileged user namespaces), it says `outbound network NOT denied` on one line and runs without. The Release workflow's smoke job (commented out until the public beta) allows user namespaces first, which Ubuntu 24.04 blocks by default.
+- **On Windows,** run as an administrator with Windows Firewall on, it adds outbound block rules for the programs the run starts (the Node running it, Chrome, and Git's programs), runs itself again, and removes them.
+  Loopback is exempt from the firewall.
+  Windows resolves names in its DNS Client service, which the rules don't cover, so there the check is that Node can't send a DNS query itself, and the last line says name lookups aren't blocked ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md#2026-12-11-the-smoke-test-on-windows-as-built-ship-3648)).
+- **Its first checks show the denial:** a connection to 192.0.2.1 (TEST-NET-1, an address no host has) fails at once with `EPERM` or `ENETUNREACH` (`EACCES` on Windows), and a DNS lookup of `example.com` fails.
+- **Where none works** (Linux without unprivileged user namespaces, Windows without an administrator or with the firewall off), it says `outbound network NOT denied` on one line and runs without. The Release workflow's smoke job (commented out until the public beta) allows user namespaces first, which Ubuntu 24.04 blocks by default.
 - **Its last line** says how the network was denied.
 
 `SHIPFR_SMOKE_PORT` moves its service off 4390, so two checkouts can run it at once.
@@ -191,9 +194,11 @@ gh workflow run platforms.yml -f suite=platform              # the platform suit
 gh workflow run platforms.yml -f suite=full                  # every test
 gh workflow run platforms.yml -f suite="packages/store/test/watch.test.ts apps/shipfr/test/crash.test.ts"
 gh workflow run platforms.yml -f suite=platform -f node=24.16.0
+gh workflow run platforms.yml -f suite=smoke                 # the smoke test on Windows, on the minimum and the toolchain Node
 ```
 
 - **One job, no matrix.** It installs, builds (the site too, unless the suite is `platform`), and runs the tests in PowerShell, so they meet a Windows PATH: no `sh`, no `zip`. It stops after its `timeout-minutes`; a second dispatch waits for the first.
+- **The smoke test** (`suite=smoke`) is two jobs instead: `pack` makes the tarball on Ubuntu, as the Release workflow does, and `smoke` turns Windows Firewall on and runs `smoke.ts` on that tarball on the toolchain Node, then on the minimum. Each fails unless its last line says the network was denied; `gh run download <run-id> -n smoke-logs` gets both runs' output.
 - **Read a run without running it again.** `gh run view <run-id> --log-failed` shows the failures, and `gh run download <run-id> -n test-report` gets `vitest.json` (Vitest's JSON report) and `skips.json` (every skipped test with its reason).
 - **The same report locally:** `SHIPFR_TEST_REPORT=reports SHIPFR_TEST_SUITE=platform pnpm test`.
 

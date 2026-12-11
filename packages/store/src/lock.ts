@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { open, readFile } from "node:fs/promises";
-import { hostname } from "node:os";
+import { readFile } from "node:fs/promises";
+import { hostname, platform } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { PortFailure } from "@shipfr/core";
-import { plainFileOps } from "./file-ops.ts";
+import { type FileOps, heldOnWindows, plainFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 
 export interface LockHolder {
@@ -19,6 +19,10 @@ export interface LockOptions {
 	readonly retryMs?: number;
 	/** Removes the lock file; tests pass a failing one. Tried once a pass, never retried (see `removeIfToken`). */
 	readonly unlink?: (path: string) => Promise<void>;
+	/** Creates the lock file; tests pass a failing one. */
+	readonly open?: FileOps["open"];
+	/** Whose rules: on win32 a create refused as held waits as for a live holder. Default: this system's. */
+	readonly platform?: NodeJS.Platform;
 }
 
 /**
@@ -29,7 +33,13 @@ export interface LockOptions {
 export async function withLock<T>(
 	path: string,
 	work: () => Promise<T>,
-	{ timeoutMs = 2000, retryMs = 25, unlink = plainFileOps.unlink }: LockOptions = {},
+	{
+		timeoutMs = 2000,
+		retryMs = 25,
+		unlink = plainFileOps.unlink,
+		open: create = plainFileOps.open,
+		platform: os = platform(),
+	}: LockOptions = {},
 ): Promise<T> {
 	const holder: LockHolder = {
 		pid: process.pid,
@@ -39,7 +49,7 @@ export async function withLock<T>(
 	};
 	const deadline = Date.now() + timeoutMs;
 	for (;;) {
-		if (await tryCreate(path, holder)) break;
+		if (await tryCreate(path, holder, create, os)) break;
 		const current = await readHolder(path);
 		const stale = current !== null && isStale(current);
 		// A stale lock that can't be removed (Windows refuses while another program has it open) waits as a live one;
@@ -66,16 +76,25 @@ export async function withLock<T>(
 	}
 }
 
-async function tryCreate(path: string, holder: LockHolder): Promise<boolean> {
-	let handle: Awaited<ReturnType<typeof open>>;
+/**
+ * Creates the lock holding `holder`; false when another process has it. On Windows that includes a lock being deleted
+ * (`heldOnWindows`): two writers taking turns meet it whenever one opens the name as the other releases it.
+ */
+async function tryCreate(
+	path: string,
+	holder: LockHolder,
+	create: FileOps["open"],
+	os: NodeJS.Platform,
+): Promise<boolean> {
+	let handle: Awaited<ReturnType<FileOps["open"]>>;
 	try {
-		handle = await open(path, "wx", 0o644);
+		handle = await create(path, "wx", 0o644);
 	} catch (error) {
-		if (errorCode(error) === "EEXIST") return false;
+		if (errorCode(error) === "EEXIST" || heldOnWindows(error, os)) return false;
 		throw ioFailure("create the lock", path, error);
 	}
 	try {
-		await handle.writeFile(`${JSON.stringify(holder)}\n`);
+		await handle.writeFile(new TextEncoder().encode(`${JSON.stringify(holder)}\n`));
 	} finally {
 		await handle.close();
 	}

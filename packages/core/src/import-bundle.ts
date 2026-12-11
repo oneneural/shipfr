@@ -813,11 +813,23 @@ async function readFileSource(
 			lines: fileLines(read.bytes),
 			files: 0,
 			name: kind,
-			title: read.path.slice(read.path.lastIndexOf("/") + 1),
+			title: lastName(read.path),
 			converter: null,
 			exported_at: null,
 		},
 	});
+}
+
+/**
+ * A source's file or folder name, the last name of its machine path: after the last `\` or `/` of a Windows path (a
+ * drive letter or a UNC prefix, ADR 0036), after the last `/` of any other.
+ */
+export function lastName(path: string): string {
+	const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(path);
+	const at = windows
+		? Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
+		: path.lastIndexOf("/");
+	return path.slice(at + 1);
 }
 
 /**
@@ -873,7 +885,7 @@ async function readMarkdownSource(
 			lines: read.files.reduce((sum, file) => sum + fileLines(file.bytes), 0),
 			files: read.files.length,
 			name: "markdown",
-			title: read.path.slice(read.path.lastIndexOf("/") + 1),
+			title: lastName(read.path),
 			converter: null,
 			exported_at: null,
 			// Never silent: each entry left unread is in every mode's source, and a lossy item of the plan and the check.

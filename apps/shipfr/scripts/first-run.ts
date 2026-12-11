@@ -44,6 +44,7 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import type { Browser, BrowserContext, Page } from "playwright-core";
+import { installedLayout, npmCommand, runnable, system32, windowsEnv } from "./installed.ts";
 import { offlineNpmEnv, packedTarball } from "./offline-install.ts";
 
 interface Run {
@@ -85,6 +86,7 @@ const { values: flags, positionals } = parseArgs({
 	options: { port: { type: "string", default: process.env.SHIPFR_SMOKE_PORT ?? "4390" } },
 });
 const app = fileURLToPath(new URL("..", import.meta.url));
+const windows = process.platform === "win32";
 const SHELLS = ["bash", "zsh", "fish"] as const;
 /** The stranger's backlog, one task per line, as the web's first run names it. */
 const TODO = [
@@ -133,20 +135,23 @@ try {
 	process.exit(1);
 }
 const version = /^shipfr-(.+)\.tgz$/.exec(basename(tarball))?.[1] ?? "";
-const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-first-run-")));
+// On Windows the native realpath, the long form of an 8.3 name (RUNNER~1) as ShipFR records it.
+const made = mkdtempSync(join(tmpdir(), "shipfr-first-run-"));
+const root = windows ? realpathSync.native(made) : realpathSync(made);
 const home = join(root, "home");
 const prefix = join(root, "prefix");
 const data = join(root, "shipfr-data");
 const tools = join(root, "tools");
 for (const folder of [home, prefix, tools]) mkdirSync(folder);
 
-/** `name`'s absolute path on the caller's PATH, or null when it isn't there. */
+/** `name`'s absolute path on the caller's PATH (on Windows, `name.exe`), or null when it isn't there. */
 function onPath(name: string): string | null {
+	const file = windows ? `${name}.exe` : name;
 	for (const folder of (process.env.PATH ?? "").split(delimiter)) {
 		if (folder === "") continue;
 		try {
-			accessSync(join(folder, name), constants.X_OK);
-			return join(folder, name);
+			accessSync(join(folder, file), constants.X_OK);
+			return join(folder, file);
 		} catch {
 			// Not here: the next folder.
 		}
@@ -155,23 +160,38 @@ function onPath(name: string): string | null {
 }
 
 // The person's PATH holds Node and Git and nothing else of the machine's, so no system-wide `shipfr` (in /usr/bin, say)
-// can stand in for the one npm installs: ShipFR runs no other program by name.
-symlinkSync(process.execPath, join(tools, "node"));
+// can stand in for the one npm installs: ShipFR runs no other program by name. On Windows, links won't do (Git's
+// launcher finds its install from its own path, and a firewall rule names a program by its path): Node's own folder,
+// Git's cmd folder and System32, whose netstat, tasklist, whoami and icacls ShipFR runs.
 const git = onPath("git");
-if (git !== null) symlinkSync(git, join(tools, "git"));
+if (!windows) {
+	symlinkSync(process.execPath, join(tools, "node"));
+	if (git !== null) symlinkSync(git, join(tools, "git"));
+}
 /** A PATH with Node and Git, but not the folder npm installed shipfr into. */
-const withoutShipfr = tools;
-const bin = join(prefix, "bin", "shipfr");
+const withoutShipfr = windows
+	? [dirname(process.execPath), ...(git === null ? [] : [dirname(git)]), system32()].join(delimiter)
+	: tools;
+const { bin } = installedLayout(prefix);
 const env: Record<string, string> = {
 	PATH: withoutShipfr,
 	HOME: home,
 	SHIPFR_HOME: data,
 	SHIPFR_SERVICE_PORT: flags.port,
 	NO_COLOR: "1",
+	...windowsEnv(root, home),
 };
 
 function run(command: string, args: readonly string[], cwd: string, input = ""): Run {
-	const result = spawnSync(command, args, { cwd, env, input, encoding: "utf8", timeout: 120_000 });
+	// On Windows the installed `.cmd` runs as the node and JS file it names (installed.ts).
+	const launch = command === bin ? runnable(bin) : { file: command, args: [] };
+	const result = spawnSync(launch.file, [...launch.args, ...args], {
+		cwd,
+		env,
+		input,
+		encoding: "utf8",
+		timeout: 120_000,
+	});
 	return {
 		label: `${basename(command)} ${args.join(" ")}`,
 		code: result.status,
@@ -276,17 +296,28 @@ function repository(): string {
 	return atlas;
 }
 
+/** Windows: Git for Windows' own bash (`<Git>\\bin\\bash.exe`) for `shell` bash, else none. */
+function gitBash(shell: string): string | null {
+	if (shell !== "bash" || git === null) return null;
+	const found = [dirname(dirname(git)), dirname(dirname(dirname(git)))]
+		.map((folder) => join(folder, "bin", "bash.exe"))
+		.find((file) => existsSync(file));
+	return found ?? null;
+}
+
 async function journey(): Promise<string> {
 	step(1, "Install from the packed tarball");
-	const npm = spawnSync("npm", ["install", "--global", tarball], {
+	const npmRun = npmCommand();
+	const npm = spawnSync(npmRun.file, [...npmRun.args, "install", "--global", tarball], {
 		cwd: root,
 		env: offlineNpmEnv(
 			root,
 			home,
 			prefix,
-			`${dirname(process.execPath)}:${process.env.PATH ?? ""}`,
+			`${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ""}`,
 		),
 		encoding: "utf8",
+		timeout: 300_000,
 	});
 	check(npm.status === 0 && existsSync(bin), "npm install --global <tarball> works offline", {
 		label: `npm install --global ${tarball}`,
@@ -318,7 +349,10 @@ async function journey(): Promise<string> {
 
 	step(3, "Tab completion in bash, zsh and fish");
 	// Each shell by its absolute path, found once on the caller's PATH: the person's PATH (Node and Git) has none.
-	const shells = Object.fromEntries(SHELLS.map((shell) => [shell, onPath(shell)]));
+	// On Windows, Git Bash's (System32 may hold WSL's bash.exe, which runs no Windows file).
+	const shells = Object.fromEntries(
+		SHELLS.map((shell) => [shell, windows ? gitBash(shell) : onPath(shell)]),
+	);
 	for (const shell of SHELLS) {
 		const script = shipfr(["completion", shell], home);
 		check(
@@ -333,7 +367,13 @@ async function journey(): Promise<string> {
 			process.stdout.write(`  --  ${shell} parses it (skipped: ${shell} isn't installed)\n`);
 			continue;
 		}
-		const parsed = run(program, shell === "fish" ? ["--no-execute", file] : ["-n", file], home);
+		const parsed = run(
+			program,
+			shell === "fish"
+				? ["--no-execute", file]
+				: ["-n", windows ? file.replaceAll("\\", "/") : file],
+			home,
+		);
 		check(parsed.code === 0 && parsed.stderr === "", `${shell} parses it`, parsed);
 	}
 	// PowerShell's script, which its own tests drive in pwsh (packages/cli/test/completion-powershell.test.ts).
@@ -354,7 +394,7 @@ async function journey(): Promise<string> {
 			["--norc", "--noprofile", "-s"],
 			home,
 			[
-				`source ${join(root, "shipfr.bash")}`,
+				`source ${join(root, "shipfr.bash").replaceAll("\\", "/")}`,
 				completes(["shipfr", "is"]),
 				completes(["shipfr", "issue", "sh"]),
 				completes(["shipfr", "completion", "''"]),
@@ -389,13 +429,16 @@ async function journey(): Promise<string> {
 	const told = shipfr(["doctor"], home);
 	check(
 		told.code === 5 &&
-			told.stdout.includes("fix: Add the folder holding the shipfr command to PATH") &&
+			// Windows names npm's shim and gives a PowerShell line (core's health.ts).
+			told.stdout.includes(
+				`fix: Add the folder holding ${windows ? "shipfr.cmd" : "the shipfr command"} to PATH`,
+			) &&
 			told.stdout.includes("nothing was changed"),
 		"doctor's human report shows each fix and says nothing was changed",
 		told,
 	);
 	check(!existsSync(data), "doctor made no data folder");
-	env.PATH = [join(prefix, "bin"), withoutShipfr].join(":");
+	env.PATH = [dirname(bin), withoutShipfr].join(delimiter);
 	const well = json(["doctor"], home);
 	const wellChecks = (well.data?.checks as Check[] | undefined) ?? [];
 	const failing = wellChecks
@@ -685,7 +728,8 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
 try {
 	const how = await journey();
 	await cleanUp();
-	rmSync(root, { recursive: true, force: true });
+	// Windows may still hold a file a process that just exited had open: retry for a moment.
+	rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 	const seconds = Math.round((Date.now() - began) / 1000);
 	process.stdout.write(
 		`First run passed: ${checks} checks in 9 steps in ${seconds} s on shipfr ${version} (${how})\n`,

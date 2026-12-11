@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import { expectPrivate, NO_MODE_TO_LOOSEN } from "../../../test/private.ts";
 import { skipped } from "../../../test/skips.ts";
 import { spawns } from "../../../test/timeouts.ts";
+import { type FileOps, nodeFileOps } from "../src/file-ops.ts";
 import {
 	createLiveCredentials,
 	createServiceFiles,
@@ -162,6 +163,44 @@ describe("the service files", () => {
 		expect(await files.claim(lockOf("s2"))).toStrictEqual({
 			claimed: false,
 			holder: lockOf("s1"),
+		});
+	});
+
+	// SHIP-364.8 (ADR 0036): on Windows a lock a stopping service is deleting refuses a start's create with EPERM until
+	// its last handle closes. That is tried again for a moment, then counted as held, never io.failure.
+	it("take the lock after a create Windows refuses as held, and count it held once the bound runs out", async () => {
+		const refusing = (times: number): FileOps => {
+			let tries = 0;
+			return {
+				...nodeFileOps,
+				open: async (path, flags, mode) => {
+					tries += 1;
+					if (tries <= times)
+						throw Object.assign(new Error("EPERM: operation not permitted, open"), {
+							code: "EPERM",
+						});
+					return nodeFileOps.open(path, flags, mode);
+				},
+			};
+		};
+		const later = createServiceFiles(join(tempFolder(), "data"), {
+			fileOps: refusing(3),
+			platform: "win32",
+		});
+		expect(await later.claim(lockOf("s1"))).toStrictEqual({ claimed: true });
+		expect((await later.read()).lock).toStrictEqual(lockOf("s1"));
+		const never = createServiceFiles(join(tempFolder(), "data"), {
+			fileOps: refusing(Number.POSITIVE_INFINITY),
+			platform: "win32",
+			heldBoundMs: 0,
+		});
+		expect(await never.claim(lockOf("s2"))).toStrictEqual({ claimed: false, holder: null });
+		const posix = createServiceFiles(join(tempFolder(), "data"), {
+			fileOps: refusing(Number.POSITIVE_INFINITY),
+			platform: "linux",
+		});
+		await expect(posix.claim(lockOf("s3"))).rejects.toMatchObject({
+			error: { code: "io.failure", details: { errno: "EPERM" } },
 		});
 	});
 

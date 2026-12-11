@@ -45,6 +45,15 @@ export const HELD_FILE_BOUND_MS = 1000;
 /** The errors Windows gives when another program has a file open without delete sharing (an editor, a scanner). */
 const HELD_CODES: ReadonlySet<string> = new Set(["EPERM", "EACCES", "EBUSY"]);
 
+/**
+ * Whether `error`, from creating a lock file with O_EXCL on `os`, means the lock is in flux rather than a failure. On
+ * Windows a file another process is deleting stays until its last handle closes, and opening its name meanwhile gives
+ * EPERM (or EACCES, or EBUSY while a scanner has it): the lock is being released, so the caller waits as for a holder.
+ */
+export function heldOnWindows(error: unknown, os: NodeJS.Platform): boolean {
+	return os === "win32" && HELD_CODES.has(errorCode(error) ?? "");
+}
+
 /** The first wait between tries, doubled after each, up to the longest. */
 const FIRST_WAIT_MS = 10;
 const LONGEST_WAIT_MS = 250;

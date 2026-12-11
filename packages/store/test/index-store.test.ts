@@ -278,6 +278,25 @@ describe("the index file", () => {
 		expect(existsSync(join(folder, INDEX_FILE))).toBe(true);
 	});
 
+	// The service keeps the file open, and Windows deletes no open file: a rebuild must empty it in place on the handle
+	// it holds, never delete it and make it again (ADR 0036, SHIP-364.8).
+	it("rebuilds the file it holds open in place, the same file, never deleted and made again", async () => {
+		const folder = tempFolder();
+		const path = join(folder, INDEX_FILE);
+		const index = createFileSearchIndex(folder);
+		await put(await index.open(), entry("docs/a.md", "an import"));
+		const held = statSync(path);
+		const rebuild = await index.open({ rebuild: true });
+		expect(rebuild.mode).toBe("file");
+		expect(rebuild.notes).toStrictEqual([]);
+		await rebuild.commit({ clear: "all", updates: [] });
+		await put(rebuild, entry("docs/b.md", "an export"));
+		const after = statSync(path);
+		expect([after.dev, after.ino]).toStrictEqual([held.dev, held.ino]);
+		expect([...(await rebuild.stamps(P)).keys()]).toStrictEqual(["document:docs/b.md"]);
+		index.close();
+	});
+
 	it("inspects without creating, changing or repairing anything", async () => {
 		const folder = tempFolder();
 		const index = createFileSearchIndex(folder);

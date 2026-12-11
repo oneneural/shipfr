@@ -9,11 +9,18 @@ import {
 	stat,
 	unlink,
 } from "node:fs/promises";
-import { hostname } from "node:os";
+import { hostname, platform } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { CredentialSource } from "@shipfr/core";
 import { replaceFile } from "./atomic.ts";
-import { type FileOps, nodeFileOps, type WriteHandle } from "./file-ops.ts";
+import {
+	type FileOps,
+	HELD_FILE_BOUND_MS,
+	heldOnWindows,
+	nodeFileOps,
+	type WriteHandle,
+} from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { isStale } from "./lock.ts";
 import { makeDataFolder } from "./windows-acl.ts";
@@ -105,7 +112,17 @@ const BROKEN_LOCK_MS = 5000;
  */
 export function createServiceFiles(
 	dataFolder: string,
-	{ fileOps }: { readonly fileOps?: FileOps } = {},
+	{
+		fileOps,
+		platform: os = platform(),
+		heldBoundMs = HELD_FILE_BOUND_MS,
+	}: {
+		readonly fileOps?: FileOps;
+		/** Whose rules: on win32 a lock create refused as held is tried again for a moment. Default: this system's. */
+		readonly platform?: NodeJS.Platform;
+		/** How long that create is tried again; `HELD_FILE_BOUND_MS` when omitted. */
+		readonly heldBoundMs?: number;
+	} = {},
 ): ServiceFiles {
 	const ops = fileOps ?? nodeFileOps;
 	const folder = join(dataFolder, "service");
@@ -146,7 +163,7 @@ export function createServiceFiles(
 		async claim(lock) {
 			await ensureFolder(dataFolder, folder);
 			for (let attempt = 0; attempt < 5; attempt += 1) {
-				if (await tryCreate(ops, lockPath, lock)) return { claimed: true };
+				if (await tryCreate(ops, lockPath, lock, os, heldBoundMs)) return { claimed: true };
 				const state = await read();
 				if (state.lock !== null && state.lockDead) {
 					await unlinkIf(lockPath, state.lock.session, parseLock);
@@ -289,15 +306,30 @@ async function ensureFolder(dataFolder: string, folder: string): Promise<void> {
 
 /**
  * Creates the lock with O_EXCL, then writes it: a reader can find it empty or half-written for a moment, which `read`
- * reports as `lockStarting`.
+ * reports as `lockStarting`. On Windows a lock a stopping service is deleting refuses the create (`heldOnWindows`)
+ * until its last handle closes: that is tried again for up to `boundMs`, then counted as held.
  */
-async function tryCreate(ops: FileOps, path: string, lock: ServiceLock): Promise<boolean> {
+async function tryCreate(
+	ops: FileOps,
+	path: string,
+	lock: ServiceLock,
+	os: NodeJS.Platform,
+	boundMs: number,
+): Promise<boolean> {
 	let handle: WriteHandle;
-	try {
-		handle = await ops.open(path, "wx", 0o600);
-	} catch (error) {
-		if (errorCode(error) === "EEXIST") return false;
-		throw ioFailure("create the service lock", path, error);
+	const until = Date.now() + boundMs;
+	let delay = 10;
+	for (;;) {
+		try {
+			handle = await ops.open(path, "wx", 0o600);
+			break;
+		} catch (error) {
+			if (errorCode(error) === "EEXIST") return false;
+			if (!heldOnWindows(error, os)) throw ioFailure("create the service lock", path, error);
+			if (Date.now() >= until) return false;
+			await sleep(delay);
+			delay = Math.min(delay * 2, 250);
+		}
 	}
 	try {
 		await handle.writeFile(new TextEncoder().encode(`${JSON.stringify(lock)}\n`));
