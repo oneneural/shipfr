@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	cpSync,
@@ -20,7 +20,9 @@ import type {
 	HealthReport,
 	Outcome,
 } from "@shipfr/contracts";
+import { nodeFolderGuard, protectArguments } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
+import { skipped } from "../../../test/skips.ts";
 import { main } from "../src/compose.ts";
 import { machine, type Run, revisionIn, snapshot } from "./harness.ts";
 import { alive, shipfr, startService } from "./service-harness.ts";
@@ -90,6 +92,37 @@ function chmodUntilEnd(path: string, mode: number): void {
 	chmodSync(path, mode);
 	restore.push(() => chmodSync(path, was));
 }
+
+/**
+ * Lets other users read `folder` until `close`: its mode (`mode`) on macOS and Linux; on Windows, where the mode is not
+ * what keeps them out, Users in its access list (ADR 0036). `fix` is the command `doctor` should give.
+ */
+async function letOthersRead(
+	folder: string,
+	mode: number,
+): Promise<{ fix: string; close: () => void }> {
+	if (process.platform !== "win32") {
+		chmodSync(folder, mode);
+		return { fix: `chmod 700 ${folder}`, close: () => chmodSync(folder, 0o700) };
+	}
+	execFileSync("icacls", [folder, "/grant", "*S-1-5-32-545:(OI)(CI)RX"]);
+	const read = await nodeFolderGuard.read(folder);
+	if (read === null || read.kind === "unreadable") throw new Error(`no access list: ${folder}`);
+	const fix = protectArguments(folder, read.user);
+	return {
+		fix: `icacls "${folder}" ${fix
+			.slice(1)
+			.map((arg) => (arg.startsWith("*") ? `"${arg}"` : arg))
+			.join(" ")}`,
+		close: () => execFileSync("icacls", fix),
+	};
+}
+
+/** Windows has no write bit on a folder: its read-only attribute doesn't stop a write in it (ADR 0036). */
+const NO_FOLDER_WRITE_BIT =
+	process.platform === "win32"
+		? "Windows ignores a folder's read-only attribute, so chmod 0500 takes no write away"
+		: undefined;
 
 /** The checks of one name, in order. */
 function named(report: HealthReport, name: HealthCheckName): HealthCheck[] {
@@ -299,30 +332,36 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 		expect(one((await doctor(m, atlas)).report, "folder").status).toBe("ok");
 	});
 
-	it("data/folder: a data folder you can't write fails with chmod 700, not as open to others", async () => {
-		const { m, atlas } = await registered();
-		chmodUntilEnd(m.data, 0o500);
-		const found = one((await doctor(m, atlas)).report, "folder");
-		expect(found).toMatchObject({
-			status: "fail",
-			code: "doctor.data_folder",
-			fix: `chmod 700 ${m.data}`,
-		});
-		expect(found.message).toContain("can't write");
-		expect(found.message).not.toContain("other users");
-	});
+	it.skipIf(NO_FOLDER_WRITE_BIT !== undefined)(
+		skipped(
+			"data/folder: a data folder you can't write fails with chmod 700, not as open to others",
+			NO_FOLDER_WRITE_BIT,
+		),
+		async () => {
+			const { m, atlas } = await registered();
+			chmodUntilEnd(m.data, 0o500);
+			const found = one((await doctor(m, atlas)).report, "folder");
+			expect(found).toMatchObject({
+				status: "fail",
+				code: "doctor.data_folder",
+				fix: `chmod 700 ${m.data}`,
+			});
+			expect(found.message).toContain("can't write");
+			expect(found.message).not.toContain("other users");
+		},
+	);
 
-	it("data/folder: a data folder others can read fails with chmod 700", async () => {
+	it("data/folder: a data folder others can read fails with chmod 700 (on Windows, icacls)", async () => {
 		const { m, atlas } = await registered();
-		chmodSync(m.data, 0o755);
+		const open = await letOthersRead(m.data, 0o755);
 		const found = one((await doctor(m, atlas)).report, "folder");
 		expect(found).toMatchObject({
 			group: "data",
 			status: "fail",
 			code: "doctor.data_folder",
-			fix: `chmod 700 ${m.data}`,
+			fix: open.fix,
 		});
-		chmodSync(m.data, 0o700);
+		open.close();
 		expect(one((await doctor(m, atlas)).report, "folder").status).toBe("ok");
 	});
 
@@ -849,7 +888,7 @@ describe("shipfr doctor", () => {
 		expect(good.report.projects).toEqual([
 			{ uid: "019b3fa1-2ce8-7000-8000-000000000001", key: "ATL", path: atlas },
 		]);
-		chmodSync(m.data, 0o750);
+		const open = await letOthersRead(m.data, 0o750);
 		const bad = await doctor(m, atlas);
 		expect(bad.run.code).toBe(5);
 		const envelope = JSON.parse(bad.run.stdout) as Envelope<never>;
@@ -867,12 +906,12 @@ describe("shipfr doctor", () => {
 		const human = await m.runWith({ PATH: binFolder(m) }, ["doctor"], atlas);
 		expect(human.code).toBe(5);
 		expect(human.stdout).toMatch(/^fail +data\/folder +The data folder/m);
-		expect(human.stdout).toContain(`fix: chmod 700 ${m.data}`);
+		expect(human.stdout).toContain(`fix: ${open.fix}`);
 		expect(human.stdout).toContain("1 problem found");
 		expect(human.stderr).toContain(
 			"error: 1 problem found; nothing was changed. (doctor.problems_found)",
 		);
-		chmodSync(m.data, 0o700);
+		open.close();
 	});
 
 	it("AC-3: the same checks come through the CLI, checkHealth over HTTP and MCP's health_check", async () => {

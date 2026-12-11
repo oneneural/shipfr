@@ -38,6 +38,42 @@ const SDDL_ALIASES: ReadonlyMap<string, string> = new Map([
 	["RD", "S-1-5-32-555"],
 ]);
 
+/**
+ * The SDDL aliases for a domain's own accounts and groups, by their relative ID: `LA` is the domain's (for a local
+ * account, the machine's) built-in Administrator, `<domain>-500`. SDDL writes these SIDs as their alias, so `icacls`
+ * names the built-in Administrator (a CI runner's user) `LA`, never by SID. `SA`, `EA`, `EK` and `RO` belong to the
+ * forest's root domain, the same as the user's on a machine or in a single domain.
+ */
+const SDDL_DOMAIN_ALIASES: ReadonlyMap<string, number> = new Map([
+	["RO", 498],
+	["LA", 500],
+	["LG", 501],
+	["DA", 512],
+	["DU", 513],
+	["DG", 514],
+	["DC", 515],
+	["DD", 516],
+	["CA", 517],
+	["SA", 518],
+	["EA", 519],
+	["PA", 520],
+	["CN", 522],
+	["AP", 525],
+	["KA", 526],
+	["EK", 527],
+	["RS", 553],
+]);
+
+/** The SID an SDDL account names: an alias, one relative to the user's domain, or the SID itself, upper case. */
+function sddlSid(account: string, userSid: string): string {
+	const name = account.toUpperCase();
+	const fixed = SDDL_ALIASES.get(name);
+	if (fixed !== undefined) return fixed;
+	const rid = SDDL_DOMAIN_ALIASES.get(name);
+	const domain = /^(S-1-5-21-\d+-\d+-\d+)-\d+$/i.exec(userSid)?.[1];
+	return rid === undefined || domain === undefined ? name : `${domain.toUpperCase()}-${rid}`;
+}
+
 /** What a folder's ACL lets in: only the user, SYSTEM and Administrators, or others too (their SIDs). */
 export type FolderAcl =
 	| { readonly kind: "private" }
@@ -62,7 +98,7 @@ export function daclOf(sddl: string, userSid: string): FolderAcl | undefined {
 		const [type = "", flags = "", , , , account = ""] = ace.split(";");
 		// Allow entries only: A, and its object (OA) and callback (XA, ZA) forms.
 		if (!["A", "OA", "XA", "ZA"].includes(type.toUpperCase())) continue;
-		const sid = SDDL_ALIASES.get(account.toUpperCase()) ?? account.toUpperCase();
+		const sid = sddlSid(account, userSid);
 		if (allowed.has(sid)) continue;
 		if (sid === CREATOR_OWNER_SID && flags.toUpperCase().includes("IO")) continue;
 		others.add(sid);

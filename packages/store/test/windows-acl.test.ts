@@ -46,6 +46,27 @@ function temp(): string {
 }
 
 describe("daclOf", () => {
+	it("reads the built-in Administrator, which SDDL names LA, as the user it is (run 48684701281)", () => {
+		// The CI runner's user is the built-in Administrator: icacls /save writes its SID as `LA`, its domain's -500.
+		const admin = "S-1-5-21-3844424287-2097225502-1594716964-500";
+		const made = "D:PAI(A;OICI;FA;;;LA)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+		const inherited = "D:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;LA)";
+		expect(daclOf(made, admin)).toStrictEqual({ kind: "private" });
+		expect(daclOf(inherited, admin)).toStrictEqual({ kind: "private" });
+		// Another account: the Administrator is someone else, named by SID, as are its domain's other aliases.
+		const dana = "S-1-5-21-3844424287-2097225502-1594716964-1001";
+		expect(daclOf(`${made}(A;;FR;;;LG)(A;;FR;;;DU)`, dana)).toStrictEqual({
+			kind: "open",
+			others: [
+				"S-1-5-21-3844424287-2097225502-1594716964-500",
+				"S-1-5-21-3844424287-2097225502-1594716964-501",
+				"S-1-5-21-3844424287-2097225502-1594716964-513",
+			],
+		});
+		// A user SID with no domain part: the alias can't be told, so it counts as another account.
+		expect(daclOf(made, "S-1-5-18")).toStrictEqual({ kind: "open", others: ["LA"] });
+	});
+
 	it("is private with only the user, SYSTEM and Administrators, inherited or not", () => {
 		expect(daclOf(INHERITED_PRIVATE, USER)).toStrictEqual({ kind: "private" });
 		expect(daclOf(PROTECTED_PRIVATE, USER)).toStrictEqual({ kind: "private" });

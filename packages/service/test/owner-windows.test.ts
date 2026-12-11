@@ -135,7 +135,9 @@ function pidsIn(text: string): Set<number> {
 /**
  * What the second user's process runs: two requests to the service, with the token and without, each on its own
  * connection, then both answers to the report port, and it exits. Its environment is its own user's, so every value is
- * in the text.
+ * in the text. It is too long for a command line `Start-Process -Credential` takes (CreateProcessWithLogonW's limit is
+ * 1,024 characters: run 48684701281 failed with "The parameter is incorrect"), so the process is given `bootstrap`,
+ * which reads this from the report port.
  */
 function secondUserScript(service: number, report: number, token: string): string {
 	const ask = (headers: string): string =>
@@ -148,6 +150,11 @@ function secondUserScript(service: number, report: number, token: string): strin
 		tryAsk(""),
 		`$b = [Net.Sockets.TcpClient]::new('127.0.0.1', ${report}); $bw = [IO.StreamWriter]::new($b.GetStream()); $bw.Write($out); $bw.Flush(); $b.Close()`,
 	].join("; ");
+}
+
+/** The second user's command line: read the script from the report port's first connection, and run it. */
+function bootstrap(report: number): string {
+	return `$c = [Net.Sockets.TcpClient]::new('127.0.0.1', ${report}); $t = [IO.StreamReader]::new($c.GetStream()).ReadToEnd(); $c.Close(); Invoke-Expression $t`;
 }
 
 describe("the owner check on Windows (ADR 0036)", () => {
@@ -245,7 +252,9 @@ describe("the owner check on Windows (ADR 0036)", () => {
 			expect([mine.status, page.status, local]).toStrictEqual([200, 200, true]);
 			ran.length = 0;
 
-			// Where the second user's process sends what it was answered.
+			// The report port: its first connection is given the script, its second brings what the service answered.
+			let script = "";
+			let connections = 0;
 			let reported = (_text: string): void => undefined;
 			const answers = new Promise<string>((resolve) => {
 				reported = resolve;
@@ -255,6 +264,11 @@ describe("the owner check on Windows (ADR 0036)", () => {
 					new Promise<{ server: Server; port: number } | undefined>((resolve, reject) => {
 						const listener = createServer((socket) => {
 							sockets.push(socket);
+							connections += 1;
+							if (connections === 1) {
+								socket.end(script);
+								return;
+							}
 							let text = "";
 							socket.setEncoding("utf8");
 							socket.on("data", (chunk: string) => {
@@ -283,11 +297,13 @@ describe("the owner check on Windows (ADR 0036)", () => {
 				stdout: scrub(r.stdout.trim()),
 				stderr: scrub(r.stderr.trim()),
 			});
+			script = secondUserScript(port, backPort, token);
+			note("commandLine", { script: script.length, bootstrap: bootstrap(backPort).length });
 			const env = {
 				...process.env,
 				SHIPFR_OTHER_USER: user,
 				SHIPFR_OTHER_PW: password,
-				SHIPFR_OTHER_SCRIPT: secondUserScript(port, backPort, token),
+				SHIPFR_OTHER_SCRIPT: bootstrap(backPort),
 			};
 			const secure =
 				"([System.Net.NetworkCredential]::new('', $env:SHIPFR_OTHER_PW).SecurePassword)";
@@ -337,11 +353,15 @@ describe("the owner check on Windows (ADR 0036)", () => {
 					{ timeoutMs: 15_000 },
 				);
 				const listedNow = pidsIn(all.stdout);
+				// A process of the ledger that hasn't ended (not the listing itself, which lists itself), and the second.
 				const mineLeft = [
 					...new Set(
-						[...ledger.map((started) => started.pid), second].filter(
-							(pid): pid is number => pid !== undefined && listedNow.has(pid),
-						),
+						[
+							...ledger
+								.filter((started) => started.ended === undefined)
+								.map((started) => started.pid),
+							second,
+						].filter((pid): pid is number => pid !== undefined && listedNow.has(pid)),
 					),
 				];
 				const theirsLeft = [...pidsIn(theirs.stdout)];
