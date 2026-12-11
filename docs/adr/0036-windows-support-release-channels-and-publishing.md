@@ -1,6 +1,6 @@
 # ADR 0036: Windows support, the release channels and the publishing method
 
-- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-364's plan (calls 4 and 7 to 12, as recommended) and the plan's calls 1, 2, 3, 5 and 6, answered in decision-77 (each as recommended). Actions minutes are spent only within the founder's spending limit (decision-76). Each part names the subtask that builds it. Nothing in this record has run on Windows yet: each Windows behaviour it names is to be confirmed by the first runner run, which SHIP-364.2 records.
+- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-364's plan (calls 4 and 7 to 12, as recommended) and the plan's calls 1, 2, 3, 5 and 6, answered in decision-77 (each as recommended). Actions minutes are spent only within the founder's spending limit (decision-76). Each part names the subtask that builds it. Nothing in this record has run on Windows yet: each Windows behaviour it names is to be confirmed by the first runner run, which SHIP-364.2 records. Windows support claimed on publication day by SHIP-364.11, once the full suite had passed on Windows ([the support claim](#the-support-claim-ship-197)).
 - **Date:** 2026-12-09
 - **Task:** SHIP-364.1, the first subtask of M5 slice 5, install anywhere (SHIP-364); the format for SHIP-364.2 to SHIP-364.11 and catalog items SHIP-197, SHIP-198 and SHIP-321
 - **Deciders:** the maintainers
@@ -86,7 +86,7 @@ What GitHub Actions costs while the repo is private: a Windows minute counts dou
 
 ### What Windows support means (SHIP-197; calls 4, 7 to 11)
 
-Each row is what differs on Windows, the change and its test. Every row is to be confirmed by the first runner run.
+Each row is what differs on Windows, the change and its test. Every row is to be confirmed by the first runner run. **Publication day:** each row's tests pass on the runner, in the platform suite (run 48713376489) and the smoke test (run 48712129460), but for four that SHIP-364.13 holds (a watch event and a Git link on a long path, a UNC path, a case-only rename); the full suite has passed there once, and the claim is [made](#the-support-claim-ship-197).
 
 | Area | What differs on Windows | Change | Test | Call | Built by |
 | --- | --- | --- | --- | --- | --- |

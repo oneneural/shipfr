@@ -6,7 +6,7 @@ Plan, document and ship with your coding agents. Issues, docs and decisions in o
 
 The `shipfr` command is one install: the CLI, a web app and an MCP server over your projects' Markdown issues and linked docs. Agents can claim a ready issue and submit their work for your review.
 
-This beta needs Node 24.16.0 or later. Once installed, ShipFR works offline without a ShipFR account.
+This beta needs Node 24.16.0 or later, on macOS, Linux or Windows 10 and 11 on x64. Windows on ARM is untested, and a project on a network drive, a FAT32 or exFAT volume or in a OneDrive folder is not supported ([install](https://shipfr.dev/docs/install/)). Once installed, ShipFR works offline without a ShipFR account.
 
 ## How it fits
 

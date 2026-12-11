@@ -61,7 +61,7 @@ What the bundle needs beyond Node 22.0: `crypto.randomUUIDv7` (24.16.0), `node:s
 - The Release workflow packs once on the toolchain Node, then smoke-tests that tarball on the minimum and on the toolchain Node. Locally, [releasing](../releasing.md#smoke-test-on-the-oldest-supported-node) says how to run the smoke test on the minimum.
 - Code the bundle includes may use only Node APIs that 24.16.0 has. A newer one raises the minimum through a new amendment.
 
-Windows wasn't tested (no Windows machine). What the code relies on there: the data folder in `%LOCALAPPDATA%\shipfr`, `windowsHide` on its Git calls, per-folder file watching (recursive only on macOS), `chmod` on atomic writes, `lutimes`, npm's `.cmd` shim for the `bin`, and cross-spawn inside the MCP SDK. The smoke test's network sandbox has no Windows form.
+Windows wasn't tested (no Windows machine). What the code relies on there: the data folder in `%LOCALAPPDATA%\shipfr`, `windowsHide` on its Git calls, per-folder file watching (recursive only on macOS), `chmod` on atomic writes, `lutimes`, npm's `.cmd` shim for the `bin`, and cross-spawn inside the MCP SDK. The smoke test's network sandbox has no Windows form. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197) claims Windows since publication day.
 
 The [context](#context) and [consequences](#consequences) above name Node 26.13.1 as they stood on 2026-11-30.
 
@@ -85,4 +85,4 @@ The [decision](#decision) and [consequences](#consequences) above say "one file"
 
 The package goes to npm as `@oneneural/shipfr` under `latest`, published by the Release workflow through npm's trusted publishing with a staged publish the founder approves with 2FA. The staged manifest drops `private: true` and gains `publishConfig.access` and an exact `repository.url`; the Release keeps `shipfr-<version>.tgz` and its `.sha256`, the same bytes npm holds. The beta's version is `0.13.0-beta.<n>`, and its Release is marked latest, not pre-release. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#the-npm-package-ship-198-decision-71) records the rules.
 
-"Never on npm" and "every release is marked pre-release" in the [decision](#decision) above stand as they were on 2026-11-30, and the Windows paragraph of the [2026-12-05 section](#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307) holds until ADR 0036's claim is made.
+"Never on npm" and "every release is marked pre-release" in the [decision](#decision) above stand as they were on 2026-11-30, and the Windows paragraph of the [2026-12-05 section](#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307) holds until ADR 0036's claim is made, which it was on publication day ([the support claim](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197)).

@@ -21,6 +21,8 @@ There is no sign-in: the board opens at `http://127.0.0.1:<port>/` in any browse
 Other web pages you visit can't use it, since the service answers only its own pages at its own addresses.
 Anyone who can reach the service can read and edit every project in it: see [Open the board from another machine](#open-the-board-from-another-machine).
 
+The web app works the same on macOS, Linux and Windows.
+
 ## What's in it
 
 <Screenshot name="board" alt="The web app's board: a project's issues in columns by status" />
@@ -149,7 +151,8 @@ A board left open reconnects after a restart, on the saved port.
 On a machine other people log in to, each person runs their own service, with their own data folder and port. Yours answers only you:
 
 - **Another user is refused.** On Linux, macOS and Windows, every connection from this machine (`127.0.0.1`, or with the network setting on, this machine's own address) is checked for the user at its other end; another user's is refused with `This ShipFR belongs to another user on this machine.`, even holding your token. They can't read the token either: `service.json` is readable only by you.
-- **If the check can't tell** (it can't read `/proc/net/tcp`, or `lsof` is missing or too slow on macOS), the connection is refused too, and `service.log` says why once.
+- **If the check can't tell** (it can't read `/proc/net/tcp` on Linux, `lsof` is missing or too slow on macOS, or `netstat` or `tasklist` fails or takes over 2 s on Windows), the connection is refused too, and `service.log` says why once.
+- **On Windows, a browser you run as administrator** may be refused, since the service, run without elevation, may not see who runs it. Open the board in a browser you run as yourself.
 - **Your browser's preferences stay private.** Every server on `127.0.0.1` receives the browser's cookies, another user's too, so the names you go by and where you were in each project are sealed with a key only your service gives your page (`browser.key` in your data folder). If that file is damaged, the status bar says `Preferences kept for this page only`; remove it and reload, and a new one is made (you pick your names again).
 - **One browser, one ShipFR.** Opening a ShipFR that uses another data folder (another `SHIPFR_HOME`) in the same browser clears your main one's recent lists and names: that ShipFR can't open them, so it reads them as absent and clears them.
 - **`shipfr service status` says so:** `Owner check  enforced`. A check that can't run refuses the connection rather than letting it in; on Windows it asks `netstat` and `tasklist`, which takes a little longer on each new connection.

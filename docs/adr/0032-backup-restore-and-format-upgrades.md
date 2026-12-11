@@ -390,7 +390,7 @@ All accepted as recommended (A), for the reasons below.
 - **Undoing an upgrade on the same machine:** `project unregister`, then either move the upgraded folder aside and `backup restore` the pre-upgrade snapshot, or restore it with `--into` a new folder (HTTP and MCP name a new `folder` in the home). After unregistering, the old folder is still there, and a restore never writes over a folder that holds files (step 2) or a registered one whose folder is present (call 7).
 - **Links to other projects stay as written.** On a machine without those projects they are listed as missing, never rewritten.
 - **MCP grows from 71 to 75 tools.**
-- **Windows is untested,** as for the rest of ShipFR. Names use `/`, and the reader refuses names that collide under case folding.
+- **Windows is untested,** as for the rest of ShipFR. Names use `/`, and the reader refuses names that collide under case folding. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197) claims Windows since publication day.
 - **Performance:** backup and restore of the bench fixture are measured by SHIP-345.7 and recorded here. No budget is set.
 
 ## Alternatives considered
@@ -475,4 +475,4 @@ All accepted as recommended (A), for the reasons below.
 
 ## 2026-12-09: Windows' names are refused when a file is made (ADR 0036)
 
-A backup refuses a `.git` segment in any form a volume may read (Windows' trailing dots or spaces, a short name such as `GIT~1`), control characters, names that collide under case folding and over-long names, but not Windows' device names. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#names-windows-refuses-ship-197) adds the full Windows set (reserved device names, trailing dots and spaces, `<>:"|?*`): ShipFR refuses them when it makes a file or folder, on every system, so a project restores on Windows. "Windows is untested" holds until [ADR 0036](0036-windows-support-release-channels-and-publishing.md#names-windows-refuses-ship-197)'s support claim is made.
+A backup refuses a `.git` segment in any form a volume may read (Windows' trailing dots or spaces, a short name such as `GIT~1`), control characters, names that collide under case folding and over-long names, but not Windows' device names. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#names-windows-refuses-ship-197) adds the full Windows set (reserved device names, trailing dots and spaces, `<>:"|?*`): ShipFR refuses them when it makes a file or folder, on every system, so a project restores on Windows. "Windows is untested" holds until [ADR 0036](0036-windows-support-release-channels-and-publishing.md#names-windows-refuses-ship-197)'s support claim is made, which it was on publication day ([the support claim](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197)).
