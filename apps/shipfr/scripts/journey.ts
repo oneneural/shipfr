@@ -46,7 +46,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { connect } from "node:net";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 import { runnable } from "./installed.ts";
@@ -390,7 +390,9 @@ process.stdout.write(
 		"| --- | --- | --- |",
 		...rows.map(([name, result, evidence]) => `| ${name} | ${result} | ${cell(evidence)} |`),
 		"",
-		`${ok ? "PASS" : "FAIL"}: ${rows.filter((r) => r[1] === "PASS").length} of ${STEPS} steps, ${checks} checks`,
+		ok
+			? `PASS: ${STEPS} of ${STEPS} steps, ${checks} checks`
+			: `FAIL: ${rows.filter((r) => r[1] === "PASS").length} of ${STEPS} steps passed, the rest not run after the first failure; ${checks} checks passed`,
 		"",
 	].join("\n"),
 );
@@ -580,6 +582,13 @@ async function m1Steps(folder: string, key: string): Promise<void> {
 		const bytes = tree(folder);
 		const index = join(dataFolder as string, "index.sqlite");
 		check(existsSync(index), "index.sqlite exists before the delete");
+		// Windows deletes no file a process holds open, and the service keeps the index open: there a person stops the
+		// service first (the agents' MCP servers start it again on their next call). Elsewhere it is deleted under it.
+		if (process.platform === "win32")
+			check(
+				must(["service", "stop"], folder).outcome === "stopped",
+				"service stop before deleting index.sqlite on Windows",
+			);
 		for (const file of [index, `${index}-wal`, `${index}-shm`]) rmSync(file, { force: true });
 		const afterDelete = view();
 		must(["index", "rebuild"], folder);
@@ -734,7 +743,9 @@ async function m1Steps(folder: string, key: string): Promise<void> {
 			git(repo, "worktree", "list", "--porcelain")
 				.split("\n")
 				.filter((line) => line.startsWith("worktree "))
-				.map((line) => line.slice("worktree ".length));
+				// Git for Windows writes `C:/…`: the native form, to compare with the paths made here.
+				.map((line) => line.slice("worktree ".length))
+				.map((path) => (process.platform === "win32" ? resolve(path) : path));
 		check(worktrees().length === 1, `before the race: ${JSON.stringify(worktrees())}`);
 
 		const one = new Agent("launcher-1", repo);
