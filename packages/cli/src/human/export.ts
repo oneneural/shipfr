@@ -7,7 +7,15 @@ import type {
 	ExportSkipReason,
 	SiteExport,
 } from "@shipfr/contracts";
-import { columns, count, type HumanContext, labelled, shortRevision, tilde } from "./format.ts";
+import {
+	columns,
+	commandPath,
+	count,
+	type HumanContext,
+	labelled,
+	shortRevision,
+	tilde,
+} from "./format.ts";
 
 // Human output of `export bundle` (SHIP-315.1) and `export archive` (SHIP-315.2): what each holds and where it went.
 
@@ -68,7 +76,7 @@ export function bundleExport(
 		style.ok(
 			output === null
 				? "Nothing in the project was written. Check the saved bundle with shipfr import check <file>."
-				: `Nothing in the project was written. Check it: shipfr import check ${tilde(output, ctx.home)}`,
+				: `Nothing in the project was written. Check it: shipfr import check ${commandPath(output, ctx.home)}`,
 		),
 	);
 	return `${lines.join("\n")}\n`;

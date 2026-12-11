@@ -361,6 +361,31 @@ export function tilde(path: string, home: string | readonly string[] | undefined
 	return path;
 }
 
+/** A Windows machine path: one with a drive letter or a UNC prefix. */
+const WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/;
+
+/**
+ * A machine path as one word of a command a person pastes (ADR 0036). A Windows path is given whole, never as `~`
+ * (PowerShell expands no `~` in quotes, cmd none at all), as one word of PowerShell, Windows' terminal, the way core's
+ * `shellWord` writes doctor's fixes. Elsewhere `~/…` when that needs no quotes (sh expands only a bare `~`), else the
+ * whole path as one word of sh.
+ */
+export function commandPath(path: string, home: string | readonly string[] | undefined): string {
+	if (WINDOWS_PATH.test(path)) {
+		if (/^[\w.:\\/-]+$/.test(path)) return path;
+		if (!/[$`"“”„]/.test(path)) return `"${path}"`;
+		return `'${path.replace(/['‘’‚‛]/g, (quote) => quote + quote)}'`;
+	}
+	const short = tilde(path, home);
+	if (short !== path && /^~(?:\/[\w@%+=:,./-]*)?$/.test(short)) return short;
+	return shWord(path);
+}
+
+/** `text` as one word of sh: bare when plain, else single-quoted, a `'` written `'\''`. */
+export function shWord(text: string): string {
+	return /^[\w@%+=:,./~-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+}
+
 /**
  * A project file's path (`/`-separated, relative) inside a machine folder as shown: with `\` on a Windows path, so
  * `~\dev\atlas` gives `~\dev\atlas\.shipfr\project.md`, and with `/` elsewhere.

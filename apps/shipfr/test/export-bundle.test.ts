@@ -152,7 +152,10 @@ describe("shipfr export bundle", () => {
 			`Exported ATL  Atlas to ${join("~", "out", "b.jsonl")}: 2 issues`,
 		);
 		expect(text.stdout).toContain("Not held in the bundle");
-		expect(text.stdout).toContain(`Check it: shipfr import check ${join("~", "out", "b.jsonl")}`);
+		// A command to paste: on Windows the whole path, which PowerShell takes as it is (SHIP-364.8).
+		expect(text.stdout).toContain(
+			`Check it: shipfr import check ${process.platform === "win32" ? file : join("~", "out", "b.jsonl")}`,
+		);
 		expect(snapshot(root)).toStrictEqual(before);
 
 		const check = await m.run(["import", "check", "out/b.jsonl", "--json"]);

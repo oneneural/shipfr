@@ -16,12 +16,14 @@ import type {
 } from "@shipfr/contracts";
 import {
 	columns,
+	commandPath,
 	count,
 	diagnosticLines,
 	type HumanContext,
 	labelled,
 	shortRevision,
 	shown,
+	shWord,
 	tilde,
 } from "./format.ts";
 
@@ -156,9 +158,8 @@ function bundleView(
 				? "every issue, milestone, document and comment is what the import makes of the bundle."
 				: `every issue and milestone is what the import makes of ${sourceName(reader)}.`,
 		again: (flags) => {
-			const project = result.project.key ?? tilde(result.project.path, ctx.home);
 			const name = config === null ? "" : config.path.slice(config.path.lastIndexOf("/") + 1, -3);
-			return `shipfr import ${reader} ${quoted(tilde(source.path, ctx.home))} --project ${quoted(project)}${name === source.name || name === "" ? "" : ` --name ${quoted(name)}`} ${flags}`;
+			return `shipfr import ${reader} ${commandPath(source.path, ctx.home)} --project ${projectWord(result.project, ctx)}${name === source.name || name === "" ? "" : ` --name ${shWord(name)}`} ${flags}`;
 		},
 	};
 }
@@ -273,13 +274,15 @@ function again(
 	flags: string,
 	ctx: HumanContext,
 ): string {
-	const folder = tilde(result.source.folder, ctx.home);
-	const project = result.project.key ?? tilde(result.project.path, ctx.home);
-	return `shipfr import backlog-md ${quoted(folder)} --project ${quoted(project)} ${flags}`;
+	return `shipfr import backlog-md ${commandPath(result.source.folder, ctx.home)} --project ${projectWord(result.project, ctx)} ${flags}`;
 }
 
-function quoted(value: string): string {
-	return /^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+/** `--project`'s word: the key, or the project's folder where it has none. */
+function projectWord(
+	project: { readonly key: string | null; readonly path: string },
+	ctx: HumanContext,
+): string {
+	return project.key === null ? commandPath(project.path, ctx.home) : shWord(project.key);
 }
 
 /** `--apply`: what was written, and how to check it. */

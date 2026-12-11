@@ -9,6 +9,7 @@ import type {
 } from "@shipfr/contracts";
 import { parseSource } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
+import { lastName } from "../src/import-bundle.ts";
 import { readImportConfig } from "../src/import-config.ts";
 import { fileBundle, readTable, recordsPathOf } from "../src/import-file.ts";
 import { createShipfr } from "../src/index.ts";
@@ -792,5 +793,20 @@ describe("a finished import", () => {
 			);
 			expect(state(content)).toBe(after);
 		}
+	});
+});
+
+// SHIP-364.8 (ADR 0036): the source's title is its machine path's last name. On Windows the path holds `\`, and the
+// title was the whole `C:\…\TODO.md`, so `--init` said "for C:\…\TODO.md" where it says "for TODO.md".
+describe("a source's name", () => {
+	it.each([
+		["/work/ops/tickets.csv", "tickets.csv"],
+		["C:\\Users\\dana\\code\\atlas\\TODO.md", "TODO.md"],
+		["c:/Users/dana/backlog", "backlog"],
+		["\\\\server\\share\\export.json", "export.json"],
+		// A `\` is a name's own character on macOS and Linux.
+		["/work/odd\\name.csv", "odd\\name.csv"],
+	])("of %s is %s", (path, name) => {
+		expect(lastName(path)).toBe(name);
 	});
 });

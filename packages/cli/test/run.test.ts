@@ -52,7 +52,7 @@ import {
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { shownIn } from "../src/human/format.ts";
-import { tilde } from "../src/human.ts";
+import { commandPath, tilde } from "../src/human.ts";
 import { type Browser, type CliIo, type HolderTokens, runCli } from "../src/index.ts";
 
 /** A token as the holder files would give it, made from the actor so a test can find it in output. */
@@ -1933,6 +1933,33 @@ describe("tilde", () => {
 		expect(tilde("C:\\Users\\RUNNER~1\\dev", homes)).toBe("~\\dev");
 		expect(tilde("/home/dana/dev", ["/home/link", "/home/dana"])).toBe("~/dev");
 		expect(tilde("/srv/atlas", [])).toBe("/srv/atlas");
+	});
+});
+
+// SHIP-364.8 (ADR 0036): a path in a command a person pastes. PowerShell expands no `~` in quotes and cmd none at all,
+// so a Windows path is whole; sh expands only a bare `~`, so `~/…` only when it needs no quotes.
+describe("commandPath", () => {
+	it.each([
+		["/home/dana/dev/atlas/TODO.md", "/home/dana", "~/dev/atlas/TODO.md"],
+		["/home/dana", "/home/dana", "~"],
+		["/home/dana/my notes/TODO.md", "/home/dana", "'/home/dana/my notes/TODO.md'"],
+		["/srv/it's/TODO.md", "/home/dana", "'/srv/it'\\''s/TODO.md'"],
+		["/srv/atlas", "/home/dana", "/srv/atlas"],
+		[
+			"C:\\Users\\dana\\code\\atlas\\TODO.md",
+			"C:\\Users\\dana",
+			"C:\\Users\\dana\\code\\atlas\\TODO.md",
+		],
+		[
+			"C:\\Users\\dana\\my notes\\TODO.md",
+			"C:\\Users\\dana",
+			'"C:\\Users\\dana\\my notes\\TODO.md"',
+		],
+		["C:\\Users\\dana\\$work\\TODO.md", "C:\\Users\\dana", "'C:\\Users\\dana\\$work\\TODO.md'"],
+		["C:\\Users\\dana\\it's $x", undefined, "'C:\\Users\\dana\\it''s $x'"],
+		["\\\\server\\share\\TODO.md", "\\\\server\\share", "\\\\server\\share\\TODO.md"],
+	])("%s with home %s is %s", (path, home, expected) => {
+		expect(commandPath(path, home)).toBe(expected);
 	});
 });
 
