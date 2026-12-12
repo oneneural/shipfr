@@ -73,6 +73,10 @@ typography:
     fontWeight: 400
     lineHeight: 20px
     fontFeature: '"tnum" 1'
+  kbd:
+    fontFamily: Geist Mono
+    fontSize: 11px
+    fontWeight: 400
 rounded:
   sm: 6px
   md: 8px
@@ -101,16 +105,16 @@ motion:
     duration: 100ms
     timingFunction: ease-in
   dialog-in:
-    duration: 180ms
+    duration: 150ms
     timingFunction: cubic-bezier(0.16, 1, 0.3, 1)
   dialog-out:
-    duration: 120ms
+    duration: 100ms
     timingFunction: ease-in
   panel:
     duration: 200ms
     timingFunction: cubic-bezier(0.16, 1, 0.3, 1)
   confirm:
-    duration: 300ms
+    duration: 200ms
     timingFunction: ease-out
   agent-pulse:
     duration: 2000ms
@@ -121,14 +125,14 @@ components:
     textColor: "{colors.light.on-primary}"
     typography: "{typography.body}"
     rounded: "{rounded.sm}"
-    height: "{spacing.control}"
+    height: 32px
     padding: 12px
   button-primary-dark:
     backgroundColor: "{colors.dark.primary}"
     textColor: "{colors.dark.on-primary}"
     typography: "{typography.body}"
     rounded: "{rounded.sm}"
-    height: "{spacing.control}"
+    height: 32px
     padding: 12px
   issue-row:
     backgroundColor: "{colors.light.background}"
@@ -172,16 +176,18 @@ components:
     rounded: "{rounded.lg}"
     padding: 16px
   kbd:
-    backgroundColor: "{colors.light.muted}"
+    backgroundColor: "{colors.light.background}"
     textColor: "{colors.light.on-surface-muted}"
-    typography: "{typography.meta}"
-    rounded: "{rounded.sm}"
+    typography: "{typography.kbd}"
+    rounded: 4px
+    height: 20px
     padding: 4px
   kbd-dark:
-    backgroundColor: "{colors.dark.muted}"
+    backgroundColor: "{colors.dark.background}"
     textColor: "{colors.dark.on-surface-muted}"
-    typography: "{typography.meta}"
-    rounded: "{rounded.sm}"
+    typography: "{typography.kbd}"
+    rounded: 4px
+    height: 20px
     padding: 4px
   sidebar:
     backgroundColor: "{colors.light.sidebar}"
@@ -201,7 +207,19 @@ components:
 
 # ShipFR design
 
-How ShipFR looks, moves and speaks, for people and coding agents changing the web app. The tokens above are the normative values. The code's source of truth is `apps/web/src/styles.css` (OKLCH CSS variables with shadcn's names); change both in the same pull request. The logo files are in `@docs/assets/brand/README.md`.
+How ShipFR looks, moves and speaks, for people and coding agents changing the web app. The tokens above are the normative values. The code's source of truth is `apps/web/src/styles.css` (OKLCH CSS variables with shadcn's names); change both in the same pull request. The logo files are in [docs/assets/brand](docs/assets/brand/README.md).
+
+- [Overview](#overview)
+- [Colors](#colors)
+- [Typography](#typography)
+- [Layout](#layout)
+- [Elevation & Depth](#elevation--depth)
+- [Shapes](#shapes)
+- [Motion & Micro-interactions](#motion--micro-interactions)
+- [Voice & Content Strategy](#voice--content-strategy)
+- [Components](#components)
+- [Accessibility](#accessibility)
+- [Do's and Don'ts](#dos-and-donts)
 
 ## Overview
 
@@ -297,10 +315,10 @@ Motion is subtle, fast and purposeful: it shows where something came from and wh
 | --- | --- | --- |
 | Hover and press on rows and buttons | Background and colour fade | `hover` |
 | Menus, popovers, tooltips | Fade, 4 px slide and 0.98 to 1 scale from the trigger | `popover-in`, `popover-out` |
-| Command palette, dialogs | Fade and 0.97 to 1 scale | `dialog-in`, `dialog-out` |
+| Command palette, dialogs | Fade and 0.98 to 1 scale | `dialog-in`, `dialog-out` |
 | Detail panel, sheets | Slide from the edge with a fade | `panel` |
-| Status change | The status icon's fill animates; the row flashes its status tint once | `panel` |
-| Save check, copy confirmation | The check draws in, then fades | `confirm` |
+| Status change | None: the status icon and label change in place | |
+| Save check, copy confirmation | The check fades in (a copy's check zooms in too), then goes after 1 s | `confirm` |
 | Live agent dot | Slow pulse while the heartbeat is fresh; static grey once stale | `agent-pulse` |
 
 - Nothing but the agent pulse runs longer than 300 ms, and the user never waits for an animation before acting.
@@ -346,10 +364,10 @@ Use the shared components in `apps/web/src/components/ui/`; change a component t
 - **A refusal's next step:** one component, `Hint` (`apps/web/src/components/hint.tsx`): the service's words in `muted-foreground` under the `destructive` message, each backticked span as inline code (Geist Mono on `muted` in `foreground`, as a body's inline code), and a `shipfr` command that runs as it is (all its arguments, no placeholder, no shell syntax) with a 20 px ghost copy button after it, named just "Copy", its check fading after 1 s as a command card's does. The message's own code spans read the same, and the status bar's save failure shows its code without buttons. Never a raw backtick.
 - **Settings:** one screen, a 224 px list of its sections (Workspace, then each project) beside an 880 px column. Each section has a semibold 13 px heading over a hairline, with a `muted-foreground` line on what it holds; its rows put the name (and a 12 px `muted-foreground` line on what it does) in a 180 px column and the value beside it, paths and IDs in Geist Mono. A setting the web can't change shows its command under the value as an inline command: Geist Mono 12 px on `muted`, `sm` radius, then a quiet copy button. A choice of a few (the theme, how issues open) is a segmented control of native radios, the checked one on `muted`. A health finding is a row: its status icon (`status.done` check, `status.in-progress` warning, `destructive` cross), the message, then "Fix:" and the fix.
 - **Choices in a form:** a choice of two that changes what is written (attach or fork) is a pair of bordered rows (`sm` radius), each a radio with a medium title and a `muted-foreground` line on what it does; the checked one takes the `ring` border and a `muted` tint.
-- **Keyboard chips:** `kbd`, shown in menus, tooltips and the palette so users learn shortcuts by using the app.
+- **Keyboard chips:** `kbd`, Geist Mono 11 px on `background` with a 1 px `border`, shown in menus, tooltips and the palette so users learn shortcuts by using the app.
 - **Editing:** edit in place (click or the property's shortcut, pick from a filtered menu); no modal forms for single fields. Every change saves at once and shows its state ("Saving…", then a check that fades after 1 s). A stale write never overwrites another change: show a conflict banner and keep the user's text. A board drag is a workflow move; if it is refused, the card returns and the reason shows inline.
 - **Feedback:** nothing for waits under 150 ms; skeleton rows in the real layout above that, never a spinner in content. Offline or a stopped service turns the status bar amber with the reason.
-- **Keyboard:** `⌘ K` palette, `/` search, `C` create, `J`/`K` or arrows to move, `Enter`/`Esc` to open and go back, `X` to select, `S`/`P`/`A`/`L` to set status, priority, assignee and labels, `G` then a letter to go to a view, `E` to edit a document (then `⌘ S` saves and `Esc` leaves), `⌘ ⇧ P` to switch project, `[` to collapse the sidebar, `?` for all shortcuts. The map is `SHORTCUTS` in `apps/web/src/commands.ts`. Single letters never fire while typing or with a menu open, and none takes a browser or OS shortcut.
+- **Keyboard:** `⌘ K` palette, `/` search, `C` create, `J`/`K` or arrows to move, `Enter`/`Esc` to open and go back, `X` to select, `S`/`P`/`A` to set status, priority and assignee, `G` then a letter to go to a view, `E` to edit a document (then `⌘ S` saves and `Esc` leaves), `⌘ ⇧ P` to switch project, `[` to collapse the sidebar, `?` for all shortcuts. The map is `SHORTCUTS` in `apps/web/src/commands.ts`. Single letters never fire while typing or with a menu open, and none takes a browser or OS shortcut.
 
 ## Accessibility
 
@@ -359,7 +377,7 @@ The app meets WCAG 2.2 AA in light and dark, by keyboard and with a screen reade
 - **Names:** dialogs, menus, lists, fields and the source editor have roles and names. A control's name contains its visible words (a property button is "Status: In Progress"), so speech control finds it by what it shows.
 - **Announcements:** saves and refusals are said once through the status bar's live region; a board move says where the card went.
 - **Motion:** under `prefers-reduced-motion` nothing animates (Motion & Micro-interactions).
-- **Checked by:** axe-core's WCAG 2.2 AA rules on every main screen, its dialogs and menus, and the states that come and go (refusals, conflicts, the reconnecting bar, the paused and archived notices), in both themes, plus a keyboard walk of the core actions, reduced motion and the names and announcements, in the browser test `web-accessibility`; the colour tokens' contrast in a unit test; and by hand in each UI change. How to run them: `@apps/web/docs/testing.md`.
+- **Checked by:** axe-core's WCAG 2.2 AA rules on every main screen, its dialogs and menus, and the states that come and go (refusals, conflicts, the reconnecting bar, the paused and archived notices), in both themes, plus a keyboard walk of the core actions, reduced motion and the names and announcements, in the browser test `web-accessibility`; the colour tokens' contrast in a unit test; and by hand in each UI change. How to run them: [apps/web/docs/testing.md](apps/web/docs/testing.md).
 
 ## Do's and Don'ts
 
@@ -369,7 +387,7 @@ The app meets WCAG 2.2 AA in light and dark, by keyboard and with a screen reade
 - Do show a visible focus ring on every interactive element: a 2 px accent outline with a 2 px offset on `focus-visible`.
 - Do give every drag a keyboard path and keep lists and the board usable with a screen reader.
 - Do follow the system theme by default, with Light or Dark by choice; keep the layout intact at 200% zoom.
-- Do include screenshots in both themes, and a short recording of the key interaction, in any pull request that changes the UI. The docs' own images use one frame and backdrop from these tokens and are made by `pnpm docs:images` (`@docs/assets/README.md`).
+- Do include screenshots in both themes, and a short recording of the key interaction, in any pull request that changes the UI. The docs' own images use one frame and backdrop from these tokens and are made by `pnpm docs:images` ([docs/assets](docs/assets/README.md)).
 - Don't add a second accent colour, decorative cards, gradients or illustrations.
 - Don't animate longer than 300 ms or block input during an animation.
 - Don't use the lime accent for large fills or body text on light backgrounds.

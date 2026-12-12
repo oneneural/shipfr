@@ -4,11 +4,15 @@ Closes #
 
 ## What and why
 
-<!-- What changed, and the problem it solves. -->
+<!-- What changed, and the problem it solves. The branch's prefix (feat/, fix/, perf/, docs/, refactor/, test/, ci/ or chore/) gives the pull request its type: label, and the paths it changes its area: labels. -->
 
 ## How I tested it
 
 <!-- The commands you ran as a user would (a CLI command from a project folder, an MCP tool call, the web app in light and dark themes) and what you saw. -->
+
+## Windows and macOS
+
+<!-- Does the change behave differently on Windows or macOS (paths, processes, the file system, the network)? Say which, so a maintainer can add the ci: windows or ci: macos label to run that platform suite. Otherwise: no. -->
 
 ## Checks
 
