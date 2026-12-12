@@ -48,12 +48,25 @@ function contents(folder: string): Record<string, string> {
 			if (entry.isDirectory()) {
 				out[`${name}/`] = "";
 				walk(join(at, entry.name), `${name}/`);
-			} else if (entry.isFile()) out[name] = readFileSync(join(at, entry.name)).toString("base64");
+			} else if (entry.isFile()) out[name] = bytesOf(join(at, entry.name));
 			else out[name] = "other";
 		}
 	};
 	walk(folder, "");
 	return out;
+}
+
+/**
+ * A file's bytes, or its size where Windows refuses the read because another handle locks a range of it (SQLite's
+ * `-shm` beside a database a writer holds open in WAL mode). Linux and macOS never refuse it.
+ */
+function bytesOf(path: string): string {
+	try {
+		return readFileSync(path).toString("base64");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EBUSY") throw error;
+		return `locked, ${lstatSync(path).size} bytes`;
+	}
 }
 
 const SECRET = `ghp_${"b".repeat(36)}`;

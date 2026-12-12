@@ -480,6 +480,15 @@ The full suite on Windows (run 48976103596) found that `export archive`'s reader
 - **Checked again after the open.** Each folder and the file must still be what `lstat` saw (device and inode), and the open file the one looked at, so a link swapped in meanwhile is refused; another change is `missing`, which the export reports as changed. Node has no `openat`, so a folder can't be bound to the open itself; a swap around the open alone is still caught by the open file's identity.
 - **Proven on Linux** by tests whose open follows links as Windows' does, or swaps the file or a folder for a link just before it, each failing before the fix, **and on Windows** by run 48984440993 (the reader's tests all pass; the zip writer's two failures there are other issues').
 
+## 2026-12-12: Exports, review keys, diagnostics and the project lock, as built (SHIP-364.16)
+
+The full suite's first Windows run (48976103596) failed four tests this group took. Two were the product, two the tests:
+
+- **An export copied into place is flushed through a handle that may write it.** Where the volume has no hard links, `placeAt` (`packages/store/src/archive.ts`) copies the archive and flushes the copy; it opened it read-only, and Windows refuses to flush such a handle (`EPERM`, `fsync`). It opens it `r+` now, writing nothing.
+- **A lock's wait is for one holder.** The lock polls and isn't first come, first served, and its 2 s deadline counted the whole wait, so a writer taking the lock again as soon as it let go could keep another out: two agents' checkpoints failed with `store.locked` on Windows' slower disk, though no hold was long (reproduced on Linux with 300 ms holds). The wait now starts again whenever the lock changes hands, up to 10 timeouts in all (`packages/store/src/lock.ts`), so one holder still ends in `store.locked` at 2 s. The lock file's format is unchanged.
+- **Trusting a key again needed no change.** No write replaces `<key_id>.key` (it is created with `wx` and only read after), and a second trust passed in that run. The test that failed renamed over the 0400 key itself, which Windows refuses for a read-only file; it makes the key writable first.
+- **Diagnostics read while the service holds the database.** The header read is outside SQLite's lock range on Windows (at 1 GiB) and turns any error into "unknown", never a failure. The `EBUSY` came from the test reading the `-shm` file SQLite locks, before diagnostics ran; the test compares a file Windows reports busy by its size.
+
 ## Sources
 
 - SHIP-364's plan, the coordinator's go and the plan's calls answered in decision-77, 2026-12-09, in the tracker; decision-76 on Actions minutes.

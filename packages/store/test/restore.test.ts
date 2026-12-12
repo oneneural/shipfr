@@ -397,6 +397,8 @@ describe("trusted review keys", () => {
 		// A key file that isn't the record's key is never used.
 		const keyPath = join(data, "review-keys", `${KEY_ID}.key`);
 		writeFileSync(`${keyPath}.new`, Buffer.alloc(32, 2));
+		// The key is 0400, which Windows makes read-only, and Windows renames over no read-only file.
+		chmodSync(keyPath, 0o600);
 		renameSync(`${keyPath}.new`, keyPath);
 		expect(await trustedKeysFor(data, subject)).toStrictEqual([]);
 		expect(await trustedKeysFor(tempFolder(), subject)).toStrictEqual([]);

@@ -199,6 +199,14 @@ export interface ZipWriterOptions {
 	readonly create?: (path: string, mode: number) => Promise<ZipHandle>;
 	/** Puts the finished temporary file at the target without replacing one; tests pass one that fails. */
 	readonly link?: (from: string, to: string) => Promise<void>;
+	/** Opens a copied archive to flush it; tests pass one that refuses as Windows does. */
+	readonly open?: (path: string, flags: string) => Promise<FlushHandle>;
+}
+
+/** The part of an open file the copy's flush uses. Node's `FileHandle` is one. */
+interface FlushHandle {
+	sync(): Promise<void>;
+	close(): Promise<void>;
 }
 
 /**
@@ -210,6 +218,7 @@ export interface ZipWriterOptions {
 export function createZipWriter({
 	create = nodeCreate,
 	link = nodeFileOps.link,
+	open: reopen = open,
 }: ZipWriterOptions = {}): ArchiveWriter {
 	return {
 		async open(target, options = {}): Promise<ArchiveOpen> {
@@ -227,17 +236,12 @@ export function createZipWriter({
 			} catch (error) {
 				throw ioFailure("write", target, error);
 			}
-			return { kind: "opened", real, sink: zipSink(target, temp, handle, link) };
+			return { kind: "opened", real, sink: zipSink(target, temp, handle, { link, reopen }) };
 		},
 	};
 }
 
-function zipSink(
-	target: string,
-	temp: string,
-	handle: ZipHandle,
-	link: (from: string, to: string) => Promise<void>,
-): ArchiveSink {
+function zipSink(target: string, temp: string, handle: ZipHandle, place: Placing): ArchiveSink {
 	const central: Uint8Array[] = [];
 	let offset = 0;
 	let entries = 0;
@@ -281,7 +285,7 @@ function zipSink(
 			}
 			await close();
 			try {
-				await placeAt(temp, target, link);
+				await placeAt(temp, target, place);
 			} catch (error) {
 				await unlink(temp).catch(() => undefined);
 				if (errorCode(error) === "EEXIST") return { kind: "exists" } as const;
@@ -299,12 +303,14 @@ function zipSink(
 	};
 }
 
+/** How a finished archive is put at its target. */
+interface Placing {
+	readonly link: (from: string, to: string) => Promise<void>;
+	readonly reopen: (path: string, flags: string) => Promise<FlushHandle>;
+}
+
 /** Hard-links the temporary file to the target; where the volume can't, copies it, never over a file. */
-async function placeAt(
-	temp: string,
-	target: string,
-	link: (from: string, to: string) => Promise<void>,
-): Promise<void> {
+async function placeAt(temp: string, target: string, { link, reopen }: Placing): Promise<void> {
 	try {
 		await link(temp, target);
 		return;
@@ -313,7 +319,8 @@ async function placeAt(
 	}
 	try {
 		await copyFile(temp, target, constants.COPYFILE_EXCL);
-		const copied = await open(target, "r");
+		// Opened to write, never written: Windows flushes a file only through a handle that may write it.
+		const copied = await reopen(target, "r+");
 		try {
 			await copied.sync();
 		} finally {
