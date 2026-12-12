@@ -242,6 +242,10 @@ describe.skipIf(browser === null)("picking issues and changing them together (SH
 		await page.keyboard.type("Review");
 		await page.keyboard.press("Enter");
 		await shows(page, `document.querySelector('[data-bulk-notice="pending"]') !== null`);
+		// The notice shows as the palette starts closing; S waits until it has gone, as a person sees it go. Else the
+		// check below can find the closing palette, which isn't open (the app's keys pass it by, shortcuts.ts OPEN_LAYER),
+		// and S opened nothing (SHIP-382).
+		await shows(page, `document.querySelector('[role="dialog"]') === null`);
 		await page.focus('[data-issue="ATL-42"]');
 		await page.keyboard.press("s");
 		await js(page, settled);
