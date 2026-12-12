@@ -70,7 +70,7 @@ The service suites (`service-*.test.ts`) start real services from the built bina
 `shipfr` in `service-harness.ts` runs the built binary and kills a run still going after 30 s.
 `ranAs(run)` says how a run ended (its exit code, killed at that timeout, killed by a signal, or never started) with what it printed: put it in an assertion's message, as `mcp.test.ts` does, so a failure on a runner no one watches explains itself.
 Every run loads `test/run-trace.ts` (`--import`), which writes only to a fourth pipe, never to stdout or stderr.
-For a run killed at the timeout, `ranAs` adds what that trace saw, and the number of files in the machine's compile cache:
+For a run killed at the timeout, `ranAs` adds what that trace saw, and the number of files in the compile cache it used:
 
 - past its exit event: Node's own teardown, such as writing the compile cache, was still running;
 - the event loop held open after 10 s, with what held it (Node's names: `ProcessWrap` for a child, `PipeWrap` for a pipe, the process's stdio included);
@@ -114,7 +114,8 @@ The browser tests drive the built web app in the installed Google Chrome through
 - `web-recovery.test.ts` leaves a project filtered, scrolled and with an issue open, and comes back to all three by the sidebar, the switcher and the palette, in light, dark and at 820 px with axe; an issue's URL and a filtered URL win; Clear is kept; after a service restart on another port `shipfr open` comes back to it; the cookie stays within 3 KB with 20 projects; and a second browser keeps its own.
 - `web-claims`, `web-worktrees` and `web-search` cover claims, worktrees and search in the browser.
 
-They share Chrome, `mcpCall`, the pane cookie and `forgetPlaces` (a test that loads a project's plain address for its fresh list first forgets where the browser was, ADR 0031's view recovery) through `web-harness.ts`; the root [`test/axe.ts`](../../../test/axe.ts) (shared with the site's tests) puts axe-core (a dev dependency) into a page and returns its serious and critical violations.
+They share Chrome, `mcpCall`, the pane cookie and `forgetPlaces` (a test that loads a project's plain address for its fresh list first forgets where the browser was, ADR 0031's view recovery) through `web-harness.ts`; the root [`test/axe.ts`](../../../test/axe.ts) (shared with the site's tests) puts axe-core (a dev dependency) into a page and returns its serious and critical violations, once the animations that end have finished; if one began while axe ran (an element mounting with a fade), it checks again.
+Wait for every read a screen makes before checking it, as `web-settings.test.ts` waits for each overview section's count.
 Without Chrome they are skipped, except in CI where they fail.
 `SHIPFR_TEST_CHROME` names another Chrome.
 The web app's own tests and the rest of the browser tests: [apps/web/docs/testing.md](../../web/docs/testing.md).
@@ -180,6 +181,9 @@ A process list that can't be read leaves the end check out rather than failing t
 `mcp.test.ts` reads a process's parent and the running services through the same helpers (`parentOf`, `runningServices`), not `ps` or `pgrep`.
 
 A process a test starts gets its environment from `childEnv` (`test/child-env.ts`): what the test names (PATH, a temporary HOME, SHIPFR_HOME), and on Windows the system variables a process needs there (SystemRoot, TEMP, TMP and the like) and USERPROFILE, APPDATA and LOCALAPPDATA inside that HOME, so the child never finds the real home.
+It also gets the run's one compile cache (`NODE_COMPILE_CACHE`), which `test/compile-cache.ts`, a globalSetup, makes and fills with one run of the built binary.
+Every test's HOME is new, so with ShipFR's own cache folder each test's first run wrote Node's whole cache (about 770 files) after its exit event, which on a loaded Windows runner at times took past the 30 s kill (SHIP-389).
+A test of the cache itself names `NODE_COMPILE_CACHE` or `NODE_DISABLE_COMPILE_CACHE`, even as undefined, and keeps ShipFR's own folder (`compile-cache.test.ts`).
 
 Every test listener takes its port from the repo's `test/ports.ts` (4300 to 4399):
 

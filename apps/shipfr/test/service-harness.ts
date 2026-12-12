@@ -55,7 +55,7 @@ export function shipfr(
 	args: readonly string[],
 	cwd: string,
 	m: Machine,
-	env: Record<string, string> = {},
+	env: Readonly<Record<string, string | undefined>> = {},
 	entry: string = bin,
 	timeoutMs: number = RUN_MS,
 ): Ran {
@@ -78,7 +78,10 @@ export function shipfr(
 	const ran: Ran = { code: result.status, stdout: result.stdout, stderr: result.stderr };
 	let ended = ending(args, result, Date.now() - began, timeoutMs);
 	if (timedOut(result)) {
-		const cache = compileCacheFolder({ env: runEnv, platform: process.platform, home: m.home });
+		// ShipFR's own folder, or the run's shared one that childEnv names instead (SHIP-389).
+		const cache =
+			compileCacheFolder({ env: runEnv, platform: process.platform, home: m.home }) ??
+			runEnv.NODE_COMPILE_CACHE;
 		ended += `\n${traced(result.output?.[3] ?? "", Number(runEnv.SHIPFR_TEST_TRACE), cache === undefined ? null : filesIn(cache))}`;
 	}
 	endings.set(ran, ended);
@@ -207,7 +210,7 @@ export function alive(pid: number): boolean {
  */
 export async function startService(
 	m: Machine,
-	env: Record<string, string> = {},
+	env: Readonly<Record<string, string | undefined>> = {},
 	entry: string = bin,
 	ports: readonly number[] = testPorts(),
 ): Promise<ServiceStatus & { pid: number; address: string; port: number }> {

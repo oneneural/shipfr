@@ -441,6 +441,12 @@ describe.skipIf(browser === null || here === undefined)("a page on the network (
 
 			await page.goto(`${origin}/projects/ATL/overview`);
 			await shows(page, `document.querySelector("dd [data-path-hidden]") !== null`);
+			// Each of the overview's three reads shows its section's count once it is in, so the check sees the whole page
+			// and not an empty state that arrives while axe runs (SHIP-389).
+			await shows(
+				page,
+				`["goals", "status", "doc-mounts"].every((s) => document.querySelector(\`[data-overview-section="overview-\${s}"] h2 span\`) !== null)`,
+			);
 			await noPath("the overview");
 
 			await page.goto(`${origin}/settings/projects/ATL`);

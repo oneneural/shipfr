@@ -90,8 +90,13 @@ export default defineConfig({
 		...maxWorkers,
 		...reporters,
 		// At the end of the run: fails it, naming the test, if a ShipFR service it started still runs (SHIP-280), or if a
-		// test reached the real ShipFR home, which the setup file refuses in every worker (SHIP-282.3).
-		globalSetup: [here("test/services.ts"), here("test/real-home.ts")],
+		// test reached the real ShipFR home, which the setup file refuses in every worker (SHIP-282.3). Then: the run's
+		// one compile cache for the processes tests start (SHIP-389).
+		globalSetup: [
+			here("test/services.ts"),
+			here("test/real-home.ts"),
+			here("test/compile-cache.ts"),
+		],
 		setupFiles: [here("test/real-home-guard.ts")],
 		projects: [
 			...Object.entries(projects)

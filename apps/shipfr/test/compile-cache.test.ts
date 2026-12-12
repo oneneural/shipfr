@@ -48,6 +48,9 @@ describe("the compile cache's folder", () => {
 });
 
 describe("the binary with a compile cache", () => {
+	// ShipFR's own cache, not the run's shared one that childEnv gives every other test's process (SHIP-389).
+	const OWN = { NODE_COMPILE_CACHE: undefined };
+
 	/** A machine, its cache root and this version's folder, as the binary resolves them there. */
 	function setup() {
 		const m = machine();
@@ -71,7 +74,7 @@ describe("the binary with a compile cache", () => {
 
 	/** Every command's output and exit code; uncached, as the reference. */
 	function outputs(m: ReturnType<typeof machine>, env: Record<string, string> = {}) {
-		return COMMANDS.map((args) => shipfr(args, m.home, m, env));
+		return COMMANDS.map((args) => shipfr(args, m.home, m, { ...OWN, ...env }));
 	}
 
 	it("is made on the first run, and the output is the same as without it", () => {
@@ -93,13 +96,13 @@ describe("the binary with a compile cache", () => {
 		writeFileSync(join(root, "0.1.0-pre.1", "v24.16.0-x64-0-1000", "1234abcd"), "old code");
 		writeFileSync(join(root, "notes.txt"), "mine");
 
-		expect(shipfr(["--version"], m.home, m).stdout).toBe(`${VERSION}\n`);
+		expect(shipfr(["--version"], m.home, m, OWN).stdout).toBe(`${VERSION}\n`);
 		expect(readdirSync(root).sort()).toStrictEqual([VERSION, "notes.txt"].sort());
 		expect(entries(folder).length).toBeGreaterThan(0);
 
 		// Once this version's folder exists, another version's (say, a second install) is left alone.
 		mkdirSync(join(root, "0.2.0"));
-		shipfr(["--version"], m.home, m);
+		shipfr(["--version"], m.home, m, OWN);
 		expect(existsSync(join(root, "0.2.0"))).toBe(true);
 	});
 
