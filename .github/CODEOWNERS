@@ -1,0 +1,4 @@
+# Who reviews what: GitHub requests a review from a path's owners on every pull request that changes it.
+# The last matching pattern wins. MAINTAINERS.md says who maintains ShipFR and how a pull request is merged.
+
+* @subodhjena
