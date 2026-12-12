@@ -472,6 +472,14 @@ The risk [the path tests](#2026-12-11-the-path-tests-ship-3643-left-as-built-shi
 - **The native form is unchanged.** `resolve` still gives what the path names, and the registry keeps the path realpath gave when the project was added; only comparing folds.
 - **Proven on Linux** by the port's unit tests and core's scope and `project add` tests under the Windows rules, **and on Windows** by `windows-paths.test.ts`' UNC test in the pull request's CI.
 
+## 2026-12-12: An export never reads through a link on Windows (SHIP-364.15)
+
+The full suite on Windows (run 48976103596) found that `export archive`'s reader of `.shipfr/` (`createShipfrFilesReader`, `packages/store/src/archive.ts`) followed a link to the file itself: it opened with `O_NOFOLLOW`, which Windows lacks, and waited for an `ELOOP` that never came, so one read could take a file from outside the project.
+
+- **`lstat` before the open, the same on every system.** Each folder on the way and the file are looked at first: a link is `symlink` and is never opened, as `browser.key` does.
+- **Checked again after the open.** Each folder and the file must still be what `lstat` saw (device and inode), and the open file the one looked at, so a link swapped in meanwhile is refused; another change is `missing`, which the export reports as changed. Node has no `openat`, so a folder can't be bound to the open itself; a swap around the open alone is still caught by the open file's identity.
+- **Proven on Linux** by tests whose open follows links as Windows' does, or swaps the file or a folder for a link just before it, each failing before the fix, **and on Windows** by run 48984440993 (the reader's tests all pass; the zip writer's two failures there are other issues').
+
 ## Sources
 
 - SHIP-364's plan, the coordinator's go and the plan's calls answered in decision-77, 2026-12-09, in the tracker; decision-76 on Actions minutes.

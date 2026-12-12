@@ -1,11 +1,15 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
+	constants,
 	existsSync,
 	mkdirSync,
+	openSync,
 	readdirSync,
 	readFileSync,
 	realpathSync,
+	renameSync,
+	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -368,6 +372,78 @@ describe("createShipfrFilesReader", () => {
 			});
 		}
 		expect(snapshot(root)).toStrictEqual(before);
+	});
+
+	// Windows has no O_NOFOLLOW: an open there follows a link. These opens drop it, so the cases run on every system.
+	const following = (path: string, flags: number): number =>
+		openSync(path, flags & ~(constants.O_NOFOLLOW ?? 0));
+
+	it("refuses a link and a path through one where the open follows links, as on Windows", async () => {
+		const root = project();
+		const reader = createShipfrFilesReader({ open: following });
+		const before = snapshot(root);
+		expect(await reader.readShipfrFile(root, ".shipfr/issues/ATL-2-link.md", 100)).toEqual({
+			kind: "refused",
+			reason: "symlink",
+		});
+		expect(await reader.readShipfrFile(root, ".shipfr/linked/secret.md", 100)).toEqual({
+			kind: "refused",
+			reason: "symlink",
+		});
+		expect(await reader.readShipfrFile(root, ".shipfr/issues/ATL-1-a.md", 100)).toMatchObject({
+			kind: "read",
+			bytes: new Uint8Array(Buffer.from("one")),
+		});
+		expect(snapshot(root)).toStrictEqual(before);
+	});
+
+	it("refuses a file swapped for a link just before it is opened", async () => {
+		const root = project();
+		const file = join(root, ".shipfr/issues/ATL-1-a.md");
+		const reader = createShipfrFilesReader({
+			open: (path, flags) => {
+				rmSync(file);
+				symlinkSync(join(root, "outside/secret.md"), file);
+				return following(path, flags);
+			},
+		});
+		expect(await reader.readShipfrFile(root, ".shipfr/issues/ATL-1-a.md", 100)).toEqual({
+			kind: "refused",
+			reason: "symlink",
+		});
+	});
+
+	it("refuses a path whose folder is swapped for a link just before the file is opened", async () => {
+		const root = project();
+		write(root, "outside/notes/deep/todo.txt", "outside the project");
+		const folder = join(root, ".shipfr/notes");
+		const reader = createShipfrFilesReader({
+			open: (path, flags) => {
+				renameSync(folder, join(root, "moved"));
+				symlinkSync(join(root, "outside/notes"), folder);
+				return following(path, flags);
+			},
+		});
+		expect(await reader.readShipfrFile(root, ".shipfr/notes/deep/todo.txt", 100)).toEqual({
+			kind: "refused",
+			reason: "symlink",
+		});
+	});
+
+	it("refuses a file replaced by another just before it is opened, as changed", async () => {
+		const root = project();
+		const file = join(root, ".shipfr/issues/ATL-1-a.md");
+		const reader = createShipfrFilesReader({
+			open: (path, flags) => {
+				write(root, ".shipfr/issues/.next", "two");
+				renameSync(join(root, ".shipfr/issues/.next"), file);
+				return openSync(path, flags);
+			},
+		});
+		expect(await reader.readShipfrFile(root, ".shipfr/issues/ATL-1-a.md", 100)).toEqual({
+			kind: "refused",
+			reason: "missing",
+		});
 	});
 
 	it("lists a missing .shipfr/ as empty", async () => {

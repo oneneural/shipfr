@@ -656,7 +656,9 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
 
 - **`listShipfrFiles(root)`** walks `.shipfr/` in name order with `readdirSync` and one `lstat` per entry, entering folders and never a symbolic link, which it lists as `symlink`; a pipe or another special file is `other`, an entry it can't stat `unreadable`.
   Names starting with `.` are left out, folders included. A missing `.shipfr/` lists as empty. Nothing is opened.
-- **`readShipfrFile(root, path, limit)`** takes only a `.shipfr/...` path without empty, `.`-led or backslashed segments, refuses a folder on the way that is a link, opens the file with `O_NOFOLLOW` and `O_NONBLOCK`, and reads a regular file of at most `limit` bytes, checked on the open file and again on the bytes.
+- **`readShipfrFile(root, path, limit)`** takes only a `.shipfr/...` path without empty, `.`-led or backslashed segments, and reads a regular file of at most `limit` bytes, checked on the open file and again on the bytes.
+  Each folder on the way and the file are looked at with `lstat` first: a link is `symlink` and is never opened, a file that isn't regular `not_regular`. The file is then opened with `O_NOFOLLOW` and `O_NONBLOCK` where the platform has them (Windows has neither).
+  After the open, each folder and the file must still be what `lstat` saw (device and inode) and the open file the one looked at: a link swapped in meanwhile is `symlink`, any other change `missing`, which the export reports as changed.
 - Reading never writes, creates or touches anything; the tests compare every path before and after.
 - **The zip writer** refuses a target that exists, resolves the target's folder to its real path (a folder that isn't there is `io.failure`), and writes each entry, as core adds it, to a hidden temporary file beside the target (`tempPath`, created with `wx`).
   `commit` writes the central directory, fsyncs and closes the file, hard-links it to the target (EEXIST: the target appeared, `exists`), removes the temporary name and fsyncs the folder.
