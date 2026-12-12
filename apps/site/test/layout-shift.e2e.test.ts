@@ -1,8 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import type { Page } from "playwright-core";
 import { afterAll, describe, expect, test } from "vitest";
-import { browser, DIST, js, openPage, refuseAutoplay } from "./harness.ts";
+import { browser, builtFiles, js, openPage, refuseAutoplay } from "./harness.ts";
 
 // SHIP-355.1: on a phone, the docs don't move once they have painted, while they load slowly. PageSpeed Insights gave
 // the Quickstart a Cumulative Layout Shift of 0.247: its Chrome on Linux painted the text in a system font much wider
@@ -37,7 +36,7 @@ import { browser, DIST, js, openPage, refuseAutoplay } from "./harness.ts";
 const PAGES = [
 	"/",
 	"/docs/",
-	...readdirSync(join(DIST, "docs"), { recursive: true, encoding: "utf8" })
+	...builtFiles("docs")
 		.filter((entry) => entry.endsWith("/index.html"))
 		.map((entry) => `/docs/${entry.replace(/index\.html$/, "")}`),
 	"/changelog/",

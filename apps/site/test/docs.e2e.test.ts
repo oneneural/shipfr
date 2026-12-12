@@ -1,10 +1,10 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { describe, expect, test } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { docsFeedback, SITE } from "../src/data/site.ts";
-import { browser, DIST, js, openPage } from "./harness.ts";
+import { browser, builtFiles, DIST, js, openPage } from "./harness.ts";
 
 // SHIP-353: the docs, in Chrome against the built site (harness.ts). The Quickstart has the approved layout (header,
 // sidebar groups, "On this page", previous and next, the edit link and the tagline), shows the approved commands with
@@ -37,7 +37,7 @@ async function luminance(page: Page, color: string): Promise<number> {
 function docsPages(): string[] {
 	return [
 		"/docs/",
-		...readdirSync(join(DIST, "docs"), { recursive: true, encoding: "utf8" })
+		...builtFiles("docs")
 			.filter((entry) => entry.endsWith("/index.html"))
 			.map((entry) => `/docs/${entry.replace(/index\.html$/, "")}`),
 	];

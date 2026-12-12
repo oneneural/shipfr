@@ -138,7 +138,8 @@ describe.skipIf(browser === null)(
 			expect(await js(page, `document.querySelector("[data-goals-empty]").textContent`)).toContain(
 				"No milestones yet",
 			);
-			expect(await js(page, `document.querySelector("[data-progress-empty]") !== null`)).toBe(true);
+			// The progress is the project's issues, a read of its own that can land after the milestones (SHIP-364.19).
+			await shows(page, `document.querySelector("[data-progress-empty]") !== null`);
 			// Once m-1 is done in Atlas, it has milestones but none open, and says that.
 			w.run(w.atlas, ["milestone", "edit", "m-1", "--status", "done"]);
 			await page.goto(new URL("/projects/ATL/overview", page.url()).href);

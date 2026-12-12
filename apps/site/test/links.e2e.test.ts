@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { SITE } from "../src/data/site.ts";
-import { browser, DIST, openPage, siteUrl } from "./harness.ts";
+import { browser, builtFiles, openPage, siteUrl } from "./harness.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -78,9 +78,7 @@ describe.skipIf(browser === null)("reference and changelog", () => {
 
 	test("every built site link resolves", async () => {
 		const origin = await siteUrl();
-		const pages = readdirSync(DIST, { recursive: true, encoding: "utf8" }).filter((file) =>
-			file.endsWith(".html"),
-		);
+		const pages = builtFiles().filter((file) => file.endsWith(".html"));
 		const tracked = new Set(
 			execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" }).split("\0"),
 		);

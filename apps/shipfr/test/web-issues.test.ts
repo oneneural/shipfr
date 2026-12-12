@@ -179,7 +179,8 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 		await page.keyboard.press("Escape");
 		await page.waitForURL(`${address}/projects/ATL`);
 		expect(await js(page, `document.querySelector('aside[aria-label="Issue"]')`)).toBeNull();
-		expect(await js(page, "document.activeElement.dataset.issue")).toBe("ATL-51");
+		// The URL changes before the list's effect gives focus back, which a busy machine shows (SHIP-364.19).
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-51"`);
 
 		// AC4: arrows move the selection with a visible focus ring; Enter opens; with the detail open, arrows follow.
 		await page.keyboard.press("ArrowDown");

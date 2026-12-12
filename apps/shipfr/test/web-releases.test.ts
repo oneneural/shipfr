@@ -1,9 +1,9 @@
-import { chmodSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Envelope, IssueShow, ReleaseShow, WebOpen } from "@shipfr/contracts";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
+import { readOnlyFolder } from "../../../test/read-only-folder.ts";
 import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
 import { machine } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
@@ -294,7 +294,7 @@ describe.skipIf(browser === null)("releases in the browser (ADR 0031)", () => {
 			// The open ATL-43 can't be left out (its folder is read-only): the dialog names it and why, ships nothing.
 			const atl43 = data<IssueShow>(m, atlas, ["issue", "show", "ATL-43"]).issue;
 			const folder = dirname(join(atlas, atl43.file));
-			chmodSync(folder, 0o555);
+			const writable = readOnlyFolder(folder);
 			try {
 				await page.click("[data-ship-submit]");
 				await shows(
@@ -302,7 +302,7 @@ describe.skipIf(browser === null)("releases in the browser (ADR 0031)", () => {
 					`document.querySelector('[data-ship-refusal-issue="ATL-43"][data-failed]') !== null`,
 				);
 			} finally {
-				chmodSync(folder, 0o755);
+				writable();
 			}
 			expect(
 				await js<string>(page, `document.querySelector("[data-ship-problem]").textContent`),
