@@ -1,4 +1,5 @@
 import {
+	type BigIntStats,
 	closeSync,
 	constants,
 	fstatSync,
@@ -10,7 +11,7 @@ import {
 import { copyFile, lstat, open, realpath, unlink } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
-import { EXPORT_MAX_BYTES, EXPORT_MAX_ENTRIES } from "@shipfr/contracts";
+import { EXPORT_MAX_BYTES, EXPORT_MAX_ENTRIES, type ExportSkipReason } from "@shipfr/contracts";
 import {
 	type ArchiveEntry,
 	type ArchiveOpen,
@@ -34,8 +35,15 @@ const NO_FOLLOW = constants.O_NOFOLLOW ?? 0;
 const NON_BLOCK = constants.O_NONBLOCK ?? 0;
 const NOT_THERE = new Set(["ENOENT", "ENOTDIR"]);
 
+export interface ShipfrFilesReaderOptions {
+	/** Opens a file to read (`openSync`); tests pass one that follows a link, as Windows does, or that swaps the path. */
+	readonly open?: (path: string, flags: number) => number;
+}
+
 /** Reads `.shipfr/` for an archive. Reading never writes, creates or touches anything. */
-export function createShipfrFilesReader(): ShipfrFilesReader {
+export function createShipfrFilesReader({
+	open: openFile = openSync,
+}: ShipfrFilesReaderOptions = {}): ShipfrFilesReader {
 	return {
 		async listShipfrFiles(root): Promise<ShipfrListing> {
 			const entries: ShipfrEntry[] = [];
@@ -90,22 +98,18 @@ export function createShipfrFilesReader(): ShipfrFilesReader {
 			) {
 				return { kind: "refused", reason: "missing" };
 			}
-			// No folder on the way may be a link: each is checked, and the file is opened without following one.
-			let folder = root;
-			for (const segment of segments.slice(0, -1)) {
-				folder = join(folder, segment);
-				try {
-					const info = lstatSync(folder);
-					if (info.isSymbolicLink()) return { kind: "refused", reason: "symlink" };
-					if (!info.isDirectory()) return { kind: "refused", reason: "missing" };
-				} catch (error) {
-					if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "refused", reason: "missing" };
-					return { kind: "refused", reason: "unreadable" };
-				}
+			// No folder on the way, nor the file, may be a link. Windows has no O_NOFOLLOW, so each is checked before the
+			// open, and again after it against what the open got: a link swapped in meanwhile is refused too.
+			const paths = segments.map((_, index) => join(root, ...segments.slice(0, index + 1)));
+			const before: BigIntStats[] = [];
+			for (const [index, at] of paths.entries()) {
+				const seen = lstatOf(at, index < paths.length - 1);
+				if (seen.kind === "refused") return seen;
+				before.push(seen.info);
 			}
 			let fd: number;
 			try {
-				fd = openSync(join(root, ...segments), constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
+				fd = openFile(join(root, ...segments), constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
 			} catch (error) {
 				const code = errorCode(error);
 				if (NOT_THERE.has(code ?? "")) return { kind: "refused", reason: "missing" };
@@ -113,9 +117,11 @@ export function createShipfrFilesReader(): ShipfrFilesReader {
 				return { kind: "refused", reason: "unreadable" };
 			}
 			try {
-				const info = fstatSync(fd);
+				const info = fstatSync(fd, { bigint: true });
+				const changed = changedSince(before, paths, info);
+				if (changed !== null) return { kind: "refused", reason: changed };
 				if (!info.isFile()) return { kind: "refused", reason: "not_regular" };
-				if (info.size > limit) return { kind: "refused", reason: "too_large" };
+				if (info.size > BigInt(limit)) return { kind: "refused", reason: "too_large" };
 				const bytes = new Uint8Array(readFileSync(fd));
 				if (bytes.length > limit) return { kind: "refused", reason: "too_large" };
 				return { kind: "read", bytes, modifiedAt: info.mtime.toISOString() };
@@ -126,6 +132,59 @@ export function createShipfrFilesReader(): ShipfrFilesReader {
 			}
 		},
 	};
+}
+
+/**
+ * What `lstat` gives for one step of a `.shipfr/` path: a folder on the way, or the file at its end, or why it is
+ * refused. A link is `symlink`, and is never opened.
+ */
+function lstatOf(
+	path: string,
+	folder: boolean,
+):
+	| { readonly kind: "seen"; readonly info: BigIntStats }
+	| { readonly kind: "refused"; readonly reason: "missing" | ExportSkipReason } {
+	let info: BigIntStats;
+	try {
+		info = lstatSync(path, { bigint: true });
+	} catch (error) {
+		if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "refused", reason: "missing" };
+		return { kind: "refused", reason: "unreadable" };
+	}
+	if (info.isSymbolicLink()) return { kind: "refused", reason: "symlink" };
+	if (folder && !info.isDirectory()) return { kind: "refused", reason: "missing" };
+	if (!folder && !info.isFile()) return { kind: "refused", reason: "not_regular" };
+	return { kind: "seen", info };
+}
+
+/**
+ * After the open: each step of the path again, and the open file, must be what `lstat` saw before it. A link there
+ * now is `symlink`; anything else changed is `missing`, which the export reports as changed. Node has no `openat`, so
+ * a folder can't be bound to the open itself: a folder swapped for a link and back around the open alone passes the
+ * folders' check, and is refused because the open file is then not the one `lstat` saw.
+ */
+function changedSince(
+	before: readonly BigIntStats[],
+	paths: readonly string[],
+	opened: BigIntStats,
+): "missing" | "symlink" | null {
+	for (const [index, at] of paths.entries()) {
+		let now: BigIntStats;
+		try {
+			now = lstatSync(at, { bigint: true });
+		} catch {
+			return "missing";
+		}
+		if (now.isSymbolicLink()) return "symlink";
+		const was = before[index];
+		if (was === undefined || !sameFile(was, now)) return "missing";
+	}
+	const file = before[before.length - 1];
+	return file !== undefined && sameFile(file, opened) ? null : "missing";
+}
+
+function sameFile(a: BigIntStats, b: BigIntStats): boolean {
+	return a.dev === b.dev && a.ino === b.ino;
 }
 
 /** The part of an open file the zip writer uses; tests pass one that fails (a full disk). */
