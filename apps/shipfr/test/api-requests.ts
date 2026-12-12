@@ -99,8 +99,18 @@ export async function answerFixtures(m: ReturnType<typeof machine>): Promise<Ans
  */
 function files(m: ReturnType<typeof machine>): string {
 	const project = m.project("atlas");
+	// No auto maintenance: `git commit` would start `git maintenance run --auto --detach`, which takes and drops
+	// `.git/objects/maintenance.lock` in the background while the project below is copied (SHIP-395).
 	const git = (cwd: string, ...args: string[]): void => {
-		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+		const config = [
+			"-c",
+			"user.name=t",
+			"-c",
+			"user.email=t@example.com",
+			"-c",
+			"maintenance.auto=false",
+		];
+		execFileSync("git", [...config, ...args], {
 			cwd,
 			env: { ...process.env, HOME: m.home, GIT_CONFIG_NOSYSTEM: "1" },
 			stdio: "ignore",
