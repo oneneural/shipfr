@@ -1,6 +1,6 @@
 # The Linux checks, one definition for CI and Release: `pnpm check`'s steps, the tests split into shards, a check that the
-# Info-ZIP test passed, then the pack. Called, never run alone: ci.yml calls it on every pull request, every push to
-# main and a dispatch, release.yml on a tag, so a CI run on a branch proves what its tag will run. Each job uploads
+# Info-ZIP test passed, then the pack. Called, never run alone: ci.yml calls it on every pull request (but a label's
+# run), every push to main and a dispatch, release.yml on a tag, so a CI run on a branch proves what its tag will run. Each job uploads
 # what it made as an artifact of the caller's run: `test-report-Linux-<shard>` and `tarball`, which smoke.yml then
 # installs. Third-party actions are pinned to commit SHAs (the version is in the comment).
 #

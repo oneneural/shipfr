@@ -1,7 +1,7 @@
 // The platform suite (ADR 0036): the tests of the seven areas Windows support rests on, and of the other rows of the
 // ADR's table that have a Windows-only test, so that "the same tests on macOS, Linux and Windows" is one list. `SHIPFR_TEST_SUITE=platform pnpm test` runs only these, each in its own
-// package's project with that project's settings (vitest.config.ts); `.github/workflows/platforms.yml` runs them on
-// windows-latest. A file can guard more than one area; it runs once.
+// package's project with that project's settings (vitest.config.ts); `.github/workflows/ci.yml` runs them on
+// windows-latest and macos-latest. A file can guard more than one area; it runs once.
 //
 // Every skip in these files names its reason in its title (`skipped`, test/skips.ts), which
 // apps/shipfr/test/platform-suite.test.ts checks on every run; none is left in the seven areas once Windows is claimed

@@ -107,6 +107,8 @@ Sign off every commit with `git commit -s`. The `Signed-off-by` line certifies t
 
 Say what changed and why, how you tested it (the commands and what you saw), which checks you ran and which docs you updated. Keep one change per pull request. The maintainers review it, may ask for changes, and squash-merge it.
 
+CI runs your pull request on Linux. When it touches Windows or macOS, a maintainer adds the `ci: windows` or `ci: macos` label to run that system's platform suite too ([what runs where](docs/releasing.md#windows-and-macos-on-a-pull-request)).
+
 ## License
 
 ShipFR is licensed under AGPL-3.0-or-later. By contributing, you agree that your contribution is licensed the same way.

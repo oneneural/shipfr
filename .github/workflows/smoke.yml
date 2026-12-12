@@ -1,9 +1,8 @@
 # The smoke test (apps/shipfr/scripts/smoke.ts) on one runner, on the toolchain Node (.node-version) and then, unless
 # `toolchain-only`, on the package's minimum (engines.node, ADR 0002), with outbound network denied. Called, never run
-# alone: the caller packs the tarball and uploads it as the run's `tarball` artifact first (check.yml's pack job, or
-# platforms.yml's). The Release workflow calls it on Ubuntu and Windows on both Node versions and on macOS on the
-# toolchain Node (ADR 0036, call 12), CI on Ubuntu, and the Platforms workflow on Windows. Third-party actions are pinned
-# to commit SHAs (the version is in the comment).
+# alone: the caller packs the tarball and uploads it as the run's `tarball` artifact first (check.yml's pack job). The
+# Release workflow calls it on Ubuntu and Windows on both Node versions and on macOS on the toolchain Node (ADR 0036,
+# call 12), and CI on Ubuntu. Third-party actions are pinned to commit SHAs (the version is in the comment).
 name: Smoke test
 
 on:
