@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { extname, join, normalize } from "node:path";
+import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, gzipSync, zstdCompressSync } from "node:zlib";
 import { type Browser, chromium, type Page } from "playwright-core";
@@ -15,6 +15,16 @@ import { bindTestPort } from "../../../test/ports.ts";
 
 /** The built site. */
 export const DIST = fileURLToPath(new URL("../dist/", import.meta.url));
+
+/**
+ * Every file the build wrote under `folder` of the built site (all of it when empty), relative to it and joined with
+ * `/` as in a URL. Node lists a folder's files with the system's separator, `\` on Windows (SHIP-364.19).
+ */
+export function builtFiles(folder = ""): string[] {
+	return readdirSync(join(DIST, folder), { recursive: true, encoding: "utf8" }).map((entry) =>
+		entry.split(sep).join("/"),
+	);
+}
 
 const TYPES: Record<string, string> = {
 	".html": "text/html; charset=utf-8",

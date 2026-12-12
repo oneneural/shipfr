@@ -1,8 +1,9 @@
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Envelope, IssueList, ProjectList, WebOpen } from "@shipfr/contracts";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { unlistableFolder } from "../../../test/read-only-folder.ts";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
 import { browser, js, mcpCall, shellPath, shows } from "./web-harness.ts";
@@ -160,8 +161,7 @@ describe.skipIf(browser === null)("the projects page (SHIP-299.3)", () => {
 
 	it("shows a project whose issues can't be read by its health, and the rest of the page as usual", async () => {
 		const w = await workspace();
-		const issues = join(w.atlas, ".shipfr", "issues");
-		chmodSync(issues, 0o000);
+		const readable = unlistableFolder(join(w.atlas, ".shipfr", "issues"));
 		try {
 			const page = await w.openAt("/projects");
 			await shows(page, `${cell("ATL", "open")} === "Can't read"`, 10_000);
@@ -169,7 +169,7 @@ describe.skipIf(browser === null)("the projects page (SHIP-299.3)", () => {
 			expect(await js(page, cell("STU", "open"))).toBe("0");
 		} finally {
 			// Readable again before the machine is removed.
-			chmodSync(issues, 0o755);
+			readable();
 		}
 	});
 
