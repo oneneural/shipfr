@@ -11,11 +11,16 @@ import { browser, DIST, js, openPage, refuseAutoplay } from "./harness.ts";
 // navigation until the fonts are in and painted, at 412 x 823 (Lighthouse's phone):
 //
 // - A slow phone (Lighthouse's slow 4G and a 4x slower CPU) whose only sans-serif is wide, with none of the fonts the
-//   site's fallback is sized from: the preloaded Inter (components/FontPreloads.astro) must be there by the first
-//   paint. On every docs page and the changelog but the pages in SLOW_SKIPS.
+//   site's fallback is sized from: Inter, inside the stylesheet (styles/fonts.css), must be there by the first paint.
+//   On every page.
 // - Inter held back until the page has painted, on the site's own font stack with a wide system font at its end: the
 //   fallback sized to Inter (styles/fonts.css) must keep the swap from moving the page. Sizing matches Inter's average
 //   width, not every line break, so on a few pages one line still rewraps and this load leaves them out (HELD_SKIPS).
+//
+// SHIP-383: the test server compresses the HTML, CSS and scripts as Cloudflare serves shipfr.dev (test/harness.ts).
+// Compressed, the stylesheets came in before the preloaded Inter file, the page painted in the fallback and rewrapped
+// as Inter arrived (0.145 on the Quickstart, 0.167 on the changelog), on 13 of the 17 pages. Inter's Latin file is now
+// a data URI in the stylesheet, so it can't arrive after the first paint however the page is served.
 //
 // The wide font is Verdana (macOS, Windows) or DejaVu Sans (Linux), the family Linux's default sans-serif comes from.
 //
@@ -38,21 +43,11 @@ const PAGES = [
 /**
  * The pages the held-fonts load leaves out, and why: in each, a line of the regular text set in the sized fallback
  * breaks before a link that Inter fits on the line, so the text below moves up one line when Inter arrives (measured
- * on macOS with Arial as the fallback). The slow-phone load still covers them: with the preload, Inter is there first.
+ * on macOS with Arial as the fallback). The slow-phone load still covers them: inside the stylesheet, Inter is there first.
  */
 const HELD_SKIPS: Record<string, string> = {
 	"/docs/connect-an-agent/": `the lead paragraph's "ADR 0015" wraps in the fallback (0.185)`,
 	"/changelog/": `a paragraph's "ADR 0031" wraps in the fallback (0.025)`,
-};
-
-/**
- * The pages the slow-phone load leaves out, and why. The changelog grew to 118 KB with 0.12.0-pre.2, and its HTML still
- * streams at the first paint, so one line rewraps just after it (0.167). Served compressed, as the live site is, most
- * docs pages do the same: SHIP-383 makes the text hold still however the HTML arrives, and then removes this skip.
- */
-const SLOW_SKIPS: Record<string, string> = {
-	"/changelog/":
-		"its HTML still streams at the first paint and one line rewraps after it (SHIP-383)",
 };
 
 /** A system font wider than Inter, as a phone or a Linux machine may fall back to. */
@@ -108,6 +103,33 @@ function sansStack(stack: string): string {
 			observer.observe(document, { childList: true, subtree: true });
 		}
 	})();`;
+}
+
+/** Inter's Latin file as the stylesheet has it inside (styles/fonts.css): a woff2 data URI. */
+const INLINED_INTER = /url\("?data:font\/woff2;base64,([A-Za-z0-9+/=]+)"?\)/g;
+
+/** Where the held-fonts load serves Inter's Latin file from instead, a path the site doesn't have. */
+const HELD_INTER = "/__held/inter-latin-wght-normal.woff2";
+
+/**
+ * Has every stylesheet the page loads point to Inter's Latin file at HELD_INTER instead of carrying it inside, and keeps
+ * the file's bytes in `inter`, so the held-fonts load can hold Inter back as a browser that decodes the inlined file
+ * after its first layout would. The sized fallback is what keeps the page still then.
+ */
+async function holdInlinedInter(page: Page, inter: { bytes: Buffer }): Promise<void> {
+	await page.route(/\.css$/, async (route) => {
+		const response = await route.fetch();
+		const body = (await response.text()).replace(INLINED_INTER, (_, base64: string) => {
+			inter.bytes = Buffer.from(base64, "base64");
+			return `url(${HELD_INTER})`;
+		});
+		const headers = Object.fromEntries(
+			Object.entries(response.headers()).filter(
+				([name]) => name !== "content-encoding" && name !== "content-length",
+			),
+		);
+		await route.fulfill({ status: response.status(), headers, body });
+	});
 }
 
 /** Waits for the page's fonts to load and the next two frames to paint, then returns its layout shifts. */
@@ -181,10 +203,9 @@ describe.skipIf(browser === null)("a page on a phone, loading slowly", () => {
 		expect(PAGES).toContain("/docs/quickstart/");
 		expect(PAGES.length).toBeGreaterThan(10);
 		for (const path of Object.keys(HELD_SKIPS)) expect(PAGES).toContain(path);
-		for (const path of Object.keys(SLOW_SKIPS)) expect(PAGES).toContain(path);
 	});
 
-	test.skipIf(!fonts.wide).each(PAGES.filter((path) => !Object.hasOwn(SLOW_SKIPS, path)))(
+	test.skipIf(!fonts.wide).each(PAGES)(
 		"%s doesn't move on a slow phone whose system font is wide",
 		async (path) => {
 			const opened = await openPage(path, {
@@ -208,6 +229,13 @@ describe.skipIf(browser === null)("a page on a phone, loading slowly", () => {
 			try {
 				const { total, shifts } = await shiftsAfterFonts(opened.page);
 				expect(total, describeShifts(shifts)).toBeLessThan(0.01);
+				// The page came compressed, as from shipfr.dev, and Inter's Latin file came inside the stylesheet.
+				const html = await js<{ encoded: number; decoded: number }>(
+					opened.page,
+					`(({ encodedBodySize, decodedBodySize }) => ({ encoded: encodedBodySize, decoded: decodedBodySize }))(performance.getEntriesByType("navigation")[0])`,
+				);
+				expect(html.encoded).toBeLessThan(html.decoded / 2);
+				expect(opened.requests.filter((url) => url.includes("inter-latin-wght"))).toEqual([]);
 			} finally {
 				await opened.close();
 			}
@@ -218,6 +246,7 @@ describe.skipIf(browser === null)("a page on a phone, loading slowly", () => {
 		"%s doesn't move when its fonts arrive after the first paint",
 		async (path) => {
 			const wide = (SITE_SANS ?? "").replace("ui-sans-serif, system-ui, sans-serif", WIDE);
+			const inter = { bytes: Buffer.alloc(0) };
 			let painted: () => void = () => {};
 			const firstPaint = new Promise<void>((resolve) => {
 				painted = resolve;
@@ -228,14 +257,20 @@ describe.skipIf(browser === null)("a page on a phone, loading slowly", () => {
 				init: `${RECORD}\n${sansStack(wide)}`,
 				before: async (page) => {
 					await page.exposeFunction("__shipfrPainted", () => painted());
+					await holdInlinedInter(page, inter);
 					await page.route(/\.woff2$/, async (route) => {
 						await firstPaint;
-						await route.continue();
+						if (route.request().url().endsWith(HELD_INTER))
+							await route.fulfill({ body: inter.bytes, contentType: "font/woff2" });
+						else await route.continue();
 					});
 				},
 			});
 			try {
 				const { total, shifts } = await shiftsAfterFonts(opened.page);
+				expect(inter.bytes.length, "no stylesheet had Inter's Latin file inside").toBeGreaterThan(
+					0,
+				);
 				expect(total, describeShifts(shifts)).toBeLessThan(0.01);
 			} finally {
 				await opened.close();

@@ -2,13 +2,15 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliCompressSync, gzipSync, zstdCompressSync } from "node:zlib";
 import { type Browser, chromium, type Page } from "playwright-core";
 import { afterAll } from "vitest";
 import { bindTestPort } from "../../../test/ports.ts";
 
 // The site's browser tests (`*.e2e.test.ts`) drive the installed Google Chrome with playwright-core (no browser
 // download), as apps/shipfr/test/web-harness.ts does, against the built site in apps/site/dist, served here as
-// Cloudflare serves it: a folder's index.html for its path, and 404.html with status 404 for a miss. A Chrome elsewhere
+// Cloudflare serves it: a folder's index.html for its path, 404.html with status 404 for a miss, and text compressed as
+// the browser asks (SHIP-383: the layout tests must see the page arrive as visitors get it). A Chrome elsewhere
 // can be named with SHIPFR_TEST_CHROME. In CI (`CI` set) a missing Chrome fails the run; elsewhere the suites skip.
 
 /** The built site. */
@@ -27,6 +29,30 @@ const TYPES: Record<string, string> = {
 	".xml": "application/xml",
 	".txt": "text/plain; charset=utf-8",
 };
+
+/**
+ * The types Cloudflare compresses for shipfr.dev: text, SVG and JSON, never a font, an image or a video (woff2 is
+ * compressed already). Checked on the live site on 2026-12-12: HTML, CSS and SVG come with `content-encoding`, the
+ * font with its plain `content-length`.
+ */
+const COMPRESSIBLE = /^(text\/|image\/svg\+xml|application\/(json|xml))/;
+
+/**
+ * The encoding Cloudflare picks for a request's `Accept-Encoding`, its first choice first: zstd (what Chrome gets,
+ * since it asks for `gzip, deflate, br, zstd`), then Brotli, then gzip. Undefined: the body goes as it is.
+ */
+function encodingFor(accepted: string | undefined): "zstd" | "br" | "gzip" | undefined {
+	const names = new Set((accepted ?? "").split(",").map((part) => part.split(";")[0]?.trim()));
+	return (["zstd", "br", "gzip"] as const).find((name) => names.has(name));
+}
+
+/** A body in an encoding from encodingFor, at each library's default level. */
+function compress(body: Buffer, encoding: "zstd" | "br" | "gzip" | undefined): Buffer {
+	if (encoding === "zstd") return zstdCompressSync(body);
+	if (encoding === "br") return brotliCompressSync(body);
+	if (encoding === "gzip") return gzipSync(body);
+	return body;
+}
 
 /** The file a path serves: itself, its index.html, or `<path>.html`; undefined for a miss. */
 function fileFor(pathname: string): string | undefined {
@@ -48,10 +74,16 @@ export async function serveDist(): Promise<{ url: string; close(): Promise<void>
 		const file = fileFor(pathname);
 		const status = file === undefined ? 404 : 200;
 		const served = file ?? join(DIST, "404.html");
+		const type = TYPES[extname(served)] ?? "application/octet-stream";
+		const encoding = COMPRESSIBLE.test(type)
+			? encodingFor(request.headers["accept-encoding"])
+			: undefined;
 		response.writeHead(status, {
-			"content-type": TYPES[extname(served)] ?? "application/octet-stream",
+			"content-type": type,
+			...(encoding === undefined ? {} : { "content-encoding": encoding, vary: "accept-encoding" }),
 		});
-		response.end(request.method === "HEAD" ? undefined : readFileSync(served));
+		if (request.method === "HEAD") response.end();
+		else response.end(compress(readFileSync(served), encoding));
 	});
 	const port = await bindTestPort(
 		(candidate) =>
