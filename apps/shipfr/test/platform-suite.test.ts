@@ -327,32 +327,37 @@ describe("the tests' setup on Windows, faked here", () => {
 
 	// SHIP-364.20: git-checkout.test.ts's recording Git and open.test.ts's browser were sh scripts, which Windows can't
 	// start without a shell. Both forms of a stand-in program run here: Windows' single executable runs on any system.
-	it.each(["linux", "win32"] as const)(
-		"starts a stand-in program by its path alone, in %s's form",
-		(form) => {
-			const root = tempRoot("shipfr-program-");
-			try {
-				const log = join(root, "args.txt");
-				const script = `process.getBuiltinModule("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)));\nprocess.exitCode = 3;`;
-				const started = program(join(root, "stand-in"), script, form);
-				expect(started).toBe(join(root, form === "win32" ? "stand-in.exe" : "stand-in"));
-				const ran = (() => {
-					try {
-						execFileSync(started, ["-C", "a b", "--x"], {
-							env: childEnv({ PATH: process.env.PATH }),
-						});
-						return 0;
-					} catch (error) {
-						return (error as { status?: number }).status;
-					}
-				})();
-				expect(ran).toBe(3);
-				expect(JSON.parse(readFileSync(log, "utf8"))).toStrictEqual(["-C", "a b", "--x"]);
-			} finally {
-				rmSync(root, { recursive: true, force: true });
-			}
-		},
-	);
+	for (const form of ["linux", "win32"] as const) {
+		// A #! script runs only where the system reads that line; the single executable runs everywhere.
+		const why =
+			form === "linux" && process.platform === "win32" ? "Windows runs no #! script" : undefined;
+		it.skipIf(why !== undefined)(
+			skipped(`starts a stand-in program by its path alone, in ${form}'s form`, why),
+			() => {
+				const root = tempRoot("shipfr-program-");
+				try {
+					const log = join(root, "args.txt");
+					const script = `process.getBuiltinModule("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)));\nprocess.exitCode = 3;`;
+					const started = program(join(root, "stand-in"), script, form);
+					expect(started).toBe(join(root, form === "win32" ? "stand-in.exe" : "stand-in"));
+					const ran = (() => {
+						try {
+							execFileSync(started, ["-C", "a b", "--x"], {
+								env: childEnv({ PATH: process.env.PATH }),
+							});
+							return 0;
+						} catch (error) {
+							return (error as { status?: number }).status;
+						}
+					})();
+					expect(ran).toBe(3);
+					expect(JSON.parse(readFileSync(log, "utf8"))).toStrictEqual(["-C", "a b", "--x"]);
+				} finally {
+					rmSync(root, { recursive: true, force: true });
+				}
+			},
+		);
+	}
 
 	it("refuses node started with an environment not from childEnv, and lets every other start through", () => {
 		const node = "C:\\hostedtoolcache\\windows\\node\\26.13.1\\x64\\node.exe";
