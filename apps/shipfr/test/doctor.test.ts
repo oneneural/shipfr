@@ -26,7 +26,7 @@ import { childEnv } from "../../../test/child-env.ts";
 import { skipped } from "../../../test/skips.ts";
 import { main } from "../src/compose.ts";
 import { diedAt } from "./crash-point.ts";
-import { machine, type Run, revisionIn, snapshot } from "./harness.ts";
+import { machine, NO_GIT_MAINTENANCE, type Run, revisionIn, snapshot } from "./harness.ts";
 import { alive, bin, type Ran, shipfr, startService } from "./service-harness.ts";
 import { mcpCall } from "./web-harness.ts";
 
@@ -299,6 +299,7 @@ function git(m: M, cwd: string, ...args: string[]): string {
 			"user.email=t@example.invalid",
 			"-c",
 			"commit.gpgsign=false",
+			...NO_GIT_MAINTENANCE,
 			...args,
 		],
 		{

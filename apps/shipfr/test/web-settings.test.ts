@@ -7,7 +7,7 @@ import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { spawns } from "../../../test/timeouts.ts";
-import { machine } from "./harness.ts";
+import { machine, NO_GIT_MAINTENANCE } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsLive } from "./web-harness.ts";
 
@@ -384,8 +384,9 @@ describe.skipIf(browser === null || here === undefined)("a page on the network (
 		async (colorScheme) => {
 			const m = machine();
 			const atlas = m.project("atlas");
+			const config = ["-c", "user.name=t", "-c", "user.email=t@example.com", ...NO_GIT_MAINTENANCE];
 			const git = (...args: string[]) =>
-				execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+				execFileSync("git", [...config, ...args], {
 					cwd: atlas,
 					env: { ...process.env, HOME: m.home, GIT_CONFIG_NOSYSTEM: "1" },
 					stdio: "ignore",
