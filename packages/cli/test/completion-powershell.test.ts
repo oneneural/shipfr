@@ -340,22 +340,30 @@ describe("PowerShell's stderr", () => {
 	});
 });
 
-/** pwsh is PowerShell 7 on any system; powershell is Windows PowerShell 5.1, on Windows only. */
+/**
+ * pwsh is PowerShell 7 on any system; powershell is Windows PowerShell 5.1 on Windows, but on macOS's GitHub runner a
+ * link to pwsh (SHIP-387). A test that depends on the version asks the shell for it, never goes by its name.
+ */
 const SHELLS = ["pwsh", "powershell"] as const;
 type Shell = (typeof SHELLS)[number];
 
-function installed(shell: Shell): boolean {
-	const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], {
-		stdio: "ignore",
-		windowsHide: true,
-	});
-	return result.error === undefined && result.status === 0;
+/** The shell's PowerShell version, such as 5.1.22621.4391 or 7.6.11, or undefined when it isn't installed. */
+function installed(shell: Shell): string | undefined {
+	const result = spawnSync(
+		shell,
+		["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"],
+		{ encoding: "utf8", windowsHide: true },
+	);
+	if (result.error !== undefined || result.status !== 0) return undefined;
+	return result.stdout.trim();
 }
 
 let root = "";
 /** The folder the shell runs in, with a file and a folder for file completion. */
 let work = "";
 let saved = "";
+/** A script that completes nothing, loaded in place of ShipFR's to see what PowerShell completes without it. */
+let none = "";
 let driver = "";
 
 beforeAll(() => {
@@ -365,6 +373,8 @@ beforeAll(() => {
 	writeFileSync(join(work, "backlog.csv"), "title\n");
 	saved = join(root, "shipfr.ps1");
 	writeFileSync(saved, script);
+	none = join(root, "none.ps1");
+	writeFileSync(none, "# Completes nothing.\n");
 	// Runs the file -Before names, if any, then loads the script as a profile would, then completes each line of a file with the
 	// cursor at its end, printing the completions of each on one line, separated by \x1f. A line that completes nothing
 	// gets, after \x1e, why: PowerShell's version, the token at the cursor, whether a TabExpansion is defined (Windows
@@ -451,6 +461,29 @@ function withoutProgress(stderr: string): string {
 	return stderr.startsWith("#< CLIXML") && rest === "" ? "" : stderr;
 }
 
+/** PowerShell's stdout for a file of its code, run in the folder with file completions, after checking stderr is empty. */
+function runPowerShell(
+	shell: Shell,
+	file: string,
+	args: readonly string[],
+	path: string | undefined,
+): string {
+	const result = spawnSync(
+		shell,
+		["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file, ...args],
+		{
+			cwd: work,
+			encoding: "utf8",
+			windowsHide: true,
+			env: path === undefined ? process.env : withPath(path),
+		},
+	);
+	if (result.error !== undefined) throw result.error;
+	expect(withoutProgress(result.stderr), `${shell} wrote to stderr`).toBe("");
+	expect(result.status).toBe(0);
+	return result.stdout;
+}
+
 /** What PowerShell completed for a line and, when that is nothing, why: the driver's diagnosis. */
 interface Answer {
 	readonly words: string[];
@@ -468,6 +501,8 @@ interface Options {
 	readonly path?: string;
 	/** PowerShell run before the script loads, as a profile's earlier lines would. */
 	readonly before?: string;
+	/** A file to load in place of ShipFR's script, to see what PowerShell completes without it. */
+	readonly script?: string;
 }
 
 /** What PowerShell completes for each line, with the cursor at its end; one PowerShell runs every line. */
@@ -479,32 +514,39 @@ function complete(shell: Shell, lines: readonly string[], options: Options = {})
 function answers(shell: Shell, lines: readonly string[], options: Options = {}): Answer[] {
 	const file = join(root, `lines-${shell}.txt`);
 	writeFileSync(file, `${lines.join("\n")}\n`);
-	const result = spawnSync(
+	const stdout = runPowerShell(
 		shell,
+		driver,
 		[
-			"-NoProfile",
-			"-NonInteractive",
-			"-ExecutionPolicy",
-			"Bypass",
-			"-File",
-			driver,
 			"-Script",
-			saved,
+			options.script ?? saved,
 			"-Lines",
 			file,
 			...(options.before === undefined ? [] : ["-Before", before(shell, options.before)]),
 		],
-		{
-			cwd: work,
-			encoding: "utf8",
-			windowsHide: true,
-			env: options.path === undefined ? process.env : withPath(options.path),
-		},
+		options.path,
 	);
-	if (result.error !== undefined) throw result.error;
-	expect(withoutProgress(result.stderr), `${shell} wrote to stderr`).toBe("");
-	expect(result.status).toBe(0);
-	return result.stdout.split(/\r?\n/).slice(0, lines.length).map(readAnswer);
+	return stdout.split(/\r?\n/).slice(0, lines.length).map(readAnswer);
+}
+
+/** What each PowerShell expression gives, as one line, when run after `first` and then the script, loaded as a profile would. */
+function evaluate(shell: Shell, first: string, expressions: readonly string[]): string[] {
+	const file = join(root, `evaluate-${shell}.ps1`);
+	writeFileSync(
+		file,
+		[
+			"param([string]$Script)",
+			"$ProgressPreference = 'SilentlyContinue'",
+			"$ErrorActionPreference = 'Stop'",
+			first,
+			"Get-Content -Raw -LiteralPath $Script | Invoke-Expression",
+			...expressions.map((expression) => `[Console]::Out.WriteLine([string](${expression}))`),
+			"",
+		].join("\n"),
+	);
+	return runPowerShell(shell, file, ["-Script", saved], undefined)
+		.split(/\r?\n/)
+		.slice(0, expressions.length);
 }
 
 /** A file holding PowerShell to run first, so no quoting of a command line reaches it. */
@@ -515,11 +557,13 @@ function before(shell: Shell, text: string): string {
 }
 
 for (const shell of SHELLS) {
-	const why = installed(shell)
-		? undefined
-		: shell === "pwsh"
-			? "pwsh isn't installed"
-			: "Windows PowerShell is Windows' own";
+	const version = installed(shell);
+	const why =
+		version !== undefined
+			? undefined
+			: shell === "pwsh"
+				? "pwsh isn't installed"
+				: "Windows PowerShell is Windows' own";
 
 	describe.skipIf(why !== undefined)(skipped(`${shell} completes`, why), () => {
 		it("commands, subcommands and flags, leaving hidden ones out", spawns, () => {
@@ -556,36 +600,33 @@ for (const shell of SHELLS) {
 			expect((bare ?? []).every((word) => word.startsWith("--"))).toBe(true);
 		});
 
-		// In Windows PowerShell 5.1, a TabExpansion defined before the script's still answers every line the script's
-		// doesn't. The script defines none in PowerShell 6 and later, and 7.4 and later call none.
-		const tabExpansion =
-			shell === "pwsh"
-				? "the script defines TabExpansion in Windows PowerShell 5.1 only"
-				: undefined;
-		it.skipIf(tabExpansion !== undefined)(
-			skipped(
-				"with a TabExpansion defined before it, which keeps answering its own lines",
-				tabExpansion,
-			),
-			spawns,
-			() => {
-				const [own, flags, other] = complete(
-					shell,
-					["other --x", `shipfr ${WITH_FLAGS} --`, "other --"],
-					{
-						before: [
-							"function global:TabExpansion($line, $lastWord) {",
-							"\tif ($lastWord -ceq '--x') { 'from-before' }",
-							"}",
-						].join("\n"),
-					},
-				);
-				expect(own).toStrictEqual(["from-before"]);
-				expect(flags).toContain("--expected-revision");
-				expect((flags ?? []).every((word) => word.startsWith("--"))).toBe(true);
-				expect(other).toStrictEqual([]);
-			},
-		);
+		// The script replaces a TabExpansion defined before it in Windows PowerShell 5.1 only, with one that answers a bare
+		// -- after shipfr and passes every other line to it. In PowerShell 6 and later it defines none, so the one before
+		// stays as it was (7.4 and later call none when completing). The version decides, not the shell's name.
+		it("with a TabExpansion defined before it, which keeps answering its own lines", spawns, () => {
+			const first = [
+				"function global:TabExpansion($line, $lastWord) {",
+				"\tif ($lastWord -ceq '--x') { 'from-before' }",
+				"}",
+			].join("\n");
+			const lines = ["other --x", `shipfr ${WITH_FLAGS} --`, "other --"];
+			const [own, flags, other] = complete(shell, lines, { before: first });
+			expect(flags).toContain("--expected-revision");
+			expect((flags ?? []).every((word) => word.startsWith("--"))).toBe(true);
+			expect(other).toStrictEqual([]);
+			// Called as PowerShell calls it, it answers its own line in every version.
+			expect(evaluate(shell, first, ["TabExpansion 'other --x' '--x'"])).toStrictEqual([
+				"from-before",
+			]);
+			// Completing its line, 5.1 reaches it through the script's TabExpansion; 6 and later complete what they would
+			// without the script.
+			const without = complete(shell, ["other --x"], { before: first, script: none });
+			const major = Number(version?.split(".")[0]);
+			expect({ version, own }).toStrictEqual({
+				version,
+				own: major < 6 ? ["from-before"] : without[0],
+			});
+		});
 
 		it("fixed values, after a flag, with = and as arguments", spawns, () => {
 			const [spaced, joined, clients, settings, shells, sort] = complete(shell, [
