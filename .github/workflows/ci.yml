@@ -75,8 +75,8 @@ jobs:
 
   # On a push, or a dispatch whose input names a suite; on a pull request, when `ci: windows` is the label just added, or
   # on a later push while the PR carries it (not on `opened`: a label given at opening sends its own `labeled` event).
-  # The test step runs in PowerShell, Windows' own shell, so the tests meet the PATH a Windows user has (no sh, no zip);
-  # macOS runs the same steps (the YAML anchor), PowerShell included, as smoke.yml does there. Each job uploads its JSON
+  # Both platform jobs run the same steps (the YAML anchor), each test in its runner's default shell: PowerShell on
+  # Windows, so the tests meet the PATH a Windows user has (no sh, no zip), and bash on macOS. Each job uploads its JSON
   # report and its skips with their reasons.
   windows:
     if: >-
@@ -117,8 +117,10 @@ jobs:
         env:
           ASTRO_TELEMETRY_DISABLED: "1"
         run: pnpm --filter @shipfr/site run sync:reference && pnpm --filter @shipfr/site exec astro build --force
-      # Below the job's bound, so a run that hangs still leaves its console output and whatever report Vitest wrote.
+      # Below the job's bound, so a run that hangs still leaves its console output and whatever report Vitest wrote. The
+      # two Test steps pick the same suite, each in its runner's default shell.
       - name: Test
+        if: ${{ runner.os == 'Windows' }}
         timeout-minutes: ${{ env.SUITE == 'full' && 135 || 38 }}
         shell: pwsh
         env:
@@ -138,6 +140,19 @@ jobs:
             pnpm vitest run @files
           }
           exit $LASTEXITCODE
+      - name: Test
+        if: ${{ runner.os != 'Windows' }}
+        timeout-minutes: ${{ env.SUITE == 'full' && 135 || 38 }}
+        env:
+          SHIPFR_TEST_REPORT: reports
+        run: |
+          read -ra files <<< "$SUITE" || true
+          case "${files[*]}" in
+            "") echo "No suite named: platform, full or test files."; exit 1 ;;
+            platform) SHIPFR_TEST_SUITE=platform pnpm vitest run ;;
+            full) pnpm vitest run ;;
+            *) pnpm vitest run "${files[@]}" ;;
+          esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
