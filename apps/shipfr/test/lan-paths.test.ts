@@ -15,7 +15,7 @@ import {
 import { createEventLog, createServiceApp } from "@shipfr/service";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { createServing } from "../src/compose.ts";
-import { machine } from "./harness.ts";
+import { machine, NO_GIT_MAINTENANCE } from "./harness.ts";
 
 // ADR 0034 (2026-12-09): with the network setting on, a page off loopback is told no place on the machine ShipFR runs
 // on. The service answers it every read it may call, through the real core, with no absolute path, no home and no data
@@ -70,7 +70,8 @@ async function ok(m: M, args: string[], cwd: string): Promise<string> {
 }
 
 function git(m: M, cwd: string, ...args: string[]): void {
-	execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+	const config = ["-c", "user.name=t", "-c", "user.email=t@example.com", ...NO_GIT_MAINTENANCE];
+	execFileSync("git", [...config, ...args], {
 		cwd,
 		env: { ...process.env, HOME: m.home, GIT_CONFIG_NOSYSTEM: "1" },
 		stdio: "ignore",

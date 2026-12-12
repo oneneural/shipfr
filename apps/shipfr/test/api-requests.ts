@@ -12,7 +12,7 @@ import {
 } from "@shipfr/contracts";
 import { createEventLog, createServiceApp } from "@shipfr/service";
 import { createServing } from "../src/compose.ts";
-import type { machine } from "./harness.ts";
+import { type machine, NO_GIT_MAINTENANCE } from "./harness.ts";
 
 // ADR 0035's 1.0 request fixtures, sent as a program written for API 1.0 sends them: each method's requests through
 // the service app over the real core, on a project set up by the seed's requests, with a fixed clock and fixed UIDs.
@@ -100,7 +100,8 @@ export async function answerFixtures(m: ReturnType<typeof machine>): Promise<Ans
 function files(m: ReturnType<typeof machine>): string {
 	const project = m.project("atlas");
 	const git = (cwd: string, ...args: string[]): void => {
-		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+		const config = ["-c", "user.name=t", "-c", "user.email=t@example.com", ...NO_GIT_MAINTENANCE];
+		execFileSync("git", [...config, ...args], {
 			cwd,
 			env: { ...process.env, HOME: m.home, GIT_CONFIG_NOSYSTEM: "1" },
 			stdio: "ignore",

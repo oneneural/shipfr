@@ -232,3 +232,10 @@ export function snapshot(root: string): Record<string, string> {
 export function fixtureBytes(relative: string): Buffer {
 	return readFileSync(join(fixtures, relative));
 }
+
+/**
+ * Settings for a test's own Git that commits and then copies the repository: no auto maintenance. `git commit` starts
+ * `git maintenance run --auto --detach`, which takes and drops `.git/objects/maintenance.lock` in the background, and a
+ * copy made meanwhile fails with ENOENT on `.git/objects` (SHIP-395).
+ */
+export const NO_GIT_MAINTENANCE: readonly string[] = ["-c", "maintenance.auto=false"];
