@@ -13,6 +13,7 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { crc32, inflateRawSync } from "node:zlib";
 import type { ArchiveEntry, ArchiveSink } from "@shipfr/core";
@@ -261,12 +262,29 @@ describe("createZipWriter", () => {
 		expect(readdirSync(folder)).toEqual([]);
 	});
 
-	it("copies the archive into place where the volume has no hard links", async () => {
+	it("copies the archive into place where the volume has no hard links, flushing the copy as Windows allows", async () => {
 		const folder = realpathSync(tempFolder());
 		const target = join(folder, "atlas.zip");
+		const flushed: string[] = [];
 		const writer = createZipWriter({
 			link: async () => {
 				throw Object.assign(new Error("EPERM: operation not permitted, link"), { code: "EPERM" });
+			},
+			// Windows flushes a file only through a handle that may write it: a read-only one fails with EPERM.
+			open: async (path, flags) => {
+				const handle = await open(path, flags);
+				return {
+					sync: async () => {
+						if (!/[+wa]/.test(flags)) {
+							throw Object.assign(new Error("EPERM: operation not permitted, fsync"), {
+								code: "EPERM",
+							});
+						}
+						await handle.sync();
+						flushed.push(path);
+					},
+					close: () => handle.close(),
+				};
 			},
 		});
 		const opened = await writer.open(target);
@@ -275,6 +293,7 @@ describe("createZipWriter", () => {
 		expect((await opened.sink.commit()).kind).toBe("written");
 		expect(readZip(new Uint8Array(readFileSync(target))).length).toBe(ENTRIES.length);
 		expect(readdirSync(folder)).toEqual(["atlas.zip"]);
+		expect(flushed).toEqual([target]);
 	});
 
 	it("names the folder's real path, and fails with io.failure for a folder that isn't there", async () => {

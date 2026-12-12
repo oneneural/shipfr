@@ -116,6 +116,7 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
 
 - **The lock:** `config.lock` beside the registry, created with O_EXCL and holding the owner's pid, host, start time and a random token.
   A lock whose process on this host no longer runs is removed; a live one is waited for (about 2 seconds), then `store.locked`, which is retryable.
+  The lock polls and isn't first come, first served, so a writer that takes it again as soon as it lets go can keep another waiting for several of its writes: each time the lock changes hands (another token) the wait starts again, up to 10 times the timeout in all (about 20 seconds), so two agents posting checkpoints at once both get through, on a slow disk too.
   Only the token's owner removes the lock.
   Removing a lock is a single unlink on every system, never retried, and the holder is read again before each try: a retry could remove the lock another process had just made in place of a stale one.
   A stale lock that can't be removed (on Windows, another program holding it open) is waited for as a live one, then `store.locked` says its holder no longer runs.
@@ -138,7 +139,7 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
 
 - **`locks/<project-uid>.lock`** in the data folder, one per project, so nothing appears in the project or in `git status` (ADR 0001). `locks/` is created, mode 0700, by the first write; reads never create it.
 - Each write to a project's files holds its lock while core reads the files, decides and the store writes.
-  The lock file works like `config.lock`: O_EXCL, the owner's pid, host and token, a dead holder on this host broken, a live one waited for about 2 seconds, then `store.locked` (retryable, exit 6).
+  The lock file works like `config.lock`: O_EXCL, the owner's pid, host and token, a dead holder on this host broken, a live one waited for about 2 seconds (again for each new holder, about 20 seconds in all), then `store.locked` (retryable, exit 6).
 - The lock keeps ShipFR processes that share a data folder from interleaving. It can't stop an editor or another program; the revision checks below cover them.
 - While the service runs, its reconcile of outside changes (ADR 0006) takes the same lock, only when it found a file that differs, while it reads those files again; a write waits for it.
   Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder, and its `check()` only lists `issues/`, `workflows/`, `milestones/`, `epics/`, `cycles/`, `releases/`, `views/`, `comments/`, `reviews/`, `evidence/` and `git-links/` and takes each file's `lstat`, opening none,
@@ -662,7 +663,7 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
 - Reading never writes, creates or touches anything; the tests compare every path before and after.
 - **The zip writer** refuses a target that exists, resolves the target's folder to its real path (a folder that isn't there is `io.failure`), and writes each entry, as core adds it, to a hidden temporary file beside the target (`tempPath`, created with `wx`).
   `commit` writes the central directory, fsyncs and closes the file, hard-links it to the target (EEXIST: the target appeared, `exists`), removes the temporary name and fsyncs the folder.
-  Where the volume can't hard-link (`EPERM`, `ENOTSUP` and the like) it copies with `COPYFILE_EXCL` and fsyncs the copy, removing a copy that failed part way.
+  Where the volume can't hard-link (`EPERM`, `ENOTSUP` and the like) it copies with `COPYFILE_EXCL` and fsyncs the copy through a handle opened to write (Windows flushes no read-only handle), removing a copy that failed part way.
   A failed write (a full disk is `io.failure` with `details.errno` `ENOSPC`), a too large archive (`export.too_large`) and `abort` remove the temporary file.
 - **Entries:** deflate (`deflateRawSync`), or stored when that is not smaller; CRC-32 from `node:zlib`; UTF-8 names (flag bit 11); DOS time in UTC and the extended timestamp field (0x5455) in UTC seconds; made by Unix, files 0644 (or the entry's own `mode`, as `review.key`'s 0600) and folders 0755. No ZIP64, data descriptors, comments or encryption.
 - **Private:** `open(target, { private: true })`, as a backup opens, creates the temporary file and the target at 0600 instead of 0644.

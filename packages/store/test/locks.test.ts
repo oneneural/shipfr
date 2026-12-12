@@ -6,6 +6,7 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { hostname } from "node:os";
@@ -280,5 +281,85 @@ describe("a project lock refused as held on Windows", () => {
 			code: "io.failure",
 			details: { path: lock, errno: "EPERM" },
 		});
+	});
+});
+
+// SHIP-364.16: the lock polls and isn't first come, first served, so a writer that takes it again as soon as it lets
+// go can keep a waiter out for several of its writes. The wait is for one holder: each time the lock changes hands it
+// starts again, up to ten times the timeout in all. Windows' slower writes made two agents' checkpoints fail with
+// store.locked though neither held the lock that long (executions.test.ts, run 48976103596).
+describe("a lock that changes hands while a writer waits", () => {
+	/**
+	 * Node's open, except that before each create the lock is written as held by `holderOn(pass)` (a live process,
+	 * this one), or removed when that is null, and the fake clock moves 40 ms.
+	 */
+	function turns(
+		lock: string,
+		holderOn: (pass: number) => string | null,
+	): { open: FileOps["open"]; now: () => number; passes: () => number } {
+		let clock = 0;
+		let pass = 0;
+		return {
+			open: async (path, flags, mode) => {
+				pass += 1;
+				clock += 40;
+				const token = holderOn(pass);
+				if (token === null) rmSync(lock, { force: true });
+				else {
+					const created_at = new Date(0).toISOString();
+					writeFileSync(
+						lock,
+						JSON.stringify({ pid: process.pid, host: hostname(), created_at, token }),
+					);
+				}
+				return plainFileOps.open(path, flags, mode);
+			},
+			now: () => clock,
+			passes: () => pass,
+		};
+	}
+	const options = { timeoutMs: 100, retryMs: 0 };
+
+	it("waits out holders that each let go within the timeout, though the wait in all is longer", async () => {
+		const { data, lock } = locks();
+		// A new holder on every pass for ten passes (400 ms of the fake clock, four times the timeout), then free.
+		const open = turns(lock, (pass) => (pass <= 10 ? `writer-${pass}` : null));
+		const written = await createFileProjectLocks(data, {
+			...options,
+			open: open.open,
+			now: open.now,
+		}).withProjectLock(UID, async () => "written");
+		expect(written).toBe("written");
+		expect(open.passes()).toBe(11);
+		expect(existsSync(lock)).toBe(false);
+	});
+
+	it("still gives store.locked when one holder keeps it past the timeout", async () => {
+		const { data, lock } = locks();
+		const open = turns(lock, () => "one-writer");
+		const failure = await lockedFailure(
+			createFileProjectLocks(data, { ...options, open: open.open, now: open.now }).withProjectLock(
+				UID,
+				async () => "never",
+			),
+		);
+		expect(failure.error).toMatchObject({ code: "store.locked", details: { path: lock } });
+		expect(failure.error.message).toMatch(/^Another ShipFR process holds /);
+		// 40 ms a pass: the third pass reaches 120 ms, past the 100 ms timeout.
+		expect(open.passes()).toBe(3);
+	});
+
+	it("gives store.locked once ten times the timeout has passed, however often the lock changes hands", async () => {
+		const { data, lock } = locks();
+		const open = turns(lock, (pass) => `writer-${pass}`);
+		const failure = await lockedFailure(
+			createFileProjectLocks(data, { ...options, open: open.open, now: open.now }).withProjectLock(
+				UID,
+				async () => "never",
+			),
+		);
+		expect(failure.error).toMatchObject({ code: "store.locked", details: { path: lock } });
+		// 40 ms a pass: the 25th reaches 1000 ms, ten times the timeout.
+		expect(open.passes()).toBe(25);
 	});
 });

@@ -4,6 +4,8 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+- Two agents writing to one project at once no longer fail with `store.locked` when neither holds its lock long. The lock isn't first come, first served, so a writer taking it again as soon as it let go could keep the other out past the 2 s wait, on a slow disk (Windows) after a few writes. A writer now waits about 2 s for each holder, starting again whenever the lock changes hands, up to about 20 s in all.
+- Windows (not yet claimed as supported): an export to a drive without hard links (FAT, exFAT, some network shares) works. Its copy was flushed through a read-only handle, which Windows refuses (`EPERM`, `fsync`).
 - macOS: with the network setting on, the service no longer starts on a port another program holds on 127.0.0.1. It started beside it, and that program then got the board's own loopback connections; now the start fails with `service.start_failed`, `details.reason: "port_in_use"`, as on Linux and Windows.
 - Windows (not yet claimed as supported): a project registered at `C:\...` is found from this machine's share of the drive, `\\localhost\C$\...` or `\\127.0.0.1\C$\...`, where it was refused as moved, and `project add` there no longer takes it for a copy ([ADR 0036](docs/adr/0036-windows-support-release-channels-and-publishing.md#2026-12-12-a-unc-path-to-the-projects-own-drive-as-built-ship-388)).
 

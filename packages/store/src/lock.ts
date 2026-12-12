@@ -14,7 +14,10 @@ export interface LockHolder {
 }
 
 export interface LockOptions {
-	/** How long to wait for a live holder before giving up with `store.locked`. */
+	/**
+	 * How long to wait for one live holder before giving up with `store.locked`. The wait starts again each time the
+	 * lock changes hands, up to `LONGEST_WAITS` times this in all.
+	 */
 	readonly timeoutMs?: number;
 	readonly retryMs?: number;
 	/** Removes the lock file; tests pass a failing one. Tried once a pass, never retried (see `removeIfToken`). */
@@ -23,12 +26,22 @@ export interface LockOptions {
 	readonly open?: FileOps["open"];
 	/** Whose rules: on win32 a create refused as held waits as for a live holder. Default: this system's. */
 	readonly platform?: NodeJS.Platform;
+	/** The time now in milliseconds, for the deadline; tests pass a fake clock. */
+	readonly now?: () => number;
 }
+
+/**
+ * How many timeouts a waiter waits in all while the lock keeps changing hands. The lock polls and isn't first come,
+ * first served, so a writer that takes it again as soon as it lets go can keep another out for several of its writes:
+ * the wait is for one holder, but never endless.
+ */
+const LONGEST_WAITS = 10;
 
 /**
  * Runs `work` holding an exclusive lock file at `path`: created with O_EXCL and holding the owner's pid, host and a
  * token. A lock left by a process on this host that no longer runs is broken; a live one is waited for, then
- * reported as `store.locked`. Only the owner's token releases the lock.
+ * reported as `store.locked`; a new holder, one that took the lock as the last let go, is waited for afresh, within
+ * `LONGEST_WAITS` timeouts in all. Only the owner's token releases the lock.
  */
 export async function withLock<T>(
 	path: string,
@@ -39,6 +52,7 @@ export async function withLock<T>(
 		unlink = plainFileOps.unlink,
 		open: create = plainFileOps.open,
 		platform: os = platform(),
+		now = Date.now,
 	}: LockOptions = {},
 ): Promise<T> {
 	const holder: LockHolder = {
@@ -47,7 +61,10 @@ export async function withLock<T>(
 		created_at: new Date().toISOString(),
 		token: randomBytes(8).toString("hex"),
 	};
-	const deadline = Date.now() + timeoutMs;
+	const start = now();
+	const longest = start + timeoutMs * LONGEST_WAITS;
+	let deadline = start + timeoutMs;
+	let seen: string | null = null;
 	for (;;) {
 		if (await tryCreate(path, holder, create, os)) break;
 		const current = await readHolder(path);
@@ -55,7 +72,12 @@ export async function withLock<T>(
 		// A stale lock that can't be removed (Windows refuses while another program has it open) waits as a live one;
 		// the next pass reads its holder again before trying once more.
 		if (stale && (await removeIfToken(path, current.token, unlink))) continue;
-		if (Date.now() >= deadline) {
+		if (current !== null && current.token !== seen) {
+			// Another token: the holder waited for let go, and this one took the lock first. The wait is for it now.
+			if (seen !== null) deadline = Math.min(now() + timeoutMs, longest);
+			seen = current.token;
+		}
+		if (now() >= deadline) {
 			const who =
 				current === null
 					? ""
