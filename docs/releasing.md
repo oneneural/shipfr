@@ -21,7 +21,7 @@ pnpm release:pack     # builds the code and the web app, bundles and packs apps/
 pnpm release:smoke    # installs it in a temporary prefix with outbound network denied and runs it end to end (the list is below)
 ```
 
-Run both locally before every pull request; CI runs the same on the pull request ([what runs where](#what-runs-where)).
+Run both locally before every pull request; CI runs the same on the pull request, on Linux ([what runs where](#what-runs-where)).
 The Release workflow runs `pnpm check`'s steps, the pack and the smoke test again on each tag, before it makes the release ([cut a release](#cut-a-release)).
 
 ### The network is denied
@@ -180,17 +180,23 @@ Then, in this order, against the installed package:
 | Where | When | What |
 | --- | --- | --- |
 | Your machine | Before every pull request and every tag | `pnpm check`, `pnpm release:pack` and `pnpm release:smoke`, one at a time |
-| CI (`.github/workflows/ci.yml`) | On every pull request and push to `main`, and by hand | Linux: `check.yml` (`pnpm check`'s steps, the tests in 5 shards, the Info-ZIP check, the pack), then the smoke test on Ubuntu. Windows and macOS: the platform suite (`test/platform.ts`) |
+| CI (`.github/workflows/ci.yml`) | On every pull request and push to `main`, and by hand | Linux: `check.yml` (`pnpm check`'s steps, the tests in 5 shards, the Info-ZIP check, the pack), then the smoke test on Ubuntu. Windows and macOS: the platform suite (`test/platform.ts`), on a push to `main`, and on a pull request only with its label ([below](#windows-and-macos-on-a-pull-request)) |
 | Release (`.github/workflows/release.yml`) | On a `v*` tag | The tag check, then the same `check.yml` as CI. Ubuntu and Windows: the smoke test of that tarball on the toolchain and the minimum Node; macOS: on the toolchain Node. Then the GitHub Release, and, once `NPM_PUBLISH` is on, the staged publish of that tarball to npm ([publish to npm](#publish-to-npm)) |
-| Platforms (`.github/workflows/platforms.yml`) | By hand | Windows: the platform suite, every test, the files named, or the smoke test ([below](#run-the-tests-on-windows)) |
 
-A public repo's standard runners cost nothing. To run CI by hand on a branch, a maintainer picks the platforms (Linux alone by default):
+A public repo's standard runners cost nothing. To run CI by hand on a branch, a maintainer picks the platforms (Linux alone by default), and for Windows and macOS the suite: `platform`, `full` (every test) or test files ([run the tests on Windows](#run-the-tests-on-windows)):
 
 ```bash
-gh workflow run ci.yml --ref <branch>                                  # Linux: about 105 min across its jobs
-gh workflow run ci.yml --ref <branch> -f linux=false -f windows=true   # the platform suite on Windows: about 30 min
-gh workflow run ci.yml --ref <branch> -f macos=true                    # Linux and the platform suite on macOS
+gh workflow run ci.yml --ref <branch>                                     # Linux: about 105 min across its jobs
+gh workflow run ci.yml --ref <branch> -f linux=false -f windows=platform  # the platform suite on Windows: about 30 min
+gh workflow run ci.yml --ref <branch> -f macos=platform                   # Linux and the platform suite on macOS
 ```
+
+### Windows and macOS on a pull request
+
+A pull request runs CI on Linux only.
+A maintainer adds the label `ci: windows` or `ci: macos` to run that platform suite on it as well: adding the label runs that job alone, without stopping the Linux run, and each later push runs it beside Linux while the label stays.
+Any other label runs nothing, and nothing runs Windows or macOS by the paths a pull request changes: a platform break that slips through shows on `main` after the merge and is fixed there.
+CI runs on `pull_request`, so a fork's code gets a read-only token and no secrets; adding a label needs triage access, so only a maintainer starts the platform jobs on an outside pull request.
 
 On GitHub's 2-core runner every test takes about 80 minutes, so `check.yml` runs them in 5 shards (`pnpm test --shard=<i>/5`, the files split evenly by count, not by time) beside the typecheck and lint, then packs.
 Each of its jobs pays its own install and build (about 1 min), so it takes about 95 Linux minutes, in about 30 of wall time.
@@ -223,20 +229,18 @@ A failure is still a failure: a test that fails on a busy machine and passes alo
 
 ## Run the tests on Windows
 
-Windows runs on GitHub's `windows-latest` only. CI runs the platform suite there on every pull request; anything else runs by hand: `.github/workflows/platforms.yml` ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md)).
-A maintainer dispatches it, one run at a time.
+Windows runs on GitHub's `windows-latest` only. CI runs the platform suite there on every push to `main` and on a pull request with the `ci: windows` label; anything else is a dispatch of `.github/workflows/ci.yml` ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md)). The `macos` input takes the same values on `macos-latest`.
 
 ```bash
-gh workflow run platforms.yml -f suite=platform              # the platform suite (test/platform.ts), on .node-version's Node
-gh workflow run platforms.yml -f suite=full                  # every test
-gh workflow run platforms.yml -f suite="packages/store/test/watch.test.ts apps/shipfr/test/crash.test.ts"
-gh workflow run platforms.yml -f suite=platform -f node=24.16.0
-gh workflow run platforms.yml -f suite=smoke                 # the smoke test on Windows, on the minimum and the toolchain Node
+gh workflow run ci.yml --ref <branch> -f linux=false -f windows=platform   # the platform suite (test/platform.ts), on .node-version's Node
+gh workflow run ci.yml --ref <branch> -f linux=false -f windows=full       # every test
+gh workflow run ci.yml --ref <branch> -f linux=false -f windows="packages/store/test/watch.test.ts apps/shipfr/test/crash.test.ts"
+gh workflow run ci.yml --ref <branch> -f linux=false -f windows=platform -f node=24.16.0
 ```
 
-- **One job, no matrix.** It installs, builds (the site too, unless the suite is `platform`), and runs the tests in PowerShell, so they meet a Windows PATH: no `sh`, no `zip`. It stops after its `timeout-minutes`; a second dispatch waits for the first.
-- **The smoke test** (`suite=smoke`) is two jobs instead: `pack` makes the tarball on Ubuntu, as the Release workflow does, and `smoke` (`smoke.yml`, the job the Release workflow runs) turns Windows Firewall on and runs `smoke.ts` on that tarball on the toolchain Node, then on the minimum. Each fails unless its last line says the network was denied; `gh run download <run-id> -n smoke-logs-Windows` gets both runs' output.
-- **Read a run without running it again.** `gh run view <run-id> --log-failed` shows the failures, and `gh run download <run-id> -n test-report` gets `vitest.json` (Vitest's JSON report) and `skips.json` (every skipped test with its reason).
+- **One job per system.** It installs, builds (the site too, unless the suite is `platform`), and runs the tests in PowerShell, so on Windows they meet a Windows PATH: no `sh`, no `zip`. It stops after its `timeout-minutes`; a second dispatch on the same branch waits for the first.
+- **The smoke test on Windows** runs on every tag, on the minimum and the toolchain Node (the Release workflow's `smoke.yml`); there is no separate run of it by hand.
+- **Read a run without running it again.** `gh run view <run-id> --log-failed` shows the failures, and `gh run download <run-id> -n test-report-Windows` (or `-macOS`) gets `vitest.json` (Vitest's JSON report) and `skips.json` (every skipped test with its reason).
 - **The same report locally:** `SHIPFR_TEST_REPORT=reports SHIPFR_TEST_SUITE=platform pnpm test`.
 
 ## Cut a release
@@ -392,10 +396,10 @@ Before the day, two pull requests wait, open:
 5. **Every test on Windows, once** (a maintainer). Before ShipFR says it supports Windows, the whole suite runs once on Windows, not only the platform suite ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md#the-platform-suite-and-where-it-runs-ship-197-call-1)). macOS's platform suite ran in step 4's CI run; run it again alone if that job was cancelled.
 
    ```bash
-   gh workflow run platforms.yml --repo oneneural/shipfr -f suite=full
-   gh run list --repo oneneural/shipfr --workflow platforms.yml --limit 1
+   gh workflow run ci.yml --repo oneneural/shipfr --ref main -f linux=false -f windows=full
+   gh run list --repo oneneural/shipfr --workflow ci.yml --event workflow_dispatch --limit 1
    gh run watch <run-id> --repo oneneural/shipfr --exit-status
-   gh workflow run ci.yml --repo oneneural/shipfr --ref main -f linux=false -f macos=true   # macOS again, only if needed
+   gh workflow run ci.yml --repo oneneural/shipfr --ref main -f linux=false -f macos=platform   # macOS again, only if needed
    ```
 
    A failure in step 4 or 5 stops the day: file each failing test as an issue, fix it in a pull request, and run that step again.

@@ -22,7 +22,7 @@ import { mcpSetup } from "../src/mcp-setup.ts";
 // SHIP-364.7, ADR 0036 call 11: files shared through a project keep `shipfr mcp start`; on Windows `mcp setup` gives
 // the person's machine-local entry, `cmd /c shipfr mcp start` (Codex's user config, Claude Code's local scope), and
 // `mcp doctor` names a project entry that can't start there. The platform is injected, so Windows' answers are
-// checked on any machine; the doctor's real start through cmd runs on Windows only (platforms.yml).
+// checked on any machine; the doctor's real start through cmd runs on Windows only (ci.yml's windows job).
 
 const UID = "019b3fa1-2ce8-7000-8000-000000000001";
 const fake = fileURLToPath(new URL("./fake-mcp-entry.ts", import.meta.url));

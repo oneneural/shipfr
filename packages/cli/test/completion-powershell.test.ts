@@ -14,7 +14,7 @@ import { createRunner } from "../src/runner.ts";
 // SHIP-364.7, ADR 0036: `shipfr completion powershell` gives a Register-ArgumentCompleter script from the command
 // table, for PowerShell 7 and Windows PowerShell 5.1. Without PowerShell, its tables are read here and checked
 // against the command table and bash's lookups, and its code against the syntax 5.1 reads; where pwsh (or Windows'
-// powershell.exe) is installed, as on Windows (platforms.yml), TabExpansion2 completes through it. A line that
+// powershell.exe) is installed, as on Windows (ci.yml's windows job), TabExpansion2 completes through it. A line that
 // completes nothing there says why: the token at the cursor, and what the completer answers when called directly.
 
 const VERSION = "1.2.3";

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -435,10 +435,30 @@ describe("the Windows workflow's site build", () => {
 		expect(script.build).toBe(
 			"pnpm sync:reference && ASTRO_TELEMETRY_DISABLED=1 astro build --force",
 		);
-		const workflow = readFileSync(`${repository}.github/workflows/platforms.yml`, "utf8");
+		const workflow = readFileSync(`${repository}.github/workflows/ci.yml`, "utf8");
 		expect(workflow).toContain('ASTRO_TELEMETRY_DISABLED: "1"');
 		expect(workflow).toContain(
 			"run: pnpm --filter @shipfr/site run sync:reference && pnpm --filter @shipfr/site exec astro build --force",
 		);
+	});
+});
+
+// A pull request reaches Windows or macOS only through a label a maintainer adds (decision-87): the labels CI reads are
+// the repo's own, and no workflow gives a pull request's code a write token.
+describe("CI's platform labels", () => {
+	it("are in labels.yml, and every pull request trigger is pull_request", () => {
+		const labels = readFileSync(`${repository}.github/labels.yml`, "utf8");
+		const ci = readFileSync(`${repository}.github/workflows/ci.yml`, "utf8");
+		for (const label of ["ci: windows", "ci: macos"]) {
+			expect(labels).toContain(`- name: "${label}"`);
+			expect(ci).toContain(`github.event.label.name == '${label}'`);
+			expect(ci).toContain(`contains(github.event.pull_request.labels.*.name, '${label}')`);
+		}
+		const workflows = join(repository, ".github", "workflows");
+		for (const file of readdirSync(workflows)) {
+			// Its comments may name it, to say why it isn't used.
+			const code = readFileSync(join(workflows, file), "utf8").replace(/^\s*#.*$/gm, "");
+			expect(code, file).not.toContain("pull_request_target");
+		}
 	});
 });

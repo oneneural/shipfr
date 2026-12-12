@@ -3,11 +3,19 @@
 # platform suite (test/platform.ts, ADR 0036). The Linux part is the Release workflow's own, so a dispatch on a branch
 # proves what a tag of it will run. Third-party actions are pinned to commit SHAs (the version is in the comment).
 #
-# It runs all three on every pull request and every push to main: a public repo's standard runners cost nothing. A
-# dispatch runs it by hand on any branch, the platforms picked (Linux alone by default):
-#   gh workflow run ci.yml --ref <branch>                                   # Linux only, about 105 min across its jobs
-#   gh workflow run ci.yml --ref <branch> -f windows=true -f macos=true     # and the platform suite on both
+# When each part runs (decision-87):
+# - A push to main: Linux, Windows and macOS, so main keeps proving the support claim.
+# - A pull request: Linux only. A maintainer adds the label `ci: windows` or `ci: macos` to run that platform suite on
+#   it: adding the label runs that job alone, and every later push runs it beside Linux while the label stays. Any
+#   other label runs nothing. Adding a label needs triage access, and `pull_request` gives a fork's code a read-only
+#   token and no secrets, so an outside pull request reaches Windows or macOS only when a maintainer says so.
+# - A dispatch, by hand on any branch: the parts its inputs pick, Linux alone by default:
+#   gh workflow run ci.yml --ref <branch>                                          # Linux, about 105 min across its jobs
+#   gh workflow run ci.yml --ref <branch> -f linux=false -f windows=platform       # the platform suite on Windows
+#   gh workflow run ci.yml --ref <branch> -f linux=false -f windows=full           # every test on Windows
+#   gh workflow run ci.yml --ref <branch> -f linux=false -f macos="a.test.ts b.test.ts" -f node=24.16.0
 # The Linux minutes are spread over parallel jobs (5 test shards of about 16 min each), so a run ends in about 45 min.
+# A public repo's standard runners cost nothing.
 name: CI
 
 on:
@@ -19,59 +27,79 @@ on:
         default: true
         type: boolean
       windows:
-        description: "Windows: the platform suite (about 30 min)"
+        description: "Windows: empty for none, platform (the platform suite, about 30 min), full (every test), or test files separated by spaces"
         required: false
-        default: false
-        type: boolean
+        default: ""
+        type: string
       macos:
-        description: "macOS: the platform suite (about 25 min)"
+        description: "macOS: empty for none, platform (the platform suite, about 15 min), full (every test), or test files separated by spaces"
         required: false
-        default: false
-        type: boolean
+        default: ""
+        type: string
+      node:
+        description: "Node version for the Windows and macOS tests (empty: the contributor toolchain's, .node-version)"
+        required: false
+        default: ""
+        type: string
   pull_request:
+    # `labeled` for the platform labels; the labeler's own labels start no run (GitHub's token triggers no workflow).
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
 
 permissions:
   contents: read
 
+# A label's run has a group of its own (`ci-<ref>-ci: windows`), so adding a label never cancels the pull request's Linux
+# run, and a new push still cancels the pull request's run before it.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ github.event.action == 'labeled' && format('-{0}', github.event.label.name) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The Linux checks, the same workflow the Release workflow runs on a tag (check.yml): `pnpm check`'s steps with the
   # tests in 5 shards, the Info-ZIP check and the pack.
   check:
-    # Every push and pull request runs each job; a dispatch runs those its inputs pick.
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.linux }}
+    # Every push and every pull request event but a label; a dispatch when its input says so.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.linux || github.event_name != 'workflow_dispatch' && github.event.action != 'labeled' }}
     uses: ./.github/workflows/check.yml
 
   # That tarball installed and run on Ubuntu, on the toolchain Node and the minimum, as the Release workflow does
   # (smoke.yml). Windows and macOS smoke it on a tag only.
   smoke:
     needs: check
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.linux }}
     uses: ./.github/workflows/smoke.yml
     with:
       os: ubuntu-latest
       minimum: ${{ needs.check.outputs.minimum }}
 
-  # The platform suite, on the contributor toolchain's Node. Windows runs it in PowerShell, its runners' default shell, so
-  # the tests meet the PATH a Windows user has (no sh, no zip); macOS in bash. Both jobs run the same steps (the YAML
-  # anchor), and each uploads its JSON report and its skips with their reasons.
+  # On a push, or a dispatch whose input names a suite; on a pull request, when `ci: windows` is the label just added, or
+  # on a later push while the PR carries it (not on `opened`: a label given at opening sends its own `labeled` event).
+  # The test step runs in PowerShell, Windows' own shell, so the tests meet the PATH a Windows user has (no sh, no zip);
+  # macOS runs the same steps (the YAML anchor), PowerShell included, as smoke.yml does there. Each job uploads its JSON
+  # report and its skips with their reasons.
   windows:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.windows }}
+    if: >-
+      ${{ github.event_name == 'push'
+      || github.event_name == 'workflow_dispatch' && inputs.windows != ''
+      || github.event_name == 'pull_request' && (github.event.action == 'labeled' && github.event.label.name == 'ci: windows'
+        || (github.event.action == 'synchronize' || github.event.action == 'reopened') && contains(github.event.pull_request.labels.*.name, 'ci: windows')) }}
     runs-on: windows-latest
-    # The platform suite took 29 min there (SHIP-364's run 48713376489); the test step is bounded below this.
-    timeout-minutes: 45
-    steps: &platform-suite
+    # The platform suite took 29 min there (SHIP-364's run 48713376489), every test about 15 min on 6 workers
+    # (SHIP-364.2); the test step is bounded below this.
+    timeout-minutes: ${{ inputs.windows == 'full' && 150 || 45 }}
+    env:
+      SUITE: ${{ inputs.windows || 'platform' }}
+    steps: &suite
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The token stays out of .git/config while install, build and tests run.
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
+          # A dispatch's `node`; empty, the file's.
+          node-version: ${{ inputs.node }}
           node-version-file: .node-version
           cache: pnpm
       - name: Install
@@ -81,12 +109,35 @@ jobs:
       # The service serves the built web app, in the platform suite too (service-network.test.ts).
       - name: Build the web app
         run: pnpm build:web
-      - name: Test the platform suite
-        timeout-minutes: 38
+      # The site's tests drive the built site in the runner's Chrome; the platform suite has none. Its build script sets
+      # ASTRO_TELEMETRY_DISABLED in POSIX syntax, which cmd.exe (pnpm's shell on Windows) can't run, so the script's two
+      # commands run here with the variable in the step's env (apps/shipfr/test/platform-suite.test.ts keeps them the same).
+      - name: Build the site
+        if: ${{ env.SUITE != 'platform' }}
         env:
-          SHIPFR_TEST_SUITE: platform
+          ASTRO_TELEMETRY_DISABLED: "1"
+        run: pnpm --filter @shipfr/site run sync:reference && pnpm --filter @shipfr/site exec astro build --force
+      # Below the job's bound, so a run that hangs still leaves its console output and whatever report Vitest wrote.
+      - name: Test
+        timeout-minutes: ${{ env.SUITE == 'full' && 135 || 38 }}
+        shell: pwsh
+        env:
           SHIPFR_TEST_REPORT: reports
-        run: pnpm vitest run
+        run: |
+          $suite = $env:SUITE.Trim()
+          if ($suite -eq "") {
+            Write-Output "No suite named: platform, full or test files."
+            exit 1
+          } elseif ($suite -eq "platform") {
+            $env:SHIPFR_TEST_SUITE = "platform"
+            pnpm vitest run
+          } elseif ($suite -eq "full") {
+            pnpm vitest run
+          } else {
+            $files = $suite -split '\s+' | Where-Object { $_ -ne "" }
+            pnpm vitest run @files
+          }
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -95,10 +146,16 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # As the windows job, for `ci: macos` and the `macos` input.
   macos:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.macos }}
+    if: >-
+      ${{ github.event_name == 'push'
+      || github.event_name == 'workflow_dispatch' && inputs.macos != ''
+      || github.event_name == 'pull_request' && (github.event.action == 'labeled' && github.event.label.name == 'ci: macos'
+        || (github.event.action == 'synchronize' || github.event.action == 'reopened') && contains(github.event.pull_request.labels.*.name, 'ci: macos')) }}
     runs-on: macos-latest
-    # Not run there before the repo went public: about 25 min expected (SHIP-364.9); move this bound with the first
-    # run's minutes.
-    timeout-minutes: 45
-    steps: *platform-suite
+    # The platform suite took about 12 min there (CI run 48934749495); the test step is bounded below this.
+    timeout-minutes: ${{ inputs.macos == 'full' && 150 || 45 }}
+    env:
+      SUITE: ${{ inputs.macos || 'platform' }}
+    steps: *suite

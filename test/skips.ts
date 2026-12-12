@@ -4,7 +4,7 @@ import type { Reporter, TestModule, Vitest } from "vitest/node";
 
 // A skipped test says why. `skipped` puts the reason in the test's title, so every reporter shows it (Vitest's own
 // skip note, `ctx.skip(note)`, reaches neither the JSON nor the JUnit report), and `SkipReport` lists every skip of a
-// run with its reason, for a run on a machine nobody can look at (.github/workflows/platforms.yml).
+// run with its reason, for a run on a machine nobody can look at (.github/workflows/ci.yml).
 
 /** A test's title, with why it is skipped on this machine when it is: `it.skipIf(why !== undefined)(skipped("…", why), …)`. */
 export function skipped(title: string, why: string | undefined): string {

@@ -6,7 +6,7 @@ import { BROWSER_SPAWN, browserCommand, type Spawn, systemBrowser } from "../src
 
 // SHIP-364.7, ADR 0036: `shipfr open` opens the default browser on every system, with no shell between ShipFR and the
 // link. The command is built per platform, so each system's is checked here on any machine; the real opener starts
-// on Windows only (platforms.yml), and the end-to-end runs through `$BROWSER` are in open.test.ts.
+// on Windows only (ci.yml's windows job), and the end-to-end runs through `$BROWSER` are in open.test.ts.
 
 /** A link of the kind `shipfr open` gives, with what cmd would read: `&` ends a command, `%` expands, `^` escapes. */
 const URL_ = "http://127.0.0.1:4242/projects/ATL?view=board&q=50%25%20done^x";

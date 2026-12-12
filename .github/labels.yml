@@ -117,3 +117,11 @@
 - name: "needs: maintainer"
   color: "FCEFC7"
   description: "Waiting for a maintainer decision"
+
+# CI, added by hand by a maintainer: each runs a platform suite on the pull request (workflows/ci.yml)
+- name: "ci: windows"
+  color: "D6E9F8"
+  description: "Runs the Windows platform suite on this PR, and on each push while the label stays"
+- name: "ci: macos"
+  color: "EDE7F6"
+  description: "Runs the macOS platform suite on this PR, and on each push while the label stays"
