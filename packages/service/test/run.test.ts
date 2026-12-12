@@ -436,9 +436,14 @@ describe("running the service", () => {
 		const started = new Promise<void>((resolve) => {
 			open = resolve;
 		});
+		let begun = (): void => undefined;
+		const starting = new Promise<void>((resolve) => {
+			begun = resolve;
+		});
 		const watching = {
 			start: async () => {
 				order.push("start");
+				begun();
 				await started;
 			},
 			settled: async () => undefined,
@@ -454,7 +459,8 @@ describe("running the service", () => {
 			pid: process.pid,
 			watching,
 		});
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		// Wait for watching to begin, not for a length of time: a loaded runner can take longer to listen (SHIP-389).
+		await Promise.race([starting, running]);
 		expect(order).toStrictEqual(["start"]);
 		expect((await f.read()).record).toBeNull();
 		open();

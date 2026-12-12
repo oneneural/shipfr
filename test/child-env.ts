@@ -6,6 +6,14 @@ import { win32 } from "node:path";
 // would find the real one. `childEnv` adds what Windows needs, and points the Windows home variables into the test's
 // HOME, as HOME already is on macOS and Linux.
 
+// Every process gets the run's one compile cache too (SHIP-389), made and filled once by `test/compile-cache.ts`. Each
+// test's HOME is new, so with ShipFR's own cache folder there every first run of a test wrote Node's whole cache (about
+// 770 files) after its exit event, and on a loaded Windows runner that took past the harness's 30 s at times. A test of
+// the cache itself names NODE_COMPILE_CACHE or NODE_DISABLE_COMPILE_CACHE, even as undefined, and keeps ShipFR's own.
+
+/** The variable naming the run's shared compile cache, set by `test/compile-cache.ts` and read here. */
+export const SHARED_COMPILE_CACHE = "SHIPFR_TEST_COMPILE_CACHE";
+
 /** What every process on Windows needs from the runner's environment, passed on as they are. */
 const WINDOWS_SYSTEM = [
 	"SystemRoot",
@@ -18,15 +26,24 @@ const WINDOWS_SYSTEM = [
 ] as const;
 
 /**
- * The environment for a process a test starts: `env`, and on Windows the system variables from `parent` and a home
- * (USERPROFILE, APPDATA, LOCALAPPDATA) inside `env.HOME`. A variable `env` sets wins, and one it leaves undefined is
- * left out; elsewhere `env` is all there is.
+ * The environment for a process a test starts: `env`, the run's shared compile cache from `parent` (unless `env` names
+ * Node's cache variables), and on Windows the system variables from `parent` and a home (USERPROFILE, APPDATA,
+ * LOCALAPPDATA) inside `env.HOME`. A variable `env` sets wins, and one it leaves undefined is left out.
  */
 export function childEnv(
 	env: Readonly<Record<string, string | undefined>>,
 	platform: NodeJS.Platform = process.platform,
 	parent: Readonly<Record<string, string | undefined>> = process.env,
 ): Record<string, string> {
+	const shared = variable(parent, SHARED_COMPILE_CACHE);
+	if (
+		shared !== undefined &&
+		shared !== "" &&
+		!Object.hasOwn(env, "NODE_COMPILE_CACHE") &&
+		!Object.hasOwn(env, "NODE_DISABLE_COMPILE_CACHE")
+	) {
+		env = { NODE_COMPILE_CACHE: shared, ...env };
+	}
 	if (platform !== "win32") return defined(env);
 	const system: Record<string, string | undefined> = {};
 	for (const name of WINDOWS_SYSTEM) {

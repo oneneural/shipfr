@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import {
 	appendFileSync,
 	mkdirSync,
@@ -12,12 +13,13 @@ import { basename, join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createServiceClient } from "@shipfr/client";
-import type {
-	Envelope,
-	IssueDetail,
-	IssueSummary,
-	ServiceControl,
-	ServiceEvent,
+import {
+	API_ROUTES,
+	type Envelope,
+	type IssueDetail,
+	type IssueSummary,
+	type ServiceControl,
+	type ServiceEvent,
 } from "@shipfr/contracts";
 import type { WatchFolders } from "@shipfr/service";
 import { createServiceFiles, createServiceSettings, watchProjectFolders } from "@shipfr/store";
@@ -692,13 +694,33 @@ describe("edits made outside ShipFR while the service runs", () => {
 		const atlas = m.project("atlas");
 		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
 		const atl9 = revisionOf(m, atlas, "ATL-9");
+		// The reconcile holds the project lock until both edits have reached the service, not for a length of time: a
+		// write waits up to 2 s for a lock and fails with store.locked after, so a fixed hold left the second edit, queued
+		// behind it and the first edit, too little of that on a loaded runner (SHIP-389).
+		let edits = 0;
+		let bothArrived = (): void => undefined;
+		const arrived = new Promise<void>((resolve) => {
+			bothArrived = resolve;
+		});
+		const heard = (message: unknown): void => {
+			const { request } = message as { request: { method?: string; url?: string } };
+			if (request.method !== "POST" || request.url !== API_ROUTES.editIssue) return;
+			edits += 1;
+			if (edits === 2) bothArrived();
+		};
+		subscribe("http.server.request.start", heard);
+		cleanups.push(() => {
+			unsubscribe("http.server.request.start", heard);
+		});
 		let slow = false;
 		let held = 0;
+		let editsWhileHeld = 0;
 		const { log } = await serveHere(m, {
 			hold: async () => {
 				if (!slow) return;
 				held += 1;
-				await sleep(1200);
+				await arrived;
+				editsWhileHeld = edits;
 			},
 		});
 		const stream = await follow(m);
@@ -717,7 +739,6 @@ describe("edits made outside ShipFR while the service runs", () => {
 		appendFileSync(join(atlas, ...ISSUES, "ATL-42-add-email-sign-in.md"), "\nFrom an editor.\n");
 		await diagnosed(() => until(() => held === 1));
 		slow = false;
-		const started = Date.now();
 		const [cli, mcp] = await Promise.all([
 			shipfrAsync(["issue", "edit", "ATL-42", "--priority", "low"], atlas, m),
 			agent.callTool({
@@ -726,8 +747,11 @@ describe("edits made outside ShipFR while the service runs", () => {
 			}),
 		]);
 		expect(cli.code).toBe(0);
-		expect((mcp.structuredContent as { ok: boolean }).ok).toBe(true);
-		expect(Date.now() - started).toBeGreaterThan(300);
+		expect(mcp.structuredContent, JSON.stringify(mcp.structuredContent)).toMatchObject({
+			ok: true,
+		});
+		// Both arrived while the reconcile held the lock, so both waited for it.
+		expect(editsWhileHeld).toBe(2);
 		const all = await stream.settle(3);
 		expect(all[0]).toMatchObject({
 			kind: "issue.edited",
