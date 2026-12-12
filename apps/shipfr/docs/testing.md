@@ -182,7 +182,7 @@ A process list that can't be read leaves the end check out rather than failing t
 
 A process a test starts gets its environment from `childEnv` (`test/child-env.ts`): what the test names (PATH, a temporary HOME, SHIPFR_HOME), and on Windows the system variables a process needs there (SystemRoot, TEMP, TMP and the like) and USERPROFILE, APPDATA and LOCALAPPDATA inside that HOME, so the child never finds the real home.
 It also gets the run's one compile cache (`NODE_COMPILE_CACHE`), which `test/compile-cache.ts`, a globalSetup, makes and fills with one run of the built binary.
-Every test's HOME is new, so with ShipFR's own cache folder each test's first run wrote Node's whole cache (about 770 files) after its exit event, which on a loaded Windows runner at times took past the 30 s kill (SHIP-389).
+Every test's HOME is new, so with ShipFR's own cache folder each test's first run wrote Node's whole cache (about 770 files) after its exit event, which on a loaded Windows runner at times took past the 30 s kill.
 A test of the cache itself names `NODE_COMPILE_CACHE` or `NODE_DISABLE_COMPILE_CACHE`, even as undefined, and keeps ShipFR's own folder (`compile-cache.test.ts`).
 
 Every test listener takes its port from the repo's `test/ports.ts` (4300 to 4399):

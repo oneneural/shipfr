@@ -4,7 +4,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 import type { InlineConfig } from "vitest/node";
 import { platformFiles } from "./test/platform.ts";
 import { SkipReport } from "./test/skips.ts";
-import { PROCESS_TIMEOUT } from "./test/timeouts.ts";
+import { PROCESS_TIMEOUT, WINDOWS_TEST_TIMEOUT } from "./test/timeouts.ts";
 import { testWorkers } from "./test/workers.ts";
 
 const here = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
@@ -85,8 +85,13 @@ const reporters: Pick<InlineConfig, "reporters"> =
 				],
 			};
 
+// On Windows a test without its own timeout gets more than Vitest's 5 s: a runner's file work there is at times several
+// times slower, with no race (test/timeouts.ts). The app's process allowance still wins for its tests.
+const windows = process.platform === "win32" ? { testTimeout: WINDOWS_TEST_TIMEOUT } : {};
+
 export default defineConfig({
 	test: {
+		...windows,
 		...maxWorkers,
 		...reporters,
 		// At the end of the run: fails it, naming the test, if a ShipFR service it started still runs (SHIP-280), or if a
