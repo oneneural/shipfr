@@ -29,6 +29,7 @@ body:
         - CLI
         - Web app
         - MCP (from a coding agent)
+        - Installing or upgrading
     validations:
       required: true
   - type: input
@@ -51,8 +52,8 @@ body:
     id: version
     attributes:
       label: ShipFR version
-      description: The output of `shipfr --version`, or the version you tried to install.
-      placeholder: 0.12.0
+      description: The output of `shipfr --version`, or the version you tried to install, and how you installed it if not from npm.
+      placeholder: 0.13.0-beta.1
     validations:
       required: true
   - type: input

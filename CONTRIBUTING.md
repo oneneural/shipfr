@@ -2,6 +2,17 @@
 
 Thanks for helping. This page is the short version for people; [AGENTS.md](AGENTS.md) holds every rule in full, for you and for any coding agent you work with. How ShipFR is built, and where each behaviour lives: [ARCHITECTURE.md](ARCHITECTURE.md). Who maintains it: [MAINTAINERS.md](MAINTAINERS.md).
 
+- [Ask, report or propose](#ask-report-or-propose)
+- [Security](#security)
+- [Set up](#set-up)
+- [Your first change](#your-first-change)
+- [Make a change](#make-a-change)
+- [Documentation changes](#documentation-changes)
+- [Changing the file format](#changing-the-file-format)
+- [Commits and sign-off](#commits-and-sign-off)
+- [Pull requests](#pull-requests)
+- [License](#license)
+
 ## Ask, report or propose
 
 - **Questions and ideas:** ask in [Discussions](https://github.com/oneneural/shipfr/discussions), under Q&A or Ideas.

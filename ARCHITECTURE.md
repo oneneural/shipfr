@@ -2,6 +2,17 @@
 
 How ShipFR is built, for a contributor who wants to find where a behaviour lives. Why each part is the way it is: the [architecture decision records](docs/adr/README.md). The rules for changing the code: [AGENTS.md](AGENTS.md).
 
+- [The promise](#the-promise)
+- [Shape](#shape)
+- [Packages](#packages)
+- [Data and state](#data-and-state)
+- [The write path](#the-write-path)
+- [Source-preserving edits](#source-preserving-edits)
+- [Interfaces](#interfaces)
+- [Web app](#web-app)
+- [Website](#website)
+- [Shipping](#shipping)
+
 ## The promise
 
 The CLI, the MCP server and the web app are three windows onto the same records, revisions and rules. They work offline, over Markdown files a person can read and edit in any editor. Three things follow from that:
@@ -42,9 +53,9 @@ The CLI, the MCP server and the web app are three windows onto the same records,
 </details>
 
 - **core** is pure TypeScript: no filesystem, network, process or clock. Every operation is a command or a query there, over small ports that the store implements and tests replace.
-- **The service** composes core with the real adapters and is the single writer while it runs ([ADR 0003](docs/adr/0003-one-local-service-per-user.md)).
+- **The service** runs core with the real adapters, which `apps/shipfr` wires together, and is the single writer while it runs ([ADR 0003](docs/adr/0003-one-local-service-per-user.md)).
 - **The CLI** uses the service when it runs. Otherwise it runs the same core in-process under the same lock files, so a one-shot command never needs a daemon and the two never write at once.
-- **MCP** always goes through the service and starts it when needed, so every agent shares one claim authority ([ADR 0004](docs/adr/0004-mcp-through-the-local-service.md)).
+- **MCP** goes through the service and starts it when needed, so every agent shares one claim authority (only `health_check` answers in its own process when no service runs, and starts none) ([ADR 0004](docs/adr/0004-mcp-through-the-local-service.md)).
 - **The web app** talks only to the service, through the client, and gets live changes from its event stream ([ADR 0005](docs/adr/0005-live-changes-from-the-local-service.md), [ADR 0007](docs/adr/0007-the-web-app-packaging-and-sign-in.md), [ADR 0023](docs/adr/0023-the-board-opens-without-signing-in.md)).
 
 ## Packages
@@ -68,9 +79,9 @@ shipfr/
 └── test/           shared test helpers: ports, timeouts, the real-home guard, service and file-event checks
 ```
 
-Dependencies point one way: `contracts` ← `markdown` ← `core` ← `store` ← `service`; `contracts` ← `client` ← `apps/web`; `contracts` ← `mcp` and `cli`. The web app also imports `@shipfr/markdown/wiki-links`, the wiki link syntax and resolver, which has no runtime import but the contracts, so the browser reads wiki links as the CLI and the index do ([ADR 0027](docs/adr/0027-connected-documents.md)).
+Dependencies point one way: `contracts` ← `markdown` ← `core` ← `store` ← `service`; `contracts` ← `client` ← `apps/web`; `contracts` ← `mcp` and `cli`; `cli` ← `apps/site`, at build time only, for the CLI reference. The web app also imports `@shipfr/markdown/wiki-links`, the wiki link syntax and resolver, which has no runtime import but the contracts, so the browser reads wiki links as the CLI and the index do ([ADR 0027](docs/adr/0027-connected-documents.md)).
 
-`apps/shipfr` depends on everything. It hands the CLI and MCP a client, so neither depends on `client` itself. What each package owns and must never do is the table in [AGENTS.md](AGENTS.md#packages-and-boundaries).
+`apps/shipfr` depends on every package but `markdown`, which it reaches through `core` and `store`, and serves the web app's build. It hands the CLI and MCP a client, so neither depends on `client` itself. What each package owns and must never do is the table in [AGENTS.md](AGENTS.md#packages-and-boundaries).
 
 ## Data and state
 
@@ -80,10 +91,10 @@ Dependencies point one way: `contracts` ← `markdown` ← `core` ← `store` �
 | Documents | Folders and files the project mounts where they are ([ADR 0010](docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)) | The source of truth | The files themselves |
 | Search index | `index.sqlite` in the data folder ([ADR 0011](docs/adr/0011-search-through-a-rebuildable-index.md)) | A projection | Delete it; it rebuilds from the files |
 | Coordination: claims, executions, the write journal, idempotency receipts | `runtime.sqlite` in the data folder ([ADR 0009](docs/adr/0009-claims-are-leases-in-the-runtime-store.md)) | Authoritative for coordination | Kept; never treated as disposable |
-| Registry and agent profiles | `config.json` and `agents.json` in the data folder | Local to this machine | Register the projects again |
+| Registry, settings and agent profiles | `config.json` and `agents.json` in the data folder | Local to this machine | Register the projects and set the settings again |
 | Activity: who changed what, 90 days | `activity.sqlite` in the data folder ([ADR 0024](docs/adr/0024-activity-is-a-machine-local-log.md)) | A history, local to this machine | Delete it; nothing else depends on it |
 
-The data folder is `SHIPFR_HOME` when set, otherwise the platform's convention: `~/Library/Application Support/shipfr` on macOS, `%LOCALAPPDATA%\shipfr` on Windows, and `$XDG_DATA_HOME/shipfr` or `~/.local/share/shipfr` on Linux. Project files never hold machine paths.
+The data folder is `SHIPFR_HOME` when set, otherwise the platform's convention: `~/Library/Application Support/shipfr` on macOS, `%LOCALAPPDATA%\shipfr` on Windows, and `$XDG_DATA_HOME/shipfr` (when it is an absolute path) or `~/.local/share/shipfr` on Linux. Project files never hold machine paths.
 
 The ShipFR home (`~/ShipFR` by default) is a separate folder of project folders ([ADR 0016](docs/adr/0016-the-shipfr-home-and-repository-bindings.md)). Every file ShipFR writes is listed in [the data folder](packages/store/docs/data-folder.md).
 
@@ -92,14 +103,14 @@ The ShipFR home (`~/ShipFR` by default) is a separate folder of project folders 
 Every change, from any client, goes through one core command:
 
 1. Resolve the project and the actor, and take the project lock.
-2. Settle any write a killed process left behind.
+2. Settle any write a killed process left behind, then take the idempotency key, if the call has one.
 3. Read the current bytes and their revision (a content hash). Check the expected revision, the claim and the workflow; a mismatch returns a typed conflict with the current revision.
-4. Compute the new bytes as a splice of the original source, and record the planned write in the journal with its idempotency key.
+4. Compute the new bytes as a splice of the original source, and record the planned write, with its key, in the journal.
 5. Write a temporary file and rename it over the target.
 6. Complete the journal entry and the key, and return the new revision. The search index catches up from the files' stamps on its next read.
 7. Publish the change event that refreshes every connected client.
 
-When the service starts, and before the next write to a project, an unfinished journal entry is finished or undone, so a crash at any step leaves every file whole.
+When the service starts, and before the next write to a project, an unfinished journal entry is finished or undone, so a crash at any step leaves every file whole. If the file changed since, the entry is held as blocked, and writes to that record fail with `conflict.write_interrupted` until one names the current revision ([the data folder](packages/store/docs/data-folder.md)).
 
 ## Source-preserving edits
 
@@ -122,7 +133,7 @@ A single-page app built with Vite and served by the service. It needs no sign-in
 
 ## Website
 
-`shipfr.dev` is `apps/site`: static pages from Astro, with Starlight for `/docs/`, Tailwind CSS and the product's tokens, in System, Light and Dark. Cloudflare Workers serves the built files and deploys every merge to `main`. It ships nothing to the `shipfr` package and makes no request to another origin ([README](apps/site/README.md)).
+`shipfr.dev` is `apps/site`: static pages from Astro, with Starlight for `/docs/`, Tailwind CSS and the product's tokens, in System, Light and Dark. Cloudflare Workers serves the built files; Workers Builds deploys each merge to `main` that changes the site's watch paths. It ships nothing to the `shipfr` package and makes no request to another origin ([README](apps/site/README.md)).
 
 ## Shipping
 

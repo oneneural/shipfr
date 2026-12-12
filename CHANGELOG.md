@@ -4,6 +4,9 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+- macOS: with the network setting on, the service no longer starts on a port another program holds on 127.0.0.1. It started beside it, and that program then got the board's own loopback connections; now the start fails with `service.start_failed`, `details.reason: "port_in_use"`, as on Linux and Windows.
+- Windows (not yet claimed as supported): a project registered at `C:\...` is found from this machine's share of the drive, `\\localhost\C$\...` or `\\127.0.0.1\C$\...`, where it was refused as moved, and `project add` there no longer takes it for a copy ([ADR 0036](docs/adr/0036-windows-support-release-channels-and-publishing.md#2026-12-12-a-unc-path-to-the-projects-own-drive-as-built-ship-388)).
+
 ## 0.13.0-beta.1 (2026-12-12)
 
 - Renaming a document to change only the case of its name works where the file system ignores case (Windows, and macOS by default): `doc rename docs/Guide.md docs/guide.md` renames the file in place, with its links and the issues that name it, where it was refused as `conflict.document_exists`. A different file at the new name is still refused, and changing a folder's case that way is refused: rename the folder yourself, then the document ([docs and decisions](https://shipfr.dev/docs/docs-and-decisions/)).
