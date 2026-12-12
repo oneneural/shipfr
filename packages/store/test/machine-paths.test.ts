@@ -34,6 +34,40 @@ describe("machine paths on Windows", () => {
 		expect(paths.inside("C:\\dev\\atlas", "C:\\dev\\atlas-2")).toBe(false);
 		expect(paths.inside("C:\\dev\\atlas", "D:\\dev\\atlas\\src")).toBe(false);
 	});
+
+	it("names a drive by this machine's administrative share of it, \\\\localhost\\C$ or \\\\127.0.0.1\\C$", () => {
+		expect(paths.same("C:\\dev\\atlas", "\\\\localhost\\C$\\dev\\atlas")).toBe(true);
+		expect(paths.same("C:\\dev\\atlas", "\\\\LOCALHOST\\c$\\Dev\\Atlas\\")).toBe(true);
+		expect(paths.same("C:\\dev\\atlas", "\\\\127.0.0.1\\C$\\dev\\atlas")).toBe(true);
+		expect(paths.same("D:\\work", "//localhost/d$/work")).toBe(true);
+		expect(paths.same("\\\\localhost\\C$\\dev", "\\\\127.0.0.1\\c$\\dev")).toBe(true);
+		expect(paths.same("C:\\", "\\\\localhost\\C$")).toBe(true);
+		expect(paths.same("C:\\", "\\\\localhost\\C$\\")).toBe(true);
+		expect(paths.same("C:\\dev\\atlas", "\\\\localhost\\D$\\dev\\atlas")).toBe(false);
+		expect(paths.inside("C:\\dev\\atlas", "\\\\localhost\\C$\\dev\\atlas\\src")).toBe(true);
+		expect(paths.inside("\\\\127.0.0.1\\C$\\dev\\atlas", "c:\\dev\\atlas\\src")).toBe(true);
+		expect(paths.inside("\\\\localhost\\C$", "C:\\dev")).toBe(true);
+		expect(paths.inside("C:\\dev\\atlas", "\\\\localhost\\C$\\dev\\atlas-2")).toBe(false);
+	});
+
+	it("never takes another machine's share, or another share of this one, for a local drive", () => {
+		for (const other of [
+			"\\\\server\\C$\\dev\\atlas",
+			"\\\\localhost.example\\C$\\dev\\atlas",
+			"\\\\127.0.0.2\\C$\\dev\\atlas",
+			"\\\\10.0.0.5\\C$\\dev\\atlas",
+			"\\\\localhost\\C\\dev\\atlas",
+			"\\\\localhost\\CC$\\dev\\atlas",
+			"\\\\localhost\\dev\\atlas",
+			"\\\\localhost\\C$dev\\atlas",
+		]) {
+			if (paths.same("C:\\dev\\atlas", other) || paths.inside("C:\\dev", other)) {
+				expect.fail(`${other} was taken for C:\\dev\\atlas`);
+			}
+		}
+		expect(paths.same("\\\\server\\C$\\dev\\atlas", "\\\\SERVER\\c$\\dev\\atlas")).toBe(true);
+		expect(paths.same("\\\\server\\C$\\dev\\atlas", "\\\\localhost\\C$\\dev\\atlas")).toBe(false);
+	});
 });
 
 describe("machine paths on macOS and Linux", () => {

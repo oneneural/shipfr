@@ -462,6 +462,15 @@ SHIP-364.13 writes the four tests [paths, as built](#2026-12-10-paths-as-built-s
 - **The case-only rename was refused,** shown on Linux on a casefold tmpfs: the volume found `to`, which is `from` itself, so `conflict.document_exists`, nothing written. It is now renamed in place, through a hidden name, with its own recovery ([ADR 0027](0027-connected-documents.md#2026-12-11-a-case-only-rename-in-place-ship-36413)). On a case-sensitive file system a different `docs/guide.md` is still refused.
 - **A risk for the UNC test:** a machine path is what `fs.realpath.native` gives ([machine paths](#machine-paths-on-windows-ship-197-call-7)), and `MachinePaths` compares a UNC path with a drive path as different. If Windows' realpath keeps `\\localhost\C$\...` as a UNC path rather than giving `C:\...`, the project there is the same folder under another machine path, and the test fails on publication day's run. Nothing is changed for it before a run shows it: a failure is filed as an M5 issue and fixed first, as that day's steps say.
 
+## 2026-12-12: A UNC path to the project's own drive, as built (SHIP-388)
+
+The risk [the path tests](#2026-12-11-the-path-tests-ship-3643-left-as-built-ship-36413) named happened: on the runner (runs 48918369516 and 48922080370) `fs.realpath.native` keeps `\\localhost\C$\...` as a UNC path, so `project show` there refused the project registered at `C:\...` with `conflict.project_moved`, as a copy.
+
+- **This machine's share of a drive is the drive, when compared.** `MachinePaths`' win32 rules (`packages/store/src/machine-paths.ts`) read `\\localhost\X$\` and `\\127.0.0.1\X$\` (any case, either separator) as `X:\` before comparing, so `same` and `inside` find the registered project from either spelling, and `project add` there registers nothing new.
+- **Only the names that are always this machine.** Another host is never folded to a local drive, this machine's own name included (it can't be known from the path alone), and neither is another share of this one (`\\localhost\share`, `\\localhost\C`).
+- **The native form is unchanged.** `resolve` still gives what the path names, and the registry keeps the path realpath gave when the project was added; only comparing folds.
+- **Proven on Linux** by the port's unit tests and core's scope tests under the Windows rules, **and on Windows** by `windows-paths.test.ts`' UNC test in the pull request's CI.
+
 ## Sources
 
 - SHIP-364's plan, the coordinator's go and the plan's calls answered in decision-77, 2026-12-09, in the tracker; decision-76 on Actions minutes.
